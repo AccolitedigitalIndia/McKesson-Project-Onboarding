@@ -1,0 +1,31 @@
+name: mckesson
+type: web-app
+base_branch: develop
+
+features:
+  claude_workspace: true
+  claude_symlink: true
+  review_agents: true
+  nvm_setup: true
+  env_sync_check: true
+  port_allocation: true
+  develop_branch_support: true
+
+# Auto-allocate a port offset per worktree so parallel local stacks don't collide
+port_config:
+  base_port: 3000
+  max_slots: 99
+
+# Env vars whose values legitimately differ per worktree (port-derived) — ignored by sync-env
+env_diff_ignore_vars: []
+
+custom_actions:
+  # Pull any .env files from the main checkout into the worktree (no-op until we have them)
+  - type: copy_env_files
+    description: Copy .env files from main repo
+  # Allocate this worktree's port offset and write .cproj/ports.env
+  - type: allocate_port
+    description: Allocate port offset for parallel development
+  - type: run_command
+    command: bash -c 'rc start {worktree_path} --name "$(echo {branch} | sed "s|^[^/]*/||")" --no-attach'
+    description: Start remote-claude session for worktree

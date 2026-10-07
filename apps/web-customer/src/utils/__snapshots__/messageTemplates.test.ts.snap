@@ -1,0 +1,45 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`generateEmailPreview > energetic tone 1`] = `
+{
+  "content": "Dear Dr. Patel,
+
+We're thrilled to partner with your organization! Your personalized onboarding portal is ready and we can't wait to help you get revenue-ready with McKesson.
+
+Click the link below to jump in — our team is here every step of the way!
+
+Excitedly,
+McKesson Onboarding Team",
+  "subject": "Welcome to McKesson — Let's Get Started!",
+  "to": undefined,
+}
+`;
+
+exports[`generateEmailPreview > professional tone 1`] = `
+{
+  "content": "Dear Dr. Patel,
+
+We are initiating your structured onboarding with McKesson. Your dedicated onboarding portal is now available to guide you through each required step.
+
+Please log in at your earliest convenience to review and complete the process.
+
+Thank you,
+McKesson Onboarding Team",
+  "subject": "McKesson Onboarding — Action Required",
+  "to": undefined,
+}
+`;
+
+exports[`generateSmsPreview > energetic tone 1`] = `
+{
+  "content": "Hi Dr. Patel! We're excited to start your revenue-ready journey with McKesson. Click here to access your personalized organization setup portal.",
+  "to": undefined,
+}
+`;
+
+exports[`generateSmsPreview > professional tone 1`] = `
+{
+  "content": "Dear Dr. Patel, McKesson is pleased to begin your onboarding. Please access your secure portal to complete required documentation.",
+  "to": undefined,
+}
+`;

@@ -1,0 +1,50 @@
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v5.0.0
+    hooks:
+      - id: trailing-whitespace
+      - id: end-of-file-fixer
+      - id: check-yaml
+      - id: check-json
+      - id: check-merge-conflict
+      - id: detect-private-key
+      - id: check-added-large-files
+
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.9.0
+    hooks:
+      - id: ruff
+        args: [--fix]
+      - id: ruff-format
+
+  - repo: local
+    hooks:
+      - id: prettier
+        name: prettier
+        entry: pnpm exec prettier --write
+        language: system
+        types_or: [javascript, jsx, ts, tsx, json, yaml, markdown]
+        exclude: ^pnpm-lock\.yaml$
+
+  - repo: local
+    hooks:
+      - id: tsc-check
+        name: TypeScript typecheck
+        entry: pnpm turbo run typecheck
+        language: system
+        types_or: [ts, tsx]
+        pass_filenames: false
+
+      - id: mypy-per-package
+        name: mypy per package
+        entry: python scripts/mypy-per-package.py
+        language: system
+        types: [python]
+        pass_filenames: true
+
+      - id: contract-drift-check
+        name: Contract drift check (Pydantic ↔ Zod)
+        entry: pnpm exec tsx scripts/codegen/generate-ts-contracts.ts
+        language: system
+        files: ^(packages/python/schemas/src/shared_api/schemas\.py|packages/js/api-types/src/schemas/.+\.ts)$
+        pass_filenames: false

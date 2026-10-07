@@ -1,0 +1,16 @@
+[tool.poetry]
+name = "lasso-schemas"
+version = "0.1.0"
+description = "Shared Python models"
+package-mode = false
+
+[tool.poetry.dependencies]
+python = "^3.11"
+pydantic = ">=2.10"
+
+[tool.poetry.group.dev.dependencies]
+mypy = ">=1.0"
+
+[build-system]
+requires = ["poetry-core"]
+build-backend = "poetry.core.masonry.api"

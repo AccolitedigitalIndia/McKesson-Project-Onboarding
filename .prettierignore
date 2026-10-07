@@ -1,0 +1,23 @@
+# Vendored read-only platform specs (see CLAUDE.md)
+starter-framework/
+
+# Claude Code agent and skill definitions
+.claude/
+
+# Tooling scripts — formatting managed separately
+scripts/
+
+# Lockfile
+pnpm-lock.yaml
+
+# Build artifacts
+dist/
+build/
+.turbo/
+coverage/
+
+# Generated specs — formatting managed by the exporting script.
+# `apps/api-customer/scripts/export_openapi.py` writes these files; running
+# prettier over them would fight the script every time someone regenerates.
+knowledge/api/openapi.json
+knowledge/api/openapi.html

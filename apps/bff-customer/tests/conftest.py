@@ -1,0 +1,183 @@
+"""Session-wide pytest fixtures.
+
+The mock-auth env is autoused so any test that hits an authed route picks
+up a working MOCK_AUTH path without boilerplate. Tests that care about
+production-mode env state (test_auth, test_main) override via their own
+function-scoped monkeypatch — those fixtures run after this conftest's
+autouse, so they win on a per-test basis.
+
+Ordering note mirrors test_rate_limit.py: handlers read MOCK_AUTH /
+JWT_SECRET lazily per-request, so module-level `from app.main import app`
+imports remain safe even though this fixture runs after module import.
+"""
+
+from __future__ import annotations
+
+import time
+from collections.abc import Iterator
+
+import jwt
+import pytest
+
+# Single source of truth for the test JWT secret. Tests that mint their
+# own tokens consume this via the `mock_jwt_secret` fixture below —
+# pytest auto-discovers fixtures across files so they don't import this
+# module directly (tests/ isn't on pythonpath; only src/ + shared-py
+# are, per pyproject.toml).
+_MOCK_JWT_SECRET = "test-secret-long-enough-for-hs256-rfc7518"
+
+
+@pytest.fixture(scope="session")
+def mock_jwt_secret() -> str:
+    """The HS256 secret used by every test that mints a mock JWT.
+
+    Sets and reads of `JWT_SECRET` env should both come through this
+    fixture so a future rotation lands in one place.
+    """
+    return _MOCK_JWT_SECRET
+
+
+@pytest.fixture(autouse=True)
+def _mock_auth_env(monkeypatch: pytest.MonkeyPatch, mock_jwt_secret: str) -> None:
+    monkeypatch.setenv("ENVIRONMENT", "development")
+    monkeypatch.setenv("MOCK_AUTH", "true")
+    monkeypatch.setenv("JWT_SECRET", mock_jwt_secret)
+    monkeypatch.delenv("DEMO_MODE", raising=False)
+
+
+@pytest.fixture(autouse=True)
+def _disable_demo_seed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Disable the demo-session seeder for the test session.
+
+    `app.workflow.demo_seed.ENABLED` defaults True so a fresh `uvicorn`
+    boot seeds the state machine without extra config. Tests need a
+    clean store, so we flip the flag off here. Tests that *want* the
+    seed (e.g. `test_demo_seed.py`) flip it back to True via their own
+    `monkeypatch.setattr` — the autouse runs first, so per-test
+    monkeypatch wins.
+    """
+    from app.workflow import demo_seed
+
+    monkeypatch.setattr(demo_seed, "ENABLED", False)
+
+
+@pytest.fixture(autouse=True)
+def _clear_debug_controls() -> Iterator[None]:
+    """Reset the B1.7 facilitator switchboard between tests.
+
+    Mirrors the upload / session store fixtures: the module-level state
+    is process-wide, so without an autouse reset a prior test's
+    `document_rejection=True` would leak into the next test's natural
+    flow and silently change outcomes.
+    """
+    from app import debug_controls
+
+    debug_controls.clear_state()
+    yield
+    debug_controls.clear_state()
+
+
+@pytest.fixture(autouse=True)
+def _clear_session_store() -> Iterator[None]:
+    """Reset the in-memory onboarding session store between tests.
+
+    _SESSION_STORE and _SUBMISSION_INDEX are process-wide; without this
+    autouse reset a session created in one test leaks into the next and
+    can produce false-positive or false-negative submission lookups.
+    """
+    from app.workflow import state_machine
+
+    state_machine._SESSION_STORE.clear()
+    state_machine._SUBMISSION_INDEX.clear()
+    yield
+    state_machine._SESSION_STORE.clear()
+    state_machine._SUBMISSION_INDEX.clear()
+
+
+@pytest.fixture(autouse=True)
+def _clear_web_app_url_cache() -> Iterator[None]:
+    """Reset the WEB_APP_URL resolution cache between tests.
+
+    `app.routes.onboarding._resolve_web_app_url` is lru_cache'd because
+    the env is process-stable in production. Tests that monkeypatch
+    WEB_APP_URL need the cache cleared so the new value takes effect;
+    we also clear after the test so a cached value doesn't leak into
+    the next test's fresh env.
+    """
+    from app.routes import onboarding
+
+    onboarding._resolve_web_app_url.cache_clear()
+    yield
+    onboarding._resolve_web_app_url.cache_clear()
+
+
+@pytest.fixture(autouse=True)
+def _reset_customers_store() -> Iterator[None]:
+    """Reset the in-memory customer store between tests.
+
+    /validation upserts engine-derived verification records into the
+    store, and a few tests poke `_STORE` directly to plant broken
+    customer data. Without this autouse reset, that mutated state
+    leaks into the next test as a stale fixture overlay.
+    """
+    from app.data import customers_store
+
+    customers_store.reset()
+    yield
+    customers_store.reset()
+
+
+def _mint_mock_token(email: str = "qa@example.test") -> str:
+    now = int(time.time())
+    claims = {
+        "iss": "https://mock.okta.example/oauth2/default",
+        "sub": f"user-{email.split('@')[0]}",
+        "aud": "api://default",
+        "exp": now + 3600,
+        "iat": now,
+        "groups": ["onboarding:user"],
+        "email": email,
+        "org_id": "org-mock-001",
+    }
+    return jwt.encode(claims, _MOCK_JWT_SECRET, algorithm="HS256")
+
+
+@pytest.fixture
+def mock_jwt_headers() -> dict[str, str]:
+    """Authorization header for routes that depend on `CurrentUser`."""
+    return {"Authorization": f"Bearer {_mint_mock_token()}"}
+
+
+@pytest.fixture
+def mock_other_user_headers() -> dict[str, str]:
+    """Authorization header for a second mock user — used by tests
+    asserting cross-user 404 (not 403) ownership semantics."""
+    return {"Authorization": f"Bearer {_mint_mock_token('qa-other@example.test')}"}
+
+
+@pytest.fixture
+def patch_business_info():
+    """Mutate a stored customer's `business_info` fields in place for a test.
+
+    The customer store's public API only exposes deep-copy reads —
+    tests that need to plant broken data so a downstream route sees
+    it (engine emits missing_required_field, etc.) have to reach
+    into `customers_store._STORE` directly. This fixture isolates
+    that coupling: callers do `patch_business_info(id, dea=None)`
+    instead of poking the private dict at every test site.
+
+    Coupling flagged in code review; H1 should replace the private
+    poke with a public testing seam (e.g. an `update_for_test`
+    method on the store) once the in-memory data layer is replaced.
+    """
+    from typing import Any
+
+    from app.data import customers_store
+
+    def _patch(customer_id: str, **business_info_overrides: Any) -> None:
+        customers_store._ensure_seeded()
+        record = customers_store._STORE[customer_id]
+        for key, value in business_info_overrides.items():
+            setattr(record.business_info, key, value)
+
+    return _patch

@@ -1,0 +1,50 @@
+# Root .dockerignore — applies to every build whose context is the repo
+# root. apps/bff-customer/Dockerfile uses this context so it can COPY both
+# apps/bff-customer/src and packages/python/schemas/src (see
+# apps/bff-customer/Dockerfile and the `docker build` invocation in
+# bitbucket-pipelines.yml).
+
+# Version control
+.git/
+.gitignore
+.github/
+
+# JS/TS tooling
+**/node_modules/
+**/dist/
+**/build/
+**/.turbo/
+**/.next/
+**/.vite/
+.pnpm-store/
+
+# Python tooling — caches and envs never belong in an image
+**/.venv/
+**/__pycache__/
+**/*.pyc
+**/.pytest_cache/
+**/.mypy_cache/
+**/.ruff_cache/
+
+# Local env files (secrets; also covers gitignored apps/bff-customer/.env)
+**/.env
+**/.env.*
+
+# Editor / OS metadata
+.vscode/
+.idea/
+**/.DS_Store
+
+# PoC-irrelevant trees — keep the API image lean. The web apps, infra
+# stack, docs, and knowledge/ aren't referenced by apps/bff-customer/Dockerfile,
+# but excluding them keeps the build context small.
+apps/web-customer/
+apps/web-internal/
+apps/bff-internal/
+infra/
+knowledge/
+
+# API-side exclusions. Tests and ad-hoc scripts aren't needed in the
+# runtime image even if the Dockerfile's COPYs would pick them up.
+apps/bff-customer/tests/
+apps/bff-customer/scripts/

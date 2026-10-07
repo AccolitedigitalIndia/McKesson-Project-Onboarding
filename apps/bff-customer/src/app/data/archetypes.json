@@ -1,0 +1,150 @@
+[
+  {
+    "id": "healthcare_network",
+    "label": "Healthcare Network",
+    "description": "Multi-hospital or multi-site healthcare delivery system with centralised procurement.",
+    "requiredFields": [
+      "legal_name",
+      "tax_id",
+      "npi",
+      "gln",
+      "hin",
+      "address_line_1",
+      "city",
+      "state",
+      "zip",
+      "phone",
+      "email",
+      "contact_first_name",
+      "contact_last_name",
+      "contact_phone",
+      "contact_email"
+    ],
+    "requiredDocuments": ["w9", "certificate_of_insurance", "accreditation_certificate"],
+    "riskProfile": "medium",
+    "defaultRequirements": [
+      "digital_credit_application",
+      "regulatory_npi",
+      "regulatory_gln",
+      "regulatory_hin"
+    ]
+  },
+  {
+    "id": "gpo",
+    "label": "Group Purchasing Organization",
+    "description": "Organization that aggregates purchasing power for member facilities.",
+    "requiredFields": [
+      "legal_name",
+      "tax_id",
+      "gln",
+      "hin",
+      "address_line_1",
+      "city",
+      "state",
+      "zip",
+      "phone",
+      "email",
+      "contact_first_name",
+      "contact_last_name",
+      "contact_phone",
+      "contact_email"
+    ],
+    "requiredDocuments": ["w9", "certificate_of_insurance", "gpo_membership_roster"],
+    "riskProfile": "low",
+    "defaultRequirements": ["digital_credit_application", "regulatory_gln", "regulatory_hin"]
+  },
+  {
+    "id": "independent_pharmacy",
+    "label": "Independent Pharmacy / Medical Practice",
+    "description": "Single-site pharmacy or medical practice operating under its own license.",
+    "requiredFields": [
+      "legal_name",
+      "tax_id",
+      "npi",
+      "dea",
+      "state_license_number",
+      "state_license_expiry",
+      "address_line_1",
+      "city",
+      "state",
+      "zip",
+      "phone",
+      "email",
+      "contact_first_name",
+      "contact_last_name",
+      "contact_phone",
+      "contact_email"
+    ],
+    "requiredDocuments": [
+      "w9",
+      "dea_license_copy",
+      "state_license_copy",
+      "certificate_of_insurance"
+    ],
+    "riskProfile": "medium",
+    "defaultRequirements": [
+      "digital_credit_application",
+      "dba_confirmation",
+      "specialty_confirmation",
+      "regulatory_state_license",
+      "regulatory_dea",
+      "regulatory_gln"
+    ]
+  },
+  {
+    "id": "ltc_facility",
+    "label": "Long-Term Care Facility",
+    "description": "Skilled nursing, assisted living, or other long-term care facility.",
+    "requiredFields": [
+      "legal_name",
+      "tax_id",
+      "npi",
+      "state_license_number",
+      "state_license_expiry",
+      "address_line_1",
+      "city",
+      "state",
+      "zip",
+      "phone",
+      "email",
+      "contact_first_name",
+      "contact_last_name",
+      "contact_phone",
+      "contact_email"
+    ],
+    "requiredDocuments": [
+      "w9",
+      "state_license_copy",
+      "certificate_of_insurance",
+      "facility_accreditation"
+    ],
+    "riskProfile": "high",
+    "defaultRequirements": [
+      "digital_credit_application",
+      "regulatory_npi",
+      "regulatory_state_license"
+    ]
+  },
+  {
+    "id": "other",
+    "label": "Other",
+    "description": "Customer type not covered by the standard archetypes (e.g. DME supplier, specialty distributor).",
+    "requiredFields": [
+      "legal_name",
+      "tax_id",
+      "address_line_1",
+      "city",
+      "state",
+      "zip",
+      "phone",
+      "email",
+      "contact_first_name",
+      "contact_last_name",
+      "contact_phone",
+      "contact_email"
+    ],
+    "requiredDocuments": ["w9", "certificate_of_insurance"],
+    "riskProfile": "medium",
+    "defaultRequirements": ["digital_credit_application"]
+  }
+]

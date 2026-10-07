@@ -1,0 +1,209 @@
+/*
+ * globals.css — McKesson Design Tokens
+ *
+ * Source: Figma file "McKesson-UI-Design" (96MJl0mMhnoRyRWy7almG7),
+ *         extracted from node 608:4083 (Welcome Pre-Onboarding-0).
+ *
+ * Token naming: --color-<role>[-<variant>], --font-<property>-<scale>, --radius-<component>
+ *
+ * Tailwind v4 auto-generates utility classes from every custom property
+ * declared in @theme {}. Examples:
+ *   --color-cta       → bg-cta, text-cta, border-cta
+ *   --radius-card     → rounded-card
+ *   --font-size-2xl   → text-2xl  (overrides Tailwind default — intentional, see note below)
+ *
+ * Import order note: @import "tailwindcss" precedes this file in index.css.
+ * This is the documented v4 pattern — the @tailwindcss/vite plugin processes
+ * @theme declarations in a single pass regardless of CSS import order.
+ * Our @layer base rules follow Tailwind's preflight, which is correct for overrides.
+ */
+
+@theme {
+  /* ─── Colors ───────────────────────────────────────────────────── */
+
+  /* Page background (Grayscale/Bg_light_beige) */
+  --color-page-bg: #f5f4f1;
+
+  /* Sidebar — dark navy gradient (135deg from Dark Slate to Cobalt) */
+  --color-sidebar-from: #1d3257;
+  --color-sidebar-to: #005a8c;
+  --color-sidebar-text: #ffffff;
+  --color-sidebar-muted: rgba(255, 255, 255, 0.55);
+  --color-sidebar-active-bg: rgba(204, 204, 204, 0.2);
+
+  /* Primary blue — Cobalt Blue (Corporate Primary/Cobalt blue) */
+  --color-primary: #007bc7;
+  --color-primary-hover: #005a8c;
+  --color-accent: #007bc7; /* alias of primary — enables accent-* Tailwind utilities */
+  /*
+   * --color-primary-light and --color-surface-header are both #ecf5f8
+   * (Corporate Primary/Lightest Blue). --color-surface-header is the
+   * semantic canonical token for UI surfaces (card headers, tinted rows).
+   * --color-primary-light is retained as a brand-origin alias for contexts
+   * where the cobalt palette lineage is meaningful (e.g. info banners).
+   * If the Figma value diverges in future, update --color-surface-header first.
+   */
+  --color-primary-light: #ecf5f8; /* alias of --color-surface-header */
+
+  /* Dark Slate Blue — heavy headings, dark surfaces */
+  --color-slate: #143359; /* Corporate Primary/Dark Slate Blue */
+
+  /* Mack AI badge background (Figma fill_9E90WA — rgba orange tint, no Figma token name) */
+  --color-mack-badge-bg: rgba(255, 201, 138, 0.08);
+
+  /* Teal — AI Insight badge, accent labels */
+  --color-teal: #b2eae0;
+  --color-teal-accent: #00a99b; /* McKesson brand teal — dividers, accents on dark surfaces */
+  --color-teal-dark: #2d9e8f; /* derived — teal text on light backgrounds */
+
+  /* Orange CTA (Corporate Primary/Orange) */
+  --color-cta: #ef8200;
+  --color-cta-hover: #c96d00; /* ~15% darker */
+  --color-cta-text: #ffffff;
+  /* Warm peach CTA — Figma fill_9E90WA, used on dark sidebar-gradient surfaces */
+  --color-cta-warm: #ffc98a;
+  --color-cta-warm-hover: #d9ab75; /* ~15% darker */
+
+  /* Success — not in Figma palette; standard semantic green */
+  --color-success: #16a34a;
+  --color-success-bg: #dcfce7;
+  --color-success-text: #14532d;
+
+  /* Warning — not in Figma palette; standard semantic amber */
+  --color-warning: #d97706;
+  --color-warning-bg: #fef3c7;
+  --color-warning-text: #78350f;
+
+  /* Error — not in Figma palette; standard semantic red */
+  --color-error: #dc2626;
+  --color-error-bg: #fee2e2;
+  --color-error-text: #7f1d1d;
+
+  /* Blocked — McKesson brand pink-red, intentionally distinct from semantic error */
+  --color-blocked: #d51a52;
+
+  /* Surfaces */
+  --color-surface: #ffffff; /* Grayscale/White */
+  --color-surface-header: #ecf5f8; /* Corporate Primary/Lightest Blue — canonical */
+  --color-surface-accent: #d0e6f2; /* Corporate Primary/Light Blue — tinted rows */
+  --color-surface-neutral: #f1f1f1; /* Figma fill_TDYJEM — neutral gray for default/pending status badges */
+  --color-surface-muted: #e4e4e4; /* Grayscale/Disabled_Slider — AIInsightCard bg */
+  --color-border: #d0d6de; /* Grayscale/Border */
+  --color-border-light: #b6e2fa; /* Corporate Primary/Light Blue — card/section borders */
+
+  /* Text hierarchy */
+  --color-text-primary: #333333; /* Grayscale/Black */
+  --color-text-secondary: #4a5565; /* dark slate-gray — labels, helper text */
+  /*
+   * --color-text-hint: Figma "Grayscale/Hint_text" (#4b3a5a).
+   * Despite the misleading "Grayscale" prefix, this is a dark purple used in
+   * Figma for guiding/descriptive body copy (e.g. the welcome screen paragraph
+   * "A simple, guided process from start to finish..."). It is NOT intended
+   * for form input placeholder text — for that use text-text-secondary.
+   */
+  --color-text-hint: #4b3a5a;
+  --color-text-disabled: #d0d6de;
+
+  /* ─── Typography ────────────────────────────────────────────────── */
+
+  /* Font family — Libre Franklin (loaded via Google Fonts in index.html) */
+  --font-sans: "Libre Franklin", ui-sans-serif, system-ui, sans-serif;
+
+  /*
+   * Font size scale — derived from Figma named text styles:
+   *   xs   → 10px: caps labels (XKRR5N / ZO4AHK styles, uppercase + letter-spacing)
+   *   sm   → 14px: Body txt/Small, Button/Button
+   *   base → 16px: Body txt/Medium/Regular
+   *   lg   → 18px: style_30L4T0
+   *   xl   → 20px: (interpolated — not explicit in Figma)
+   *   2xl  → 24px: Desktop Headlines/H4/Bold
+   *   3xl  → 32px: Grayscale/Black heading style
+   *   4xl  → 41px: Desktop Headlines/H2
+   *
+   * These tokens override Tailwind v4's built-in --font-size-* scale.
+   * This is intentional — our scale wins project-wide. The values at sm,
+   * base, lg, 2xl align with Tailwind defaults; xs, 3xl, and 4xl differ.
+   */
+  --font-size-xs: 0.625rem; /* 10px */
+  --font-size-sm: 0.875rem; /* 14px */
+  --font-size-base: 1rem; /* 16px */
+  --font-size-lg: 1.125rem; /* 18px */
+  --font-size-xl: 1.25rem; /* 20px */
+  --font-size-2xl: 1.5rem; /* 24px */
+  --font-size-3xl: 2rem; /* 32px */
+  --font-size-4xl: 2.5625rem; /* 41px */
+
+  /*
+   * Font weight tokens — WARNING: these override Tailwind v4's built-in
+   * font-weight scale. `font-bold`, `font-medium`, `font-semibold`, and
+   * `font-normal` are project-wide aliases for these values. The current
+   * values (400/500/600/700) happen to match Tailwind defaults, so the
+   * override is harmless today. If you change these token values, ALL uses
+   * of the corresponding built-in class (e.g. `font-bold`) across the
+   * codebase will change, not just token-aware components.
+   */
+  --font-weight-normal: 400;
+  --font-weight-medium: 500;
+  --font-weight-semibold: 600;
+  --font-weight-bold: 700;
+
+  /* ─── Border Radius ─────────────────────────────────────────────── */
+
+  /*
+   * From Figma:
+   *   24px  → outer card/panel containers
+   *   12px  → inner section cards
+   *   16px  → mid-level chip groups
+   *  100px  → pill badges / full-round elements
+   */
+  --radius-card: 1.5rem; /* 24px — SectionCard, panels */
+  --radius-inner: 0.75rem; /* 12px — inner cards, sections */
+  --radius-button: 6.25rem; /* 100px — pill-shaped CTA buttons */
+  --radius-badge: 6.25rem; /* 100px — status pills, archetype chips */
+  --radius-input: 0.5rem; /* 8px  — form fields (reasonable default) */
+
+  /* ─── Spacing Overrides ─────────────────────────────────────────── */
+  /*
+   * Tailwind v4's default 4px-base grid covers all Figma measurements:
+   *   8px → gap-2 / p-2     24px → p-6    32px → gap-8
+   *   12px → gap-3 / p-3    20px → gap-5  16px → gap-4
+   *
+   * All measurements align to the 4px grid — no custom tokens needed.
+   * Do not add custom spacing values without a confirmed off-grid Figma measurement.
+   */
+}
+
+/* ─── Base resets ───────────────────────────────────────────────── */
+/*
+ * NOTE: box-sizing: border-box is already applied globally by Tailwind's
+ * preflight. Only html-level defaults are set here.
+ */
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    color: var(--color-text-primary);
+    background-color: var(--color-page-bg);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+}
+
+/* ─── Sidebar gradient utility ──────────────────────────────────── */
+/*
+ * @theme only accepts static custom properties — not multi-line CSS rules.
+ * The sidebar gradient is defined here as a composable utility class.
+ * Apply with: className="bg-sidebar-gradient"
+ */
+@layer utilities {
+  .bg-sidebar-gradient {
+    background: linear-gradient(135deg, var(--color-sidebar-from) 0%, var(--color-sidebar-to) 100%);
+  }
+
+  .accent-primary {
+    accent-color: var(--color-primary);
+  }
+
+  .bg-prepare-gradient {
+    background: linear-gradient(180deg, var(--color-surface) 0%, var(--color-surface-header) 54%);
+  }
+}

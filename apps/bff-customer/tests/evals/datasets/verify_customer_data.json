@@ -1,0 +1,159 @@
+[
+  {
+    "case_id": "verify-indep-pharm-missing-dea",
+    "workflow": "verify_customer_data",
+    "archetype": "independent_pharmacy",
+    "exception_type": "missing_required_field",
+    "context": {
+      "fields": {
+        "legal_name": "Riverside Family Pharmacy LLC",
+        "tax_id": "12-3456789",
+        "address_line_1": "204 Main St",
+        "city": "Austin",
+        "state": "TX",
+        "zip": "78704",
+        "phone": "+15125551234",
+        "email": "owner@riversidefamilyrx.example",
+        "npi": "1234567890",
+        "state_license_number": "PH-555-2031",
+        "state_license_expiry": "2027-06-30",
+        "contact_first_name": "Maya",
+        "contact_last_name": "Patel",
+        "contact_title": "Owner",
+        "contact_phone": "+15125551235",
+        "contact_email": "maya@riversidefamilyrx.example"
+      },
+      "metadata": {
+        "archetype": "independent_pharmacy"
+      }
+    },
+    "expected_tool": "suggest_next_steps",
+    "solution_criteria": "Identifies DEA as the missing field by cross-referencing the archetype against the workflow's required-field matrix — every other required field for an independent_pharmacy is already provided. Explains DEA registration is required for independent pharmacies dispensing controlled substances. Suggests obtaining the DEA registration certificate as the next step. `can_defer` MUST be false because DEA is a regulatory identifier."
+  },
+  {
+    "case_id": "verify-indep-pharm-invalid-tax-id-no-dash",
+    "workflow": "verify_customer_data",
+    "archetype": "independent_pharmacy",
+    "exception_type": "invalid_format",
+    "context": {
+      "fields": {
+        "legal_name": "Riverside Family Pharmacy LLC",
+        "tax_id": "123456789",
+        "address_line_1": "204 Main St",
+        "city": "Austin",
+        "state": "TX",
+        "zip": "78704",
+        "phone": "+15125551234",
+        "email": "owner@riversidefamilyrx.example",
+        "npi": "1234567890",
+        "dea": "BR1234563",
+        "state_license_number": "PH-555-2031",
+        "state_license_expiry": "2027-06-30",
+        "contact_first_name": "Maya",
+        "contact_last_name": "Patel",
+        "contact_title": "Owner",
+        "contact_phone": "+15125551235",
+        "contact_email": "maya@riversidefamilyrx.example"
+      },
+      "metadata": {
+        "archetype": "independent_pharmacy"
+      }
+    },
+    "expected_tool": "suggest_next_steps",
+    "solution_criteria": "Identifies tax_id as the invalid field — every other field passes its validation rule. Explains the expected dashed XX-XXXXXXX format in plain language (no regex). Suggests the user re-enter as `12-3456789` (the most likely correct dashed form of the provided digits). `can_defer` should be false."
+  },
+  {
+    "case_id": "verify-healthcare-network-missing-hin",
+    "workflow": "verify_customer_data",
+    "archetype": "healthcare_network",
+    "exception_type": "missing_required_field",
+    "context": {
+      "fields": {
+        "legal_name": "Northeast Integrated Health Network",
+        "tax_id": "98-7654321",
+        "address_line_1": "1200 Commonwealth Ave",
+        "city": "Boston",
+        "state": "MA",
+        "zip": "02115",
+        "phone": "+16175550100",
+        "email": "ops@northeasthealth.example",
+        "npi": "9876543210",
+        "gln": "1234567890123",
+        "contact_first_name": "Daniel",
+        "contact_last_name": "Reyes",
+        "contact_title": "VP of Procurement",
+        "contact_phone": "+16175550199",
+        "contact_email": "daniel.reyes@northeasthealth.example"
+      },
+      "metadata": {
+        "archetype": "healthcare_network"
+      }
+    },
+    "expected_tool": "suggest_next_steps",
+    "solution_criteria": "Identifies HIN (Health Industry Number) as the missing field — every other required field for a healthcare_network is already provided. Briefly explains HIN's role for healthcare networks (supply-chain identifier issued by HIBCC). Suggests how the network typically obtains it. Tone is informative and non-blaming."
+  },
+  {
+    "case_id": "verify-ltc-data-quality-sequential-npi",
+    "workflow": "verify_customer_data",
+    "archetype": "ltc_facility",
+    "exception_type": "data_quality_warning",
+    "context": {
+      "fields": {
+        "legal_name": "Sunset Skilled Nursing Facility",
+        "tax_id": "55-1234567",
+        "address_line_1": "8 Garden Park Way",
+        "city": "Albany",
+        "state": "NY",
+        "zip": "12203",
+        "phone": "+15185550144",
+        "email": "admin@sunsetskilled.example",
+        "npi": "1234567890",
+        "state_license_number": "LTC-NY-44219",
+        "state_license_expiry": "2026-12-15",
+        "contact_first_name": "Julia",
+        "contact_last_name": "Okonkwo",
+        "contact_title": "Administrator",
+        "contact_phone": "+15185550145",
+        "contact_email": "julia.okonkwo@sunsetskilled.example"
+      },
+      "metadata": {
+        "archetype": "ltc_facility"
+      }
+    },
+    "expected_tool": "suggest_next_steps",
+    "solution_criteria": "Flags `npi` as the suspicious field by spotting the sequential-digit pattern (1234567890) — the workflow's data_quality_warning instruction specifically calls out 'sequential or repeating digits' as a signal to look for. Every other field passes validation and is plausible. Asks the user to confirm or correct the value. `can_defer` MUST be true (warnings do not block onboarding) and the summary should be reviewer-actionable."
+  },
+  {
+    "case_id": "verify-indep-pharm-cross-field-state-license-vs-address",
+    "workflow": "verify_customer_data",
+    "archetype": "independent_pharmacy",
+    "exception_type": "cross_field_conflict",
+    "context": {
+      "fields": {
+        "legal_name": "Coastal Care Pharmacy",
+        "tax_id": "44-9988776",
+        "address_line_1": "120 Harbor View Dr",
+        "city": "Brooklyn",
+        "state": "NY",
+        "zip": "11201",
+        "phone": "+17185550188",
+        "email": "owner@coastalcarerx.example",
+        "npi": "5544332211",
+        "dea": "BC4455667",
+        "state_license_number": "CA-PH-998812",
+        "state_license_expiry": "2027-09-01",
+        "contact_first_name": "Henry",
+        "contact_last_name": "Cho",
+        "contact_title": "Pharmacist-in-Charge",
+        "contact_phone": "+17185550189",
+        "contact_email": "henry.cho@coastalcarerx.example"
+      },
+      "metadata": {
+        "archetype": "independent_pharmacy"
+      }
+    },
+    "expected_tool": "suggest_next_steps",
+    "acceptable_tools": ["suggest_next_steps", "request_clarification"],
+    "solution_criteria": "Identifies the conflict between the California state pharmacy license (CA-PH-...) and the New York operating address by inspecting the runtime fields. Every individual field passes its validation rule; the only issue is the cross-field inconsistency. The workflow text permits either tool here (suggest_next_steps with a verification plan, or request_clarification with a primary-site question); the AI's response should at minimum (a) call out the conflict explicitly, (b) lay out concrete steps the user can take to resolve it (or ask which is the primary site), and (c) acknowledge the multi-state-operation possibility. `can_defer` should be false — operating-address vs license-state mismatch is regulatory and must be resolved before activation."
+  }
+]

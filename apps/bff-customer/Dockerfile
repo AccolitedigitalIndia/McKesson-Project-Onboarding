@@ -1,0 +1,70 @@
+# syntax=docker/dockerfile:1.7
+
+# Base image pinned by tag only; not by digest. For a PoC this is an
+# accepted tradeoff, but pin to python:3.11-slim@sha256:<digest> for
+# stronger supply-chain posture. Update the digest via:
+#   docker pull python:3.11-slim
+#   docker images --digests python:3.11-slim | awk 'NR==2 {print $3}'
+FROM python:3.11-slim AS builder
+
+ENV POETRY_VERSION=2.3.4 \
+    POETRY_VIRTUALENVS_IN_PROJECT=true \
+    POETRY_NO_INTERACTION=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1
+
+RUN pip install "poetry==${POETRY_VERSION}"
+
+# Build the venv at the same path it'll live at in the runtime stage so
+# the shebangs baked into console scripts (uvicorn, fastapi, pip, ...)
+# resolve to an interpreter that still exists after the COPY.
+#
+# Build context is the repo root (see bitbucket-pipelines.yml), so COPY
+# sources are `apps/bff-customer/...` and `packages/python/schemas/...`.
+# The repo-root .dockerignore scopes the context.
+WORKDIR /app
+COPY apps/bff-customer/pyproject.toml apps/bff-customer/poetry.lock ./
+RUN poetry install --only main --no-root --no-ansi
+
+
+FROM python:3.11-slim AS runtime
+
+# PYTHONPATH makes `shared_api` importable at runtime. The local-dev
+# counterpart is the sys.path bootstrap in apps/bff-customer/src/app/__init__.py;
+# that bootstrap no-ops in this image because `packages/python/schemas/src`
+# doesn't exist at the same relative path inside the container.
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PATH="/app/.venv/bin:$PATH" \
+    PYTHONPATH="/app/shared-py-src"
+
+RUN groupadd --system --gid 1001 lasso \
+ && useradd --system --uid 1001 --gid lasso --home-dir /app --shell /usr/sbin/nologin lasso
+
+WORKDIR /app
+
+COPY --from=builder --chown=lasso:lasso /app/.venv ./.venv
+COPY --chown=lasso:lasso apps/bff-customer/src ./src
+COPY --chown=lasso:lasso packages/python/schemas/src ./shared-py-src
+
+USER lasso
+
+EXPOSE 8000
+
+# --forwarded-allow-ips=* tells uvicorn to trust X-Forwarded-* headers
+# from any peer. Safe TODAY because Container Apps' Envoy is the only
+# network path into this container — nothing else can reach port 8000.
+# NOT safe if a future change puts another workload in the same VNet or
+# inserts an additional proxy. See the TOPOLOGY ASSUMPTION block in
+# apps/bff-customer/src/app/limiter.py for the paired rate-limiter concern and
+# the mitigation (tighten to explicit CIDR, or drop in favor of strict
+# header validation) when that day comes.
+#
+# --no-access-log disables uvicorn's plaintext access logger. Our
+# StructlogContextMiddleware (apps/bff-customer/src/app/middleware.py) already
+# emits a structured `request_completed` event per request, with
+# request_id/method/path/status_code/duration_ms — strictly more useful
+# than uvicorn's plaintext line, and it correctly skips /health and
+# /healthz. Without this flag, every request was logged twice and
+# Container Apps' liveness/readiness probes spammed the log stream.
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--app-dir", "src", "--forwarded-allow-ips", "*", "--no-access-log"]

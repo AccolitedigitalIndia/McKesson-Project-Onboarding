@@ -1,0 +1,711 @@
+from __future__ import annotations
+
+import re
+from enum import StrEnum
+from typing import Annotated, Any, Literal
+
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
+from pydantic.alias_generators import to_camel
+
+_UNICODE_CONTROL_RE = re.compile("[​-‍‪-‮⁦-⁩﻿]")
+
+
+class ArchetypeEnum(StrEnum):
+    healthcare_network = "healthcare_network"
+    gpo = "gpo"
+    independent_pharmacy = "independent_pharmacy"
+    ltc_facility = "ltc_facility"
+    other = "other"
+
+
+class VerificationStatusEnum(StrEnum):
+    passed = "passed"
+    warning = "warning"
+    failed = "failed"
+    pending = "pending"
+
+
+class VerificationTypeEnum(StrEnum):
+    dea = "dea"
+    npi = "npi"
+    state_license = "state_license"
+    accreditation = "accreditation"
+    credit = "credit"
+    gln = "gln"
+    hin = "hin"
+
+
+class OnboardingStatusEnum(StrEnum):
+    draft = "draft"
+    in_review = "in_review"
+    submitted = "submitted"
+    approved = "approved"
+    rejected = "rejected"
+
+
+class OnboardingStep(StrEnum):
+    # The five wizard steps the customer walks through. Lives in the
+    # contract layer (not in state_machine.py) so SaveRequest.step is
+    # typed against the same source frontend and backend agree on.
+    # The state machine still owns the transition tuple and the
+    # validation rules — this enum is just the names.
+    intake = "intake"
+    verify = "verify"
+    documents = "documents"
+    review = "review"
+    submitted = "submitted"
+
+
+class InsightTypeEnum(StrEnum):
+    suggestion = "suggestion"
+    warning = "warning"
+    info = "info"
+
+
+class ContactRoleEnum(StrEnum):
+    primary = "primary"
+    legal = "legal"
+    secondary = "secondary"
+
+
+class RiskProfileEnum(StrEnum):
+    low = "low"
+    medium = "medium"
+    high = "high"
+
+
+class RequirementCategoryEnum(StrEnum):
+    financial_documentation = "financial_documentation"
+    regulatory_verification = "regulatory_verification"
+
+
+class ClassificationConfidence(StrEnum):
+    high = "high"
+    medium = "medium"
+    low = "low"
+    needs_clarification = "needs_clarification"
+
+
+# strict=False allows JSON → enum coercion ("other" → ArchetypeEnum.other), which
+# both fixture loading and FastAPI's body-validation path rely on. The PoC routes
+# accept this lenient coercion. H1: tighten untrusted-input paths by using
+# `model_validate(..., strict=True)` explicitly or Annotated validators with
+# per-field types (e.g. `StrictStr`), rather than flipping this global.
+_CAMEL = ConfigDict(strict=False, alias_generator=to_camel, populate_by_name=True)
+
+
+class Address(BaseModel):
+    model_config = _CAMEL
+
+    line_1: str
+    line_2: str | None = None
+    city: str
+    state: str
+    zip: str
+
+
+class Contact(BaseModel):
+    model_config = _CAMEL
+
+    role: ContactRoleEnum
+    first_name: str
+    last_name: str
+    title: str | None = None
+    phone: str | None = None
+    email: EmailStr | None = None
+
+
+class BusinessInfo(BaseModel):
+    model_config = _CAMEL
+
+    legal_name: str
+    dba: str | None = None
+    specialty: str | None = None
+    tax_id: str
+    npi: str | None = None
+    dea: str | None = None
+    gln: str | None = None
+    hin: str | None = None
+    state_license_number: str | None = None
+    state_license_expiry: str | None = None
+    website: str | None = None
+    estimated_annual_purchase_usd: float | None = None
+
+
+class RegulatoryVerificationRecord(BaseModel):
+    model_config = _CAMEL
+
+    # Stable per-record handle. Distinct from `identifier` (which carries the
+    # regulator's external value, eg. a DEA number) — `id` identifies the
+    # verification record itself so B1.9's override_warning action can target
+    # one specific warning without a (customer_id, type) tuple.
+    id: str = Field(min_length=1, max_length=64)
+    type: VerificationTypeEnum
+    # Nullable: for identifiers the customer has not yet provided (e.g. a HIN
+    # request the AI auto-initiates), the record still captures the status and
+    # follow-up, but has no identifier to echo back.
+    identifier: str | None = None
+    status: VerificationStatusEnum
+    source: str | None = None
+    issues: list[str] = Field(default_factory=list)
+    checked_at: str | None = None
+    details: str | None = None
+
+
+class CurrentSubmission(BaseModel):
+    """Per-customer projection of the active onboarding submission.
+
+    Surfaced on GET /customer/{id} (and the list view) so the M1 dashboard can
+    show high-level submission state and reach action endpoints without a
+    second round-trip to resolve submission_id from customer_id. `status` is
+    derived from the state machine record (see `derive_onboarding_status`);
+    `current_stage` is taken from the activation simulator's view.
+    """
+
+    model_config = _CAMEL
+
+    submission_id: str = Field(min_length=1, max_length=64)
+    status: OnboardingStatusEnum
+    # PEP 563 (`from __future__ import annotations`) defers annotation
+    # evaluation to string form; Pydantic v2 resolves the ForwardRef on first
+    # validation, so ActivationStage being defined further down is fine.
+    current_stage: ActivationStage
+    submitted_at: str
+    approved_at: str | None = None
+
+
+class ValidationResponse(BaseModel):
+    model_config = _CAMEL
+
+    records: list[RegulatoryVerificationRecord]
+    confidence_score: float | None = None
+
+
+class CustomerProfile(BaseModel):
+    model_config = _CAMEL
+
+    id: str
+    business_info: BusinessInfo
+    legal_address: Address
+    ship_to_addresses: list[Address] = Field(default_factory=list)
+    contacts: list[Contact] = Field(default_factory=list)
+    archetype: ArchetypeEnum
+    verifications: list[RegulatoryVerificationRecord] = Field(default_factory=list)
+    # Populated by routes/customer.py from the state machine; null when no
+    # session for this (customer_id, user_id) has been submitted yet.
+    current_submission: CurrentSubmission | None = None
+    created_at: str
+    updated_at: str
+
+
+class RequirementsConfigItem(BaseModel):
+    model_config = _CAMEL
+
+    id: str
+    label: str
+    description: str
+    category: RequirementCategoryEnum
+    scope_note: str | None = None
+    field_ref: str | None = None
+    required: bool = False
+    preselected: bool = False
+    applies_to_archetypes: list[ArchetypeEnum] = Field(default_factory=list)
+
+
+class ArchetypeDefinition(BaseModel):
+    model_config = _CAMEL
+
+    id: ArchetypeEnum
+    label: str
+    description: str
+    required_fields: list[str] = Field(default_factory=list)
+    required_documents: list[str] = Field(default_factory=list)
+    risk_profile: RiskProfileEnum
+    default_requirements: list[str] = Field(default_factory=list)
+
+
+class AIInsightItem(BaseModel):
+    model_config = _CAMEL
+
+    id: str
+    customer_id: str
+    type: InsightTypeEnum
+    summary_bullets: list[str] = Field(default_factory=list)
+    field: str | None = None
+    confidence: float = Field(..., ge=0, le=1)
+    source: str
+
+
+# H1: `data` is an unconstrained blob. Define typed per-step sub-schemas
+# before persisting to Postgres/JSONB. Untrusted nested structures here could
+# reach template/LLM prompts — route on the input side.
+class OnboardingState(BaseModel):
+    model_config = _CAMEL
+
+    id: str
+    customer_id: str
+    archetype: ArchetypeEnum
+    status: OnboardingStatusEnum
+    completed_steps: list[str] = Field(default_factory=list)
+    current_step: str
+    data: dict[str, Any] = Field(default_factory=dict)
+    insights: list[AIInsightItem] = Field(default_factory=list)
+    confidence_score: float | None = None
+    created_at: str
+    updated_at: str
+
+
+class DemoFailureMode(StrEnum):
+    # Per-submission failure-injection knob honored by /onboarding/submit only
+    # when DEMO_MODE=true. Three modes that map to specific activation stages
+    # in the simulator (see app.workflow.activation). Document rejection
+    # (B1.4 concern) and Claude API timeout (B1.7 concern) intentionally
+    # excluded — they don't apply to the activation timeline.
+    broker_timeout = "broker_timeout"
+    compliance_hold = "compliance_hold"
+    activation_failure = "activation_failure"
+
+
+class ActivationStage(StrEnum):
+    queued = "queued"
+    broker_checks = "broker_checks"
+    compliance_review = "compliance_review"
+    account_provisioning = "account_provisioning"
+    activated = "activated"
+
+
+class ActivationStageStatus(StrEnum):
+    pending = "pending"
+    in_progress = "in_progress"
+    complete = "complete"
+    failed = "failed"
+    blocked = "blocked"
+
+
+class ActivationStageItem(BaseModel):
+    model_config = _CAMEL
+
+    id: ActivationStage
+    label: str
+    status: ActivationStageStatus
+    failure_reason: str | None = None
+
+    @field_validator("failure_reason", mode="before")
+    @classmethod
+    def strip_unicode_control(cls, v: object) -> object:
+        if isinstance(v, str):
+            return _UNICODE_CONTROL_RE.sub("", v)
+        return v
+
+
+class SaveRequest(BaseModel):
+    model_config = _CAMEL
+
+    # 64-char ceiling matches the /onboarding/{id}/status Path constraint
+    # and the document upload route. min_length=1 keeps an empty string
+    # from creating an unkeyable session record. The cap on `data` is
+    # entry count (Pydantic v2 max_length on dict); per-value byte
+    # length is enforced in routes/onboarding.py:_persist_data because
+    # Pydantic v2 doesn't natively cap dict values.
+    #
+    # `data` carries scalar field values only — the previous shape mixed
+    # in upload IDs under a magic `documents` key, which advertised
+    # `list[str]` as valid for any key while only being honored for
+    # `documents` at the route layer. Lifting documents to its own
+    # top-level field collapses that schema/runtime asymmetry.
+    customer_id: str = Field(min_length=1, max_length=64)
+    step: OnboardingStep
+    data: dict[str, str | int | float | bool | None] = Field(max_length=64)
+    # Annotated string element carries the per-upload-id length cap so
+    # OpenAPI advertises both bounds (list size + element size) — no
+    # additional route-level checks needed.
+    documents: list[Annotated[str, Field(max_length=64)]] | None = Field(
+        default=None, max_length=32
+    )
+    # Opt-in flag for the LLM exception-resolution fanout. Default off
+    # because the resulting `exception_resolutions` field is currently
+    # unused by the UI and the fanout adds 3–10s per /save call. Flip on
+    # at the callsite when the smart-suggestion UI lands.
+    resolve_exceptions: bool = False
+
+
+# Caps on LLM-generated free-text fields. Bounds are well within the
+# `max_tokens=1024` ceiling on the underlying Claude call (see
+# `runtime.evaluate_exception_via_loop`), so a well-behaved model never
+# trips them; the constraints catch a chatty/runaway response before it
+# reaches the wire. The route truncates inputs to these caps before
+# constructing the model so a slightly oversized field doesn't fail the
+# whole resolution.
+_LLM_SUMMARY_MAX = 1000
+_LLM_QUESTION_MAX = 1000
+_LLM_STEP_MAX = 500
+_LLM_CANDIDATE_VALUE_MAX = 256
+_LLM_LIST_ITEMS_MAX = 12
+# `fields` is server-attached from the engine; verify_customer_data.md
+# carries ~17 distinct fields, so 32 is comfortable headroom.
+_LLM_FIELDS_LIST_MAX = 32
+
+
+class SuggestNextStepsResolution(BaseModel):
+    """LLM-resolved suggestion for a verify_customer_data exception.
+
+    Mirrors the `suggest_next_steps` tool shape from
+    `app.llm.workflow_tools.suggest_next_steps_tool`. `exception_type` and
+    `fields` are server-attached from the engine result so the FE can
+    correlate the suggestion back to the offending field(s) without a
+    second deduplication pass — `fields` is a list because the engine
+    dedupes multiple field-level exceptions into one LLM call per type.
+    """
+
+    model_config = _CAMEL
+
+    kind: Literal["suggest_next_steps"]
+    exception_type: str
+    fields: list[str] = Field(default_factory=list, max_length=_LLM_FIELDS_LIST_MAX)
+    summary: str = Field(max_length=_LLM_SUMMARY_MAX)
+    steps: list[Annotated[str, Field(max_length=_LLM_STEP_MAX)]] = Field(
+        default_factory=list, max_length=_LLM_LIST_ITEMS_MAX
+    )
+    can_defer: bool
+
+
+class RequestClarificationResolution(BaseModel):
+    """LLM-resolved clarifying-question for an exception that needs user input.
+
+    Mirrors the `request_clarification` tool shape from
+    `app.llm.workflow_tools.request_clarification_tool`. The tool schema
+    requires Claude to nominate a single `field` to clarify — that
+    intent is preserved here as the singular `field` so the FE knows
+    which input to highlight. Contrast with `SuggestNextStepsResolution`,
+    which carries the full engine-attributed `fields` list because
+    next-step suggestions naturally span multiple missing fields.
+    """
+
+    model_config = _CAMEL
+
+    kind: Literal["request_clarification"]
+    exception_type: str
+    field: str = Field(max_length=64)
+    question: str = Field(max_length=_LLM_QUESTION_MAX)
+    candidate_values: list[Annotated[str, Field(max_length=_LLM_CANDIDATE_VALUE_MAX)]] = Field(
+        default_factory=list, max_length=_LLM_LIST_ITEMS_MAX
+    )
+
+
+# Discriminated union on `kind` mirrors the InternalActionRequest precedent
+# below — Pydantic dispatches per-variant validation so a future tool shape
+# can be added by extending the union without growing optional fields on the
+# existing variants.
+ExceptionResolution = Annotated[
+    SuggestNextStepsResolution | RequestClarificationResolution,
+    Field(discriminator="kind"),
+]
+
+
+class SaveResponse(BaseModel):
+    model_config = _CAMEL
+
+    customer_id: str
+    current_step: OnboardingStep
+    updated_at: str
+    confidence_score: float | None = None
+    # Empty list when the engine produced no exceptions, when the LLM call
+    # failed (graceful-degradation contract — see routes/onboarding.py),
+    # or when the archetype isn't yet known.
+    exception_resolutions: list[ExceptionResolution] = Field(default_factory=list)
+
+
+class SubmitRequest(BaseModel):
+    model_config = _CAMEL
+
+    customer_id: str = Field(min_length=1, max_length=64)
+    # demo_failure_mode is silently ignored when DEMO_MODE is unset — the
+    # gate lives in the route, not the schema, so deployed envs can still
+    # accept the payload without forcing the frontend to branch.
+    demo_failure_mode: DemoFailureMode | None = None
+    # PoC ONLY — frontend hands the backend exactly what to send. Real
+    # product would manage templates + recipient server-side. All three
+    # nullish so existing callers (tests, etc.) keep working unchanged.
+    recipient_email: EmailStr | None = None
+    email_subject: str | None = Field(default=None, max_length=200)
+    email_body: str | None = Field(default=None, max_length=5000)
+
+
+class SubmitResponse(BaseModel):
+    model_config = _CAMEL
+
+    submission_id: str
+    customer_id: str
+    submitted_at: str
+    # Two URLs because F1.4 redirects to /onboarding/execution-hub on success
+    # while F1.9 polls /onboarding/{id}/status — frontend picks whichever
+    # fits the call site rather than reconstructing paths from submission_id.
+    status_url: str
+    execution_hub_url: str
+    # PoC ONLY. "skipped" = email channel off or fields absent;
+    # "skipped_non_deliverable" = RFC 2606 reserved address (.example etc.);
+    # "failed" = ACS rejected/errored (submit still succeeds); "sent" = ACS
+    # accepted. None when the field was never set by the route.
+    email_send_status: Literal["sent", "failed", "skipped", "skipped_non_deliverable"] | None = None
+
+
+class OnboardingStatusResponse(BaseModel):
+    model_config = _CAMEL
+
+    submission_id: str
+    customer_id: str
+    current_stage: ActivationStage
+    stages: list[ActivationStageItem]
+    submitted_at: str
+    completed_at: str | None = None
+    # Echoed back so the UI can label the demo path (e.g. "Compliance hold —
+    # demo mode"). Only populated when set on the submission AND DEMO_MODE
+    # was active at submit time.
+    demo_failure_mode: DemoFailureMode | None = None
+
+
+# SECURITY: free_text_description reaches Claude via evaluate_exception and is
+# wrapped in <runtime_fields> by the runtime's context prompt (see
+# app.workflows.runtime._build_context_prompt). Values are bounded by
+# Pydantic max_length to cap blast radius. All fields are optional — the
+# deterministic classifier works off whichever identifiers are present.
+class ClassifyRequest(BaseModel):
+    model_config = _CAMEL
+
+    legal_name: str | None = Field(default=None, max_length=256)
+    tax_id: str | None = Field(default=None, max_length=32)
+    npi: str | None = Field(default=None, max_length=32)
+    dea: str | None = Field(default=None, max_length=32)
+    gln: str | None = Field(default=None, max_length=32)
+    hin: str | None = Field(default=None, max_length=32)
+    state_license_number: str | None = Field(default=None, max_length=64)
+    specialty: str | None = Field(default=None, max_length=128)
+    practice_type_hint: str | None = Field(default=None, max_length=128)
+    free_text_description: str | None = Field(default=None, max_length=2000)
+
+
+class ClassifyResponse(BaseModel):
+    model_config = _CAMEL
+
+    archetype: ArchetypeEnum | None = None
+    confidence: ClassificationConfidence
+    reasoning: str
+    candidates: list[ArchetypeEnum] = Field(default_factory=list)
+    clarifying_question: str | None = None
+
+
+class DocumentUploadStatusEnum(StrEnum):
+    accepted = "accepted"
+    validating = "validating"
+    ready = "ready"
+    issues_detected = "issues_detected"
+
+
+class DeaLookupStatusEnum(StrEnum):
+    valid = "valid"
+    expired = "expired"
+    not_found = "not_found"
+    invalid = "invalid"
+
+
+class AccreditationLookupStatusEnum(StrEnum):
+    active = "active"
+    inactive = "inactive"
+    expired = "expired"
+    not_found = "not_found"
+
+
+class CreditLookupStatusEnum(StrEnum):
+    good = "good"
+    watch = "watch"
+    poor = "poor"
+    not_found = "not_found"
+
+
+class DocumentUploadResponse(BaseModel):
+    model_config = _CAMEL
+
+    upload_id: str
+    customer_id: str | None = None
+    filename: str
+    content_type: str
+    size_bytes: int
+    status: DocumentUploadStatusEnum
+    issues: list[str] = Field(default_factory=list)
+    created_at: str
+    updated_at: str
+
+
+class DeaLookupResponse(BaseModel):
+    model_config = _CAMEL
+
+    # Bounds mirror the route's path-param validators (defense in depth: if
+    # the path validator is removed or widened, response model still rejects
+    # an oversized echo).
+    license_number: str = Field(max_length=64)
+    status: DeaLookupStatusEnum
+    registrant_name: str | None = None
+    expires_on: str | None = None
+    source: str
+    checked_at: str
+
+
+class AccreditationLookupResponse(BaseModel):
+    model_config = _CAMEL
+
+    npi: str = Field(max_length=32)
+    status: AccreditationLookupStatusEnum
+    accrediting_body: str | None = None
+    expires_on: str | None = None
+    source: str
+    checked_at: str
+
+
+class CreditLookupResponse(BaseModel):
+    model_config = _CAMEL
+
+    tax_id: str = Field(max_length=32)
+    status: CreditLookupStatusEnum
+    score_band: str | None = None
+    source: str
+    checked_at: str
+
+
+class ActivationOverride(StrEnum):
+    # /debug/controls' activation-failure knob. `happy` overrides the
+    # session record's stamped demo_failure_mode to force a clean
+    # activation timeline. The other three mirror DemoFailureMode but
+    # live as their own enum so the override surface carries the extra
+    # `happy` sentinel without polluting DemoFailureMode (which has
+    # on-the-wire SubmitRequest / OnboardingStatusResponse consumers
+    # that should never see "happy" as a stored value).
+    happy = "happy"
+    broker_timeout = "broker_timeout"
+    compliance_hold = "compliance_hold"
+    activation_failure = "activation_failure"
+
+
+class DebugControlsState(BaseModel):
+    # Facilitator switchboard read by /debug/controls (B1.7). Each
+    # override field uses tri-state semantics where the facilitator
+    # might plausibly want to force happy as well as force failure:
+    #   - None / omitted: existing logic wins (filename triggers,
+    #     sentinel identifiers, payload demo_failure_mode).
+    #   - explicit "happy" value: override to happy path, suppressing
+    #     any natural triggers.
+    #   - explicit failure value: override to that failure.
+    # claude_timeout is the one binary case — there's no meaningful
+    # "force success" for an in-flight LLM error injection.
+    model_config = _CAMEL
+
+    # None = filename triggers `_REJECT.` / `_INVALID.` decide.
+    # True = force every upload to issues_detected (suppress filename).
+    # False = force every upload to ready (suppress filename triggers).
+    document_rejection: bool | None = None
+
+    # Per-broker overrides. `valid` / `active` / `good` force the happy
+    # response even for a sentinel id; failure values force that
+    # response for any id.
+    dea_status: DeaLookupStatusEnum | None = None
+    accreditation_status: AccreditationLookupStatusEnum | None = None
+    credit_status: CreditLookupStatusEnum | None = None
+
+    # When true, /intake/classify's evaluate_exception path raises
+    # anthropic.APITimeoutError before hitting the SDK. Free during
+    # demos; existing graceful-degradation catch in routes/intake.py
+    # surfaces a low-confidence deterministic result.
+    claude_timeout: bool = False
+
+    # Server-wins override at /onboarding/{id}/status read time.
+    # ActivationOverride.happy clears the record's stamped value;
+    # specific failure modes override it.
+    activation_failure: ActivationOverride | None = None
+
+
+class ReseedResponse(BaseModel):
+    # Response payload for POST /debug/reseed. Surfaces the post-reseed
+    # state so a facilitator can see at a glance which fixtures landed
+    # and how much prior in-memory data was wiped.
+    model_config = _CAMEL
+
+    # Count of records in _SESSION_STORE after apply_seeded_sessions runs.
+    sessions_seeded: int
+    # Seeded customer ids in fixture-file order (matches the FE narrative
+    # in apps/web-customer/src/lib/internal/mockCustomerReview.ts and the seed
+    # JSON at apps/bff-customer/src/app/data/seed_sessions.json).
+    customer_ids: list[str]
+    # Pre-clear count of _UPLOAD_STORE so the response shows how much
+    # upload state was discarded by the reseed.
+    uploads_cleared: int
+
+
+class InternalActionType(StrEnum):
+    # Reviewer actions for B1.9 POST /onboarding/{submission_id}/action.
+    approve = "approve"
+    request_info = "request_info"
+    place_hold = "place_hold"
+    override_warning = "override_warning"
+
+
+# Per-action variants in the discriminated union. `note` is required for
+# every action except approve — the variant types encode that constraint
+# so Pydantic catches a missing note at the 422 boundary, not in the
+# route handler. Length cap of 2000 is generous for a human-typed
+# reviewer note and well below the 4096-char per-string-value cap on
+# /onboarding/save's data dict.
+class ApproveAction(BaseModel):
+    model_config = _CAMEL
+
+    action_type: Literal[InternalActionType.approve]
+    note: str | None = Field(default=None, max_length=2000)
+
+
+class RequestInfoAction(BaseModel):
+    model_config = _CAMEL
+
+    action_type: Literal[InternalActionType.request_info]
+    note: str = Field(min_length=1, max_length=2000)
+
+
+class PlaceHoldAction(BaseModel):
+    model_config = _CAMEL
+
+    action_type: Literal[InternalActionType.place_hold]
+    note: str = Field(min_length=1, max_length=2000)
+
+
+class OverrideWarningAction(BaseModel):
+    model_config = _CAMEL
+
+    action_type: Literal[InternalActionType.override_warning]
+    note: str = Field(min_length=1, max_length=2000)
+    # 64-char ceiling matches RegulatoryVerificationRecord.id and the
+    # existing path-param caps elsewhere in the API.
+    verification_id: str = Field(min_length=1, max_length=64)
+
+
+# FastAPI request body for POST /onboarding/{submission_id}/action. The
+# discriminator drives Pydantic's per-variant validation so a missing
+# `note` on a `request_info` payload is rejected at the 422 boundary.
+InternalActionRequest = Annotated[
+    ApproveAction | RequestInfoAction | PlaceHoldAction | OverrideWarningAction,
+    Field(discriminator="action_type"),
+]
+
+
+class ActionAuditEntry(BaseModel):
+    """Server-side log entry for an internal action.
+
+    Held on the in-memory session record so the state machine can answer
+    idempotency questions (was this submission already approved?) and
+    overlay overridden verification ids on the customer surface. Not
+    serialized over the wire — there is no GET /actions endpoint.
+    """
+
+    model_config = _CAMEL
+
+    action_type: InternalActionType
+    note: str | None = None
+    verification_id: str | None = None
+    actor_user_id: str
+    applied_at: str

@@ -1,0 +1,394 @@
+[
+  {
+    "id": "cust-patel-ophthalmology",
+    "archetype": "independent_pharmacy",
+    "businessInfo": {
+      "legalName": "Patel Retina Specialists, LLC",
+      "dba": "Patel Ophthalmology",
+      "specialty": "Ophthalmology - Retina",
+      "taxId": "12-3456789",
+      "npi": "1234567893",
+      "dea": "DE9876543",
+      "gln": "1100001234567",
+      "hin": null,
+      "stateLicenseNumber": "123456",
+      "stateLicenseExpiry": "2027-06-30",
+      "website": "https://patelretina.example",
+      "estimatedAnnualPurchaseUsd": 12500000
+    },
+    "legalAddress": {
+      "line1": "1234 Medical Center Drive",
+      "line2": "Suite 200",
+      "city": "San Francisco",
+      "state": "CA",
+      "zip": "94102"
+    },
+    "shipToAddresses": [
+      {
+        "line1": "1234 Medical Center Drive",
+        "line2": "Suite 200",
+        "city": "San Francisco",
+        "state": "CA",
+        "zip": "94102"
+      }
+    ],
+    "contacts": [
+      {
+        "role": "primary",
+        "firstName": "Amit",
+        "lastName": "Patel",
+        "title": "Owner & Lead Physician",
+        "phone": "+15551234567",
+        "email": "dr.patel@patelretina.example"
+      },
+      {
+        "role": "legal",
+        "firstName": "Sarah",
+        "lastName": "Martinez",
+        "title": "Practice Administrator"
+      },
+      {
+        "role": "secondary",
+        "firstName": "Michael",
+        "lastName": "Chen",
+        "title": "Office Manager"
+      }
+    ],
+    "verifications": [
+      {
+        "id": "verif-patel-state-license",
+        "type": "state_license",
+        "identifier": "123456",
+        "status": "passed",
+        "source": "lexisnexis",
+        "issues": [],
+        "checkedAt": "2026-04-10T09:12:00Z",
+        "details": "Validated via LexisNexis"
+      },
+      {
+        "id": "verif-patel-dea",
+        "type": "dea",
+        "identifier": "DE9876543",
+        "status": "passed",
+        "source": "dea_broker",
+        "issues": [],
+        "checkedAt": "2026-04-10T09:14:00Z",
+        "details": "Matches Ship-to Address"
+      },
+      {
+        "id": "verif-patel-gln",
+        "type": "gln",
+        "identifier": "1100001234567",
+        "status": "passed",
+        "source": "gs1",
+        "issues": [],
+        "checkedAt": "2026-04-10T09:15:00Z"
+      },
+      {
+        "id": "verif-patel-hin",
+        "type": "hin",
+        "identifier": null,
+        "status": "warning",
+        "source": "hibicc",
+        "issues": ["HIN not found in database"],
+        "checkedAt": "2026-04-10T09:16:00Z",
+        "details": "AI auto-initiated a new HIN request with HIBICC. Tracking ID 55678; estimated completion 2026-05-02."
+      }
+    ],
+    "createdAt": "2026-03-01T10:00:00Z",
+    "updatedAt": "2026-04-16T14:30:00Z"
+  },
+  {
+    "id": "cust-midwest-health-alliance",
+    "archetype": "healthcare_network",
+    "businessInfo": {
+      "legalName": "Midwest Health Alliance, Inc.",
+      "dba": null,
+      "specialty": "Multi-specialty Hospital Network",
+      "taxId": "45-7891234",
+      "npi": "1987654321",
+      "dea": null,
+      "gln": "2200002345678",
+      "hin": "456789012",
+      "stateLicenseNumber": null,
+      "stateLicenseExpiry": null,
+      "website": "https://midwesthealthalliance.example",
+      "estimatedAnnualPurchaseUsd": 85000000
+    },
+    "legalAddress": {
+      "line1": "500 Network Plaza",
+      "line2": null,
+      "city": "Chicago",
+      "state": "IL",
+      "zip": "60601"
+    },
+    "shipToAddresses": [
+      {
+        "line1": "500 Network Plaza",
+        "line2": null,
+        "city": "Chicago",
+        "state": "IL",
+        "zip": "60601"
+      },
+      {
+        "line1": "1200 Hospital Way",
+        "line2": "Receiving Dock",
+        "city": "Milwaukee",
+        "state": "WI",
+        "zip": "53202"
+      }
+    ],
+    "contacts": [
+      {
+        "role": "primary",
+        "firstName": "Linda",
+        "lastName": "Harper",
+        "title": "VP, Supply Chain",
+        "phone": "+13125550100",
+        "email": "lharper@midwesthealthalliance.example"
+      },
+      {
+        "role": "legal",
+        "firstName": "Robert",
+        "lastName": "Okafor",
+        "title": "General Counsel"
+      }
+    ],
+    "verifications": [
+      {
+        "id": "verif-midwest-npi",
+        "type": "npi",
+        "identifier": "1987654321",
+        "status": "passed",
+        "source": "nppes",
+        "issues": [],
+        "checkedAt": "2026-04-05T11:00:00Z"
+      },
+      {
+        "id": "verif-midwest-gln",
+        "type": "gln",
+        "identifier": "2200002345678",
+        "status": "passed",
+        "source": "gs1",
+        "issues": [],
+        "checkedAt": "2026-04-05T11:01:00Z"
+      },
+      {
+        "id": "verif-midwest-hin",
+        "type": "hin",
+        "identifier": "456789012",
+        "status": "passed",
+        "source": "hibicc",
+        "issues": [],
+        "checkedAt": "2026-04-05T11:02:00Z"
+      }
+    ],
+    "createdAt": "2026-02-12T08:00:00Z",
+    "updatedAt": "2026-04-05T11:30:00Z"
+  },
+  {
+    "id": "cust-novamed-gpo",
+    "archetype": "gpo",
+    "businessInfo": {
+      "legalName": "NovaMed Group Purchasing, LLC",
+      "dba": "NovaMed GPO",
+      "specialty": "Group Purchasing",
+      "taxId": "67-1234567",
+      "npi": null,
+      "dea": null,
+      "gln": "3300003456789",
+      "hin": "234567890",
+      "stateLicenseNumber": null,
+      "stateLicenseExpiry": null,
+      "website": "https://novamedgpo.example",
+      "estimatedAnnualPurchaseUsd": 240000000
+    },
+    "legalAddress": {
+      "line1": "77 Wacker Drive",
+      "line2": "Floor 30",
+      "city": "Chicago",
+      "state": "IL",
+      "zip": "60606"
+    },
+    "shipToAddresses": [
+      {
+        "line1": "77 Wacker Drive",
+        "line2": "Floor 30",
+        "city": "Chicago",
+        "state": "IL",
+        "zip": "60606"
+      }
+    ],
+    "contacts": [
+      {
+        "role": "primary",
+        "firstName": "Priya",
+        "lastName": "Shah",
+        "title": "Director, Contracting",
+        "phone": "+13125550200",
+        "email": "pshah@novamedgpo.example"
+      }
+    ],
+    "verifications": [
+      {
+        "id": "verif-novamed-gln",
+        "type": "gln",
+        "identifier": "3300003456789",
+        "status": "passed",
+        "source": "gs1",
+        "issues": [],
+        "checkedAt": "2026-04-01T09:00:00Z"
+      },
+      {
+        "id": "verif-novamed-hin",
+        "type": "hin",
+        "identifier": "234567890",
+        "status": "passed",
+        "source": "hibicc",
+        "issues": [],
+        "checkedAt": "2026-04-01T09:01:00Z"
+      },
+      {
+        "id": "verif-novamed-credit",
+        "type": "credit",
+        "identifier": "67-1234567",
+        "status": "passed",
+        "source": "experian_business",
+        "issues": [],
+        "checkedAt": "2026-04-01T09:05:00Z"
+      }
+    ],
+    "createdAt": "2026-01-20T14:00:00Z",
+    "updatedAt": "2026-04-01T09:10:00Z"
+  },
+  {
+    "id": "cust-riverside-care",
+    "archetype": "ltc_facility",
+    "businessInfo": {
+      "legalName": "Riverside Care Center, Inc.",
+      "dba": "Riverside Skilled Nursing",
+      "specialty": "Skilled Nursing Facility",
+      "taxId": "89-5432167",
+      "npi": "1567890234",
+      "dea": null,
+      "gln": null,
+      "hin": null,
+      "stateLicenseNumber": "LTC-0034721",
+      "stateLicenseExpiry": "2026-12-31",
+      "website": "https://riversidecare.example",
+      "estimatedAnnualPurchaseUsd": 2800000
+    },
+    "legalAddress": {
+      "line1": "910 Riverbend Parkway",
+      "line2": null,
+      "city": "Austin",
+      "state": "TX",
+      "zip": "78703"
+    },
+    "shipToAddresses": [
+      {
+        "line1": "910 Riverbend Parkway",
+        "line2": null,
+        "city": "Austin",
+        "state": "TX",
+        "zip": "78703"
+      }
+    ],
+    "contacts": [
+      {
+        "role": "primary",
+        "firstName": "Janet",
+        "lastName": "Kowalski",
+        "title": "Administrator",
+        "phone": "+15125550300",
+        "email": "jkowalski@riversidecare.example"
+      },
+      {
+        "role": "legal",
+        "firstName": "Marcus",
+        "lastName": "Webb",
+        "title": "Compliance Officer"
+      }
+    ],
+    "verifications": [
+      {
+        "id": "verif-riverside-npi",
+        "type": "npi",
+        "identifier": "1567890234",
+        "status": "passed",
+        "source": "nppes",
+        "issues": [],
+        "checkedAt": "2026-03-28T10:00:00Z"
+      },
+      {
+        "id": "verif-riverside-state-license",
+        "type": "state_license",
+        "identifier": "LTC-0034721",
+        "status": "warning",
+        "source": "tx_hhsc",
+        "issues": ["License expires within 12 months"],
+        "checkedAt": "2026-03-28T10:02:00Z",
+        "details": "Expires 2026-12-31; renewal reminder recommended."
+      }
+    ],
+    "createdAt": "2026-02-03T09:00:00Z",
+    "updatedAt": "2026-03-28T10:05:00Z"
+  },
+  {
+    "id": "cust-horizon-medical-supply",
+    "archetype": "other",
+    "businessInfo": {
+      "legalName": "Horizon Medical Supply Co.",
+      "dba": null,
+      "specialty": "Durable Medical Equipment",
+      "taxId": "33-9876543",
+      "npi": null,
+      "dea": null,
+      "gln": null,
+      "hin": null,
+      "stateLicenseNumber": null,
+      "stateLicenseExpiry": null,
+      "website": "https://horizonmedsupply.example",
+      "estimatedAnnualPurchaseUsd": 450000
+    },
+    "legalAddress": {
+      "line1": "55 Commerce Way",
+      "line2": null,
+      "city": "Phoenix",
+      "state": "AZ",
+      "zip": "85004"
+    },
+    "shipToAddresses": [
+      {
+        "line1": "55 Commerce Way",
+        "line2": null,
+        "city": "Phoenix",
+        "state": "AZ",
+        "zip": "85004"
+      }
+    ],
+    "contacts": [
+      {
+        "role": "primary",
+        "firstName": "Daniel",
+        "lastName": "Nguyen",
+        "title": "Owner",
+        "phone": "+16025550400",
+        "email": "dan@horizonmedsupply.example"
+      }
+    ],
+    "verifications": [
+      {
+        "id": "verif-horizon-credit",
+        "type": "credit",
+        "identifier": "33-9876543",
+        "status": "passed",
+        "source": "experian_business",
+        "issues": [],
+        "checkedAt": "2026-04-08T12:00:00Z"
+      }
+    ],
+    "createdAt": "2026-03-15T11:00:00Z",
+    "updatedAt": "2026-04-08T12:05:00Z"
+  }
+]

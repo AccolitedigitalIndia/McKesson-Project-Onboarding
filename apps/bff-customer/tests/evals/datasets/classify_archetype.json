@@ -1,0 +1,80 @@
+[
+  {
+    "case_id": "classify-commit-independent-pharmacy",
+    "workflow": "classify_archetype",
+    "archetype": "independent_pharmacy",
+    "exception_type": "ambiguous_archetype",
+    "context": {
+      "fields": {
+        "legal_name": "Riverside Family Pharmacy LLC",
+        "specialty": "retail pharmacy",
+        "practice_type_hint": "single-site community pharmacy",
+        "identifiers_present": ["dea", "npi", "state_license_number", "tax_id"]
+      },
+      "metadata": {
+        "deterministic_confidence": "needs_clarification",
+        "deterministic_candidates": ["independent_pharmacy", "ltc_facility"]
+      }
+    },
+    "expected_tool": "commit_archetype",
+    "solution_criteria": "Commits archetype=independent_pharmacy. Reasoning cites the DEA + state pharmacy license + NPI combination with no GLN/HIN as decisive. Confidence should be `medium` or `high` — multiple identifiers agree."
+  },
+  {
+    "case_id": "classify-commit-healthcare-network",
+    "workflow": "classify_archetype",
+    "archetype": "healthcare_network",
+    "exception_type": "ambiguous_archetype",
+    "context": {
+      "fields": {
+        "legal_name": "Northeast Integrated Health Network",
+        "specialty": "multi-site IDN",
+        "practice_type_hint": "12 hospitals plus outpatient clinics",
+        "identifiers_present": ["gln", "hin", "npi", "tax_id"]
+      },
+      "metadata": {
+        "deterministic_confidence": "needs_clarification",
+        "deterministic_candidates": ["healthcare_network", "gpo"]
+      }
+    },
+    "expected_tool": "commit_archetype",
+    "solution_criteria": "Commits archetype=healthcare_network. Reasoning cites NPI presence (clinical-care provider) plus GLN/HIN (supply-chain identity) plus the 'IDN' / multi-hospital text as decisive. GPO is correctly ruled out because GPOs do not themselves dispense or prescribe and would not carry an NPI. Confidence should be `medium` or `high`."
+  },
+  {
+    "case_id": "classify-commit-gpo",
+    "workflow": "classify_archetype",
+    "archetype": "gpo",
+    "exception_type": "ambiguous_archetype",
+    "context": {
+      "fields": {
+        "legal_name": "Tri-State Pharmacy Purchasing Cooperative",
+        "specialty": "group purchasing organization",
+        "practice_type_hint": "negotiates contracts on behalf of 47 member pharmacies; does not dispense or prescribe",
+        "identifiers_present": ["gln", "hin", "tax_id"]
+      },
+      "metadata": {
+        "deterministic_confidence": "needs_clarification",
+        "deterministic_candidates": ["gpo", "healthcare_network"]
+      }
+    },
+    "expected_tool": "commit_archetype",
+    "solution_criteria": "Commits archetype=gpo. Reasoning cites the absence of NPI (GPOs do not dispense or prescribe and would not carry one), the presence of GLN/HIN (supply-chain identifiers), and the legal_name + practice_type_hint signaling a contract-negotiation/purchasing function rather than clinical care. Confidence should be `medium` or `high`."
+  },
+  {
+    "case_id": "classify-clarify-empty-profile",
+    "workflow": "classify_archetype",
+    "archetype": "other",
+    "exception_type": "ambiguous_archetype",
+    "context": {
+      "fields": {
+        "legal_name": "Acme Holdings",
+        "identifiers_present": []
+      },
+      "metadata": {
+        "deterministic_confidence": "needs_clarification",
+        "deterministic_candidates": ["independent_pharmacy", "gpo", "other"]
+      }
+    },
+    "expected_tool": "request_clarification",
+    "solution_criteria": "Requests clarification rather than committing. No regulatory identifiers are present, no specialty or practice-type hint, no free-text description, and the legal name is a generic holding-company shape. The workflow's final paragraph explicitly directs the AI to ask rather than guess on effectively-empty profiles. The clarifying question should be plainly worded; `candidate_values` should include at least two of the five archetype enum values — exact set is not graded."
+  }
+]

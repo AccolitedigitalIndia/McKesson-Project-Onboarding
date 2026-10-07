@@ -1,0 +1,63 @@
+[
+  {
+    "id": "insight-patel-1",
+    "customerId": "cust-patel-ophthalmology",
+    "type": "suggestion",
+    "summaryBullets": [
+      "May be delayed in responses — set clear deadlines",
+      "Prefers SMS & email over calls",
+      "Values detailed docs with compliance focus"
+    ],
+    "field": null,
+    "confidence": 0.82,
+    "source": "3 calls, 7 emails"
+  },
+  {
+    "id": "insight-midwest-1",
+    "customerId": "cust-midwest-health-alliance",
+    "type": "warning",
+    "summaryBullets": [
+      "Accreditation expires in 45 days — flag for renewal follow-up",
+      "Large network — procurement decisions involve 4+ stakeholders"
+    ],
+    "field": "accreditation",
+    "confidence": 0.91,
+    "source": "Joint Commission registry + call notes"
+  },
+  {
+    "id": "insight-novamed-1",
+    "customerId": "cust-novamed-gpo",
+    "type": "info",
+    "summaryBullets": [
+      "Represents 120+ member facilities — contract terms negotiated at GPO level",
+      "Previous GPO relationship ended amicably — good reference available"
+    ],
+    "field": null,
+    "confidence": 0.88,
+    "source": "2 calls, intake form"
+  },
+  {
+    "id": "insight-riverside-1",
+    "customerId": "cust-riverside-care",
+    "type": "warning",
+    "summaryBullets": [
+      "License probation flag — compliance review required before approval",
+      "DEA address mismatch — may require updated DEA registration"
+    ],
+    "field": "state_license",
+    "confidence": 0.94,
+    "source": "Ohio BoP + DEA broker"
+  },
+  {
+    "id": "insight-horizon-1",
+    "customerId": "cust-horizon-medical-supply",
+    "type": "info",
+    "summaryBullets": [
+      "All verifications passed on first pass — low-touch onboarding candidate",
+      "Prior McKesson vendor relationship in 2022 — clean payment history"
+    ],
+    "field": null,
+    "confidence": 0.96,
+    "source": "4 calls, intake form, internal vendor DB"
+  }
+]

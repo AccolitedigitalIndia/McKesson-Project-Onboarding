@@ -1,0 +1,9 @@
+{
+  "name": "@lasso/codegen",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "devDependencies": {
+    "tsx": "^4.19.0"
+  }
+}

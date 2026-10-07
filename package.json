@@ -1,0 +1,38 @@
+{
+  "name": "mckesson",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.8.0",
+  "scripts": {
+    "preinstall": "npx only-allow pnpm",
+    "dev": "turbo run dev",
+    "build": "turbo run build",
+    "lint": "turbo run lint",
+    "lint:python": "ruff check apps/bff-customer apps/bff-internal packages/python/schemas",
+    "lint:all": "pnpm lint && pnpm lint:python",
+    "typecheck": "turbo run typecheck",
+    "typecheck:python": "mypy apps/bff-customer/src packages/python/schemas/src --explicit-package-bases",
+    "typecheck:all": "pnpm typecheck && pnpm typecheck:python",
+    "test": "turbo run test",
+    "test:evals": "pnpm --filter @mckesson/bff-customer test:evals",
+    "check": "turbo run lint typecheck test",
+    "check:changed": "turbo run lint typecheck test --filter='...[HEAD~1]'",
+    "format": "prettier --write '**/*.{ts,tsx,js,jsx,json,yaml,md}'",
+    "winit": "pnpm install && pnpm winit:validate && pnpm winit:build && pnpm winit:python",
+    "winit:validate": "node scripts/winit-validate.js",
+    "winit:build": "turbo run build",
+    "winit:python": "node scripts/winit-python.js"
+  },
+  "devDependencies": {
+    "turbo": "^2.5.0",
+    "prettier": "^3.5.0",
+    "prettier-plugin-tailwindcss": "^0.6.0",
+    "typescript": "^5.7.0",
+    "tsx": "^4.19.0",
+    "eslint": "^9.0.0",
+    "@eslint/js": "^9.0.0",
+    "globals": "^15.0.0",
+    "typescript-eslint": "^8.0.0"
+  }
+}

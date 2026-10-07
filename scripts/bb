@@ -1,0 +1,573 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# --- Load .env if present (next to this script) ---
+_script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [[ -f "${_script_dir}/.env" ]]; then
+  source "${_script_dir}/.env"
+fi
+
+# --- Configuration (override via env vars or .env) ---
+BB_OP_REF="${BB_OP_REF:-op://Private/ygyo7feyapwblbgp4dj43mabhe/API key}"
+BB_USER="${BB_USER:-chris.strahorn@bounteous.com}"
+BB_API="https://api.bitbucket.org/2.0"
+BB_DEFAULT_DEST="${BB_DEFAULT_DEST:-develop}"
+
+# --- Preflight ---
+for _cmd in jq curl git; do
+  command -v "$_cmd" >/dev/null 2>&1 || { echo "error: ${_cmd} is required but not found in PATH" >&2; exit 1; }
+done
+if [[ -z "${BB_TOKEN:-}" ]] && ! command -v op >/dev/null 2>&1; then
+  echo "error: either BB_TOKEN must be set (via .env or env) or 'op' (1Password CLI) must be in PATH" >&2; exit 1
+fi
+
+# --- Helpers ---
+_token=""
+get_token() {
+  if [[ -z "$_token" ]]; then
+    if [[ -n "${BB_TOKEN:-}" ]]; then
+      _token="$BB_TOKEN"
+    else
+      _token="$(op read "$BB_OP_REF")" || { echo "error: failed to read API token from 1Password" >&2; exit 1; }
+    fi
+  fi
+  printf '%s' "$_token"
+}
+
+detect_repo() {
+  local url=""
+  # Try 'bitbucket' remote first, then 'origin'
+  for _remote in bitbucket origin; do
+    url="$(git remote get-url "$_remote" 2>/dev/null)" || continue
+    if [[ "$url" =~ bitbucket\.org[:/]([^/]+)/([^/]+)$ ]]; then
+      BB_WORKSPACE="${BASH_REMATCH[1]}"
+      BB_REPO="${BASH_REMATCH[2]%.git}"
+      return 0
+    fi
+  done
+  echo "error: no Bitbucket remote found (checked 'bitbucket' and 'origin')" >&2; exit 1
+}
+
+current_branch() {
+  git rev-parse --abbrev-ref HEAD
+}
+
+bb_curl() {
+  local token
+  token="$(get_token)"
+  curl -sf -u "${BB_USER}:${token}" "$@"
+}
+
+bb_curl_raw() {
+  local token
+  token="$(get_token)"
+  curl -s -u "${BB_USER}:${token}" "$@"
+}
+
+find_pr_for_branch() {
+  local branch="$1"
+  local encoded_branch
+  encoded_branch="$(printf '%s' "$branch" | jq -sRr @uri)"
+  detect_repo
+  local resp
+  resp="$(bb_curl "${BB_API}/repositories/${BB_WORKSPACE}/${BB_REPO}/pullrequests?q=source.branch.name=%22${encoded_branch}%22+AND+state=%22OPEN%22" 2>/dev/null)" || { echo "error: API request failed" >&2; exit 1; }
+  local pr_id
+  pr_id="$(echo "$resp" | jq -r '.values[0].id // empty')"
+  if [[ -z "$pr_id" ]]; then
+    echo "error: no open PR found for branch '$branch'" >&2; exit 1
+  fi
+  printf '%s' "$pr_id"
+}
+
+# --- Usage ---
+usage() {
+  cat <<'EOF'
+bb - lightweight Bitbucket Cloud CLI for pull request operations
+
+Usage: bb <command> [options]
+
+Commands:
+  pr create    Create a PR from the current branch
+  pr list      List pull requests
+  pr view      View a pull request
+  pr comment   Comment on a pull request
+  pr comments  List comments on a pull request
+  pr merge     Merge a pull request
+  pr decline   Decline (close) a pull request
+
+Run 'bb <command> --help' for details.
+EOF
+}
+
+usage_pr() {
+  case "${1:-}" in
+    create) cat <<'EOF'
+Usage: bb pr create [-t TITLE] [-b BODY] [-d DEST]
+  -t, --title   PR title (prompted if omitted)
+  -b, --body    Description (pass '-b -' to read stdin)
+  -d, --dest    Destination branch (default: develop)
+EOF
+    ;;
+    list) cat <<'EOF'
+Usage: bb pr list [--state open|merged|declined]
+  --state   Filter by state (default: open)
+EOF
+    ;;
+    view) cat <<'EOF'
+Usage: bb pr view [PR_NUMBER]
+  Shows PR details. Omit number to use current branch.
+EOF
+    ;;
+    merge) cat <<'EOF'
+Usage: bb pr merge [PR_NUMBER] [--strategy merge|squash|rebase]
+  --strategy   Merge strategy (default: merge). Omit number to use current branch.
+EOF
+    ;;
+    comment) cat <<'EOF'
+Usage: bb pr comment [PR_NUMBER] -b BODY [--file PATH --line N]
+  -b, --body    Comment text (pass '-b -' to read stdin)
+  --file        File path for inline comment
+  --line        Line number for inline comment (requires --file)
+  Omit PR_NUMBER to use current branch.
+EOF
+    ;;
+    comments) cat <<'EOF'
+Usage: bb pr comments [PR_NUMBER] [--unresolved] [--author NAME] [--json]
+  --unresolved  Show only threads whose top-level comment is unresolved
+  --author      Show only threads that include a comment by this Bitbucket
+                display name. Matches the user's `display_name` exactly
+                (case-sensitive); quote multi-word names, e.g.
+                --author "Ada Lovelace"
+  --json        Emit threads as a JSON array (machine-readable; intended for
+                AI/scripting consumers — see schema in the function docstring)
+  Omit PR_NUMBER to use current branch.
+EOF
+    ;;
+    decline) cat <<'EOF'
+Usage: bb pr decline [PR_NUMBER]
+  Decline (close without merging) a pull request. Omit number to use current branch.
+EOF
+    ;;
+  esac
+}
+
+# --- Subcommands ---
+cmd_pr_create() {
+  local title="" body="" dest="$BB_DEFAULT_DEST"
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      -t|--title) title="$2"; shift 2 ;;
+      -b|--body)
+        if [[ "$2" == "-" ]]; then body="$(cat)"; else body="$2"; fi
+        shift 2 ;;
+      -d|--dest) dest="$2"; shift 2 ;;
+      -h|--help) usage_pr create; exit 0 ;;
+      *) echo "error: unknown option: $1" >&2; usage_pr create >&2; exit 1 ;;
+    esac
+  done
+
+  if [[ -z "$title" ]]; then
+    printf "PR title: " >&2
+    read -r title
+    [[ -z "$title" ]] && { echo "error: title is required" >&2; exit 1; }
+  fi
+
+  detect_repo
+  local src
+  src="$(current_branch)"
+
+  local payload
+  payload="$(jq -n \
+    --arg title "$title" \
+    --arg body "$body" \
+    --arg src "$src" \
+    --arg dest "$dest" \
+    '{
+      title: $title,
+      description: $body,
+      source: { branch: { name: $src } },
+      destination: { branch: { name: $dest } },
+      close_source_branch: true
+    }')"
+
+  local resp http_code
+  resp="$(bb_curl_raw -w "\n%{http_code}" -X POST \
+    -H "Content-Type: application/json" \
+    -d "$payload" \
+    "${BB_API}/repositories/${BB_WORKSPACE}/${BB_REPO}/pullrequests")"
+  http_code="$(echo "$resp" | tail -1)"
+  resp="$(echo "$resp" | sed '$d')"
+
+  if [[ "$http_code" =~ ^2 ]]; then
+    local url
+    url="$(echo "$resp" | jq -r '.links.html.href')"
+    echo "$url"
+  else
+    echo "error: failed to create PR (HTTP ${http_code})" >&2
+    echo "$resp" | jq -r '.error.message // .error // .' >&2
+    exit 1
+  fi
+}
+
+cmd_pr_list() {
+  local state="OPEN"
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --state)
+        local val; val="$(echo "$2" | tr '[:upper:]' '[:lower:]')"
+        case "$val" in
+          open) state="OPEN" ;; merged) state="MERGED" ;; declined) state="DECLINED" ;;
+          *) echo "error: invalid state: $2 (use open, merged, declined)" >&2; exit 1 ;;
+        esac
+        shift 2 ;;
+      -h|--help) usage_pr list; exit 0 ;;
+      *) echo "error: unknown option: $1" >&2; usage_pr list >&2; exit 1 ;;
+    esac
+  done
+
+  detect_repo
+  local resp
+  resp="$(bb_curl "${BB_API}/repositories/${BB_WORKSPACE}/${BB_REPO}/pullrequests?state=${state}&pagelen=50")" \
+    || { echo "error: API request failed" >&2; exit 1; }
+
+  local count
+  count="$(echo "$resp" | jq '.values | length')"
+  if [[ "$count" -eq 0 ]]; then
+    echo "No pull requests match the filter."
+    return 0
+  fi
+
+  printf "%-6s %-50s %-25s %-20s %s\n" "ID" "TITLE" "BRANCH" "AUTHOR" "STATE"
+  echo "$resp" | jq -r '.values[] | [
+    (.id | tostring),
+    (.title | if length > 48 then .[:48] + ".." else . end),
+    (.source.branch.name | if length > 23 then .[:23] + ".." else . end),
+    (.author.display_name | if length > 18 then .[:18] + ".." else . end),
+    .state
+  ] | @tsv' | while IFS=$'\t' read -r id title branch author st; do
+    printf "%-6s %-50s %-25s %-20s %s\n" "$id" "$title" "$branch" "$author" "$st"
+  done
+}
+
+cmd_pr_view() {
+  local pr_id=""
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      -h|--help) usage_pr view; exit 0 ;;
+      [0-9]*) pr_id="$1"; shift ;;
+      *) echo "error: unknown option: $1" >&2; usage_pr view >&2; exit 1 ;;
+    esac
+  done
+
+  detect_repo
+
+  if [[ -z "$pr_id" ]]; then
+    pr_id="$(find_pr_for_branch "$(current_branch)")"
+  fi
+
+  local resp
+  resp="$(bb_curl "${BB_API}/repositories/${BB_WORKSPACE}/${BB_REPO}/pullrequests/${pr_id}")" \
+    || { echo "error: could not fetch PR #${pr_id}" >&2; exit 1; }
+
+  echo "$resp" | jq -r '"#\(.id): \(.title)\nState:  \(.state)\nBranch: \(.source.branch.name) -> \(.destination.branch.name)\nAuthor: \(.author.display_name)\nURL:    \(.links.html.href)\n\n\(.description // "No description")"'
+}
+
+cmd_pr_comment() {
+  local pr_id="" body="" file="" line=""
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      -b|--body)
+        if [[ "$2" == "-" ]]; then body="$(cat)"; else body="$2"; fi
+        shift 2 ;;
+      --file) file="$2"; shift 2 ;;
+      --line) line="$2"; shift 2 ;;
+      -h|--help) usage_pr comment; exit 0 ;;
+      [0-9]*) pr_id="$1"; shift ;;
+      *) echo "error: unknown option: $1" >&2; usage_pr comment >&2; exit 1 ;;
+    esac
+  done
+
+  [[ -z "$body" ]] && { echo "error: -b/--body is required" >&2; usage_pr comment >&2; exit 1; }
+
+  if [[ -n "$line" && -z "$file" ]]; then
+    echo "error: --line requires --file" >&2; exit 1
+  fi
+
+  detect_repo
+
+  if [[ -z "$pr_id" ]]; then
+    pr_id="$(find_pr_for_branch "$(current_branch)")"
+  fi
+
+  local payload
+  if [[ -n "$file" && -n "$line" ]]; then
+    payload="$(jq -n \
+      --arg body "$body" \
+      --arg path "$file" \
+      --argjson to "$line" \
+      '{content: {raw: $body}, inline: {path: $path, to: $to}}')"
+  elif [[ -n "$file" ]]; then
+    payload="$(jq -n \
+      --arg body "$body" \
+      --arg path "$file" \
+      '{content: {raw: $body}, inline: {path: $path}}')"
+  else
+    payload="$(jq -n --arg body "$body" '{content: {raw: $body}}')"
+  fi
+
+  local resp http_code
+  resp="$(bb_curl_raw -w "\n%{http_code}" -X POST \
+    -H "Content-Type: application/json" \
+    -d "$payload" \
+    "${BB_API}/repositories/${BB_WORKSPACE}/${BB_REPO}/pullrequests/${pr_id}/comments")"
+  http_code="$(echo "$resp" | tail -1)"
+  resp="$(echo "$resp" | sed '$d')"
+
+  if [[ "$http_code" =~ ^2 ]]; then
+    local comment_id
+    comment_id="$(echo "$resp" | jq -r '.id')"
+    if [[ -n "$file" && -n "$line" ]]; then
+      echo "Comment #${comment_id} posted on ${file}:${line} (PR #${pr_id})"
+    elif [[ -n "$file" ]]; then
+      echo "Comment #${comment_id} posted on ${file} (PR #${pr_id})"
+    else
+      echo "Comment #${comment_id} posted on PR #${pr_id}"
+    fi
+  else
+    echo "error: failed to post comment (HTTP ${http_code})" >&2
+    echo "$resp" | jq -r '.error.message // .error // .' >&2
+    exit 1
+  fi
+}
+
+cmd_pr_comments() {
+  # JSON output schema (--json):
+  #   [{ root_id, resolved, resolved_by, resolved_at, url,
+  #      file: { path, line, side: "new"|"old", outdated } | null,
+  #      comments: [{ id, parent_id, author, created_at, updated_at, body }] }]
+  # `file` is null for general (non-inline) PR comments.
+  local pr_id="" filter_author="" only_unresolved="false" output_json="false"
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --unresolved) only_unresolved="true"; shift ;;
+      --author) filter_author="$2"; shift 2 ;;
+      --json) output_json="true"; shift ;;
+      -h|--help) usage_pr comments; exit 0 ;;
+      [0-9]*) pr_id="$1"; shift ;;
+      *) echo "error: unknown option: $1" >&2; usage_pr comments >&2; exit 1 ;;
+    esac
+  done
+
+  detect_repo
+
+  if [[ -z "$pr_id" ]]; then
+    pr_id="$(find_pr_for_branch "$(current_branch)")"
+  fi
+
+  # Walk all pages of comments. `fields=+values.resolution.*` (URL-encoded
+  # `+` as `%2B`) is required because the default list endpoint truncates
+  # `resolution` to `{}`. This is an undocumented Bitbucket Cloud REST v2
+  # field-expansion behavior — there is no published spec, only mentions in
+  # support forum threads and the partial response docs. If resolution
+  # detection silently breaks, suspect Bitbucket changed this here first.
+  local all_values="[]"
+  local url="${BB_API}/repositories/${BB_WORKSPACE}/${BB_REPO}/pullrequests/${pr_id}/comments?pagelen=100&fields=%2Bvalues.resolution.*"
+  while [[ -n "$url" && "$url" != "null" ]]; do
+    local page
+    page="$(bb_curl "$url")" || { echo "error: failed to fetch comments for PR #${pr_id}" >&2; exit 1; }
+    # Tolerate missing/null .values (e.g., an unexpected response shape);
+    # --argjson would crash on null with a cryptic type error otherwise.
+    all_values="$(echo "$page" | jq --argjson a "$all_values" '$a + (.values // [])')"
+    url="$(echo "$page" | jq -r '.next // ""')"
+  done
+
+  # Build enriched threads. Bitbucket's reply chain can nest, so walk parent
+  # links up to a root (parent == null) and stamp every comment with its
+  # thread-root id. Resolution metadata, the HTML link, and inline anchor
+  # info all live on the root.
+  local threads
+  threads="$(echo "$all_values" | jq \
+    --argjson unresolved "$only_unresolved" \
+    --arg author "$filter_author" '
+      map(select(.deleted != true)) as $cs
+      | ($cs | map({key: (.id | tostring), value: .}) | from_entries) as $by_id
+      | ($cs | map(
+          . as $c
+          # Walk up the parent chain to the thread root. Terminate on a
+          # null parent (true root) OR a missing parent in $by_id — that
+          # case can arise if the parent was deleted or sits on a page we
+          # somehow lost. Treat orphaned replies as their own root rather
+          # than crashing the until-loop.
+          | ($c | until(
+              .parent == null or ($by_id[(.parent.id | tostring)] == null);
+              $by_id[(.parent.id | tostring)]
+            )) as $root
+          | {comment: $c, root_id: $root.id}
+        )) as $tagged
+      | ($tagged | group_by(.root_id) | map(
+          .[0].root_id as $rid
+          | $by_id[($rid | tostring)] as $root
+          | {
+              root_id: $rid,
+              resolved: (($root.resolution // {}) | has("created_on")),
+              resolved_by: ($root.resolution.user.display_name // null),
+              resolved_at: ($root.resolution.created_on // null),
+              url: ($root.links.html.href // null),
+              file: (
+                if $root.inline == null then null
+                else {
+                  path: $root.inline.path,
+                  line: ($root.inline.to // $root.inline.from),
+                  side: (if $root.inline.to != null then "new"
+                         elif $root.inline.from != null then "old"
+                         else null end),
+                  outdated: ($root.inline.outdated // false),
+                }
+                end
+              ),
+              comments: (map(.comment) | sort_by(.created_on) | map({
+                id: .id,
+                parent_id: (.parent.id // null),
+                author: .user.display_name,
+                created_at: .created_on,
+                updated_at: .updated_on,
+                body: .content.raw,
+              })),
+            }
+        )) as $threads
+      | $threads
+      | (if $unresolved then map(select(.resolved == false)) else . end)
+      | (if $author != "" then map(select(.comments | any(.author == $author))) else . end)
+      | sort_by(.comments[0].created_at)
+    ')"
+
+  if [[ "$output_json" == "true" ]]; then
+    echo "$threads"
+    return 0
+  fi
+
+  local total open resolved
+  total="$(echo "$threads" | jq 'length')"
+  open="$(echo "$threads" | jq '[.[] | select(.resolved == false)] | length')"
+  resolved="$(echo "$threads" | jq '[.[] | select(.resolved == true)] | length')"
+
+  printf "PR #%s · %s thread(s) — %s open, %s resolved\n\n" "$pr_id" "$total" "$open" "$resolved"
+
+  echo "$threads" | jq -r '.[] |
+    (if .file == null then "(general comment)"
+     elif .file.side == "new" then "\(.file.path):\(.file.line)"
+     elif .file.side == "old" then "\(.file.path):\(.file.line) (removed)"
+     else .file.path end) as $loc
+    | "─── thread #\(.root_id) · \(if .resolved then "RESOLVED" else "OPEN" end) · \($loc)",
+      (.comments[] |
+        ((if .parent_id == null then "  " else "    └ " end) +
+          "\(.author) · \(.created_at | .[0:10]) · #\(.id)"),
+        ((if .parent_id == null then "      " else "        " end) as $bi
+          | (.body | split("\n") | map($bi + .) | join("\n")))
+      ),
+      ""
+  '
+}
+
+cmd_pr_decline() {
+  local pr_id=""
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      -h|--help) usage_pr decline; exit 0 ;;
+      [0-9]*) pr_id="$1"; shift ;;
+      *) echo "error: unknown option: $1" >&2; usage_pr decline >&2; exit 1 ;;
+    esac
+  done
+
+  detect_repo
+
+  if [[ -z "$pr_id" ]]; then
+    pr_id="$(find_pr_for_branch "$(current_branch)")"
+  fi
+
+  local resp http_code
+  resp="$(bb_curl_raw -w "\n%{http_code}" -X POST \
+    "${BB_API}/repositories/${BB_WORKSPACE}/${BB_REPO}/pullrequests/${pr_id}/decline")"
+  http_code="$(echo "$resp" | tail -1)"
+  resp="$(echo "$resp" | sed '$d')"
+
+  if [[ "$http_code" =~ ^2 ]]; then
+    local title
+    title="$(echo "$resp" | jq -r '.title // "PR"')"
+    echo "Declined PR #${pr_id}: ${title}"
+  else
+    echo "error: failed to decline PR #${pr_id} (HTTP ${http_code})" >&2
+    echo "$resp" | jq -r '.error.message // .error // .' >&2
+    exit 1
+  fi
+}
+
+cmd_pr_merge() {
+  local pr_id="" strategy="merge_commit"
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --strategy)
+        local val; val="$(echo "$2" | tr '[:upper:]' '[:lower:]')"
+        case "$val" in
+          merge) strategy="merge_commit" ;;
+          squash) strategy="squash" ;;
+          rebase) strategy="fast_forward" ;;
+          *) echo "error: invalid strategy: $2 (use merge, squash, rebase)" >&2; exit 1 ;;
+        esac
+        shift 2 ;;
+      -h|--help) usage_pr merge; exit 0 ;;
+      [0-9]*) pr_id="$1"; shift ;;
+      *) echo "error: unknown option: $1" >&2; usage_pr merge >&2; exit 1 ;;
+    esac
+  done
+
+  detect_repo
+
+  if [[ -z "$pr_id" ]]; then
+    pr_id="$(find_pr_for_branch "$(current_branch)")"
+  fi
+
+  local payload
+  payload="$(jq -n --arg s "$strategy" '{ merge_strategy: $s, close_source_branch: true }')"
+
+  local resp http_code
+  resp="$(bb_curl_raw -w "\n%{http_code}" -X POST \
+    -H "Content-Type: application/json" \
+    -d "$payload" \
+    "${BB_API}/repositories/${BB_WORKSPACE}/${BB_REPO}/pullrequests/${pr_id}/merge")"
+  http_code="$(echo "$resp" | tail -1)"
+  resp="$(echo "$resp" | sed '$d')"
+
+  if [[ "$http_code" =~ ^2 ]]; then
+    local title
+    title="$(echo "$resp" | jq -r '.title // "PR"')"
+    echo "Merged PR #${pr_id}: ${title}"
+  else
+    echo "error: failed to merge PR #${pr_id} (HTTP ${http_code})" >&2
+    echo "$resp" | jq -r '.error.message // .error // .' >&2
+    exit 1
+  fi
+}
+
+# --- Main dispatch ---
+if [[ $# -lt 1 ]]; then usage; exit 0; fi
+
+case "$1" in
+  pr)
+    shift
+    if [[ $# -lt 1 ]]; then usage; exit 1; fi
+    subcmd="$1"; shift
+    case "$subcmd" in
+      create)   cmd_pr_create "$@" ;;
+      list)     cmd_pr_list "$@" ;;
+      view)     cmd_pr_view "$@" ;;
+      comment)  cmd_pr_comment "$@" ;;
+      comments) cmd_pr_comments "$@" ;;
+      merge)    cmd_pr_merge "$@" ;;
+      decline)  cmd_pr_decline "$@" ;;
+      *)      echo "error: unknown pr subcommand: $subcmd" >&2; usage >&2; exit 1 ;;
+    esac
+    ;;
+  --help|-h) usage; exit 0 ;;
+  *) echo "error: unknown command: $1" >&2; usage >&2; exit 1 ;;
+esac

@@ -1,0 +1,108 @@
+[
+  {
+    "id": "digital_credit_application",
+    "label": "Digital Credit Application",
+    "description": "Complete financial profile and credit authorization.",
+    "category": "financial_documentation",
+    "scopeNote": "Required for accounts >$500K annually",
+    "fieldRef": null,
+    "required": true,
+    "preselected": true,
+    "appliesToArchetypes": [
+      "healthcare_network",
+      "gpo",
+      "independent_pharmacy",
+      "ltc_facility",
+      "other"
+    ]
+  },
+  {
+    "id": "dba_confirmation",
+    "label": "DBA (Doing Business As)",
+    "description": "Confirm the customer's DBA.",
+    "category": "financial_documentation",
+    "scopeNote": "Required for accounts >$500K annually",
+    "fieldRef": "business_info.dba",
+    "required": false,
+    "preselected": true,
+    "appliesToArchetypes": [
+      "healthcare_network",
+      "gpo",
+      "independent_pharmacy",
+      "ltc_facility",
+      "other"
+    ]
+  },
+  {
+    "id": "specialty_confirmation",
+    "label": "Specialty",
+    "description": "Confirm the customer's specialty or line of business.",
+    "category": "financial_documentation",
+    "scopeNote": "Required for accounts >$500K annually",
+    "fieldRef": "business_info.specialty",
+    "required": false,
+    "preselected": true,
+    "appliesToArchetypes": [
+      "healthcare_network",
+      "gpo",
+      "independent_pharmacy",
+      "ltc_facility",
+      "other"
+    ]
+  },
+  {
+    "id": "regulatory_state_license",
+    "label": "State Medical License",
+    "description": "Verify state medical license on file.",
+    "category": "regulatory_verification",
+    "scopeNote": null,
+    "fieldRef": "business_info.state_license_number",
+    "required": false,
+    "preselected": true,
+    "appliesToArchetypes": ["independent_pharmacy", "ltc_facility"]
+  },
+  {
+    "id": "regulatory_dea",
+    "label": "DEA Number",
+    "description": "Verify DEA registration.",
+    "category": "regulatory_verification",
+    "scopeNote": null,
+    "fieldRef": "business_info.dea",
+    "required": true,
+    "preselected": true,
+    "appliesToArchetypes": ["independent_pharmacy"]
+  },
+  {
+    "id": "regulatory_npi",
+    "label": "NPI",
+    "description": "Verify National Provider Identifier.",
+    "category": "regulatory_verification",
+    "scopeNote": null,
+    "fieldRef": "business_info.npi",
+    "required": true,
+    "preselected": true,
+    "appliesToArchetypes": ["healthcare_network", "independent_pharmacy", "ltc_facility"]
+  },
+  {
+    "id": "regulatory_gln",
+    "label": "GLN (Global Location Number)",
+    "description": "Verify GLN.",
+    "category": "regulatory_verification",
+    "scopeNote": null,
+    "fieldRef": "business_info.gln",
+    "required": false,
+    "preselected": true,
+    "appliesToArchetypes": ["healthcare_network", "gpo", "independent_pharmacy"]
+  },
+  {
+    "id": "regulatory_hin",
+    "label": "HIN (Health Industry Number)",
+    "description": "Verify HIN.",
+    "category": "regulatory_verification",
+    "scopeNote": null,
+    "fieldRef": "business_info.hin",
+    "required": false,
+    "preselected": true,
+    "appliesToArchetypes": ["healthcare_network", "gpo"]
+  }
+]
