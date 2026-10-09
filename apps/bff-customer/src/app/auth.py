@@ -111,18 +111,14 @@ def get_auth_context(request: Request) -> AuthContext:
         else:
             payload = _verify_oidc_token(token)
 
-        # Supabase places custom claims under app_metadata (admin-only, not
-        # user-editable). Okta/Auth0/WorkOS put them at the top level. Read
-        # app_metadata first, fall back to top-level. Works for any IdP.
-        app_metadata = payload.get("app_metadata")
-        if not isinstance(app_metadata, dict):
-            app_metadata = {}
-
+        # Okta issues custom claims (groups, org_id) at the top level of the
+        # access token. Only top-level claims are trusted — they are signed by
+        # the IdP's authorization server.
         return AuthContext(
             user_id=str(payload.get("sub", "")),
-            org_id=str(app_metadata.get("org_id") or payload.get("org_id") or ""),
+            org_id=str(payload.get("org_id") or ""),
             email=str(payload.get("email", "")),
-            groups=list(app_metadata.get("groups") or payload.get("groups") or []),  # type: ignore[arg-type]
+            groups=list(payload.get("groups") or []),  # type: ignore[arg-type]
         )
     except HTTPException:
         raise

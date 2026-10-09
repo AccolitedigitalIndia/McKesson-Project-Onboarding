@@ -3,7 +3,10 @@ import { authProvider } from "../lib/auth";
 
 export const Route = createRootRoute({
   beforeLoad({ location }) {
-    if (!authProvider.isAuthenticated() && location.pathname !== "/login") {
+    // /auth/callback must stay reachable while logged out — it is where the
+    // user lands from Okta, before any token exists.
+    const isPublic = location.pathname === "/login" || location.pathname === "/auth/callback";
+    if (!authProvider.isAuthenticated() && !isPublic) {
       throw redirect({ to: "/login" });
     }
   },

@@ -17,13 +17,10 @@ export const WEB_ENV = {
   get authProvider() {
     return getEnv("VITE_AUTH_PROVIDER", "mock");
   },
-  get supabaseUrl() {
-    return getEnv("VITE_SUPABASE_URL", "");
+  get oktaIssuer() {
+    return getEnv("VITE_OKTA_ISSUER", "");
   },
-  get supabasePublishableKey() {
-    return getEnv("VITE_SUPABASE_PUBLISHABLE_KEY", "");
-  },
-  get allowSignup() {
-    return getEnv("VITE_ALLOW_SIGNUP", "false") === "true";
+  get oktaClientId() {
+    return getEnv("VITE_OKTA_CLIENT_ID", "");
   },
 };

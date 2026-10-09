@@ -199,23 +199,15 @@ def test_missing_authorization_header_returns_401() -> None:
     assert exc.value.status_code == 401
 
 
-def test_reads_groups_and_org_id_from_app_metadata(rsa_key: rsa.RSAPrivateKey) -> None:
-    # Supabase puts roles/org under app_metadata. The reader should prefer
-    # it over top-level when both are absent at top level.
+def test_reads_groups_and_org_id_from_top_level(rsa_key: rsa.RSAPrivateKey) -> None:
+    # Okta puts groups/org_id at the top level of the access token.
     token = _mint(
         rsa_key,
-        extra={
-            "groups": None,
-            "org_id": None,
-            "app_metadata": {
-                "groups": ["onboarding:admin"],
-                "org_id": "org-app-meta",
-            },
-        },
+        extra={"groups": ["onboarding:admin"], "org_id": "org-top"},
     )
     ctx = auth.get_auth_context(_request_with(token))
     assert ctx.groups == ["onboarding:admin"]
-    assert ctx.org_id == "org-app-meta"
+    assert ctx.org_id == "org-top"
 
 
 def test_whoami_returns_404_in_prod_without_token(rsa_key: rsa.RSAPrivateKey) -> None:
@@ -261,17 +253,17 @@ def test_whoami_returns_200_in_dev_with_valid_token(
     assert body["email"] == "test@example.com"
 
 
-def test_app_metadata_takes_precedence_over_top_level(rsa_key: rsa.RSAPrivateKey) -> None:
-    # If both exist, app_metadata wins — admin-set roles should never be
-    # overridden by user-controllable top-level claims.
+def test_app_metadata_claim_is_ignored(rsa_key: rsa.RSAPrivateKey) -> None:
+    # Legacy Supabase shape must grant nothing: a stray app_metadata claim
+    # cannot inject groups or an org.
     token = _mint(
         rsa_key,
         extra={
-            "groups": ["top-level"],
-            "org_id": "org-top",
-            "app_metadata": {"groups": ["app-meta"], "org_id": "org-meta"},
+            "groups": None,
+            "org_id": None,
+            "app_metadata": {"groups": ["onboarding:admin"], "org_id": "org-meta"},
         },
     )
     ctx = auth.get_auth_context(_request_with(token))
-    assert ctx.groups == ["app-meta"]
-    assert ctx.org_id == "org-meta"
+    assert ctx.groups == []
+    assert ctx.org_id == ""

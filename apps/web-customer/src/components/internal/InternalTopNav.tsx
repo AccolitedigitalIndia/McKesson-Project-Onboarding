@@ -1,4 +1,5 @@
 import { Link } from "@tanstack/react-router";
+import { UserMenu } from "../layout/UserMenu";
 
 // Source: Figma frame 376:5322 (McKesson-UI-Design / Dashboard-0 header).
 // Structurally close to the customer TopNav (U1.1) — same h-20 chrome, with
@@ -75,14 +76,7 @@ export function InternalTopNav() {
           />
         </button>
 
-        {/* TODO(data): replace initials placeholder with real user avatar from auth context. */}
-        <button
-          type="button"
-          aria-label="User menu: Tiffany Ritz"
-          className="rounded-badge bg-primary text-cta-text flex h-12 w-12 cursor-pointer select-none items-center justify-center text-base font-semibold"
-        >
-          TR
-        </button>
+        <UserMenu size="md" />
       </div>
     </header>
   );

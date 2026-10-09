@@ -8,6 +8,21 @@ export const mockAuthProvider: AuthProvider = {
   async getToken() {
     return localStorage.getItem(STORAGE_KEY);
   },
+  async getUser() {
+    const token = localStorage.getItem(STORAGE_KEY);
+    if (!token) return null;
+    // Mock tokens are unsigned; read the display claims straight from the payload.
+    try {
+      const payload = token.split(".")[1] ?? "";
+      const claims = JSON.parse(atob(payload.replace(/-/g, "+").replace(/_/g, "/"))) as {
+        name?: string;
+        email?: string;
+      };
+      return { name: claims.name, email: claims.email };
+    } catch {
+      return null;
+    }
+  },
   isAuthenticated() {
     return localStorage.getItem(STORAGE_KEY) !== null;
   },

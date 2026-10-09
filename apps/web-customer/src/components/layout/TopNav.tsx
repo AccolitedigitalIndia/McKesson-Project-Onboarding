@@ -1,3 +1,5 @@
+import { UserMenu } from "./UserMenu";
+
 interface TopNavProps {
   onSaveAndExit?: () => void;
 }
@@ -28,13 +30,7 @@ export function TopNav({ onSaveAndExit }: TopNavProps) {
           <BellIcon />
         </button>
 
-        <button
-          type="button"
-          aria-label="User menu: Amit Patel"
-          className="rounded-badge bg-primary text-cta-text flex h-9 w-9 cursor-pointer select-none items-center justify-center text-sm font-semibold"
-        >
-          AP
-        </button>
+        <UserMenu size="sm" />
       </div>
     </header>
   );
