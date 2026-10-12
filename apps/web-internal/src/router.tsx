@@ -7,6 +7,9 @@ import {
 } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { authProvider } from "./auth";
+import { DashboardHero } from "./components/DashboardHero";
+import { InternalTopNav } from "./components/InternalTopNav";
+import { MOCK_DASHBOARD } from "./lib/mockDashboardData";
 
 const PUBLIC_PATHS = ["/login", "/auth/callback"];
 
@@ -22,36 +25,22 @@ const rootRoute = createRootRoute({
   notFoundComponent: () => <p>Page not found.</p>,
 });
 
-function decodeClaims(token: string): Record<string, unknown> {
-  const payload = token.split(".")[1] ?? "";
-  const json = atob(payload.replace(/-/g, "+").replace(/_/g, "/"));
-  return JSON.parse(json) as Record<string, unknown>;
-}
-
-function HomePage() {
-  const [claims, setClaims] = useState<Record<string, unknown> | null>(null);
-
-  useEffect(() => {
-    void authProvider.getToken().then((token) => {
-      if (token) setClaims(decodeClaims(token));
-    });
-  }, []);
+// Command Center landing page (ported from web-customer /internal/dashboard).
+function DashboardPage() {
+  const dateLabel = new Intl.DateTimeFormat("en-US", {
+    weekday: "long",
+    year: "numeric",
+    month: "long",
+    day: "numeric",
+  }).format(new Date());
 
   return (
-    <main style={{ maxWidth: 560, margin: "80px auto", fontFamily: "sans-serif" }}>
-      <h3><b>McKesson Internal Web Site</b></h3>
-      <br></br>
-      <p>Signed in as {String(claims?.sub ?? "...")}</p>
-      <p>Groups: {JSON.stringify(claims?.groups ?? [])}</p>
-      <br></br>
-      <button
-        type="button"
-        onClick={() => authProvider.signOut()}
-        className="rounded-button bg-cta text-cta-text hover:bg-cta-hover cursor-pointer px-6 py-3 font-bold transition-colors duration-150 disabled:opacity-50"
-      >
-        Sign out
-      </button>
-    </main>
+    <div className="flex min-h-screen flex-col">
+      <InternalTopNav />
+      <main className="flex-1 overflow-y-auto">
+        <DashboardHero data={MOCK_DASHBOARD} dateLabel={dateLabel} />
+      </main>
+    </div>
   );
 }
 
@@ -105,7 +94,18 @@ function CallbackPage() {
 }
 
 const routeTree = rootRoute.addChildren([
-  createRoute({ getParentRoute: () => rootRoute, path: "/", component: HomePage }),
+  createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/",
+    beforeLoad() {
+      throw redirect({ to: "/internal/dashboard" });
+    },
+  }),
+  createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/internal/dashboard",
+    component: DashboardPage,
+  }),
   createRoute({ getParentRoute: () => rootRoute, path: "/login", component: LoginPage }),
   createRoute({ getParentRoute: () => rootRoute, path: "/auth/callback", component: CallbackPage }),
 ]);

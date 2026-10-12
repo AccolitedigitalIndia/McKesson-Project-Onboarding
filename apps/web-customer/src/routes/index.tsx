@@ -1,12 +1,28 @@
-import { createRoute, Link } from "@tanstack/react-router";
+import { createRoute, Link, redirect } from "@tanstack/react-router";
+import { WEB_ENV } from "@lasso/api-types";
 import { Route as rootRoute } from "./__root";
 import { AppShell } from "../components/layout/AppShell";
 import { SectionCard, SectionCardHeader } from "../components/common";
 import { useCustomers } from "../hooks/onboarding/useCustomers";
 
+// Hero demo customer (Patel Ophthalmology). Swap for an org_id -> customer
+// lookup once real tenants are provisioned.
+const HERO_CUSTOMER_ID = "cust-patel-ophthalmology";
+
 export const Route = createRoute({
   getParentRoute: () => rootRoute,
   path: "/",
+  beforeLoad() {
+    // Okta sign-in returns here. External customers go straight to their
+    // onboarding welcome page; staff use the separate web-internal app (SSO).
+    // Mock mode keeps the experience picker for local dev.
+    if (WEB_ENV.authProvider === "okta") {
+      throw redirect({
+        to: "/onboarding/welcome",
+        search: { customerId: HERO_CUSTOMER_ID },
+      });
+    }
+  },
   component: LandingPage,
 });
 
