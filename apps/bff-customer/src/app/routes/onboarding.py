@@ -31,8 +31,9 @@ from urllib.parse import urlencode, urlparse
 
 import structlog
 from app import debug_controls
+from app.access import require_customer_access
 from app.auth import CurrentUser, is_demo_mode
-from app.data import customers_store
+from app.data import customer_repo
 from app.email.acs_client import AcsSendOutcome, send_invite_email
 from app.limiter import limiter
 from app.llm.tools import extract_tool_calls
@@ -496,6 +497,7 @@ async def save_onboarding(
     user: CurrentUser,
     body: SaveRequest = Body(openapi_examples=_SAVE_REQUEST_EXAMPLES),
 ) -> SaveResponse:
+    await require_customer_access(body.customer_id, user)
     owner_id = _effective_user_id(user.user_id)
     try:
         record = state_machine.get_or_create(body.customer_id, owner_id)
@@ -550,7 +552,7 @@ async def save_onboarding(
         for upload_id in body.documents:
             record = state_machine.record_document(body.customer_id, owner_id, upload_id)
 
-    confidence_score, engine_result = _refresh_engine_confidence(body.customer_id, record)
+    confidence_score, engine_result = await _refresh_engine_confidence(body.customer_id, record)
 
     exception_resolutions: list[ExceptionResolution] = []
     # The LLM fanout is gated behind an explicit opt-in because its
@@ -583,7 +585,7 @@ async def save_onboarding(
     )
 
 
-def _refresh_engine_confidence(
+async def _refresh_engine_confidence(
     customer_id: str, record: state_machine._SessionRecord
 ) -> tuple[float | None, EngineResult | None]:
     """Run the rules engine over the session's accumulated fields and
@@ -609,7 +611,7 @@ def _refresh_engine_confidence(
     """
     archetype = record.archetype
     if archetype is None:
-        customer = customers_store.get(customer_id)
+        customer = await customer_repo.get(customer_id)
         if customer is not None:
             archetype = customer.archetype
     if archetype is None:
@@ -811,6 +813,7 @@ async def submit_onboarding(
     user: CurrentUser,
     body: SubmitRequest = Body(openapi_examples=_SUBMIT_REQUEST_EXAMPLES),
 ) -> SubmitResponse:
+    await require_customer_access(body.customer_id, user)
     owner_id = _effective_user_id(user.user_id)
     record = state_machine.get(body.customer_id, owner_id)
     if record is None:

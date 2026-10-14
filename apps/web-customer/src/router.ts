@@ -3,6 +3,7 @@ import { Route as rootRoute } from "./routes/__root";
 import { Route as indexRoute } from "./routes/index";
 import { Route as loginRoute } from "./routes/login";
 import { Route as authCallbackRoute } from "./routes/auth-callback";
+import { Route as noAccessRoute } from "./routes/no-access";
 import { Route as onboardingLayoutRoute } from "./routes/onboarding/__layout";
 import { Route as welcomeRoute } from "./routes/onboarding/welcome";
 import { Route as step1Route } from "./routes/onboarding/step-1";
@@ -37,6 +38,7 @@ const routeTree = rootRoute.addChildren([
   indexRoute,
   loginRoute,
   authCallbackRoute,
+  noAccessRoute,
   onboardingTree,
   internalLayoutRoute.addChildren([
     internalIndexRoute,

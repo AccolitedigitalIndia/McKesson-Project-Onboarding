@@ -18,6 +18,9 @@ slowapi = "^0.1.9"   # pin to 0.1.x — tests use limiter.reset(), see test_rate
 # PoC ONLY — Azure Communication Services Email SDK. Static-key auth via
 # ACS_CONNECTION_STRING; production should use Managed Identity instead.
 azure-communication-email = ">=1.0,<2.0"
+sqlalchemy = {version = ">=2.0", extras = ["asyncio"]}
+asyncpg = ">=0.30"
+alembic = ">=1.14"
 
 [tool.poetry.group.dev.dependencies]
 ruff = ">=0.9"

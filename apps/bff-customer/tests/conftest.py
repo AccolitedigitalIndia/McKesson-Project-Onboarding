@@ -46,6 +46,18 @@ def _mock_auth_env(monkeypatch: pytest.MonkeyPatch, mock_jwt_secret: str) -> Non
 
 
 @pytest.fixture(autouse=True)
+def _no_database(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Never let a test reach a real database.
+
+    tests/evals/conftest.py loads apps/bff-customer/.env at collection time, so
+    a developer's DATABASE_URL would otherwise switch the whole suite from the
+    in-memory fixtures to their real Postgres (and write to it). Tests that want
+    Postgres opt in by setting DATABASE_URL themselves from TEST_DATABASE_URL.
+    """
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+
+
+@pytest.fixture(autouse=True)
 def _disable_demo_seed(monkeypatch: pytest.MonkeyPatch) -> None:
     """Disable the demo-session seeder for the test session.
 

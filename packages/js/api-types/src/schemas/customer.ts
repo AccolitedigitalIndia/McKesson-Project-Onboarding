@@ -89,3 +89,16 @@ export const CustomerProfileSchema = z.object({
   updatedAt: z.string(),
 });
 export type CustomerProfile = z.infer<typeof CustomerProfileSchema>;
+
+// GET /me — the caller's identity and linked customer. `linked: false` means
+// the Okta account is not tied to a customer record yet.
+export const MeResponseSchema = z.object({
+  userId: z.string(),
+  email: z.string().nullish(),
+  linked: z.boolean(),
+  isInternal: z.boolean().default(false),
+  customerId: z.string().nullish(),
+  customerName: z.string().nullish(),
+  role: z.string().nullish(),
+});
+export type MeResponse = z.infer<typeof MeResponseSchema>;

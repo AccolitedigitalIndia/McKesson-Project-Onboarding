@@ -25,7 +25,7 @@ from typing import Any
 
 from app import debug_controls
 from app.auth import CurrentUser, is_demo_mode
-from app.data import customers_store
+from app.data import customer_repo
 from app.limiter import limiter
 from app.logging import get_logger
 from app.routes import documents as documents_module
@@ -342,7 +342,7 @@ async def post_debug_reseed(
     documents_module._UPLOAD_STORE.clear()
     # Drops verification drift from `/validation` upserts so the
     # post-reseed customer records match the JSON fixture exactly.
-    customers_store.reset()
+    await customer_repo.reset()
     # apply_seeded_sessions() clears _SESSION_STORE + _SUBMISSION_INDEX
     # internally before walking the fixtures — no separate clear needed
     # here, but the dependency on that side effect is worth flagging.

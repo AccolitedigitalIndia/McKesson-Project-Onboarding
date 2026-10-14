@@ -1,27 +1,24 @@
 import { createRoute, Link, redirect } from "@tanstack/react-router";
-import { WEB_ENV } from "@lasso/api-types";
+import { loadMe } from "../lib/me";
 import { Route as rootRoute } from "./__root";
 import { AppShell } from "../components/layout/AppShell";
 import { SectionCard, SectionCardHeader } from "../components/common";
 import { useCustomers } from "../hooks/onboarding/useCustomers";
 
-// Hero demo customer (Patel Ophthalmology). Swap for an org_id -> customer
-// lookup once real tenants are provisioned.
-const HERO_CUSTOMER_ID = "cust-patel-ophthalmology";
-
 export const Route = createRoute({
   getParentRoute: () => rootRoute,
   path: "/",
-  beforeLoad() {
-    // Okta sign-in returns here. External customers go straight to their
-    // onboarding welcome page; staff use the separate web-internal app (SSO).
-    // Mock mode keeps the experience picker for local dev.
-    if (WEB_ENV.authProvider === "okta") {
-      throw redirect({
-        to: "/onboarding/welcome",
-        search: { customerId: HERO_CUSTOMER_ID },
-      });
+  async beforeLoad() {
+    // Login returns here. Send each user to the customer their account is
+    // linked to (GET /me). Staff without a link keep the experience picker;
+    // anyone else has no access. loadMe() is null only in mock-auth local dev
+    // without a customer directory, which keeps the picker too.
+    const me = await loadMe();
+    if (!me) return;
+    if (me.linked && me.customerId) {
+      throw redirect({ to: "/onboarding/welcome", search: { customerId: me.customerId } });
     }
+    if (!me.isInternal) throw redirect({ to: "/no-access" });
   },
   component: LandingPage,
 });

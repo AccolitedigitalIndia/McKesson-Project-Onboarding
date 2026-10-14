@@ -2,8 +2,9 @@ from __future__ import annotations
 
 from typing import Annotated, Any
 
+from app.access import require_customer_access
 from app.auth import CurrentUser
-from app.data import customers_store
+from app.data import customer_repo
 from app.limiter import limiter
 from app.workflows.engine import EngineResult, resolve_for_customer
 from fastapi import APIRouter, HTTPException, Path, Request, Response
@@ -122,12 +123,13 @@ async def get_validation(
     confidence score. Historical entries the engine has no opinion on —
     `credit`, `accreditation`, etc. — survive untouched.
     """
-    customer: CustomerProfile | None = customers_store.get(customer_id)
+    await require_customer_access(customer_id, user)
+    customer: CustomerProfile | None = await customer_repo.get(customer_id)
     if customer is None:
         raise HTTPException(status_code=404, detail="Customer not found")
     engine_result = resolve_for_customer(customer, customer.archetype)
     engine_records = _exceptions_to_verifications(customer, engine_result)
-    merged: list[RegulatoryVerificationRecord] = customers_store.upsert_verifications(
+    merged: list[RegulatoryVerificationRecord] = await customer_repo.upsert_verifications(
         customer_id, engine_records
     )
     return ValidationResponse(

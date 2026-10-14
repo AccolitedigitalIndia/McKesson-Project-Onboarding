@@ -198,6 +198,25 @@ class CustomerProfile(BaseModel):
     updated_at: str
 
 
+class MeResponse(BaseModel):
+    """GET /me — who the caller is and which customer their login belongs to.
+
+    `linked` is false when the Okta identity is not (yet) tied to a customer;
+    the web app then shows a "no access" page instead of guessing a customer.
+    `is_internal` marks McKesson staff (group-based), who use the internal app.
+    """
+
+    model_config = _CAMEL
+
+    user_id: str
+    email: str | None = None
+    linked: bool
+    is_internal: bool = False
+    customer_id: str | None = None
+    customer_name: str | None = None
+    role: str | None = None
+
+
 class RequirementsConfigItem(BaseModel):
     model_config = _CAMEL
 

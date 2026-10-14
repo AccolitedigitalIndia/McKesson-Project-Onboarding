@@ -3,7 +3,7 @@ from __future__ import annotations
 import base64
 import json
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Annotated
 
 import jwt
@@ -32,6 +32,9 @@ class AuthContext:
     org_id: str
     email: str
     groups: list[str]
+    # Raw bearer token, kept so /userinfo can be called when the access token
+    # carries no email claim. repr=False: must never reach logs.
+    access_token: str = field(default="", repr=False)
 
 
 def is_development_env() -> bool:
@@ -119,6 +122,7 @@ def get_auth_context(request: Request) -> AuthContext:
             org_id=str(payload.get("org_id") or ""),
             email=str(payload.get("email", "")),
             groups=list(payload.get("groups") or []),  # type: ignore[arg-type]
+            access_token=token,
         )
     except HTTPException:
         raise

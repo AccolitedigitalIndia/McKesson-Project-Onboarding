@@ -12,8 +12,9 @@ from __future__ import annotations
 
 from typing import Any
 
+from app.access import require_customer_access
 from app.auth import CurrentUser
-from app.data.fixtures import load_customers, load_insights
+from app.data import customer_repo
 from fastapi import APIRouter, HTTPException
 from shared_api.schemas import AIInsightItem
 
@@ -61,13 +62,10 @@ _INSIGHTS_RESPONSES: dict[int | str, dict[str, Any]] = {
     responses=_INSIGHTS_RESPONSES,
 )
 async def get_insights(customer_id: str, user: CurrentUser) -> list[AIInsightItem]:
+    await require_customer_access(customer_id, user)
     # 404 on unknown customer mirrors GET /customer/{id} so a typo'd URL
     # surfaces the same error in both places. Known-customer-with-no-insights
     # is a valid state and returns 200 + [].
-    if not any(c.id == customer_id for c in load_customers()):
+    if not await customer_repo.exists(customer_id):
         raise HTTPException(status_code=404, detail="Customer not found")
-    # deep copy so a downstream mutation can't corrupt the fixture cache
-    # (matches customer.py / validation.py)
-    return [
-        item.model_copy(deep=True) for item in load_insights() if item.customer_id == customer_id
-    ]
+    return await customer_repo.get_insights(customer_id)

@@ -5,6 +5,7 @@ export {
   ContactSchema,
   CurrentSubmissionSchema,
   CustomerProfileSchema,
+  MeResponseSchema,
   RegulatoryVerificationRecordSchema,
   ValidationResponseSchema,
   type Address,
@@ -13,6 +14,7 @@ export {
   type ContactRole,
   type CurrentSubmission,
   type CustomerProfile,
+  type MeResponse,
   type RegulatoryVerificationRecord,
   type ValidationResponse,
 } from "./customer.js";

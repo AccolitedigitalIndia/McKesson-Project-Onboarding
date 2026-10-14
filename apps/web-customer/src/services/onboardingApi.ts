@@ -21,6 +21,7 @@ import {
   type CreditLookupResponse,
   type DocumentUploadResponse,
   type InternalActionRequest,
+  type MeResponse,
   type OnboardingStatusResponse,
   type ValidationResponse,
   type RequirementsConfigItem,
@@ -90,6 +91,10 @@ async function apiFetch<T>(path: string, options: RequestInit = {}): Promise<T> 
 
 export function fetchCustomer(id: string): Promise<CustomerProfile> {
   return apiFetch<CustomerProfile>(buildPath(API_PATHS.customer, { id }));
+}
+
+export function fetchMe(): Promise<MeResponse> {
+  return apiFetch<MeResponse>(API_PATHS.me);
 }
 
 export function fetchCustomers(): Promise<CustomerProfile[]> {

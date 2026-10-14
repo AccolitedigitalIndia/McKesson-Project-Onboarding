@@ -37,7 +37,7 @@ Patel Ophthalmology / Dr. Amit Patel -- used for all demo scenarios and test dat
 
 Production system (graduated from the original PoC build). Known gaps carried over from the PoC phase, not yet resolved:
 
-- **Storage is in-memory Python dicts** — no real database yet; state does not survive a restart or redeploy.
+- **Storage**: customers (and the Okta-user → customer links in `customer_users`) live in PostgreSQL when `DATABASE_URL` is set (Alembic migrations in `apps/bff-customer/alembic`, load with `scripts/seed_customers.py`, link users with `scripts/link_user.py`); with it unset the API falls back to in-memory fixtures. Onboarding sessions/drafts/uploads are still in-memory Python dicts — state does not survive a restart or redeploy.
 - **Auth bridges through Supabase rather than Okta directly** — this is a deliberate interim decision (see ADR-0004, planned swap at H1), not a leftover shortcut.
 
 `DEMO_MODE` env var enables `/debug/controls` endpoint and relaxes onboarding-lane data ownership (see Auth section above) — this is a demo/debug utility flag, not inherently PoC-only, but confirm it stays off in real deployed environments.

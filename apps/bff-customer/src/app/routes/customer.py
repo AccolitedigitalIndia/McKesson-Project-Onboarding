@@ -2,8 +2,9 @@ from __future__ import annotations
 
 from typing import Annotated, Any
 
+from app.access import require_customer_access, require_internal
 from app.auth import CurrentUser
-from app.data import customers_store
+from app.data import customer_repo
 from app.workflow import activation, state_machine
 from fastapi import APIRouter, HTTPException, Path
 from shared_api.schemas import CurrentSubmission, CustomerProfile
@@ -176,7 +177,8 @@ def _project_current_submission(customer_id: str) -> CurrentSubmission | None:
     responses=_LIST_CUSTOMERS_RESPONSES,
 )
 async def list_customers(user: CurrentUser) -> list[CustomerProfile]:
-    customers: list[CustomerProfile] = customers_store.list_all()
+    require_internal(user)
+    customers: list[CustomerProfile] = await customer_repo.list_all()
     return [
         c.model_copy(update={"current_submission": _project_current_submission(c.id)})
         for c in customers
@@ -192,7 +194,8 @@ async def get_customer(
     customer_id: Annotated[str, Path(min_length=1, max_length=64)],
     user: CurrentUser,
 ) -> CustomerProfile:
-    customer: CustomerProfile | None = customers_store.get(customer_id)
+    await require_customer_access(customer_id, user)
+    customer: CustomerProfile | None = await customer_repo.get(customer_id)
     if customer is None:
         raise HTTPException(status_code=404, detail="Customer not found")
     return customer.model_copy(

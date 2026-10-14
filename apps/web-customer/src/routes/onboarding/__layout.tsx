@@ -1,7 +1,8 @@
-import { createRoute, Outlet, useNavigate, useRouterState } from "@tanstack/react-router";
+import { createRoute, Outlet, redirect, useNavigate, useRouterState } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { createContext, useContext } from "react";
 import { Route as rootRoute } from "../__root";
+import { loadMe } from "../../lib/me";
 import { AppShell } from "../../components/layout/AppShell";
 import { Sidebar } from "../../components/layout/Sidebar";
 import { ErrorFallback } from "../../components/common/ErrorFallback";
@@ -48,6 +49,23 @@ export const Route = createRoute({
     customerId:
       typeof search.customerId === "string" ? search.customerId : "cust-patel-ophthalmology",
   }),
+  async beforeLoad({ location, search }) {
+    // The customer comes from the account link, not the URL: external users
+    // are pinned to their own customerId (the API enforces this too). The
+    // default above only matters in mock-auth local dev, where loadMe() is null.
+    const me = await loadMe();
+    if (!me || me.isInternal) return;
+    if (!me.linked || !me.customerId) throw redirect({ to: "/no-access" });
+    if (search.customerId !== me.customerId) {
+      const params = new URLSearchParams(
+        Object.entries({ ...location.search, customerId: me.customerId }).map(([k, v]) => [
+          k,
+          String(v),
+        ]),
+      );
+      throw redirect({ href: `${location.pathname}?${params.toString()}` });
+    }
+  },
   component: OnboardingLayout,
 });
 

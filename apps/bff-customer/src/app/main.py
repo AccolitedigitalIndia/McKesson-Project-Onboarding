@@ -6,6 +6,7 @@ from contextlib import asynccontextmanager
 from typing import Any
 
 from app.auth import is_demo_mode, is_development_env, is_mock_mode
+from app.db.engine import dispose_engine
 from app.limiter import limiter
 from app.logging import configure_logging, get_logger
 from app.middleware import StructlogContextMiddleware
@@ -17,6 +18,7 @@ from app.routes.documents import router as documents_router
 from app.routes.health import router as health_router
 from app.routes.insights import router as insights_router
 from app.routes.intake import router as intake_router
+from app.routes.me import router as me_router
 from app.routes.onboarding import router as onboarding_router
 from app.routes.requirements import router as requirements_router
 from app.routes.validation import router as validation_router
@@ -60,6 +62,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         log.warning("MOCK AUTH ENABLED — this build does NOT verify tokens against Okta")
     seed_if_enabled()
     yield
+    await dispose_engine()
     log.info("shutdown")
 
 
@@ -107,6 +110,7 @@ def create_app() -> FastAPI:
     app.include_router(health_router)
     app.include_router(auth_router)
     app.include_router(customer_router)
+    app.include_router(me_router)
     app.include_router(validation_router)
     app.include_router(requirements_router)
     app.include_router(insights_router)

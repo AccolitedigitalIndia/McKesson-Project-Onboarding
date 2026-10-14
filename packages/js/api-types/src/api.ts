@@ -2,6 +2,7 @@ export const API_PATHS = {
   health: "/health",
   customer: "/customer/:id",
   customers: "/customers",
+  me: "/me",
   validation: "/validation/:customerId",
   intakeClassify: "/intake/classify",
   requirementsConfig: "/requirements/config",

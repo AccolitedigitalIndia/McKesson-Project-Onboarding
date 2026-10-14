@@ -1,0 +1,97 @@
+"""Customer-scoped authorization.
+
+An external user may only touch the customer their Okta identity is linked to
+(`customer_users`, keyed on the immutable `sub`). Staff are recognised by an
+Okta group and are not scoped.
+
+Enforcement is active only when a database is configured (that is where the
+links live) and DEMO_MODE is off. With no DATABASE_URL the in-memory fixture
+mode keeps its old, unscoped behavior so local demos and the test-suite work.
+"""
+
+from __future__ import annotations
+
+import os
+
+import httpx
+from app.auth import AuthContext, is_demo_mode, is_mock_mode
+from app.data import customer_repo
+from app.data.customer_repo import CustomerLink
+from app.db.engine import is_db_enabled
+from app.logging import get_logger
+from fastapi import HTTPException
+
+logger = get_logger(__name__)
+
+_DEFAULT_INTERNAL_GROUPS = "onboarding:admin"
+
+
+def internal_groups() -> set[str]:
+    raw = os.getenv("INTERNAL_GROUPS", _DEFAULT_INTERNAL_GROUPS)
+    return {g.strip() for g in raw.split(",") if g.strip()}
+
+
+def is_internal(user: AuthContext) -> bool:
+    return bool(internal_groups() & set(user.groups))
+
+
+def enforcement_enabled() -> bool:
+    return is_db_enabled() and not is_demo_mode()
+
+
+async def _email_from_userinfo(user: AuthContext) -> str | None:
+    """Ask the IdP for the user's email when the access token has no email claim.
+
+    Okta access tokens omit `email` unless a custom claim is configured, but the
+    `email` scope entitles the same token to call `<issuer>/v1/userinfo`. Only
+    used for the one-time invite claim, so it costs a call at first login only.
+    """
+    issuer = os.getenv("OIDC_ISSUER", "").rstrip("/")
+    if not issuer or not user.access_token or is_mock_mode():
+        return None
+    try:
+        async with httpx.AsyncClient(timeout=5.0) as client:
+            resp = await client.get(
+                f"{issuer}/v1/userinfo",
+                headers={"Authorization": f"Bearer {user.access_token}"},
+            )
+        resp.raise_for_status()
+        info = resp.json()
+    except (httpx.HTTPError, ValueError) as e:
+        logger.warning("userinfo_failed", error=str(e))
+        return None
+    # The IdP is explicit when it has not verified the address; never claim on that.
+    if info.get("email_verified") is False:
+        return None
+    email = info.get("email")
+    return email if isinstance(email, str) and email else None
+
+
+async def resolve_link(user: AuthContext) -> CustomerLink | None:
+    """The caller's customer link, claiming a pending invite on first login.
+
+    The email (from the token, else the IdP's /userinfo) is trusted only for
+    that one-time claim (Okta emails are admin-managed); every later request is
+    resolved by `sub`.
+    """
+    link = await customer_repo.get_link_for_sub(user.user_id)
+    if link is None:
+        email = user.email or await _email_from_userinfo(user)
+        if email:
+            link = await customer_repo.claim_invite(user.user_id, email)
+    return link
+
+
+async def require_customer_access(customer_id: str, user: AuthContext) -> None:
+    """404 unless `user` may access `customer_id` (404, not 403: don't confirm existence)."""
+    if not enforcement_enabled() or is_internal(user):
+        return
+    link = await resolve_link(user)
+    if link is None or link.customer_code != customer_id:
+        raise HTTPException(status_code=404, detail="Customer not found")
+
+
+def require_internal(user: AuthContext) -> None:
+    """403 unless the caller is McKesson staff."""
+    if enforcement_enabled() and not is_internal(user):
+        raise HTTPException(status_code=403, detail="Forbidden")
