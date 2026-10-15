@@ -35,6 +35,16 @@ class AuthContext:
     # Raw bearer token, kept so /userinfo can be called when the access token
     # carries no email claim. repr=False: must never reach logs.
     access_token: str = field(default="", repr=False)
+    # Okta's permanent user id (the `uid` claim, e.g. 00u1abc...). On Okta custom
+    # authorization servers the access token's `sub` is the login name (an email)
+    # that can change, so customer links are bound to this instead. Empty for
+    # IdPs/mock tokens that don't send it.
+    idp_user_id: str = ""
+
+    @property
+    def link_key(self) -> str:
+        """Stable identity used to bind a user to a customer."""
+        return self.idp_user_id or self.user_id
 
 
 def is_development_env() -> bool:
@@ -123,6 +133,7 @@ def get_auth_context(request: Request) -> AuthContext:
             email=str(payload.get("email", "")),
             groups=list(payload.get("groups") or []),  # type: ignore[arg-type]
             access_token=token,
+            idp_user_id=str(payload.get("uid") or ""),
         )
     except HTTPException:
         raise

@@ -44,7 +44,9 @@ def links(monkeypatch: pytest.MonkeyPatch) -> FakeLinks:
     return fake
 
 
-def _headers(secret: str, sub: str, email: str, groups: list[str]) -> dict[str, str]:
+def _headers(
+    secret: str, sub: str, email: str, groups: list[str], uid: str | None = None
+) -> dict[str, str]:
     now = int(time.time())
     claims = {
         "iss": "https://mock.okta.example/oauth2/default",
@@ -56,6 +58,8 @@ def _headers(secret: str, sub: str, email: str, groups: list[str]) -> dict[str, 
         "email": email,
         "org_id": "org-mock-001",
     }
+    if uid is not None:
+        claims["uid"] = uid
     return {"Authorization": f"Bearer {jwt.encode(claims, secret, algorithm='HS256')}"}
 
 
@@ -225,3 +229,29 @@ async def test_userinfo_failure_means_unlinked_not_an_error(
 
     _userinfo_client(monkeypatch, lambda _r: httpx.Response(500))
     assert await access.resolve_link(_no_email_user()) is None
+
+
+def test_link_is_bound_to_okta_uid_not_the_email_sub(
+    links: FakeLinks, mock_jwt_secret: str
+) -> None:
+    # Okta access tokens carry the login (an email) in `sub` and the permanent
+    # user id in `uid`. The link must key on `uid` so a changed login can't
+    # orphan it.
+    links.invites["dr@clinic.test"] = CustomerLink(PATEL, "Patel Retina", "owner")
+    h = _headers(
+        mock_jwt_secret, "dr@clinic.test", "dr@clinic.test", ["onboarding:user"], uid="00u17abc"
+    )
+    with TestClient(app) as client:
+        assert client.get("/me", headers=h).json()["customerId"] == PATEL
+    assert list(links.by_sub) == ["00u17abc"]
+
+    # Login renamed in Okta: `sub` changes, `uid` does not -> still linked.
+    renamed = _headers(
+        mock_jwt_secret,
+        "new.name@clinic.test",
+        "new.name@clinic.test",
+        ["onboarding:user"],
+        uid="00u17abc",
+    )
+    with TestClient(app) as client:
+        assert client.get(f"/customer/{PATEL}", headers=renamed).status_code == 200

@@ -74,11 +74,11 @@ async def resolve_link(user: AuthContext) -> CustomerLink | None:
     that one-time claim (Okta emails are admin-managed); every later request is
     resolved by `sub`.
     """
-    link = await customer_repo.get_link_for_sub(user.user_id)
+    link = await customer_repo.get_link_for_sub(user.link_key)
     if link is None:
         email = user.email or await _email_from_userinfo(user)
         if email:
-            link = await customer_repo.claim_invite(user.user_id, email)
+            link = await customer_repo.claim_invite(user.link_key, email)
     return link
 
 

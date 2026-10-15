@@ -132,7 +132,9 @@ customer_users = Table(
     metadata,
     _uuid_pk(),
     _customer_fk(),
-    # Immutable Okta subject. NULL until the invited user's first login binds it.
+    # Okta's permanent user id (`uid` claim, 00u...); falls back to `sub` for IdPs
+    # without it. NULL until the invited user's first login binds it. (Column kept
+    # as okta_sub for compatibility.)
     Column("okta_sub", Text, unique=True),
     Column("invited_email", Text, nullable=False),
     Column("role", Text, nullable=False, server_default=text("'member'")),
