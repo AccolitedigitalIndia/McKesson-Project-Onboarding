@@ -142,7 +142,7 @@ git config user.email <your-work-email>      # per-repo, keeps work commits sepa
 ```
 mckesson/
 ├── .claude/
-│   ├── agents/development/     # 9 Claude Code agents (react-engineer, code-reviewer, etc.)
+│   ├── agents/              # 3 Claude Code review agents (react, python, generic)
 │   └── skills/general/         # Skills (claude-md-builder)
 ├── .cproj/
 │   └── project.yaml            # cproj config (web-app, base=develop, port allocation)
