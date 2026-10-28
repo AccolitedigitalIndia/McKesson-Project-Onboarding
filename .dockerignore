@@ -47,4 +47,8 @@ knowledge/
 # API-side exclusions. Tests and ad-hoc scripts aren't needed in the
 # runtime image even if the Dockerfile's COPYs would pick them up.
 apps/bff-customer/tests/
-apps/bff-customer/scripts/
+# Ad-hoc scripts are excluded one by one (not the whole dir) because the DB
+# scripts seed_customers.py and link_user.py ARE copied into the image for the
+# Kubernetes migrate Job (see apps/bff-customer/Dockerfile).
+apps/bff-customer/scripts/export_openapi.py
+apps/bff-customer/scripts/verify_*.py

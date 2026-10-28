@@ -1,0 +1,14 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: mckesson
+resources:
+  - namespace.yaml
+  - postgres.yaml
+  - web-customer.yaml
+  - web-internal.yaml
+  - bff-customer.yaml
+  - bff-internal.yaml
+  - example-service.yaml
+# To add a service: copy example-service.yaml, change names/ports/image,
+# add it here, add a NodePort mapping in ../kind-config.yaml if it needs
+# host access, and add it to SERVICES in ../scripts/k8s.ps1.
