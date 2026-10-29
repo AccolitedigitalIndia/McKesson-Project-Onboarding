@@ -171,6 +171,64 @@ curl http://127.0.0.1:8002/health
 Then open the web URLs and sign in with Okta. To see load-balancing across
 replicas: `kubectl -n mckesson logs -l app.kubernetes.io/name=bff-customer --prefix -f`.
 
+## First-time data setup (once the cluster is up)
+
+Run these once after the pods are `Running`, to prepare the in-cluster
+database and give your Okta user access. They run **inside a `bff-customer`
+pod**, which already has the in-cluster `DATABASE_URL`, so no local Postgres or
+Python install is needed.
+
+> `k8s.ps1 up` / `deploy` already runs steps 1 and 2 through the
+> `bff-customer-migrate` Job. Run them manually only if you deployed with raw
+> `kubectl` commands, or want to re-run them. Step 3 is always manual.
+
+**1. Create the database schema.** Applies the Alembic migrations (tables such
+as `customers` and `customer_users`). Safe to re-run; it only applies
+migrations not yet applied.
+
+```bash
+kubectl -n mckesson exec deploy/bff-customer -- sh -c "cd /app && alembic upgrade head"
+```
+
+**2. Load the seed customers.** Loads the fixture customers and insights (for
+example `cust-patel-ophthalmology`) from `customers.json` / `insights.json`.
+Idempotent: re-running updates those customers and never touches user links.
+
+```bash
+kubectl -n mckesson exec deploy/bff-customer -- sh -c "cd /app && python scripts/seed_customers.py"
+```
+
+Expected output: `Seeded N customers and M insights.`
+
+**3. Link your Okta user to a customer.** Pre-registers your login email as
+`owner` of the customer, so `GET /me` returns that customer on first sign-in
+(the first login binds your immutable Okta `sub` to the row). Change `--email`
+for each person who needs access: replace `<your-okta-login-email>` with the
+exact email you sign in with in Okta (remove the angle brackets; quote it if
+your shell requires), and change `cust-patel-ophthalmology` if they belong to a
+different customer. The user must also be assigned to the Okta
+app in the Okta admin console. Safe to re-run.
+
+```bash
+kubectl -n mckesson exec deploy/bff-customer -- sh -c "cd /app && python scripts/link_user.py --email <your-okta-login-email> --customer cust-patel-ophthalmology --role owner"
+```
+
+`--role` is `owner` or `member` (default). Run order matters: migrate, then
+seed (the customer must exist), then link.
+
+Check the result:
+
+```bash
+./infra/k8s/scripts/k8s.ps1 psql
+# then in psql:
+#   SELECT id FROM customers;
+#   SELECT * FROM customer_users;
+```
+
+Do not skip the `cd /app`: the Alembic config and scripts use paths relative
+to `/app` in the image. If `exec` says `alembic: not found` or the script is
+missing, the `bff-customer` image is stale; run `k8s.ps1 redeploy bff-customer`.
+
 ## Day-to-day
 
 | Task                              | Command                                                                 |
@@ -182,7 +240,7 @@ replicas: `kubectl -n mckesson logs -l app.kubernetes.io/name=bff-customer --pre
 | Re-run migrations / re-seed       | `k8s.ps1 migrate` (after rebuilding + loading `bff-customer` if you added a migration) |
 | SQL shell                         | `k8s.ps1 psql`                                                          |
 | Connect GUI/psql from your machine| `k8s.ps1 db-forward` → `localhost:5433`, user/db `mckesson`, password: `kubectl -n mckesson get secret postgres-credentials -o jsonpath='{.data.POSTGRES_PASSWORD}'` (base64-decode) |
-| Link an Okta user to a customer   | `kubectl -n mckesson exec deploy/bff-customer -- python scripts/link_user.py --email dr.patel@clinic.com --customer cust-patel-ophthalmology` |
+| Link an Okta user to a customer   | see "First-time data setup", step 3 |
 | Wipe the database only            | `kubectl -n mckesson delete sts postgres; kubectl -n mckesson delete pvc data-postgres-0; kubectl apply -k infra/k8s/base; ./infra/k8s/scripts/k8s.ps1 migrate` |
 | Logs                              | `kubectl -n mckesson logs deploy/<name> -f`                             |
 | Shell into a pod                  | `kubectl -n mckesson exec -it deploy/<name> -- sh` (nginx) / `bash` (python) |
