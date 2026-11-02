@@ -1,198 +1,210 @@
 # Local Kubernetes (multi-node) setup
 
-Runs every workload in its own Deployment (2 replicas each) on a local 3-node
-cluster built with [kind](https://kind.sigs.k8s.io/) (Kubernetes-in-Docker) on
-top of Docker Desktop. It needs no AI tooling: everything is plain
-`docker`, `kind`, and `kubectl`.
+Runs every workload in its own Deployment on a local 3-node cluster
+([kind](https://kind.sigs.k8s.io/): Kubernetes-in-Docker) on top of Docker
+Desktop, with PostgreSQL in the same cluster.
 
-## What you get
+**The only thing you install is Docker Desktop.** `kind`, `kubectl`, and the
+helper script run inside a small throw-away "toolbox" container that the
+`k8s` wrapper starts for you. No Node, pnpm, Python, PowerShell, kind, or
+kubectl needed. It works the same on Windows, macOS, and Linux, and needs no AI
+tooling.
 
-| Workload          | Source                     | Pod port | Local URL (unchanged from `pnpm dev`) |
-| ----------------- | -------------------------- | -------- | ------------------------------------- |
-| `web-customer`    | `apps/web-customer`        | 8080     | http://localhost:5173                 |
-| `web-internal`    | `apps/web-internal`        | 8080     | http://localhost:5174                 |
-| `bff-customer`    | `apps/bff-customer`        | 8000     | http://127.0.0.1:8000/docs            |
-| `bff-internal`    | `apps/bff-internal`        | 8001     | http://127.0.0.1:8001/docs            |
-| `example-service` | `services/example-service` | 8002     | http://127.0.0.1:8002/docs            |
+## At a glance
 
-Plus **PostgreSQL 16** (`postgres`, 1 replica StatefulSet with a 2 GiB
-persistent volume), reachable only inside the cluster at
-`postgres.mckesson.svc.cluster.local:5432`. `bff-customer` gets its
-`DATABASE_URL` from the cluster, so **your local Postgres is no longer used**
-(and doesn't need to be running). From your machine use `k8s.ps1 db-forward`
-(localhost:5433) or `k8s.ps1 psql`.
-
-```
-browser ──localhost:5173──▶ kind node (hostPort) ──▶ NodePort 30173 ──▶ Service web-customer ──▶ 2 pods
-         (same pattern for 5174→30174, 8000→30800, 8001→30801, 8002→30802)
-
-kind cluster "mckesson":  control-plane  |  worker-1  |  worker-2     (pods spread across the workers)
+```bash
+./infra/k8s/k8s up       # macOS / Linux   (first run: ~5-10 min)
+infra\k8s\k8s up         # Windows (cmd or PowerShell: runs infra\k8s\k8s.cmd)
 ```
 
-Because the host ports are identical to local dev, **no Okta redirect URI or
-CORS changes are needed** (`http://localhost:5173/auth/callback` and
-`http://localhost:5174/auth/callback` are already registered).
+> **Shorthand used in this guide:** `k8s <cmd>` means the wrapper above
+> (`./infra/k8s/k8s <cmd>` on macOS/Linux, `infra\k8s\k8s <cmd>` on Windows). It
+> works from any directory. To type just `k8s`, run from the repo root
+> `alias k8s=./infra/k8s/k8s` (macOS/Linux), or `cd infra\k8s` (Windows).
 
-Files involved:
+Then open http://localhost:5173 and http://localhost:5174.
 
-| Path                                   | Purpose                                                        |
-| -------------------------------------- | -------------------------------------------------------------- |
-| `infra/k8s/kind-config.yaml`           | 1 control-plane + 2 workers, host-port mappings                |
-| `infra/k8s/base/*.yaml`                | Kustomize manifests (Deployment, Service, PDB, ConfigMap); `postgres.yaml` = StatefulSet + Service |
-| `infra/k8s/jobs/bff-customer-migrate.yaml` | One-shot Job: `alembic upgrade head` + seed customers      |
-| `infra/k8s/scripts/k8s.ps1`            | Optional PowerShell wrapper around the commands below          |
-| `infra/docker/web.Dockerfile`          | Shared image build for both Vite SPAs (nginx, non-root)        |
-| `apps/*/Dockerfile`, `services/*/Dockerfile` | Python service images (non-root, Poetry, uvicorn)        |
+| Workload          | Source                     | Pod port | Local URL (same as `pnpm dev`) |
+| ----------------- | -------------------------- | -------- | ------------------------------ |
+| `web-customer`    | `apps/web-customer`        | 8080     | http://localhost:5173          |
+| `web-internal`    | `apps/web-internal`        | 8080     | http://localhost:5174          |
+| `bff-customer`    | `apps/bff-customer`        | 8000     | http://127.0.0.1:8000/docs     |
+| `bff-internal`    | `apps/bff-internal`        | 8001     | http://127.0.0.1:8001/docs     |
+| `example-service` | `services/example-service` | 8002     | http://127.0.0.1:8002/docs     |
+| `postgres`        | `postgres:16-alpine`       | 5432     | `127.0.0.1:5433` (user/db `mckesson`) |
+
+Each app Deployment currently runs **1 replica** (`replicas:` in
+`infra/k8s/base/<svc>.yaml`; the manifests include pod-spread rules and
+PodDisruptionBudgets so raising it to 2 spreads pods across the two worker
+nodes). Postgres is always a single pod (see [Known limitations](#known-limitations)).
+
+```
+browser ──localhost:5173──▶ kind node (hostPort) ──▶ NodePort 30173 ──▶ Service web-customer ──▶ pod(s)
+         (5174→30174, 8000→30800, 8001→30801, 8002→30802, 5433→30543 follow the same pattern)
+
+kind cluster "mckesson":  control-plane  |  worker-1  |  worker-2
+bff-customer ──▶ postgres.mckesson.svc.cluster.local:5432   (in-cluster, PersistentVolume)
+```
+
+Host ports are identical to local dev, so **no Okta redirect URI or CORS changes
+are needed** (`http://localhost:5173/auth/callback` and
+`http://localhost:5174/auth/callback` are already registered). Always open the web
+apps on `localhost`, not `127.0.0.1`.
+
+## How the toolbox works
+
+`k8s <cmd>` (the `infra/k8s/k8s` or `infra/k8s/k8s.cmd` wrapper) runs `docker compose -f infra/k8s/compose.yaml run --rm k8s <cmd>`.
+That starts a short-lived container (Alpine + bash + docker CLI + `kind` + `kubectl`) with:
+
+- the repo mounted at `/repo`, and
+- your Docker Desktop engine's socket mounted, so `docker build` and `kind create`
+  act on your Docker Desktop. **The kind nodes are normal containers next to the
+  toolbox, not inside it.**
+
+The toolbox is not part of the cluster (never shows in `kubectl get pods/nodes`)
+and is deleted when the command ends. Your host's `~/.kube` is untouched. The
+first run builds the toolbox image (~1 min); rebuild it after editing
+`infra/k8s/tools/Dockerfile` with
+`docker compose -f infra/k8s/compose.yaml build`.
+
+| Path                                         | Purpose                                                      |
+| -------------------------------------------- | ------------------------------------------------------------ |
+| `infra/k8s/k8s`, `infra/k8s/k8s.cmd`         | One-line wrappers (macOS/Linux, Windows)                     |
+| `infra/k8s/compose.yaml`, `infra/k8s/tools/` | Toolbox image + the `k8s.sh` script it runs                  |
+| `infra/k8s/kind-config.yaml`                 | 1 control-plane + 2 workers, host-port mappings              |
+| `infra/k8s/base/*.yaml`                      | Kustomize manifests; `postgres.yaml` = StatefulSet + Services|
+| `infra/k8s/jobs/bff-customer-migrate.yaml`   | One-shot Job: `alembic upgrade head` + seed customers        |
+| `infra/docker/web.Dockerfile`                | Shared image build for both Vite SPAs (nginx, non-root)      |
+| `apps/*/Dockerfile`, `services/*/Dockerfile` | Python service images (non-root, Poetry, uvicorn)            |
+| `backups/postgres/`                          | Your manual DB dumps (gitignored)                            |
 
 ## Prerequisites
 
-1. **Docker Desktop** running (WSL2 backend on Windows). Give it at least
-   **4 CPUs / 8 GB RAM** (Settings → Resources); 3 nodes plus builds are heavy.
-   Do **not** need to enable Docker Desktop's built-in Kubernetes; kind brings
-   its own cluster. If it is enabled, both can coexist.
-2. **kind** and **kubectl**:
-
-   ```powershell
-   # Windows
-   winget install Kubernetes.kind
-   winget install Kubernetes.kubectl
-   ```
+1. **Docker Desktop**, running.
+   - Windows: WSL2 backend, **Linux containers**.
+   - Settings → Resources: at least **4 CPUs / 8 GB RAM** (3 nodes + builds are heavy).
+   - Do **not** need to enable Docker Desktop's built-in Kubernetes.
+2. **The repository** (git clone). Nothing else to install.
+3. **Env file for the customer API** (holds secrets, gitignored). Get the real
+   values from a teammate:
 
    ```bash
-   # macOS
-   brew install kind kubectl
+   cp apps/bff-customer/.env.example apps/bff-customer/.env      # Windows: copy ...
+   # fill in OIDC_*, ANTHROPIC_API_KEY, etc.
    ```
 
-3. Confirm: `docker info`, `kind version`, `kubectl version --client`.
-4. Local env file for the customer API (holds secrets, gitignored):
+   Web apps: `apps/web-*/.env` (copy from `.env.example` if missing) supplies the
+   Okta issuer/client ID baked into the images at build time. The example files
+   already contain the (non-secret) values.
+4. **Free host ports** 5173, 5174, 8000, 8001, 8002, 5433. **Stop `pnpm dev` and
+   any local uvicorn first**, or cluster creation fails with "port is already
+   allocated". (Your local Postgres on 5432 is fine; the cluster uses 5433.)
 
-   ```powershell
-   Copy-Item apps/bff-customer/.env.example apps/bff-customer/.env
-   # then fill in OIDC_*, ANTHROPIC_API_KEY, etc. (ask a teammate for values)
-   ```
-
-   Web apps' `.env` files (`apps/web-*/.env`, copy from `.env.example`) supply
-   the Okta issuer/client ID used at image build time.
-
-5. Free host ports: 5173, 5174, 8000, 8001, 8002. **Stop `pnpm dev` and any
-   local uvicorn first**, otherwise cluster creation fails with "port is already
-   allocated".
-
-## Quick start (script)
-
-From the repo root in PowerShell:
-
-```powershell
-./infra/k8s/scripts/k8s.ps1 up
-```
-
-This creates the cluster, builds all 5 images, loads them into the nodes,
-creates the Secrets (`bff-customer-env` from `apps/bff-customer/.env`, a random
-Postgres password, and the in-cluster `DATABASE_URL`), applies the manifests,
-starts Postgres, runs the DB migration + seed Job, waits for rollouts, and
-prints the URLs. First run takes ~5–10 minutes (image builds, `postgres:16-alpine`
-pull).
-
-Other commands: `cluster`, `build [svc]`, `load [svc]`, `secrets`, `deploy`,
-`migrate`, `psql`, `db-forward`, `redeploy [svc]`, `status`, `down`. If PowerShell blocks the script:
-`powershell -ExecutionPolicy Bypass -File infra/k8s/scripts/k8s.ps1 up`.
-
-## Manual steps (what the script does)
+## Quick start
 
 ```bash
-# 1. Cluster (3 nodes)
-kind create cluster --config infra/k8s/kind-config.yaml
-kubectl config use-context kind-mckesson
-kubectl get nodes                       # expect 3 nodes Ready
-
-# 2. Images (run from repo root)
-docker build -f infra/docker/web.Dockerfile -t mckesson/web-customer:local \
-  --build-arg APP=web-customer --build-arg VITE_API_BASE_URL=http://localhost:8000 \
-  --build-arg VITE_AUTH_PROVIDER=okta \
-  --build-arg VITE_OKTA_ISSUER=<issuer> --build-arg VITE_OKTA_CLIENT_ID=<web-customer client id> .
-
-docker build -f infra/docker/web.Dockerfile -t mckesson/web-internal:local \
-  --build-arg APP=web-internal --build-arg VITE_API_BASE_URL=http://localhost:8001 \
-  --build-arg VITE_AUTH_PROVIDER=okta \
-  --build-arg VITE_OKTA_ISSUER=<issuer> --build-arg VITE_OKTA_CLIENT_ID=<web-internal client id> .
-
-docker build -f apps/bff-customer/Dockerfile -t mckesson/bff-customer:local .   # context = repo root
-docker build -t mckesson/bff-internal:local    apps/bff-internal
-docker build -t mckesson/example-service:local services/example-service
-
-# 3. Load images into every kind node (kind nodes can't see your local Docker images otherwise)
-for i in web-customer web-internal bff-customer bff-internal example-service; do
-  kind load docker-image mckesson/$i:local --name mckesson
-done
-
-# 4. Namespace + secrets
-kubectl apply -f infra/k8s/base/namespace.yaml
-kubectl -n mckesson create secret generic bff-customer-env \
-  --from-env-file=apps/bff-customer/.env --dry-run=client -o yaml | kubectl apply -f -
-
-# Postgres credentials + the DATABASE_URL bff-customer will use (pick a password; keep it URL-safe: letters/digits)
-PGPASS='ChangeMe123'
-kubectl -n mckesson create secret generic postgres-credentials \
-  --from-literal=POSTGRES_USER=mckesson --from-literal=POSTGRES_PASSWORD=$PGPASS \
-  --from-literal=POSTGRES_DB=mckesson --dry-run=client -o yaml | kubectl apply -f -
-kubectl -n mckesson create secret generic bff-customer-db \
-  --from-literal=DATABASE_URL=postgresql://mckesson:$PGPASS@postgres.mckesson.svc.cluster.local:5432/mckesson \
-  --dry-run=client -o yaml | kubectl apply -f -
-
-# 5. Deploy (Postgres + all services)
-kubectl apply -k infra/k8s/base
-kubectl -n mckesson rollout status statefulset/postgres
-
-# 6. Create the schema and seed customers (re-run any time; idempotent)
-kubectl -n mckesson delete job bff-customer-migrate --ignore-not-found
-kubectl apply -f infra/k8s/jobs/bff-customer-migrate.yaml
-kubectl -n mckesson wait --for=condition=complete job/bff-customer-migrate --timeout=300s
-kubectl -n mckesson logs job/bff-customer-migrate
-
-kubectl -n mckesson get pods -o wide    # 11 pods, spread over the 2 workers
+k8s up
 ```
 
-(PowerShell: use `$PGPASS = 'ChangeMe123'`.)
+If the wrapper says "permission denied": `chmod +x infra/k8s/k8s` once (or `sh infra/k8s/k8s up`).
+
+`up` does, in order: create the cluster → build all 5 images → load them into
+the nodes → create Secrets (`bff-customer-env` from your `.env`, a random Postgres
+password, the in-cluster `DATABASE_URL`) → apply manifests → start Postgres →
+run the DB migration + seed Job → wait for rollouts → print the URLs.
+
+Then do the one-time [user linking](#first-time-data-setup-once-the-cluster-is-up),
+and open the web apps.
+
+### Command reference
+
+| Command                  | What it does                                                            |
+| ------------------------ | ----------------------------------------------------------------------- |
+| `k8s up`                 | Everything above, from nothing to running                               |
+| `k8s status`             | Pods, services, URLs                                                    |
+| `k8s redeploy [svc]`     | Rebuild + load + restart one service (or all). Use after code changes.  |
+| `k8s build [svc]` / `k8s load [svc]` | Just build / just load images into the nodes               |
+| `k8s secrets`            | Re-create Secrets (after editing `apps/bff-customer/.env`)              |
+| `k8s deploy`             | Apply manifests, run migration, wait for rollouts                       |
+| `k8s migrate`            | Re-run `alembic upgrade head` + seed (idempotent)                       |
+| `k8s psql`               | SQL shell in the Postgres pod                                           |
+| `k8s link-user --email E --customer C [--role R]` | Let an Okta user access a customer (step 3 below)      |
+| `k8s db-backup`          | **Manual** dump to `backups/postgres/*.sql.gz`                          |
+| `k8s db-restore [file]`  | **Manual** restore (newest by default)                                  |
+| `k8s kubectl <args>`     | Run `kubectl` against the cluster (no local kubectl needed)             |
+| `k8s kubeconfig`         | Write `infra/k8s/.kubeconfig` so your own kubectl can reach the cluster |
+| `k8s shell`              | Bash with kubectl/kind/docker already pointed at the cluster            |
+| `k8s down [--yes]`       | **Delete** the cluster and its Postgres data (back up first)            |
+| `k8s help`               | List commands                                                           |
+
+`svc` is one of `web-customer web-internal bff-customer bff-internal example-service`.
 
 ## Verify
 
 ```bash
-kubectl get nodes                                   # 3 Ready
-kubectl -n mckesson get deploy                      # all 2/2 READY
-kubectl -n mckesson get sts,pvc                     # postgres 1/1, PVC Bound
-kubectl -n mckesson get job bff-customer-migrate    # COMPLETIONS 1/1
-./infra/k8s/scripts/k8s.ps1 psql                    # then:  \dt   (customers, customer_users, ...)
-kubectl -n mckesson get pods -o wide                # NODE column shows both workers
-curl http://127.0.0.1:8000/health                   # {"status":"ok",...}
-curl http://127.0.0.1:8001/health
-curl http://127.0.0.1:8002/health
+k8s status
+k8s kubectl get nodes                        # 3 Ready
+k8s kubectl -n mckesson get deploy,sts,pvc   # all READY, PVC Bound
+k8s kubectl -n mckesson get job bff-customer-migrate   # COMPLETIONS 1/1
+k8s psql                                     # then:  \dt   (customers, customer_users, ...)
+curl http://127.0.0.1:8000/health            # {"status":"ok",...}   (also :8001, :8002)
 ```
 
-Then open the web URLs and sign in with Okta. To see load-balancing across
-replicas: `kubectl -n mckesson logs -l app.kubernetes.io/name=bff-customer --prefix -f`.
+Then open the web URLs and sign in with Okta.
+
+> Everywhere below, `kubectl ...` is shown plainly, but **a kubectl installed on
+> your own machine is not connected to this cluster** (the connection settings live
+> only inside the toolbox). Prefix it with `k8s`, e.g.
+> `k8s kubectl -n mckesson get pods`, or connect your own kubectl with
+> [`k8s kubeconfig`](#using-your-own-kubectl-optional). Plain `kubectl` otherwise
+> fails with `dial tcp 127.0.0.1:8080: connectex: ... actively refused`.
+
+### Using your own kubectl (optional)
+
+If you have `kubectl` installed and want to type plain `kubectl ...`, export a
+kubeconfig that works from your machine, then point `KUBECONFIG` at it **in each
+terminal where you want to use it** (from the repo root):
+
+```
+k8s kubeconfig
+```
+
+```powershell
+# PowerShell
+$env:KUBECONFIG = "$PWD\infra\k8s\.kubeconfig"
+kubectl -n mckesson get pods -o wide
+```
+
+```bash
+# macOS / Linux
+export KUBECONFIG="$PWD/infra/k8s/.kubeconfig"
+kubectl -n mckesson get pods -o wide
+```
+
+(cmd.exe: `set KUBECONFIG=%CD%\infra\k8s\.kubeconfig`.) The file is gitignored and
+contains cluster credentials. Re-run `k8s kubeconfig` after recreating the cluster,
+because the API port changes. Remember `-n mckesson`; without it `kubectl get pods`
+shows the empty `default` namespace.
 
 ## First-time data setup (once the cluster is up)
 
-Run these once after the pods are `Running`, to prepare the in-cluster
-database and give your Okta user access. They run **inside a `bff-customer`
-pod**, which already has the in-cluster `DATABASE_URL`, so no local Postgres or
-Python install is needed.
+Run after the pods are `Running`, to prepare the in-cluster database and give
+your Okta user access. They run **inside a `bff-customer` pod**, which already
+has the in-cluster `DATABASE_URL`.
 
-> `k8s.ps1 up` / `deploy` already runs steps 1 and 2 through the
-> `bff-customer-migrate` Job. Run them manually only if you deployed with raw
-> `kubectl` commands, or want to re-run them. Step 3 is always manual.
+> `k8s up` / `k8s deploy` already run steps 1 and 2 through the
+> `bff-customer-migrate` Job. Run them by hand only to re-run them. **Step 3 is
+> always manual.**
 
 **1. Create the database schema.** Applies the Alembic migrations (tables such
-as `customers` and `customer_users`). Safe to re-run; it only applies
-migrations not yet applied.
+as `customers` and `customer_users`). Safe to re-run.
 
 ```bash
 kubectl -n mckesson exec deploy/bff-customer -- sh -c "cd /app && alembic upgrade head"
 ```
 
-**2. Load the seed customers.** Loads the fixture customers and insights (for
-example `cust-patel-ophthalmology`) from `customers.json` / `insights.json`.
-Idempotent: re-running updates those customers and never touches user links.
+**2. Load the seed customers.** Loads fixture customers and insights (e.g.
+`cust-patel-ophthalmology`). Idempotent; never touches user links.
 
 ```bash
 kubectl -n mckesson exec deploy/bff-customer -- sh -c "cd /app && python scripts/seed_customers.py"
@@ -201,147 +213,244 @@ kubectl -n mckesson exec deploy/bff-customer -- sh -c "cd /app && python scripts
 Expected output: `Seeded N customers and M insights.`
 
 **3. Link your Okta user to a customer.** Pre-registers your login email as
-`owner` of the customer, so `GET /me` returns that customer on first sign-in
-(the first login binds your immutable Okta `sub` to the row). Change `--email`
-for each person who needs access: replace `<your-okta-login-email>` with the
-exact email you sign in with in Okta (remove the angle brackets; quote it if
-your shell requires), and change `cust-patel-ophthalmology` if they belong to a
-different customer. The user must also be assigned to the Okta
-app in the Okta admin console. Safe to re-run.
+`owner` of the customer, so `GET /me` returns it on first sign-in (the first
+login binds your immutable Okta `sub` to the row). Replace
+`<your-okta-login-email>` with the exact email you sign in with in Okta (without
+the angle brackets), and change `cust-patel-ophthalmology` if they belong to a
+different customer. The user must also be assigned to the Okta app in the Okta
+admin console. Safe to re-run; repeat per person.
 
 ```bash
-kubectl -n mckesson exec deploy/bff-customer -- sh -c "cd /app && python scripts/link_user.py --email <your-okta-login-email> --customer cust-patel-ophthalmology --role owner"
+k8s link-user --email <your-okta-login-email> --customer cust-patel-ophthalmology --role owner
 ```
 
-`--role` is `owner` or `member` (default). Run order matters: migrate, then
-seed (the customer must exist), then link.
+(Equivalent raw command, if you prefer:
+`k8s kubectl -n mckesson exec deploy/bff-customer -- sh -c "cd /app && python scripts/link_user.py --email <your-okta-login-email> --customer cust-patel-ophthalmology --role owner"`.)
 
-Check the result:
+`--role` is `owner` or `member` (default). Order matters: migrate, then seed
+(the customer must exist), then link. Check the result with `k8s psql`:
+`SELECT id FROM customers;` and `SELECT * FROM customer_users;`.
+
+Keep the `cd /app`: the Alembic config and scripts use paths relative to `/app`.
+If you get `alembic: not found`, the image is stale: `k8s redeploy bff-customer`.
+
+> **User links live in the database.** They are lost if you delete the cluster
+> without restoring a backup. See [Backup and restore](#backup-and-restore-manual).
+
+## Database access
+
+Postgres is published on **127.0.0.1:5433** (loopback only), so GUI tools and
+`psql` on your machine can connect: host `127.0.0.1`, port `5433`, database and
+user `mckesson`. Print the generated password with:
 
 ```bash
-./infra/k8s/scripts/k8s.ps1 psql
-# then in psql:
-#   SELECT id FROM customers;
-#   SELECT * FROM customer_users;
+kubectl -n mckesson get secret postgres-credentials -o "go-template={{.data.POSTGRES_PASSWORD | base64decode}}"
 ```
 
-Do not skip the `cd /app`: the Alembic config and scripts use paths relative
-to `/app` in the image. If `exec` says `alembic: not found` or the script is
-missing, the `bff-customer` image is stale; run `k8s.ps1 redeploy bff-customer`.
+Or skip all that with `k8s psql`. The port mapping is created with the cluster:
+if `k8s cluster` warns that yours predates it, recreate the cluster (back up
+first, below).
+
+## Backup and restore (manual)
+
+Nothing is backed up automatically. The database lives on a volume inside the
+kind cluster, so **`k8s down` (or deleting the cluster any other way) destroys
+it.** Restarting Docker Desktop or your PC does not.
+
+**Back up** (do this before `k8s down`, upgrades, or anything risky):
+
+```bash
+k8s db-backup
+# -> backups/postgres/mckesson-20261030-142501.sql.gz   (in your repo folder, gitignored)
+```
+
+It is a plain SQL dump (schema + data, including Okta user links) made with
+`pg_dump` inside the Postgres pod, and verified before it is kept.
+
+**Typical flow: tear down and come back later**
+
+```bash
+k8s db-backup      # 1. save the data
+k8s down           # 2. delete the cluster (asks to confirm; --yes skips)
+...
+k8s up             # 3. recreate everything (fresh DB + seed customers)
+k8s db-restore     # 4. load the newest backup; re-applies migrations; restarts bff-customer
+```
+
+`k8s db-restore mckesson-20261102-070248.sql.gz` restores a specific dump (just the
+file name; a path like `backups/postgres/<file>` or Windows `.\backups\postgres\<file>`
+also works). Restore **replaces** the current database contents and
+asks for confirmation (`--yes` skips). Delete old dumps whenever you like.
+
+`db-backup` and `db-restore` print what the database holds (customer count and
+the Okta user links), and `db-restore` also tells you how many user links the
+chosen file contains **before** it asks to confirm. Check those lines: a backup
+showing `user_links = 0` was taken before the user was linked.
+
+**User link missing after a restore?** Work through these in order:
+
+1. `k8s psql`, then
+   `SELECT c.customer_code, u.invited_email, u.role, u.status, (u.okta_sub IS NOT NULL) AS bound FROM customer_users u JOIN customers c ON c.id = u.customer_id;`
+   - **No rows:** the dump you restored had no link. Plain `k8s db-restore` picks the
+     **newest** file; if you ran `db-backup` *after* recreating the cluster, the
+     newest dump is the empty one. `ls backups/postgres` (Windows: `dir backups\postgres`)
+     and restore the right one by name.
+   - **Row present, wrong email:** the login email must match the `invited_email`
+     (case-insensitive). Re-run `k8s link-user` with the right one.
+   - **Row present and correct:** the database is fine. Restart is already done by
+     `db-restore`; sign out of the web app, clear its site data (the Okta session and
+     tokens are cached in the browser), and sign in again.
+2. Re-linking is always safe: `k8s link-user --email <you> --customer <id> --role owner`.
+
+Notes:
+
+- Dumps contain customer and user data. Keep them on your machine; never commit
+  or share them (`backups/` is gitignored).
+- No passwords are stored in dumps; a new cluster gets a new random Postgres
+  password, which the app reads from the cluster Secret automatically.
+- A dump from an older schema is fine: `db-restore` runs the migrations afterwards.
 
 ## Day-to-day
 
-| Task                              | Command                                                                 |
-| --------------------------------- | ----------------------------------------------------------------------- |
-| Code changed in one service       | `./infra/k8s/scripts/k8s.ps1 redeploy bff-customer`                     |
-| Same, manually                    | `docker build ...` → `kind load docker-image ...` → `kubectl -n mckesson rollout restart deploy/<name>` |
-| `bff-customer/.env` changed       | `k8s.ps1 secrets` then `kubectl -n mckesson rollout restart deploy/bff-customer` |
-| Change replica count              | edit `replicas:` in `infra/k8s/base/<svc>.yaml`, `kubectl apply -k infra/k8s/base` (or `kubectl -n mckesson scale deploy/<svc> --replicas=3` temporarily) |
-| Re-run migrations / re-seed       | `k8s.ps1 migrate` (after rebuilding + loading `bff-customer` if you added a migration) |
-| SQL shell                         | `k8s.ps1 psql`                                                          |
-| Connect GUI/psql from your machine| `k8s.ps1 db-forward` → `localhost:5433`, user/db `mckesson`, password: `kubectl -n mckesson get secret postgres-credentials -o jsonpath='{.data.POSTGRES_PASSWORD}'` (base64-decode) |
-| Link an Okta user to a customer   | see "First-time data setup", step 3 |
-| Wipe the database only            | `kubectl -n mckesson delete sts postgres; kubectl -n mckesson delete pvc data-postgres-0; kubectl apply -k infra/k8s/base; ./infra/k8s/scripts/k8s.ps1 migrate` |
-| Logs                              | `kubectl -n mckesson logs deploy/<name> -f`                             |
-| Shell into a pod                  | `kubectl -n mckesson exec -it deploy/<name> -- sh` (nginx) / `bash` (python) |
-| Tear everything down              | `k8s.ps1 down` (= `kind delete cluster --name mckesson`)                |
+| Task                           | Command                                                                   |
+| ------------------------------ | ------------------------------------------------------------------------- |
+| Code changed in one service    | `k8s redeploy bff-customer`                                               |
+| `apps/bff-customer/.env` changed | `k8s secrets`, then `k8s kubectl -n mckesson rollout restart deploy/bff-customer` |
+| Change replica count           | edit `replicas:` in `infra/k8s/base/<svc>.yaml`, `k8s deploy`; or temporarily `kubectl -n mckesson scale deploy/<svc> --replicas=2` |
+| Re-run migrations / re-seed    | `k8s migrate` (after `k8s redeploy bff-customer` if you added a migration) |
+| SQL shell                      | `k8s psql`                                                                |
+| Logs                           | `kubectl -n mckesson logs deploy/<name> -f`                               |
+| Shell into a pod               | `k8s shell`, then `kubectl -n mckesson exec -it deploy/<name> -- sh` (nginx) / `bash` (python) |
+| Wipe only the database         | `k8s db-backup` (optional), then `kubectl -n mckesson delete sts postgres && kubectl -n mckesson delete pvc data-postgres-0`, `k8s deploy` |
+| Tear everything down           | `k8s db-backup`, then `k8s down`                                          |
 
-Pausing: restarting Docker Desktop keeps the cluster; `kind` nodes are
-containers that come back up automatically.
+Pausing: restarting Docker Desktop keeps the cluster; the kind nodes are
+containers that come back automatically.
 
 ## Configuration model
 
 - **`bff-customer`**: env comes from Secret `bff-customer-env` (your local
-  `apps/bff-customer/.env`), then ConfigMap `bff-customer-config`
-  (`CORS_ORIGINS`, `WEB_APP_URL`, `LOG_FORMAT`, `SERVICE_NAME`), which wins on
-  conflicts. Edit the ConfigMap in `infra/k8s/base/bff-customer.yaml`.
+  `apps/bff-customer/.env`), then Secret `bff-customer-db` (`DATABASE_URL`), then
+  ConfigMap `bff-customer-config` (`CORS_ORIGINS`, `WEB_APP_URL`, `LOG_FORMAT`,
+  `SERVICE_NAME`). Later sources win. Edit the ConfigMap in
+  `infra/k8s/base/bff-customer.yaml`.
 - **`bff-internal`**: ConfigMap `bff-internal-config` (`ENVIRONMENT=local`).
 - **Web apps**: no runtime config. `VITE_*` values are compiled into the JS at
-  **image build time**, so changing an API URL or Okta client ID means
-  rebuilding the image (`k8s.ps1 redeploy web-customer`).
-- **Okta**: for Okta login set `VITE_AUTH_PROVIDER=okta` (script default when
-  unset) and, on the API, `ENVIRONMENT` not in `local|development|dev` or
-  `MOCK_AUTH=false`, plus `OIDC_ISSUER`, `OIDC_JWKS_URL`, `OIDC_AUDIENCE` in
-  `apps/bff-customer/.env`. See the comments in `apps/bff-customer/.env.example`.
-- **Database**: Secret `postgres-credentials` (user/db `mckesson`, random
-  password generated by `k8s.ps1 secrets`, reused on re-runs because the volume
-  was initialised with it) and Secret `bff-customer-db` holding `DATABASE_URL`.
-  `bff-customer-db` is listed after `bff-customer-env` in `envFrom`, so it
-  **overrides the `DATABASE_URL` in your local `.env`** (which still points at
-  your machine's Postgres for `pnpm dev`). No `.env` edits needed. The URL uses
-  the `postgresql://` form, which the app converts to asyncpg
-  (`apps/bff-customer/src/app/db/engine.py`).
-- If you ever need a pod to reach something on your host machine, use
-  `host.docker.internal`, not `localhost`.
+  **image build time**, so changing an API URL or Okta client ID means rebuilding
+  (`k8s redeploy web-customer`).
+- **Okta**: set `VITE_AUTH_PROVIDER=okta` (the default when unset) and, on the API,
+  `ENVIRONMENT` not in `local|development|dev` or `MOCK_AUTH=false`, plus
+  `OIDC_ISSUER`, `OIDC_JWKS_URL`, `OIDC_AUDIENCE` in `apps/bff-customer/.env`.
+  See `apps/bff-customer/.env.example`.
+- **Database**: Secret `postgres-credentials` (user/db `mckesson`, random password
+  generated by `k8s secrets` and reused on re-runs because the volume was
+  initialised with it). `bff-customer-db` is listed after `bff-customer-env`, so it
+  **overrides the `DATABASE_URL` in your local `.env`** (which still points at your
+  machine's Postgres for `pnpm dev`). No `.env` edits needed.
+- A pod that needs something on your host machine uses `host.docker.internal`,
+  not `localhost`.
 
-### Moving existing data from your local Postgres (optional)
+### Copying user links from your old local Postgres (optional)
 
-The new database starts with the schema and the seeded fixture customers only.
-Okta user links (`customer_users`) from your local database are not carried
-over. Either re-link users with `link_user.py` (see Day-to-day), or copy the
-rows after `migrate` has run (replace the local connection details):
+Instead of re-linking users with `link_user.py`, copy the rows after the schema
+exists (replace the connection details). Run the second command from `k8s shell`
+(the file is under `/repo`):
 
 ```bash
-pg_dump --data-only --table=customer_users --column-inserts -h localhost -U <local_user> <local_db> > users.sql
-kubectl -n mckesson exec -i statefulset/postgres -- sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < users.sql
-```
-
-Other tables are re-created by the seed (`seed_customers.py`).
-
-### Upgrading an existing cluster (created before Postgres was added)
-
-```powershell
-./infra/k8s/scripts/k8s.ps1 redeploy bff-customer   # new image includes alembic + scripts
-./infra/k8s/scripts/k8s.ps1 secrets                 # adds the postgres + DATABASE_URL secrets
-./infra/k8s/scripts/k8s.ps1 deploy                  # starts Postgres, runs migrate, rolls pods
-kubectl -n mckesson rollout restart deploy/bff-customer   # pick up the new DATABASE_URL
+pg_dump --data-only --table=customer_users --column-inserts -h localhost -U <local_user> <local_db> > backups/users.sql
+# then, inside `k8s shell`:
+kubectl -n mckesson exec -i postgres-0 -- sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < /repo/backups/users.sql
 ```
 
 ## Adding a new service
 
 1. Create the service with a `Dockerfile` (copy `services/example-service/Dockerfile`).
-2. Copy `infra/k8s/base/example-service.yaml`; change names, image, ports, and
-   pick a free NodePort (30000–32767).
+2. Copy `infra/k8s/base/example-service.yaml`; change names, image, ports, and pick
+   a free NodePort (30000-32767).
 3. Add it to `infra/k8s/base/kustomization.yaml`.
-4. If the host needs to reach it, add a mapping in `infra/k8s/kind-config.yaml`
-   (**requires recreating the cluster**: `k8s.ps1 down` then `up`; kind cannot
-   change port mappings on a live cluster). Services only called by other pods
-   should be `type: ClusterIP`, addressed as
+4. If your machine needs to reach it, add a mapping in `infra/k8s/kind-config.yaml`
+   (**requires recreating the cluster**: back up, `k8s down`, `k8s up`, restore;
+   kind cannot change port mappings on a live cluster). Services only called by
+   other pods should be `type: ClusterIP`, addressed as
    `http://<name>.mckesson.svc.cluster.local:<port>`.
-5. Add an entry to `$Services` in `infra/k8s/scripts/k8s.ps1`.
+5. Add it to the `SERVICES`, `KIND`, `DIR`, ... tables at the top of
+   `infra/k8s/tools/k8s.sh` (and to the `kind-config.yaml` header comment).
 
 ## Troubleshooting
 
-| Symptom                                           | Cause / fix                                                                                  |
-| ------------------------------------------------- | -------------------------------------------------------------------------------------------- |
-| `kind create` fails: "port is already allocated"  | Something uses 5173/5174/8000-8002. Stop `pnpm dev` / uvicorn.                               |
-| Pod `ErrImagePull` / `ImagePullBackOff`           | Image not loaded into kind. Run `k8s.ps1 load` (images use tag `:local`, never pulled).      |
-| Pod `CreateContainerConfigError` (bff-customer)   | Secret missing. Run `k8s.ps1 secrets` (needs `apps/bff-customer/.env`).                      |
-| Migrate Job fails / `postgres` pod `Pending`      | `kubectl -n mckesson describe pod postgres-0` (PVC/StorageClass), `kubectl -n mckesson logs job/bff-customer-migrate --all-containers`. |
-| `password authentication failed`                  | Postgres volume was created with a different password than the Secret. Wipe the DB (see Day-to-day) and re-run `secrets` + `deploy`. |
-| `alembic: not found` / no `alembic` dir in image  | `bff-customer` image is stale. `k8s.ps1 redeploy bff-customer`.                              |
-| `postgres:16-alpine` `ImagePullBackOff`           | Nodes need internet access to Docker Hub. Or `docker pull postgres:16-alpine; kind load docker-image postgres:16-alpine --name mckesson`. |
-| Pod `CrashLoopBackOff`                            | `kubectl -n mckesson logs <pod> --previous`. For bff-customer usually bad/missing env values.|
-| Code change not visible                           | Rebuild, `kind load`, then `rollout restart` (same `:local` tag is reused).                  |
-| Okta error `redirect_uri` mismatch                | Must be opened as `http://localhost:5173` / `:5174` exactly (not 127.0.0.1).                 |
-| Browser CORS error calling API                    | Origin must be in `CORS_ORIGINS` (ConfigMap); web must be opened on `localhost`.             |
-| Web app calls wrong API URL                       | `VITE_API_BASE_URL` is baked in at build; rebuild the image.                                 |
-| Builds are slow / OOM                             | Increase Docker Desktop CPU/RAM.                                                             |
-| `kubectl` talks to the wrong cluster              | `kubectl config use-context kind-mckesson`                                                   |
+| Symptom                                            | Cause / fix                                                                                   |
+| -------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| `Cannot reach Docker`                              | Start Docker Desktop and wait for "running". Windows: Linux containers + WSL2.                |
+| `infra/k8s/k8s: permission denied`                 | `chmod +x infra/k8s/k8s`, or run `sh infra/k8s/k8s up`.                                       |
+| Script errors with `\r: command not found`         | Shouldn't happen (`.gitattributes` + CRLF stripping); if it does, `git add --renormalize .` and re-checkout. |
+| Toolbox build fails downloading kind/kubectl       | Network/proxy blocks `kind.sigs.k8s.io` or `dl.k8s.io`. Retry on another network or ask IT.   |
+| Socket/permission error on `/var/run/docker.sock`  | Docker Desktop must allow the default socket; managed machines may block it (ask IT).         |
+| `kubectl` says `localhost:8080 ... connection refused` | You ran your own kubectl. Use `k8s kubectl ...`, or run `k8s kubeconfig` and set `KUBECONFIG` (see "Using your own kubectl"). |
+| `kind create` fails: "port is already allocated"   | Something uses 5173/5174/8000-8002/5433. Stop `pnpm dev` / uvicorn / the other process.        |
+| Pod `ErrImagePull` / `ImagePullBackOff`            | Image not loaded into kind: `k8s load` (tag `:local` is never pulled).                        |
+| Pod `CreateContainerConfigError` (bff-customer)    | Secret missing: `k8s secrets` (needs `apps/bff-customer/.env`).                               |
+| Migrate Job fails / `postgres` pod `Pending`        | `kubectl -n mckesson describe pod postgres-0`; `kubectl -n mckesson logs job/bff-customer-migrate --all-containers`. |
+| Migrate Job loops on `postgres:5432 - no attempt`  | Init container ran as a uid with no user in the postgres image. Fixed in `bff-customer-migrate.yaml` (runs as uid 70); `git pull`, then `k8s migrate`. |
+| `password authentication failed`                   | Volume was created with a different password than the Secret. Wipe the DB (Day-to-day), then `k8s secrets` + `k8s deploy`. |
+| `alembic: not found` / no `alembic` dir in image   | Stale image: `k8s redeploy bff-customer`.                                                     |
+| `postgres:16-alpine` `ImagePullBackOff`            | Nodes need Docker Hub access, or `docker pull postgres:16-alpine` then `k8s shell` and `kind load docker-image postgres:16-alpine --name mckesson`. |
+| Pod `CrashLoopBackOff`                             | `kubectl -n mckesson logs <pod> --previous`. For bff-customer usually bad/missing env values. |
+| Code change not visible                            | `k8s redeploy <svc>` (the `:local` tag is reused, so a restart is required).                  |
+| Okta `redirect_uri` mismatch                       | Open the app as `http://localhost:5173` / `:5174` exactly (not 127.0.0.1).                    |
+| Browser CORS error calling the API                 | Origin must be in `CORS_ORIGINS` (ConfigMap); open the web app on `localhost`.                |
+| Web app calls the wrong API URL                    | `VITE_API_BASE_URL` is baked in at build: `k8s redeploy <web svc>`.                           |
+| `k8s db-backup` says postgres-0 not found          | Cluster not deployed yet: `k8s status`, `k8s deploy`.                                         |
+| Builds are slow / run out of memory                | Increase Docker Desktop CPU/RAM.                                                              |
 
-## Known limitations (read before relying on 2 replicas)
+## Known limitations
 
-- **Onboarding sessions/drafts/uploads are in-memory Python dicts** in
-  `bff-customer` (see `CLAUDE.md`, "Scope"). With 2 replicas a follow-up
-  request can land on the other pod and not find the session. Expect
-  intermittent 404s on session routes until state moves to a shared store. As a
-  stopgap for demos, scale to 1: `kubectl -n mckesson scale deploy/bff-customer --replicas=1`.
-  The same applies to any in-process rate limiter counters (per-pod).
-- **Postgres is a single replica** (no replication/failover) and its volume is
-  tied to one worker node. `k8s.ps1 down` (deleting the cluster) **deletes the
-  data**; restarting Docker Desktop does not. Use `pg_dump` to keep anything
-  valuable.
-- This is a **local dev** environment: NodePort exposure, `:local` image tags, no
-  TLS, no Ingress, secrets from a local file. Production uses Azure (see
-  `infra/pulumi`).
-- `mckesson/*:local` images are built on your machine and are not pushed anywhere.
+- **In-memory state in `bff-customer`.** Onboarding sessions/drafts/uploads are
+  Python dicts (see `CLAUDE.md`, "Scope"), so with more than 1 replica a follow-up
+  request can hit another pod and miss the session (intermittent 404s). That is why
+  the default is 1 replica. Rate-limiter counters are per-pod too.
+- **Postgres is a single pod** (no replication or failover) and its volume is tied
+  to one worker node. Running several Postgres pods needs an operator such as
+  CloudNativePG; plain StatefulSet replicas would be separate, unrelated databases.
+  **Deleting the cluster deletes the data**; use `k8s db-backup`.
+- **Local dev only:** NodePort exposure, `:local` image tags, no TLS, no Ingress,
+  secrets from a local file, Postgres published on loopback. Production uses Azure
+  (see `infra/pulumi`).
+- The toolbox needs access to the Docker socket, so it is only for trusted local
+  machines. `mckesson/*:local` images are built locally and never pushed.
+
+## Without the toolbox (optional)
+
+If you prefer your own `kind`/`kubectl` (`winget install Kubernetes.kind Kubernetes.kubectl`
+or `brew install kind kubectl`), every step is plain commands. The authoritative
+list is `infra/k8s/tools/k8s.sh`; in short:
+
+```bash
+kind create cluster --config infra/k8s/kind-config.yaml
+docker build -f infra/docker/web.Dockerfile -t mckesson/web-customer:local \
+  --build-arg APP=web-customer --build-arg VITE_API_BASE_URL=http://localhost:8000 \
+  --build-arg VITE_AUTH_PROVIDER=okta --build-arg VITE_OKTA_ISSUER=<issuer> \
+  --build-arg VITE_OKTA_CLIENT_ID=<client id> .          # same for web-internal (API http://localhost:8001)
+docker build -f apps/bff-customer/Dockerfile -t mckesson/bff-customer:local .
+docker build -t mckesson/bff-internal:local    apps/bff-internal
+docker build -t mckesson/example-service:local services/example-service
+for i in web-customer web-internal bff-customer bff-internal example-service; do
+  kind load docker-image mckesson/$i:local --name mckesson; done
+
+kubectl apply -f infra/k8s/base/namespace.yaml
+kubectl -n mckesson create secret generic bff-customer-env --from-env-file=apps/bff-customer/.env --dry-run=client -o yaml | kubectl apply -f -
+PGPASS=ChangeMe123   # letters/digits only
+kubectl -n mckesson create secret generic postgres-credentials --from-literal=POSTGRES_USER=mckesson \
+  --from-literal=POSTGRES_PASSWORD=$PGPASS --from-literal=POSTGRES_DB=mckesson --dry-run=client -o yaml | kubectl apply -f -
+kubectl -n mckesson create secret generic bff-customer-db \
+  --from-literal=DATABASE_URL=postgresql://mckesson:$PGPASS@postgres.mckesson.svc.cluster.local:5432/mckesson --dry-run=client -o yaml | kubectl apply -f -
+
+kubectl apply -k infra/k8s/base
+kubectl -n mckesson rollout status statefulset/postgres
+kubectl -n mckesson delete job bff-customer-migrate --ignore-not-found
+kubectl apply -f infra/k8s/jobs/bff-customer-migrate.yaml
+kubectl -n mckesson wait --for=condition=complete job/bff-customer-migrate --timeout=300s
+
+# manual backup / restore
+kubectl -n mckesson exec postgres-0 -- sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists --no-owner --no-acl' | gzip > backup.sql.gz
+gzip -dc backup.sql.gz | kubectl -n mckesson exec -i postgres-0 -- sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
+```

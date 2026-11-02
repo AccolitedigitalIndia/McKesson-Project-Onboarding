@@ -7,17 +7,31 @@
 # deletes the data.
 #
 # Credentials come from Secret `postgres-credentials`, created by
-# `k8s.ps1 secrets` (random password, never committed).
+# `k8s secrets` (random password, never committed).
 apiVersion: v1
 kind: Service
 metadata:
   name: postgres
   labels: { app.kubernetes.io/name: postgres }
 spec:
-  type: ClusterIP # in-cluster only; use `k8s.ps1 db-forward` from your machine
+  type: ClusterIP # in-cluster only; from your machine use postgres-local (127.0.0.1:5433) or `k8s psql`
   selector: { app.kubernetes.io/name: postgres }
   ports:
     - { name: postgres, port: 5432, targetPort: postgres }
+---
+# Local-dev only: publishes Postgres on http://127.0.0.1:5433 (via the kind port
+# mapping in ../kind-config.yaml) so GUI tools / psql on your machine can connect.
+# Bound to loopback only. Remove this Service (and the 5433 mapping) for anything shared.
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres-local
+  labels: { app.kubernetes.io/name: postgres }
+spec:
+  type: NodePort
+  selector: { app.kubernetes.io/name: postgres }
+  ports:
+    - { name: postgres, port: 5432, targetPort: postgres, nodePort: 30543 }
 ---
 apiVersion: apps/v1
 kind: StatefulSet

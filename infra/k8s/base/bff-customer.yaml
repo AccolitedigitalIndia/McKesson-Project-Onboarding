@@ -41,7 +41,7 @@ spec:
           ports:
             - { name: http, containerPort: 8000 }
           envFrom:
-            # Created by `k8s.ps1 secrets` from apps/bff-customer/.env (never committed).
+            # Created by `k8s secrets` from apps/bff-customer/.env (never committed).
             - secretRef: { name: bff-customer-env }
             # DATABASE_URL pointing at the in-cluster postgres Service. Listed after
             # bff-customer-env so it overrides any localhost DATABASE_URL in your .env.

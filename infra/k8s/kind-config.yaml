@@ -18,5 +18,6 @@ nodes:
       - { containerPort: 30800, hostPort: 8000, listenAddress: "127.0.0.1", protocol: TCP } # bff-customer
       - { containerPort: 30801, hostPort: 8001, listenAddress: "127.0.0.1", protocol: TCP } # bff-internal
       - { containerPort: 30802, hostPort: 8002, listenAddress: "127.0.0.1", protocol: TCP } # example-service
+      - { containerPort: 30543, hostPort: 5433, listenAddress: "127.0.0.1", protocol: TCP } # postgres (5433: leaves 5432 free for a local Postgres)
   - role: worker
   - role: worker

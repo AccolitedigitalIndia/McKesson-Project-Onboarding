@@ -1,9 +1,9 @@
 # One-shot DB migration + seed for bff-customer. Idempotent (alembic upgrade
 # head; seed upserts fixtures and never touches customer_users).
 #
-# Not part of the kustomize base: a Job's spec is immutable, so k8s.ps1
+# Not part of the kustomize base: a Job's spec is immutable, so the k8s script
 # deletes and re-creates it on every run:
-#   ./infra/k8s/scripts/k8s.ps1 migrate
+#   ./infra/k8s/k8s migrate        (Windows: infra\k8s\k8s migrate)
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -25,8 +25,13 @@ spec:
       initContainers:
         - name: wait-for-postgres
           image: postgres:16-alpine
-          command: ["sh", "-c", "until pg_isready -h postgres -p 5432; do echo waiting for postgres; sleep 2; done"]
+          # pg_isready needs a resolvable OS user. The pod default (uid 1001) doesn't exist in
+          # the postgres image, which made it print "no attempt" forever, so run as the
+          # image's own postgres user (uid 70) and pass -U explicitly as well.
+          command: ["sh", "-c", "until pg_isready -h postgres -p 5432 -U postgres; do echo waiting for postgres; sleep 2; done"]
           securityContext:
+            runAsUser: 70
+            runAsGroup: 70
             allowPrivilegeEscalation: false
             capabilities: { drop: [ALL] }
       containers:

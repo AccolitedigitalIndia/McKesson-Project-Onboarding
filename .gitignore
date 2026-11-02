@@ -73,6 +73,12 @@ infra/pulumi/node_modules/
 infra/pulumi/.pulumi/
 infra/pulumi/Pulumi.*.yaml.bak
 
+# Local Postgres dumps from `k8s db-backup` (contain customer data; never commit)
+backups/
+
+# Cluster credentials exported by `k8s kubeconfig` (never commit)
+infra/k8s/.kubeconfig
+
 # Logs
 *.log
 

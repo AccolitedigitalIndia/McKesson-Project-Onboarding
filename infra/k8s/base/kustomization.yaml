@@ -11,4 +11,4 @@ resources:
   - example-service.yaml
 # To add a service: copy example-service.yaml, change names/ports/image,
 # add it here, add a NodePort mapping in ../kind-config.yaml if it needs
-# host access, and add it to SERVICES in ../scripts/k8s.ps1.
+# host access, and add it to the service tables in ../tools/k8s.sh.
