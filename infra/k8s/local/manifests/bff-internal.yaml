@@ -61,12 +61,3 @@ spec:
   selector: { app.kubernetes.io/name: bff-internal }
   ports:
     - { name: http, port: 8001, targetPort: http, nodePort: 30801 }
----
-apiVersion: policy/v1
-kind: PodDisruptionBudget
-metadata:
-  name: bff-internal
-spec:
-  minAvailable: 1
-  selector:
-    matchLabels: { app.kubernetes.io/name: bff-internal }

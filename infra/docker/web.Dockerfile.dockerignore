@@ -19,3 +19,5 @@ services/
 infra/pulumi/
 infra/k8s/
 knowledge/
+backups/
+.vs/

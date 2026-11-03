@@ -208,7 +208,7 @@ cp apps/bff-internal/.env.example apps/bff-internal/.env
 
 ### Running on local Kubernetes (multi-node)
 
-All five workloads (2 web apps, 2 BFFs, `example-service`) can run as separate Deployments (with PostgreSQL) on a local 3-node kind cluster, on the same ports as `pnpm dev`. Needs only Docker Desktop. See [docs/kubernetes/README.md](docs/kubernetes/README.md); quick start: `./infra/k8s/k8s up` (macOS/Linux) or `infra\k8s\k8s up` (Windows).
+All five workloads (2 web apps, 2 BFFs, `example-service`) can run as separate Deployments (with PostgreSQL) on a local 3-node kind cluster, on the same ports as `pnpm dev`. Needs only Docker Desktop. See [infra/k8s/local/README.md](infra/k8s/local/README.md); quick start: `./infra/k8s/local/kind-local up` (macOS/Linux) or `infra\k8s\local\kind-local up` (Windows).
 
 ---
 

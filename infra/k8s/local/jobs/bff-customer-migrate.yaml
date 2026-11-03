@@ -1,9 +1,9 @@
 # One-shot DB migration + seed for bff-customer. Idempotent (alembic upgrade
 # head; seed upserts fixtures and never touches customer_users).
 #
-# Not part of the kustomize base: a Job's spec is immutable, so the k8s script
+# Not part of the kustomize base: a Job's spec is immutable, so the kind-local script
 # deletes and re-creates it on every run:
-#   ./infra/k8s/k8s migrate        (Windows: infra\k8s\k8s migrate)
+#   ./infra/k8s/local/kind-local migrate        (Windows: infra\k8s\local\kind-local migrate)
 apiVersion: batch/v1
 kind: Job
 metadata:

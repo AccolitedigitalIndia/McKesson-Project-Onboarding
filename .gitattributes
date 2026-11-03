@@ -1,5 +1,5 @@
 # Shell scripts must keep LF endings, even on Windows checkouts.
 *.sh text eol=lf
-k8s text eol=lf
+kind-local text eol=lf
 # Windows batch wrapper must keep CRLF.
 *.cmd text eol=crlf

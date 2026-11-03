@@ -32,6 +32,7 @@
 
 # Editor / OS metadata
 .vscode/
+.vs/
 .idea/
 **/.DS_Store
 
@@ -41,8 +42,10 @@
 apps/web-customer/
 apps/web-internal/
 apps/bff-internal/
+services/
 infra/
 knowledge/
+backups/
 
 # API-side exclusions. Tests and ad-hoc scripts aren't needed in the
 # runtime image even if the Dockerfile's COPYs would pick them up.

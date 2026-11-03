@@ -1,20 +1,20 @@
 # PostgreSQL for bff-customer (customers + Okta user links).
 #
-# Single replica by design: plain Postgres has no built-in replication. The
-# other workloads run 2 replicas; this one does not. Data lives on a
-# PersistentVolume (kind's default "standard" StorageClass = local-path, bound
-# to whichever worker node first ran the pod). Deleting the kind cluster
-# deletes the data.
+# Single replica by design: plain Postgres has no built-in replication, so unlike the
+# stateless app Deployments (replicas: 1 by default here, safe to raise) this one must
+# stay at 1. Data lives on a PersistentVolume (kind's default "standard" StorageClass
+# = local-path, bound to whichever worker node first ran the pod). Deleting the kind
+# cluster deletes the data; use `kind-local db-backup` first.
 #
 # Credentials come from Secret `postgres-credentials`, created by
-# `k8s secrets` (random password, never committed).
+# `kind-local secrets` (random password, never committed).
 apiVersion: v1
 kind: Service
 metadata:
   name: postgres
   labels: { app.kubernetes.io/name: postgres }
 spec:
-  type: ClusterIP # in-cluster only; from your machine use postgres-local (127.0.0.1:5433) or `k8s psql`
+  type: ClusterIP # in-cluster only; from your machine use postgres-local (127.0.0.1:5433) or `kind-local psql`
   selector: { app.kubernetes.io/name: postgres }
   ports:
     - { name: postgres, port: 5432, targetPort: postgres }

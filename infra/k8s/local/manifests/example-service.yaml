@@ -56,12 +56,3 @@ spec:
   selector: { app.kubernetes.io/name: example-service }
   ports:
     - { name: http, port: 8002, targetPort: http, nodePort: 30802 }
----
-apiVersion: policy/v1
-kind: PodDisruptionBudget
-metadata:
-  name: example-service
-spec:
-  minAvailable: 1
-  selector:
-    matchLabels: { app.kubernetes.io/name: example-service }

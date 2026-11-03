@@ -1,29 +1,29 @@
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: web-internal
-  labels: { app.kubernetes.io/name: web-internal, app.kubernetes.io/part-of: mckesson }
+  name: web-customer
+  labels: { app.kubernetes.io/name: web-customer, app.kubernetes.io/part-of: mckesson }
 spec:
   replicas: 1
   selector:
-    matchLabels: { app.kubernetes.io/name: web-internal }
+    matchLabels: { app.kubernetes.io/name: web-customer }
   template:
     metadata:
-      labels: { app.kubernetes.io/name: web-internal, app.kubernetes.io/part-of: mckesson }
+      labels: { app.kubernetes.io/name: web-customer, app.kubernetes.io/part-of: mckesson }
     spec:
       topologySpreadConstraints:
         - maxSkew: 1
           topologyKey: kubernetes.io/hostname
           whenUnsatisfiable: ScheduleAnyway
           labelSelector:
-            matchLabels: { app.kubernetes.io/name: web-internal }
+            matchLabels: { app.kubernetes.io/name: web-customer }
       securityContext:
         runAsNonRoot: true
         runAsUser: 101 # nginx-unprivileged
         seccompProfile: { type: RuntimeDefault }
       containers:
         - name: web
-          image: mckesson/web-internal:local
+          image: mckesson/web-customer:local
           imagePullPolicy: IfNotPresent
           ports:
             - { name: http, containerPort: 8080 }
@@ -44,19 +44,10 @@ spec:
 apiVersion: v1
 kind: Service
 metadata:
-  name: web-internal
-  labels: { app.kubernetes.io/name: web-internal }
+  name: web-customer
+  labels: { app.kubernetes.io/name: web-customer }
 spec:
-  type: NodePort # local dev: reachable at http://localhost:5174 via kind-config.yaml
-  selector: { app.kubernetes.io/name: web-internal }
+  type: NodePort # local dev: reachable at http://localhost:5173 via kind-config.yaml
+  selector: { app.kubernetes.io/name: web-customer }
   ports:
-    - { name: http, port: 5174, targetPort: http, nodePort: 30174 }
----
-apiVersion: policy/v1
-kind: PodDisruptionBudget
-metadata:
-  name: web-internal
-spec:
-  minAvailable: 1
-  selector:
-    matchLabels: { app.kubernetes.io/name: web-internal }
+    - { name: http, port: 5173, targetPort: http, nodePort: 30173 }
