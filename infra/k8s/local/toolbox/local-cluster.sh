@@ -15,6 +15,9 @@ CLUSTER=mckesson
 NS=mckesson
 TAG=local
 BACKUP_DIR="$ROOT/infra/k8s/local/.backups/postgres"
+# Separate database for services/example-service on the same Postgres server.
+# db-backup / db-restore cover only $POSTGRES_DB (mckesson), not this one.
+EXAMPLE_SERVICE_DB=example_service
 # Throw-away kubeconfig, regenerated on every run (never touches your host's ~/.kube).
 export KUBECONFIG=/tmp/kubeconfig
 
@@ -181,19 +184,35 @@ cmd_secrets() {
   # Overrides any localhost DATABASE_URL from your .env (bff-customer-db is listed after it).
   apply_secret bff-customer-db \
     --from-literal=DATABASE_URL="postgresql://$user:$pass@postgres.$NS.svc.cluster.local:5432/$db"
+  # example-service owns a separate database on the same server (see cmd_migrate):
+  # sharing `mckesson` would make both services' Alembic share one alembic_version table.
+  apply_secret example-service-db \
+    --from-literal=DATABASE_URL="postgresql://$user:$pass@postgres.$NS.svc.cluster.local:5432/$EXAMPLE_SERVICE_DB"
+}
+
+run_migrate_job() { # run_migrate_job <job-name>  (Job spec is immutable: delete, re-create, wait)
+  local job=$1
+  run kubectl -n "$NS" delete job "$job" --ignore-not-found
+  run kubectl apply -f "$ROOT/infra/k8s/local/jobs/$job.yaml"
+  if ! kubectl -n "$NS" wait --for=condition=complete "job/$job" --timeout=300s; then
+    kubectl -n "$NS" logs "job/$job" --all-containers --tail=50 || true
+    die "Migration $job failed - see logs above."
+  fi
+  kubectl -n "$NS" logs "job/$job" --tail=20
 }
 
 cmd_migrate() {
   connect_cluster
   # Alembic migrations + fixture seed against the in-cluster Postgres.
   run kubectl -n "$NS" rollout status statefulset/postgres --timeout=240s
-  run kubectl -n "$NS" delete job bff-customer-migrate --ignore-not-found
-  run kubectl apply -f "$ROOT/infra/k8s/local/jobs/bff-customer-migrate.yaml"
-  if ! kubectl -n "$NS" wait --for=condition=complete job/bff-customer-migrate --timeout=300s; then
-    kubectl -n "$NS" logs job/bff-customer-migrate --all-containers --tail=50 || true
-    die "Migration failed - see logs above."
-  fi
-  kubectl -n "$NS" logs job/bff-customer-migrate --tail=20
+  run_migrate_job bff-customer-migrate
+
+  # example-service: create its database if missing (idempotent; also re-creates it
+  # after the Postgres volume is wiped), then apply its Alembic migrations.
+  run kubectl -n "$NS" exec postgres-0 -- sh -c \
+    "psql -U \"\$POSTGRES_USER\" -d \"\$POSTGRES_DB\" -tAc \"SELECT 1 FROM pg_database WHERE datname = '$EXAMPLE_SERVICE_DB'\" | grep -q 1 \
+     || psql -v ON_ERROR_STOP=1 -U \"\$POSTGRES_USER\" -d \"\$POSTGRES_DB\" -c 'CREATE DATABASE $EXAMPLE_SERVICE_DB'"
+  run_migrate_job example-service-migrate
 }
 
 cmd_status() {

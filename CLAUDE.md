@@ -88,7 +88,7 @@ apps/
   bff-customer/   -- FastAPI backend (customer onboarding)
   bff-internal/   -- FastAPI backend (internal experience; scaffold, health route only)
 services/
-  example-service/ -- Reference scaffold for an internal-only backend behind a BFF (not wired up; see services/README.md)
+  example-service/ -- Blueprint for internal-only services behind a BFF: FastAPI + Postgres + Alembic, CI-tested, not deployed (copy it; see services/example-service/README.md)
 packages/
   js/
     api-types/    -- Shared TypeScript schemas, auth, env, API paths

@@ -4,6 +4,16 @@ definitions:
   caches:
     pnpm-store: ~/.local/share/pnpm/store
 
+  services:
+    # Throwaway database for services/example-service integration tests
+    # (they downgrade/upgrade the schema). Reachable on localhost:5432.
+    postgres-test:
+      image: postgres:16
+      variables:
+        POSTGRES_USER: test
+        POSTGRES_PASSWORD: test
+        POSTGRES_DB: example_service_test
+
   steps:
     - step: &lint-typecheck
         name: Lint & Typecheck
@@ -18,9 +28,13 @@ definitions:
           - pip install poetry ruff
           - (cd apps/bff-customer && poetry install --no-interaction)
           - (cd packages/python/schemas && poetry install --no-interaction)
-          - ruff check apps/bff-customer packages/python/schemas
+          - (cd services/example-service && poetry install --no-interaction)
+          - ruff check apps/bff-customer packages/python/schemas services/example-service
+          - ruff format --check services/example-service
           - (cd apps/bff-customer && poetry run mypy src --ignore-missing-imports --explicit-package-bases)
           - (cd packages/python/schemas && poetry run mypy src --ignore-missing-imports --explicit-package-bases)
+          # Strict config lives in services/example-service/pyproject.toml.
+          - (cd services/example-service && poetry run mypy src alembic tests)
 
     - step: &build
         name: Build
@@ -54,7 +68,42 @@ definitions:
           - pnpm install --frozen-lockfile
           - pip install poetry
           - (cd apps/bff-customer && poetry install --no-interaction)
+          - (cd services/example-service && poetry install --no-interaction)
           - pnpm turbo run test
+
+    - step: &test-example-service-postgres
+        # The turbo Test step runs example-service without a database (its
+        # integration tests skip). This step runs them against real Postgres,
+        # checks model/migration drift (`alembic check` covers tables, columns,
+        # types, defaults, indexes and unique constraints, not CHECK constraints;
+        # the integration tests cover those), and builds the image. Kept separate so
+        # TEST_DATABASE_URL never reaches other packages' test suites.
+        name: Test example-service (PostgreSQL + Docker build)
+        image: nikolaik/python-nodejs:python3.11-nodejs20
+        # Only when the service (or this file) changed, so a Docker Hub hiccup
+        # in this step can't block deploying unrelated apps from develop.
+        condition:
+          changesets:
+            includePaths:
+              - "services/example-service/**"
+              - "bitbucket-pipelines.yml"
+        services:
+          - postgres-test
+          - docker
+        caches:
+          - pip
+        script:
+          - pip install poetry
+          - cd services/example-service
+          - poetry install --no-interaction
+          - export TEST_DATABASE_URL=postgresql://test:test@localhost:5432/example_service_test
+          # Fail (don't skip) if TEST_DATABASE_URL is ever dropped from this step.
+          - export REQUIRE_INTEGRATION_DB=1
+          - poetry run pytest --cov --cov-report=term
+          - DATABASE_URL=$TEST_DATABASE_URL poetry run alembic upgrade head
+          - DATABASE_URL=$TEST_DATABASE_URL poetry run alembic check
+          - DATABASE_URL=$TEST_DATABASE_URL poetry run alembic downgrade base
+          - docker build -t example-service:ci .
 
     - step: &pr-source-check
         name: Verify PR source branch
@@ -222,6 +271,7 @@ pipelines:
           - step: *build
           - step: *pre-commit
           - step: *test
+          - step: *test-example-service-postgres
 
   branches:
     develop:
@@ -229,6 +279,7 @@ pipelines:
           - step: *lint-typecheck
           - step: *build
           - step: *test
+          - step: *test-example-service-postgres
       # Auto-deploy on every push to develop, gated on the parallel
       # checks above. The deploy step's own /health smoke test fails
       # the pipeline on a broken revision. Originally disabled while
@@ -241,6 +292,7 @@ pipelines:
           - step: *lint-typecheck
           - step: *build
           - step: *test
+          - step: *test-example-service-postgres
 
   custom:
     deploy-dev:

@@ -28,11 +28,18 @@ spec:
           imagePullPolicy: IfNotPresent
           ports:
             - { name: http, containerPort: 8002 }
+          envFrom:
+            # DATABASE_URL (required) for the `example_service` database. Created by
+            # `kind-local secrets`; the schema comes from the example-service-migrate Job.
+            - secretRef: { name: example-service-db }
+          # Readiness = /health (checks Postgres, 503 when unreachable): take the pod out
+          # of the Service while its database is down.
           readinessProbe:
             httpGet: { path: /health, port: http }
             periodSeconds: 5
+          # Liveness = /livez (no database): a Postgres outage must not restart the pod.
           livenessProbe:
-            httpGet: { path: /health, port: http }
+            httpGet: { path: /livez, port: http }
             initialDelaySeconds: 10
             periodSeconds: 15
           resources:
