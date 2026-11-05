@@ -1,0 +1,89 @@
+# PostgreSQL for bff-customer (customers + Okta user links).
+#
+# Single replica by design: plain Postgres has no built-in replication, so unlike the
+# stateless app Deployments (replicas: 1 by default here, safe to raise) this one must
+# stay at 1. Data lives on a PersistentVolume (kind's default "standard" StorageClass
+# = local-path, bound to whichever worker node first ran the pod). Deleting the kind
+# cluster deletes the data; use `kind-local db-backup` first.
+#
+# Credentials come from Secret `postgres-credentials`, created by
+# `kind-local secrets` (random password, never committed).
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+  labels: { app.kubernetes.io/name: postgres }
+spec:
+  type: ClusterIP # in-cluster only; from your machine use postgres-local (127.0.0.1:5433) or `kind-local psql`
+  selector: { app.kubernetes.io/name: postgres }
+  ports:
+    - { name: postgres, port: 5432, targetPort: postgres }
+---
+# Local-dev only: publishes Postgres on http://127.0.0.1:5433 (via the kind port
+# mapping in ../kind-config.yaml) so GUI tools / psql on your machine can connect.
+# Bound to loopback only. Remove this Service (and the 5433 mapping) for anything shared.
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres-local
+  labels: { app.kubernetes.io/name: postgres }
+spec:
+  type: NodePort
+  selector: { app.kubernetes.io/name: postgres }
+  ports:
+    - { name: postgres, port: 5432, targetPort: postgres, nodePort: 30543 }
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: postgres
+  labels: { app.kubernetes.io/name: postgres, app.kubernetes.io/part-of: mckesson }
+spec:
+  replicas: 1
+  serviceName: postgres
+  selector:
+    matchLabels: { app.kubernetes.io/name: postgres }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: postgres, app.kubernetes.io/part-of: mckesson }
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 70 # postgres user in the alpine image
+        runAsGroup: 70
+        fsGroup: 70
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: postgres
+          image: postgres:16-alpine
+          ports:
+            - { name: postgres, containerPort: 5432 }
+          envFrom:
+            - secretRef: { name: postgres-credentials } # POSTGRES_USER / POSTGRES_PASSWORD / POSTGRES_DB
+          env:
+            # Subdirectory: the volume root can contain lost+found, which initdb rejects.
+            - { name: PGDATA, value: /var/lib/postgresql/data/pgdata }
+          readinessProbe:
+            exec:
+              command: ["sh", "-c", 'pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB"']
+            periodSeconds: 5
+          livenessProbe:
+            exec:
+              command: ["sh", "-c", 'pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB"']
+            initialDelaySeconds: 30
+            periodSeconds: 15
+          resources:
+            requests: { cpu: 100m, memory: 256Mi }
+            limits: { memory: 512Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: { drop: [ALL] }
+          volumeMounts:
+            - { name: data, mountPath: /var/lib/postgresql/data }
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests: { storage: 2Gi }

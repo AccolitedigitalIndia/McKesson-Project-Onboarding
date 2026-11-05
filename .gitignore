@@ -73,6 +73,11 @@ infra/pulumi/node_modules/
 infra/pulumi/.pulumi/
 infra/pulumi/Pulumi.*.yaml.bak
 
+# Local kind environment (infra/k8s/local): Postgres dumps from `kind-local db-backup`
+# (contain customer data) and cluster credentials from `kind-local kubeconfig`. Never commit.
+infra/k8s/local/.backups/
+infra/k8s/local/.kubeconfig
+
 # Logs
 *.log
 

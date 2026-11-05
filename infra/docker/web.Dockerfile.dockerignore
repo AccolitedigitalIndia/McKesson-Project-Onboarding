@@ -1,0 +1,23 @@
+# Used instead of the root .dockerignore when building infra/docker/web.Dockerfile
+# (BuildKit picks <dockerfile>.dockerignore first).
+.git/
+**/node_modules/
+**/dist/
+**/.turbo/
+**/.vite/
+**/*.tsbuildinfo
+**/.env
+**/.env.*
+**/.venv/
+**/__pycache__/
+**/.pytest_cache/
+**/.mypy_cache/
+**/.ruff_cache/
+apps/bff-customer/
+apps/bff-internal/
+services/
+infra/pulumi/
+infra/k8s/
+knowledge/
+backups/
+.vs/

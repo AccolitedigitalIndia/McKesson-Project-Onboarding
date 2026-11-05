@@ -1,0 +1,23 @@
+# Multi-node local cluster: 1 control-plane + 2 workers.
+# Workloads only run on the workers (control-plane keeps its default taint).
+#
+# extraPortMappings publish each NodePort Service on the same localhost port
+# you use for `pnpm dev`, so Okta redirect URIs
+# (http://localhost:5173/auth/callback, http://localhost:5174/auth/callback)
+# and CORS settings keep working unchanged.
+#
+#   host port -> NodePort (in cluster) -> Service -> pods
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: mckesson
+nodes:
+  - role: control-plane
+    extraPortMappings:
+      - { containerPort: 30173, hostPort: 5173, listenAddress: "127.0.0.1", protocol: TCP } # web-customer
+      - { containerPort: 30174, hostPort: 5174, listenAddress: "127.0.0.1", protocol: TCP } # web-internal
+      - { containerPort: 30800, hostPort: 8000, listenAddress: "127.0.0.1", protocol: TCP } # bff-customer
+      - { containerPort: 30801, hostPort: 8001, listenAddress: "127.0.0.1", protocol: TCP } # bff-internal
+      - { containerPort: 30802, hostPort: 8002, listenAddress: "127.0.0.1", protocol: TCP } # example-service
+      - { containerPort: 30543, hostPort: 5433, listenAddress: "127.0.0.1", protocol: TCP } # postgres (5433: leaves 5432 free for a local Postgres)
+  - role: worker
+  - role: worker

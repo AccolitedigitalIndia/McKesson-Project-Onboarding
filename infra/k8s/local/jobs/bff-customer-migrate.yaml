@@ -1,0 +1,47 @@
+# One-shot DB migration + seed for bff-customer. Idempotent (alembic upgrade
+# head; seed upserts fixtures and never touches customer_users).
+#
+# Not part of the kustomize base: a Job's spec is immutable, so the kind-local script
+# deletes and re-creates it on every run:
+#   ./infra/k8s/local/kind-local migrate        (Windows: infra\k8s\local\kind-local migrate)
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: bff-customer-migrate
+  namespace: mckesson
+  labels: { app.kubernetes.io/name: bff-customer-migrate, app.kubernetes.io/part-of: mckesson }
+spec:
+  backoffLimit: 4
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: bff-customer-migrate }
+    spec:
+      restartPolicy: OnFailure
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1001
+        runAsGroup: 1001
+        seccompProfile: { type: RuntimeDefault }
+      initContainers:
+        - name: wait-for-postgres
+          image: postgres:16-alpine
+          # pg_isready needs a resolvable OS user. The pod default (uid 1001) doesn't exist in
+          # the postgres image, which made it print "no attempt" forever, so run as the
+          # image's own postgres user (uid 70) and pass -U explicitly as well.
+          command: ["sh", "-c", "until pg_isready -h postgres -p 5432 -U postgres; do echo waiting for postgres; sleep 2; done"]
+          securityContext:
+            runAsUser: 70
+            runAsGroup: 70
+            allowPrivilegeEscalation: false
+            capabilities: { drop: [ALL] }
+      containers:
+        - name: migrate
+          image: mckesson/bff-customer:local
+          imagePullPolicy: IfNotPresent
+          workingDir: /app
+          command: ["sh", "-c", "alembic upgrade head && python scripts/seed_customers.py"]
+          envFrom:
+            - secretRef: { name: bff-customer-db }
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: { drop: [ALL] }

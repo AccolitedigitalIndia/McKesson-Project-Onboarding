@@ -1,0 +1,73 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: bff-customer-config
+data:
+  # Non-secret, cluster-specific overrides. Listed AFTER the Secret in envFrom,
+  # so these win over anything in apps/bff-customer/.env.
+  CORS_ORIGINS: "http://localhost:5173"
+  WEB_APP_URL: "http://localhost:5173"
+  LOG_FORMAT: "json"
+  SERVICE_NAME: "bff-customer"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: bff-customer
+  labels: { app.kubernetes.io/name: bff-customer, app.kubernetes.io/part-of: mckesson }
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app.kubernetes.io/name: bff-customer }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: bff-customer, app.kubernetes.io/part-of: mckesson }
+    spec:
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: { app.kubernetes.io/name: bff-customer }
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1001
+        runAsGroup: 1001
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: api
+          image: mckesson/bff-customer:local
+          imagePullPolicy: IfNotPresent
+          ports:
+            - { name: http, containerPort: 8000 }
+          envFrom:
+            # Created by `kind-local secrets` from apps/bff-customer/.env (never committed).
+            - secretRef: { name: bff-customer-env }
+            # DATABASE_URL pointing at the in-cluster postgres Service. Listed after
+            # bff-customer-env so it overrides any localhost DATABASE_URL in your .env.
+            - secretRef: { name: bff-customer-db }
+            - configMapRef: { name: bff-customer-config }
+          readinessProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: { path: /health, port: http }
+            initialDelaySeconds: 15
+            periodSeconds: 15
+          resources:
+            requests: { cpu: 100m, memory: 192Mi }
+            limits: { memory: 512Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: { drop: [ALL] }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: bff-customer
+  labels: { app.kubernetes.io/name: bff-customer }
+spec:
+  type: NodePort # local dev: reachable at http://localhost:8000 via kind-config.yaml
+  selector: { app.kubernetes.io/name: bff-customer }
+  ports:
+    - { name: http, port: 8000, targetPort: http, nodePort: 30800 }
