@@ -1,0 +1,32 @@
+[tool.poetry]
+name = "lasso-rule-schema"
+version = "0.1.0"
+description = "Rule format grammar, Pydantic models and deterministic parser (WI-5)"
+package-mode = false
+
+[tool.poetry.dependencies]
+python = "^3.11"
+pydantic = ">=2.10"
+
+[tool.poetry.group.dev.dependencies]
+ruff = ">=0.9"
+mypy = ">=1.14"
+pytest = ">=8.0"
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+
+# Ruff inherits the repo-root [tool.ruff] config (line length 100, E/F/I/UP).
+# mypy is configured here (not inherited) so `poetry run mypy` behaves the same
+# from this directory, from pre-commit and from CI.
+[tool.mypy]
+python_version = "3.11"
+strict = true
+mypy_path = "src"
+explicit_package_bases = true
+plugins = ["pydantic.mypy"]
+
+[build-system]
+requires = ["poetry-core"]
+build-backend = "poetry.core.masonry.api"
