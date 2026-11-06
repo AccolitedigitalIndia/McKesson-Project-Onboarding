@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "onboard": {
+      "type": "http",
+      "url": "__MCP_URL__",
+      "headers": {
+        "X-Actor": "__ACTOR__",
+        "X-Actor-Role": "__ROLE__"
+      }
+    }
+  }
+}

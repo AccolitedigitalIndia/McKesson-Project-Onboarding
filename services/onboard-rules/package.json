@@ -1,0 +1,9 @@
+{
+  "name": "@mckesson/onboard-rules",
+  "version": "0.0.0",
+  "private": true,
+  "scripts": {
+    "dev": "poetry run uvicorn onboard_rules.main:app --reload --app-dir src --port 8004",
+    "test": "poetry run pytest"
+  }
+}
