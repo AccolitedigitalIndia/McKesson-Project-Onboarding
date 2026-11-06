@@ -213,6 +213,13 @@ has the in-cluster `DATABASE_URL`.
 > `kind-local up` / `kind-local deploy` already run steps 1 and 2 through the
 > `bff-customer-migrate` Job. Run them by hand only to re-run them. **Step 3 is
 > always manual.**
+>
+> `example-service` has its own database, `example_service`, on the same Postgres
+> server; it doesn't share `mckesson`, because each service's Alembic keeps its own
+> `alembic_version`. `kind-local migrate` (run by `up` / `deploy`) creates it if
+> it's missing and runs the `example-service-migrate` Job (`alembic upgrade head`).
+> Its `DATABASE_URL` is the `example-service-db` Secret from `kind-local secrets`.
+> `db-backup` / `db-restore` cover only the `mckesson` database.
 
 **1. Create the database schema.** Applies the Alembic migrations (tables such
 as `customers` and `customer_users`). Safe to re-run.
@@ -393,6 +400,12 @@ kubectl -n mckesson exec -i postgres-0 -- sh -c 'psql -U "$POSTGRES_USER" -d "$P
    `http://<name>.mckesson.svc.cluster.local:<port>`.
 5. Add it to the `SERVICES`, `KIND`, `DIR`, ... tables at the top of
    `infra/k8s/local/toolbox/local-cluster.sh` (and to the `kind-config.yaml` header comment).
+6. If it has its own database (as the `services/example-service` blueprint does), follow the
+   example-service pattern in `local-cluster.sh`:
+   - a `<name>-db` Secret with its `DATABASE_URL` in `cmd_secrets`;
+   - a `CREATE DATABASE` step plus `run_migrate_job <name>-migrate` in `cmd_migrate`;
+   - a copy of `jobs/example-service-migrate.yaml`;
+   - `envFrom` that Secret in the manifest, with readiness on `/health` and liveness on `/livez`.
 
 ## Troubleshooting
 

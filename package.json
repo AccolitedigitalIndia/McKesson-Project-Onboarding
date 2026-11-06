@@ -9,7 +9,7 @@
     "dev": "turbo run dev",
     "build": "turbo run build",
     "lint": "turbo run lint",
-    "lint:python": "ruff check apps/bff-customer apps/bff-internal packages/python/schemas",
+    "lint:python": "ruff check apps/bff-customer apps/bff-internal packages/python/schemas services/example-service",
     "lint:all": "pnpm lint && pnpm lint:python",
     "typecheck": "turbo run typecheck",
     "typecheck:python": "mypy apps/bff-customer/src packages/python/schemas/src --explicit-package-bases",
