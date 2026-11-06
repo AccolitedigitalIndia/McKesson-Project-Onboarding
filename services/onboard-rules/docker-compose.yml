@@ -1,0 +1,54 @@
+# Local stack for onboard-rules: Postgres 16 -> migrations -> app.
+#
+#   docker compose up --build            # whole stack, app on http://localhost:8003
+#   docker compose up -d db              # just Postgres, for `pnpm dev` / tests
+#
+# Credentials below are for this throwaway local database only. Ports are
+# published on loopback only: Postgres and the (unauthenticated) API are not
+# reachable from other machines on your network.
+name: onboard-rules
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: onboard
+      POSTGRES_PASSWORD: onboard
+      POSTGRES_DB: onboard_rules
+    ports:
+      - "127.0.0.1:${ONBOARD_RULES_DB_PORT:-5434}:5432"
+    volumes:
+      - db-data:/var/lib/postgresql/data
+      # Creates onboard_rules_test next to the dev database (first start only).
+      - ./docker/initdb:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U onboard -d onboard_rules"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  migrate:
+    # One image for both roles; built once, reused by `app`.
+    image: mckesson/onboard-rules:local
+    build: .
+    command: ["alembic", "upgrade", "head"]
+    environment:
+      DATABASE_URL: postgresql://onboard:onboard@db:5432/onboard_rules
+    depends_on:
+      db:
+        condition: service_healthy
+
+  app:
+    image: mckesson/onboard-rules:local
+    environment:
+      DATABASE_URL: postgresql://onboard:onboard@db:5432/onboard_rules
+      SERVICE_NAME: onboard-rules
+      ENVIRONMENT: local
+    ports:
+      - "127.0.0.1:${ONBOARD_RULES_PORT:-8003}:8003"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+volumes:
+  db-data:
