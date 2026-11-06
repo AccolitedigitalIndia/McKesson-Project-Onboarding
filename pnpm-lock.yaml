@@ -184,6 +184,8 @@ importers:
 
   services/example-service: {}
 
+  services/onboard-rules: {}
+
 packages:
 
   '@asamuzakjp/css-color@3.2.0':

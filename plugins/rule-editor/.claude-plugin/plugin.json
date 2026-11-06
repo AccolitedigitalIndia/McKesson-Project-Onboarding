@@ -1,0 +1,7 @@
+{
+  "name": "rule-editor",
+  "version": "0.2.0",
+  "description": "Change OnBoard onboarding rules in plain English. Drafts are checked by the rule service, go to a reviewer, and become the rule's new version on approval.",
+  "author": { "name": "Bounteous" },
+  "keywords": ["onboarding", "rules", "mckesson", "poc"]
+}

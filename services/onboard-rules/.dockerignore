@@ -1,13 +1,12 @@
 .env
 .env.*
 .venv/
-**/__pycache__/
-**/*.pyc
+__pycache__/
+*.pyc
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
-.coverage
 .turbo/
-.vs/
-node_modules/
 tests/
+.vs/
+*.db

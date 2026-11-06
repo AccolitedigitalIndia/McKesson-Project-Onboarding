@@ -1,55 +1,31 @@
 [tool.poetry]
 name = "mckesson-onboard-rules"
 version = "0.1.0"
-description = "Rules store for the Rules Editor POC: rules, versions, drafts, approvals and audit log (PostgreSQL + Alembic)"
+description = "Rule service: CRUD, drafts, versioning, approval workflow, validation and audit trail"
 package-mode = false
 
 [tool.poetry.dependencies]
 python = "^3.11"
 fastapi = {extras = ["standard"], version = ">=0.115"}
 uvicorn = {extras = ["standard"], version = ">=0.34"}
-pydantic = ">=2.10"
-pydantic-settings = ">=2.7"
-structlog = ">=24.0"
-sqlalchemy = {version = ">=2.0.36,<2.1", extras = ["asyncio"]}
-asyncpg = ">=0.30"
-alembic = ">=1.14"
+sqlalchemy = ">=2.0"
+psycopg = {extras = ["binary"], version = ">=3.2"}
+pydantic = ">=2.7"
+pyyaml = ">=6.0"
 
 [tool.poetry.group.dev.dependencies]
 ruff = ">=0.9"
 mypy = ">=1.14"
 pytest = ">=8.0"
-pytest-asyncio = ">=0.25"
-pytest-cov = ">=7.0"
 httpx = ">=0.28"
+types-pyyaml = ">=6.0"
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]
 testpaths = ["tests"]
-asyncio_mode = "auto"
-markers = [
-  "integration: needs a real PostgreSQL database via TEST_DATABASE_URL (skipped when unset)",
-]
 
-[tool.coverage.run]
-source = ["app"]
-# SQLAlchemy async runs DB calls on greenlets and TestClient serves the app
-# from a worker thread; without these, lines after an `await` look uncovered.
-concurrency = ["greenlet", "thread"]
-
-[tool.coverage.report]
-show_missing = true
-skip_covered = false
-
-# Ruff inherits the repo-root [tool.ruff] config (line length 100, E/F/I/UP).
-# mypy is configured here (not inherited) so `poetry run mypy` behaves the same
-# from this directory, from pre-commit and from CI.
-[tool.mypy]
-python_version = "3.11"
-strict = true
-mypy_path = "src"
-explicit_package_bases = true
-plugins = ["pydantic.mypy"]
+[tool.ruff]
+line-length = 100
 
 [build-system]
 requires = ["poetry-core"]

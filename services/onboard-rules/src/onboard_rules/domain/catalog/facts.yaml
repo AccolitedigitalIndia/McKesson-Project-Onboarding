@@ -1,0 +1,196 @@
+# Data catalog: facts a rule can use. Maintained by developers; the agent can only read it.
+# type: yes/no | number | money | text | date | choice | choices | state
+- name: archetype
+  label: Customer type
+  aliases: [archetype, customer archetype]
+  type: choice
+  values: [Healthcare network, GPO, Independent pharmacy, LTC facility, Other]
+  description: The customer archetype chosen at intake.
+  collected: true
+  downstream: [CRM]
+- name: number_of_owners
+  label: Number of owners
+  aliases: [owners]
+  type: number
+  description: How many owners the legal entity has.
+  collected: true
+  downstream: [CRM, Credit]
+- name: annual_spend
+  label: Annual spend
+  aliases: [spend, yearly spend]
+  type: money
+  description: Expected yearly purchase spend.
+  collected: true
+  downstream: [CRM]
+- name: health_system
+  label: Health system
+  aliases: [is a health system]
+  type: yes/no
+  description: Whether the customer is a health system.
+  collected: true
+  downstream: [CRM]
+- name: orders_controlled_substances
+  label: Orders controlled substances
+  aliases: [controlled substances ordered, orders controlled]
+  type: yes/no
+  description: Whether the customer will order controlled substances.
+  collected: true
+  downstream: [CRM, Compliance]
+- name: lexisnexis_match
+  label: LexisNexis match
+  aliases: [lexis match, lexisnexis]
+  type: choice
+  values: [Strong, Weak, No match]
+  description: Strength of the LexisNexis identity match.
+  collected: false
+  downstream: []
+- name: existing_customer
+  label: Existing customer
+  aliases: [current customer]
+  type: yes/no
+  description: Whether the customer already has an account.
+  collected: true
+  downstream: [CRM]
+- name: dba_matches_hibcc
+  label: DBA name matches HIBCC
+  aliases: [dba matches hibcc]
+  type: yes/no
+  description: Whether the DBA name matches the HIBCC record.
+  collected: true
+  downstream: []
+- name: bank_statement_entity_matches
+  label: Bank statement entity matches application
+  aliases: [bank statement matches, bank statement entity]
+  type: yes/no
+  description: Whether the bank statement is for the legal entity on the application.
+  collected: true
+  downstream: []
+- name: license_state
+  label: License state
+  aliases: [state, license state]
+  type: state
+  description: The US state of the license.
+  collected: true
+  downstream: [CRM, Compliance]
+- name: address_group
+  label: Address group
+  aliases: [state address group]
+  type: choice
+  values: [A, B, C, D, E]
+  description: Address-matching group of the license state, from the state address groups list.
+  collected: false
+  downstream: []
+- name: license_type
+  label: License type
+  aliases: [license, type of license]
+  type: choice
+  values: [MD, DO, APRN, Nurse practitioner, Physician assistant, RN, LPN, Facility]
+  description: Type of the state license.
+  collected: true
+  downstream: [Compliance]
+- name: facility_type
+  label: Facility type
+  aliases: [facility]
+  type: choice
+  values: [Hospital, Pharmacy, Ambulatory Surgical Center]
+  description: Kind of facility, for facility licenses.
+  collected: true
+  downstream: [Compliance]
+- name: address_matches_license
+  label: Account address matches license address
+  aliases: [address matches license, exact address match]
+  type: yes/no
+  description: Account address matches the state license address exactly.
+  collected: true
+  downstream: [Compliance]
+- name: address_matches_physician_license
+  label: Account address matches physician license address
+  aliases: [address matches physician license]
+  type: yes/no
+  description: Account address matches the physician license address.
+  collected: true
+  downstream: [Compliance]
+- name: address_matches_dea
+  label: Account address matches DEA address
+  aliases: [address matches dea]
+  type: yes/no
+  description: Account address matches the DEA license address.
+  collected: true
+  downstream: [Compliance]
+- name: address_on_state_site
+  label: Account address on state site
+  aliases: [address on state site, listed on the state site]
+  type: yes/no
+  description: Account address appears on the licensing site of the state. Comes from an outside lookup.
+  collected: false
+  downstream: []
+- name: approved_attestation
+  label: Approved attestation on file
+  aliases: [approved attestation, attestation on file]
+  type: yes/no
+  description: An approved attestation letter is on file.
+  collected: true
+  downstream: [Compliance]
+- name: autonomous_practice_aprn
+  label: Autonomous Practice APRN
+  aliases: [autonomous practice]
+  type: yes/no
+  description: The license shows an Autonomous Practice APRN certification or qualification.
+  collected: true
+  downstream: [Compliance]
+- name: collaborative_agreement
+  label: Collaborative-practice agreement at same location
+  aliases: [collaborative-practice agreement, collaborative practice agreement]
+  type: yes/no
+  description: Collaborative-practice agreement with a supervising physician at the same location.
+  collected: true
+  downstream: [Compliance]
+- name: same_holder
+  label: All identifiers belong to the same holder
+  aliases: [same license holder, same holder]
+  type: yes/no
+  description: State license, DEA, NPI and controlled-substance license belong to one holder.
+  collected: false
+  downstream: []
+- name: tddd_license_on_file
+  label: TDDD license on file
+  aliases: [tddd license]
+  type: yes/no
+  description: An Ohio TDDD license is on file.
+  collected: true
+  downstream: [Compliance]
+- name: tddd_address_matches
+  label: TDDD address matches account
+  aliases: [tddd address matches]
+  type: yes/no
+  description: TDDD address matches the account address exactly.
+  collected: false
+  downstream: []
+- name: tddd_supervisor_is_account_physician
+  label: TDDD supervisor is account physician
+  aliases: [tddd supervisor, supervising physician]
+  type: yes/no
+  description: The supervising physician on the TDDD is the physician on the account. Comes from an outside lookup.
+  collected: false
+  downstream: []
+- name: tddd_exemption_signed
+  label: TDDD exemption signed by license holder
+  aliases: [tddd exemption signed, exemption signed]
+  type: yes/no
+  description: A TDDD exemption form signed by the license holder is on file.
+  collected: true
+  downstream: [Compliance]
+- name: tddd_exemption_date
+  label: TDDD exemption signature date
+  aliases: [exemption signature date, exemption date]
+  type: date
+  description: Date the TDDD exemption was signed. Valid for one year.
+  collected: true
+  downstream: [Compliance]
+- name: evaluation_date
+  label: Evaluation date
+  aliases: [today, date evaluated]
+  type: date
+  description: The date a case is evaluated on.
+  collected: false
+  downstream: []
