@@ -31,13 +31,16 @@ class Rule(Base):
     kind: Mapped[str] = mapped_column(String(30), default="decision rule")
     created_by: Mapped[str] = mapped_column(String(100))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now,
-                                                 onupdate=_now)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_now, onupdate=_now
+    )
 
     versions: Mapped[list[RuleVersion]] = relationship(
-        back_populates="rule", order_by="RuleVersion.version_num", cascade="all, delete-orphan")
+        back_populates="rule", order_by="RuleVersion.version_num", cascade="all, delete-orphan"
+    )
     draft: Mapped[RuleDraft | None] = relationship(
-        back_populates="rule", uselist=False, cascade="all, delete-orphan")
+        back_populates="rule", uselist=False, cascade="all, delete-orphan"
+    )
 
     @property
     def current_version(self) -> int | None:
@@ -75,8 +78,9 @@ class RuleDraft(Base):
     submit_reason: Mapped[str] = mapped_column(Text, default="")
     review_comment: Mapped[str] = mapped_column(Text, default="")  # latest rejection reason
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now,
-                                                 onupdate=_now)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_now, onupdate=_now
+    )
 
     rule: Mapped[Rule] = relationship(back_populates="draft")
 

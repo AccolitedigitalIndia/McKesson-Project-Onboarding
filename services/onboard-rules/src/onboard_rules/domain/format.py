@@ -12,8 +12,9 @@ KINDS = ("decision rule", "data requirement", "data validation", "list")
 
 
 class ParseError(ValueError):
-    def __init__(self, message: str, section: str = "header", line: int | None = None,
-                 file: str = "rule"):
+    def __init__(
+        self, message: str, section: str = "header", line: int | None = None, file: str = "rule"
+    ):
         self.message, self.section, self.line, self.file = message, section, line, file
         where = f"{file}, {section} section" + (f", line {line}" if line else "")
         super().__init__(f"{where}: {message}")
@@ -96,9 +97,15 @@ def _table(t: Table) -> list[str]:
 
 
 def write_rule(r: Rule) -> str:
-    h = ["---", f"id: {r.id}", f"name: {r.name}", f"kind: {r.kind}", f"owner: {r.owner}",
-         f"version: {r.version if r.version is not None else ''}".rstrip(),
-         f"effective: {r.effective or ''}".rstrip()]
+    h = [
+        "---",
+        f"id: {r.id}",
+        f"name: {r.name}",
+        f"kind: {r.kind}",
+        f"owner: {r.owner}",
+        f"version: {r.version if r.version is not None else ''}".rstrip(),
+        f"effective: {r.effective or ''}".rstrip(),
+    ]
     if r.source:
         h.append(f"source: {r.source}")
         h.append(f"source-version: {r.source_version or ''}".rstrip())
@@ -115,8 +122,11 @@ def write_rule(r: Rule) -> str:
             if p.fact:
                 h += [f"  - fact: {p.fact}", f"    follow-up: {p.follow_up}"]
             else:
-                h += [f"  - value: {p.value}", f"    outcome: {p.outcome}",
-                      f"    follow-up: {p.follow_up}"]
+                h += [
+                    f"  - value: {p.value}",
+                    f"    outcome: {p.outcome}",
+                    f"    follow-up: {p.follow_up}",
+                ]
     h.append("---")
     out = h + ["", "## What It Does", "", r.what_it_does.strip(), ""]
     if r.is_list:
@@ -145,8 +155,12 @@ def _split_flow(v: str, line: int, file: str) -> list[str]:
 def _parse_table(lines: list[tuple[int, str]], section: str, file: str) -> Table:
     rows = [(n, ln.strip()) for n, ln in lines if ln.strip()]
     if len(rows) < 2:
-        raise ParseError("the table needs a heading row and a divider row", section,
-                         rows[0][0] if rows else None, file)
+        raise ParseError(
+            "the table needs a heading row and a divider row",
+            section,
+            rows[0][0] if rows else None,
+            file,
+        )
 
     def cells(n: int, ln: str) -> list[str]:
         if not (ln.startswith("|") and ln.endswith("|")):
@@ -155,14 +169,18 @@ def _parse_table(lines: list[tuple[int, str]], section: str, file: str) -> Table
 
     t = Table(headers=cells(*rows[0]))
     if not all(re.fullmatch(r":?-{3,}:?", c) for c in cells(*rows[1])):
-        raise ParseError("the second table row must be a divider like | --- | --- |", section,
-                         rows[1][0], file)
+        raise ParseError(
+            "the second table row must be a divider like | --- | --- |", section, rows[1][0], file
+        )
     for n, ln in rows[2:]:
         c = cells(n, ln)
         if len(c) != len(t.headers):
             raise ParseError(
                 f"this row has {len(c)} cells but the table has {len(t.headers)} columns",
-                section, n, file)
+                section,
+                n,
+                file,
+            )
         t.rows.append(c)
     return t
 
@@ -214,26 +232,41 @@ def parse_rule(text: str, catalog: Catalog | None = None, file: str = "rule") ->
             if required:
                 raise ParseError(f"the header is missing '{k}'", "header", None, file)
             return ""
-        return fields[k][0]
+        return str(fields[k][0])
 
     def flow(k: str) -> list[str]:
         return _split_flow(fields[k][0], fields[k][1], file) if k in fields else []
 
     kind = get("kind")
     if kind not in KINDS:
-        raise ParseError(f"kind must be one of {', '.join(KINDS)} but is '{kind}'",
-                         "header", fields["kind"][1], file)
+        raise ParseError(
+            f"kind must be one of {', '.join(KINDS)} but is '{kind}'",
+            "header",
+            fields["kind"][1],
+            file,
+        )
     version = get("version", False)
     if version and not version.isdigit():
-        raise ParseError(f"version must be a whole number but is '{version}'", "header",
-                         fields["version"][1], file)
+        raise ParseError(
+            f"version must be a whole number but is '{version}'",
+            "header",
+            fields["version"][1],
+            file,
+        )
     rule = Rule(
-        id=get("id"), name=get("name"), kind=kind, owner=get("owner"),
-        version=int(version) if version else None, effective=get("effective", False) or None,
+        id=get("id"),
+        name=get("name"),
+        kind=kind,
+        owner=get("owner"),
+        version=int(version) if version else None,
+        effective=get("effective", False) or None,
         source=get("source", False) or None,
         source_version=get("source-version", False) or None,
-        uses=flow("uses"), produces=flow("produces"), lists=flow("lists"),
-        columns=flow("columns"), pending=pending,
+        uses=flow("uses"),
+        produces=flow("produces"),
+        lists=flow("lists"),
+        columns=flow("columns"),
+        pending=pending,
     )
     if rule.is_list and not rule.columns:
         raise ParseError("a list needs a 'columns' field", "header", None, file)
@@ -290,8 +323,9 @@ def _mk_pending(d: dict[str, str], line: int, file: str) -> Pending:
         return Pending(follow_up=d["follow-up"], fact=d["fact"])
     if "value" in d and "outcome" in d:
         return Pending(follow_up=d["follow-up"], value=d["value"], outcome=d["outcome"])
-    raise ParseError("a pending entry needs either a 'fact' or a 'value' and 'outcome'",
-                     "header", line, file)
+    raise ParseError(
+        "a pending entry needs either a 'fact' or a 'value' and 'outcome'", "header", line, file
+    )
 
 
 # ---------- header mapping and typed values ----------
@@ -313,7 +347,10 @@ def map_headers(rule: Rule, catalog: Catalog, file: str = "rule") -> list[Entry 
         else:
             raise ParseError(
                 f"the column '{h}' is not a known fact or outcome and is not listed as pending",
-                section, None, file)
+                section,
+                None,
+                file,
+            )
     return out
 
 

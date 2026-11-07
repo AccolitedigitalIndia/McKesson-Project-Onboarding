@@ -69,8 +69,9 @@ def _value_issues(rule: Rule, catalog: Catalog) -> list[Issue]:
             try:
                 convert_value(m, cell)
             except ValueConversionError as e:
-                out.append(Issue("error", "syntax", f"row {ri}, column '{h}': {e}", section,
-                                 rule.id))
+                out.append(
+                    Issue("error", "syntax", f"row {ri}, column '{h}': {e}", section, rule.id)
+                )
     if not rule.is_list and not rule.statements:
         out.append(Issue("error", "syntax", "the rule has no numbered statements", "Rule", rule.id))
     return out
@@ -147,8 +148,10 @@ def completeness_issues(rule: Rule, ctx: CheckContext) -> list[Issue]:
         declared = rule.produces if m.is_outcome else rule.uses
         if m.name not in declared:
             where = "produces" if m.is_outcome else "uses"
-            warn(f"the examples use '{m.label}' but the header does not list it in {where}",
-                 "Examples")
+            warn(
+                f"the examples use '{m.label}' but the header does not list it in {where}",
+                "Examples",
+            )
     return out
 
 
@@ -162,8 +165,15 @@ def conflict_issues(rule: Rule, ctx: CheckContext) -> list[Issue]:
     if rule.is_copy:
         stored = ctx.copies.get(rid)
         if stored is not None and _plain(stored) != _plain(rule):
-            out.append(Issue("error", "conflicts", "this is a read-only copy owned by another "
-                             "team and it has been edited", "header", rid))
+            out.append(
+                Issue(
+                    "error",
+                    "conflicts",
+                    "this is a read-only copy owned by another team and it has been edited",
+                    "header",
+                    rid,
+                )
+            )
     if rule.is_list:
         return out
 
@@ -171,8 +181,11 @@ def conflict_issues(rule: Rule, ctx: CheckContext) -> list[Issue]:
         mapped = map_headers(rule, ctx.catalog)
     except ParseError:
         return out
-    in_idx = [i for i, m in enumerate(mapped)
-              if (isinstance(m, Entry) and m.name in rule.uses) or (isinstance(m, str) and m)]
+    in_idx = [
+        i
+        for i, m in enumerate(mapped)
+        if (isinstance(m, Entry) and m.name in rule.uses) or (isinstance(m, str) and m)
+    ]
     out_idx = [i for i, m in enumerate(mapped) if isinstance(m, Entry) and m.name in rule.produces]
     seen: dict[tuple[str, ...], tuple[str, tuple[str, ...]]] = {}
     for row in rule.examples.rows:
@@ -181,14 +194,26 @@ def conflict_issues(rule: Rule, ctx: CheckContext) -> list[Issue]:
         if key in seen:
             first = seen[key][0]
             if seen[key][1] != val:
-                out.append(Issue(
-                    "error", "conflicts",
-                    f"examples '{first}' and '{row[0]}' have the same inputs but different "
-                    "outcomes", "Examples", rid))
+                out.append(
+                    Issue(
+                        "error",
+                        "conflicts",
+                        f"examples '{first}' and '{row[0]}' have the same inputs but different "
+                        "outcomes",
+                        "Examples",
+                        rid,
+                    )
+                )
             else:
-                out.append(Issue(
-                    "warning", "conflicts",
-                    f"examples '{first}' and '{row[0]}' are duplicates", "Examples", rid))
+                out.append(
+                    Issue(
+                        "warning",
+                        "conflicts",
+                        f"examples '{first}' and '{row[0]}' are duplicates",
+                        "Examples",
+                        rid,
+                    )
+                )
         seen.setdefault(key, (row[0], val))
 
     # overlap with other rules: same outcome decided from the same facts
@@ -198,11 +223,17 @@ def conflict_issues(rule: Rule, ctx: CheckContext) -> list[Issue]:
         shared_out = set(rule.produces) & set(other.produces)
         shared_in = set(rule.uses) & set(other.uses)
         if shared_out and shared_in:
-            out.append(Issue(
-                "warning", "conflicts",
-                f"may overlap with rule '{other.id}': both decide {', '.join(sorted(shared_out))} "
-                f"from {', '.join(sorted(shared_in))}. Check they cannot disagree.",
-                "header", rid))
+            out.append(
+                Issue(
+                    "warning",
+                    "conflicts",
+                    f"may overlap with rule '{other.id}': both decide "
+                    f"{', '.join(sorted(shared_out))} "
+                    f"from {', '.join(sorted(shared_in))}. Check they cannot disagree.",
+                    "header",
+                    rid,
+                )
+            )
     return out
 
 
@@ -245,8 +276,11 @@ def quality_issues(rule: Rule, ctx: CheckContext) -> list[Issue]:
     headers = rule.examples.headers
 
     # boundary values: a threshold in a statement needs examples on and around it
-    numeric = [(i, m) for i, m in enumerate(mapped)
-               if isinstance(m, Entry) and not m.is_outcome and m.type in {"number", "money"}]
+    numeric = [
+        (i, m)
+        for i, m in enumerate(mapped)
+        if isinstance(m, Entry) and not m.is_outcome and m.type in {"number", "money"}
+    ]
     warned: set[str] = set()
     for stmt in rule.statements:
         for i, entry in numeric:
@@ -266,12 +300,18 @@ def quality_issues(rule: Rule, ctx: CheckContext) -> list[Issue]:
                     continue
                 if not any(abs(v - t) < 1e-9 for v in values):
                     warned.add(label)
-                    warn(f"no example has {entry.label} exactly {_fmt(entry, t)}. Add one on "
-                         "the boundary so the edge is tested.", "Examples")
+                    warn(
+                        f"no example has {entry.label} exactly {_fmt(entry, t)}. Add one on "
+                        "the boundary so the edge is tested.",
+                        "Examples",
+                    )
                 elif not any(v > t for v in values) or not any(v < t for v in values):
                     warned.add(label)
-                    warn(f"the examples for {entry.label} do not go both above and below "
-                         f"{_fmt(entry, t)}.", "Examples")
+                    warn(
+                        f"the examples for {entry.label} do not go both above and below "
+                        f"{_fmt(entry, t)}.",
+                        "Examples",
+                    )
 
     # every outcome value the statements mention should appear in an example
     for i, m in enumerate(mapped):
@@ -280,8 +320,10 @@ def quality_issues(rule: Rule, ctx: CheckContext) -> list[Issue]:
         shown = {c.strip().lower() for row in rule.examples.rows for c in row[i].split(",")}
         for v in m.values:
             if v.lower() in " ".join(rule.statements).lower() and v.lower() not in shown:
-                warn(f"no example produces '{v}' for {m.label}, though a statement mentions it.",
-                     "Examples")
+                warn(
+                    f"no example produces '{v}' for {m.label}, though a statement mentions it.",
+                    "Examples",
+                )
 
     names = [row[0].strip().lower() for row in rule.examples.rows]
     for n in sorted({n for n in names if names.count(n) > 1}):
@@ -290,8 +332,11 @@ def quality_issues(rule: Rule, ctx: CheckContext) -> list[Issue]:
     if rule.kind == "decision rule" and rule.statements:
         last = rule.statements[-1].lower()
         if not last.startswith(("otherwise", "else", "in all other", "if none")):
-            warn("the last statement is not a fallback (for example 'Otherwise, ...'). "
-                 "Say what happens when no statement applies.", "Rule")
+            warn(
+                "the last statement is not a fallback (for example 'Otherwise, ...'). "
+                "Say what happens when no statement applies.",
+                "Rule",
+            )
     if not rule.notes.strip():
         warn("the Notes section is empty. Record the source and any assumptions.", "Notes")
     if not headers:
@@ -308,8 +353,9 @@ RUNNERS = {
 }
 
 
-def run(text: str, ctx: CheckContext, categories: tuple[str, ...] = CATEGORIES
-        ) -> tuple[Rule | None, list[Issue]]:
+def run(
+    text: str, ctx: CheckContext, categories: tuple[str, ...] = CATEGORIES
+) -> tuple[Rule | None, list[Issue]]:
     """Parse, then run the chosen categories. If the file cannot be read, only syntax issues
     come back because the other checks need a parsed rule."""
     rule, issues = parse_text(text, ctx.catalog)
@@ -325,8 +371,10 @@ def run(text: str, ctx: CheckContext, categories: tuple[str, ...] = CATEGORIES
 
 
 def split(issues: list[Issue]) -> tuple[list[Issue], list[Issue]]:
-    return ([i for i in issues if i.severity == "error"],
-            [i for i in issues if i.severity == "warning"])
+    return (
+        [i for i in issues if i.severity == "error"],
+        [i for i in issues if i.severity == "warning"],
+    )
 
 
 def touched(rule: Rule) -> dict[str, Any]:

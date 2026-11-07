@@ -11,7 +11,9 @@ def seed_text(name: str) -> str:
 
 def rule_text(rule_id: str = "test-path", threshold: str = "$20,000,000") -> str:
     """A small valid rule based on the monitored-path sample, under a new id."""
-    return (seed_text("monitored-path")
-            .replace("id: monitored-path", f"id: {rule_id}")
-            .replace("Monitored path for large accounts", f"Test rule {rule_id}")
-            .replace("$20,000,000", threshold))
+    return (
+        seed_text("monitored-path")
+        .replace("id: monitored-path", f"id: {rule_id}")
+        .replace("Monitored path for large accounts", f"Test rule {rule_id}")
+        .replace("$20,000,000", threshold)
+    )

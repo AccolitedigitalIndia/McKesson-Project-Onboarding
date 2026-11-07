@@ -19,6 +19,7 @@ class Page(BaseModel, Generic[T]):
 
 # ---- validation ----
 
+
 class IssueOut(BaseModel):
     severity: str = Field(description="error | warning")
     category: str = Field(description="syntax | completeness | conflicts | quality")
@@ -37,10 +38,12 @@ class ValidationResult(BaseModel):
 class ValidateRequest(BaseModel):
     content: str = Field(description="The whole rule file (markdown with a header)")
     rule_id: str | None = Field(
-        default=None, description="Existing rule being edited; leave out for a new rule")
+        default=None, description="Existing rule being edited; leave out for a new rule"
+    )
 
 
 # ---- rules ----
+
 
 class RuleCreate(BaseModel):
     content: str = Field(description="The whole rule file. Its header id/name name the rule.")
@@ -82,6 +85,7 @@ class DeleteResult(BaseModel):
 
 
 # ---- workflow ----
+
 
 class SubmitRequest(BaseModel):
     reason: str = Field(min_length=1, description="The author's reason for the change")
