@@ -7,8 +7,20 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Query
 
 from ..deps import Actor, get_actor, get_service, require_reviewer
-from ..schemas import (ApproveRequest, AuditOut, DeleteResult, Page, RejectRequest, RuleCreate,
-                       RuleListItem, RuleOut, RuleSaved, RuleUpdate, SubmitRequest, VersionOut)
+from ..schemas import (
+    ApproveRequest,
+    AuditOut,
+    DeleteResult,
+    Page,
+    RejectRequest,
+    RuleCreate,
+    RuleListItem,
+    RuleOut,
+    RuleSaved,
+    RuleUpdate,
+    SubmitRequest,
+    VersionOut,
+)
 from ..service import RuleService
 
 router = APIRouter(prefix="/rules", tags=["rules"])
@@ -18,6 +30,7 @@ Reviewer = Annotated[Actor, Depends(require_reviewer)]
 
 
 # ---- CRUD ----
+
 
 @router.post("", response_model=RuleSaved, status_code=201, summary="Create a draft rule")
 def create_rule(body: RuleCreate, svc: Svc, actor: Author) -> RuleSaved:
@@ -52,27 +65,34 @@ def delete_rule(rule_id: str, svc: Svc, actor: Author) -> DeleteResult:
 
 # ---- workflow: draft -> submitted -> approved | rejected ----
 
+
 @router.post("/{rule_id}/submit", response_model=RuleOut, summary="Submit for approval")
 def submit_rule(rule_id: str, body: SubmitRequest, svc: Svc, actor: Author) -> RuleOut:
     return svc.submit(rule_id, actor.name, body.reason)
 
 
-@router.post("/{rule_id}/approve", response_model=RuleOut,
-             summary="Approve (reviewer): creates the next immutable version")
+@router.post(
+    "/{rule_id}/approve",
+    response_model=RuleOut,
+    summary="Approve (reviewer): creates the next immutable version",
+)
 def approve_rule(rule_id: str, body: ApproveRequest, svc: Svc, actor: Reviewer) -> RuleOut:
     return svc.approve(rule_id, actor.name, body.effective_date, body.comment)
 
 
-@router.post("/{rule_id}/reject", response_model=RuleOut,
-             summary="Reject with a reason (reviewer)")
+@router.post("/{rule_id}/reject", response_model=RuleOut, summary="Reject with a reason (reviewer)")
 def reject_rule(rule_id: str, body: RejectRequest, svc: Svc, actor: Reviewer) -> RuleOut:
     return svc.reject(rule_id, actor.name, body.reason)
 
 
 # ---- history ----
 
-@router.get("/{rule_id}/versions", response_model=list[VersionOut],
-            summary="Approved versions, newest first")
+
+@router.get(
+    "/{rule_id}/versions",
+    response_model=list[VersionOut],
+    summary="Approved versions, newest first",
+)
 def rule_versions(rule_id: str, svc: Svc) -> list[VersionOut]:
     return svc.versions(rule_id)
 

@@ -1,16 +1,19 @@
 """Domain checks. Pure Python: no web server or database needed."""
 
 from onboard_rules.domain.catalog import load_catalog
-from onboard_rules.domain.checks import CheckContext, run, split
-from onboard_rules.domain.format import parse_rule
+from onboard_rules.domain.checks import CheckContext, Issue, run, split
+from onboard_rules.domain.format import Rule, parse_rule
 
 from .rule_samples import SEED, rule_text, seed_text
 
 CAT = load_catalog()
 
 
-def check(text: str, others: dict | None = None, categories=("syntax", "completeness",
-                                                              "conflicts", "quality")):
+def check(
+    text: str,
+    others: dict[str, Rule] | None = None,
+    categories: tuple[str, ...] = ("syntax", "completeness", "conflicts", "quality"),
+) -> tuple[Rule | None, list[Issue], list[Issue]]:
     ctx = CheckContext(CAT, others or {})
     rule, issues = run(text, ctx, categories)
     errors, warnings = split(issues)
@@ -45,15 +48,19 @@ def test_bad_cell_value_is_a_syntax_error() -> None:
 
 
 def test_unknown_fact_is_a_completeness_error() -> None:
-    text = rule_text().replace("uses: [health_system, annual_spend]",
-                               "uses: [health_system, annual_spend, shoe_size]")
+    text = rule_text().replace(
+        "uses: [health_system, annual_spend]", "uses: [health_system, annual_spend, shoe_size]"
+    )
     _, errors, _ = check(text, categories=("completeness",))
     assert any("shoe_size" in e.message for e in errors)
 
 
 def test_too_few_examples_is_a_completeness_error() -> None:
-    lines = [ln for ln in rule_text().splitlines()
-             if "Small health system" not in ln and "Just over" not in ln]
+    lines = [
+        ln
+        for ln in rule_text().splitlines()
+        if "Small health system" not in ln and "Just over" not in ln
+    ]
     _, errors, _ = check("\n".join(lines), categories=("completeness",))
     assert any("at least 3 examples" in e.message for e in errors)
 
@@ -62,15 +69,17 @@ def test_same_inputs_different_outcomes_is_a_conflict() -> None:
     text = rule_text().replace(
         "| Exactly on the line | No            | $20,000,000  | Automated |",
         "| Exactly on the line | No            | $20,000,000  | Automated |\n"
-        "| Contradiction       | No            | $20,000,000  | Monitored |")
+        "| Contradiction       | No            | $20,000,000  | Monitored |",
+    )
     _, errors, _ = check(text, categories=("conflicts",))
     assert any("same inputs but different outcomes" in e.message for e in errors)
 
 
 def test_overlap_with_another_rule_is_a_warning() -> None:
     other = parse_rule(seed_text("monitored-path"), CAT)
-    _, errors, warnings = check(rule_text("another-path"), {other.id: other},
-                                categories=("conflicts",))
+    _, errors, warnings = check(
+        rule_text("another-path"), {other.id: other}, categories=("conflicts",)
+    )
     assert errors == []
     assert any("may overlap with rule 'monitored-path'" in w.message for w in warnings)
 
@@ -88,8 +97,10 @@ def test_boundary_covered_gives_no_boundary_warning() -> None:
 
 
 def test_missing_fallback_is_a_quality_warning() -> None:
-    text = rule_text().replace("3. Otherwise, use the automated path.",
-                               "3. If annual spend is below $1, use the automated path.")
+    text = rule_text().replace(
+        "3. Otherwise, use the automated path.",
+        "3. If annual spend is below $1, use the automated path.",
+    )
     _, _, warnings = check(text, categories=("quality",))
     assert any("not a fallback" in w.message for w in warnings)
 

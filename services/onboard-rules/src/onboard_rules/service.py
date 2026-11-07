@@ -20,8 +20,17 @@ from .domain.checks import CATEGORIES, CheckContext, parse_text, run, split
 from .domain.format import ParseError, parse_rule, write_rule
 from .domain.format import Rule as ParsedRule
 from .errors import Conflict, Forbidden, NotFound, ValidationFailed
-from .schemas import (AuditOut, DeleteResult, IssueOut, Page, RuleListItem, RuleOut, RuleSaved,
-                      ValidationResult, VersionOut)
+from .schemas import (
+    AuditOut,
+    DeleteResult,
+    IssueOut,
+    Page,
+    RuleListItem,
+    RuleOut,
+    RuleSaved,
+    ValidationResult,
+    VersionOut,
+)
 
 
 @lru_cache
@@ -48,23 +57,39 @@ class RuleService:
     def _out(self, r: m.Rule) -> RuleOut:
         d = r.draft
         return RuleOut(
-            id=r.id, name=r.name, description=r.description, kind=r.kind, status=r.status,
-            current_version=r.current_version, updated_at=r.updated_at, content=r.content,
-            created_by=r.created_by, created_at=r.created_at, has_draft=d is not None,
+            id=r.id,
+            name=r.name,
+            description=r.description,
+            kind=r.kind,
+            status=r.status,
+            current_version=r.current_version,
+            updated_at=r.updated_at,
+            content=r.content,
+            created_by=r.created_by,
+            created_at=r.created_at,
+            has_draft=d is not None,
             draft_author=d.created_by if d else None,
-            review_comment=d.review_comment if d else "")
+            review_comment=d.review_comment if d else "",
+        )
 
     @staticmethod
     def _item(r: m.Rule) -> RuleListItem:
-        return RuleListItem(id=r.id, name=r.name, description=r.description, kind=r.kind,
-                            status=r.status, current_version=r.current_version,
-                            updated_at=r.updated_at,
-                            draft_author=r.draft.created_by if r.draft else None)
+        return RuleListItem(
+            id=r.id,
+            name=r.name,
+            description=r.description,
+            kind=r.kind,
+            status=r.status,
+            current_version=r.current_version,
+            updated_at=r.updated_at,
+            draft_author=r.draft.created_by if r.draft else None,
+        )
 
     def _require_author(self, rule: m.Rule, actor: str) -> None:
         if rule.draft and rule.draft.created_by != actor:
-            raise Forbidden(f"This draft belongs to {rule.draft.created_by}. "
-                            "Only its author can change it.")
+            raise Forbidden(
+                f"This draft belongs to {rule.draft.created_by}. Only its author can change it."
+            )
 
     # ---------- validation ----------
 
@@ -87,8 +112,9 @@ class RuleService:
                     pass
         return CheckContext(self.catalog, rules, copies)
 
-    def validate(self, content: str, rule_id: str | None = None,
-                 categories: tuple[str, ...] = CATEGORIES) -> ValidationResult:
+    def validate(
+        self, content: str, rule_id: str | None = None, categories: tuple[str, ...] = CATEGORIES
+    ) -> ValidationResult:
         parsed, _ = parse_text(content, self.catalog)
         ctx = self._context(rule_id or (parsed.id if parsed else None), parsed)
         rule, issues = run(content, ctx, categories)
@@ -97,21 +123,31 @@ class RuleService:
             valid=not errors,
             errors=[IssueOut(**i.to_dict()) for i in errors],
             warnings=[IssueOut(**i.to_dict()) for i in warnings],
-            checks_run=list(categories) if rule is not None else ["syntax"])
+            checks_run=list(categories) if rule is not None else ["syntax"],
+        )
 
     def _parse_or_fail(self, content: str, expected_id: str | None = None) -> ParsedRule:
         parsed, issues = parse_text(content, self.catalog)
         errors, _ = split(issues)
         if parsed is None or errors:
-            raise ValidationFailed("The rule file cannot be read. Fix these and try again.",
-                                   [i.to_dict() for i in errors])
+            raise ValidationFailed(
+                "The rule file cannot be read. Fix these and try again.",
+                [i.to_dict() for i in errors],
+            )
         if expected_id is not None and parsed.id != expected_id:
             raise ValidationFailed(
                 f"The id in the file ('{parsed.id}') does not match the rule being changed "
                 f"('{expected_id}').",
-                [{"severity": "error", "category": "syntax", "section": "header",
-                  "rule_id": parsed.id,
-                  "message": f"change 'id: {parsed.id}' to 'id: {expected_id}'"}])
+                [
+                    {
+                        "severity": "error",
+                        "category": "syntax",
+                        "section": "header",
+                        "rule_id": parsed.id,
+                        "message": f"change 'id: {parsed.id}' to 'id: {expected_id}'",
+                    }
+                ],
+            )
         return parsed
 
     # ---------- CRUD ----------
@@ -119,31 +155,47 @@ class RuleService:
     def create(self, content: str, actor: str) -> RuleSaved:
         parsed = self._parse_or_fail(content)
         if self.s.get(m.Rule, parsed.id) is not None:
-            raise Conflict(f"A rule with id '{parsed.id}' already exists. "
-                           f"Change it with PUT /rules/{parsed.id}.")
-        rule = m.Rule(id=parsed.id, name=parsed.name, description=parsed.one_line(),
-                      content=content, status="draft", kind=parsed.kind, created_by=actor)
+            raise Conflict(
+                f"A rule with id '{parsed.id}' already exists. "
+                f"Change it with PUT /rules/{parsed.id}."
+            )
+        rule = m.Rule(
+            id=parsed.id,
+            name=parsed.name,
+            description=parsed.one_line(),
+            content=content,
+            status="draft",
+            kind=parsed.kind,
+            created_by=actor,
+        )
         rule.draft = m.RuleDraft(content=content, created_by=actor)
         self.s.add(rule)
         self._audit(rule.id, "created", actor, name=parsed.name)
         self.s.commit()
         return RuleSaved(rule=self._out(rule), validation=self.validate(content, rule.id))
 
-    def list_rules(self, page: int, page_size: int, status: str | None = None,
-                   q: str | None = None) -> Page[RuleListItem]:
+    def list_rules(
+        self, page: int, page_size: int, status: str | None = None, q: str | None = None
+    ) -> Page[RuleListItem]:
         stmt = select(m.Rule)
         if status:
             stmt = stmt.where(m.Rule.status == status)
         if q:
             like = f"%{q.lower()}%"
-            stmt = stmt.where(or_(func.lower(m.Rule.id).like(like),
-                                  func.lower(m.Rule.name).like(like),
-                                  func.lower(m.Rule.description).like(like)))
+            stmt = stmt.where(
+                or_(
+                    func.lower(m.Rule.id).like(like),
+                    func.lower(m.Rule.name).like(like),
+                    func.lower(m.Rule.description).like(like),
+                )
+            )
         total = self.s.scalar(select(func.count()).select_from(stmt.subquery())) or 0
         rows = self.s.scalars(
-            stmt.order_by(m.Rule.id).offset((page - 1) * page_size).limit(page_size)).all()
-        return Page[RuleListItem](items=[self._item(r) for r in rows], total=total, page=page,
-                                  page_size=page_size)
+            stmt.order_by(m.Rule.id).offset((page - 1) * page_size).limit(page_size)
+        ).all()
+        return Page[RuleListItem](
+            items=[self._item(r) for r in rows], total=total, page=page, page_size=page_size
+        )
 
     def get(self, rule_id: str) -> RuleOut:
         return self._out(self._get(rule_id))
@@ -151,8 +203,10 @@ class RuleService:
     def update(self, rule_id: str, content: str, actor: str, note: str = "") -> RuleSaved:
         rule = self._get(rule_id)
         if rule.status == "submitted":
-            raise Conflict("This rule is waiting for review and cannot be edited. "
-                           "A reviewer must reject it (send it back) first.")
+            raise Conflict(
+                "This rule is waiting for review and cannot be edited. "
+                "A reviewer must reject it (send it back) first."
+            )
         self._require_author(rule, actor)
         parsed = self._parse_or_fail(content, expected_id=rule_id)
         previous = rule.status
@@ -193,13 +247,17 @@ class RuleService:
     def submit(self, rule_id: str, actor: str, reason: str) -> RuleOut:
         rule = self._get(rule_id)
         if rule.status != "draft":
-            raise Conflict(f"Only a draft can be submitted. This rule is '{rule.status}'."
-                           + (" Edit it first." if rule.status == "rejected" else ""))
+            raise Conflict(
+                f"Only a draft can be submitted. This rule is '{rule.status}'."
+                + (" Edit it first." if rule.status == "rejected" else "")
+            )
         self._require_author(rule, actor)
         result = self.validate(rule.content, rule_id)
         if not result.valid:
-            raise ValidationFailed("Fix these errors before submitting for approval.",
-                                   [e.model_dump() for e in result.errors])
+            raise ValidationFailed(
+                "Fix these errors before submitting for approval.",
+                [e.model_dump() for e in result.errors],
+            )
         assert rule.draft is not None
         rule.status = "submitted"
         rule.draft.submit_reason, rule.draft.review_comment = reason, ""
@@ -221,18 +279,35 @@ class RuleService:
         assert draft is not None
         result = self.validate(rule.content, rule_id)  # checks run again at approval
         if not result.valid:
-            raise ValidationFailed("The rule no longer passes the checks, so it cannot be "
-                                   "approved.", [e.model_dump() for e in result.errors])
+            raise ValidationFailed(
+                "The rule no longer passes the checks, so it cannot be approved.",
+                [e.model_dump() for e in result.errors],
+            )
         version = (rule.current_version or 0) + 1
         parsed = parse_rule(rule.content, self.catalog)
         text = write_rule(replace(parsed, version=version, effective=effective_date.isoformat()))
-        rule.versions.append(m.RuleVersion(
-            rule_id=rule_id, version_num=version, effective_date=effective_date, content=text,
-            created_by=draft.created_by, approved_by=actor, comment=comment))
+        rule.versions.append(
+            m.RuleVersion(
+                rule_id=rule_id,
+                version_num=version,
+                effective_date=effective_date,
+                content=text,
+                created_by=draft.created_by,
+                approved_by=actor,
+                comment=comment,
+            )
+        )
         rule.content, rule.status = text, "approved"
         rule.draft = None
-        self._audit(rule_id, "approved", actor, version=version, author=draft.created_by,
-                    effective_date=effective_date.isoformat(), comment=comment)
+        self._audit(
+            rule_id,
+            "approved",
+            actor,
+            version=version,
+            author=draft.created_by,
+            effective_date=effective_date.isoformat(),
+            comment=comment,
+        )
         self.s.commit()
         return self._out(rule)
 
@@ -249,17 +324,36 @@ class RuleService:
 
     def versions(self, rule_id: str) -> list[VersionOut]:
         rule = self._get(rule_id)
-        return [VersionOut(version_num=v.version_num, effective_date=v.effective_date,
-                           content=v.content, created_by=v.created_by, approved_by=v.approved_by,
-                           comment=v.comment, created_at=v.created_at)
-                for v in reversed(rule.versions)]
+        return [
+            VersionOut(
+                version_num=v.version_num,
+                effective_date=v.effective_date,
+                content=v.content,
+                created_by=v.created_by,
+                approved_by=v.approved_by,
+                comment=v.comment,
+                created_at=v.created_at,
+            )
+            for v in reversed(rule.versions)
+        ]
 
     def audit(self, rule_id: str, limit: int = 200, offset: int = 0) -> list[AuditOut]:
         rows = self.s.scalars(
-            select(m.RuleAuditLog).where(m.RuleAuditLog.rule_id == rule_id)
-            .order_by(m.RuleAuditLog.timestamp, m.RuleAuditLog.id).offset(offset).limit(limit)
+            select(m.RuleAuditLog)
+            .where(m.RuleAuditLog.rule_id == rule_id)
+            .order_by(m.RuleAuditLog.timestamp, m.RuleAuditLog.id)
+            .offset(offset)
+            .limit(limit)
         ).all()
         if not rows and self.s.get(m.Rule, rule_id) is None:
             raise NotFound(f"Rule '{rule_id}' has no history")
-        return [AuditOut(id=r.id, action=r.action, actor=r.actor, timestamp=r.timestamp,
-                         details=r.details or {}) for r in rows]
+        return [
+            AuditOut(
+                id=r.id,
+                action=r.action,
+                actor=r.actor,
+                timestamp=r.timestamp,
+                details=r.details or {},
+            )
+            for r in rows
+        ]

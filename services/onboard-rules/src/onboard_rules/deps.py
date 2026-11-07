@@ -30,8 +30,10 @@ def get_service(session: Annotated[Session, Depends(get_session)]) -> RuleServic
     return RuleService(session)
 
 
-def get_actor(x_actor: Annotated[str | None, Header()] = None,
-              x_actor_role: Annotated[str, Header()] = "author") -> Actor:
+def get_actor(
+    x_actor: Annotated[str | None, Header()] = None,
+    x_actor_role: Annotated[str, Header()] = "author",
+) -> Actor:
     if not x_actor or not x_actor.strip():
         raise Unauthorized("Missing X-Actor header: say who is making this request.")
     role = x_actor_role.strip().lower()

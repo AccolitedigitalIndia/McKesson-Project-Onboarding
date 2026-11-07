@@ -26,14 +26,32 @@ def seed_if_empty(session: Session, catalog: Catalog) -> int:
             effective = date.fromisoformat(parsed.effective or "")
         except ValueError:
             effective = date(2026, 1, 1)
-        rule = m.Rule(id=parsed.id, name=parsed.name, description=parsed.one_line(),
-                      content=text, status="approved", kind=parsed.kind, created_by="seed")
-        rule.versions.append(m.RuleVersion(
-            rule_id=parsed.id, version_num=parsed.version or 1, effective_date=effective,
-            content=text, created_by="seed", approved_by="seed", comment="Sample data"))
+        rule = m.Rule(
+            id=parsed.id,
+            name=parsed.name,
+            description=parsed.one_line(),
+            content=text,
+            status="approved",
+            kind=parsed.kind,
+            created_by="seed",
+        )
+        rule.versions.append(
+            m.RuleVersion(
+                rule_id=parsed.id,
+                version_num=parsed.version or 1,
+                effective_date=effective,
+                content=text,
+                created_by="seed",
+                approved_by="seed",
+                comment="Sample data",
+            )
+        )
         session.add(rule)
-        session.add(m.RuleAuditLog(rule_id=parsed.id, action="seeded", actor="seed",
-                                   details={"file": f.name}))
+        session.add(
+            m.RuleAuditLog(
+                rule_id=parsed.id, action="seeded", actor="seed", details={"file": f.name}
+            )
+        )
         n += 1
     session.commit()
     return n

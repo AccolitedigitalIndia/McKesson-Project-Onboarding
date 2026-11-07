@@ -36,8 +36,11 @@ def _load_dotenv() -> None:
 @lru_cache
 def get_settings() -> Settings:
     _load_dotenv()
-    url = (os.environ.get("ONBOARD_RULES_DATABASE_URL") or os.environ.get("DATABASE_URL")
-           or f"sqlite:///{SERVICE_ROOT / 'onboard_rules.db'}")
+    url = (
+        os.environ.get("ONBOARD_RULES_DATABASE_URL")
+        or os.environ.get("DATABASE_URL")
+        or f"sqlite:///{SERVICE_ROOT / 'onboard_rules.db'}"
+    )
     # the project uses psycopg 3; a bare postgresql:// would look for psycopg2
     if url.startswith("postgresql://"):
         url = url.replace("postgresql://", "postgresql+psycopg://", 1)

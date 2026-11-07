@@ -34,7 +34,8 @@ app = FastAPI(title="Onboard Rules Service", version=__version__, lifespan=lifes
 async def service_error_handler(_: Request, exc: ServiceError) -> JSONResponse:
     return JSONResponse(
         status_code=exc.status_code,
-        content={"error": {"code": exc.code, "message": exc.message, "issues": exc.issues}})
+        content={"error": {"code": exc.code, "message": exc.message, "issues": exc.issues}},
+    )
 
 
 # validation first: /rules/validate must not be read as /rules/{rule_id}
