@@ -163,7 +163,7 @@ Look at the result in the browser:
 - `.../rules/monitored-path/audit` shows who did what and when. It is listed **oldest first**; the newest entry is at the bottom.
 - <http://127.0.0.1:8004/catalog> shows every fact and outcome a rule may use.
 
-## 9. Configuration
+## 9. Configuration and database
 
 | Setting | Where | Default |
 | --- | --- | --- |
@@ -178,6 +178,62 @@ Look at the result in the browser:
 
 Ports: rule service **8004**, MCP server **8005**. (Port 8003 belongs to the separate PostgreSQL-based rules store in
 `services/onboard-rules/src/app`, which is not used by this stack.)
+
+### The database
+
+**What the stack uses.** The rule service stores everything in one SQLite file,
+`services\onboard-rules\onboard_rules.db`, wherever you start it from. It is created on first start and needs no setup.
+Four tables (defined in `onboard_rules/models.py`):
+
+| Table | Holds |
+| --- | --- |
+| `rules` | each rule's current text, status (`draft`, `submitted`, `approved`, `rejected`), kind and creator |
+| `rule_versions` | every approved version (text, effective date, author, approver); rows are only ever added |
+| `rule_drafts` | the open draft of a rule, with the submit reason and the reviewer's comment |
+| `rule_audit_log` | who did what and when, per rule |
+
+**Look inside it.** The browser URLs in section 8 show the same data. To query the file directly (from
+`services\onboard-rules`):
+
+```powershell
+poetry run python -c "import sqlite3; c=sqlite3.connect('onboard_rules.db'); print(c.execute('select id, status, kind from rules').fetchall())"
+```
+
+or open the file in a SQLite viewer such as DB Browser for SQLite. Reset it by deleting the file (section 12).
+
+**Point the rule service at PostgreSQL (optional).** Set a URL before starting the service:
+
+```powershell
+$env:ONBOARD_RULES_DATABASE_URL="postgresql://user:password@localhost:5432/mydb"
+```
+
+The service connects, but it creates **its own four tables above** in the database's default schema (no migrations).
+It does **not** use the PostgreSQL rules store in `src/app`. Do not point it at a shared database that other services use.
+
+**Watch out for `DATABASE_URL`.** The rule service reads `ONBOARD_RULES_DATABASE_URL`, and if that is not set it falls
+back to `DATABASE_URL`, including a `DATABASE_URL` line in `services\onboard-rules\.env`. So:
+
+- Do **not** copy `services\onboard-rules\.env.example` to `.env` for this stack: it contains a `DATABASE_URL` for the
+  PostgreSQL store, and the rule service would silently start using that database.
+- If you set `$env:DATABASE_URL` to run `alembic` (below), use a different terminal for the rule service, or clear it
+  first with `Remove-Item Env:DATABASE_URL`.
+
+**The separate PostgreSQL rules store (not used by this stack).** `services/onboard-rules/src/app` and `alembic/` hold
+the intended PostgreSQL design: six tables (`rules`, `rule_versions`, `rule_drafts`, `rule_audit_log`, `approvals`,
+`approval_decisions`) in a schema called `rules_editor`. To create them locally (needs Docker):
+
+```powershell
+cd services\onboard-rules
+docker compose up -d db          # PostgreSQL 16 on 127.0.0.1:5434, user/password onboard, database onboard_rules
+$env:DATABASE_URL="postgresql://onboard:onboard@localhost:5434/onboard_rules"
+poetry run alembic upgrade head  # creates the six tables in the rules_editor schema
+poetry run alembic check         # models and migration agree
+Remove-Item Env:DATABASE_URL     # so the rule service does not pick it up
+```
+
+Inspect them with any PostgreSQL client, for example `psql -h localhost -p 5434 -U onboard -d onboard_rules -c "\dt rules_editor.*"`.
+That store's app (`poetry run uvicorn app.main:app --app-dir src --port 8003`) has only `/health` and `/livez` so far; the
+rule editor does not read or write these tables yet. Moving the service onto them is planned, not done.
 
 ## 10. Run the tests
 
@@ -228,6 +284,7 @@ Press Ctrl+C in each terminal. To reset all rules and drafts: stop the rule serv
 | "This draft belongs to riley" | A draft belongs to its author. Discard it as that user (`DELETE /rules/<id>`) or reset the database. |
 | Claude's rule is refused with a line number | The step is not in the rule format. Claude should fix it and retry. If it keeps writing plain English, the plugin zip is old: rebuild and reinstall it. |
 | Old rules fail to read | A SQLite file from before the format change holds old plain-English rules. Delete it (section 12). |
+| Rules vanish or the service errors about PostgreSQL | The rule service picked up a `DATABASE_URL` (from your shell or a `.env` copied from `.env.example`) and is using PostgreSQL. Remove it (`Remove-Item Env:DATABASE_URL`, delete `.env`) and restart. |
 | Tools missing in Cowork | Cowork cannot reach `localhost:8005`: see the `--mcp-url` note in section 7A. |
 | Rule saves as a draft but cannot be submitted | The checks found an error (unknown fact, clashing rule, bad value). Read the message; fix; save again. |
 
