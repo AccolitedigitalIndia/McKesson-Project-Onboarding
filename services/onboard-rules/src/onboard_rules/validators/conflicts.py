@@ -5,8 +5,11 @@ different values. "Can both apply" is decided from the conditions: for every fac
 constrain, the allowed values (a number range, or a set of words) must overlap.
 
 - Within a rule: two steps with identical conditions that set an outcome differently.
-- Across rules: overlapping conditions and different values is an error; the same value is a
-  warning (one step is redundant); when a value is unconfirmed the check says it cannot tell.
+- Across rules: overlapping conditions on a shared fact and different values is an error; the same
+  value is a warning (one step is redundant); steps on different facts that can both apply to the
+  same case with different values are a warning (independent); when a value is unconfirmed the
+  check says it cannot tell.
+- A read-only copy (a rule with `source`) that differs from its approved copy is an error.
 """
 
 from __future__ import annotations
@@ -24,7 +27,7 @@ from .numbers import parse_number
 
 ABSENT = "<absent>"
 Overlap = Literal["disjoint", "overlap", "unknown"]
-Verdict = Literal["conflict", "same", "unknown"]
+Verdict = Literal["conflict", "independent", "same", "unknown"]
 
 
 @dataclass(frozen=True)
@@ -64,6 +67,8 @@ def constraint_of(c: Condition) -> Constraint:
         return Cat(forbidden=frozenset({ABSENT}))
     if op is Operator.INCLUDES:
         return Cat()  # a multi-valued fact can include several things at once
+    if op is Operator.WITHIN:
+        return Opaque(" before ".join(o.text for o in c.operands))  # depends on another fact
     texts = [o.text.strip() for o in c.operands]
     if any(o.unconfirmed for o in c.operands):
         return Opaque(", ".join(texts))
@@ -186,25 +191,56 @@ def _entries(rule: Rule) -> list[_Entry]:
 
 
 def _verdict(a: _Entry, b: _Entry) -> Verdict | None:
-    best: Overlap = "disjoint"
+    shared = independent = unknown = False
     for x in a.alts:
         for y in b.alts:
             o = overlap(x, y)
             if o == "overlap":
-                best = "overlap"
-            elif o == "unknown" and best == "disjoint":
-                best = "unknown"
-    if best == "disjoint":
+                if x.keys() & y.keys():
+                    shared = True  # they constrain a common fact, and the ranges overlap
+                else:
+                    independent = True  # different facts: both can hold at once
+            elif o == "unknown":
+                unknown = True
+    if not (shared or independent or unknown):
         return None
-    if best == "unknown" or a.value.unconfirmed or b.value.unconfirmed:
-        return "unknown"
-    return "same" if a.value.text.strip().lower() == b.value.text.strip().lower() else "conflict"
+    same = a.value.text.strip().lower() == b.value.text.strip().lower()
+    unsettled = a.value.unconfirmed or b.value.unconfirmed
+    if shared:
+        if unsettled:
+            return "unknown"
+        return "same" if same else "conflict"
+    if independent:
+        if unsettled:
+            return "unknown"
+        return None if same else "independent"
+    return "unknown"
+
+
+def _plain(rule: Rule) -> Rule:
+    """The rule without the fields the rule store owns, to compare two texts of one rule."""
+    meta = rule.metadata.model_copy(update={"version": 1, "effective": None})
+    return rule.model_copy(update={"metadata": meta})
 
 
 def check_conflicts(rule: Rule, ctx: ValidationContext) -> list[Issue]:
     rid = rule.metadata.id
     mine = _entries(rule)
     issues: list[Issue] = []
+
+    stored = ctx.stored.get(rid)
+    if rule.metadata.source is not None and stored is not None and _plain(rule) != _plain(stored):
+        issues.append(
+            Issue(
+                "error",
+                "conflicts",
+                f"this is a read-only copy of a rule owned by another team (source: "
+                f"{rule.metadata.source}) and its text has been edited. Restore the approved text, "
+                "or ask the owning team to change the rule.",
+                "header",
+                rid,
+            )
+        )
 
     for i, a in enumerate(mine):
         for b in mine[i + 1 :]:
@@ -226,7 +262,7 @@ def check_conflicts(rule: Rule, ctx: ValidationContext) -> list[Issue]:
                     )
                 )
 
-    rank = {"conflict": 3, "unknown": 2, "same": 1}
+    rank = {"conflict": 4, "independent": 3, "unknown": 2, "same": 1}
     for other_id in sorted(ctx.other_rules):
         if other_id == rid:
             continue
@@ -251,6 +287,18 @@ def check_conflicts(rule: Rule, ctx: ValidationContext) -> list[Issue]:
                         f"this rule and '{other_id}' can both set '{target}' for the same case but "
                         f"to different values: {where}. Decide which rule should win and change "
                         "the conditions so they do not overlap.",
+                        "Rule",
+                        rid,
+                    )
+                )
+            elif v == "independent":
+                issues.append(
+                    Issue(
+                        "warning",
+                        "conflicts",
+                        f"this rule and '{other_id}' set '{target}' from different facts, so both "
+                        f"can apply to the same case with different values: {where}. Decide which "
+                        "should win, or combine the rules.",
                         "Rule",
                         rid,
                     )

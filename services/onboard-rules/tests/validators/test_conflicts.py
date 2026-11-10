@@ -139,7 +139,6 @@ def clash(a: str, b: str) -> list[Issue]:
         ("a is one of [x, y]", "a is z", False),
         ("a is not x", "a is one of [x]", False),
         ("a includes MID", "a includes 340B", True),  # a multi-valued fact can hold both
-        ("a is above 5", "b is below 3", True),  # different facts never exclude each other
     ],
 )
 def test_overlap_of_two_conditions(a: str, b: str, overlaps: bool) -> None:

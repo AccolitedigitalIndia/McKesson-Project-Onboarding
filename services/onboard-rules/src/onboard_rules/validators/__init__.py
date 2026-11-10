@@ -16,6 +16,7 @@ from collections.abc import Callable, Sequence
 
 from rule_schema import Rule
 
+from .catalog_adapter import CatalogAdapter
 from .completeness import check_completeness
 from .conflicts import check_conflicts
 from .context import FactCatalog, StaticCatalog, ValidationContext
@@ -25,6 +26,7 @@ from .syntax import check_syntax
 
 __all__ = [
     "CATEGORIES",
+    "CatalogAdapter",
     "FactCatalog",
     "Issue",
     "Report",

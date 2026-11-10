@@ -15,6 +15,7 @@ from collections.abc import Callable
 from rule_schema import ActionKind, Condition, ExampleTable, Operator, Rule
 
 from .context import ValidationContext
+from .examples import column_of
 from .issues import Issue
 from .numbers import parse_number
 
@@ -23,20 +24,11 @@ MIN_EXAMPLES = 3
 WarnFn = Callable[[str, str], None]
 
 
-def _column(table: ExampleTable, name: str, label: str | None) -> int | None:
-    """Index of the example column that stands for `name`, matched by name or label."""
-    wanted = {name.lower(), name.replace("_", " ").lower()}
-    if label:
-        wanted.add(label.lower())
-    for i, header in enumerate(table.headers):
-        if header.strip().lower() in wanted:
-            return i
-    return None
-
-
 def check_quality(rule: Rule, ctx: ValidationContext) -> list[Issue]:
     rid = rule.metadata.id
     table = rule.examples
+    if table is None:  # a list has values, not examples: nothing to cover
+        return []
     issues: list[Issue] = []
 
     def warn(message: str, section: str) -> None:
@@ -78,7 +70,7 @@ def check_quality(rule: Rule, ctx: ValidationContext) -> list[Issue]:
                     a.operand.text.strip().lower(), a.operand.text.strip()
                 )
     for target, wanted in sorted(values.items()):
-        col = _column(table, target, ctx.catalog.label(target))
+        col = column_of(table.headers, target, ctx.catalog.label(target))
         if col is None:
             continue
         cells = {row[col].strip().lower() for row in table.rows}
@@ -121,7 +113,7 @@ def _check_threshold(
         return
     seen.add((c.fact, line))
     label = ctx.catalog.label(c.fact)
-    col = _column(table, c.fact, label)
+    col = column_of(table.headers, c.fact, label)
     shown_as = c.operands[0].text.strip()
     if col is None:
         warn(
