@@ -125,18 +125,14 @@ class OnboardTools:
     async def validate_rule(self, content: str, rule_id: str | None = None) -> dict[str, Any]:
         self._need(content, "content")
         body = {"content": content, "rule_id": rule_id}
-        actor = self._actor()
-        syntax = await self._call(self.rules, "POST", "/rules/validate/syntax", actor=actor,
+        # One call runs every check (syntax, completeness, conflicts, quality), the same ones a
+        # save and a submit run, so a dry run never says "valid" for a rule the save would refuse.
+        result = await self._call(self.rules, "POST", "/rules/validate", actor=self._actor(),
                                   body=body)
-        if not syntax["valid"]:
-            return {**syntax, "note": "The file could not be read, so the conflict check was "
+        if not result["valid"] and result["checks_run"] == ["syntax"]:
+            return {**result, "note": "The file could not be read, so the other checks were "
                                       "skipped. Fix these first."}
-        conflicts = await self._call(self.rules, "POST", "/rules/validate/conflicts",
-                                     actor=actor, body=body)
-        errors = syntax["errors"] + conflicts["errors"]
-        return {"valid": not errors, "errors": errors,
-                "warnings": syntax["warnings"] + conflicts["warnings"],
-                "checks_run": ["syntax", "conflicts"]}
+        return result
 
     async def submit_for_approval(self, rule_id: str, reason: str) -> dict[str, Any]:
         self._need(rule_id, "rule_id")

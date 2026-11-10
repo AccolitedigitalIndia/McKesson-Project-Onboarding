@@ -78,11 +78,11 @@ def build_mcp(tools: OnboardTools, settings: Settings) -> FastMCP:
 
     @mcp.tool()
     async def validate_rule(content: str, rule_id: str | None = None) -> dict[str, Any]:
-        """Check rule text without saving it: syntax (the file reads in the rule format; an
-        error names the line) and conflicts (overlap with other rules, an edited read-only
-        copy). Saving a draft also checks facts and values against the catalog and edge cases.
-        Pass rule_id when editing an existing rule. Errors block submitting; warnings do not,
-        but tell the user."""
+        """Check rule text without saving it, with every check a save and a submit run: the
+        file reads in the rule format (an error names the line), facts and values are in the
+        catalog, no overlap with other rules or an edited read-only copy, and edge cases are
+        covered. Pass rule_id when editing an existing rule. Errors block submitting;
+        warnings do not, but tell the user."""
         return await tools.validate_rule(content, rule_id)
 
     @mcp.tool()

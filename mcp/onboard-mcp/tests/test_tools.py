@@ -111,34 +111,33 @@ def test_update_draft_sends_note() -> None:
     assert rules.calls[0]["body"] == {"content": "text", "note": "lower it"}
 
 
-def test_validate_runs_syntax_then_conflicts_and_merges() -> None:
+def test_validate_runs_every_check_in_one_call() -> None:
     warn = {"severity": "warning", "message": "may overlap"}
-    t, rules = tools({
-        ("POST", "/rules/validate/syntax"): OK,
-        ("POST", "/rules/validate/conflicts"): {**OK, "warnings": [warn]}})
+    full = {**OK, "warnings": [warn],
+            "checks_run": ["syntax", "completeness", "conflicts", "quality"]}
+    t, rules = tools({("POST", "/rules/validate"): full})
     out = run(t.validate_rule("text", "r1"))
-    assert out["valid"] is True and out["warnings"] == [warn]
-    assert out["checks_run"] == ["syntax", "conflicts"]
-    assert [c["path"] for c in rules.calls] == ["/rules/validate/syntax",
-                                                "/rules/validate/conflicts"]
+    assert out == full
+    assert [c["path"] for c in rules.calls] == ["/rules/validate"]
     assert rules.calls[0]["body"] == {"content": "text", "rule_id": "r1"}
 
 
-def test_validate_stops_after_syntax_errors() -> None:
-    bad = {"valid": False, "errors": [{"message": "no header"}], "warnings": [],
+def test_validate_says_when_the_file_could_not_be_read() -> None:
+    bad = {"valid": False, "errors": [{"message": "line 18: no header"}], "warnings": [],
            "checks_run": ["syntax"]}
-    t, rules = tools({("POST", "/rules/validate/syntax"): bad})
+    t, rules = tools({("POST", "/rules/validate"): bad})
     out = run(t.validate_rule("oops"))
     assert out["valid"] is False and "skipped" in out["note"]
-    assert len(rules.calls) == 1
+    assert out["errors"] == bad["errors"] and len(rules.calls) == 1
 
 
-def test_validate_conflict_errors_make_it_invalid() -> None:
-    err = {"severity": "error", "message": "same inputs"}
-    t, _ = tools({("POST", "/rules/validate/syntax"): OK,
-                  ("POST", "/rules/validate/conflicts"): {**OK, "valid": False, "errors": [err]}})
+def test_validate_errors_from_any_check_make_it_invalid() -> None:
+    err = {"severity": "error", "category": "completeness", "message": "not in the catalog"}
+    t, _ = tools({("POST", "/rules/validate"): {
+        **OK, "valid": False, "errors": [err],
+        "checks_run": ["syntax", "completeness", "conflicts", "quality"]}})
     out = run(t.validate_rule("text"))
-    assert out["valid"] is False and out["errors"] == [err]
+    assert out["valid"] is False and out["errors"] == [err] and "note" not in out
 
 
 def test_submit_needs_reason_and_reports_backend_issues() -> None:
