@@ -33,14 +33,27 @@ def write_rule(rule: Rule) -> str:
         header.append(f"status: {m.status}")
     if m.match != "first":
         header.append(f"match: {m.match}")
-    header += [f"uses: [{', '.join(m.uses)}]", f"produces: [{', '.join(m.produces)}]", "---"]
+    if m.source is not None:
+        header.append(f"source: {m.source}")
+    if m.source_version is not None:
+        header.append(f"source-version: {m.source_version}")
+    if m.uses:
+        header.append(f"uses: [{', '.join(m.uses)}]")
+    if m.produces:
+        header.append(f"produces: [{', '.join(m.produces)}]")
+    if m.lists:
+        header.append(f"lists: [{', '.join(m.lists)}]")
+    if m.columns:
+        header.append(f"columns: [{', '.join(m.columns)}]")
+    header.append("---")
 
-    steps = [f"{i}. {render_statement(s)}" for i, s in enumerate(rule.statements, 1)]
-    blocks = [
-        "\n".join(header),
-        "## What It Does\n\n" + rule.what_it_does,
-        "## Rule\n\n" + "\n".join(steps),
-        "## Examples\n\n" + "\n".join(_table(rule.examples)),
-        "## Notes" + (f"\n\n{rule.notes}" if rule.notes else ""),
-    ]
+    blocks = ["\n".join(header), "## What It Does\n\n" + rule.what_it_does]
+    if rule.values is not None:
+        blocks.append("## Values\n\n" + "\n".join(_table(rule.values)))
+    else:
+        assert rule.examples is not None
+        steps = [f"{i}. {render_statement(s)}" for i, s in enumerate(rule.statements, 1)]
+        blocks.append("## Rule\n\n" + "\n".join(steps))
+        blocks.append("## Examples\n\n" + "\n".join(_table(rule.examples)))
+    blocks.append("## Notes" + (f"\n\n{rule.notes}" if rule.notes else ""))
     return "\n\n".join(blocks) + "\n"

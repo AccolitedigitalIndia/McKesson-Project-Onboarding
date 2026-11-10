@@ -23,6 +23,7 @@ def test_there_are_exactly_the_eleven_sample_rules() -> None:
 @pytest.mark.parametrize("path", SAMPLES, ids=IDS)
 def test_every_sample_parses_into_structure(path: Path) -> None:
     rule = parse_rule(path.read_text(encoding="utf-8"))
+    assert rule.examples is not None
     assert rule.metadata.id and rule.statements and rule.examples.rows
     # every step is fully structured, except steps deliberately left open in [ ]
     for step in rule.statements:

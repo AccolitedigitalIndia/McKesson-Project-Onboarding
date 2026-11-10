@@ -12,6 +12,7 @@ from .models import (
     Condition,
     ExampleTable,
     Expression,
+    Lookup,
     Operand,
     Operator,
     Rule,
@@ -21,12 +22,17 @@ from .models import (
 from .parser import parse_rule
 from .writer import write_rule
 
+# Bump when the grammar changes; the rule store records it as the parser version of a stored rule.
+GRAMMAR_VERSION = "2"
+
 __all__ = [
     "Action",
     "ActionKind",
     "Condition",
     "ExampleTable",
     "Expression",
+    "GRAMMAR_VERSION",
+    "Lookup",
     "Operand",
     "Operator",
     "Rule",

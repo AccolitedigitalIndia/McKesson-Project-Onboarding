@@ -53,6 +53,7 @@ def test_header_and_sections_are_read() -> None:
     assert m.uses == ["health_system", "annual_spend"] and m.produces == ["path"]
     assert rule.what_it_does == "Decides the path."
     assert len(rule.statements) == 3
+    assert rule.examples is not None
     assert rule.examples.headers == ["Example", "Health system", "Spend", "Path"]
     assert rule.examples.rows == [["Small clinic", "No", "$2,000,000", "automated"]]
     assert rule.notes == "Threshold needs confirmation."

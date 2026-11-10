@@ -4,7 +4,8 @@ A rule is one markdown file: a header, then four sections. The parser (`rule_sch
 a `Rule` and rejects anything it cannot read with a plain-language error and a line number. The writer
 (`rule_schema.write_rule`) prints a rule back in one canonical spelling.
 
-This grammar is the *authoring* format. The structured `Condition` and `Action` it produces are engine-neutral;
+This is grammar version 2 (`rule_schema.GRAMMAR_VERSION`; version 1 had only `decision rule` and
+`decision table`, no lists, no `Always`, no date windows and no lookups). This grammar is the *authoring* format. The structured `Condition` and `Action` it produces are engine-neutral;
 the executable form the decision service runs is decided in WI-14 and may be compiled from them.
 
 ## Example
@@ -53,14 +54,18 @@ Field order does not matter; the writer always prints them in the order below.
 | --- | --- | --- |
 | `id` | yes | lowercase letters, digits, single hyphens: `monitored-path` |
 | `name` | yes | text |
-| `kind` | yes | `decision rule` or `decision table` |
+| `kind` | yes | `decision rule`, `decision table`, `data requirement`, `data validation` or `list` |
 | `owner` | yes | text |
 | `version` | yes | whole number, 1 or more |
 | `effective` | no | a date `2026-12-01`, or `[ ... ]` while it is still to be set |
 | `status` | no | text, for example `proposed` |
 | `match` | no | `first` (default) or `all`, see below |
-| `uses` | yes | the facts the rule reads: `[a, b]`, names in lowercase letters, digits, underscores |
-| `produces` | yes | the outcomes the rule sets: `[x, y]`, same naming |
+| `source` | no | a copy of a rule another team owns (read-only), text |
+| `source-version` | no | the version of that source, text (needs `source`) |
+| `uses` | rules | the facts the rule reads: `[a, b]`, names in lowercase letters, digits, underscores |
+| `produces` | rules | the outcomes the rule sets: `[x, y]`, same naming |
+| `lists` | no | the ids of the lists the rule reads: `[state-address-groups]` (lowercase letters, digits, hyphens) |
+| `columns` | lists | the names of the list's columns: `[license_state, address_group]` |
 
 Unknown fields, repeated fields and empty values are errors.
 
@@ -74,6 +79,19 @@ Exactly these four, each once, in this order, each starting with `## `:
    every row with one cell per column. No blank lines inside the table.
 4. `## Notes`: free text. May be empty. Put the source, open questions and anything a step cannot say here.
 
+### Lists
+
+A rule with `kind: list` is a table of values other rules look up (for example each state and its address group).
+It has `columns` instead of `uses` and `produces`, takes no `lists` or `match`, and its sections are
+`## What It Does`, `## Values` (a table with one column for each name in `columns`, at least one row) and
+`## Notes`. A rule reads a list through `lists: [list-id]` in its header and an `add the ... in <list-id> for ...`
+step.
+
+### Copies of another team's rules
+
+A rule with `source` (and optionally `source-version`) is a read-only copy of a rule another team owns. The
+parser reads it like any other rule; the validators reject an edited copy.
+
 ## Steps
 
 Each step is one of these forms, ending with a full stop:
@@ -84,6 +102,7 @@ Each step is one of these forms, ending with a full stop:
 | `If <c1> and <c2>, then <action>.` | all conditions hold (or `or`: any holds; do not mix `and` with `or`) |
 | `If <condition>, then <a1> and <a2>.` | several actions |
 | `Otherwise, <action>.` | the default for the outcomes the step sets |
+| `Always, <action>.` | applies to every case; only with `match: all` |
 | `[text]` | a step that is still open. The whole step is in square brackets. |
 
 **Condition**: `<fact> <operator> <value>`. Facts are lowercase names with underscores (`est_drug_spend`).
@@ -95,6 +114,7 @@ Each step is one of these forms, ending with a full stop:
 | `is one of` | a list in `[ ]` | `state is one of [TX, CA, AZ]` |
 | `includes` | one value (for multi-valued facts) | `designations includes MID` |
 | `is not stated`, `is empty`, `is not empty` | nothing | `existing_customer is not stated` |
+| `is within <n> days, months or years before <fact>` | a length of time and another fact | `exemption_date is within 1 year before evaluation_date` |
 
 **Action**:
 
@@ -106,6 +126,7 @@ Each step is one of these forms, ending with a full stop:
 | `flag <name>` | raise a flag |
 | `assume <fact> is <value>` | use a default when a fact is missing |
 | `raise <outcome> one level` | move an ordered outcome up one level |
+| `add the <column> in <list-id> for <fact> to <outcome>` | add the values a list gives for the fact (a list rule must have that column) |
 
 **Values.** A value is plain text (`$300,000`, `yes`, `monitored path`) with these exceptions:
 
@@ -119,7 +140,8 @@ Each step is one of these forms, ending with a full stop:
 
 - `match: first` (default). For each outcome, the first step that applies sets it. `Otherwise` is the default for
   the outcomes it sets, so it must be the last step for each of them, and only one per outcome.
-- `match: all`. Every step that applies counts (used to collect a list, like forms in a packet).
+- `match: all`. Every step that applies counts (used to collect a list, like forms in a packet). `Always` steps
+  apply to every case and are only allowed here.
 - `assume` steps are applied before the other steps are checked.
 - A step may use an outcome set by an earlier step.
 

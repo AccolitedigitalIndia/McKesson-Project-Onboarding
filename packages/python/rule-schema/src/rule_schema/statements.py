@@ -5,6 +5,7 @@ Forms (see GRAMMAR.md):
     If <condition> [and <condition> ...], then <action> [and <action> ...].
     If <condition> [or <condition> ...], then <action> [and <action> ...].
     Otherwise, <action> [and <action> ...].
+    Always, <action> [and <action> ...].      (only with `match: all`)
     [text of a step that is still open]
 
 Values that contain " and ", " or " or a comma in a list go in double quotes. A value in
@@ -24,6 +25,7 @@ from .models import (
     ActionKind,
     Condition,
     Expression,
+    Lookup,
     Operand,
     Operator,
     Statement,
@@ -41,9 +43,15 @@ FORMS_HELP = (
 _COND_RE = re.compile(
     rf"^(?P<fact>{_IDENT}) "
     r"(?P<op>is not stated|is not empty|is empty|is not|is one of|is above|is at least|"
-    r"is below|is at most|includes|is)(?: (?P<rest>.+))?$"
+    r"is below|is at most|is within|includes|is)(?: (?P<rest>.+))?$"
 )
 _SET_RE = re.compile(rf"^set (?P<t>{_IDENT}) to (?P<rest>.+)$")
+_LIST_ID = r"[a-z0-9]+(?:-[a-z0-9]+)*"
+_LOOKUP_RE = re.compile(
+    rf"^add the (?P<col>{_IDENT}) in (?P<list>{_LIST_ID}) "
+    rf"for (?P<by>{_IDENT}) to (?P<t>{_IDENT})$"
+)
+_WITHIN_RE = re.compile(rf"^(?P<amount>[0-9]+ (?:days?|months?|years?)) before (?P<ref>{_IDENT})$")
 _ADD_RE = re.compile(rf"^add (?P<v>.+) to (?P<t>{_IDENT})$")
 _FLAG_RE = re.compile(rf"^flag (?P<t>{_IDENT})$")
 _ASSUME_RE = re.compile(rf"^assume (?P<t>{_IDENT}) is (?P<v>.+)$")
@@ -184,6 +192,19 @@ def _parse_condition(raw: str, line: int) -> Condition:
         return Condition(fact=m["fact"], operator=operator)
     if rest is None:
         raise RuleParseError(f"'{m['fact']} {operator.value}' needs a value", line)
+    if operator is Operator.WITHIN:
+        w = _WITHIN_RE.match(rest.strip())
+        if w is None:
+            raise RuleParseError(
+                "'is within' looks like 'exemption_date is within 1 year before evaluation_date' "
+                f"(a number of days, months or years, then 'before' and a fact): '{raw.strip()}'",
+                line,
+            )
+        return Condition(
+            fact=m["fact"],
+            operator=operator,
+            operands=[Operand(text=w["amount"]), Operand(text=w["ref"])],
+        )
     if operator is Operator.ONE_OF:
         if not _whole_bracket(rest.strip()):
             raise RuleParseError(
@@ -237,6 +258,12 @@ def _parse_action(raw: str, line: int) -> Action:
                     ),
                 )
         return Action(kind=ActionKind.SET, target=m["t"], operand=parse_operand(rest, line))
+    if m := _LOOKUP_RE.match(s):
+        return Action(
+            kind=ActionKind.LOOKUP,
+            target=m["t"],
+            lookup=Lookup(list_id=m["list"], column=m["col"], by=m["by"]),
+        )
     if m := _ADD_RE.match(s):
         return Action(kind=ActionKind.ADD, target=m["t"], operand=parse_operand(m["v"], line))
     if m := _FLAG_RE.match(s):
@@ -247,8 +274,8 @@ def _parse_action(raw: str, line: int) -> Action:
         return Action(kind=ActionKind.RAISE, target=m["t"])
     raise RuleParseError(
         f"I cannot read this action: '{s}'. An action is one of: 'set <outcome> to <value>', "
-        "'add <value> to <outcome>', 'flag <name>', 'assume <fact> is <value>', "
-        "'raise <outcome> one level'.",
+        "'add <value> to <outcome>', 'add the <column> in <list> for <fact> to <outcome>', "
+        "'flag <name>', 'assume <fact> is <value>', 'raise <outcome> one level'.",
         line,
     )
 
@@ -280,6 +307,8 @@ def parse_statement(text: str, line: int) -> Statement:
             return Statement(
                 kind="otherwise", actions=_parse_actions(body[len("Otherwise, ") :], line)
             )
+        if body.startswith("Always, "):
+            return Statement(kind="always", actions=_parse_actions(body[len("Always, ") :], line))
         if body.startswith("If "):
             rest = body[3:]
             hits = _scan(rest, ", then ", split_all=False)
@@ -305,12 +334,16 @@ def parse_statement(text: str, line: int) -> Statement:
             )
     except ValidationError as exc:
         raise RuleParseError(exc.errors()[0]["msg"], line) from exc
-    raise RuleParseError(f"this step does not start with 'If' or 'Otherwise,'. {FORMS_HELP}", line)
+    raise RuleParseError(
+        f"this step does not start with 'If', 'Otherwise,' or 'Always,'. {FORMS_HELP}", line
+    )
 
 
 def render_condition(c: Condition) -> str:
     if c.operator in NO_OPERAND_OPERATORS:
         return f"{c.fact} {c.operator.value}"
+    if c.operator is Operator.WITHIN:
+        return f"{c.fact} {c.operator.value} {c.operands[0].text} before {c.operands[1].text}"
     if c.operator is Operator.ONE_OF:
         items = ", ".join(render_operand(o, in_list=True) for o in c.operands)
         return f"{c.fact} {c.operator.value} [{items}]"
@@ -336,6 +369,10 @@ def render_action(a: Action) -> str:
             return f"assume {a.target} is {render_operand(a.operand)}"
         case ActionKind.RAISE:
             return f"raise {a.target} one level"
+        case ActionKind.LOOKUP:
+            assert a.lookup is not None
+            lk = a.lookup
+            return f"add the {lk.column} in {lk.list_id} for {lk.by} to {a.target}"
 
 
 def render_statement(st: Statement) -> str:
@@ -344,5 +381,7 @@ def render_statement(st: Statement) -> str:
     actions = " and ".join(render_action(a) for a in st.actions)
     if st.kind == "otherwise":
         return f"Otherwise, {actions}."
+    if st.kind == "always":
+        return f"Always, {actions}."
     conds = f" {st.join} ".join(render_condition(c) for c in st.conditions)
     return f"If {conds}, then {actions}."
