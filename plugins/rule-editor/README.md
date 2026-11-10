@@ -48,3 +48,16 @@ You can also just describe what you want: "Lower the monitored path threshold to
 ## What changed from the first version
 
 Gone, because the new tools do not have them: Word documents with tracked changes, follow-ups and pending entries, change-request ids (the rule is now the unit of work), the agent's saved review notes, the `/rule-history` command, and approving or sending back from chat. Claude now shows changes as a plain-English before/after.
+
+## Rule format (grammar v2)
+
+The skill now teaches Claude the shared rule format: numbered steps in a fixed form, for example
+`If annual_spend is above $20,000,000, then set path to Monitored.` and
+`Otherwise, set path to Automated.`, with facts and outcomes written by their catalog names. The
+grammar is in `packages/python/rule-schema/GRAMMAR.md`. A step in free English is refused with its
+line number.
+
+**Rebuild and reinstall the plugin zip** (`build_plugin.py`) after pulling this change: a plugin
+installed from an older zip still tells Claude to write plain-English steps, which the service now refuses.
+The rules already stored in a local SQLite database in the old format no longer read; delete
+`onboard_rules.db` so the converted sample rules are loaded again.

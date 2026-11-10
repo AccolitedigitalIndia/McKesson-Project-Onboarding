@@ -268,3 +268,52 @@ def test_validate_conflicts_sees_other_rules(client: TestClient) -> None:
         json={"content": rule_text("first-path"), "rule_id": "first-path"},
     ).json()
     assert same["warnings"] == []
+
+
+# ---- a rule written the way the plugin skill tells Claude to write one ----
+
+SKILL_STYLE_RULE = """---
+id: license-copy
+name: License copy for Ohio customers
+kind: data requirement
+owner: Compliance
+version: 1
+uses: [license_state]
+produces: [license_copy_required]
+---
+
+## What It Does
+
+Asks Ohio customers for a copy of their license.
+
+## Rule
+
+1. If license_state is Ohio, then set license_copy_required to yes.
+2. Otherwise, set license_copy_required to no.
+
+## Examples
+
+| Example | License state | License copy required |
+| --- | --- | --- |
+| Ohio | Ohio | Yes |
+| Texas | Texas | No |
+| Florida | Florida | No |
+
+## Notes
+
+Sample data.
+"""
+
+
+def test_a_rule_in_the_skill_format_goes_through_the_whole_flow(client: TestClient) -> None:
+    created = client.post("/rules", json={"content": SKILL_STYLE_RULE}, headers=AUTHOR)
+    assert created.status_code in (200, 201), created.text
+    validation = created.json()["validation"]
+    assert validation["valid"] is True and validation["errors"] == []
+    assert submit(client, "license-copy").status_code == 200
+    approved = approve(client, "license-copy", "2026-12-01")
+    assert approved.status_code == 200, approved.text
+    stored = client.get("/rules/license-copy").json()
+    assert stored["status"] == "approved" and stored["current_version"] == 1
+    assert "\neffective: 2026-12-01\n" in stored["content"]
+    assert client.get("/rules/license-copy/versions").json()[0]["effective_date"] == "2026-12-01"

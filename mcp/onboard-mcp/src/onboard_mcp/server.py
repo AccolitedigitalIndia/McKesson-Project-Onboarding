@@ -13,10 +13,13 @@ from .tools import OnboardTools
 
 INSTRUCTIONS = """\
 Tools for reading and drafting OnBoard onboarding rules. A rule is one markdown file with a
-header (id, name, kind, owner, uses, produces), then What It Does, Rule, Examples and Notes.
+header (id, name, kind, owner, version, uses, produces), then What It Does, Rule, Examples and
+Notes. The Rule section is numbered steps in a fixed form, for example
+"If annual_spend is above $20,000,000, then set path to Monitored." and
+"Otherwise, set path to Automated."; a step in free English is refused with its line number.
 Before writing a rule, read a similar one with get_rule and check the facts you want with
-get_fact_catalog: a rule may only use facts and outcomes in the catalog. Always validate_rule
-before submit_for_approval. You cannot approve or reject: a human reviewer does that.
+get_fact_catalog: a rule may only use facts and outcomes in the catalog, written by name. Always
+validate_rule before submit_for_approval. You cannot approve or reject: a human reviewer does that.
 """
 
 
@@ -59,9 +62,11 @@ def build_mcp(tools: OnboardTools, settings: Settings) -> FastMCP:
 
     @mcp.tool()
     async def create_rule_draft(content: str) -> dict[str, Any]:
-        """Create a new rule as a draft from the complete rule file text. The header id and
-        name name the rule. Fails if the file cannot be read or the id already exists (use
-        update_rule_draft then). Returns the rule plus validation errors and warnings."""
+        """Create a new rule as a draft from the complete rule file text, written in the rule
+        format (see the server instructions). The header id and name name the rule. Fails if the
+        file cannot be read (the error names the line) or the id already exists (use
+        update_rule_draft then). Returns the rule plus validation errors and warnings: format,
+        facts and values against the catalog, overlap with other rules, missing edge cases."""
         return await tools.create_rule_draft(content)
 
     @mcp.tool()
@@ -73,9 +78,11 @@ def build_mcp(tools: OnboardTools, settings: Settings) -> FastMCP:
 
     @mcp.tool()
     async def validate_rule(content: str, rule_id: str | None = None) -> dict[str, Any]:
-        """Check rule text without saving it: syntax (file reads, values fit their types) and
-        conflicts (contradicting examples, overlap with other rules). Pass rule_id when editing
-        an existing rule. Errors block submitting; warnings do not, but tell the user."""
+        """Check rule text without saving it: syntax (the file reads in the rule format; an
+        error names the line) and conflicts (overlap with other rules, an edited read-only
+        copy). Saving a draft also checks facts and values against the catalog and edge cases.
+        Pass rule_id when editing an existing rule. Errors block submitting; warnings do not,
+        but tell the user."""
         return await tools.validate_rule(content, rule_id)
 
     @mcp.tool()

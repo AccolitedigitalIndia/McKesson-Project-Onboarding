@@ -70,8 +70,11 @@ the reviewer sends it back.
    entered). Write the answers into the Examples table. Keep at least three. If a change makes an
    existing example come out differently or stop testing a boundary, say so and ask whether that
    is intended.
-5. If the file could not be saved, fix it and try again. If the checks show errors, fix them.
-   Explain warnings simply. A boundary warning means an example is missing.
+5. If the file could not be saved, fix it and try again. If the checks show errors, fix them. The
+   checks read the format (an error names the line), look for facts, outcomes or values that are
+   not in the catalog, find rules that overlap or contradict this one, and look for missing edge
+   cases. Explain warnings simply. A boundary warning means an example is missing; a "still
+   unconfirmed" warning means a value in square brackets needs the business to settle it.
 6. **Show the change in plain English**, since there is no document to open: what it did before,
    what it does now, and the examples that changed, as a short before/after.
 7. **Related rules.** The conflict check names rules that may overlap; also search `list_rules`
@@ -82,15 +85,61 @@ the reviewer sends it back.
 
 ## Writing a rule file
 
-Use the format of an existing rule (read one first). Header: id (lowercase-with-dashes), name,
-kind, owner, `uses`, `produces`, optional `lists`. Leave `version` and `effective` empty for a new
-rule and unchanged for an existing one; the service sets them. Sections: What It Does, Rule
-(numbered plain-English statements), Examples (table; column headings are the catalog labels,
-facts first, then outcomes), Notes. Mention each fact you list in `uses` by its label in at least
-one statement. End a decision rule with an "Otherwise, ..." statement. Values such as money are
-written like `$20,000,000`, yes/no as Yes/No, dates as `2026-12-01`, several choices separated by
-commas. Put placeholders and open questions in Notes, and write "Sample data:" in Notes if any
-value is a placeholder.
+A rule is one file with a header and four sections, in a strict format that the service reads with a
+parser. Read a similar rule first (`get_rule`) and follow it exactly. Never show the file, its
+syntax or the catalog names to the user. Anything the parser cannot read is refused with the line
+number: fix that step and save again.
+
+**Header**, one `name: value` per line, nothing empty:
+
+* `id` (lowercase-with-dashes), `name`, `owner`.
+* `kind`: `decision rule` (or `decision table`, `data requirement`, `data validation`; keep the kind
+  of an existing rule).
+* `version`: write `1` for a new rule and keep the number for an existing one. The service sets the
+  real version and effective date when a reviewer approves. Leave `effective` out of a new rule.
+* `uses` and `produces`: the facts the steps read and the outcomes they set, in square brackets,
+  written with the catalog **names** (`annual_spend`, not the label "Annual spend"). List every fact
+  a step reads and every outcome a step sets, and nothing else.
+* Optional: `match: all` when every step that applies should count (collecting a list such as
+  required documents). On an existing rule keep `source`, `source-version` and `lists` as they are.
+  Do not invent other fields.
+
+**Sections**, in this order: `## What It Does` (a sentence or two of plain English), `## Rule`,
+`## Examples`, `## Notes`.
+
+**`## Rule`** is numbered steps, one per line, each ending with a full stop, in these forms. Use fact
+and outcome names and allowed values straight from `get_fact_catalog` (for example `Monitored`,
+`Full application`, `yes`, `no`):
+
+* `If <fact> <test> <value>, then set <outcome> to <value>.`
+* `Otherwise, set <outcome> to <value>.` Put it last, once for each outcome, so every case gets a
+  result. Steps are tried in order and the first that applies sets the outcome.
+* Tests: `is`, `is not`, `is above`, `is at least`, `is below`, `is at most`, `is one of [a, b]`,
+  `includes`, `is not stated`, `is empty`, `is not empty`.
+* Join conditions with `and`, or with `or`, never both in one step: split it into two steps.
+* More than one result: `then set a to yes and set b to no.` Collecting a list (with `match: all`):
+  `Always, add W-9 to required_documents.` or `If <fact> is not empty, then add State license copy
+  to required_documents.`
+* A value in square brackets, like `[T1]`, means the business has not confirmed it yet. Use it only
+  for something the user has not settled, and say so in Notes.
+* Never write a step in free English ("use the monitored path"): it will be refused.
+
+Example, `monitored-path`:
+
+```
+1. If health_system is yes, then set path to Monitored.
+2. If annual_spend is above $20,000,000, then set path to Monitored.
+3. Otherwise, set path to Automated.
+```
+
+**`## Examples`** is a table: a header row, a `| --- | --- |` row, then one row per example. The
+first column is the example's name; the other column headings are the catalog **labels** ("Annual
+spend", "Path"), facts first, then outcomes. Money is `$20,000,000`, yes/no is `Yes`/`No`, dates are
+`2026-12-01`, several choices are separated by commas, and an empty cell means the fact is not
+given. No blank lines inside the table.
+
+**`## Notes`**: where the rule came from, open questions and anything a step cannot say. Write
+"Sample data:" in Notes if a value is a placeholder.
 
 ## Submitting
 
