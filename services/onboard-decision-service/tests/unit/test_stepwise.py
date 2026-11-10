@@ -100,6 +100,23 @@ def test_unsupported_action_is_refused() -> None:
         run(rule, {"est_drug_spend": 400_000})
 
 
+def test_date_window_condition_is_refused_whatever_the_facts() -> None:
+    rule = CREDIT_V1.replace(
+        "est_drug_spend is above $300,000", "est_drug_spend is within 1 year before est_drug_spend"
+    )
+    with pytest.raises(EvaluationError, match="date-window"):
+        run(rule, {})  # refused up front, not only when the step would be reached
+
+
+def test_always_step_applies_to_every_case() -> None:
+    rule = CREDIT_V1.replace("version: 1\n", "version: 1\nmatch: all\n").replace(
+        "2. Otherwise, set enhanced_docs_required to no.",
+        "2. Always, flag always_ran.",
+    )
+    r = run(rule, {"est_drug_spend": 1})
+    assert "always_ran" in r.flags and 2 in r.matched_steps
+
+
 def test_no_applicable_step_decides_nothing() -> None:
     rule = CREDIT_V1.split("2. Otherwise")[0] + "\n## Examples" + CREDIT_V1.split("## Examples")[1]
     r = run(rule, {"est_drug_spend": 1})

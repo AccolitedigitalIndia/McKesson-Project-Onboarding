@@ -50,17 +50,19 @@ Columns: rule and version, `as_of_date`, the version's effective date, `case_id`
 only implementation today is `StepEvaluator` (`app/engine/stepwise.py`, engine name `steps-v0`): a thin
 interpreter of the shared step grammar, **interim until MPL-233 picks the engine**. It supports `is`,
 `is not`, ordering comparisons, `is one of`, `includes`, `is not stated`/`is empty`/`is not empty`, `and`/`or`,
-and the `set`, `add`, `flag` and `assume` actions, with `match: first | all`. It refuses, rather than guesses:
-steps or values still in `[ ]` (unconfirmed), `set ... plus/minus ...`, `raise ... one level`, and ordering on
-non-numbers. A new engine is a new adapter wired in `app/main.py`; nothing else changes.
+and the `set`, `add`, `flag` and `assume` actions, `Always` steps, with `match: first | all`. It refuses, rather than
+guesses: steps or values still in `[ ]` (unconfirmed), `is within`, list `lookup`, `set ... plus/minus ...`,
+`raise ... one level`, list rules, and ordering on non-numbers. A new engine is a new adapter wired in `app/main.py`; nothing else changes.
 
 ## Rule format: known gap
 
-The service reads rules with the shared **`rule-schema`** parser (`packages/python/rule-schema`, the 11 onboarding
-sample rules). The 14 rules currently seeded by the live rule API (`onboard-rules`, `src/onboard_rules`) are
-written in that API's own free-text step format, which `rule-schema` cannot read. Evaluating one is logged as an
-`error` with the parser's message. This needs a decision between the two rule formats; it is not specific to
-this service.
+The service reads rules with the shared **`rule-schema`** parser (`packages/python/rule-schema`, grammar v2,
+see its `GRAMMAR.md`). This branch is based on `feature/format-switch`, where the rule API stores rules in that
+format; until that merges into `rule-editor-poc` the older plain-English rules there cannot be evaluated.
+
+Of the seeded rules, the interim `steps-v0` evaluator decides everything except `ohio-tddd` (date-window
+`is within`) and `required-documents` (list `lookup`). Those are refused up front and logged as an `error`
+(422 `rule_unreadable`), as are `calc`, `raise` and `kind: list` rules. Running them is the engine work of MPL-233.
 
 ## Run it locally
 

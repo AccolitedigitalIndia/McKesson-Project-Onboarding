@@ -40,6 +40,7 @@ class StepEvaluator:
     name = "steps-v0"
 
     def evaluate(self, rule: Rule, facts: dict[str, Any]) -> EvaluationResult:
+        self._refuse_unsupported(rule)
         self._refuse_unconfirmed(rule)
         steps = list(enumerate(rule.statements, start=1))
         effective = dict(facts)
@@ -137,6 +138,29 @@ class StepEvaluator:
         return values.compare(fact, texts[0], _ORDERING[op])
 
     # ---- safety ----
+
+    @staticmethod
+    def _refuse_unsupported(rule: Rule) -> None:
+        """Grammar v2 constructs this interim engine does not run: refuse before any step runs,
+        so the answer does not depend on which facts happen to be supplied."""
+        if rule.metadata.kind == "list":
+            raise EvaluationError(
+                f"'{rule.metadata.id}' is a list (a table of values other rules look up), "
+                "not something that can be evaluated"
+            )
+        for n, step in enumerate(rule.statements, start=1):
+            for c in step.conditions:
+                if c.operator is Operator.WITHIN:
+                    raise EvaluationError(
+                        f"step {n}: date-window conditions ('is within ...') are not supported "
+                        "by the current evaluator yet"
+                    )
+            for a in step.actions:
+                if a.kind in (ActionKind.CALC, ActionKind.RAISE, ActionKind.LOOKUP):
+                    raise EvaluationError(
+                        f"step {n}: '{a.kind.value}' actions are not supported by the current "
+                        "evaluator yet"
+                    )
 
     @staticmethod
     def _refuse_unconfirmed(rule: Rule) -> None:
