@@ -6,19 +6,18 @@ rows in rule_versions are only inserted.
 
 from __future__ import annotations
 
-from dataclasses import replace
+from collections.abc import Sequence
 from datetime import date
 from functools import lru_cache
 from typing import Any
 
+from rule_schema import Rule as ParsedRule
+from rule_schema import RuleParseError, parse_rule, write_rule
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from . import models as m
 from .domain.catalog import Catalog, load_catalog
-from .domain.checks import CATEGORIES, CheckContext, parse_text, run, split
-from .domain.format import ParseError, parse_rule, write_rule
-from .domain.format import Rule as ParsedRule
 from .errors import Conflict, Forbidden, NotFound, ValidationFailed
 from .schemas import (
     AuditOut,
@@ -31,11 +30,19 @@ from .schemas import (
     ValidationResult,
     VersionOut,
 )
+from .validators import CATEGORIES, CatalogAdapter, ValidationContext, check_syntax
+from .validators import validate as run_validation
+from .validators.issues import Category
 
 
 @lru_cache
 def get_catalog() -> Catalog:
     return load_catalog()
+
+
+def one_line(rule: ParsedRule) -> str:
+    """The first paragraph of What It Does, on one line (the rule's short description)."""
+    return rule.what_it_does.split("\n\n")[0].replace("\n", " ").strip()
 
 
 class RuleService:
@@ -93,58 +100,58 @@ class RuleService:
 
     # ---------- validation ----------
 
-    def _context(self, exclude_id: str | None, parsed: ParsedRule | None) -> CheckContext:
+    def _context(self, exclude_id: str | None, parsed: ParsedRule | None) -> ValidationContext:
+        """The catalog, every other stored rule and list, and (for a read-only copy) its
+        approved text. Stored text that no longer reads (an older format) is skipped."""
         rules: dict[str, ParsedRule] = {}
         for r in self.s.scalars(select(m.Rule)):
             if r.id == exclude_id:
                 continue
             try:
-                rules[r.id] = parse_rule(r.content, self.catalog)
-            except ParseError:
+                rules[r.id] = parse_rule(r.content)
+            except RuleParseError:
                 continue
-        copies: dict[str, ParsedRule] = {}
-        if parsed is not None and parsed.is_copy:
-            existing = self.s.get(m.Rule, parsed.id)
+        stored: dict[str, ParsedRule] = {}
+        if parsed is not None and parsed.metadata.source is not None:
+            existing = self.s.get(m.Rule, parsed.metadata.id)
             if existing is not None and existing.versions:
                 try:
-                    copies[parsed.id] = parse_rule(existing.versions[-1].content, self.catalog)
-                except ParseError:
+                    stored[parsed.metadata.id] = parse_rule(existing.versions[-1].content)
+                except RuleParseError:
                     pass
-        return CheckContext(self.catalog, rules, copies)
+        return ValidationContext(CatalogAdapter(self.catalog), rules, stored)
 
     def validate(
-        self, content: str, rule_id: str | None = None, categories: tuple[str, ...] = CATEGORIES
+        self, content: str, rule_id: str | None = None, categories: Sequence[Category] = CATEGORIES
     ) -> ValidationResult:
-        parsed, _ = parse_text(content, self.catalog)
-        ctx = self._context(rule_id or (parsed.id if parsed else None), parsed)
-        rule, issues = run(content, ctx, categories)
-        errors, warnings = split(issues)
+        parsed, _ = check_syntax(content)
+        ctx = self._context(rule_id or (parsed.metadata.id if parsed else None), parsed)
+        report = run_validation(content, ctx, categories)
         return ValidationResult(
-            valid=not errors,
-            errors=[IssueOut(**i.to_dict()) for i in errors],
-            warnings=[IssueOut(**i.to_dict()) for i in warnings],
-            checks_run=list(categories) if rule is not None else ["syntax"],
+            valid=report.valid,
+            errors=[IssueOut(**i.to_dict()) for i in report.errors],
+            warnings=[IssueOut(**i.to_dict()) for i in report.warnings],
+            checks_run=report.checks_run,
         )
 
     def _parse_or_fail(self, content: str, expected_id: str | None = None) -> ParsedRule:
-        parsed, issues = parse_text(content, self.catalog)
-        errors, _ = split(issues)
-        if parsed is None or errors:
+        parsed, issues = check_syntax(content)
+        if parsed is None:
             raise ValidationFailed(
                 "The rule file cannot be read. Fix these and try again.",
-                [i.to_dict() for i in errors],
+                [i.to_dict() for i in issues],
             )
-        if expected_id is not None and parsed.id != expected_id:
+        if expected_id is not None and parsed.metadata.id != expected_id:
             raise ValidationFailed(
-                f"The id in the file ('{parsed.id}') does not match the rule being changed "
-                f"('{expected_id}').",
+                f"The id in the file ('{parsed.metadata.id}') does not match the rule being "
+                f"changed ('{expected_id}').",
                 [
                     {
                         "severity": "error",
                         "category": "syntax",
                         "section": "header",
-                        "rule_id": parsed.id,
-                        "message": f"change 'id: {parsed.id}' to 'id: {expected_id}'",
+                        "rule_id": parsed.metadata.id,
+                        "message": f"change 'id: {parsed.metadata.id}' to 'id: {expected_id}'",
                     }
                 ],
             )
@@ -154,23 +161,23 @@ class RuleService:
 
     def create(self, content: str, actor: str) -> RuleSaved:
         parsed = self._parse_or_fail(content)
-        if self.s.get(m.Rule, parsed.id) is not None:
+        if self.s.get(m.Rule, parsed.metadata.id) is not None:
             raise Conflict(
-                f"A rule with id '{parsed.id}' already exists. "
-                f"Change it with PUT /rules/{parsed.id}."
+                f"A rule with id '{parsed.metadata.id}' already exists. "
+                f"Change it with PUT /rules/{parsed.metadata.id}."
             )
         rule = m.Rule(
-            id=parsed.id,
-            name=parsed.name,
-            description=parsed.one_line(),
+            id=parsed.metadata.id,
+            name=parsed.metadata.name,
+            description=one_line(parsed),
             content=content,
             status="draft",
-            kind=parsed.kind,
+            kind=parsed.metadata.kind,
             created_by=actor,
         )
         rule.draft = m.RuleDraft(content=content, created_by=actor)
         self.s.add(rule)
-        self._audit(rule.id, "created", actor, name=parsed.name)
+        self._audit(rule.id, "created", actor, name=parsed.metadata.name)
         self.s.commit()
         return RuleSaved(rule=self._out(rule), validation=self.validate(content, rule.id))
 
@@ -216,7 +223,11 @@ class RuleService:
             rule.draft.content = content
         rule.content = content
         rule.status = "draft"
-        rule.name, rule.description, rule.kind = parsed.name, parsed.one_line(), parsed.kind
+        rule.name, rule.description, rule.kind = (
+            parsed.metadata.name,
+            one_line(parsed),
+            parsed.metadata.kind,
+        )
         self._audit(rule_id, "draft_updated", actor, note=note, previous_status=previous)
         self.s.commit()
         return RuleSaved(rule=self._out(rule), validation=self.validate(content, rule_id))
@@ -230,10 +241,14 @@ class RuleService:
         self._require_author(rule, actor)
         if rule.versions:  # discard the revision, go back to the approved text
             last = rule.versions[-1]
-            parsed = parse_rule(last.content, self.catalog)
+            parsed = parse_rule(last.content)
             rule.draft = None
             rule.content, rule.status = last.content, "approved"
-            rule.name, rule.description, rule.kind = parsed.name, parsed.one_line(), parsed.kind
+            rule.name, rule.description, rule.kind = (
+                parsed.metadata.name,
+                one_line(parsed),
+                parsed.metadata.kind,
+            )
             self._audit(rule_id, "draft_discarded", actor, back_to_version=last.version_num)
             self.s.commit()
             return DeleteResult(id=rule_id, result="draft_discarded", status="approved")
@@ -284,8 +299,11 @@ class RuleService:
                 [e.model_dump() for e in result.errors],
             )
         version = (rule.current_version or 0) + 1
-        parsed = parse_rule(rule.content, self.catalog)
-        text = write_rule(replace(parsed, version=version, effective=effective_date.isoformat()))
+        parsed = parse_rule(rule.content)
+        stamped = parsed.metadata.model_copy(
+            update={"version": version, "effective": effective_date.isoformat()}
+        )
+        text = write_rule(parsed.model_copy(update={"metadata": stamped}))
         rule.versions.append(
             m.RuleVersion(
                 rule_id=rule_id,

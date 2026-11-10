@@ -143,9 +143,9 @@ Errors come back as `{"error": {"code", "message", "issues": [...]}}` with 401, 
 
 ### Layout
 
-`domain/` catalog, rule file format and checks (pure Python, no web or DB). `models.py` tables. `service.py` all business logic. `routers/` HTTP only. `schemas.py` the contract. `seed/` 14 sample rules.
+`domain/catalog.py` the data catalog (facts and outcomes, YAML in `domain/catalog/`). `validators/` the rule checks, built on the shared `rule-schema` package (parser, writer, models). `models.py` tables. `service.py` all business logic. `routers/` HTTP only. `schemas.py` the contract. `seed/` 14 sample rules and lists.
 
-`domain/catalog.py` and `domain/format.py` came from the retired `rules-editor` service. `FORMAT.md` documents the rule file format.
+`FORMAT.md` points to the rule format (`packages/python/rule-schema/GRAMMAR.md`).
 
 ### Not done yet
 

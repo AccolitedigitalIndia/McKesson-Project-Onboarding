@@ -15,7 +15,6 @@ from .db import get_engine, init_db
 from .errors import ServiceError
 from .routers import catalog, health, rules, validation
 from .seed import seed_if_empty
-from .service import get_catalog
 
 
 @asynccontextmanager
@@ -23,7 +22,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     init_db()
     if get_settings().seed_on_start:
         with Session(get_engine()) as session:
-            seed_if_empty(session, get_catalog())
+            seed_if_empty(session)
     yield
 
 

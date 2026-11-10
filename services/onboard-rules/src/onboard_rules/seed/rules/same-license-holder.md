@@ -17,17 +17,17 @@ Checks that the state license, DEA, NPI and controlled-substance license all bel
 
 ## Rule
 
-1. If all identifiers belong to the same holder is no, send the case back with the reason Same holder mismatch.
-2. Otherwise, there is no reason to send the case back.
+1. If same_holder is no, then set send_back_reason to Same holder mismatch.
+2. Otherwise, set send_back_reason to None.
 
 ## Examples
 
-| Example             | All identifiers belong to the same holder | Send-back reason     |
-| ------------------- | ----------------------------------------- | -------------------- |
-| One holder          | Yes                                       | None                 |
-| Mixed holders       | No                                        | Same holder mismatch |
-| One holder again    | Yes                                       | None                 |
-| Mixed holders again | No                                        | Same holder mismatch |
+| Example | All identifiers belong to the same holder | Send-back reason |
+| --- | --- | --- |
+| One holder | Yes | None |
+| Mixed holders | No | Same holder mismatch |
+| One holder again | Yes | None |
+| Mixed holders again | No | Same holder mismatch |
 
 ## Notes
 

@@ -15,17 +15,17 @@ Sends the case back if the DBA name does not match the HIBCC record.
 
 ## Rule
 
-1. If DBA name matches HIBCC is no, send the case back with the reason DBA name mismatch.
-2. Otherwise, there is no reason to send the case back.
+1. If dba_matches_hibcc is no, then set send_back_reason to DBA name mismatch.
+2. Otherwise, set send_back_reason to None.
 
 ## Examples
 
-| Example          | DBA name matches HIBCC | Send-back reason  |
-| ---------------- | ---------------------- | ----------------- |
-| Names match      | Yes                    | None              |
-| Names differ     | No                     | DBA name mismatch |
-| Another match    | Yes                    | None              |
-| Another mismatch | No                     | DBA name mismatch |
+| Example | DBA name matches HIBCC | Send-back reason |
+| --- | --- | --- |
+| Names match | Yes | None |
+| Names differ | No | DBA name mismatch |
+| Another match | Yes | None |
+| Another mismatch | No | DBA name mismatch |
 
 ## Notes
 

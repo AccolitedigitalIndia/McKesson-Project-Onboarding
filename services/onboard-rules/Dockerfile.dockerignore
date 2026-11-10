@@ -1,0 +1,34 @@
+# Build-context filter for services/onboard-rules/Dockerfile. That build's context is the repo
+# root, and the root .dockerignore excludes services/, so this file (Docker picks up
+# `<Dockerfile name>.dockerignore` next to the Dockerfile) takes over for this image.
+
+# Version control
+.git/
+
+# Tooling caches and local envs
+**/node_modules/
+**/.turbo/
+**/.vs/
+**/.venv/
+**/__pycache__/
+**/*.pyc
+**/.pytest_cache/
+**/.mypy_cache/
+**/.ruff_cache/
+**/.coverage
+**/*.db
+
+# Local env files (secrets)
+**/.env
+**/.env.*
+
+# Not needed by this image
+apps/
+infra/
+knowledge/
+backups/
+packages/js/
+packages/python/schemas/
+packages/python/rule-schema/tests/
+services/example-service/
+services/onboard-rules/tests/

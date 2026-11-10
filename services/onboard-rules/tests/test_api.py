@@ -195,15 +195,16 @@ def test_submitted_rule_cannot_be_edited_or_resubmitted(client: TestClient) -> N
 
 def test_submit_blocked_by_validation_errors(client: TestClient) -> None:
     create(client)
-    lines = [
-        ln
-        for ln in rule_text().splitlines()
-        if "Small health system" not in ln and "Just over" not in ln
-    ]
-    client.put("/rules/test-path", json={"content": "\n".join(lines)}, headers=AUTHOR)
+    broken = rule_text().replace(
+        "uses: [health_system, annual_spend]", "uses: [health_system, annual_spend, made_up_fact]"
+    )
+    client.put("/rules/test-path", json={"content": broken}, headers=AUTHOR)
     r = submit(client)
     assert r.status_code == 422
-    assert any("at least 3 examples" in i["message"] for i in r.json()["error"]["issues"])
+    assert any(
+        "'made_up_fact' in uses is not in the fact catalog" in i["message"]
+        for i in r.json()["error"]["issues"]
+    )
 
 
 def test_approve_needs_a_submitted_rule(client: TestClient) -> None:
@@ -258,7 +259,9 @@ def test_validate_reports_problems_in_plain_language(client: TestClient) -> None
 def test_validate_conflicts_sees_other_rules(client: TestClient) -> None:
     create(client, "first-path")
     r = client.post("/rules/validate/conflicts", json={"content": rule_text("second-path")}).json()
-    assert any("may overlap with rule 'first-path'" in w["message"] for w in r["warnings"])
+    assert any(
+        "'first-path'" in w["message"] and "may be redundant" in w["message"] for w in r["warnings"]
+    )
     # editing the same rule is not compared with itself
     same = client.post(
         "/rules/validate/conflicts",

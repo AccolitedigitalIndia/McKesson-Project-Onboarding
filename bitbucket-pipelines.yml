@@ -37,12 +37,15 @@ definitions:
           - pip install poetry ruff
           - (cd apps/bff-customer && poetry install --no-interaction)
           - (cd packages/python/schemas && poetry install --no-interaction)
+          - (cd packages/python/rule-schema && poetry install --no-interaction)
           - (cd services/example-service && poetry install --no-interaction)
           - (cd services/onboard-rules && poetry install --no-interaction)
-          - ruff check apps/bff-customer packages/python/schemas services/example-service services/onboard-rules
-          - ruff format --check services/example-service services/onboard-rules
+          - ruff check apps/bff-customer packages/python/schemas packages/python/rule-schema services/example-service services/onboard-rules
+          - ruff format --check packages/python/rule-schema services/example-service services/onboard-rules
           - (cd apps/bff-customer && poetry run mypy src --ignore-missing-imports --explicit-package-bases)
           - (cd packages/python/schemas && poetry run mypy src --ignore-missing-imports --explicit-package-bases)
+          # Strict config lives in packages/python/rule-schema/pyproject.toml.
+          - (cd packages/python/rule-schema && poetry run mypy src tests)
           # Strict config lives in services/example-service/pyproject.toml.
           - (cd services/example-service && poetry run mypy src alembic tests)
           # Same strict config, in services/onboard-rules/pyproject.toml.
@@ -80,8 +83,10 @@ definitions:
           - pnpm install --frozen-lockfile
           - pip install poetry
           - (cd apps/bff-customer && poetry install --no-interaction)
+          - (cd packages/python/rule-schema && poetry install --no-interaction)
           - (cd services/example-service && poetry install --no-interaction)
           - (cd services/onboard-rules && poetry install --no-interaction)
+          - (cd packages/python/rule-schema && poetry run pytest -q)
           - pnpm turbo run test
 
     - step: &test-example-service-postgres
@@ -129,6 +134,7 @@ definitions:
           changesets:
             includePaths:
               - "services/onboard-rules/**"
+              - "packages/python/rule-schema/**"
               - "bitbucket-pipelines.yml"
         services:
           - postgres-test-rules
@@ -146,7 +152,8 @@ definitions:
           - DATABASE_URL=$TEST_DATABASE_URL poetry run alembic check
           - DATABASE_URL=$TEST_DATABASE_URL poetry run alembic downgrade base
           - DATABASE_URL=$TEST_DATABASE_URL poetry run alembic upgrade head
-          - docker build -t onboard-rules:ci .
+          - cd ../..
+          - docker build -f services/onboard-rules/Dockerfile -t onboard-rules:ci .
 
     - step: &pr-source-check
         name: Verify PR source branch

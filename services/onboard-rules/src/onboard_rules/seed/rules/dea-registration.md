@@ -15,17 +15,17 @@ Asks for a DEA registration only when the customer orders controlled substances 
 
 ## Rule
 
-1. If the customer orders controlled substances and controlled substances allowed is yes, ask for a DEA registration.
-2. Otherwise, do not ask for a DEA registration.
+1. If orders_controlled_substances is yes and controlled_substances_allowed is yes, then set dea_required to yes.
+2. Otherwise, set dea_required to no.
 
 ## Examples
 
-| Example                     | Orders controlled substances | Controlled substances allowed | DEA registration required |
-| --------------------------- | ---------------------------- | ----------------------------- | ------------------------- |
-| Orders and allowed          | Yes                          | Yes                           | Yes                       |
-| Orders but not allowed      | Yes                          | No                            | No                        |
-| Does not order, allowed     | No                           | Yes                           | No                        |
-| Does not order, not allowed | No                           | No                            | No                        |
+| Example | Orders controlled substances | Controlled substances allowed | DEA registration required |
+| --- | --- | --- | --- |
+| Orders and allowed | Yes | Yes | Yes |
+| Orders but not allowed | Yes | No | No |
+| Does not order, allowed | No | Yes | No |
+| Does not order, not allowed | No | No | No |
 
 ## Notes
 

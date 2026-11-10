@@ -5,40 +5,40 @@ from __future__ import annotations
 from datetime import date
 from pathlib import Path
 
+from rule_schema import parse_rule
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from . import models as m
-from .domain.catalog import Catalog
-from .domain.format import parse_rule
+from .service import one_line
 
 SEED_DIR = Path(__file__).parent / "seed"
 
 
-def seed_if_empty(session: Session, catalog: Catalog) -> int:
+def seed_if_empty(session: Session) -> int:
     if session.scalar(select(func.count()).select_from(m.Rule)):
         return 0
     n = 0
     for f in sorted(SEED_DIR.glob("*/*.md")):
         text = f.read_text(encoding="utf-8")
-        parsed = parse_rule(text, catalog)
+        parsed = parse_rule(text)
         try:
-            effective = date.fromisoformat(parsed.effective or "")
+            effective = date.fromisoformat(parsed.metadata.effective or "")
         except ValueError:
             effective = date(2026, 1, 1)
         rule = m.Rule(
-            id=parsed.id,
-            name=parsed.name,
-            description=parsed.one_line(),
+            id=parsed.metadata.id,
+            name=parsed.metadata.name,
+            description=one_line(parsed),
             content=text,
             status="approved",
-            kind=parsed.kind,
+            kind=parsed.metadata.kind,
             created_by="seed",
         )
         rule.versions.append(
             m.RuleVersion(
-                rule_id=parsed.id,
-                version_num=parsed.version or 1,
+                rule_id=parsed.metadata.id,
+                version_num=parsed.metadata.version,
                 effective_date=effective,
                 content=text,
                 created_by="seed",
@@ -49,7 +49,7 @@ def seed_if_empty(session: Session, catalog: Catalog) -> int:
         session.add(rule)
         session.add(
             m.RuleAuditLog(
-                rule_id=parsed.id, action="seeded", actor="seed", details={"file": f.name}
+                rule_id=parsed.metadata.id, action="seeded", actor="seed", details={"file": f.name}
             )
         )
         n += 1

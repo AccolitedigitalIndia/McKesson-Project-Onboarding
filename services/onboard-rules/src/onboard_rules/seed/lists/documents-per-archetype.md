@@ -14,13 +14,13 @@ Lists the documents asked of each customer type.
 
 ## Values
 
-| Customer type        | Required documents                      |
-| -------------------- | --------------------------------------- |
-| Healthcare network   | W-9, Credit application                 |
-| GPO                  | W-9                                     |
-| Independent pharmacy | W-9, Bank statement                     |
-| LTC facility         | W-9, Bank statement, Credit application |
-| Other                | W-9                                     |
+| Customer type | Required documents |
+| --- | --- |
+| Healthcare network | W-9, Credit application |
+| GPO | W-9 |
+| Independent pharmacy | W-9, Bank statement |
+| LTC facility | W-9, Bank statement, Credit application |
+| Other | W-9 |
 
 ## Notes
 

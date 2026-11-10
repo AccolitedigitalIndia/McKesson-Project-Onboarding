@@ -30,7 +30,9 @@ services:
   migrate:
     # One image for both roles; built once, reused by `app`.
     image: mckesson/onboard-rules:local
-    build: .
+    build:
+      context: ../..
+      dockerfile: services/onboard-rules/Dockerfile
     command: ["alembic", "upgrade", "head"]
     environment:
       DATABASE_URL: postgresql://onboard:onboard@db:5432/onboard_rules

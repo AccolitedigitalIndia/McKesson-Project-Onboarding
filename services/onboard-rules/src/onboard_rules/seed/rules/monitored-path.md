@@ -15,18 +15,18 @@ Decides whether a case follows the monitored path, where an onboarding specialis
 
 ## Rule
 
-1. If the customer is a health system, use the monitored path.
-2. If annual spend is more than $20,000,000, use the monitored path.
-3. Otherwise, use the automated path.
+1. If health_system is yes, then set path to Monitored.
+2. If annual_spend is above $20,000,000, then set path to Monitored.
+3. Otherwise, set path to Automated.
 
 ## Examples
 
-| Example             | Health system | Annual spend | Path      |
-| ------------------- | ------------- | ------------ | --------- |
-| Small clinic        | No            | $2,000,000   | Automated |
-| Small health system | Yes           | $5,000,000   | Monitored |
-| Just over the line  | No            | $20,000,001  | Monitored |
-| Exactly on the line | No            | $20,000,000  | Automated |
+| Example | Health system | Annual spend | Path |
+| --- | --- | --- | --- |
+| Small clinic | No | $2,000,000 | Automated |
+| Small health system | Yes | $5,000,000 | Monitored |
+| Just over the line | No | $20,000,001 | Monitored |
+| Exactly on the line | No | $20,000,000 | Automated |
 
 ## Notes
 

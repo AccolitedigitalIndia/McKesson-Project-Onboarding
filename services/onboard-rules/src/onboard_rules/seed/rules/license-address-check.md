@@ -18,38 +18,39 @@ Checks the account address against the license. The address group of the license
 
 ## Rule
 
-1. If the license type is Facility and the account address matches license address is yes, the address check result is Match.
-2. If the license type is Facility, the address check result is Blocked.
-3. If the address group is E, the address check result is Not required.
-4. If the address group is A and the account address matches license address is yes, the address check result is Match.
-5. If the address group is A and approved attestation on file is yes, the address check result is Attestation accepted.
-6. If the address group is A, the address check result is Blocked.
-7. If the address group is B and the account address matches physician license address is yes, or the account address matches DEA address is yes, the address check result is Match.
-8. If the address group is B and approved attestation on file is yes, the address check result is Attestation accepted.
-9. If the address group is B, the address check result is Blocked.
-10. If the address group is C and the license state is Florida and the account address on state site is yes, the address check result is Match.
-11. If the address group is C and the license state is Florida, the address check result is Blocked.
-12. If the address group is C and the account address matches license address is yes, the address check result is Match.
-13. If the address group is C, the address check result is Blocked.
+1. If license_type is Facility and address_matches_license is yes, then set address_check_result to Match.
+2. If license_type is Facility, then set address_check_result to Blocked.
+3. If address_group is E, then set address_check_result to Not required.
+4. If address_group is A and address_matches_license is yes, then set address_check_result to Match.
+5. If address_group is A and approved_attestation is yes, then set address_check_result to Attestation accepted.
+6. If address_group is A, then set address_check_result to Blocked.
+7. If address_group is B and address_matches_physician_license is yes, then set address_check_result to Match.
+8. If address_group is B and address_matches_dea is yes, then set address_check_result to Match.
+9. If address_group is B and approved_attestation is yes, then set address_check_result to Attestation accepted.
+10. If address_group is B, then set address_check_result to Blocked.
+11. If address_group is C and license_state is Florida and address_on_state_site is yes, then set address_check_result to Match.
+12. If address_group is C and license_state is Florida, then set address_check_result to Blocked.
+13. If address_group is C and address_matches_license is yes, then set address_check_result to Match.
+14. If address_group is C, then set address_check_result to Blocked.
 
 ## Examples
 
-| Example                                       | License state | License type       | Address group | Account address matches license address | Account address matches physician license address | Account address matches DEA address | Account address on state site | Approved attestation on file | Address check result |
-| --------------------------------------------- | ------------- | ------------------ | ------------- | --------------------------------------- | ------------------------------------------------- | ----------------------------------- | ----------------------------- | ---------------------------- | -------------------- |
-| Group A exact match                           | Texas         | MD                 | A             | Yes                                     | No                                                | No                                  | No                            | No                           | Match                |
-| Group A attestation                           | Arizona       | MD                 | A             | No                                      | No                                                | No                                  | No                            | Yes                          | Attestation accepted |
-| Wisconsin practitioner attestation            | Wisconsin     | MD                 | A             | No                                      | No                                                | No                                  | No                            | Yes                          | Attestation accepted |
-| Wisconsin facility attestation does not count | Wisconsin     | Facility           | A             | No                                      | No                                                | No                                  | No                            | Yes                          | Blocked              |
-| Group B physician address                     | Maryland      | MD                 | B             | No                                      | Yes                                               | No                                  | No                            | No                           | Match                |
-| Group B attestation                           | Virginia      | DO                 | B             | No                                      | No                                                | No                                  | No                            | Yes                          | Attestation accepted |
-| Group C Florida on state site                 | Florida       | Nurse practitioner | C             | No                                      | No                                                | No                                  | Yes                           | No                           | Match                |
-| Group C Florida not on state site             | Florida       | Nurse practitioner | C             | No                                      | No                                                | No                                  | No                            | Yes                          | Blocked              |
-| Group C exact match                           | North Dakota  | MD                 | C             | Yes                                     | No                                                | No                                  | No                            | No                           | Match                |
-| Group C mismatch blocks                       | South Dakota  | DO                 | C             | No                                      | No                                                | No                                  | No                            | Yes                          | Blocked              |
-| Ohio facility mismatch                        | Ohio          | Facility           | D             | No                                      | No                                                | No                                  | No                            | No                           | Blocked              |
-| Group E practitioner                          | Georgia       | MD                 | E             | No                                      | No                                                | No                                  | No                            | No                           | Not required         |
-| Group E facility match                        | Georgia       | Facility           | E             | Yes                                     | No                                                | No                                  | No                            | No                           | Match                |
-| Group E facility mismatch                     | Georgia       | Facility           | E             | No                                      | No                                                | No                                  | No                            | No                           | Blocked              |
+| Example | License state | License type | Address group | Account address matches license address | Account address matches physician license address | Account address matches DEA address | Account address on state site | Approved attestation on file | Address check result |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Group A exact match | Texas | MD | A | Yes | No | No | No | No | Match |
+| Group A attestation | Arizona | MD | A | No | No | No | No | Yes | Attestation accepted |
+| Wisconsin practitioner attestation | Wisconsin | MD | A | No | No | No | No | Yes | Attestation accepted |
+| Wisconsin facility attestation does not count | Wisconsin | Facility | A | No | No | No | No | Yes | Blocked |
+| Group B physician address | Maryland | MD | B | No | Yes | No | No | No | Match |
+| Group B attestation | Virginia | DO | B | No | No | No | No | Yes | Attestation accepted |
+| Group C Florida on state site | Florida | Nurse practitioner | C | No | No | No | Yes | No | Match |
+| Group C Florida not on state site | Florida | Nurse practitioner | C | No | No | No | No | Yes | Blocked |
+| Group C exact match | North Dakota | MD | C | Yes | No | No | No | No | Match |
+| Group C mismatch blocks | South Dakota | DO | C | No | No | No | No | Yes | Blocked |
+| Ohio facility mismatch | Ohio | Facility | D | No | No | No | No | No | Blocked |
+| Group E practitioner | Georgia | MD | E | No | No | No | No | No | Not required |
+| Group E facility match | Georgia | Facility | E | Yes | No | No | No | No | Match |
+| Group E facility mismatch | Georgia | Facility | E | No | No | No | No | No | Blocked |
 
 ## Notes
 

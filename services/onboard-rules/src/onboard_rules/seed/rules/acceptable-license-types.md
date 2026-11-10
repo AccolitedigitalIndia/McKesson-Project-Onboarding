@@ -17,24 +17,24 @@ Decides whether a license type is acceptable in the license state.
 
 ## Rule
 
-1. If the license type is MD or DO and the license state is any of the 50 states or the District of Columbia, the license is acceptable.
-2. If the license state is Florida and the license type is Nurse practitioner and Autonomous Practice APRN is yes, the license is acceptable.
-3. If the license state is Florida and the license type is Nurse practitioner and the collaborative-practice agreement at same location is yes, the license is acceptable.
-4. If the license state is Florida and the license type is Nurse practitioner, the license is not acceptable.
-5. If the license state is Montana or Ohio and the license type is APRN, the license is acceptable.
-6. If the license state is Montana or Ohio and the license type is RN or LPN, the license is not acceptable.
+1. If license_type is one of [MD, DO] and license_state is one of [Alabama, Alaska, Arizona, Arkansas, California, Colorado, Connecticut, Delaware, District of Columbia, Florida, Georgia, Hawaii, Idaho, Illinois, Indiana, Iowa, Kansas, Kentucky, Louisiana, Maine, Maryland, Massachusetts, Michigan, Minnesota, Mississippi, Missouri, Montana, Nebraska, Nevada, New Hampshire, New Jersey, New Mexico, New York, North Carolina, North Dakota, Ohio, Oklahoma, Oregon, Pennsylvania, Rhode Island, South Carolina, South Dakota, Tennessee, Texas, Utah, Vermont, Virginia, Washington, West Virginia, Wisconsin, Wyoming], then set license_acceptable to yes.
+2. If license_state is Florida and license_type is Nurse practitioner and autonomous_practice_aprn is yes, then set license_acceptable to yes.
+3. If license_state is Florida and license_type is Nurse practitioner and collaborative_agreement is yes, then set license_acceptable to yes.
+4. If license_state is Florida and license_type is Nurse practitioner, then set license_acceptable to no.
+5. If license_state is one of [Montana, Ohio] and license_type is APRN, then set license_acceptable to yes.
+6. If license_state is one of [Montana, Ohio] and license_type is one of [RN, LPN], then set license_acceptable to no.
 
 ## Examples
 
-| Example                             | License state | License type       | Autonomous Practice APRN | Collaborative-practice agreement at same location | License acceptable |
-| ----------------------------------- | ------------- | ------------------ | ------------------------ | ------------------------------------------------- | ------------------ |
-| MD in Texas                         | Texas         | MD                 | No                       | No                                                | Yes                |
-| Florida NP, autonomous practice     | Florida       | Nurse practitioner | Yes                      | No                                                | Yes                |
-| Florida NP, collaborative agreement | Florida       | Nurse practitioner | No                       | Yes                                               | Yes                |
-| Florida NP, neither                 | Florida       | Nurse practitioner | No                       | No                                                | No                 |
-| RN in Montana                       | Montana       | RN                 | No                       | No                                                | No                 |
-| APRN in Montana                     | Montana       | APRN               | No                       | No                                                | Yes                |
-| LPN in Ohio                         | Ohio          | LPN                | No                       | No                                                | No                 |
+| Example | License state | License type | Autonomous Practice APRN | Collaborative-practice agreement at same location | License acceptable |
+| --- | --- | --- | --- | --- | --- |
+| MD in Texas | Texas | MD | No | No | Yes |
+| Florida NP, autonomous practice | Florida | Nurse practitioner | Yes | No | Yes |
+| Florida NP, collaborative agreement | Florida | Nurse practitioner | No | Yes | Yes |
+| Florida NP, neither | Florida | Nurse practitioner | No | No | No |
+| RN in Montana | Montana | RN | No | No | No |
+| APRN in Montana | Montana | APRN | No | No | Yes |
+| LPN in Ohio | Ohio | LPN | No | No | No |
 
 ## Notes
 

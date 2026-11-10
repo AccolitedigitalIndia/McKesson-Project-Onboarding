@@ -17,20 +17,20 @@ Checks that every Ohio account has a Terminal Distributor of Dangerous Drugs (TD
 
 ## Rule
 
-1. If the license state is not Ohio, the TDDD requirement met is yes.
-2. If the TDDD license on file is yes and the TDDD address matches account is yes and the TDDD supervisor is account physician is yes, the TDDD requirement met is yes.
-3. If the TDDD exemption signed by license holder is yes and the TDDD exemption signature date is within one year before the evaluation date, the TDDD requirement met is yes.
-4. Otherwise, the TDDD requirement met is no.
+1. If license_state is not Ohio, then set tddd_requirement_met to yes.
+2. If tddd_license_on_file is yes and tddd_address_matches is yes and tddd_supervisor_is_account_physician is yes, then set tddd_requirement_met to yes.
+3. If tddd_exemption_signed is yes and tddd_exemption_date is within 1 year before evaluation_date, then set tddd_requirement_met to yes.
+4. Otherwise, set tddd_requirement_met to no.
 
 ## Examples
 
-| Example                           | License state | TDDD license on file | TDDD address matches account | TDDD supervisor is account physician | TDDD exemption signed by license holder | TDDD exemption signature date | Evaluation date | TDDD requirement met |
-| --------------------------------- | ------------- | -------------------- | ---------------------------- | ------------------------------------ | --------------------------------------- | ----------------------------- | --------------- | -------------------- |
-| Not Ohio                          | Texas         | No                   | No                           | No                                   | No                                      |                               | 2026-12-15      | Yes                  |
-| Ohio with a good license          | Ohio          | Yes                  | Yes                          | Yes                                  | No                                      |                               | 2026-12-15      | Yes                  |
-| Ohio license, wrong supervisor    | Ohio          | Yes                  | Yes                          | No                                   | No                                      |                               | 2026-12-15      | No                   |
-| Exemption signed 11 months before | Ohio          | No                   | No                           | No                                   | Yes                                     | 2026-01-15                    | 2026-12-15      | Yes                  |
-| Exemption signed 13 months before | Ohio          | No                   | No                           | No                                   | Yes                                     | 2025-11-15                    | 2026-12-15      | No                   |
+| Example | License state | TDDD license on file | TDDD address matches account | TDDD supervisor is account physician | TDDD exemption signed by license holder | TDDD exemption signature date | Evaluation date | TDDD requirement met |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Not Ohio | Texas | No | No | No | No |  | 2026-12-15 | Yes |
+| Ohio with a good license | Ohio | Yes | Yes | Yes | No |  | 2026-12-15 | Yes |
+| Ohio license, wrong supervisor | Ohio | Yes | Yes | No | No |  | 2026-12-15 | No |
+| Exemption signed 11 months before | Ohio | No | No | No | Yes | 2026-01-15 | 2026-12-15 | Yes |
+| Exemption signed 13 months before | Ohio | No | No | No | Yes | 2025-11-15 | 2026-12-15 | No |
 
 ## Notes
 

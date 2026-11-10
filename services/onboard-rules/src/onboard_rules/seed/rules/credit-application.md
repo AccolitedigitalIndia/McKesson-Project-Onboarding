@@ -15,19 +15,19 @@ Decides which credit application a customer is asked to complete, based on wheth
 
 ## Rule
 
-1. If the customer is an existing customer with more than 1 owner, ask for a Full application.
-2. If the customer is an existing customer, ask for None.
-3. If the number of owners is 1, ask for a Short form.
-4. Otherwise, ask for a Full application.
+1. If existing_customer is yes and number_of_owners is above 1, then set credit_application to Full application.
+2. If existing_customer is yes, then set credit_application to None.
+3. If number_of_owners is 1, then set credit_application to Short form.
+4. Otherwise, set credit_application to Full application.
 
 ## Examples
 
-| Example              | Existing customer | Number of owners | Credit application |
-| -------------------- | ----------------- | ---------------- | ------------------ |
-| Existing, one owner  | Yes               | 1                | None               |
-| Existing, two owners | Yes               | 2                | Full application   |
-| New, one owner       | No                | 1                | Short form         |
-| New, three owners    | No                | 3                | Full application   |
+| Example | Existing customer | Number of owners | Credit application |
+| --- | --- | --- | --- |
+| Existing, one owner | Yes | 1 | None |
+| Existing, two owners | Yes | 2 | Full application |
+| New, one owner | No | 1 | Short form |
+| New, three owners | No | 3 | Full application |
 
 ## Notes
 

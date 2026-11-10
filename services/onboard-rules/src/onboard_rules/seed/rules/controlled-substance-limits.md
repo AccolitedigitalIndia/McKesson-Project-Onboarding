@@ -17,20 +17,20 @@ Decides whether a license holder is authorized for controlled substances.
 
 ## Rule
 
-1. If the license state is Ohio and the license type is APRN, controlled substances allowed is no.
-2. If the license state is Colorado and the license type is Physician assistant, controlled substances allowed is no.
-3. If the license state is Utah and the license type is Nurse practitioner, controlled substances allowed is no.
-4. Otherwise, controlled substances allowed is yes.
+1. If license_state is Ohio and license_type is APRN, then set controlled_substances_allowed to no.
+2. If license_state is Colorado and license_type is Physician assistant, then set controlled_substances_allowed to no.
+3. If license_state is Utah and license_type is Nurse practitioner, then set controlled_substances_allowed to no.
+4. Otherwise, set controlled_substances_allowed to yes.
 
 ## Examples
 
-| Example                      | License state | License type        | Controlled substances allowed |
-| ---------------------------- | ------------- | ------------------- | ----------------------------- |
-| Ohio APRN                    | Ohio          | APRN                | No                            |
-| Colorado physician assistant | Colorado      | Physician assistant | No                            |
-| Utah nurse practitioner      | Utah          | Nurse practitioner  | No                            |
-| Texas MD                     | Texas         | MD                  | Yes                           |
-| Utah MD                      | Utah          | MD                  | Yes                           |
+| Example | License state | License type | Controlled substances allowed |
+| --- | --- | --- | --- |
+| Ohio APRN | Ohio | APRN | No |
+| Colorado physician assistant | Colorado | Physician assistant | No |
+| Utah nurse practitioner | Utah | Nurse practitioner | No |
+| Texas MD | Texas | MD | Yes |
+| Utah MD | Utah | MD | Yes |
 
 ## Notes
 

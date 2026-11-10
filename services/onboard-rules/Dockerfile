@@ -1,9 +1,11 @@
 # syntax=docker/dockerfile:1.7
 #
-# onboard-rules image. Build context is THIS directory (the service owns
-# everything it needs; no cross-package COPY like apps/bff-customer):
+# onboard-rules image. Build context is the REPO ROOT (like apps/bff-customer), because this
+# service imports the shared packages/python/rule-schema package; COPY sources are
+# `services/onboard-rules/...` and `packages/python/rule-schema/...`. The service has its own
+# Dockerfile.dockerignore (the root .dockerignore excludes services/):
 #
-#   docker build -t mckesson/onboard-rules:local services/onboard-rules
+#   docker build -f services/onboard-rules/Dockerfile -t mckesson/onboard-rules:local .
 #
 # `src/` holds BOTH code bases (app = rules store, onboard_rules = rule API), so one image
 # can run either. Default is the rules store; for the rule API override the command:
@@ -32,7 +34,7 @@ RUN pip install "poetry==${POETRY_VERSION}"
 
 # Same path as the runtime stage so console-script shebangs stay valid.
 WORKDIR /app
-COPY pyproject.toml poetry.lock ./
+COPY services/onboard-rules/pyproject.toml services/onboard-rules/poetry.lock ./
 RUN poetry install --only main --no-root --no-ansi
 
 
@@ -49,9 +51,11 @@ RUN groupadd --system --gid 1001 lasso \
 WORKDIR /app
 
 COPY --from=builder --chown=lasso:lasso /app/.venv ./.venv
-COPY --chown=lasso:lasso src ./src
-COPY --chown=lasso:lasso alembic ./alembic
-COPY --chown=lasso:lasso alembic.ini ./
+COPY --chown=lasso:lasso services/onboard-rules/src ./src
+# The shared rule format, importable as `rule_schema` (run with --app-dir src).
+COPY --chown=lasso:lasso packages/python/rule-schema/src/rule_schema ./src/rule_schema
+COPY --chown=lasso:lasso services/onboard-rules/alembic ./alembic
+COPY --chown=lasso:lasso services/onboard-rules/alembic.ini ./
 
 USER lasso
 
