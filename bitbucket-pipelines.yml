@@ -22,6 +22,14 @@ definitions:
         POSTGRES_USER: test
         POSTGRES_PASSWORD: test
         POSTGRES_DB: onboard_rules_test
+    # Same, for services/onboard-decision-service (its integration tests wipe the
+    # decision_service schema).
+    postgres-test-decision:
+      image: postgres:16
+      variables:
+        POSTGRES_USER: test
+        POSTGRES_PASSWORD: test
+        POSTGRES_DB: onboard_decision_test
     # Same, for services/fact-catalog-service (its integration tests also wipe the
     # database they use).
     postgres-test-fact-catalog:
@@ -48,9 +56,10 @@ definitions:
           - (cd packages/python/rule-schema && poetry install --no-interaction)
           - (cd services/example-service && poetry install --no-interaction)
           - (cd services/onboard-rules && poetry install --no-interaction)
+          - (cd services/onboard-decision-service && poetry install --no-interaction)
           - (cd services/fact-catalog-service && poetry install --no-interaction)
-          - ruff check apps/bff-customer packages/python/schemas packages/python/rule-schema services/example-service services/onboard-rules services/fact-catalog-service
-          - ruff format --check packages/python/rule-schema services/example-service services/onboard-rules services/fact-catalog-service
+          - ruff check apps/bff-customer packages/python/schemas packages/python/rule-schema services/example-service services/onboard-rules services/onboard-decision-service services/fact-catalog-service
+          - ruff format --check packages/python/rule-schema services/example-service services/onboard-rules services/onboard-decision-service services/fact-catalog-service
           - (cd apps/bff-customer && poetry run mypy src --ignore-missing-imports --explicit-package-bases)
           - (cd packages/python/schemas && poetry run mypy src --ignore-missing-imports --explicit-package-bases)
           # Strict config lives in packages/python/rule-schema/pyproject.toml.
@@ -59,6 +68,8 @@ definitions:
           - (cd services/example-service && poetry run mypy src alembic tests)
           # Same strict config, in services/onboard-rules/pyproject.toml.
           - (cd services/onboard-rules && poetry run mypy src alembic tests)
+          # Same strict config, in services/onboard-decision-service/pyproject.toml.
+          - (cd services/onboard-decision-service && poetry run mypy src alembic tests)
           # Same strict config, in services/fact-catalog-service/pyproject.toml.
           - (cd services/fact-catalog-service && poetry run mypy src alembic tests)
 
@@ -97,6 +108,7 @@ definitions:
           - (cd packages/python/rule-schema && poetry install --no-interaction)
           - (cd services/example-service && poetry install --no-interaction)
           - (cd services/onboard-rules && poetry install --no-interaction)
+          - (cd services/onboard-decision-service && poetry install --no-interaction)
           - (cd services/fact-catalog-service && poetry install --no-interaction)
           - (cd packages/python/rule-schema && poetry run pytest -q)
           - pnpm turbo run test
@@ -166,6 +178,38 @@ definitions:
           - DATABASE_URL=$TEST_DATABASE_URL poetry run alembic upgrade head
           - cd ../..
           - docker build -f services/onboard-rules/Dockerfile -t onboard-rules:ci .
+
+    - step: &test-onboard-decision-postgres
+        # Same pattern, for services/onboard-decision-service: integration tests against
+        # real Postgres, upgrade -> alembic check -> downgrade -> upgrade, then the image
+        # build. The image bundles packages/python/rule-schema, so its build context is the
+        # repo root, and changes to that package also trigger this step.
+        name: Test onboard-decision-service (PostgreSQL + Docker build)
+        image: nikolaik/python-nodejs:python3.11-nodejs20
+        condition:
+          changesets:
+            includePaths:
+              - "services/onboard-decision-service/**"
+              - "packages/python/rule-schema/**"
+              - "bitbucket-pipelines.yml"
+        services:
+          - postgres-test-decision
+          - docker
+        caches:
+          - pip
+        script:
+          - pip install poetry
+          - cd services/onboard-decision-service
+          - poetry install --no-interaction
+          - export TEST_DATABASE_URL=postgresql://test:test@localhost:5432/onboard_decision_test
+          - export REQUIRE_INTEGRATION_DB=1
+          - poetry run pytest --cov --cov-report=term
+          - DATABASE_URL=$TEST_DATABASE_URL poetry run alembic upgrade head
+          - DATABASE_URL=$TEST_DATABASE_URL poetry run alembic check
+          - DATABASE_URL=$TEST_DATABASE_URL poetry run alembic downgrade base
+          - DATABASE_URL=$TEST_DATABASE_URL poetry run alembic upgrade head
+          - cd ../..
+          - docker build -f services/onboard-decision-service/Dockerfile -t onboard-decision-service:ci .
 
     - step: &test-fact-catalog-service-postgres
         # Same pattern as the steps above, for services/fact-catalog-service:
@@ -366,6 +410,7 @@ pipelines:
           - step: *test
           - step: *test-example-service-postgres
           - step: *test-onboard-rules-postgres
+          - step: *test-onboard-decision-postgres
           - step: *test-fact-catalog-service-postgres
 
   branches:
@@ -376,6 +421,7 @@ pipelines:
           - step: *test
           - step: *test-example-service-postgres
           - step: *test-onboard-rules-postgres
+          - step: *test-onboard-decision-postgres
           - step: *test-fact-catalog-service-postgres
       # Auto-deploy on every push to develop, gated on the parallel
       # checks above. The deploy step's own /health smoke test fails
@@ -391,6 +437,7 @@ pipelines:
           - step: *test
           - step: *test-example-service-postgres
           - step: *test-onboard-rules-postgres
+          - step: *test-onboard-decision-postgres
           - step: *test-fact-catalog-service-postgres
 
   custom:
