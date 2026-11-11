@@ -3,8 +3,9 @@
 The MCP tool `get_fact_catalog` calls `GET /catalog` and reads `facts` and
 `outcomes` (filtering by kind and searching name / label / aliases / description
 itself); until this service existed, onboard-rules served that endpoint. The rule
-editor's validators need `has_fact`, `has_outcome` and `label`, all of which this
-response answers.
+editor's validators (`FactCatalog` in onboard-rules `validators/context.py`) need
+`has_fact`, `has_outcome`, `label`, `collected` and `check_value`; this response carries
+everything they derive those from (`label`, `collected_at_intake`, `type`, `allowed_values`).
 
 Read-only, like everything the editor and the decision service call.
 """

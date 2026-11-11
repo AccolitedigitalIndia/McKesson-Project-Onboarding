@@ -127,15 +127,18 @@ def test_catalog_splits_facts_and_outcomes_in_the_shape_the_mcp_tool_reads(
 
 
 class CatalogFromApi:
-    """The validators' `FactCatalog` protocol (has_fact, has_outcome, label), over GET /catalog.
+    """The validators' `FactCatalog` protocol over GET /catalog.
 
-    services/onboard-rules validators/context.py says "anything with these three methods
-    fits"; this is how the real service plugs in.
+    services/onboard-rules validators/context.py defines five methods (has_fact, has_outcome,
+    label, check_value, collected) and says "anything with these methods fits"; this is how
+    the real service plugs in. `check_value` here is deliberately minimal (closed lists only):
+    it shows the entry carries enough (`type`, `allowed_values`) for the editor's own value
+    conversion, which works because the type vocabulary is identical.
     """
 
     def __init__(self, payload: dict[str, Any]) -> None:
-        self._facts = {e["name"]: e["label"] for e in payload["facts"]}
-        self._outcomes = {e["name"]: e["label"] for e in payload["outcomes"]}
+        self._facts = {e["name"]: e for e in payload["facts"]}
+        self._outcomes = {e["name"]: e for e in payload["outcomes"]}
 
     def has_fact(self, name: str) -> bool:
         return name in self._facts
@@ -144,7 +147,24 @@ class CatalogFromApi:
         return name in self._outcomes
 
     def label(self, name: str) -> str | None:
-        return self._facts.get(name) or self._outcomes.get(name)
+        entry = self._facts.get(name) or self._outcomes.get(name)
+        return entry["label"] if entry else None
+
+    def collected(self, name: str) -> bool | None:
+        entry = self._facts.get(name)  # only facts are collected; None for anything else
+        return bool(entry["collected_at_intake"]) if entry else None
+
+    def check_value(self, name: str, text: str) -> str | None:
+        entry = self._facts.get(name) or self._outcomes.get(name)
+        if entry is None or entry["type"] not in ("choice", "choices"):
+            return None
+        parts = (
+            [p.strip() for p in text.split(",")] if entry["type"] == "choices" else [text.strip()]
+        )
+        bad = [p for p in parts if p and p not in entry["allowed_values"]]
+        return (
+            f"{', '.join(bad)} is not one of: {', '.join(entry['allowed_values'])}" if bad else None
+        )
 
 
 def test_catalog_answers_the_validators_for_every_name_the_sample_rules_use(
@@ -162,6 +182,18 @@ def test_catalog_answers_the_validators_for_every_name_the_sample_rules_use(
     assert not catalog.has_fact("mdm_queue")  # an outcome is not a fact
     assert catalog.label("nope") is None
     assert catalog.label("mdm_queue") == "Master data queue"
+
+    # collected(): the intake flag for facts, None for outcomes and unknown names.
+    assert catalog.collected("est_drug_spend") is True
+    assert catalog.collected("parent_account_number") is False
+    assert catalog.collected("mdm_queue") is None and catalog.collected("nope") is None
+
+    # check_value(): the type and allowed values are enough to judge an example value.
+    assert catalog.check_value("specialty", "oncology") is None
+    assert "astrology" in (catalog.check_value("specialty", "astrology") or "")
+    assert catalog.check_value("designations", "MID, 340B") is None
+    assert catalog.check_value("designations", "MID, bogus") is not None
+    assert catalog.check_value("est_drug_spend", "anything") is None  # not a closed list
 
 
 # ------------------------------------------------------------------- POST /facts

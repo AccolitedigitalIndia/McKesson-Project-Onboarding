@@ -47,7 +47,7 @@ curl localhost:8004/catalog
 
 | Consumer | How it uses the catalog |
 | --- | --- |
-| Rule editor validators (`onboard-rules`, `validators/context.py`) | The `FactCatalog` interface: `has_fact(name)`, `has_outcome(name)`, `label(name)`. `GET /catalog` answers all three (a `both` entry is in both lists); `tests/integration/test_api_postgres.py` proves it for every name the 11 sample rules use. |
+| Rule editor validators (`onboard-rules`, `validators/context.py`) | The `FactCatalog` interface has five methods: `has_fact`, `has_outcome`, `label`, `collected` and `check_value`. `GET /catalog` carries what each is derived from (a `both` entry is in both lists; `label`; `collected_at_intake`; `type` and `allowed_values`, in the editor's own type vocabulary). `tests/integration/test_api_postgres.py` proves it with an adapter over the endpoint for every name the 11 sample rules use. Today the editor's `CatalogAdapter` wraps its local YAML; an adapter over this endpoint would implement the same five methods. |
 | MCP tool `get_fact_catalog` (`mcp/onboard-mcp`) | Calls `GET /catalog`, filters by kind and searches `name`, `label`, `aliases`, `description` itself. Its config says onboard-rules serves that endpoint "until it is split out": point `ONBOARD_MCP_CATALOG_SERVICE_URL` here to switch. |
 | Decision service | Reads fact types and outcomes and caches them. |
 
