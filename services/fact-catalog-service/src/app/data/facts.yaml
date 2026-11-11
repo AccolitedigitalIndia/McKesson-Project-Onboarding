@@ -1,0 +1,484 @@
+# Fact catalog definitions: the single source of truth for what rules can reference.
+#
+# - Maintained by backend developers through pull requests. Each entry is the
+#   same shape POST /facts accepts (app.schemas.fact.FactDefinition).
+# - Loaded into PostgreSQL by `python -m app.seed`. The loader is idempotent and
+#   only touches rows with source = 'seed'; facts added through POST /facts
+#   (source = 'admin') are never overwritten or deleted.
+# - Removing an entry here does NOT delete it from the database (rules may still
+#   reference it); the loader reports it as an orphan.
+#
+# Origin: the names used or produced (`uses:` / `produces:`) by the 11 sample
+# onboarding rules in Sample_Rules_Onboarding.html, plus `customer_group`.
+# Examples are illustrative. Categories, labels and unconfirmed values need Product
+# Owner confirmation.
+#
+# Fields (same meaning as the rule editor's catalog, services/onboard-rules FORMAT.md):
+#   label:   the business name. Rule prose and example-table column headings are matched
+#            against the label and the aliases, so each must be unique, ignoring case,
+#            across ALL entries (the loader and the database both enforce this).
+#   kind:    fact (rule input) | outcome (rule output) | both
+#   type:    yes/no | number | money | text | date | choice | choices | state
+#   allowed_values: required for choice and choices; not allowed for other types.
+#   collected_at_intake: does OnBoarding collect it from the customer at intake? Set to
+#            false for facts that are assigned, derived or arrive later, and for outcomes.
+#            (These flags are a first guess: confirm with the Product Owner.)
+#   downstream_systems: systems that consume it. Not documented yet, so left empty.
+#
+# Lists (documents, forms) and the escalation duration have no matching type in the
+# editor's vocabulary, so they are `text`; the description says what they hold.
+# Quote values that YAML would otherwise read as numbers/booleans ("yes", "340B", "3PL").
+
+facts:
+  # ---------------------------------------------------------------- account
+  - name: location_count
+    label: Number of locations
+    aliases: [location count, locations]
+    kind: fact
+    type: number
+    category: account
+    description: Number of locations in the customer's onboarding request.
+    example: "3"
+
+  - name: site_count
+    label: Number of sites
+    aliases: [site count, sites]
+    kind: fact
+    type: number
+    category: account
+    description: Number of sites on the project.
+    example: "8"
+    related:
+      - {name: location_count, relationship_type: related_to}
+
+  - name: existing_parent_account
+    label: Existing parent account
+    aliases: [parent account]
+    kind: fact
+    type: text
+    category: account
+    description: >-
+      Account number of an existing parent account when the request adds a child
+      to it. Empty when there is no existing parent.
+    example: "1000123"
+
+  - name: parent_account_number
+    label: Parent account number
+    aliases: [parent's account number]
+    kind: fact
+    type: text
+    category: account
+    description: Account number issued for the parent account in SAP. Empty until it is issued.
+    example: "1000123"
+    collected_at_intake: false
+
+  - name: account_hierarchy
+    label: Account hierarchy
+    aliases: [account level, parent or child]
+    kind: fact
+    type: choice
+    category: account
+    description: Whether the account is a parent or a child in the account hierarchy.
+    example: child
+    allowed_values: ["parent", "child"]
+
+  - name: account_request_type
+    label: Account request type
+    aliases: [request type]
+    kind: both
+    type: choice
+    category: account
+    description: >-
+      How the customer is entered into the system. Produced by the account structure
+      rule and used by the shell account eligibility rule.
+    example: parent_plus_child
+    allowed_values: ["parent_only", "child_only", "parent_plus_child"]
+    collected_at_intake: false
+    related:
+      - {name: account_hierarchy, relationship_type: related_to}
+
+  - name: existing_customer
+    label: Existing customer
+    aliases: [is an existing customer, already a customer]
+    kind: fact
+    type: yes/no
+    category: account
+    description: >-
+      True when the customer already holds a McKesson account number. Treated as
+      false (with an assumption flag) when it is not stated.
+    example: "No"
+
+  - name: hierarchy_depth
+    label: Hierarchy depth
+    aliases: [levels in the hierarchy]
+    kind: fact
+    type: number
+    category: account
+    description: Number of levels in the customer's account hierarchy.
+    example: "2"
+    collected_at_intake: false
+
+  - name: customer_group
+    label: Customer group
+    aliases: [customer group code]
+    kind: fact
+    type: text
+    category: account
+    description: >-
+      Customer group code assigned to the account, for example 53, 59, 61, TRG,
+      CSH or HPG. The full list of codes is not confirmed.
+    example: TRG
+    collected_at_intake: false
+
+  - name: customer_group_count
+    label: Number of customer groups
+    aliases: [customer group count]
+    kind: fact
+    type: number
+    category: account
+    description: Number of customer groups on the account. Enterprise accounts carry several.
+    example: "3"
+    collected_at_intake: false
+    related:
+      - {name: customer_group, relationship_type: derived_from}
+
+  - name: intake_path
+    label: Intake path
+    aliases: [intake route]
+    kind: outcome
+    type: choice
+    category: account
+    description: Whether the standard intake form can be used or the case goes to an onboarding specialist.
+    example: standard
+    allowed_values: ["standard", "manual"]
+    collected_at_intake: false
+    related:
+      - {name: existing_customer, relationship_type: derived_from}
+
+  - name: can_create
+    label: Can create account
+    aliases: [ok to create]
+    kind: outcome
+    type: choice
+    category: account
+    description: Whether the account can be created now or must wait (a child waits for its parent's account number).
+    example: wait
+    allowed_values: ["yes", "wait"]
+    collected_at_intake: false
+    related:
+      - {name: parent_account_number, relationship_type: derived_from}
+
+  - name: bulk_upload
+    label: Bulk upload
+    aliases: [load locations in bulk]
+    kind: outcome
+    type: yes/no
+    category: account
+    description: >-
+      Whether the locations are loaded in bulk. The location count boundary (more than 3,
+      or 3 and above) is not confirmed.
+    example: "Yes"
+    collected_at_intake: false
+    related:
+      - {name: location_count, relationship_type: derived_from}
+
+  - name: shell_account_eligible
+    label: Shell account eligible
+    aliases: [eligible for a shell account]
+    kind: outcome
+    type: yes/no
+    category: account
+    description: >-
+      Whether master data may create a shell account early (credit and pricing fields left
+      empty) while underwriting is still running. The full conditions are not documented.
+    example: "Yes"
+    collected_at_intake: false
+    related:
+      - {name: underwriting_status, relationship_type: derived_from}
+
+  - name: assumption_flag
+    label: Assumption flag
+    aliases: [assumed value flag]
+    kind: outcome
+    type: yes/no
+    category: account
+    description: Raised when a missing value was defaulted (for example existing_customer assumed false).
+    example: "Yes"
+    collected_at_intake: false
+    related:
+      - {name: existing_customer, relationship_type: related_to}
+
+  # --------------------------------------------------------------- customer
+  - name: est_drug_spend
+    label: Estimated drug spend
+    aliases: [drug spend, annual drug spend, est drug spend]
+    kind: fact
+    type: money
+    category: customer
+    description: Estimated annual purchase volume (drug spend) of the customer, in US dollars.
+    example: "$300,000"
+
+  - name: specialty
+    label: Specialty
+    aliases: [medical specialty]
+    kind: fact
+    type: choice
+    category: customer
+    description: Medical specialty of the customer.
+    example: oncology
+    allowed_values:
+      - oncology
+      - rheumatology
+      - ophthalmology
+      - cardiology
+      - endocrinology
+      - family medicine
+      - gastroenterology
+      - nephrology
+      - neurology
+      - pulmonary
+      - urology
+
+  - name: sap_account_type
+    label: SAP account type
+    aliases: [account type]
+    kind: fact
+    type: choice
+    category: customer
+    description: SAP account type of the customer.
+    example: ONCL
+    allowed_values: ["MSPL", "ONCL"]
+    collected_at_intake: false
+
+  - name: distribution_type
+    label: Distribution type
+    aliases: [primary or secondary distribution]
+    kind: fact
+    type: choice
+    category: customer
+    description: Whether McKesson is the customer's primary or secondary distributor.
+    example: primary
+    allowed_values: ["primary", "secondary"]
+
+  - name: gpo_type
+    label: GPO type
+    aliases: [gpo, group purchasing organization]
+    kind: fact
+    type: text
+    category: customer
+    description: >-
+      Group purchasing organization type, for example Onmark or Unity. The full list is
+      not confirmed.
+    example: Onmark
+
+  - name: designations
+    label: Designations
+    aliases: [designation]
+    kind: fact
+    type: choices
+    category: customer
+    description: Designations that add forms to the packet. A customer can have several.
+    example: MID
+    allowed_values: ["MID", "340B", "3PL", "COT 16", "retina", "Substance D"]
+
+  # ----------------------------------------------------------------- credit
+  - name: documents_received
+    label: Documents received
+    aliases: [received documents]
+    kind: fact
+    type: text
+    category: credit
+    description: >-
+      The documents received so far for the credit package (credit application, financials,
+      licensure, DEA), as a list.
+    example: credit application, bank statements
+    collected_at_intake: false
+
+  - name: enhanced_docs_required
+    label: Enhanced documentation required
+    aliases: [enhanced credit documentation, enhanced docs]
+    kind: both
+    type: yes/no
+    category: credit
+    description: >-
+      Whether the heavier credit documentation path applies. Produced by the enhanced
+      documentation rule from est_drug_spend (threshold $250K or $300K, to be confirmed)
+      and used by the credit submission rule.
+    example: "Yes"
+    collected_at_intake: false
+    related:
+      - {name: est_drug_spend, relationship_type: derived_from}
+
+  - name: package_complete
+    label: Credit package complete
+    aliases: [package complete]
+    kind: outcome
+    type: yes/no
+    category: credit
+    description: Whether the credit package is complete enough to send to underwriting.
+    example: "No"
+    collected_at_intake: false
+    related:
+      - {name: documents_received, relationship_type: derived_from}
+
+  - name: missing_documents
+    label: Missing documents
+    kind: outcome
+    type: text
+    category: credit
+    description: The documents still missing from the credit package, as a list.
+    example: bank statements
+    collected_at_intake: false
+
+  - name: underwriting_status
+    label: Underwriting status
+    kind: fact
+    type: text
+    category: credit
+    description: Current underwriting status of the case. The set of statuses is not defined yet.
+    example: under review
+    collected_at_intake: false
+
+  # ----------------------------------------------------------------- packet
+  - name: form_set
+    label: Form set
+    aliases: [forms, packet forms]
+    kind: outcome
+    type: text
+    category: packet
+    description: The list of forms to include in the customer's DocuSign onboarding packet.
+    example: 11-form child packet
+    collected_at_intake: false
+
+  # ---------------------------------------------------------------- routing
+  - name: mdm_queue
+    label: Master data queue
+    aliases: [mdm queue, senior or standard analyst]
+    kind: outcome
+    type: choice
+    category: routing
+    description: Whether the account goes to a standard or the senior master data analyst.
+    example: senior
+    allowed_values: ["standard", "senior"]
+    collected_at_intake: false
+
+  - name: priority
+    label: Priority
+    aliases: [queue priority]
+    kind: outcome
+    type: choice
+    category: routing
+    description: Queue priority of the case. A proposed rule; thresholds are not decided.
+    example: high
+    allowed_values: ["high", "normal"]
+    collected_at_intake: false
+
+  # -------------------------------------------------------------------- sla
+  - name: step
+    label: Step
+    aliases: [onboarding step]
+    kind: fact
+    type: text
+    category: sla
+    description: Identifier of the onboarding step an SLA applies to.
+    example: S5.2
+    collected_at_intake: false
+
+  - name: start_date
+    label: Start date
+    aliases: [step start date]
+    kind: fact
+    type: date
+    category: sla
+    description: Date the step started.
+    example: "2026-12-01"
+    collected_at_intake: false
+
+  - name: due_date
+    label: Due date
+    aliases: [step due date]
+    kind: outcome
+    type: date
+    category: sla
+    description: Due date of the step (start date plus the SLA duration).
+    example: "2026-12-03"
+    collected_at_intake: false
+    related:
+      - {name: start_date, relationship_type: derived_from}
+
+  - name: escalation_threshold
+    label: Escalation threshold
+    kind: outcome
+    type: text
+    category: sla
+    description: >-
+      The point at which a stalled case is flagged and escalated to the onboarding manager,
+      as a duration.
+    example: 2 days
+    collected_at_intake: false
+
+  # --------------------------------------------------------------- document
+  - name: document_type
+    label: Document type
+    kind: fact
+    type: text
+    category: document
+    description: Type of an uploaded document (for example DEA registration or state license).
+    example: DEA registration
+    collected_at_intake: false
+
+  - name: extraction_confidence
+    label: Extraction confidence
+    aliases: [confidence, ai confidence]
+    kind: fact
+    type: number
+    category: document
+    description: Confidence, from 0.0 to 1.0, of a value that AI extracted from a document. Per field.
+    example: "0.92"
+    collected_at_intake: false
+
+  - name: validation_result
+    label: Validation result
+    aliases: [api validation result]
+    kind: fact
+    type: choice
+    category: document
+    description: Result of the deterministic API check (DEA, NPI Registry, state license, HIBCC, address).
+    example: passed
+    allowed_values: ["passed", "failed"]
+    collected_at_intake: false
+
+  - name: review_route
+    label: Review route
+    aliases: [human review or auto apply]
+    kind: outcome
+    type: choice
+    category: document
+    description: Whether an extracted value is applied automatically or sent to a person for review.
+    example: human_review
+    allowed_values: ["human_review", "auto_apply"]
+    collected_at_intake: false
+    related:
+      - {name: extraction_confidence, relationship_type: derived_from}
+      - {name: validation_result, relationship_type: derived_from}
+
+  # ------------------------------------------------------------------- case
+  - name: open_case_count
+    label: Open case count
+    aliases: [number of open cases]
+    kind: fact
+    type: number
+    category: case
+    description: Number of open onboarding cases for the customer.
+    example: "1"
+    collected_at_intake: false
+
+  - name: days_in_queue
+    label: Days in queue
+    aliases: [queue days]
+    kind: fact
+    type: number
+    category: case
+    description: Number of days the case has waited in its queue.
+    example: "6"
+    collected_at_intake: false

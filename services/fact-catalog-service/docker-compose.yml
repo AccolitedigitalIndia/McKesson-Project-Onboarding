@@ -1,0 +1,64 @@
+# Local stack for fact-catalog-service: Postgres 16 -> migrations -> seed -> app.
+#
+#   docker compose up --build            # whole stack, app on http://localhost:8004
+#   docker compose up -d db              # just Postgres, for `pnpm dev` / tests
+#
+# Credentials below are for this throwaway local database only. Ports are
+# published on loopback only: Postgres and the (unauthenticated) API are not
+# reachable from other machines on your network.
+name: fact-catalog-service
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: catalog
+      POSTGRES_PASSWORD: catalog
+      POSTGRES_DB: fact_catalog
+    ports:
+      - "127.0.0.1:${FACT_CATALOG_DB_PORT:-5435}:5432"
+    volumes:
+      - db-data:/var/lib/postgresql/data
+      # Creates fact_catalog_test next to the dev database (first start only).
+      - ./docker/initdb:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U catalog -d fact_catalog"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  migrate:
+    # One image for both roles; built once, reused by `app`.
+    image: mckesson/fact-catalog-service:local
+    build: .
+    command: ["alembic", "upgrade", "head"]
+    environment:
+      DATABASE_URL: postgresql://catalog:catalog@db:5432/fact_catalog
+    depends_on:
+      db:
+        condition: service_healthy
+
+  seed:
+    # Loads src/app/data/facts.yaml (idempotent). Runs after the schema exists.
+    image: mckesson/fact-catalog-service:local
+    command: ["python", "-m", "app.seed"]
+    environment:
+      DATABASE_URL: postgresql://catalog:catalog@db:5432/fact_catalog
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  app:
+    image: mckesson/fact-catalog-service:local
+    environment:
+      DATABASE_URL: postgresql://catalog:catalog@db:5432/fact_catalog
+      SERVICE_NAME: fact-catalog-service
+      ENVIRONMENT: local
+    ports:
+      - "127.0.0.1:${FACT_CATALOG_PORT:-8004}:8004"
+    depends_on:
+      seed:
+        condition: service_completed_successfully
+
+volumes:
+  db-data:
