@@ -1,0 +1,15 @@
+# Used instead of the repo-root .dockerignore when building this Dockerfile (BuildKit picks
+# `<Dockerfile>.dockerignore` first). The root file excludes `services/`, but this image's
+# context is the repo root so it can include packages/python/rule-schema.
+# Keep the context small: only what the Dockerfile COPYs is needed.
+
+**
+!services/onboard-decision-service/pyproject.toml
+!services/onboard-decision-service/poetry.lock
+!services/onboard-decision-service/alembic.ini
+!services/onboard-decision-service/alembic/**
+!services/onboard-decision-service/src/**
+!packages/python/rule-schema/src/**
+
+**/__pycache__/
+**/*.pyc

@@ -1,0 +1,62 @@
+# syntax=docker/dockerfile:1.7
+#
+# onboard-decision-service image. Unlike example-service, the BUILD CONTEXT IS THE REPO ROOT,
+# because the service imports the shared `rule-schema` package (packages/python/rule-schema):
+#
+#   docker build -f services/onboard-decision-service/Dockerfile \
+#     -t mckesson/onboard-decision-service:local .
+#
+# One image serves both roles:
+#   app:      default CMD (uvicorn on :8006)
+#   migrate:  docker run --rm -e DATABASE_URL=... mckesson/onboard-decision-service:local alembic upgrade head
+#
+# Python is pinned to 3.11 in both stages (repo baseline: `python = "^3.11"`).
+ARG PYTHON_IMAGE=python:3.11-slim
+
+FROM ${PYTHON_IMAGE} AS builder
+
+ENV POETRY_VERSION=2.3.4 \
+    POETRY_VIRTUALENVS_IN_PROJECT=true \
+    POETRY_NO_INTERACTION=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1
+
+RUN pip install "poetry==${POETRY_VERSION}"
+
+# Same path as the runtime stage so console-script shebangs stay valid.
+WORKDIR /app
+COPY services/onboard-decision-service/pyproject.toml services/onboard-decision-service/poetry.lock ./
+RUN poetry install --only main --no-root --no-ansi
+
+
+FROM ${PYTHON_IMAGE} AS runtime
+
+# rule-schema is not installed as a package: its `src` is put on the path (see its README).
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PYTHONPATH=/app/rule-schema/src \
+    PATH="/app/.venv/bin:$PATH"
+
+RUN groupadd --system --gid 1001 lasso \
+ && useradd --system --uid 1001 --gid lasso --home-dir /app --shell /usr/sbin/nologin lasso
+
+WORKDIR /app
+
+COPY --from=builder --chown=lasso:lasso /app/.venv ./.venv
+COPY --chown=lasso:lasso services/onboard-decision-service/src ./src
+COPY --chown=lasso:lasso services/onboard-decision-service/alembic ./alembic
+COPY --chown=lasso:lasso services/onboard-decision-service/alembic.ini ./
+COPY --chown=lasso:lasso packages/python/rule-schema/src ./rule-schema/src
+
+USER lasso
+
+EXPOSE 8006
+
+# /health returns 503 when PostgreSQL is unreachable, so this reports the
+# container unhealthy too. python:slim has no curl; use the stdlib.
+HEALTHCHECK --interval=15s --timeout=5s --start-period=10s --retries=3 \
+  CMD ["python", "-c", "import sys, urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8006/health', timeout=4).status == 200 else 1)"]
+
+# --no-access-log: the request middleware already logs one structured line
+# per request (and skips /health and /livez probes).
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8006", "--app-dir", "src", "--no-access-log"]

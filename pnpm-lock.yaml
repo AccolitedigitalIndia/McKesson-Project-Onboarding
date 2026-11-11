@@ -184,6 +184,8 @@ importers:
 
   services/example-service: {}
 
+  services/onboard-decision-service: {}
+
   services/onboard-rules: {}
 
 packages:

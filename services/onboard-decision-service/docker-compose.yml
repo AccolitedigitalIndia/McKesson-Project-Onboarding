@@ -1,0 +1,64 @@
+# Local stack for onboard-decision-service: Postgres 16 -> migrations -> app.
+#
+#   docker compose up --build            # whole stack, app on http://localhost:8006
+#   docker compose up -d db              # just Postgres, for `pnpm dev` / tests
+#
+# The app reaches onboard-rules (the rule API) on the host, so start that first
+# (`pnpm dev:rule-api` in services/onboard-rules, port 8004).
+#
+# Credentials below are for this throwaway local database only. Ports are
+# published on loopback only: Postgres and the (unauthenticated) API are not
+# reachable from other machines on your network.
+name: onboard-decision-service
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: decision
+      POSTGRES_PASSWORD: decision
+      POSTGRES_DB: onboard_decision
+    ports:
+      - "127.0.0.1:${ONBOARD_DECISION_DB_PORT:-5435}:5432"
+    volumes:
+      - db-data:/var/lib/postgresql/data
+      # Creates onboard_decision_test next to the dev database (first start only).
+      - ./docker/initdb:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U decision -d onboard_decision"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  migrate:
+    # One image for both roles; built once, reused by `app`.
+    image: mckesson/onboard-decision-service:local
+    # Repo root as context: the image bundles packages/python/rule-schema.
+    build:
+      context: ../..
+      dockerfile: services/onboard-decision-service/Dockerfile
+    command: ["alembic", "upgrade", "head"]
+    environment:
+      DATABASE_URL: postgresql://decision:decision@db:5432/onboard_decision
+    depends_on:
+      db:
+        condition: service_healthy
+
+  app:
+    image: mckesson/onboard-decision-service:local
+    environment:
+      DATABASE_URL: postgresql://decision:decision@db:5432/onboard_decision
+      SERVICE_NAME: onboard-decision-service
+      ENVIRONMENT: local
+      RULES_SERVICE_URL: http://host.docker.internal:8004
+      CATALOG_URL: http://host.docker.internal:8004/catalog
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "127.0.0.1:${ONBOARD_DECISION_PORT:-8006}:8006"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+volumes:
+  db-data:
