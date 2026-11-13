@@ -41,13 +41,17 @@ Open question (the RE-1 spike): whether Cowork's sandbox can reach `localhost:80
 | `/my-changes` | Rules with work in progress and where each stands |
 | `/continue-change` | Pick up where I left off |
 | `/submit-change` | Send to a reviewer |
-| `/review-queue` | Reviewer: what is waiting |
+| `/review-queue` | Reviewer only: what is waiting |
+| `/approve-change` | Reviewer only: approve with an effective date |
+| `/reject-change` | Reviewer only: send back with a reason |
+
+The three reviewer commands are only in the reviewer's zip (riley); authors' zips leave them out.
 
 You can also just describe what you want: "Lower the monitored path threshold to $15M".
 
 ## What changed from the first version
 
-Gone, because the new tools do not have them: Word documents with tracked changes, follow-ups and pending entries, change-request ids (the rule is now the unit of work), the agent's saved review notes, the `/rule-history` command, and approving or sending back from chat. Claude now shows changes as a plain-English before/after.
+Gone, because the new tools do not have them: Word documents with tracked changes, follow-ups and pending entries, change-request ids (the rule is now the unit of work), the agent's saved review notes, and the `/rule-history` command. Claude now shows changes as a plain-English before/after.
 
 ## Rule format (grammar v2)
 

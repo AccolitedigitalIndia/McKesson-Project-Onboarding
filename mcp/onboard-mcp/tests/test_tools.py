@@ -164,6 +164,37 @@ def test_pending_approvals_asks_for_submitted_only() -> None:
     assert rules.calls[0]["params"]["status"] == "submitted"
 
 
+RILEY = Actor("riley", "reviewer")
+
+
+def test_approve_and_reject_are_reviewer_only() -> None:
+    t, rules = tools()  # alex is an author
+    assert "Only reviewers" in fails(t.approve_rule("r1", "2026-12-01"))
+    assert "Only reviewers" in fails(t.reject_rule("r1", "why"))
+    t, rules = tools(actor=None)
+    assert "X-Actor" in fails(t.approve_rule("r1", "2026-12-01"))
+    assert rules.calls == []
+
+
+def test_approve_sends_date_and_comment_as_the_reviewer() -> None:
+    t, rules = tools({("POST", "/rules/r1/approve"): {"id": "r1", "status": "approved"}},
+                     actor=RILEY)
+    out = run(t.approve_rule("r1", "2026-12-01", "ok"))
+    assert out["rule"]["status"] == "approved"
+    assert rules.calls[0]["body"] == {"effective_date": "2026-12-01", "comment": "ok"}
+    assert rules.calls[0]["actor"] == RILEY
+    assert "'effective_date' is required" in fails(t.approve_rule("r1", " "))
+
+
+def test_reject_needs_reason_and_sends_it() -> None:
+    t, rules = tools({("POST", "/rules/r1/reject"): {"id": "r1", "status": "rejected"}},
+                     actor=RILEY)
+    assert "'reason' is required" in fails(t.reject_rule("r1", ""))
+    out = run(t.reject_rule("r1", "needs an example"))
+    assert out["rule"]["status"] == "rejected"
+    assert rules.calls[0]["body"] == {"reason": "needs an example"}
+
+
 def test_unreachable_service_is_a_plain_message() -> None:
     t, _ = tools({("GET", "/rules"): BackendUnavailable("The rule service is not reachable.")})
     assert "not reachable" in fails(t.list_rules())

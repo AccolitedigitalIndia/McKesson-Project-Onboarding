@@ -1,7 +1,9 @@
-"""The eight tools, as plain async methods. No MCP SDK here: server.py registers them.
+"""The ten tools, as plain async methods. No MCP SDK here: server.py registers them.
 
 Constrained on purpose: Claude can read rules, draft and edit, check, and submit. It cannot
-approve, reject, delete or touch approved versions. Those stay with human reviewers.
+delete or touch approved versions. Approving and rejecting are for reviewers only: the tools
+refuse any other role, and the rule service enforces it again (and bars reviewing your own
+change). They run only when the human reviewer has made the decision.
 """
 
 from __future__ import annotations
@@ -29,6 +31,12 @@ class OnboardTools:
         if actor is None:
             raise ToolFailure("I do not know who is asking. The request needs an X-Actor header "
                               "(the plugin sets it from the user's settings).")
+        return actor
+
+    def _need_reviewer(self) -> Actor:
+        actor = self._need_actor()
+        if actor.role != "reviewer":
+            raise ToolFailure("Only reviewers can approve or reject a change.")
         return actor
 
     @staticmethod
@@ -141,3 +149,24 @@ class OnboardTools:
                                 actor=self._need_actor(), body={"reason": reason})
         return {"rule": self._summary(rule),
                 "message": "Submitted. A reviewer will approve it or send it back with a reason."}
+
+    # ---------- reviewing (reviewers only) ----------
+
+    async def approve_rule(self, rule_id: str, effective_date: str, comment: str = ""
+                           ) -> dict[str, Any]:
+        self._need(rule_id, "rule_id")
+        self._need(effective_date, "effective_date")
+        actor = self._need_reviewer()
+        rule = await self._call(self.rules, "POST", f"/rules/{rule_id}/approve", actor=actor,
+                                body={"effective_date": effective_date, "comment": comment})
+        return {"rule": self._summary(rule),
+                "message": "Approved. It is now the live version from the effective date."}
+
+    async def reject_rule(self, rule_id: str, reason: str) -> dict[str, Any]:
+        self._need(rule_id, "rule_id")
+        self._need(reason, "reason")
+        actor = self._need_reviewer()
+        rule = await self._call(self.rules, "POST", f"/rules/{rule_id}/reject", actor=actor,
+                                body={"reason": reason})
+        return {"rule": self._summary(rule),
+                "message": "Sent back to the author with your reason."}

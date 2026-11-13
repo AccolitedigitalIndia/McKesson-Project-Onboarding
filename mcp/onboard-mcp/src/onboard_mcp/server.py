@@ -19,7 +19,9 @@ Notes. The Rule section is numbered steps in a fixed form, for example
 "Otherwise, set path to Automated."; a step in free English is refused with its line number.
 Before writing a rule, read a similar one with get_rule and check the facts you want with
 get_fact_catalog: a rule may only use facts and outcomes in the catalog, written by name. Always
-validate_rule before submit_for_approval. You cannot approve or reject: a human reviewer does that.
+validate_rule before submit_for_approval. approve_rule and reject_rule are for reviewers only:
+call them only after the reviewer has said which they want (and, for approval, the effective
+date). You never decide a review yourself.
 """
 
 
@@ -96,5 +98,20 @@ def build_mcp(tools: OnboardTools, settings: Settings) -> FastMCP:
     async def get_pending_approvals(page: int = 1, page_size: int = 20) -> dict[str, Any]:
         """The review queue: rules submitted and waiting for a reviewer."""
         return await tools.get_pending_approvals(page, page_size)
+
+    @mcp.tool()
+    async def approve_rule(rule_id: str, effective_date: str, comment: str = "") -> dict[str, Any]:
+        """Reviewers only. Approve a submitted rule: it becomes the next live version.
+        effective_date is YYYY-MM-DD and is required. comment is optional. Refused for authors,
+        for a rule that is not submitted, for your own change, and if the checks now fail.
+        Only call this when the reviewer has told you to approve."""
+        return await tools.approve_rule(rule_id, effective_date, comment)
+
+    @mcp.tool()
+    async def reject_rule(rule_id: str, reason: str) -> dict[str, Any]:
+        """Reviewers only. Send a submitted rule back to its author with a reason (required).
+        Refused for authors, for a rule that is not submitted, and for your own change.
+        Only call this when the reviewer has told you to send it back."""
+        return await tools.reject_rule(rule_id, reason)
 
     return mcp
