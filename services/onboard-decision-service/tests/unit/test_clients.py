@@ -92,7 +92,7 @@ async def test_catalog_rejects_unknown_facts_and_caches() -> None:
 
     now = [0.0]
     client = CatalogClient(settings(), make_http(httpx.MockTransport(handler)), lambda: now[0])
-    await client.require_known(["a", "b"])
+    await client.require_known(["a", "b", "x"])  # "x" is an outcome: a rule may read it as input
     with pytest.raises(UnknownFacts) as err:
         await client.require_known(["a", "zzz", "yyy"])
     assert err.value.extra["unknown_facts"] == ["yyy", "zzz"]
@@ -111,9 +111,9 @@ async def test_catalog_serves_last_good_copy_when_refresh_fails() -> None:
 
     now = [0.0]
     client = CatalogClient(settings(), make_http(httpx.MockTransport(handler)), lambda: now[0])
-    assert await client.fact_names() == {"a", "b"}
+    assert await client.fact_names() == {"a", "b", "x"}
     state["up"], now[0] = False, 10_000
-    assert await client.fact_names() == {"a", "b"}  # stale, but still answers
+    assert await client.fact_names() == {"a", "b", "x"}  # stale, but still answers
 
 
 async def test_catalog_cold_start_failure_is_unavailable() -> None:

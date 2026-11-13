@@ -12,7 +12,7 @@ structlog). Port **8006**, local Postgres **5435**.
 
 ```
 POST /evaluate {rule_id, facts, case_id?, as_of_date?}
-  1. every fact name must be in the fact catalog            -> else 422 unknown_facts   (not logged)
+  1. every fact name must be in the catalog (fact or outcome) -> else 422 unknown_facts   (not logged)
   2. onboard-rules: GET /rules/{id}/versions                -> unknown rule 404; no version in effect 404 (not logged)
      pick the latest version with effective_date <= as_of_date (default: today, UTC)
   3. rule_schema.parse_rule(markdown) -> Rule               -> unreadable: 422 rule_unreadable (logged, status "error")

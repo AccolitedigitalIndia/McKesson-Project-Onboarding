@@ -44,7 +44,10 @@ class CatalogClient:
             resp = await self._http.get(self._url, headers={"X-Actor": self._actor})
             if resp.status_code != 200:
                 raise httpx.HTTPStatusError("catalog error", request=resp.request, response=resp)
-            facts = frozenset(str(f["name"]) for f in resp.json()["facts"])
+            body = resp.json()
+            # Outcomes count too: a rule can read another rule's outcome as an input
+            # (e.g. dea-registration uses controlled_substances_allowed).
+            facts = frozenset(str(f["name"]) for f in [*body["facts"], *body.get("outcomes", [])])
         except (httpx.HTTPError, KeyError, TypeError, ValueError) as exc:
             log.warning("catalog_refresh_failed", error_type=type(exc).__name__)
             if self._facts is not None:
