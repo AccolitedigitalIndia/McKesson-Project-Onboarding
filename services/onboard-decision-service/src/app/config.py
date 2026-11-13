@@ -5,8 +5,7 @@ has no in-memory fallback. A missing URL fails at startup (and in `alembic`), no
 on the first request.
 
 The two upstream URLs are read-only dependencies: onboard-rules (approved rule
-versions) and the fact catalog. Today the catalog is served by onboard-rules
-itself (`GET /catalog`); `CATALOG_URL` moves to fact-catalog-service later.
+versions) and the fact catalog (fact-catalog-service, `GET /catalog`).
 """
 
 from __future__ import annotations
@@ -37,7 +36,7 @@ class Settings(BaseSettings):
 
     # Read-only upstreams.
     rules_service_url: str = "http://127.0.0.1:8004"
-    catalog_url: str = "http://127.0.0.1:8004/catalog"
+    catalog_url: str = "http://127.0.0.1:8007/catalog"
     # Placeholder auth of the rule API (X-Actor header). Replaced when real auth lands.
     upstream_actor: str = "onboard-decision-service"
     upstream_timeout_seconds: float = Field(default=5.0, gt=0)

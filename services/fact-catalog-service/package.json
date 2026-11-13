@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "scripts": {
-    "dev": "poetry run uvicorn app.main:app --reload --app-dir src --port 8004",
+    "dev": "poetry run uvicorn app.main:app --reload --app-dir src --port 8007",
     "test": "poetry run pytest --cov --cov-report=term",
     "db:up": "docker compose up -d db",
     "db:down": "docker compose down",

@@ -1,6 +1,6 @@
 # Local stack for fact-catalog-service: Postgres 16 -> migrations -> seed -> app.
 #
-#   docker compose up --build            # whole stack, app on http://localhost:8004
+#   docker compose up --build            # whole stack, app on http://localhost:8007
 #   docker compose up -d db              # just Postgres, for `pnpm dev` / tests
 #
 # Credentials below are for this throwaway local database only. Ports are
@@ -16,7 +16,7 @@ services:
       POSTGRES_PASSWORD: catalog
       POSTGRES_DB: fact_catalog
     ports:
-      - "127.0.0.1:${FACT_CATALOG_DB_PORT:-5435}:5432"
+      - "127.0.0.1:${FACT_CATALOG_DB_PORT:-5436}:5432"
     volumes:
       - db-data:/var/lib/postgresql/data
       # Creates fact_catalog_test next to the dev database (first start only).
@@ -55,7 +55,7 @@ services:
       SERVICE_NAME: fact-catalog-service
       ENVIRONMENT: local
     ports:
-      - "127.0.0.1:${FACT_CATALOG_PORT:-8004}:8004"
+      - "127.0.0.1:${FACT_CATALOG_PORT:-8007}:8007"
     depends_on:
       seed:
         condition: service_completed_successfully

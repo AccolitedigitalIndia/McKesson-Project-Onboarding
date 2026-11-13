@@ -78,7 +78,8 @@ poetry run uvicorn app.main:app --reload --app-dir src --port 8006     # or: pnp
 ```
 
 Start the rule API first (`services/onboard-rules`, `poetry run uvicorn onboard_rules.main:app --app-dir src
---port 8004`); the fact catalog is served by it too (`CATALOG_URL`) until `fact-catalog-service` exists.
+--port 8004`) and `fact-catalog-service` (`pnpm dev` there, port 8007; `docker compose up -d db`, then
+`alembic upgrade head` and `python -m app.seed`; see its README). `CATALOG_URL` points at it.
 
 `rule_schema` is not an installed package: pytest puts it on the path (`pythonpath` in `pyproject.toml`), the
 Docker image sets `PYTHONPATH`, and `app/__init__.py` adds the repo-relative path for `uvicorn`/`alembic` run
@@ -116,6 +117,5 @@ fails the last good copy is used).
 
 - Real engine and executable rule format (MPL-233, with MPL-225).
 - Reading `content_json` from `onboard-rules` (not populated today) and a server-side as-of-date lookup.
-- Switching `CATALOG_URL` to `fact-catalog-service` (MPL-231) once the onboarding facts are seeded (MPL-235).
 - Service-to-service authentication (`X-Actor` is a placeholder), kind/K8s manifests, Azure deployment (MPL-224).
 - Temporal `evaluate_rule` Activity (no ticket yet).

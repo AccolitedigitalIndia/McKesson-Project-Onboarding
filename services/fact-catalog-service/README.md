@@ -37,10 +37,10 @@ There are deliberately **no PUT, PATCH or DELETE routes**: the contract for the 
 decision service is "GET only".
 
 ```bash
-curl localhost:8004/facts/est_drug_spend
-curl 'localhost:8004/facts?kind=outcome'
-curl localhost:8004/facts/by-category
-curl localhost:8004/catalog
+curl localhost:8007/facts/est_drug_spend
+curl 'localhost:8007/facts?kind=outcome'
+curl localhost:8007/facts/by-category
+curl localhost:8007/catalog
 ```
 
 ## Who reads it
@@ -107,24 +107,25 @@ tests/integration/               real Postgres via TEST_DATABASE_URL (skipped wh
 
 ```bash
 cd services/fact-catalog-service
-cp .env.example .env                  # DATABASE_URL points at the compose Postgres on :5435
-docker compose up --build             # db -> migrate -> seed -> app on http://localhost:8004
+cp .env.example .env                  # DATABASE_URL points at the compose Postgres on :5436
+docker compose up --build             # db -> migrate -> seed -> app on http://localhost:8007
 # or without Docker for the app:
 docker compose up -d db
 poetry install
 poetry run alembic upgrade head
 poetry run python scripts/seed_facts.py   # run it twice: the second run reports 0 changes (pnpm seed)
-pnpm dev                              # http://localhost:8004/docs
+pnpm dev                              # http://localhost:8007/docs
 ```
 
 Migrations and the seed are release steps; the app never runs them on startup. Ports: app
-8004, Postgres 5435 (8002 is example-service, 8003 onboard-rules).
+8007, Postgres 5436 (8002 example-service, 8003 onboard-rules store, 8004 rule API, 8005 onboard-mcp, 8006 decision service;
+Postgres 5433 example-service, 5434 onboard-rules, 5435 decision service).
 
 ## Tests
 
 ```bash
 poetry run pytest                                    # unit tests; integration tests skip
-export TEST_DATABASE_URL=postgresql://catalog:catalog@localhost:5435/fact_catalog_test
+export TEST_DATABASE_URL=postgresql://catalog:catalog@localhost:5436/fact_catalog_test
 poetry run pytest                                    # + integration tests (REQUIRE_INTEGRATION_DB=1 in CI)
 poetry run alembic check                             # model/migration drift (CHECK constraints excepted)
 ```

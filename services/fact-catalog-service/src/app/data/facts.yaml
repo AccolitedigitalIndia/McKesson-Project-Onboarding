@@ -482,3 +482,403 @@ facts:
     description: Number of days the case has waited in its queue.
     example: "6"
     collected_at_intake: false
+
+  # ---------------------------------------------------------------- licensing (secondary sample set)
+  # From the licensing-style sample rules seeded by the rule API (services/onboard-rules/seed).
+  # Kept as a secondary set next to the onboarding facts above (MPL-235). Examples are illustrative.
+  - name: archetype
+    label: Customer type
+    aliases: [archetype, customer archetype]
+    kind: fact
+    type: choice
+    category: licensing
+    description: "The customer archetype chosen at intake."
+    example: "Healthcare network"
+    allowed_values: ["Healthcare network", "GPO", "Independent pharmacy", "LTC facility", "Other"]
+    collected_at_intake: true
+    downstream_systems: [CRM]
+
+  - name: number_of_owners
+    label: Number of owners
+    aliases: [owners]
+    kind: fact
+    type: number
+    category: licensing
+    description: "How many owners the legal entity has."
+    example: "3"
+    collected_at_intake: true
+    downstream_systems: [CRM, Credit]
+
+  - name: annual_spend
+    label: Annual spend
+    aliases: [spend, yearly spend]
+    kind: fact
+    type: money
+    category: licensing
+    description: "Expected yearly purchase spend."
+    example: "$300,000"
+    collected_at_intake: true
+    downstream_systems: [CRM]
+
+  - name: health_system
+    label: Health system
+    aliases: [is a health system]
+    kind: fact
+    type: yes/no
+    category: licensing
+    description: "Whether the customer is a health system."
+    example: "Yes"
+    collected_at_intake: true
+    downstream_systems: [CRM]
+
+  - name: orders_controlled_substances
+    label: Orders controlled substances
+    aliases: [controlled substances ordered, orders controlled]
+    kind: fact
+    type: yes/no
+    category: licensing
+    description: "Whether the customer will order controlled substances."
+    example: "Yes"
+    collected_at_intake: true
+    downstream_systems: [CRM, Compliance]
+
+  - name: lexisnexis_match
+    label: LexisNexis match
+    aliases: [lexis match, lexisnexis]
+    kind: fact
+    type: choice
+    category: licensing
+    description: "Strength of the LexisNexis identity match."
+    example: "Strong"
+    allowed_values: ["Strong", "Weak", "No match"]
+    collected_at_intake: false
+
+  - name: dba_matches_hibcc
+    label: DBA name matches HIBCC
+    aliases: [dba matches hibcc]
+    kind: fact
+    type: yes/no
+    category: licensing
+    description: "Whether the DBA name matches the HIBCC record."
+    example: "Yes"
+    collected_at_intake: true
+
+  - name: bank_statement_entity_matches
+    label: Bank statement entity matches application
+    aliases: [bank statement matches, bank statement entity]
+    kind: fact
+    type: yes/no
+    category: licensing
+    description: "Whether the bank statement is for the legal entity on the application."
+    example: "Yes"
+    collected_at_intake: true
+
+  - name: license_state
+    label: License state
+    aliases: [state]
+    kind: fact
+    type: state
+    category: licensing
+    description: "The US state of the license."
+    example: "OH"
+    collected_at_intake: true
+    downstream_systems: [CRM, Compliance]
+
+  - name: address_group
+    label: Address group
+    aliases: [state address group]
+    kind: fact
+    type: choice
+    category: licensing
+    description: "Address-matching group of the license state, from the state address groups list."
+    example: "A"
+    allowed_values: ["A", "B", "C", "D", "E"]
+    collected_at_intake: false
+
+  - name: license_type
+    label: License type
+    aliases: [license, type of license]
+    kind: fact
+    type: choice
+    category: licensing
+    description: "Type of the state license."
+    example: "MD"
+    allowed_values: ["MD", "DO", "APRN", "Nurse practitioner", "Physician assistant", "RN", "LPN", "Facility"]
+    collected_at_intake: true
+    downstream_systems: [Compliance]
+
+  - name: facility_type
+    label: Facility type
+    aliases: [facility]
+    kind: fact
+    type: choice
+    category: licensing
+    description: "Kind of facility, for facility licenses."
+    example: "Hospital"
+    allowed_values: ["Hospital", "Pharmacy", "Ambulatory Surgical Center"]
+    collected_at_intake: true
+    downstream_systems: [Compliance]
+
+  - name: address_matches_license
+    label: Account address matches license address
+    aliases: [address matches license, exact address match]
+    kind: fact
+    type: yes/no
+    category: licensing
+    description: "Account address matches the state license address exactly."
+    example: "Yes"
+    collected_at_intake: true
+    downstream_systems: [Compliance]
+
+  - name: address_matches_physician_license
+    label: Account address matches physician license address
+    aliases: [address matches physician license]
+    kind: fact
+    type: yes/no
+    category: licensing
+    description: "Account address matches the physician license address."
+    example: "Yes"
+    collected_at_intake: true
+    downstream_systems: [Compliance]
+
+  - name: address_matches_dea
+    label: Account address matches DEA address
+    aliases: [address matches dea]
+    kind: fact
+    type: yes/no
+    category: licensing
+    description: "Account address matches the DEA license address."
+    example: "Yes"
+    collected_at_intake: true
+    downstream_systems: [Compliance]
+
+  - name: address_on_state_site
+    label: Account address on state site
+    aliases: [address on state site, listed on the state site]
+    kind: fact
+    type: yes/no
+    category: licensing
+    description: "Account address appears on the licensing site of the state. Comes from an outside lookup."
+    example: "Yes"
+    collected_at_intake: false
+
+  - name: approved_attestation
+    label: Approved attestation on file
+    aliases: [approved attestation, attestation on file]
+    kind: fact
+    type: yes/no
+    category: licensing
+    description: "An approved attestation letter is on file."
+    example: "Yes"
+    collected_at_intake: true
+    downstream_systems: [Compliance]
+
+  - name: autonomous_practice_aprn
+    label: Autonomous Practice APRN
+    aliases: [autonomous practice]
+    kind: fact
+    type: yes/no
+    category: licensing
+    description: "The license shows an Autonomous Practice APRN certification or qualification."
+    example: "Yes"
+    collected_at_intake: true
+    downstream_systems: [Compliance]
+
+  - name: collaborative_agreement
+    label: Collaborative-practice agreement at same location
+    aliases: [collaborative-practice agreement, collaborative practice agreement]
+    kind: fact
+    type: yes/no
+    category: licensing
+    description: "Collaborative-practice agreement with a supervising physician at the same location."
+    example: "Yes"
+    collected_at_intake: true
+    downstream_systems: [Compliance]
+
+  - name: same_holder
+    label: All identifiers belong to the same holder
+    aliases: [same license holder, same holder]
+    kind: fact
+    type: yes/no
+    category: licensing
+    description: "State license, DEA, NPI and controlled-substance license belong to one holder."
+    example: "Yes"
+    collected_at_intake: false
+
+  - name: tddd_license_on_file
+    label: TDDD license on file
+    aliases: [tddd license]
+    kind: fact
+    type: yes/no
+    category: licensing
+    description: "An Ohio TDDD license is on file."
+    example: "Yes"
+    collected_at_intake: true
+    downstream_systems: [Compliance]
+
+  - name: tddd_address_matches
+    label: TDDD address matches account
+    aliases: [tddd address matches]
+    kind: fact
+    type: yes/no
+    category: licensing
+    description: "TDDD address matches the account address exactly."
+    example: "Yes"
+    collected_at_intake: false
+
+  - name: tddd_supervisor_is_account_physician
+    label: TDDD supervisor is account physician
+    aliases: [tddd supervisor, supervising physician]
+    kind: fact
+    type: yes/no
+    category: licensing
+    description: "The supervising physician on the TDDD is the physician on the account. Comes from an outside lookup."
+    example: "Yes"
+    collected_at_intake: false
+
+  - name: tddd_exemption_signed
+    label: TDDD exemption signed by license holder
+    aliases: [tddd exemption signed, exemption signed]
+    kind: fact
+    type: yes/no
+    category: licensing
+    description: "A TDDD exemption form signed by the license holder is on file."
+    example: "Yes"
+    collected_at_intake: true
+    downstream_systems: [Compliance]
+
+  - name: tddd_exemption_date
+    label: TDDD exemption signature date
+    aliases: [exemption signature date, exemption date]
+    kind: fact
+    type: date
+    category: licensing
+    description: "Date the TDDD exemption was signed. Valid for one year."
+    example: "2026-03-15"
+    collected_at_intake: true
+    downstream_systems: [Compliance]
+
+  - name: evaluation_date
+    label: Evaluation date
+    aliases: [today, date evaluated]
+    kind: fact
+    type: date
+    category: licensing
+    description: "The date a case is evaluated on."
+    example: "2026-03-15"
+    collected_at_intake: false
+
+  - name: credit_application
+    label: Credit application
+    aliases: [credit application form]
+    kind: outcome
+    type: choice
+    category: licensing
+    description: "Credit application (licensing sample rules)."
+    example: "None"
+    allowed_values: ["None", "Short form", "Full application"]
+    collected_at_intake: false
+
+  - name: path
+    label: Path
+    aliases: [onboarding path]
+    kind: outcome
+    type: choice
+    category: licensing
+    description: "Path (licensing sample rules)."
+    example: "Monitored"
+    allowed_values: ["Monitored", "Automated"]
+    collected_at_intake: false
+
+  - name: dea_required
+    label: DEA registration required
+    aliases: [dea required, ask for a dea]
+    kind: outcome
+    type: yes/no
+    category: licensing
+    description: "DEA registration required (licensing sample rules)."
+    example: "Yes"
+    collected_at_intake: false
+
+  - name: attestation_required
+    label: Attestation required
+    aliases: [attestation letter]
+    kind: outcome
+    type: yes/no
+    category: licensing
+    description: "Attestation required (licensing sample rules)."
+    example: "Yes"
+    collected_at_intake: false
+
+  - name: license_copy_required
+    label: License copy required
+    aliases: [copy of the license]
+    kind: outcome
+    type: yes/no
+    category: licensing
+    description: "License copy required (licensing sample rules)."
+    example: "Yes"
+    collected_at_intake: false
+
+  - name: required_documents
+    label: Required documents
+    aliases: [documents]
+    kind: outcome
+    type: choices
+    category: licensing
+    description: "Required documents (licensing sample rules)."
+    example: "W-9, Bank statement"
+    allowed_values: ["W-9", "Bank statement", "Credit application", "State license copy", "DEA registration copy", "TDDD license", "TDDD exemption", "Attestation letter"]
+    collected_at_intake: false
+
+  - name: license_acceptable
+    label: License acceptable
+    aliases: [license is acceptable]
+    kind: outcome
+    type: yes/no
+    category: licensing
+    description: "License acceptable (licensing sample rules)."
+    example: "Yes"
+    collected_at_intake: false
+
+  - name: address_check_result
+    label: Address check result
+    aliases: [address check]
+    kind: outcome
+    type: choice
+    category: licensing
+    description: "Address check result (licensing sample rules)."
+    example: "Match"
+    allowed_values: ["Match", "Attestation accepted", "Blocked", "Not required"]
+    collected_at_intake: false
+
+  - name: controlled_substances_allowed
+    label: Controlled substances allowed
+    aliases: [controlled substances authorized, authorized for controlled substances]
+    kind: outcome
+    type: yes/no
+    category: licensing
+    description: "Controlled substances allowed (licensing sample rules)."
+    example: "Yes"
+    collected_at_intake: false
+
+  - name: tddd_requirement_met
+    label: TDDD requirement met
+    aliases: [tddd met]
+    kind: outcome
+    type: yes/no
+    category: licensing
+    description: "TDDD requirement met (licensing sample rules)."
+    example: "Yes"
+    collected_at_intake: false
+
+  - name: send_back_reason
+    label: Send-back reason
+    aliases: [send back]
+    kind: outcome
+    type: choice
+    category: licensing
+    description: "Send-back reason (licensing sample rules)."
+    example: "None"
+    allowed_values: ["None", "DBA name mismatch", "Bank statement mismatch", "Same holder mismatch"]
+    collected_at_intake: false

@@ -40,4 +40,14 @@ SAMPLE_RULES: dict[str, tuple[set[str], set[str]]] = {
     "queue.priority": ({"est_drug_spend", "days_in_queue", "distribution_type"}, {"priority"}),
 }
 
-CATEGORIES = {"account", "customer", "credit", "packet", "routing", "sla", "document", "case"}
+CATEGORIES = {
+    "account",
+    "customer",
+    "credit",
+    "packet",
+    "routing",
+    "sla",
+    "document",
+    "case",
+    "licensing",
+}

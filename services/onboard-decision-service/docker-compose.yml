@@ -51,7 +51,7 @@ services:
       SERVICE_NAME: onboard-decision-service
       ENVIRONMENT: local
       RULES_SERVICE_URL: http://host.docker.internal:8004
-      CATALOG_URL: http://host.docker.internal:8004/catalog
+      CATALOG_URL: http://host.docker.internal:8007/catalog
     extra_hosts:
       - "host.docker.internal:host-gateway"
     ports:

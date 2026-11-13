@@ -1,6 +1,6 @@
 """Real-PostgreSQL fixtures. Everything here is skipped without TEST_DATABASE_URL.
 
-    TEST_DATABASE_URL=postgresql://catalog:catalog@localhost:5435/fact_catalog_test \
+    TEST_DATABASE_URL=postgresql://catalog:catalog@localhost:5436/fact_catalog_test \
         poetry run pytest
 
 The schema is created by running the real Alembic migrations (never

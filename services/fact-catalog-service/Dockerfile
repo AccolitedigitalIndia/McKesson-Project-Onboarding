@@ -6,7 +6,7 @@
 #   docker build -t mckesson/fact-catalog-service:local services/fact-catalog-service
 #
 # One image serves both roles:
-#   app:      default CMD (uvicorn on :8004)
+#   app:      default CMD (uvicorn on :8007)
 #   migrate:  docker run --rm -e DATABASE_URL=... mckesson/fact-catalog-service:local alembic upgrade head
 #   seed:     docker run --rm -e DATABASE_URL=... mckesson/fact-catalog-service:local python -m app.seed
 #             (loads src/app/data/facts.yaml; idempotent; run after migrations)
@@ -55,14 +55,14 @@ COPY --chown=lasso:lasso alembic.ini ./
 
 USER lasso
 
-# 8004: `pnpm dev` and docker-compose (example-service uses 8002, onboard-rules 8003).
-EXPOSE 8004
+# 8007: `pnpm dev` and docker-compose (example-service 8002, onboard-rules store 8003, rule API 8004, onboard-mcp 8005, decision service 8006).
+EXPOSE 8007
 
 # /health returns 503 when PostgreSQL is unreachable, so this reports the
 # container unhealthy too. python:slim has no curl; use the stdlib.
 HEALTHCHECK --interval=15s --timeout=5s --start-period=10s --retries=3 \
-  CMD ["python", "-c", "import sys, urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8004/health', timeout=4).status == 200 else 1)"]
+  CMD ["python", "-c", "import sys, urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8007/health', timeout=4).status == 200 else 1)"]
 
 # --no-access-log: the request middleware already logs one structured line
 # per request (and skips /health and /livez probes).
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8004", "--app-dir", "src", "--no-access-log"]
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8007", "--app-dir", "src", "--no-access-log"]

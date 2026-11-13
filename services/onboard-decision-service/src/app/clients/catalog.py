@@ -1,8 +1,8 @@
 """Read-only, cached client for the fact catalog.
 
-The catalog is a shared contract: this service only reads it. Today it is served by
-onboard-rules (`GET /catalog`: `{"facts": [{"name": ...}], "outcomes": [...]}`); point
-`CATALOG_URL` at fact-catalog-service when MPL-231 lands. Responses are cached for
+The catalog is a shared contract: this service only reads it. It comes from
+fact-catalog-service (`GET /catalog`: `{"facts": [{"name": ...}], "outcomes": [...]}`, an entry of
+kind "both" is in both lists); `CATALOG_URL` points there. Responses are cached for
 `CATALOG_CACHE_TTL_SECONDS`; if a refresh fails, the last good copy is used (a stale
 catalog is better than refusing every decision), and only a cold start fails.
 """
