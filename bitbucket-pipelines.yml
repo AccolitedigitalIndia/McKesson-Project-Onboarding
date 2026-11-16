@@ -150,7 +150,7 @@ definitions:
                 echo "ERROR: chart rendered but should have failed: $*"; exit 1
               fi
             }
-            F=infra/devops/values/values-dev.yaml
+            F=infra/devops/values/values-internal-dev.yaml
             expect_fail -f "$F" $BASE --set global.environment=prod
             expect_fail -f "$F" $BASE --set global.environment=qa --set bffCustomer.config.MOCK_AUTH=false --set bffCustomer.config.DEMO_MODE=true
             expect_fail -f "$F" --set global.imageTag=lint0000
@@ -162,7 +162,7 @@ definitions:
     # Deployment variables used by build-push and deploy-and-verify:
     #   AZURE_CLIENT_ID (client ID of the runner's user-assigned managed identity),
     #   AZURE_SUBSCRIPTION_ID, RESOURCE_GROUP, AKS_NAME, ACR_NAME, ACR_LOGIN_SERVER,
-    #   NAMESPACE, VALUES_FILE (e.g. values-dev.yaml), RELEASE_NAME (default onboarding),
+    #   NAMESPACE, VALUES_FILE (e.g. values-internal-dev.yaml), RELEASE_NAME (default onboarding),
     #   VITE_API_BASE_URL, VITE_AUTH_PROVIDER, VITE_OKTA_ISSUER, VITE_OKTA_CLIENT_ID.
     # Runner (Linux shell runner) must have: az, docker, kubectl, kubelogin, helm, trivy.
 

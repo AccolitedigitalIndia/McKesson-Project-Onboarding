@@ -7,7 +7,9 @@ Delivery assets for AKS: the Helm chart and per-environment values. The pipeline
 ```
 infra/devops/
   charts/onboarding/     Helm chart: bff-customer, web-customer, ingress, optional Key Vault + migration
-  values/values-dev.yaml non-secret, per-environment values (add values-qa.yaml, values-prod.yaml later)
+  values/                non-secret, per-environment values: values-internal-dev.yaml (Bounteous internal
+                         dev cluster, used first); add values-dev.yaml, values-qa.yaml, values-prod.yaml
+                         as those environments are created
   docs/                  pipeline template reference
 ```
 
@@ -28,8 +30,8 @@ infra/devops/
 
 ```bash
 cd infra/devops/charts/onboarding
-helm lint . -f ../../values/values-dev.yaml --set global.registry=example.azurecr.io --set global.imageTag=abc1234
-helm template onboarding . -n onboard -f ../../values/values-dev.yaml \
+helm lint . -f ../../values/values-internal-dev.yaml --set global.registry=example.azurecr.io --set global.imageTag=abc1234
+helm template onboarding . -n onboard -f ../../values/values-internal-dev.yaml \
   --set global.registry=example.azurecr.io --set global.imageTag=abc1234
 ```
 

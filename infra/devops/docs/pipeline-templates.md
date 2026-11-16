@@ -45,7 +45,7 @@ Set per environment under Repository settings > Deployments. Names are identical
 | `AKS_NAME`                                | deploy-and-verify             | `aks-mckesson-onboarding-dev`                            |
 | `ACR_NAME` / `ACR_LOGIN_SERVER`           | build-push / both             | registry name and `<name>.azurecr.io`                    |
 | `NAMESPACE`                               | deploy-and-verify             | namespace to deploy into                                 |
-| `VALUES_FILE`                             | deploy-and-verify             | `values-dev.yaml`                                        |
+| `VALUES_FILE`                             | deploy-and-verify             | `values-internal-dev.yaml`                               |
 | `RELEASE_NAME`                            | deploy-and-verify             | optional, default `onboarding`                           |
 | `VITE_API_BASE_URL`, `VITE_AUTH_PROVIDER` | build-push                    | compiled into the web image                              |
 | `VITE_OKTA_ISSUER`, `VITE_OKTA_CLIENT_ID` | build-push                    | optional unless the provider is `okta`                   |
