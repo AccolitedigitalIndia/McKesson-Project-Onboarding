@@ -169,25 +169,32 @@ definitions:
             expect_fail -f infra/devops/values/values-prod.yaml $BASE --set bffCustomer.config.MOCK_AUTH=true
             echo "Guard rails OK."
 
-    # ---- Deployment templates ---------------------------------------------------
-    # These run on Bitbucket's default (hosted) runner for now; add `runs-on: [self.hosted, ...]`
-    # at the point of use to move to a self-hosted runner later. The tool installs below are
-    # guarded with `command -v`, so a runner that already has the tools skips them.
+    # ---- Deployment template ----------------------------------------------------
+    # ONE step does build, push and the Helm action, because Bitbucket allows each deployment
+    # environment only once per pipeline run and deployment variables exist only in a step that
+    # declares `deployment:`. For prod, put `trigger: manual` on this step so approval comes first.
     #
-    # Deployment variables used by build-push, helm-dry-run and deploy-and-verify:
+    # Runs on Bitbucket's default (hosted) runner for now; add `runs-on: [self.hosted, ...]` at the
+    # point of use to move to a self-hosted runner later. The tool installs are guarded with
+    # `command -v`, so a runner that already has the tools skips them. The hosted runner reaches
+    # the AKS API over the internet, which works only while the API server is public.
+    #
+    # Deployment variables (names identical in every environment):
     #   AZURE_AUTH_MODE (required): secret | oidc | identity
     #       secret   -> service principal: AZURE_TENANT_ID, AZURE_CLIENT_ID, AZURE_CLIENT_SECRET (Secured)
-    #       oidc     -> federated credential: AZURE_TENANT_ID, AZURE_CLIENT_ID (steps run with oidc: true)
+    #       oidc     -> federated credential: AZURE_TENANT_ID, AZURE_CLIENT_ID (step runs with oidc: true)
     #       identity -> managed identity of a self-hosted runner: AZURE_CLIENT_ID
     #   AZURE_SUBSCRIPTION_ID, RESOURCE_GROUP, AKS_NAME, ACR_NAME, ACR_LOGIN_SERVER,
     #   NAMESPACE, VALUES_FILE (e.g. values-internal-dev.yaml), RELEASE_NAME (default onboarding),
     #   VITE_API_BASE_URL, VITE_AUTH_PROVIDER, VITE_OKTA_ISSUER, VITE_OKTA_CLIENT_ID.
-    # The hosted runner reaches the AKS API over the internet, which works only while the cluster's
-    # API server is public.
 
-    # TEMPLATE build-push
-    - step: &build-push
-        name: Build, scan and push images
+    # TEMPLATE build-and-dry-run
+    # Builds and scans both images, pushes them to ACR, then runs `helm upgrade --install
+    # --dry-run=server`: the rendered objects are validated by the real API server and NOTHING is
+    # installed or upgraded. The real deploy is kept as commented lines at the end of the script;
+    # enabling it is a pipeline change that needs the two-confirmation process. Needs Helm >= 3.13.
+    - step: &build-and-dry-run
+        name: Build, push and Helm dry run
         image: nikolaik/python-nodejs:python3.11-nodejs20
         oidc: true
         size: 2x
@@ -196,7 +203,20 @@ definitions:
         script:
           - |
             set -eu
-            # ---- tools (skipped when already present, e.g. on a self-hosted runner) ----
+            # ---- required variables (checked first so a misconfigured environment fails fast) ----
+            MISSING=0
+            for v in AZURE_AUTH_MODE AZURE_CLIENT_ID AZURE_SUBSCRIPTION_ID RESOURCE_GROUP AKS_NAME ACR_NAME ACR_LOGIN_SERVER NAMESPACE VALUES_FILE VITE_API_BASE_URL VITE_AUTH_PROVIDER; do
+              if [ -z "${!v:-}" ]; then echo "ERROR: Deployment variable $v is not set"; MISSING=1; fi
+            done
+            [ "$MISSING" = 0 ] || exit 1
+
+            TAG="${BITBUCKET_COMMIT:0:7}"
+            RELEASE="${RELEASE_NAME:-onboarding}"
+            CHART=infra/devops/charts/onboarding
+            VALUES="infra/devops/values/$VALUES_FILE"
+            [ -f "$VALUES" ] || { echo "ERROR: $VALUES not found"; exit 1; }
+
+            # ---- tools (each skipped when already present, e.g. on a self-hosted runner) ----
             if ! command -v az >/dev/null 2>&1; then
               apt-get update -qq
               apt-get install -y -qq curl gnupg lsb-release ca-certificates
@@ -206,19 +226,24 @@ definitions:
               apt-get update -qq
               apt-get install -y -qq "azure-cli=2.85.0-1~${AZ_CODENAME}"
             fi
+            if ! command -v kubectl >/dev/null 2>&1 || ! command -v kubelogin >/dev/null 2>&1; then
+              az aks install-cli --install-location /usr/local/bin/kubectl --kubelogin-install-location /usr/local/bin/kubelogin
+            fi
+            if ! command -v helm >/dev/null 2>&1; then
+              HELM_VERSION=v3.17.3
+              curl -fsSLO "https://get.helm.sh/helm-${HELM_VERSION}-linux-amd64.tar.gz"
+              curl -fsSLO "https://get.helm.sh/helm-${HELM_VERSION}-linux-amd64.tar.gz.sha256sum"
+              sha256sum -c "helm-${HELM_VERSION}-linux-amd64.tar.gz.sha256sum"
+              tar -xzf "helm-${HELM_VERSION}-linux-amd64.tar.gz"
+              install -m 0755 linux-amd64/helm /usr/local/bin/helm
+            fi
             if ! command -v trivy >/dev/null 2>&1; then
               curl -sfL https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/install.sh | sh -s -- -b /usr/local/bin v0.58.1
             fi
-            for c in az docker trivy; do
+            for c in az docker kubectl kubelogin helm trivy curl; do
               command -v "$c" >/dev/null 2>&1 || { echo "ERROR: '$c' is not available"; exit 1; }
             done
-
-            # ---- required variables ----
-            MISSING=0
-            for v in AZURE_AUTH_MODE AZURE_CLIENT_ID AZURE_SUBSCRIPTION_ID ACR_NAME ACR_LOGIN_SERVER VITE_API_BASE_URL VITE_AUTH_PROVIDER; do
-              if [ -z "${!v:-}" ]; then echo "ERROR: Deployment variable $v is not set"; MISSING=1; fi
-            done
-            [ "$MISSING" = 0 ] || exit 1
+            helm version --short
 
             # ---- Azure sign-in (mode chosen by AZURE_AUTH_MODE) ----
             case "$AZURE_AUTH_MODE" in
@@ -235,10 +260,9 @@ definitions:
             az account set --subscription "$AZURE_SUBSCRIPTION_ID"
             az acr login --name "$ACR_NAME"
 
-            TAG="${BITBUCKET_COMMIT:0:7}"
+            # ---- build, scan, push ----
             API_IMAGE="$ACR_LOGIN_SERVER/bff-customer:$TAG"
             WEB_IMAGE="$ACR_LOGIN_SERVER/web-customer:$TAG"
-
             # Build context is the repo root for both images (see their Dockerfiles).
             docker build --platform linux/amd64 -t "$API_IMAGE" -f apps/bff-customer/Dockerfile .
             # VITE_* values are compiled into the SPA, so the web image is built per environment.
@@ -248,82 +272,19 @@ definitions:
               --build-arg VITE_AUTH_PROVIDER="$VITE_AUTH_PROVIDER" \
               --build-arg VITE_OKTA_ISSUER="${VITE_OKTA_ISSUER:-}" \
               --build-arg VITE_OKTA_CLIENT_ID="${VITE_OKTA_CLIENT_ID:-}" .
-
             # Fail on fixable HIGH/CRITICAL vulnerabilities before anything is pushed.
             trivy image --exit-code 1 --severity HIGH,CRITICAL --ignore-unfixed "$API_IMAGE"
             trivy image --exit-code 1 --severity HIGH,CRITICAL --ignore-unfixed "$WEB_IMAGE"
-
             docker push "$API_IMAGE"
             docker push "$WEB_IMAGE"
             echo "Pushed $API_IMAGE and $WEB_IMAGE"
 
-    # TEMPLATE helm-dry-run
-    # Same inputs as deploy-and-verify, but it NEVER installs or upgrades anything.
-    # `--dry-run=server` sends the rendered objects to the real API server for validation
-    # (schema, admission, name and ownership conflicts) and stores nothing. Needs Helm >= 3.13.
-    - step: &helm-dry-run
-        name: Helm dry run
-        image: nikolaik/python-nodejs:python3.11-nodejs20
-        oidc: true
-        script:
-          - |
-            set -eu
-            # ---- tools (skipped when already present, e.g. on a self-hosted runner) ----
-            if ! command -v az >/dev/null 2>&1; then
-              apt-get update -qq
-              apt-get install -y -qq curl gnupg lsb-release ca-certificates
-              AZ_CODENAME=bookworm
-              curl -sLS https://packages.microsoft.com/keys/microsoft.asc | gpg --dearmor | tee /etc/apt/trusted.gpg.d/microsoft.gpg >/dev/null
-              echo "deb [arch=amd64] https://packages.microsoft.com/repos/azure-cli/ $AZ_CODENAME main" > /etc/apt/sources.list.d/azure-cli.list
-              apt-get update -qq
-              apt-get install -y -qq "azure-cli=2.85.0-1~${AZ_CODENAME}"
-            fi
-            if ! command -v kubectl >/dev/null 2>&1 || ! command -v kubelogin >/dev/null 2>&1; then
-              az aks install-cli --install-location /usr/local/bin/kubectl --kubelogin-install-location /usr/local/bin/kubelogin
-            fi
-            if ! command -v helm >/dev/null 2>&1; then
-              HELM_VERSION=v3.17.3
-              curl -fsSLO "https://get.helm.sh/helm-${HELM_VERSION}-linux-amd64.tar.gz"
-              curl -fsSLO "https://get.helm.sh/helm-${HELM_VERSION}-linux-amd64.tar.gz.sha256sum"
-              sha256sum -c "helm-${HELM_VERSION}-linux-amd64.tar.gz.sha256sum"
-              tar -xzf "helm-${HELM_VERSION}-linux-amd64.tar.gz"
-              install -m 0755 linux-amd64/helm /usr/local/bin/helm
-            fi
-            for c in az kubectl kubelogin helm; do
-              command -v "$c" >/dev/null 2>&1 || { echo "ERROR: '$c' is not available"; exit 1; }
-            done
-
-            # ---- required variables ----
-            MISSING=0
-            for v in AZURE_AUTH_MODE AZURE_CLIENT_ID AZURE_SUBSCRIPTION_ID RESOURCE_GROUP AKS_NAME ACR_LOGIN_SERVER NAMESPACE VALUES_FILE; do
-              if [ -z "${!v:-}" ]; then echo "ERROR: Deployment variable $v is not set"; MISSING=1; fi
-            done
-            [ "$MISSING" = 0 ] || exit 1
-
-            TAG="${BITBUCKET_COMMIT:0:7}"
-            RELEASE="${RELEASE_NAME:-onboarding}"
-            CHART=infra/devops/charts/onboarding
-            VALUES="infra/devops/values/$VALUES_FILE"
-            [ -f "$VALUES" ] || { echo "ERROR: $VALUES not found"; exit 1; }
-            helm version --short
-
-            # ---- Azure sign-in (mode chosen by AZURE_AUTH_MODE) ----
-            case "$AZURE_AUTH_MODE" in
-              secret)
-                : "${AZURE_TENANT_ID:?AZURE_TENANT_ID is not set}" "${AZURE_CLIENT_SECRET:?AZURE_CLIENT_SECRET is not set}"
-                az login --service-principal --username "$AZURE_CLIENT_ID" --password "$AZURE_CLIENT_SECRET" --tenant "$AZURE_TENANT_ID" --output none ;;
-              oidc)
-                : "${AZURE_TENANT_ID:?AZURE_TENANT_ID is not set}" "${BITBUCKET_STEP_OIDC_TOKEN:?no OIDC token: the step needs oidc: true}"
-                az login --service-principal --username "$AZURE_CLIENT_ID" --tenant "$AZURE_TENANT_ID" --federated-token "$BITBUCKET_STEP_OIDC_TOKEN" --output none ;;
-              identity)
-                az login --identity --client-id "$AZURE_CLIENT_ID" --output none ;;
-              *) echo "ERROR: AZURE_AUTH_MODE must be one of: secret, oidc, identity"; exit 1 ;;
-            esac
-            az account set --subscription "$AZURE_SUBSCRIPTION_ID"
+            # ---- cluster access ----
             export KUBECONFIG="$(mktemp)"
             az aks get-credentials --resource-group "$RESOURCE_GROUP" --name "$AKS_NAME" --file "$KUBECONFIG" --overwrite-existing
             kubelogin convert-kubeconfig -l azurecli
 
+            # ---- Helm: DRY RUN ONLY ----
             echo "==> DRY RUN ONLY: nothing is installed or upgraded"
             helm upgrade --install "$RELEASE" "$CHART" \
               --namespace "$NAMESPACE" \
@@ -334,98 +295,36 @@ definitions:
               --hide-secret
             echo "Dry run succeeded for release $RELEASE (namespace $NAMESPACE, image tag $TAG)."
 
-    # TEMPLATE deploy-and-verify  (DEFINED BUT NOT USED YET: no pipeline references it until the
-    # dry run has been proven; see custom: deploy-dev)
-    # helm upgrade --atomic rolls back on a failed rollout; the smoke test below rolls
-    # back the release if the new version is up but not healthy.
-    - step: &deploy-and-verify
-        name: Deploy and verify
-        image: nikolaik/python-nodejs:python3.11-nodejs20
-        oidc: true
-        script:
-          - |
-            set -eu
-            # ---- tools (skipped when already present, e.g. on a self-hosted runner) ----
-            if ! command -v az >/dev/null 2>&1; then
-              apt-get update -qq
-              apt-get install -y -qq curl gnupg lsb-release ca-certificates
-              AZ_CODENAME=bookworm
-              curl -sLS https://packages.microsoft.com/keys/microsoft.asc | gpg --dearmor | tee /etc/apt/trusted.gpg.d/microsoft.gpg >/dev/null
-              echo "deb [arch=amd64] https://packages.microsoft.com/repos/azure-cli/ $AZ_CODENAME main" > /etc/apt/sources.list.d/azure-cli.list
-              apt-get update -qq
-              apt-get install -y -qq "azure-cli=2.85.0-1~${AZ_CODENAME}"
-            fi
-            if ! command -v kubectl >/dev/null 2>&1 || ! command -v kubelogin >/dev/null 2>&1; then
-              az aks install-cli --install-location /usr/local/bin/kubectl --kubelogin-install-location /usr/local/bin/kubelogin
-            fi
-            if ! command -v helm >/dev/null 2>&1; then
-              HELM_VERSION=v3.17.3
-              curl -fsSLO "https://get.helm.sh/helm-${HELM_VERSION}-linux-amd64.tar.gz"
-              curl -fsSLO "https://get.helm.sh/helm-${HELM_VERSION}-linux-amd64.tar.gz.sha256sum"
-              sha256sum -c "helm-${HELM_VERSION}-linux-amd64.tar.gz.sha256sum"
-              tar -xzf "helm-${HELM_VERSION}-linux-amd64.tar.gz"
-              install -m 0755 linux-amd64/helm /usr/local/bin/helm
-            fi
-            for c in az kubectl kubelogin helm curl; do
-              command -v "$c" >/dev/null 2>&1 || { echo "ERROR: '$c' is not available"; exit 1; }
-            done
-            MISSING=0
-            for v in AZURE_AUTH_MODE AZURE_CLIENT_ID AZURE_SUBSCRIPTION_ID RESOURCE_GROUP AKS_NAME ACR_LOGIN_SERVER NAMESPACE VALUES_FILE; do
-              if [ -z "${!v:-}" ]; then echo "ERROR: Deployment variable $v is not set"; MISSING=1; fi
-            done
-            [ "$MISSING" = 0 ] || exit 1
-
-            TAG="${BITBUCKET_COMMIT:0:7}"
-            RELEASE="${RELEASE_NAME:-onboarding}"
-            CHART=infra/devops/charts/onboarding
-            VALUES="infra/devops/values/$VALUES_FILE"
-            [ -f "$VALUES" ] || { echo "ERROR: $VALUES not found"; exit 1; }
-
-            case "$AZURE_AUTH_MODE" in
-              secret)
-                : "${AZURE_TENANT_ID:?AZURE_TENANT_ID is not set}" "${AZURE_CLIENT_SECRET:?AZURE_CLIENT_SECRET is not set}"
-                az login --service-principal --username "$AZURE_CLIENT_ID" --password "$AZURE_CLIENT_SECRET" --tenant "$AZURE_TENANT_ID" --output none ;;
-              oidc)
-                : "${AZURE_TENANT_ID:?AZURE_TENANT_ID is not set}" "${BITBUCKET_STEP_OIDC_TOKEN:?no OIDC token: the step needs oidc: true}"
-                az login --service-principal --username "$AZURE_CLIENT_ID" --tenant "$AZURE_TENANT_ID" --federated-token "$BITBUCKET_STEP_OIDC_TOKEN" --output none ;;
-              identity)
-                az login --identity --client-id "$AZURE_CLIENT_ID" --output none ;;
-              *) echo "ERROR: AZURE_AUTH_MODE must be one of: secret, oidc, identity"; exit 1 ;;
-            esac
-            az account set --subscription "$AZURE_SUBSCRIPTION_ID"
-            export KUBECONFIG="$(mktemp)"
-            az aks get-credentials --resource-group "$RESOURCE_GROUP" --name "$AKS_NAME" --file "$KUBECONFIG" --overwrite-existing
-            kubelogin convert-kubeconfig -l azurecli
-
-            helm upgrade --install "$RELEASE" "$CHART" \
-              --namespace "$NAMESPACE" \
-              -f "$VALUES" \
-              --set global.registry="$ACR_LOGIN_SERVER" \
-              --set global.imageTag="$TAG" \
-              --atomic --wait --timeout 5m --history-max 10
-
-            # ---- smoke test through port-forward (works for private clusters too) ----
-            PF_PIDS=""
-            cleanup() { [ -z "$PF_PIDS" ] || kill $PF_PIDS 2>/dev/null || true; }
-            trap cleanup EXIT
-            kubectl -n "$NAMESPACE" port-forward svc/bff-customer 18000:8000 >/dev/null 2>&1 &
-            PF_PIDS="$!"
-            kubectl -n "$NAMESPACE" port-forward svc/web-customer 18080:80 >/dev/null 2>&1 &
-            PF_PIDS="$PF_PIDS $!"
-            OK=0
-            for i in 1 2 3 4 5 6; do
-              if curl -fsS --max-time 10 http://127.0.0.1:18000/health >/dev/null \
-                 && curl -fsS --max-time 10 http://127.0.0.1:18080/ >/dev/null; then
-                OK=1; echo "Smoke test passed (attempt $i)"; break
-              fi
-              echo "Smoke test attempt $i/6 failed; retrying in 5s"; sleep 5
-            done
-            if [ "$OK" != 1 ]; then
-              echo "ERROR: smoke test failed; rolling back release $RELEASE"
-              helm rollback "$RELEASE" --namespace "$NAMESPACE" --wait --timeout 5m
-              exit 1
-            fi
-            helm history "$RELEASE" --namespace "$NAMESPACE" --max 3
+            # ---- REAL DEPLOY: DISABLED. Enable only after the dry run is proven, and only through the
+            # ---- two-confirmation process: replace the dry-run command above with this block.
+            # helm upgrade --install "$RELEASE" "$CHART" \
+            #   --namespace "$NAMESPACE" \
+            #   -f "$VALUES" \
+            #   --set global.registry="$ACR_LOGIN_SERVER" \
+            #   --set global.imageTag="$TAG" \
+            #   --atomic --wait --timeout 5m --history-max 10
+            #
+            # PF_PIDS=""
+            # cleanup() { [ -z "$PF_PIDS" ] || kill $PF_PIDS 2>/dev/null || true; }
+            # trap cleanup EXIT
+            # kubectl -n "$NAMESPACE" port-forward svc/bff-customer 18000:8000 >/dev/null 2>&1 &
+            # PF_PIDS="$!"
+            # kubectl -n "$NAMESPACE" port-forward svc/web-customer 18080:80 >/dev/null 2>&1 &
+            # PF_PIDS="$PF_PIDS $!"
+            # OK=0
+            # for i in 1 2 3 4 5 6; do
+            #   if curl -fsS --max-time 10 http://127.0.0.1:18000/health >/dev/null \
+            #      && curl -fsS --max-time 10 http://127.0.0.1:18080/ >/dev/null; then
+            #     OK=1; echo "Smoke test passed (attempt $i)"; break
+            #   fi
+            #   echo "Smoke test attempt $i/6 failed; retrying in 5s"; sleep 5
+            # done
+            # if [ "$OK" != 1 ]; then
+            #   echo "ERROR: smoke test failed; rolling back release $RELEASE"
+            #   helm rollback "$RELEASE" --namespace "$NAMESPACE" --wait --timeout 5m
+            #   exit 1
+            # fi
+            # helm history "$RELEASE" --namespace "$NAMESPACE" --max 3
 
 pipelines:
   # DISABLED FOR NOW: the automatic triggers below (pull requests, develop, main) are commented out so only
@@ -443,7 +342,8 @@ pipelines:
   #
   # # develop and main run the checks only for now. Deployment to QA (develop) and prod
   # # (main, manual approval) is enabled once those environments exist; the blocks below
-  # # show the intended shape. Do not uncomment before the Bitbucket Deployments,
+  # # show the intended shape (ONE step per environment: a deployment may appear once per
+  # # pipeline run). Do not uncomment before the Bitbucket Deployments,
   # # variables, runners and branch restrictions are in place.
   # branches:
   #   develop:
@@ -453,15 +353,9 @@ pipelines:
   #         - step: *test
   #         - step: *helm-lint
   # # - step:
-  # #     <<: *build-push
-  # #     name: Build, scan and push images (qa)
+  # #     <<: *build-and-dry-run
+  # #     name: Build, push and Helm dry run (mckesson-onboarding-qa)
   # #     deployment: staging
-  # #     runs-on: [self.hosted, linux.shell, mckesson.nonprod]
-  # # - step:
-  # #     <<: *deploy-and-verify
-  # #     name: Deploy to mckesson-onboarding-qa
-  # #     deployment: staging
-  # #     runs-on: [self.hosted, linux.shell, mckesson.nonprod]
   #
   #   main:
   #     - parallel:
@@ -470,36 +364,20 @@ pipelines:
   #         - step: *test
   #         - step: *helm-lint
   # # - step:
-  # #     <<: *build-push
-  # #     name: Build, scan and push images (prod)
+  # #     <<: *build-and-dry-run
+  # #     name: Build, push and Helm dry run (mckesson-onboarding-prod)
   # #     deployment: production
-  # #     trigger: manual
-  # #     runs-on: [self.hosted, linux.shell, mckesson.prod]
-  # # - step:
-  # #     <<: *deploy-and-verify
-  # #     name: Deploy to mckesson-onboarding-prod
-  # #     deployment: production
-  # #     runs-on: [self.hosted, linux.shell, mckesson.prod]
+  # #     trigger: manual   # approval first, then build and deploy in this one step
 
   custom:
-    # Manual: deploy any branch to dev (AKS). Pick the branch in Pipelines > Run pipeline.
+    # Manual: build, push and Helm DRY RUN to dev (AKS). Pick the branch in Pipelines > Run pipeline.
+    # One step only: a deployment environment may appear once per pipeline run.
     deploy-dev:
       - step:
-          <<: *build-push
-          name: Build, scan and push images (dev)
+          <<: *build-and-dry-run
+          name: Build, push and Helm dry run (mckesson-onboarding-dev)
           deployment: test
           # runs-on: [self.hosted, linux.shell, mckesson.nonprod]   # self-hosted runner, later
-      - step:
-          <<: *helm-dry-run
-          name: Helm dry run against mckesson-onboarding-dev
-          deployment: test
-          # runs-on: [self.hosted, linux.shell, mckesson.nonprod]   # self-hosted runner, later
-      # Enable the real deploy only after the dry run is proven: replace the step above with
-      # - step:
-      #     <<: *deploy-and-verify
-      #     name: Deploy to mckesson-onboarding-dev
-      #     deployment: test
-      #     runs-on: [self.hosted, linux.shell, mckesson.nonprod]
 
     # Retained from the previous pipeline; the schedule is configured in the Bitbucket UI.
     supabase-keepalive:
