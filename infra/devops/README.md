@@ -63,6 +63,8 @@ Also needed: a Kubernetes Secret named in `bffCustomer.existingSecret` must exis
 ## Not done yet
 
 - Bitbucket Deployments and variables, the self-hosted runner and its managed identity, and the Azure role
-  assignments (see `.claude/plan/prerequisites.md`): the deploy steps cannot run until these exist.
+  assignments (see `.claude/plan/prerequisites.md`): the pipeline steps cannot run until these exist.
+- **The pipeline only does a Helm dry run today** (`--dry-run=server`). `deploy-and-verify` is defined but not
+  referenced; enable it only after the dry run is proven.
 - QA and prod values files, TLS and real DNS names, Key Vault wiring, a database for the API.
 - Manifest schema validation (kubeconform) and a policy check in CI.

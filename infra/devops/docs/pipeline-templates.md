@@ -20,7 +20,7 @@ the runner). Reuse a template by merging it:
 | `pull-requests` `**`         | every PR                      | `validate-branch`, then in parallel: lint-typecheck, build, pre-commit, test, helm-lint |
 | `branches: develop`          | push                          | checks only (QA deploy block is commented out, shape included)                          |
 | `branches: main`             | push                          | checks only (prod deploy block with manual approval is commented out, shape included)   |
-| `custom: deploy-dev`         | manual, any branch            | `build-push` then `deploy-and-verify` on the dev environment                            |
+| `custom: deploy-dev`         | manual, any branch            | `build-push`, then `helm-dry-run` on the dev environment (**no deploy yet**)            |
 | `custom: supabase-keepalive` | scheduled in the Bitbucket UI | unchanged from the previous pipeline                                                    |
 
 ## Templates
@@ -31,24 +31,25 @@ the runner). Reuse a template by merging it:
 | `lint-typecheck`, `build`, `pre-commit`, `test` | Bitbucket cloud    | Unchanged from the previous pipeline.                                                                                                                                                                                                                                                        |
 | `helm-lint`                                     | Bitbucket cloud    | Downloads Helm (pinned v3.17.3, checksum verified), lints and renders the chart with every `values-*.yaml`, then asserts the guard rails still reject unsafe input, skeleton files that still contain `REPLACE-ME`, and mock auth in prod.                                                   |
 | `build-push`                                    | self-hosted runner | Signs in with the runner's managed identity, builds `bff-customer` and `web-customer` images tagged with the short commit SHA, fails on fixable HIGH/CRITICAL vulnerabilities (Trivy), pushes to ACR.                                                                                        |
-| `deploy-and-verify`                             | self-hosted runner | Gets cluster credentials, runs `helm upgrade --install --atomic --wait`, then a smoke test through `kubectl port-forward` (API `/health`, web `/`). If the smoke test fails the release is rolled back with `helm rollback`. Works for a private cluster because it never uses a public URL. |
+| `helm-dry-run`                                  | self-hosted runner | Signs in, gets cluster credentials and runs `helm upgrade --install --dry-run=server --hide-secret`: the rendered objects are validated by the real API server and nothing is installed or upgraded. Needs Helm 3.13 or newer on the runner. **This is the only Helm call in use today.**    |
+| `deploy-and-verify` (defined, **not used yet**) | self-hosted runner | Gets cluster credentials, runs `helm upgrade --install --atomic --wait`, then a smoke test through `kubectl port-forward` (API `/health`, web `/`). If the smoke test fails the release is rolled back with `helm rollback`. Works for a private cluster because it never uses a public URL. |
 
 ## Deployment variables
 
 Set per environment under Repository settings > Deployments. Names are identical in every environment; only values differ.
 
-| Variable                                  | Used by                       | Example                                                  |
-| ----------------------------------------- | ----------------------------- | -------------------------------------------------------- |
-| `AZURE_CLIENT_ID`                         | build-push, deploy-and-verify | client ID of the runner's user-assigned managed identity |
-| `AZURE_SUBSCRIPTION_ID`                   | both                          | subscription of the target environment                   |
-| `RESOURCE_GROUP`                          | deploy-and-verify             | `rg-mckesson-onboarding-account-dev`                     |
-| `AKS_NAME`                                | deploy-and-verify             | `aks-mckesson-onboarding-dev`                            |
-| `ACR_NAME` / `ACR_LOGIN_SERVER`           | build-push / both             | registry name and `<name>.azurecr.io`                    |
-| `NAMESPACE`                               | deploy-and-verify             | namespace to deploy into                                 |
-| `VALUES_FILE`                             | deploy-and-verify             | `values-internal-dev.yaml`                               |
-| `RELEASE_NAME`                            | deploy-and-verify             | optional, default `onboarding`                           |
-| `VITE_API_BASE_URL`, `VITE_AUTH_PROVIDER` | build-push                    | compiled into the web image                              |
-| `VITE_OKTA_ISSUER`, `VITE_OKTA_CLIENT_ID` | build-push                    | optional unless the provider is `okta`                   |
+| Variable                                  | Used by                                     | Example                                                  |
+| ----------------------------------------- | ------------------------------------------- | -------------------------------------------------------- |
+| `AZURE_CLIENT_ID`                         | build-push, helm-dry-run, deploy-and-verify | client ID of the runner's user-assigned managed identity |
+| `AZURE_SUBSCRIPTION_ID`                   | both                                        | subscription of the target environment                   |
+| `RESOURCE_GROUP`                          | helm-dry-run, deploy-and-verify             | `rg-mckesson-onboarding-account-dev`                     |
+| `AKS_NAME`                                | helm-dry-run, deploy-and-verify             | `aks-mckesson-onboarding-dev`                            |
+| `ACR_NAME` / `ACR_LOGIN_SERVER`           | build-push / both                           | registry name and `<name>.azurecr.io`                    |
+| `NAMESPACE`                               | helm-dry-run, deploy-and-verify             | namespace to deploy into                                 |
+| `VALUES_FILE`                             | helm-dry-run, deploy-and-verify             | `values-internal-dev.yaml`                               |
+| `RELEASE_NAME`                            | helm-dry-run, deploy-and-verify             | optional, default `onboarding`                           |
+| `VITE_API_BASE_URL`, `VITE_AUTH_PROVIDER` | build-push                                  | compiled into the web image                              |
+| `VITE_OKTA_ISSUER`, `VITE_OKTA_CLIENT_ID` | build-push                                  | optional unless the provider is `okta`                   |
 
 None of these is a secret. The pipeline holds no Azure credential: sign-in is `az login --identity` on the runner.
 
@@ -72,3 +73,10 @@ None of these is a secret. The pipeline holds no Azure credential: sign-in is `a
 
 Add a `- step: &name` block under `definitions: steps:` with a comment header listing its variables and runner
 needs, then reference it from `pipelines:`. Keep each step under about 30 lines where practical.
+
+## Enabling the real deploy
+
+The dry run comes first. Once `custom: deploy-dev` has passed on the runner and its output has been reviewed, replace the
+`helm-dry-run` step in `deploy-dev` with the `deploy-and-verify` step (a commented example is in the file). That is a
+pipeline change and needs the two-confirmation process. Before the first real deploy, decide how Helm takes over the
+existing `onboard` objects (see `infra/devops/README.md`); the server-side dry run will report conflicts if it cannot.
