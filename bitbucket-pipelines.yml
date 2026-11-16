@@ -1,3 +1,18 @@
+# =============================================================================
+# McKesson onboarding: CI/CD pipeline (templated)
+#
+# Step templates live under `definitions: steps:` and are reused by anchor in the
+# `pipelines:` section below. Templates take no parameters: environment-specific
+# behaviour comes from the Bitbucket Deployment selected with `deployment:` and its
+# variables (see infra/devops/docs/pipeline-templates.md for the full list).
+#
+# Target: AKS (Helm). Images are built from the current commit and pushed to ACR;
+# the Helm chart is infra/devops/charts/onboarding, values in infra/devops/values/.
+#
+# Build, push and deploy steps run on a SELF-HOSTED runner inside the VNet (the AKS
+# cluster will become private). They sign in to Azure with the runner's managed
+# identity (`az login --identity`), so no Azure secret is stored in Bitbucket.
+# =============================================================================
 image: node:20
 
 definitions:
@@ -5,6 +20,57 @@ definitions:
     pnpm-store: ~/.local/share/pnpm/store
 
   steps:
+    # ---- Pull-request validation ------------------------------------------------
+
+    # TEMPLATE validate-branch
+    # Needs: nothing. Enforces branch naming and the allowed merge paths:
+    #   feature/*, bugfix/* -> develop     hotfix/* -> main     develop -> main
+    # Until a `develop` branch exists on the remote, feature/bugfix PRs into main are
+    # allowed with a warning, so the first PRs are not blocked.
+    - step: &validate-branch
+        name: Validate branch and merge path
+        image: atlassian/default-image:4
+        script:
+          - |
+            set -eu
+            SRC="$BITBUCKET_BRANCH"
+            DST="$BITBUCKET_PR_DESTINATION_BRANCH"
+            echo "PR: $SRC -> $DST"
+            case "$SRC" in
+              develop) ;;
+              feature/*|bugfix/*|hotfix/*)
+                NAME="${SRC#*/}"
+                if ! printf '%s' "$NAME" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9._-]*$'; then
+                  echo "ERROR: branch name '$SRC' must be <type>/<short-description> using letters, digits, '.', '_' or '-'."
+                  exit 1
+                fi
+                ;;
+              *)
+                echo "ERROR: source branch '$SRC' is not allowed. Use feature/<name>, bugfix/<name>, hotfix/<name> (or develop for release PRs)."
+                exit 1
+                ;;
+            esac
+            DEVELOP_EXISTS=false
+            if git ls-remote --exit-code --heads origin develop >/dev/null 2>&1; then DEVELOP_EXISTS=true; fi
+            ALLOWED=false
+            case "$SRC:$DST" in
+              feature/*:develop|bugfix/*:develop) ALLOWED=true ;;
+              hotfix/*:main) ALLOWED=true ;;
+              develop:main) ALLOWED=true ;;
+              feature/*:main|bugfix/*:main)
+                if [ "$DEVELOP_EXISTS" = false ]; then
+                  echo "WARNING: no 'develop' branch exists yet; allowing $SRC -> main. Create 'develop' to enforce the full model."
+                  ALLOWED=true
+                fi
+                ;;
+            esac
+            if [ "$ALLOWED" != true ]; then
+              echo "ERROR: merging $SRC into $DST is not allowed."
+              echo "Allowed: feature/* or bugfix/* -> develop; hotfix/* -> main; develop -> main."
+              exit 1
+            fi
+            echo "Branch check passed."
+
     - step: &lint-typecheck
         name: Lint & Typecheck
         image: nikolaik/python-nodejs:python3.11-nodejs20
@@ -56,196 +122,217 @@ definitions:
           - (cd apps/bff-customer && poetry install --no-interaction)
           - pnpm turbo run test
 
-    - step: &pr-source-check
-        name: Verify PR source branch
+    # TEMPLATE helm-lint
+    # Needs: nothing. Lints the chart, renders it, and proves the guard rails still
+    # fail closed (MOCK_AUTH / DEMO_MODE outside dev, missing registry or tag).
+    - step: &helm-lint
+        name: Helm chart lint and guard-rail tests
+        image: atlassian/default-image:4
         script:
           - |
-            if [ "$BITBUCKET_PR_DESTINATION_BRANCH" = "main" ] && [ "$BITBUCKET_BRANCH" != "develop" ]; then
-              echo "PRs to main must come from develop. Source: $BITBUCKET_BRANCH"
+            set -eu
+            HELM_VERSION=v3.17.3
+            curl -fsSLO "https://get.helm.sh/helm-${HELM_VERSION}-linux-amd64.tar.gz"
+            curl -fsSLO "https://get.helm.sh/helm-${HELM_VERSION}-linux-amd64.tar.gz.sha256sum"
+            sha256sum -c "helm-${HELM_VERSION}-linux-amd64.tar.gz.sha256sum"
+            tar -xzf "helm-${HELM_VERSION}-linux-amd64.tar.gz"
+            export PATH="$PWD/linux-amd64:$PATH"
+            CHART=infra/devops/charts/onboarding
+            BASE="--set global.registry=registry.example.io --set global.imageTag=lint0000"
+            for f in infra/devops/values/values-*.yaml; do
+              echo "==> lint + render with $f"
+              helm lint "$CHART" -f "$f" $BASE
+              helm template onboarding "$CHART" -f "$f" $BASE > /dev/null
+            done
+            echo "==> guard rails must reject unsafe or incomplete input"
+            expect_fail() {
+              if helm template onboarding "$CHART" "$@" > /dev/null 2>&1; then
+                echo "ERROR: chart rendered but should have failed: $*"; exit 1
+              fi
+            }
+            F=infra/devops/values/values-dev.yaml
+            expect_fail -f "$F" $BASE --set global.environment=prod
+            expect_fail -f "$F" $BASE --set global.environment=qa --set bffCustomer.config.MOCK_AUTH=false --set bffCustomer.config.DEMO_MODE=true
+            expect_fail -f "$F" --set global.imageTag=lint0000
+            expect_fail -f "$F" --set global.registry=registry.example.io
+            echo "Guard rails OK."
+
+    # ---- Deployment templates (run on the self-hosted runner) -------------------
+    # Pipelines add `deployment:` and `runs-on:` at the point of use.
+    # Deployment variables used by build-push and deploy-and-verify:
+    #   AZURE_CLIENT_ID (client ID of the runner's user-assigned managed identity),
+    #   AZURE_SUBSCRIPTION_ID, RESOURCE_GROUP, AKS_NAME, ACR_NAME, ACR_LOGIN_SERVER,
+    #   NAMESPACE, VALUES_FILE (e.g. values-dev.yaml), RELEASE_NAME (default onboarding),
+    #   VITE_API_BASE_URL, VITE_AUTH_PROVIDER, VITE_OKTA_ISSUER, VITE_OKTA_CLIENT_ID.
+    # Runner (Linux shell runner) must have: az, docker, kubectl, kubelogin, helm, trivy.
+
+    # TEMPLATE build-push
+    - step: &build-push
+        name: Build, scan and push images
+        script:
+          - |
+            set -eu
+            for c in az docker trivy; do
+              command -v "$c" >/dev/null 2>&1 || { echo "ERROR: '$c' is not installed on the runner"; exit 1; }
+            done
+            MISSING=0
+            for v in AZURE_CLIENT_ID AZURE_SUBSCRIPTION_ID ACR_NAME ACR_LOGIN_SERVER VITE_API_BASE_URL VITE_AUTH_PROVIDER; do
+              if [ -z "${!v:-}" ]; then echo "ERROR: Deployment variable $v is not set"; MISSING=1; fi
+            done
+            [ "$MISSING" = 0 ] || exit 1
+
+            TAG="${BITBUCKET_COMMIT:0:7}"
+            az login --identity --client-id "$AZURE_CLIENT_ID" --output none
+            az account set --subscription "$AZURE_SUBSCRIPTION_ID"
+            az acr login --name "$ACR_NAME"
+
+            API_IMAGE="$ACR_LOGIN_SERVER/bff-customer:$TAG"
+            WEB_IMAGE="$ACR_LOGIN_SERVER/web-customer:$TAG"
+
+            # Build context is the repo root for both images (see their Dockerfiles).
+            docker build --platform linux/amd64 -t "$API_IMAGE" -f apps/bff-customer/Dockerfile .
+            # VITE_* values are compiled into the SPA, so the web image is built per environment.
+            docker build --platform linux/amd64 -t "$WEB_IMAGE" -f infra/docker/web.Dockerfile \
+              --build-arg APP=web-customer \
+              --build-arg VITE_API_BASE_URL="$VITE_API_BASE_URL" \
+              --build-arg VITE_AUTH_PROVIDER="$VITE_AUTH_PROVIDER" \
+              --build-arg VITE_OKTA_ISSUER="${VITE_OKTA_ISSUER:-}" \
+              --build-arg VITE_OKTA_CLIENT_ID="${VITE_OKTA_CLIENT_ID:-}" .
+
+            # Fail on fixable HIGH/CRITICAL vulnerabilities before anything is pushed.
+            trivy image --exit-code 1 --severity HIGH,CRITICAL --ignore-unfixed "$API_IMAGE"
+            trivy image --exit-code 1 --severity HIGH,CRITICAL --ignore-unfixed "$WEB_IMAGE"
+
+            docker push "$API_IMAGE"
+            docker push "$WEB_IMAGE"
+            echo "Pushed $API_IMAGE and $WEB_IMAGE"
+
+    # TEMPLATE deploy-and-verify
+    # helm upgrade --atomic rolls back on a failed rollout; the smoke test below rolls
+    # back the release if the new version is up but not healthy.
+    - step: &deploy-and-verify
+        name: Deploy and verify
+        script:
+          - |
+            set -eu
+            for c in az kubectl kubelogin helm curl; do
+              command -v "$c" >/dev/null 2>&1 || { echo "ERROR: '$c' is not installed on the runner"; exit 1; }
+            done
+            MISSING=0
+            for v in AZURE_CLIENT_ID AZURE_SUBSCRIPTION_ID RESOURCE_GROUP AKS_NAME ACR_LOGIN_SERVER NAMESPACE VALUES_FILE; do
+              if [ -z "${!v:-}" ]; then echo "ERROR: Deployment variable $v is not set"; MISSING=1; fi
+            done
+            [ "$MISSING" = 0 ] || exit 1
+
+            TAG="${BITBUCKET_COMMIT:0:7}"
+            RELEASE="${RELEASE_NAME:-onboarding}"
+            CHART=infra/devops/charts/onboarding
+            VALUES="infra/devops/values/$VALUES_FILE"
+            [ -f "$VALUES" ] || { echo "ERROR: $VALUES not found"; exit 1; }
+
+            az login --identity --client-id "$AZURE_CLIENT_ID" --output none
+            az account set --subscription "$AZURE_SUBSCRIPTION_ID"
+            export KUBECONFIG="$(mktemp)"
+            az aks get-credentials --resource-group "$RESOURCE_GROUP" --name "$AKS_NAME" --file "$KUBECONFIG" --overwrite-existing
+            kubelogin convert-kubeconfig -l azurecli
+
+            helm upgrade --install "$RELEASE" "$CHART" \
+              --namespace "$NAMESPACE" \
+              -f "$VALUES" \
+              --set global.registry="$ACR_LOGIN_SERVER" \
+              --set global.imageTag="$TAG" \
+              --atomic --wait --timeout 5m --history-max 10
+
+            # ---- smoke test through port-forward (works for private clusters too) ----
+            PF_PIDS=""
+            cleanup() { [ -z "$PF_PIDS" ] || kill $PF_PIDS 2>/dev/null || true; }
+            trap cleanup EXIT
+            kubectl -n "$NAMESPACE" port-forward svc/bff-customer 18000:8000 >/dev/null 2>&1 &
+            PF_PIDS="$!"
+            kubectl -n "$NAMESPACE" port-forward svc/web-customer 18080:80 >/dev/null 2>&1 &
+            PF_PIDS="$PF_PIDS $!"
+            OK=0
+            for i in 1 2 3 4 5 6; do
+              if curl -fsS --max-time 10 http://127.0.0.1:18000/health >/dev/null \
+                 && curl -fsS --max-time 10 http://127.0.0.1:18080/ >/dev/null; then
+                OK=1; echo "Smoke test passed (attempt $i)"; break
+              fi
+              echo "Smoke test attempt $i/6 failed; retrying in 5s"; sleep 5
+            done
+            if [ "$OK" != 1 ]; then
+              echo "ERROR: smoke test failed; rolling back release $RELEASE"
+              helm rollback "$RELEASE" --namespace "$NAMESPACE" --wait --timeout 5m
               exit 1
             fi
-            echo "Branch check passed."
-
-    - step: &deploy-dev-azure
-        name: Deploy to Azure (dev)
-        # FIFO single-file queue keyed on branch name. Two pushes to develop
-        # in quick succession would otherwise race the deploy step: the
-        # Azure Blob Pulumi state lock catches it as a hard failure, and
-        # the `pulumi config set apiImage` mutation is racy enough that
-        # the wrong SHA could be applied. The group covers both the
-        # auto-deploy in `branches.develop` and the manual
-        # `custom:deploy-dev` trigger because they reuse this anchor.
-        concurrency:
-          group: "deploy-${BITBUCKET_BRANCH}"
-        image: nikolaik/python-nodejs:python3.11-nodejs20
-        services:
-          - docker
-        caches:
-          - pnpm-store
-        script:
-          # --- Tooling: all third-party CLIs pinned to specific versions ---
-          # Docker CLI is provided by Bitbucket's `services: - docker`; do NOT
-          # apt-install it — the bind-mounted /usr/bin/docker fails a dpkg
-          # overwrite with "Invalid cross-device link".
-          - apt-get update -qq
-          - apt-get install -y -qq curl gnupg lsb-release ca-certificates
-          # Azure CLI from Microsoft's apt repo, pinned version.
-          # Pin the codename to bookworm rather than using $(lsb_release -cs):
-          # Bitbucket's runner image is Debian trixie (13), and Microsoft
-          # does not yet publish an azure-cli repo for trixie. The bookworm
-          # build runs fine on trixie (compatible glibc); revisit when MS
-          # ships a trixie-native build.
-          - |
-            AZ_CODENAME=bookworm
-            curl -sLS https://packages.microsoft.com/keys/microsoft.asc \
-              | gpg --dearmor \
-              | tee /etc/apt/trusted.gpg.d/microsoft.gpg >/dev/null
-            echo "deb [arch=amd64] https://packages.microsoft.com/repos/azure-cli/ $AZ_CODENAME main" \
-              > /etc/apt/sources.list.d/azure-cli.list
-            apt-get update -qq
-            apt-get install -y -qq "azure-cli=2.85.0-1~${AZ_CODENAME}"
-          # Pulumi CLI, pinned version
-          - curl -fsSL https://get.pulumi.com | sh -s -- --version 3.231.0 >/dev/null
-          - export PATH="$HOME/.pulumi/bin:$PATH"
-          - command -v pnpm >/dev/null 2>&1 || npm install -g pnpm@10.8.0
-
-          # --- Azure auth via service principal ---
-          # All four SP credentials are Secured Bitbucket repo variables
-          # under the ARM_* names. Pulumi's azure-native provider and
-          # the Azure Blob state backend read them directly.
-          #
-          # `az login` is separately required so `az acr login` can auth
-          # the SP to ACR for docker push; Pulumi does NOT read SP
-          # credentials from the az CLI's stored context. The az CLI
-          # does NOT auto-read AZURE_CLIENT_SECRET from env — that's an
-          # Azure SDK (DefaultAzureCredential) behavior, not an az CLI
-          # one. `az login --service-principal` without --password
-          # prompts and hangs in a non-interactive CI context. We pass
-          # the secret as a CLI arg; /proc exposure is bounded by the
-          # Bitbucket pipeline step running in an isolated container
-          # (no other processes to read cmdline), and Bitbucket's
-          # value-based masking covers it in logs.
-          - |
-            az login --service-principal \
-              --username "$ARM_CLIENT_ID" \
-              --password "$ARM_CLIENT_SECRET" \
-              --tenant "$ARM_TENANT_ID" >/dev/null
-          - az account set --subscription "$ARM_SUBSCRIPTION_ID"
-          # --- Build + push API image (short SHA tag) ---
-          - export ACR=acrlassodev.azurecr.io
-          - export SHA=${BITBUCKET_COMMIT:0:7}
-          - az acr login --name acrlassodev
-          # Build context is the repo root so apps/bff-customer/Dockerfile can
-          # COPY both apps/bff-customer/src and packages/python/schemas/src.
-          # The root-level .dockerignore keeps the context small.
-          - |
-            docker build --platform linux/amd64 \
-              -t $ACR/lasso-api:$SHA \
-              -t $ACR/lasso-api:dev-latest \
-              -f apps/bff-customer/Dockerfile .
-          - docker push $ACR/lasso-api:$SHA
-          - docker push $ACR/lasso-api:dev-latest
-
-          # --- Pulumi: point Container App at the new image and apply ---
-          - (cd infra/pulumi && pnpm install --ignore-workspace)
-          - pulumi -C infra/pulumi login "azblob://state?storage_account=$PULUMI_STATE_STORAGE_ACCOUNT"
-          - pulumi -C infra/pulumi stack select dev
-          - pulumi -C infra/pulumi config set apiImage "$ACR/lasso-api:$SHA"
-          - pulumi -C infra/pulumi up --yes --non-interactive
-
-          # --- Build web bundle with baked-in API URL, deploy to SWA ---
-          # SWA_DEPLOYMENT_TOKEN is a Secured repo variable, set ONCE during
-          # Phase 0 bootstrap by copying the value from
-          #   pulumi stack output swaDeployToken --show-secrets
-          # on a laptop. The Secured flag lets Bitbucket mask it in CI logs.
-          #
-          # DO NOT "simplify" this by reading the token at runtime with
-          # `export SWA_TOKEN=$(pulumi ... swaDeployToken --show-secrets)`:
-          # command substitution is not automatically masked, and any
-          # subsequent step that echoes the variable — verbose mode,
-          # set -x, an SWA CLI debug flag — leaks it into the log.
-          # Use the repo variable or rotate the SWA resource.
-          #
-          # Same rule applies to every `pulumi stack output --show-secrets`
-          # call for any other secret output the stack adds later. Non-secret
-          # outputs (apiUrl, acrLoginServer, resource names) are fine to
-          # capture at runtime via `export X=$(pulumi stack output ...)`.
-          - pnpm install --frozen-lockfile
-          - export API_URL=$(pulumi -C infra/pulumi stack output apiUrl)
-          - export AUTH_PROVIDER=$(pulumi -C infra/pulumi stack output authProviderOut)
-          - export SUPABASE_URL=$(pulumi -C infra/pulumi stack output supabaseUrlOut)
-          - export SUPABASE_PUBLISHABLE_KEY=$(pulumi -C infra/pulumi stack output supabasePublishableKeyOut)
-          - export ALLOW_SIGNUP=$(pulumi -C infra/pulumi stack output allowSignupOut)
-          # Use turbo so api-types (a workspace dep of @lasso/web-customer) is
-          # built first; a bare `pnpm --filter @lasso/web-customer build` would
-          # skip it and vite would fail to resolve @lasso/api-types against
-          # its empty dist/.
-          #
-          # VITE_SUPABASE_URL + VITE_SUPABASE_PUBLISHABLE_KEY are non-secret public
-          # values (the anon key is a JWT meant to be embedded in the SPA).
-          # Reading them via non-secret stack outputs is safe — no --show-secrets.
-          - |
-            VITE_API_BASE_URL="$API_URL" \
-            VITE_AUTH_PROVIDER="$AUTH_PROVIDER" \
-            VITE_SUPABASE_URL="$SUPABASE_URL" \
-            VITE_SUPABASE_PUBLISHABLE_KEY="$SUPABASE_PUBLISHABLE_KEY" \
-            VITE_ALLOW_SIGNUP="$ALLOW_SIGNUP" \
-            pnpm turbo run build --filter=@lasso/web-customer
-          - |
-            npx -y @azure/static-web-apps-cli@2.0.9 deploy apps/web-customer/dist \
-              --deployment-token "$SWA_DEPLOYMENT_TOKEN" \
-              --env production
-
-          # --- Post-deploy smoke test ---
-          # Fail the pipeline if the new Container App revision isn't
-          # answering /health after 30s. Gives us a rollback signal on
-          # auto-deploy into develop and stops a broken image from
-          # looking "deployed" in pipeline history.
-          - |
-            for i in 1 2 3 4 5 6; do
-              if curl -fsS --max-time 10 "${API_URL}/health" >/dev/null; then
-                echo "Smoke test passed (attempt $i)"
-                exit 0
-              fi
-              echo "Smoke test attempt $i/6 failed; retrying in 5s"
-              sleep 5
-            done
-            echo "ERROR: /health did not return 200 within 30s after deploy"
-            exit 1
+            helm history "$RELEASE" --namespace "$NAMESPACE" --max 3
 
 pipelines:
+  # Every pull request: branch rules, then all checks in parallel.
   pull-requests:
     "**":
-      - step: *pr-source-check
+      - step: *validate-branch
       - parallel:
           - step: *lint-typecheck
           - step: *build
           - step: *pre-commit
           - step: *test
+          - step: *helm-lint
 
+  # develop and main run the checks only for now. Deployment to QA (develop) and prod
+  # (main, manual approval) is enabled once those environments exist; the blocks below
+  # show the intended shape. Do not uncomment before the Bitbucket Deployments,
+  # variables, runners and branch restrictions are in place.
   branches:
     develop:
       - parallel:
           - step: *lint-typecheck
           - step: *build
           - step: *test
-      # Auto-deploy on every push to develop, gated on the parallel
-      # checks above. The deploy step's own /health smoke test fails
-      # the pipeline on a broken revision. Originally disabled while
-      # MOCK_AUTH was on a public FQDN — see infra/pulumi/README.md
-      # "Authentication" for the gate that previously held this back.
-      - step: *deploy-dev-azure
+          - step: *helm-lint
+      # - step:
+      #     <<: *build-push
+      #     name: Build, scan and push images (qa)
+      #     deployment: staging
+      #     runs-on: [self.hosted, linux.shell, mckesson-nonprod]
+      # - step:
+      #     <<: *deploy-and-verify
+      #     name: Deploy to mckesson-onboarding-qa
+      #     deployment: staging
+      #     runs-on: [self.hosted, linux.shell, mckesson-nonprod]
 
     main:
       - parallel:
           - step: *lint-typecheck
           - step: *build
           - step: *test
+          - step: *helm-lint
+      # - step:
+      #     <<: *build-push
+      #     name: Build, scan and push images (prod)
+      #     deployment: production
+      #     trigger: manual
+      #     runs-on: [self.hosted, linux.shell, mckesson-prod]
+      # - step:
+      #     <<: *deploy-and-verify
+      #     name: Deploy to mckesson-onboarding-prod
+      #     deployment: production
+      #     runs-on: [self.hosted, linux.shell, mckesson-prod]
 
   custom:
+    # Manual: deploy any branch to dev (AKS). Pick the branch in Pipelines > Run pipeline.
     deploy-dev:
-      - step: *deploy-dev-azure
+      - step:
+          <<: *build-push
+          name: Build, scan and push images (dev)
+          deployment: test
+          runs-on: [self.hosted, linux.shell, mckesson-nonprod]
+      - step:
+          <<: *deploy-and-verify
+          name: Deploy to mckesson-onboarding-dev
+          deployment: test
+          runs-on: [self.hosted, linux.shell, mckesson-nonprod]
 
+    # Retained from the previous pipeline; the schedule is configured in the Bitbucket UI.
     supabase-keepalive:
       # Daily ping against Supabase Auth so the Free-tier project does
       # not hit the 7-day auto-pause window. /auth/v1/health is the
