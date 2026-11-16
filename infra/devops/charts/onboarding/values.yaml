@@ -12,6 +12,9 @@ global:
   registry: ""
   # Image tag for every service unless a service overrides it. Set by the pipeline (commit SHA).
   imageTag: ""
+  # Placeholder guard: values files for environments that do not exist yet contain "REPLACE-ME".
+  # The chart refuses to render while any remain, unless this is true. Only the lint step sets it.
+  allowPlaceholders: false
 
 bffCustomer:
   enabled: true

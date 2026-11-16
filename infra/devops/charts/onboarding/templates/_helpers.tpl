@@ -47,6 +47,9 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | quote }}
 {{- fail (printf "DEMO_MODE must not be true when global.environment is %q (allowed only in local|development|dev)" $env) -}}
 {{- end -}}
 {{- end -}}
+{{- if and (contains "REPLACE-ME" (toJson .Values)) (not .Values.global.allowPlaceholders) -}}
+{{- fail "the values still contain REPLACE-ME placeholders: fill in this environment's values file before deploying" -}}
+{{- end -}}
 {{- if hasKey .Values.bffCustomer.config "ENVIRONMENT" -}}
 {{- fail "bffCustomer.config.ENVIRONMENT must not be set; it comes from global.environment" -}}
 {{- end -}}

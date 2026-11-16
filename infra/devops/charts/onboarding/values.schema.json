@@ -9,7 +9,8 @@
       "properties": {
         "environment": { "type": "string" },
         "registry": { "type": "string" },
-        "imageTag": { "type": "string" }
+        "imageTag": { "type": "string" },
+        "allowPlaceholders": { "type": "boolean" }
       }
     },
     "bffCustomer": {
