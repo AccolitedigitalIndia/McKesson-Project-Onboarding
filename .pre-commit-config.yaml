@@ -5,6 +5,9 @@ repos:
       - id: trailing-whitespace
       - id: end-of-file-fixer
       - id: check-yaml
+        # Helm templates contain Go template syntax ({{ }}) and are not valid YAML until rendered.
+        # They are validated by `helm lint` / `helm template` (the helm-lint pipeline step) instead.
+        exclude: ^infra/devops/charts/[^/]+/templates/
       - id: check-json
       - id: check-merge-conflict
       - id: detect-private-key
@@ -24,7 +27,7 @@ repos:
         entry: pnpm exec prettier --write
         language: system
         types_or: [javascript, jsx, ts, tsx, json, yaml, markdown]
-        exclude: ^pnpm-lock\.yaml$
+        exclude: ^(pnpm-lock\.yaml|infra/devops/charts/[^/]+/templates/.*)$
 
   - repo: local
     hooks:

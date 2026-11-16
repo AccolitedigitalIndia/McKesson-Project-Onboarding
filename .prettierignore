@@ -21,3 +21,6 @@ coverage/
 # prettier over them would fight the script every time someone regenerates.
 knowledge/api/openapi.json
 knowledge/api/openapi.html
+
+# Helm templates contain Go template syntax; validated by `helm lint` instead.
+infra/devops/charts/*/templates/
