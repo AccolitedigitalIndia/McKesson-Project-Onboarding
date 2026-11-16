@@ -167,7 +167,7 @@ definitions:
 
     # ---- Deployment templates (run on the self-hosted runner) -------------------
     # Pipelines add `deployment:` and `runs-on:` at the point of use.
-    # Deployment variables used by build-push and deploy-and-verify:
+    # Deployment variables used by build-push, helm-dry-run and deploy-and-verify:
     #   AZURE_CLIENT_ID (client ID of the runner's user-assigned managed identity),
     #   AZURE_SUBSCRIPTION_ID, RESOURCE_GROUP, AKS_NAME, ACR_NAME, ACR_LOGIN_SERVER,
     #   NAMESPACE, VALUES_FILE (e.g. values-internal-dev.yaml), RELEASE_NAME (default onboarding),
@@ -215,7 +215,49 @@ definitions:
             docker push "$WEB_IMAGE"
             echo "Pushed $API_IMAGE and $WEB_IMAGE"
 
-    # TEMPLATE deploy-and-verify
+    # TEMPLATE helm-dry-run
+    # Same inputs as deploy-and-verify, but it NEVER installs or upgrades anything.
+    # `--dry-run=server` sends the rendered objects to the real API server for validation
+    # (schema, admission, name and ownership conflicts) and stores nothing. Needs Helm >= 3.13.
+    - step: &helm-dry-run
+        name: Helm dry run
+        script:
+          - |
+            set -eu
+            for c in az kubectl kubelogin helm; do
+              command -v "$c" >/dev/null 2>&1 || { echo "ERROR: '$c' is not installed on the runner"; exit 1; }
+            done
+            MISSING=0
+            for v in AZURE_CLIENT_ID AZURE_SUBSCRIPTION_ID RESOURCE_GROUP AKS_NAME ACR_LOGIN_SERVER NAMESPACE VALUES_FILE; do
+              if [ -z "${!v:-}" ]; then echo "ERROR: Deployment variable $v is not set"; MISSING=1; fi
+            done
+            [ "$MISSING" = 0 ] || exit 1
+
+            TAG="${BITBUCKET_COMMIT:0:7}"
+            RELEASE="${RELEASE_NAME:-onboarding}"
+            CHART=infra/devops/charts/onboarding
+            VALUES="infra/devops/values/$VALUES_FILE"
+            [ -f "$VALUES" ] || { echo "ERROR: $VALUES not found"; exit 1; }
+            helm version --short
+
+            az login --identity --client-id "$AZURE_CLIENT_ID" --output none
+            az account set --subscription "$AZURE_SUBSCRIPTION_ID"
+            export KUBECONFIG="$(mktemp)"
+            az aks get-credentials --resource-group "$RESOURCE_GROUP" --name "$AKS_NAME" --file "$KUBECONFIG" --overwrite-existing
+            kubelogin convert-kubeconfig -l azurecli
+
+            echo "==> DRY RUN ONLY: nothing is installed or upgraded"
+            helm upgrade --install "$RELEASE" "$CHART" \
+              --namespace "$NAMESPACE" \
+              -f "$VALUES" \
+              --set global.registry="$ACR_LOGIN_SERVER" \
+              --set global.imageTag="$TAG" \
+              --dry-run=server \
+              --hide-secret
+            echo "Dry run succeeded for release $RELEASE (namespace $NAMESPACE, image tag $TAG)."
+
+    # TEMPLATE deploy-and-verify  (DEFINED BUT NOT USED YET: no pipeline references it until the
+    # dry run has been proven; see custom: deploy-dev)
     # helm upgrade --atomic rolls back on a failed rollout; the smoke test below rolls
     # back the release if the new version is up but not healthy.
     - step: &deploy-and-verify
@@ -335,10 +377,16 @@ pipelines:
           deployment: test
           runs-on: [self.hosted, linux.shell, mckesson-nonprod]
       - step:
-          <<: *deploy-and-verify
-          name: Deploy to mckesson-onboarding-dev
+          <<: *helm-dry-run
+          name: Helm dry run against mckesson-onboarding-dev
           deployment: test
           runs-on: [self.hosted, linux.shell, mckesson-nonprod]
+      # Enable the real deploy only after the dry run is proven: replace the step above with
+      # - step:
+      #     <<: *deploy-and-verify
+      #     name: Deploy to mckesson-onboarding-dev
+      #     deployment: test
+      #     runs-on: [self.hosted, linux.shell, mckesson-nonprod]
 
     # Retained from the previous pipeline; the schedule is configured in the Bitbucket UI.
     supabase-keepalive:
