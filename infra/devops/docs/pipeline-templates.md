@@ -10,10 +10,13 @@ the runner). Reuse a template by merging it:
     <<: *deploy-and-verify
     name: Deploy to mckesson-onboarding-dev
     deployment: test
-    runs-on: [self.hosted, linux.shell, mckesson-nonprod]
+    runs-on: [self.hosted, linux.shell, mckesson.nonprod]
 ```
 
 ## Pipelines
+
+> **Currently only the manual `custom:` pipelines are active.** The automatic triggers (pull requests, `develop`,
+> `main`) are commented out in `bitbucket-pipelines.yml`; the table shows what they run once re-enabled.
 
 | Pipeline                     | Trigger                       | Steps                                                                                   |
 | ---------------------------- | ----------------------------- | --------------------------------------------------------------------------------------- |
@@ -55,7 +58,7 @@ None of these is a secret. The pipeline holds no Azure credential: sign-in is `a
 
 ## Runner requirements (Linux shell runner, self-hosted, inside the VNet)
 
-- Labels used by the pipeline: `self.hosted`, `linux.shell`, and `mckesson-nonprod` (dev and QA) or `mckesson-prod`.
+- Labels used by the pipeline: `self.hosted`, `linux.shell`, and `mckesson.nonprod` (dev and QA) or `mckesson.prod`.
 - Tools on the VM: `az`, `docker`, `kubectl`, `kubelogin`, `helm`, `trivy`, `curl`.
 - A user-assigned managed identity attached to the VM, with: AcrPush on the registry; AKS cluster user role and an
   RBAC writer role scoped to the target namespace.
