@@ -1,0 +1,78 @@
+# Safe defaults shared by every environment. Environment-specific values live in
+# infra/devops/values/values-<env>.yaml and are layered on top (helm upgrade -f ...).
+# Nothing in this file is secret. Secrets come from Azure Key Vault (see keyVault below)
+# or from a pre-existing Kubernetes Secret named in bffCustomer.existingSecret.
+
+global:
+  # Written to ENVIRONMENT. Only local|development|dev may enable MOCK_AUTH / DEMO_MODE;
+  # the chart refuses to render otherwise (templates/guards.yaml), and the app itself
+  # refuses to start (apps/bff-customer/src/app/main.py).
+  environment: ""
+  # ACR login server, e.g. <name>.azurecr.io. Set by the pipeline (--set global.registry=...).
+  registry: ""
+  # Image tag for every service unless a service overrides it. Set by the pipeline (commit SHA).
+  imageTag: ""
+
+bffCustomer:
+  enabled: true
+  image:
+    repository: bff-customer
+    tag: ""
+  replicas: 1 # keep at 1: onboarding sessions are held in memory and the rate limiter is per replica
+  port: 8000
+  # Non-secret environment variables for the API (rendered into a ConfigMap).
+  # ENVIRONMENT is taken from global.environment and must not be set here.
+  config:
+    DEMO_MODE: "false"
+    MOCK_AUTH: "false"
+    LOG_FORMAT: json
+    SERVICE_NAME: bff-customer
+    CORS_ORIGINS: ""
+    WEB_APP_URL: ""
+  # Name of an existing Kubernetes Secret to load with envFrom (used when keyVault.enabled=false).
+  existingSecret: ""
+  resources:
+    requests: { cpu: 100m, memory: 192Mi }
+    limits: { memory: 512Mi }
+
+webCustomer:
+  enabled: true
+  image:
+    repository: web-customer
+    tag: ""
+  replicas: 1
+  containerPort: 8080 # nginx-unprivileged (infra/docker/web.Dockerfile)
+  servicePort: 80
+  resources:
+    requests: { cpu: 25m, memory: 32Mi }
+    limits: { memory: 128Mi }
+
+ingress:
+  enabled: true
+  name: onboarding
+  className: webapprouting.kubernetes.azure.com
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-body-size: 25m
+  hosts:
+    web: ""
+    api: ""
+  tls:
+    enabled: false
+    secretName: ""
+
+# Key Vault integration through the Secrets Store CSI driver and workload identity.
+# When enabled, the listed Key Vault secrets are synced into a Kubernetes Secret
+# (bffCustomer.secretName) at pod start and loaded as environment variables.
+# Only secret NAMES appear here, never values.
+keyVault:
+  enabled: false
+  name: ""
+  tenantId: ""
+  workloadIdentityClientId: "" # client ID of the user-assigned identity with "Key Vault Secrets User"
+  syncedSecretName: bff-customer-env
+  secrets: [] # - { objectName: dev-database-url, envName: DATABASE_URL }
+
+# Alembic migration as a Helm hook (pre-install / pre-upgrade). Needs DATABASE_URL in the secret.
+migration:
+  enabled: false
+  timeoutSeconds: 300

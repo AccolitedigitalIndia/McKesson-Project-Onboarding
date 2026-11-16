@@ -1,0 +1,2 @@
+{{- /* Renders nothing; exists so the guard rails run on every helm template/lint/upgrade. */ -}}
+{{- include "onboarding.guards" . -}}

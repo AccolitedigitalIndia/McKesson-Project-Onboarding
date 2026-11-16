@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "required": ["global", "bffCustomer", "webCustomer", "ingress"],
+  "properties": {
+    "global": {
+      "type": "object",
+      "required": ["environment", "registry", "imageTag"],
+      "properties": {
+        "environment": { "type": "string" },
+        "registry": { "type": "string" },
+        "imageTag": { "type": "string" }
+      }
+    },
+    "bffCustomer": {
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "replicas": { "type": "integer", "minimum": 0 },
+        "port": { "type": "integer" },
+        "config": { "type": "object" }
+      }
+    },
+    "webCustomer": {
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "replicas": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "keyVault": {
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "secrets": {
+          "type": "array",
+          "items": { "type": "object", "required": ["objectName", "envName"] }
+        }
+      }
+    },
+    "migration": {
+      "type": "object",
+      "properties": { "enabled": { "type": "boolean" } }
+    }
+  }
+}
