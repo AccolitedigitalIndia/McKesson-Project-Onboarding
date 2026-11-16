@@ -8,8 +8,8 @@ Delivery assets for AKS: the Helm chart and per-environment values. The pipeline
 infra/devops/
   charts/onboarding/     Helm chart: bff-customer, web-customer, ingress, optional Key Vault + migration
   values/                non-secret, per-environment values: values-internal-dev.yaml (Bounteous internal
-                         dev cluster, used first); add values-dev.yaml, values-qa.yaml, values-prod.yaml
-                         as those environments are created
+                         dev cluster, used first); values-dev.yaml (client dev), values-qa.yaml and
+                         values-prod.yaml are SKELETONS (see below)
   docs/                  pipeline template reference
 ```
 
@@ -25,6 +25,14 @@ infra/devops/
   `local|development|dev`, if the registry or tag is missing, if `ENVIRONMENT` is set by hand, or if Key Vault or
   migration settings are incomplete. The `helm-lint` pipeline step proves they still fail closed.
 - Keep `bffCustomer.replicas` at 1: onboarding sessions live in memory and the rate limiter is per replica.
+
+## Skeleton environments
+
+`values-dev.yaml` (client dev), `values-qa.yaml` and `values-prod.yaml` hold the intended shape (real auth, TLS, Key
+Vault secrets, migration job) with `REPLACE-ME` markers where real values are unknown: hostnames, Key Vault name,
+tenant ID and workload identity client ID. The chart **refuses to render** while any marker remains, so a skeleton
+cannot be deployed by accident. Fill them in when each environment exists; the `helm-lint` step keeps checking them
+(it passes `global.allowPlaceholders=true` only for linting, and asserts they are refused without it).
 
 ## Render and lint locally (no cluster needed)
 

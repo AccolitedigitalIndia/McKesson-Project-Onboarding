@@ -138,7 +138,7 @@ definitions:
             tar -xzf "helm-${HELM_VERSION}-linux-amd64.tar.gz"
             export PATH="$PWD/linux-amd64:$PATH"
             CHART=infra/devops/charts/onboarding
-            BASE="--set global.registry=registry.example.io --set global.imageTag=lint0000"
+            BASE="--set global.registry=registry.example.io --set global.imageTag=lint0000 --set global.allowPlaceholders=true"
             for f in infra/devops/values/values-*.yaml; do
               echo "==> lint + render with $f"
               helm lint "$CHART" -f "$f" $BASE
@@ -155,6 +155,14 @@ definitions:
             expect_fail -f "$F" $BASE --set global.environment=qa --set bffCustomer.config.MOCK_AUTH=false --set bffCustomer.config.DEMO_MODE=true
             expect_fail -f "$F" --set global.imageTag=lint0000
             expect_fail -f "$F" --set global.registry=registry.example.io
+            # Skeleton environment files (still containing REPLACE-ME) must be refused without
+            # the lint-only allowance, and a prod file must never accept mock auth.
+            for f in infra/devops/values/values-*.yaml; do
+              if grep -q "REPLACE-ME" "$f"; then
+                expect_fail -f "$f" --set global.registry=registry.example.io --set global.imageTag=lint0000
+              fi
+            done
+            expect_fail -f infra/devops/values/values-prod.yaml $BASE --set bffCustomer.config.MOCK_AUTH=true
             echo "Guard rails OK."
 
     # ---- Deployment templates (run on the self-hosted runner) -------------------
