@@ -317,56 +317,58 @@ definitions:
             helm history "$RELEASE" --namespace "$NAMESPACE" --max 3
 
 pipelines:
-  # Every pull request: branch rules, then all checks in parallel.
-  pull-requests:
-    "**":
-      - step: *validate-branch
-      - parallel:
-          - step: *lint-typecheck
-          - step: *build
-          - step: *pre-commit
-          - step: *test
-          - step: *helm-lint
-
-  # develop and main run the checks only for now. Deployment to QA (develop) and prod
-  # (main, manual approval) is enabled once those environments exist; the blocks below
-  # show the intended shape. Do not uncomment before the Bitbucket Deployments,
-  # variables, runners and branch restrictions are in place.
-  branches:
-    develop:
-      - parallel:
-          - step: *lint-typecheck
-          - step: *build
-          - step: *test
-          - step: *helm-lint
-      # - step:
-      #     <<: *build-push
-      #     name: Build, scan and push images (qa)
-      #     deployment: staging
-      #     runs-on: [self.hosted, linux.shell, mckesson-nonprod]
-      # - step:
-      #     <<: *deploy-and-verify
-      #     name: Deploy to mckesson-onboarding-qa
-      #     deployment: staging
-      #     runs-on: [self.hosted, linux.shell, mckesson-nonprod]
-
-    main:
-      - parallel:
-          - step: *lint-typecheck
-          - step: *build
-          - step: *test
-          - step: *helm-lint
-      # - step:
-      #     <<: *build-push
-      #     name: Build, scan and push images (prod)
-      #     deployment: production
-      #     trigger: manual
-      #     runs-on: [self.hosted, linux.shell, mckesson-prod]
-      # - step:
-      #     <<: *deploy-and-verify
-      #     name: Deploy to mckesson-onboarding-prod
-      #     deployment: production
-      #     runs-on: [self.hosted, linux.shell, mckesson-prod]
+  # DISABLED FOR NOW: the automatic triggers below (pull requests, develop, main) are commented out so only
+  # the manual custom pipelines run. Re-enable by uncommenting this block.
+  # # Every pull request: branch rules, then all checks in parallel.
+  # pull-requests:
+  #   "**":
+  #     - step: *validate-branch
+  #     - parallel:
+  #         - step: *lint-typecheck
+  #         - step: *build
+  #         - step: *pre-commit
+  #         - step: *test
+  #         - step: *helm-lint
+  #
+  # # develop and main run the checks only for now. Deployment to QA (develop) and prod
+  # # (main, manual approval) is enabled once those environments exist; the blocks below
+  # # show the intended shape. Do not uncomment before the Bitbucket Deployments,
+  # # variables, runners and branch restrictions are in place.
+  # branches:
+  #   develop:
+  #     - parallel:
+  #         - step: *lint-typecheck
+  #         - step: *build
+  #         - step: *test
+  #         - step: *helm-lint
+  # # - step:
+  # #     <<: *build-push
+  # #     name: Build, scan and push images (qa)
+  # #     deployment: staging
+  # #     runs-on: [self.hosted, linux.shell, mckesson.nonprod]
+  # # - step:
+  # #     <<: *deploy-and-verify
+  # #     name: Deploy to mckesson-onboarding-qa
+  # #     deployment: staging
+  # #     runs-on: [self.hosted, linux.shell, mckesson.nonprod]
+  #
+  #   main:
+  #     - parallel:
+  #         - step: *lint-typecheck
+  #         - step: *build
+  #         - step: *test
+  #         - step: *helm-lint
+  # # - step:
+  # #     <<: *build-push
+  # #     name: Build, scan and push images (prod)
+  # #     deployment: production
+  # #     trigger: manual
+  # #     runs-on: [self.hosted, linux.shell, mckesson.prod]
+  # # - step:
+  # #     <<: *deploy-and-verify
+  # #     name: Deploy to mckesson-onboarding-prod
+  # #     deployment: production
+  # #     runs-on: [self.hosted, linux.shell, mckesson.prod]
 
   custom:
     # Manual: deploy any branch to dev (AKS). Pick the branch in Pipelines > Run pipeline.
@@ -375,18 +377,18 @@ pipelines:
           <<: *build-push
           name: Build, scan and push images (dev)
           deployment: test
-          runs-on: [self.hosted, linux.shell, mckesson-nonprod]
+          runs-on: [self.hosted, linux.shell, mckesson.nonprod]
       - step:
           <<: *helm-dry-run
           name: Helm dry run against mckesson-onboarding-dev
           deployment: test
-          runs-on: [self.hosted, linux.shell, mckesson-nonprod]
+          runs-on: [self.hosted, linux.shell, mckesson.nonprod]
       # Enable the real deploy only after the dry run is proven: replace the step above with
       # - step:
       #     <<: *deploy-and-verify
       #     name: Deploy to mckesson-onboarding-dev
       #     deployment: test
-      #     runs-on: [self.hosted, linux.shell, mckesson-nonprod]
+      #     runs-on: [self.hosted, linux.shell, mckesson.nonprod]
 
     # Retained from the previous pipeline; the schedule is configured in the Bitbucket UI.
     supabase-keepalive:
