@@ -19,21 +19,10 @@ from app.data import customer_repo
 from app.data.customer_repo import CustomerLink
 from app.db.engine import is_db_enabled
 from app.logging import get_logger
+from auth_core.oidc import internal_groups, is_internal  # noqa: F401 (re-exported)
 from fastapi import HTTPException
 
 logger = get_logger(__name__)
-
-_DEFAULT_INTERNAL_GROUPS = "onboarding:admin"
-
-
-def internal_groups() -> set[str]:
-    raw = os.getenv("INTERNAL_GROUPS", _DEFAULT_INTERNAL_GROUPS)
-    return {g.strip() for g in raw.split(",") if g.strip()}
-
-
-def is_internal(user: AuthContext) -> bool:
-    return bool(internal_groups() & set(user.groups))
-
 
 def enforcement_enabled() -> bool:
     return is_db_enabled() and not is_demo_mode()

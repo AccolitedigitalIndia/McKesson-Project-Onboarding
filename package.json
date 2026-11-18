@@ -9,7 +9,7 @@
     "dev": "turbo run dev",
     "build": "turbo run build",
     "lint": "turbo run lint",
-    "lint:python": "ruff check apps/bff-customer apps/bff-internal packages/python/schemas packages/python/rule-schema services/example-service services/onboard-rules services/onboard-decision-service services/fact-catalog-service",
+    "lint:python": "ruff check apps/bff-customer apps/bff-internal packages/python/auth-core packages/python/schemas packages/python/rule-schema services/example-service services/onboard-rules services/onboard-decision-service services/fact-catalog-service",
     "lint:all": "pnpm lint && pnpm lint:python",
     "typecheck": "turbo run typecheck",
     "typecheck:python": "mypy apps/bff-customer/src packages/python/schemas/src --explicit-package-bases",

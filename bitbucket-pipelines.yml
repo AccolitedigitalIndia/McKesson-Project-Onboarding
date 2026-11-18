@@ -52,15 +52,19 @@ definitions:
           - pnpm turbo run lint typecheck
           - pip install poetry ruff
           - (cd apps/bff-customer && poetry install --no-interaction)
+          - (cd apps/bff-internal && poetry install --no-interaction)
+          - (cd packages/python/auth-core && poetry install --no-interaction)
           - (cd packages/python/schemas && poetry install --no-interaction)
           - (cd packages/python/rule-schema && poetry install --no-interaction)
           - (cd services/example-service && poetry install --no-interaction)
           - (cd services/onboard-rules && poetry install --no-interaction)
           - (cd services/onboard-decision-service && poetry install --no-interaction)
           - (cd services/fact-catalog-service && poetry install --no-interaction)
-          - ruff check apps/bff-customer packages/python/schemas packages/python/rule-schema services/example-service services/onboard-rules services/onboard-decision-service services/fact-catalog-service
+          - ruff check apps/bff-customer apps/bff-internal packages/python/auth-core packages/python/schemas packages/python/rule-schema services/example-service services/onboard-rules services/onboard-decision-service services/fact-catalog-service
           - ruff format --check packages/python/rule-schema services/example-service services/onboard-rules services/onboard-decision-service services/fact-catalog-service
           - (cd apps/bff-customer && poetry run mypy src --ignore-missing-imports --explicit-package-bases)
+          - (cd apps/bff-internal && poetry run mypy src --ignore-missing-imports --explicit-package-bases)
+          - (cd packages/python/auth-core && poetry run mypy src --ignore-missing-imports --explicit-package-bases)
           - (cd packages/python/schemas && poetry run mypy src --ignore-missing-imports --explicit-package-bases)
           # Strict config lives in packages/python/rule-schema/pyproject.toml.
           - (cd packages/python/rule-schema && poetry run mypy src tests)
@@ -105,6 +109,7 @@ definitions:
           - pnpm install --frozen-lockfile
           - pip install poetry
           - (cd apps/bff-customer && poetry install --no-interaction)
+          - (cd apps/bff-internal && poetry install --no-interaction)
           - (cd packages/python/rule-schema && poetry install --no-interaction)
           - (cd services/example-service && poetry install --no-interaction)
           - (cd services/onboard-rules && poetry install --no-interaction)

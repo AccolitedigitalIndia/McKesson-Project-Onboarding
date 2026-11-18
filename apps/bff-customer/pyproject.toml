@@ -35,7 +35,7 @@ httpx = ">=0.28"
 python-dotenv = ">=1.0"
 
 [tool.pytest.ini_options]
-pythonpath = ["src", "../../packages/python/schemas/src"]
+pythonpath = ["src", "../../packages/python/schemas/src", "../../packages/python/auth-core/src"]
 testpaths = ["tests"]
 asyncio_mode = "auto"
 # L1.5 evals are live-API tests (real Anthropic calls, ANTHROPIC_API_KEY required).
