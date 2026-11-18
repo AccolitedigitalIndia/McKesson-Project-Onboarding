@@ -17,10 +17,4 @@ export const WEB_ENV = {
   get authProvider() {
     return getEnv("VITE_AUTH_PROVIDER", "mock");
   },
-  get oktaIssuer() {
-    return getEnv("VITE_OKTA_ISSUER", "");
-  },
-  get oktaClientId() {
-    return getEnv("VITE_OKTA_CLIENT_ID", "");
-  },
 };

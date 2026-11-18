@@ -9,6 +9,14 @@ export default defineConfig({
   ],
   server: {
     port: 5173,
+    // Same-origin access to bff-customer so the HttpOnly session cookie works.
+    proxy: {
+      "/auth": "http://localhost:8000",
+      "/api": {
+        target: "http://localhost:8000",
+        rewrite: (path) => path.replace(/^\/api/, ""),
+      },
+    },
   },
   test: {
     environment: "jsdom",

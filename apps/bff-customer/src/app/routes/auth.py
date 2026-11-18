@@ -5,7 +5,7 @@ import time
 from typing import Any
 
 import jwt
-from app.auth import bearer_scheme, get_auth_context, is_development_env, is_mock_mode
+from app.auth import bearer_scheme, is_development_env, is_mock_mode, resolve_auth_context
 from app.limiter import limiter
 from fastapi import APIRouter, Body, Depends, HTTPException, Request, Response
 from fastapi.openapi.models import Example
@@ -142,7 +142,7 @@ async def whoami(request: Request) -> WhoAmIResponse:
     # the endpoint's existence.
     if not is_development_env():
         raise HTTPException(status_code=404)
-    auth = get_auth_context(request)
+    auth = await resolve_auth_context(request)
     return WhoAmIResponse(
         user_id=auth.user_id,
         email=auth.email,

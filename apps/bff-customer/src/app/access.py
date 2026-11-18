@@ -24,6 +24,7 @@ from fastapi import HTTPException
 
 logger = get_logger(__name__)
 
+
 def enforcement_enabled() -> bool:
     return is_db_enabled() and not is_demo_mode()
 
@@ -35,7 +36,8 @@ async def _email_from_userinfo(user: AuthContext) -> str | None:
     `email` scope entitles the same token to call `<issuer>/v1/userinfo`. Only
     used for the one-time invite claim, so it costs a call at first login only.
     """
-    issuer = os.getenv("OIDC_ISSUER", "").rstrip("/")
+    # OIDC_ISSUER is the Bearer path's issuer; OKTA_ISSUER is the cookie-session login's.
+    issuer = (os.getenv("OIDC_ISSUER") or os.getenv("OKTA_ISSUER") or "").rstrip("/")
     if not issuer or not user.access_token or is_mock_mode():
         return None
     try:
