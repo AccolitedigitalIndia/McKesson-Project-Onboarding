@@ -8,6 +8,11 @@ package-mode = false
 python = "^3.11"
 fastapi = {extras = ["standard"], version = ">=0.115"}
 uvicorn = {extras = ["standard"], version = ">=0.34"}
+pydantic = ">=2.10"
+email-validator = ">=2.0"
+sqlalchemy = {version = ">=2.0", extras = ["asyncio"]}
+asyncpg = ">=0.30"
+alembic = ">=1.14"
 
 [tool.poetry.group.dev.dependencies]
 ruff = ">=0.9"
@@ -15,6 +20,8 @@ mypy = ">=1.14"
 pytest = ">=8.0"
 pytest-asyncio = ">=0.25"
 httpx = ">=0.28"
+python-dotenv = ">=1.0"
+aiosqlite = ">=0.20"
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]
