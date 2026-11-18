@@ -1,18 +1,18 @@
 import { WEB_ENV } from "@lasso/api-types";
 import { mockAuthProvider } from "./mock";
-import { oktaAuthProvider } from "./okta";
+import { bffAuthProvider } from "./bff";
 import type { AuthProvider } from "./provider";
 
+// "okta" means server-side login through bff-customer (HttpOnly session cookie).
 export const authProvider: AuthProvider =
-  WEB_ENV.authProvider === "okta" ? oktaAuthProvider : mockAuthProvider;
+  WEB_ENV.authProvider === "okta" ? bffAuthProvider : mockAuthProvider;
 
 // Called from App.tsx to block router mount until the active provider has
-// resolved any persisted session. Mock mode's session state is a synchronous
-// localStorage read, so it resolves immediately; Okta's resolve requires an
-// async read from its token manager.
+// resolved any persisted session. Mock mode reads localStorage synchronously;
+// the BFF provider asks /auth/me whether the session cookie is valid.
 export async function authInit(): Promise<void> {
   if (WEB_ENV.authProvider === "okta") {
-    await oktaAuthProvider.init();
+    await bffAuthProvider.init();
   }
 }
 

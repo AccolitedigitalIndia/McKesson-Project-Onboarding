@@ -54,13 +54,14 @@ export class ApiError extends Error {
 // ---------------------------------------------------------------------------
 
 async function apiFetch<T>(path: string, options: RequestInit = {}): Promise<T> {
+  // Cookie mode (server-side login): no token, the HttpOnly session cookie
+  // authenticates. Mock mode: a Bearer token is attached.
   const jwt = await authProvider.getToken();
-  if (!jwt) throw new ApiError(401, "No authentication token available");
 
   const isFormData = options.body instanceof FormData;
 
   const headers: HeadersInit = {
-    Authorization: `Bearer ${jwt}`,
+    ...(jwt ? { Authorization: `Bearer ${jwt}` } : {}),
     // Omit Content-Type for FormData — browser must set multipart boundary.
     ...(!isFormData ? { "Content-Type": "application/json" } : {}),
     ...options.headers,
@@ -68,6 +69,7 @@ async function apiFetch<T>(path: string, options: RequestInit = {}): Promise<T> 
 
   const response = await fetch(`${WEB_ENV.apiBaseUrl}${path}`, {
     ...options,
+    credentials: "include",
     headers,
   });
 

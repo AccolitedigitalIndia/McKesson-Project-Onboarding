@@ -1,37 +1,58 @@
-"""Request dependencies: settings, store, HTTP client, session and CSRF checks."""
+"""Request dependencies and helpers for the server-side session login."""
 
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Annotated
 
 import httpx
-from app.config import Settings
-from app.logging import get_logger
-from app.oidc import TokenError, refresh_tokens
-from app.sessions import Session, SessionStore, now
 from fastapi import Depends, HTTPException, Request
+
+from auth_core.log import get_logger
+from auth_core.oidc import AuthContext
+from auth_core.session_login.oidc_client import TokenError, refresh_tokens
+from auth_core.session_login.sessions import Session, SessionStore, now
+from auth_core.session_login.settings import Settings
 
 logger = get_logger(__name__)
 
 _UNSAFE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 
 
+@dataclass
+class SessionLoginState:
+    """What `install_session_login` keeps on `app.state.session_login`."""
+
+    settings: Settings | None
+    store: SessionStore
+    http_client_factory: Callable[[], httpx.AsyncClient]
+    default_cookie_name: str = "session"
+    # True: refuse to boot outside dev if login is not configured. False: no Okta
+    # variables at all just means cookie login is off (e.g. a Bearer-only deploy).
+    required: bool = True
+
+
+def get_state(request: Request) -> SessionLoginState:
+    state: SessionLoginState | None = getattr(request.app.state, "session_login", None)
+    if state is None:
+        raise HTTPException(status_code=503, detail="Authentication is not configured")
+    return state
+
+
 def get_settings(request: Request) -> Settings:
-    settings: Settings | None = request.app.state.settings
+    settings = get_state(request).settings
     if settings is None:
         raise HTTPException(status_code=503, detail="Authentication is not configured")
     return settings
 
 
 def get_store(request: Request) -> SessionStore:
-    store: SessionStore = request.app.state.store
-    return store
+    return get_state(request).store
 
 
 def get_client_factory(request: Request) -> Callable[[], httpx.AsyncClient]:
-    factory: Callable[[], httpx.AsyncClient] = request.app.state.http_client_factory
-    return factory
+    return get_state(request).http_client_factory
 
 
 SettingsDep = Annotated[Settings, Depends(get_settings)]
@@ -53,12 +74,16 @@ def _unauthorized() -> HTTPException:
     return HTTPException(status_code=401, detail="Not authenticated")
 
 
-async def current_session(
+async def resolve_session(
     request: Request,
-    settings: SettingsDep,
-    store: StoreDep,
-    client_factory: ClientFactoryDep,
+    settings: Settings,
+    store: SessionStore,
+    client_factory: Callable[[], httpx.AsyncClient],
 ) -> Session:
+    """Look up the session behind the cookie, enforce timeouts, refresh when due.
+
+    Raises 401 if there is no valid session.
+    """
     session_id = request.cookies.get(settings.cookie_name)
     if not session_id:
         raise _unauthorized()
@@ -101,4 +126,38 @@ async def current_session(
     return session
 
 
+async def current_session(
+    request: Request,
+    settings: SettingsDep,
+    store: StoreDep,
+    client_factory: ClientFactoryDep,
+) -> Session:
+    return await resolve_session(request, settings, store, client_factory)
+
+
 CurrentSession = Annotated[Session, Depends(current_session)]
+
+
+async def optional_session(request: Request) -> Session | None:
+    """The session for this request, or None if cookie login is off or no cookie is sent.
+
+    Raises 401 only when a cookie is sent but its session is invalid or expired.
+    Lets a BFF that also accepts Bearer tokens try the cookie first.
+    """
+    state: SessionLoginState | None = getattr(request.app.state, "session_login", None)
+    if state is None or state.settings is None:
+        return None
+    if not request.cookies.get(state.settings.cookie_name):
+        return None
+    return await resolve_session(request, state.settings, state.store, state.http_client_factory)
+
+
+def auth_context_from_session(session: Session) -> AuthContext:
+    return AuthContext(
+        user_id=session.sub,
+        org_id=session.org_id,
+        email=session.email,
+        groups=list(session.groups),
+        access_token=session.access_token,
+        idp_user_id=session.idp_user_id,
+    )

@@ -35,6 +35,10 @@ class Session:
     last_seen_at: float
     # Reserved for DPoP: the per-session proof key (JWK) once DPoP is enabled.
     dpop_key: dict[str, object] | None = field(default=None, repr=False)
+    org_id: str = ""
+    # Okta's permanent user id (`uid`), when the ID token carries it.
+    idp_user_id: str = ""
+    name: str = ""
 
 
 @dataclass

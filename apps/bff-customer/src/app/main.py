@@ -23,6 +23,7 @@ from app.routes.onboarding import router as onboarding_router
 from app.routes.requirements import router as requirements_router
 from app.routes.validation import router as validation_router
 from app.workflow.demo_seed import seed_if_enabled
+from auth_core.session_login import build_auth_router, init_session_login, install_session_login
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.openapi.utils import get_openapi
@@ -61,6 +62,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     if is_mock_mode():
         log.warning("MOCK AUTH ENABLED — this build does NOT verify tokens against Okta")
     seed_if_enabled()
+    # Server-side Okta login (cookie session). A no-op when no OKTA_* variables are
+    # set, so Bearer-only deployments (mock mode, the Supabase bridge) are unaffected.
+    await init_session_login(app)
     yield
     await dispose_engine()
     log.info("shutdown")
@@ -107,8 +111,11 @@ def create_app() -> FastAPI:
         allow_headers=["Content-Type", "Authorization", "X-Request-ID"],
     )
 
+    install_session_login(app, default_cookie_name="bff_customer_session", required=False)
+
     app.include_router(health_router)
     app.include_router(auth_router)
+    app.include_router(build_auth_router(login_event="customer_login"))
     app.include_router(customer_router)
     app.include_router(me_router)
     app.include_router(validation_router)

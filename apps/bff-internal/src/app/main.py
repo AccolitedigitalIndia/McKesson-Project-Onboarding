@@ -4,19 +4,17 @@ from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 
 import httpx
-from app.config import ConfigError, Settings, load_settings, resolve_endpoints
-from app.logging import configure_logging, get_logger
-from app.routes import auth as auth_routes
-from app.sessions import InMemorySessionStore, SessionStore
-from auth_core.oidc import is_development_env
+from app.logging import configure_logging
+from auth_core.session_login import (
+    SessionStore,
+    Settings,
+    build_auth_router,
+    init_session_login,
+    install_session_login,
+)
 from fastapi import FastAPI
 
 configure_logging()
-logger = get_logger(__name__)
-
-
-def _default_client_factory() -> httpx.AsyncClient:
-    return httpx.AsyncClient(timeout=10.0)
 
 
 def create_app(
@@ -26,27 +24,21 @@ def create_app(
 ) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        if app.state.settings is None:
-            try:
-                app.state.settings = load_settings()
-            except ConfigError as e:
-                # Outside local dev a half-configured login must stop the boot,
-                # not silently serve a broken auth surface.
-                if not is_development_env():
-                    raise
-                logger.warning("auth_not_configured", error=str(e))
-        if app.state.settings is not None:
-            # Read Okta's endpoints from its discovery document (env overrides win).
-            # Outside dev this refuses to boot if they cannot be resolved.
-            async with app.state.http_client_factory() as client:
-                app.state.settings = await resolve_endpoints(client, app.state.settings)
+        await init_session_login(app)
         yield
 
     app = FastAPI(title="Internal API", version="0.1.0", lifespan=lifespan)
-    app.state.settings = settings
-    app.state.store = store or InMemorySessionStore()
-    app.state.http_client_factory = http_client_factory or _default_client_factory
-    app.include_router(auth_routes.router)
+    # Staff login: the shared server-side Okta flow. required=True means it refuses
+    # to boot outside local dev if the Okta settings are missing or wrong.
+    install_session_login(
+        app,
+        default_cookie_name="bff_internal_session",
+        required=True,
+        settings=settings,
+        store=store,
+        http_client_factory=http_client_factory,
+    )
+    app.include_router(build_auth_router(login_event="staff_login"))
 
     @app.get("/health")
     async def health() -> dict[str, str]:

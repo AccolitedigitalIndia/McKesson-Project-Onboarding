@@ -13,7 +13,8 @@ from dataclasses import dataclass, field
 from urllib.parse import urlencode
 
 import httpx
-from app.config import Settings
+
+from auth_core.session_login.settings import Settings
 
 
 class TokenError(RuntimeError):

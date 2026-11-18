@@ -1,4 +1,4 @@
-"""Environment-driven settings for the Okta (workforce) login."""
+"""Environment-driven settings for the server-side Okta login (shared by the BFFs)."""
 
 from __future__ import annotations
 
@@ -7,13 +7,13 @@ from dataclasses import dataclass, field, replace
 from typing import Any
 
 import httpx
-from app.logging import get_logger
+
+from auth_core.log import get_logger
 from auth_core.oidc import is_development_env
 
 logger = get_logger(__name__)
 
 DEFAULT_SCOPES = "openid profile email offline_access"
-DEFAULT_COOKIE_NAME = "bff_internal_session"
 
 
 class ConfigError(RuntimeError):
@@ -38,7 +38,7 @@ class Settings:
     revoke_url: str = ""
     jwks_url: str = ""
     scopes: str = DEFAULT_SCOPES
-    cookie_name: str = DEFAULT_COOKIE_NAME
+    cookie_name: str = "session"
     # Where the browser lands after a successful login, relative to web_origin.
     post_login_path: str = "/"
     # Refresh the access token this long before it expires.
@@ -53,7 +53,12 @@ class Settings:
 _REQUIRED = ("OKTA_ISSUER", "OKTA_CLIENT_ID", "OKTA_CLIENT_SECRET", "OKTA_REDIRECT_URI")
 
 
-def load_settings() -> Settings:
+def okta_env_present() -> bool:
+    """True if any of the required Okta variables is set (even if others are missing)."""
+    return any(os.getenv(name) for name in _REQUIRED)
+
+
+def load_settings(default_cookie_name: str = "session") -> Settings:
     missing = [name for name in _REQUIRED if not os.getenv(name)]
     if missing:
         raise ConfigError(f"Missing required environment variables: {', '.join(missing)}")
@@ -86,7 +91,7 @@ def load_settings() -> Settings:
         revoke_url=os.getenv("OKTA_REVOKE_URL", ""),
         jwks_url=os.getenv("OKTA_JWKS_URL", ""),
         scopes=os.getenv("OKTA_SCOPES") or DEFAULT_SCOPES,
-        cookie_name=os.getenv("SESSION_COOKIE_NAME") or DEFAULT_COOKIE_NAME,
+        cookie_name=os.getenv("SESSION_COOKIE_NAME") or default_cookie_name,
         post_login_path=os.getenv("POST_LOGIN_PATH") or "/",
         refresh_skew_seconds=int(os.getenv("SESSION_REFRESH_SKEW_SECONDS", "60")),
     )

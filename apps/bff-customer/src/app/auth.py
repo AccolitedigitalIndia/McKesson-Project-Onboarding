@@ -13,6 +13,12 @@ from auth_core.oidc import (
     jwks_clients,
     verify_oidc_token,
 )
+from auth_core.session_login import (
+    auth_context_from_session,
+    optional_session,
+    require_same_origin,
+)
+from auth_core.session_login.deps import get_settings as get_session_settings
 from fastapi import Depends, HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from jwt.exceptions import InvalidTokenError, PyJWKClientError
@@ -120,15 +126,42 @@ bearer_scheme = HTTPBearer(
 )
 
 
-def _authed_user(
+async def resolve_auth_context(request: Request) -> AuthContext:
+    """Who is calling: the server-side session cookie first, then Authorization: Bearer.
+
+    The cookie is the normal path for the customer web app (the backend did the
+    Okta handshake). Bearer stays for mock mode, tests, Swagger and the deployed
+    Supabase bridge. If both are sent, the cookie wins.
+    """
+    session_error: HTTPException | None = None
+    try:
+        session = await optional_session(request)
+    except HTTPException as e:
+        # A cookie was sent but its session is gone/expired: fall back to Bearer if
+        # there is one, otherwise report that the session is invalid.
+        session, session_error = None, e
+
+    if session is not None:
+        # Cookies are sent automatically by browsers, so state-changing requests
+        # need the Origin check (Bearer requests are not exposed to CSRF).
+        require_same_origin(request, get_session_settings(request))
+        return auth_context_from_session(session)
+
+    if session_error is not None and not request.headers.get("Authorization", "").startswith(
+        "Bearer "
+    ):
+        raise session_error
+    return get_auth_context(request)
+
+
+async def _authed_user(
     request: Request,
     _: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
 ) -> AuthContext:
-    # The HTTPBearer dep's only job here is the OpenAPI signal; credentials
-    # are still validated by get_auth_context reading request.headers
-    # directly, so all JWKS caching, mock-mode handling, and error shapes
-    # stay centralized there.
-    return get_auth_context(request)
+    # The HTTPBearer dep's only job here is the OpenAPI signal; the Bearer branch
+    # is still validated by get_auth_context reading request.headers directly, so
+    # all JWKS caching, mock-mode handling, and error shapes stay centralized there.
+    return await resolve_auth_context(request)
 
 
 # Convenience alias for authed route handlers:

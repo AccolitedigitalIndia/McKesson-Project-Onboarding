@@ -22,7 +22,8 @@ FROM python:3.11-slim AS runtime
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    PATH="/app/.venv/bin:$PATH" \n    PYTHONPATH="/app/shared-py-src"
+    PATH="/app/.venv/bin:$PATH" \
+    PYTHONPATH="/app/shared-py-src"
 
 RUN groupadd --system --gid 1001 lasso \
  && useradd --system --uid 1001 --gid lasso --home-dir /app --shell /usr/sbin/nologin lasso

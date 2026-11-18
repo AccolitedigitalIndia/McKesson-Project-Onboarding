@@ -8,6 +8,8 @@ package-mode = false
 python = "^3.11"
 pyjwt = {extras = ["crypto"], version = "^2.10"}
 structlog = ">=24.0"
+fastapi = ">=0.115"
+httpx = ">=0.28"
 
 [tool.poetry.group.dev.dependencies]
 ruff = ">=0.9"

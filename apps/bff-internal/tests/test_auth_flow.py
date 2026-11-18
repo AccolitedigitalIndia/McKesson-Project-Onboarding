@@ -18,10 +18,10 @@ from urllib.parse import parse_qs, urlparse
 import httpx
 import jwt
 import pytest
-from app.config import ConfigError, Settings, load_settings, resolve_endpoints
 from app.main import create_app
-from app.sessions import InMemorySessionStore
 from auth_core.oidc import jwks_clients
+from auth_core.session_login import InMemorySessionStore
+from auth_core.session_login.settings import ConfigError, Settings, load_settings, resolve_endpoints
 from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi.testclient import TestClient
 from jwt import PyJWKClient
@@ -60,6 +60,7 @@ def make_settings(**overrides: Any) -> Settings:
         "token_url": f"{ISSUER}/v1/token",
         "revoke_url": f"{ISSUER}/v1/revoke",
         "jwks_url": f"{ISSUER}/v1/keys",
+        "cookie_name": SESSION_COOKIE,
         "cookie_secure": False,
         "session_idle_seconds": 1800,
         "session_absolute_seconds": 28800,
@@ -86,6 +87,7 @@ class FakeOkta:
             "aud": CLIENT_ID,
             "sub": "00u-staff-1",
             "email": "staff@mckesson.test",
+            "name": "Staff User",
             "groups": ["Everyone", "onboarding:admin"],
             "nonce": self.nonce,
             "iat": now,
@@ -186,7 +188,7 @@ def test_full_login_sets_httponly_cookie_and_me_works(
         def warning(self, event: str, **kw: Any) -> None:
             logged.append((event, kw))
 
-    monkeypatch.setattr("app.routes.auth.logger", Spy())
+    monkeypatch.setattr("auth_core.session_login.router.logger", Spy())
 
     query = start_login(client, okta)
     resp = client.get("/auth/callback", params={"code": "abc", "state": query["state"]})
@@ -205,6 +207,7 @@ def test_full_login_sets_httponly_cookie_and_me_works(
     assert me.json() == {
         "sub": "00u-staff-1",
         "email": "staff@mckesson.test",
+        "name": "Staff User",
         "groups": ["Everyone", "onboarding:admin"],
     }
     assert (
@@ -233,7 +236,7 @@ def test_early_refresh_skew_refreshes_and_logs(
         def info(self, event: str, **kw: Any) -> None:
             logged.append((event, kw))
 
-    monkeypatch.setattr("app.deps.logger", Spy())
+    monkeypatch.setattr("auth_core.session_login.deps.logger", Spy())
     app = create_app(
         settings=make_settings(refresh_skew_seconds=3700),
         store=store,
@@ -397,7 +400,7 @@ def test_load_settings_defaults_and_production_cookie_guard(
     monkeypatch.setenv("OKTA_CLIENT_SECRET", "x")
     monkeypatch.setenv("OKTA_REDIRECT_URI", f"{WEB_ORIGIN}/auth/callback")
     monkeypatch.setenv("ENVIRONMENT", "local")
-    settings = load_settings()
+    settings = load_settings("bff_internal_session")
     assert settings.issuer == ISSUER
     assert settings.web_origin == WEB_ORIGIN
     # Endpoints stay empty here; they come from env overrides or Okta discovery.
@@ -423,7 +426,7 @@ def test_load_settings_reads_overrides_from_env(monkeypatch: pytest.MonkeyPatch)
     monkeypatch.setenv("OKTA_SCOPES", "openid email")
     monkeypatch.setenv("SESSION_COOKIE_NAME", "__Host-staff")
     monkeypatch.setenv("POST_LOGIN_PATH", "/command-center")
-    settings = load_settings()
+    settings = load_settings("bff_internal_session")
     assert settings.token_url == "https://gw.test/token"
     assert settings.scopes == "openid email"
     assert settings.cookie_name == "__Host-staff"
