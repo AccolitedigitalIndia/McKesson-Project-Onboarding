@@ -14,11 +14,6 @@ from fastapi import Depends, HTTPException, Request
 
 logger = get_logger(__name__)
 
-SESSION_COOKIE = "bff_internal_session"
-
-# Refresh a little before the access token actually expires.
-_REFRESH_SKEW_SECONDS = 60
-
 _UNSAFE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 
 
@@ -64,7 +59,7 @@ async def current_session(
     store: StoreDep,
     client_factory: ClientFactoryDep,
 ) -> Session:
-    session_id = request.cookies.get(SESSION_COOKIE)
+    session_id = request.cookies.get(settings.cookie_name)
     if not session_id:
         raise _unauthorized()
     session = store.get(session_id)
@@ -79,7 +74,7 @@ async def current_session(
         store.delete(session_id)
         raise _unauthorized()
 
-    if session.access_expires_at - t < _REFRESH_SKEW_SECONDS:
+    if session.access_expires_at - t < settings.refresh_skew_seconds:
         if not session.refresh_token:
             store.delete(session_id)
             raise _unauthorized()
@@ -90,9 +85,16 @@ async def current_session(
             logger.warning("session_refresh_failed", error=str(e))
             store.delete(session_id)
             raise _unauthorized() from e
+        rotated = tokens.refresh_token is not None and tokens.refresh_token != session.refresh_token
         session.access_token = tokens.access_token
         # Okta rotates refresh tokens: keep the new one, or the old if none was returned.
         session.refresh_token = tokens.refresh_token or session.refresh_token
+        logger.info(
+            "session_refreshed",
+            sub=session.sub,
+            expires_in=tokens.expires_in,
+            refresh_token_rotated=rotated,
+        )
         session.access_expires_at = t + tokens.expires_in
 
     session.last_seen_at = t

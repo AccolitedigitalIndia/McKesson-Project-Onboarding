@@ -6,7 +6,6 @@ import asyncio
 import secrets
 
 from app.deps import (
-    SESSION_COOKIE,
     ClientFactoryDep,
     CurrentSession,
     SettingsDep,
@@ -88,7 +87,13 @@ async def callback(
     ctx = auth_context_from_claims(claims)
     # Role/function mapping is owned elsewhere and deferred: for now just record
     # which groups Okta sent so the mapping can be built against real data.
-    logger.info("staff_login", sub=ctx.user_id, email=ctx.email, groups=ctx.groups)
+    logger.info(
+        "staff_login",
+        sub=ctx.user_id,
+        email=ctx.email,
+        groups=ctx.groups,
+        refresh_token_issued=tokens.refresh_token is not None,
+    )
 
     t = now()
     session_id = store.create(
@@ -103,9 +108,9 @@ async def callback(
             last_seen_at=t,
         )
     )
-    response = RedirectResponse(f"{settings.web_origin}/", status_code=302)
+    response = RedirectResponse(settings.post_login_url, status_code=302)
     response.set_cookie(
-        SESSION_COOKIE,
+        settings.cookie_name,
         session_id,
         max_age=settings.session_absolute_seconds,
         httponly=True,
@@ -123,7 +128,7 @@ async def logout(
     store: StoreDep,
     client_factory: ClientFactoryDep,
 ) -> Response:
-    session_id = request.cookies.get(SESSION_COOKIE)
+    session_id = request.cookies.get(settings.cookie_name)
     session = store.get(session_id) if session_id else None
     if session_id:
         store.delete(session_id)
@@ -135,7 +140,7 @@ async def logout(
                 )
             await revoke_token(client, settings, token=session.access_token, hint="access_token")
     response = Response(status_code=204)
-    response.delete_cookie(SESSION_COOKIE, path="/")
+    response.delete_cookie(settings.cookie_name, path="/")
     return response
 
 

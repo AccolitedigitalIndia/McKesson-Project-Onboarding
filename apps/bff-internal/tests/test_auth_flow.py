@@ -18,8 +18,7 @@ from urllib.parse import parse_qs, urlparse
 import httpx
 import jwt
 import pytest
-from app.config import ConfigError, Settings, load_settings
-from app.deps import SESSION_COOKIE
+from app.config import ConfigError, Settings, load_settings, resolve_endpoints
 from app.main import create_app
 from app.sessions import InMemorySessionStore
 from auth_core.oidc import jwks_clients
@@ -32,6 +31,7 @@ ISSUER = "https://workforce.okta.test/oauth2/default"
 CLIENT_ID = "0oa-internal"
 WEB_ORIGIN = "http://localhost:5174"
 KID = "kid-1"
+SESSION_COOKIE = "bff_internal_session"  # the default cookie name
 
 
 @pytest.fixture(scope="module")
@@ -56,6 +56,9 @@ def make_settings(**overrides: Any) -> Settings:
         "client_secret": "s3cret-value",
         "redirect_uri": f"{WEB_ORIGIN}/auth/callback",
         "web_origin": WEB_ORIGIN,
+        "authorize_url": f"{ISSUER}/v1/authorize",
+        "token_url": f"{ISSUER}/v1/token",
+        "revoke_url": f"{ISSUER}/v1/revoke",
         "jwks_url": f"{ISSUER}/v1/keys",
         "cookie_secure": False,
         "session_idle_seconds": 1800,
@@ -210,7 +213,43 @@ def test_full_login_sets_httponly_cookie_and_me_works(
             "sub": "00u-staff-1",
             "email": "staff@mckesson.test",
             "groups": ["Everyone", "onboarding:admin"],
+            "refresh_token_issued": True,
         },
+    ) in logged
+
+
+def test_early_refresh_skew_refreshes_and_logs(
+    okta: FakeOkta, store: InMemorySessionStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A skew larger than the token lifetime (3600s) refreshes on the first request.
+    # In real Okta a skew of ~3500 refreshes about 100s after login, which lets a
+    # refresh be tested without waiting an hour.
+    logged: list[tuple[str, dict[str, Any]]] = []
+
+    class Spy:
+        def warning(self, event: str, **kw: Any) -> None:
+            logged.append((event, kw))
+
+        def info(self, event: str, **kw: Any) -> None:
+            logged.append((event, kw))
+
+    monkeypatch.setattr("app.deps.logger", Spy())
+    app = create_app(
+        settings=make_settings(refresh_skew_seconds=3700),
+        store=store,
+        http_client_factory=okta.factory(),
+    )
+    early = TestClient(app, follow_redirects=False)
+    sign_in(early, okta)
+
+    assert early.get("/auth/me").status_code == 200
+
+    path, form = okta.requests[-1]
+    assert path.endswith("/v1/token")
+    assert form["grant_type"] == "refresh_token"
+    assert (
+        "session_refreshed",
+        {"sub": "00u-staff-1", "expires_in": 3600, "refresh_token_rotated": True},
     ) in logged
 
 
@@ -361,10 +400,142 @@ def test_load_settings_defaults_and_production_cookie_guard(
     settings = load_settings()
     assert settings.issuer == ISSUER
     assert settings.web_origin == WEB_ORIGIN
-    assert settings.jwks_url == f"{ISSUER}/v1/keys"
+    # Endpoints stay empty here; they come from env overrides or Okta discovery.
+    assert (settings.authorize_url, settings.token_url, settings.jwks_url) == ("", "", "")
+    assert settings.scopes == "openid profile email offline_access"
+    assert settings.cookie_name == "bff_internal_session"
+    assert settings.post_login_url == f"{WEB_ORIGIN}/"
     assert settings.cookie_secure is False
 
     monkeypatch.setenv("ENVIRONMENT", "production")
     monkeypatch.setenv("COOKIE_SECURE", "false")
     with pytest.raises(ConfigError):
         load_settings()
+
+
+def test_load_settings_reads_overrides_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("OKTA_ISSUER", ISSUER)
+    monkeypatch.setenv("OKTA_CLIENT_ID", CLIENT_ID)
+    monkeypatch.setenv("OKTA_CLIENT_SECRET", "x")
+    monkeypatch.setenv("OKTA_REDIRECT_URI", f"{WEB_ORIGIN}/auth/callback")
+    monkeypatch.setenv("ENVIRONMENT", "local")
+    monkeypatch.setenv("OKTA_TOKEN_URL", "https://gw.test/token")
+    monkeypatch.setenv("OKTA_SCOPES", "openid email")
+    monkeypatch.setenv("SESSION_COOKIE_NAME", "__Host-staff")
+    monkeypatch.setenv("POST_LOGIN_PATH", "/command-center")
+    settings = load_settings()
+    assert settings.token_url == "https://gw.test/token"
+    assert settings.scopes == "openid email"
+    assert settings.cookie_name == "__Host-staff"
+    assert settings.post_login_url == f"{WEB_ORIGIN}/command-center"
+
+
+def _discovery_client(
+    handler: Callable[[httpx.Request], httpx.Response],
+) -> httpx.AsyncClient:
+    return httpx.AsyncClient(transport=httpx.MockTransport(handler))
+
+
+# The org authorization server keeps its endpoints under /oauth2/v1/, not <issuer>/v1/.
+ORG_ISSUER = "https://workforce.okta.test"
+ORG_DOC = {
+    "issuer": ORG_ISSUER,
+    "authorization_endpoint": f"{ORG_ISSUER}/oauth2/v1/authorize",
+    "token_endpoint": f"{ORG_ISSUER}/oauth2/v1/token",
+    "revocation_endpoint": f"{ORG_ISSUER}/oauth2/v1/revoke",
+    "jwks_uri": f"{ORG_ISSUER}/oauth2/v1/keys",
+}
+
+
+def _bare_settings(**overrides: Any) -> Settings:
+    base = make_settings(
+        issuer=ORG_ISSUER, authorize_url="", token_url="", revoke_url="", jwks_url=""
+    )
+    return Settings(**{**base.__dict__, **overrides})
+
+
+async def test_discovery_fills_endpoints_for_a_different_layout() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/.well-known/openid-configuration"
+        return httpx.Response(200, json=ORG_DOC)
+
+    async with _discovery_client(handler) as client:
+        resolved = await resolve_endpoints(client, _bare_settings())
+
+    assert resolved.authorize_url == f"{ORG_ISSUER}/oauth2/v1/authorize"
+    assert resolved.token_url == f"{ORG_ISSUER}/oauth2/v1/token"
+    assert resolved.revoke_url == f"{ORG_ISSUER}/oauth2/v1/revoke"
+    assert resolved.jwks_url == f"{ORG_ISSUER}/oauth2/v1/keys"
+
+
+async def test_env_override_wins_over_discovery() -> None:
+    def handler(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=ORG_DOC)
+
+    async with _discovery_client(handler) as client:
+        resolved = await resolve_endpoints(
+            client, _bare_settings(token_url="https://gateway.test/token")
+        )
+
+    assert resolved.token_url == "https://gateway.test/token"
+    assert resolved.authorize_url == f"{ORG_ISSUER}/oauth2/v1/authorize"
+
+
+async def test_no_discovery_call_when_every_endpoint_is_set() -> None:
+    def handler(_: httpx.Request) -> httpx.Response:
+        raise AssertionError("discovery must not be called")
+
+    async with _discovery_client(handler) as client:
+        settings = make_settings()
+        assert await resolve_endpoints(client, settings) is settings
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        httpx.Response(404),
+        httpx.Response(200, json={**ORG_DOC, "issuer": "https://someone-else.test"}),
+        httpx.Response(200, json={"issuer": ORG_ISSUER}),
+    ],
+    ids=["http-error", "issuer-mismatch", "missing-endpoints"],
+)
+async def test_failed_discovery_refuses_to_start_outside_dev(
+    response: httpx.Response, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    async with _discovery_client(lambda _: response) as client:
+        with pytest.raises(ConfigError):
+            await resolve_endpoints(client, _bare_settings())
+
+
+async def test_failed_discovery_falls_back_to_default_layout_in_dev(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("ENVIRONMENT", "local")
+    async with _discovery_client(lambda _: httpx.Response(404)) as client:
+        resolved = await resolve_endpoints(client, _bare_settings())
+    assert resolved.token_url == f"{ORG_ISSUER}/v1/token"
+    assert resolved.jwks_url == f"{ORG_ISSUER}/v1/keys"
+
+
+def test_custom_scopes_cookie_name_and_landing_are_honored(okta: FakeOkta) -> None:
+    app = create_app(
+        settings=make_settings(
+            scopes="openid email",
+            cookie_name="__Host-staff",
+            post_login_path="/command-center",
+        ),
+        store=InMemorySessionStore(),
+        http_client_factory=okta.factory(),
+    )
+    custom = TestClient(app, follow_redirects=False)
+
+    query = start_login(custom, okta)
+    assert query["scope"] == "openid email"
+    resp = custom.get("/auth/callback", params={"code": "abc", "state": query["state"]})
+
+    assert resp.headers["location"] == f"{WEB_ORIGIN}/command-center"
+    assert "__Host-staff=" in resp.headers["set-cookie"]
+    assert custom.get("/auth/me").status_code == 200
+    custom.post("/auth/logout", headers={"Origin": WEB_ORIGIN})
+    assert custom.get("/auth/me").status_code == 401
