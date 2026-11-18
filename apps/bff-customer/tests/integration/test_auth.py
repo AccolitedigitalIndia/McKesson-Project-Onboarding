@@ -37,6 +37,10 @@ def _production_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("OIDC_JWKS_URL", _JWKS_URL)
     monkeypatch.setenv("OIDC_ISSUER", _ISSUER)
     monkeypatch.setenv("OIDC_AUDIENCE", _AUDIENCE)
+    # tests/evals/conftest.py loads the developer's real .env at collection, so an
+    # OIDC_CLIENT_ID set there would leak in and fail tokens that carry no cid.
+    # Tests that exercise the cid check set it themselves.
+    monkeypatch.delenv("OIDC_CLIENT_ID", raising=False)
 
 
 @pytest.fixture(autouse=True)
