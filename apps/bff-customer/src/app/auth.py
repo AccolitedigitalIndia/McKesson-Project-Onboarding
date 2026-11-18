@@ -62,9 +62,16 @@ def _verify_oidc_token(token: str) -> dict[str, object]:
     # so we skip the audience check when OIDC_AUDIENCE is not configured.
     # Supabase, Auth0, and Okta all include aud — set it for those.
     audience = os.getenv("OIDC_AUDIENCE")
+    # Client id (Okta's `cid` claim) pins the token to this app's own OAuth
+    # client. Set it whenever other apps share this authorization server: their
+    # access tokens carry the same `aud`, so only `cid` tells them apart.
+    # Optional because Supabase/WorkOS tokens have no `cid`.
+    client_id = os.getenv("OIDC_CLIENT_ID") or None
     if not (jwks_url and issuer):
         raise HTTPException(status_code=500, detail="Server misconfiguration")
-    return verify_oidc_token(token, jwks_url=jwks_url, issuer=issuer, audience=audience)
+    return verify_oidc_token(
+        token, jwks_url=jwks_url, issuer=issuer, audience=audience, client_id=client_id
+    )
 
 
 def get_auth_context(request: Request) -> AuthContext:
