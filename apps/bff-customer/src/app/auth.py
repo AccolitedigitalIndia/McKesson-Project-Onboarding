@@ -3,54 +3,26 @@ from __future__ import annotations
 import base64
 import json
 import os
-from dataclasses import dataclass, field
 from typing import Annotated
 
-import jwt
 from app.logging import get_logger
+from auth_core.oidc import (
+    AuthContext,
+    auth_context_from_claims,
+    is_development_env,
+    jwks_clients,
+    verify_oidc_token,
+)
 from fastapi import Depends, HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from jwt import PyJWKClient
 from jwt.exceptions import InvalidTokenError, PyJWKClientError
+
+__all__ = ["AuthContext", "is_development_env"]  # re-exported for existing importers
 
 logger = get_logger(__name__)
 
-# Algorithms accepted for OIDC tokens. RS256 is the OIDC baseline; ES256 is
-# preferred by newer IdPs (Supabase's default, WorkOS supports it) and has
-# shorter signatures. HS256 is intentionally excluded — JWKS distributes
-# public keys, so symmetric algorithms have no place here.
-_OIDC_ALGORITHMS = ["RS256", "ES256"]
-
-# PyJWKClient caches keys internally (5min lifespan by default); we cache the
-# client itself per URL to reuse those internal caches across requests.
-_jwks_clients: dict[str, PyJWKClient] = {}
-
-
-@dataclass
-class AuthContext:
-    user_id: str
-    org_id: str
-    email: str
-    groups: list[str]
-    # Raw bearer token, kept so /userinfo can be called when the access token
-    # carries no email claim. repr=False: must never reach logs.
-    access_token: str = field(default="", repr=False)
-    # Okta's permanent user id (the `uid` claim, e.g. 00u1abc...). On Okta custom
-    # authorization servers the access token's `sub` is the login name (an email)
-    # that can change, so customer links are bound to this instead. Empty for
-    # IdPs/mock tokens that don't send it.
-    idp_user_id: str = ""
-
-    @property
-    def link_key(self) -> str:
-        """Stable identity used to bind a user to a customer."""
-        return self.idp_user_id or self.user_id
-
-
-def is_development_env() -> bool:
-    # SECURITY: default to "production" so a missing ENVIRONMENT var cannot
-    # silently activate dev-only behavior. Devs must set ENVIRONMENT explicitly.
-    return os.getenv("ENVIRONMENT", "production").lower() in ("local", "development", "dev")
+# Shared with auth_core so tests (and any other caller) clear one cache.
+_jwks_clients = jwks_clients
 
 
 def is_mock_mode() -> bool:
@@ -92,22 +64,7 @@ def _verify_oidc_token(token: str) -> dict[str, object]:
     audience = os.getenv("OIDC_AUDIENCE")
     if not (jwks_url and issuer):
         raise HTTPException(status_code=500, detail="Server misconfiguration")
-
-    client = _jwks_clients.get(jwks_url)
-    if client is None:
-        client = PyJWKClient(jwks_url)
-        _jwks_clients[jwks_url] = client
-
-    signing_key = client.get_signing_key_from_jwt(token)
-    decode_kwargs: dict[str, object] = {
-        "algorithms": _OIDC_ALGORITHMS,
-        "issuer": issuer,
-    }
-    if audience:
-        decode_kwargs["audience"] = audience
-    else:
-        decode_kwargs["options"] = {"verify_aud": False}
-    return jwt.decode(token, signing_key.key, **decode_kwargs)  # type: ignore[arg-type]
+    return verify_oidc_token(token, jwks_url=jwks_url, issuer=issuer, audience=audience)
 
 
 def get_auth_context(request: Request) -> AuthContext:
@@ -124,17 +81,7 @@ def get_auth_context(request: Request) -> AuthContext:
         else:
             payload = _verify_oidc_token(token)
 
-        # Okta issues custom claims (groups, org_id) at the top level of the
-        # access token. Only top-level claims are trusted — they are signed by
-        # the IdP's authorization server.
-        return AuthContext(
-            user_id=str(payload.get("sub", "")),
-            org_id=str(payload.get("org_id") or ""),
-            email=str(payload.get("email", "")),
-            groups=list(payload.get("groups") or []),  # type: ignore[arg-type]
-            access_token=token,
-            idp_user_id=str(payload.get("uid") or ""),
-        )
+        return auth_context_from_claims(payload, access_token=token)
     except HTTPException:
         raise
     except (

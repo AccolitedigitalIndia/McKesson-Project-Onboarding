@@ -38,7 +38,7 @@ declare -A DOCKERFILE=(
   [example-service]=services/example-service/Dockerfile
 )
 declare -A CONTEXT=(                      # docker build context, relative to repo root
-  [bff-customer]=. [bff-internal]=apps/bff-internal [example-service]=services/example-service
+  [bff-customer]=. [bff-internal]=. [example-service]=services/example-service
 )
 # ----------------------------------------------------------------------------
 

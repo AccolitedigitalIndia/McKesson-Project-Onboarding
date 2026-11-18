@@ -9,6 +9,13 @@ export default defineConfig({
   ],
   server: {
     port: 5174,
+    // bff-internal owns the Okta login and the session cookie. Proxying keeps the
+    // cookie same-origin, so no CORS or cross-site cookie settings are needed.
+    // Okta redirects to <web origin>/auth/callback, which lands on the BFF here.
+    proxy: {
+      "/auth": "http://localhost:8001",
+      "/api": "http://localhost:8001",
+    },
   },
   test: {
     environment: "jsdom",

@@ -1,0 +1,23 @@
+[tool.poetry]
+name = "lasso-auth-core"
+version = "0.1.0"
+description = "Shared OIDC token verification, auth context and log redaction for the BFFs"
+package-mode = false
+
+[tool.poetry.dependencies]
+python = "^3.11"
+pyjwt = {extras = ["crypto"], version = "^2.10"}
+structlog = ">=24.0"
+
+[tool.poetry.group.dev.dependencies]
+ruff = ">=0.9"
+mypy = ">=1.14"
+pytest = ">=8.0"
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+
+[build-system]
+requires = ["poetry-core"]
+build-backend = "poetry.core.masonry.api"
