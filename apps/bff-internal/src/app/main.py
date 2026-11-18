@@ -4,7 +4,7 @@ from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 
 import httpx
-from app.config import ConfigError, Settings, load_settings
+from app.config import ConfigError, Settings, load_settings, resolve_endpoints
 from app.logging import configure_logging, get_logger
 from app.routes import auth as auth_routes
 from app.sessions import InMemorySessionStore, SessionStore
@@ -35,6 +35,11 @@ def create_app(
                 if not is_development_env():
                     raise
                 logger.warning("auth_not_configured", error=str(e))
+        if app.state.settings is not None:
+            # Read Okta's endpoints from its discovery document (env overrides win).
+            # Outside dev this refuses to boot if they cannot be resolved.
+            async with app.state.http_client_factory() as client:
+                app.state.settings = await resolve_endpoints(client, app.state.settings)
         yield
 
     app = FastAPI(title="Internal API", version="0.1.0", lifespan=lifespan)

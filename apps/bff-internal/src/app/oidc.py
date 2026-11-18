@@ -15,8 +15,6 @@ from urllib.parse import urlencode
 import httpx
 from app.config import Settings
 
-SCOPES = "openid profile email offline_access"
-
 
 class TokenError(RuntimeError):
     """Okta rejected a token request."""
@@ -42,7 +40,7 @@ def build_authorize_url(settings: Settings, *, state: str, nonce: str, challenge
         {
             "client_id": settings.client_id,
             "response_type": "code",
-            "scope": SCOPES,
+            "scope": settings.scopes,
             "redirect_uri": settings.redirect_uri,
             "state": state,
             "nonce": nonce,
@@ -108,7 +106,7 @@ async def refresh_tokens(
         client,
         settings.token_url,
         settings,
-        {"grant_type": "refresh_token", "refresh_token": refresh_token, "scope": SCOPES},
+        {"grant_type": "refresh_token", "refresh_token": refresh_token, "scope": settings.scopes},
     )
     return _to_token_set(payload)
 
