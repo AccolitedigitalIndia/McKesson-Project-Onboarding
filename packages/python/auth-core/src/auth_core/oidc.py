@@ -57,11 +57,18 @@ def verify_oidc_token(
     issuer: str,
     audience: str | None,
     nonce: str | None = None,
+    client_id: str | None = None,
 ) -> dict[str, object]:
-    """Verify signature, issuer, expiry and (when given) audience and nonce.
+    """Verify signature, issuer, expiry and (when given) audience, nonce and client id.
 
     `audience=None` skips the audience check. That exists only for IdPs whose
     tokens omit `aud`; callers that can must pass an audience.
+
+    `client_id` pins the token to one OAuth client via its `cid` claim (Okta
+    access tokens carry it). It matters when several apps share one
+    authorization server: their access tokens then share the same `aud`, and
+    `cid` is what tells them apart. When set, a missing or different `cid` is
+    rejected.
     """
     client = jwks_clients.get(jwks_url)
     if client is None:
@@ -80,6 +87,8 @@ def verify_oidc_token(
     claims: dict[str, object] = jwt.decode(token, signing_key.key, **decode_kwargs)  # type: ignore[arg-type]
     if nonce is not None and claims.get("nonce") != nonce:
         raise jwt.InvalidTokenError("nonce mismatch")
+    if client_id is not None and claims.get("cid") != client_id:
+        raise jwt.InvalidTokenError("client id (cid) mismatch")
     return claims
 
 

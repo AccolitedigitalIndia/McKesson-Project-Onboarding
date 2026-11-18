@@ -28,3 +28,41 @@ def test_scrub_redacts_secret_keys() -> None:
         "refresh_token": "[REDACTED]",
         "nested": {"client_secret": "[REDACTED]", "ok": 1},
     }
+
+
+def _signed(client_claims: dict[str, object]) -> tuple[str, dict[str, object]]:
+    import json
+    import time
+
+    import jwt
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    from jwt.algorithms import RSAAlgorithm
+
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    jwk = json.loads(RSAAlgorithm.to_jwk(key.public_key()))
+    jwk.update({"kid": "k1", "alg": "RS256", "use": "sig"})
+    now = int(time.time())
+    claims = {"iss": "https://i.test", "aud": "api://default", "exp": now + 600, **client_claims}
+    return jwt.encode(claims, key, algorithm="RS256", headers={"kid": "k1"}), {"keys": [jwk]}
+
+
+def test_client_id_pins_token_to_one_app(monkeypatch: pytest.MonkeyPatch) -> None:
+    import jwt
+    from auth_core.oidc import jwks_clients, verify_oidc_token
+    from jwt import PyJWKClient
+
+    jwks_clients.clear()
+    token, jwk_set = _signed({"cid": "app-a"})
+    monkeypatch.setattr(PyJWKClient, "fetch_data", lambda _self: jwk_set)
+    common = {
+        "jwks_url": "https://i.test/keys",
+        "issuer": "https://i.test",
+        "audience": "api://default",
+    }
+
+    assert verify_oidc_token(token, client_id="app-a", **common)["cid"] == "app-a"
+    with pytest.raises(jwt.InvalidTokenError):
+        verify_oidc_token(token, client_id="app-b", **common)
+    # No client_id configured: no cid check.
+    assert verify_oidc_token(token, **common)["cid"] == "app-a"
+    jwks_clients.clear()

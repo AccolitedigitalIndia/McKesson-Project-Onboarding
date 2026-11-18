@@ -166,6 +166,49 @@ def test_audience_skipped_when_not_configured(
     assert ctx.user_id == "user-123"
 
 
+_CUSTOMER_CID = "0oa-customer-app"
+_OTHER_APP_CID = "0oa-command-center-app"
+
+
+def test_matching_client_id_is_accepted(
+    rsa_key: rsa.RSAPrivateKey, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("OIDC_CLIENT_ID", _CUSTOMER_CID)
+    ctx = auth.get_auth_context(_request_with(_mint(rsa_key, extra={"cid": _CUSTOMER_CID})))
+    assert ctx.user_id == "user-123"
+
+
+def test_token_from_another_app_on_same_server_is_rejected(
+    rsa_key: rsa.RSAPrivateKey, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Two apps on one authorization server share iss, aud and signing keys.
+    # Only `cid` differs, so it is the only thing that rejects this token.
+    monkeypatch.setenv("OIDC_CLIENT_ID", _CUSTOMER_CID)
+    token = _mint(rsa_key, extra={"cid": _OTHER_APP_CID})
+    with pytest.raises(HTTPException) as exc:
+        auth.get_auth_context(_request_with(token))
+    assert exc.value.status_code == 401
+
+
+def test_missing_cid_is_rejected_when_client_id_configured(
+    rsa_key: rsa.RSAPrivateKey, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("OIDC_CLIENT_ID", _CUSTOMER_CID)
+    with pytest.raises(HTTPException) as exc:
+        auth.get_auth_context(_request_with(_mint(rsa_key)))
+    assert exc.value.status_code == 401
+
+
+def test_cid_not_checked_when_client_id_not_configured(
+    rsa_key: rsa.RSAPrivateKey, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Supabase and WorkOS tokens have no cid; leaving OIDC_CLIENT_ID unset keeps
+    # them working.
+    monkeypatch.delenv("OIDC_CLIENT_ID", raising=False)
+    ctx = auth.get_auth_context(_request_with(_mint(rsa_key, extra={"cid": _OTHER_APP_CID})))
+    assert ctx.user_id == "user-123"
+
+
 def test_demo_mode_alone_does_not_activate_mock_mode(monkeypatch: pytest.MonkeyPatch) -> None:
     # Regression: DEMO_MODE used to be OR'd with MOCK_AUTH, so a deployed
     # stack that shipped demoMode=true in Pulumi config silently enabled
