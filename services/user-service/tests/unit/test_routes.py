@@ -94,3 +94,19 @@ def test_post_passes_actor_header_to_repository(client: TestClient, repo: FakeRe
 
 def test_post_invalid_actor_header_is_422(client: TestClient) -> None:
     assert client.post("/users", json=BODY, headers={"X-Actor-Uid": "nope"}).status_code == 422
+
+
+def test_list_limit_over_100_is_422(client: TestClient) -> None:
+    assert client.get("/users", params={"limit": 101}).status_code == 422
+
+
+def test_list_limit_zero_is_422(client: TestClient) -> None:
+    assert client.get("/users", params={"limit": 0}).status_code == 422
+
+
+def test_list_negative_offset_is_422(client: TestClient) -> None:
+    assert client.get("/users", params={"offset": -1}).status_code == 422
+
+
+def test_list_bad_status_is_422(client: TestClient) -> None:
+    assert client.get("/users", params={"status": "bogus"}).status_code == 422

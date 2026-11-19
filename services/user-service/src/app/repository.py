@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import uuid
 
-from mckesson_db.constants import SyncState, UserType
+from mckesson_db.constants import SyncState, UserStatus, UserType
 from mckesson_db.models import User, UserAddonInfo
-from sqlalchemy import Select, select
+from sqlalchemy import Select, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -41,6 +41,37 @@ class UserRepository:
 
     async def get(self, uid: uuid.UUID) -> User | None:
         return await self._session.scalar(self._select().where(User.uid == uid))
+
+    async def list(
+        self,
+        *,
+        tenant_uid: uuid.UUID | None,
+        user_type: UserType | None,
+        status: UserStatus | None,
+        email: str | None,
+        limit: int,
+        offset: int,
+    ) -> tuple[list[User], int]:
+        conditions = []
+        if tenant_uid is not None:
+            conditions.append(User.tenant_uid == tenant_uid)
+        if user_type is not None:
+            conditions.append(User.user_type == user_type)
+        if status is not None:
+            conditions.append(User.status == status)
+        if email is not None:
+            conditions.append(func.lower(User.email) == email.strip().lower())  # user_email_idx
+        total = await self._session.scalar(
+            select(func.count()).select_from(User).where(*conditions)
+        )
+        rows = await self._session.scalars(
+            self._select()
+            .where(*conditions)
+            .order_by(User.created_at, User.uid)
+            .limit(limit)
+            .offset(offset)
+        )
+        return list(rows), total or 0
 
     @staticmethod
     def _select() -> Select[User]:
