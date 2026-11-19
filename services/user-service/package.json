@@ -1,0 +1,9 @@
+{
+  "name": "@mckesson/user-service",
+  "version": "0.0.0",
+  "private": true,
+  "scripts": {
+    "dev": "poetry run uvicorn app.main:app --reload --app-dir src --port 8003 --env-file .env",
+    "test": "poetry run pytest"
+  }
+}
