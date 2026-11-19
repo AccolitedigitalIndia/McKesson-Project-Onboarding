@@ -53,6 +53,20 @@ class FakeRepository:
     async def get(self, uid: uuid.UUID) -> FakeUser | None:
         return self.users.get(uid)
 
+    async def update(
+        self, uid: uuid.UUID, changes: dict[str, object], actor: uuid.UUID | None
+    ) -> FakeUser | None:
+        user = self.users.get(uid)
+        if user is not None:
+            for key, value in changes.items():
+                setattr(user, key, value)
+        return user
+
+    async def set_status(
+        self, uid: uuid.UUID, status: str, actor: uuid.UUID | None
+    ) -> FakeUser | None:
+        return await self.update(uid, {"status": status}, actor)
+
 
 @pytest.fixture
 def repo() -> FakeRepository:
@@ -110,3 +124,26 @@ def test_list_negative_offset_is_422(client: TestClient) -> None:
 
 def test_list_bad_status_is_422(client: TestClient) -> None:
     assert client.get("/users", params={"status": "bogus"}).status_code == 422
+
+
+def test_patch_empty_body_is_422(client: TestClient) -> None:
+    assert client.patch(f"/users/{uuid.uuid4()}", json={}).status_code == 422
+
+
+@pytest.mark.parametrize("field", ["tenant_uid", "user_type"])
+def test_patch_immutable_field_is_422(client: TestClient, field: str) -> None:
+    body = {"display_name": "B", field: str(uuid.uuid4())}
+    assert client.patch(f"/users/{uuid.uuid4()}", json=body).status_code == 422
+
+
+def test_patch_unknown_uid_is_404(client: TestClient) -> None:
+    response = client.patch(f"/users/{uuid.uuid4()}", json={"display_name": "B"})
+    assert response.status_code == 404
+
+
+def test_delete_unknown_uid_is_404(client: TestClient) -> None:
+    assert client.delete(f"/users/{uuid.uuid4()}").status_code == 404
+
+
+def test_enable_unknown_uid_is_404(client: TestClient) -> None:
+    assert client.post(f"/users/{uuid.uuid4()}/enable").status_code == 404

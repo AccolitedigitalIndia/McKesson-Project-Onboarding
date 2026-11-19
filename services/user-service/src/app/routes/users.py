@@ -10,7 +10,7 @@ from sqlalchemy.exc import IntegrityError
 from app.deps import get_actor_uid, get_repository
 from app.errors import ApiError, map_integrity_error
 from app.repository import UserRepository
-from app.schemas import UserCreate, UserOut, UserPage
+from app.schemas import UserCreate, UserOut, UserPage, UserUpdate
 
 router = APIRouter(prefix="/users", tags=["users"])
 
@@ -59,3 +59,31 @@ async def list_users(
         offset=offset,
     )
     return {"items": users, "total": total, "limit": limit, "offset": offset}
+
+
+@router.patch("/{uid}", response_model=UserOut)
+async def update_user(uid: uuid.UUID, body: UserUpdate, repo: Repo, actor: Actor) -> object:
+    changes = body.model_dump(exclude_unset=True)
+    try:
+        user = await repo.update(uid, changes, actor)
+    except IntegrityError as exc:
+        raise map_integrity_error(exc) from exc
+    if user is None:
+        raise not_found()
+    return user
+
+
+@router.delete("/{uid}", status_code=204)
+async def disable_user(uid: uuid.UUID, repo: Repo, actor: Actor) -> Response:
+    """Soft delete: the row stays (status 'disabled') and can be enabled again."""
+    if await repo.set_status(uid, UserStatus.DISABLED, actor) is None:
+        raise not_found()
+    return Response(status_code=204)
+
+
+@router.post("/{uid}/enable", response_model=UserOut)
+async def enable_user(uid: uuid.UUID, repo: Repo, actor: Actor) -> object:
+    user = await repo.set_status(uid, UserStatus.ACTIVE, actor)
+    if user is None:
+        raise not_found()
+    return user

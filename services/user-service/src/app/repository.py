@@ -42,6 +42,32 @@ class UserRepository:
     async def get(self, uid: uuid.UUID) -> User | None:
         return await self._session.scalar(self._select().where(User.uid == uid))
 
+    async def update(
+        self, uid: uuid.UUID, changes: dict[str, object], actor: uuid.UUID | None
+    ) -> User | None:
+        """Apply ``changes`` to a user; ``None`` if it does not exist.
+
+        ``updated_by`` changes only when the caller identified itself, so an anonymous edit never
+        erases who made the previous one.
+        """
+        user = await self.get(uid)
+        if user is None:
+            return None
+        for field, value in changes.items():
+            setattr(user, field, value)
+        if actor is not None:
+            user.updated_by = actor
+        await self._session.flush()
+        return await self._load(uid)
+
+    async def set_status(
+        self, uid: uuid.UUID, status: UserStatus, actor: uuid.UUID | None
+    ) -> User | None:
+        user = await self.get(uid)
+        if user is None or user.status == status:
+            return user  # already there: no write, no audit noise
+        return await self.update(uid, {"status": status}, actor)
+
     async def list(
         self,
         *,
