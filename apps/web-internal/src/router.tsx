@@ -10,6 +10,7 @@ import { authProvider } from "./auth";
 import { DashboardHero } from "./components/DashboardHero";
 import { InternalTopNav } from "./components/InternalTopNav";
 import { MOCK_DASHBOARD } from "./lib/mockDashboardData";
+import { SIGN_IN_URL } from "./lib/signInUrl";
 
 const PUBLIC_PATHS = ["/login", "/auth/callback"];
 
@@ -44,30 +45,22 @@ function DashboardPage() {
   );
 }
 
+// One sign-in page serves staff and customers (hosted by web-customer, routed by
+// email domain), so this route only forwards there.
 function LoginPage() {
-  const [error, setError] = useState("");
-  const [pending, setPending] = useState(false);
+  useEffect(() => {
+    if (SIGN_IN_URL) window.location.replace(SIGN_IN_URL);
+  }, []);
 
-  return (
+  return SIGN_IN_URL ? (
     <main style={{ maxWidth: 360, margin: "80px auto", fontFamily: "sans-serif" }}>
-      <h3><b>McKesson Internal Web Site</b></h3>
-      <br></br>
-      {error && <p role="alert">{error}</p>}
-      <button
-        type="button"
-        disabled={pending}
-        className="rounded-button bg-cta text-cta-text hover:bg-cta-hover w-full cursor-pointer px-6 py-3 font-bold transition-colors duration-150 disabled:opacity-50"
-        onClick={() => {
-          setError("");
-          setPending(true);
-          authProvider.signIn().catch((err: unknown) => {
-            setPending(false);
-            setError(err instanceof Error ? err.message : "Login failed");
-          });
-        }}
-      >
-        {pending ? "Redirecting..." : "Sign In with Okta SSO"}
-      </button>
+      <p>
+        Taking you to sign-in… <a href={SIGN_IN_URL}>Continue</a>
+      </p>
+    </main>
+  ) : (
+    <main style={{ maxWidth: 360, margin: "80px auto", fontFamily: "sans-serif" }}>
+      <p role="alert">Sign-in is not configured. Contact your administrator.</p>
     </main>
   );
 }

@@ -26,6 +26,8 @@ export const API_PATHS = {
   authCallback: "/auth/callback",
   authLogout: "/auth/logout",
   authMe: "/auth/me",
+  // Shared sign-in page: which login (staff or customer) does this email use?
+  authRoute: "/auth/route",
 } as const;
 
 export type ApiPath = (typeof API_PATHS)[keyof typeof API_PATHS];
