@@ -1,7 +1,7 @@
 """Okta OIDC client: authorize URL, code exchange, refresh, revoke.
 
 Every call to Okta's token endpoint goes through `_token_request`. That is the
-single place to add DPoP proof headers later (RFC 9449).
+single place DPoP proof headers (RFC 9449) are added, when a key is passed.
 """
 
 from __future__ import annotations
@@ -14,6 +14,7 @@ from urllib.parse import urlencode
 
 import httpx
 
+from auth_core.session_login.dpop import DPoPKey, make_proof
 from auth_core.session_login.settings import Settings
 
 
@@ -27,6 +28,7 @@ class TokenSet:
     id_token: str = field(repr=False)
     refresh_token: str | None = field(repr=False)
     expires_in: int = 3600
+    token_type: str = "Bearer"
 
 
 def new_pkce_pair() -> tuple[str, str]:
@@ -53,18 +55,34 @@ def build_authorize_url(settings: Settings, *, state: str, nonce: str, challenge
 
 
 async def _token_request(
-    client: httpx.AsyncClient, url: str, settings: Settings, data: dict[str, str]
+    client: httpx.AsyncClient,
+    url: str,
+    settings: Settings,
+    data: dict[str, str],
+    dpop_key: DPoPKey | None = None,
 ) -> dict[str, object]:
-    # DPoP hook point: add a `DPoP` proof header here when it is enabled.
     body = {"client_id": settings.client_id, "client_secret": settings.client_secret, **data}
-    try:
-        resp = await client.post(url, data=body, headers={"Accept": "application/json"})
-    except httpx.HTTPError as e:
-        raise TokenError("token endpoint unreachable") from e
+    nonce: str | None = None
+    # With DPoP, Okta may demand a server nonce (400 use_dpop_nonce): retry once with it.
+    for _attempt in range(2):
+        headers = {"Accept": "application/json"}
+        if dpop_key is not None:
+            headers["DPoP"] = make_proof(dpop_key, method="POST", url=url, nonce=nonce)
+        try:
+            resp = await client.post(url, data=body, headers=headers)
+        except httpx.HTTPError as e:
+            raise TokenError("token endpoint unreachable") from e
+        new_nonce = resp.headers.get("dpop-nonce")
+        if dpop_key is not None and resp.status_code in (400, 401) and new_nonce and not nonce:
+            nonce = new_nonce
+            continue
+        break
     if resp.status_code != 200:
         # Never include the response body: it can echo credentials.
         raise TokenError(f"token endpoint returned {resp.status_code}")
     payload: dict[str, object] = resp.json()
+    if dpop_key is not None and str(payload.get("token_type", "")).lower() != "dpop":
+        raise TokenError("DPoP was requested but the token is not sender-constrained")
     return payload
 
 
@@ -75,16 +93,23 @@ def _to_token_set(payload: dict[str, object]) -> TokenSet:
     id_token = payload.get("id_token")
     refresh = payload.get("refresh_token")
     expires = payload.get("expires_in")
+    token_type = payload.get("token_type")
     return TokenSet(
         access_token=access,
         id_token=id_token if isinstance(id_token, str) else "",
         refresh_token=refresh if isinstance(refresh, str) else None,
         expires_in=expires if isinstance(expires, int) else 3600,
+        token_type=token_type if isinstance(token_type, str) else "Bearer",
     )
 
 
 async def exchange_code(
-    client: httpx.AsyncClient, settings: Settings, *, code: str, verifier: str
+    client: httpx.AsyncClient,
+    settings: Settings,
+    *,
+    code: str,
+    verifier: str,
+    dpop_key: DPoPKey | None = None,
 ) -> TokenSet:
     payload = await _token_request(
         client,
@@ -96,18 +121,24 @@ async def exchange_code(
             "redirect_uri": settings.redirect_uri,
             "code_verifier": verifier,
         },
+        dpop_key,
     )
     return _to_token_set(payload)
 
 
 async def refresh_tokens(
-    client: httpx.AsyncClient, settings: Settings, *, refresh_token: str
+    client: httpx.AsyncClient,
+    settings: Settings,
+    *,
+    refresh_token: str,
+    dpop_key: DPoPKey | None = None,
 ) -> TokenSet:
     payload = await _token_request(
         client,
         settings.token_url,
         settings,
         {"grant_type": "refresh_token", "refresh_token": refresh_token, "scope": settings.scopes},
+        dpop_key,
     )
     return _to_token_set(payload)
 

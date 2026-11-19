@@ -43,6 +43,9 @@ class Settings:
     post_login_path: str = "/"
     # Refresh the access token this long before it expires.
     refresh_skew_seconds: int = 60
+    # Sender-constrain tokens with DPoP (RFC 9449). The Okta app must allow it
+    # ("Require DPoP header in token requests"); off keeps plain bearer tokens.
+    dpop_enabled: bool = False
 
     @property
     def post_login_url(self) -> str:
@@ -94,6 +97,7 @@ def load_settings(default_cookie_name: str = "session") -> Settings:
         cookie_name=os.getenv("SESSION_COOKIE_NAME") or default_cookie_name,
         post_login_path=os.getenv("POST_LOGIN_PATH") or "/",
         refresh_skew_seconds=int(os.getenv("SESSION_REFRESH_SKEW_SECONDS", "60")),
+        dpop_enabled=os.getenv("OKTA_DPOP_ENABLED", "false").lower() == "true",
     )
 
 

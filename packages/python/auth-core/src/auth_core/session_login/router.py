@@ -18,6 +18,7 @@ from auth_core.session_login.deps import (
     StoreDep,
     require_same_origin,
 )
+from auth_core.session_login.dpop import generate_key
 from auth_core.session_login.oidc_client import (
     TokenError,
     build_authorize_url,
@@ -62,9 +63,12 @@ def build_auth_router(login_event: str = "login") -> APIRouter:
         if pending is None:
             raise HTTPException(status_code=400, detail="Unknown or expired login attempt")
 
+        dpop_key = generate_key() if settings.dpop_enabled else None
         try:
             async with client_factory() as client:
-                tokens = await exchange_code(client, settings, code=code, verifier=pending.verifier)
+                tokens = await exchange_code(
+                    client, settings, code=code, verifier=pending.verifier, dpop_key=dpop_key
+                )
         except TokenError as e:
             logger.warning("code_exchange_failed", error=str(e))
             raise HTTPException(status_code=401, detail="Login failed") from e
@@ -109,6 +113,7 @@ def build_auth_router(login_event: str = "login") -> APIRouter:
                 access_expires_at=t + tokens.expires_in,
                 created_at=t,
                 last_seen_at=t,
+                dpop_key=dpop_key,
                 org_id=ctx.org_id,
                 idp_user_id=ctx.idp_user_id,
                 name=name,

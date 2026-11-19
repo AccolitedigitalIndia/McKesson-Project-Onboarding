@@ -105,7 +105,12 @@ async def resolve_session(
             raise _unauthorized()
         try:
             async with client_factory() as client:
-                tokens = await refresh_tokens(client, settings, refresh_token=session.refresh_token)
+                tokens = await refresh_tokens(
+                    client,
+                    settings,
+                    refresh_token=session.refresh_token,
+                    dpop_key=session.dpop_key,
+                )
         except TokenError as e:
             logger.warning("session_refresh_failed", error=str(e))
             store.delete(session_id)
