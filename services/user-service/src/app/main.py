@@ -7,6 +7,7 @@ from fastapi import FastAPI
 
 from app.config import Settings, get_settings
 from app.db import build_engine, build_session_factory
+from app.errors import register_error_handlers
 
 VERSION = "0.1.0"
 
@@ -24,6 +25,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             await engine.dispose()
 
     app = FastAPI(title="User Service", version=VERSION, lifespan=lifespan)
+
+    register_error_handlers(app)
 
     @app.get("/health")
     async def health() -> dict[str, str]:

@@ -1,0 +1,80 @@
+"""Request and response bodies. Rules that the database enforces are not repeated here."""
+
+from __future__ import annotations
+
+import uuid
+from datetime import datetime
+from typing import Annotated, Self
+
+from mckesson_db import INTERNAL_TENANT_UID
+from mckesson_db.constants import UserStatus, UserType
+from pydantic import BaseModel, ConfigDict, EmailStr, StringConstraints, model_validator
+
+DisplayName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+Email = Annotated[EmailStr, StringConstraints(strip_whitespace=True, max_length=320)]
+
+
+class UserCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    user_type: UserType
+    tenant_uid: uuid.UUID | None = None
+    email: Email
+    display_name: DisplayName
+
+    @model_validator(mode="after")
+    def _tenant(self) -> Self:
+        if self.tenant_uid is None:
+            if self.user_type is UserType.EXTERNAL:
+                raise ValueError("tenant_uid is required for an external user")
+            self.tenant_uid = INTERNAL_TENANT_UID
+        return self
+
+
+class UserUpdate(BaseModel):
+    """Only these three fields can change. tenant_uid and user_type are rejected (extra=forbid)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    display_name: DisplayName | None = None
+    email: Email | None = None
+    status: UserStatus | None = None
+
+    @model_validator(mode="after")
+    def _not_empty(self) -> Self:
+        if not self.model_fields_set:
+            raise ValueError("at least one of display_name, email, status is required")
+        return self
+
+
+class AddonInfoOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    okta_login: str
+    okta_status: str | None
+    sync_state: str
+    last_synced_at: datetime | None
+
+
+class UserOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    uid: uuid.UUID
+    user_type: str
+    tenant_uid: uuid.UUID
+    email: str
+    display_name: str
+    status: str
+    last_login_at: datetime | None
+    created_at: datetime
+    updated_at: datetime
+    created_by: uuid.UUID | None
+    updated_by: uuid.UUID | None
+    addon_info: AddonInfoOut | None
+
+
+class UserPage(BaseModel):
+    items: list[UserOut]
+    total: int
+    limit: int
+    offset: int
