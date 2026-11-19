@@ -50,8 +50,10 @@ COPY --chown=lasso:lasso packages/python/schemas/src ./shared-py-src
 # Migrations + seed/link scripts, so the same image can run
 # `alembic upgrade head` and `python scripts/seed_customers.py` (used by the
 # Kubernetes migrate Job, infra/k8s/jobs/bff-customer-migrate.yaml).
-COPY --chown=lasso:lasso apps/bff-customer/alembic.ini ./alembic.ini
-COPY --chown=lasso:lasso apps/bff-customer/alembic ./alembic
+# The migrations are not part of this service: they live in the shared
+# packages/python/db-migrations module and are copied in here unchanged.
+COPY --chown=lasso:lasso packages/python/db-migrations/alembic.ini ./alembic.ini
+COPY --chown=lasso:lasso packages/python/db-migrations/migrations ./migrations
 COPY --chown=lasso:lasso apps/bff-customer/scripts/seed_customers.py apps/bff-customer/scripts/link_user.py ./scripts/
 
 USER lasso

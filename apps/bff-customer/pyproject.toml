@@ -20,6 +20,7 @@ slowapi = "^0.1.9"   # pin to 0.1.x — tests use limiter.reset(), see test_rate
 azure-communication-email = ">=1.0,<2.0"
 sqlalchemy = {version = ">=2.0", extras = ["asyncio"]}
 asyncpg = ">=0.30"
+# Only for the migrate Job: the image runs the shared packages/python/db-migrations module.
 alembic = ">=1.14"
 
 [tool.poetry.group.dev.dependencies]

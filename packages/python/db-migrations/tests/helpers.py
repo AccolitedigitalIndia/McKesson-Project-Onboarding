@@ -1,0 +1,118 @@
+"""Shared constants and helpers for the migration tests."""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
+from sqlalchemy.ext.asyncio import AsyncConnection, create_async_engine
+
+MODULE_ROOT = Path(__file__).resolve().parents[1]  # packages/python/db-migrations
+
+# The reserved internal tenant (McKesson), seeded by migration 0003.
+INTERNAL_TENANT = "00000000-0000-0000-0000-000000000001"
+
+# Every table in the onboard schema, in the order they are created.
+TABLES = [
+    "tenant",
+    "user",
+    "user_addon_info",
+    "auth_group",
+    "auth_permission",
+    "auth_group_permission",
+    "user_permission",
+]
+
+
+def sync_url() -> str:
+    return os.environ["TEST_DATABASE_URL"]
+
+
+def async_url() -> str:
+    return sync_url().replace("postgresql://", "postgresql+asyncpg://", 1)
+
+
+def alembic(*args: str) -> str:
+    """Run the Alembic CLI against the test database and return its output."""
+    result = subprocess.run(
+        [sys.executable, "-m", "alembic", "-c", "alembic.ini", *args],
+        cwd=MODULE_ROOT,
+        env={**os.environ, "DATABASE_URL": sync_url()},
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    return result.stdout + result.stderr
+
+
+async def wipe_database() -> None:
+    """Drop everything the migrations create, leaving an empty database."""
+    engine = create_async_engine(async_url())
+    async with engine.begin() as c:
+        await c.execute(text("DROP SCHEMA IF EXISTS onboard CASCADE"))
+        await c.execute(text("DROP SCHEMA public CASCADE"))
+        await c.execute(text("CREATE SCHEMA public"))
+    await engine.dispose()
+
+
+async def must_fail(conn: AsyncConnection, sql: str, reason: str, **params: object) -> None:
+    """Run `sql` and require it to be rejected, with `reason` in the database's message."""
+    savepoint = await conn.begin_nested()
+    try:
+        with pytest.raises(DBAPIError) as exc:
+            await conn.execute(text(sql), params)
+        assert reason in str(exc.value), f"rejected, but not by {reason}: {exc.value}"
+    finally:
+        await savepoint.rollback()
+
+
+async def scalar(conn: AsyncConnection, sql: str, **params: object) -> object:
+    return (await conn.execute(text(sql), params)).scalar_one()
+
+
+async def column(conn: AsyncConnection, sql: str, **params: object) -> list[object]:
+    return [r[0] for r in await conn.execute(text(sql), params)]
+
+
+async def new_tenant(conn: AsyncConnection, code: str = "ACME") -> str:
+    return str(
+        await scalar(
+            conn,
+            "INSERT INTO onboard.tenant (tenant_code, tenant_type, name) "
+            "VALUES (:c, 'external', 'Customer') RETURNING uid",
+            c=code,
+        )
+    )
+
+
+async def new_user(
+    conn: AsyncConnection,
+    user_type: str,
+    tenant_uid: str,
+    email: str = "a@example.com",
+    **extra: str,
+) -> str:
+    cols = ["user_type", "tenant_uid", "email", "display_name", *extra]
+    vals = [":user_type", ":tenant_uid", ":email", "'Test'", *[f":{k}" for k in extra]]
+    sql = f'INSERT INTO onboard."user" ({", ".join(cols)}) VALUES ({", ".join(vals)}) RETURNING uid'
+    return str(
+        await scalar(conn, sql, user_type=user_type, tenant_uid=tenant_uid, email=email, **extra)
+    )
+
+
+async def new_permission(conn: AsyncConnection, code: str = "case.view_all") -> str:
+    return str(
+        await scalar(
+            conn, "INSERT INTO onboard.auth_permission (code) VALUES (:c) RETURNING uid", c=code
+        )
+    )
+
+
+def regclass(table: str) -> str:
+    """SQL expression for the regclass of a table in the onboard schema."""
+    return f"('onboard.' || quote_ident('{table}'))::regclass"

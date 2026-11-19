@@ -3,8 +3,9 @@
 Idempotent: re-running upserts the customers and replaces their contacts,
 addresses, verifications and insights from the fixtures. It never touches `customer_users`.
 
-    cd apps/bff-customer
-    poetry run alembic upgrade head
+    cd packages/python/db-migrations
+    poetry run alembic upgrade head          # the shared migrations module
+    cd ../../../apps/bff-customer
     poetry run python scripts/seed_customers.py
 
 Reads DATABASE_URL from the environment or apps/bff-customer/.env.

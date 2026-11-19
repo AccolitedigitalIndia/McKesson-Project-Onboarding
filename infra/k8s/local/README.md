@@ -411,7 +411,7 @@ kubectl -n mckesson exec -i postgres-0 -- sh -c 'psql -U "$POSTGRES_USER" -d "$P
 | Migrate Job fails / `postgres` pod `Pending`        | `kubectl -n mckesson describe pod postgres-0`; `kubectl -n mckesson logs job/bff-customer-migrate --all-containers`. |
 | Migrate Job loops on `postgres:5432 - no attempt`  | Init container ran as a uid with no user in the postgres image. Fixed in `bff-customer-migrate.yaml` (runs as uid 70); `git pull`, then `kind-local migrate`. |
 | `password authentication failed`                   | Volume was created with a different password than the Secret. Wipe the DB (Day-to-day), then `kind-local secrets` + `kind-local deploy`. |
-| `alembic: not found` / no `alembic` dir in image   | Stale image: `kind-local redeploy bff-customer`.                                                     |
+| `alembic: not found` / no `migrations` dir in image | Stale image: `kind-local redeploy bff-customer`.                                                     |
 | `postgres:16-alpine` `ImagePullBackOff`            | Nodes need Docker Hub access, or `docker pull postgres:16-alpine` then `kind-local shell` and `kind load docker-image postgres:16-alpine --name mckesson`. |
 | Pod `CrashLoopBackOff`                             | `kubectl -n mckesson logs <pod> --previous`. For bff-customer usually bad/missing env values. |
 | Code change not visible                            | `kind-local redeploy <svc>` (the `:local` tag is reused, so a restart is required).                  |

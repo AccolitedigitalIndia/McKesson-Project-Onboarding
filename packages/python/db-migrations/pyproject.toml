@@ -1,0 +1,26 @@
+[tool.poetry]
+name = "mckesson-db-migrations"
+version = "0.1.0"
+description = "Database migrations (Alembic) shared by every service"
+package-mode = false
+
+[tool.poetry.dependencies]
+python = "^3.11"
+alembic = ">=1.14"
+sqlalchemy = {version = ">=2.0", extras = ["asyncio"]}
+asyncpg = ">=0.30"
+
+[tool.poetry.group.dev.dependencies]
+pytest = ">=8.0"
+pytest-asyncio = ">=0.25"
+ruff = ">=0.9"
+mypy = ">=1.14"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+
+[build-system]
+requires = ["poetry-core"]
+build-backend = "poetry.core.masonry.api"
