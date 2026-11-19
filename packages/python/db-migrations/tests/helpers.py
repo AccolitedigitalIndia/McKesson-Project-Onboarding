@@ -6,8 +6,10 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import pytest
+from mckesson_db.constants import INTERNAL_TENANT_UID
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncConnection, create_async_engine
@@ -15,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection, create_async_engine
 MODULE_ROOT = Path(__file__).resolve().parents[1]  # packages/python/db-migrations
 
 # The reserved internal tenant (McKesson), seeded by migration 0003.
-INTERNAL_TENANT = "00000000-0000-0000-0000-000000000001"
+INTERNAL_TENANT = str(INTERNAL_TENANT_UID)
 
 # Every table in the onboard schema, in the order they are created.
 TABLES = [
@@ -50,8 +52,35 @@ def alembic(*args: str) -> str:
     return result.stdout + result.stderr
 
 
+def assert_throwaway_database(url: str) -> None:
+    """Refuse to wipe anything that is not clearly a throwaway database.
+
+    The integration tests DROP the public and onboard schemas. The database name must say it is
+    for testing, and it must not be the database DATABASE_URL points at (the one the app uses).
+    """
+    target = urlsplit(url)
+    name = target.path.lstrip("/")
+    if "test" not in name.lower():
+        raise RuntimeError(
+            f"TEST_DATABASE_URL points at database '{name}'. These tests DROP its public and "
+            "onboard schemas, so the name must contain 'test' (for example migrations_test)."
+        )
+    app = os.getenv("DATABASE_URL", "").strip()
+    if app:
+        other = urlsplit(app)
+        if (other.hostname, other.port or 5432, other.path) == (
+            target.hostname,
+            target.port or 5432,
+            target.path,
+        ):
+            raise RuntimeError(
+                "TEST_DATABASE_URL is the same database as DATABASE_URL; refusing to wipe it."
+            )
+
+
 async def wipe_database() -> None:
     """Drop everything the migrations create, leaving an empty database."""
+    assert_throwaway_database(sync_url())
     engine = create_async_engine(async_url())
     async with engine.begin() as c:
         await c.execute(text("DROP SCHEMA IF EXISTS onboard CASCADE"))

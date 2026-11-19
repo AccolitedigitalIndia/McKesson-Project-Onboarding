@@ -3,15 +3,16 @@
 
 from __future__ import annotations
 
+import os
+import re
+import subprocess
+import sys
+import time
+
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from tests.helpers import (
-    MODULE_ROOT,
-    alembic,
-    scalar,
-    wipe_database,
-)
+from tests.helpers import MODULE_ROOT, alembic, scalar, sync_url, wipe_database
 
 
 async def test_downgrade_removes_the_schema_and_upgrade_restores_it(engine: AsyncEngine) -> None:
@@ -76,5 +77,64 @@ async def test_every_migration_can_be_undone_and_redone(engine: AsyncEngine) -> 
             == 0
         )
     alembic("upgrade", "head")
+    async with engine.connect() as c:
+        assert await scalar(c, "SELECT version_num FROM alembic_version") == "0003"
+
+
+async def test_concurrent_upgrades_are_serialised_by_the_advisory_lock(engine: AsyncEngine) -> None:
+    """Three runs at once on an empty database, as when a migrate Job has several pods or two
+    developers start together. Without the lock they race to create the same tables and one fails."""
+    await wipe_database()
+    command = [sys.executable, "-m", "alembic", "-c", "alembic.ini", "upgrade", "head"]
+    env = {**os.environ, "DATABASE_URL": sync_url()}
+    runs = [
+        subprocess.Popen(
+            command,
+            cwd=MODULE_ROOT,
+            env=env,
+            text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+        )
+        for _ in range(3)
+    ]
+    try:
+        outputs = [run.communicate(timeout=180)[0] for run in runs]
+    finally:
+        for run in runs:  # never leave a child behind if the wait above times out
+            if run.poll() is None:
+                run.kill()
+    assert [run.returncode for run in runs] == [0, 0, 0], "\n---\n".join(outputs)
+    async with engine.connect() as c:
+        assert await scalar(c, "SELECT version_num FROM alembic_version") == "0003"
+        assert await scalar(c, "SELECT count(*) FROM onboard.tenant") == 1
+
+
+async def test_a_stuck_lock_makes_a_run_fail_instead_of_hanging(engine: AsyncEngine) -> None:
+    """If another session holds the migration lock, a run gives up after the timeout (here 2 s)
+    with a clear message, so a stuck session cannot hold every migrate pod forever."""
+    await wipe_database()
+    env_py = (MODULE_ROOT / "migrations" / "env.py").read_text(encoding="utf-8")
+    found = re.search(r"MIGRATION_LOCK_KEY = ([0-9_]+)", env_py)
+    assert found, "MIGRATION_LOCK_KEY not found in env.py"
+    key = int(found.group(1).replace("_", ""))
+    command = [sys.executable, "-m", "alembic", "-c", "alembic.ini", "upgrade", "head"]
+    env = {**os.environ, "DATABASE_URL": sync_url(), "MIGRATION_LOCK_TIMEOUT_SECONDS": "2"}
+
+    async with engine.connect() as holder:
+        await holder.execute(text("SELECT pg_advisory_lock(:k)"), {"k": key})  # held until unlocked
+        try:
+            started = time.monotonic()
+            blocked = subprocess.run(
+                command, cwd=MODULE_ROOT, env=env, capture_output=True, text=True, timeout=120
+            )
+            elapsed = time.monotonic() - started
+        finally:
+            await holder.execute(text("SELECT pg_advisory_unlock(:k)"), {"k": key})
+
+    assert blocked.returncode != 0
+    assert "lock timeout" in (blocked.stdout + blocked.stderr).lower()
+    assert elapsed < 60, f"took {elapsed:.0f}s: the timeout did not stop it"
+    alembic("upgrade", "head")  # and once the lock is free the same run succeeds
     async with engine.connect() as c:
         assert await scalar(c, "SELECT version_num FROM alembic_version") == "0003"

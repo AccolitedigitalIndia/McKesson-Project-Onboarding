@@ -1,53 +1,87 @@
-"""Alembic environment: async engine, URL from DATABASE_URL.
+"""Alembic environment: async engine, URL from DATABASE_URL, models as the comparison target.
 
-This module belongs to no service. It imports nothing from `apps/` or
-`services/`, so any service, job or pipeline step can run it. The migrations
-are written by hand (raw DDL), so there is no model metadata to compare against
-and autogenerate is not used.
+This module belongs to no service: it imports nothing from `apps/` or `services/`, so any service,
+job or pipeline step can run it.
+
+* The migrations are written by hand as DDL and never import the models (a migration is a frozen
+  snapshot of one change). The models are only the *comparison target*: ``alembic check`` fails
+  when the models and the migrated database disagree, so a model edit without a migration, or the
+  reverse, cannot get merged (see ``mckesson_db.alembic_options`` for what is compared).
+* ``alembic revision --autogenerate`` can draft a migration from a model change. Review it and
+  turn it into explicit DDL; autogenerate does not see triggers, functions, check constraints or
+  data.
+* Concurrent runs (two pods of a migrate Job, two developers) are serialised by a PostgreSQL
+  advisory lock taken inside the migration transaction: the second run waits, then finds the
+  database already up to date. A run that cannot get its locks within
+  MIGRATION_LOCK_TIMEOUT_SECONDS (default 120) fails rather than hanging.
 """
 
 from __future__ import annotations
 
 import asyncio
 import os
-from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+from logging.config import fileConfig
 
 from alembic import context
+from mckesson_db import models  # noqa: F401  (registers every table on Base.metadata)
+from mckesson_db.alembic_options import COMPARE_OPTIONS
+from mckesson_db.base import Base
+from mckesson_db.engine import normalize_url
+from sqlalchemy import text
 from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import create_async_engine
 
 config = context.config
+if config.config_file_name is not None:
+    # Keeps the application's own loggers when this runs in the same process (the tests).
+    fileConfig(config.config_file_name, disable_existing_loggers=False)
+
+target_metadata = Base.metadata
+
+# Arbitrary constant: the bigint all migration runs agree to lock on.
+MIGRATION_LOCK_KEY = 7_168_240_139_100_001
+
+# A run that cannot get a lock within this time fails instead of waiting forever (a stuck session
+# holding the advisory lock, or a table lock a DDL statement needs). Applies to the whole migration.
+LOCK_TIMEOUT_SECONDS = int(os.getenv("MIGRATION_LOCK_TIMEOUT_SECONDS", "120"))
+CONNECT_TIMEOUT_SECONDS = 10
 
 
 def database_url() -> str:
     raw = os.getenv("DATABASE_URL", "").strip()
     if not raw:
         raise RuntimeError("DATABASE_URL is not set; cannot run migrations")
-    parts = urlsplit(raw)
-    scheme = "postgresql+asyncpg" if parts.scheme in ("postgres", "postgresql") else parts.scheme
-    # libpq says `sslmode=`, asyncpg says `ssl=`: translate so a URL copied from
-    # the Azure portal works unchanged.
-    query = [("ssl" if k == "sslmode" else k, v) for k, v in parse_qsl(parts.query)]
-    return urlunsplit((scheme, parts.netloc, parts.path, urlencode(query), parts.fragment))
+    return normalize_url(raw)
 
 
 def run_migrations_offline() -> None:
-    context.configure(url=database_url(), target_metadata=None, literal_binds=True)
+    """Emit the SQL instead of running it (``alembic upgrade head --sql``)."""
+    context.configure(
+        url=database_url(), target_metadata=target_metadata, literal_binds=True, **COMPARE_OPTIONS
+    )
     with context.begin_transaction():
         context.run_migrations()
 
 
 def _run(connection: Connection) -> None:
-    context.configure(connection=connection, target_metadata=None)
+    context.configure(connection=connection, target_metadata=target_metadata, **COMPARE_OPTIONS)
     with context.begin_transaction():
+        # Local to this transaction (the third argument), so it never leaks to a pooled session.
+        connection.execute(
+            text("SELECT set_config('lock_timeout', :timeout, true)"),
+            {"timeout": f"{LOCK_TIMEOUT_SECONDS}s"},
+        )
+        connection.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": MIGRATION_LOCK_KEY})
         context.run_migrations()
 
 
 async def run_migrations_online() -> None:
-    engine = create_async_engine(database_url())
-    async with engine.connect() as connection:
-        await connection.run_sync(_run)
-    await engine.dispose()
+    engine = create_async_engine(database_url(), connect_args={"timeout": CONNECT_TIMEOUT_SECONDS})
+    try:
+        async with engine.connect() as connection:
+            await connection.run_sync(_run)
+    finally:
+        await engine.dispose()
 
 
 if context.is_offline_mode():

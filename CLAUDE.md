@@ -95,7 +95,7 @@ packages/
     workflows/    -- Temporal adapter interfaces (in-memory for PoC)
   python/
     schemas/      -- Shared Python Pydantic models
-    db-migrations/ -- Alembic migrations for the whole database (belongs to no service)
+    db-migrations/ -- The database: SQLAlchemy models (`mckesson_db`) + Alembic migrations (belongs to no service)
 infra/
   pulumi/         -- Azure infrastructure (Pulumi TypeScript)
 scripts/
@@ -114,13 +114,17 @@ scripts/
 ## Commands
 
 ```bash
-pnpm dev          # Start all dev servers
-pnpm build        # Build all packages
+pnpm dev          # Apply migrations (when DATABASE_URL is set), then start all dev servers
+pnpm build        # Build everything: JS, Python packages (wheel + lock check), then migrations when DATABASE_URL is set
 pnpm lint         # Lint TypeScript
 pnpm lint:python  # Lint Python with ruff
 pnpm typecheck    # TypeScript typecheck
 pnpm test         # Run all tests
 pnpm check        # Lint + typecheck + test
+pnpm verify       # The full gate: lint, typecheck, tests, migration tests, JS + Python builds (no migrations run)
 pnpm format       # Format with prettier
-pnpm winit        # Full workspace init (install + validate + build + python)
+pnpm winit        # Full workspace init (install + validate + build + python + migrations when DATABASE_URL is set)
+pnpm db:migrate   # Apply the database migrations (needs DATABASE_URL, env or apps/bff-customer/.env)
+pnpm db:test      # Model + migration tests (integration ones need TEST_DATABASE_URL, a throwaway database)
+pnpm build:python # Check poetry locks and build the Python packages
 ```

@@ -36,7 +36,7 @@ FROM python:3.11-slim AS runtime
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PATH="/app/.venv/bin:$PATH" \
-    PYTHONPATH="/app/shared-py-src"
+    PYTHONPATH="/app/shared-py-src:/app/db-src"
 
 RUN groupadd --system --gid 1001 lasso \
  && useradd --system --uid 1001 --gid lasso --home-dir /app --shell /usr/sbin/nologin lasso
@@ -51,9 +51,12 @@ COPY --chown=lasso:lasso packages/python/schemas/src ./shared-py-src
 # `alembic upgrade head` and `python scripts/seed_customers.py` (used by the
 # Kubernetes migrate Job, infra/k8s/jobs/bff-customer-migrate.yaml).
 # The migrations are not part of this service: they live in the shared
-# packages/python/db-migrations module and are copied in here unchanged.
+# packages/python/db-migrations module and are copied in here unchanged. Its env.py compares the
+# migrated database with the SQLAlchemy models (`alembic check`), so the models' source comes
+# along too (importable through PYTHONPATH, like shared-py-src).
 COPY --chown=lasso:lasso packages/python/db-migrations/alembic.ini ./alembic.ini
 COPY --chown=lasso:lasso packages/python/db-migrations/migrations ./migrations
+COPY --chown=lasso:lasso packages/python/db-migrations/src ./db-src
 COPY --chown=lasso:lasso apps/bff-customer/scripts/seed_customers.py apps/bff-customer/scripts/link_user.py ./scripts/
 
 USER lasso

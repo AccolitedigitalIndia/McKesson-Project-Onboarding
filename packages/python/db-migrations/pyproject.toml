@@ -1,14 +1,17 @@
-[tool.poetry]
-name = "mckesson-db-migrations"
+[project]
+name = "mckesson-db"
 version = "0.1.0"
-description = "Database migrations (Alembic) shared by every service"
-package-mode = false
+description = "The database: SQLAlchemy models and Alembic migrations, shared by every service"
+readme = "README.md"
+requires-python = ">=3.11,<4.0"
+dependencies = [
+  "alembic>=1.14",
+  "sqlalchemy[asyncio]>=2.0",
+  "asyncpg>=0.30",
+]
 
-[tool.poetry.dependencies]
-python = "^3.11"
-alembic = ">=1.14"
-sqlalchemy = {version = ">=2.0", extras = ["asyncio"]}
-asyncpg = ">=0.30"
+[tool.poetry]
+packages = [{ include = "mckesson_db", from = "src" }]
 
 [tool.poetry.group.dev.dependencies]
 pytest = ">=8.0"
@@ -18,6 +21,9 @@ mypy = ">=1.14"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = [
+  "integration: needs a real PostgreSQL 16 (TEST_DATABASE_URL); skipped without it",
+]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 
