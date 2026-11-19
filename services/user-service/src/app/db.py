@@ -24,12 +24,13 @@ def build_session_factory(engine: AsyncEngine) -> async_sessionmaker[AsyncSessio
 
 
 async def get_session(request: Request) -> AsyncIterator[AsyncSession]:
-    """One transaction per request: commit on success, roll back on any exception."""
+    """A session per request. It never commits: the repository commits each write itself, before
+    the route returns, because a yield-dependency's code after ``yield`` runs *after* the response
+    has been sent (a failed commit would then be invisible to the client). Any error rolls back."""
     factory: async_sessionmaker[AsyncSession] = request.app.state.session_factory
     async with factory() as session:
         try:
             yield session
-            await session.commit()
         except BaseException:
             await session.rollback()
             raise

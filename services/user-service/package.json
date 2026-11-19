@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "scripts": {
-    "dev": "poetry run uvicorn --factory app.main:create_app --reload --app-dir src --port 8003 --env-file .env",
+    "dev": "poetry run uvicorn --factory app.main:create_app --reload --app-dir src --port 8003 --no-access-log --env-file .env",
     "test": "poetry run pytest"
   }
 }

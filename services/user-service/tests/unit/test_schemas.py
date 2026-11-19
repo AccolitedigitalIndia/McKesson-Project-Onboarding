@@ -48,3 +48,9 @@ def test_update_rejects_immutable_fields(field: str) -> None:
 def test_user_out_hides_sync_error() -> None:
     assert "sync_error" not in AddonInfoOut.model_fields
     assert "sync_error" not in UserOut.model_json_schema()["$defs"]["AddonInfoOut"]["properties"]
+
+
+@pytest.mark.parametrize("field", ["display_name", "email", "status"])
+def test_update_rejects_explicit_null(field: str) -> None:
+    with pytest.raises(ValidationError):
+        UserUpdate.model_validate({field: None})

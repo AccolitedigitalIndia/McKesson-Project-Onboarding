@@ -46,4 +46,4 @@ COPY --chown=lasso:lasso services/user-service/src ./src
 USER lasso
 EXPOSE 8003
 
-CMD ["uvicorn", "--factory", "app.main:create_app", "--host", "0.0.0.0", "--port", "8003", "--app-dir", "src"]
+CMD ["uvicorn", "--factory", "app.main:create_app", "--host", "0.0.0.0", "--port", "8003", "--app-dir", "src", "--no-access-log"]

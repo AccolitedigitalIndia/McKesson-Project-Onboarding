@@ -3,6 +3,12 @@ image: node:20
 definitions:
   caches:
     pnpm-store: ~/.local/share/pnpm/store
+  services:
+    postgres:
+      image: postgres:16
+      variables:
+        POSTGRES_DB: mckesson_user_test
+        POSTGRES_PASSWORD: postgres
 
   steps:
     - step: &lint-typecheck
@@ -50,6 +56,8 @@ definitions:
     - step: &test
         name: Test
         image: nikolaik/python-nodejs:python3.11-nodejs20
+        services:
+          - postgres
         caches:
           - pnpm-store
           - pip
@@ -60,6 +68,9 @@ definitions:
           - (cd apps/bff-customer && poetry install --no-interaction)
           - (cd services/user-service && poetry install --no-interaction)
           - pnpm turbo run test
+          # turbo does not pass TEST_DATABASE_URL on, so the user-service integration tests (which
+          # are skipped above) run here, against the postgres service (a throwaway database).
+          - (cd services/user-service && TEST_DATABASE_URL=postgresql://postgres:postgres@localhost:5432/mckesson_user_test poetry run pytest -q)
 
     - step: &pr-source-check
         name: Verify PR source branch

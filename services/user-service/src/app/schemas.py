@@ -44,6 +44,8 @@ class UserUpdate(BaseModel):
     def _not_empty(self) -> Self:
         if not self.model_fields_set:
             raise ValueError("at least one of display_name, email, status is required")
+        if any(getattr(self, name) is None for name in self.model_fields_set):
+            raise ValueError("display_name, email and status cannot be null")
         return self
 
 

@@ -12,13 +12,16 @@ from sqlalchemy.orm import selectinload
 
 from app.schemas import UserCreate
 
+MUTABLE_FIELDS = frozenset({"display_name", "email", "status"})
+
 
 class UserRepository:
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
 
     async def create(self, data: UserCreate, actor: uuid.UUID | None) -> User:
-        assert data.tenant_uid is not None  # the schema fills it in
+        if data.tenant_uid is None:  # the schema fills it in
+            raise ValueError("tenant_uid is required")
         user = User(
             user_type=data.user_type,
             tenant_uid=data.tenant_uid,
@@ -37,7 +40,7 @@ class UserRepository:
             )
         self._session.add(user)
         await self._session.flush()
-        return await self._load(user.uid)
+        return await self._commit_and_load(user.uid)
 
     async def get(self, uid: uuid.UUID) -> User | None:
         return await self._session.scalar(self._select().where(User.uid == uid))
@@ -50,15 +53,24 @@ class UserRepository:
         ``updated_by`` changes only when the caller identified itself, so an anonymous edit never
         erases who made the previous one.
         """
+        forbidden = sorted(set(changes) - MUTABLE_FIELDS)
+        if forbidden:
+            raise ValueError(f"cannot change: {', '.join(forbidden)}")
         user = await self.get(uid)
         if user is None:
             return None
         for field, value in changes.items():
             setattr(user, field, value)
+        addon = user.addon_info
+        if "email" in changes and addon is not None and addon.sync_state == SyncState.PENDING:
+            # Okta has not been told about this person yet: the login follows the corrected email.
+            addon.okta_login = str(changes["email"])
+            if actor is not None:
+                addon.updated_by = actor
         if actor is not None:
             user.updated_by = actor
         await self._session.flush()
-        return await self._load(uid)
+        return await self._commit_and_load(uid)
 
     async def set_status(
         self, uid: uuid.UUID, status: UserStatus, actor: uuid.UUID | None
@@ -107,7 +119,10 @@ class UserRepository:
             .execution_options(populate_existing=True)
         )
 
-    async def _load(self, uid: uuid.UUID) -> User:
+    async def _commit_and_load(self, uid: uuid.UUID) -> User:
+        """Commit now (before the response is sent), then re-read the server-set columns."""
+        await self._session.commit()
         user = await self.get(uid)
-        assert user is not None
+        if user is None:  # cannot happen right after our own commit
+            raise RuntimeError("user vanished after commit")
         return user

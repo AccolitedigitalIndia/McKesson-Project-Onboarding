@@ -95,3 +95,18 @@ async def test_patch_status_via_patch_works(client: httpx.AsyncClient) -> None:
     user = await create(client, internal())
     response = await client.patch(f"/users/{user['uid']}", json={"status": "disabled"})
     assert response.json()["status"] == "disabled"
+
+
+async def test_patch_null_field_is_422_not_500(client: httpx.AsyncClient) -> None:
+    user = await create(client, internal())
+    for field in ("email", "display_name", "status"):
+        response = await client.patch(f"/users/{user['uid']}", json={field: None})
+        assert response.status_code == 422, field
+
+
+async def test_patch_email_follows_pending_okta_login(
+    client: httpx.AsyncClient, new_tenant: NewTenant
+) -> None:
+    user = await create(client, external(await new_tenant()))
+    body = (await client.patch(f"/users/{user['uid']}", json={"email": "fixed@acme.com"})).json()
+    assert body["addon_info"]["okta_login"] == "fixed@acme.com"

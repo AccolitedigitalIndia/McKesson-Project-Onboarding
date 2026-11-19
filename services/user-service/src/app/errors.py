@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import logging
+
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from sqlalchemy.exc import IntegrityError
+
+logger = logging.getLogger("user_service")
 
 
 class ApiError(Exception):
@@ -47,6 +51,8 @@ def map_integrity_error(exc: IntegrityError) -> ApiError:
     if name in _BY_CONSTRAINT:
         status, code, message = _BY_CONSTRAINT[name]
         return ApiError(status, code, message)
+    # Constraint name only: the message and parameters hold emails and names.
+    logger.error("unmapped integrity error, constraint=%s", name)
     return ApiError(500, "database_error", "The request could not be completed")
 
 
@@ -64,4 +70,13 @@ def register_error_handlers(app: FastAPI) -> None:
         return JSONResponse(
             {"code": "validation_error", "message": f"Invalid request: {', '.join(fields)}"},
             status_code=422,
+        )
+
+    @app.exception_handler(Exception)
+    async def _unexpected(_: Request, exc: Exception) -> JSONResponse:
+        # Type only, never the message (it can carry personal data).
+        logger.error("unhandled %s", type(exc).__name__)
+        return JSONResponse(
+            {"code": "internal_error", "message": "The request could not be completed"},
+            status_code=500,
         )
