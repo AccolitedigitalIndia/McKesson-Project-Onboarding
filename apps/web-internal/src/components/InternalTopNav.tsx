@@ -2,6 +2,8 @@ import { Link } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { getInitials, type AuthUser } from "@onboard/auth";
 import { authProvider } from "../auth";
+import mckLogo from "../assets/mck-logo.svg";
+import { BellIcon } from "./dashboard/icons";
 
 // Ported from web-customer's InternalTopNav (Figma 376:5322). Reports/Resources
 // have no routes yet, so they render as aria-disabled spans. Admin settings
@@ -13,50 +15,53 @@ const NAV_ITEMS: { label: string; to?: "/internal/dashboard" | "/internal/admin"
   { label: "Admin settings", to: "/internal/admin" },
 ];
 
+// Visual design: Figma "Header" (135:47361) — white bar, McKesson logo left,
+// notifications bell + account menu right.
 export function InternalTopNav() {
   return (
-    <header
-      className="flex h-20 shrink-0 items-center justify-between border-b border-solid border-b-[rgba(182,226,250,0.24)] px-6 md:px-12 xl:px-[135px]"
-      style={{
-        backgroundImage:
-          "linear-gradient(90deg, rgba(0,123,199,0.08) 0%, rgba(0,123,199,0.08) 100%), linear-gradient(90deg, #143359 0%, #143359 100%)",
-      }}
-    >
-      <div className="flex items-center gap-6">
-        <span className="text-sidebar-text text-base font-bold tracking-tight">McKesson</span>
-        <nav aria-label="Primary navigation">
-          <ul className="flex items-center gap-6">
-            {NAV_ITEMS.map((item) => (
-              <li key={item.label}>
-                {item.to ? (
-                  <Link
-                    to={item.to}
-                    activeProps={{ "aria-current": "page", className: "opacity-100" }}
-                    className="text-sidebar-text text-base font-semibold leading-6 opacity-80 transition-opacity duration-150 hover:opacity-100"
-                  >
-                    {item.label}
-                  </Link>
-                ) : (
-                  <span
-                    aria-disabled="true"
-                    title="Coming soon"
-                    className="text-sidebar-text cursor-not-allowed text-base font-semibold leading-6 opacity-50"
-                  >
-                    {item.label}
-                  </span>
-                )}
-              </li>
-            ))}
-          </ul>
-        </nav>
+    <header className="border-b border-white/10 bg-white">
+      <div className="mx-auto flex h-[72px] max-w-[1400px] items-center justify-between px-6 lg:px-20">
+        <img src={mckLogo} alt="McKesson" width={132} height={18} className="h-[18px] w-auto" />
+          <nav aria-label="Primary navigation" className="mr-auto ml-10 hidden md:block">
+            <ul className="flex items-center gap-6">
+              {NAV_ITEMS.map((item) => (
+                <li key={item.label}>
+                  {item.to ? (
+                    <Link
+                      to={item.to}
+                      activeProps={{ "aria-current": "page", className: "opacity-100" }}
+                      className="text-slate text-base font-semibold leading-6 opacity-80 transition-opacity duration-150 hover:opacity-100"
+                    >
+                      {item.label}
+                    </Link>
+                  ) : (
+                    <span
+                      aria-disabled="true"
+                      title="Coming soon"
+                      className="text-slate cursor-not-allowed text-base font-semibold leading-6 opacity-50"
+                    >
+                      {item.label}
+                    </span>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </nav>
+        <div className="flex items-center gap-3">
+          <button
+            type="button"
+            aria-label="Notifications"
+            className="flex size-11 cursor-pointer items-center justify-center rounded-full bg-tint-bell text-[18px] text-primary transition-colors duration-150 hover:bg-primary/10"
+          >
+            <BellIcon className="size-[18px]" />
+          </button>
+          <UserMenu />
+        </div>
       </div>
-
-      <UserMenu />
     </header>
   );
 }
 
-// Avatar button opening a menu with the signed-in identity and Sign out.
 function UserMenu() {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [open, setOpen] = useState(false);
@@ -97,9 +102,17 @@ function UserMenu() {
         aria-haspopup="menu"
         aria-expanded={open}
         onClick={() => setOpen((o) => !o)}
-        className="rounded-badge bg-primary text-cta-text flex h-12 w-12 cursor-pointer select-none items-center justify-center text-base font-semibold"
+        className="flex cursor-pointer items-center gap-3 rounded-full text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
       >
-        {getInitials(user)}
+        <span className="flex size-11 select-none items-center justify-center rounded-full bg-slate text-base font-semibold text-primary-light">
+          {getInitials(user)}
+        </span>
+        <span className="hidden flex-col sm:flex">
+          <span className="text-sm font-semibold leading-[21px] text-slate">{displayName}</span>
+          {user?.email && (
+            <span className="text-sm leading-[21px] text-[#4e4e4e]/75">{user.email}</span>
+          )}
+        </span>
       </button>
 
       {open && (

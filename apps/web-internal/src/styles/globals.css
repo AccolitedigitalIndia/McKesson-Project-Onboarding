@@ -226,3 +226,23 @@
     background: linear-gradient(180deg, var(--color-surface) 0%, var(--color-surface-header) 54%);
   }
 }
+
+/* ─── Figma tint-over-white fills ───────────────────────────────── */
+/*
+ * Figma layers a translucent tint over a white fill. Tailwind arbitrary values
+ * cannot express "gradient + colour" in one background, so they live here.
+ */
+@layer utilities {
+  .bg-tint-blue {
+    background: linear-gradient(rgba(182, 226, 250, 0.24), rgba(182, 226, 250, 0.24)), #fff;
+  }
+  .bg-tint-bell {
+    background: linear-gradient(rgba(182, 226, 250, 0.16), rgba(182, 226, 250, 0.16)), #fff;
+  }
+  .bg-tint-orange {
+    background: linear-gradient(rgba(255, 149, 0, 0.08), rgba(255, 149, 0, 0.08)), #fff;
+  }
+  .bg-tint-pink {
+    background: linear-gradient(rgba(213, 26, 82, 0.08), rgba(213, 26, 82, 0.08)), #fff;
+  }
+}

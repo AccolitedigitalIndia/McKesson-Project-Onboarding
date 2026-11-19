@@ -12,7 +12,6 @@ import { authProvider } from "./auth";
 import { SessionTimeoutWarning } from "./components/app/SessionTimeoutWarning";
 import { StaffStatusPage } from "./components/app/StaffStatusPage";
 import { Button, ButtonAnchor, TextAnchor, TextButton, WorkspaceLoading } from "@onboard/ui";
-import { DashboardHero } from "./components/DashboardHero";
 import { InternalTopNav } from "./components/InternalTopNav";
 import {
   ACCESS_DENIED,
@@ -37,7 +36,7 @@ import {
 } from "./lib/access";
 import { STAFF_LINKS } from "./lib/config";
 import { useAdminSettings } from "./lib/staffApi";
-import { MOCK_DASHBOARD } from "./lib/mockDashboardData";
+import { DashboardPage } from "./pages/DashboardPage";
 
 // Reachable without a session. A staff member with no role gets no session (the
 // BFF refuses the sign-in and sends the browser to /role-pending), so that
@@ -107,25 +106,6 @@ const rootRoute = createRootRoute({
 // 1.4 Role Resolution: shown while /api/access decides which screen applies.
 function RoleResolutionScreen() {
   return <WorkspaceLoading title={ROLE_RESOLUTION.title} body={ROLE_RESOLUTION.body} />;
-}
-
-// 1.5 Command Center landing (ported from web-customer /internal/dashboard).
-function DashboardPage() {
-  const dateLabel = new Intl.DateTimeFormat("en-US", {
-    weekday: "long",
-    year: "numeric",
-    month: "long",
-    day: "numeric",
-  }).format(new Date());
-
-  return (
-    <div className="flex min-h-screen flex-col">
-      <InternalTopNav />
-      <main className="flex-1 overflow-y-auto">
-        <DashboardHero data={MOCK_DASHBOARD} dateLabel={dateLabel} />
-      </main>
-    </div>
-  );
 }
 
 // 1.6 No Application Access (Figma 2533:3995).
