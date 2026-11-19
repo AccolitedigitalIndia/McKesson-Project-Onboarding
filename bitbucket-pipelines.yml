@@ -19,10 +19,12 @@ definitions:
           - (cd apps/bff-customer && poetry install --no-interaction)
           - (cd packages/python/schemas && poetry install --no-interaction)
           - (cd packages/python/db-migrations && poetry install --no-interaction)
-          - ruff check apps/bff-customer packages/python/schemas packages/python/db-migrations
+          - (cd services/user-service && poetry install --no-interaction)
+          - ruff check apps/bff-customer packages/python/schemas packages/python/db-migrations services/user-service
           - (cd apps/bff-customer && poetry run mypy src --ignore-missing-imports --explicit-package-bases)
           - (cd packages/python/schemas && poetry run mypy src --ignore-missing-imports --explicit-package-bases)
           - (cd packages/python/db-migrations && poetry run mypy -p mckesson_db && poetry run mypy migrations tests --ignore-missing-imports --explicit-package-bases)
+          - (cd services/user-service && poetry run mypy src tests --ignore-missing-imports --explicit-package-bases)
 
     - step: &build
         name: Build
@@ -56,6 +58,7 @@ definitions:
           - pnpm install --frozen-lockfile
           - pip install poetry
           - (cd apps/bff-customer && poetry install --no-interaction)
+          - (cd services/user-service && poetry install --no-interaction)
           - pnpm turbo run test
 
     - step: &pr-source-check
