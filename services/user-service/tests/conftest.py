@@ -5,7 +5,8 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
-from collections.abc import AsyncIterator, Iterator
+import uuid
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -56,8 +57,8 @@ def database_url() -> Iterator[str]:
 async def client(database_url: str) -> AsyncIterator[httpx.AsyncClient]:
     engine = create_async_engine(database_url.replace("postgresql://", "postgresql+asyncpg://", 1))
     async with engine.begin() as conn:
-        # Users only; the seeded McKesson tenant stays. Break the audit self-references first.
-        await conn.execute(text('TRUNCATE onboard."user" CASCADE'))
+        # Users only: TRUNCATE ... CASCADE would also wipe tenant, and the seeded McKesson row.
+        await conn.execute(text('DELETE FROM onboard."user"'))
     await engine.dispose()
 
     app = create_app(Settings(database_url=database_url))
@@ -65,3 +66,31 @@ async def client(database_url: str) -> AsyncIterator[httpx.AsyncClient]:
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as c:
             yield c
+
+
+@pytest_asyncio.fixture
+async def new_tenant(database_url: str) -> AsyncIterator[Callable[..., Awaitable[str]]]:
+    """Factory: inserts an external tenant and returns its uid. Cleaned up after the test."""
+    engine = create_async_engine(database_url.replace("postgresql://", "postgresql+asyncpg://", 1))
+    created: list[str] = []
+
+    async def make(code: str | None = None) -> str:
+        code = code or "T" + uuid.uuid4().hex[:10].upper()
+        async with engine.begin() as conn:
+            row = await conn.execute(
+                text(
+                    "INSERT INTO onboard.tenant (tenant_code, tenant_type, name) "
+                    "VALUES (:c, 'external', :n) RETURNING uid"
+                ),
+                {"c": code, "n": code},
+            )
+            uid = str(row.scalar_one())
+        created.append(uid)
+        return uid
+
+    yield make
+    async with engine.begin() as conn:
+        await conn.execute(text('DELETE FROM onboard."user"'))
+        for uid in created:
+            await conn.execute(text("DELETE FROM onboard.tenant WHERE uid = :u"), {"u": uid})
+    await engine.dispose()

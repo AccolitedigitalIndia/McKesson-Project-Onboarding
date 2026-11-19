@@ -8,6 +8,7 @@ from fastapi import FastAPI
 from app.config import Settings, get_settings
 from app.db import build_engine, build_session_factory
 from app.errors import register_error_handlers
+from app.routes import users
 
 VERSION = "0.1.0"
 
@@ -27,6 +28,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app = FastAPI(title="User Service", version=VERSION, lifespan=lifespan)
 
     register_error_handlers(app)
+    app.include_router(users.router)
 
     @app.get("/health")
     async def health() -> dict[str, str]:
