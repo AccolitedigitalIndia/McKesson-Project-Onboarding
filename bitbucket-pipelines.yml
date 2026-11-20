@@ -3,6 +3,12 @@ image: node:20
 definitions:
   caches:
     pnpm-store: ~/.local/share/pnpm/store
+  services:
+    postgres:
+      image: postgres:16
+      variables:
+        POSTGRES_DB: mckesson_user_test
+        POSTGRES_PASSWORD: postgres
 
   services:
     # Throwaway database for services/example-service integration tests
@@ -61,7 +67,8 @@ definitions:
           - (cd apps/bff-customer && poetry install --no-interaction)
           - (cd packages/python/schemas && poetry install --no-interaction)
           - (cd packages/python/db-migrations && poetry install --no-interaction)
-          - ruff check apps/bff-customer packages/python/schemas packages/python/db-migrations
+          - (cd services/user-service && poetry install --no-interaction)
+          - ruff check apps/bff-customer packages/python/schemas packages/python/db-migrations services/user-service
           - (cd apps/bff-customer && poetry run mypy src --ignore-missing-imports --explicit-package-bases)
           - (cd packages/python/schemas && poetry run mypy src --ignore-missing-imports --explicit-package-bases)
           - (cd packages/python/rule-schema && poetry install --no-interaction)
@@ -87,6 +94,7 @@ definitions:
           # Same strict config, in services/invitation-service/pyproject.toml.
           - (cd services/invitation-service && poetry run mypy src alembic tests)
           - (cd packages/python/db-migrations && poetry run mypy -p mckesson_db && poetry run mypy migrations tests --ignore-missing-imports --explicit-package-bases)
+          - (cd services/user-service && poetry run mypy src tests --ignore-missing-imports --explicit-package-bases)
 
     - step: &build
         name: Build
@@ -112,6 +120,8 @@ definitions:
     - step: &test
         name: Test
         image: nikolaik/python-nodejs:python3.11-nodejs20
+        services:
+          - postgres
         caches:
           - pnpm-store
           - pip
@@ -120,7 +130,17 @@ definitions:
           - pnpm install --frozen-lockfile
           - pip install poetry
           - (cd apps/bff-customer && poetry install --no-interaction)
+          - (cd services/user-service && poetry install --no-interaction)
           - pnpm turbo run test
+          # Turbo does not pass TEST_DATABASE_URL on, so it only ran the user-service unit tests.
+          # The integration tests run here against the postgres service (a throwaway database).
+          # REQUIRE_INTEGRATION makes a missing URL fail the build instead of skipping the tests.
+          - |
+            for i in $(seq 1 30); do
+              python -c "import socket; socket.create_connection(('localhost', 5432), 1)" 2>/dev/null && break
+              sleep 1
+            done
+          - (cd services/user-service && REQUIRE_INTEGRATION=1 TEST_DATABASE_URL=postgresql://postgres:postgres@localhost:5432/mckesson_user_test poetry run pytest -q -m integration)
 
           - (cd packages/python/rule-schema && poetry install --no-interaction)
           - (cd services/example-service && poetry install --no-interaction)
