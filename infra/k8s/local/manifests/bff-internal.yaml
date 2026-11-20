@@ -4,6 +4,16 @@ metadata:
   name: bff-internal-config
 data:
   ENVIRONMENT: "local"
+  # Optional database tuning; unset means the default in brackets. All values are strings.
+  # See packages/python/db-migrations/README.md ("Configure the connection").
+  # DB_POOL_SIZE: "5"
+  # DB_MAX_OVERFLOW: "5"
+  # DB_POOL_TIMEOUT_SECONDS: "10"
+  # DB_POOL_RECYCLE_SECONDS: "1800"
+  # DB_CONNECT_TIMEOUT_SECONDS: "10"
+  # DB_STATEMENT_TIMEOUT_MS: "30000"            # "0" = off, "none" = not sent (PgBouncer)
+  # DB_IDLE_IN_TRANSACTION_TIMEOUT_MS: "60000"  # "0" = off, "none" = not sent (PgBouncer)
+  # DB_APPLICATION_NAME: "bff-internal"
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -36,6 +46,10 @@ spec:
           ports:
             - { name: http, containerPort: 8001 }
           envFrom:
+            # DATABASE_URL for the in-cluster postgres Service. This is the secret created by
+            # `kind-local secrets` (it holds only DATABASE_URL); the schema itself is applied by
+            # the migrate Job, never by this service.
+            - secretRef: { name: bff-customer-db }
             - configMapRef: { name: bff-internal-config }
           readinessProbe:
             httpGet: { path: /health, port: http }
