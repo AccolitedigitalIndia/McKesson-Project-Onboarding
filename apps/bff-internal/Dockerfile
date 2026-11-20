@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1.7
-# Build context = the repo root, so the shared database package can be copied in:
+# Build context = the repo root, so the shared database and logging packages can be copied in:
 #   docker build -f apps/bff-internal/Dockerfile -t mckesson/bff-internal:local .
 # Mirrors apps/bff-customer/Dockerfile (same pinned Poetry, non-root user). The ignore rules
 # are in Dockerfile.dockerignore next to this file, not the repo-root .dockerignore.
@@ -27,7 +27,7 @@ FROM python:3.11-slim AS runtime
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PATH="/app/.venv/bin:$PATH" \
-    PYTHONPATH="/app/db-src"
+    PYTHONPATH="/app/db-src:/app/shared-logging-src"
 
 RUN groupadd --system --gid 1001 lasso \
  && useradd --system --uid 1001 --gid lasso --home-dir /app --shell /usr/sbin/nologin lasso
@@ -37,8 +37,10 @@ COPY --from=builder --chown=lasso:lasso /app/.venv ./.venv
 COPY --chown=lasso:lasso apps/bff-internal/src ./src
 # Only the models: the migrations are applied by the migrate Job, never by this service.
 COPY --chown=lasso:lasso packages/python/db-migrations/src ./db-src
+# Shared logging package (ADR-0005); PYTHONPATH makes `onboard_logging` importable.
+COPY --chown=lasso:lasso packages/python/logging/src ./shared-logging-src
 
 USER lasso
 EXPOSE 8001
 
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8001", "--app-dir", "src"]
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8001", "--app-dir", "src", "--no-access-log"]

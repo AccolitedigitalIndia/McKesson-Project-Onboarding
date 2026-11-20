@@ -82,6 +82,9 @@ infra/k8s/local/.kubeconfig
 # Logs
 *.log
 
+# Backend log files (onboard_logging: logs/onboard_logs.txt)
+logs/
+
 # L1.5 eval-run artifacts (per-run JSON, intentionally not committed)
 apps/bff-customer/eval-results/
 

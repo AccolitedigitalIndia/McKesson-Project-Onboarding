@@ -69,6 +69,23 @@ Production system (graduated from the original PoC build). Known gaps carried ov
 - Python targets 3.11+, uses ruff for linting and formatting
 - API path constants defined in `@lasso/api-types` `api.ts`
 
+
+## Logging (ADR-0005) — apply to every new feature, route, service or integration
+
+Standard: `knowledge/architecture-decisions/0005-application-logging.md`. Shared module: `packages/python/logging` (`onboard_logging`). When you add or change backend code, add logging **in the same change**, without being asked. Use the `add-logging` skill for the full checklist.
+
+- Logger: `from onboard_logging import get_logger`; `log = get_logger(__name__)`. No `print`, no raw `logging.getLogger`, no new logging setup.
+- New BFF/service: `configure_logging()` + `CorrelationMiddleware` (see `apps/bff-internal/src/app/main.py`). Every response then carries `x-request-id` and every log line the correlation ID.
+- Events are `snake_case` noun + past-tense verb (`onboarding_submitted`); context goes in fields, never in the event string.
+- Levels: `INFO` lifecycle/business events and state transitions; `WARNING` recoverable/degraded; `ERROR` failures needing attention, with exception info; `DEBUG` never relied on in deployed envs.
+- Log every state transition, every outbound call (DB, email, Claude API, other services) with `duration_ms` and outcome, and every handled exception. No silent `except`.
+- Unhandled errors: do not catch `Exception` just to return 500. The middleware logs `unhandled_exception` and returns the standard envelope `{"error": {"code", "message", "reference"}}` (`ErrorEnvelope` in `lasso-schemas` / `@lasso/api-types`). Show the `reference` to users in the frontend.
+- Never log credentials, tokens, request/response bodies or PII/PHI (names, emails, phone, addresses, DEA/NPI/license numbers). Log ids. The logged user field is `idp_user_id` (Okta `uid`, else `sub`; never an email). Internal `user_id` (iam.user uuid) is logged only once resolved from the database.
+- Frontend: UI logging is not implemented (deferred, ADR-0005 Phase 2). Do not add a frontend logger, `console.*` logging or error-reference UI unless asked.
+- Log files: in a repo checkout backend logs are also appended to `logs/onboard_logs.txt` (git-ignored; `LOG_DIR` to move it, `LOG_TO_FILE=false` to disable; images and tests are stdout-only). UI logs have no file yet: they stay in the browser console.
+- Tracing: `init_telemetry(app)` (OpenTelemetry, OTLP export only when `OTEL_EXPORTER_OTLP_ENDPOINT` is set). Outbound httpx calls propagate `traceparent` automatically; do not hand-roll trace headers.
+- Not yet built (deferred/placeholder in the ADR): event catalog (AC3, MPL-438), health-check alerting (AC4), all frontend/UI logging (ADR-0005 Phase 2).
+
 ## Deferred / Not Yet Built
 
 These were PoC non-goals; now that this is production, treat them as open backlog items rather than permanent exclusions — scope/priority on each needs an explicit decision, not an assumption:
@@ -96,6 +113,7 @@ packages/
   python/
     schemas/      -- Shared Python Pydantic models
     db-migrations/ -- The database: SQLAlchemy models (`mckesson_db`) + Alembic migrations (belongs to no service)
+    logging/      -- Shared structlog config, correlation middleware, error envelope, PII masking (ADR-0005)
 infra/
   pulumi/         -- Azure infrastructure (Pulumi TypeScript)
 scripts/
@@ -110,6 +128,7 @@ scripts/
 - `knowledge/context/poc-scope.md` -- PoC scope and constraints
 - `knowledge/implementation-plans/poc-task-breakdown.md` -- Full task breakdown
 - `knowledge/architecture-decisions/0001-auth-provider-okta.md` -- Auth provider decision
+- `knowledge/architecture-decisions/0005-application-logging.md` -- Logging, errors and telemetry standard
 
 ## Commands
 

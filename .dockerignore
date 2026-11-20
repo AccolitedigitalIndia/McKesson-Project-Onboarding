@@ -45,6 +45,7 @@ apps/bff-internal/
 services/
 infra/
 knowledge/
+logs/
 backups/
 
 # API-side exclusions. Tests and ad-hoc scripts aren't needed in the
