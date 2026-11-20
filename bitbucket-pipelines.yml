@@ -20,11 +20,13 @@ definitions:
           - (cd apps/bff-internal && poetry install --no-interaction)
           - (cd packages/python/auth-core && poetry install --no-interaction)
           - (cd packages/python/schemas && poetry install --no-interaction)
-          - ruff check apps/bff-customer apps/bff-internal packages/python/auth-core packages/python/schemas
+          - (cd packages/python/db-migrations && poetry install --no-interaction)
+          - ruff check apps/bff-customer apps/bff-internal packages/python/auth-core packages/python/schemas packages/python/db-migrations
           - (cd apps/bff-customer && poetry run mypy src --ignore-missing-imports --explicit-package-bases)
           - (cd apps/bff-internal && poetry run mypy src --ignore-missing-imports --explicit-package-bases)
           - (cd packages/python/auth-core && poetry run mypy src --ignore-missing-imports --explicit-package-bases)
           - (cd packages/python/schemas && poetry run mypy src --ignore-missing-imports --explicit-package-bases)
+          - (cd packages/python/db-migrations && poetry run mypy -p mckesson_db && poetry run mypy migrations tests --ignore-missing-imports --explicit-package-bases)
 
     - step: &build
         name: Build
