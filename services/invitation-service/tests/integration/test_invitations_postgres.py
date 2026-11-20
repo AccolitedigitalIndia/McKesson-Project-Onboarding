@@ -11,43 +11,65 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 Handler = Callable[[httpx.Request], httpx.Response]
+UNASSIGNED = "00000000-0000-0000-0000-000000000002"
 
 
-def happy(request: httpx.Request) -> httpx.Response:
-    if request.url.path.endswith("/lifecycle/activate"):
-        return httpx.Response(200, json={})
-    return httpx.Response(200, json={"id": "00u1", "status": "STAGED"})
+def okta_ok(user_status: str = "STAGED") -> Handler:
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith(("/lifecycle/activate", "/lifecycle/reactivate")):
+            return httpx.Response(200, json={})
+        if request.method == "GET":
+            return httpx.Response(200, json={"id": "00u1", "status": user_status})
+        return httpx.Response(200, json={"id": "00u1", "status": "STAGED"})
+
+    return handle
 
 
-def exists(_: httpx.Request) -> httpx.Response:
-    return httpx.Response(
-        400, json={"errorCode": "E0000001", "errorCauses": [{"errorSummary": "already exists"}]}
-    )
+def okta_user_exists(user_status: str) -> Handler:
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET":
+            return httpx.Response(200, json={"id": "00u1", "status": user_status})
+        if request.url.path.endswith(("/lifecycle/activate", "/lifecycle/reactivate")):
+            return httpx.Response(200, json={})
+        return httpx.Response(
+            400,
+            json={
+                "errorCode": "E0000001",
+                "errorCauses": [{"errorSummary": "login: already exists"}],
+            },
+        )
+
+    return handle
 
 
-def rows(db_runner: Callable[..., Any]) -> list[tuple[str, str | None, str]]:
-    async def q(conn: AsyncConnection) -> list[tuple[str, str | None, str]]:
-        result = await conn.execute(text("SELECT email, okta_user_id, status FROM invitations"))
-        return [(r[0], r[1], r[2]) for r in result]
+def user_rows(db_runner: Callable[..., Any]) -> list[tuple[Any, ...]]:
+    async def q(conn: AsyncConnection) -> list[tuple[Any, ...]]:
+        result = await conn.execute(
+            text(
+                "SELECT u.email, u.status, u.user_type, u.tenant_uid::text, a.okta_login, "
+                "a.okta_status, a.okta_activated_at IS NOT NULL, a.sync_state "
+                'FROM onboard."user" u JOIN onboard.user_addon_info a ON a.user_uid = u.uid'
+            )
+        )
+        return [tuple(r) for r in result]
 
-    out: list[tuple[str, str | None, str]] = db_runner(q)
+    out: list[tuple[Any, ...]] = db_runner(q)
     return out
 
 
-def test_happy_path_stages_activates_and_records(
+def test_invite_records_an_invited_user(
     client: TestClient,
     okta_handler: dict[str, Handler],
     okta_calls: list[httpx.Request],
     db_runner: Callable[..., Any],
 ) -> None:
-    okta_handler["fn"] = happy
+    okta_handler["fn"] = okta_ok()
     response = client.post("/invitations", json={"email": "Dr.Patel@Example.com"})
 
     assert response.status_code == 201
     body = response.json()
-    assert body["status"] == "active"
-    assert body["okta_user_id"] == "00u1"
-    assert body["activated_at"] is not None
+    assert body["status"] == "invited"
+    assert body["email"] == "Dr.Patel@example.com"
     assert [
         (c.method, c.url.path, c.url.params.get("activate"), c.url.params.get("sendEmail"))
         for c in okta_calls
@@ -55,75 +77,52 @@ def test_happy_path_stages_activates_and_records(
         ("POST", "/api/v1/users", "false", None),
         ("POST", "/api/v1/users/00u1/lifecycle/activate", None, "true"),
     ]
-    # EmailStr normalizes the domain to lowercase; the local part keeps its case.
-    assert rows(db_runner) == [("Dr.Patel@example.com", "00u1", "active")]
+    assert user_rows(db_runner) == [
+        (
+            "Dr.Patel@example.com",
+            "invited",
+            "external",
+            UNASSIGNED,
+            "Dr.Patel@example.com",
+            "PROVISIONED",
+            False,
+            "synced",
+        )
+    ]
 
 
-def test_second_invite_for_same_email_is_409_case_insensitive(
-    client: TestClient, okta_handler: dict[str, Handler], okta_calls: list[httpx.Request]
+def test_inviting_a_signed_up_user_is_a_conflict(
+    client: TestClient, okta_handler: dict[str, Handler], db_runner: Callable[..., Any]
 ) -> None:
-    okta_handler["fn"] = happy
-    assert client.post("/invitations", json={"email": "a@b.com"}).status_code == 201
-    calls_after_first = len(okta_calls)
-    assert client.post("/invitations", json={"email": "A@B.com"}).status_code == 409
-    assert len(okta_calls) == calls_after_first  # Okta not touched again
+    okta_handler["fn"] = okta_ok()
+    client.post("/invitations", json={"email": "a@example.com"})
+
+    async def sign_up(conn: AsyncConnection) -> None:  # what the customer app does on first sign-in
+        await conn.execute(text("UPDATE onboard.\"user\" SET status = 'active'"))
+
+    db_runner(sign_up)
+
+    assert client.post("/invitations", json={"email": "A@example.com"}).status_code == 409
 
 
-def test_activation_failure_leaves_staged_row_and_retry_resumes(
+def test_retry_resends_to_a_provisioned_okta_user_without_duplicating_the_row(
     client: TestClient,
     okta_handler: dict[str, Handler],
     okta_calls: list[httpx.Request],
     db_runner: Callable[..., Any],
 ) -> None:
-    def activate_fails(request: httpx.Request) -> httpx.Response:
-        if request.url.path.endswith("/lifecycle/activate"):
-            return httpx.Response(500, json={})
-        return happy(request)
+    # The first attempt reached Okta (and sent the email) but never recorded the user.
+    okta_handler["fn"] = okta_user_exists("PROVISIONED")
+    assert client.post("/invitations", json={"email": "a@example.com"}).status_code == 201
+    assert client.post("/invitations", json={"email": "a@example.com"}).status_code == 201
 
-    okta_handler["fn"] = activate_fails
-    assert client.post("/invitations", json={"email": "a@b.com"}).status_code == 502
-    assert rows(db_runner) == [("a@b.com", "00u1", "staged")]
-
-    okta_handler["fn"] = happy
-    okta_calls.clear()
-    response = client.post("/invitations", json={"email": "a@b.com"})
-    assert response.status_code == 201
-    assert response.json()["status"] == "active"
-    # Resumed: no second user created.
-    assert [c.url.path for c in okta_calls] == ["/api/v1/users/00u1/lifecycle/activate"]
+    assert any(c.url.path.endswith("/lifecycle/reactivate") for c in okta_calls)
+    assert len(user_rows(db_runner)) == 1
 
 
-def test_okta_create_failure_leaves_no_row(
+def test_okta_failure_records_nothing(
     client: TestClient, okta_handler: dict[str, Handler], db_runner: Callable[..., Any]
 ) -> None:
-    okta_handler["fn"] = lambda _: httpx.Response(401, json={"errorCode": "E0000011"})
-    assert client.post("/invitations", json={"email": "a@b.com"}).status_code == 502
-    assert rows(db_runner) == []
-
-
-def test_login_owned_by_active_okta_user_is_409_and_leaves_no_row(
-    client: TestClient, okta_handler: dict[str, Handler], db_runner: Callable[..., Any]
-) -> None:
-    def handler(request: httpx.Request) -> httpx.Response:
-        if request.method == "GET":
-            return httpx.Response(200, json={"id": "00uX", "status": "ACTIVE"})
-        return exists(request)
-
-    okta_handler["fn"] = handler
-    assert client.post("/invitations", json={"email": "a@b.com"}).status_code == 409
-    assert rows(db_runner) == []
-
-
-def test_existing_staged_okta_user_is_adopted(
-    client: TestClient, okta_handler: dict[str, Handler], db_runner: Callable[..., Any]
-) -> None:
-    def handler(request: httpx.Request) -> httpx.Response:
-        if request.method == "GET":
-            return httpx.Response(200, json={"id": "00uS", "status": "STAGED"})
-        if request.url.path.endswith("/lifecycle/activate"):
-            return httpx.Response(200, json={})
-        return exists(request)
-
-    okta_handler["fn"] = handler
-    assert client.post("/invitations", json={"email": "a@b.com"}).status_code == 201
-    assert rows(db_runner) == [("a@b.com", "00uS", "active")]
+    okta_handler["fn"] = lambda _: httpx.Response(500, json={})
+    assert client.post("/invitations", json={"email": "a@example.com"}).status_code == 502
+    assert user_rows(db_runner) == []

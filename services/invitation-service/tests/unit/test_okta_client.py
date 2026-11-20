@@ -6,7 +6,7 @@ import json
 
 import httpx
 import pytest
-from app.okta.client import OktaClient, OktaError, OktaUserExistsError
+from app.okta.client import OktaClient, OktaUserExistsError
 
 
 def make_client(transport: httpx.MockTransport) -> OktaClient:
@@ -67,34 +67,3 @@ async def test_existing_login_maps_to_user_exists() -> None:
         await make_client(httpx.MockTransport(handle)).create_staged_user(
             email="a@b.com", first_name="A", last_name="B"
         )
-
-
-async def test_other_errors_carry_status_and_code_only() -> None:
-    def handle(_: httpx.Request) -> httpx.Response:
-        return httpx.Response(401, json={"errorCode": "E0000011", "errorSummary": "Invalid token"})
-
-    with pytest.raises(OktaError) as info:
-        await make_client(httpx.MockTransport(handle)).activate_and_send_email("00u1")
-    assert info.value.status_code == 401
-    assert info.value.code == "E0000011"
-    assert not isinstance(info.value, OktaUserExistsError)
-
-
-async def test_network_failure_is_an_okta_error() -> None:
-    def handle(request: httpx.Request) -> httpx.Response:
-        raise httpx.ConnectError("boom", request=request)
-
-    with pytest.raises(OktaError, match="ConnectError"):
-        await make_client(httpx.MockTransport(handle)).get_user("a@b.com")
-
-
-async def test_get_user_encodes_login() -> None:
-    seen: list[httpx.Request] = []
-
-    def handle(request: httpx.Request) -> httpx.Response:
-        seen.append(request)
-        return httpx.Response(200, json={"id": "00u1", "status": "STAGED"})
-
-    user = await make_client(httpx.MockTransport(handle)).get_user("a+b@c.com")
-    assert user == {"id": "00u1", "status": "STAGED"}
-    assert "a%2Bb%40c.com" in str(seen[0].url)

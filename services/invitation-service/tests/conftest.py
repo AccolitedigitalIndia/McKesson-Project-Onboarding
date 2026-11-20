@@ -21,6 +21,10 @@ def _isolate_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     """Never let a developer's .env / environment leak into a test."""
     for name in ("DATABASE_URL", "OKTA_ORG_URL", "OKTA_API_TOKEN", "INTERNAL_API_KEY"):
         monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(
+        "app.config.load_okta_secrets",
+        lambda: {"okta_org_url": "https://okta.test", "okta_api_token": "test-token"},
+    )
     monkeypatch.chdir(SERVICE_ROOT)
     get_settings.cache_clear()
     yield

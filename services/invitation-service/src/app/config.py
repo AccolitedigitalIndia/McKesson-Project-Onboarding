@@ -7,11 +7,15 @@ first request.
 
 from __future__ import annotations
 
+import uuid
 from functools import lru_cache
 from typing import Literal
 
+from mckesson_db import UNASSIGNED_TENANT_UID
 from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from app.keyvault import load_okta_secrets
 
 
 class DatabaseSettings(BaseSettings):
@@ -44,6 +48,10 @@ class Settings(DatabaseSettings):
     # because this service triggers real emails.
     internal_api_key: SecretStr | None = None
 
+    # Invited users are stored in onboard.user. Until the caller can say which customer a person
+    # belongs to, they are parked on the placeholder `UNASSIGNED` external tenant (migration 0004).
+    default_tenant_uid: uuid.UUID = UNASSIGNED_TENANT_UID
+
     @field_validator("okta_org_url")
     @classmethod
     def _okta_url(cls, value: str) -> str:
@@ -55,4 +63,6 @@ class Settings(DatabaseSettings):
 
 @lru_cache
 def get_settings() -> Settings:
-    return Settings()  # values come from the environment
+    # Okta URL + token come only from Azure Key Vault (explicit init values win,
+    # and a missing secret raises) -- never from the environment or `.env`.
+    return Settings(**load_okta_secrets())  # type: ignore[arg-type]

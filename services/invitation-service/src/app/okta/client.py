@@ -113,3 +113,11 @@ class OktaClient:
             f"/api/v1/users/{quote(user_id, safe='')}/lifecycle/activate",
             params={"sendEmail": "true"},
         )
+
+    async def resend_activation(self, user_id: str) -> None:
+        """POST /users/{id}/lifecycle/reactivate?sendEmail=true (user already PROVISIONED)."""
+        await self._request(
+            "POST",
+            f"/api/v1/users/{quote(user_id, safe='')}/lifecycle/reactivate",
+            params={"sendEmail": "true"},
+        )

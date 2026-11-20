@@ -21,7 +21,7 @@ async def test_downgrade_removes_the_schema_and_upgrade_restores_it(engine: Asyn
         assert await scalar(c, "SELECT count(*) FROM pg_namespace WHERE nspname = 'onboard'") == 0
     alembic("upgrade", "head")
     async with engine.connect() as c:
-        assert await scalar(c, "SELECT count(*) FROM onboard.tenant") == 1
+        assert await scalar(c, "SELECT count(*) FROM onboard.tenant") == 2
 
 
 async def test_a_database_already_at_0002_upgrades_without_losing_data(engine: AsyncEngine) -> None:
@@ -41,8 +41,8 @@ async def test_a_database_already_at_0002_upgrades_without_losing_data(engine: A
             await scalar(c, "SELECT legal_name FROM customers WHERE customer_code = 'cust-keep'")
             == "Keep Me"
         )
-        assert await scalar(c, "SELECT version_num FROM alembic_version") == "0003"
-        assert await scalar(c, "SELECT count(*) FROM onboard.tenant") == 1
+        assert await scalar(c, "SELECT version_num FROM alembic_version") == "0004"
+        assert await scalar(c, "SELECT count(*) FROM onboard.tenant") == 2
     async with engine.begin() as c:
         await c.execute(text("DELETE FROM customers WHERE customer_code = 'cust-keep'"))
 
@@ -54,15 +54,15 @@ def test_there_is_exactly_one_head() -> None:
 
     config = Config(str(MODULE_ROOT / "alembic.ini"))
     config.set_main_option("script_location", str(MODULE_ROOT / "migrations"))
-    assert ScriptDirectory.from_config(config).get_heads() == ["0003"]
+    assert ScriptDirectory.from_config(config).get_heads() == ["0004"]
 
 
 async def test_upgrading_twice_changes_nothing(engine: AsyncEngine) -> None:
     alembic("upgrade", "head")
     alembic("upgrade", "head")
     async with engine.connect() as c:
-        assert await scalar(c, "SELECT version_num FROM alembic_version") == "0003"
-        assert await scalar(c, "SELECT count(*) FROM onboard.tenant") == 1
+        assert await scalar(c, "SELECT version_num FROM alembic_version") == "0004"
+        assert await scalar(c, "SELECT count(*) FROM onboard.tenant") == 2
 
 
 async def test_every_migration_can_be_undone_and_redone(engine: AsyncEngine) -> None:
@@ -78,7 +78,7 @@ async def test_every_migration_can_be_undone_and_redone(engine: AsyncEngine) -> 
         )
     alembic("upgrade", "head")
     async with engine.connect() as c:
-        assert await scalar(c, "SELECT version_num FROM alembic_version") == "0003"
+        assert await scalar(c, "SELECT version_num FROM alembic_version") == "0004"
 
 
 async def test_concurrent_upgrades_are_serialised_by_the_advisory_lock(engine: AsyncEngine) -> None:
@@ -106,8 +106,8 @@ async def test_concurrent_upgrades_are_serialised_by_the_advisory_lock(engine: A
                 run.kill()
     assert [run.returncode for run in runs] == [0, 0, 0], "\n---\n".join(outputs)
     async with engine.connect() as c:
-        assert await scalar(c, "SELECT version_num FROM alembic_version") == "0003"
-        assert await scalar(c, "SELECT count(*) FROM onboard.tenant") == 1
+        assert await scalar(c, "SELECT version_num FROM alembic_version") == "0004"
+        assert await scalar(c, "SELECT count(*) FROM onboard.tenant") == 2
 
 
 async def test_a_stuck_lock_makes_a_run_fail_instead_of_hanging(engine: AsyncEngine) -> None:
@@ -137,4 +137,4 @@ async def test_a_stuck_lock_makes_a_run_fail_instead_of_hanging(engine: AsyncEng
     assert elapsed < 60, f"took {elapsed:.0f}s: the timeout did not stop it"
     alembic("upgrade", "head")  # and once the lock is free the same run succeeds
     async with engine.connect() as c:
-        assert await scalar(c, "SELECT version_num FROM alembic_version") == "0003"
+        assert await scalar(c, "SELECT version_num FROM alembic_version") == "0004"

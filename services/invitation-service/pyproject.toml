@@ -16,6 +16,9 @@ asyncpg = ">=0.30"
 alembic = ">=1.14"
 httpx = ">=0.28"  # Okta client
 email-validator = ">=2.2"  # pydantic EmailStr
+azure-identity = ">=1.16"  # Key Vault auth (Okta secrets)
+azure-keyvault-secrets = ">=4.8"
+mckesson-db = {path = "../../packages/python/db-migrations", develop = true}  # onboard.user
 
 [tool.poetry.group.dev.dependencies]
 ruff = ">=0.9"

@@ -20,11 +20,11 @@ class InvitationCreate(BaseModel):
 
 
 class InvitationRead(BaseModel):
+    """The `onboard.user` row the invitation created. `status` is `invited` until sign-up."""
+
     model_config = ConfigDict(from_attributes=True)
 
-    id: uuid.UUID
+    uid: uuid.UUID
     email: str
-    okta_user_id: str | None
-    status: Literal["staged", "active"]
+    status: Literal["invited", "active", "disabled"]
     created_at: datetime
-    activated_at: datetime | None

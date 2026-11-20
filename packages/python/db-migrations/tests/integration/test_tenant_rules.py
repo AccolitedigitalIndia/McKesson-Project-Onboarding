@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 
 from tests.helpers import (
     INTERNAL_TENANT,
+    UNASSIGNED_TENANT,
     TABLES,
     column,
     must_fail,
@@ -26,12 +27,13 @@ async def test_seven_tables_and_the_internal_tenant_are_created(conn: AsyncConne
     row = (
         await conn.execute(
             text(
-                "SELECT uid::text, tenant_code, tenant_type, name, status, created_by FROM onboard.tenant"
+                "SELECT uid::text, tenant_code, tenant_type, name, status, created_by FROM onboard.tenant ORDER BY tenant_code"
             )
         )
     ).all()
     assert [tuple(r) for r in row] == [
-        (INTERNAL_TENANT, "MCKESSON", "internal", "McKesson", "active", None)
+        (INTERNAL_TENANT, "MCKESSON", "internal", "McKesson", "active", None),
+        (UNASSIGNED_TENANT, "UNASSIGNED", "external", "Unassigned (invited users)", "active", None),
     ]
 
 

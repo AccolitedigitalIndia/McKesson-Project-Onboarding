@@ -1,16 +1,18 @@
-"""POST /invitations — stage a user in Okta, record it, then send the invitation.
+"""POST /invitations: invite a person (Okta staging + email), record an `invited` user.
 
 Sequence for one email address:
-  1. insert an `invitations` row (status `staged`)
-  2. Okta: POST /api/v1/users?activate=false          -> user created as STAGED
-  3. Okta: POST /api/v1/users/{id}/lifecycle/activate?sendEmail=true
-                                                       -> Okta emails the invitee
-  4. row status -> `active`
+  1. Okta: POST /api/v1/users?activate=false          -> user created as STAGED
+  2. Okta: POST /api/v1/users/{id}/lifecycle/activate?sendEmail=true
+       -> Okta emails the invitee (status PROVISIONED)
+  3. onboard.user row (+ user_addon_info) -> status `invited`
 
-Retrying after a failure is safe: a row left `staged` (step 2 or 3 failed)
-resumes where it stopped instead of creating a second Okta user. An address
-whose invitation is already `active`, or that belongs to a non-staged Okta user,
-answers 409.
+The row turns `active` later, on the person's first sign-in to the customer app (bff-customer,
+GET /me).
+
+Retrying after a failure is safe. Nothing is written to the database until the email has been sent,
+and Okta is looked up by login, so a retry adopts the Okta user the failed attempt created (STAGED:
+activate it; PROVISIONED: re-send the email). An address that is already `active`, or that belongs
+to an Okta user in any other state, answers 409.
 
 Auth: when INTERNAL_API_KEY is set the caller must send it as `X-API-Key`.
 """
@@ -18,18 +20,18 @@ Auth: when INTERNAL_API_KEY is set the caller must send it as `X-API-Key`.
 from __future__ import annotations
 
 import hmac
-from datetime import UTC, datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
-from sqlalchemy import func, select
+from mckesson_db.constants import UserStatus
+from mckesson_db.models import User
 from sqlalchemy.exc import IntegrityError
 
 from app.config import Settings
-from app.db.models import Invitation, InvitationStatus
 from app.db.session import SessionDep
 from app.logging import get_logger
 from app.okta.client import OktaClient, OktaError, OktaUserExistsError
+from app.repositories.users import UserRepository
 from app.schemas.invitation import InvitationCreate, InvitationRead
 
 log = get_logger(__name__)
@@ -61,83 +63,73 @@ def _names(body: InvitationCreate) -> tuple[str, str]:
     return body.first_name or local_part, body.last_name or "Invitee"
 
 
+def _okta_failed(event: str, exc: OktaError) -> HTTPException:
+    log.warning(event, status_code=exc.status_code, code=exc.code)
+    return HTTPException(status.HTTP_502_BAD_GATEWAY, "Okta request failed")
+
+
 @router.post(
     "",
     response_model=InvitationRead,
     status_code=status.HTTP_201_CREATED,
     responses={
-        409: {"description": "Already invited, or the address already exists in Okta"},
+        409: {"description": "Already signed up, or the address already exists in Okta"},
         502: {"description": "Okta call failed; retry the same request"},
     },
 )
-async def create_invitation(
-    body: InvitationCreate, request: Request, session: SessionDep
-) -> Invitation:
+async def create_invitation(body: InvitationCreate, request: Request, session: SessionDep) -> User:
     okta = _okta(request)
+    settings: Settings = request.app.state.settings
     email = str(body.email)
+    users = UserRepository(session)
 
-    row = (
-        await session.execute(
-            select(Invitation).where(func.lower(Invitation.email) == email.lower())
+    existing = await users.get_external_by_email(email)
+    if existing is not None and existing.status != UserStatus.INVITED:
+        raise HTTPException(status.HTTP_409_CONFLICT, "This email already has an account")
+
+    first_name, last_name = _names(body)
+    resend = False
+    try:
+        okta_user_id = await okta.create_staged_user(
+            email=email, first_name=first_name, last_name=last_name
         )
-    ).scalar_one_or_none()
-    if row is not None and row.status == InvitationStatus.ACTIVE:
-        raise HTTPException(status.HTTP_409_CONFLICT, "This email has already been invited")
-
-    created_here = row is None
-    if row is None:
-        row = Invitation(email=email)
-        session.add(row)
+    except OktaUserExistsError:
+        # An earlier attempt created the Okta user, or someone else owns this login.
         try:
-            await session.commit()
-        except IntegrityError:  # a concurrent request inserted the same address
-            await session.rollback()
-            raise HTTPException(
-                status.HTTP_409_CONFLICT, "An invitation for this email is in progress"
-            ) from None
-
-    async def discard_if_new() -> None:
-        # A row we just created, with no Okta user behind it, is only noise.
-        if created_here and row is not None and row.okta_user_id is None:
-            await session.delete(row)
-            await session.commit()
-
-    if row.okta_user_id is None:
-        first_name, last_name = _names(body)
-        try:
-            row.okta_user_id = await okta.create_staged_user(
-                email=email, first_name=first_name, last_name=last_name
-            )
-        except OktaUserExistsError:
-            # Either an earlier attempt created the Okta user but we lost the
-            # id, or someone else owns this login. Only adopt a STAGED user.
-            try:
-                existing = await okta.get_user(email)
-            except OktaError as exc:
-                await discard_if_new()
-                log.warning("okta_lookup_failed", status_code=exc.status_code, code=exc.code)
-                raise HTTPException(status.HTTP_502_BAD_GATEWAY, "Okta request failed") from exc
-            if existing["status"] != "STAGED":
-                await discard_if_new()
-                raise HTTPException(
-                    status.HTTP_409_CONFLICT, "This email already exists in Okta"
-                ) from None
-            row.okta_user_id = existing["id"]
+            found = await okta.get_user(email)
         except OktaError as exc:
-            await discard_if_new()
-            log.warning("okta_create_failed", status_code=exc.status_code, code=exc.code)
-            raise HTTPException(status.HTTP_502_BAD_GATEWAY, "Okta request failed") from exc
-        await session.commit()
+            raise _okta_failed("okta_lookup_failed", exc) from exc
+        if found["status"] not in ("STAGED", "PROVISIONED"):
+            raise HTTPException(
+                status.HTTP_409_CONFLICT, "This email already exists in Okta"
+            ) from None
+        okta_user_id = found["id"]
+        resend = found["status"] == "PROVISIONED"
+    except OktaError as exc:
+        raise _okta_failed("okta_create_failed", exc) from exc
 
     try:
-        await okta.activate_and_send_email(row.okta_user_id)
+        if resend:
+            await okta.resend_activation(okta_user_id)
+        else:
+            await okta.activate_and_send_email(okta_user_id)
     except OktaError as exc:
-        # Row stays `staged` with its Okta id; re-POSTing retries just this step.
-        log.warning("okta_activate_failed", status_code=exc.status_code, code=exc.code)
-        raise HTTPException(status.HTTP_502_BAD_GATEWAY, "Okta request failed") from exc
+        # Nothing recorded yet; re-POSTing retries from the Okta lookup above.
+        raise _okta_failed("okta_activate_failed", exc) from exc
 
-    row.status = InvitationStatus.ACTIVE
-    row.activated_at = datetime.now(UTC)
-    await session.commit()
-    log.info("invitation_sent", invitation_id=str(row.id))
-    return row
+    try:
+        user = await users.mark_invited(
+            email=email,
+            display_name=f"{first_name} {last_name}".strip(),
+            tenant_uid=settings.default_tenant_uid,
+            okta_status="PROVISIONED",
+        )
+    except IntegrityError:
+        await session.rollback()
+        log.error("invited_user_not_saved", reason="integrity_error")
+        raise HTTPException(
+            status.HTTP_500_INTERNAL_SERVER_ERROR,
+            "Invitation sent but the user could not be recorded; retry the same request",
+        ) from None
+    log.info("invitation_sent", user_uid=str(user.uid))
+    return user

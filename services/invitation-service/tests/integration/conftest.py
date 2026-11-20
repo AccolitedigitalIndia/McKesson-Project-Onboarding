@@ -1,16 +1,18 @@
 """Real-PostgreSQL fixtures. Everything here is skipped without TEST_DATABASE_URL.
 
-    TEST_DATABASE_URL=postgresql://invitations:invitations@localhost:5437/invitations_test \
-        poetry run pytest
+    TEST_DATABASE_URL=postgresql://user:pass@localhost:5432/mckesson_test poetry run pytest
 
-The schema is created by running the real Alembic migrations (never
-`metadata.create_all`), so every integration run also exercises the migrations.
+The schema comes from the shared `packages/python/db-migrations` Alembic migrations, run to head
+(never `metadata.create_all`), so every integration run also exercises them. Only rows in
+`onboard.user` are deleted between tests; the seeded tenants stay.
 """
 
 from __future__ import annotations
 
 import asyncio
 import os
+import subprocess
+import sys
 from collections.abc import Callable, Coroutine, Iterator
 from pathlib import Path
 from typing import Any, TypeVar
@@ -18,8 +20,6 @@ from urllib.parse import urlsplit
 
 import httpx
 import pytest
-from alembic import command
-from alembic.config import Config
 from app.config import Settings
 from app.db.engine import normalize_url
 from app.main import create_app
@@ -29,26 +29,23 @@ from sqlalchemy.ext.asyncio import AsyncConnection, create_async_engine
 from sqlalchemy.pool import NullPool
 
 TEST_DATABASE_URL = os.getenv("TEST_DATABASE_URL", "")
-SERVICE_ROOT = Path(__file__).resolve().parents[2]
+MIGRATIONS = Path(__file__).resolve().parents[4] / "packages" / "python" / "db-migrations"
 
 T = TypeVar("T")
 
 
 def pytest_configure(config: pytest.Config) -> None:
     if not TEST_DATABASE_URL:
-        # CI sets REQUIRE_INTEGRATION_DB=1 in the Postgres step so a lost
-        # TEST_DATABASE_URL fails loudly instead of silently skipping.
+        # CI sets REQUIRE_INTEGRATION_DB=1 so a lost TEST_DATABASE_URL fails loudly.
         if os.getenv("REQUIRE_INTEGRATION_DB") == "1":
             raise pytest.UsageError("REQUIRE_INTEGRATION_DB=1 but TEST_DATABASE_URL is not set")
         return
-    # These tests DROP this service's schema. Refuse anything that isn't
-    # obviously a throwaway database, so a DATABASE_URL pasted into
-    # TEST_DATABASE_URL can't wipe a shared dev/staging database.
+    # These tests delete rows from onboard.user. Refuse anything that is not obviously a
+    # throwaway database, so a DATABASE_URL pasted here cannot wipe a shared one.
     db_name = urlsplit(TEST_DATABASE_URL).path.lstrip("/")
-    if not db_name.endswith("_test"):
+    if "test" not in db_name.lower():
         raise pytest.UsageError(
-            f"TEST_DATABASE_URL must name a database ending in '_test' (got {db_name!r}); "
-            "the integration tests wipe it."
+            f"TEST_DATABASE_URL must name a database containing 'test' (got {db_name!r})"
         )
 
 
@@ -59,14 +56,6 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
             item.add_marker(pytest.mark.integration)
             if not TEST_DATABASE_URL:
                 item.add_marker(pytest.mark.skip(reason="TEST_DATABASE_URL not set"))
-
-
-@pytest.fixture
-def alembic_config(monkeypatch: pytest.MonkeyPatch) -> Config:
-    monkeypatch.setenv("DATABASE_URL", TEST_DATABASE_URL)
-    cfg = Config(str(SERVICE_ROOT / "alembic.ini"))
-    cfg.attributes["configure_logging"] = False  # keep pytest's log capture intact
-    return cfg
 
 
 def run_db(fn: Callable[[AsyncConnection], Coroutine[Any, Any, T]]) -> T:
@@ -83,23 +72,20 @@ def run_db(fn: Callable[[AsyncConnection], Coroutine[Any, Any, T]]) -> T:
     return asyncio.run(_go())
 
 
+@pytest.fixture(scope="session")
+def migrated_database() -> str:
+    subprocess.run(
+        [sys.executable, "-m", "alembic", "-c", str(MIGRATIONS / "alembic.ini"), "upgrade", "head"],
+        check=True,
+        cwd=MIGRATIONS,
+        env={**os.environ, "DATABASE_URL": TEST_DATABASE_URL},
+    )
+    return TEST_DATABASE_URL
+
+
 @pytest.fixture
 def db_runner() -> Callable[[Callable[[AsyncConnection], Coroutine[Any, Any, Any]]], Any]:
     return run_db
-
-
-@pytest.fixture
-def empty_database(alembic_config: Config) -> Config:
-    """Start from a database with none of this service's tables."""
-    command.downgrade(alembic_config, "base")
-    return alembic_config
-
-
-@pytest.fixture
-def migrated_database(empty_database: Config) -> Iterator[Config]:
-    command.upgrade(empty_database, "head")
-    yield empty_database
-    command.downgrade(empty_database, "base")
 
 
 @pytest.fixture
@@ -115,20 +101,24 @@ def okta_handler() -> dict[str, Callable[[httpx.Request], httpx.Response]]:
 
 @pytest.fixture
 def client(
-    migrated_database: Config,
+    migrated_database: str,
     make_settings: Callable[..., Settings],
     okta_calls: list[httpx.Request],
     okta_handler: dict[str, Callable[[httpx.Request], httpx.Response]],
 ) -> Iterator[TestClient]:
-    async def _truncate(conn: AsyncConnection) -> None:
-        await conn.execute(text("TRUNCATE invitations"))
+    async def _clean(conn: AsyncConnection) -> None:
+        await conn.execute(text('DELETE FROM onboard."user"'))
 
-    run_db(_truncate)
+    run_db(_clean)
 
     def handle(request: httpx.Request) -> httpx.Response:
         okta_calls.append(request)
         return okta_handler["fn"](request)
 
-    app = create_app(make_settings(TEST_DATABASE_URL), okta_transport=httpx.MockTransport(handle))
+    app = create_app(
+        make_settings(migrated_database),
+        okta_transport=httpx.MockTransport(handle),
+    )
     with TestClient(app) as test_client:
         yield test_client
+    run_db(_clean)

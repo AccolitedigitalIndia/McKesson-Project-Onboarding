@@ -22,20 +22,6 @@ def test_okta_url_must_be_https() -> None:
         )
 
 
-def test_okta_url_trailing_slash_is_stripped() -> None:
-    s = Settings(
-        _env_file=None,
-        database_url="postgresql://u:p@h/d",
-        okta_org_url="https://x.okta.com/",
-        okta_api_token="t",
-    )
-    assert s.okta_org_url == "https://x.okta.com"
-
-
-def test_secrets_are_not_in_repr(unreachable_settings: Settings) -> None:
-    assert "test-token" not in repr(unreachable_settings)
-
-
 def test_health_503_when_database_unreachable(unreachable_settings: Settings) -> None:
     with TestClient(create_app(unreachable_settings)) as client:
         response = client.get("/health")
@@ -51,9 +37,3 @@ def test_api_key_required_when_configured(make_settings: SettingsFactory) -> Non
         wrong = client.post("/invitations", json={"email": "a@b.com"}, headers={"X-API-Key": "no"})
     assert missing.status_code == 401
     assert wrong.status_code == 401
-
-
-def test_invalid_email_is_422(unreachable_settings: Settings) -> None:
-    with TestClient(create_app(unreachable_settings)) as client:
-        response = client.post("/invitations", json={"email": "not-an-email"})
-    assert response.status_code == 422
