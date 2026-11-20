@@ -24,8 +24,9 @@ from pathlib import Path
 # a copied-in container path like /app/src/app/__init__.py — fails the
 # search cheaply and no-ops rather than raising IndexError on parents[N].
 _here = Path(__file__).resolve()
-# `onboard-logging` (ADR-0005) is bootstrapped the same way as `lasso-schemas`.
-for _package in ("schemas", "logging"):
+# `lasso-schemas`, `auth-core` and `onboard-logging` (ADR-0005) are sibling packages: each is
+# found by walking up to the repo root and put on sys.path.
+for _package in ("schemas", "auth-core", "logging"):
     for _parent in _here.parents[: min(6, len(_here.parents))]:
         _candidate = _parent / "packages" / "python" / _package / "src"
         if _candidate.is_dir():

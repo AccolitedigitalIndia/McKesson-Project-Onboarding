@@ -27,6 +27,28 @@ export default defineConfig(({ mode }) => {
     );
   }
 
+  const backend = proxyTarget || "http://localhost:8000";
+  const backendProxy = {
+    target: backend,
+    // Only a remote backend needs the Host header changed and the browser's Origin dropped
+    // (so its CORS middleware treats proxied calls as server-to-server).
+    ...(proxyTarget
+      ? {
+          changeOrigin: true,
+          configure: (proxy: {
+            on: (
+              event: "proxyReq",
+              cb: (req: { removeHeader: (name: string) => void }) => void,
+            ) => void;
+          }) => {
+            proxy.on("proxyReq", (proxyReq) => {
+              proxyReq.removeHeader("origin");
+            });
+          },
+        }
+      : {}),
+  };
+
   return {
     plugins: [
       tailwindcss(), // must precede react()
@@ -34,22 +56,13 @@ export default defineConfig(({ mode }) => {
     ],
     server: {
       port: 5173,
-      proxy: proxyTarget
-        ? {
-            "/api": {
-              target: proxyTarget,
-              changeOrigin: true,
-              rewrite: (path) => path.replace(/^\/api/, ""),
-              configure: (proxy) => {
-                // Drop the browser's Origin so the remote CORS middleware
-                // treats proxied calls as server-to-server.
-                proxy.on("proxyReq", (proxyReq) => {
-                  proxyReq.removeHeader("origin");
-                });
-              },
-            },
-          }
-        : undefined,
+      // Same-origin access to bff-customer so the HttpOnly session cookie works: /auth (login,
+      // callback, logout, me) and /api both go to the same backend. That is the local BFF unless
+      // API_PROXY_TARGET points at a remote one.
+      proxy: {
+        "/auth": backendProxy,
+        "/api": { ...backendProxy, rewrite: (path: string) => path.replace(/^\/api/, "") },
+      },
     },
     test: {
       environment: "jsdom",

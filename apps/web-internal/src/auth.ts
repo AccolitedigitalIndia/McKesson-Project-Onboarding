@@ -1,15 +1,12 @@
-import { createOktaAuthProvider } from "@lasso/auth";
-import { WEB_ENV } from "@lasso/api-types";
+import { createBffAuthProvider } from "@lasso/auth";
+import { API_PATHS } from "@lasso/api-types";
 
-// SSO: staff already hold an Okta session, so the redirect to Okta returns
-// immediately with a code and no password prompt.
-export const authProvider = createOktaAuthProvider({
-  get issuer() {
-    return WEB_ENV.oktaIssuer;
-  },
-  get clientId() {
-    return WEB_ENV.oktaClientId;
-  },
-  redirectUri: `${window.location.origin}/auth/callback`,
-  postLogoutRedirectUri: `${window.location.origin}/login`,
+// Staff sign in through bff-internal, which runs the Okta code exchange and
+// keeps the tokens server-side. The browser only holds an HttpOnly session
+// cookie; the Vite dev proxy (vite.config.ts) makes these routes same-origin.
+export const authProvider = createBffAuthProvider({
+  loginPath: API_PATHS.authLogin,
+  logoutPath: API_PATHS.authLogout,
+  mePath: API_PATHS.authMe,
+  postLogoutPath: "/login",
 });

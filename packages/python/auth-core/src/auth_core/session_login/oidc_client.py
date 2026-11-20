@@ -1,0 +1,161 @@
+"""Okta OIDC client: authorize URL, code exchange, refresh, revoke.
+
+Every call to Okta's token endpoint goes through `_token_request`. That is the
+single place DPoP proof headers (RFC 9449) are added, when a key is passed.
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import secrets
+from dataclasses import dataclass, field
+from urllib.parse import urlencode
+
+import httpx
+
+from auth_core.session_login.dpop import DPoPKey, make_proof
+from auth_core.session_login.settings import Settings
+
+
+class TokenError(RuntimeError):
+    """Okta rejected a token request."""
+
+
+@dataclass
+class TokenSet:
+    access_token: str = field(repr=False)
+    id_token: str = field(repr=False)
+    refresh_token: str | None = field(repr=False)
+    expires_in: int = 3600
+    token_type: str = "Bearer"
+
+
+def new_pkce_pair() -> tuple[str, str]:
+    """Return (verifier, S256 challenge). PKCE stays on as defense in depth."""
+    verifier = secrets.token_urlsafe(48)
+    digest = hashlib.sha256(verifier.encode("ascii")).digest()
+    return verifier, base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
+
+
+def build_authorize_url(settings: Settings, *, state: str, nonce: str, challenge: str) -> str:
+    query = urlencode(
+        {
+            "client_id": settings.client_id,
+            "response_type": "code",
+            "scope": settings.scopes,
+            "redirect_uri": settings.redirect_uri,
+            "state": state,
+            "nonce": nonce,
+            "code_challenge": challenge,
+            "code_challenge_method": "S256",
+        }
+    )
+    return f"{settings.authorize_url}?{query}"
+
+
+async def _token_request(
+    client: httpx.AsyncClient,
+    url: str,
+    settings: Settings,
+    data: dict[str, str],
+    dpop_key: DPoPKey | None = None,
+) -> dict[str, object]:
+    body = {"client_id": settings.client_id, "client_secret": settings.client_secret, **data}
+    nonce: str | None = None
+    # With DPoP, Okta may demand a server nonce (400 use_dpop_nonce): retry once with it.
+    for _attempt in range(2):
+        headers = {"Accept": "application/json"}
+        if dpop_key is not None:
+            headers["DPoP"] = make_proof(dpop_key, method="POST", url=url, nonce=nonce)
+        try:
+            resp = await client.post(url, data=body, headers=headers)
+        except httpx.HTTPError as e:
+            raise TokenError("token endpoint unreachable") from e
+        new_nonce = resp.headers.get("dpop-nonce")
+        if dpop_key is not None and resp.status_code in (400, 401) and new_nonce and not nonce:
+            nonce = new_nonce
+            continue
+        break
+    if resp.status_code != 200:
+        # Never include the response body: it can echo credentials.
+        raise TokenError(f"token endpoint returned {resp.status_code}")
+    payload: dict[str, object] = resp.json()
+    if dpop_key is not None and str(payload.get("token_type", "")).lower() != "dpop":
+        raise TokenError("DPoP was requested but the token is not sender-constrained")
+    return payload
+
+
+def _to_token_set(payload: dict[str, object]) -> TokenSet:
+    access = payload.get("access_token")
+    if not isinstance(access, str) or not access:
+        raise TokenError("token response has no access_token")
+    id_token = payload.get("id_token")
+    refresh = payload.get("refresh_token")
+    expires = payload.get("expires_in")
+    token_type = payload.get("token_type")
+    return TokenSet(
+        access_token=access,
+        id_token=id_token if isinstance(id_token, str) else "",
+        refresh_token=refresh if isinstance(refresh, str) else None,
+        expires_in=expires if isinstance(expires, int) else 3600,
+        token_type=token_type if isinstance(token_type, str) else "Bearer",
+    )
+
+
+async def exchange_code(
+    client: httpx.AsyncClient,
+    settings: Settings,
+    *,
+    code: str,
+    verifier: str,
+    dpop_key: DPoPKey | None = None,
+) -> TokenSet:
+    payload = await _token_request(
+        client,
+        settings.token_url,
+        settings,
+        {
+            "grant_type": "authorization_code",
+            "code": code,
+            "redirect_uri": settings.redirect_uri,
+            "code_verifier": verifier,
+        },
+        dpop_key,
+    )
+    return _to_token_set(payload)
+
+
+async def refresh_tokens(
+    client: httpx.AsyncClient,
+    settings: Settings,
+    *,
+    refresh_token: str,
+    dpop_key: DPoPKey | None = None,
+) -> TokenSet:
+    payload = await _token_request(
+        client,
+        settings.token_url,
+        settings,
+        {"grant_type": "refresh_token", "refresh_token": refresh_token, "scope": settings.scopes},
+        dpop_key,
+    )
+    return _to_token_set(payload)
+
+
+async def revoke_token(
+    client: httpx.AsyncClient, settings: Settings, *, token: str, hint: str
+) -> None:
+    """Best effort: a failed revoke must not block logout."""
+    try:
+        await client.post(
+            settings.revoke_url,
+            data={
+                "client_id": settings.client_id,
+                "client_secret": settings.client_secret,
+                "token": token,
+                "token_type_hint": hint,
+            },
+        )
+    except httpx.HTTPError:
+        return

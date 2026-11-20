@@ -51,6 +51,10 @@ spec:
             # the migrate Job, never by this service.
             - secretRef: { name: bff-customer-db }
             - configMapRef: { name: bff-internal-config }
+            # Okta settings (OKTA_ISSUER, OKTA_CLIENT_ID, OKTA_CLIENT_SECRET, ...) from
+            # apps/bff-internal/.env via `local-cluster.sh secrets`. Optional so the pod
+            # still boots (login returns 503) before the secret exists.
+            - secretRef: { name: bff-internal-env, optional: true }
           readinessProbe:
             httpGet: { path: /health, port: http }
             periodSeconds: 5

@@ -29,6 +29,20 @@ def _no_ambient_settings(monkeypatch: pytest.MonkeyPatch) -> None:
         "DB_APPLICATION_NAME",
     ):
         monkeypatch.delenv(name, raising=False)
+    # The app boots the staff Okta login too, which needs its settings. Give it fixed ones, with
+    # every endpoint set so start-up makes no network call to discover them.
+    for name, value in {
+        "ENVIRONMENT": "local",
+        "OKTA_ISSUER": "https://okta.test/oauth2/default",
+        "OKTA_CLIENT_ID": "test-client",
+        "OKTA_CLIENT_SECRET": "test-secret",
+        "OKTA_REDIRECT_URI": "http://localhost:5174/auth/callback",
+        "OKTA_AUTHORIZE_URL": "https://okta.test/authorize",
+        "OKTA_TOKEN_URL": "https://okta.test/token",
+        "OKTA_REVOKE_URL": "https://okta.test/revoke",
+        "OKTA_JWKS_URL": "https://okta.test/keys",
+    }.items():
+        monkeypatch.setenv(name, value)
 
 
 async def test_settings_from_the_environment_reach_the_engine(

@@ -20,6 +20,12 @@ export const API_PATHS = {
   debugReseed: "/debug/reseed",
   mockToken: "/auth/mock-token",
   whoami: "/auth/whoami",
+  // Server-side (BFF) login for internal staff: the backend runs the Okta code
+  // exchange and keeps the tokens; the browser holds only a session cookie.
+  authLogin: "/auth/login",
+  authCallback: "/auth/callback",
+  authLogout: "/auth/logout",
+  authMe: "/auth/me",
 } as const;
 
 export type ApiPath = (typeof API_PATHS)[keyof typeof API_PATHS];
