@@ -27,6 +27,7 @@ apps/web-customer/.env
 apps/web-internal/.env
 apps/bff-customer/.env
 apps/bff-internal/.env
+!apps/bff-internal/.env.local
 services/example-service/.env
 
 # Infrastructure environment
