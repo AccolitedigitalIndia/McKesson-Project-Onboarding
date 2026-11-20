@@ -204,7 +204,7 @@ Tests for `apps/bff-customer` are split into `apps/bff-customer/tests/unit/` and
 ```bash
 cp apps/web-customer/.env.example apps/web-customer/.env
 cp apps/bff-customer/.env.example apps/bff-customer/.env
-cp apps/bff-internal/.env.example apps/bff-internal/.env
+cp apps/bff-internal/.env.local apps/bff-internal/.env   # or .env.dev
 # Edit .env files with your values (ANTHROPIC_API_KEY, mock Okta config, etc.)
 ```
 

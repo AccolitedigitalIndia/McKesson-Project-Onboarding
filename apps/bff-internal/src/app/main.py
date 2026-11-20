@@ -4,7 +4,7 @@ from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 
 import httpx
-from app.db.engine import dispose_engine
+from app.db.engine import check_db_configuration, dispose_engine
 from app.logging import configure_logging
 from app.routes import permissions
 from auth_core.session_login import (
@@ -26,6 +26,7 @@ def create_app(
 ) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        check_db_configuration()  # a bad DATABASE_URL / DB_* value stops the start-up
         await init_session_login(app)
         try:
             yield
