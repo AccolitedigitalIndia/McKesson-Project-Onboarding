@@ -127,3 +127,10 @@ export {
   type VerificationStatus,
   type VerificationType,
 } from "./onboarding.js";
+
+export {
+  ErrorDetailSchema,
+  ErrorEnvelopeSchema,
+  type ErrorDetail,
+  type ErrorEnvelope,
+} from "./errors.js";

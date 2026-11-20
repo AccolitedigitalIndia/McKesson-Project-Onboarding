@@ -6,6 +6,7 @@
 **/node_modules/
 **/dist/
 **/.turbo/
+.pnpm-store/
 **/.venv/
 **/__pycache__/
 **/*.pyc
@@ -26,6 +27,7 @@ services/
 infra/
 knowledge/
 backups/
+logs/
 packages/js/
 packages/python/schemas/
 packages/python/db-migrations/migrations/

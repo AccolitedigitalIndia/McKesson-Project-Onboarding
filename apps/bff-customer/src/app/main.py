@@ -9,7 +9,6 @@ from app.auth import is_demo_mode, is_development_env, is_mock_mode
 from app.db.engine import dispose_engine
 from app.limiter import limiter
 from app.logging import configure_logging, get_logger
-from app.middleware import StructlogContextMiddleware
 from app.routes.auth import router as auth_router
 from app.routes.brokers import router as brokers_router
 from app.routes.customer import router as customer_router
@@ -26,6 +25,7 @@ from app.workflow.demo_seed import seed_if_enabled
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.openapi.utils import get_openapi
+from onboard_logging import CorrelationMiddleware, init_telemetry
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from slowapi.middleware import SlowAPIMiddleware
@@ -98,14 +98,18 @@ def create_app() -> FastAPI:
     app.state.limiter = limiter
     app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)  # type: ignore[arg-type]
     app.add_middleware(SlowAPIMiddleware)
-    app.add_middleware(StructlogContextMiddleware)
+    app.add_middleware(CorrelationMiddleware)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=cors_origins,
         allow_credentials=True,
         allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
-        allow_headers=["Content-Type", "Authorization", "X-Request-ID"],
+        allow_headers=["Content-Type", "Authorization", "X-Request-ID", "traceparent"],
+        # ADR-0005 AC1: browser code must be able to read the correlation ID.
+        expose_headers=["X-Request-ID"],
     )
+    # ADR-0005: added last so the OTel span is active when CorrelationMiddleware runs.
+    init_telemetry(app, service_name=os.getenv("SERVICE_NAME", "bff-customer"), sqlalchemy=True)
 
     app.include_router(health_router)
     app.include_router(auth_router)
