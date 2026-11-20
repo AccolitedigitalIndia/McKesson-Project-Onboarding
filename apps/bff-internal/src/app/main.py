@@ -5,7 +5,6 @@ from contextlib import asynccontextmanager
 
 import httpx
 from app.db.engine import check_db_configuration, dispose_engine
-from app.logging import configure_logging
 from app.routes import permissions
 from auth_core.session_login import (
     SessionStore,
@@ -15,8 +14,10 @@ from auth_core.session_login import (
     install_session_login,
 )
 from fastapi import FastAPI
+from onboard_logging import CorrelationMiddleware, configure_logging, get_logger, init_telemetry
 
 configure_logging()
+log = get_logger(__name__)
 
 
 def create_app(
@@ -34,6 +35,8 @@ def create_app(
             await dispose_engine()
 
     app = FastAPI(title="Internal API", version="0.1.0", lifespan=lifespan)
+    app.add_middleware(CorrelationMiddleware)
+    init_telemetry(app)  # no-op export unless OTEL_EXPORTER_OTLP_ENDPOINT is set
     # Staff login: the shared server-side Okta flow. required=True means it refuses
     # to boot outside local dev if the Okta settings are missing or wrong.
     install_session_login(

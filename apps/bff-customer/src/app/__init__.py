@@ -24,13 +24,12 @@ from pathlib import Path
 # a copied-in container path like /app/src/app/__init__.py — fails the
 # search cheaply and no-ops rather than raising IndexError on parents[N].
 _here = Path(__file__).resolve()
-for _parent in _here.parents[: min(6, len(_here.parents))]:
-    _found = False
-    for _pkg in ("schemas", "auth-core"):
-        _candidate = _parent / "packages" / "python" / _pkg / "src"
+# `lasso-schemas`, `auth-core` and `onboard-logging` (ADR-0005) are sibling packages: each is
+# found by walking up to the repo root and put on sys.path.
+for _package in ("schemas", "auth-core", "logging"):
+    for _parent in _here.parents[: min(6, len(_here.parents))]:
+        _candidate = _parent / "packages" / "python" / _package / "src"
         if _candidate.is_dir():
-            _found = True
             if str(_candidate) not in sys.path:
                 sys.path.insert(0, str(_candidate))
-    if _found:
-        break
+            break

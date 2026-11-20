@@ -1,8 +1,8 @@
 from __future__ import annotations
 
 import pytest
-from auth_core.log import _scrub
 from auth_core.oidc import AuthContext, auth_context_from_claims, internal_groups, is_internal
+from onboard_logging import scrub
 
 
 def test_context_from_claims_maps_top_level_claims() -> None:
@@ -23,7 +23,7 @@ def test_internal_groups_uses_env(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_scrub_redacts_secret_keys() -> None:
-    out = _scrub({"refresh_token": "x", "nested": {"client_secret": "y", "ok": 1}})
+    out = scrub({"refresh_token": "x", "nested": {"client_secret": "y", "ok": 1}})
     assert out == {
         "refresh_token": "[REDACTED]",
         "nested": {"client_secret": "[REDACTED]", "ok": 1},

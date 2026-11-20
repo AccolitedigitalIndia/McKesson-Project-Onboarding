@@ -22,6 +22,7 @@ from auth_core.session_login.deps import get_settings as get_session_settings
 from fastapi import Depends, HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from jwt.exceptions import InvalidTokenError, PyJWKClientError
+from onboard_logging import bind_user_context
 
 __all__ = ["AuthContext", "is_development_env"]  # re-exported for existing importers
 
@@ -94,7 +95,16 @@ def get_auth_context(request: Request) -> AuthContext:
         else:
             payload = _verify_oidc_token(token)
 
-        return auth_context_from_claims(payload, access_token=token)
+        context = auth_context_from_claims(payload, access_token=token)
+        # ADR-0005: idp_user_id is the immutable IdP user id (Okta `uid`, else `sub`): the value
+        # iam.user.idp_user_id stores. `sub` alone can be email-shaped in Okta. The internal
+        # iam.user.user_id is unknown here; bind it once the user is resolved from the database.
+        bind_user_context(
+            request.scope,
+            idp_user_id=context.link_key,
+            customer_id=request.path_params.get("customer_id"),
+        )
+        return context
     except HTTPException:
         raise
     except (

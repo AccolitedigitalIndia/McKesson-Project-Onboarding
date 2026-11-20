@@ -15,6 +15,10 @@ pydantic = ">=2.10"
 email-validator = ">=2.0"
 sqlalchemy = {version = ">=2.0", extras = ["asyncio"]}
 asyncpg = ">=0.30"
+opentelemetry-sdk = ">=1.27"
+opentelemetry-exporter-otlp-proto-http = ">=1.27"
+opentelemetry-instrumentation-fastapi = ">=0.48b0"
+opentelemetry-instrumentation-httpx = ">=0.48b0"
 
 [tool.poetry.group.dev.dependencies]
 ruff = ">=0.9"
@@ -25,10 +29,10 @@ pytest-asyncio = ">=0.25"
 alembic = ">=1.14"
 
 [tool.mypy]
-mypy_path = "src:../../packages/python/auth-core/src:../../packages/python/db-migrations/src"
+mypy_path = "src:../../packages/python/auth-core/src:../../packages/python/db-migrations/src:../../packages/python/logging/src"
 
 [tool.pytest.ini_options]
-pythonpath = ["src", "../../packages/python/auth-core/src", "../../packages/python/db-migrations/src"]
+pythonpath = ["src", "../../packages/python/auth-core/src", "../../packages/python/db-migrations/src", "../../packages/python/logging/src"]
 testpaths = ["tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"

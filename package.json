@@ -11,7 +11,7 @@
     "build:js": "turbo run build",
     "build:python": "node scripts/build-python.js",
     "lint": "turbo run lint",
-    "lint:python": "ruff check apps/bff-customer apps/bff-internal packages/python/auth-core packages/python/schemas packages/python/db-migrations",
+    "lint:python": "ruff check apps/bff-customer apps/bff-internal packages/python/auth-core packages/python/schemas packages/python/db-migrations packages/python/logging",
     "lint:all": "pnpm lint && pnpm lint:python",
     "typecheck": "turbo run typecheck",
     "typecheck:python": "mypy apps/bff-customer/src packages/python/schemas/src --explicit-package-bases",
