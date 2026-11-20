@@ -1,8 +1,7 @@
 """Service settings, read from environment variables (and an optional `.env`).
 
-`DATABASE_URL`, `OKTA_ORG_URL` and `OKTA_API_TOKEN` are required: a missing
-value fails at startup (and in `alembic`, for the database URL), not on the
-first request.
+`OKTA_ORG_URL` and `OKTA_API_TOKEN` are required and come only from Azure Key Vault (see
+`app.keyvault`): a missing value fails at startup, not on the first request.
 """
 
 from __future__ import annotations
@@ -11,46 +10,57 @@ import uuid
 from functools import lru_cache
 from typing import Literal
 
-from mckesson_db import UNASSIGNED_TENANT_UID
-from pydantic import Field, SecretStr, field_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from app.keyvault import load_okta_secrets
 
+_OPEN_ENVIRONMENTS = frozenset({"local", "development", "dev"})
 
-class DatabaseSettings(BaseSettings):
-    """Just the database: what `alembic` needs, so migrations run without Okta credentials."""
+# The placeholder external tenant seeded by db-migrations 0004 (`UNASSIGNED`). Invitees are parked
+# on it until the caller says which customer tenant they belong to.
+UNASSIGNED_TENANT_UID = uuid.UUID("00000000-0000-0000-0000-000000000002")
 
+
+class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
-    # SecretStr keeps secrets out of reprs, logs and tracebacks.
-    database_url: SecretStr
-    db_pool_size: int = Field(default=5, ge=1)
-    db_max_overflow: int = Field(default=5, ge=0)
-    db_pool_timeout_seconds: float = Field(default=10.0, gt=0)
-    db_connect_timeout_seconds: float = Field(default=5.0, gt=0)
-
-
-class Settings(DatabaseSettings):
     service_name: str = "invitation-service"
     environment: str = "local"
     log_level: str = "info"
     log_format: Literal["json", "pretty"] = "json"
 
-    # Okta management API. The dev org is https://integrator-7901579.okta.com;
-    # the SSWS API token is never committed (see .env.example).
+    # The user-service owns onboard.user. This service never touches the database: it creates
+    # and looks up users through that service's HTTP API.
+    user_service_url: str = "http://localhost:8003"
+    user_service_timeout_seconds: float = Field(default=5.0, gt=0)
+
+    # Okta management API. The SSWS API token is never committed; both values come from Key Vault.
+    # SecretStr keeps secrets out of reprs, logs and tracebacks.
     okta_org_url: str
     okta_api_token: SecretStr
     okta_timeout_seconds: float = Field(default=10.0, gt=0)
+    # Optional file that records what Okta answers to every call (status, error code and summary;
+    # never the token, bodies or emails). Unset = stdout log only. Example: logs/okta-responses.log
+    okta_response_log_file: str | None = None
 
-    # Shared secret the calling BFF sends as `X-API-Key`. Optional so local
-    # development works without it; set it in every deployed environment,
-    # because this service triggers real emails.
+    # Shared secret the calling BFF sends as `X-API-Key`. Optional only when ENVIRONMENT is
+    # local/development/dev; anywhere else Settings refuses to load without it, because this
+    # service triggers real emails.
     internal_api_key: SecretStr | None = None
 
-    # Invited users are stored in onboard.user. Until the caller can say which customer a person
-    # belongs to, they are parked on the placeholder `UNASSIGNED` external tenant (migration 0004).
+    # The tenant for an invitation that does not name one.
     default_tenant_uid: uuid.UUID = UNASSIGNED_TENANT_UID
+
+    @model_validator(mode="after")
+    def _api_key_outside_local(self) -> Settings:
+        # This service triggers real emails, so it must never run open outside local development.
+        if self.internal_api_key is None and self.environment.lower() not in _OPEN_ENVIRONMENTS:
+            raise ValueError(
+                "INTERNAL_API_KEY is required unless ENVIRONMENT is one of "
+                f"{', '.join(sorted(_OPEN_ENVIRONMENTS))}"
+            )
+        return self
 
     @field_validator("okta_org_url")
     @classmethod
@@ -58,6 +68,14 @@ class Settings(DatabaseSettings):
         value = value.strip().rstrip("/")
         if not value.startswith("https://"):
             raise ValueError("OKTA_ORG_URL must be an https:// URL")
+        return value
+
+    @field_validator("user_service_url")
+    @classmethod
+    def _user_service_url(cls, value: str) -> str:
+        value = value.strip().rstrip("/")
+        if not value.startswith(("http://", "https://")):
+            raise ValueError("USER_SERVICE_URL must be an http(s):// URL")
         return value
 
 

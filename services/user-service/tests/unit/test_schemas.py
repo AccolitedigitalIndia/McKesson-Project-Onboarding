@@ -54,3 +54,27 @@ def test_user_out_hides_sync_error() -> None:
 def test_update_rejects_explicit_null(field: str) -> None:
     with pytest.raises(ValidationError):
         UserUpdate.model_validate({field: None})
+
+
+def test_an_external_user_can_start_invited() -> None:
+    user = UserCreate(
+        user_type="external",
+        tenant_uid=TENANT,
+        email="a@acme.com",
+        display_name="A",
+        status="invited",
+    )
+    assert user.status == "invited"
+
+
+def test_only_external_users_can_be_invited_and_nobody_starts_disabled() -> None:
+    with pytest.raises(ValidationError):
+        UserCreate(user_type="internal", email="a@mckesson.com", display_name="A", status="invited")
+    with pytest.raises(ValidationError):
+        UserCreate(
+            user_type="external",
+            tenant_uid=TENANT,
+            email="a@acme.com",
+            display_name="A",
+            status="disabled",
+        )

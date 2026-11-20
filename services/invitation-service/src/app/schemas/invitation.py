@@ -1,4 +1,4 @@
-"""API schemas for POST /invitations."""
+"""API schemas for POST /invitationService."""
 
 from __future__ import annotations
 
@@ -15,6 +15,9 @@ class InvitationCreate(BaseModel):
     email: EmailStr
     # Okta's default user schema requires first/last name. The invitation is
     # generic, so they are optional and default from the email (see the route).
+    # The customer tenant the person belongs to. Omit it to park them on the placeholder
+    # `UNASSIGNED` tenant (DEFAULT_TENANT_UID); it must be an existing, active external tenant.
+    tenant_id: uuid.UUID | None = None
     first_name: str | None = Field(default=None, min_length=1, max_length=100)
     last_name: str | None = Field(default=None, min_length=1, max_length=100)
 
@@ -26,5 +29,6 @@ class InvitationRead(BaseModel):
 
     uid: uuid.UUID
     email: str
+    tenant_id: uuid.UUID = Field(validation_alias="tenant_uid")
     status: Literal["invited", "active", "disabled"]
     created_at: datetime

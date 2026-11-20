@@ -10,7 +10,7 @@ Typical use in a service::
 """
 
 from mckesson_db.base import Base
-from mckesson_db.constants import INTERNAL_TENANT_UID, SCHEMA
+from mckesson_db.constants import INTERNAL_TENANT_UID, SCHEMA, UNASSIGNED_TENANT_UID
 from mckesson_db.engine import (
     create_db_engine,
     create_db_engine_from_env,

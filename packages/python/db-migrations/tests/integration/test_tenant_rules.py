@@ -11,8 +11,8 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 
 from tests.helpers import (
     INTERNAL_TENANT,
-    UNASSIGNED_TENANT,
     TABLES,
+    UNASSIGNED_TENANT,
     column,
     must_fail,
     new_tenant,

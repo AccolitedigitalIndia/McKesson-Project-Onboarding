@@ -1,7 +1,7 @@
 [tool.poetry]
 name = "mckesson-invitation-service"
 version = "0.1.0"
-description = "Creates users in Okta (staged), records them, and triggers the invitation email; FastAPI + PostgreSQL + Alembic"
+description = "Invites a person: records them through the user-service and has Okta send the invitation email; FastAPI"
 package-mode = false
 
 [tool.poetry.dependencies]
@@ -11,14 +11,11 @@ uvicorn = {extras = ["standard"], version = ">=0.34"}
 pydantic = ">=2.10"
 pydantic-settings = ">=2.7"
 structlog = ">=24.0"
-sqlalchemy = {version = ">=2.0.36,<2.1", extras = ["asyncio"]}
-asyncpg = ">=0.30"
-alembic = ">=1.14"
 httpx = ">=0.28"  # Okta client
 email-validator = ">=2.2"  # pydantic EmailStr
 azure-identity = ">=1.16"  # Key Vault auth (Okta secrets)
 azure-keyvault-secrets = ">=4.8"
-mckesson-db = {path = "../../packages/python/db-migrations", develop = true}  # onboard.user
+okta-client = {path = "../../packages/python/okta-client", develop = true}  # shared Okta Users API client
 
 [tool.poetry.group.dev.dependencies]
 ruff = ">=0.9"
@@ -31,15 +28,12 @@ pytest-cov = ">=7.0"
 pythonpath = ["src"]
 testpaths = ["tests"]
 asyncio_mode = "auto"
-markers = [
-  "integration: needs a real PostgreSQL database via TEST_DATABASE_URL (skipped when unset)",
-]
 
 [tool.coverage.run]
 source = ["app"]
-# SQLAlchemy async runs DB calls on greenlets and TestClient serves the app
-# from a worker thread; without these, lines after an `await` look uncovered.
-concurrency = ["greenlet", "thread"]
+# TestClient serves the app from a worker thread; without this, lines after an `await`
+# look uncovered.
+concurrency = ["thread"]
 
 [tool.coverage.report]
 show_missing = true

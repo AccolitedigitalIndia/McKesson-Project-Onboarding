@@ -22,6 +22,11 @@ class ApiError(Exception):
 
 _BY_CONSTRAINT: dict[str, tuple[int, str, str]] = {
     "user_idp_uk": (409, "idp_conflict", "That identity-provider account is already linked"),
+    "user_external_email_idx": (
+        409,
+        "email_conflict",
+        "An external user with that email already exists",
+    ),
     "user_tenant_fk": (
         422,
         "tenant_mismatch",

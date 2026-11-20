@@ -95,7 +95,7 @@ def test_enumerations_are_text_with_checks_never_native_enums() -> None:
     for column in (table_of(models.Tenant).c.status, table_of(models.User).c.user_type):
         assert isinstance(column.type, Text)
     checks = {c.name for t in tables() for c in t.constraints if isinstance(c, CheckConstraint)}
-    assert {"tenant_status_ck", "tenant_type_ck", "user_status_ck", "user_type_ck"} <= checks
+    assert {"tenant_status_ck", "tenant_type_ck", "user_type_ck"} <= checks
 
 
 def test_the_composite_keys_that_keep_users_in_the_right_tenant_exist() -> None:

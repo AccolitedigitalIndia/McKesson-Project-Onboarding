@@ -1,4 +1,4 @@
-"""GET /me — resolve the signed-in user to their customer.
+"""GET /me — the signed-in user: which customer they belong to, and first-sign-in activation.
 
 The web app calls this right after Okta login to decide where to land the
 user. The customer comes from the database link, never from the client.

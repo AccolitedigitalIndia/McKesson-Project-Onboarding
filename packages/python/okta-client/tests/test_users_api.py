@@ -1,4 +1,4 @@
-"""OktaClient against httpx.MockTransport: exact calls and error mapping."""
+"""OktaUsersApiClient against httpx.MockTransport: exact calls and error mapping."""
 
 from __future__ import annotations
 
@@ -6,11 +6,11 @@ import json
 
 import httpx
 import pytest
-from app.okta.client import OktaClient, OktaUserExistsError
+from okta_client.users_api import OktaUserExistsError, OktaUsersApiClient
 
 
-def make_client(transport: httpx.MockTransport) -> OktaClient:
-    return OktaClient(httpx.AsyncClient(base_url="https://okta.test", transport=transport))
+def make_client(transport: httpx.MockTransport) -> OktaUsersApiClient:
+    return OktaUsersApiClient(httpx.AsyncClient(base_url="https://okta.test", transport=transport))
 
 
 async def test_create_staged_user_posts_activate_false() -> None:

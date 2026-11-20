@@ -138,3 +138,30 @@ async def test_a_stuck_lock_makes_a_run_fail_instead_of_hanging(engine: AsyncEng
     alembic("upgrade", "head")  # and once the lock is free the same run succeeds
     async with engine.connect() as c:
         assert await scalar(c, "SELECT version_num FROM alembic_version") == "0004"
+
+
+async def test_downgrading_0004_refuses_while_users_are_invited(engine: AsyncEngine) -> None:
+    alembic("upgrade", "head")
+    async with engine.begin() as c:
+        await c.execute(
+            text(
+                'INSERT INTO onboard."user" (user_type, tenant_uid, email, display_name, status) '
+                "VALUES ('external', '00000000-0000-0000-0000-000000000002', 'i@example.com', 'I', 'invited')"
+            )
+        )
+    try:
+        result = subprocess.run(
+            [sys.executable, "-m", "alembic", "-c", "alembic.ini", "downgrade", "0003"],
+            cwd=MODULE_ROOT,
+            env={**os.environ, "DATABASE_URL": sync_url()},
+            capture_output=True,
+            text=True,
+        )
+        assert result.returncode != 0
+        assert "Cannot downgrade 0004" in result.stdout + result.stderr
+        async with engine.connect() as c:  # nothing was deleted, and the schema is still at 0004
+            assert await scalar(c, "SELECT version_num FROM alembic_version") == "0004"
+            assert await scalar(c, 'SELECT count(*) FROM onboard."user"') == 1
+    finally:
+        async with engine.begin() as c:
+            await c.execute(text('DELETE FROM onboard."user"'))

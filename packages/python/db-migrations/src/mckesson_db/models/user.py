@@ -20,7 +20,7 @@ from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from mckesson_db.base import Base, StandardColumns, one_of, retention_days_check
-from mckesson_db.constants import SCHEMA, SyncState, UserStatus, UserType
+from mckesson_db.constants import SCHEMA, SyncState, UserType
 from mckesson_db.models._joins import TENANT_USERS, USER_ADDON_INFO, USER_PERMISSIONS
 
 if TYPE_CHECKING:
@@ -77,7 +77,7 @@ class User(StandardColumns, Base):
         UniqueConstraint("uid", "user_type", name="user_uid_type_uk"),
         UniqueConstraint("idp_issuer", "idp_user_id", name="user_idp_uk"),
         CheckConstraint(one_of("user_type", UserType), name="type"),
-        CheckConstraint(one_of("status", UserStatus), name="status"),
+        # No CHECK on status (dropped in migration 0004): UserStatus lists the valid values.
         retention_days_check(),
         # The issuer and the id are set together or not at all.
         CheckConstraint("(idp_issuer IS NULL) = (idp_user_id IS NULL)", name="idp_pair"),
@@ -88,6 +88,14 @@ class User(StandardColumns, Base):
         ),
         Index("user_tenant_idx", "tenant_uid"),
         Index("user_email_idx", text("lower(email)")),
+        # One external person per email (case-insensitive): two concurrent invitations for the same
+        # address cannot both create a row. Staff (internal) emails are not constrained here.
+        Index(
+            "user_external_email_idx",
+            text("lower(email)"),
+            unique=True,
+            postgresql_where=text("user_type = 'external'"),
+        ),
     )
 
 

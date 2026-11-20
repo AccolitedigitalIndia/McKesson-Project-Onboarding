@@ -92,9 +92,10 @@ async def activate_invited_user(*, email: str, idp_user_id: str) -> bool:
                 # Mock auth / no OIDC issuer: still activate, but leave the IdP pair empty (the
                 # table requires issuer and id to be set together or not at all).
                 result = await session.execute(_ACTIVATE_NO_IDP, {"email": email})
-            uid = result.scalar_one_or_none()
-            if uid is None:
+            row = result.first()
+            if row is None:
                 return False
+            uid = row[0]
             await session.execute(_ADDON, {"uid": uid})
     except Exception as e:  # best effort; see module docstring
         logger.warning("onboard_user_activation_failed", error=type(e).__name__)

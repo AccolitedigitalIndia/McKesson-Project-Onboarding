@@ -4,15 +4,13 @@ Internal-only service: nothing here is called by a browser; a BFF
 (`apps/bff-customer`, `apps/bff-internal`) reaches it over the private network.
 
 Startup order (lifespan):
-  1. load Settings  — fails fast if DATABASE_URL is missing/invalid
+  1. load Settings  — fails fast if the Okta secrets cannot be read from Key Vault
   2. configure logging
-  3. create the engine + sessionmaker and put them on `app.state`
-Connections are opened lazily, so the process starts even if Postgres is
-down; `/health` then reports 503 until the database is reachable.
+  3. create the Okta client and the user-service client and put them on `app.state`
+The user-service is not contacted at startup; `/health` reports 503 until it answers.
 
-Migrations are NOT run here. Run `alembic upgrade head` as a separate
-release step (compose `migrate` service / pipeline step) so several replicas
-starting at once never race on the schema.
+This service has no database: `onboard.user` belongs to the user-service, which this service
+calls over HTTP.
 """
 
 from __future__ import annotations
@@ -27,14 +25,14 @@ import httpx
 import structlog
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
+from okta_client import OktaUsersApiClient
 
 from app import __version__
 from app.config import Settings, get_settings
-from app.db.engine import create_engine, create_probe_engine, create_sessionmaker
 from app.logging import configure_logging, get_logger
-from app.okta.client import OktaClient
 from app.routes.health import router as health_router
 from app.routes.invitations import router as invitations_router
+from app.user_service import UserServiceClient
 
 log = get_logger(__name__)
 
@@ -43,7 +41,9 @@ _REQUEST_ID_RE = re.compile(r"[A-Za-z0-9._-]{1,128}")
 
 
 def create_app(
-    settings: Settings | None = None, okta_transport: httpx.AsyncBaseTransport | None = None
+    settings: Settings | None = None,
+    okta_transport: httpx.AsyncBaseTransport | None = None,
+    user_service_transport: httpx.AsyncBaseTransport | None = None,
 ) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -51,20 +51,26 @@ def create_app(
         configure_logging(
             service_name=resolved.service_name, level=resolved.log_level, fmt=resolved.log_format
         )
-        engine = create_engine(resolved)
-        probe_engine = create_probe_engine(resolved)
         app.state.settings = resolved
-        app.state.engine = engine
-        app.state.probe_engine = probe_engine
-        app.state.sessionmaker = create_sessionmaker(engine)
-        okta = OktaClient.from_settings(resolved, transport=okta_transport)
+        user_service = UserServiceClient.from_config(
+            base_url=resolved.user_service_url,
+            timeout_seconds=resolved.user_service_timeout_seconds,
+            transport=user_service_transport,
+        )
+        app.state.user_service = user_service
+        okta = OktaUsersApiClient.from_config(
+            org_url=resolved.okta_org_url,
+            api_token=resolved.okta_api_token.get_secret_value(),
+            timeout_seconds=resolved.okta_timeout_seconds,
+            response_log_file=resolved.okta_response_log_file,
+            transport=okta_transport,
+        )
         app.state.okta = okta
         log.info("startup", version=__version__, environment=resolved.environment)
         try:
             yield
         finally:
-            await engine.dispose()
-            await probe_engine.dispose()
+            await user_service.aclose()
             await okta.aclose()
             log.info("shutdown")
 

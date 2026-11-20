@@ -12,13 +12,13 @@ from app.logging import configure_logging, get_logger
 from app.middleware import StructlogContextMiddleware
 from app.routes.auth import router as auth_router
 from app.routes.brokers import router as brokers_router
+from app.routes.current_user import router as current_user_router
 from app.routes.customer import router as customer_router
 from app.routes.debug import router as debug_router
 from app.routes.documents import router as documents_router
 from app.routes.health import router as health_router
 from app.routes.insights import router as insights_router
 from app.routes.intake import router as intake_router
-from app.routes.me import router as me_router
 from app.routes.onboarding import router as onboarding_router
 from app.routes.requirements import router as requirements_router
 from app.routes.validation import router as validation_router
@@ -110,7 +110,7 @@ def create_app() -> FastAPI:
     app.include_router(health_router)
     app.include_router(auth_router)
     app.include_router(customer_router)
-    app.include_router(me_router)
+    app.include_router(current_user_router)
     app.include_router(validation_router)
     app.include_router(requirements_router)
     app.include_router(insights_router)
