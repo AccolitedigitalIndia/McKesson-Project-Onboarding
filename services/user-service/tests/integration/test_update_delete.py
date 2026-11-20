@@ -110,3 +110,23 @@ async def test_patch_email_follows_pending_okta_login(
     user = await create(client, external(await new_tenant()))
     body = (await client.patch(f"/users/{user['uid']}", json={"email": "fixed@acme.com"})).json()
     assert body["addon_info"]["okta_login"] == "fixed@acme.com"
+
+
+async def test_patch_email_keeps_okta_login_once_synced(
+    client: httpx.AsyncClient, new_tenant: NewTenant, database_url: str
+) -> None:
+    from mckesson_db import normalize_url
+    from sqlalchemy import text
+    from sqlalchemy.ext.asyncio import create_async_engine
+
+    user = await create(client, external(await new_tenant()))
+    engine = create_async_engine(normalize_url(database_url))
+    async with engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE onboard.user_addon_info SET sync_state = 'synced' WHERE user_uid = :u"),
+            {"u": user["uid"]},
+        )
+    await engine.dispose()
+    body = (await client.patch(f"/users/{user['uid']}", json={"email": "new@acme.com"})).json()
+    assert body["email"] == "new@acme.com"
+    assert body["addon_info"]["okta_login"] == "buyer@acme.com"  # Okta already has the old one

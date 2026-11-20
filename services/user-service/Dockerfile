@@ -26,6 +26,8 @@ COPY packages/python/db-migrations/src ./src
 WORKDIR /srv/services/user-service
 COPY services/user-service/pyproject.toml services/user-service/poetry.lock ./
 RUN poetry install --only main --no-root --no-ansi
+# Fail the build, not the container start, if the editable install of mckesson_db drifts.
+RUN .venv/bin/python -c "import mckesson_db"
 
 
 FROM python:3.11-slim AS runtime
@@ -35,7 +37,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PATH="/srv/services/user-service/.venv/bin:$PATH"
 
 RUN groupadd --system --gid 1001 lasso \
- && useradd --system --uid 1001 --gid lasso --home-dir /srv --shell /usr/sbin/nologin lasso
+ && useradd --system --uid 1001 --gid lasso --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin lasso
 
 WORKDIR /srv/services/user-service
 COPY --from=builder --chown=lasso:lasso /srv/services/user-service/.venv ./.venv
@@ -45,5 +47,9 @@ COPY --chown=lasso:lasso services/user-service/src ./src
 
 USER lasso
 EXPOSE 8003
+
+# Liveness only. Readiness (database reachable) is GET /ready.
+HEALTHCHECK --interval=30s --timeout=3s --start-period=10s CMD \
+    python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8003/health', timeout=2)"
 
 CMD ["uvicorn", "--factory", "app.main:create_app", "--host", "0.0.0.0", "--port", "8003", "--app-dir", "src", "--no-access-log"]

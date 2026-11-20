@@ -59,6 +59,17 @@ class UserRepository:
         user = await self.get(uid)
         if user is None:
             return None
+        return await self._apply(user, changes, actor)
+
+    async def set_status(
+        self, uid: uuid.UUID, status: UserStatus, actor: uuid.UUID | None
+    ) -> User | None:
+        user = await self.get(uid)
+        if user is None or user.status == status:
+            return user  # already there: no write, no audit noise
+        return await self._apply(user, {"status": status}, actor)
+
+    async def _apply(self, user: User, changes: dict[str, object], actor: uuid.UUID | None) -> User:
         for field, value in changes.items():
             setattr(user, field, value)
         addon = user.addon_info
@@ -70,17 +81,9 @@ class UserRepository:
         if actor is not None:
             user.updated_by = actor
         await self._session.flush()
-        return await self._commit_and_load(uid)
+        return await self._commit_and_load(user.uid)
 
-    async def set_status(
-        self, uid: uuid.UUID, status: UserStatus, actor: uuid.UUID | None
-    ) -> User | None:
-        user = await self.get(uid)
-        if user is None or user.status == status:
-            return user  # already there: no write, no audit noise
-        return await self.update(uid, {"status": status}, actor)
-
-    async def list(
+    async def list_users(
         self,
         *,
         tenant_uid: uuid.UUID | None,

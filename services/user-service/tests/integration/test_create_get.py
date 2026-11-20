@@ -97,3 +97,9 @@ async def test_session_usable_after_constraint_error(client: httpx.AsyncClient) 
     assert bad.status_code == 422
     good = await client.post("/users", json=internal())
     assert good.status_code == 201
+
+
+async def test_ready_is_200_when_the_database_answers(client: httpx.AsyncClient) -> None:
+    response = await client.get("/ready")
+    assert response.status_code == 200
+    assert response.json() == {"status": "ready"}

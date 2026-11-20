@@ -16,4 +16,9 @@ def get_settings() -> Settings:
     url = os.environ.get("DATABASE_URL", "").strip()
     if not url:
         raise RuntimeError("DATABASE_URL is required")
-    return Settings(database_url=url, pool_size=int(os.environ.get("DB_POOL_SIZE", "5")))
+    raw_pool = os.environ.get("DB_POOL_SIZE", "5")
+    try:
+        pool_size = int(raw_pool)
+    except ValueError:
+        raise RuntimeError("DB_POOL_SIZE must be a whole number") from None
+    return Settings(database_url=url, pool_size=pool_size)

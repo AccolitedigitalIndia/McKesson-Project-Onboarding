@@ -13,6 +13,7 @@ from urllib.parse import urlsplit
 import httpx
 import pytest
 import pytest_asyncio
+from mckesson_db import normalize_url
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 
@@ -24,6 +25,9 @@ MIGRATIONS = REPO_ROOT / "packages" / "python" / "db-migrations"
 
 
 def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
+    if os.environ.get("REQUIRE_INTEGRATION") and not os.environ.get("TEST_DATABASE_URL"):
+        # CI sets REQUIRE_INTEGRATION: a missing database URL must fail the build, not skip.
+        pytest.exit("REQUIRE_INTEGRATION is set but TEST_DATABASE_URL is not", returncode=2)
     skip = pytest.mark.skip(reason="TEST_DATABASE_URL is not set")
     for item in items:
         if "tests/integration" in item.nodeid.replace("\\", "/"):
@@ -55,7 +59,7 @@ def database_url() -> Iterator[str]:
 
 @pytest_asyncio.fixture
 async def client(database_url: str) -> AsyncIterator[httpx.AsyncClient]:
-    engine = create_async_engine(database_url.replace("postgresql://", "postgresql+asyncpg://", 1))
+    engine = create_async_engine(normalize_url(database_url))
     async with engine.begin() as conn:
         # Users only: TRUNCATE ... CASCADE would also wipe tenant, and the seeded McKesson row.
         await conn.execute(text('DELETE FROM onboard."user"'))
@@ -71,7 +75,7 @@ async def client(database_url: str) -> AsyncIterator[httpx.AsyncClient]:
 @pytest_asyncio.fixture
 async def new_tenant(database_url: str) -> AsyncIterator[Callable[..., Awaitable[str]]]:
     """Factory: inserts an external tenant and returns its uid. Cleaned up after the test."""
-    engine = create_async_engine(database_url.replace("postgresql://", "postgresql+asyncpg://", 1))
+    engine = create_async_engine(normalize_url(database_url))
     created: list[str] = []
 
     async def make(code: str | None = None) -> str:

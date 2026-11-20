@@ -1,23 +1,35 @@
 # user-service
 
 Internal-only service: create, read, update and soft-delete users in the shared `onboard` schema,
-using the shared `mckesson_db` models. Never exposed to a browser (a BFF calls it). It runs no
-migrations: the `db-migrate` image owns the schema.
+using the shared `mckesson_db` models. A BFF calls it; never a browser. It runs no migrations: the
+`db-migrate` image owns the schema. Default port 8003.
 
 ## Endpoints
 
-| Method | Path | |
-| --- | --- | --- |
-| POST | `/users` | create an internal or external user (201, `Location`) |
-| GET | `/users` | list; filters `tenant_uid`, `user_type`, `status`, `email`; `limit` (1..100, default 50), `offset` |
-| GET | `/users/{uid}` | one user (external users include `addon_info`) |
-| PATCH | `/users/{uid}` | change `display_name`, `email`, `status` only |
-| DELETE | `/users/{uid}` | soft delete (`status = 'disabled'`), idempotent, 204 |
-| POST | `/users/{uid}/enable` | back to `active` |
-| GET | `/health` | liveness |
+| Method | Path                  | Behaviour                                                                                          |
+| ------ | --------------------- | -------------------------------------------------------------------------------------------------- |
+| POST   | `/users`              | create an internal or external user (201, `Location`)                                              |
+| GET    | `/users`              | list; filters `tenant_uid`, `user_type`, `status`, `email`; `limit` (1..100, default 50), `offset` |
+| GET    | `/users/{uid}`        | one user (external users include `addon_info`)                                                     |
+| PATCH  | `/users/{uid}`        | change `display_name`, `email`, `status` only                                                      |
+| DELETE | `/users/{uid}`        | soft delete (`status = 'disabled'`), idempotent, 204                                               |
+| POST   | `/users/{uid}/enable` | back to `active`                                                                                   |
+| GET    | `/health`             | liveness                                                                                           |
+| GET    | `/ready`              | readiness: 200 when the database answers, 503 otherwise                                            |
 
-Errors are `{"code", "message"}`. Rule violations come from the database constraints and are
-mapped to 409/422; unknown uids are 404. `X-Actor-Uid` (optional) fills `created_by` / `updated_by`.
+- **Create:** internal users default `tenant_uid` to the McKesson tenant; external users need one.
+  An external user also gets a `user_addon_info` row with `sync_state = 'pending'`. `status`,
+  `idp_*` and `retention_days` are not accepted.
+- **Status:** `DELETE` and `/enable` are the intended way to change status (no write when already
+  there). `PATCH` also accepts `status`, but prefer the two routes.
+- **Email lookup:** `GET /users?email=` is exact and case-insensitive. Email is not unique, so it
+  can return several rows; callers must handle a list.
+- **Errors** are `{"code", "message"}`. Rule violations come from the database constraints and are
+  mapped to 409/422; unknown uids are 404; nothing from SQL or the driver, and no submitted values,
+  reach the response.
+- **Writes** are committed before the response is sent. `X-Actor-Uid` (optional) fills
+  `created_by` / `updated_by`; it is attribution, not identity.
+- **Logging:** no access log (email is a query parameter) and no personal data in logs.
 
 ## Run
 
@@ -28,20 +40,30 @@ poetry install
 DATABASE_URL=postgresql://user:pass@localhost:5432/db poetry run uvicorn --factory app.main:create_app --app-dir src --port 8003
 ```
 
-Docker (build context is the repo root): `docker build -f services/user-service/Dockerfile -t mckesson/user-service:local .`
+`DATABASE_URL` is required (the service refuses to start without it); `sslmode=` and similar URL
+options are handled by `mckesson_db.normalize_url`. `DB_POOL_SIZE` (default 5) sets the pool size.
+
+Docker (build context is the repo root):
+`docker build -f services/user-service/Dockerfile -t mckesson/user-service:local .`
 
 ## Tests
 
 ```bash
-poetry run pytest                     # unit only: integration tests are skipped
+poetry run pytest                  # unit tests; integration tests are skipped
 TEST_DATABASE_URL=postgresql://user:pass@localhost:5432/some_test_db poetry run pytest
 ```
 
 Integration tests migrate the database to head and delete users between tests. The database name
-must contain `test` and differ from `DATABASE_URL`.
+must contain `test` and differ from `DATABASE_URL`. CI sets `REQUIRE_INTEGRATION=1`, so a missing
+`TEST_DATABASE_URL` fails the build instead of skipping the tests.
+
+This package has no `lint` or `typecheck` scripts: the pipeline runs `ruff` and `mypy` on it directly.
 
 ## Known gaps
 
-- No caller authentication (internal-only; to be added). `X-Actor-Uid` is attribution, not identity.
-- Email is not unique: the schema has only a non-unique index, so the API does not enforce it.
-- Okta is not called: new external users get `user_addon_info.sync_state = 'pending'`.
+- **No caller authentication.** The service must stay behind a ClusterIP and out of any public
+  ingress: anyone who can reach the port can read and change users, including emails and names.
+- **Email is not unique:** the schema has only a non-unique index on `lower(email)`.
+- **Okta is not called:** new external users stay `sync_state = 'pending'`; `okta_login` follows an
+  email change only while pending.
+- **CI does not build the Docker image,** and there is no Kubernetes manifest yet.

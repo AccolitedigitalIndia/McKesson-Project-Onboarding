@@ -68,9 +68,15 @@ definitions:
           - (cd apps/bff-customer && poetry install --no-interaction)
           - (cd services/user-service && poetry install --no-interaction)
           - pnpm turbo run test
-          # turbo does not pass TEST_DATABASE_URL on, so the user-service integration tests (which
-          # are skipped above) run here, against the postgres service (a throwaway database).
-          - (cd services/user-service && TEST_DATABASE_URL=postgresql://postgres:postgres@localhost:5432/mckesson_user_test poetry run pytest -q)
+          # Turbo does not pass TEST_DATABASE_URL on, so it only ran the user-service unit tests.
+          # The integration tests run here against the postgres service (a throwaway database).
+          # REQUIRE_INTEGRATION makes a missing URL fail the build instead of skipping the tests.
+          - |
+            for i in $(seq 1 30); do
+              python -c "import socket; socket.create_connection(('localhost', 5432), 1)" 2>/dev/null && break
+              sleep 1
+            done
+          - (cd services/user-service && REQUIRE_INTEGRATION=1 TEST_DATABASE_URL=postgresql://postgres:postgres@localhost:5432/mckesson_user_test poetry run pytest -q -m integration)
 
     - step: &pr-source-check
         name: Verify PR source branch

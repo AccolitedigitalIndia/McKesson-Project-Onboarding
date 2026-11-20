@@ -50,7 +50,7 @@ async def list_users(
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> object:
-    users, total = await repo.list(
+    users, total = await repo.list_users(
         tenant_uid=tenant_uid,
         user_type=user_type,
         status=status,
