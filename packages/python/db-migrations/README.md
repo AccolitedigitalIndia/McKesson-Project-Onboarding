@@ -59,6 +59,27 @@ Things the models do on purpose:
 - `repr()` shows the class and `uid` only: never personal data.
 - `User.email` and `User.display_name` are personal data. Do not log them.
 
+## Configure the connection
+
+The connection is one variable, `DATABASE_URL` (host, port, user, password, database, SSL). The pool and the timeouts are separate variables, read by `create_db_engine_from_env` (the function services call), so an operator can tune them per environment without a code change or a new image.
+
+| Variable                            | Meaning                                                      | Default      |
+| ----------------------------------- | ------------------------------------------------------------ | ------------ |
+| `DB_POOL_SIZE`                      | connections kept open per process                            | `5`          |
+| `DB_MAX_OVERFLOW`                   | extra connections allowed under load                         | `5`          |
+| `DB_POOL_TIMEOUT_SECONDS`           | how long to wait for a free connection                       | `10`         |
+| `DB_POOL_RECYCLE_SECONDS`           | replace a connection older than this                         | `1800`       |
+| `DB_CONNECT_TIMEOUT_SECONDS`        | give up opening a connection after this                      | `10`         |
+| `DB_STATEMENT_TIMEOUT_MS`           | the server aborts a statement that runs longer               | `30000`      |
+| `DB_IDLE_IN_TRANSACTION_TIMEOUT_MS` | the server ends a transaction left idle                      | `60000`      |
+| `DB_APPLICATION_NAME`               | shown in `pg_stat_activity` (max 63 bytes)                   | service name |
+
+- **Unset or blank** means the default, so an empty line in a `.env` file changes nothing.
+- **A bad value** (not a number, out of range) raises `DbSettingsError` naming the variable. `bff-internal` checks everything at start-up, so a typo stops the deploy instead of the first request.
+- **The two timeouts** also accept `0` (disabled in PostgreSQL) and `none` (the setting is not sent, so the server's or the role's own value applies). Use `none` behind a pooler in transaction mode, such as PgBouncer.
+- **Not a secret:** none of these hold credentials. Keep passwords in `DATABASE_URL`, in a Secret.
+- **In code:** `DbSettings.from_env(application_name="my-service")` returns the validated values; `create_db_engine_from_env(url, application_name="my-service")` builds the engine. `create_db_engine(url, ...)` still takes the same arguments directly, with the same defaults.
+
 ## Layout
 
 ```

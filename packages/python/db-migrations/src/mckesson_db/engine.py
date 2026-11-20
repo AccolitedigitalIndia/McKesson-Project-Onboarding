@@ -13,6 +13,17 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from sqlalchemy.ext.asyncio import create_async_engine as _create_async_engine
 
+from mckesson_db.settings import (
+    DEFAULT_CONNECT_TIMEOUT_SECONDS,
+    DEFAULT_IDLE_IN_TRANSACTION_TIMEOUT_MS,
+    DEFAULT_MAX_OVERFLOW,
+    DEFAULT_POOL_RECYCLE_SECONDS,
+    DEFAULT_POOL_SIZE,
+    DEFAULT_POOL_TIMEOUT_SECONDS,
+    DEFAULT_STATEMENT_TIMEOUT_MS,
+    DbSettings,
+)
+
 _POSTGRES_SCHEMES = {"postgres", "postgresql", "postgresql+asyncpg"}
 
 # libpq connection parameters the asyncpg driver cannot take from a URL. SQLAlchemy would hand them
@@ -66,13 +77,13 @@ def create_db_engine(
     url: str,
     *,
     application_name: str,
-    pool_size: int = 5,
-    max_overflow: int = 5,
-    pool_timeout_seconds: float = 10,
-    pool_recycle_seconds: int = 1800,
-    connect_timeout_seconds: float = 10,
-    statement_timeout_ms: int | None = 30_000,
-    idle_in_transaction_timeout_ms: int | None = 60_000,
+    pool_size: int = DEFAULT_POOL_SIZE,
+    max_overflow: int = DEFAULT_MAX_OVERFLOW,
+    pool_timeout_seconds: float = DEFAULT_POOL_TIMEOUT_SECONDS,
+    pool_recycle_seconds: int = DEFAULT_POOL_RECYCLE_SECONDS,
+    connect_timeout_seconds: float = DEFAULT_CONNECT_TIMEOUT_SECONDS,
+    statement_timeout_ms: int | None = DEFAULT_STATEMENT_TIMEOUT_MS,
+    idle_in_transaction_timeout_ms: int | None = DEFAULT_IDLE_IN_TRANSACTION_TIMEOUT_MS,
 ) -> AsyncEngine:
     """An async engine for ``url`` (any PostgreSQL URL; see ``normalize_url``).
 
@@ -107,6 +118,17 @@ def create_db_engine(
         hide_parameters=True,
         connect_args={"timeout": connect_timeout_seconds, "server_settings": server_settings},
     )
+
+
+def create_db_engine_from_env(url: str, *, application_name: str) -> AsyncEngine:
+    """``create_db_engine`` with the pool and timeouts read from the ``DB_*`` variables.
+
+    See ``mckesson_db.settings`` for the variables. Raises ``DbSettingsError`` for a bad value,
+    so call it (or ``DbSettings.from_env``) at startup. ``application_name`` is the service's
+    name; ``DB_APPLICATION_NAME`` overrides it.
+    """
+    settings = DbSettings.from_env(application_name=application_name)
+    return create_db_engine(url, **settings.engine_kwargs())
 
 
 def create_session_factory(engine: AsyncEngine) -> async_sessionmaker[AsyncSession]:
