@@ -4,6 +4,7 @@ from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 
 import httpx
+from app.db.engine import dispose_engine
 from app.logging import configure_logging
 from app.routes import permissions
 from auth_core.session_login import (
@@ -26,7 +27,10 @@ def create_app(
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         await init_session_login(app)
-        yield
+        try:
+            yield
+        finally:
+            await dispose_engine()
 
     app = FastAPI(title="Internal API", version="0.1.0", lifespan=lifespan)
     # Staff login: the shared server-side Okta flow. required=True means it refuses
