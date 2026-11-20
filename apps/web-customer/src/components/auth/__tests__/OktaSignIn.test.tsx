@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 
 const routeSignIn = vi.fn();
 
-vi.mock("../../services/onboardingApi", async () => {
+vi.mock("../../../services/onboardingApi", async () => {
   class ApiError extends Error {
     readonly status: number;
     constructor(status: number) {
@@ -14,8 +14,8 @@ vi.mock("../../services/onboardingApi", async () => {
   return { ApiError, routeSignIn: (email: string) => routeSignIn(email) };
 });
 
-import { ApiError } from "../../services/onboardingApi";
-import { OktaSignIn, signInErrorMessage } from "./OktaSignIn";
+import { ApiError } from "../../../services/onboardingApi";
+import { OktaSignIn, signInErrorMessage } from "../OktaSignIn";
 
 const assign = vi.fn();
 
