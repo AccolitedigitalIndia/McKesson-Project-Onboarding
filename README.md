@@ -212,6 +212,17 @@ cp apps/bff-internal/.env.local apps/bff-internal/.env   # or .env.dev
 
 All five workloads (2 web apps, 2 BFFs, `example-service`) can run as separate Deployments (with PostgreSQL) on a local 3-node kind cluster, on the same ports as `pnpm dev`. Needs only Docker Desktop. See [infra/k8s/local/README.md](infra/k8s/local/README.md); quick start: `./infra/k8s/local/kind-local up` (macOS/Linux) or `infra\k8s\local\kind-local up` (Windows).
 
+### Running the frontend against a remote backend
+
+To run `web-customer` locally against a deployed BFF (e.g. Azure), use the opt-in Vite dev proxy. It forwards `/api/*` to the target and strips the `Origin` header, so the remote `CORS_ORIGINS` doesn't need to allow localhost:
+
+```bash
+cd apps/web-customer
+API_PROXY_TARGET=<bff-url> VITE_API_BASE_URL=/api pnpm dev
+```
+
+Replace `<bff-url>` with the remote BFF origin (e.g. `http://api.example.com`). Both variables are required. The proxy only activates when `API_PROXY_TARGET` is set, and only applies to the dev server, not `vite build`. With mock auth on the remote (`ENVIRONMENT=dev`, `MOCK_AUTH=true`), sign in as `demo@example.com` to see the seeded sessions.
+
 ---
 
 ## Parallel development (cproj worktrees)
