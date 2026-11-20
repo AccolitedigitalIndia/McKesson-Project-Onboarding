@@ -7,8 +7,25 @@ export default defineConfig(({ mode }) => {
   // (e.g. the Azure-hosted BFF) without needing the remote CORS_ORIGINS to
   // allow localhost. Set API_PROXY_TARGET to the backend origin and
   // VITE_API_BASE_URL=/api so the browser only ever talks to the Vite server.
-  const env = loadEnv(mode, process.cwd(), "");
+  // Both must be set together. Load from this directory (not process.cwd()) so
+  // it works regardless of where Vite is launched from, and only read the
+  // prefixes we need.
+  const env = loadEnv(mode, __dirname, ["API_PROXY_", "VITE_"]);
   const proxyTarget = env.API_PROXY_TARGET;
+  const viaProxy = env.VITE_API_BASE_URL === "/api";
+
+  // TODO: replace console.warn once frontend logging is set up.
+  if (proxyTarget && !viaProxy) {
+    console.warn(
+      "[vite] API_PROXY_TARGET is set but VITE_API_BASE_URL is not '/api'; " +
+        "the browser will bypass the dev proxy.",
+    );
+  } else if (!proxyTarget && viaProxy) {
+    console.warn(
+      "[vite] VITE_API_BASE_URL is '/api' but API_PROXY_TARGET is not set; " +
+        "API requests will not be proxied.",
+    );
+  }
 
   return {
     plugins: [
