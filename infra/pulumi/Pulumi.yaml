@@ -1,6 +1,0 @@
-name: lasso-infrastructure
-description: Azure infrastructure for McKesson
-runtime:
-  name: nodejs
-  options:
-    typescript: true

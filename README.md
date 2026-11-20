@@ -181,13 +181,15 @@ mckesson/
 
 ```bash
 pnpm winit                      # First-time setup (JS + Python deps, validate, build)
-pnpm dev                        # Start web + API in dev mode
-pnpm build                      # Production build
+pnpm dev                        # Apply migrations (if DATABASE_URL is set), then start web + API in dev mode
+pnpm build                      # Build JS + Python packages, then apply migrations (if DATABASE_URL is set)
+pnpm verify                     # Full gate: lint, types, tests, migration tests, builds (no migrations run)
+pnpm db:migrate                 # Apply the database migrations (needs DATABASE_URL)
 pnpm test                       # Run all tests (Vitest + pytest)
 pnpm check:changed              # Fast incremental validation (changed files only)
 ```
 
-`pnpm install` alone only installs JS/TS dependencies; `pnpm winit` additionally runs `poetry install` for `apps/bff-customer`, `apps/bff-internal`, and `packages/python/schemas`.
+`pnpm install` alone only installs JS/TS dependencies; `pnpm winit` additionally runs `poetry install` for every Python project (`apps/bff-customer`, `apps/bff-internal`, `packages/python/schemas`, `packages/python/db-migrations`, `services/example-service`) and applies the database migrations when `DATABASE_URL` is set. See `packages/python/db-migrations/README.md`.
 
 ### Testing
 
@@ -202,13 +204,24 @@ Tests for `apps/bff-customer` are split into `apps/bff-customer/tests/unit/` and
 ```bash
 cp apps/web-customer/.env.example apps/web-customer/.env
 cp apps/bff-customer/.env.example apps/bff-customer/.env
-cp apps/bff-internal/.env.example apps/bff-internal/.env
+cp apps/bff-internal/.env.local apps/bff-internal/.env   # or .env.dev
 # Edit .env files with your values (ANTHROPIC_API_KEY, mock Okta config, etc.)
 ```
 
 ### Running on local Kubernetes (multi-node)
 
 All five workloads (2 web apps, 2 BFFs, `example-service`) can run as separate Deployments (with PostgreSQL) on a local 3-node kind cluster, on the same ports as `pnpm dev`. Needs only Docker Desktop. See [infra/k8s/local/README.md](infra/k8s/local/README.md); quick start: `./infra/k8s/local/kind-local up` (macOS/Linux) or `infra\k8s\local\kind-local up` (Windows).
+
+### Running the frontend against a remote backend
+
+To run `web-customer` locally against a deployed BFF (e.g. Azure), use the opt-in Vite dev proxy. It forwards `/api/*` to the target and strips the `Origin` header, so the remote `CORS_ORIGINS` doesn't need to allow localhost:
+
+```bash
+cd apps/web-customer
+API_PROXY_TARGET=<bff-url> VITE_API_BASE_URL=/api pnpm dev
+```
+
+Replace `<bff-url>` with the remote BFF origin (e.g. `http://api.example.com`). Both variables are required. The proxy only activates when `API_PROXY_TARGET` is set, and only applies to the dev server, not `vite build`. With mock auth on the remote (`ENVIRONMENT=dev`, `MOCK_AUTH=true`), sign in as `demo@example.com` to see the seeded sessions.
 
 ---
 

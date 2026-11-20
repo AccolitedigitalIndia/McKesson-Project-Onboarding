@@ -1,0 +1,21 @@
+# Build context for the db-migrate image is this folder. Only what the image needs goes in:
+# pyproject.toml, poetry.lock, README.md, alembic.ini, migrations/ and src/.
+
+# Python tooling: caches and environments never belong in an image
+.venv/
+**/__pycache__/
+**/*.pyc
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+dist/
+
+# Not needed at run time
+tests/
+Dockerfile
+.dockerignore
+docker-compose*
+
+# Local environment files (secrets)
+.env
+.env.*

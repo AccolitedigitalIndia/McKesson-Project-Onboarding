@@ -188,7 +188,7 @@ def test_full_login_sets_httponly_cookie_and_me_works(
         def warning(self, event: str, **kw: Any) -> None:
             logged.append((event, kw))
 
-    monkeypatch.setattr("auth_core.session_login.router.logger", Spy())
+    monkeypatch.setattr("auth_core.session_login.auth_router.logger", Spy())
 
     query = start_login(client, okta)
     resp = client.get("/auth/callback", params={"code": "abc", "state": query["state"]})
