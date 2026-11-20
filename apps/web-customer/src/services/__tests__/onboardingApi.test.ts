@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const getToken = vi.fn<() => Promise<string | null>>();
-vi.mock("../lib/auth", () => ({ authProvider: { getToken: () => getToken() } }));
+vi.mock("../../lib/auth", () => ({ authProvider: { getToken: () => getToken() } }));
 
-import { ApiError, fetchMe } from "./onboardingApi";
+import { ApiError, fetchMe } from "../onboardingApi";
 
 const fetchMock = vi.fn();
 

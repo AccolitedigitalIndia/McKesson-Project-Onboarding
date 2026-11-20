@@ -1,4 +1,4 @@
-"""Okta login routes: login, callback, logout, me."""
+"""Okta login router (mounted at /auth): login, callback, logout, me."""
 
 from __future__ import annotations
 
@@ -33,9 +33,9 @@ logger = get_logger(__name__)
 
 def build_auth_router(login_event: str = "login") -> APIRouter:
     """Routes under /auth. `login_event` names the log line written on a successful login."""
-    router = APIRouter(prefix="/auth", tags=["auth"])
+    auth_router = APIRouter(prefix="/auth", tags=["auth"])
 
-    @router.get("/login")
+    @auth_router.get("/login")
     async def login(settings: SettingsDep, store: StoreDep) -> RedirectResponse:
         state = secrets.token_urlsafe(32)
         nonce = secrets.token_urlsafe(32)
@@ -44,7 +44,7 @@ def build_auth_router(login_event: str = "login") -> APIRouter:
         url = build_authorize_url(settings, state=state, nonce=nonce, challenge=challenge)
         return RedirectResponse(url, status_code=302)
 
-    @router.get("/callback")
+    @auth_router.get("/callback")
     async def callback(
         settings: SettingsDep,
         store: StoreDep,
@@ -131,7 +131,7 @@ def build_auth_router(login_event: str = "login") -> APIRouter:
         )
         return response
 
-    @router.post("/logout", status_code=204, dependencies=[Depends(require_same_origin)])
+    @auth_router.post("/logout", status_code=204, dependencies=[Depends(require_same_origin)])
     async def logout(
         request: Request,
         settings: SettingsDep,
@@ -155,7 +155,7 @@ def build_auth_router(login_event: str = "login") -> APIRouter:
         response.delete_cookie(settings.cookie_name, path="/")
         return response
 
-    @router.get("/me")
+    @auth_router.get("/me")
     async def me(session: CurrentSession) -> dict[str, object]:
         return {
             "sub": session.sub,
@@ -164,4 +164,4 @@ def build_auth_router(login_event: str = "login") -> APIRouter:
             "groups": session.groups,
         }
 
-    return router
+    return auth_router

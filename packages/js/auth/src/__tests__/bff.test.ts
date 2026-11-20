@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { createBffAuthProvider } from "./bff";
+import { createBffAuthProvider } from "../bff";
 
 const paths = { loginPath: "/auth/login", logoutPath: "/auth/logout", mePath: "/auth/me" };
 

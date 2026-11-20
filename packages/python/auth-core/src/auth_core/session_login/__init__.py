@@ -5,6 +5,7 @@ tokens in a server-side session, and the browser only holds an HttpOnly cookie.
 Each BFF gets its own cookie name and its own Okta app through its own env.
 """
 
+from auth_core.session_login.auth_router import build_auth_router
 from auth_core.session_login.deps import (
     CurrentSession,
     auth_context_from_session,
@@ -13,7 +14,6 @@ from auth_core.session_login.deps import (
     resolve_session,
 )
 from auth_core.session_login.install import init_session_login, install_session_login
-from auth_core.session_login.router import build_auth_router
 from auth_core.session_login.sessions import InMemorySessionStore, Session, SessionStore
 from auth_core.session_login.settings import ConfigError, Settings
 
