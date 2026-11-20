@@ -60,7 +60,8 @@ definitions:
           - pip install poetry ruff
           - (cd apps/bff-customer && poetry install --no-interaction)
           - (cd packages/python/schemas && poetry install --no-interaction)
-          - ruff check apps/bff-customer packages/python/schemas
+          - (cd packages/python/db-migrations && poetry install --no-interaction)
+          - ruff check apps/bff-customer packages/python/schemas packages/python/db-migrations
           - (cd apps/bff-customer && poetry run mypy src --ignore-missing-imports --explicit-package-bases)
           - (cd packages/python/schemas && poetry run mypy src --ignore-missing-imports --explicit-package-bases)
           - (cd packages/python/rule-schema && poetry install --no-interaction)
@@ -85,6 +86,7 @@ definitions:
           - (cd services/fact-catalog-service && poetry run mypy src alembic tests)
           # Same strict config, in services/invitation-service/pyproject.toml.
           - (cd services/invitation-service && poetry run mypy src alembic tests)
+          - (cd packages/python/db-migrations && poetry run mypy -p mckesson_db && poetry run mypy migrations tests --ignore-missing-imports --explicit-package-bases)
 
     - step: &build
         name: Build

@@ -37,7 +37,7 @@ Patel Ophthalmology / Dr. Amit Patel -- used for all demo scenarios and test dat
 
 Production system (graduated from the original PoC build). Known gaps carried over from the PoC phase, not yet resolved:
 
-- **Storage**: customers (and the Okta-user → customer links in `customer_users`) live in PostgreSQL when `DATABASE_URL` is set (Alembic migrations in `apps/bff-customer/alembic`, load with `scripts/seed_customers.py`, link users with `scripts/link_user.py`); with it unset the API falls back to in-memory fixtures. Onboarding sessions/drafts/uploads are still in-memory Python dicts — state does not survive a restart or redeploy.
+- **Storage**: customers (and the Okta-user → customer links in `customer_users`) live in PostgreSQL when `DATABASE_URL` is set (Alembic migrations in `packages/python/db-migrations`, load with `scripts/seed_customers.py`, link users with `scripts/link_user.py`); with it unset the API falls back to in-memory fixtures. Onboarding sessions/drafts/uploads are still in-memory Python dicts — state does not survive a restart or redeploy.
 - **Auth bridges through Supabase rather than Okta directly** — this is a deliberate interim decision (see ADR-0004, planned swap at H1), not a leftover shortcut.
 
 `DEMO_MODE` env var enables `/debug/controls` endpoint and relaxes onboarding-lane data ownership (see Auth section above) — this is a demo/debug utility flag, not inherently PoC-only, but confirm it stays off in real deployed environments.
@@ -95,6 +95,7 @@ packages/
     workflows/    -- Temporal adapter interfaces (in-memory for PoC)
   python/
     schemas/      -- Shared Python Pydantic models
+    db-migrations/ -- The database: SQLAlchemy models (`mckesson_db`) + Alembic migrations (belongs to no service)
 infra/
   pulumi/         -- Azure infrastructure (Pulumi TypeScript)
 scripts/
@@ -113,13 +114,17 @@ scripts/
 ## Commands
 
 ```bash
-pnpm dev          # Start all dev servers
-pnpm build        # Build all packages
+pnpm dev          # Apply migrations (when DATABASE_URL is set), then start all dev servers
+pnpm build        # Build everything: JS, Python packages (wheel + lock check), then migrations when DATABASE_URL is set
 pnpm lint         # Lint TypeScript
 pnpm lint:python  # Lint Python with ruff
 pnpm typecheck    # TypeScript typecheck
 pnpm test         # Run all tests
 pnpm check        # Lint + typecheck + test
+pnpm verify       # The full gate: lint, typecheck, tests, migration tests, JS + Python builds (no migrations run)
 pnpm format       # Format with prettier
-pnpm winit        # Full workspace init (install + validate + build + python)
+pnpm winit        # Full workspace init (install + validate + build + python + migrations when DATABASE_URL is set)
+pnpm db:migrate   # Apply the database migrations (needs DATABASE_URL, env or apps/bff-customer/.env)
+pnpm db:test      # Model + migration tests (integration ones need TEST_DATABASE_URL, a throwaway database)
+pnpm build:python # Check poetry locks and build the Python packages
 ```

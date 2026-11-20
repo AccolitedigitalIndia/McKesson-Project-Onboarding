@@ -1,5 +1,9 @@
-# One-shot DB migration + seed for bff-customer. Idempotent (alembic upgrade
-# head; seed upserts fixtures and never touches customer_users).
+# One-shot database migration: applies every pending Alembic migration. Idempotent, and safe to
+# run twice at once (an advisory lock serialises the runs).
+#
+# It runs its own image, built from packages/python/db-migrations only (Alembic, the migrations
+# and the models). No service image or code is involved, and its credentials come from its own
+# Secret (db-migrate), not from a service's.
 #
 # Not part of the kustomize base: a Job's spec is immutable, so the kind-local script
 # deletes and re-creates it on every run:
@@ -7,14 +11,17 @@
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: bff-customer-migrate
+  name: db-migrate
   namespace: mckesson
-  labels: { app.kubernetes.io/name: bff-customer-migrate, app.kubernetes.io/part-of: mckesson }
+  labels: { app.kubernetes.io/name: db-migrate, app.kubernetes.io/part-of: mckesson }
 spec:
   backoffLimit: 4
+  # A run stuck behind a lock must not hang the deploy forever (migrations/env.py also times out
+  # its own lock waits after 120 s).
+  activeDeadlineSeconds: 600
   template:
     metadata:
-      labels: { app.kubernetes.io/name: bff-customer-migrate }
+      labels: { app.kubernetes.io/name: db-migrate }
     spec:
       restartPolicy: OnFailure
       securityContext:
@@ -28,7 +35,12 @@ spec:
           # pg_isready needs a resolvable OS user. The pod default (uid 1001) doesn't exist in
           # the postgres image, which made it print "no attempt" forever, so run as the
           # image's own postgres user (uid 70) and pass -U explicitly as well.
-          command: ["sh", "-c", "until pg_isready -h postgres -p 5432 -U postgres; do echo waiting for postgres; sleep 2; done"]
+          command:
+            [
+              "sh",
+              "-c",
+              "until pg_isready -h postgres -p 5432 -U postgres; do echo waiting for postgres; sleep 2; done",
+            ]
           securityContext:
             runAsUser: 70
             runAsGroup: 70
@@ -36,12 +48,12 @@ spec:
             capabilities: { drop: [ALL] }
       containers:
         - name: migrate
-          image: mckesson/bff-customer:local
+          image: mckesson/db-migrate:local
           imagePullPolicy: IfNotPresent
-          workingDir: /app
-          command: ["sh", "-c", "alembic upgrade head && python scripts/seed_customers.py"]
+          # The image's default command is `alembic upgrade head`.
           envFrom:
-            - secretRef: { name: bff-customer-db }
+            - secretRef: { name: db-migrate }
           securityContext:
             allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
             capabilities: { drop: [ALL] }

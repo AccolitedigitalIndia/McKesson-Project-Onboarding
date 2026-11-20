@@ -80,7 +80,8 @@ first run builds the toolbox image (~1 min); rebuild it after editing
 | `toolbox/local-cluster.sh`                   | The script holding all the logic (runs inside the toolbox)   |
 | `kind-config.yaml`                           | 1 control-plane + 2 workers, host-port mappings              |
 | `manifests/*.yaml`                           | Kustomize manifests, one file per service, named after the service; `postgres.yaml` = StatefulSet + Services |
-| `jobs/bff-customer-migrate.yaml`             | One-shot Job: `alembic upgrade head` + seed customers        |
+| `jobs/db-migrate.yaml`                       | One-shot Job on its own image (`db-migrate`): `alembic upgrade head`; no service involved |
+| `jobs/bff-customer-seed.yaml`                | One-shot Job (bff-customer image): seed the demo customers   |
 | `.backups/postgres/`                         | Your manual DB dumps (gitignored)                            |
 | `infra/docker/web.Dockerfile` (repo path)    | Shared image build for both Vite SPAs (nginx, non-root)      |
 | `apps/*/Dockerfile`, `services/*/Dockerfile` (repo paths) | Python service images (non-root, Poetry, uvicorn) |
@@ -144,7 +145,7 @@ and open the web apps.
 | `kind-local build [svc]` / `kind-local load [svc]` | Just build / just load images into the nodes               |
 | `kind-local secrets`            | Re-create Secrets (after editing `apps/bff-customer/.env`)              |
 | `kind-local deploy`             | Apply manifests, run migration, wait for rollouts                       |
-| `kind-local migrate`            | Re-run `alembic upgrade head` + seed (idempotent)                       |
+| `kind-local migrate`            | Re-run the `db-migrate` Job (`alembic upgrade head`), then the customer seed (idempotent) |
 | `kind-local psql`               | SQL shell in the Postgres pod                                           |
 | `kind-local link-user --email E --customer C [--role R]` | Let an Okta user access a customer (step 3 below)      |
 | `kind-local db-backup`          | **Manual** dump to `infra/k8s/local/.backups/postgres/*.sql.gz`                          |
@@ -163,7 +164,7 @@ and open the web apps.
 kind-local status
 kind-local kubectl get nodes                        # 3 Ready
 kind-local kubectl -n mckesson get deploy,sts,pvc   # all READY, PVC Bound
-kind-local kubectl -n mckesson get job bff-customer-migrate   # COMPLETIONS 1/1
+kind-local kubectl -n mckesson get job db-migrate bff-customer-seed   # COMPLETIONS 1/1 each
 kind-local psql                                     # then:  \dt   (customers, customer_users, ...)
 curl http://127.0.0.1:8000/health            # {"status":"ok",...}   (also :8001, :8002)
 ```
@@ -207,28 +208,28 @@ shows the empty `default` namespace.
 ## First-time data setup (once the cluster is up)
 
 Run after the pods are `Running`, to prepare the in-cluster database and give
-your Okta user access. They run **inside a `bff-customer` pod**, which already
-has the in-cluster `DATABASE_URL`.
+your Okta user access. Steps 1 and 2 run as Jobs; step 3 runs **inside a
+`bff-customer` pod**, which already has the in-cluster `DATABASE_URL`.
 
 > `kind-local up` / `kind-local deploy` already run steps 1 and 2 through the
-> `bff-customer-migrate` Job. Run them by hand only to re-run them. **Step 3 is
-> always manual.**
+> `db-migrate` and `bff-customer-seed` Jobs. Run them by hand only to re-run
+> them. **Step 3 is always manual.**
 
-**1. Create the database schema.** Applies the Alembic migrations (tables such
-as `customers` and `customer_users`). Safe to re-run.
+**1. Create the database schema.** The `db-migrate` Job applies the Alembic
+migrations (tables such as `customers` and `customer_users`). It runs its own
+image, `mckesson/db-migrate:local`, built from `packages/python/db-migrations`
+only: no service image or code is involved. Safe to re-run.
+
+**2. Load the seed customers.** The `bff-customer-seed` Job loads fixture
+customers and insights (e.g. `cust-patel-ophthalmology`). Idempotent; never
+touches user links. It needs the schema, so it runs after step 1.
 
 ```bash
-kubectl -n mckesson exec deploy/bff-customer -- sh -c "cd /app && alembic upgrade head"
+kind-local migrate        # step 1, then step 2
 ```
 
-**2. Load the seed customers.** Loads fixture customers and insights (e.g.
-`cust-patel-ophthalmology`). Idempotent; never touches user links.
-
-```bash
-kubectl -n mckesson exec deploy/bff-customer -- sh -c "cd /app && python scripts/seed_customers.py"
-```
-
-Expected output: `Seeded N customers and M insights.`
+Expected output: the Alembic log from `db-migrate`, then
+`Seeded N customers and M insights.` from `bff-customer-seed`.
 
 **3. Link your Okta user to a customer.** Pre-registers your login email as
 `owner` of the customer, so `GET /me` returns it on first sign-in (the first
@@ -249,8 +250,8 @@ kind-local link-user --email <your-okta-login-email> --customer cust-patel-ophth
 (the customer must exist), then link. Check the result with `kind-local psql`:
 `SELECT id FROM customers;` and `SELECT * FROM customer_users;`.
 
-Keep the `cd /app`: the Alembic config and scripts use paths relative to `/app`.
-If you get `alembic: not found`, the image is stale: `kind-local redeploy bff-customer`.
+Keep the `cd /app`: the scripts use paths relative to `/app`.
+If a script is missing, the image is stale: `kind-local redeploy bff-customer`.
 
 > **User links live in the database.** They are lost if you delete the cluster
 > without restoring a backup. See [Backup and restore](#backup-and-restore-manual).
@@ -335,7 +336,7 @@ Notes:
 | Code changed in one service    | `kind-local redeploy bff-customer`                                               |
 | `apps/bff-customer/.env` changed | `kind-local secrets`, then `kind-local kubectl -n mckesson rollout restart deploy/bff-customer` |
 | Change replica count           | edit `replicas:` in `infra/k8s/local/manifests/<svc>.yaml`, `kind-local deploy`; or temporarily `kubectl -n mckesson scale deploy/<svc> --replicas=2` |
-| Re-run migrations / re-seed    | `kind-local migrate` (after `kind-local redeploy bff-customer` if you added a migration) |
+| Re-run migrations / re-seed    | `kind-local migrate` (after `kind-local build db-migrate` and `kind-local load db-migrate` if you added a migration) |
 | SQL shell                      | `kind-local psql`                                                                |
 | Logs                           | `kubectl -n mckesson logs deploy/<name> -f`                               |
 | Shell into a pod               | `kind-local shell`, then `kubectl -n mckesson exec -it deploy/<name> -- sh` (nginx) / `bash` (python) |
@@ -408,10 +409,10 @@ kubectl -n mckesson exec -i postgres-0 -- sh -c 'psql -U "$POSTGRES_USER" -d "$P
 | `kind create` fails: "port is already allocated"   | Something uses 5173/5174/8000-8002/5433. Stop `pnpm dev` / uvicorn / the other process.        |
 | Pod `ErrImagePull` / `ImagePullBackOff`            | Image not loaded into kind: `kind-local load` (tag `:local` is never pulled).                        |
 | Pod `CreateContainerConfigError` (bff-customer)    | Secret missing: `kind-local secrets` (needs `apps/bff-customer/.env`).                               |
-| Migrate Job fails / `postgres` pod `Pending`        | `kubectl -n mckesson describe pod postgres-0`; `kubectl -n mckesson logs job/bff-customer-migrate --all-containers`. |
-| Migrate Job loops on `postgres:5432 - no attempt`  | Init container ran as a uid with no user in the postgres image. Fixed in `bff-customer-migrate.yaml` (runs as uid 70); `git pull`, then `kind-local migrate`. |
+| Migrate Job fails / `postgres` pod `Pending`        | `kubectl -n mckesson describe pod postgres-0`; `kubectl -n mckesson logs job/db-migrate --all-containers`. |
+| Migrate Job loops on `postgres:5432 - no attempt`  | Init container ran as a uid with no user in the postgres image. Fixed in `db-migrate.yaml` and `bff-customer-seed.yaml` (they run it as uid 70); `git pull`, then `kind-local migrate`. |
 | `password authentication failed`                   | Volume was created with a different password than the Secret. Wipe the DB (Day-to-day), then `kind-local secrets` + `kind-local deploy`. |
-| `alembic: not found` / no `alembic` dir in image   | Stale image: `kind-local redeploy bff-customer`.                                                     |
+| `Secret db-migrate not found`, or the Job shows `ErrImagePull` | `kind-local secrets`; `kind-local build db-migrate` and `kind-local load db-migrate`; then `kind-local migrate`. |
 | `postgres:16-alpine` `ImagePullBackOff`            | Nodes need Docker Hub access, or `docker pull postgres:16-alpine` then `kind-local shell` and `kind load docker-image postgres:16-alpine --name mckesson`. |
 | Pod `CrashLoopBackOff`                             | `kubectl -n mckesson logs <pod> --previous`. For bff-customer usually bad/missing env values. |
 | Code change not visible                            | `kind-local redeploy <svc>` (the `:local` tag is reused, so a restart is required).                  |
@@ -450,9 +451,10 @@ docker build -f infra/docker/web.Dockerfile -t mckesson/web-customer:local \
   --build-arg VITE_AUTH_PROVIDER=okta --build-arg VITE_OKTA_ISSUER=<issuer> \
   --build-arg VITE_OKTA_CLIENT_ID=<client id> .          # same for web-internal (API http://localhost:8001)
 docker build -f apps/bff-customer/Dockerfile -t mckesson/bff-customer:local .
+docker build -t mckesson/db-migrate:local packages/python/db-migrations   # Alembic + migrations + models only
 docker build -t mckesson/bff-internal:local    apps/bff-internal
 docker build -t mckesson/example-service:local services/example-service
-for i in web-customer web-internal bff-customer bff-internal example-service; do
+for i in web-customer web-internal bff-customer bff-internal example-service db-migrate; do
   kind load docker-image mckesson/$i:local --name mckesson; done
 
 kubectl apply -f infra/k8s/local/manifests/namespace.yaml
@@ -462,12 +464,16 @@ kubectl -n mckesson create secret generic postgres-credentials --from-literal=PO
   --from-literal=POSTGRES_PASSWORD=$PGPASS --from-literal=POSTGRES_DB=mckesson --dry-run=client -o yaml | kubectl apply -f -
 kubectl -n mckesson create secret generic bff-customer-db \
   --from-literal=DATABASE_URL=postgresql://mckesson:$PGPASS@postgres.mckesson.svc.cluster.local:5432/mckesson --dry-run=client -o yaml | kubectl apply -f -
+kubectl -n mckesson create secret generic db-migrate \
+  --from-literal=DATABASE_URL=postgresql://mckesson:$PGPASS@postgres.mckesson.svc.cluster.local:5432/mckesson --dry-run=client -o yaml | kubectl apply -f -
 
 kubectl apply -k infra/k8s/local/manifests
 kubectl -n mckesson rollout status statefulset/postgres
-kubectl -n mckesson delete job bff-customer-migrate --ignore-not-found
-kubectl apply -f infra/k8s/local/jobs/bff-customer-migrate.yaml
-kubectl -n mckesson wait --for=condition=complete job/bff-customer-migrate --timeout=300s
+kubectl -n mckesson delete job db-migrate bff-customer-seed --ignore-not-found
+kubectl apply -f infra/k8s/local/jobs/db-migrate.yaml
+kubectl -n mckesson wait --for=condition=complete job/db-migrate --timeout=300s
+kubectl apply -f infra/k8s/local/jobs/bff-customer-seed.yaml     # needs the schema, so after db-migrate
+kubectl -n mckesson wait --for=condition=complete job/bff-customer-seed --timeout=300s
 
 # manual backup / restore
 kubectl -n mckesson exec postgres-0 -- sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists --no-owner --no-acl' | gzip > backup.sql.gz
