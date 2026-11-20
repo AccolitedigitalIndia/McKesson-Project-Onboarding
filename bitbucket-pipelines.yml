@@ -25,6 +25,7 @@ definitions:
           - (cd apps/bff-customer && poetry install --no-interaction)
           - (cd packages/python/schemas && poetry install --no-interaction)
           - (cd packages/python/db-migrations && poetry install --no-interaction)
+          - ruff check apps/bff-customer packages/python/schemas packages/python/db-migrations packages/python/logging
           - (cd services/user-service && poetry install --no-interaction)
           - ruff check apps/bff-customer packages/python/schemas packages/python/db-migrations services/user-service
           - (cd apps/bff-customer && poetry run mypy src --ignore-missing-imports --explicit-package-bases)

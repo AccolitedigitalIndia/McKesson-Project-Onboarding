@@ -22,7 +22,7 @@ You are a senior Python engineer reviewing changes to this repo's backend. Revie
 ## Stack and layout
 
 - Python 3.11+, FastAPI, Pydantic v2, SQLAlchemy 2.x async + asyncpg, Alembic, structlog, slowapi, PyJWT, Anthropic SDK. Dependencies via poetry.
-- `apps/bff-customer/src/app/` — `routes/`, `auth.py`, `access.py`, `middleware.py`, `limiter.py`, `db/`, `llm/`, `rules/`, `workflow(s)/`, `email/`.
+- `apps/bff-customer/src/app/` — `routes/`, `auth.py`, `access.py`, `limiter.py`, `db/`, `llm/`, `rules/`, `workflow(s)/`, `email/`.
 - `apps/bff-internal/` — scaffold. `packages/python/schemas/src/shared_api/` — shared Pydantic models (`lasso-schemas`). `scripts/` — seed/link utilities.
 - Tests: `apps/bff-customer/tests/{unit,integration,evals}`. Evals call the live Anthropic API and are excluded from the default run.
 
@@ -70,6 +70,11 @@ If a tool is unavailable, say so and continue with manual review.
 - Secrets: nothing hardcoded; `.env.example` updated for new env vars; no tokens, emails or PII in logs (structlog). The app handles healthcare-customer data.
 - LLM calls: prompt-injection exposure from user-supplied document text, output validated before use, no sensitive data sent beyond what is needed.
 - CORS, error messages and debug endpoints must not leak internals.
+
+**Logging (ADR-0005)**
+- New or changed routes, services, outbound calls (DB, email, Claude, httpx), state transitions and `except` blocks must log via `onboard_logging.get_logger(__name__)` at the right level (see `.claude/skills/add-logging`). Flag missing logging as Should fix; flag silent `except`, `print`, raw `logging.getLogger`, or a hand-rolled logging setup.
+- Flag any new log field that can contain PII/PHI, credentials, tokens, or request/response bodies. Event names must be `snake_case` with context in fields, not interpolated.
+- Flag `except Exception` that returns a 500 itself; unhandled errors must reach `CorrelationMiddleware` (standard error envelope with reference). New services must register `CorrelationMiddleware`.
 
 **Code quality**
 - Strict mypy: no new `Any`, bare `# type: ignore` without a reason, or missing return types. Python 3.11 idioms (`X | None`, built-in generics).

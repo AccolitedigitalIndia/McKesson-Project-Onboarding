@@ -728,3 +728,19 @@ class ActionAuditEntry(BaseModel):
     verification_id: str | None = None
     actor_user_id: str
     applied_at: str
+
+
+class ErrorDetail(BaseModel):
+    """Body of the standard unhandled-error response (ADR-0005, AC2).
+
+    `reference` is the request correlation ID — quote it to support to find the matching log lines.
+    Emitted by `onboard_logging.error_envelope`; keep the two in sync.
+    """
+
+    code: str
+    message: str
+    reference: str
+
+
+class ErrorEnvelope(BaseModel):
+    error: ErrorDetail

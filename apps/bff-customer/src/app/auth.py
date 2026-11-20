@@ -12,6 +12,7 @@ from fastapi import Depends, HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from jwt import PyJWKClient
 from jwt.exceptions import InvalidTokenError, PyJWKClientError
+from onboard_logging import bind_user_context
 
 logger = get_logger(__name__)
 
@@ -127,7 +128,7 @@ def get_auth_context(request: Request) -> AuthContext:
         # Okta issues custom claims (groups, org_id) at the top level of the
         # access token. Only top-level claims are trusted — they are signed by
         # the IdP's authorization server.
-        return AuthContext(
+        context = AuthContext(
             user_id=str(payload.get("sub", "")),
             org_id=str(payload.get("org_id") or ""),
             email=str(payload.get("email", "")),
@@ -135,6 +136,15 @@ def get_auth_context(request: Request) -> AuthContext:
             access_token=token,
             idp_user_id=str(payload.get("uid") or ""),
         )
+        # ADR-0005: idp_user_id is the immutable IdP user id (Okta `uid`, else `sub`): the value
+        # iam.user.idp_user_id stores. `sub` alone can be email-shaped in Okta. The internal
+        # iam.user.user_id is unknown here; bind it once the user is resolved from the database.
+        bind_user_context(
+            request.scope,
+            idp_user_id=context.link_key,
+            customer_id=request.path_params.get("customer_id"),
+        )
+        return context
     except HTTPException:
         raise
     except (
