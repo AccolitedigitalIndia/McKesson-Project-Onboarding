@@ -18,6 +18,7 @@ MODULE_ROOT = Path(__file__).resolve().parents[1]  # packages/python/db-migratio
 
 # The reserved internal tenant (McKesson), seeded by migration 0003.
 INTERNAL_TENANT = str(INTERNAL_TENANT_UID)
+UNASSIGNED_TENANT = "00000000-0000-0000-0000-000000000002"  # seeded by 0004
 
 # Every table in the onboard schema, in the order they are created.
 TABLES = [

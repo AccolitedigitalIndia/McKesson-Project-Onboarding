@@ -13,6 +13,10 @@ SCHEMA = "onboard"
 # snapshots and never import application code.
 INTERNAL_TENANT_UID = uuid.UUID("00000000-0000-0000-0000-000000000001")
 
+# Placeholder external tenant (migration 0004). Invited users are parked here until they are
+# assigned to their real customer tenant. Like the internal uid, the migration keeps its own copy.
+UNASSIGNED_TENANT_UID = uuid.UUID("00000000-0000-0000-0000-000000000002")
+
 
 class TenantType(StrEnum):
     INTERNAL = "internal"
@@ -30,6 +34,7 @@ class UserType(StrEnum):
 
 
 class UserStatus(StrEnum):
+    INVITED = "invited"  # invitation email sent; the person has not created their account yet
     ACTIVE = "active"
     DISABLED = "disabled"
 

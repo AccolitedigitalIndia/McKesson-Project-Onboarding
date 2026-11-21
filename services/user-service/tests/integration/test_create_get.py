@@ -103,3 +103,20 @@ async def test_ready_is_200_when_the_database_answers(client: httpx.AsyncClient)
     response = await client.get("/ready")
     assert response.status_code == 200
     assert response.json() == {"status": "ready"}
+
+
+async def test_create_external_as_invited(client: httpx.AsyncClient, new_tenant: NewTenant) -> None:
+    tenant = await new_tenant()
+    response = await client.post("/users", json={**external(tenant), "status": "invited"})
+    assert response.status_code == 201
+    assert response.json()["status"] == "invited"
+
+
+async def test_a_second_external_user_with_the_same_email_is_409(
+    client: httpx.AsyncClient, new_tenant: NewTenant
+) -> None:
+    tenant = await new_tenant()
+    assert (await client.post("/users", json=external(tenant, "Dup@acme.com"))).status_code == 201
+    again = await client.post("/users", json=external(tenant, "dup@ACME.com"))
+    assert again.status_code == 409
+    assert again.json()["code"] == "email_conflict"

@@ -1,0 +1,135 @@
+"""Client for the user-service, which owns `onboard.user`.
+
+The invitation-service does not touch the database. It records an invited person, and finds an
+existing one, by calling the user-service's HTTP API:
+
+* `GET  /users?email=&user_type=external` — is this address already a user, and in what status?
+* `POST /users` (status `invited`) — create the external user. The user-service enforces the rules
+  (the tenant must be a customer tenant; one external user per email) and answers 422 / 409.
+* `GET  /ready` — is the user-service (and its database) up? Used by this service's `/health`.
+
+Only status codes and the user-service's `code` field are carried in errors; response bodies hold
+emails and are never logged.
+"""
+
+from __future__ import annotations
+
+import uuid
+from datetime import datetime
+from typing import Any
+
+import httpx
+from pydantic import BaseModel, ConfigDict
+
+
+class UserRecord(BaseModel):
+    """The fields of a user-service `UserOut` this service needs."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    uid: uuid.UUID
+    email: str
+    tenant_uid: uuid.UUID
+    status: str
+    created_at: datetime
+
+
+class UserServiceError(Exception):
+    """The user-service could not be reached, or answered an unexpected error."""
+
+    def __init__(self, message: str, *, status_code: int | None = None, code: str | None = None):
+        super().__init__(message)
+        self.status_code = status_code
+        self.code = code
+
+
+class InvalidTenantError(UserServiceError):
+    """The tenant does not exist, or is not a customer (external) tenant."""
+
+
+class UserExistsError(UserServiceError):
+    """An external user with this email already exists."""
+
+
+class UserServiceClient:
+    def __init__(self, http: httpx.AsyncClient) -> None:
+        self._http = http
+
+    @classmethod
+    def from_config(
+        cls,
+        *,
+        base_url: str,
+        timeout_seconds: float = 5.0,
+        transport: httpx.AsyncBaseTransport | None = None,
+    ) -> UserServiceClient:
+        return cls(
+            httpx.AsyncClient(base_url=base_url, timeout=timeout_seconds, transport=transport)
+        )
+
+    async def aclose(self) -> None:
+        await self._http.aclose()
+
+    async def _send(self, method: str, url: str, **kwargs: Any) -> httpx.Response:
+        try:
+            return await self._http.request(method, url, **kwargs)
+        except httpx.HTTPError as exc:
+            # Class name only: httpx messages can include the request URL (which has the email).
+            raise UserServiceError(f"User service unreachable ({type(exc).__name__})") from exc
+
+    @staticmethod
+    def _code(response: httpx.Response) -> str | None:
+        try:
+            body = response.json()
+        except ValueError:
+            return None
+        code = body.get("code") if isinstance(body, dict) else None
+        return code if isinstance(code, str) else None
+
+    async def find_external_by_email(self, email: str) -> UserRecord | None:
+        response = await self._send(
+            "GET", "/users", params={"email": email, "user_type": "external", "limit": 1}
+        )
+        if response.status_code != 200:
+            raise UserServiceError(
+                f"User service returned HTTP {response.status_code}",
+                status_code=response.status_code,
+                code=self._code(response),
+            )
+        items = response.json().get("items", [])
+        return UserRecord.model_validate(items[0]) if items else None
+
+    async def create_invited(
+        self, *, email: str, display_name: str, tenant_uid: uuid.UUID
+    ) -> UserRecord:
+        """Create an external user with status `invited`."""
+        response = await self._send(
+            "POST",
+            "/users",
+            json={
+                "user_type": "external",
+                "tenant_uid": str(tenant_uid),
+                "email": email,
+                "display_name": display_name,
+                "status": "invited",
+            },
+        )
+        if response.status_code == 201:
+            return UserRecord.model_validate(response.json())
+        code = self._code(response)
+        if response.status_code == 422 and code == "tenant_mismatch":
+            raise InvalidTenantError("tenant is not a customer tenant", status_code=422, code=code)
+        if response.status_code == 409 and code == "email_conflict":
+            raise UserExistsError("user already exists", status_code=409, code=code)
+        raise UserServiceError(
+            f"User service returned HTTP {response.status_code}",
+            status_code=response.status_code,
+            code=code,
+        )
+
+    async def is_ready(self) -> bool:
+        try:
+            response = await self._http.get("/ready")
+        except httpx.HTTPError:
+            return False
+        return response.status_code == 200

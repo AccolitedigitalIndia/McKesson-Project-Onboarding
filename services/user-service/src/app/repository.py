@@ -27,6 +27,7 @@ class UserRepository:
             tenant_uid=data.tenant_uid,
             email=data.email,
             display_name=data.display_name,
+            **({"status": data.status} if data.status is not None else {}),
             created_by=actor,
             updated_by=actor,
         )

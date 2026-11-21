@@ -10,6 +10,48 @@ definitions:
         POSTGRES_DB: mckesson_user_test
         POSTGRES_PASSWORD: postgres
 
+  services:
+    # Throwaway database for services/example-service integration tests
+    # (they downgrade/upgrade the schema). Reachable on localhost:5432.
+    postgres-test:
+      image: postgres:16
+      variables:
+        POSTGRES_USER: test
+        POSTGRES_PASSWORD: test
+        POSTGRES_DB: example_service_test
+    # Same, for services/onboard-rules (its integration tests also wipe the
+    # schema they use). Each step starts its own service container, so both
+    # can listen on localhost:5432 without clashing.
+    postgres-test-rules:
+      image: postgres:16
+      variables:
+        POSTGRES_USER: test
+        POSTGRES_PASSWORD: test
+        POSTGRES_DB: onboard_rules_test
+    # Same, for services/onboard-decision-service (its integration tests wipe the
+    # decision_service schema).
+    postgres-test-decision:
+      image: postgres:16
+      variables:
+        POSTGRES_USER: test
+        POSTGRES_PASSWORD: test
+        POSTGRES_DB: onboard_decision_test
+    # Same, for services/fact-catalog-service (its integration tests also wipe the
+    # database they use).
+    postgres-test-fact-catalog:
+      image: postgres:16
+      variables:
+        POSTGRES_USER: test
+        POSTGRES_PASSWORD: test
+        POSTGRES_DB: fact_catalog_test
+    # Same, for services/invitation-service.
+    postgres-test-invitation:
+      image: postgres:16
+      variables:
+        POSTGRES_USER: test
+        POSTGRES_PASSWORD: test
+        POSTGRES_DB: invitations_test
+
   steps:
     - step: &lint-typecheck
         name: Lint & Typecheck
@@ -33,6 +75,28 @@ definitions:
           - (cd apps/bff-internal && poetry run mypy src --ignore-missing-imports --explicit-package-bases)
           - (cd packages/python/auth-core && poetry run mypy src --ignore-missing-imports --explicit-package-bases)
           - (cd packages/python/schemas && poetry run mypy src --ignore-missing-imports --explicit-package-bases)
+          - (cd packages/python/rule-schema && poetry install --no-interaction)
+          - (cd services/example-service && poetry install --no-interaction)
+          - (cd services/onboard-rules && poetry install --no-interaction)
+          - (cd services/onboard-decision-service && poetry install --no-interaction)
+          - (cd services/fact-catalog-service && poetry install --no-interaction)
+          - (cd services/invitation-service && poetry install --no-interaction)
+          - ruff check apps/bff-customer packages/python/schemas packages/python/rule-schema services/example-service services/onboard-rules services/onboard-decision-service services/fact-catalog-service services/invitation-service
+          - ruff format --check packages/python/rule-schema services/example-service services/onboard-rules services/onboard-decision-service services/fact-catalog-service services/invitation-service
+          - (cd apps/bff-customer && poetry run mypy src --ignore-missing-imports --explicit-package-bases)
+          - (cd packages/python/schemas && poetry run mypy src --ignore-missing-imports --explicit-package-bases)
+          # Strict config lives in packages/python/rule-schema/pyproject.toml.
+          - (cd packages/python/rule-schema && poetry run mypy src tests)
+          # Strict config lives in services/example-service/pyproject.toml.
+          - (cd services/example-service && poetry run mypy src alembic tests)
+          # Same strict config, in services/onboard-rules/pyproject.toml.
+          - (cd services/onboard-rules && poetry run mypy src alembic tests)
+          # Same strict config, in services/onboard-decision-service/pyproject.toml.
+          - (cd services/onboard-decision-service && poetry run mypy src alembic tests)
+          # Same strict config, in services/fact-catalog-service/pyproject.toml.
+          - (cd services/fact-catalog-service && poetry run mypy src alembic tests)
+          # Same strict config, in services/invitation-service/pyproject.toml.
+          - (cd services/invitation-service && poetry run mypy src alembic tests)
           - (cd packages/python/db-migrations && poetry run mypy -p mckesson_db && poetry run mypy migrations tests --ignore-missing-imports --explicit-package-bases)
           - (cd services/user-service && poetry run mypy src tests --ignore-missing-imports --explicit-package-bases)
 
@@ -82,6 +146,173 @@ definitions:
               sleep 1
             done
           - (cd services/user-service && REQUIRE_INTEGRATION=1 TEST_DATABASE_URL=postgresql://postgres:postgres@localhost:5432/mckesson_user_test poetry run pytest -q -m integration)
+
+          - (cd packages/python/rule-schema && poetry install --no-interaction)
+          - (cd services/example-service && poetry install --no-interaction)
+          - (cd services/onboard-rules && poetry install --no-interaction)
+          - (cd services/onboard-decision-service && poetry install --no-interaction)
+          - (cd services/fact-catalog-service && poetry install --no-interaction)
+          - (cd services/invitation-service && poetry install --no-interaction)
+          - (cd packages/python/rule-schema && poetry run pytest -q)
+          - pnpm turbo run test
+
+    - step: &test-example-service-postgres
+        # The turbo Test step runs example-service without a database (its
+        # integration tests skip). This step runs them against real Postgres,
+        # checks model/migration drift (`alembic check` covers tables, columns,
+        # types, defaults, indexes and unique constraints, not CHECK constraints;
+        # the integration tests cover those), and builds the image. Kept separate so
+        # TEST_DATABASE_URL never reaches other packages' test suites.
+        name: Test example-service (PostgreSQL + Docker build)
+        image: nikolaik/python-nodejs:python3.11-nodejs20
+        # Only when the service (or this file) changed, so a Docker Hub hiccup
+        # in this step can't block deploying unrelated apps from develop.
+        condition:
+          changesets:
+            includePaths:
+              - "services/example-service/**"
+              - "bitbucket-pipelines.yml"
+        services:
+          - postgres-test
+          - docker
+        caches:
+          - pip
+        script:
+          - pip install poetry
+          - cd services/example-service
+          - poetry install --no-interaction
+          - export TEST_DATABASE_URL=postgresql://test:test@localhost:5432/example_service_test
+          # Fail (don't skip) if TEST_DATABASE_URL is ever dropped from this step.
+          - export REQUIRE_INTEGRATION_DB=1
+          - poetry run pytest --cov --cov-report=term
+          - DATABASE_URL=$TEST_DATABASE_URL poetry run alembic upgrade head
+          - DATABASE_URL=$TEST_DATABASE_URL poetry run alembic check
+          - DATABASE_URL=$TEST_DATABASE_URL poetry run alembic downgrade base
+          - docker build -t example-service:ci .
+
+    - step: &test-onboard-rules-postgres
+        # Same pattern as the example-service step above, for services/onboard-rules:
+        # integration tests against real Postgres (REQUIRE_INTEGRATION_DB=1 makes a
+        # lost TEST_DATABASE_URL fail instead of skip), then upgrade -> alembic check
+        # -> downgrade -> upgrade again, then the image build.
+        name: Test onboard-rules (PostgreSQL + Docker build)
+        image: nikolaik/python-nodejs:python3.11-nodejs20
+        condition:
+          changesets:
+            includePaths:
+              - "services/onboard-rules/**"
+              - "packages/python/rule-schema/**"
+              - "bitbucket-pipelines.yml"
+        services:
+          - postgres-test-rules
+          - docker
+        caches:
+          - pip
+        script:
+          - pip install poetry
+          - cd services/onboard-rules
+          - poetry install --no-interaction
+          - export TEST_DATABASE_URL=postgresql://test:test@localhost:5432/onboard_rules_test
+          - export REQUIRE_INTEGRATION_DB=1
+          - poetry run pytest --cov --cov-report=term
+          - DATABASE_URL=$TEST_DATABASE_URL poetry run alembic upgrade head
+          - DATABASE_URL=$TEST_DATABASE_URL poetry run alembic check
+          - DATABASE_URL=$TEST_DATABASE_URL poetry run alembic downgrade base
+          - DATABASE_URL=$TEST_DATABASE_URL poetry run alembic upgrade head
+          - cd ../..
+          - docker build -f services/onboard-rules/Dockerfile -t onboard-rules:ci .
+
+    - step: &test-onboard-decision-postgres
+        # Same pattern, for services/onboard-decision-service: integration tests against
+        # real Postgres, upgrade -> alembic check -> downgrade -> upgrade, then the image
+        # build. The image bundles packages/python/rule-schema, so its build context is the
+        # repo root, and changes to that package also trigger this step.
+        name: Test onboard-decision-service (PostgreSQL + Docker build)
+        image: nikolaik/python-nodejs:python3.11-nodejs20
+        condition:
+          changesets:
+            includePaths:
+              - "services/onboard-decision-service/**"
+              - "packages/python/rule-schema/**"
+              - "bitbucket-pipelines.yml"
+        services:
+          - postgres-test-decision
+          - docker
+        caches:
+          - pip
+        script:
+          - pip install poetry
+          - cd services/onboard-decision-service
+          - poetry install --no-interaction
+          - export TEST_DATABASE_URL=postgresql://test:test@localhost:5432/onboard_decision_test
+          - export REQUIRE_INTEGRATION_DB=1
+          - poetry run pytest --cov --cov-report=term
+          - DATABASE_URL=$TEST_DATABASE_URL poetry run alembic upgrade head
+          - DATABASE_URL=$TEST_DATABASE_URL poetry run alembic check
+          - DATABASE_URL=$TEST_DATABASE_URL poetry run alembic downgrade base
+          - DATABASE_URL=$TEST_DATABASE_URL poetry run alembic upgrade head
+          - cd ../..
+          - docker build -f services/onboard-decision-service/Dockerfile -t onboard-decision-service:ci .
+
+    - step: &test-fact-catalog-service-postgres
+        # Same pattern as the steps above, for services/fact-catalog-service:
+        # integration tests against real Postgres (REQUIRE_INTEGRATION_DB=1 makes a lost
+        # TEST_DATABASE_URL fail instead of skip), then upgrade -> seed twice (the second run
+        # must change nothing) -> alembic check -> downgrade, then the image build.
+        name: Test fact-catalog-service (PostgreSQL + Docker build)
+        image: nikolaik/python-nodejs:python3.11-nodejs20
+        condition:
+          changesets:
+            includePaths:
+              - "services/fact-catalog-service/**"
+              - "bitbucket-pipelines.yml"
+        services:
+          - postgres-test-fact-catalog
+          - docker
+        caches:
+          - pip
+        script:
+          - pip install poetry
+          - cd services/fact-catalog-service
+          - poetry install --no-interaction
+          - export TEST_DATABASE_URL=postgresql://test:test@localhost:5432/fact_catalog_test
+          - export REQUIRE_INTEGRATION_DB=1
+          - poetry run pytest --cov --cov-report=term
+          - DATABASE_URL=$TEST_DATABASE_URL poetry run alembic upgrade head
+          - DATABASE_URL=$TEST_DATABASE_URL poetry run python scripts/seed_facts.py
+          - DATABASE_URL=$TEST_DATABASE_URL poetry run python scripts/seed_facts.py
+          - DATABASE_URL=$TEST_DATABASE_URL poetry run alembic check
+          - DATABASE_URL=$TEST_DATABASE_URL poetry run alembic downgrade base
+          - docker build -t fact-catalog-service:ci .
+
+    - step: &test-invitation-service-postgres
+        # Same pattern as the fact-catalog step, for services/invitation-service:
+        # integration tests against real Postgres (REQUIRE_INTEGRATION_DB=1), then
+        # upgrade -> alembic check -> downgrade, then the image build. Okta is mocked
+        # in the tests; no Okta credentials are needed (or available) in CI.
+        name: Test invitation-service (PostgreSQL + Docker build)
+        image: nikolaik/python-nodejs:python3.11-nodejs20
+        condition:
+          changesets:
+            includePaths:
+              - "services/invitation-service/**"
+              - "bitbucket-pipelines.yml"
+        services:
+          - postgres-test-invitation
+          - docker
+        caches:
+          - pip
+        script:
+          - pip install poetry
+          - cd services/invitation-service
+          - poetry install --no-interaction
+          - export TEST_DATABASE_URL=postgresql://test:test@localhost:5432/invitations_test
+          - export REQUIRE_INTEGRATION_DB=1
+          - poetry run pytest --cov --cov-report=term
+          - DATABASE_URL=$TEST_DATABASE_URL poetry run alembic upgrade head
+          - DATABASE_URL=$TEST_DATABASE_URL poetry run alembic check
+          - DATABASE_URL=$TEST_DATABASE_URL poetry run alembic downgrade base
+          - docker build -t invitation-service:ci .
 
     - step: &pr-source-check
         name: Verify PR source branch
@@ -249,6 +480,11 @@ pipelines:
           - step: *build
           - step: *pre-commit
           - step: *test
+          - step: *test-example-service-postgres
+          - step: *test-onboard-rules-postgres
+          - step: *test-onboard-decision-postgres
+          - step: *test-fact-catalog-service-postgres
+          - step: *test-invitation-service-postgres
 
   branches:
     develop:
@@ -256,6 +492,11 @@ pipelines:
           - step: *lint-typecheck
           - step: *build
           - step: *test
+          - step: *test-example-service-postgres
+          - step: *test-onboard-rules-postgres
+          - step: *test-onboard-decision-postgres
+          - step: *test-fact-catalog-service-postgres
+          - step: *test-invitation-service-postgres
       # Auto-deploy on every push to develop, gated on the parallel
       # checks above. The deploy step's own /health smoke test fails
       # the pipeline on a broken revision. Originally disabled while
@@ -268,6 +509,11 @@ pipelines:
           - step: *lint-typecheck
           - step: *build
           - step: *test
+          - step: *test-example-service-postgres
+          - step: *test-onboard-rules-postgres
+          - step: *test-onboard-decision-postgres
+          - step: *test-fact-catalog-service-postgres
+          - step: *test-invitation-service-postgres
 
   custom:
     deploy-dev:

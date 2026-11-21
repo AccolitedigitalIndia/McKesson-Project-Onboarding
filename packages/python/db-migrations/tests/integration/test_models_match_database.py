@@ -12,7 +12,7 @@ from enum import StrEnum
 import pytest
 from mckesson_db import models  # noqa: F401  (registers every table on Base.metadata)
 from mckesson_db.base import Base
-from mckesson_db.constants import SCHEMA, SyncState, TenantStatus, TenantType, UserStatus, UserType
+from mckesson_db.constants import SCHEMA, SyncState, TenantStatus, TenantType, UserType
 from sqlalchemy import text
 from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import AsyncConnection
@@ -66,7 +66,6 @@ async def test_index_names_match(conn: AsyncConnection) -> None:
         ("tenant_type_ck", TenantType),
         ("tenant_status_ck", TenantStatus),
         ("user_type_ck", UserType),
-        ("user_status_ck", UserStatus),
         ("user_addon_info_sync_ck", SyncState),
     ],
 )

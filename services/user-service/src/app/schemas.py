@@ -21,6 +21,17 @@ class UserCreate(BaseModel):
     tenant_uid: uuid.UUID | None = None
     email: Email
     display_name: DisplayName
+    # Optional starting status: `invited` (an external user whose invitation was just sent) or
+    # `active` (the default). `disabled` is not a starting state.
+    status: UserStatus | None = None
+
+    @model_validator(mode="after")
+    def _starting_status(self) -> Self:
+        if self.status is UserStatus.DISABLED:
+            raise ValueError("status cannot be disabled when creating a user")
+        if self.status is UserStatus.INVITED and self.user_type is not UserType.EXTERNAL:
+            raise ValueError("only an external user can be invited")
+        return self
 
     @model_validator(mode="after")
     def _tenant(self) -> Self:

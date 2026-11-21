@@ -106,3 +106,23 @@ async def test_deleting_a_user_removes_okta_details_and_direct_grants(
     )
     assert await scalar(conn, "SELECT count(*) FROM onboard.user_addon_info") == 0
     assert await scalar(conn, "SELECT count(*) FROM onboard.user_permission") == 0
+
+
+async def test_an_invited_user_is_allowed(conn: AsyncConnection) -> None:
+    uid = await new_user(
+        conn, "external", await new_tenant(conn), "i@example.com", status="invited"
+    )
+    assert (
+        await scalar(conn, 'SELECT status FROM onboard."user" WHERE uid = :u', u=uid) == "invited"
+    )
+
+
+async def test_one_external_user_per_email_ignoring_case(conn: AsyncConnection) -> None:
+    tenant = await new_tenant(conn)
+    await new_user(conn, "external", tenant, "Dr.Patel@example.com")
+    await must_fail(
+        conn,
+        'INSERT INTO onboard."user" (user_type, tenant_uid, email, display_name) '
+        f"VALUES ('external', '{tenant}', 'dr.patel@EXAMPLE.com', 'Dup')",
+        "user_external_email_idx",
+    )
