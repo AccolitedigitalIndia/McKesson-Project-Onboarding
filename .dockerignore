@@ -2,7 +2,7 @@
 # root. apps/bff-customer/Dockerfile uses this context so it can COPY both
 # apps/bff-customer/src and packages/python/schemas/src (see
 # apps/bff-customer/Dockerfile and the `docker build` invocation in
-# bitbucket-pipelines.yml).
+# the CI pipeline).
 
 # Version control
 .git/

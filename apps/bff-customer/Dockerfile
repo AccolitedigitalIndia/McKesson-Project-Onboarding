@@ -19,7 +19,7 @@ RUN pip install "poetry==${POETRY_VERSION}"
 # the shebangs baked into console scripts (uvicorn, fastapi, pip, ...)
 # resolve to an interpreter that still exists after the COPY.
 #
-# Build context is the repo root (see bitbucket-pipelines.yml), so COPY
+# Build context is the repo root (see the CI pipeline), so COPY
 # sources are `apps/bff-customer/...` and `packages/python/schemas/...`.
 # The repo-root .dockerignore scopes the context.
 WORKDIR /app
