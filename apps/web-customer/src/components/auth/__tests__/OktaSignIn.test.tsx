@@ -15,7 +15,7 @@ vi.mock("../../../services/onboardingApi", async () => {
 });
 
 import { ApiError } from "../../../services/onboardingApi";
-import { OktaSignIn, signInErrorMessage } from "../OktaSignIn";
+import { OktaSignIn, signInErrorMessage, withLoginHint } from "../OktaSignIn";
 
 const assign = vi.fn();
 
@@ -45,7 +45,11 @@ describe("OktaSignIn", () => {
 
     submit("  someone@mckesson.com ");
 
-    await waitFor(() => expect(assign).toHaveBeenCalledWith("http://localhost:5174/auth/login"));
+    await waitFor(() =>
+      expect(assign).toHaveBeenCalledWith(
+        "http://localhost:5174/auth/login?login_hint=someone%40mckesson.com",
+      ),
+    );
     expect(routeSignIn).toHaveBeenCalledWith("someone@mckesson.com");
   });
 
@@ -54,7 +58,9 @@ describe("OktaSignIn", () => {
 
     submit("dr.patel@patelretina.example");
 
-    await waitFor(() => expect(assign).toHaveBeenCalledWith("/auth/login"));
+    await waitFor(() =>
+      expect(assign).toHaveBeenCalledWith("/auth/login?login_hint=dr.patel%40patelretina.example"),
+    );
   });
 
   it("shows a message and does not navigate when routing fails", async () => {
@@ -79,5 +85,19 @@ describe("signInErrorMessage", () => {
 
   it("falls back for non-API errors", () => {
     expect(signInErrorMessage(new Error("boom"))).toMatch(/couldn't start sign-in/i);
+  });
+});
+
+describe("withLoginHint", () => {
+  it("adds the email as an encoded query parameter", () => {
+    expect(withLoginHint("/auth/login", "a+b@x.example")).toBe(
+      "/auth/login?login_hint=a%2Bb%40x.example",
+    );
+  });
+
+  it("appends to a URL that already has a query", () => {
+    expect(withLoginHint("/auth/login?x=1", "a@x.example")).toBe(
+      "/auth/login?x=1&login_hint=a%40x.example",
+    );
   });
 });

@@ -36,12 +36,16 @@ def build_auth_router(login_event: str = "login") -> APIRouter:
     auth_router = APIRouter(prefix="/auth", tags=["auth"])
 
     @auth_router.get("/login")
-    async def login(settings: SettingsDep, store: StoreDep) -> RedirectResponse:
+    async def login(
+        settings: SettingsDep, store: StoreDep, login_hint: str | None = None
+    ) -> RedirectResponse:
         state = secrets.token_urlsafe(32)
         nonce = secrets.token_urlsafe(32)
         verifier, challenge = new_pkce_pair()
         store.put_pending(state, PendingLogin(nonce=nonce, verifier=verifier, created_at=now()))
-        url = build_authorize_url(settings, state=state, nonce=nonce, challenge=challenge)
+        url = build_authorize_url(
+            settings, state=state, nonce=nonce, challenge=challenge, login_hint=login_hint
+        )
         return RedirectResponse(url, status_code=302)
 
     @auth_router.get("/callback")
@@ -70,7 +74,13 @@ def build_auth_router(login_event: str = "login") -> APIRouter:
                     client, settings, code=code, verifier=pending.verifier, dpop_key=dpop_key
                 )
         except TokenError as e:
-            logger.warning("code_exchange_failed", error=str(e))
+            logger.warning(
+                "code_exchange_failed",
+                error=str(e),
+                status_code=e.status_code,
+                oauth_error=e.oauth_error,
+                oauth_error_description=e.oauth_error_description,
+            )
             raise HTTPException(status_code=401, detail="Login failed") from e
 
         if not tokens.id_token:

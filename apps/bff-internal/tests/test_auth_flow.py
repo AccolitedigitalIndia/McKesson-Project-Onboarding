@@ -542,3 +542,22 @@ def test_custom_scopes_cookie_name_and_landing_are_honored(okta: FakeOkta) -> No
     assert custom.get("/auth/me").status_code == 200
     custom.post("/auth/logout", headers={"Origin": WEB_ORIGIN})
     assert custom.get("/auth/me").status_code == 401
+
+
+def test_login_passes_a_valid_login_hint_to_okta(client: TestClient) -> None:
+    resp = client.get("/auth/login", params={"login_hint": " dr.patel@example.org "})
+    q = {k: v[0] for k, v in parse_qs(urlparse(resp.headers["location"]).query).items()}
+    assert q["login_hint"] == "dr.patel@example.org"
+
+
+@pytest.mark.parametrize("hint", ["", "not-an-email", "a b@x.example", "a@b", "x" * 300 + "@x.io"])
+def test_login_drops_an_unusable_login_hint(client: TestClient, hint: str) -> None:
+    resp = client.get("/auth/login", params={"login_hint": hint})
+    assert resp.status_code == 302
+    q = parse_qs(urlparse(resp.headers["location"]).query)
+    assert "login_hint" not in q
+
+
+def test_login_without_a_hint_has_none(client: TestClient) -> None:
+    q = parse_qs(urlparse(client.get("/auth/login").headers["location"]).query)
+    assert "login_hint" not in q

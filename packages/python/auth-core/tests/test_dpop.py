@@ -56,6 +56,36 @@ def _exchange(handler: httpx.MockTransport, dpop_key: dict[str, object] | None) 
     return asyncio.run(run())
 
 
+def test_failed_exchange_keeps_only_the_oauth_error_fields() -> None:
+    def handler(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            400,
+            json={
+                "error": "invalid_grant",
+                "error_description": "The authorization code is invalid or has expired.",
+                "client_secret": "must-not-appear",
+            },
+        )
+
+    with pytest.raises(TokenError) as raised:
+        _exchange(httpx.MockTransport(handler), None)
+    err = raised.value
+    assert err.status_code == 400
+    assert err.oauth_error == "invalid_grant"
+    assert err.oauth_error_description == "The authorization code is invalid or has expired."
+    assert "must-not-appear" not in repr(vars(err)) + str(err)
+
+
+def test_failed_exchange_with_a_non_json_body_has_no_error_fields() -> None:
+    def handler(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(400, text="<html>nope</html>")
+
+    with pytest.raises(TokenError) as raised:
+        _exchange(httpx.MockTransport(handler), None)
+    assert raised.value.oauth_error is None
+    assert raised.value.oauth_error_description is None
+
+
 def test_no_dpop_header_without_a_key() -> None:
     seen: list[httpx.Request] = []
 

@@ -11,6 +11,13 @@ export function signInErrorMessage(err: unknown): string {
   return "We couldn't start sign-in. Please try again.";
 }
 
+// Okta asks for a username on its own page. Passing the email already typed here as
+// login_hint pre-fills it. It is only a hint; Okta still authenticates the user.
+export function withLoginHint(loginUrl: string, email: string): string {
+  const separator = loginUrl.includes("?") ? "&" : "?";
+  return `${loginUrl}${separator}login_hint=${encodeURIComponent(email)}`;
+}
+
 // The one sign-in page for staff and customers. The backend decides which Okta
 // login to start from the email's domain; credentials are never typed here, the
 // browser is sent to Okta's hosted login.
@@ -25,7 +32,7 @@ export function OktaSignIn() {
     try {
       const route = await routeSignIn(email);
       setRedirecting(true);
-      window.location.assign(route.login_url);
+      window.location.assign(withLoginHint(route.login_url, email));
     } catch (err) {
       setError(signInErrorMessage(err));
     }

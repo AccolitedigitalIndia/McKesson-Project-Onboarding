@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import re
 import secrets
 from dataclasses import dataclass, field
 from urllib.parse import urlencode
@@ -19,7 +20,45 @@ from auth_core.session_login.settings import Settings
 
 
 class TokenError(RuntimeError):
-    """Okta rejected a token request."""
+    """Okta rejected a token request.
+
+    ``status_code``, ``oauth_error`` and ``oauth_error_description`` carry the standard
+    OAuth error fields (RFC 6749 section 5.2) so a failed login can be diagnosed from
+    the logs. They are never the raw response body.
+    """
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        status_code: int | None = None,
+        oauth_error: str | None = None,
+        oauth_error_description: str | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+        self.oauth_error = oauth_error
+        self.oauth_error_description = oauth_error_description
+
+
+_OAUTH_ERROR_RE = re.compile(r"^[A-Za-z0-9_.\-]{1,64}$")
+_MAX_DESCRIPTION_CHARS = 200
+
+
+def _oauth_error_fields(resp: httpx.Response) -> tuple[str | None, str | None]:
+    """Pull only ``error`` and ``error_description`` from an OAuth error response."""
+    try:
+        body = resp.json()
+    except ValueError:
+        return None, None
+    if not isinstance(body, dict):
+        return None, None
+    error = body.get("error")
+    description = body.get("error_description")
+    return (
+        error if isinstance(error, str) and _OAUTH_ERROR_RE.fullmatch(error) else None,
+        description[:_MAX_DESCRIPTION_CHARS] if isinstance(description, str) else None,
+    )
 
 
 @dataclass
@@ -38,20 +77,45 @@ def new_pkce_pair() -> tuple[str, str]:
     return verifier, base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
 
 
-def build_authorize_url(settings: Settings, *, state: str, nonce: str, challenge: str) -> str:
-    query = urlencode(
-        {
-            "client_id": settings.client_id,
-            "response_type": "code",
-            "scope": settings.scopes,
-            "redirect_uri": settings.redirect_uri,
-            "state": state,
-            "nonce": nonce,
-            "code_challenge": challenge,
-            "code_challenge_method": "S256",
-        }
-    )
-    return f"{settings.authorize_url}?{query}"
+_LOGIN_HINT_RE = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
+_MAX_LOGIN_HINT_CHARS = 254
+
+
+def normalize_login_hint(value: str | None) -> str | None:
+    """An email to pre-fill Okta's username field, or None when it is not usable.
+
+    Only a convenience for the user, so a bad value is dropped, never an error.
+    """
+    if value is None:
+        return None
+    hint = value.strip()
+    if not hint or len(hint) > _MAX_LOGIN_HINT_CHARS or not _LOGIN_HINT_RE.fullmatch(hint):
+        return None
+    return hint
+
+
+def build_authorize_url(
+    settings: Settings,
+    *,
+    state: str,
+    nonce: str,
+    challenge: str,
+    login_hint: str | None = None,
+) -> str:
+    params = {
+        "client_id": settings.client_id,
+        "response_type": "code",
+        "scope": settings.scopes,
+        "redirect_uri": settings.redirect_uri,
+        "state": state,
+        "nonce": nonce,
+        "code_challenge": challenge,
+        "code_challenge_method": "S256",
+    }
+    hint = normalize_login_hint(login_hint)
+    if hint:
+        params["login_hint"] = hint  # Okta pre-fills the username; it is not an access check
+    return f"{settings.authorize_url}?{urlencode(params)}"
 
 
 async def _token_request(
@@ -78,8 +142,15 @@ async def _token_request(
             continue
         break
     if resp.status_code != 200:
-        # Never include the response body: it can echo credentials.
-        raise TokenError(f"token endpoint returned {resp.status_code}")
+        # Never include the response body: it can echo credentials. Only the two
+        # standard OAuth error fields are kept, so a failure can be diagnosed.
+        oauth_error, oauth_error_description = _oauth_error_fields(resp)
+        raise TokenError(
+            f"token endpoint returned {resp.status_code}",
+            status_code=resp.status_code,
+            oauth_error=oauth_error,
+            oauth_error_description=oauth_error_description,
+        )
     payload: dict[str, object] = resp.json()
     if dpop_key is not None and str(payload.get("token_type", "")).lower() != "dpop":
         raise TokenError("DPoP was requested but the token is not sender-constrained")
