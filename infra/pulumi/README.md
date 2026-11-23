@@ -381,7 +381,7 @@ See the "If we pivot" section of ADR-0004. The vendor-neutral commits (PyJWT mig
 
 ### Known follow-ups before AI routes land
 
-- **Public ingress + mock auth.** Addressed in code by Supabase Auth (see "Authentication" above) but not yet activated on the stack. Until `supabaseProjectRef` + `supabasePublishableKey` are set in Pulumi config and the stack has been deployed with Supabase active, the mock-auth-on-public-ingress gap still exists and auto-deploy on `develop` stays commented out.
+- **Public ingress + mock auth.** Addressed in code by Supabase Auth (see "Authentication" above) but not yet activated on the stack. Until `supabaseProjectRef` + `supabasePublishableKey` are set in Pulumi config and the stack has been deployed with Supabase active, the mock-auth-on-public-ingress gap still exists and auto-deploy on `dev` stays disabled.
 - **In-memory rate limiter + revision replacement.** Counter state lives per-replica and wipes on every deploy. An attacker who triggers a redeploy (not possible via the app today, but via social-engineering the pipeline, yes) resets their own bucket. Move to a Redis-backed limiter if this matters.
 - **Supabase organization ownership.** The project is currently owned by an individual Bounteous email. For long-lived deployments this should transfer to a shared service account (distribution list) so no one person's departure blocks admin access. Acceptable for PoC scope; revisit if the project extends beyond the initial window.
 

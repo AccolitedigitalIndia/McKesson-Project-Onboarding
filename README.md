@@ -3,7 +3,7 @@
 PoC repository for the McKesson customer onboarding transformation. 5-day build sprint, 4-person team driving Claude Code agents across 7 parallel lanes.
 
 **GitHub:** [AccolitedigitalIndia/McKesson-Project-Onboarding](https://github.com/AccolitedigitalIndia/McKesson-Project-Onboarding)
-**Default branch:** `develop`
+**Default branch:** `dev`
 **Figma:** [McKesson UI Design](https://www.figma.com/design/96MJl0mMhnoRyRWy7almG7/McKesson-UI-Design) (requires Bounteous org Dev seat)
 
 ---
@@ -107,7 +107,7 @@ mckesson/
 │   ├── agents/              # 3 Claude Code review agents (react, python, generic)
 │   └── skills/general/         # Skills (claude-md-builder)
 ├── .cproj/
-│   └── project.yaml            # cproj config (web-app, base=develop, port allocation)
+│   └── project.yaml            # cproj config (web-app, base=dev, port allocation)
 ├── .rc/
 │   └── project.yaml            # remote-claude project config
 ├── knowledge/                  # Project documentation (scope, ADRs, plans, decks, evals)
@@ -179,7 +179,7 @@ All five workloads (2 web apps, 2 BFFs, `example-service`) can run as separate D
 This repo is configured for `cproj` so multiple branches can run side-by-side in independent git worktrees with non-colliding port ranges. Configuration lives in `.cproj/project.yaml`.
 
 ```bash
-# Spin up a new worktree off develop (auto-allocates a port offset)
+# Spin up a new worktree off dev (auto-allocates a port offset)
 cproj new feature/<short-name>
 
 # See active worktrees
