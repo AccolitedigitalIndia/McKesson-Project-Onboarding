@@ -30,6 +30,7 @@ TABLES = [
     "auth_group_permission",
     "user_permission",
     "user_tenant",
+    "user_session",
 ]
 
 

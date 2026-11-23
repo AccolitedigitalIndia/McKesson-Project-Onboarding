@@ -136,6 +136,7 @@ definitions:
           - (cd apps/bff-customer && poetry install --no-interaction)
           - (cd apps/bff-internal && poetry install --no-interaction)
           - (cd services/user-service && poetry install --no-interaction)
+          - (cd packages/python/db-migrations && poetry install --no-interaction)
           - pnpm turbo run test
           # Turbo does not pass TEST_DATABASE_URL on, so it only ran the user-service unit tests.
           # The integration tests run here against the postgres service (a throwaway database).
@@ -146,6 +147,8 @@ definitions:
               sleep 1
             done
           - (cd services/user-service && REQUIRE_INTEGRATION=1 TEST_DATABASE_URL=postgresql://postgres:postgres@localhost:5432/mckesson_user_test poetry run pytest -q -m integration)
+          # The migration and model tests (they also rebuild this throwaway database).
+          - (cd packages/python/db-migrations && TEST_DATABASE_URL=postgresql://postgres:postgres@localhost:5432/mckesson_user_test poetry run pytest -q)
 
           - (cd packages/python/rule-schema && poetry install --no-interaction)
           - (cd services/example-service && poetry install --no-interaction)

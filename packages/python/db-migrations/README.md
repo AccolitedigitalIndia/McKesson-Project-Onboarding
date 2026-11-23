@@ -54,6 +54,7 @@ async with sessions() as session:
 Things the models do on purpose:
 
 - The composite-key relationships (Okta details, grants) join on the uid and never copy `user_type` between rows, so a user whose type does not match is rejected by the database instead of being rewritten to match.
+- A signed-in session is a row in `onboard.user_session`, for a user of any type: only the SHA-256 of the cookie secret is stored (`token_hash`, unique), the Okta refresh token is stored encrypted by the application (`idp_refresh_token_enc`), and the row is deleted when the session ends or the user is deleted. It holds no groups, no permissions and no tenant: those are read from `user_permission` and `user_tenant` on every call. The library that uses it is `packages/python/session-core` (ADR-0006).
 - A user belongs to one or more tenants through `onboard.user_tenant` (`User.tenant_links` / `Tenant.user_links` are the writable side, `User.tenants` / `Tenant.users` read-only shortcuts). The user's type must equal the tenant's type: a trigger (`user_tenant_check_type`) rejects a mismatch, and two more refuse to change a user's or tenant's type while memberships exist. The database does not require a user to have a tenant; the service that creates the user creates the first membership in the same transaction.
 - Relationships use `lazy="raise"`. An unloaded relationship is an error, not a hidden query (which would crash in async code): load what you need with `selectinload`.
 - Server-generated values (`uid`, `created_at`, the trigger-maintained `updated_at`) come back with the INSERT/UPDATE, so reading them needs no second query.
@@ -95,6 +96,7 @@ src/mckesson_db/
     tenant.py                           tenant
     user.py                             user, user_addon_info
     user_tenant.py                      user_tenant (which tenants a user belongs to)
+    session.py                          user_session (signed-in sessions)
     access.py                           auth_group, auth_permission, auth_group_permission, user_permission
 migrations/
   env.py                                async engine, models as the comparison target, advisory lock
@@ -104,6 +106,7 @@ migrations/
     0003_onboard_user_auth_schema.py    tenant, user, auth_* tables                      (onboard schema)
     0004_add_invited_status_and_unique_email.py  invited status, unique external email, UNASSIGNED tenant
     0005_user_tenant.py                 user_tenant; user.tenant_uid dropped, type-match triggers
+    0006_user_session.py                user_session (sessions of users of any type)
 tests/
   unit/                                 no database needed
   integration/                          needs PostgreSQL 16 (see Tests)
@@ -147,7 +150,7 @@ What they cover:
 - **Models** (no database): the standard columns and their types, explicit and conventional constraint names, no native enums, `lazy="raise"` everywhere, safe `repr`, the engine defaults, and that the migrations never import the models.
 - **Models against the database:** `alembic check` finds no drift; every constraint and index name matches; and the models' schema is built in a scratch schema so that the definition of every check constraint, key and index can be compared with the migrated one as PostgreSQL normalises it (autogenerate cannot see check constraints, so this covers them).
 - **ORM behaviour:** server defaults come back with the insert, the tenant rules hold through the ORM, relationships load when asked and refuse otherwise, cascades, constraint violations surface with their names, `updated_at` moves, the engine's timeouts are applied.
-- **Schema rules:** the reserved tenant, users and Okta details, groups and permissions, and `user_tenant` (several tenants per user, who may sit in which tenant, the type-change guards, cascades).
+- **Schema rules:** the reserved tenant, users and Okta details, groups and permissions, `user_tenant` (several tenants per user, who may sit in which tenant, the type-change guards, cascades), and `user_session` (columns, the unique secret hash, the expiry check, cascade on user delete, any user type, the downgrade).
 - **Migration paths:** exactly one head, upgrading twice changes nothing, every migration can be undone and redone, a database already at `0002` upgrades without losing data, `0005` gives every existing user a membership (and its downgrade restores the column, or refuses when a user has none or several), three simultaneous upgrades all succeed, and a stuck lock makes a run fail fast instead of hanging.
 - **Test safety:** the integration tests refuse to wipe a database unless its name contains `test` and it is not the one `DATABASE_URL` points at, and a unit-only run never connects to any database.
 

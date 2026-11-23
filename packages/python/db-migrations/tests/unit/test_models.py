@@ -24,6 +24,7 @@ EXPECTED_TABLES = {
     "user",
     "user_addon_info",
     "user_permission",
+    "user_session",
     "user_tenant",
 }
 STANDARD_COLUMNS = {"uid", "created_at", "updated_at", "created_by", "updated_by", "retention_days"}
