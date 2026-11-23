@@ -23,8 +23,8 @@ using the shared `mckesson_db` models. A BFF calls it; never a browser. It runs 
   `tenant_not_found`). `is_primary` (default `false`, external only) is stored on `user_addon_info`.
   An external user also gets a `user_addon_info` row with `sync_state = 'pending'`. `status` is
   optional: `invited` (external users only; the invitation-service sets it when it sends the Okta
-  email) or `active` (the default); `disabled` is not a starting state. `idp_*` and
-  `retention_days` are not accepted. A second external user with the same email (any case) is 409
+  email) or `active` (the default); `disabled` is not a starting state.
+  `retention_days` is not accepted. A second external user with the same email (any case) is 409
   `email_conflict`.
 - **Okta details:** `PATCH /users/{uid}/okta` changes only the fields sent and stamps
   `last_synced_at`; `sync_state` is untouched (it turns `synced` on the first sign-in). An Okta id

@@ -21,7 +21,6 @@ class ApiError(Exception):
 
 
 _BY_CONSTRAINT: dict[str, tuple[int, str, str]] = {
-    "user_idp_uk": (409, "idp_conflict", "That identity-provider account is already linked"),
     "user_external_email_idx": (
         409,
         "email_conflict",
@@ -39,7 +38,6 @@ _BY_CONSTRAINT: dict[str, tuple[int, str, str]] = {
     ),
     "user_type_ck": (422, "invalid_user", "The user data violates a rule"),
     "user_status_ck": (422, "invalid_user", "The user data violates a rule"),
-    "user_idp_pair_ck": (422, "invalid_user", "The user data violates a rule"),
     "user_created_by_fk": (422, "invalid_actor", "The acting user does not exist"),
     "user_updated_by_fk": (422, "invalid_actor", "The acting user does not exist"),
 }

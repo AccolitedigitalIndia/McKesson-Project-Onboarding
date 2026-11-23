@@ -24,31 +24,46 @@ async def test_internal_user_in_the_internal_tenant_and_external_in_a_customer_t
     assert internal != external
 
 
-async def test_same_okta_user_cannot_exist_twice(conn: AsyncConnection) -> None:
-    ids = {"idp_issuer": "https://okta.example/oauth2/x", "idp_user_id": "00u1"}
-    await new_user(conn, "internal", INTERNAL_TENANT, "a@example.com", **ids)
+async def test_user_table_no_longer_has_the_identity_provider_columns(
+    conn: AsyncConnection,
+) -> None:
+    columns = (
+        await conn.execute(
+            text(
+                "SELECT column_name FROM information_schema.columns "
+                "WHERE table_schema = 'onboard' AND table_name = 'user'"
+            )
+        )
+    ).scalars()
+    assert not {"idp_issuer", "idp_user_id"} & set(columns)
+
+
+async def test_same_okta_user_cannot_be_linked_to_two_users(conn: AsyncConnection) -> None:
+    tenant = await new_tenant(conn)
+    first = await new_user(conn, "external", tenant, "a@example.com")
+    second = await new_user(conn, "external", tenant, "b@example.com")
+    insert = (
+        "INSERT INTO onboard.user_addon_info (user_uid, okta_login, okta_user_id) "
+        "VALUES (:u, :e, '00u1')"
+    )
+    await conn.execute(text(insert), {"u": first, "e": "a@example.com"})
     await must_fail(
         conn,
-        'INSERT INTO onboard."user" (user_type, tenant_uid, email, display_name, idp_issuer, idp_user_id) '
-        f"VALUES ('internal', '{INTERNAL_TENANT}', 'z@example.com', 'Z', :i, :u)",
-        "user_idp_uk",
-        i=ids["idp_issuer"],
-        u=ids["idp_user_id"],
+        insert,
+        "user_addon_info_okta_user_id_idx",
+        u=second,
+        e="b@example.com",
     )
 
 
-async def test_unbound_users_may_share_null_idp_ids(conn: AsyncConnection) -> None:
-    await new_user(conn, "internal", INTERNAL_TENANT, "a@example.com")
-    await new_user(conn, "internal", INTERNAL_TENANT, "b@example.com")
-
-
-async def test_issuer_without_user_id_is_rejected(conn: AsyncConnection) -> None:
-    await must_fail(
-        conn,
-        'INSERT INTO onboard."user" (user_type, tenant_uid, email, display_name, idp_issuer) '
-        f"VALUES ('internal', '{INTERNAL_TENANT}', 'a@example.com', 'A', 'https://okta.example')",
-        "user_idp_pair_ck",
-    )
+async def test_users_without_an_okta_id_may_share_null(conn: AsyncConnection) -> None:
+    tenant = await new_tenant(conn)
+    for email in ("a@example.com", "b@example.com"):
+        uid = await new_user(conn, "external", tenant, email)
+        await conn.execute(
+            text("INSERT INTO onboard.user_addon_info (user_uid, okta_login) VALUES (:u, :e)"),
+            {"u": uid, "e": email},
+        )
 
 
 async def test_external_user_can_have_okta_details_once(conn: AsyncConnection) -> None:

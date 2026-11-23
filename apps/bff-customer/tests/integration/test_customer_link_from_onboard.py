@@ -18,7 +18,7 @@ from app.data import onboard_users
 from app.db.engine import get_engine
 from sqlalchemy import text
 
-from tests.integration.test_first_signin_activation import ISSUER, UNASSIGNED, pg  # noqa: F401
+from tests.integration.test_first_signin_activation import UNASSIGNED, pg  # noqa: F401
 
 pytestmark = pytest.mark.skipif(
     not os.getenv("TEST_DATABASE_URL"), reason="TEST_DATABASE_URL not set"
@@ -67,19 +67,23 @@ async def _user(
     status: str = "active",
     idp_user_id: str | None = "00u1",
 ) -> None:
+    """An external user; `idp_user_id` is their Okta id (user_addon_info.okta_user_id)."""
     async with get_engine().begin() as conn:
+        uid = (
+            await conn.execute(
+                text(
+                    'INSERT INTO onboard."user" (user_type, tenant_uid, email, display_name, '
+                    "status) VALUES ('external', :t, :e, 'Dr', :s) RETURNING uid"
+                ),
+                {"t": tenant_uid, "e": email, "s": status},
+            )
+        ).scalar_one()
         await conn.execute(
             text(
-                'INSERT INTO onboard."user" (user_type, tenant_uid, email, display_name, status, '
-                "idp_issuer, idp_user_id) VALUES ('external', :t, :e, 'Dr', :s, :i, :u)"
+                "INSERT INTO onboard.user_addon_info (user_uid, okta_login, okta_user_id) "
+                "VALUES (:u, :e, :o)"
             ),
-            {
-                "t": tenant_uid,
-                "e": email,
-                "s": status,
-                "i": ISSUER if idp_user_id else None,
-                "u": idp_user_id,
-            },
+            {"u": uid, "e": email, "o": idp_user_id},
         )
 
 

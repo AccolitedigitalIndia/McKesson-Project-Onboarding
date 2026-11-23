@@ -78,18 +78,19 @@ async def _invite(email: str, okta_user_id: str | None = OKTA_ID, status: str = 
         )
 
 
-async def _row() -> tuple[str, str | None, str | None, bool, str | None, str]:
+async def _row() -> tuple[str, str | None, bool, str | None, str]:
+    """(user status, Okta id, last_login_at set?, Okta status, sync state)."""
     async with get_engine().connect() as conn:
         r = (
             await conn.execute(
                 text(
-                    "SELECT u.status, u.idp_issuer, u.idp_user_id, u.last_login_at IS NOT NULL, "
+                    "SELECT u.status, a.okta_user_id, u.last_login_at IS NOT NULL, "
                     'a.okta_status, a.sync_state FROM onboard."user" u '
                     "JOIN onboard.user_addon_info a ON a.user_uid = u.uid"
                 )
             )
         ).one()
-    return (r[0], r[1], r[2], r[3], r[4], r[5])
+    return (r[0], r[1], r[2], r[3], r[4])
 
 
 async def test_the_invited_user_with_that_okta_id_becomes_active(pg: None) -> None:
@@ -97,8 +98,8 @@ async def test_the_invited_user_with_that_okta_id_becomes_active(pg: None) -> No
 
     assert await onboard_users.activate_by_okta_user_id(OKTA_ID)
 
-    # Active and synced, the IdP link recorded, and no portal sign-in claimed.
-    assert await _row() == ("active", ISSUER, OKTA_ID, False, "ACTIVE", "synced")
+    # Active and synced, the Okta id untouched, and no portal sign-in claimed.
+    assert await _row() == ("active", OKTA_ID, False, "ACTIVE", "synced")
 
 
 async def test_an_unknown_okta_id_changes_nothing(pg: None) -> None:
@@ -120,11 +121,11 @@ async def test_a_disabled_user_is_not_reactivated(pg: None) -> None:
     assert (await _row())[0] == "disabled"
 
 
-async def test_without_an_issuer_the_user_is_still_activated(
+async def test_it_works_without_an_issuer_configured(
     pg: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.delenv("OIDC_ISSUER")
     monkeypatch.delenv("OKTA_ISSUER", raising=False)
     await _invite("a@example.com")
     assert await onboard_users.activate_by_okta_user_id(OKTA_ID)
-    assert await _row() == ("active", None, None, False, "ACTIVE", "synced")
+    assert await _row() == ("active", OKTA_ID, False, "ACTIVE", "synced")

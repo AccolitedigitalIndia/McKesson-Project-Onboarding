@@ -33,8 +33,8 @@ class User(StandardColumns, Base):
 
     ``(tenant_uid, user_type)`` is a composite foreign key to ``tenant(uid, tenant_type)``, so an
     internal user can only belong to the internal tenant and an external user never can. The
-    identity-provider pair ``(idp_issuer, idp_user_id)`` is unique and set together or not at all;
-    it is empty until the person first signs in.
+    person's identity-provider account is not stored here: an external user's Okta id is
+    ``user_addon_info.okta_user_id`` (migration 0006 dropped ``idp_issuer`` / ``idp_user_id``).
 
     ``email`` and ``display_name`` are personal data: never log them.
     """
@@ -43,8 +43,6 @@ class User(StandardColumns, Base):
 
     user_type: Mapped[str] = mapped_column(Text)
     tenant_uid: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
-    idp_issuer: Mapped[str | None] = mapped_column(Text)
-    idp_user_id: Mapped[str | None] = mapped_column(Text)
     email: Mapped[str] = mapped_column(Text)
     display_name: Mapped[str] = mapped_column(Text)
     status: Mapped[str] = mapped_column(Text, server_default=text("'active'"))
@@ -75,12 +73,9 @@ class User(StandardColumns, Base):
     __table_args__ = (
         # Target of the composite foreign keys from user_addon_info and user_permission.
         UniqueConstraint("uid", "user_type", name="user_uid_type_uk"),
-        UniqueConstraint("idp_issuer", "idp_user_id", name="user_idp_uk"),
         CheckConstraint(one_of("user_type", UserType), name="type"),
         # No CHECK on status (dropped in migration 0004): UserStatus lists the valid values.
         retention_days_check(),
-        # The issuer and the id are set together or not at all.
-        CheckConstraint("(idp_issuer IS NULL) = (idp_user_id IS NULL)", name="idp_pair"),
         ForeignKeyConstraint(
             ["tenant_uid", "user_type"],
             [f"{SCHEMA}.tenant.uid", f"{SCHEMA}.tenant.tenant_type"],
