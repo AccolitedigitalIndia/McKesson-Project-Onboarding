@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import asyncio
 import hmac
+import time
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -31,9 +32,9 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from okta_client import OktaError, OktaUserExistsError, OktaUsersApiClient
+from onboard_logging import get_logger
 
 from app.config import Settings
-from app.logging import get_logger
 from app.schemas.invitation import InvitationCreate, InvitationRead
 from app.user_service import (
     InvalidTenantError,
@@ -118,27 +119,40 @@ async def _record_invited(
         existing = await users.find_external_by_email(email)
     except UserServiceError as exc:
         raise _user_service_failed("user_lookup_failed", exc) from exc
+    log.info(
+        "user_lookup_completed",
+        found=existing is not None,
+        user_status=existing.status if existing else None,
+    )
     if existing is not None:
         if existing.status != INVITED:
+            log.info(
+                "invitation_rejected", reason="already_has_account", user_uid=str(existing.uid)
+            )
             raise HTTPException(status.HTTP_409_CONFLICT, "This email already has an account")
+        log.info("invitation_resend_requested", user_uid=str(existing.uid))
         return existing
     try:
-        return await users.create_invited(
+        created = await users.create_invited(
             email=email, display_name=display_name, tenant_uid=tenant_uid
         )
+        log.info("invited_user_recorded", user_uid=str(created.uid), tenant_uid=str(tenant_uid))
+        return created
     except InvalidTenantError:
+        log.warning("invitation_rejected", reason="invalid_tenant", tenant_uid=str(tenant_uid))
         raise HTTPException(422, "tenant_id is not an active customer tenant") from None
     except UserExistsError:
         # Another request created it between our lookup and our create: use theirs.
         try:
-            created = await users.find_external_by_email(email)
+            concurrent = await users.find_external_by_email(email)
         except UserServiceError as exc:
             raise _user_service_failed("user_lookup_failed", exc) from exc
-        if created is None or created.status != INVITED:
+        if concurrent is None or concurrent.status != INVITED:
+            log.info("invitation_rejected", reason="already_has_account")
             raise HTTPException(
                 status.HTTP_409_CONFLICT, "This email already has an account"
             ) from None
-        return created
+        return concurrent
     except UserServiceError as exc:
         raise _user_service_failed("user_create_failed", exc) from exc
 
@@ -159,6 +173,7 @@ async def create_invitation(body: InvitationCreate, request: Request) -> UserRec
     settings: Settings = request.app.state.settings
     email = str(body.email)
     first_name, last_name = _names(body)
+    started = time.monotonic()
 
     async with _one_at_a_time(email):
         user = await _record_invited(
@@ -173,13 +188,21 @@ async def create_invitation(body: InvitationCreate, request: Request) -> UserRec
             okta_user_id = await okta.create_staged_user(
                 email=email, first_name=first_name, last_name=last_name
             )
+            log.info("okta_user_staged", user_uid=str(user.uid), okta_user_id=okta_user_id)
         except OktaUserExistsError:
             # An earlier attempt created the Okta user, or someone else owns this login.
             try:
                 found = await okta.get_user(email)
             except OktaError as exc:
                 raise _okta_failed("okta_lookup_failed", exc) from exc
+            log.info(
+                "okta_user_found",
+                user_uid=str(user.uid),
+                okta_user_id=found["id"],
+                okta_status=found["status"],
+            )
             if found["status"] not in ("STAGED", "PROVISIONED"):
+                log.info("invitation_rejected", reason="okta_user_in_other_state")
                 raise HTTPException(
                     status.HTTP_409_CONFLICT, "This email already exists in Okta"
                 ) from None
@@ -196,6 +219,19 @@ async def create_invitation(body: InvitationCreate, request: Request) -> UserRec
         except OktaError as exc:
             # The user stays `invited`; re-POSTing retries from the Okta lookup above.
             raise _okta_failed("okta_activate_failed", exc) from exc
+        log.info(
+            "okta_activation_requested",
+            user_uid=str(user.uid),
+            okta_user_id=okta_user_id,
+            action="resend" if resend else "activate",
+        )
 
-    log.info("invitation_sent", user_uid=str(user.uid))
+    log.info(
+        "invitation_sent",
+        user_uid=str(user.uid),
+        tenant_uid=str(user.tenant_uid),
+        okta_user_id=okta_user_id,
+        okta_resend=resend,
+        duration_ms=round((time.monotonic() - started) * 1000, 1),
+    )
     return user

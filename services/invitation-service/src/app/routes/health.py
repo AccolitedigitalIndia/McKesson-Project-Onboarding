@@ -14,10 +14,10 @@ from __future__ import annotations
 from typing import Any, Literal
 
 from fastapi import APIRouter, Request, Response, status
+from onboard_logging import get_logger
 from pydantic import BaseModel
 
 from app import __version__
-from app.logging import get_logger
 from app.user_service import UserServiceClient
 
 router = APIRouter(tags=["health"])

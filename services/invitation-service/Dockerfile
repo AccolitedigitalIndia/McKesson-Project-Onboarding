@@ -36,7 +36,7 @@ FROM ${PYTHON_IMAGE} AS runtime
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    PYTHONPATH=/srv/services/invitation-service/src \
+    PYTHONPATH=/srv/services/invitation-service/src:/srv/shared-logging-src \
     PATH="/srv/services/invitation-service/.venv/bin:$PATH"
 
 # uid/gid 1001 matches the other services; set runAsUser/runAsGroup to 1001 in any k8s manifest.
@@ -48,6 +48,8 @@ WORKDIR /srv/services/invitation-service
 COPY --from=builder --chown=lasso:lasso /srv/services/invitation-service/.venv ./.venv
 # The editable install of okta_client points here.
 COPY --from=builder --chown=lasso:lasso /srv/packages/python/okta-client/src /srv/packages/python/okta-client/src
+# Shared logging package (ADR-0005); PYTHONPATH makes `onboard_logging` importable.
+COPY --chown=lasso:lasso packages/python/logging/src /srv/shared-logging-src
 COPY --chown=lasso:lasso services/invitation-service/src ./src
 
 USER lasso
@@ -59,6 +61,6 @@ EXPOSE 8007
 HEALTHCHECK --interval=15s --timeout=5s --start-period=10s --retries=3 \
   CMD ["python", "-c", "import sys, urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8007/health', timeout=4).status == 200 else 1)"]
 
-# --no-access-log: the request middleware already logs one structured line
-# per request (and skips /health and /livez probes).
+# --no-access-log: CorrelationMiddleware already logs one structured line
+# per request (and demotes /health and /livez probes).
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8007", "--app-dir", "src", "--no-access-log"]

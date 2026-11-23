@@ -43,6 +43,9 @@ class Settings(BaseSettings):
     # Optional file that records what Okta answers to every call (status, error code and summary;
     # never the token, bodies or emails). Unset = stdout log only. Example: logs/okta-responses.log
     okta_response_log_file: str | None = None
+    # DEMO ONLY: print a redacted copy of Okta's create-user response to the terminal (see
+    # app/demo_print.py). Ignored unless ENVIRONMENT is local/development/dev.
+    demo_print_okta_response: bool = False
 
     # Shared secret the calling BFF sends as `X-API-Key`. Optional only when ENVIRONMENT is
     # local/development/dev; anywhere else Settings refuses to load without it, because this
@@ -51,6 +54,11 @@ class Settings(BaseSettings):
 
     # The tenant for an invitation that does not name one.
     default_tenant_uid: uuid.UUID = UNASSIGNED_TENANT_UID
+
+    @property
+    def demo_print_enabled(self) -> bool:
+        """The demo terminal print is on only when asked for AND running in a local environment."""
+        return self.demo_print_okta_response and self.environment.lower() in _OPEN_ENVIRONMENTS
 
     @model_validator(mode="after")
     def _api_key_outside_local(self) -> Settings:

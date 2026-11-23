@@ -15,29 +15,25 @@ calls over HTTP.
 
 from __future__ import annotations
 
-import re
-import time
-import uuid
-from collections.abc import AsyncIterator, Awaitable, Callable
+import os
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 import httpx
-import structlog
-from fastapi import FastAPI, Request, Response
-from fastapi.responses import JSONResponse
+from fastapi import FastAPI
 from okta_client import OktaUsersApiClient
+from onboard_logging import CorrelationMiddleware, configure_logging, get_logger, init_telemetry
 
-from app import __version__
+from app import __version__, demo_print
 from app.config import Settings, get_settings
-from app.logging import configure_logging, get_logger
 from app.routes.health import router as health_router
 from app.routes.invitations import router as invitations_router
 from app.user_service import UserServiceClient
 
 log = get_logger(__name__)
 
-_UNLOGGED_PATHS = frozenset({"/health", "/livez"})
-_REQUEST_ID_RE = re.compile(r"[A-Za-z0-9._-]{1,128}")
+# Probe paths whose success is not logged (CorrelationMiddleware demotes them to DEBUG).
+_QUIET_PATHS = ("/health", "/healthz", "/livez")
 
 
 def create_app(
@@ -48,9 +44,15 @@ def create_app(
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         resolved = settings or get_settings()
-        configure_logging(
-            service_name=resolved.service_name, level=resolved.log_level, fmt=resolved.log_format
+        # onboard_logging reads these from the environment (ADR-0005); bridge the service's
+        # settings so a `.env` value (which pydantic-settings reads without exporting) still counts.
+        os.environ.setdefault("SERVICE_NAME", resolved.service_name)
+        os.environ.setdefault("ENVIRONMENT", resolved.environment)
+        os.environ.setdefault("APP_VERSION", __version__)
+        os.environ.setdefault(
+            "LOG_FORMAT", "console" if resolved.log_format == "pretty" else "json"
         )
+        configure_logging(resolved.log_level)
         app.state.settings = resolved
         user_service = UserServiceClient.from_config(
             base_url=resolved.user_service_url,
@@ -66,6 +68,9 @@ def create_app(
             transport=okta_transport,
         )
         app.state.okta = okta
+        if resolved.demo_print_enabled:
+            demo_print.install(okta)  # DEMO ONLY: remove with app/demo_print.py after the demo
+            log.warning("demo_print_enabled", what="okta_create_user_response")
         log.info("startup", version=__version__, environment=resolved.environment)
         try:
             yield
@@ -76,41 +81,10 @@ def create_app(
 
     app = FastAPI(title="Invitation Service", version=__version__, lifespan=lifespan)
 
-    @app.middleware("http")
-    async def request_context(
-        request: Request, call_next: Callable[[Request], Awaitable[Response]]
-    ) -> Response:
-        # Honour a well-formed upstream request id (from the BFF) so one id
-        # follows the request across services; mint one otherwise. The value
-        # goes into every log line, so don't trust arbitrary length/content.
-        inbound = request.headers.get("x-request-id", "")
-        request_id = inbound if _REQUEST_ID_RE.fullmatch(inbound) else str(uuid.uuid4())
-        structlog.contextvars.clear_contextvars()
-        structlog.contextvars.bind_contextvars(
-            request_id=request_id, method=request.method, path=request.url.path
-        )
-        start = time.perf_counter()
-        try:
-            response = await call_next(request)
-        except Exception:
-            # Unhandled error: log it structured, with the request id, and
-            # answer a plain 500 that still carries the id for correlation.
-            log.exception(
-                "request_failed", duration_ms=round((time.perf_counter() - start) * 1000, 1)
-            )
-            return JSONResponse(
-                {"detail": "Internal Server Error"},
-                status_code=500,
-                headers={"x-request-id": request_id},
-            )
-        response.headers["x-request-id"] = request_id
-        if request.url.path not in _UNLOGGED_PATHS:
-            log.info(
-                "request_completed",
-                status_code=response.status_code,
-                duration_ms=round((time.perf_counter() - start) * 1000, 1),
-            )
-        return response
+    # Request id / traceparent, one `request_completed` line per request, and the standard
+    # error envelope for unhandled errors all come from the shared middleware.
+    app.add_middleware(CorrelationMiddleware, quiet_paths=_QUIET_PATHS)
+    init_telemetry(app)  # no-op export unless OTEL_EXPORTER_OTLP_ENDPOINT is set
 
     app.include_router(health_router)
     app.include_router(invitations_router)

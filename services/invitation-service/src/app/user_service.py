@@ -14,12 +14,16 @@ emails and are never logged.
 
 from __future__ import annotations
 
+import time
 import uuid
 from datetime import datetime
 from typing import Any
 
 import httpx
+from onboard_logging import get_logger
 from pydantic import BaseModel, ConfigDict
+
+log = get_logger(__name__)
 
 
 class UserRecord(BaseModel):
@@ -71,11 +75,29 @@ class UserServiceClient:
         await self._http.aclose()
 
     async def _send(self, method: str, url: str, **kwargs: Any) -> httpx.Response:
+        # Logged: method, path (never the query string or body: they hold the email), status and
+        # duration. The path is a fixed route, so it carries no PII.
+        started = time.perf_counter()
         try:
-            return await self._http.request(method, url, **kwargs)
+            response = await self._http.request(method, url, **kwargs)
         except httpx.HTTPError as exc:
             # Class name only: httpx messages can include the request URL (which has the email).
+            log.warning(
+                "user_service_call_failed",
+                method=method,
+                path=url,
+                error=type(exc).__name__,
+                duration_ms=round((time.perf_counter() - started) * 1000, 1),
+            )
             raise UserServiceError(f"User service unreachable ({type(exc).__name__})") from exc
+        log.info(
+            "user_service_call_completed",
+            method=method,
+            path=url,
+            status_code=response.status_code,
+            duration_ms=round((time.perf_counter() - started) * 1000, 1),
+        )
+        return response
 
     @staticmethod
     def _code(response: httpx.Response) -> str | None:

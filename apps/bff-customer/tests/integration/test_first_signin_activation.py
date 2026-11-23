@@ -120,6 +120,7 @@ async def test_without_an_oidc_issuer_the_user_is_still_activated(
     pg: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.delenv("OIDC_ISSUER")
+    monkeypatch.delenv("OKTA_ISSUER", raising=False)
     await _invite("a@example.com")
     assert await onboard_users.activate_invited_user(email="a@example.com", idp_user_id="user-a")
     assert await _row() == ("active", None, None, True, "ACTIVE", "synced")

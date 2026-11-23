@@ -18,6 +18,12 @@ from jwt import PyJWKClient
 # have no place here.
 OIDC_ALGORITHMS = ["RS256", "ES256"]
 
+# Tolerance for clock difference between this server and the IdP, in seconds. Without it a token
+# the IdP issued a moment ago (`iat`/`nbf` a few seconds ahead of our clock) is rejected as "not yet
+# valid" and sign-in fails. Applies to `exp`, `nbf` and `iat`; kept small so expired tokens still
+# fail promptly.
+CLOCK_SKEW_LEEWAY_SECONDS = 60
+
 # PyJWKClient caches keys internally (5min lifespan by default); we cache the
 # client itself per URL to reuse those internal caches across requests.
 jwks_clients: dict[str, PyJWKClient] = {}
@@ -79,6 +85,7 @@ def verify_oidc_token(
     decode_kwargs: dict[str, object] = {
         "algorithms": OIDC_ALGORITHMS,
         "issuer": issuer,
+        "leeway": CLOCK_SKEW_LEEWAY_SECONDS,
     }
     if audience:
         decode_kwargs["audience"] = audience
