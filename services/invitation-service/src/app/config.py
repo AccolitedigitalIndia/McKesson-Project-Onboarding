@@ -48,7 +48,7 @@ class Settings(BaseSettings):
     # pod's managed identity (Storage Blob Data Contributor on the container), never a key.
     okta_archive_enabled: bool = False
     okta_archive_account_url: str | None = None  # https://<account>.blob.core.windows.net
-    okta_archive_container: str = "okta-exchanges"
+    okta_archive_container: str = "okta-audit-local"
     okta_archive_blob_tier: Literal["Hot", "Cool", "Cold"] = "Cold"
     okta_archive_queue_size: int = Field(default=1000, gt=0)
     # DEMO ONLY: print a redacted copy of Okta's create-user response to the terminal (see
