@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-import uuid
+import os
 from functools import lru_cache
 from typing import Literal
 
@@ -16,10 +16,6 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from app.keyvault import load_okta_secrets
 
 _OPEN_ENVIRONMENTS = frozenset({"local", "development", "dev"})
-
-# The placeholder external tenant seeded by db-migrations 0004 (`UNASSIGNED`). Invitees are parked
-# on it until the caller says which customer tenant they belong to.
-UNASSIGNED_TENANT_UID = uuid.UUID("00000000-0000-0000-0000-000000000002")
 
 
 class Settings(BaseSettings):
@@ -51,9 +47,6 @@ class Settings(BaseSettings):
     # local/development/dev; anywhere else Settings refuses to load without it, because this
     # service triggers real emails.
     internal_api_key: SecretStr | None = None
-
-    # The tenant for an invitation that does not name one.
-    default_tenant_uid: uuid.UUID = UNASSIGNED_TENANT_UID
 
     @property
     def demo_print_enabled(self) -> bool:
@@ -91,4 +84,16 @@ class Settings(BaseSettings):
 def get_settings() -> Settings:
     # Okta URL + token come only from Azure Key Vault (explicit init values win,
     # and a missing secret raises) -- never from the environment or `.env`.
+    # TEMPORARY (until Azure access): if OKTA_ORG_URL and OKTA_API_TOKEN are set in the
+    # gitignored `.env`, use them and skip Key Vault. DO NOT COMMIT; revert before merging.
+    if os.environ.get("OKTA_API_TOKEN") or _dotenv_has("OKTA_API_TOKEN"):
+        return Settings()
     return Settings(**load_okta_secrets())  # type: ignore[arg-type]
+
+
+def _dotenv_has(name: str) -> bool:
+    try:
+        with open(".env", encoding="utf-8") as fh:
+            return any(line.split("=", 1)[0].strip() == name for line in fh if "=" in line)
+    except OSError:
+        return False

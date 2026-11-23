@@ -5,26 +5,40 @@ from __future__ import annotations
 import uuid
 
 from mckesson_db.constants import SyncState, UserStatus, UserType
-from mckesson_db.models import User, UserAddonInfo
+from mckesson_db.models import Tenant, User, UserAddonInfo
 from sqlalchemy import Select, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.errors import ApiError
 from app.schemas import UserCreate
 
 MUTABLE_FIELDS = frozenset({"display_name", "email", "status"})
+OKTA_FIELDS = frozenset({"okta_user_id", "okta_status", "okta_created_at"})
 
 
 class UserRepository:
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
 
+    async def _tenant_uid(self, data: UserCreate) -> uuid.UUID:
+        """The tenant uid: as sent, or looked up from the sent tenant code."""
+        if data.tenant_uid is not None:
+            return data.tenant_uid
+        if data.tenant_code is None:  # the schema guarantees one of the two
+            raise ValueError("tenant_uid or tenant_code is required")
+        uid = await self._session.scalar(
+            select(Tenant.uid).where(Tenant.tenant_code == data.tenant_code)
+        )
+        if uid is None:
+            raise ApiError(422, "tenant_not_found", "No tenant has that tenant_code")
+        return uid
+
     async def create(self, data: UserCreate, actor: uuid.UUID | None) -> User:
-        if data.tenant_uid is None:  # the schema fills it in
-            raise ValueError("tenant_uid is required")
+        tenant_uid = await self._tenant_uid(data)
         user = User(
             user_type=data.user_type,
-            tenant_uid=data.tenant_uid,
+            tenant_uid=tenant_uid,
             email=data.email,
             display_name=data.display_name,
             **({"status": data.status} if data.status is not None else {}),
@@ -35,6 +49,7 @@ class UserRepository:
             # The Okta account is created later by the provisioning job; this row says "not yet".
             user.addon_info = UserAddonInfo(
                 okta_login=data.email,
+                is_primary=data.is_primary,
                 sync_state=SyncState.PENDING,
                 created_by=actor,
                 updated_by=actor,
@@ -61,6 +76,29 @@ class UserRepository:
         if user is None:
             return None
         return await self._apply(user, changes, actor)
+
+    async def update_okta(
+        self, uid: uuid.UUID, changes: dict[str, object], actor: uuid.UUID | None
+    ) -> User | None:
+        """Record what Okta reported for an external user; ``None`` if there is no such account.
+
+        ``last_synced_at`` is stamped on every call. ``sync_state`` is left alone: it turns
+        ``synced`` only when the person first signs in.
+        """
+        forbidden = sorted(set(changes) - OKTA_FIELDS)
+        if forbidden:
+            raise ValueError(f"cannot change: {', '.join(forbidden)}")
+        user = await self.get(uid)
+        if user is None or user.addon_info is None:  # unknown, or an internal user
+            return None
+        addon = user.addon_info
+        for field, value in changes.items():
+            setattr(addon, field, value)
+        addon.last_synced_at = func.now()
+        if actor is not None:
+            addon.updated_by = actor
+        await self._session.flush()
+        return await self._commit_and_load(user.uid)
 
     async def set_status(
         self, uid: uuid.UUID, status: UserStatus, actor: uuid.UUID | None

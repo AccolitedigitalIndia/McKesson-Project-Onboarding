@@ -27,6 +27,11 @@ _BY_CONSTRAINT: dict[str, tuple[int, str, str]] = {
         "email_conflict",
         "An external user with that email already exists",
     ),
+    "user_addon_info_okta_user_id_idx": (
+        409,
+        "okta_id_conflict",
+        "That Okta account is already linked to another user",
+    ),
     "user_tenant_fk": (
         422,
         "tenant_mismatch",

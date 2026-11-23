@@ -111,6 +111,7 @@ class UserAddonInfo(StandardColumns, Base):
     user_uid: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
     user_type: Mapped[str] = mapped_column(Text, server_default=text("'external'"))
     okta_login: Mapped[str] = mapped_column(Text)
+    okta_user_id: Mapped[str | None] = mapped_column(Text)  # Okta's id (00u...); set on invite
     okta_status: Mapped[str | None] = mapped_column(Text)
     okta_created_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     okta_activated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -130,6 +131,13 @@ class UserAddonInfo(StandardColumns, Base):
         CheckConstraint("user_type = 'external'", name="type"),
         CheckConstraint(one_of("sync_state", SyncState), name="sync"),
         retention_days_check(),
+        # One Okta account links to at most one portal user (migration 0005).
+        Index(
+            "user_addon_info_okta_user_id_idx",
+            "okta_user_id",
+            unique=True,
+            postgresql_where=text("okta_user_id IS NOT NULL"),
+        ),
         ForeignKeyConstraint(
             ["user_uid", "user_type"],
             [f"{SCHEMA}.user.uid", f"{SCHEMA}.user.user_type"],

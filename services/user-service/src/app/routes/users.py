@@ -10,7 +10,7 @@ from sqlalchemy.exc import IntegrityError
 from app.deps import get_actor_uid, get_repository
 from app.errors import ApiError, map_integrity_error
 from app.repository import UserRepository
-from app.schemas import UserCreate, UserOut, UserPage, UserUpdate
+from app.schemas import OktaDetailsUpdate, UserCreate, UserOut, UserPage, UserUpdate
 
 router = APIRouter(prefix="/users", tags=["users"])
 
@@ -70,6 +70,21 @@ async def update_user(uid: uuid.UUID, body: UserUpdate, repo: Repo, actor: Actor
         raise map_integrity_error(exc) from exc
     if user is None:
         raise not_found()
+    return user
+
+
+@router.patch("/{uid}/okta", response_model=UserOut)
+async def update_okta_details(
+    uid: uuid.UUID, body: OktaDetailsUpdate, repo: Repo, actor: Actor
+) -> object:
+    """Record the Okta user id / status the invitation-service got from Okta (external users)."""
+    changes = body.model_dump(exclude_unset=True)
+    try:
+        user = await repo.update_okta(uid, changes, actor)
+    except IntegrityError as exc:
+        raise map_integrity_error(exc) from exc
+    if user is None:
+        raise ApiError(404, "not_found", "No external user with that uid")
     return user
 
 

@@ -14,11 +14,19 @@ DisplayName = Annotated[str, StringConstraints(strip_whitespace=True, min_length
 Email = Annotated[EmailStr, StringConstraints(strip_whitespace=True, max_length=320)]
 
 
+TenantCode = Annotated[str, StringConstraints(pattern=r"^[A-Z][A-Z0-9_]{1,24}$")]
+
+
 class UserCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     user_type: UserType
+    # An external user names its tenant by uid OR by code (exactly one); the repository resolves
+    # the code. An internal user takes neither and is placed on the McKesson tenant.
     tenant_uid: uuid.UUID | None = None
+    tenant_code: TenantCode | None = None
+    # Stored on user_addon_info, so only an external user can be primary.
+    is_primary: bool = False
     email: Email
     display_name: DisplayName
     # Optional starting status: `invited` (an external user whose invitation was just sent) or
@@ -35,10 +43,18 @@ class UserCreate(BaseModel):
 
     @model_validator(mode="after")
     def _tenant(self) -> Self:
-        if self.tenant_uid is None:
-            if self.user_type is UserType.EXTERNAL:
-                raise ValueError("tenant_uid is required for an external user")
-            self.tenant_uid = INTERNAL_TENANT_UID
+        if self.tenant_uid is not None and self.tenant_code is not None:
+            raise ValueError("send tenant_uid or tenant_code, not both")
+        if self.user_type is UserType.EXTERNAL:
+            if self.tenant_uid is None and self.tenant_code is None:
+                raise ValueError("tenant_uid or tenant_code is required for an external user")
+        else:
+            if self.tenant_code is not None:
+                raise ValueError("tenant_code is only for an external user")
+            if self.is_primary:
+                raise ValueError("only an external user can be primary")
+            if self.tenant_uid is None:
+                self.tenant_uid = INTERNAL_TENANT_UID
         return self
 
 
@@ -60,13 +76,39 @@ class UserUpdate(BaseModel):
         return self
 
 
+class OktaDetailsUpdate(BaseModel):
+    """What the invitation-service learns from Okta. Only the fields sent are changed."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    okta_user_id: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)] | None = (
+        None
+    )
+    okta_status: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)] | None = (
+        None
+    )
+    okta_created_at: datetime | None = None
+
+    @model_validator(mode="after")
+    def _not_empty(self) -> Self:
+        if not self.model_fields_set:
+            raise ValueError("at least one of okta_user_id, okta_status, okta_created_at")
+        if any(getattr(self, name) is None for name in self.model_fields_set):
+            raise ValueError("okta_user_id, okta_status and okta_created_at cannot be null")
+        return self
+
+
 class AddonInfoOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     okta_login: str
+    okta_user_id: str | None
     okta_status: str | None
+    okta_created_at: datetime | None
+    okta_activated_at: datetime | None
     sync_state: str
     last_synced_at: datetime | None
+    is_primary: bool
 
 
 class UserOut(BaseModel):

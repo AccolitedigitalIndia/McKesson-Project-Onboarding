@@ -12,17 +12,23 @@ using the shared `mckesson_db` models. A BFF calls it; never a browser. It runs 
 | GET    | `/users`              | list; filters `tenant_uid`, `user_type`, `status`, `email`; `limit` (1..100, default 50), `offset` |
 | GET    | `/users/{uid}`        | one user (external users include `addon_info`)                                                     |
 | PATCH  | `/users/{uid}`        | change `display_name`, `email`, `status` only                                                      |
+| PATCH  | `/users/{uid}/okta`   | record `okta_user_id`, `okta_status`, `okta_created_at` (external users; 404 otherwise)            |
 | DELETE | `/users/{uid}`        | soft delete (`status = 'disabled'`), idempotent, 204                                               |
 | POST   | `/users/{uid}/enable` | back to `active`                                                                                   |
 | GET    | `/health`             | liveness                                                                                           |
 | GET    | `/ready`              | readiness: 200 when the database answers, 503 otherwise                                            |
 
-- **Create:** internal users default `tenant_uid` to the McKesson tenant; external users need one.
+- **Create:** internal users default `tenant_uid` to the McKesson tenant; external users need a
+  tenant, by `tenant_uid` **or** `tenant_code` (exactly one; an unknown code is 422
+  `tenant_not_found`). `is_primary` (default `false`, external only) is stored on `user_addon_info`.
   An external user also gets a `user_addon_info` row with `sync_state = 'pending'`. `status` is
   optional: `invited` (external users only; the invitation-service sets it when it sends the Okta
   email) or `active` (the default); `disabled` is not a starting state. `idp_*` and
   `retention_days` are not accepted. A second external user with the same email (any case) is 409
   `email_conflict`.
+- **Okta details:** `PATCH /users/{uid}/okta` changes only the fields sent and stamps
+  `last_synced_at`; `sync_state` is untouched (it turns `synced` on the first sign-in). An Okta id
+  already linked to another user is 409 `okta_id_conflict`.
 - **Status:** `DELETE` and `/enable` are the intended way to change status (no write when already
   there). `PATCH` also accepts `status`, but prefer the two routes.
 - **Email lookup:** `GET /users?email=` is exact and case-insensitive. Email is not unique, so it
