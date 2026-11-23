@@ -62,6 +62,8 @@ async def client(database_url: str) -> AsyncIterator[httpx.AsyncClient]:
     engine = create_async_engine(normalize_url(database_url))
     async with engine.begin() as conn:
         # Users only: TRUNCATE ... CASCADE would also wipe tenant, and the seeded McKesson row.
+        # Memberships first: a link's created_by can name another user, which blocks that delete.
+        await conn.execute(text("DELETE FROM onboard.user_tenant"))
         await conn.execute(text('DELETE FROM onboard."user"'))
     await engine.dispose()
 
@@ -94,6 +96,7 @@ async def new_tenant(database_url: str) -> AsyncIterator[Callable[..., Awaitable
 
     yield make
     async with engine.begin() as conn:
+        await conn.execute(text("DELETE FROM onboard.user_tenant"))
         await conn.execute(text('DELETE FROM onboard."user"'))
         for uid in created:
             await conn.execute(text("DELETE FROM onboard.tenant WHERE uid = :u"), {"u": uid})

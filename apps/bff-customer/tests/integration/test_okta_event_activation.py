@@ -62,13 +62,16 @@ async def _invite(email: str, okta_user_id: str | None = OKTA_ID, status: str = 
         uid = (
             await conn.execute(
                 text(
-                    'INSERT INTO onboard."user" '
-                    "(user_type, tenant_uid, email, display_name, status) "
-                    "VALUES ('external', :t, :e, 'Dr Patel', :s) RETURNING uid"
+                    'INSERT INTO onboard."user" (user_type, email, display_name, status) '
+                    "VALUES ('external', :e, 'Dr Patel', :s) RETURNING uid"
                 ),
-                {"t": UNASSIGNED, "e": email, "s": status},
+                {"e": email, "s": status},
             )
         ).scalar_one()
+        await conn.execute(
+            text("INSERT INTO onboard.user_tenant (user_uid, tenant_uid) VALUES (:u, :t)"),
+            {"u": uid, "t": UNASSIGNED},
+        )
         await conn.execute(
             text(
                 "INSERT INTO onboard.user_addon_info (user_uid, okta_login, okta_user_id, "

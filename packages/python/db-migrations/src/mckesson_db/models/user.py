@@ -21,20 +21,21 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from mckesson_db.base import Base, StandardColumns, one_of, retention_days_check
 from mckesson_db.constants import SCHEMA, SyncState, UserType
-from mckesson_db.models._joins import TENANT_USERS, USER_ADDON_INFO, USER_PERMISSIONS
+from mckesson_db.models._joins import USER_ADDON_INFO, USER_PERMISSIONS
 
 if TYPE_CHECKING:
     from mckesson_db.models.access import UserPermission
     from mckesson_db.models.tenant import Tenant
+    from mckesson_db.models.user_tenant import UserTenant
 
 
 class User(StandardColumns, Base):
     """One table for staff (internal) and customers (external).
 
-    ``(tenant_uid, user_type)`` is a composite foreign key to ``tenant(uid, tenant_type)``, so an
-    internal user can only belong to the internal tenant and an external user never can. The
-    person's identity-provider account is not stored here: an external user's Okta id is
-    ``user_addon_info.okta_user_id`` (migration 0006 dropped ``idp_issuer`` / ``idp_user_id``).
+    A user belongs to one or more tenants (``tenant_links``, the ``user_tenant`` table); an internal
+    user can only belong to the internal tenant and an external user never can. The person's
+    identity-provider account is not stored here: an external user's Okta id is
+    ``user_addon_info.okta_user_id`` (migration 0007 dropped ``idp_issuer`` / ``idp_user_id``).
 
     ``email`` and ``display_name`` are personal data: never log them.
     """
@@ -42,18 +43,28 @@ class User(StandardColumns, Base):
     __tablename__ = "user"
 
     user_type: Mapped[str] = mapped_column(Text)
-    tenant_uid: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
     email: Mapped[str] = mapped_column(Text)
     display_name: Mapped[str] = mapped_column(Text)
     status: Mapped[str] = mapped_column(Text, server_default=text("'active'"))
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
-    # See models/_joins.py: only the uid is the foreign key, so the ORM never rewrites user_type.
-    tenant: Mapped[Tenant] = relationship(
-        back_populates="users",
+    tenant_links: Mapped[list[UserTenant]] = relationship(
+        back_populates="user",
+        foreign_keys="UserTenant.user_uid",  # not created_by / updated_by
         lazy="raise",
-        primaryjoin=TENANT_USERS,
+        cascade="all, delete-orphan",
+        passive_deletes=True,  # the database cascades the delete
     )
+    # The tenants, read-only: add or remove one through ``tenant_links``. The joins are spelled out
+    # because user_tenant also points at user through created_by / updated_by.
+    tenants: Mapped[list[Tenant]] = relationship(
+        secondary=f"{SCHEMA}.user_tenant",
+        primaryjoin="User.uid == UserTenant.user_uid",
+        secondaryjoin="Tenant.uid == UserTenant.tenant_uid",
+        viewonly=True,
+        lazy="raise",
+    )
+    # See models/_joins.py: only the uid is the foreign key, so the ORM never rewrites user_type.
     addon_info: Mapped[UserAddonInfo | None] = relationship(
         back_populates="user",
         lazy="raise",
@@ -76,12 +87,6 @@ class User(StandardColumns, Base):
         CheckConstraint(one_of("user_type", UserType), name="type"),
         # No CHECK on status (dropped in migration 0004): UserStatus lists the valid values.
         retention_days_check(),
-        ForeignKeyConstraint(
-            ["tenant_uid", "user_type"],
-            [f"{SCHEMA}.tenant.uid", f"{SCHEMA}.tenant.tenant_type"],
-            name="user_tenant_fk",
-        ),
-        Index("user_tenant_idx", "tenant_uid"),
         Index("user_email_idx", text("lower(email)")),
         # One external person per email (case-insensitive): two concurrent invitations for the same
         # address cannot both create a row. Staff (internal) emails are not constrained here.

@@ -31,11 +31,20 @@ _BY_CONSTRAINT: dict[str, tuple[int, str, str]] = {
         "okta_id_conflict",
         "That Okta account is already linked to another user",
     ),
-    "user_tenant_fk": (
+    # A trigger (not a constraint) rejects a tenant of the other type; it reports this name.
+    "user_tenant_type_match": (
         422,
         "tenant_mismatch",
         "The tenant does not exist or does not fit the user type",
     ),
+    "user_tenant_tenant_fk": (
+        422,
+        "tenant_mismatch",
+        "The tenant does not exist or does not fit the user type",
+    ),
+    "user_tenant_pair_uk": (409, "already_member", "The user already belongs to that tenant"),
+    "user_tenant_created_by_fk": (422, "invalid_actor", "The acting user does not exist"),
+    "user_tenant_updated_by_fk": (422, "invalid_actor", "The acting user does not exist"),
     "user_type_ck": (422, "invalid_user", "The user data violates a rule"),
     "user_status_ck": (422, "invalid_user", "The user data violates a rule"),
     "user_created_by_fk": (422, "invalid_actor", "The acting user does not exist"),

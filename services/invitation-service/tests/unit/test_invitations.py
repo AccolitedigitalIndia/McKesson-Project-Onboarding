@@ -24,7 +24,7 @@ def user_json(
     return {
         "uid": str(uuid.uuid4()),
         "user_type": "external",
-        "tenant_uid": tenant,
+        "tenant_uids": [tenant],
         "email": email,
         "display_name": "A",
         "status": status,
@@ -145,7 +145,7 @@ def test_invite_records_an_invited_user_through_the_user_service_then_emails(env
     assert response.status_code == 201
     body = response.json()
     assert body["status"] == "invited"
-    assert body["tenant_id"] == TENANT
+    assert body["tenant_ids"] == [TENANT]
     assert env.users.creates() == [
         {
             "user_type": "external",
@@ -235,7 +235,7 @@ def test_a_resend_to_an_invited_user_keeps_what_it_has_even_if_the_request_diffe
     response = env.invite(tenant_id=str(uuid.uuid4()), is_primary=True)
 
     assert response.status_code == 201
-    assert response.json()["tenant_id"] == TENANT
+    assert response.json()["tenant_ids"] == [TENANT]
     assert env.users.creates() == []
 
 

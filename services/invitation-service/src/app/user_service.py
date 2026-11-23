@@ -39,7 +39,7 @@ class UserRecord(BaseModel):
 
     uid: uuid.UUID
     email: str
-    tenant_uid: uuid.UUID
+    tenant_uids: list[uuid.UUID]
     status: str
     created_at: datetime
     addon_info: AddonRecord | None = None

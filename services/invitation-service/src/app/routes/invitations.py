@@ -160,10 +160,10 @@ async def _record_invited(
             )
             raise HTTPException(status.HTTP_409_CONFLICT, "This email already has an account")
         log.info("invitation_resend_requested", user_uid=str(existing.uid))
-        # A re-send keeps the tenant and is_primary the user already has. Say so if the request
+        # A re-send keeps the tenants and is_primary the user already has. Say so if the request
         # asked for something else (the tenant can be compared only when sent as a uid).
         ignored = []
-        if body.tenant_id is not None and body.tenant_id != existing.tenant_uid:
+        if body.tenant_id is not None and body.tenant_id not in existing.tenant_uids:
             ignored.append("tenant")
         if "is_primary" in body.model_fields_set and body.is_primary != existing.is_primary:
             ignored.append("is_primary")
@@ -183,7 +183,7 @@ async def _record_invited(
         log.info(
             "invited_user_recorded",
             user_uid=str(created.uid),
-            tenant_uid=str(created.tenant_uid),
+            tenant_uids=[str(t) for t in created.tenant_uids],
             is_primary=body.is_primary,
         )
         return created
@@ -297,7 +297,7 @@ async def create_invitation(body: InvitationCreate, request: Request) -> UserRec
     log.info(
         "invitation_sent",
         user_uid=str(user.uid),
-        tenant_uid=str(user.tenant_uid),
+        tenant_uids=[str(t) for t in user.tenant_uids],
         okta_user_id=okta_user_id,
         okta_resend=resend,
         duration_ms=round((time.monotonic() - started) * 1000, 1),

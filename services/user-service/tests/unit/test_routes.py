@@ -6,6 +6,7 @@ import uuid
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -14,6 +15,7 @@ from fastapi.testclient import TestClient
 from app.config import Settings
 from app.deps import get_repository
 from app.main import create_app
+from app.repository import LastTenantError
 from app.schemas import UserCreate
 
 NOW = datetime(2026, 1, 1, tzinfo=UTC)
@@ -23,7 +25,6 @@ NOW = datetime(2026, 1, 1, tzinfo=UTC)
 class FakeUser:
     uid: uuid.UUID
     user_type: str
-    tenant_uid: uuid.UUID
     email: str
     display_name: str
     status: str = "active"
@@ -33,6 +34,7 @@ class FakeUser:
     created_by: uuid.UUID | None = None
     updated_by: uuid.UUID | None = None
     addon_info: Any = None
+    tenant_links: list[Any] = field(default_factory=list)
 
 
 @dataclass
@@ -43,9 +45,8 @@ class FakeRepository:
     async def create(self, data: UserCreate, actor: uuid.UUID | None) -> FakeUser:
         assert data.tenant_uid is not None
         self.last_actor = actor
-        user = FakeUser(
-            uuid.uuid4(), data.user_type, data.tenant_uid, data.email, data.display_name
-        )
+        user = FakeUser(uuid.uuid4(), data.user_type, data.email, data.display_name)
+        user.tenant_links = [SimpleNamespace(tenant_uid=data.tenant_uid, created_at=NOW)]
         user.created_by = actor
         self.users[user.uid] = user
         return user
@@ -66,6 +67,27 @@ class FakeRepository:
         self, uid: uuid.UUID, status: str, actor: uuid.UUID | None
     ) -> FakeUser | None:
         return await self.update(uid, {"status": status}, actor)
+
+    async def add_tenant(
+        self, uid: uuid.UUID, tenant_uid: uuid.UUID, actor: uuid.UUID | None
+    ) -> FakeUser | None:
+        user = self.users.get(uid)
+        if user is not None:
+            self.last_actor = actor
+            user.tenant_links.append(SimpleNamespace(tenant_uid=tenant_uid, created_at=NOW))
+        return user
+
+    async def remove_tenant(self, uid: uuid.UUID, tenant_uid: uuid.UUID) -> bool:
+        user = self.users.get(uid)
+        if user is None:
+            return False
+        remaining = [link for link in user.tenant_links if link.tenant_uid != tenant_uid]
+        if len(remaining) == len(user.tenant_links):
+            return False
+        if not remaining:
+            raise LastTenantError
+        user.tenant_links = remaining
+        return True
 
 
 @pytest.fixture
@@ -147,3 +169,64 @@ def test_delete_unknown_uid_is_404(client: TestClient) -> None:
 
 def test_enable_unknown_uid_is_404(client: TestClient) -> None:
     assert client.post(f"/users/{uuid.uuid4()}/enable").status_code == 404
+
+
+def test_post_returns_the_first_tenant_as_tenant_uids(client: TestClient) -> None:
+    tenant = uuid.uuid4()
+    body = {
+        "user_type": "external",
+        "tenant_uid": str(tenant),
+        "email": "a@x.com",
+        "display_name": "A",
+    }
+    assert client.post("/users", json=body).json()["tenant_uids"] == [str(tenant)]
+
+
+def test_response_has_tenant_uids_and_no_tenant_uid_or_links(client: TestClient) -> None:
+    body = client.post("/users", json=BODY).json()
+    assert "tenant_uids" in body
+    assert "tenant_uid" not in body
+    assert "tenant_links" not in body
+
+
+def test_add_tenant_returns_both_tenants_and_passes_the_actor(
+    client: TestClient, repo: FakeRepository
+) -> None:
+    user = client.post("/users", json=BODY).json()
+    other, actor = uuid.uuid4(), uuid.uuid4()
+    response = client.post(
+        f"/users/{user['uid']}/tenants",
+        json={"tenant_uid": str(other)},
+        headers={"X-Actor-Uid": str(actor)},
+    )
+    assert response.status_code == 200
+    assert response.json()["tenant_uids"][-1] == str(other)
+    assert len(response.json()["tenant_uids"]) == 2
+    assert repo.last_actor == actor
+
+
+def test_add_tenant_unknown_user_is_404(client: TestClient) -> None:
+    response = client.post(f"/users/{uuid.uuid4()}/tenants", json={"tenant_uid": str(uuid.uuid4())})
+    assert response.status_code == 404
+
+
+@pytest.mark.parametrize("body", [{}, {"tenant_uid": "nope"}, {"tenant_uid": None}])
+def test_add_tenant_bad_body_is_422(client: TestClient, body: dict[str, Any]) -> None:
+    assert client.post(f"/users/{uuid.uuid4()}/tenants", json=body).status_code == 422
+
+
+def test_remove_tenant_is_204_and_the_last_one_is_409(client: TestClient) -> None:
+    user = client.post("/users", json=BODY).json()
+    first = user["tenant_uids"][0]
+    other = str(uuid.uuid4())
+    client.post(f"/users/{user['uid']}/tenants", json={"tenant_uid": other})
+    assert client.delete(f"/users/{user['uid']}/tenants/{other}").status_code == 204
+    last = client.delete(f"/users/{user['uid']}/tenants/{first}")
+    assert last.status_code == 409
+    assert last.json()["code"] == "last_tenant"
+
+
+def test_remove_tenant_unknown_user_or_membership_is_404(client: TestClient) -> None:
+    assert client.delete(f"/users/{uuid.uuid4()}/tenants/{uuid.uuid4()}").status_code == 404
+    user = client.post("/users", json=BODY).json()
+    assert client.delete(f"/users/{user['uid']}/tenants/{uuid.uuid4()}").status_code == 404

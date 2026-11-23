@@ -24,7 +24,8 @@ async def test_create_internal_defaults_to_mckesson_tenant(client: httpx.AsyncCl
     response = await client.post("/users", json=internal())
     assert response.status_code == 201
     body = response.json()
-    assert body["tenant_uid"] == INTERNAL
+    assert body["tenant_uids"] == [INTERNAL]
+    assert "tenant_uid" not in body
     assert body["status"] == "active"
     assert body["addon_info"] is None
 

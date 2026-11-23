@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import logging
 import uuid
 
 from mckesson_db.constants import SyncState, UserStatus, UserType
-from mckesson_db.models import Tenant, User, UserAddonInfo
-from sqlalchemy import Select, func, select
+from mckesson_db.models import Tenant, User, UserAddonInfo, UserTenant
+from sqlalchemy import ColumnElement, Select, delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -15,6 +16,12 @@ from app.schemas import UserCreate
 
 MUTABLE_FIELDS = frozenset({"display_name", "email", "status"})
 OKTA_FIELDS = frozenset({"okta_user_id", "okta_status", "okta_created_at"})
+
+log = logging.getLogger("user_service")
+
+
+class LastTenantError(Exception):
+    """A user must keep at least one tenant."""
 
 
 class UserRepository:
@@ -38,13 +45,14 @@ class UserRepository:
         tenant_uid = await self._tenant_uid(data)
         user = User(
             user_type=data.user_type,
-            tenant_uid=tenant_uid,
             email=data.email,
             display_name=data.display_name,
             **({"status": data.status} if data.status is not None else {}),
             created_by=actor,
             updated_by=actor,
         )
+        # The first tenant, written in the same transaction as the user.
+        user.tenant_links = [UserTenant(tenant_uid=tenant_uid, created_by=actor, updated_by=actor)]
         if data.user_type is UserType.EXTERNAL:
             # The Okta account is created later by the provisioning job; this row says "not yet".
             user.addon_info = UserAddonInfo(
@@ -108,6 +116,52 @@ class UserRepository:
             return user  # already there: no write, no audit noise
         return await self._apply(user, {"status": status}, actor)
 
+    async def add_tenant(
+        self, uid: uuid.UUID, tenant_uid: uuid.UUID, actor: uuid.UUID | None
+    ) -> User | None:
+        """Make the user a member of another tenant; `None` if the user does not exist.
+
+        A tenant that does not exist or has the wrong type, and a membership that already exists,
+        are rejected by the database (IntegrityError).
+        """
+        if await self.get(uid) is None:
+            return None
+        self._session.add(
+            UserTenant(user_uid=uid, tenant_uid=tenant_uid, created_by=actor, updated_by=actor)
+        )
+        await self._session.flush()
+        log.info("tenant_added user_uid=%s tenant_uid=%s", uid, tenant_uid)
+        return await self._commit_and_load(uid)
+
+    async def remove_tenant(self, uid: uuid.UUID, tenant_uid: uuid.UUID) -> bool:
+        """Remove one membership; `False` if the user or the membership does not exist.
+
+        Raises `LastTenantError` for the user's only tenant. The user row is locked first so two
+        concurrent removals cannot both pass the count and leave the user with none.
+        """
+        locked = await self._session.scalar(
+            select(User.uid).where(User.uid == uid).with_for_update()
+        )
+        if locked is None:
+            return False
+        tenants = list(
+            await self._session.scalars(
+                select(UserTenant.tenant_uid).where(UserTenant.user_uid == uid)
+            )
+        )
+        if tenant_uid not in tenants:
+            return False
+        if len(tenants) == 1:
+            raise LastTenantError
+        await self._session.execute(
+            delete(UserTenant).where(
+                UserTenant.user_uid == uid, UserTenant.tenant_uid == tenant_uid
+            )
+        )
+        await self._session.commit()
+        log.info("tenant_removed user_uid=%s tenant_uid=%s", uid, tenant_uid)
+        return True
+
     async def _apply(self, user: User, changes: dict[str, object], actor: uuid.UUID | None) -> User:
         for field, value in changes.items():
             setattr(user, field, value)
@@ -132,9 +186,11 @@ class UserRepository:
         limit: int,
         offset: int,
     ) -> tuple[list[User], int]:
-        conditions = []
+        conditions: list[ColumnElement[bool]] = []
         if tenant_uid is not None:
-            conditions.append(User.tenant_uid == tenant_uid)
+            conditions.append(
+                User.uid.in_(select(UserTenant.user_uid).where(UserTenant.tenant_uid == tenant_uid))
+            )
         if user_type is not None:
             conditions.append(User.user_type == user_type)
         if status is not None:
@@ -157,7 +213,7 @@ class UserRepository:
     def _select() -> Select[User]:
         return (
             select(User)
-            .options(selectinload(User.addon_info))
+            .options(selectinload(User.addon_info), selectinload(User.tenant_links))
             .execution_options(populate_existing=True)
         )
 

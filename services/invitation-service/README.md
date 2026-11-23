@@ -18,7 +18,7 @@ Inviting an address that is already `invited` sends the email again and keeps th
 
 | Status | Meaning                                                                                                        |
 | ------ | -------------------------------------------------------------------------------------------------------------- |
-| 201    | Invitation sent. Body: `{ uid, email, tenant_id, status: "invited", created_at }`                              |
+| 201    | Invitation sent. Body: `{ uid, email, tenant_ids, status: "invited", created_at }`                              |
 | 401    | `X-API-Key` is missing or wrong (`INTERNAL_API_KEY` is required unless `ENVIRONMENT` is local/development/dev) |
 | 409    | The person already has an account, or the address belongs to an Okta user in another state                     |
 | 422    | Invalid email; neither or both of `tenant_id` / `tenant_code`; or the tenant is not a customer tenant          |

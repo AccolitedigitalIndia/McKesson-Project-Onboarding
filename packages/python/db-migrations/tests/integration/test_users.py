@@ -137,7 +137,7 @@ async def test_one_external_user_per_email_ignoring_case(conn: AsyncConnection) 
     await new_user(conn, "external", tenant, "Dr.Patel@example.com")
     await must_fail(
         conn,
-        'INSERT INTO onboard."user" (user_type, tenant_uid, email, display_name) '
-        f"VALUES ('external', '{tenant}', 'dr.patel@EXAMPLE.com', 'Dup')",
+        'INSERT INTO onboard."user" (user_type, email, display_name) '
+        "VALUES ('external', 'dr.patel@EXAMPLE.com', 'Dup')",
         "user_external_email_idx",
     )

@@ -20,7 +20,7 @@ async def test_create_external_by_tenant_code_resolves_the_tenant(
     tenant = await new_tenant("ACME_CODE")
     response = await client.post("/users", json=external(tenant_code="ACME_CODE"))
     assert response.status_code == 201
-    assert response.json()["tenant_uid"] == tenant
+    assert response.json()["tenant_uids"] == [tenant]
 
 
 async def test_unknown_tenant_code_is_422(client: httpx.AsyncClient) -> None:

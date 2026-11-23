@@ -15,12 +15,19 @@ using the shared `mckesson_db` models. A BFF calls it; never a browser. It runs 
 | PATCH  | `/users/{uid}/okta`   | record `okta_user_id`, `okta_status`, `okta_created_at` (external users; 404 otherwise)            |
 | DELETE | `/users/{uid}`        | soft delete (`status = 'disabled'`), idempotent, 204                                               |
 | POST   | `/users/{uid}/enable` | back to `active`                                                                                   |
+| POST   | `/users/{uid}/tenants` | body `{"tenant_uid"}`: add a tenant (200, the user); 409 `already_member`                         |
+| DELETE | `/users/{uid}/tenants/{tenant_uid}` | remove a tenant (204); 409 `last_tenant` for the user's only one              |
 | GET    | `/health`             | liveness                                                                                           |
 | GET    | `/ready`              | readiness: 200 when the database answers, 503 otherwise                                            |
 
-- **Create:** internal users default `tenant_uid` to the McKesson tenant; external users need a
-  tenant, by `tenant_uid` **or** `tenant_code` (exactly one; an unknown code is 422
-  `tenant_not_found`). `is_primary` (default `false`, external only) is stored on `user_addon_info`.
+- **Tenants:** a user belongs to one or more tenants (`onboard.user_tenant`). Responses carry
+  `tenant_uids` (oldest membership first), not `tenant_uid`. A tenant of the other type than the
+  user (internal vs external) is 422 `tenant_mismatch`. The service keeps every user at >= 1 tenant;
+  the database does not require it.
+- **Create:** the user's first tenant is `tenant_uid`. Internal users default it to the McKesson
+  tenant; external users need a tenant, by `tenant_uid` **or** `tenant_code` (exactly one; an
+  unknown code is 422 `tenant_not_found`). `is_primary` (default `false`, external only) is stored
+  on `user_addon_info`.
   An external user also gets a `user_addon_info` row with `sync_state = 'pending'`. `status` is
   optional: `invited` (external users only; the invitation-service sets it when it sends the Okta
   email) or `active` (the default); `disabled` is not a starting state.
