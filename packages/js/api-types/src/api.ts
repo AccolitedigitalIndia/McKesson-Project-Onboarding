@@ -26,6 +26,41 @@ export const API_PATHS = {
   authCallback: "/auth/callback",
   authLogout: "/auth/logout",
   authMe: "/auth/me",
+  // Session timeout (1.9a/1.9b): reading the status is not activity; extend is.
+  authSession: "/auth/session",
+  authSessionExtend: "/auth/session/extend",
+  // Staff app: which access screen applies (1.6 / 1.7 / Command Center).
+  staffAccess: "/api/access",
+  staffAdminSettings: "/api/admin/settings",
+  // Customer sign-in screens (email -> password -> emailed code). The BFF
+  // drives the identity provider and enforces the order.
+  signinState: "/auth/signin/state",
+  signinIdentify: "/auth/signin/identify",
+  signinPassword: "/auth/signin/password",
+  signinCode: "/auth/signin/code",
+  signinResend: "/auth/signin/code/resend",
+  signinCancel: "/auth/signin/cancel",
+  signinMethod: "/auth/signin/method",
+  signinPasskeyOptions: "/auth/signin/passkey/options",
+  signinPasskey: "/auth/signin/passkey",
+  signinResendInvitation: "/auth/signin/resend-invitation",
+  // Invitation and activation (2.x)
+  activationStart: "/auth/activation/start",
+  activationVerify: "/auth/activation/verify",
+  activationResend: "/auth/activation/verify/resend",
+  activationMethod: "/auth/activation/method",
+  activationBack: "/auth/activation/back",
+  activationPasskey: "/auth/activation/passkey",
+  activationPassword: "/auth/activation/password",
+  activationMfa: "/auth/activation/mfa",
+  activationMfaResend: "/auth/activation/mfa/resend",
+  activationRequestInvitation: "/auth/activation/request-invitation",
+  activationResendInvitation: "/auth/activation/resend-invitation",
+  // Password recovery (3.6 to 3.10)
+  recoveryStart: "/auth/recovery/start",
+  recoveryResend: "/auth/recovery/resend",
+  recoveryToken: "/auth/recovery/token",
+  recoveryPassword: "/auth/recovery/password",
 } as const;
 
 export type ApiPath = (typeof API_PATHS)[keyof typeof API_PATHS];

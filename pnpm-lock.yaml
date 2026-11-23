@@ -103,6 +103,9 @@ importers:
       '@lasso/auth':
         specifier: workspace:*
         version: link:../../packages/js/auth
+      '@tanstack/react-query':
+        specifier: ^5.67.0
+        version: 5.99.0(react@19.2.5)
       '@tanstack/react-router':
         specifier: ^1.114.0
         version: 1.168.21(react-dom@19.2.5(react@19.2.5))(react@19.2.5)

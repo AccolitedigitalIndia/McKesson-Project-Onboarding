@@ -10,6 +10,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import re
 import time
 from collections.abc import Callable
 from typing import Any
@@ -268,20 +269,31 @@ def test_code_exchange_sends_secret_and_matching_pkce_verifier(
     assert base64.urlsafe_b64encode(digest).rstrip(b"=").decode() == query["code_challenge"]
 
 
+def assert_failure_redirect(resp: Any) -> None:
+    """Login failures land on the sign-in failure screen with a support reference."""
+    assert resp.status_code == 302
+    location = resp.headers["location"]
+    assert location.startswith(f"{WEB_ORIGIN}/login/error?ref=")
+    assert re.fullmatch(r"MCK-AUTH-\d{5}", location.split("ref=", 1)[1])
+    assert "set-cookie" not in resp.headers or "bff_internal_session=" not in resp.headers.get(
+        "set-cookie", ""
+    )
+
+
 def test_callback_with_unknown_state_is_rejected(client: TestClient) -> None:
     resp = client.get("/auth/callback", params={"code": "abc", "state": "nope"})
-    assert resp.status_code == 400
+    assert_failure_redirect(resp)
 
 
 def test_callback_cannot_be_replayed(client: TestClient, okta: FakeOkta) -> None:
     query = sign_in(client, okta)
     again = client.get("/auth/callback", params={"code": "abc", "state": query["state"]})
-    assert again.status_code == 400
+    assert_failure_redirect(again)
 
 
 def test_callback_without_code_or_with_idp_error(client: TestClient) -> None:
-    assert client.get("/auth/callback", params={"state": "x"}).status_code == 400
-    assert client.get("/auth/callback", params={"error": "access_denied"}).status_code == 400
+    assert_failure_redirect(client.get("/auth/callback", params={"state": "x"}))
+    assert_failure_redirect(client.get("/auth/callback", params={"error": "access_denied"}))
 
 
 @pytest.mark.parametrize(
@@ -300,7 +312,7 @@ def test_bad_id_token_is_rejected(
     query = start_login(client, okta)
     okta.id_claims = claims
     resp = client.get("/auth/callback", params={"code": "abc", "state": query["state"]})
-    assert resp.status_code == 401
+    assert_failure_redirect(resp)
     assert client.get("/auth/me").status_code == 401
 
 
@@ -308,7 +320,7 @@ def test_token_endpoint_failure_is_rejected(client: TestClient, okta: FakeOkta) 
     query = start_login(client, okta)
     okta.token_status = 400
     resp = client.get("/auth/callback", params={"code": "abc", "state": query["state"]})
-    assert resp.status_code == 401
+    assert_failure_redirect(resp)
 
 
 def test_me_requires_a_session(client: TestClient) -> None:

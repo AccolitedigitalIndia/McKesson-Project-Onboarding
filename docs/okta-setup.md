@@ -1,0 +1,279 @@
+# Okta setup for McKesson OnBoard sign-in
+
+Author: Mehzabeen Malik
+
+Status: **Phase 1** (customer sign-in order), **Phase 2** (staff federation, routing,
+authorization, session timeout) and **Phase 3** (invitation and activation, passkeys,
+password recovery, legal pages). Nothing in this document has been applied
+to any Okta tenant: every change below is a request for an Okta administrator (see
+[change-requests/okta-cr-001-customer-signin.md](change-requests/okta-cr-001-customer-signin.md)).
+
+Values marked **TBC** are not known yet. They live in configuration (environment
+variables), never in code.
+
+## 1. Orgs
+
+| Org                         | Who            | How they sign in                                                                                            |
+| --------------------------- | -------------- | ----------------------------------------------------------------------------------------------------------- |
+| Customer org (TBC: domain)  | Customer users | The app's own screens: email → password → emailed 6-digit code                                              |
+| Workforce org (TBC: domain) | McKesson staff | Federated to McKesson's corporate identity provider. Staff never see our password or code screens (Phase 2) |
+
+Local development uses an Okta Integrator (developer) org, configured in the
+git-ignored `.env` files. It is a single org, so it cannot model the two-org split,
+and the Interaction Code grant is not assumed to be enabled on it. Until it is, local
+development uses the **mock gateway** (`SIGNIN_GATEWAY=mock`), which makes no Okta calls.
+
+## 2. Customer sign-in: the required order
+
+Every customer sign-in must be **email, then password, then an emailed code**:
+
+1. Email (identifier first).
+2. Password, always the first factor.
+3. Email authenticator code (6 digits), the only second factor.
+
+Two layers enforce this:
+
+- **Okta authentication policy** (the real control, Section 3). Without it Okta may
+  offer the email code first, which is the defect reported in the audit
+  ([audit.md](audit.md), section B).
+- **bff-customer** (`apps/bff-customer/src/app/signin/router.py`). The server only
+  accepts a code after the password was verified in the same attempt, and only accepts
+  a password after an email. Tests: `apps/bff-customer/tests/integration/test_signin_flow.py`.
+
+## 3. Customer org configuration (requested)
+
+### 3.1 Authenticators
+
+| Authenticator                                     | Setting                                                                                                       |
+| ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| Password                                          | Enabled. Used for **authentication**.                                                                         |
+| Email                                             | Enabled. Used for **authentication and recovery**. Code length 6. Code lifetime TBC (Okta default 5 minutes). |
+| Okta Verify, Phone/SMS, Security question, others | Not used for sign-in in this app's policy. Passkeys (WebAuthn) are added in Phase 3.                          |
+
+### 3.2 Authentication policy for the OnBoard customer app
+
+Create a dedicated app sign-in policy and assign only the OnBoard customer app to it.
+
+| Rule                          | Value                                                                                                     |
+| ----------------------------- | --------------------------------------------------------------------------------------------------------- |
+| User must authenticate with   | **Password + Another factor**                                                                             |
+| Possession factor constraints | none                                                                                                      |
+| Additional factor types       | **Email only**                                                                                            |
+| Authentication methods        | Password first. Do **not** allow "Email" as a first factor, and do not allow any password-optional method |
+| Re-authentication frequency   | Every sign-in (TBC with McKesson Identity & Security)                                                     |
+
+In the global session policy, make sure Email is **not** permitted as a primary
+(first) factor for users who reach this app.
+
+### 3.3 User enumeration
+
+The app supports both behaviours through `SIGNIN_ENUMERATION_MODE`:
+
+- `explicit` (current default, per the designs): an unknown email shows screen 0.2
+  "We couldn't find your account".
+- `generic`: an unknown email still gets the password screen and then the
+  wrong-password message, so the screens never reveal whether an account exists.
+  A **locked** account also shows the wrong-password message in this mode, since
+  showing 3.5 would prove the account exists. Okta's lockout still protects it.
+
+**McKesson Identity & Security owns this decision (TBC).** In Okta, the matching
+setting is _Security → General → User enumeration prevention_. With it on, Okta
+itself will not report unknown users, so use `generic` mode to match.
+
+### 3.4 Lockout
+
+Account lockout is Okta's password policy (TBC: threshold and duration). The app shows
+screen 3.5 whenever Okta reports a locked account. The mock gateway simulates
+lockout after `MOCK_SIGNIN_LOCKOUT_THRESHOLD` wrong passwords (default 5).
+
+### 3.5 App integration (for the custom screens)
+
+| Setting                                 | Value                                                                             |
+| --------------------------------------- | --------------------------------------------------------------------------------- |
+| Application type                        | Web (confidential client), the same app bff-customer already uses                 |
+| Grant types                             | Authorization Code (existing) **+ Interaction Code** (new)                        |
+| Sign-in redirect URI                    | `<web origin>/auth/callback` (existing)                                           |
+| Authorization server access policy rule | Allow the **Interaction Code** grant for this client                              |
+| Org setting                             | _Settings → Account → Embedded widget sign-in support → Interaction Code_ enabled |
+
+## 4. Backend work that remains (placeholders)
+
+`apps/bff-customer/src/app/signin/okta_idx_gateway.py` is a **placeholder**. Its
+docstring gives the IDX call sequence: interact, introspect, identify, challenge/answer
+for the password, select Email, challenge/answer for the code, then token exchange with
+`grant_type=interaction_code`. It also notes that ID tokens are verified with
+`auth_core.oidc.verify_oidc_token`. Until it is written, `SIGNIN_GATEWAY=okta` leaves
+`/auth/signin/*` answering 503, so the screens show the 3.14 failure page. The Okta-hosted redirect
+login (`/auth/login`) is unaffected.
+
+### Known limits (for the backend team)
+
+- Rate limits are per client IP. There is no per-account throttle in the BFF, so
+  distributed guessing relies on Okta's lockout policy, which is the real control.
+- Transactions and sessions are in memory: they are lost on restart and are not shared
+  across replicas. Swap them for a shared store before running more than one instance.
+
+## 5. Staff (workforce org), Phase 2
+
+Staff never use the customer password and code screens.
+
+1. On the shared email screen (0.1, in the customer app), an address on a
+   `STAFF_EMAIL_DOMAINS` domain shows 1.1 "Taking you to McKesson sign-in…".
+2. The browser goes to the staff app's `/auth/login?login_hint=<email>` (bff-internal).
+3. bff-internal starts the Okta authorization code flow (PKCE, state, nonce)
+   against the **workforce org**, forwarding `login_hint`.
+4. An Okta **IdP routing rule** sends the user to McKesson's corporate identity
+   provider. McKesson's password and MFA apply there.
+5. Okta returns to `/auth/callback`. bff-internal creates the session and lands on 1.4
+   "Setting up your workspace…", then the Command Center (1.5), 1.6 or 1.7.
+6. Any callback failure (IdP error, bad state, token or ID-token problem) lands on
+   1.10 with a support reference. The reason is logged against that reference; the
+   browser never sees it.
+
+### 5.1 Workforce org configuration (requested, see OKTA-CR-002)
+
+| Setting            | Value                                                                                        |
+| ------------------ | -------------------------------------------------------------------------------------------- |
+| Identity provider  | McKesson corporate IdP (SAML or OIDC; TBC)                                                   |
+| IdP routing rule   | Users whose login matches the McKesson domains → McKesson IdP                                |
+| App integration    | Existing staff Web app (bff-internal), Authorization Code + PKCE                             |
+| Groups claim       | ID token includes `groups` (filter: the OnBoard groups below)                                |
+| Groups (TBC names) | `OnBoard-Users` (app access), `OnBoard-Admins` (admin), `OnBoard-Specialists` (specialist)   |
+| App sign-on policy | Defer to the IdP's MFA. Do not add an Okta second factor (decision: staff MFA is McKesson's) |
+
+### 5.2 Authorization layers (bff-internal)
+
+| Layer      | Rule                                                                   | Screen         |
+| ---------- | ---------------------------------------------------------------------- | -------------- |
+| App access | In one of `STAFF_ACCESS_GROUPS`. None configured means nobody gets in. | 1.6            |
+| Role       | One of the user's groups maps to a role in `STAFF_ROLE_GROUPS`         | 1.7            |
+| Page / API | The route requires a role, e.g. Admin settings requires `admin`        | 1.8 (HTTP 403) |
+
+Account type and roles are read from the `groups` claim today. If McKesson decides on a
+profile attribute instead, deliver it as a claim and change the configuration. The code
+does not need to change.
+
+## 6. Session timeout (both apps), Phase 2
+
+- Server-side idle timeout `SESSION_IDLE_SECONDS` (default 1800) and absolute timeout
+  `SESSION_ABSOLUTE_SECONDS` (default 28800).
+- `GET /auth/session` returns the seconds left and does **not** count as activity.
+  `POST /auth/session/extend` (same-origin) does count.
+- While the user is active, the web app extends the session at most once a minute.
+- `SESSION_WARNING_SECONDS` (default 300) before the idle timeout, the 1.9a warning
+  shows a countdown. Activity alone no longer extends the session; the user must choose
+  "Stay signed in".
+- At zero the session is ended and the user lands on 1.9b "You've been signed out"
+  (in the customer app, for both apps).
+
+## 7. Customer activation, passkeys and recovery (Phase 3)
+
+All of these run through the app's own screens. The app drives Okta through the
+IDX placeholder (`okta_idx_gateway.py`, see its docstring for the calls); locally,
+the mock gateway stands in. Requested Okta changes are in
+[OKTA-CR-003](change-requests/okta-cr-003-activation-passkeys-recovery.md).
+
+### 7.1 Invitation and activation (2.x)
+
+1. An Okta admin (or McKesson's provisioning) creates the user as **staged/pending**.
+   Okta then sends the **User Activation** email ([template](okta-email-templates/user-activation.html)),
+   whose link opens `<customer app>/activate?token=…`.
+2. The app strips the token from the address bar and sends it once to
+   `POST /auth/activation/start`.
+3. The steps run in a fixed order, enforced by the server:
+   - Verify the email with a 6-digit code (3 attempts; after that the link is
+     disabled, 2.4).
+   - Choose a method (2.6).
+   - **Passkey** path: create a passkey (2.7). A passkey is phishing-resistant MFA
+     on its own, so there is no extra email step.
+   - **Password** path: create a password (2.8), then enroll the Email authenticator
+     as the second step (2.9).
+4. Activation ends signed in (2.11).
+5. An expired or used link shows 2.5. An invitation for someone who already has a
+   McKesson account shows 2.2b.
+6. Signing in before activating shows 3.16 with "Resend my invitation". In generic
+   enumeration mode, a not-yet-activated account looks like a wrong password instead.
+
+### 7.2 Passkeys (WebAuthn)
+
+- The customer org needs the **FIDO2 (WebAuthn)** authenticator enabled. The
+  relying-party ID is the customer app's domain (`WEBAUTHN_RP_ID`, TBC).
+- The app sign-in policy allows **WebAuthn alone** as an alternative to Password +
+  Email. A passkey replaces both factors.
+- Accounts with a passkey start on 3.3, which offers "Use my password instead".
+  The password screen (3.1) offers "Use a passkey instead".
+- "I can't use my sign-in method" (3.11/3.12) is not in scope yet.
+
+### 7.3 Password recovery (3.6 to 3.10)
+
+- Every request to `POST /auth/recovery/start` gets the same answer (3.7), whether
+  or not the account exists.
+- Okta sends the **Forgot Password** email ([template](okta-email-templates/forgot-password.html))
+  with a link to `<customer app>/reset-password?token=…`.
+- The token is exchanged once for a server-side attempt. A used or expired link shows
+  3.9.
+- A successful reset unlocks the account (3.5 "Reset your password" leads here).
+- Accounts that are not activated cannot reset (3.16 says so).
+
+### 7.4 Password policy
+
+The screens show, and the mock enforces, the rules from the wireframes: **at least 10
+characters, one uppercase letter, one number, one special character**. The Okta
+password policy for the customer org must match (TBC: history, age and lockout settings).
+
+### 7.5 Legal links
+
+Privacy Notice, Terms of Use and Do Not Sell My Information link to McKesson's own
+pages and open in a new tab. They replace the in-app pages in wireframes 4.1 to 4.4.
+Each URL can be overridden per environment (`VITE_PRIVACY_NOTICE_URL`,
+`VITE_TERMS_OF_USE_URL`, `VITE_DO_NOT_SELL_URL`):
+
+- Privacy Notice: https://www.mckesson.com/utility/privacy-notice/
+- Terms of Use: https://www.mckesson.com/utility/terms-of-use/
+- Do Not Sell My Information: McKesson's OneTrust privacy request form
+
+### 7.6 Abuse protections (Phase 3 review)
+
+- Invitation and reset emails have a per-recipient cooldown, so one inbox cannot be
+  flooded. Skipped sends are silent and the answer stays the same.
+- Three wrong email codes at activation disable the invitation link (the gateway
+  revokes it). Reopening the link does not give more guesses.
+- Passkey sign-in allows 3 attempts per sign-in, and each challenge is single use.
+  Failures count toward the account lockout.
+- A password reset ends the user's existing sessions. A new reset link replaces any
+  earlier ones.
+- In generic enumeration mode, everyone starts on the password step and is offered a
+  passkey, so the screens never show which accounts have one.
+- The mock gateway, and the links it shows on screen, only run in local development
+  with a localhost web origin.
+
+## 8. Configuration reference
+
+bff-customer (`apps/bff-customer/.env.example`):
+
+| Variable                                   | Default            | Notes                                                              |
+| ------------------------------------------ | ------------------ | ------------------------------------------------------------------ |
+| `SIGNIN_GATEWAY`                           | `okta`             | `mock` is refused outside local/development                        |
+| `WEB_ORIGIN`                               | —                  | Required with `mock`; the CSRF origin                              |
+| `MOCK_SIGNIN_PASSWORD`, `MOCK_SIGNIN_CODE` | —                  | Test-only values for the mock gateway                              |
+| `MOCK_SIGNIN_LOCKOUT_THRESHOLD`            | 5                  | Mock only                                                          |
+| `SIGNIN_ENUMERATION_MODE`                  | `explicit`         | TBC by McKesson Identity & Security                                |
+| `SIGNIN_TRANSACTION_TTL_SECONDS`           | 600                | One attempt, email to code                                         |
+| `SIGNIN_MAX_CODE_ATTEMPTS`                 | 3                  | Designs: "Attempt 2 of 3"                                          |
+| `SIGNIN_RESEND_COOLDOWN_SECONDS`           | 30                 |                                                                    |
+| `SIGNIN_REFERENCE_PREFIX`                  | `MCK-AUTH`         | Support reference on 3.14                                          |
+| `SIGNIN_AUDIT_HMAC_KEY`                    | random per process | Key for email fingerprints in the audit log; set outside local dev |
+
+Phase 2 additions:
+
+| App          | Variable                                                                | Notes                                                                  |
+| ------------ | ----------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| bff-customer | `STAFF_EMAIL_DOMAINS`, `STAFF_SIGNIN_URL`                               | Staff domain discovery; off unless both are set (TBC domains)          |
+| bff-internal | `STAFF_ACCESS_GROUPS`, `STAFF_ROLE_GROUPS`                              | Authorization (TBC group names)                                        |
+| bff-internal | `LOGIN_FAILURE_URL`                                                     | 1.10 lives in the customer app: `<customer app>/login/error?who=staff` |
+| both BFFs    | `SESSION_WARNING_SECONDS`                                               | 1.9a lead time (default 300)                                           |
+| bff-internal | `SIGNIN_GATEWAY=mock`, `CUSTOMER_SIGNIN_URL`                            | LOCAL DEV ONLY mock McKesson sign-in                                   |
+| web-internal | `VITE_CUSTOMER_APP_URL`, `VITE_IT_SUPPORT_URL`, `VITE_REQUEST_ROLE_URL` | Links (TBC; contact links default to mckesson.com/contact-us)          |
+
+web-customer (`apps/web-customer/.env.example`): `VITE_AUTH_PROVIDER=bff` turns on
+the screens. The `VITE_*_URL` link targets are TBC; unset links render as plain text.

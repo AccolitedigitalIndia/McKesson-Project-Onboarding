@@ -91,6 +91,16 @@
   --color-border: #d0d6de; /* Grayscale/Border */
   --color-border-light: #b6e2fa; /* Corporate Primary/Light Blue — card/section borders */
 
+  /* Sign-in screens (Figma "Direction 1 - Desktop", node 418:1712) */
+  --color-signin-bg: #e8f4fa; /* Blue/Blue · 10 — page background */
+  --color-signin-input: #eff2f4; /* Gray/Off-white · 10 — filled input */
+  --color-signin-cta: #b6e2fa; /* Blue/Light Blue · 40 — primary pill button */
+  --color-signin-cta-hover: #8fd0f5; /* derived — one step darker for hover */
+  --color-text-legal: #4e4e4e; /* Gray/Light Gray · 100 — legal line */
+  --color-slate-80: #365d7d; /* Navy/Navy · 80 — card intro text (429:1790) */
+  --color-error-red: #da291c; /* Red/Error Red · 100 — field error state (431:1973) */
+  --color-gray-80: #59595a; /* Gray/Gray · 80 — outlined field border (431:2128) */
+
   /* Text hierarchy */
   --color-text-primary: #333333; /* Grayscale/Black */
   --color-text-secondary: #4a5565; /* dark slate-gray — labels, helper text */

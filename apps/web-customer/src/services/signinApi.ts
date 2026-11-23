@@ -1,0 +1,90 @@
+/**
+ * Customer sign-in API (email -> password -> email code).
+ *
+ * Same-origin /auth/signin/* calls: in dev the Vite proxy forwards /auth to
+ * bff-customer, so the HttpOnly transaction and session cookies stay
+ * first-party. The browser never sees a token. Responses are validated with
+ * the shared Zod schema.
+ */
+
+import { API_PATHS, SigninStepResponseSchema, type SigninStepResponse } from "@lasso/api-types";
+import { ApiError } from "./onboardingApi";
+
+// Any sign-in / activation / recovery step: POST with a body (or GET without).
+export async function signinFetch(path: string, body?: unknown): Promise<SigninStepResponse> {
+  // No body: a read (GET /state). With a body: a step (POST, CSRF-checked by Origin).
+  const response = await fetch(path, {
+    method: body === undefined ? "GET" : "POST",
+    credentials: "include",
+    headers: body === undefined ? undefined : { "Content-Type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  if (!response.ok) {
+    // 422 (bad input), 429 (rate limited), 403 (origin), 5xx: no server text reaches the UI.
+    throw new ApiError(response.status);
+  }
+  return SigninStepResponseSchema.parse(await response.json());
+}
+
+export function fetchSigninState(): Promise<SigninStepResponse> {
+  return signinFetch(API_PATHS.signinState);
+}
+
+export function postIdentify(email: string): Promise<SigninStepResponse> {
+  return signinFetch(API_PATHS.signinIdentify, { email });
+}
+
+export function postPassword(password: string): Promise<SigninStepResponse> {
+  return signinFetch(API_PATHS.signinPassword, { password });
+}
+
+export function postCode(code: string): Promise<SigninStepResponse> {
+  return signinFetch(API_PATHS.signinCode, { code });
+}
+
+export function postResendCode(): Promise<SigninStepResponse> {
+  return signinFetch(API_PATHS.signinResend, {});
+}
+
+export async function postCancelSignin(): Promise<void> {
+  const response = await fetch(API_PATHS.signinCancel, {
+    method: "POST",
+    credentials: "include",
+  });
+  if (!response.ok && response.status !== 204) throw new ApiError(response.status);
+}
+
+// --- Phase 3 -----------------------------------------------------------------
+
+export const postSwitchMethod = (method: "password" | "passkey") =>
+  signinFetch(API_PATHS.signinMethod, { method });
+export const postPasskeyOptions = () => signinFetch(API_PATHS.signinPasskeyOptions, {});
+export const postPasskeySignin = (credential: Record<string, unknown>) =>
+  signinFetch(API_PATHS.signinPasskey, { credential });
+export const postResendInvitation = () => signinFetch(API_PATHS.signinResendInvitation, {});
+
+export const postActivationStart = (token: string) =>
+  signinFetch(API_PATHS.activationStart, { token });
+export const postActivationVerify = (code: string) =>
+  signinFetch(API_PATHS.activationVerify, { code });
+export const postActivationResend = () => signinFetch(API_PATHS.activationResend, {});
+export const postActivationMethod = (method: "passkey" | "password") =>
+  signinFetch(API_PATHS.activationMethod, { method });
+export const postActivationBack = (passkeyUnavailable = false) =>
+  signinFetch(API_PATHS.activationBack, { passkeyUnavailable });
+export const postActivationPasskey = (credential: Record<string, unknown>) =>
+  signinFetch(API_PATHS.activationPasskey, { credential });
+export const postActivationPassword = (password: string) =>
+  signinFetch(API_PATHS.activationPassword, { password });
+export const postActivationMfa = (code: string) => signinFetch(API_PATHS.activationMfa, { code });
+export const postActivationMfaResend = () => signinFetch(API_PATHS.activationMfaResend, {});
+export const postRequestInvitation = (email: string) =>
+  signinFetch(API_PATHS.activationRequestInvitation, { email });
+export const postLockedResendInvitation = () =>
+  signinFetch(API_PATHS.activationResendInvitation, {});
+
+export const postRecoveryStart = (email: string) => signinFetch(API_PATHS.recoveryStart, { email });
+export const postRecoveryResend = () => signinFetch(API_PATHS.recoveryResend, {});
+export const postRecoveryToken = (token: string) => signinFetch(API_PATHS.recoveryToken, { token });
+export const postRecoveryPassword = (password: string) =>
+  signinFetch(API_PATHS.recoveryPassword, { password });

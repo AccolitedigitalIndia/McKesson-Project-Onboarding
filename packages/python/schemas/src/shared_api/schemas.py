@@ -728,3 +728,164 @@ class ActionAuditEntry(BaseModel):
     verification_id: str | None = None
     actor_user_id: str
     applied_at: str
+
+
+# ---------------------------------------------------------------------------
+# Customer sign-in (custom screens: email -> password -> emailed code)
+# ---------------------------------------------------------------------------
+
+
+class SigninStep(StrEnum):
+    """Which screen the web app should show next."""
+
+    EMAIL = "email"  # 0.1: no attempt in progress
+    PASSWORD = "password"  # 3.1 / 3.2
+    CODE = "code"  # 3.4
+    NOT_FOUND = "not_found"  # 0.2 (explicit enumeration mode only)
+    STAFF = "staff"  # 1.1: a McKesson address; go to redirect_to (staff sign-in)
+    PASSKEY = "passkey"  # 3.3: sign in with a passkey (has_passkey accounts)
+    NOT_ACTIVATED = "not_activated"  # 3.16
+    LOCKED = "locked"  # 3.5
+    FAILED = "failed"  # 3.14, with a support reference
+    DONE = "done"  # signed in; go to redirect_to
+    INVITATION_SENT = "invitation_sent"  # 3.16 / 2.4 / 2.5: a new invitation is on its way
+    # Invitation and activation (2.x)
+    VERIFY_EMAIL = "verify_email"  # 2.2 / 2.3
+    CHOOSE_METHOD = "choose_method"  # 2.6 / 2.10
+    CREATE_PASSKEY = "create_passkey"  # 2.7 (passkey_options set)
+    CREATE_PASSWORD = "create_password"  # 2.8
+    ENROLL_MFA = "enroll_mfa"  # 2.9
+    ACCOUNT_READY = "account_ready"  # 2.11: activated and signed in
+    INVITATION_EXPIRED = "invitation_expired"  # 2.5
+    EXISTING_ACCOUNT = "existing_account"  # 2.2b
+    VERIFICATION_LOCKED = "verification_locked"  # 2.4
+    # Password recovery (3.6 to 3.10)
+    RESET_SENT = "reset_sent"  # 3.7
+    SET_NEW_PASSWORD = "set_new_password"  # 3.8
+    RESET_EXPIRED = "reset_expired"  # 3.9
+    PASSWORD_UPDATED = "password_updated"  # 3.10
+
+
+class SigninError(StrEnum):
+    INVALID_PASSWORD = "invalid_password"
+    INVALID_CODE = "invalid_code"
+    CODE_EXPIRED = "code_expired"
+    RESEND_TOO_SOON = "resend_too_soon"
+    PASSKEY_FAILED = "passkey_failed"  # the passkey could not be used or created
+    PASSWORD_POLICY = "password_policy"  # see failed_rules
+
+
+class SigninIdentifyRequest(BaseModel):
+    model_config = _CAMEL
+
+    email: EmailStr = Field(max_length=254)
+
+
+class SigninPasswordRequest(BaseModel):
+    model_config = _CAMEL
+
+    # Upper bound only stops oversized bodies; the IdP owns the password rules.
+    password: str = Field(min_length=1, max_length=1024, repr=False)
+
+
+class SigninCodeRequest(BaseModel):
+    model_config = _CAMEL
+
+    code: str = Field(pattern=r"^\d{6}$", repr=False)
+
+
+_B64URL = re.compile(r"^[A-Za-z0-9_-]{1,4096}$")
+
+
+class SigninPasskeyRequest(BaseModel):
+    """A WebAuthn credential from navigator.credentials (binary fields base64url)."""
+
+    model_config = _CAMEL
+
+    credential: dict[str, Any]
+
+    @field_validator("credential")
+    @classmethod
+    def _bounded_credential(cls, value: dict[str, Any]) -> dict[str, Any]:
+        # Shape and size limits: a real credential is a few KB at most.
+        cred_id = value.get("id")
+        response = value.get("response")
+        if not isinstance(cred_id, str) or not _B64URL.match(cred_id):
+            raise ValueError("credential.id must be base64url (max 4096 chars)")
+        if not isinstance(response, dict):
+            raise ValueError("credential.response is required")
+        for key, item in response.items():
+            if isinstance(item, str) and len(item) > 16384:
+                raise ValueError(f"credential.response.{key} is too long")
+        if len(str(value)) > 32768:
+            raise ValueError("credential is too large")
+        return value
+
+
+class ActivationStartRequest(BaseModel):
+    model_config = _CAMEL
+
+    # From the invitation link; sent in the body, never logged.
+    token: str = Field(min_length=8, max_length=512, repr=False)
+
+
+class ActivationMethodRequest(BaseModel):
+    model_config = _CAMEL
+
+    method: Literal["passkey", "password"]
+
+
+class ActivationBackRequest(BaseModel):
+    """Back to the method choice (2.6); passkey_unavailable shows 2.10."""
+
+    model_config = _CAMEL
+
+    passkey_unavailable: bool = False
+
+
+class NewPasswordRequest(BaseModel):
+    model_config = _CAMEL
+
+    password: str = Field(min_length=1, max_length=1024, repr=False)
+
+
+class RecoveryStartRequest(BaseModel):
+    model_config = _CAMEL
+
+    email: EmailStr = Field(max_length=254)
+
+
+class RecoveryTokenRequest(BaseModel):
+    model_config = _CAMEL
+
+    token: str = Field(min_length=8, max_length=512, repr=False)
+
+
+class SigninStepResponse(BaseModel):
+    """Every /auth/signin/* call answers with the next step.
+
+    Expected outcomes (wrong password, wrong code) are 200s with `error` set,
+    so the screen can show the inline message from the designs.
+    """
+
+    model_config = _CAMEL
+
+    step: SigninStep
+    masked_email: str | None = None
+    error: SigninError | None = None
+    # Wrong-code attempts used so far and allowed in total ("Attempt 2 of 3").
+    attempt: int | None = None
+    max_attempts: int | None = None
+    retry_after_seconds: int | None = None
+    reference: str | None = None
+    redirect_to: str | None = None
+    # Passkeys: whether the account has one (3.1 "Use a passkey instead"),
+    # and WebAuthn options for navigator.credentials.get/create (3.3, 2.7).
+    has_passkey: bool | None = None
+    passkey_options: dict[str, Any] | None = None
+    # Activation: names for the screen copy ("your Customer Co. account").
+    customer_name: str | None = None
+    # Password policy rules that failed (2.8, 3.8).
+    failed_rules: list[str] | None = None
+    # LOCAL DEV ONLY (mock gateway): the link an email would have carried.
+    dev_link: str | None = None

@@ -131,6 +131,46 @@ async def resolve_session(
     return session
 
 
+def peek_session(request: Request, settings: Settings, store: SessionStore) -> Session | None:
+    """The live session behind the cookie WITHOUT counting this as activity.
+
+    Used by the timeout warning to read the remaining time: polling it must not
+    keep an idle session alive. Expired sessions are dropped and return None.
+    """
+    session_id = request.cookies.get(settings.cookie_name)
+    session = store.get(session_id) if session_id else None
+    if session is None:
+        return None
+    t = now()
+    if (
+        t - session.created_at > settings.session_absolute_seconds
+        or t - session.last_seen_at > settings.session_idle_seconds
+    ):
+        store.delete(session_id)  # type: ignore[arg-type]
+        return None
+    return session
+
+
+def session_status(session: Session, settings: Settings) -> dict[str, int]:
+    """Seconds until the idle and absolute timeouts, and when to warn."""
+    t = now()
+    idle = max(0, int(session.last_seen_at + settings.session_idle_seconds - t))
+    absolute = max(0, int(session.created_at + settings.session_absolute_seconds - t))
+    ends_in = min(idle, absolute)
+    if not session.refresh_token:
+        # Without a refresh token the session also ends when the access token
+        # is due for refresh (resolve_session drops it then).
+        ends_in = min(
+            ends_in, max(0, int(session.access_expires_at - settings.refresh_skew_seconds - t))
+        )
+    return {
+        "idleExpiresIn": idle,
+        "absoluteExpiresIn": absolute,
+        "expiresIn": ends_in,
+        "warningSeconds": settings.session_warning_seconds,
+    }
+
+
 async def current_session(
     request: Request,
     settings: SettingsDep,

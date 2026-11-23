@@ -65,12 +65,36 @@ async def resolve_link(user: AuthContext) -> CustomerLink | None:
     that one-time claim (Okta emails are admin-managed); every later request is
     resolved by `sub`.
     """
-    link = await customer_repo.get_link_for_sub(user.link_key)
+    try:
+        link = await customer_repo.get_link_for_sub(user.link_key)
+    except customer_repo.DatabaseNotConfigured:
+        # LOCAL DEV ONLY: with the mock sign-in gateway and no database, link
+        # from the mock identity's customerId so post-sign-in routing works.
+        from app.signin.mock_gateway import mock_links_enabled
+
+        # Only sessions minted by the mock gateway (their opaque token starts
+        # with "mock-"); the old Bearer dev login keeps its 503 -> demo picker.
+        if not mock_links_enabled() or not user.access_token.startswith("mock-"):
+            raise
+        return _mock_link(user)
     if link is None:
         email = user.email or await _email_from_userinfo(user)
         if email:
             link = await customer_repo.claim_invite(user.link_key, email)
     return link
+
+
+def _mock_link(user: AuthContext) -> CustomerLink | None:
+    from app.data import customers_store
+    from app.signin.mock_gateway import mock_customer_code
+
+    code = mock_customer_code(user.email) if user.email else None
+    customer = customers_store.get(code) if code else None
+    if customer is None:
+        return None
+    return CustomerLink(
+        customer_code=customer.id, customer_name=customer.business_info.legal_name, role="owner"
+    )
 
 
 async def require_customer_access(customer_id: str, user: AuthContext) -> None:

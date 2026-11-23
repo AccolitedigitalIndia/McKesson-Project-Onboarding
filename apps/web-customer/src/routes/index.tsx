@@ -2,6 +2,9 @@ import { createRoute, Link, redirect } from "@tanstack/react-router";
 import { loadMe } from "../lib/me";
 import { Route as rootRoute } from "./__root";
 import { AppShell } from "../components/layout/AppShell";
+import { AppCard, AppPageShell } from "../components/app/AppPageShell";
+import { Spinner } from "../components/app/Spinner";
+import { ROUTING_SCREEN } from "../content/signinCopy";
 import { SectionCard, SectionCardHeader } from "../components/common";
 import { useCustomers } from "../hooks/onboarding/useCustomers";
 
@@ -15,13 +18,29 @@ export const Route = createRoute({
     // without a customer directory, which keeps the picker too.
     const me = await loadMe();
     if (!me) return;
-    if (me.linked && me.customerId) {
-      throw redirect({ to: "/onboarding/welcome", search: { customerId: me.customerId } });
-    }
+    if (me.linked && me.customerId) throw redirect({ to: "/home" });
     if (!me.isInternal) throw redirect({ to: "/no-access" });
   },
+  // 0.5 Post-Sign-In Routing, shown while /me decides where the user goes.
+  pendingMs: 0,
+  pendingMinMs: 400,
+  pendingComponent: RoutingScreen,
   component: LandingPage,
 });
+
+function RoutingScreen() {
+  return (
+    <AppPageShell>
+      <AppCard>
+        <Spinner />
+        <h1 className="text-2xl font-medium leading-8">{ROUTING_SCREEN.title}</h1>
+        <p role="status" className="text-slate-80 text-sm leading-6">
+          {ROUTING_SCREEN.body}
+        </p>
+      </AppCard>
+    </AppPageShell>
+  );
+}
 
 function LandingPage() {
   const { data: customers, isLoading, isError, error, refetch } = useCustomers();

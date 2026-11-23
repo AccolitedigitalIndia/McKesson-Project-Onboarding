@@ -1,0 +1,63 @@
+import { getEnv } from "@lasso/api-types";
+
+// The customer app hosts the shared email screen (0.1), the sign-in failure
+// screen (1.10), the signed-out screen (1.9b) and the legal pages.
+function customerAppUrl(): string {
+  const env = (import.meta as unknown as { env?: { PROD?: boolean } }).env;
+  // Required in production builds: a localhost default would send staff nowhere.
+  const raw = env?.PROD
+    ? getEnv("VITE_CUSTOMER_APP_URL")
+    : getEnv("VITE_CUSTOMER_APP_URL", "http://localhost:5173");
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    throw new Error("VITE_CUSTOMER_APP_URL must be an absolute URL");
+  }
+  if (url.protocol !== "https:" && !(url.protocol === "http:" && !env?.PROD)) {
+    throw new Error("VITE_CUSTOMER_APP_URL must use https");
+  }
+  if (typeof window !== "undefined" && url.origin === window.location.origin) {
+    // Would make /login redirect to itself forever.
+    throw new Error("VITE_CUSTOMER_APP_URL must be the customer app, not the staff app");
+  }
+  return url.origin;
+}
+
+// External destinations (TBC: McKesson to supply). https:/mailto: only; unset
+// links still render, pointing to "#".
+function optionalUrl(key: string): string | undefined {
+  const value = getEnv(key, "").trim();
+  return /^(https:\/\/|mailto:)/i.test(value) ? value : undefined;
+}
+
+export const STAFF_LINKS = {
+  get signIn() {
+    return `${customerAppUrl()}/login`;
+  },
+  get signedOut() {
+    return `${customerAppUrl()}/login/signed-out`;
+  },
+  // McKesson's legal pages (external; open in a new tab).
+  get privacyNotice() {
+    return (
+      optionalUrl("VITE_PRIVACY_NOTICE_URL") ?? "https://www.mckesson.com/utility/privacy-notice/"
+    );
+  },
+  get termsOfUse() {
+    return optionalUrl("VITE_TERMS_OF_USE_URL") ?? "https://www.mckesson.com/utility/terms-of-use/";
+  },
+  get help() {
+    return optionalUrl("VITE_HELP_CENTRE_URL");
+  },
+  // "Contact Us" and "Contact IT Support": McKesson's contact page by default.
+  get contactUs() {
+    return optionalUrl("VITE_CONTACT_MCKESSON_URL") ?? "https://www.mckesson.com/contact-us/";
+  },
+  get itSupport() {
+    return optionalUrl("VITE_IT_SUPPORT_URL") ?? "https://www.mckesson.com/contact-us/";
+  },
+  get requestRole() {
+    return optionalUrl("VITE_REQUEST_ROLE_URL");
+  },
+};

@@ -52,6 +52,7 @@ class SessionStore(Protocol):
     def create(self, session: Session) -> str: ...
     def get(self, session_id: str) -> Session | None: ...
     def delete(self, session_id: str) -> None: ...
+    def delete_for_sub(self, sub: str) -> int: ...
     def put_pending(self, state: str, pending: PendingLogin) -> None: ...
     def pop_pending(self, state: str) -> PendingLogin | None: ...
 
@@ -71,6 +72,13 @@ class InMemorySessionStore:
 
     def delete(self, session_id: str) -> None:
         self._sessions.pop(_hash(session_id), None)
+
+    def delete_for_sub(self, sub: str) -> int:
+        """End every session of one user (e.g. after a password reset)."""
+        keys = [k for k, s in self._sessions.items() if s.sub == sub]
+        for key in keys:
+            del self._sessions[key]
+        return len(keys)
 
     def put_pending(self, state: str, pending: PendingLogin) -> None:
         cutoff = now() - 600
