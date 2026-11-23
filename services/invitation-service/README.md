@@ -52,6 +52,15 @@ The email's wording is Okta's **User Activation** template (Okta Admin → Custo
 
 Every Okta call is logged (status, and on an error Okta's error code and summary). Set `OKTA_RESPONSE_LOG_FILE` to also keep a rotating file. See `packages/python/okta-client/README.md`.
 
+### Okta exchange archive (Azure cold storage)
+
+Set `OKTA_ARCHIVE_ENABLED=true` and `OKTA_ARCHIVE_ACCOUNT_URL` to write every Okta request and
+response (secrets masked, emails and names kept) as one JSON blob each to the `okta-audit-local`
+container, in the Cold tier, under `okta/yyyy/MM/dd/`. Uploads are queued and happen in the
+background: a storage outage drops records (logged) but never fails an invitation. Auth is the
+running identity (workload identity on AKS, `az login` locally), which needs **Storage Blob Data
+Contributor** on the container; no keys. Settings are in `.env.example`.
+
 ## Run
 
 ```bash

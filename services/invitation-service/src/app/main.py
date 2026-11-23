@@ -6,7 +6,8 @@ Internal-only service: nothing here is called by a browser; a BFF
 Startup order (lifespan):
   1. load Settings  — fails fast if the Okta secrets cannot be read from Key Vault
   2. configure logging
-  3. create the Okta client and the user-service client and put them on `app.state`
+  3. create the Okta client (with the cold-storage archive when OKTA_ARCHIVE_ENABLED) and the
+     user-service client and put them on `app.state`
 The user-service is not contacted at startup; `/health` reports 503 until it answers.
 
 This service has no database: `onboard.user` belongs to the user-service, which this service
@@ -21,11 +22,12 @@ from contextlib import asynccontextmanager
 
 import httpx
 from fastapi import FastAPI
-from okta_client import OktaUsersApiClient
+from okta_client import ExchangeSink, OktaUsersApiClient
 from onboard_logging import CorrelationMiddleware, configure_logging, get_logger, init_telemetry
 
 from app import __version__, demo_print
 from app.config import Settings, get_settings
+from app.okta_archive import BlobExchangeArchive
 from app.routes.health import router as health_router
 from app.routes.invitations import router as invitations_router
 from app.user_service import UserServiceClient
@@ -40,6 +42,7 @@ def create_app(
     settings: Settings | None = None,
     okta_transport: httpx.AsyncBaseTransport | None = None,
     user_service_transport: httpx.AsyncBaseTransport | None = None,
+    exchange_sink: ExchangeSink | None = None,
 ) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -60,11 +63,29 @@ def create_app(
             transport=user_service_transport,
         )
         app.state.user_service = user_service
+        archive: BlobExchangeArchive | None = None
+        sink = exchange_sink
+        if sink is None and resolved.okta_archive_enabled:
+            assert resolved.okta_archive_account_url is not None  # noqa: S101 - validated
+            archive = BlobExchangeArchive(
+                account_url=resolved.okta_archive_account_url,
+                container=resolved.okta_archive_container,
+                tier=resolved.okta_archive_blob_tier,
+                queue_size=resolved.okta_archive_queue_size,
+            )
+            archive.start()
+            sink = archive
+            log.info(
+                "okta_archive_enabled",
+                container=resolved.okta_archive_container,
+                tier=resolved.okta_archive_blob_tier,
+            )
         okta = OktaUsersApiClient.from_config(
             org_url=resolved.okta_org_url,
             api_token=resolved.okta_api_token.get_secret_value(),
             timeout_seconds=resolved.okta_timeout_seconds,
             response_log_file=resolved.okta_response_log_file,
+            exchange_sink=sink,
             transport=okta_transport,
         )
         app.state.okta = okta
@@ -77,6 +98,8 @@ def create_app(
         finally:
             await user_service.aclose()
             await okta.aclose()
+            if archive is not None:
+                await archive.aclose()  # after the last Okta call: uploads what is still queued
             log.info("shutdown")
 
     app = FastAPI(title="Invitation Service", version=__version__, lifespan=lifespan)
