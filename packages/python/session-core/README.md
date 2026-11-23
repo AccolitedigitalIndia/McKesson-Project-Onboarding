@@ -6,7 +6,7 @@ A library, not a service: the backends import it. Nothing here is wired into a b
 ## The flow
 
 1. **Sign in.** `OktaTokenReader` verifies the Okta access token and reads the groups. The user must
-   already exist and be `active`: a sign-in never activates an account. An internal user's groups are
+   already exist and be `active`: a sign-in never activates an account. A token with no `uid` claim (its id fell back to `sub`, e.g. a client-credentials token) is refused. An internal user's groups are
    mapped through the permission matrix and written to `onboard.user_permission`. An external user
    must belong to an active tenant and have a role (`primary` or `secondary`). No permission, no
    session. `SessionService.login` creates a row in `onboard.user_session` and returns a random
