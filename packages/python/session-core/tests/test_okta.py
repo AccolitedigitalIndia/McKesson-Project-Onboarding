@@ -269,6 +269,21 @@ def test_the_audience_may_be_unset_only_in_local() -> None:
     assert settings.audience is None
 
 
+def test_settings_without_an_audience_are_refused_unless_opted_out() -> None:
+    with pytest.raises(AuthConfigError):
+        OktaSettings(jwks_url=JWKS_URL, issuer=ISSUER, audience=None)
+    with pytest.raises(AuthConfigError):
+        OktaSettings(jwks_url=JWKS_URL, issuer=ISSUER, audience="")
+    OktaSettings(jwks_url=JWKS_URL, issuer=ISSUER, audience=None, allow_missing_audience=True)
+
+
+def test_from_env_allows_a_missing_audience_only_in_a_local_environment() -> None:
+    base = {"OIDC_JWKS_URL": JWKS_URL, "OIDC_ISSUER": ISSUER}
+    assert OktaSettings.from_env({**base, "ENVIRONMENT": "local"}).audience is None
+    with pytest.raises(AuthConfigError):
+        OktaSettings.from_env({**base, "ENVIRONMENT": "dev"})
+
+
 def _pinned(rsa_key: Any, *client_ids: str) -> OktaTokenReader:
     settings = OktaSettings(
         jwks_url=JWKS_URL, issuer=ISSUER, audience=AUDIENCE, client_ids=frozenset(client_ids)
@@ -320,7 +335,9 @@ def test_the_reader_warns_when_it_is_less_strict_than_it_should_be(
 ) -> None:
     from structlog.testing import capture_logs
 
-    loose = OktaSettings(jwks_url=JWKS_URL, issuer=ISSUER, audience=None)
+    loose = OktaSettings(
+        jwks_url=JWKS_URL, issuer=ISSUER, audience=None, allow_missing_audience=True
+    )
     with capture_logs() as logs:
         OktaTokenReader(loose, key_resolver=lambda token: rsa_key.public_key())
     events = {entry["event"] for entry in logs}

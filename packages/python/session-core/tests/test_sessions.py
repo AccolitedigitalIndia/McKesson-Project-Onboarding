@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from dataclasses import replace
 from datetime import timedelta
 
 import pytest
@@ -13,6 +14,7 @@ from structlog.testing import capture_logs
 
 from session_core.errors import (
     AuthConfigError,
+    InvalidOktaToken,
     NoRole,
     NotActive,
     NoTenant,
@@ -55,6 +57,14 @@ def claims(groups: set[str] | None = None) -> OktaClaims:
         groups=frozenset(groups if groups is not None else {"Specialist"}),
         session_id="sid-1",
     )
+
+
+async def test_a_token_without_a_uid_cannot_sign_in(env: Env) -> None:
+    user = make_user(env.store)
+    no_uid = replace(claims(), has_uid=False)
+    with pytest.raises(InvalidOktaToken):
+        await env.service().login(no_uid, user)
+    assert env.store.rows == {}
 
 
 class Env:

@@ -52,6 +52,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from session_core.errors import (
     AuthConfigError,
+    InvalidOktaToken,
     NoRole,
     NotActive,
     NoTenant,
@@ -350,6 +351,11 @@ class SessionService:
         if user.status != UserStatus.ACTIVE:
             self._audit.record("login_refused", user.uid, None, "not_active")
             raise NotActive()
+        if not claims.has_uid:
+            # No `uid` claim: the id fell back to `sub`, which may be a login name or the client id
+            # of a client-credentials token. Never bind a session to that.
+            self._audit.record("login_refused", user.uid, None, "no_uid")
+            raise InvalidOktaToken("token has no uid claim")
         if refresh_token is not None and self._vault is None:
             # Never keep a token in plaintext: no key, no storage.
             raise AuthConfigError(f"{_REFRESH_KEYS} is required to store a refresh token")

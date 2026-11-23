@@ -63,6 +63,12 @@ class OktaSettings:
     groups_claim: str = "groups"
     email_claim: str = "email"
     client_ids: frozenset[str] = field(default_factory=frozenset)
+    # Only for a local environment: accept tokens whatever their audience.
+    allow_missing_audience: bool = False
+
+    def __post_init__(self) -> None:
+        if not self.audience and not self.allow_missing_audience:
+            raise AuthConfigError("OIDC_AUDIENCE is required outside a local environment")
 
     @classmethod
     def from_env(cls, environ: Mapping[str, str] | None = None) -> OktaSettings:
@@ -76,12 +82,11 @@ class OktaSettings:
         if not read("OIDC_ISSUER"):
             raise AuthConfigError("OIDC_ISSUER is required")
         local = (read("ENVIRONMENT") or "production").lower() == "local"
-        if not read("OIDC_AUDIENCE") and not local:
-            raise AuthConfigError("OIDC_AUDIENCE is required outside a local environment")
         return cls(
             jwks_url=read("OIDC_JWKS_URL"),
             issuer=read("OIDC_ISSUER"),
             audience=read("OIDC_AUDIENCE") or None,
+            allow_missing_audience=local,
             groups_claim=read("AUTH_GROUPS_CLAIM") or "groups",
             email_claim=read("AUTH_EMAIL_CLAIM") or "email",
             client_ids=frozenset(
