@@ -86,14 +86,16 @@ async def test_new_user_is_internal_and_in_the_internal_tenant(
         row = (
             await c.execute(
                 text(
-                    'SELECT user_type, tenant_uid::text AS tenant, created_by FROM onboard."user" '
-                    "WHERE email = :e"
+                    "SELECT u.user_type, u.created_by, "
+                    "array_agg(ut.tenant_uid::text) AS tenants "
+                    'FROM onboard."user" u JOIN onboard.user_tenant ut ON ut.user_uid = u.uid '
+                    "WHERE u.email = :e GROUP BY u.uid"
                 ),
                 {"e": EMAIL},
             )
         ).one()
     assert row.user_type == "internal"
-    assert row.tenant == INTERNAL_TENANT
+    assert row.tenants == [INTERNAL_TENANT]
     assert row.created_by is None
 
 
@@ -107,12 +109,17 @@ async def test_external_user_is_rejected(client: AsyncClient, engine: AsyncEngin
                 )
             )
         ).scalar_one()
+        user = (
+            await c.execute(
+                text(
+                    'INSERT INTO onboard."user" (user_type, email, display_name) '
+                    "VALUES ('external', 'ext@acme.com', 'Ext') RETURNING uid"
+                )
+            )
+        ).scalar_one()
         await c.execute(
-            text(
-                'INSERT INTO onboard."user" (user_type, tenant_uid, email, display_name) '
-                "VALUES ('external', :t, 'ext@acme.com', 'Ext')"
-            ),
-            {"t": tenant},
+            text("INSERT INTO onboard.user_tenant (user_uid, tenant_uid) VALUES (:u, :t)"),
+            {"u": user, "t": tenant},
         )
     assert (await _sync(client, ["Admin"], email="ext@acme.com")).status_code == 403
 
@@ -128,12 +135,18 @@ async def test_two_internal_users_with_the_same_email_is_409(
 ) -> None:
     async with engine.begin() as c:
         for name in ("one", "two"):
+            user = (
+                await c.execute(
+                    text(
+                        'INSERT INTO onboard."user" (user_type, email, display_name) '
+                        "VALUES ('internal', :e, :n) RETURNING uid"
+                    ),
+                    {"e": "dup@mckesson.com", "n": name},
+                )
+            ).scalar_one()
             await c.execute(
-                text(
-                    'INSERT INTO onboard."user" (user_type, tenant_uid, email, display_name) '
-                    "VALUES ('internal', :t, :e, :n)"
-                ),
-                {"t": INTERNAL_TENANT, "e": "dup@mckesson.com", "n": name},
+                text("INSERT INTO onboard.user_tenant (user_uid, tenant_uid) VALUES (:u, :t)"),
+                {"u": user, "t": INTERNAL_TENANT},
             )
     assert (await _sync(client, ["Admin"], email="dup@mckesson.com")).status_code == 409
     assert await _stored(engine, "dup@mckesson.com") == set()

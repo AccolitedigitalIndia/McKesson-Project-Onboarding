@@ -29,6 +29,6 @@ class InvitationRead(BaseModel):
 
     uid: uuid.UUID
     email: str
-    tenant_id: uuid.UUID = Field(validation_alias="tenant_uid")
+    tenant_ids: list[uuid.UUID] = Field(validation_alias="tenant_uids")
     status: Literal["invited", "active", "disabled"]
     created_at: datetime

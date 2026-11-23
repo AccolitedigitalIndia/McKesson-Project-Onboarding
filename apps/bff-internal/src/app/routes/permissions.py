@@ -33,6 +33,7 @@ from mckesson_db.models import (
     AuthPermission,
     User,
     UserPermission,
+    UserTenant,
 )
 from pydantic import BaseModel, EmailStr, field_validator
 from sqlalchemy import delete, func, select, text
@@ -81,12 +82,12 @@ async def _internal_user_uid(session: AsyncSession, email: str) -> uuid.UUID:
         raise HTTPException(status_code=403, detail="Permissions apply to internal users only")
     user = User(
         user_type=UserType.INTERNAL,
-        tenant_uid=INTERNAL_TENANT_UID,
         email=email,
         display_name=email.split("@")[0],
+        tenant_links=[UserTenant(tenant_uid=INTERNAL_TENANT_UID)],  # internal users: McKesson only
     )
     session.add(user)
-    await session.flush()  # the database generates the uid
+    await session.flush()  # the database generates the uids
     return user.uid
 
 

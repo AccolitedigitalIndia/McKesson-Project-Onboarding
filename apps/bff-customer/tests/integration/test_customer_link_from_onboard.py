@@ -62,25 +62,33 @@ async def tenant(pg: None) -> AsyncIterator[str]:  # noqa: F811
 
 
 async def _user(
-    tenant_uid: str,
+    *tenant_uids: str,
     email: str = "dr@clinic.test",
     status: str = "active",
     idp_user_id: str | None = "00u1",
 ) -> None:
+    """An external user who belongs to each of ``tenant_uids``, in the order given."""
     async with get_engine().begin() as conn:
-        await conn.execute(
-            text(
-                'INSERT INTO onboard."user" (user_type, tenant_uid, email, display_name, status, '
-                "idp_issuer, idp_user_id) VALUES ('external', :t, :e, 'Dr', :s, :i, :u)"
-            ),
-            {
-                "t": tenant_uid,
-                "e": email,
-                "s": status,
-                "i": ISSUER if idp_user_id else None,
-                "u": idp_user_id,
-            },
-        )
+        uid = (
+            await conn.execute(
+                text(
+                    'INSERT INTO onboard."user" (user_type, email, display_name, status, '
+                    "idp_issuer, idp_user_id) VALUES ('external', :e, 'Dr', :s, :i, :u) "
+                    "RETURNING uid"
+                ),
+                {
+                    "e": email,
+                    "s": status,
+                    "i": ISSUER if idp_user_id else None,
+                    "u": idp_user_id,
+                },
+            )
+        ).scalar_one()
+        for tenant_uid in tenant_uids:
+            await conn.execute(
+                text("INSERT INTO onboard.user_tenant (user_uid, tenant_uid) VALUES (:u, :t)"),
+                {"u": uid, "t": tenant_uid},
+            )
 
 
 async def test_an_active_user_is_linked_to_their_tenants_customer_by_idp_id(tenant: str) -> None:
@@ -115,6 +123,15 @@ async def test_the_unassigned_placeholder_tenant_is_not_a_customer(tenant: str) 
     await _user(UNASSIGNED)
 
     assert await onboard_users.find_customer_link(idp_user_id="00u1") is None
+
+
+async def test_a_user_in_several_tenants_is_linked_to_the_customer_one(tenant: str) -> None:
+    # The placeholder membership comes first; it is not a customer, so it is skipped.
+    await _user(UNASSIGNED, tenant)
+
+    link = await onboard_users.find_customer_link(idp_user_id="00u1")
+
+    assert link is not None and link.customer_code == CUSTOMER_CODE
 
 
 async def test_a_disabled_tenant_is_not_a_customer(tenant: str) -> None:

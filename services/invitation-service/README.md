@@ -14,7 +14,7 @@ This service has **no database and no user repository**. `onboard.user` belongs 
 
 | Status | Meaning                                                                                                        |
 | ------ | -------------------------------------------------------------------------------------------------------------- |
-| 201    | Invitation sent. Body: `{ uid, email, tenant_id, status: "invited", created_at }`                              |
+| 201    | Invitation sent. Body: `{ uid, email, tenant_ids, status: "invited", created_at }`                              |
 | 401    | `X-API-Key` is missing or wrong (`INTERNAL_API_KEY` is required unless `ENVIRONMENT` is local/development/dev) |
 | 409    | The person already has an account, or the address belongs to an Okta user in another state                     |
 | 422    | Invalid email, or `tenant_id` is not an active customer tenant                                                 |

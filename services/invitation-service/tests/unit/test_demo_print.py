@@ -44,7 +44,7 @@ def _user_service(request: httpx.Request) -> httpx.Response:
         json={
             "uid": "11111111-1111-1111-1111-111111111111",
             "user_type": "external",
-            "tenant_uid": "00000000-0000-0000-0000-000000000002",
+            "tenant_uids": ["00000000-0000-0000-0000-000000000002"],
             "email": EMAIL,
             "display_name": "Dr Patel",
             "status": "invited",

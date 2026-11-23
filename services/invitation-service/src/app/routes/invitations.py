@@ -229,7 +229,7 @@ async def create_invitation(body: InvitationCreate, request: Request) -> UserRec
     log.info(
         "invitation_sent",
         user_uid=str(user.uid),
-        tenant_uid=str(user.tenant_uid),
+        tenant_uids=[str(t) for t in user.tenant_uids],
         okta_user_id=okta_user_id,
         okta_resend=resend,
         duration_ms=round((time.monotonic() - started) * 1000, 1),

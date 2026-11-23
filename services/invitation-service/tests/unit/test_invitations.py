@@ -24,7 +24,7 @@ def user_json(
     return {
         "uid": str(uuid.uuid4()),
         "user_type": "external",
-        "tenant_uid": tenant,
+        "tenant_uids": [tenant],
         "email": email,
         "display_name": "A",
         "status": status,
@@ -129,7 +129,7 @@ def test_invite_records_an_invited_user_through_the_user_service_then_emails(env
     assert response.status_code == 201
     body = response.json()
     assert body["status"] == "invited"
-    assert body["tenant_id"] == UNASSIGNED
+    assert body["tenant_ids"] == [UNASSIGNED]
     assert env.users.creates() == [
         {
             "user_type": "external",

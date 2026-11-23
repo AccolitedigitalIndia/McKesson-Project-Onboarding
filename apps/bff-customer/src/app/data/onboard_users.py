@@ -112,19 +112,22 @@ async def activate_invited_user(*, email: str, idp_user_id: str) -> bool:
 
 # ── Which customer is this person? Answered from `onboard.user` and its tenant. ─────────────────
 #
-# An active external user belongs to a tenant. A customer's tenant has a `tenant_code` that is the
-# customer code without its `cust-` prefix, upper-cased with `_` for `-` (tenant PATEL_OPHTHALMOLOGY
-# is customer `cust-patel-ophthalmology`; apps/bff-customer/scripts/seed_customer_tenants.py creates
-# them). The join on `customers` means a tenant that is not a customer (the UNASSIGNED placeholder
-# invitees start in) is not a link. The name shown is the tenant's own.
+# An active external user belongs to one or more tenants (`onboard.user_tenant`). A customer's
+# tenant has a `tenant_code` that is the customer code without its `cust-` prefix, upper-cased with
+# `_` for `-` (tenant PATEL_OPHTHALMOLOGY is customer `cust-patel-ophthalmology`;
+# apps/bff-customer/scripts/seed_customer_tenants.py creates them). The join on `customers` means a
+# tenant that is not a customer (the UNASSIGNED placeholder invitees start in) is not a link. When a
+# person belongs to several customers the oldest membership wins. The name is the tenant's own.
 
 _CUSTOMER_FOR_USER = """
     SELECT c.customer_code, t.name
       FROM onboard."user" u
-      JOIN onboard.tenant t ON t.uid = u.tenant_uid
+      JOIN onboard.user_tenant ut ON ut.user_uid = u.uid
+      JOIN onboard.tenant t ON t.uid = ut.tenant_uid
       JOIN customers c ON c.customer_code = 'cust-' || lower(replace(t.tenant_code, '_', '-'))
      WHERE u.user_type = 'external' AND u.status = 'active' AND t.status = 'active'
        AND {match}
+     ORDER BY ut.created_at, t.tenant_code
      LIMIT 1
 """
 _CUSTOMER_BY_IDP = text(

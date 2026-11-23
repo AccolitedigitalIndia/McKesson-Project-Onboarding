@@ -9,8 +9,8 @@ from sqlalchemy.exc import IntegrityError
 
 from app.deps import get_actor_uid, get_repository
 from app.errors import ApiError, map_integrity_error
-from app.repository import UserRepository
-from app.schemas import UserCreate, UserOut, UserPage, UserUpdate
+from app.repository import LastTenantError, UserRepository
+from app.schemas import TenantLinkCreate, UserCreate, UserOut, UserPage, UserUpdate
 
 router = APIRouter(prefix="/users", tags=["users"])
 
@@ -87,3 +87,27 @@ async def enable_user(uid: uuid.UUID, repo: Repo, actor: Actor) -> object:
     if user is None:
         raise not_found()
     return user
+
+
+@router.post("/{uid}/tenants", response_model=UserOut)
+async def add_tenant(uid: uuid.UUID, body: TenantLinkCreate, repo: Repo, actor: Actor) -> object:
+    """Make the user a member of one more tenant (409 `already_member` if they already are)."""
+    try:
+        user = await repo.add_tenant(uid, body.tenant_uid, actor)
+    except IntegrityError as exc:
+        raise map_integrity_error(exc) from exc
+    if user is None:
+        raise not_found()
+    return user
+
+
+@router.delete("/{uid}/tenants/{tenant_uid}", status_code=204)
+async def remove_tenant(uid: uuid.UUID, tenant_uid: uuid.UUID, repo: Repo) -> Response:
+    """Remove a membership. A user always keeps at least one tenant (409 `last_tenant`)."""
+    try:
+        removed = await repo.remove_tenant(uid, tenant_uid)
+    except LastTenantError:
+        raise ApiError(409, "last_tenant", "A user must belong to at least one tenant") from None
+    if not removed:
+        raise ApiError(404, "not_found", "User or tenant membership not found")
+    return Response(status_code=204)

@@ -29,6 +29,7 @@ TABLES = [
     "auth_permission",
     "auth_group_permission",
     "user_permission",
+    "user_tenant",
 ]
 
 
@@ -127,11 +128,24 @@ async def new_user(
     email: str = "a@example.com",
     **extra: str,
 ) -> str:
-    cols = ["user_type", "tenant_uid", "email", "display_name", *extra]
-    vals = [":user_type", ":tenant_uid", ":email", "'Test'", *[f":{k}" for k in extra]]
+    """A user, linked to `tenant_uid` through onboard.user_tenant."""
+    cols = ["user_type", "email", "display_name", *extra]
+    vals = [":user_type", ":email", "'Test'", *[f":{k}" for k in extra]]
     sql = f'INSERT INTO onboard."user" ({", ".join(cols)}) VALUES ({", ".join(vals)}) RETURNING uid'
+    uid = str(await scalar(conn, sql, user_type=user_type, email=email, **extra))
+    await link_tenant(conn, uid, tenant_uid)
+    return uid
+
+
+async def link_tenant(conn: AsyncConnection, user_uid: str, tenant_uid: str) -> str:
+    """Make the user a member of the tenant; returns the user_tenant uid."""
     return str(
-        await scalar(conn, sql, user_type=user_type, tenant_uid=tenant_uid, email=email, **extra)
+        await scalar(
+            conn,
+            "INSERT INTO onboard.user_tenant (user_uid, tenant_uid) VALUES (:u, :t) RETURNING uid",
+            u=user_uid,
+            t=tenant_uid,
+        )
     )
 
 

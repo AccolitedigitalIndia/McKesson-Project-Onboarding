@@ -112,10 +112,9 @@ async def test_created_by_must_be_a_real_user(conn: AsyncConnection) -> None:
     tid = await new_tenant(conn)
     await must_fail(
         conn,
-        'INSERT INTO onboard."user" (user_type, tenant_uid, email, display_name, created_by) '
-        "VALUES ('external', :t, 'x@example.com', 'X', gen_random_uuid())",
+        'INSERT INTO onboard."user" (user_type, email, display_name, created_by) '
+        "VALUES ('external', 'x@example.com', 'X', gen_random_uuid())",
         "user_created_by_fk",
-        t=tid,
     )
     author = await new_user(conn, "internal", INTERNAL_TENANT, "author@example.com")
     uid = await new_user(

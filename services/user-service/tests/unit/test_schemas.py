@@ -1,10 +1,12 @@
 import uuid
+from datetime import UTC, datetime
+from types import SimpleNamespace
 
 import pytest
 from mckesson_db import INTERNAL_TENANT_UID
 from pydantic import ValidationError
 
-from app.schemas import AddonInfoOut, UserCreate, UserOut, UserUpdate
+from app.schemas import AddonInfoOut, TenantLinkCreate, UserCreate, UserOut, UserUpdate
 
 TENANT = uuid.uuid4()
 
@@ -78,3 +80,52 @@ def test_only_external_users_can_be_invited_and_nobody_starts_disabled() -> None
             display_name="A",
             status="disabled",
         )
+
+
+def _out(links: list[SimpleNamespace]) -> UserOut:
+    now = datetime(2026, 1, 1, tzinfo=UTC)
+    return UserOut.model_validate(
+        SimpleNamespace(
+            uid=uuid.uuid4(),
+            user_type="external",
+            email="a@acme.com",
+            display_name="A",
+            status="active",
+            last_login_at=None,
+            created_at=now,
+            updated_at=now,
+            created_by=None,
+            updated_by=None,
+            addon_info=None,
+            tenant_links=links,
+        )
+    )
+
+
+def test_user_out_lists_tenants_oldest_first_then_by_uid() -> None:
+    early, late = datetime(2026, 1, 1, tzinfo=UTC), datetime(2026, 1, 2, tzinfo=UTC)
+    a, b, c = sorted(uuid.uuid4() for _ in range(3))
+    out = _out(
+        [
+            SimpleNamespace(tenant_uid=c, created_at=late),
+            SimpleNamespace(tenant_uid=b, created_at=early),
+            SimpleNamespace(tenant_uid=a, created_at=early),
+        ]
+    )
+    assert out.tenant_uids == [a, b, c]
+
+
+def test_user_out_serializes_tenant_uids_and_hides_the_links() -> None:
+    out = _out([SimpleNamespace(tenant_uid=TENANT, created_at=datetime(2026, 1, 1, tzinfo=UTC))])
+    dumped = out.model_dump(mode="json")
+    assert dumped["tenant_uids"] == [str(TENANT)]
+    assert "tenant_links" not in dumped
+    assert "tenant_uid" not in dumped
+
+
+def test_tenant_link_create_requires_a_uuid_and_forbids_extras() -> None:
+    assert TenantLinkCreate(tenant_uid=TENANT).tenant_uid == TENANT
+    with pytest.raises(ValidationError):
+        TenantLinkCreate.model_validate({})
+    with pytest.raises(ValidationError):
+        TenantLinkCreate.model_validate({"tenant_uid": str(TENANT), "user_type": "internal"})

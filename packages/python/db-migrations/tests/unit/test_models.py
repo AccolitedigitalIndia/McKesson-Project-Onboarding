@@ -24,6 +24,7 @@ EXPECTED_TABLES = {
     "user",
     "user_addon_info",
     "user_permission",
+    "user_tenant",
 }
 STANDARD_COLUMNS = {"uid", "created_at", "updated_at", "created_by", "updated_by", "retention_days"}
 VERSIONS = Path(__file__).resolve().parents[2] / "migrations" / "versions"
@@ -98,17 +99,20 @@ def test_enumerations_are_text_with_checks_never_native_enums() -> None:
     assert {"tenant_status_ck", "tenant_type_ck", "user_type_ck"} <= checks
 
 
-def test_the_composite_keys_that_keep_users_in_the_right_tenant_exist() -> None:
-    user_fk = next(
-        c
-        for c in table_of(models.User).constraints
-        if isinstance(c, ForeignKeyConstraint) and c.name == "user_tenant_fk"
-    )
-    assert [c.name for c in user_fk.columns] == ["tenant_uid", "user_type"]
-    assert {e.target_fullname for e in user_fk.elements} == {
-        f"{SCHEMA}.tenant.uid",
-        f"{SCHEMA}.tenant.tenant_type",
+def test_a_user_belongs_to_tenants_only_through_user_tenant() -> None:
+    assert "tenant_uid" not in table_of(models.User).c
+    link = table_of(models.UserTenant)
+    foreign_keys = {
+        c.name: ([col.name for col in c.columns], {e.target_fullname for e in c.elements})
+        for c in link.constraints
+        if isinstance(c, ForeignKeyConstraint)
+        and c.name in {"user_tenant_user_fk", "user_tenant_tenant_fk"}
     }
+    assert foreign_keys == {
+        "user_tenant_user_fk": (["user_uid"], {f"{SCHEMA}.user.uid"}),
+        "user_tenant_tenant_fk": (["tenant_uid"], {f"{SCHEMA}.tenant.uid"}),
+    }
+    assert "user_tenant_pair_uk" in {c.name for c in link.constraints}
 
 
 def test_the_functional_email_index_is_declared() -> None:

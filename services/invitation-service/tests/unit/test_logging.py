@@ -25,7 +25,7 @@ def _user(status: str = "invited") -> dict[str, Any]:
     return {
         "uid": str(uuid.uuid4()),
         "user_type": "external",
-        "tenant_uid": TENANT,
+        "tenant_uids": [TENANT],
         "email": EMAIL,
         "display_name": "Dr Patel",
         "status": status,
@@ -114,7 +114,7 @@ def test_the_story_of_one_invitation_is_in_the_log_with_ids_only(
     assert by_event["okta_activation_requested"]["okta_user_id"] == "00u1"
     assert by_event["okta_activation_requested"]["action"] == "activate"
     sent = by_event["invitation_sent"]
-    assert (sent["user_uid"], sent["okta_user_id"], sent["tenant_uid"]) == (uid, "00u1", TENANT)
+    assert (sent["user_uid"], sent["okta_user_id"], sent["tenant_uids"]) == (uid, "00u1", [TENANT])
     # Every one of those lines belongs to the same request.
     story = (
         "user_lookup_completed",

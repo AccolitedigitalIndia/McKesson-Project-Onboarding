@@ -53,7 +53,8 @@ async with sessions() as session:
 
 Things the models do on purpose:
 
-- The composite-key relationships (user to tenant, Okta details, grants) join on the uid and never copy `user_type` between rows, so a user whose type does not match its tenant is rejected by the database instead of being rewritten to match.
+- The composite-key relationships (Okta details, grants) join on the uid and never copy `user_type` between rows, so a user whose type does not match is rejected by the database instead of being rewritten to match.
+- A user belongs to one or more tenants through `onboard.user_tenant` (`User.tenant_links` / `Tenant.user_links` are the writable side, `User.tenants` / `Tenant.users` read-only shortcuts). The user's type must equal the tenant's type: a trigger (`user_tenant_check_type`) rejects a mismatch, and two more refuse to change a user's or tenant's type while memberships exist. The database does not require a user to have a tenant; the service that creates the user creates the first membership in the same transaction.
 - Relationships use `lazy="raise"`. An unloaded relationship is an error, not a hidden query (which would crash in async code): load what you need with `selectinload`.
 - Server-generated values (`uid`, `created_at`, the trigger-maintained `updated_at`) come back with the INSERT/UPDATE, so reading them needs no second query.
 - `repr()` shows the class and `uid` only: never personal data.
@@ -93,6 +94,7 @@ src/mckesson_db/
   models/
     tenant.py                           tenant
     user.py                             user, user_addon_info
+    user_tenant.py                      user_tenant (which tenants a user belongs to)
     access.py                           auth_group, auth_permission, auth_group_permission, user_permission
 migrations/
   env.py                                async engine, models as the comparison target, advisory lock
@@ -100,6 +102,8 @@ migrations/
     0001_customers_and_users.py         customers, contacts, addresses, customer_users   (public schema)
     0002_customer_insights.py           customer_insights                                (public schema)
     0003_onboard_user_auth_schema.py    tenant, user, auth_* tables                      (onboard schema)
+    0004_add_invited_status_and_unique_email.py  invited status, unique external email, UNASSIGNED tenant
+    0005_user_tenant.py                 user_tenant; user.tenant_uid dropped, type-match triggers
 tests/
   unit/                                 no database needed
   integration/                          needs PostgreSQL 16 (see Tests)
@@ -143,8 +147,8 @@ What they cover:
 - **Models** (no database): the standard columns and their types, explicit and conventional constraint names, no native enums, `lazy="raise"` everywhere, safe `repr`, the engine defaults, and that the migrations never import the models.
 - **Models against the database:** `alembic check` finds no drift; every constraint and index name matches; and the models' schema is built in a scratch schema so that the definition of every check constraint, key and index can be compared with the migrated one as PostgreSQL normalises it (autogenerate cannot see check constraints, so this covers them).
 - **ORM behaviour:** server defaults come back with the insert, the tenant rules hold through the ORM, relationships load when asked and refuse otherwise, cascades, constraint violations surface with their names, `updated_at` moves, the engine's timeouts are applied.
-- **Schema rules:** the reserved tenant, who may sit in which tenant, users and Okta details, groups and permissions.
-- **Migration paths:** exactly one head, upgrading twice changes nothing, every migration can be undone and redone, a database already at `0002` upgrades without losing data, three simultaneous upgrades all succeed, and a stuck lock makes a run fail fast instead of hanging.
+- **Schema rules:** the reserved tenant, users and Okta details, groups and permissions, and `user_tenant` (several tenants per user, who may sit in which tenant, the type-change guards, cascades).
+- **Migration paths:** exactly one head, upgrading twice changes nothing, every migration can be undone and redone, a database already at `0002` upgrades without losing data, `0005` gives every existing user a membership (and its downgrade restores the column, or refuses when a user has none or several), three simultaneous upgrades all succeed, and a stuck lock makes a run fail fast instead of hanging.
 - **Test safety:** the integration tests refuse to wipe a database unless its name contains `test` and it is not the one `DATABASE_URL` points at, and a unit-only run never connects to any database.
 
 ## Build

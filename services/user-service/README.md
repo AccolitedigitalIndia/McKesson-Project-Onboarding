@@ -14,10 +14,17 @@ using the shared `mckesson_db` models. A BFF calls it; never a browser. It runs 
 | PATCH  | `/users/{uid}`        | change `display_name`, `email`, `status` only                                                      |
 | DELETE | `/users/{uid}`        | soft delete (`status = 'disabled'`), idempotent, 204                                               |
 | POST   | `/users/{uid}/enable` | back to `active`                                                                                   |
+| POST   | `/users/{uid}/tenants` | body `{"tenant_uid"}`: add a tenant (200, the user); 409 `already_member`                         |
+| DELETE | `/users/{uid}/tenants/{tenant_uid}` | remove a tenant (204); 409 `last_tenant` for the user's only one              |
 | GET    | `/health`             | liveness                                                                                           |
 | GET    | `/ready`              | readiness: 200 when the database answers, 503 otherwise                                            |
 
-- **Create:** internal users default `tenant_uid` to the McKesson tenant; external users need one.
+- **Tenants:** a user belongs to one or more tenants (`onboard.user_tenant`). Responses carry
+  `tenant_uids` (oldest membership first), not `tenant_uid`. A tenant of the other type than the
+  user (internal vs external) is 422 `tenant_mismatch`. The service keeps every user at >= 1 tenant;
+  the database does not require it.
+- **Create:** `tenant_uid` is the user's first tenant. Internal users default it to the McKesson
+  tenant; external users need one.
   An external user also gets a `user_addon_info` row with `sync_state = 'pending'`. `status` is
   optional: `invited` (external users only; the invitation-service sets it when it sends the Okta
   email) or `active` (the default); `disabled` is not a starting state. `idp_*` and

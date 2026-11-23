@@ -8,11 +8,11 @@ from sqlalchemy import CheckConstraint, String, Text, UniqueConstraint, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from mckesson_db.base import Base, StandardColumns, one_of, retention_days_check
-from mckesson_db.constants import INTERNAL_TENANT_UID, TenantStatus, TenantType
-from mckesson_db.models._joins import TENANT_USERS
+from mckesson_db.constants import INTERNAL_TENANT_UID, SCHEMA, TenantStatus, TenantType
 
 if TYPE_CHECKING:
     from mckesson_db.models.user import User
+    from mckesson_db.models.user_tenant import UserTenant
 
 _INTERNAL = f"'{INTERNAL_TENANT_UID}'"
 
@@ -32,19 +32,23 @@ class Tenant(StandardColumns, Base):
     name: Mapped[str] = mapped_column(Text)
     status: Mapped[str] = mapped_column(Text, server_default=text("'active'"))
 
-    # See models/_joins.py: only the uid is the foreign key, so the ORM never rewrites user_type.
-    users: Mapped[list[User]] = relationship(
+    user_links: Mapped[list[UserTenant]] = relationship(
         back_populates="tenant",
         lazy="raise",
-        primaryjoin=TENANT_USERS,
-        passive_deletes="all",  # the database refuses to delete a tenant that still has users
+        passive_deletes="all",  # the database refuses to delete a tenant that still has members
+    )
+    # The members, read-only: add or remove one through ``user_links``. The joins are spelled out
+    # because user_tenant also points at user through created_by / updated_by.
+    users: Mapped[list[User]] = relationship(
+        secondary=f"{SCHEMA}.user_tenant",
+        primaryjoin="Tenant.uid == UserTenant.tenant_uid",
+        secondaryjoin="User.uid == UserTenant.user_uid",
+        viewonly=True,
+        lazy="raise",
     )
 
     __table_args__ = (
         UniqueConstraint("tenant_code", name="tenant_code_uk"),
-        # Target of the composite foreign key from user: it is what keeps internal users on the
-        # internal tenant and external users off it.
-        UniqueConstraint("uid", "tenant_type", name="tenant_uid_type_uk"),
         CheckConstraint("tenant_code ~ '^[A-Z][A-Z0-9_]{1,24}$'", name="code_format"),
         CheckConstraint(one_of("tenant_type", TenantType), name="type"),
         CheckConstraint(one_of("status", TenantStatus), name="status"),

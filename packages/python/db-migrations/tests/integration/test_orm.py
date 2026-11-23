@@ -17,6 +17,7 @@ from mckesson_db.models import (
     User,
     UserAddonInfo,
     UserPermission,
+    UserTenant,
 )
 from sqlalchemy import func, select, text
 from sqlalchemy.exc import IntegrityError, InvalidRequestError
@@ -37,6 +38,13 @@ async def session(conn: AsyncConnection) -> AsyncIterator[AsyncSession]:
 
 def external_tenant(code: str = "ORM") -> Tenant:
     return Tenant(tenant_code=code, tenant_type="external", name=f"Customer {code}")
+
+
+def member(tenant: Tenant | uuid.UUID) -> UserTenant:
+    """A membership of `tenant` (a Tenant, or the uid of one that exists)."""
+    return (
+        UserTenant(tenant=tenant) if isinstance(tenant, Tenant) else UserTenant(tenant_uid=tenant)
+    )
 
 
 async def count(session: AsyncSession, model: type) -> int:
@@ -62,23 +70,28 @@ async def test_users_follow_the_tenant_rules_through_the_orm(session: AsyncSessi
     session.add(
         User(
             user_type="internal",
-            tenant_uid=INTERNAL_TENANT_UID,
+            tenant_links=[member(INTERNAL_TENANT_UID)],
             email="s@example.com",
             display_name="S",
         )
     )
     session.add(
-        User(user_type="external", tenant_uid=customer.uid, email="c@example.com", display_name="C")
+        User(
+            user_type="external",
+            tenant_links=[member(customer)],
+            email="c@example.com",
+            display_name="C",
+        )
     )
     await session.flush()
 
-    for user_type, tenant_uid in (("internal", customer.uid), ("external", INTERNAL_TENANT_UID)):
-        with pytest.raises(IntegrityError, match="user_tenant_fk"):
+    for user_type, tenant in (("internal", customer.uid), ("external", INTERNAL_TENANT_UID)):
+        with pytest.raises(IntegrityError, match="cannot belong to a"):
             async with session.begin_nested():
                 session.add(
                     User(
                         user_type=user_type,
-                        tenant_uid=tenant_uid,
+                        tenant_links=[member(tenant)],
                         email="x@example.com",
                         display_name="X",
                     )
@@ -93,7 +106,10 @@ async def test_relationships_load_when_asked_and_refuse_to_load_silently(
     session.add(customer)
     await session.flush()
     user = User(
-        user_type="external", tenant_uid=customer.uid, email="c@example.com", display_name="C"
+        user_type="external",
+        tenant_links=[member(customer)],
+        email="c@example.com",
+        display_name="C",
     )
     user.addon_info = UserAddonInfo(okta_login="c@example.com")
     session.add(user)
@@ -105,10 +121,10 @@ async def test_relationships_load_when_asked_and_refuse_to_load_silently(
         await session.execute(
             select(User)
             .where(User.uid == uid)
-            .options(selectinload(User.tenant), selectinload(User.addon_info))
+            .options(selectinload(User.tenants), selectinload(User.addon_info))
         )
     ).scalar_one()
-    assert loaded.tenant.tenant_code == "ORM"
+    assert [t.tenant_code for t in loaded.tenants] == ["ORM"]
     assert loaded.addon_info is not None and loaded.addon_info.sync_state == "pending"
     assert loaded.addon_info.is_primary is False
     with pytest.raises(InvalidRequestError, match="lazy='raise'"):
@@ -156,12 +172,15 @@ async def test_deleting_a_user_removes_okta_details_and_direct_grants(
     session.add(customer)
     await session.flush()
     external = User(
-        user_type="external", tenant_uid=customer.uid, email="c@example.com", display_name="C"
+        user_type="external",
+        tenant_links=[member(customer)],
+        email="c@example.com",
+        display_name="C",
     )
     external.addon_info = UserAddonInfo(okta_login="c@example.com")
     internal = User(
         user_type="internal",
-        tenant_uid=INTERNAL_TENANT_UID,
+        tenant_links=[member(INTERNAL_TENANT_UID)],
         email="s@example.com",
         display_name="S",
     )
@@ -255,15 +274,20 @@ async def test_a_runaway_statement_is_cut_off_by_the_server() -> None:
 async def test_a_relationship_cannot_change_user_type_behind_your_back(
     session: AsyncSession,
 ) -> None:
-    """Assigning the tenant through the relationship must not rewrite user_type to match it: the
-    database has to see the mismatch and reject it (user_tenant_fk)."""
+    """Linking a tenant through the relationship must not rewrite user_type to match it: the
+    database has to see the mismatch and reject it (user_tenant_check_type)."""
     customer = external_tenant("REL")
     session.add(customer)
     await session.flush()
 
-    user = User(user_type="internal", email="i@example.com", display_name="I", tenant=customer)
+    user = User(
+        user_type="internal",
+        email="i@example.com",
+        display_name="I",
+        tenant_links=[member(customer)],
+    )
     session.add(user)
-    with pytest.raises(IntegrityError, match="user_tenant_fk"):
+    with pytest.raises(IntegrityError, match="cannot belong to a"):
         async with session.begin_nested():
             await session.flush()
     assert user.user_type == "internal"  # never rewritten
@@ -279,13 +303,16 @@ async def test_okta_details_and_direct_grants_go_through_the_same_rule(
 
     internal = User(
         user_type="internal",
-        tenant_uid=INTERNAL_TENANT_UID,
+        tenant_links=[member(INTERNAL_TENANT_UID)],
         email="i@example.com",
         display_name="I",
     )
     internal.addon_info = UserAddonInfo(okta_login="i@example.com")
     external = User(
-        user_type="external", tenant_uid=customer.uid, email="e@example.com", display_name="E"
+        user_type="external",
+        tenant_links=[member(customer.uid)],
+        email="e@example.com",
+        display_name="E",
     )
     external.permission_grants.append(UserPermission(permission=AuthPermission(code="a.b")))
 

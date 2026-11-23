@@ -16,6 +16,7 @@ from tests.helpers import (
     column,
     must_fail,
     new_tenant,
+    new_user,
 )
 
 
@@ -62,21 +63,23 @@ async def test_customer_tenant_cannot_take_the_reserved_uid(conn: AsyncConnectio
 
 async def test_external_user_in_the_internal_tenant_is_rejected(conn: AsyncConnection) -> None:
     await new_tenant(conn)  # unrelated, only checks nothing else interferes
+    uid = await new_user(conn, "external", await new_tenant(conn, "OTHERX"), "a@example.com")
     await must_fail(
         conn,
-        'INSERT INTO onboard."user" (user_type, tenant_uid, email, display_name) '
-        f"VALUES ('external', '{INTERNAL_TENANT}', 'a@example.com', 'A')",
-        "user_tenant_fk",
+        f"INSERT INTO onboard.user_tenant (user_uid, tenant_uid) VALUES (:u, '{INTERNAL_TENANT}')",
+        "cannot belong to a",
+        u=uid,
     )
 
 
 async def test_internal_user_in_a_customer_tenant_is_rejected(conn: AsyncConnection) -> None:
     tid = await new_tenant(conn)
+    uid = await new_user(conn, "internal", INTERNAL_TENANT, "b@example.com")
     await must_fail(
         conn,
-        'INSERT INTO onboard."user" (user_type, tenant_uid, email, display_name) '
-        "VALUES ('internal', :t, 'b@example.com', 'B')",
-        "user_tenant_fk",
+        "INSERT INTO onboard.user_tenant (user_uid, tenant_uid) VALUES (:u, :t)",
+        "cannot belong to a",
+        u=uid,
         t=tid,
     )
 
