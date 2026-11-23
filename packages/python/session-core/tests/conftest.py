@@ -105,8 +105,11 @@ class MemoryStore:
             del self.rows[uid]
         return len(doomed)
 
-    async def set_refresh_token_enc(self, session_uid: uuid.UUID, value: bytes) -> None:
+    async def set_refresh_token_enc(self, session_uid: uuid.UUID, value: bytes) -> bool:
+        if session_uid not in self.rows:
+            return False
         self.rows[session_uid].refresh_token_enc = value
+        return True
 
     async def delete_expired(self, now: datetime, limit: int, idle_before: datetime) -> int:
         dead = [

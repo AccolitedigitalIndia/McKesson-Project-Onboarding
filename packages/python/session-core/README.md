@@ -128,7 +128,8 @@ The `Db*` classes work on one `AsyncSession` and never commit: the caller owns t
 - Never log the secret, a token, an email or a group list. Logging uses the shared `onboard_logging`
   package (ADR-0005); the host app puts `packages/python/logging/src` on its path, as the other
   deployables do.
-- Schedule the purge: `python -m session_core.purge` (a user who closes the tab never presents the
+- Schedule the purge: `python -m session_core.purge` (it needs `PYTHONPATH=packages/python/logging/src`,
+  because `onboard_logging` is not an installed package) (a user who closes the tab never presents the
   cookie again, so nothing else deletes the row). It deletes sessions past their maximum life or idle
   longer than the idle timeout, in batches, and exits 0 (done), 1 (failed) or 2 (bad configuration).
   Run it every few minutes; two overlapping runs are safe.

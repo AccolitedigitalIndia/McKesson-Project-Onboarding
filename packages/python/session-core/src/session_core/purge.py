@@ -21,7 +21,7 @@ from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 
 from mckesson_db import create_db_engine, create_session_factory
-from onboard_logging import get_logger
+from onboard_logging import configure_logging, get_logger
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from session_core.errors import AuthConfigError
@@ -62,6 +62,7 @@ def _ms(started: float) -> float:
 
 
 def main(environ: Mapping[str, str] | None = None) -> int:
+    configure_logging()
     env = os.environ if environ is None else environ
     url = env.get("DATABASE_URL", "").strip()
     if not url:
@@ -73,7 +74,7 @@ def main(environ: Mapping[str, str] | None = None) -> int:
         if batch <= 0:
             raise ValueError("SESSION_PURGE_BATCH must be above zero")
     except (AuthConfigError, ValueError) as error:
-        log.error("session_purge_not_configured", error=str(error))
+        log.error("session_purge_not_configured", error=type(error).__name__)
         return 2
 
     async def run() -> int:

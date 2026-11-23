@@ -452,6 +452,14 @@ async def test_a_rotated_refresh_token_replaces_the_stored_one(env: Env) -> None
     assert stored is not None and b"second" not in stored
 
 
+async def test_rotating_a_token_for_an_ended_session_reports_it_lost(env: Env) -> None:
+    user = make_user(env.store)
+    service = env.service(vault=env.vault)
+    issued = await service.login(claims(), user, refresh_token="first")
+    await service.logout(issued.secret)
+    assert await service.rotate_refresh_token(issued.session_uid, "second") is False
+
+
 async def test_rotating_without_an_encryption_key_is_refused(env: Env) -> None:
     user = make_user(env.store)
     issued = await env.service().login(claims(), user)
