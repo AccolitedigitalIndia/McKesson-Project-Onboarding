@@ -109,6 +109,18 @@ def test_no_private_key_material_in_the_token(issuer: ServiceTokenIssuer) -> Non
     assert "PRIVATE" not in token
 
 
+def test_a_rejected_token_is_logged_without_the_token(
+    issuer: ServiceTokenIssuer,
+    verifier: ServiceTokenVerifier,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    token = issuer.mint(USER, SESSION, AUDIENCE, now=datetime.now(UTC) - timedelta(hours=1))
+    with pytest.raises(InvalidServiceToken):
+        verifier.verify(token)
+    assert "service_token_rejected" in caplog.text
+    assert token not in caplog.text
+
+
 def test_an_expired_token_is_rejected(
     issuer: ServiceTokenIssuer, verifier: ServiceTokenVerifier
 ) -> None:

@@ -209,7 +209,7 @@ class SessionStore(SessionReader, Protocol):
     async def delete_for_user(self, user_uid: uuid.UUID) -> int: ...
     async def delete_expired(self, now: datetime, limit: int, idle_before: datetime) -> int: ...
     async def refresh_token_enc(self, session_uid: uuid.UUID) -> bytes | None: ...
-    async def set_refresh_token_enc(self, session_uid: uuid.UUID, value: bytes) -> None: ...
+    async def set_refresh_token_enc(self, session_uid: uuid.UUID, value: bytes) -> bool: ...
 
 
 class DbSessionStore:
@@ -257,7 +257,8 @@ class DbSessionStore:
         self._session.add(row)
         await self._session.flush()
         view = await self.get(row.uid)
-        assert view is not None
+        if view is None:
+            raise RuntimeError("inserted session row not found")
         return view
 
     async def get_by_hash(self, token_hash: bytes) -> SessionView | None:
@@ -313,12 +314,13 @@ class DbSessionStore:
         )
         return bytes(value) if value is not None else None
 
-    async def set_refresh_token_enc(self, session_uid: uuid.UUID, value: bytes) -> None:
-        await self._session.execute(
+    async def set_refresh_token_enc(self, session_uid: uuid.UUID, value: bytes) -> bool:
+        result = await self._session.execute(
             update(UserSession)
             .where(UserSession.uid == session_uid)
             .values(idp_refresh_token_enc=value)
         )
+        return bool(getattr(result, "rowcount", 0))
 
 
 class SessionService:
@@ -442,6 +444,7 @@ class SessionService:
             self._audit.record("session_ended", view.user_uid, view.uid, problem)
             raise SessionInvalid(problem)
         if view.user_uid != user_uid or view.idp_issuer != claims.issuer:
+            self._audit.record("refresh_refused", view.user_uid, view.uid, "identity_mismatch")
             raise SessionInvalid("identity_mismatch")
         if view.user_type == UserType.INTERNAL:
             codes = await self._permissions.replace_for_user(view.user_uid, claims.groups)
@@ -500,9 +503,14 @@ class SessionService:
             return None
         return self._vault.decrypt(stored)
 
-    async def rotate_refresh_token(self, session_uid: uuid.UUID, new_token: str) -> None:
+    async def rotate_refresh_token(self, session_uid: uuid.UUID, new_token: str) -> bool:
         """Store the refresh token Okta returned. Okta rotates it on every use, and replaying the
         old one can make Okta revoke the whole token family."""
         if self._vault is None:
             raise AuthConfigError(f"{_REFRESH_KEYS} is required to store a refresh token")
-        await self._store.set_refresh_token_enc(session_uid, self._vault.encrypt(new_token))
+        stored = await self._store.set_refresh_token_enc(
+            session_uid, self._vault.encrypt(new_token)
+        )
+        if not stored:
+            log.warning("refresh_token_rotation_lost", session_id=str(session_uid))
+        return stored

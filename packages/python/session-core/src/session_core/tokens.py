@@ -28,9 +28,12 @@ from typing import Any
 import jwt
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
+from onboard_logging import get_logger
 
 from session_core.errors import AuthConfigError, InvalidServiceToken, TooManyTenants
 from session_core.policy import MAX_SERVICE_TOKEN_TTL_SECONDS, SessionPolicy
+
+log = get_logger(__name__)
 
 ALGORITHM = "ES256"
 TOKEN_TYPE = "svc+jwt"  # the JWT "typ" header: an Okta token cannot pass as a service token
@@ -150,7 +153,8 @@ class ServiceTokenVerifier:
             )
         except InvalidServiceToken:
             raise
-        except (jwt.PyJWTError, KeyError, ValueError, TypeError):
+        except (jwt.PyJWTError, KeyError, ValueError, TypeError) as exc:
+            log.warning("service_token_rejected", error=type(exc).__name__)
             raise InvalidServiceToken("invalid service token") from None
 
 
