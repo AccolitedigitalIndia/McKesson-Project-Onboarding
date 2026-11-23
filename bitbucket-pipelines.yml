@@ -70,7 +70,8 @@ definitions:
           - (cd packages/python/schemas && poetry install --no-interaction)
           - (cd packages/python/db-migrations && poetry install --no-interaction)
           - (cd services/user-service && poetry install --no-interaction)
-          - ruff check apps/bff-customer apps/bff-internal packages/python/auth-core packages/python/schemas packages/python/db-migrations packages/python/logging services/user-service
+          - (cd packages/python/session-core && poetry install --no-interaction)
+          - ruff check apps/bff-customer apps/bff-internal packages/python/auth-core packages/python/schemas packages/python/db-migrations packages/python/logging packages/python/session-core services/user-service
           - (cd apps/bff-customer && poetry run mypy src --ignore-missing-imports --explicit-package-bases)
           - (cd apps/bff-internal && poetry run mypy src --ignore-missing-imports --explicit-package-bases)
           - (cd packages/python/auth-core && poetry run mypy src --ignore-missing-imports --explicit-package-bases)
@@ -99,6 +100,7 @@ definitions:
           - (cd services/invitation-service && poetry run mypy src alembic tests)
           - (cd packages/python/db-migrations && poetry run mypy -p mckesson_db && poetry run mypy migrations tests --ignore-missing-imports --explicit-package-bases)
           - (cd services/user-service && poetry run mypy src tests --ignore-missing-imports --explicit-package-bases)
+          - (cd packages/python/session-core && poetry run mypy src)
 
     - step: &build
         name: Build
@@ -136,6 +138,7 @@ definitions:
           - (cd apps/bff-customer && poetry install --no-interaction)
           - (cd apps/bff-internal && poetry install --no-interaction)
           - (cd services/user-service && poetry install --no-interaction)
+          - (cd packages/python/session-core && poetry install --no-interaction)
           - (cd packages/python/db-migrations && poetry install --no-interaction)
           - pnpm turbo run test
           # Turbo does not pass TEST_DATABASE_URL on, so it only ran the user-service unit tests.
@@ -147,6 +150,8 @@ definitions:
               sleep 1
             done
           - (cd services/user-service && REQUIRE_INTEGRATION=1 TEST_DATABASE_URL=postgresql://postgres:postgres@localhost:5432/mckesson_user_test poetry run pytest -q -m integration)
+          # session-core: unit tests plus the database tests (they rebuild this throwaway database).
+          - (cd packages/python/session-core && REQUIRE_INTEGRATION=1 TEST_DATABASE_URL=postgresql://postgres:postgres@localhost:5432/mckesson_user_test poetry run pytest -q)
           # The migration and model tests (they also rebuild this throwaway database).
           - (cd packages/python/db-migrations && TEST_DATABASE_URL=postgresql://postgres:postgres@localhost:5432/mckesson_user_test poetry run pytest -q)
 
