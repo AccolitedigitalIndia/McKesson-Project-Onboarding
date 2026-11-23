@@ -2,7 +2,7 @@
 
 PoC repository for the McKesson customer onboarding transformation. 5-day build sprint, 4-person team driving Claude Code agents across 7 parallel lanes.
 
-**Bitbucket:** TODO — update once the new `mckesson` repo is pushed to Bitbucket
+**GitHub:** [AccolitedigitalIndia/McKesson-Project-Onboarding](https://github.com/AccolitedigitalIndia/McKesson-Project-Onboarding)
 **Default branch:** `develop`
 **Figma:** [McKesson UI Design](https://www.figma.com/design/96MJl0mMhnoRyRWy7almG7/McKesson-UI-Design) (requires Bounteous org Dev seat)
 
@@ -89,49 +89,11 @@ cproj --help
 
 ---
 
-## Bitbucket access (one-time setup)
-
-The `hs2studio` workspace is SSO-enforced via Microsoft Entra, so password auth doesn't work for git. Use SSH with a dedicated work key.
-
-These commands work in **Terminal (macOS)** or **Git Bash (Windows)**.
-
-```bash
-# 1. Generate a dedicated key
-ssh-keygen -t ed25519 -f ~/.ssh/id_ed25519_bitbucket_work -C "<your-work-email> bitbucket-work"
-
-# 2. Add a host entry to ~/.ssh/config
-#    (On Windows with Git Bash, ~/.ssh/ maps to C:\Users\<you>\.ssh\)
-cat >> ~/.ssh/config <<'EOF'
-
-Host bitbucket.org
-  HostName bitbucket.org
-  User git
-  IdentityFile ~/.ssh/id_ed25519_bitbucket_work
-  IdentitiesOnly yes
-EOF
-
-# 3. Copy the public key
-#    macOS:
-pbcopy < ~/.ssh/id_ed25519_bitbucket_work.pub
-#    Windows (Git Bash):
-#    cat ~/.ssh/id_ed25519_bitbucket_work.pub | clip
-#    Windows (PowerShell):
-#    Get-Content "$env:USERPROFILE\.ssh\id_ed25519_bitbucket_work.pub" | Set-Clipboard
-
-# 4. In Bitbucket, go to:
-#    Personal settings → SSH keys → Add key  (paste, save)
-#    IMPORTANT: Use "Personal settings", NOT "Repository settings → Access keys"
-#    (Access keys are read-only — you won't be able to push)
-
-# 5. Verify the connection
-ssh -T git@bitbucket.org      # expect: "logged in as <your-username>"
-```
-
 ## Clone
 
 ```bash
-git clone git@bitbucket.org:hs2studio/mckesson.git   # TODO: confirm actual repo slug
-cd mckesson
+git clone https://github.com/AccolitedigitalIndia/McKesson-Project-Onboarding.git
+cd McKesson-Project-Onboarding
 git config user.email <your-work-email>      # per-repo, keeps work commits separate
 ```
 
@@ -193,7 +155,7 @@ pnpm check:changed              # Fast incremental validation (changed files onl
 
 `pnpm test` runs Vitest (web) and pytest (API) in parallel via turbo. The API test step also enforces a coverage gate: ≥80% line coverage on `apps/bff-customer/src/app/{rules,workflows,workflow}/` (B1.8 acceptance). The gate's source list and threshold live in `apps/bff-customer/pyproject.toml` under `[tool.coverage.*]`; test invocations stay short (`poetry run pytest --cov`).
 
-CI runs the same `pnpm test` command (per `bitbucket-pipelines.yml`), so the coverage gate is enforced on every PR. Pre-commit only covers lint, format, and per-file typecheck — the full suite runs in CI, not locally on every commit.
+CI runs the same `pnpm test` command, so the coverage gate is enforced on every PR. Pre-commit only covers lint, format, and per-file typecheck — the full suite runs in CI, not locally on every commit.
 
 Tests for `apps/bff-customer` are split into `apps/bff-customer/tests/unit/` and `apps/bff-customer/tests/integration/`. The line: anything that boots the FastAPI app (via `TestClient` or `create_app()`) is integration; everything else is unit. Fixtures in `apps/bff-customer/tests/conftest.py` inherit into both subdirs.
 
@@ -261,10 +223,10 @@ rc build
 # 4. Run interactive setup (configures auth, skips onboarding prompts)
 rc setup
 
-# 5. Add Bitbucket to rc's allowed network domains
+# 5. Add GitHub to rc's allowed network domains
 #    Edit ~/.config/remote-claude/config.yaml and add under network.allowed_domains:
-#      - bitbucket.org
-#      - api.bitbucket.org
+#      - github.com
+#      - api.github.com
 ```
 
 ### Per-project init (already done for this repo)

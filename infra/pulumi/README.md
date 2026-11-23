@@ -174,9 +174,9 @@ pulumi -C infra/pulumi up
 
 Pulumi detects the image tag change and creates a new Container App revision. `min-replicas=1, max-replicas=1` means the old revision is replaced; in-memory state is lost across deploys (matches PoC scope).
 
-## Phase 1 — Bitbucket Pipelines CI (`custom:deploy-dev`)
+## Phase 1 — CI deploy (GitHub Actions)
 
-Bitbucket Pipelines runs the same sequence as the laptop runbook above via a manually-triggered `custom:deploy-dev` pipeline. Any branch can be shipped by going to **Bitbucket → Pipelines → Run pipeline → Custom → deploy-dev**.
+CI should run the same sequence as the laptop runbook above via a manually-triggered deploy workflow (`workflow_dispatch`). The workflow itself is not yet defined in this repo (`.github/workflows/`); until it is, use the laptop runbook above.
 
 ### One-time: create the CI service principal
 
@@ -210,9 +210,9 @@ az role assignment create \
   --scope $STATE_ACCOUNT_ID
 ```
 
-### One-time: add Bitbucket repository variables
+### One-time: add GitHub Actions secrets and variables
 
-**Repository settings → Pipelines → Repository variables.** Mark every value as **Secured** except `PULUMI_STATE_STORAGE_ACCOUNT`.
+**Settings → Secrets and variables → Actions.** Store every value as a **secret** except `PULUMI_STATE_STORAGE_ACCOUNT` (a plain variable).
 
 | Variable                       | Value                                                                             |
 | ------------------------------ | --------------------------------------------------------------------------------- |
@@ -224,13 +224,13 @@ az role assignment create \
 | `PULUMI_CONFIG_PASSPHRASE`     | the passphrase you saved during bootstrap                                         |
 | `SWA_DEPLOYMENT_TOKEN`         | `pulumi -C infra/pulumi stack output swaDeployToken --show-secrets` — set it once |
 
-The SP credentials use the `ARM_*` names (not `AZURE_*`) because Pulumi's azure-native provider and Azure Blob state backend read those directly — no runtime aliasing. `az login --service-principal` receives `--password "$ARM_CLIENT_SECRET"` as an explicit CLI arg (it does not auto-source `AZURE_CLIENT_SECRET` from the environment — that's an Azure SDK behavior, not an az CLI one). `/proc` exposure of the CLI arg is bounded because the Bitbucket step runs in an isolated per-pipeline container and Bitbucket's value-masking covers it in logs.
+The SP credentials use the `ARM_*` names (not `AZURE_*`) because Pulumi's azure-native provider and Azure Blob state backend read those directly — no runtime aliasing. `az login --service-principal` receives `--password "$ARM_CLIENT_SECRET"` as an explicit CLI arg (it does not auto-source `AZURE_CLIENT_SECRET` from the environment — that's an Azure SDK behavior, not an az CLI one). `/proc` exposure of the CLI arg is bounded because the job runs on an isolated ephemeral runner and GitHub's secret masking covers it in logs.
 
-The SWA deploy token is read from stack output once after Phase 0 bootstrap and pasted into the Bitbucket Secured variable. CI never calls `pulumi stack output --show-secrets` (which bypasses Bitbucket's log masking) — the value flows through the repo variable instead, which Bitbucket masks in build logs automatically. Rotate the Bitbucket variable manually if the SWA resource is ever destroyed and recreated (the token changes then and only then).
+The SWA deploy token is read from stack output once after Phase 0 bootstrap and pasted into a GitHub Actions secret. CI never calls `pulumi stack output --show-secrets` (which bypasses log masking) — the value flows through the repo secret instead, which GitHub masks in logs automatically. Rotate the secret manually if the SWA resource is ever destroyed and recreated (the token changes then and only then).
 
 ### Running a deploy
 
-From Bitbucket, open the branch you want to ship and pick **Pipelines → Run pipeline → Custom → `deploy-dev`**. The step installs tooling, authenticates as the SP, builds/pushes the API image tagged with the short commit SHA, runs `pulumi up`, builds the web bundle with `VITE_API_BASE_URL` baked in, and deploys to SWA.
+From GitHub, go to **Actions → deploy-dev → Run workflow** and pick the branch to ship (once the workflow exists). The job installs tooling, authenticates as the SP, builds/pushes the API image tagged with the short commit SHA, runs `pulumi up`, builds the web bundle with `VITE_API_BASE_URL` baked in, and deploys to SWA.
 
 ## Operational controls
 
@@ -285,7 +285,7 @@ pulumi -C infra/pulumi config set supabasePublishableKey 'eyJhbGciOiJIUzI1NiIsIn
 pulumi -C infra/pulumi up
 ```
 
-Then trigger a `custom:deploy-dev` pipeline so the SWA bundle rebuilds with `VITE_AUTH_PROVIDER=supabase` + `VITE_SUPABASE_URL` + `VITE_SUPABASE_PUBLISHABLE_KEY` baked in, and the Container App picks up the new `OIDC_*` env vars. `MOCK_AUTH` flips to `false` automatically because `supabaseProjectRef` is set.
+Then run the deploy (CI workflow or laptop runbook) so the SWA bundle rebuilds with `VITE_AUTH_PROVIDER=supabase` + `VITE_SUPABASE_URL` + `VITE_SUPABASE_PUBLISHABLE_KEY` baked in, and the Container App picks up the new `OIDC_*` env vars. `MOCK_AUTH` flips to `false` automatically because `supabaseProjectRef` is set.
 
 Smoke test:
 
@@ -296,13 +296,13 @@ curl -fsS "$(pulumi -C infra/pulumi stack output apiUrl)/health"  # still public
 open "$(pulumi -C infra/pulumi stack output swaUrlOut)"
 ```
 
-Once the smoke test passes, re-enable auto-deploy on develop by uncommenting the `- step: *deploy-dev-azure` line in `bitbucket-pipelines.yml` under `branches: develop:`.
+Once the smoke test passes, enable auto-deploy on push to the deploy branch in the CI workflow.
 
 #### Keep-alive (avoid 7-day auto-pause)
 
 Supabase Free pauses projects after 7 days of inactivity. For a demo environment that sits idle between stakeholder sessions, a daily PostgREST query resets the inactivity timer.
 
-The pipeline step is defined under `pipelines.custom.supabase-keepalive` in `bitbucket-pipelines.yml` and hits `GET /rest/v1/keepalive?select=id&limit=1`. `/auth/v1/health` is a GoTrue process check with no Postgres round-trip and does not reset the pause timer. Bitbucket Pipelines schedules are not defined in YAML — they're configured in the Bitbucket UI and point at a custom pipeline.
+The keep-alive job should `GET /rest/v1/keepalive?select=id&limit=1` on a daily GitHub Actions `schedule` (cron) trigger. `/auth/v1/health` is a GoTrue process check with no Postgres round-trip and does not reset the pause timer. The workflow is not yet defined in this repo.
 
 Setup (one-time):
 
@@ -316,18 +316,15 @@ Setup (one-time):
    GRANT SELECT ON public.keepalive TO anon;
    ```
 
-2. **Bitbucket → Repository settings → Pipelines → Repository variables**, add two variables (both non-secret — the publishable key is meant to be embedded in the SPA bundle):
+2. **GitHub → Settings → Secrets and variables → Actions → Variables**, add two variables (both non-secret — the publishable key is meant to be embedded in the SPA bundle):
    - `SUPABASE_URL` — value from `pulumi -C infra/pulumi stack output supabaseUrlOut`.
    - `SUPABASE_PUBLISHABLE_KEY` — value from `pulumi -C infra/pulumi stack output supabasePublishableKeyOut`.
 
-3. **Repository sidebar → Pipelines → ⋯ (more menu, top-right) → Schedules → New schedule**:
-   - Branch: `develop`
-   - Pipeline: `custom: supabase-keepalive`
-   - Cron: Daily
+3. Add a workflow with `on: schedule: - cron: "0 6 * * *"` (plus `workflow_dispatch`) that calls the endpoint above with these variables.
 
-4. Verify by running `custom:supabase-keepalive` manually once from the Pipelines page; expect a green run with `Supabase keep-alive ping OK` in the log.
+4. Verify by running the workflow manually once; expect a green run with `Supabase keep-alive ping OK` in the log.
 
-Cadence can be changed in the schedule UI without a code change. The 7-day pause window means daily has 7× headroom; every-few-days is also fine.
+Cadence is set by the cron expression. The 7-day pause window means daily has 7× headroom; every-few-days is also fine.
 
 #### Enabling self-register temporarily
 
@@ -342,7 +339,7 @@ To enable for a demo (and roll back immediately afterward):
 # Flip on
 pulumi -C infra/pulumi config set allowSignup true
 pulumi -C infra/pulumi up
-# Also flip the Supabase dashboard setting, then trigger custom:deploy-dev
+# Also flip the Supabase dashboard setting, then redeploy
 # so the SWA bundle rebuilds with VITE_ALLOW_SIGNUP=true.
 
 # Flip off
