@@ -58,6 +58,36 @@ _ADDON = text(
 )
 
 
+# The invitation is complete in Okta (the person set their password): flip the invited user that
+# holds this Okta id (stored by the invitation-service on user_addon_info). The IdP pair is filled
+# in as on first sign-in, but only where it is still empty; last_login_at is left alone because
+# nobody has signed in to the portal yet.
+_ACTIVATE_BY_OKTA_ID = text(
+    """
+    UPDATE onboard."user" u
+       SET status = 'active',
+           idp_issuer = COALESCE(u.idp_issuer, :issuer),
+           idp_user_id = COALESCE(u.idp_user_id, :okta_user_id)
+      FROM onboard.user_addon_info a
+     WHERE a.user_uid = u.uid AND a.okta_user_id = :okta_user_id
+       AND u.user_type = 'external' AND u.status = 'invited'
+    RETURNING u.uid
+    """
+)
+
+# Same, when no issuer is configured (the table needs issuer and id set together, or neither).
+_ACTIVATE_BY_OKTA_ID_NO_IDP = text(
+    """
+    UPDATE onboard."user" u
+       SET status = 'active'
+      FROM onboard.user_addon_info a
+     WHERE a.user_uid = u.uid AND a.okta_user_id = :okta_user_id
+       AND u.user_type = 'external' AND u.status = 'invited'
+    RETURNING u.uid
+    """
+)
+
+
 def idp_issuer() -> str:
     """The IdP issuer: OIDC_ISSUER (Bearer path), else OKTA_ISSUER (cookie-session login)."""
     return (os.getenv("OIDC_ISSUER") or os.getenv("OKTA_ISSUER") or "").strip()
@@ -107,6 +137,34 @@ async def activate_invited_user(*, email: str, idp_user_id: str) -> bool:
         logger.warning("onboard_user_activation_failed", error=type(e).__name__)
         return False
     logger.info("onboard_user_activated", user_uid=str(uid))
+    return True
+
+
+async def activate_by_okta_user_id(okta_user_id: str) -> bool:
+    """Flip the invited user whose Okta id is `okta_user_id` to `active`. True if one was flipped.
+
+    Unlike the sign-in path this is not best effort: a database error propagates so the caller
+    answers 5xx and Okta redelivers the event. Anyone not `invited` (already active, disabled) or
+    with no matching Okta id is left untouched, so a repeated or unrelated event is harmless.
+    """
+    if not is_db_enabled() or not okta_user_id:
+        return False
+    issuer = idp_issuer()
+    async with get_sessionmaker()() as session, session.begin():
+        if issuer:
+            result = await session.execute(
+                _ACTIVATE_BY_OKTA_ID, {"okta_user_id": okta_user_id, "issuer": issuer}
+            )
+        else:
+            result = await session.execute(
+                _ACTIVATE_BY_OKTA_ID_NO_IDP, {"okta_user_id": okta_user_id}
+            )
+        row = result.first()
+        if row is None:
+            return False
+        uid = row[0]
+        await session.execute(_ADDON, {"uid": uid})
+    logger.info("onboard_user_activated", user_uid=str(uid), source="okta_event")
     return True
 
 
