@@ -26,6 +26,16 @@ Every call is logged (structlog event `okta_response`: method, endpoint template
 and, on an error, Okta's error code and summary). Pass `response_log_file` to also keep a rotating
 JSON-lines file. Never logged: the API token, bodies, activation links, user ids or emails.
 
+## Exchange archive (audit copy of request and response)
+
+Pass `exchange_sink=` to `from_config` (any object with `submit(record: dict) -> None`) and it
+receives one record per Okta call: method, full URL, headers, JSON bodies, status, duration, the
+caller's `request_id` and, when Okta was unreachable, the error class. Secrets are masked (`***`)
+by `okta_client.redaction`: the Authorization header, cookies, and any token, password,
+activation-link or recovery-answer field. The record still contains the invitee's email and name.
+A sink that raises is logged (`okta_exchange_archive_failed`) and ignored; it never fails a call.
+`services/invitation-service` ships a sink that writes the records to Azure Blob cold storage.
+
 ## Develop
 
 ```bash

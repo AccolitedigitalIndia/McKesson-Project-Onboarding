@@ -18,6 +18,7 @@ from urllib.parse import quote
 
 import httpx
 
+from okta_client.exchange_archive import ExchangeSink, record_exchange
 from okta_client.response_log import OktaResponseLog
 
 
@@ -35,9 +36,15 @@ class OktaUserExistsError(OktaError):
 
 
 class OktaUsersApiClient:
-    def __init__(self, http: httpx.AsyncClient, response_log: OktaResponseLog | None = None):
+    def __init__(
+        self,
+        http: httpx.AsyncClient,
+        response_log: OktaResponseLog | None = None,
+        exchange_sink: ExchangeSink | None = None,
+    ):
         self._http = http
         self._response_log = response_log or OktaResponseLog()
+        self._exchange_sink = exchange_sink
 
     @classmethod
     def from_config(
@@ -47,9 +54,13 @@ class OktaUsersApiClient:
         api_token: str,
         timeout_seconds: float = 10.0,
         response_log_file: str | None = None,
+        exchange_sink: ExchangeSink | None = None,
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> OktaUsersApiClient:
-        """Build a client for one Okta org. `api_token` is an SSWS token and is never logged."""
+        """Build a client for one Okta org. `api_token` is an SSWS token and is never logged.
+
+        `exchange_sink`, when given, receives a masked copy of every request and response.
+        """
         http = httpx.AsyncClient(
             base_url=org_url,
             headers={
@@ -60,15 +71,16 @@ class OktaUsersApiClient:
             timeout=timeout_seconds,
             transport=transport,
         )
-        return cls(http, OktaResponseLog(response_log_file))
+        return cls(http, OktaResponseLog(response_log_file), exchange_sink)
 
     async def aclose(self) -> None:
         await self._http.aclose()
 
     async def _request(self, method: str, url: str, **kwargs: Any) -> dict[str, Any]:
+        request = self._http.build_request(method, url, **kwargs)
         started = time.perf_counter()
         try:
-            response = await self._http.request(method, url, **kwargs)
+            response = await self._http.send(request)
         except httpx.HTTPError as exc:
             # Class name only: httpx messages can include the request URL.
             self._response_log.record(
@@ -78,8 +90,16 @@ class OktaUsersApiClient:
                 duration_ms=(time.perf_counter() - started) * 1000,
                 failure=type(exc).__name__,
             )
+            record_exchange(
+                self._exchange_sink,
+                request,
+                None,
+                duration_ms=(time.perf_counter() - started) * 1000,
+                failure=type(exc).__name__,
+            )
             raise OktaError(f"Okta unreachable ({type(exc).__name__})") from exc
         duration_ms = (time.perf_counter() - started) * 1000
+        record_exchange(self._exchange_sink, request, response, duration_ms=duration_ms)
         if response.is_success:
             self._response_log.record(
                 method=method, path=url, status_code=response.status_code, duration_ms=duration_ms
