@@ -3,54 +3,33 @@ from __future__ import annotations
 import base64
 import json
 import os
-from dataclasses import dataclass, field
 from typing import Annotated
 
-import jwt
 from app.logging import get_logger
+from auth_core.oidc import (
+    AuthContext,
+    auth_context_from_claims,
+    is_development_env,
+    jwks_clients,
+    verify_oidc_token,
+)
+from auth_core.session_login import (
+    auth_context_from_session,
+    optional_session,
+    require_same_origin,
+)
+from auth_core.session_login.deps import get_settings as get_session_settings
 from fastapi import Depends, HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from jwt import PyJWKClient
 from jwt.exceptions import InvalidTokenError, PyJWKClientError
+from onboard_logging import bind_user_context
+
+__all__ = ["AuthContext", "is_development_env"]  # re-exported for existing importers
 
 logger = get_logger(__name__)
 
-# Algorithms accepted for OIDC tokens. RS256 is the OIDC baseline; ES256 is
-# preferred by newer IdPs (Supabase's default, WorkOS supports it) and has
-# shorter signatures. HS256 is intentionally excluded — JWKS distributes
-# public keys, so symmetric algorithms have no place here.
-_OIDC_ALGORITHMS = ["RS256", "ES256"]
-
-# PyJWKClient caches keys internally (5min lifespan by default); we cache the
-# client itself per URL to reuse those internal caches across requests.
-_jwks_clients: dict[str, PyJWKClient] = {}
-
-
-@dataclass
-class AuthContext:
-    user_id: str
-    org_id: str
-    email: str
-    groups: list[str]
-    # Raw bearer token, kept so /userinfo can be called when the access token
-    # carries no email claim. repr=False: must never reach logs.
-    access_token: str = field(default="", repr=False)
-    # Okta's permanent user id (the `uid` claim, e.g. 00u1abc...). On Okta custom
-    # authorization servers the access token's `sub` is the login name (an email)
-    # that can change, so customer links are bound to this instead. Empty for
-    # IdPs/mock tokens that don't send it.
-    idp_user_id: str = ""
-
-    @property
-    def link_key(self) -> str:
-        """Stable identity used to bind a user to a customer."""
-        return self.idp_user_id or self.user_id
-
-
-def is_development_env() -> bool:
-    # SECURITY: default to "production" so a missing ENVIRONMENT var cannot
-    # silently activate dev-only behavior. Devs must set ENVIRONMENT explicitly.
-    return os.getenv("ENVIRONMENT", "production").lower() in ("local", "development", "dev")
+# Shared with auth_core so tests (and any other caller) clear one cache.
+_jwks_clients = jwks_clients
 
 
 def is_mock_mode() -> bool:
@@ -90,24 +69,16 @@ def _verify_oidc_token(token: str) -> dict[str, object]:
     # so we skip the audience check when OIDC_AUDIENCE is not configured.
     # Supabase, Auth0, and Okta all include aud — set it for those.
     audience = os.getenv("OIDC_AUDIENCE")
+    # Client id (Okta's `cid` claim) pins the token to this app's own OAuth
+    # client. Set it whenever other apps share this authorization server: their
+    # access tokens carry the same `aud`, so only `cid` tells them apart.
+    # Optional because Supabase/WorkOS tokens have no `cid`.
+    client_id = os.getenv("OIDC_CLIENT_ID") or None
     if not (jwks_url and issuer):
         raise HTTPException(status_code=500, detail="Server misconfiguration")
-
-    client = _jwks_clients.get(jwks_url)
-    if client is None:
-        client = PyJWKClient(jwks_url)
-        _jwks_clients[jwks_url] = client
-
-    signing_key = client.get_signing_key_from_jwt(token)
-    decode_kwargs: dict[str, object] = {
-        "algorithms": _OIDC_ALGORITHMS,
-        "issuer": issuer,
-    }
-    if audience:
-        decode_kwargs["audience"] = audience
-    else:
-        decode_kwargs["options"] = {"verify_aud": False}
-    return jwt.decode(token, signing_key.key, **decode_kwargs)  # type: ignore[arg-type]
+    return verify_oidc_token(
+        token, jwks_url=jwks_url, issuer=issuer, audience=audience, client_id=client_id
+    )
 
 
 def get_auth_context(request: Request) -> AuthContext:
@@ -124,17 +95,16 @@ def get_auth_context(request: Request) -> AuthContext:
         else:
             payload = _verify_oidc_token(token)
 
-        # Okta issues custom claims (groups, org_id) at the top level of the
-        # access token. Only top-level claims are trusted — they are signed by
-        # the IdP's authorization server.
-        return AuthContext(
-            user_id=str(payload.get("sub", "")),
-            org_id=str(payload.get("org_id") or ""),
-            email=str(payload.get("email", "")),
-            groups=list(payload.get("groups") or []),  # type: ignore[arg-type]
-            access_token=token,
-            idp_user_id=str(payload.get("uid") or ""),
+        context = auth_context_from_claims(payload, access_token=token)
+        # ADR-0005: idp_user_id is the immutable IdP user id (Okta `uid`, else `sub`): the value
+        # iam.user.idp_user_id stores. `sub` alone can be email-shaped in Okta. The internal
+        # iam.user.user_id is unknown here; bind it once the user is resolved from the database.
+        bind_user_context(
+            request.scope,
+            idp_user_id=context.link_key,
+            customer_id=request.path_params.get("customer_id"),
         )
+        return context
     except HTTPException:
         raise
     except (
@@ -166,15 +136,42 @@ bearer_scheme = HTTPBearer(
 )
 
 
-def _authed_user(
+async def resolve_auth_context(request: Request) -> AuthContext:
+    """Who is calling: the server-side session cookie first, then Authorization: Bearer.
+
+    The cookie is the normal path for the customer web app (the backend did the
+    Okta handshake). Bearer stays for mock mode, tests, Swagger and the deployed
+    Supabase bridge. If both are sent, the cookie wins.
+    """
+    session_error: HTTPException | None = None
+    try:
+        session = await optional_session(request)
+    except HTTPException as e:
+        # A cookie was sent but its session is gone/expired: fall back to Bearer if
+        # there is one, otherwise report that the session is invalid.
+        session, session_error = None, e
+
+    if session is not None:
+        # Cookies are sent automatically by browsers, so state-changing requests
+        # need the Origin check (Bearer requests are not exposed to CSRF).
+        require_same_origin(request, get_session_settings(request))
+        return auth_context_from_session(session)
+
+    if session_error is not None and not request.headers.get("Authorization", "").startswith(
+        "Bearer "
+    ):
+        raise session_error
+    return get_auth_context(request)
+
+
+async def _authed_user(
     request: Request,
     _: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
 ) -> AuthContext:
-    # The HTTPBearer dep's only job here is the OpenAPI signal; credentials
-    # are still validated by get_auth_context reading request.headers
-    # directly, so all JWKS caching, mock-mode handling, and error shapes
-    # stay centralized there.
-    return get_auth_context(request)
+    # The HTTPBearer dep's only job here is the OpenAPI signal; the Bearer branch
+    # is still validated by get_auth_context reading request.headers directly, so
+    # all JWKS caching, mock-mode handling, and error shapes stay centralized there.
+    return await resolve_auth_context(request)
 
 
 # Convenience alias for authed route handlers:

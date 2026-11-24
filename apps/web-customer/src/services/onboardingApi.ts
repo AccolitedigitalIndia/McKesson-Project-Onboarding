@@ -54,13 +54,14 @@ export class ApiError extends Error {
 // ---------------------------------------------------------------------------
 
 async function apiFetch<T>(path: string, options: RequestInit = {}): Promise<T> {
+  // Cookie mode (server-side login): no token, the HttpOnly session cookie
+  // authenticates. Mock mode: a Bearer token is attached.
   const jwt = await authProvider.getToken();
-  if (!jwt) throw new ApiError(401, "No authentication token available");
 
   const isFormData = options.body instanceof FormData;
 
   const headers: HeadersInit = {
-    Authorization: `Bearer ${jwt}`,
+    ...(jwt ? { Authorization: `Bearer ${jwt}` } : {}),
     // Omit Content-Type for FormData — browser must set multipart boundary.
     ...(!isFormData ? { "Content-Type": "application/json" } : {}),
     ...options.headers,
@@ -68,6 +69,7 @@ async function apiFetch<T>(path: string, options: RequestInit = {}): Promise<T> 
 
   const response = await fetch(`${WEB_ENV.apiBaseUrl}${path}`, {
     ...options,
+    credentials: "include",
     headers,
   });
 
@@ -91,6 +93,20 @@ async function apiFetch<T>(path: string, options: RequestInit = {}): Promise<T> 
 
 export function fetchCustomer(id: string): Promise<CustomerProfile> {
   return apiFetch<CustomerProfile>(buildPath(API_PATHS.customer, { id }));
+}
+
+export interface SignInRoute {
+  audience: "staff" | "customer";
+  // Relative for customers (same origin as the sign-in page), absolute for staff.
+  login_url: string;
+}
+
+// Unauthenticated: tells the shared sign-in page which login to start for an email.
+export function routeSignIn(email: string): Promise<SignInRoute> {
+  return apiFetch<SignInRoute>(API_PATHS.authRoute, {
+    method: "POST",
+    body: JSON.stringify({ email }),
+  });
 }
 
 export function fetchMe(): Promise<MeResponse> {

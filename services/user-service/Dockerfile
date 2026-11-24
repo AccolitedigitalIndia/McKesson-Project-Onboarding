@@ -1,0 +1,55 @@
+# syntax=docker/dockerfile:1.7
+
+# The user service: CRUD for users in the shared onboard schema. Internal-only (never exposed to
+# a browser). It does NOT run migrations: the db-migrate image owns the schema.
+#
+# Build context is the repo root, because the service uses the shared mckesson_db package:
+#   docker build -f services/user-service/Dockerfile -t mckesson/user-service:local .
+#   docker run --rm -p 8003:8003 -e DATABASE_URL=postgresql://user:pass@host:5432/db -e USER_SERVICE_TOKEN=<24+ chars> \
+#     mckesson/user-service:local
+FROM python:3.11-slim AS builder
+
+ENV POETRY_VERSION=2.3.4 \
+    POETRY_VIRTUALENVS_IN_PROJECT=true \
+    POETRY_NO_INTERACTION=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1
+
+RUN pip install "poetry==${POETRY_VERSION}"
+
+# Same paths as in the repo, and the same in both stages: the service's pyproject points at
+# ../../packages/python/db-migrations, and the venv's shebangs must stay valid after the COPY.
+WORKDIR /srv/packages/python/db-migrations
+COPY packages/python/db-migrations/pyproject.toml packages/python/db-migrations/README.md ./
+COPY packages/python/db-migrations/src ./src
+
+WORKDIR /srv/services/user-service
+COPY services/user-service/pyproject.toml services/user-service/poetry.lock ./
+RUN poetry install --only main --no-root --no-ansi
+# Fail the build, not the container start, if the editable install of mckesson_db drifts.
+RUN .venv/bin/python -c "import mckesson_db"
+
+
+FROM python:3.11-slim AS runtime
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PATH="/srv/services/user-service/.venv/bin:$PATH"
+
+RUN groupadd --system --gid 1001 lasso \
+ && useradd --system --uid 1001 --gid lasso --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin lasso
+
+WORKDIR /srv/services/user-service
+COPY --from=builder --chown=lasso:lasso /srv/services/user-service/.venv ./.venv
+# The editable install of mckesson_db points here.
+COPY --from=builder --chown=lasso:lasso /srv/packages/python/db-migrations/src /srv/packages/python/db-migrations/src
+COPY --chown=lasso:lasso services/user-service/src ./src
+
+USER lasso
+EXPOSE 8003
+
+# Liveness only. Readiness (database reachable) is GET /ready.
+HEALTHCHECK --interval=30s --timeout=3s --start-period=10s CMD \
+    python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8003/health', timeout=2)"
+
+CMD ["uvicorn", "--factory", "app.main:create_app", "--host", "0.0.0.0", "--port", "8003", "--app-dir", "src", "--no-access-log"]

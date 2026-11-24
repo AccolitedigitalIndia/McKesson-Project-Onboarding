@@ -15,24 +15,14 @@ import os
 
 import httpx
 from app.auth import AuthContext, is_demo_mode, is_mock_mode
-from app.data import customer_repo
+from app.data import customer_repo, onboard_users
 from app.data.customer_repo import CustomerLink
 from app.db.engine import is_db_enabled
 from app.logging import get_logger
+from auth_core.oidc import internal_groups, is_internal  # noqa: F401 (re-exported)
 from fastapi import HTTPException
 
 logger = get_logger(__name__)
-
-_DEFAULT_INTERNAL_GROUPS = "onboarding:admin"
-
-
-def internal_groups() -> set[str]:
-    raw = os.getenv("INTERNAL_GROUPS", _DEFAULT_INTERNAL_GROUPS)
-    return {g.strip() for g in raw.split(",") if g.strip()}
-
-
-def is_internal(user: AuthContext) -> bool:
-    return bool(internal_groups() & set(user.groups))
 
 
 def enforcement_enabled() -> bool:
@@ -46,7 +36,8 @@ async def _email_from_userinfo(user: AuthContext) -> str | None:
     `email` scope entitles the same token to call `<issuer>/v1/userinfo`. Only
     used for the one-time invite claim, so it costs a call at first login only.
     """
-    issuer = os.getenv("OIDC_ISSUER", "").rstrip("/")
+    # OIDC_ISSUER is the Bearer path's issuer; OKTA_ISSUER is the cookie-session login's.
+    issuer = (os.getenv("OIDC_ISSUER") or os.getenv("OKTA_ISSUER") or "").rstrip("/")
     if not issuer or not user.access_token or is_mock_mode():
         return None
     try:
@@ -68,18 +59,56 @@ async def _email_from_userinfo(user: AuthContext) -> str | None:
 
 
 async def resolve_link(user: AuthContext) -> CustomerLink | None:
-    """The caller's customer link, claiming a pending invite on first login.
+    """The caller's customer: from their `onboard.user` and its tenant, else the older link table.
 
-    The email (from the token, else the IdP's /userinfo) is trusted only for
-    that one-time claim (Okta emails are admin-managed); every later request is
-    resolved by `sub`.
+    The person is looked up in `onboard.user` by identity-provider id, then (once, for a first
+    login before the id is recorded) by email. The email, from the token else the IdP's /userinfo,
+    is trusted only for that lookup and the one-time claim of an older `customer_users` invite
+    (Okta emails are admin-managed); every later request is resolved by id.
     """
-    link = await customer_repo.get_link_for_sub(user.link_key)
+    link = await onboard_users.find_customer_link(idp_user_id=user.link_key)
+    if link is not None:
+        return link
+    try:
+        link = await customer_repo.get_link_for_sub(user.link_key)
+    except customer_repo.DatabaseNotConfigured:
+        # LOCAL DEV ONLY: with the mock sign-in gateway and no database, link
+        # from the mock identity's customerId so post-sign-in routing works.
+        from app.signin.mock_gateway import mock_links_enabled
+
+        # Only sessions minted by the mock gateway (their opaque token starts
+        # with "mock-"); the old Bearer dev login keeps its 503 -> demo picker.
+        if not mock_links_enabled() or not user.access_token.startswith("mock-"):
+            raise
+        return _mock_link(user)
     if link is None:
         email = user.email or await _email_from_userinfo(user)
         if email:
-            link = await customer_repo.claim_invite(user.link_key, email)
+            link = await onboard_users.find_customer_link(email=email)
+            if link is None:
+                link = await customer_repo.claim_invite(user.link_key, email)
+        if link is None:
+            # Flags only, never the identity or email: which lookup had nothing to go on.
+            logger.info(
+                "customer_link_not_found",
+                has_idp_id=bool(user.idp_user_id),
+                has_email=bool(email),
+                issuer_configured=bool(onboard_users.idp_issuer()),
+            )
     return link
+
+
+def _mock_link(user: AuthContext) -> CustomerLink | None:
+    from app.data import customers_store
+    from app.signin.mock_gateway import mock_customer_code
+
+    code = mock_customer_code(user.email) if user.email else None
+    customer = customers_store.get(code) if code else None
+    if customer is None:
+        return None
+    return CustomerLink(
+        customer_code=customer.id, customer_name=customer.business_info.legal_name, role="owner"
+    )
 
 
 async def require_customer_access(customer_id: str, user: AuthContext) -> None:

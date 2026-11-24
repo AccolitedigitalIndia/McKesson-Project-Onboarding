@@ -1,9 +1,0 @@
-{
-  "name": "@mckesson/example-service",
-  "version": "0.0.0",
-  "private": true,
-  "scripts": {
-    "dev": "poetry run uvicorn app.main:app --reload --app-dir src --port 8002",
-    "test": "poetry run pytest"
-  }
-}

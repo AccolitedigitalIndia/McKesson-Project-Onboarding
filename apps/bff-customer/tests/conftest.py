@@ -43,6 +43,24 @@ def _mock_auth_env(monkeypatch: pytest.MonkeyPatch, mock_jwt_secret: str) -> Non
     monkeypatch.setenv("MOCK_AUTH", "true")
     monkeypatch.setenv("JWT_SECRET", mock_jwt_secret)
     monkeypatch.delenv("DEMO_MODE", raising=False)
+    # tests/evals/conftest.py loads the developer's real .env at collection. Never
+    # let its Okta login settings reach the app (they would trigger discovery calls).
+    for name in (
+        "OKTA_ISSUER",
+        "OKTA_CLIENT_ID",
+        "OKTA_CLIENT_SECRET",
+        "OKTA_REDIRECT_URI",
+        "WEB_ORIGIN",
+        "SIGNIN_GATEWAY",
+        "SIGNIN_ENUMERATION_MODE",
+        "MOCK_SIGNIN_PASSWORD",
+        "MOCK_SIGNIN_CODE",
+        "STAFF_EMAIL_DOMAINS",
+        "STAFF_SIGNIN_URL",
+        "LOGIN_FAILURE_URL",
+        "SESSION_WARNING_SECONDS",
+    ):
+        monkeypatch.delenv(name, raising=False)
 
 
 @pytest.fixture(autouse=True)

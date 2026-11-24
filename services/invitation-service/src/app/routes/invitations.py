@@ -1,0 +1,305 @@
+"""POST /invitationService: invite a person: record an `invited` user, then Okta emails them.
+
+Sequence for one email address:
+  0. The body must name the tenant by `tenant_uid` OR `tenant_code`, and only one (422 otherwise,
+     before anything below runs). `is_primary` (default false) is stored on user_addon_info.
+  1. user-service: GET /users?email=...   -> already a user? (an `invited` one is a re-send)
+  2. user-service: POST /users (status `invited`)  -> the person is recorded; the user-service
+     resolves a tenant code, checks the tenant (a customer tenant) and one-external-user-per-email
+  3. Okta: POST /api/v1/users?activate=false          -> user created as STAGED
+  3b. user-service: PATCH /users/{uid}/okta -> okta_user_id, okta_status stored (502 on failure)
+  4. Okta: POST /api/v1/users/{id}/lifecycle/activate?sendEmail=true
+       -> Okta emails the invitee (status PROVISIONED)
+  4b. user-service: PATCH /users/{uid}/okta -> okta_status PROVISIONED (a failure is only logged)
+
+The user row turns `active` later, on the person's first sign-in to the customer app
+(bff-customer, GET /me).
+
+This service never touches the database; `onboard.user` belongs to the user-service. Recording the
+person first means a bad tenant is rejected (422) before anything is sent to Okta. If an Okta call
+then fails, the user stays `invited` and the answer is 502; sending the same request again resumes:
+it finds the `invited` user and the Okta user the failed attempt created (STAGED: activate it;
+PROVISIONED: re-send the email). An address that already has an account answers 409.
+
+Auth: when INTERNAL_API_KEY is set the caller must send it as `X-API-Key`.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hmac
+import time
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime
+from typing import Annotated, Any
+
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
+from okta_client import OktaError, OktaUserExistsError, OktaUsersApiClient
+from onboard_logging import get_logger
+
+from app.config import Settings
+from app.schemas.invitation import InvitationCreate, InvitationRead
+from app.user_service import (
+    InvalidTenantError,
+    UserExistsError,
+    UserRecord,
+    UserServiceClient,
+    UserServiceError,
+)
+
+log = get_logger(__name__)
+
+INVITED = "invited"
+
+
+async def require_api_key(
+    request: Request, x_api_key: Annotated[str | None, Header()] = None
+) -> None:
+    settings: Settings = request.app.state.settings
+    if settings.internal_api_key is None:
+        return
+    expected = settings.internal_api_key.get_secret_value().encode()
+    if x_api_key is None or not hmac.compare_digest(x_api_key.encode(), expected):
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid or missing API key")
+
+
+router = APIRouter(
+    prefix="/invitationService", tags=["invitations"], dependencies=[Depends(require_api_key)]
+)
+
+# One request per address at a time inside this process, so two simultaneous requests do not both
+# create the Okta user and both send the email. (With several replicas the user-service's unique
+# email index still stops a duplicate user; at worst a second activation email is sent.)
+_locks: dict[str, tuple[asyncio.Lock, int]] = {}  # lock, and how many requests hold or await it
+
+
+@asynccontextmanager
+async def _one_at_a_time(email: str) -> AsyncIterator[None]:
+    key = email.lower()
+    lock, users = _locks.get(key, (asyncio.Lock(), 0))
+    _locks[key] = (lock, users + 1)
+    try:
+        async with lock:
+            yield
+    finally:
+        lock, users = _locks[key]
+        if users <= 1:
+            del _locks[key]  # nobody else is waiting: forget the lock
+        else:
+            _locks[key] = (lock, users - 1)
+
+
+def _okta(request: Request) -> OktaUsersApiClient:
+    client: OktaUsersApiClient = request.app.state.okta
+    return client
+
+
+def _user_service(request: Request) -> UserServiceClient:
+    client: UserServiceClient = request.app.state.user_service
+    return client
+
+
+def _names(body: InvitationCreate) -> tuple[str, str]:
+    local_part = str(body.email).split("@", 1)[0]
+    return body.first_name or local_part, body.last_name or "Invitee"
+
+
+def _okta_failed(event: str, exc: OktaError) -> HTTPException:
+    log.warning(event, status_code=exc.status_code, code=exc.code)
+    return HTTPException(status.HTTP_502_BAD_GATEWAY, "Okta request failed")
+
+
+def _user_service_failed(event: str, exc: UserServiceError) -> HTTPException:
+    log.warning(event, status_code=exc.status_code, code=exc.code)
+    return HTTPException(status.HTTP_502_BAD_GATEWAY, "User service request failed")
+
+
+def _tenant_log_fields(body: InvitationCreate) -> dict[str, str]:
+    # Ids and codes only (no PII).
+    if body.tenant_uid is not None:
+        return {"tenant_uid": str(body.tenant_uid)}
+    return {"tenant_code": str(body.tenant_code)}
+
+
+async def _record_okta_details(
+    users: UserServiceClient, user: UserRecord, *, fatal: bool, **details: Any
+) -> None:
+    """Store the Okta id / status on the user. `fatal`: a failure aborts the request (502)."""
+    try:
+        await users.record_okta_details(user.uid, **details)
+    except UserServiceError as exc:
+        if fatal:
+            raise _user_service_failed("okta_details_update_failed", exc) from exc
+        # Okta already acted (the email is on its way): do not fail the invitation for this.
+        log.warning(
+            "okta_details_update_failed",
+            user_uid=str(user.uid),
+            status_code=exc.status_code,
+            code=exc.code,
+        )
+
+
+async def _record_invited(
+    users: UserServiceClient, *, body: InvitationCreate, email: str, display_name: str
+) -> UserRecord:
+    """The `invited` user for this address: the existing one (a re-send) or a new one."""
+    try:
+        existing = await users.find_external_by_email(email)
+    except UserServiceError as exc:
+        raise _user_service_failed("user_lookup_failed", exc) from exc
+    log.info(
+        "user_lookup_completed",
+        found=existing is not None,
+        user_status=existing.status if existing else None,
+    )
+    if existing is not None:
+        if existing.status != INVITED:
+            log.info(
+                "invitation_rejected", reason="already_has_account", user_uid=str(existing.uid)
+            )
+            raise HTTPException(status.HTTP_409_CONFLICT, "This email already has an account")
+        log.info("invitation_resend_requested", user_uid=str(existing.uid))
+        # A re-send keeps the tenants and is_primary the user already has. Say so if the request
+        # asked for something else (the tenant can be compared only when sent as a uid).
+        ignored = []
+        if body.tenant_uid is not None and body.tenant_uid not in existing.tenant_uids:
+            ignored.append("tenant")
+        if "is_primary" in body.model_fields_set and body.is_primary != existing.is_primary:
+            ignored.append("is_primary")
+        if ignored:
+            log.warning(
+                "invitation_resend_changes_ignored", user_uid=str(existing.uid), fields=ignored
+            )
+        return existing
+    try:
+        created = await users.create_invited(
+            email=email,
+            display_name=display_name,
+            tenant_uid=body.tenant_uid,
+            tenant_code=body.tenant_code,
+            is_primary=body.is_primary,
+        )
+        log.info(
+            "invited_user_recorded",
+            user_uid=str(created.uid),
+            tenant_uids=[str(t) for t in created.tenant_uids],
+            is_primary=body.is_primary,
+        )
+        return created
+    except InvalidTenantError:
+        log.warning("invitation_rejected", reason="invalid_tenant", **_tenant_log_fields(body))
+        raise HTTPException(422, "tenant is not an active customer tenant") from None
+    except UserExistsError:
+        # Another request created it between our lookup and our create: use theirs.
+        try:
+            concurrent = await users.find_external_by_email(email)
+        except UserServiceError as exc:
+            raise _user_service_failed("user_lookup_failed", exc) from exc
+        if concurrent is None or concurrent.status != INVITED:
+            log.info("invitation_rejected", reason="already_has_account")
+            raise HTTPException(
+                status.HTTP_409_CONFLICT, "This email already has an account"
+            ) from None
+        return concurrent
+    except UserServiceError as exc:
+        raise _user_service_failed("user_create_failed", exc) from exc
+
+
+@router.post(
+    "",
+    response_model=InvitationRead,
+    status_code=status.HTTP_201_CREATED,
+    responses={
+        422: {
+            "description": "Invalid email; neither or both of tenant_uid / tenant_code; or the "
+            "tenant does not exist or is not a customer tenant"
+        },
+        409: {"description": "Already signed up, or the address already exists in Okta"},
+        502: {"description": "Okta or the user service failed; retry the same request"},
+    },
+)
+async def create_invitation(body: InvitationCreate, request: Request) -> UserRecord:
+    okta = _okta(request)
+    users = _user_service(request)
+    email = str(body.email)
+    first_name, last_name = _names(body)
+    started = time.monotonic()
+
+    async with _one_at_a_time(email):
+        user = await _record_invited(
+            users,
+            body=body,
+            email=email,
+            display_name=f"{first_name} {last_name}".strip(),
+        )
+
+        resend = False
+        okta_created_at: datetime | None = None
+        try:
+            okta_user_id = await okta.create_staged_user(
+                email=email, first_name=first_name, last_name=last_name
+            )
+            okta_status = "STAGED"
+            okta_created_at = datetime.now(UTC)
+            log.info("okta_user_staged", user_uid=str(user.uid), okta_user_id=okta_user_id)
+        except OktaUserExistsError:
+            # An earlier attempt created the Okta user, or someone else owns this login.
+            try:
+                found = await okta.get_user(email)
+            except OktaError as exc:
+                raise _okta_failed("okta_lookup_failed", exc) from exc
+            log.info(
+                "okta_user_found",
+                user_uid=str(user.uid),
+                okta_user_id=found["id"],
+                okta_status=found["status"],
+            )
+            if found["status"] not in ("STAGED", "PROVISIONED"):
+                log.info("invitation_rejected", reason="okta_user_in_other_state")
+                raise HTTPException(
+                    status.HTTP_409_CONFLICT, "This email already exists in Okta"
+                ) from None
+            okta_user_id = found["id"]
+            okta_status = found["status"]
+            resend = okta_status == "PROVISIONED"
+        except OktaError as exc:
+            raise _okta_failed("okta_create_failed", exc) from exc
+
+        # Keep Okta's id and status on the user before the email goes out. A failure here is
+        # safe to retry (nothing has been sent yet), so it answers 502.
+        await _record_okta_details(
+            users,
+            user,
+            fatal=True,
+            okta_user_id=okta_user_id,
+            okta_status=okta_status,
+            okta_created_at=okta_created_at,
+        )
+
+        try:
+            if resend:
+                await okta.resend_activation(okta_user_id)
+            else:
+                await okta.activate_and_send_email(okta_user_id)
+        except OktaError as exc:
+            # The user stays `invited`; re-POSTing retries from the Okta lookup above.
+            raise _okta_failed("okta_activate_failed", exc) from exc
+        log.info(
+            "okta_activation_requested",
+            user_uid=str(user.uid),
+            okta_user_id=okta_user_id,
+            action="resend" if resend else "activate",
+        )
+        if not resend:  # a re-send leaves the status as it was (PROVISIONED)
+            await _record_okta_details(users, user, fatal=False, okta_status="PROVISIONED")
+
+    log.info(
+        "invitation_sent",
+        user_uid=str(user.uid),
+        tenant_uids=[str(t) for t in user.tenant_uids],
+        okta_user_id=okta_user_id,
+        okta_resend=resend,
+        duration_ms=round((time.monotonic() - started) * 1000, 1),
+    )
+    return user

@@ -1,0 +1,102 @@
+from __future__ import annotations
+
+import pytest
+from auth_core.oidc import AuthContext, auth_context_from_claims, internal_groups, is_internal
+from onboard_logging import scrub
+
+
+def test_context_from_claims_maps_top_level_claims() -> None:
+    ctx = auth_context_from_claims(
+        {"sub": "a@b.c", "uid": "00u1", "email": "a@b.c", "groups": ["g1"], "org_id": "o1"},
+        access_token="tok",
+    )
+    assert ctx.link_key == "00u1"
+    assert ctx.groups == ["g1"]
+    assert "tok" not in repr(ctx)
+
+
+def test_internal_groups_uses_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("INTERNAL_GROUPS", "a, b")
+    assert internal_groups() == {"a", "b"}
+    assert is_internal(AuthContext(user_id="u", org_id="", email="", groups=["b"]))
+    assert not is_internal(AuthContext(user_id="u", org_id="", email="", groups=["c"]))
+
+
+def test_scrub_redacts_secret_keys() -> None:
+    out = scrub({"refresh_token": "x", "nested": {"client_secret": "y", "ok": 1}})
+    assert out == {
+        "refresh_token": "[REDACTED]",
+        "nested": {"client_secret": "[REDACTED]", "ok": 1},
+    }
+
+
+def _signed(client_claims: dict[str, object]) -> tuple[str, dict[str, object]]:
+    import json
+    import time
+
+    import jwt
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    from jwt.algorithms import RSAAlgorithm
+
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    jwk = json.loads(RSAAlgorithm.to_jwk(key.public_key()))
+    jwk.update({"kid": "k1", "alg": "RS256", "use": "sig"})
+    now = int(time.time())
+    claims = {"iss": "https://i.test", "aud": "api://default", "exp": now + 600, **client_claims}
+    return jwt.encode(claims, key, algorithm="RS256", headers={"kid": "k1"}), {"keys": [jwk]}
+
+
+def test_client_id_pins_token_to_one_app(monkeypatch: pytest.MonkeyPatch) -> None:
+    import jwt
+    from auth_core.oidc import jwks_clients, verify_oidc_token
+    from jwt import PyJWKClient
+
+    jwks_clients.clear()
+    token, jwk_set = _signed({"cid": "app-a"})
+    monkeypatch.setattr(PyJWKClient, "fetch_data", lambda _self: jwk_set)
+    common = {
+        "jwks_url": "https://i.test/keys",
+        "issuer": "https://i.test",
+        "audience": "api://default",
+    }
+
+    assert verify_oidc_token(token, client_id="app-a", **common)["cid"] == "app-a"
+    with pytest.raises(jwt.InvalidTokenError):
+        verify_oidc_token(token, client_id="app-b", **common)
+    # No client_id configured: no cid check.
+    assert verify_oidc_token(token, **common)["cid"] == "app-a"
+    jwks_clients.clear()
+
+
+def test_small_clock_skew_is_tolerated_but_a_large_one_is_not(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import time
+
+    import jwt
+    from auth_core.oidc import CLOCK_SKEW_LEEWAY_SECONDS, jwks_clients, verify_oidc_token
+    from jwt import PyJWKClient
+
+    common = {
+        "jwks_url": "https://i.test/keys",
+        "issuer": "https://i.test",
+        "audience": "api://default",
+    }
+    now = int(time.time())
+
+    def verify(claims: dict[str, object]) -> dict[str, object]:
+        jwks_clients.clear()
+        token, jwk_set = _signed(claims)
+        monkeypatch.setattr(PyJWKClient, "fetch_data", lambda _self: jwk_set)
+        return verify_oidc_token(token, **common)
+
+    # Okta's clock a few seconds ahead of ours: the token's iat/nbf look like the future.
+    assert verify({"iat": now + 5, "nbf": now + 5})
+    # Just expired, inside the allowance.
+    assert verify({"exp": now - 5})
+    # Well outside it, in both directions: still rejected.
+    with pytest.raises(jwt.ImmatureSignatureError):
+        verify({"iat": now + CLOCK_SKEW_LEEWAY_SECONDS + 120})
+    with pytest.raises(jwt.ExpiredSignatureError):
+        verify({"exp": now - CLOCK_SKEW_LEEWAY_SECONDS - 120})
+    jwks_clients.clear()

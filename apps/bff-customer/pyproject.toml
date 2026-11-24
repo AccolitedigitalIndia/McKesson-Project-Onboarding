@@ -20,7 +20,11 @@ slowapi = "^0.1.9"   # pin to 0.1.x — tests use limiter.reset(), see test_rate
 azure-communication-email = ">=1.0,<2.0"
 sqlalchemy = {version = ">=2.0", extras = ["asyncio"]}
 asyncpg = ">=0.30"
-alembic = ">=1.14"
+opentelemetry-sdk = ">=1.27"
+opentelemetry-exporter-otlp-proto-http = ">=1.27"
+opentelemetry-instrumentation-fastapi = ">=0.48b0"
+opentelemetry-instrumentation-httpx = ">=0.48b0"
+opentelemetry-instrumentation-sqlalchemy = ">=0.48b0"
 
 [tool.poetry.group.dev.dependencies]
 ruff = ">=0.9"
@@ -35,7 +39,7 @@ httpx = ">=0.28"
 python-dotenv = ">=1.0"
 
 [tool.pytest.ini_options]
-pythonpath = ["src", "../../packages/python/schemas/src"]
+pythonpath = ["src", "../../packages/python/schemas/src", "../../packages/python/auth-core/src", "../../packages/python/logging/src"]
 testpaths = ["tests"]
 asyncio_mode = "auto"
 # L1.5 evals are live-API tests (real Anthropic calls, ANTHROPIC_API_KEY required).
