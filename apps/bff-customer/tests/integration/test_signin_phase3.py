@@ -236,6 +236,13 @@ def test_switching_between_passkey_and_password(client: TestClient) -> None:
     assert post(client, "/auth/signin/method", {"method": "passkey"})["step"] == "passkey"
 
 
+def test_accounts_without_a_passkey_are_not_offered_one(client: TestClient) -> None:
+    # 3.1 shows "Use a passkey" only when hasPasskey is true.
+    result = identify(client)
+    assert result["step"] == "password"
+    assert result["hasPasskey"] is False
+
+
 def test_accounts_without_a_passkey_cannot_switch_to_one(client: TestClient) -> None:
     identify(client)
     assert post(client, "/auth/signin/method", {"method": "passkey"})["step"] == "password"
