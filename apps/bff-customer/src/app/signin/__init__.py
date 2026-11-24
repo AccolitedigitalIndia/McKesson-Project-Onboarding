@@ -38,6 +38,9 @@ def install_signin(
     """Mount /auth/signin/*. `config` and `gateway` are for tests."""
     cfg = config or load_signin_config()
     active = gateway or _gateway_from_env()
+    # Kept even without a gateway: staff domain discovery on the email screen
+    # does not need the customer identity provider.
+    app.state.signin_config = cfg
     app.state.signin = (
         SigninState(
             config=cfg,

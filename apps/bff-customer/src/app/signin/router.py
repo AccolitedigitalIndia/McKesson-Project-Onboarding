@@ -96,6 +96,17 @@ def get_signin_state(request: Request) -> SigninState:
     return state
 
 
+def get_signin_config(request: Request) -> SigninConfig:
+    """Sign-in configuration, available even when the customer gateway is not."""
+    state: SigninState | None = getattr(request.app.state, "signin", None)
+    if state is not None:
+        return state.config
+    config: SigninConfig | None = getattr(request.app.state, "signin_config", None)
+    if config is None:
+        raise HTTPException(status_code=503, detail="Sign-in is not configured")
+    return config
+
+
 def _txn_cookie(settings: Settings) -> str:
     return f"{settings.cookie_name}{_TXN_COOKIE_SUFFIX}"
 
@@ -222,22 +233,26 @@ async def identify(
     response: Response,
     body: SigninIdentifyRequest,
     settings: SettingsDep,
-    signin: SigninState = Depends(get_signin_state),
+    config: SigninConfig = Depends(get_signin_config),
 ) -> SigninStepResponse:
     # A new email always starts a new attempt.
-    old_id = request.cookies.get(_txn_cookie(settings))
-    signin.transactions.delete(old_id)
+    existing: SigninState | None = getattr(request.app.state, "signin", None)
+    if existing is not None:
+        existing.transactions.delete(request.cookies.get(_txn_cookie(settings)))
     _clear_txn_cookie(response, settings)
 
     email = str(body.email).strip().lower()
     fingerprint = email_fingerprint(email)
-    if signin.config.is_staff_email(email):
+    if config.is_staff_email(email):
         # Staff never use these screens: hand off to the staff app, which signs
         # them in through McKesson's identity provider (separate Okta org).
+        # This works even when the customer gateway is unavailable.
         audit("signin_staff_redirect", email_fp=fingerprint)
-        sep = "&" if "?" in signin.config.staff_signin_url else "?"
-        target = f"{signin.config.staff_signin_url}{sep}{urlencode({'login_hint': email})}"
+        sep = "&" if "?" in config.staff_signin_url else "?"
+        target = f"{config.staff_signin_url}{sep}{urlencode({'login_hint': email})}"
         return _step(SigninStep.STAFF, redirect_to=target)
+    # Customer steps need the identity provider (503 until it is configured).
+    signin = get_signin_state(request)
     try:
         result = await signin.gateway.identify(email)
     except _PROVIDER_ERRORS as e:

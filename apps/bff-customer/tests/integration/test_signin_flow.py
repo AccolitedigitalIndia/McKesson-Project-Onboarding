@@ -439,6 +439,33 @@ def test_signin_answers_503_until_the_okta_gateway_is_built(
     assert resp.status_code == 503
 
 
+def test_staff_routing_works_while_the_customer_gateway_is_unavailable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # SIGNIN_GATEWAY=okta (IDX not built yet): customers get 503, but staff are
+    # still handed to their own, working sign-in.
+    monkeypatch.setenv("SIGNIN_GATEWAY", "okta")
+    app = create_app()
+    install_session_login(
+        app, default_cookie_name=COOKIE, required=False, settings=_mock_settings()
+    )
+    install_signin(
+        app,
+        config=SigninConfig(
+            staff_email_domains=frozenset({"mckesson.example"}),
+            staff_signin_url="http://localhost:5174/auth/login",
+        ),
+    )
+    client = TestClient(app)
+    staff = client.post(
+        "/auth/signin/identify", json={"email": "admin@mckesson.example"}, headers=ORIGIN
+    )
+    assert staff.status_code == 200
+    assert staff.json()["step"] == "staff"
+    customer = client.post("/auth/signin/identify", json={"email": USER}, headers=ORIGIN)
+    assert customer.status_code == 503
+
+
 def test_mock_gateway_refuses_to_start_outside_dev(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("ENVIRONMENT", "production")
     monkeypatch.setenv("MOCK_SIGNIN_PASSWORD", PASSWORD)

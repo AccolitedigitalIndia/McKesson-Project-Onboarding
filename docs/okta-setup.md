@@ -103,8 +103,9 @@ docstring gives the IDX call sequence: interact, introspect, identify, challenge
 for the password, select Email, challenge/answer for the code, then token exchange with
 `grant_type=interaction_code`. It also notes that ID tokens are verified with
 `auth_core.oidc.verify_oidc_token`. Until it is written, `SIGNIN_GATEWAY=okta` leaves
-`/auth/signin/*` answering 503, so the screens show the 3.14 failure page. The Okta-hosted redirect
-login (`/auth/login`) is unaffected.
+`/auth/signin/*` answering 503 for customers, so the screens show the 3.14 failure page. Staff
+emails still work: domain discovery hands them to the staff app before the gateway is needed. The
+Okta-hosted redirect login (`/auth/login`) is unaffected.
 
 ### Known limits (for the backend team)
 
