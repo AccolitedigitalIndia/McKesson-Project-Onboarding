@@ -244,6 +244,29 @@ def test_mock_federation_sends_unknown_staff_to_the_failure_screen(
     )
 
 
+def test_mock_federation_logs_the_login_without_the_email(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level("INFO")
+    mock_client(monkeypatch).get("/auth/login", params={"login_hint": "admin@mckesson.example"})
+    assert "staff_login" in caplog.text
+    assert "staff-admin" in caplog.text  # the identity id
+    assert "admin@mckesson.example" not in caplog.text
+
+
+def test_mock_federation_logs_the_failure_reference_without_the_email(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level("INFO")
+    resp = mock_client(monkeypatch).get(
+        "/auth/login", params={"login_hint": "nobody@mckesson.example"}
+    )
+    reference = resp.headers["location"].rsplit("ref=", 1)[1]
+    assert "login_failed" in caplog.text
+    assert reference in caplog.text
+    assert "nobody@mckesson.example" not in caplog.text
+
+
 def test_mock_federation_without_a_hint_goes_to_the_shared_email_screen(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

@@ -24,10 +24,13 @@ from auth_core.session_login.deps import SettingsDep, StoreDep
 from auth_core.session_login.sessions import now
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import RedirectResponse
+from onboard_logging import get_logger
 
 _DIR = Path(__file__).parent
 _FIXTURE = _DIR / "mock_staff.json"
 _LOCAL_FIXTURE = _DIR / "mock_staff.local.json"
+
+log = get_logger(__name__)
 
 
 def load_mock_staff(
@@ -55,14 +58,17 @@ def build_mock_federation_router(customer_signin_url: str) -> APIRouter:
         user = load_mock_staff().get(login_hint.strip().lower())
         if user is None:
             reference = new_reference()
+            # The reference is what the user quotes to support; never the email.
+            log.warning("login_failed", reason="unknown_mock_staff", reference=reference)
             sep = "&" if "?" in settings.failure_url else "?"
             return RedirectResponse(f"{settings.failure_url}{sep}ref={reference}", status_code=302)
 
         email = str(user["email"]).lower()
+        sub = f"staff-{email.split('@')[0]}"
         t = now()
         session_id = store.create(
             Session(
-                sub=f"staff-{email.split('@')[0]}",
+                sub=sub,
                 email=email,
                 groups=[str(g) for g in user.get("groups", [])],
                 access_token=f"mock-{secrets.token_urlsafe(24)}",
@@ -72,6 +78,11 @@ def build_mock_federation_router(customer_signin_url: str) -> APIRouter:
                 last_seen_at=t,
                 name=str(user.get("name", "")),
             )
+        )
+        # Same event as the real Okta login (auth_core), with the identity id
+        # only (ADR-0005: no email).
+        log.info(
+            "staff_login", idp_user_id=sub, gateway="mock", group_count=len(user.get("groups", []))
         )
         response = RedirectResponse(settings.post_login_url, status_code=302)
         set_session_cookie(response, settings, session_id)
