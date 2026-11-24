@@ -8,16 +8,30 @@ function customerAppUrl(): string {
   const raw = env?.PROD
     ? getEnv("VITE_CUSTOMER_APP_URL")
     : getEnv("VITE_CUSTOMER_APP_URL", "http://localhost:5173");
+  return checkCustomerAppUrl(raw, {
+    production: Boolean(env?.PROD),
+    staffOrigin: typeof window !== "undefined" ? window.location.origin : undefined,
+  });
+}
+
+/** Validates VITE_CUSTOMER_APP_URL and returns its origin (exported for tests). */
+export function checkCustomerAppUrl(
+  raw: string,
+  { production, staffOrigin }: { production: boolean; staffOrigin?: string },
+): string {
   let url: URL;
   try {
     url = new URL(raw);
   } catch {
     throw new Error("VITE_CUSTOMER_APP_URL must be an absolute URL");
   }
-  if (url.protocol !== "https:" && !(url.protocol === "http:" && !env?.PROD)) {
+  // http only in dev, or for a loopback host (the local kind cluster serves
+  // production builds on http://localhost).
+  const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+  if (url.protocol !== "https:" && !(url.protocol === "http:" && (!production || loopback))) {
     throw new Error("VITE_CUSTOMER_APP_URL must use https");
   }
-  if (typeof window !== "undefined" && url.origin === window.location.origin) {
+  if (staffOrigin !== undefined && url.origin === staffOrigin) {
     // Would make /login redirect to itself forever.
     throw new Error("VITE_CUSTOMER_APP_URL must be the customer app, not the staff app");
   }
