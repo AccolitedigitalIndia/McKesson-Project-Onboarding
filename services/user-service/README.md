@@ -17,6 +17,15 @@ using the shared `mckesson_db` models. A BFF calls it; never a browser. It runs 
 | POST   | `/users/{uid}/enable` | back to `active`                                                                                   |
 | POST   | `/users/{uid}/tenants` | body `{"tenant_uid"}`: add a tenant (200, the user); 409 `already_member`                         |
 | DELETE | `/users/{uid}/tenants/{tenant_uid}` | remove a tenant (204); 409 `last_tenant` for the user's only one              |
+| GET    | `/users/{uid}/access` | staff access: active roles and permissions in a tenant (`tenant_uid`, default McKesson)            |
+| POST/GET | `/auth-permissions`, `/auth-permissions/{uid}` | permissions: create (409 `code_conflict`), list (`q`, `is_active`), one              |
+| PATCH/DELETE | `/auth-permissions/{uid}` | change `description` / `is_active` (the code is fixed); delete, 409 `in_use` while a role carries it |
+| POST/GET | `/auth-groups`, `/auth-groups/{uid}` | roles: create (409 `name_conflict`), list (`q`, `is_active`), one                       |
+| PATCH/DELETE | `/auth-groups/{uid}` | rename / describe / (de)activate; delete, 409 `in_use` while assigned to staff            |
+| GET/PUT/POST | `/auth-groups/{uid}/permissions` | a role's permissions: list; PUT replaces the whole list; POST adds one (409 `already_mapped`) |
+| DELETE | `/auth-groups/{uid}/permissions/{permission_uid}` | remove one permission from a role (204)                          |
+| POST/GET | `/user-groups`, `/user-groups/{uid}` | give a staff member a role (tenant defaults to McKesson); list by `user_uid`, `group_uid`, `tenant_uid` |
+| DELETE | `/user-groups/{uid}` | revoke the role (204)                                                                              |
 | GET    | `/health`             | liveness                                                                                           |
 | GET    | `/ready`              | readiness: 200 when the database answers, 503 otherwise                                            |
 
@@ -40,6 +49,12 @@ using the shared `mckesson_db` models. A BFF calls it; never a browser. It runs 
   there). `PATCH` also accepts `status`, but prefer the two routes.
 - **Email lookup:** `GET /users?email=` is exact and case-insensitive. Email is not unique, so it
   can return several rows; callers must handle a list.
+- **Roles are the portal's own** (staff only): created and assigned from the admin screen, never
+  read from Okta. `user_group` is (user, role, tenant); only internal users hold roles (422
+  `not_staff`), the user must belong to the tenant (422 `not_a_member`), a repeat is 409
+  `already_assigned`. Inactive roles and permissions count for nothing in `/users/{uid}/access`.
+  The service has no user sign-in: `bff-internal` (`/admin/*`) checks `roles.manage` in front of
+  it, and the shared `X-Service-Token` is what makes `X-Actor-Uid` believable.
 - **Errors** are `{"code", "message"}`. Rule violations come from the database constraints and are
   mapped to 409/422; unknown uids are 404; nothing from SQL or the driver, and no submitted values,
   reach the response.
@@ -56,7 +71,7 @@ poetry install
 DATABASE_URL=postgresql://user:pass@localhost:5432/db poetry run uvicorn --factory app.main:create_app --app-dir src --port 8003
 ```
 
-`DATABASE_URL` is required (the service refuses to start without it); `sslmode=` and similar URL
+`DATABASE_URL` and `USER_SERVICE_TOKEN` (at least 24 characters) are required (the service refuses to start without them); every route except `/health` and `/ready` needs the token in an `X-Service-Token` header, so only the BFF can call it (`bff-internal` reads the same `USER_SERVICE_TOKEN`, plus `USER_SERVICE_URL`); `sslmode=` and similar URL
 options are handled by `mckesson_db.normalize_url`. `DB_POOL_SIZE` (default 5) sets the pool size.
 
 Docker (build context is the repo root):

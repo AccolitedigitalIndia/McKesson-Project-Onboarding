@@ -21,10 +21,10 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from mckesson_db.base import Base, StandardColumns, one_of, retention_days_check
 from mckesson_db.constants import SCHEMA, SyncState, UserType
-from mckesson_db.models._joins import USER_ADDON_INFO, USER_PERMISSIONS
+from mckesson_db.models._joins import USER_ADDON_INFO, USER_GROUPS
 
 if TYPE_CHECKING:
-    from mckesson_db.models.access import UserPermission
+    from mckesson_db.models.access import UserGroup
     from mckesson_db.models.tenant import Tenant
     from mckesson_db.models.user_tenant import UserTenant
 
@@ -73,16 +73,16 @@ class User(StandardColumns, Base):
         passive_deletes=True,  # the database cascades the delete
         primaryjoin=USER_ADDON_INFO,
     )
-    permission_grants: Mapped[list[UserPermission]] = relationship(
+    group_grants: Mapped[list[UserGroup]] = relationship(
         back_populates="user",
         lazy="raise",
         cascade="all, delete-orphan",
         passive_deletes=True,
-        primaryjoin=USER_PERMISSIONS,
+        primaryjoin=USER_GROUPS,
     )
 
     __table_args__ = (
-        # Target of the composite foreign keys from user_addon_info and user_permission.
+        # Target of the composite foreign keys from user_addon_info and user_group.
         UniqueConstraint("uid", "user_type", name="user_uid_type_uk"),
         CheckConstraint(one_of("user_type", UserType), name="type"),
         # No CHECK on status (dropped in migration 0004): UserStatus lists the valid values.
@@ -90,6 +90,13 @@ class User(StandardColumns, Base):
         Index("user_email_idx", text("lower(email)")),
         # One external person per email (case-insensitive): two concurrent invitations for the same
         # address cannot both create a row. Staff (internal) emails are not constrained here.
+        # Staff are matched by email at sign-in (migration 0008), so internal emails are unique too.
+        Index(
+            "user_internal_email_idx",
+            text("lower(email)"),
+            unique=True,
+            postgresql_where=text("user_type = 'internal'"),
+        ),
         Index(
             "user_external_email_idx",
             text("lower(email)"),

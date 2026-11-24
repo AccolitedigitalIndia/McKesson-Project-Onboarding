@@ -62,7 +62,7 @@ def _invite(make_settings: SettingsFactory, **overrides: Any) -> Any:
     with TestClient(app) as client:
         return client.post(
             "/invitationService",
-            json={"email": EMAIL, "tenant_id": "00000000-0000-0000-0000-000000000002"},
+            json={"email": EMAIL, "tenant_uid": "00000000-0000-0000-0000-000000000002"},
         )
 
 

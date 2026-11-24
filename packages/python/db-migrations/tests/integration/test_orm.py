@@ -16,7 +16,7 @@ from mckesson_db.models import (
     Tenant,
     User,
     UserAddonInfo,
-    UserPermission,
+    UserGroup,
     UserTenant,
 )
 from sqlalchemy import func, select, text
@@ -128,7 +128,7 @@ async def test_relationships_load_when_asked_and_refuse_to_load_silently(
     assert loaded.addon_info is not None and loaded.addon_info.sync_state == "pending"
     assert loaded.addon_info.is_primary is False
     with pytest.raises(InvalidRequestError, match="lazy='raise'"):
-        _ = loaded.permission_grants  # never asked for: an error, not a hidden query
+        _ = loaded.group_grants  # never asked for: an error, not a hidden query
 
 
 async def test_groups_reach_their_permissions(session: AsyncSession) -> None:
@@ -155,14 +155,17 @@ async def test_groups_reach_their_permissions(session: AsyncSession) -> None:
 
 
 async def test_deleting_a_group_removes_its_mappings(session: AsyncSession) -> None:
+    mappings_before = await count(session, AuthGroupPermission)  # seeded roles carry some
+    permissions_before = await count(session, AuthPermission)
     group = AuthGroup(group_name="g")
     group.group_permissions.append(AuthGroupPermission(permission=AuthPermission(code="a.b")))
     session.add(group)
     await session.flush()
     await session.delete(group)
     await session.flush()
-    assert await count(session, AuthGroupPermission) == 0
-    assert await count(session, AuthPermission) == 1  # permissions are never removed with a group
+    assert await count(session, AuthGroupPermission) == mappings_before
+    # permissions are never removed with a group
+    assert await count(session, AuthPermission) == permissions_before + 1
 
 
 async def test_deleting_a_user_removes_okta_details_and_direct_grants(
@@ -184,15 +187,22 @@ async def test_deleting_a_user_removes_okta_details_and_direct_grants(
         email="s@example.com",
         display_name="S",
     )
-    internal.permission_grants.append(UserPermission(permission=AuthPermission(code="a.b")))
     session.add_all([external, internal])
+    await session.flush()  # the membership must exist before the role is assigned
+    session.add(
+        UserGroup(
+            user_uid=internal.uid,
+            tenant_uid=INTERNAL_TENANT_UID,
+            group=AuthGroup(group_name="t.role"),
+        )
+    )
     await session.flush()
 
     await session.delete(external)
     await session.delete(internal)
     await session.flush()
     assert await count(session, UserAddonInfo) == 0
-    assert await count(session, UserPermission) == 0
+    assert await count(session, UserGroup) == 0
 
 
 async def test_database_rules_surface_as_named_integrity_errors(session: AsyncSession) -> None:
@@ -314,11 +324,13 @@ async def test_okta_details_and_direct_grants_go_through_the_same_rule(
         email="e@example.com",
         display_name="E",
     )
-    external.permission_grants.append(UserPermission(permission=AuthPermission(code="a.b")))
+    external.group_grants.append(
+        UserGroup(tenant_uid=customer.uid, group=AuthGroup(group_name="t.role"))
+    )
 
     for user, constraint in (
         (internal, "user_addon_info_user_fk"),
-        (external, "user_permission_user_fk"),
+        (external, "user_group_user_fk"),
     ):
         with pytest.raises(IntegrityError, match=constraint):
             async with session.begin_nested():

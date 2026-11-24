@@ -81,7 +81,9 @@ def _invite(
         handler.setFormatter(root.handlers[0].formatter)
         root.addHandler(handler)
         try:
-            response = client.post("/invitationService", json={"email": EMAIL, "tenant_id": TENANT})
+            response = client.post(
+                "/invitationService", json={"email": EMAIL, "tenant_uid": TENANT}
+            )
         finally:
             root.removeHandler(handler)
     return response, _lines(buffer), buffer.getvalue()

@@ -1,7 +1,7 @@
 """POST /invitationService: invite a person: record an `invited` user, then Okta emails them.
 
 Sequence for one email address:
-  0. The body must name the tenant by `tenant_id` OR `tenant_code`, and only one (422 otherwise,
+  0. The body must name the tenant by `tenant_uid` OR `tenant_code`, and only one (422 otherwise,
      before anything below runs). `is_primary` (default false) is stored on user_addon_info.
   1. user-service: GET /users?email=...   -> already a user? (an `invited` one is a re-send)
   2. user-service: POST /users (status `invited`)  -> the person is recorded; the user-service
@@ -117,8 +117,8 @@ def _user_service_failed(event: str, exc: UserServiceError) -> HTTPException:
 
 def _tenant_log_fields(body: InvitationCreate) -> dict[str, str]:
     # Ids and codes only (no PII).
-    if body.tenant_id is not None:
-        return {"tenant_uid": str(body.tenant_id)}
+    if body.tenant_uid is not None:
+        return {"tenant_uid": str(body.tenant_uid)}
     return {"tenant_code": str(body.tenant_code)}
 
 
@@ -163,7 +163,7 @@ async def _record_invited(
         # A re-send keeps the tenants and is_primary the user already has. Say so if the request
         # asked for something else (the tenant can be compared only when sent as a uid).
         ignored = []
-        if body.tenant_id is not None and body.tenant_id not in existing.tenant_uids:
+        if body.tenant_uid is not None and body.tenant_uid not in existing.tenant_uids:
             ignored.append("tenant")
         if "is_primary" in body.model_fields_set and body.is_primary != existing.is_primary:
             ignored.append("is_primary")
@@ -176,7 +176,7 @@ async def _record_invited(
         created = await users.create_invited(
             email=email,
             display_name=display_name,
-            tenant_uid=body.tenant_id,
+            tenant_uid=body.tenant_uid,
             tenant_code=body.tenant_code,
             is_primary=body.is_primary,
         )
@@ -212,7 +212,7 @@ async def _record_invited(
     status_code=status.HTTP_201_CREATED,
     responses={
         422: {
-            "description": "Invalid email; neither or both of tenant_id / tenant_code; or the "
+            "description": "Invalid email; neither or both of tenant_uid / tenant_code; or the "
             "tenant does not exist or is not a customer tenant"
         },
         409: {"description": "Already signed up, or the address already exists in Okta"},

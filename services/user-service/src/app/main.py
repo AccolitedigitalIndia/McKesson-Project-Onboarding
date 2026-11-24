@@ -3,14 +3,15 @@ from __future__ import annotations
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
 from app.config import Settings, get_settings
 from app.db import build_engine, build_session_factory
+from app.deps import require_service_token
 from app.errors import register_error_handlers
-from app.routes import users
+from app.routes import access, users
 
 VERSION = "0.1.0"
 
@@ -28,9 +29,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             await engine.dispose()
 
     app = FastAPI(title="User Service", version=VERSION, lifespan=lifespan)
+    app.state.service_token = resolved.service_token
 
     register_error_handlers(app)
-    app.include_router(users.router)
+    guard = [Depends(require_service_token)]
+    app.include_router(users.router, dependencies=guard)
+    for router in access.routers:
+        app.include_router(router, dependencies=guard)
 
     @app.get("/ready")
     async def ready(request: Request) -> JSONResponse:

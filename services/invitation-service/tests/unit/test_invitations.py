@@ -111,8 +111,8 @@ class Env:
 
     def invite(self, **body: object) -> httpx.Response:
         """POST an invitation. The tenant is required, so it defaults to TENANT (by uid)."""
-        if "tenant_id" not in body and "tenant_code" not in body:
-            body["tenant_id"] = TENANT
+        if "tenant_uid" not in body and "tenant_code" not in body:
+            body["tenant_uid"] = TENANT
         return self.client.post("/invitationService", json={"email": "a@example.com", **body})
 
     def invite_raw(self, **body: object) -> httpx.Response:
@@ -145,7 +145,7 @@ def test_invite_records_an_invited_user_through_the_user_service_then_emails(env
     assert response.status_code == 201
     body = response.json()
     assert body["status"] == "invited"
-    assert body["tenant_ids"] == [TENANT]
+    assert body["tenant_uids"] == [TENANT]
     assert env.users.creates() == [
         {
             "user_type": "external",
@@ -165,7 +165,7 @@ def test_invite_records_an_invited_user_through_the_user_service_then_emails(env
 
 def test_the_requested_tenant_is_passed_to_the_user_service(env: Env) -> None:
     tenant = str(uuid.uuid4())
-    assert env.invite(tenant_id=tenant).status_code == 201
+    assert env.invite(tenant_uid=tenant).status_code == 201
     assert env.users.creates()[0]["tenant_uid"] == tenant
 
 
@@ -187,7 +187,8 @@ def test_is_primary_defaults_to_false_and_is_passed_through(env: Env) -> None:
     "body",
     [
         {"email": "a@example.com"},  # no tenant at all
-        {"email": "a@example.com", "tenant_id": TENANT, "tenant_code": "PATEL"},  # both
+        {"email": "a@example.com", "tenant_uid": TENANT, "tenant_code": "PATEL"},  # both
+        {"email": "a@example.com", "tenant_id": TENANT},  # the old field name is not accepted
         {"email": "a@example.com", "tenant_code": "not a code"},  # malformed code
     ],
 )
@@ -232,10 +233,10 @@ def test_a_resend_to_an_invited_user_keeps_what_it_has_even_if_the_request_diffe
     env.users.existing = user_json(status="invited", tenant=TENANT)
     env.okta["fn"] = okta_user_exists("PROVISIONED")
 
-    response = env.invite(tenant_id=str(uuid.uuid4()), is_primary=True)
+    response = env.invite(tenant_uid=str(uuid.uuid4()), is_primary=True)
 
     assert response.status_code == 201
-    assert response.json()["tenant_ids"] == [TENANT]
+    assert response.json()["tenant_uids"] == [TENANT]
     assert env.users.creates() == []
 
 
@@ -243,7 +244,7 @@ def test_an_invalid_tenant_is_rejected_before_anything_is_sent_to_okta(env: Env)
     env.users.create_response = httpx.Response(
         422, json={"code": "tenant_mismatch", "message": "The tenant does not exist"}
     )
-    response = env.invite(tenant_id=str(uuid.uuid4()))
+    response = env.invite(tenant_uid=str(uuid.uuid4()))
     assert response.status_code == 422
     assert env.okta_calls == []
 

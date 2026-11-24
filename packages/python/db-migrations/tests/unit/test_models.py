@@ -23,7 +23,7 @@ EXPECTED_TABLES = {
     "tenant",
     "user",
     "user_addon_info",
-    "user_permission",
+    "user_group",
     "user_tenant",
 }
 STANDARD_COLUMNS = {"uid", "created_at", "updated_at", "created_by", "updated_by", "retention_days"}

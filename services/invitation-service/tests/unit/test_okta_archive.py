@@ -122,8 +122,9 @@ def test_an_invitation_archives_every_okta_call_without_secrets(
     def user_service(request: httpx.Request) -> httpx.Response:
         if request.method == "GET":
             return httpx.Response(200, json={"items": []})
+        # POST creates (201); the later PATCH of the Okta details answers 200
         return httpx.Response(
-            201,
+            201 if request.method == "POST" else 200,
             json={
                 "uid": "00000000-0000-0000-0000-0000000000aa",
                 "email": "dr.patel@example.com",
@@ -142,7 +143,10 @@ def test_an_invitation_archives_every_okta_call_without_secrets(
         exchange_sink=sink,
     )
     with TestClient(app) as client:
-        response = client.post("/invitationService", json={"email": "dr.patel@example.com"})
+        response = client.post(
+            "/invitationService",
+            json={"email": "dr.patel@example.com", "tenant_code": "PATEL_OPHTHALMOLOGY"},
+        )
 
     assert response.status_code == 201, response.text
     assert [r["request"]["url"].split("?")[0].rsplit("/", 1)[-1] for r in sink.records] == [

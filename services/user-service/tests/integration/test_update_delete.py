@@ -44,12 +44,13 @@ async def test_patch_moves_updated_at_not_created_at(client: httpx.AsyncClient) 
     assert body["updated_at"] > user["updated_at"]
 
 
-async def test_patch_email_to_existing_value_allowed(client: httpx.AsyncClient) -> None:
-    """Documents a known gap: the schema has no unique email, so neither does the API."""
+async def test_patch_email_to_existing_internal_email_is_409(client: httpx.AsyncClient) -> None:
+    """Staff are matched by email at sign-in (migration 0008), so internal emails are unique."""
     await create(client, internal("same@mckesson.com"))
     other = await create(client, internal("other@mckesson.com"))
     response = await client.patch(f"/users/{other['uid']}", json={"email": "same@mckesson.com"})
-    assert response.status_code == 200
+    assert response.status_code == 409
+    assert response.json()["code"] == "email_conflict"
 
 
 async def test_delete_sets_disabled_and_keeps_row(client: httpx.AsyncClient) -> None:

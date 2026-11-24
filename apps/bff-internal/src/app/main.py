@@ -5,7 +5,7 @@ from contextlib import asynccontextmanager
 
 import httpx
 from app.db.engine import check_db_configuration, dispose_engine
-from app.routes import permissions
+from app.routes import admin, me
 from auth_core.session_login import (
     SessionStore,
     Settings,
@@ -48,7 +48,8 @@ def create_app(
         http_client_factory=http_client_factory,
     )
     app.include_router(build_auth_router(login_event="staff_login"))
-    app.include_router(permissions.router)
+    app.include_router(me.router)
+    app.include_router(admin.router)
 
     @app.get("/health")
     async def health() -> dict[str, str]:

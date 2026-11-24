@@ -9,7 +9,6 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 from tests.helpers import (
     INTERNAL_TENANT,
     must_fail,
-    new_permission,
     new_tenant,
     new_user,
     scalar,
@@ -102,7 +101,7 @@ async def test_bad_sync_state_is_rejected(conn: AsyncConnection) -> None:
     )
 
 
-async def test_deleting_a_user_removes_okta_details_and_direct_grants(
+async def test_deleting_a_user_removes_okta_details_and_role_assignments(
     conn: AsyncConnection,
 ) -> None:
     ext = await new_user(conn, "external", await new_tenant(conn))
@@ -111,16 +110,20 @@ async def test_deleting_a_user_removes_okta_details_and_direct_grants(
         {"u": ext},
     )
     internal = await new_user(conn, "internal", INTERNAL_TENANT, "i@example.com")
-    pid = await new_permission(conn)
+    gid = await scalar(
+        conn, "INSERT INTO onboard.auth_group (group_name) VALUES ('t.role') RETURNING uid"
+    )
     await conn.execute(
-        text("INSERT INTO onboard.user_permission (user_uid, permission_uid) VALUES (:u, :p)"),
-        {"u": internal, "p": pid},
+        text(
+            "INSERT INTO onboard.user_group (user_uid, group_uid, tenant_uid) VALUES (:u, :g, :t)"
+        ),
+        {"u": internal, "g": gid, "t": INTERNAL_TENANT},
     )
     await conn.execute(
         text('DELETE FROM onboard."user" WHERE uid IN (:a, :b)'), {"a": ext, "b": internal}
     )
     assert await scalar(conn, "SELECT count(*) FROM onboard.user_addon_info") == 0
-    assert await scalar(conn, "SELECT count(*) FROM onboard.user_permission") == 0
+    assert await scalar(conn, "SELECT count(*) FROM onboard.user_group") == 0
 
 
 async def test_an_invited_user_is_allowed(conn: AsyncConnection) -> None:

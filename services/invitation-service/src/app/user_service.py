@@ -77,9 +77,14 @@ class UserServiceClient:
         base_url: str,
         timeout_seconds: float = 5.0,
         transport: httpx.AsyncBaseTransport | None = None,
+        service_token: str | None = None,
     ) -> UserServiceClient:
+        # The user-service answers only callers holding the shared secret (X-Service-Token).
+        headers = {"x-service-token": service_token} if service_token else {}
         return cls(
-            httpx.AsyncClient(base_url=base_url, timeout=timeout_seconds, transport=transport)
+            httpx.AsyncClient(
+                base_url=base_url, timeout=timeout_seconds, transport=transport, headers=headers
+            )
         )
 
     async def aclose(self) -> None:

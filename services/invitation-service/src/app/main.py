@@ -61,6 +61,11 @@ def create_app(
             base_url=resolved.user_service_url,
             timeout_seconds=resolved.user_service_timeout_seconds,
             transport=user_service_transport,
+            service_token=(
+                resolved.user_service_token.get_secret_value()
+                if resolved.user_service_token
+                else None
+            ),
         )
         app.state.user_service = user_service
         archive: BlobExchangeArchive | None = None

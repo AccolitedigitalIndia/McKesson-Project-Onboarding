@@ -6,22 +6,22 @@ This service has **no database and no user repository**. `onboard.user` belongs 
 
 ## API
 
-`POST /invitationService` — body `{ "email": "dr.patel@example.com", "tenant_id": "<tenant uuid>" | "tenant_code": "PATEL_OPHTHALMOLOGY", "is_primary"?: false, "first_name"?: "...", "last_name"?: "..." }`
+`POST /invitationService` — body `{ "email": "dr.patel@example.com", "tenant_uid": "<tenant uuid>" | "tenant_code": "PATEL_OPHTHALMOLOGY", "is_primary"?: false, "first_name"?: "...", "last_name"?: "..." }`
 
-The customer tenant is **required**, by `tenant_id` (uid) **or** `tenant_code` — exactly one. A request with neither, or with both, answers 422 before anything is recorded or sent (there is no default tenant). The user-service resolves the code and checks the tenant: it must be an existing **external** tenant; an unknown code or any other tenant answers 422 and nothing is sent to Okta.
+The customer tenant is **required**, by `tenant_uid` (uid) **or** `tenant_code` — exactly one. A request with neither, or with both, answers 422 before anything is recorded or sent (there is no default tenant). The user-service resolves the code and checks the tenant: it must be an existing **external** tenant; an unknown code or any other tenant answers 422 and nothing is sent to Okta.
 
 `is_primary` (default `false`) is stored as `user_addon_info.is_primary`.
 
-Inviting an address that is already `invited` sends the email again and keeps the tenant and `is_primary` it already has; if the new request asks for a different tenant (compared only when sent as `tenant_id`) or `is_primary`, the difference is ignored and a `invitation_resend_changes_ignored` warning is logged.
+Inviting an address that is already `invited` sends the email again and keeps the tenant and `is_primary` it already has; if the new request asks for a different tenant (compared only when sent as `tenant_uid`) or `is_primary`, the difference is ignored and a `invitation_resend_changes_ignored` warning is logged.
 
 `first_name` / `last_name` are optional: Okta's default user schema requires them, so they default to the email's local part and `Invitee`.
 
 | Status | Meaning                                                                                                        |
 | ------ | -------------------------------------------------------------------------------------------------------------- |
-| 201    | Invitation sent. Body: `{ uid, email, tenant_ids, status: "invited", created_at }`                              |
+| 201    | Invitation sent. Body: `{ uid, email, tenant_uids, status: "invited", created_at }`                              |
 | 401    | `X-API-Key` is missing or wrong (`INTERNAL_API_KEY` is required unless `ENVIRONMENT` is local/development/dev) |
 | 409    | The person already has an account, or the address belongs to an Okta user in another state                     |
-| 422    | Invalid email; neither or both of `tenant_id` / `tenant_code`; or the tenant is not a customer tenant          |
+| 422    | Invalid email; neither or both of `tenant_uid` / `tenant_code`; or the tenant is not a customer tenant          |
 | 502    | Okta or the user-service failed. Send the same request again; it resumes where it stopped                      |
 
 `GET /health` (readiness: 200 only while the user-service answers its `/ready`) and `GET /livez`.
