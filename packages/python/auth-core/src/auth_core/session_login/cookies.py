@@ -22,3 +22,33 @@ def set_session_cookie(response: Response, settings: Settings, session_id: str) 
 
 def clear_session_cookie(response: Response, settings: Settings) -> None:
     response.delete_cookie(settings.cookie_name, path="/")
+
+
+# How long a hosted login may take; matches the pending-login lifetime in sessions.py.
+LOGIN_BINDING_SECONDS = 600
+
+
+def login_binding_cookie_name(settings: Settings) -> str:
+    return f"{settings.cookie_name}-login"
+
+
+def set_login_binding_cookie(response: Response, settings: Settings, state: str) -> None:
+    """Ties a hosted login to the browser that started it (login CSRF protection).
+
+    /auth/callback only accepts a state that matches this cookie, so a callback
+    URL captured by someone else cannot sign this browser in. SameSite=Lax is
+    required: the callback arrives as a top-level navigation from Okta.
+    """
+    response.set_cookie(
+        login_binding_cookie_name(settings),
+        state,
+        max_age=LOGIN_BINDING_SECONDS,
+        httponly=True,
+        secure=settings.cookie_secure,
+        samesite="lax",
+        path="/",
+    )
+
+
+def clear_login_binding_cookie(response: Response, settings: Settings) -> None:
+    response.delete_cookie(login_binding_cookie_name(settings), path="/")

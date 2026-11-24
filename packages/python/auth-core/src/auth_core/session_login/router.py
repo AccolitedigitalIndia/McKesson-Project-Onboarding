@@ -5,15 +5,23 @@ from __future__ import annotations
 import asyncio
 import re
 import secrets
+from collections.abc import Callable
 from urllib.parse import urlencode
 
+import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import RedirectResponse
 from jwt.exceptions import InvalidTokenError, PyJWKClientError
 
 from auth_core.log import get_logger
 from auth_core.oidc import auth_context_from_claims, verify_oidc_token
-from auth_core.session_login.cookies import clear_session_cookie, set_session_cookie
+from auth_core.session_login.cookies import (
+    clear_login_binding_cookie,
+    clear_session_cookie,
+    login_binding_cookie_name,
+    set_login_binding_cookie,
+    set_session_cookie,
+)
 from auth_core.session_login.deps import (
     ClientFactoryDep,
     CurrentSession,
@@ -32,7 +40,7 @@ from auth_core.session_login.oidc_client import (
     revoke_token,
 )
 from auth_core.session_login.reference import new_reference
-from auth_core.session_login.sessions import PendingLogin, Session, now
+from auth_core.session_login.sessions import PendingLogin, Session, SessionStore, now
 from auth_core.session_login.settings import Settings
 
 logger = get_logger(__name__)
@@ -97,10 +105,13 @@ def build_auth_router(login_event: str = "login") -> APIRouter:
             challenge=challenge,
             login_hint=hint if hint and len(hint) <= 254 and _LOGIN_HINT.match(hint) else None,
         )
-        return RedirectResponse(url, status_code=302)
+        response = RedirectResponse(url, status_code=302)
+        set_login_binding_cookie(response, settings, state)
+        return response
 
     @router.get("/callback")
     async def callback(
+        request: Request,
         settings: SettingsDep,
         store: StoreDep,
         client_factory: ClientFactoryDep,
@@ -110,6 +121,23 @@ def build_auth_router(login_event: str = "login") -> APIRouter:
     ) -> RedirectResponse:
         if settings.is_mock:
             raise HTTPException(status_code=404, detail="Not Found")
+        # The binding cookie is single use: every callback answer clears it.
+        response = await _complete_callback(
+            request, settings, store, client_factory, code=code, state=state, error=error
+        )
+        clear_login_binding_cookie(response, settings)
+        return response
+
+    async def _complete_callback(
+        request: Request,
+        settings: Settings,
+        store: SessionStore,
+        client_factory: Callable[[], httpx.AsyncClient],
+        *,
+        code: str | None,
+        state: str | None,
+        error: str | None,
+    ) -> RedirectResponse:
         if error:
             if state:
                 store.pop_pending(state)  # this attempt is over
@@ -121,6 +149,11 @@ def build_auth_router(login_event: str = "login") -> APIRouter:
         pending = store.pop_pending(state)
         if pending is None:
             return _failure_redirect(settings, "unknown_or_expired_state")
+        # Login CSRF: the callback must come back to the browser that started
+        # the login. A forwarded callback URL arrives without the cookie.
+        binding = request.cookies.get(login_binding_cookie_name(settings), "")
+        if not secrets.compare_digest(binding.encode(), state.encode()):
+            return _failure_redirect(settings, "login_started_in_another_browser")
 
         dpop_key = generate_key() if settings.dpop_enabled else None
         try:

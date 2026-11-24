@@ -129,6 +129,13 @@ Staff never use the customer password and code screens.
 6. Any callback failure (IdP error, bad state, token or ID-token problem) lands on
    1.10 with a support reference. The reason is logged against that reference; the
    browser never sees it.
+7. `/auth/login` sets a short-lived HttpOnly cookie, and the callback is only
+   accepted in the browser that holds it. A callback link opened in another
+   browser lands on 1.10 (login CSRF protection).
+8. Each token refresh re-reads `groups` from the refreshed ID token, so a role
+   added or removed in Okta applies within one access-token lifetime. A refresh
+   that returns no valid ID token for the same user ends the session. The refresh
+   must request `openid` (it does by default).
 
 ### 5.1 Workforce org configuration (requested, see OKTA-CR-002)
 
