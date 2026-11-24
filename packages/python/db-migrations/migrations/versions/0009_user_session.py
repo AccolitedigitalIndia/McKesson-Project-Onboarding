@@ -1,3 +1,4 @@
+# ruff: noqa: E501
 """Database migration (Alembic), not a test: applies this schema change to the real database.
 
 onboard.user_session: signed-in sessions

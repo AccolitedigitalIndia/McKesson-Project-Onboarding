@@ -65,7 +65,9 @@ async def make_user(
     tenants: tuple[uuid.UUID, ...] = (),
     status: str = "active",
     email: str | None = None,
+    role: str | None = "Specialist",
 ) -> UserRef:
+    """`role` is the portal role (user_group) a staff member holds in the internal tenant."""
     uid = uuid.UUID(
         str(
             await sql(
@@ -86,7 +88,25 @@ async def make_user(
             u=uid,
             t=tenant,
         )
+    if user_type == "internal" and role:
+        await assign_role(db, uid, role)
     return UserRef(uid=uid, user_type=user_type, status=status)
+
+
+async def assign_role(
+    db: AsyncSession, user_uid: uuid.UUID, group_name: str, tenant: uuid.UUID = INTERNAL_TENANT
+) -> None:
+    """What an admin does in the portal: give a staff member a role in a tenant (user_group).
+
+    Does nothing if the role does not exist (the matrix may not be loaded yet)."""
+    await sql(
+        db,
+        "INSERT INTO onboard.user_group (user_uid, group_uid, tenant_uid) "
+        "SELECT :u, g.uid, :t FROM onboard.auth_group g WHERE g.group_name = :g RETURNING uid",
+        u=user_uid,
+        t=tenant,
+        g=group_name,
+    )
 
 
 async def make_matrix(db: AsyncSession) -> None:
@@ -212,44 +232,45 @@ async def test_the_encrypted_refresh_token_round_trips(db: AsyncSession) -> None
 # --- permissions -----------------------------------------------------------------------------
 
 
-async def test_an_internal_users_permissions_are_rewritten_from_their_groups(
+async def test_a_staff_members_permissions_come_from_their_portal_roles(
     db: AsyncSession,
 ) -> None:
     await make_matrix(db)
-    user = await make_user(db)
+    user = await make_user(db)  # holds the Specialist role in the internal tenant
     permissions = DbPermissionStore(db)
-    assert await permissions.replace_for_user(user.uid, frozenset({"Specialist"})) == {
-        "case.view",
-        "case.update",
-    }  # case.legacy is an inactive permission
     assert await permissions.codes_for_user(user.uid, "internal") == {"case.view", "case.update"}
-    await permissions.replace_for_user(user.uid, frozenset({"Specialist"}))  # again: no duplicates
+    # case.legacy is an inactive permission and grants nothing
+
+
+async def test_replace_for_user_is_a_no_op_that_ignores_the_okta_groups(db: AsyncSession) -> None:
+    await make_matrix(db)
+    user = await make_user(db, role=None)
+    permissions = DbPermissionStore(db)
+    # Okta groups no longer decide anything: no portal role, no permission, nothing written
+    assert await permissions.replace_for_user(user.uid, frozenset({"Specialist"})) == set()
     assert (
-        await sql(
-            db, "SELECT count(*) FROM onboard.user_permission WHERE user_uid = :u", u=user.uid
-        )
-        == 2
+        await sql(db, "SELECT count(*) FROM onboard.user_group WHERE user_uid = :u", u=user.uid)
+        == 0
     )
+    await assign_role(db, user.uid, "Specialist")
+    assert await permissions.replace_for_user(user.uid, frozenset()) == {"case.view", "case.update"}
 
 
-async def test_a_group_removed_in_okta_removes_the_permissions_at_the_next_rewrite(
+async def test_a_role_removed_in_the_portal_removes_the_permissions_at_once(
     db: AsyncSession,
 ) -> None:
     await make_matrix(db)
     user = await make_user(db)
     permissions = DbPermissionStore(db)
-    await permissions.replace_for_user(user.uid, frozenset({"Specialist"}))
-    assert await permissions.replace_for_user(user.uid, frozenset()) == set()
+    assert await permissions.codes_for_user(user.uid, "internal")
+    await db.execute(text("DELETE FROM onboard.user_group WHERE user_uid = :u"), {"u": user.uid})
     assert await permissions.codes_for_user(user.uid, "internal") == set()
 
 
-@pytest.mark.parametrize("groups", [{"Unknown"}, {"Retired"}, {"specialist"}, {"Specialist "}])
-async def test_unknown_inactive_or_differently_cased_groups_grant_nothing(
-    db: AsyncSession, groups: set[str]
-) -> None:
+async def test_an_inactive_role_grants_nothing(db: AsyncSession) -> None:
     await make_matrix(db)
-    user = await make_user(db)
-    assert await DbPermissionStore(db).replace_for_user(user.uid, frozenset(groups)) == set()
+    retired = await make_user(db, role="Retired")  # an inactive role
+    assert await DbPermissionStore(db).codes_for_user(retired.uid, "internal") == set()
 
 
 async def test_an_external_users_permissions_follow_their_role(db: AsyncSession) -> None:
@@ -450,8 +471,8 @@ async def test_a_suspended_tenant_is_not_listed(db: AsyncSession) -> None:
     assert await DbTenantDirectory(db).tenant_uids(user.uid) == {live}
 
 
-async def test_two_sign_ins_at_the_same_moment_do_not_collide(engine: AsyncEngine) -> None:
-    """Both rewrite the same user's permissions; without a lock one fails on the unique pair."""
+async def test_two_sign_ins_at_the_same_moment_each_get_a_session(engine: AsyncEngine) -> None:
+    """Sign-in writes no permissions any more, so overlapping sign-ins of one user just work."""
     import asyncio
 
     async with engine.begin() as c:
@@ -472,24 +493,36 @@ async def test_two_sign_ins_at_the_same_moment_do_not_collide(engine: AsyncEngin
                 )
             )
         ).scalar_one()
+        await c.execute(
+            text("INSERT INTO onboard.user_tenant (user_uid, tenant_uid) VALUES (:u, :t)"),
+            {"u": uid, "t": INTERNAL_TENANT},
+        )
+        await c.execute(
+            text(
+                "INSERT INTO onboard.user_group (user_uid, group_uid, tenant_uid) "
+                "SELECT :u, uid, :t FROM onboard.auth_group WHERE group_name = 'Racers'"
+            ),
+            {"u": uid, "t": INTERNAL_TENANT},
+        )
     try:
 
-        async def sign_in() -> set[str]:
+        async def sign_in() -> uuid.UUID:
             async with AsyncSession(engine) as session:
-                codes = await DbPermissionStore(session).replace_for_user(
-                    uid, frozenset({"Racers"})
+                service, _ = service_for(session)
+                issued = await service.login(
+                    okta(set()), UserRef(uid=uid, user_type="internal", status="active")
                 )
-                await asyncio.sleep(0.2)  # hold the transaction open so the two overlap
+                await asyncio.sleep(0.2)  # hold the transaction open so the sign-ins overlap
                 await session.commit()
-                return codes
+                return issued.session_uid
 
-        results = await asyncio.gather(*(sign_in() for _ in range(4)))
-        assert results == [{"race.view"}] * 4
+        sessions = await asyncio.gather(*(sign_in() for _ in range(4)))
+        assert len(set(sessions)) == 4
         async with engine.connect() as c:
             count = await c.scalar(
-                text("SELECT count(*) FROM onboard.user_permission WHERE user_uid = :u"), {"u": uid}
+                text("SELECT count(*) FROM onboard.user_session WHERE user_uid = :u"), {"u": uid}
             )
-            assert count == 1
+            assert count == 4
     finally:
         async with engine.begin() as c:
             await c.execute(text('DELETE FROM onboard."user" WHERE uid = :u'), {"u": uid})

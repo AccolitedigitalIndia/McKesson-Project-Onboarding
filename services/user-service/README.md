@@ -62,6 +62,21 @@ using the shared `mckesson_db` models. A BFF calls it; never a browser. It runs 
   `created_by` / `updated_by`; it is attribution, not identity.
 - **Logging:** no access log (email is a query parameter) and no personal data in logs.
 
+## Guard demo (temporary)
+
+Two routes prove the `session-core` route guard end to end and are removed in a later PR, together with
+the code that mounts them. They are off unless `ENABLE_GUARD_DEMO=true`, which also needs
+`SERVICE_TOKEN_PUBLIC_KEYS` (a JSON object, key id -> PEM, from `scripts/gen_service_keys.py`).
+The guard is a dependency of this router only: every other route is unguarded, as before.
+
+| Method | Path                | Needs permission | Returns                                                       |
+| ------ | ------------------- | ---------------- | ------------------------------------------------------------- |
+| GET    | `/demo/whoami`      | `case.view`      | user, session and tenant ids and the caller's permission codes |
+| GET    | `/demo/admin-only`  | `user.manage`    | the same                                                      |
+
+The caller sends the service token that `bff-customer` mints (`Authorization: Bearer`, audience
+`user-service`): 401 without a valid token or a live session, 403 without the permission.
+
 ## Run
 
 ```bash

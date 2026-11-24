@@ -5,18 +5,19 @@ A library, not a service: the backends import it. Nothing here is wired into a b
 
 ## The flow
 
-1. **Sign in.** `OktaTokenReader` verifies the Okta access token and reads the groups. The user must
-   already exist and be `active`: a sign-in never activates an account. A token with no `uid` claim (its id fell back to `sub`, e.g. a client-credentials token) is refused. An internal user's groups are
-   mapped through the permission matrix and written to `onboard.user_permission`. An external user
+1. **Sign in.** `OktaTokenReader` verifies the Okta access token and reads who signed in (`uid`). The user must
+   already exist and be `active`: a sign-in never activates an account. A token with no `uid` claim (its id fell back to `sub`, e.g. a client-credentials token) is refused. A staff member (internal user)
+   needs at least one permission from the roles an admin assigned in the portal (`user_group`); Okta sends
+   staff no groups and nothing is written at sign-in. An external user
    must belong to an active tenant and have a role (`primary` or `secondary`). No permission, no
    session. `SessionService.login` creates a row in `onboard.user_session` and returns a random
    secret for the cookie. Only the SHA-256 of the secret is stored.
 2. **Every request.** `SessionService.authenticate(secret)` refuses a session that is unknown, past
    its maximum life, idle for too long, or whose user is no longer `active` (`SessionInvalid`, and
-   the row is deleted). For an internal user it also refuses once the permissions are older than
-   `SESSION_ROLE_REFRESH_SECONDS` (`RoleRefreshRequired`): call `refresh_roles(session_uid, claims, user_uid)` with
-   the user's current Okta claims (the ids are on the exception), or send them to sign in. A removed group therefore cannot outlive the next
-   refresh. "Last seen" is written at most every `SESSION_TOUCH_INTERVAL_SECONDS`.
+   the row is deleted). Permissions are read from the database on every call, so a role removed in the
+   portal stops working at once and nothing needs refreshing: `RoleRefreshRequired`, `refresh_roles`
+   and `SESSION_ROLE_REFRESH_SECONDS` are kept for callers written against the earlier design and no
+   longer have any effect. "Last seen" is written at most every `SESSION_TOUCH_INTERVAL_SECONDS`.
 3. **Calling a service.** `SessionService.service_token(view, audience)` mints an ES256 token for one
    service (60 seconds by default) carrying the user id, the session id and the user's tenants.
 4. **In the service.** `ServiceTokenVerifier.verify` checks the token. The service then loads the
@@ -31,7 +32,7 @@ Ending a session deletes its row. The reason goes to an `AuditSink` (ids and a s
 
 | User type | Permissions | Tenants |
 | --------- | ----------- | ------- |
-| internal  | `user_permission` rows, rewritten from the Okta groups at sign-in and at every role refresh | `user_tenant` (the internal tenant) |
+| internal  | the roles assigned in the portal (`user_group`, via `mckesson_db.access.load_staff_access`, internal tenant), read on every call | `user_tenant` (the internal tenant) |
 | external  | the matrix groups named `primary` / `secondary`, chosen by `user_addon_info.is_primary` | `user_tenant`: one or more active tenants |
 
 The matrix groups `primary` and `secondary` must exist (with their permissions) for external users to sign in; nothing in the migrations seeds them, so the data load that creates the matrix must. A sign-in of an external user whose role resolves to nothing is logged as `external_role_empty`.
@@ -46,11 +47,11 @@ with more gets `TooManyTenants` on every call, not a truncated list.
 | -------- | ------- | ------- |
 | `SESSION_IDLE_TIMEOUT_SECONDS` | 300 | a session with no activity for this long ends |
 | `SESSION_MAX_LIFETIME_SECONDS` | 28800 | a session ends this long after sign-in, whatever |
-| `SESSION_ROLE_REFRESH_SECONDS` | 900 | internal permissions must be refreshed this often |
+| `SESSION_ROLE_REFRESH_SECONDS` | 900 | no longer has any effect (permissions are read on every call); kept so existing configuration still loads |
 | `SERVICE_TOKEN_TTL_SECONDS` | 60 (max 300) | life of a service token |
 | `SESSION_TOUCH_INTERVAL_SECONDS` | 30 | how often "last seen" is written (shorter than the idle timeout) |
 | `SERVICE_TOKEN_MAX_TENANTS` | 50 | most tenants one service token may list |
-| `SESSION_REFRESH_TOKEN_KEYS` | unset | Fernet keys (comma separated, first encrypts) for the stored Okta refresh token; without one, no refresh token is stored, and an internal user must then sign in through Okta again every `SESSION_ROLE_REFRESH_SECONDS` |
+| `SESSION_REFRESH_TOKEN_KEYS` | unset | Fernet keys (comma separated, first encrypts) for the stored Okta refresh token; without one, no refresh token is stored (it is only needed to revoke it at Okta when the user signs out) |
 | `OIDC_JWKS_URL`, `OIDC_ISSUER`, `OIDC_AUDIENCE` | | Okta token verification (`OIDC_AUDIENCE` is required unless `ENVIRONMENT=local`) |
 | `OIDC_CLIENT_IDS` | unset | optional: only tokens issued to these Okta clients are accepted |
 | `AUTH_GROUPS_CLAIM`, `AUTH_EMAIL_CLAIM` | `groups`, `email` | claim names |
@@ -77,13 +78,9 @@ issued = await service.login(
     claims, UserRef(user.uid, user.user_type, user.status), refresh_token=okta_refresh_token
 )
 
-try:
-    view = await service.authenticate(cookie_secret)
-except RoleRefreshRequired as due:  # internal users: permissions older than the interval
-    fresh = await OktaTokenReader(OktaSettings.from_env()).read_async(new_access_token)
-    if not await service.refresh_roles(due.session_uid, fresh, due.user_uid):
-        ...  # no permission left: the session is gone; commit, then answer 401
-    view = await service.authenticate(cookie_secret)
+view = await service.authenticate(
+    cookie_secret
+)  # SessionInvalid: unknown, expired, idle, not active
 token = await service.service_token(view, "user-service")  # NoTenant / TooManyTenants possible
 
 # on the receiving side
@@ -96,7 +93,7 @@ After Okta rotates the refresh token, store the new one with `rotate_refresh_tok
 
 The `Db*` classes work on one `AsyncSession` and never commit: the caller owns the transaction.
 
-- `login` raising `NoRole` has already cleared the user's permissions, and `refresh_roles` returning
+- `login` raising `NoRole` has already ended the user's other sessions, and `refresh_roles` returning
   `False` has already deleted the session. **Commit before answering**; a rollback would undo them.
   (`refresh_roles` returns a result instead of raising for this reason.)
 - `authenticate` deletes an expired or idle session before raising. The rejection does not depend on
@@ -186,8 +183,10 @@ What the guard does **not** cover, and how to stay safe:
 
 ## Not in this package
 
-Login and callback routes, cookie and CSRF handling, wiring the guard into a service, the Okta event-hook
-handler, and matching an Okta identity to a user row.
+The Okta login and callback routes and cookie and CSRF handling (`auth-core`), the Okta event-hook handler, and
+matching an Okta identity to a user row (`bff-customer`: `app/session_backend/user_lookup.py`). The BFF side of
+the wiring is `SessionCoreBackend` in `apps/bff-customer/src/app/session_backend/` (`SESSION_BACKEND=db`); the guard
+is wired into `user-service` on two temporary `/demo` routes only, until every route there declares `@requires`.
 
 ## Tests
 

@@ -35,9 +35,10 @@ from app.signin.gateway import (
 )
 from app.signin.transactions import InMemoryTransactionStore, SigninTransaction, Step, now
 from auth_core.session_login import (
-    Session,
+    LoginRefused,
     SessionStore,
     Settings,
+    TokenSet,
     require_same_origin,
     set_session_cookie,
 )
@@ -172,9 +173,16 @@ async def finish_signin(
     _clear_txn_cookie(response, settings)
     old_session = request.cookies.get(settings.cookie_name)
     if old_session:
+        # In-memory sessions only: a session kept in the database ends at its own timeouts.
         store.delete(old_session)
-    session_id = store.create(_session_from(identity))
-    set_session_cookie(response, settings, session_id)
+    # The session lives wherever the session backend keeps it (memory by default).
+    backend = request.app.state.session_login.backend
+    try:
+        session_id = await backend.login(*_claims_and_tokens(identity))
+    except LoginRefused as e:
+        logger.warning("signin_refused", reason=str(e))
+        raise HTTPException(status_code=403, detail="Forbidden") from e
+    set_session_cookie(response, settings, session_id, max_age=backend.cookie_max_age())
     audit("customer_login", sub=identity.sub, method=method, gateway=signin.gateway.name)
 
 
@@ -628,18 +636,20 @@ def build_signin_router() -> APIRouter:
     return router
 
 
-def _session_from(identity: SignedInIdentity) -> Session:
-    t = now()
-    return Session(
-        sub=identity.sub,
-        email=identity.email,
-        groups=list(identity.groups),
+def _claims_and_tokens(identity: SignedInIdentity) -> tuple[dict[str, object], TokenSet]:
+    """What a hosted Okta login hands the session backend, rebuilt from a signed-in identity."""
+    claims: dict[str, object] = {
+        "sub": identity.sub,
+        "uid": identity.idp_user_id,
+        "email": identity.email,
+        "name": identity.name,
+        "groups": list(identity.groups),
+        "org_id": identity.org_id,
+    }
+    tokens = TokenSet(
         access_token=identity.access_token,
+        id_token="",
         refresh_token=identity.refresh_token,
-        access_expires_at=t + identity.expires_in,
-        created_at=t,
-        last_seen_at=t,
-        org_id=identity.org_id,
-        idp_user_id=identity.idp_user_id,
-        name=identity.name,
+        expires_in=identity.expires_in,
     )
+    return claims, tokens

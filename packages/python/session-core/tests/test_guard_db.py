@@ -20,7 +20,16 @@ from session_core.guard import DbLookup, Lookup, ServiceGuard, db_lookup_provide
 from session_core.policy import SessionPolicy
 from session_core.sessions import DbSessionStore
 from session_core.tokens import ServiceTokenVerifier
-from tests.test_db import make_matrix, make_tenant, make_user, new_session, okta, service_for, sql
+from tests.test_db import (
+    assign_role,
+    make_matrix,
+    make_tenant,
+    make_user,
+    new_session,
+    okta,
+    service_for,
+    sql,
+)
 
 pytestmark = pytest.mark.integration
 
@@ -121,8 +130,8 @@ async def test_a_disabled_user_and_a_removed_permission_apply_at_once(db: AsyncS
     token = await service.service_token(await service.authenticate(issued.secret), "svc")
     async with await app_for(db, public_pem) as client:
         await db.execute(
-            text("DELETE FROM onboard.user_permission WHERE user_uid = :u"), {"u": user.uid}
-        )
+            text("DELETE FROM onboard.user_group WHERE user_uid = :u"), {"u": user.uid}
+        )  # an admin removes the role in the portal
         assert (await client.get("/cases", headers=bearer(token))).status_code == 403
         await sql(
             db,
@@ -155,19 +164,25 @@ async def test_the_production_provider_reads_committed_data_in_its_own_session(
     factory = async_sessionmaker(engine, expire_on_commit=False)
     code = f"guard.{uuid.uuid4().hex[:8]}"
     async with factory() as db:
-        user = await make_user(db)
+        user = await make_user(db, role=None)
         permission = await sql(
             db,
             "INSERT INTO onboard.auth_permission (code, is_active) VALUES (:c, true) RETURNING uid",
             c=code,
         )
+        role = await sql(
+            db,
+            "INSERT INTO onboard.auth_group (group_name, is_active) VALUES (:g, true) RETURNING uid",
+            g=code,
+        )
         await sql(
             db,
-            "INSERT INTO onboard.user_permission (user_uid, permission_uid) "
-            "VALUES (:u, :p) RETURNING uid",
-            u=user.uid,
+            "INSERT INTO onboard.auth_group_permission (group_uid, permission_uid) "
+            "VALUES (:g, :p) RETURNING uid",
+            g=role,
             p=permission,
         )
+        await assign_role(db, user.uid, code)
         session = await DbSessionStore(db).create(new_session(user))
         await db.commit()
     try:
@@ -178,6 +193,16 @@ async def test_the_production_provider_reads_committed_data_in_its_own_session(
     finally:
         async with factory() as db:
             await db.execute(text('DELETE FROM onboard."user" WHERE uid = :u'), {"u": user.uid})
+            await db.execute(
+                text(
+                    "DELETE FROM onboard.auth_group_permission WHERE permission_uid IN "
+                    "(SELECT uid FROM onboard.auth_permission WHERE code = :c)"
+                ),
+                {"c": code},
+            )
+            await db.execute(
+                text("DELETE FROM onboard.auth_group WHERE group_name = :c"), {"c": code}
+            )
             await db.execute(
                 text("DELETE FROM onboard.auth_permission WHERE code = :c"), {"c": code}
             )

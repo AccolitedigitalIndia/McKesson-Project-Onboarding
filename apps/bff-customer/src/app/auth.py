@@ -14,8 +14,7 @@ from auth_core.oidc import (
     verify_oidc_token,
 )
 from auth_core.session_login import (
-    auth_context_from_session,
-    optional_session,
+    optional_auth_context,
     require_same_origin,
 )
 from auth_core.session_login.deps import get_settings as get_session_settings
@@ -143,24 +142,28 @@ async def resolve_auth_context(request: Request) -> AuthContext:
     Okta handshake). Bearer stays for mock mode, tests, Swagger and the deployed
     Supabase bridge. If both are sent, the cookie wins.
     """
-    session_error: HTTPException | None = None
+    cookie_error: HTTPException | None = None
     try:
-        session = await optional_session(request)
+        context = await optional_auth_context(request)
     except HTTPException as e:
+        if e.status_code != 401:
+            # Only "this cookie is not a valid session" may fall back to Bearer. A 503 (the
+            # session store is down) or a 403 must reach the caller, never become a second try.
+            raise
         # A cookie was sent but its session is gone/expired: fall back to Bearer if
         # there is one, otherwise report that the session is invalid.
-        session, session_error = None, e
+        context, cookie_error = None, e
 
-    if session is not None:
+    if context is not None:
         # Cookies are sent automatically by browsers, so state-changing requests
         # need the Origin check (Bearer requests are not exposed to CSRF).
         require_same_origin(request, get_session_settings(request))
-        return auth_context_from_session(session)
+        return context
 
-    if session_error is not None and not request.headers.get("Authorization", "").startswith(
+    if cookie_error is not None and not request.headers.get("Authorization", "").startswith(
         "Bearer "
     ):
-        raise session_error
+        raise cookie_error
     return get_auth_context(request)
 
 

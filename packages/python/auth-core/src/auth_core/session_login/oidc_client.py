@@ -61,6 +61,10 @@ def _oauth_error_fields(resp: httpx.Response) -> tuple[str | None, str | None]:
     )
 
 
+class TokenEndpointUnavailable(TokenError):
+    """Okta could not be reached, or answered with a server error: not a verdict on the token."""
+
+
 @dataclass
 class TokenSet:
     access_token: str = field(repr=False)
@@ -119,12 +123,14 @@ async def _token_request(
         try:
             resp = await client.post(url, data=body, headers=headers)
         except httpx.HTTPError as e:
-            raise TokenError("token endpoint unreachable") from e
+            raise TokenEndpointUnavailable("token endpoint unreachable") from e
         new_nonce = resp.headers.get("dpop-nonce")
         if dpop_key is not None and resp.status_code in (400, 401) and new_nonce and not nonce:
             nonce = new_nonce
             continue
         break
+    if resp.status_code >= 500:
+        raise TokenEndpointUnavailable(f"token endpoint returned {resp.status_code}")
     if resp.status_code != 200:
         # Never include the response body: it can echo credentials. Only the two
         # standard OAuth error fields are kept, so a failure can be diagnosed.

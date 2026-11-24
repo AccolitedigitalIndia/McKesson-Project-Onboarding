@@ -8,6 +8,7 @@ customer Okta for bff-customer).
 from __future__ import annotations
 
 import os
+import uuid
 from dataclasses import dataclass, field
 
 import jwt
@@ -43,6 +44,14 @@ class AuthContext:
     # that can change, so customer links are bound to this instead. Empty for
     # IdPs/mock tokens that don't send it.
     idp_user_id: str = ""
+    # Set by a backend that keeps no group list (server-side sessions in the database): the
+    # answer to "is this McKesson staff", taken from the user row. None means "decide from
+    # `groups`" (Bearer tokens and the in-memory login).
+    is_internal: bool | None = None
+    # The internal `onboard.user` row id, when the backend knows it. Never the Okta id.
+    user_uid: uuid.UUID | None = None
+    # Display name from the ID token or the user row; empty when unknown.
+    name: str = ""
 
     @property
     def link_key(self) -> str:
@@ -125,4 +134,6 @@ def internal_groups() -> set[str]:
 
 
 def is_internal(user: AuthContext) -> bool:
+    if user.is_internal is not None:
+        return user.is_internal
     return bool(internal_groups() & set(user.groups))

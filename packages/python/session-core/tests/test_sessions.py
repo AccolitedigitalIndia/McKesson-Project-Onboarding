@@ -137,10 +137,11 @@ def test_only_a_hash_of_the_secret_is_kept(env: Env) -> None:
 # --- sign-in ---------------------------------------------------------------------------------
 
 
-async def test_an_internal_user_signs_in_and_gets_the_permissions_of_their_groups(env: Env) -> None:
+async def test_a_staff_member_signs_in_with_the_roles_assigned_in_the_portal(env: Env) -> None:
     user = make_user(env.store)
-    issued = await env.service().login(claims({"Specialist"}), user)
-    assert env.permissions.user_permission[user.uid] == {"case.view", "case.update"}
+    env.permissions.staff_roles[user.uid] = {"Specialist"}
+    issued = await env.service().login(claims(set()), user)  # Okta sends staff no groups
+    assert env.permissions.rewrites == 0  # nothing is written from the sign-in
     view = await env.service().authenticate(issued.secret)
     assert view.user_uid == user.uid
     assert view.uid == issued.session_uid
@@ -173,15 +174,15 @@ async def test_a_user_who_is_not_active_cannot_sign_in(env: Env, status: str) ->
     assert env.store.users[user.uid].status == status  # sign-in never activates anyone
 
 
-async def test_groups_that_grant_nothing_give_no_session_and_clear_old_permissions(
+async def test_a_staff_member_with_no_portal_role_gets_no_session_and_loses_old_ones(
     env: Env,
 ) -> None:
     user = make_user(env.store)
-    env.permissions.user_permission[user.uid] = {"case.view"}
+    await env.service().login(claims(), user)  # a live session while they still held a role
+    env.permissions.staff_roles[user.uid] = set()  # an admin removed their role
     with pytest.raises(NoRole):
-        await env.service().login(claims({"Unknown"}), user)
-    assert env.store.rows == {}
-    assert env.permissions.user_permission[user.uid] == set()
+        await env.service().login(claims(), user)
+    assert env.store.rows == {}  # no permission, no session at all
 
 
 async def test_an_external_user_gets_permissions_from_their_role_not_their_groups(env: Env) -> None:
@@ -190,7 +191,7 @@ async def test_an_external_user_gets_permissions_from_their_role_not_their_group
     env.tenants.by_user[user.uid] = frozenset({tenant})
     env.permissions.roles[user.uid] = "primary"
     issued = await env.service().login(claims({"Specialist"}), user)
-    assert env.permissions.rewrites == 0  # no user_permission rows for external users
+    assert env.permissions.rewrites == 0
     assert env.store.rows[issued.session_uid].user_uid == user.uid
 
 
@@ -276,62 +277,42 @@ async def test_last_seen_is_written_only_when_the_touch_interval_has_passed(env:
     assert env.store.rows[issued.session_uid].last_seen_at == env.clock.now
 
 
-# --- role refresh ----------------------------------------------------------------------------
+# --- role refresh (no longer needed: permissions are read on every call) --------------------
 
 
-async def test_an_internal_session_must_refresh_its_roles_after_the_interval(env: Env) -> None:
+async def test_a_staff_session_never_needs_a_role_refresh(env: Env) -> None:
     user = make_user(env.store)
     issued = await env.service().login(claims(), user)
-    service = env.service()
-    for _ in range(4):  # 800 s of activity: still fresh
-        env.clock.advance(seconds=200)
-        await service.authenticate(issued.secret)
-    env.clock.advance(seconds=200)  # 1000 s: the roles are older than the 900 s interval
-    with pytest.raises(RoleRefreshRequired):
-        await service.authenticate(issued.secret)
-    assert issued.session_uid in env.store.rows  # the session is kept: it can be refreshed
-
-
-async def test_a_refresh_lets_the_session_carry_on(env: Env) -> None:
-    user = make_user(env.store)
-    issued = await env.service().login(claims({"Specialist"}), user)
-    service = env.service()
-    refreshed = 0
-    for _ in range(5):
-        env.clock.advance(seconds=200)
-        try:
-            await service.authenticate(issued.secret)
-        except RoleRefreshRequired:
-            assert await service.refresh_roles(issued.session_uid, claims({"Specialist"}), user.uid)
-            refreshed += 1
-    assert refreshed == 1
-    await service.authenticate(issued.secret)
+    for _ in range(4):  # 1000 s: far past the 900 s refresh interval of the earlier design
+        env.clock.advance(seconds=250)
+        await env.service().authenticate(issued.secret)  # never RoleRefreshRequired
 
 
 async def test_an_external_session_never_needs_a_role_refresh(env: Env) -> None:
     user = make_user(env.store, "external")
     env.tenants.by_user[user.uid] = frozenset({uuid.uuid4()})
-    env.permissions.roles[user.uid] = "primary"  # read on every call instead
+    env.permissions.roles[user.uid] = "primary"  # read on every call
     issued = await env.service().login(claims(), user)
     for _ in range(6):
         env.clock.advance(seconds=200)
         await env.service().authenticate(issued.secret)
 
 
-async def test_a_refresh_rewrites_the_permissions_from_the_new_groups(env: Env) -> None:
+async def test_refresh_roles_keeps_a_session_whose_user_still_holds_a_role(env: Env) -> None:
     user = make_user(env.store)
-    issued = await env.service().login(claims({"Specialist"}), user)
-    await env.service().refresh_roles(issued.session_uid, claims({"TeamLead"}), user.uid)
-    assert env.permissions.user_permission[user.uid] == {"case.view", "case.assign"}
+    issued = await env.service().login(claims(), user)
+    assert await env.service().refresh_roles(issued.session_uid, claims(), user.uid) is True
+    assert env.permissions.rewrites == 0  # it never writes permissions any more
+    assert issued.session_uid in env.store.rows
 
 
-async def test_a_group_removed_in_okta_ends_the_session_at_the_next_refresh(env: Env) -> None:
+async def test_a_role_removed_in_the_portal_ends_the_session_at_the_next_refresh(env: Env) -> None:
     user = make_user(env.store)
-    issued = await env.service().login(claims({"Specialist"}), user)
+    issued = await env.service().login(claims(), user)
+    env.permissions.staff_roles[user.uid] = set()
     # Nothing is raised after the writes: a caller whose transaction rolls back on an exception
     # would undo them. The caller commits, then answers 401 when this returns False.
-    assert await env.service().refresh_roles(issued.session_uid, claims(set()), user.uid) is False
-    assert env.permissions.user_permission[user.uid] == set()
+    assert await env.service().refresh_roles(issued.session_uid, claims(), user.uid) is False
     assert env.store.rows == {}
 
 
@@ -546,21 +527,13 @@ async def test_session_events_are_logged_with_ids_and_no_personal_data(env: Env)
     assert EMAIL not in str(logs) and issued.secret not in str(logs)
 
 
-# --- the refresh flow can be driven from what the caller holds -----------------------------
+# --- refresh_roles still checks who it is for --------------------------------------------
 
 
-async def test_the_refresh_requirement_names_the_session_and_the_user(env: Env) -> None:
-    user = make_user(env.store)
-    issued = await env.service().login(claims(), user)
-    for _ in range(5):
-        env.clock.advance(seconds=200)
-        try:
-            await env.service().authenticate(issued.secret)
-        except RoleRefreshRequired as needed:
-            assert needed.session_uid == issued.session_uid
-            assert needed.user_uid == user.uid
-            return
-    pytest.fail("the roles never became due")
+def test_the_refresh_requirement_still_names_the_session_and_the_user() -> None:
+    session_uid, user_uid = uuid.uuid4(), uuid.uuid4()
+    needed = RoleRefreshRequired(session_uid, user_uid)  # no longer raised; kept for callers
+    assert (needed.session_uid, needed.user_uid) == (session_uid, user_uid)
 
 
 async def test_a_refresh_for_another_user_or_issuer_is_refused_without_writing(env: Env) -> None:
@@ -611,26 +584,29 @@ async def test_an_external_user_who_has_lost_every_tenant_gets_no_token(env: Env
 
 async def test_a_sign_in_without_a_role_ends_the_users_other_sessions(env: Env) -> None:
     user = make_user(env.store)
-    first = await env.service().login(claims({"Specialist"}), user)
+    first = await env.service().login(claims(), user)
+    env.permissions.staff_roles[user.uid] = set()  # the admin removed their role
     with pytest.raises(NoRole):
-        await env.service().login(claims({"Unknown"}), user)
+        await env.service().login(claims(), user)
     assert first.session_uid not in env.store.rows
     assert env.audit.events[-1] == ("sessions_ended", user.uid, None, "no_role")
 
 
 @pytest.mark.parametrize(
-    ("status", "groups", "reason", "error"),
+    ("status", "has_role", "reason", "error"),
     [
-        ("invited", {"Specialist"}, "not_active", NotActive),
-        ("active", {"Unknown"}, "no_role", NoRole),
+        ("invited", True, "not_active", NotActive),
+        ("active", False, "no_role", NoRole),
     ],
 )
 async def test_a_refused_sign_in_is_recorded_with_a_reason_code(
-    env: Env, status: str, groups: set[str], reason: str, error: type[Exception]
+    env: Env, status: str, has_role: bool, reason: str, error: type[Exception]
 ) -> None:
     user = make_user(env.store, status=status)
+    if not has_role:
+        env.permissions.staff_roles[user.uid] = set()
     with pytest.raises(error):
-        await env.service().login(claims(groups), user)
+        await env.service().login(claims(), user)
     assert ("login_refused", user.uid, None, reason) in env.audit.events
 
 
@@ -641,7 +617,7 @@ async def test_a_refused_external_sign_in_without_a_tenant_is_recorded(env: Env)
     assert ("login_refused", user.uid, None, "no_tenant") in env.audit.events
 
 
-async def test_permission_rewrites_and_an_empty_external_role_are_logged(env: Env) -> None:
+async def test_loaded_staff_permissions_and_an_empty_external_role_are_logged(env: Env) -> None:
     service = SessionService(
         env.store, env.permissions, env.tenants, env.issuer, None, env.policy, clock=env.clock
     )
@@ -649,12 +625,12 @@ async def test_permission_rewrites_and_an_empty_external_role_are_logged(env: En
     customer = make_user(env.store, "external")
     env.tenants.by_user[customer.uid] = frozenset({uuid.uuid4()})  # but no role in the matrix
     with capture_logs() as logs:
-        await service.login(claims({"Specialist"}), staff)
+        await service.login(claims(), staff)
         with pytest.raises(NoRole):
             await service.login(claims(), customer)
     by_event = {entry["event"]: entry for entry in logs}
-    assert by_event["permissions_replaced"]["permission_count"] == 2
-    assert by_event["permissions_replaced"]["user_id"] == str(staff.uid)
+    assert by_event["permissions_loaded"]["permission_count"] == 2
+    assert by_event["permissions_loaded"]["user_id"] == str(staff.uid)
     assert by_event["external_role_empty"]["user_id"] == str(customer.uid)
 
 

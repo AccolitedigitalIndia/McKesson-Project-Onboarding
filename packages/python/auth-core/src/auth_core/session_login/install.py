@@ -6,11 +6,13 @@ import os
 from collections.abc import Callable
 
 import httpx
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 
 from auth_core.log import get_logger
 from auth_core.oidc import is_development_env
+from auth_core.session_login.backend import SessionBackend
 from auth_core.session_login.deps import SessionLoginState
+from auth_core.session_login.memory_backend import InMemoryBackend
 from auth_core.session_login.sessions import InMemorySessionStore, SessionStore
 from auth_core.session_login.settings import (
     ConfigError,
@@ -39,18 +41,30 @@ def install_session_login(
     settings: Settings | None = None,
     store: SessionStore | None = None,
     http_client_factory: Callable[[], httpx.AsyncClient] | None = None,
+    backend: SessionBackend | None = None,
 ) -> None:
     """Attach the login state to the app. Call `init_session_login` from the lifespan.
 
     `settings` is for tests; normally they are loaded from the environment at startup.
+    `backend` says where sessions live; without one they live in process memory.
     """
-    app.state.session_login = SessionLoginState(
+    state = SessionLoginState(
         settings=settings,
         store=store or InMemorySessionStore(),
         http_client_factory=http_client_factory or _default_client_factory,
         default_cookie_name=default_cookie_name,
         required=required,
     )
+    state.backend = backend or InMemoryBackend(
+        state.store, lambda: _settings_of(state), state.http_client_factory
+    )
+    app.state.session_login = state
+
+
+def _settings_of(state: SessionLoginState) -> Settings:
+    if state.settings is None:
+        raise HTTPException(status_code=503, detail="Authentication is not configured")
+    return state.settings
 
 
 async def init_session_login(app: FastAPI) -> None:

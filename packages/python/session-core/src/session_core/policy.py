@@ -5,7 +5,7 @@ Variable                                Default  Meaning
 ======================================  =======  =========================================
 ``SESSION_IDLE_TIMEOUT_SECONDS``        300      a session with no activity for this long ends
 ``SESSION_MAX_LIFETIME_SECONDS``        28800    a session ends this long after sign-in, whatever
-``SESSION_ROLE_REFRESH_SECONDS``        900      how often permissions are re-read from the groups
+``SESSION_ROLE_REFRESH_SECONDS``        900      no effect now (permissions are read on every call)
 ``SERVICE_TOKEN_TTL_SECONDS``           60       life of a service token (at most 300)
 ``SESSION_TOUCH_INTERVAL_SECONDS``      30       how often "last seen" is written
 ``SERVICE_TOKEN_MAX_TENANTS``           50       most tenants one service token may list

@@ -138,23 +138,25 @@ class MemoryStore:
 
 @dataclass
 class MemoryPermissions:
-    """A matrix (group or role name -> codes) and the per-user rows of an internal user."""
+    """A matrix (role name -> codes), the portal roles of staff, and the role of external users."""
 
     matrix: dict[str, set[str]] = field(default_factory=dict)
-    user_permission: dict[uuid.UUID, set[str]] = field(default_factory=dict)
+    # Roles an admin assigned to a staff member in the portal (user_group). A staff member with no
+    # entry holds `default_staff_roles`; set an empty set to give someone no role at all.
+    staff_roles: dict[uuid.UUID, set[str]] = field(default_factory=dict)
+    default_staff_roles: set[str] = field(default_factory=lambda: {"Specialist"})
     roles: dict[uuid.UUID, str] = field(default_factory=dict)
-    rewrites: int = 0
+    rewrites: int = 0  # calls to the deprecated replace_for_user: nothing should make them
 
     async def codes_for_user(self, user_uid: uuid.UUID, user_type: str) -> set[str]:
         if user_type == "internal":
-            return set(self.user_permission.get(user_uid, set()))
+            held = self.staff_roles.get(user_uid, self.default_staff_roles)
+            return set().union(*(self.matrix.get(r, set()) for r in held)) if held else set()
         return set(self.matrix.get(self.roles.get(user_uid, ""), set()))
 
     async def replace_for_user(self, user_uid: uuid.UUID, groups: frozenset[str]) -> set[str]:
         self.rewrites += 1
-        codes = set().union(*(self.matrix.get(g, set()) for g in groups)) if groups else set()
-        self.user_permission[user_uid] = set(codes)
-        return set(codes)
+        return await self.codes_for_user(user_uid, "internal")
 
 
 @dataclass

@@ -10,11 +10,11 @@ Rules the service enforces:
 
 * A sign-in never activates an account and never changes a user's status: only ``active`` users get
   a session.
-* An **internal** user's permissions are rewritten from their Okta groups at sign-in and at every
-  role refresh, and ``authenticate`` refuses (``RoleRefreshRequired``) once they are older than
-  ``SESSION_ROLE_REFRESH_SECONDS``: a group removed in Okta cannot outlive the next refresh. An
-  **external** user's permissions come from their role, read on every call, and they must belong
-  to a tenant.
+* Permissions are never written by a sign-in and never carried by the token: an **internal** user
+  (staff) holds the roles an admin assigned in the portal (``user_group``), an **external** user
+  their ``primary`` / ``secondary`` role, and both are read on every call, so a change applies at
+  once. An external user must belong to a tenant. (``SESSION_ROLE_REFRESH_SECONDS`` and
+  ``RoleRefreshRequired`` are kept for compatibility and no longer have any effect.)
 * A new row and a new secret are made at every sign-in (no session fixation).
 * Signing out ends **every** session of the user.
 * The Okta refresh token, when kept, is stored encrypted and never in plaintext. Okta rotates it:
@@ -23,9 +23,10 @@ Rules the service enforces:
 Transactions. The service never commits. It works on whatever ``SessionStore`` it is given
 (``DbSessionStore`` on one ``AsyncSession``), so the caller decides. Two things follow:
 
-* ``login`` raising ``NoRole`` and ``refresh_roles`` returning ``False`` have already written (the
-  permissions were cleared, a session was deleted). **Commit before answering**, or a rollback
-  undoes the write. ``refresh_roles`` returns a result instead of raising for exactly this reason.
+* ``login`` raising ``NoRole`` (the user's other sessions are ended) and ``refresh_roles``
+  returning ``False`` (a session was deleted) have already written. **Commit before answering**,
+  or a rollback undoes the write. ``refresh_roles`` returns a result instead of raising for
+  exactly this reason.
 * ``authenticate`` deletes an expired or idle session before raising ``SessionInvalid``. The
   rejection does not depend on that delete (the next call rejects again), so a rollback only leaves
   a row for :meth:`SessionService.purge_expired` or the next attempt to clean up.
@@ -56,7 +57,6 @@ from session_core.errors import (
     NoRole,
     NotActive,
     NoTenant,
-    RoleRefreshRequired,
     SessionInvalid,
 )
 from session_core.okta import OktaClaims
@@ -361,13 +361,9 @@ class SessionService:
             raise AuthConfigError(f"{_REFRESH_KEYS} is required to store a refresh token")
 
         if user.user_type == UserType.INTERNAL:
-            codes = await self._permissions.replace_for_user(user.uid, claims.groups)
-            log.info(
-                "permissions_replaced",
-                user_id=str(user.uid),
-                permission_count=len(codes),
-                trigger="login",
-            )
+            # Staff roles are assigned in the portal: read, never written from the sign-in.
+            codes = await self._permissions.codes_for_user(user.uid, user.user_type)
+            log.info("permissions_loaded", user_id=str(user.uid), permission_count=len(codes))
         else:
             if not await self._tenants.tenant_uids(user.uid):
                 self._audit.record("login_refused", user.uid, None, "no_tenant")
@@ -405,8 +401,10 @@ class SessionService:
         """The live session for a cookie secret, or an exception.
 
         ``SessionInvalid``: unknown, expired, idle, or the user is not active (the session is
-        deleted). ``RoleRefreshRequired``: an internal user's permissions are older than the refresh
-        interval; call :meth:`refresh_roles` with fresh Okta groups, or send the user to sign in.
+        deleted). Permissions are read from the database on every call (staff roles are assigned
+        in the portal, not carried by the token), so nothing is ever stale and
+        ``RoleRefreshRequired`` is no longer raised: it and :meth:`refresh_roles` stay for callers
+        written against the earlier design.
         """
         view = await self._store.get_by_hash(hash_secret(secret))
         if view is None:
@@ -417,11 +415,6 @@ class SessionService:
             await self._store.delete(view.uid)
             self._audit.record("session_ended", view.user_uid, view.uid, problem)
             raise SessionInvalid(problem)
-        if (
-            view.user_type == UserType.INTERNAL
-            and now - view.role_refreshed_at >= self._policy.role_refresh_interval
-        ):
-            raise RoleRefreshRequired(view.uid, view.user_uid)
         if now - view.last_seen_at >= self._policy.touch_interval:
             await self._store.touch(view.uid, now)
             view = replace(view, last_seen_at=now)
@@ -452,16 +445,9 @@ class SessionService:
         if view.user_uid != user_uid or view.idp_issuer != claims.issuer:
             self._audit.record("refresh_refused", view.user_uid, view.uid, "identity_mismatch")
             raise SessionInvalid("identity_mismatch")
-        if view.user_type == UserType.INTERNAL:
-            codes = await self._permissions.replace_for_user(view.user_uid, claims.groups)
-            log.info(
-                "permissions_replaced",
-                user_id=str(view.user_uid),
-                permission_count=len(codes),
-                trigger="refresh",
-            )
-        else:
-            codes = await self._permissions.codes_for_user(view.user_uid, view.user_type)
+        # Permissions are read from the portal's tables for every user type; the Okta claims only
+        # prove that this is still the same person.
+        codes = await self._permissions.codes_for_user(view.user_uid, view.user_type)
         if not codes:
             await self._store.delete(view.uid)
             self._audit.record("session_ended", view.user_uid, view.uid, "no_role")

@@ -28,9 +28,9 @@ class UserSession(StandardColumns, Base):
     table does not hand out live sessions. Ending a session (sign-out, group removed, user disabled)
     deletes the row: the table keeps no history, the audit events do.
 
-    What a user may do is not stored here: permissions come from the user's ``user_group`` roles (internal
-    staff, assigned in the portal) or the user's role (external users), and the tenants from ``user_tenant``; both are read
-    on every call so a change applies at once.
+    What a user may do is not stored here: permissions come from the user's ``user_group`` roles
+    (internal staff, assigned in the portal) or the user's role (external users), and the tenants
+    from ``user_tenant``; both are read on every call so a change applies at once.
 
     ``idp_refresh_token_enc`` is the Okta refresh token, encrypted by the application before it is
     written; the database never sees the plaintext.
