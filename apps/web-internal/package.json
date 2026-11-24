@@ -13,6 +13,7 @@
   "dependencies": {
     "@lasso/api-types": "workspace:*",
     "@lasso/auth": "workspace:*",
+    "@lasso/ui": "workspace:*",
     "@tanstack/react-router": "^1.114.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
