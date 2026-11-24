@@ -3,11 +3,20 @@
 from __future__ import annotations
 
 import os
+import subprocess
+import sys
 import uuid
+from collections.abc import AsyncIterator
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from urllib.parse import urlsplit
 
 import pytest
+import pytest_asyncio
+from mckesson_db import normalize_url
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engine
 
 from session_core.sessions import NewSession, SessionView, UserRef
 
@@ -174,3 +183,46 @@ def make_user(store: MemoryStore, user_type: str = "internal", status: str = "ac
 
 def set_status(store: MemoryStore, user: UserRef, status: str) -> None:
     store.users[user.uid] = replace(user, status=status)
+
+
+# --- the throwaway PostgreSQL database (integration tests) ---------------------------------------
+
+MIGRATIONS = Path(__file__).resolve().parents[2] / "db-migrations"
+
+
+@pytest.fixture(scope="session")
+def database_url() -> str:
+    url = os.environ["TEST_DATABASE_URL"]
+    if "test" not in urlsplit(url).path.lower():
+        pytest.exit("TEST_DATABASE_URL must point at a database whose name contains 'test'")
+    return url
+
+
+@pytest_asyncio.fixture(scope="session")
+async def engine(database_url: str) -> AsyncIterator[AsyncEngine]:
+    eng = create_async_engine(normalize_url(database_url))
+    async with eng.begin() as c:
+        await c.execute(text("DROP SCHEMA IF EXISTS onboard CASCADE"))
+        await c.execute(text("DROP SCHEMA public CASCADE"))
+        await c.execute(text("CREATE SCHEMA public"))
+    result = subprocess.run(
+        [sys.executable, "-m", "alembic", "-c", "alembic.ini", "upgrade", "head"],
+        cwd=MIGRATIONS,
+        env={**os.environ, "DATABASE_URL": database_url},
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    yield eng
+    await eng.dispose()
+
+
+@pytest_asyncio.fixture
+async def db(engine: AsyncEngine) -> AsyncIterator[AsyncSession]:
+    """A session inside a transaction that is rolled back, so every test starts clean."""
+    async with engine.connect() as conn:
+        outer = await conn.begin()
+        session = AsyncSession(bind=conn, join_transaction_mode="create_savepoint")
+        yield session
+        await session.close()
+        await outer.rollback()

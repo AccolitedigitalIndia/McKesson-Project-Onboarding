@@ -137,9 +137,56 @@ The `Db*` classes work on one `AsyncSession` and never commit: the caller owns t
   endpoint with `SessionService.refresh_token(...)` before ending the session if that matters.
 - Authenticate any Okta event-hook call before it reaches `end_user_sessions`.
 
+## The route guard (service side)
+
+`session_core.guard` is the deny-by-default check a service runs before every route:
+
+```python
+guard = ServiceGuard(
+    ServiceTokenVerifier({"k1": public_pem}, "bff-internal", "user-service"),
+    db_lookup_provider(session_factory),  # a short read-only session per request
+    SessionPolicy.from_env(),
+    lookup_timeout=3.0,  # seconds for the session + permission reads
+)
+app = FastAPI(dependencies=[Depends(guard)], docs_url=None, redoc_url=None, openapi_url=None)
+
+
+@router.get("/cases")
+@requires("case.view")  # all listed codes are needed
+async def list_cases(caller: Annotated[Caller, Depends(get_caller)]): ...
+
+
+@app.get("/health")
+@public  # nothing is checked
+async def health(): ...
+
+
+assert_guarded(app)  # at start-up, after the last route is added
+```
+
+A route with neither decorator is refused (403) and logged `route_undeclared`. For the rest: no or bad
+token or audience -> 401; the session is unknown, expired, idle, the user is not `active` or is not
+the token's user -> 401; an external user whose token lists no tenant, or a missing permission -> 403;
+the database failing or slower than `lookup_timeout` -> 503. Permissions are read on every call and
+never taken from the token, and the guard never writes.
+
+What the guard does **not** cover, and how to stay safe:
+
+- An app-level dependency only runs for the app's own `APIRoute`s. A mounted app, `StaticFiles`, a
+  plain Starlette route, a WebSocket route and FastAPI's `/docs`, `/redoc` and `/openapi.json` are
+  **open**. `assert_guarded(app)` refuses all of them at start-up (pass `docs_ok=True` to keep the docs
+  public on purpose), and refuses a missing guard, a guard replaced in `dependency_overrides` and a route
+  with no declaration (`allow_undeclared=True` to skip that one). Call it once, after the last route.
+- `Caller.tenant_uids` comes from the signed token, so it is as old as the token (60 s by default);
+  permissions are live. A handler that isolates tenants relies on the tenant list at token age.
+- The guard decides once, before the handler. A sign-out or a removed permission during a long handler
+  is not seen; re-check inside the handler for a high-risk write.
+- It does not enforce the role-refresh interval: only the BFF mints tokens, after `authenticate`.
+- Errors are FastAPI `HTTPException`s (`{"detail": ...}`), not the ADR-0005 envelope yet.
+
 ## Not in this package
 
-Login and callback routes, cookie and CSRF handling, the service-side route guard, the Okta event-hook
+Login and callback routes, cookie and CSRF handling, wiring the guard into a service, the Okta event-hook
 handler, and matching an Okta identity to a user row.
 
 ## Tests
