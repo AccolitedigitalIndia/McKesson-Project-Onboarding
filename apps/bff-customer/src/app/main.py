@@ -18,6 +18,7 @@ from app.routes.documents import router as documents_router
 from app.routes.health import router as health_router
 from app.routes.insights import router as insights_router
 from app.routes.intake import router as intake_router
+from app.routes.okta_events import router as okta_events_router
 from app.routes.onboarding import router as onboarding_router
 from app.routes.requirements import router as requirements_router
 from app.routes.validation import router as validation_router
@@ -125,6 +126,7 @@ def create_app() -> FastAPI:
     install_signin(app)
     app.include_router(customer_router)
     app.include_router(current_user_router)
+    app.include_router(okta_events_router)
     app.include_router(validation_router)
     app.include_router(requirements_router)
     app.include_router(insights_router)

@@ -20,7 +20,7 @@ def _err(constraint: str | None) -> IntegrityError:
 @pytest.mark.parametrize(
     ("constraint", "status", "code"),
     [
-        ("user_idp_uk", 409, "idp_conflict"),
+        ("user_addon_info_okta_user_id_idx", 409, "okta_id_conflict"),
         ("user_tenant_type_match", 422, "tenant_mismatch"),
         ("user_tenant_tenant_fk", 422, "tenant_mismatch"),
         ("user_tenant_pair_uk", 409, "already_member"),
@@ -28,7 +28,6 @@ def _err(constraint: str | None) -> IntegrityError:
         ("user_tenant_updated_by_fk", 422, "invalid_actor"),
         ("user_type_ck", 422, "invalid_user"),
         ("user_status_ck", 422, "invalid_user"),
-        ("user_idp_pair_ck", 422, "invalid_user"),
         ("user_created_by_fk", 422, "invalid_actor"),
         ("user_updated_by_fk", 422, "invalid_actor"),
     ],

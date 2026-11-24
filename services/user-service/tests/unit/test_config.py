@@ -11,6 +11,7 @@ def test_missing_database_url_fails_fast(monkeypatch: pytest.MonkeyPatch) -> Non
 
 def test_reads_database_url(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("DATABASE_URL", "postgresql://u:p@h:5432/d")
+    monkeypatch.setenv("USER_SERVICE_TOKEN", "x" * 24)
     assert get_settings().database_url == "postgresql://u:p@h:5432/d"
 
 
@@ -23,8 +24,22 @@ def test_create_app_without_database_url_fails_fast(monkeypatch: pytest.MonkeyPa
         create_app()
 
 
+@pytest.mark.parametrize("token", [None, "", "short"])
+def test_missing_or_short_service_token_fails_fast(
+    monkeypatch: pytest.MonkeyPatch, token: str | None
+) -> None:
+    monkeypatch.setenv("DATABASE_URL", "postgresql://u:p@h:5432/d")
+    if token is None:
+        monkeypatch.delenv("USER_SERVICE_TOKEN", raising=False)
+    else:
+        monkeypatch.setenv("USER_SERVICE_TOKEN", token)
+    with pytest.raises(RuntimeError, match="USER_SERVICE_TOKEN"):
+        get_settings()
+
+
 def test_bad_pool_size_names_the_variable(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("DATABASE_URL", "postgresql://u:p@h:5432/d")
+    monkeypatch.setenv("USER_SERVICE_TOKEN", "x" * 24)
     monkeypatch.setenv("DB_POOL_SIZE", "lots")
     with pytest.raises(RuntimeError, match="DB_POOL_SIZE"):
         get_settings()

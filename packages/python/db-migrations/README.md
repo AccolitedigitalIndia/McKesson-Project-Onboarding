@@ -95,7 +95,7 @@ src/mckesson_db/
     tenant.py                           tenant
     user.py                             user, user_addon_info
     user_tenant.py                      user_tenant (which tenants a user belongs to)
-    access.py                           auth_group, auth_permission, auth_group_permission, user_permission
+    access.py                           auth_group, auth_permission, auth_group_permission, user_group
 migrations/
   env.py                                async engine, models as the comparison target, advisory lock
   versions/

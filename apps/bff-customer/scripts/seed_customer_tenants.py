@@ -10,7 +10,7 @@ with `_` for `-`: `cust-patel-ophthalmology` -> `PATEL_OPHTHALMOLOGY`.
 
 Idempotent: re-running updates the name. It never touches users or other tenants. Run
 `scripts/seed_customers.py` first (the customers must exist). Reads DATABASE_URL from the
-environment or apps/bff-customer/.env, and prints each tenant's id: use it as the `tenant_id` when
+environment or apps/bff-customer/.env, and prints each tenant's id: use it as the `tenant_uid` when
 inviting someone to that customer.
 """
 

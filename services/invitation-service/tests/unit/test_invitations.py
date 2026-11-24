@@ -14,12 +14,12 @@ from fastapi.testclient import TestClient
 
 from tests.conftest import SettingsFactory
 
-UNASSIGNED = "00000000-0000-0000-0000-000000000002"
+TENANT = "00000000-0000-0000-0000-0000000000aa"
 Handler = Callable[[httpx.Request], httpx.Response]
 
 
 def user_json(
-    email: str = "a@example.com", status: str = "invited", tenant: str = UNASSIGNED
+    email: str = "a@example.com", status: str = "invited", tenant: str = TENANT
 ) -> dict[str, Any]:
     return {
         "uid": str(uuid.uuid4()),
@@ -38,6 +38,7 @@ class FakeUserService:
     def __init__(self) -> None:
         self.existing: dict[str, Any] | None = None
         self.create_response: httpx.Response | None = None
+        self.okta_response: httpx.Response | None = None
         self.calls: list[httpx.Request] = []
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
@@ -49,9 +50,14 @@ class FakeUserService:
             if self.create_response is not None:
                 return self.create_response
             body = json.loads(request.content)
+            # A tenant sent as a code is resolved by the real user-service; here it is TENANT.
             return httpx.Response(
-                201, json=user_json(body["email"], body["status"], body["tenant_uid"])
+                201, json=user_json(body["email"], body["status"], body.get("tenant_uid", TENANT))
             )
+        if request.method == "PATCH" and request.url.path.endswith("/okta"):
+            if self.okta_response is not None:
+                return self.okta_response
+            return httpx.Response(200, json=user_json())
         return httpx.Response(404, json={"code": "not_found", "message": "x"})
 
     def creates(self) -> list[dict[str, Any]]:
@@ -60,6 +66,9 @@ class FakeUserService:
             for c in self.calls
             if c.method == "POST" and c.url.path == "/users"
         ]
+
+    def okta_updates(self) -> list[dict[str, Any]]:
+        return [json.loads(c.content) for c in self.calls if c.method == "PATCH"]
 
 
 def okta_ok(user_status: str = "STAGED") -> Handler:
@@ -101,7 +110,14 @@ class Env:
         self.client, self.users, self.okta_calls, self.okta = client, users, okta_calls, okta
 
     def invite(self, **body: object) -> httpx.Response:
+        """POST an invitation. The tenant is required, so it defaults to TENANT (by uid)."""
+        if "tenant_uid" not in body and "tenant_code" not in body:
+            body["tenant_uid"] = TENANT
         return self.client.post("/invitationService", json={"email": "a@example.com", **body})
+
+    def invite_raw(self, **body: object) -> httpx.Response:
+        """POST exactly this body, adding nothing."""
+        return self.client.post("/invitationService", json=body)
 
 
 @pytest.fixture
@@ -129,11 +145,12 @@ def test_invite_records_an_invited_user_through_the_user_service_then_emails(env
     assert response.status_code == 201
     body = response.json()
     assert body["status"] == "invited"
-    assert body["tenant_ids"] == [UNASSIGNED]
+    assert body["tenant_uids"] == [TENANT]
     assert env.users.creates() == [
         {
             "user_type": "external",
-            "tenant_uid": UNASSIGNED,
+            "tenant_uid": TENANT,
+            "is_primary": False,
             "email": "Dr.Patel@example.com",
             "display_name": "Dr.Patel Invitee",
             "status": "invited",
@@ -148,15 +165,86 @@ def test_invite_records_an_invited_user_through_the_user_service_then_emails(env
 
 def test_the_requested_tenant_is_passed_to_the_user_service(env: Env) -> None:
     tenant = str(uuid.uuid4())
-    assert env.invite(tenant_id=tenant).status_code == 201
+    assert env.invite(tenant_uid=tenant).status_code == 201
     assert env.users.creates()[0]["tenant_uid"] == tenant
+
+
+def test_a_tenant_code_is_passed_to_the_user_service_instead_of_a_uid(env: Env) -> None:
+    response = env.invite(tenant_code="PATEL_OPHTHALMOLOGY")
+    assert response.status_code == 201
+    sent = env.users.creates()[0]
+    assert sent["tenant_code"] == "PATEL_OPHTHALMOLOGY"
+    assert "tenant_uid" not in sent
+
+
+def test_is_primary_defaults_to_false_and_is_passed_through(env: Env) -> None:
+    assert env.invite().status_code == 201
+    assert env.invite(email="b@example.com", is_primary=True).status_code == 201
+    assert [c["is_primary"] for c in env.users.creates()] == [False, True]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"email": "a@example.com"},  # no tenant at all
+        {"email": "a@example.com", "tenant_uid": TENANT, "tenant_code": "PATEL"},  # both
+        {"email": "a@example.com", "tenant_id": TENANT},  # the old field name is not accepted
+        {"email": "a@example.com", "tenant_code": "not a code"},  # malformed code
+    ],
+)
+def test_a_request_without_exactly_one_valid_tenant_is_refused_and_nothing_runs(
+    env: Env, body: dict[str, object]
+) -> None:
+    response = env.invite_raw(**body)
+    assert response.status_code == 422
+    assert env.users.calls == []
+    assert env.okta_calls == []
+
+
+def test_an_unknown_tenant_code_is_rejected_before_anything_is_sent_to_okta(env: Env) -> None:
+    env.users.create_response = httpx.Response(
+        422, json={"code": "tenant_not_found", "message": "No tenant has that tenant_code"}
+    )
+    response = env.invite(tenant_code="NO_SUCH_TENANT")
+    assert response.status_code == 422
+    assert env.okta_calls == []
+
+
+def test_okta_id_and_status_are_recorded_on_the_user(env: Env) -> None:
+    assert env.invite().status_code == 201
+    first, second = env.users.okta_updates()
+    assert first["okta_user_id"] == "00u1"
+    assert first["okta_status"] == "STAGED"
+    assert "okta_created_at" in first
+    assert second == {"okta_status": "PROVISIONED"}
+
+
+def test_a_failed_okta_details_write_before_the_email_answers_502_and_sends_no_email(
+    env: Env,
+) -> None:
+    env.users.okta_response = httpx.Response(500, json={"code": "internal_error"})
+    assert env.invite().status_code == 502
+    assert [(c.method, c.url.path) for c in env.okta_calls] == [("POST", "/api/v1/users")]
+
+
+def test_a_resend_to_an_invited_user_keeps_what_it_has_even_if_the_request_differs(
+    env: Env,
+) -> None:
+    env.users.existing = user_json(status="invited", tenant=TENANT)
+    env.okta["fn"] = okta_user_exists("PROVISIONED")
+
+    response = env.invite(tenant_uid=str(uuid.uuid4()), is_primary=True)
+
+    assert response.status_code == 201
+    assert response.json()["tenant_uids"] == [TENANT]
+    assert env.users.creates() == []
 
 
 def test_an_invalid_tenant_is_rejected_before_anything_is_sent_to_okta(env: Env) -> None:
     env.users.create_response = httpx.Response(
         422, json={"code": "tenant_mismatch", "message": "The tenant does not exist"}
     )
-    response = env.invite(tenant_id=str(uuid.uuid4()))
+    response = env.invite(tenant_uid=str(uuid.uuid4()))
     assert response.status_code == 422
     assert env.okta_calls == []
 

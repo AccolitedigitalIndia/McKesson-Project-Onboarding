@@ -6,18 +6,22 @@ This service has **no database and no user repository**. `onboard.user` belongs 
 
 ## API
 
-`POST /invitationService` — body `{ "email": "dr.patel@example.com", "tenant_id"?: "<tenant uuid>", "first_name"?: "...", "last_name"?: "..." }`
+`POST /invitationService` — body `{ "email": "dr.patel@example.com", "tenant_uid": "<tenant uuid>" | "tenant_code": "PATEL_OPHTHALMOLOGY", "is_primary"?: false, "first_name"?: "...", "last_name"?: "..." }`
 
-`tenant_id` is the customer tenant the person joins. Omit it and they are parked on the placeholder `UNASSIGNED` tenant (override with `DEFAULT_TENANT_UID`). The user-service checks it: it must be an existing, active **external** tenant, anything else answers 422 and nothing is sent to Okta. Inviting an address that is already `invited` sends the email again and keeps the tenant it already has.
+The customer tenant is **required**, by `tenant_uid` (uid) **or** `tenant_code` — exactly one. A request with neither, or with both, answers 422 before anything is recorded or sent (there is no default tenant). The user-service resolves the code and checks the tenant: it must be an existing **external** tenant; an unknown code or any other tenant answers 422 and nothing is sent to Okta.
+
+`is_primary` (default `false`) is stored as `user_addon_info.is_primary`.
+
+Inviting an address that is already `invited` sends the email again and keeps the tenant and `is_primary` it already has; if the new request asks for a different tenant (compared only when sent as `tenant_uid`) or `is_primary`, the difference is ignored and a `invitation_resend_changes_ignored` warning is logged.
 
 `first_name` / `last_name` are optional: Okta's default user schema requires them, so they default to the email's local part and `Invitee`.
 
 | Status | Meaning                                                                                                        |
 | ------ | -------------------------------------------------------------------------------------------------------------- |
-| 201    | Invitation sent. Body: `{ uid, email, tenant_ids, status: "invited", created_at }`                              |
+| 201    | Invitation sent. Body: `{ uid, email, tenant_uids, status: "invited", created_at }`                              |
 | 401    | `X-API-Key` is missing or wrong (`INTERNAL_API_KEY` is required unless `ENVIRONMENT` is local/development/dev) |
 | 409    | The person already has an account, or the address belongs to an Okta user in another state                     |
-| 422    | Invalid email, or `tenant_id` is not an active customer tenant                                                 |
+| 422    | Invalid email; neither or both of `tenant_uid` / `tenant_code`; or the tenant is not a customer tenant          |
 | 502    | Okta or the user-service failed. Send the same request again; it resumes where it stopped                      |
 
 `GET /health` (readiness: 200 only while the user-service answers its `/ready`) and `GET /livez`.
@@ -27,8 +31,10 @@ This service has **no database and no user repository**. `onboard.user` belongs 
 1. user-service `GET /users?email=…&user_type=external` — is this address already a user?
 2. user-service `POST /users` with `status: "invited"` — the person is recorded. The user-service enforces the rules: the tenant must be a customer tenant, and there is one external user per email (409 `email_conflict`).
 3. Okta `POST /api/v1/users?activate=false` — user is `STAGED` in Okta.
-4. Okta `POST /api/v1/users/{id}/lifecycle/activate?sendEmail=true` — invitation email sent (Okta status `PROVISIONED`).
-5. The invitee creates their Okta account and signs in to the customer app. `bff-customer` (`GET /me`, right after login) turns the user `active`.
+4. user-service `PATCH /users/{uid}/okta` — `okta_user_id`, `okta_status` (`STAGED`) and `okta_created_at` are stored on `user_addon_info`. This happens before the email, so a failure answers 502 and a retry is safe.
+5. Okta `POST /api/v1/users/{id}/lifecycle/activate?sendEmail=true` — invitation email sent (Okta status `PROVISIONED`).
+6. user-service `PATCH /users/{uid}/okta` again with `okta_status: PROVISIONED`. The email is already sent, so a failure here is only logged (`okta_details_update_failed`). `sync_state` stays `pending`.
+7. The invitee creates their Okta account and signs in to the customer app. `bff-customer` (`GET /me`, right after login) turns the user `active`.
 
 The person is recorded first so a bad tenant is rejected before any email is sent. If an Okta call then fails, the user stays `invited` and the answer is 502; sending the same request again resumes: it finds the `invited` user and the Okta user the failed attempt created (`STAGED`: activate; `PROVISIONED`: re-send the email). Requests for one address run one at a time within a process, so two simultaneous requests don't send two emails.
 
@@ -45,6 +51,15 @@ The email's wording is Okta's **User Activation** template (Okta Admin → Custo
 ## Okta response log
 
 Every Okta call is logged (status, and on an error Okta's error code and summary). Set `OKTA_RESPONSE_LOG_FILE` to also keep a rotating file. See `packages/python/okta-client/README.md`.
+
+### Okta exchange archive (Azure cold storage)
+
+Set `OKTA_ARCHIVE_ENABLED=true` and `OKTA_ARCHIVE_ACCOUNT_URL` to write every Okta request and
+response (secrets masked, emails and names kept) as one JSON blob each to the `okta-audit-local`
+container, in the Cold tier, under `okta/yyyy/MM/dd/`. Uploads are queued and happen in the
+background: a storage outage drops records (logged) but never fails an invitation. Auth is the
+running identity (workload identity on AKS, `az login` locally), which needs **Storage Blob Data
+Contributor** on the container; no keys. Settings are in `.env.example`.
 
 ## Run
 

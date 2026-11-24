@@ -39,6 +39,8 @@ def _user_service(create: httpx.Response | None = None) -> httpx.MockTransport:
             return httpx.Response(200, json={"items": [], "total": 0})
         if request.method == "POST" and request.url.path == "/users":
             return create or httpx.Response(201, json=_user())
+        if request.method == "PATCH" and request.url.path.endswith("/okta"):
+            return httpx.Response(200, json=_user())
         return httpx.Response(404, json={"code": "not_found"})
 
     return httpx.MockTransport(handle)
@@ -79,7 +81,9 @@ def _invite(
         handler.setFormatter(root.handlers[0].formatter)
         root.addHandler(handler)
         try:
-            response = client.post("/invitationService", json={"email": EMAIL})
+            response = client.post(
+                "/invitationService", json={"email": EMAIL, "tenant_uid": TENANT}
+            )
         finally:
             root.removeHandler(handler)
     return response, _lines(buffer), buffer.getvalue()
@@ -96,8 +100,10 @@ def test_invitation_emits_its_business_events(make_settings: SettingsFactory) ->
     assert sent["user_uid"] == response.json()["uid"]
     assert isinstance(sent["duration_ms"], float)
     calls = [x for x in lines if x["event"] == "user_service_call_completed"]
-    assert {c["method"] for c in calls} == {"GET", "POST"}
-    assert all(c["path"] == "/users" and "duration_ms" in c for c in calls)
+    assert {c["method"] for c in calls} == {"GET", "POST", "PATCH"}
+    assert all("duration_ms" in c for c in calls)
+    # The Okta details are written back to the user: once staged, once provisioned.
+    assert [c["method"] for c in calls].count("PATCH") == 2
 
 
 def test_the_story_of_one_invitation_is_in_the_log_with_ids_only(

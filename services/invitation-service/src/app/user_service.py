@@ -26,6 +26,12 @@ from pydantic import BaseModel, ConfigDict
 log = get_logger(__name__)
 
 
+class AddonRecord(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    is_primary: bool = False
+
+
 class UserRecord(BaseModel):
     """The fields of a user-service `UserOut` this service needs."""
 
@@ -36,6 +42,11 @@ class UserRecord(BaseModel):
     tenant_uids: list[uuid.UUID]
     status: str
     created_at: datetime
+    addon_info: AddonRecord | None = None
+
+    @property
+    def is_primary(self) -> bool:
+        return self.addon_info.is_primary if self.addon_info else False
 
 
 class UserServiceError(Exception):
@@ -66,9 +77,14 @@ class UserServiceClient:
         base_url: str,
         timeout_seconds: float = 5.0,
         transport: httpx.AsyncBaseTransport | None = None,
+        service_token: str | None = None,
     ) -> UserServiceClient:
+        # The user-service answers only callers holding the shared secret (X-Service-Token).
+        headers = {"x-service-token": service_token} if service_token else {}
         return cls(
-            httpx.AsyncClient(base_url=base_url, timeout=timeout_seconds, transport=transport)
+            httpx.AsyncClient(
+                base_url=base_url, timeout=timeout_seconds, transport=transport, headers=headers
+            )
         )
 
     async def aclose(self) -> None:
@@ -122,15 +138,27 @@ class UserServiceClient:
         return UserRecord.model_validate(items[0]) if items else None
 
     async def create_invited(
-        self, *, email: str, display_name: str, tenant_uid: uuid.UUID
+        self,
+        *,
+        email: str,
+        display_name: str,
+        tenant_uid: uuid.UUID | None = None,
+        tenant_code: str | None = None,
+        is_primary: bool = False,
     ) -> UserRecord:
-        """Create an external user with status `invited`."""
+        """Create an external user with status `invited`, on a tenant given by uid or by code."""
+        tenant = (
+            {"tenant_uid": str(tenant_uid)}
+            if tenant_uid is not None
+            else {"tenant_code": tenant_code}
+        )
         response = await self._send(
             "POST",
             "/users",
             json={
                 "user_type": "external",
-                "tenant_uid": str(tenant_uid),
+                **tenant,
+                "is_primary": is_primary,
                 "email": email,
                 "display_name": display_name,
                 "status": "invited",
@@ -139,7 +167,7 @@ class UserServiceClient:
         if response.status_code == 201:
             return UserRecord.model_validate(response.json())
         code = self._code(response)
-        if response.status_code == 422 and code == "tenant_mismatch":
+        if response.status_code == 422 and code in ("tenant_mismatch", "tenant_not_found"):
             raise InvalidTenantError("tenant is not a customer tenant", status_code=422, code=code)
         if response.status_code == 409 and code == "email_conflict":
             raise UserExistsError("user already exists", status_code=409, code=code)
@@ -148,6 +176,30 @@ class UserServiceClient:
             status_code=response.status_code,
             code=code,
         )
+
+    async def record_okta_details(
+        self,
+        user_uid: uuid.UUID,
+        *,
+        okta_user_id: str | None = None,
+        okta_status: str | None = None,
+        okta_created_at: datetime | None = None,
+    ) -> None:
+        """Store what Okta reported on the user's `user_addon_info` (only the fields given)."""
+        body: dict[str, str] = {}
+        if okta_user_id is not None:
+            body["okta_user_id"] = okta_user_id
+        if okta_status is not None:
+            body["okta_status"] = okta_status
+        if okta_created_at is not None:
+            body["okta_created_at"] = okta_created_at.isoformat()
+        response = await self._send("PATCH", f"/users/{user_uid}/okta", json=body)
+        if response.status_code != 200:
+            raise UserServiceError(
+                f"User service returned HTTP {response.status_code}",
+                status_code=response.status_code,
+                code=self._code(response),
+            )
 
     async def is_ready(self) -> bool:
         try:

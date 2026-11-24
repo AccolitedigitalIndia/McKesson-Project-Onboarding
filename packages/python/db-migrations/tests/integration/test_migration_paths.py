@@ -41,7 +41,7 @@ async def test_a_database_already_at_0002_upgrades_without_losing_data(engine: A
             await scalar(c, "SELECT legal_name FROM customers WHERE customer_code = 'cust-keep'")
             == "Keep Me"
         )
-        assert await scalar(c, "SELECT version_num FROM alembic_version") == "0005"
+        assert await scalar(c, "SELECT version_num FROM alembic_version") == "0008"
         assert await scalar(c, "SELECT count(*) FROM onboard.tenant") == 2
     async with engine.begin() as c:
         await c.execute(text("DELETE FROM customers WHERE customer_code = 'cust-keep'"))
@@ -54,14 +54,14 @@ def test_there_is_exactly_one_head() -> None:
 
     config = Config(str(MODULE_ROOT / "alembic.ini"))
     config.set_main_option("script_location", str(MODULE_ROOT / "migrations"))
-    assert ScriptDirectory.from_config(config).get_heads() == ["0005"]
+    assert ScriptDirectory.from_config(config).get_heads() == ["0008"]
 
 
 async def test_upgrading_twice_changes_nothing(engine: AsyncEngine) -> None:
     alembic("upgrade", "head")
     alembic("upgrade", "head")
     async with engine.connect() as c:
-        assert await scalar(c, "SELECT version_num FROM alembic_version") == "0005"
+        assert await scalar(c, "SELECT version_num FROM alembic_version") == "0008"
         assert await scalar(c, "SELECT count(*) FROM onboard.tenant") == 2
 
 
@@ -78,7 +78,7 @@ async def test_every_migration_can_be_undone_and_redone(engine: AsyncEngine) -> 
         )
     alembic("upgrade", "head")
     async with engine.connect() as c:
-        assert await scalar(c, "SELECT version_num FROM alembic_version") == "0005"
+        assert await scalar(c, "SELECT version_num FROM alembic_version") == "0008"
 
 
 async def test_concurrent_upgrades_are_serialised_by_the_advisory_lock(engine: AsyncEngine) -> None:
@@ -106,7 +106,7 @@ async def test_concurrent_upgrades_are_serialised_by_the_advisory_lock(engine: A
                 run.kill()
     assert [run.returncode for run in runs] == [0, 0, 0], "\n---\n".join(outputs)
     async with engine.connect() as c:
-        assert await scalar(c, "SELECT version_num FROM alembic_version") == "0005"
+        assert await scalar(c, "SELECT version_num FROM alembic_version") == "0008"
         assert await scalar(c, "SELECT count(*) FROM onboard.tenant") == 2
 
 
@@ -137,7 +137,7 @@ async def test_a_stuck_lock_makes_a_run_fail_instead_of_hanging(engine: AsyncEng
     assert elapsed < 60, f"took {elapsed:.0f}s: the timeout did not stop it"
     alembic("upgrade", "head")  # and once the lock is free the same run succeeds
     async with engine.connect() as c:
-        assert await scalar(c, "SELECT version_num FROM alembic_version") == "0005"
+        assert await scalar(c, "SELECT version_num FROM alembic_version") == "0008"
 
 
 async def test_downgrading_0004_refuses_while_users_are_invited(engine: AsyncEngine) -> None:
@@ -164,12 +164,70 @@ async def test_downgrading_0004_refuses_while_users_are_invited(engine: AsyncEng
         )
         assert result.returncode != 0
         assert "Cannot downgrade 0004" in result.stdout + result.stderr
-        async with engine.connect() as c:  # nothing was deleted, and the schema is still at 0004
-            assert await scalar(c, "SELECT version_num FROM alembic_version") == "0005"
+        async with engine.connect() as c:  # nothing was deleted, and the schema is still at head
+            assert await scalar(c, "SELECT version_num FROM alembic_version") == "0008"
             assert await scalar(c, 'SELECT count(*) FROM onboard."user"') == 1
     finally:
         async with engine.begin() as c:
             await c.execute(text('DELETE FROM onboard."user"'))
+
+
+async def test_0007_moves_recorded_idp_ids_to_okta_user_id_and_drops_the_columns(
+    engine: AsyncEngine,
+) -> None:
+    """Ids kept only on the user row are copied; ambiguous or already-taken ones are skipped."""
+    await wipe_database()
+    alembic("upgrade", "0006")
+    async with engine.begin() as c:
+        for email, issuer, idp_id, okta_id in [
+            ("moves@example.com", "https://a.example", "00uMOVE", None),
+            ("keeps@example.com", "https://a.example", "00uOLD", "00uKEPT"),
+            ("dup1@example.com", "https://a.example", "00uDUP", None),
+            ("dup2@example.com", "https://b.example", "00uDUP", None),
+            ("none@example.com", None, None, None),
+        ]:
+            uid = await scalar(
+                c,
+                'INSERT INTO onboard."user" (user_type, email, display_name, '
+                "idp_issuer, idp_user_id) VALUES ('external', :e, 'X', :i, :u) RETURNING uid",
+                e=email,
+                i=issuer,
+                u=idp_id,
+            )
+            await c.execute(
+                text(
+                    "INSERT INTO onboard.user_addon_info (user_uid, okta_login, okta_user_id) "
+                    "VALUES (:u, :e, :o)"
+                ),
+                {"u": uid, "e": email, "o": okta_id},
+            )
+    alembic("upgrade", "head")
+    async with engine.connect() as c:
+        rows = dict(
+            (
+                await c.execute(
+                    text(
+                        'SELECT u.email, a.okta_user_id FROM onboard."user" u '
+                        "JOIN onboard.user_addon_info a ON a.user_uid = u.uid"
+                    )
+                )
+            ).all()
+        )
+        assert rows == {
+            "moves@example.com": "00uMOVE",
+            "keeps@example.com": "00uKEPT",
+            "dup1@example.com": None,
+            "dup2@example.com": None,
+            "none@example.com": None,
+        }
+        gone = await scalar(
+            c,
+            "SELECT count(*) FROM information_schema.columns WHERE table_schema = 'onboard' "
+            "AND table_name = 'user' AND column_name IN ('idp_issuer', 'idp_user_id')",
+        )
+        assert gone == 0
+    async with engine.begin() as c:
+        await c.execute(text('DELETE FROM onboard."user"'))
 
 
 async def _user_at_0004(engine: AsyncEngine, email: str, tenant_uid: str) -> str:
@@ -290,9 +348,69 @@ async def test_downgrading_0005_refuses_when_a_user_has_no_tenant_or_several(
             result = _alembic_result("downgrade", "0004")
             assert result.returncode != 0, case
             assert "Cannot downgrade 0005" in result.stdout + result.stderr, case
-            async with engine.connect() as c:  # nothing changed
-                assert await scalar(c, "SELECT version_num FROM alembic_version") == "0005"
+            async with engine.connect() as c:  # nothing changed (the run is one transaction)
+                assert await scalar(c, "SELECT version_num FROM alembic_version") == "0008"
     finally:
         async with engine.begin() as c:
             await c.execute(text('DELETE FROM onboard."user"'))
             await c.execute(text("DELETE FROM onboard.tenant WHERE tenant_code = 'MULTI'"))
+
+
+async def test_a_database_that_applied_the_okta_and_idp_changes_under_their_old_numbers_upgrades(
+    engine: AsyncEngine,
+) -> None:
+    """One developer database ran these two changes as 0005 and 0006, before 0005_user_tenant landed:
+    it has okta_user_id and no idp columns, but still user.tenant_uid and no user_tenant. After
+    ``alembic stamp 0004`` the whole chain must run on it, keeping the Okta id."""
+    unassigned = "00000000-0000-0000-0000-000000000002"
+    await wipe_database()
+    alembic("upgrade", "0004")
+    async with engine.begin() as c:
+        for statement in (
+            "ALTER TABLE onboard.user_addon_info ADD COLUMN okta_user_id text",
+            "CREATE UNIQUE INDEX user_addon_info_okta_user_id_idx ON onboard.user_addon_info "
+            "(okta_user_id) WHERE okta_user_id IS NOT NULL",
+            'ALTER TABLE onboard."user" DROP CONSTRAINT user_idp_pair_ck',
+            'ALTER TABLE onboard."user" DROP CONSTRAINT user_idp_uk',
+            'ALTER TABLE onboard."user" DROP COLUMN idp_user_id',
+            'ALTER TABLE onboard."user" DROP COLUMN idp_issuer',
+        ):
+            await c.execute(text(statement))
+        uid = await scalar(
+            c,
+            'INSERT INTO onboard."user" (user_type, tenant_uid, email, display_name, status) '
+            "VALUES ('external', :t, 'kept@example.com', 'K', 'invited') RETURNING uid",
+            t=unassigned,
+        )
+        await c.execute(
+            text(
+                "INSERT INTO onboard.user_addon_info (user_uid, okta_login, okta_user_id) "
+                "VALUES (:u, 'kept@example.com', '00uKEPT')"
+            ),
+            {"u": uid},
+        )
+    alembic("upgrade", "head")
+    async with engine.connect() as c:
+        assert await scalar(c, "SELECT version_num FROM alembic_version") == "0008"
+        assert (
+            await scalar(
+                c, "SELECT tenant_uid::text FROM onboard.user_tenant WHERE user_uid = :u", u=uid
+            )
+            == unassigned
+        )
+        assert (
+            await scalar(
+                c, "SELECT okta_user_id FROM onboard.user_addon_info WHERE user_uid = :u", u=uid
+            )
+            == "00uKEPT"
+        )
+        assert (
+            await scalar(
+                c,
+                "SELECT count(*) FROM information_schema.columns WHERE table_schema = 'onboard' "
+                "AND table_name = 'user' AND column_name IN ('tenant_uid', 'idp_issuer', 'idp_user_id')",
+            )
+            == 0
+        )
+    async with engine.begin() as c:
+        await c.execute(text('DELETE FROM onboard."user"'))

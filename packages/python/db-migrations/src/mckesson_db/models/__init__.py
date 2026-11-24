@@ -4,7 +4,7 @@ from mckesson_db.models.access import (
     AuthGroup,
     AuthGroupPermission,
     AuthPermission,
-    UserPermission,
+    UserGroup,
 )
 from mckesson_db.models.tenant import Tenant
 from mckesson_db.models.user import User, UserAddonInfo
@@ -17,6 +17,6 @@ __all__ = [
     "Tenant",
     "User",
     "UserAddonInfo",
-    "UserPermission",
+    "UserGroup",
     "UserTenant",
 ]

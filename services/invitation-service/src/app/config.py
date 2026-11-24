@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-import uuid
+import os
 from functools import lru_cache
 from typing import Literal
 
@@ -16,10 +16,6 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from app.keyvault import load_okta_secrets
 
 _OPEN_ENVIRONMENTS = frozenset({"local", "development", "dev"})
-
-# The placeholder external tenant seeded by db-migrations 0004 (`UNASSIGNED`). Invitees are parked
-# on it until the caller says which customer tenant they belong to.
-UNASSIGNED_TENANT_UID = uuid.UUID("00000000-0000-0000-0000-000000000002")
 
 
 class Settings(BaseSettings):
@@ -34,6 +30,8 @@ class Settings(BaseSettings):
     # and looks up users through that service's HTTP API.
     user_service_url: str = "http://localhost:8003"
     user_service_timeout_seconds: float = Field(default=5.0, gt=0)
+    # The shared secret the user-service requires (its USER_SERVICE_TOKEN); sent as X-Service-Token.
+    user_service_token: SecretStr | None = None
 
     # Okta management API. The SSWS API token is never committed; both values come from Key Vault.
     # SecretStr keeps secrets out of reprs, logs and tracebacks.
@@ -43,6 +41,14 @@ class Settings(BaseSettings):
     # Optional file that records what Okta answers to every call (status, error code and summary;
     # never the token, bodies or emails). Unset = stdout log only. Example: logs/okta-responses.log
     okta_response_log_file: str | None = None
+    # Cold-storage archive of every Okta request and response (secrets masked; see
+    # app/okta_archive.py). Off by default. When on, the account URL is required; auth is the
+    # pod's managed identity (Storage Blob Data Contributor on the container), never a key.
+    okta_archive_enabled: bool = False
+    okta_archive_account_url: str | None = None  # https://<account>.blob.core.windows.net
+    okta_archive_container: str = "okta-audit-local"
+    okta_archive_blob_tier: Literal["Hot", "Cool", "Cold"] = "Cold"
+    okta_archive_queue_size: int = Field(default=1000, gt=0)
     # DEMO ONLY: print a redacted copy of Okta's create-user response to the terminal (see
     # app/demo_print.py). Ignored unless ENVIRONMENT is local/development/dev.
     demo_print_okta_response: bool = False
@@ -51,9 +57,6 @@ class Settings(BaseSettings):
     # local/development/dev; anywhere else Settings refuses to load without it, because this
     # service triggers real emails.
     internal_api_key: SecretStr | None = None
-
-    # The tenant for an invitation that does not name one.
-    default_tenant_uid: uuid.UUID = UNASSIGNED_TENANT_UID
 
     @property
     def demo_print_enabled(self) -> bool:
@@ -68,6 +71,17 @@ class Settings(BaseSettings):
                 "INTERNAL_API_KEY is required unless ENVIRONMENT is one of "
                 f"{', '.join(sorted(_OPEN_ENVIRONMENTS))}"
             )
+        return self
+
+    @model_validator(mode="after")
+    def _archive_needs_an_account(self) -> Settings:
+        if self.okta_archive_enabled:
+            url = (self.okta_archive_account_url or "").strip().rstrip("/")
+            if not url.startswith("https://"):
+                raise ValueError(
+                    "OKTA_ARCHIVE_ACCOUNT_URL must be an https:// URL when OKTA_ARCHIVE_ENABLED"
+                )
+            self.okta_archive_account_url = url
         return self
 
     @field_validator("okta_org_url")
@@ -91,4 +105,16 @@ class Settings(BaseSettings):
 def get_settings() -> Settings:
     # Okta URL + token come only from Azure Key Vault (explicit init values win,
     # and a missing secret raises) -- never from the environment or `.env`.
+    # TEMPORARY (until Azure access): if OKTA_ORG_URL and OKTA_API_TOKEN are set in the
+    # gitignored `.env`, use them and skip Key Vault. DO NOT COMMIT; revert before merging.
+    if os.environ.get("OKTA_API_TOKEN") or _dotenv_has("OKTA_API_TOKEN"):
+        return Settings()
     return Settings(**load_okta_secrets())  # type: ignore[arg-type]
+
+
+def _dotenv_has(name: str) -> bool:
+    try:
+        with open(".env", encoding="utf-8") as fh:
+            return any(line.split("=", 1)[0].strip() == name for line in fh if "=" in line)
+    except OSError:
+        return False

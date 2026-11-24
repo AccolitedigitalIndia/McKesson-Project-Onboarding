@@ -56,6 +56,10 @@ def test_key_suffixes_are_redacted_but_operational_fields_are_not() -> None:
     ("raw", "masked"),
     [
         ("contact jane.doe@example.com now", "contact j***@e***.com now"),
+        (
+            "GET /auth/login?login_hint=jane.doe%40example.com 302",
+            "GET /auth/login?login_hint=j***@e***.com 302",
+        ),
         ("call (614) 555-0142", "call ***-***-0142"),
         ("call 614-555-0142", "call ***-***-0142"),
         ("ssn 123-45-6789", f"ssn {REDACTED}"),

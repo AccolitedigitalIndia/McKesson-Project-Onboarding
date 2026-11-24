@@ -82,18 +82,19 @@ async def _invite(email: str, status: str = "invited") -> None:
         )
 
 
-async def _row() -> tuple[str, str | None, str | None, bool, str | None, str]:
+async def _row() -> tuple[str, str | None, bool, str | None, str]:
+    """(user status, Okta id, last_login_at set?, Okta status, sync state)."""
     async with get_engine().connect() as conn:
         r = (
             await conn.execute(
                 text(
-                    "SELECT u.status, u.idp_issuer, u.idp_user_id, u.last_login_at IS NOT NULL, "
+                    "SELECT u.status, a.okta_user_id, u.last_login_at IS NOT NULL, "
                     'a.okta_status, a.sync_state FROM onboard."user" u '
                     "JOIN onboard.user_addon_info a ON a.user_uid = u.uid"
                 )
             )
         ).one()
-    return (r[0], r[1], r[2], r[3], r[4], r[5])
+    return (r[0], r[1], r[2], r[3], r[4])
 
 
 async def test_first_sign_in_activates_the_invited_user(pg: None) -> None:
@@ -103,7 +104,8 @@ async def test_first_sign_in_activates_the_invited_user(pg: None) -> None:
         email="dr.patel@EXAMPLE.com", idp_user_id="00u1"
     )
 
-    assert await _row() == ("active", ISSUER, "00u1", True, "ACTIVE", "synced")
+    # The Okta id is recorded (it was not stored at invite time here), the sign-in is stamped.
+    assert await _row() == ("active", "00u1", True, "ACTIVE", "synced")
     assert await onboard_users.is_already_linked("00u1") is True
 
 
@@ -126,4 +128,4 @@ async def test_without_an_oidc_issuer_the_user_is_still_activated(
     monkeypatch.delenv("OKTA_ISSUER", raising=False)
     await _invite("a@example.com")
     assert await onboard_users.activate_invited_user(email="a@example.com", idp_user_id="user-a")
-    assert await _row() == ("active", None, None, True, "ACTIVE", "synced")
+    assert await _row() == ("active", None, True, "ACTIVE", "synced")  # a mock id is not recorded

@@ -28,8 +28,8 @@ TABLES = [
     "auth_group",
     "auth_permission",
     "auth_group_permission",
-    "user_permission",
     "user_tenant",
+    "user_group",
 ]
 
 

@@ -7,7 +7,7 @@ from contextlib import asynccontextmanager
 import httpx
 from app.db.engine import check_db_configuration, dispose_engine
 from app.mock_federation import build_mock_federation_router
-from app.routes import permissions
+from app.routes import admin, me
 from app.staff_access import access_for, require_role
 from auth_core.session_login import (
     CurrentSession,
@@ -61,7 +61,8 @@ def create_app(
         )
         app.include_router(build_mock_federation_router(customer_signin))
     app.include_router(build_auth_router(login_event="staff_login"))
-    app.include_router(permissions.router)
+    app.include_router(me.router)
+    app.include_router(admin.router)
 
     @app.get("/api/access")
     async def access(session: CurrentSession) -> dict[str, object]:

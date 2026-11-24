@@ -18,7 +18,7 @@ from app.data import onboard_users
 from app.db.engine import get_engine
 from sqlalchemy import text
 
-from tests.integration.test_first_signin_activation import ISSUER, UNASSIGNED, pg  # noqa: F401
+from tests.integration.test_first_signin_activation import UNASSIGNED, pg  # noqa: F401
 
 pytestmark = pytest.mark.skipif(
     not os.getenv("TEST_DATABASE_URL"), reason="TEST_DATABASE_URL not set"
@@ -67,21 +67,18 @@ async def _user(
     status: str = "active",
     idp_user_id: str | None = "00u1",
 ) -> None:
-    """An external user who belongs to each of ``tenant_uids``, in the order given."""
+    """An external user, in each of ``tenant_uids`` (in the order given).
+
+    ``idp_user_id`` is their Okta id (user_addon_info.okta_user_id).
+    """
     async with get_engine().begin() as conn:
         uid = (
             await conn.execute(
                 text(
-                    'INSERT INTO onboard."user" (user_type, email, display_name, status, '
-                    "idp_issuer, idp_user_id) VALUES ('external', :e, 'Dr', :s, :i, :u) "
-                    "RETURNING uid"
+                    'INSERT INTO onboard."user" (user_type, email, display_name, status) '
+                    "VALUES ('external', :e, 'Dr', :s) RETURNING uid"
                 ),
-                {
-                    "e": email,
-                    "s": status,
-                    "i": ISSUER if idp_user_id else None,
-                    "u": idp_user_id,
-                },
+                {"e": email, "s": status},
             )
         ).scalar_one()
         for tenant_uid in tenant_uids:
@@ -89,6 +86,13 @@ async def _user(
                 text("INSERT INTO onboard.user_tenant (user_uid, tenant_uid) VALUES (:u, :t)"),
                 {"u": uid, "t": tenant_uid},
             )
+        await conn.execute(
+            text(
+                "INSERT INTO onboard.user_addon_info (user_uid, okta_login, okta_user_id) "
+                "VALUES (:u, :e, :o)"
+            ),
+            {"u": uid, "e": email, "o": idp_user_id},
+        )
 
 
 async def test_an_active_user_is_linked_to_their_tenants_customer_by_idp_id(tenant: str) -> None:

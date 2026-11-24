@@ -20,8 +20,8 @@ from pathlib import Path
 
 import pytest
 import pytest_asyncio
+from app.deps import get_session
 from app.main import app
-from app.routes.permissions import get_session
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import (
@@ -76,11 +76,12 @@ async def engine(database: None) -> AsyncIterator[AsyncEngine]:
         # The API commits, so clean up by hand. Not TRUNCATE ... CASCADE: tenant points at
         # user (created_by), so that would also wipe the reserved internal tenant.
         for statement in (
-            "DELETE FROM onboard.user_permission",
+            "DELETE FROM onboard.user_group",
             "DELETE FROM onboard.auth_group_permission",
             "DELETE FROM onboard.auth_group",
             "DELETE FROM onboard.auth_permission",
             "DELETE FROM onboard.user_addon_info",
+            "DELETE FROM onboard.user_tenant",
             'DELETE FROM onboard."user"',
             "DELETE FROM onboard.tenant WHERE tenant_type = 'external'",
         ):

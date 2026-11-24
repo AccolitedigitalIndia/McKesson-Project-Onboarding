@@ -107,8 +107,11 @@ _KV_SECRET_RE = re.compile(
     re.IGNORECASE,
 )
 _SSN_RE = re.compile(r"(?<!\d)\d{3}-\d{2}-\d{4}(?!\d)")
+# The "@" may be URL-encoded (%40) when an email travels in a query string, e.g. the access log
+# line for GET /auth/login?login_hint=jane%40example.com.
 _EMAIL_RE = re.compile(
-    r"\b([A-Za-z0-9])[A-Za-z0-9._%+-]{0,63}@([A-Za-z0-9])[A-Za-z0-9.-]{0,254}(\.[A-Za-z]{2,24})\b"
+    r"\b([A-Za-z0-9])[A-Za-z0-9._%+-]{0,63}(?:@|%40)([A-Za-z0-9])[A-Za-z0-9.-]{0,254}"
+    r"(\.[A-Za-z]{2,24})\b"
 )
 _PHONE_RE = re.compile(r"(?<![\w.])(?:\+?1[\s.-]?)?\(?\d{3}\)?[\s.-]?\d{3}[\s.-]\d{4}(?!\d)")
 _PHONE_LAST4_RE = re.compile(r"(\d{4})$")

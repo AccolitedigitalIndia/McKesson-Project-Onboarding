@@ -40,7 +40,7 @@ def _user_service(request: httpx.Request) -> httpx.Response:
     if request.method == "GET":
         return httpx.Response(200, json={"items": [], "total": 0})
     return httpx.Response(
-        201,
+        200 if request.method == "PATCH" else 201,
         json={
             "uid": "11111111-1111-1111-1111-111111111111",
             "user_type": "external",
@@ -60,7 +60,10 @@ def _invite(make_settings: SettingsFactory, **overrides: Any) -> Any:
         user_service_transport=httpx.MockTransport(_user_service),
     )
     with TestClient(app) as client:
-        return client.post("/invitationService", json={"email": EMAIL})
+        return client.post(
+            "/invitationService",
+            json={"email": EMAIL, "tenant_uid": "00000000-0000-0000-0000-000000000002"},
+        )
 
 
 def test_every_okta_call_is_printed_with_its_request_and_response(

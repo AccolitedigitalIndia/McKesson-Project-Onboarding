@@ -64,6 +64,11 @@ async def client(database_url: str) -> AsyncIterator[httpx.AsyncClient]:
         # Users only: TRUNCATE ... CASCADE would also wipe tenant, and the seeded McKesson row.
         # Memberships first: a link's created_by can name another user, which blocks that delete.
         await conn.execute(text("DELETE FROM onboard.user_tenant"))
+        # Roles and permissions the tests made (names start with "t."): their author is a user.
+        # The roles migration 0008 seeds are left alone.
+        await conn.execute(text("DELETE FROM onboard.user_group"))
+        await conn.execute(text("DELETE FROM onboard.auth_group WHERE group_name LIKE 't.%'"))
+        await conn.execute(text("DELETE FROM onboard.auth_permission WHERE code LIKE 't.%'"))
         await conn.execute(text('DELETE FROM onboard."user"'))
     await engine.dispose()
 

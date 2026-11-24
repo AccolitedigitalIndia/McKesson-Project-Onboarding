@@ -1,4 +1,4 @@
-"""onboard.auth_group, auth_permission, auth_group_permission and user_permission"""
+"""onboard.auth_group, auth_permission, auth_group_permission and user_group"""
 
 from __future__ import annotations
 
@@ -19,15 +19,15 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from mckesson_db.base import Base, StandardColumns, retention_days_check
 from mckesson_db.constants import SCHEMA
-from mckesson_db.models._joins import USER_PERMISSIONS
+from mckesson_db.models._joins import USER_GROUPS
 
 if TYPE_CHECKING:
     from mckesson_db.models.user import User
 
 
 class AuthGroup(StandardColumns, Base):
-    """A group the portal knows about. ``group_name`` must match the group value in the sign-in
-    token exactly (case sensitive)."""
+    """A role the portal knows about, created and changed by an admin in the portal (the sign-in
+    token carries no groups). ``group_name`` is unique."""
 
     __tablename__ = "auth_group"
 
@@ -51,8 +51,8 @@ class AuthGroup(StandardColumns, Base):
 class AuthPermission(StandardColumns, Base):
     """Something the portal checks, for example ``case.view_all``.
 
-    Permissions are deactivated (``is_active``), not deleted: one that is mapped to a group or
-    granted to a user cannot be deleted.
+    Permissions are deactivated (``is_active``), not deleted: one that is mapped to a group
+    cannot be deleted.
     """
 
     __tablename__ = "auth_permission"
@@ -97,40 +97,48 @@ class AuthGroupPermission(StandardColumns, Base):
     )
 
 
-class UserPermission(StandardColumns, Base):
-    """A permission granted directly to one internal user, on top of those their groups give.
+class UserGroup(StandardColumns, Base):
+    """A role (``auth_group``) one staff member holds in one tenant.
 
-    Allow-only: nothing here removes a group permission. External users cannot have a row (the
-    composite foreign key pins ``user_type`` to internal).
+    Staff only: the composite foreign key pins ``user_type`` to internal. The (user, tenant) pair
+    must be a ``user_tenant`` membership. Roles are assigned by an admin in the portal; nothing here
+    comes from the sign-in token. A group that is still assigned cannot be deleted.
     """
 
-    __tablename__ = "user_permission"
+    __tablename__ = "user_group"
 
     user_uid: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
-    permission_uid: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    group_uid: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    tenant_uid: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
     user_type: Mapped[str] = mapped_column(Text, server_default=text("'internal'"))
 
     user: Mapped[User] = relationship(
-        back_populates="permission_grants",
+        back_populates="group_grants",
         lazy="raise",
-        primaryjoin=USER_PERMISSIONS,
+        primaryjoin=USER_GROUPS,
     )
-    permission: Mapped[AuthPermission] = relationship(lazy="raise")
+    group: Mapped[AuthGroup] = relationship(lazy="raise")
 
     __table_args__ = (
-        UniqueConstraint("user_uid", "permission_uid", name="user_permission_pair_uk"),
+        UniqueConstraint("user_uid", "group_uid", "tenant_uid", name="user_group_triple_uk"),
         CheckConstraint("user_type = 'internal'", name="type"),
         retention_days_check(),
         ForeignKeyConstraint(
             ["user_uid", "user_type"],
             [f"{SCHEMA}.user.uid", f"{SCHEMA}.user.user_type"],
-            name="user_permission_user_fk",
+            name="user_group_user_fk",
             ondelete="CASCADE",
         ),
         ForeignKeyConstraint(
-            ["permission_uid"],
-            [f"{SCHEMA}.auth_permission.uid"],
-            name="user_permission_permission_fk",
+            ["user_uid", "tenant_uid"],
+            [f"{SCHEMA}.user_tenant.user_uid", f"{SCHEMA}.user_tenant.tenant_uid"],
+            name="user_group_membership_fk",
+            ondelete="CASCADE",
         ),
-        Index("user_permission_permission_idx", "permission_uid"),
+        # No cascade: a group that is still assigned cannot be deleted, deactivate it instead.
+        ForeignKeyConstraint(
+            ["group_uid"], [f"{SCHEMA}.auth_group.uid"], name="user_group_group_fk"
+        ),
+        Index("user_group_group_idx", "group_uid"),
+        Index("user_group_tenant_idx", "tenant_uid"),
     )

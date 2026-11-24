@@ -43,7 +43,7 @@ async def test_get_session_rolls_back_on_error_and_never_commits() -> None:
     assert "commit" not in session.calls  # commits belong to the repository, before the response
 
 
-@pytest.mark.parametrize("field", ["tenant_uid", "user_type", "idp_issuer", "created_by", "uid"])
+@pytest.mark.parametrize("field", ["tenant_uid", "user_type", "created_by", "uid"])
 async def test_repository_update_rejects_fields_outside_the_allow_list(field: str) -> None:
     repo = UserRepository(None)
     with pytest.raises(ValueError, match=field):

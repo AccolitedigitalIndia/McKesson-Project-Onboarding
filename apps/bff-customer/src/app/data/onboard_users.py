@@ -2,8 +2,8 @@
 
 The invitation-service writes the person to `onboard.user` as `invited` when it sends the Okta
 email. The first time they sign in (the web app calls GET /me right after Okta login) this flips
-the row to `active`, records who they are at the identity provider (`idp_issuer` + `idp_user_id`)
-and stamps `last_login_at`, plus the Okta details on `user_addon_info`.
+the row to `active` and stamps `last_login_at`, plus the Okta details on `user_addon_info` (their
+Okta id is `user_addon_info.okta_user_id`; the invitation-service normally stored it already).
 
 The match is on the email, which comes from the verified token (or the IdP's /userinfo). A token
 the server has already verified means Okta authenticated that person, so they did create their
@@ -25,21 +25,16 @@ from sqlalchemy import text
 
 logger = get_logger(__name__)
 
+# Has this Okta account already been activated (a user that is no longer `invited`)?
 _ALREADY_LINKED = text(
-    'SELECT 1 FROM onboard."user" WHERE idp_issuer = :issuer AND idp_user_id = :idp_user_id'
+    """
+    SELECT 1 FROM onboard.user_addon_info a
+      JOIN onboard."user" u ON u.uid = a.user_uid
+     WHERE a.okta_user_id = :idp_user_id AND u.status <> 'invited'
+    """
 )
 
 _ACTIVATE = text(
-    """
-    UPDATE onboard."user"
-       SET status = 'active', idp_issuer = :issuer, idp_user_id = :idp_user_id,
-           last_login_at = now()
-     WHERE user_type = 'external' AND status = 'invited' AND lower(email) = lower(:email)
-    RETURNING uid
-    """
-)
-
-_ACTIVATE_NO_IDP = text(
     """
     UPDATE onboard."user"
        SET status = 'active', last_login_at = now()
@@ -48,12 +43,30 @@ _ACTIVATE_NO_IDP = text(
     """
 )
 
+# `okta_user_id` is only filled in when still empty (the invitation-service normally set it), and
+# only when a real identity provider signed the person in (NULL otherwise: mock auth ids are not
+# Okta ids).
 _ADDON = text(
     """
     UPDATE onboard.user_addon_info
        SET okta_status = 'ACTIVE', okta_activated_at = now(), last_synced_at = now(),
-           sync_state = 'synced'
+           sync_state = 'synced', okta_user_id = COALESCE(okta_user_id, :okta_user_id)
      WHERE user_uid = :uid
+    """
+)
+
+
+# The invitation is complete in Okta (the person set their password): flip the invited user that
+# holds this Okta id (stored by the invitation-service on user_addon_info). last_login_at is left
+# alone because nobody has signed in to the portal yet.
+_ACTIVATE_BY_OKTA_ID = text(
+    """
+    UPDATE onboard."user" u
+       SET status = 'active'
+      FROM onboard.user_addon_info a
+     WHERE a.user_uid = u.uid AND a.okta_user_id = :okta_user_id
+       AND u.user_type = 'external' AND u.status = 'invited'
+    RETURNING u.uid
     """
 )
 
@@ -68,15 +81,12 @@ def has_identity(idp_user_id: str) -> bool:
 
 
 async def is_already_linked(idp_user_id: str) -> bool:
-    """True when this identity-provider account is already recorded on a user (cheap pre-check)."""
-    issuer = idp_issuer()
-    if not is_db_enabled() or not (issuer and idp_user_id):
+    """True when this Okta account already belongs to an activated user (cheap pre-check)."""
+    if not is_db_enabled() or not (idp_issuer() and idp_user_id):
         return False
     try:
         async with get_sessionmaker()() as session:
-            result = await session.execute(
-                _ALREADY_LINKED, {"issuer": issuer, "idp_user_id": idp_user_id}
-            )
+            result = await session.execute(_ALREADY_LINKED, {"idp_user_id": idp_user_id})
             return result.first() is not None
     except Exception as e:  # best effort; see module docstring
         logger.warning("onboard_user_link_check_failed", error=type(e).__name__)
@@ -87,26 +97,40 @@ async def activate_invited_user(*, email: str, idp_user_id: str) -> bool:
     """Flip the invited user with this email to `active`. True if a row was activated."""
     if not is_db_enabled() or not email:
         return False
-    issuer = idp_issuer()
+    # Mock auth / no OIDC issuer: still activate, but do not record the id (it is not an Okta id).
+    okta_user_id = idp_user_id if has_identity(idp_user_id) else None
     try:
         async with get_sessionmaker()() as session, session.begin():
-            if has_identity(idp_user_id):
-                result = await session.execute(
-                    _ACTIVATE, {"email": email, "issuer": issuer, "idp_user_id": idp_user_id}
-                )
-            else:
-                # Mock auth / no OIDC issuer: still activate, but leave the IdP pair empty (the
-                # table requires issuer and id to be set together or not at all).
-                result = await session.execute(_ACTIVATE_NO_IDP, {"email": email})
+            result = await session.execute(_ACTIVATE, {"email": email})
             row = result.first()
             if row is None:
                 return False
             uid = row[0]
-            await session.execute(_ADDON, {"uid": uid})
+            await session.execute(_ADDON, {"uid": uid, "okta_user_id": okta_user_id})
     except Exception as e:  # best effort; see module docstring
         logger.warning("onboard_user_activation_failed", error=type(e).__name__)
         return False
     logger.info("onboard_user_activated", user_uid=str(uid))
+    return True
+
+
+async def activate_by_okta_user_id(okta_user_id: str) -> bool:
+    """Flip the invited user whose Okta id is `okta_user_id` to `active`. True if one was flipped.
+
+    Unlike the sign-in path this is not best effort: a database error propagates so the caller
+    answers 5xx and Okta redelivers the event. Anyone not `invited` (already active, disabled) or
+    with no matching Okta id is left untouched, so a repeated or unrelated event is harmless.
+    """
+    if not is_db_enabled() or not okta_user_id:
+        return False
+    async with get_sessionmaker()() as session, session.begin():
+        result = await session.execute(_ACTIVATE_BY_OKTA_ID, {"okta_user_id": okta_user_id})
+        row = result.first()
+        if row is None:
+            return False
+        uid = row[0]
+        await session.execute(_ADDON, {"uid": uid, "okta_user_id": okta_user_id})
+    logger.info("onboard_user_activated", user_uid=str(uid), source="okta_event")
     return True
 
 
@@ -131,7 +155,10 @@ _CUSTOMER_FOR_USER = """
      LIMIT 1
 """
 _CUSTOMER_BY_IDP = text(
-    _CUSTOMER_FOR_USER.format(match="u.idp_issuer = :issuer AND u.idp_user_id = :idp_user_id")
+    _CUSTOMER_FOR_USER.format(
+        match="EXISTS (SELECT 1 FROM onboard.user_addon_info a "
+        "WHERE a.user_uid = u.uid AND a.okta_user_id = :idp_user_id)"
+    )
 )
 _CUSTOMER_BY_EMAIL = text(_CUSTOMER_FOR_USER.format(match="lower(u.email) = lower(:email)"))
 
@@ -141,7 +168,7 @@ DEFAULT_ROLE = "member"
 
 
 async def find_customer_link(*, idp_user_id: str = "", email: str = "") -> CustomerLink | None:
-    """The customer this active external user belongs to, by identity-provider id, else by email.
+    """The customer this active external user belongs to, by Okta id, else by email.
 
     Best effort, like the rest of this module: with no database, or on a database error, it answers
     None and the caller falls back to the older lookup.
@@ -150,11 +177,7 @@ async def find_customer_link(*, idp_user_id: str = "", email: str = "") -> Custo
         return None
     issuer = idp_issuer()
     if idp_user_id and issuer:
-        statement, params, how = (
-            _CUSTOMER_BY_IDP,
-            {"issuer": issuer, "idp_user_id": idp_user_id},
-            "idp",
-        )
+        statement, params, how = _CUSTOMER_BY_IDP, {"idp_user_id": idp_user_id}, "idp"
     elif email:
         statement, params, how = _CUSTOMER_BY_EMAIL, {"email": email}, "email"
     else:

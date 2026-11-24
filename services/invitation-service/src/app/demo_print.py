@@ -21,8 +21,9 @@ from pathlib import Path
 from typing import Any
 
 import httpx
+from okta_client.redaction import mask_headers, mask_json
 
-MASK = "***"
+__all__ = ["install", "mask_headers", "mask_json", "print_okta_exchange"]
 
 # The same blocks are also appended to this file (relative to where the service runs, i.e. the
 # service folder, whose `logs/` is git-ignored), so the demo can follow them in a second window
@@ -30,35 +31,6 @@ MASK = "***"
 #     Get-Content logs\okta-demo-calls.txt -Wait
 # `DEMO_OKTA_CALLS_FILE` picks another path.
 DEMO_FILE = Path(os.getenv("DEMO_OKTA_CALLS_FILE", "logs/okta-demo-calls.txt"))
-
-# Header names and JSON keys (matched case-insensitively, as a substring) whose values are secrets.
-_SECRET_PARTS = (
-    "authorization",
-    "cookie",
-    "token",
-    "secret",
-    "password",
-    "activationurl",
-    "apikey",
-)
-
-
-def _is_secret(name: str) -> bool:
-    lowered = name.lower().replace("-", "").replace("_", "")
-    return any(part in lowered for part in _SECRET_PARTS)
-
-
-def mask_headers(headers: httpx.Headers) -> dict[str, str]:
-    return {k: (MASK if _is_secret(k) else v) for k, v in headers.items()}
-
-
-def mask_json(value: Any) -> Any:
-    """A copy of `value` with every secret-looking field replaced by `***`."""
-    if isinstance(value, dict):
-        return {k: (MASK if _is_secret(str(k)) else mask_json(v)) for k, v in value.items()}
-    if isinstance(value, list):
-        return [mask_json(v) for v in value]
-    return value
 
 
 def _body_text(content: bytes) -> str:
