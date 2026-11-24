@@ -6,7 +6,7 @@ import { authProvider } from "../lib/auth";
 import { ME_QUERY_KEY } from "../lib/me";
 import { queryClient } from "../lib/queryClient";
 import { Route as rootRoute } from "./__root";
-import { Button } from "../design-system";
+import { Button } from "@lasso/ui";
 
 export const Route = createRoute({
   getParentRoute: () => rootRoute,
@@ -32,8 +32,10 @@ function NoAccessPage() {
         <h1 className="text-2xl font-medium leading-8">{NO_ACCESS_SCREEN.title}</h1>
         <p className="text-slate-80 text-sm leading-6">{NO_ACCESS_SCREEN.body(user?.email)}</p>
         <div className="flex w-full flex-col gap-3">
-          <Button onClick={retry}>{NO_ACCESS_SCREEN.checkAgain}</Button>
-          <Button variant="secondary" onClick={() => void authProvider.signOut()}>
+          <Button fullWidth onClick={retry}>
+            {NO_ACCESS_SCREEN.checkAgain}
+          </Button>
+          <Button fullWidth variant="secondary" onClick={() => void authProvider.signOut()}>
             {NO_ACCESS_SCREEN.signOut}
           </Button>
         </div>

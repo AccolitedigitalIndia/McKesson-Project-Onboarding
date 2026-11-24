@@ -17,6 +17,7 @@ import {
   VERIFICATION_LOCKED_SCREEN,
   VERIFY_EMAIL_SCREEN,
   EMAIL_SCREEN,
+  LINK_UNAVAILABLE,
 } from "../content/signinCopy";
 import { SigninIdentifyRequestSchema, type SigninStepResponse } from "@lasso/api-types";
 import { useQueryClient } from "@tanstack/react-query";
@@ -43,16 +44,16 @@ import { Route as rootRoute } from "./__root";
 import {
   Alert,
   Button,
-  ButtonLink,
+  ButtonAnchor,
   Heading,
   Intro,
   ProgressRing,
   StatusMessage,
+  TextAnchor,
   TextButton,
   TextField,
-  TextLink,
-  UnauthLayout,
-} from "../design-system";
+} from "@lasso/ui";
+import { SignInLayout } from "../components/signin/SignInLayout";
 
 // ---------------------------------------------------------------------------
 // Entry: /activate?token=... (the invitation email's "Begin onboarding" link)
@@ -99,12 +100,12 @@ function ActivateEntry() {
   }, [token, run, goToStep, navigate]);
 
   return (
-    <UnauthLayout>
+    <SignInLayout>
       <p role="status" className="text-slate flex items-center gap-3 text-sm">
         <ProgressRing size={24} />
         {VERIFY_EMAIL_SCREEN.submitting}
       </p>
-    </UnauthLayout>
+    </SignInLayout>
   );
 }
 
@@ -155,10 +156,10 @@ function ChooseMethodScreen() {
     if (outcome?.kind === "result") await goToStep(outcome.result);
   }
 
-  if (!ready) return <UnauthLayout>{null}</UnauthLayout>;
+  if (!ready) return <SignInLayout>{null}</SignInLayout>;
 
   return (
-    <UnauthLayout showLegalLine>
+    <SignInLayout showLegalLine>
       <form
         noValidate
         onSubmit={(e) => {
@@ -203,7 +204,7 @@ function ChooseMethodScreen() {
           />
         </fieldset>
         {error && <Alert>{error}</Alert>}
-        <Button type="submit" aria-disabled={pending}>
+        <Button fullWidth type="submit" aria-disabled={pending}>
           {passkeyUnavailable
             ? CHOOSE_METHOD_SCREEN.continueWithPassword
             : CHOOSE_METHOD_SCREEN.continue}
@@ -211,13 +212,17 @@ function ChooseMethodScreen() {
         {passkeyUnavailable && (
           <p className="text-slate flex flex-wrap items-center gap-x-1.5 text-sm leading-6">
             <span>{CHOOSE_METHOD_SCREEN.helpPrefix}</span>
-            <TextLink variant="action" href={SIGNIN_LINKS.contactRepresentative}>
+            <TextAnchor
+              variant="secondary"
+              chevron="right"
+              href={SIGNIN_LINKS.contactRepresentative}
+            >
               {CHOOSE_METHOD_SCREEN.contactSpecialist}
-            </TextLink>
+            </TextAnchor>
           </p>
         )}
       </form>
-    </UnauthLayout>
+    </SignInLayout>
   );
 }
 
@@ -357,10 +362,10 @@ function CreatePasskeyScreen() {
     if (outcome?.kind === "result") await goToStep(outcome.result);
   }
 
-  if (!ready) return <UnauthLayout>{null}</UnauthLayout>;
+  if (!ready) return <SignInLayout>{null}</SignInLayout>;
 
   return (
-    <UnauthLayout>
+    <SignInLayout>
       <div className="flex flex-col gap-5">
         <Heading>{CREATE_PASSKEY_SCREEN.title}</Heading>
         <Intro>{CREATE_PASSKEY_SCREEN.body}</Intro>
@@ -373,7 +378,9 @@ function CreatePasskeyScreen() {
         {cancelled && (
           <>
             <Alert>{CREATE_PASSKEY_SCREEN.cancelled}</Alert>
-            <Button onClick={() => void create()}>{CREATE_PASSKEY_SCREEN.tryAgain}</Button>
+            <Button fullWidth onClick={() => void create()}>
+              {CREATE_PASSKEY_SCREEN.tryAgain}
+            </Button>
           </>
         )}
         <p className="text-sm leading-6">
@@ -382,7 +389,7 @@ function CreatePasskeyScreen() {
           </TextButton>
         </p>
       </div>
-    </UnauthLayout>
+    </SignInLayout>
   );
 }
 
@@ -398,10 +405,10 @@ export const PasswordRoute = createRoute({
 
 function CreatePasswordScreen() {
   const { ready, customerName } = useRequireStep("create_password");
-  if (!ready) return <UnauthLayout>{null}</UnauthLayout>;
+  if (!ready) return <SignInLayout>{null}</SignInLayout>;
   return (
     // Figma 1:1066 (no glow on this screen).
-    <UnauthLayout glow={false}>
+    <SignInLayout glow={false}>
       <div className="flex flex-col gap-6">
         <div className="flex flex-col gap-2">
           <Heading>{CREATE_PASSWORD_SCREEN.title}</Heading>
@@ -414,7 +421,7 @@ function CreatePasswordScreen() {
           hideLabel={PASSWORD_SCREEN.hide}
         />
       </div>
-    </UnauthLayout>
+    </SignInLayout>
   );
 }
 
@@ -447,11 +454,12 @@ function AccountReadyScreen() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   return (
-    <UnauthLayout>
+    <SignInLayout>
       <div className="flex flex-col gap-5">
         <Heading>{ACCOUNT_READY_SCREEN.title}</Heading>
         <Intro>{ACCOUNT_READY_SCREEN.body}</Intro>
         <Button
+          fullWidth
           onClick={() => {
             queryClient.clear();
             void navigate({ to: "/" });
@@ -460,7 +468,7 @@ function AccountReadyScreen() {
           {ACCOUNT_READY_SCREEN.continue}
         </Button>
       </div>
-    </UnauthLayout>
+    </SignInLayout>
   );
 }
 
@@ -491,7 +499,7 @@ function ExpiredInvitationScreen() {
   }
 
   return (
-    <UnauthLayout>
+    <SignInLayout>
       <form
         noValidate
         onSubmit={(e) => {
@@ -520,13 +528,13 @@ function ExpiredInvitationScreen() {
               errorText={error === EMAIL_SCREEN.invalidEmail ? error : undefined}
             />
             {error && error !== EMAIL_SCREEN.invalidEmail && <Alert>{error}</Alert>}
-            <Button type="submit" aria-disabled={pending}>
+            <Button fullWidth type="submit" aria-disabled={pending}>
               {EXPIRED_INVITATION_SCREEN.submit}
             </Button>
           </>
         )}
       </form>
-    </UnauthLayout>
+    </SignInLayout>
   );
 }
 
@@ -545,11 +553,11 @@ function ExistingAccountScreen() {
     if (!masked) void navigate({ to: "/login", replace: true });
   }, [masked, navigate]);
   return (
-    <UnauthLayout showLegalLine>
+    <SignInLayout showLegalLine>
       <div className="flex flex-col gap-5">
         <Heading>{EXISTING_ACCOUNT_SCREEN.title}</Heading>
         <Intro>{EXISTING_ACCOUNT_SCREEN.body(masked)}</Intro>
-        <Button onClick={() => void navigate({ to: "/login" })}>
+        <Button fullWidth onClick={() => void navigate({ to: "/login" })}>
           {EXISTING_ACCOUNT_SCREEN.signIn}
         </Button>
         <p className="text-sm leading-6">
@@ -562,12 +570,12 @@ function ExistingAccountScreen() {
         </p>
         <p className="text-slate flex flex-wrap items-center gap-x-1.5 text-sm leading-6">
           <span>{EXISTING_ACCOUNT_SCREEN.helpPrefix}</span>
-          <TextLink variant="action" href={SIGNIN_LINKS.contactRepresentative}>
+          <TextAnchor variant="secondary" chevron="right" href={SIGNIN_LINKS.contactRepresentative}>
             {EXISTING_ACCOUNT_SCREEN.contactSpecialist}
-          </TextLink>
+          </TextAnchor>
         </p>
       </div>
-    </UnauthLayout>
+    </SignInLayout>
   );
 }
 
@@ -593,10 +601,10 @@ function VerificationLockedScreen() {
     await goToStep(outcome.result);
   }
 
-  if (!ready && !sent) return <UnauthLayout>{null}</UnauthLayout>;
+  if (!ready && !sent) return <SignInLayout>{null}</SignInLayout>;
 
   return (
-    <UnauthLayout>
+    <SignInLayout>
       <div className="flex flex-col gap-5">
         <Heading>{VERIFICATION_LOCKED_SCREEN.title}</Heading>
         <Intro>{VERIFICATION_LOCKED_SCREEN.body}</Intro>
@@ -606,16 +614,21 @@ function VerificationLockedScreen() {
             <DevLinkNote href={sent.devLink} />
           </>
         ) : (
-          <Button onClick={() => void requestNew()} aria-disabled={pending}>
+          <Button fullWidth onClick={() => void requestNew()} aria-disabled={pending}>
             {VERIFICATION_LOCKED_SCREEN.requestNew}
           </Button>
         )}
         {error && <Alert>{error}</Alert>}
-        <ButtonLink href={SIGNIN_LINKS.support}>
+        <ButtonAnchor
+          variant="secondary"
+          fullWidth
+          unavailableHint={LINK_UNAVAILABLE}
+          href={SIGNIN_LINKS.support}
+        >
           {VERIFICATION_LOCKED_SCREEN.contactSupport}
-        </ButtonLink>
+        </ButtonAnchor>
       </div>
-    </UnauthLayout>
+    </SignInLayout>
   );
 }
 

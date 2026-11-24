@@ -8,35 +8,55 @@
 //   <TextAnchor>  a plain <a href> (external URLs, mailto:, tel:)
 //
 // Every value comes from the --link-* tokens in @lasso/design-tokens.
+//
+// Additions for the sign-in designs (Figma "CR - UI Sign In - Create Account"):
+//   variant="inline"  a link inside a sentence: the surrounding text style,
+//                     always underlined ("contact IT Support", legal line)
+//   underline         always underlined (the footer links)
+//   External https:/http:/mailto: links open in a new tab and tell screen
+//   readers so. A TextAnchor without an href (a URL not configured yet)
+//   renders its text as plain text instead of a dead link.
 
 import { createLink } from "@tanstack/react-router";
 import type { ComponentPropsWithRef, MouseEvent, ReactNode } from "react";
 import { Chevron, type ChevronDirection } from "./Chevron";
 import { cx } from "./cx";
 
-/** Primary: 16/24 (Shared Styles/L). Secondary: 14/24 (Shared Styles/M). Both Medium. */
-export type TextLinkVariant = "primary" | "secondary";
+/**
+ * Primary: 16/24 (Shared Styles/L). Secondary: 14/24 (Shared Styles/M). Both Medium.
+ * Inline: inside a sentence, inherits its size and weight, always underlined.
+ */
+export type TextLinkVariant = "primary" | "secondary" | "inline";
 
 const BASE = cx(
-  "inline-flex cursor-pointer items-center gap-(--link-gap) font-medium text-(--link-fg) no-underline",
+  "cursor-pointer text-(--link-fg) no-underline",
   "rounded-(--link-focus-radius)",
   "not-data-disabled:hover:underline not-data-disabled:active:underline",
   "focus-visible:outline-(length:--focus-ring-width) focus-visible:outline-offset-(--focus-ring-offset) focus-visible:outline-(--link-focus-ring)",
   "data-disabled:cursor-not-allowed data-disabled:text-(--link-fg-disabled)",
 );
 
+const STANDALONE = "inline-flex items-center gap-(--link-gap) font-medium";
+
 const VARIANTS: Record<TextLinkVariant, string> = {
-  primary: "type-body-l",
-  secondary: "type-body-m",
+  primary: cx(STANDALONE, "type-body-l"),
+  secondary: cx(STANDALONE, "type-body-m"),
+  inline: "underline",
 };
 
 /** The classes for a link of the given variant, for the rare element neither component fits. */
 export function textLinkClassName({
   variant = "primary",
+  underline = false,
   className,
-}: { variant?: TextLinkVariant; className?: string } = {}): string {
-  return cx(BASE, VARIANTS[variant], className);
+}: { variant?: TextLinkVariant; underline?: boolean; className?: string } = {}): string {
+  return cx(BASE, VARIANTS[variant], underline && "underline", className);
 }
+
+const EXTERNAL = /^(https?:|mailto:)/i;
+
+/** Screen-reader text after a link that opens in a new tab. */
+export const NEW_TAB_LABEL = "(opens in a new tab)";
 
 export type TextAnchorProps = Omit<ComponentPropsWithRef<"a">, "children"> & {
   /** Figma "Type". Defaults to primary. */
@@ -45,6 +65,12 @@ export type TextAnchorProps = Omit<ComponentPropsWithRef<"a">, "children"> & {
   chevron?: ChevronDirection;
   /** Renders without an href and ignores clicks; announced as a disabled link. */
   disabled?: boolean;
+  /** Always underlined (default: underlined on hover). */
+  underline?: boolean;
+  /** Open in a new tab. Defaults to true for https:, http: and mailto: links. */
+  newTab?: boolean;
+  /** Screen-reader text for links that open in a new tab. */
+  newTabLabel?: string;
   children: ReactNode;
 };
 
@@ -56,12 +82,20 @@ export function TextAnchor({
   variant = "primary",
   chevron,
   disabled,
+  underline,
+  newTab,
+  newTabLabel = NEW_TAB_LABEL,
   href,
   onClick,
   className,
   children,
   ...rest
 }: TextAnchorProps) {
+  if (!href && !disabled && !rest.role) {
+    // Not configured yet: show the words, not a dead link.
+    return <span className={className}>{children}</span>;
+  }
+  const opensNewTab = !disabled && (newTab ?? (href ? EXTERNAL.test(href) : false));
   return (
     <a
       {...rest}
@@ -69,14 +103,16 @@ export function TextAnchor({
       onClick={disabled ? preventDefault : onClick}
       role={disabled ? "link" : rest.role}
       aria-disabled={disabled || undefined}
+      {...(opensNewTab ? { target: "_blank", rel: "noopener noreferrer" } : {})}
       data-variant={variant}
       data-disabled={disabled ? "" : undefined}
-      className={textLinkClassName({ variant, className })}
+      className={textLinkClassName({ variant, underline, className })}
     >
       {chevron === "left" && (
         <Chevron direction="left" className="size-(--link-icon-size) shrink-0" />
       )}
       {children}
+      {opensNewTab && <span className="sr-only"> {newTabLabel}</span>}
       {chevron === "right" && (
         <Chevron direction="right" className="size-(--link-icon-size) shrink-0" />
       )}

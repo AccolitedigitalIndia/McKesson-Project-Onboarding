@@ -131,8 +131,8 @@ so no spacing tokens are added; use the Tailwind class:
 
 ## Buttons and links
 
-The values from the Figma component sets, as `--button-*` and `--link-*` custom properties. The
-React components that use them are the next step.
+The values from the Figma component sets, as `--button-*` and `--link-*` custom properties, used by
+`@lasso/ui`'s `Button` and `TextLink`.
 
 - **Button**, all types: Shared Styles/M Medium (14/24), pill radius, 4px icon gap, 16px icon.
   Primary and Secondary are 44px high (8 / 16 padding), Tertiary 32px (4 / 12).
@@ -143,6 +143,19 @@ React components that use them are the next step.
   - Focus: a 1px ring 6px outside the button, navy (Primary, Tertiary) or link blue (Secondary).
 - **Link**: link-blue text; Primary uses L Medium (16/24), Secondary M Medium (14/24). Underline on
   hover and active, navy-20 when disabled, and a 1px link-blue focus ring with a 4px radius, 6px out.
+
+## Sign-in components
+
+From the sign-in file (Figma **CR - UI Sign In - Create Account**), as plain custom properties used
+by `@lasso/ui`'s sign-in components:
+
+- `--field-*`: the outlined 44px field (8px radius, label navy-80, focus link blue, error red-100).
+  The default border `#59595a` is that file's "Gray · 80" and has no swatch in this palette.
+- `--code-box-*`: the 56x72 digit boxes.
+- `--alert-*`: the error banner (red-10 panel, 12px radius).
+- `--ring-*`: the progress ring (blue-10 track, link-blue arc).
+- `--unauth-*`: the unauthenticated layout (blue-10 page, 32px card, 160px photo corner, navy-20
+  divider, gray-80 legal text) and `--overlay-bg` (gray-40, behind the workspace-loading card).
 
 ## Open questions for design
 

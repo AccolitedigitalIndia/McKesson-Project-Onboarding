@@ -33,8 +33,8 @@ import {
   StatusMessage,
   TextButton,
   TextField,
-  UnauthLayout,
-} from "../design-system";
+} from "@lasso/ui";
+import { SignInLayout } from "../components/signin/SignInLayout";
 
 // Shared by 3.6 and 3.9: one email field that asks for a reset link.
 function ResetRequestForm({
@@ -79,7 +79,7 @@ function ResetRequestForm({
         errorText={error === EMAIL_SCREEN.invalidEmail ? error : undefined}
       />
       {error && error !== EMAIL_SCREEN.invalidEmail && <Alert>{error}</Alert>}
-      <Button type="submit" aria-disabled={pending}>
+      <Button fullWidth type="submit" aria-disabled={pending}>
         {submitLabel}
       </Button>
     </form>
@@ -93,7 +93,7 @@ export const ForgotPasswordRoute = createRoute({
   component: function ForgotPasswordScreen() {
     const navigate = useNavigate();
     return (
-      <UnauthLayout>
+      <SignInLayout>
         <div className="flex flex-col gap-5">
           <Heading>{FORGOT_PASSWORD_SCREEN.title}</Heading>
           <Intro>{FORGOT_PASSWORD_SCREEN.body}</Intro>
@@ -107,7 +107,7 @@ export const ForgotPasswordRoute = createRoute({
             </TextButton>
           </p>
         </div>
-      </UnauthLayout>
+      </SignInLayout>
     );
   },
 });
@@ -136,10 +136,10 @@ export const ResetSentRoute = createRoute({
       setStatus(RESET_SENT_SCREEN.resent);
     }
 
-    if (!ready) return <UnauthLayout>{null}</UnauthLayout>;
+    if (!ready) return <SignInLayout>{null}</SignInLayout>;
 
     return (
-      <UnauthLayout>
+      <SignInLayout>
         <div className="flex flex-col gap-5">
           <Heading>{RESET_SENT_SCREEN.title}</Heading>
           <Intro>{RESET_SENT_SCREEN.body}</Intro>
@@ -151,9 +151,11 @@ export const ResetSentRoute = createRoute({
             </TextButton>
           </p>
           {status && <StatusMessage>{status}</StatusMessage>}
-          <Button onClick={() => void navigate({ to: "/login" })}>{RESET_SENT_SCREEN.back}</Button>
+          <Button fullWidth onClick={() => void navigate({ to: "/login" })}>
+            {RESET_SENT_SCREEN.back}
+          </Button>
         </div>
-      </UnauthLayout>
+      </SignInLayout>
     );
   },
 });
@@ -205,12 +207,12 @@ export const ResetPasswordRoute = createRoute({
     }, [token, run, goToStep, navigate]);
 
     return (
-      <UnauthLayout>
+      <SignInLayout>
         <p role="status" className="text-slate flex items-center gap-3 text-sm">
           <ProgressRing size={24} />
           {PASSWORD_SCREEN.submitting}
         </p>
-      </UnauthLayout>
+      </SignInLayout>
     );
   },
 });
@@ -221,9 +223,9 @@ export const NewPasswordRoute = createRoute({
   path: "/reset-password/new",
   component: function SetNewPasswordScreen() {
     const { ready } = useRequireStep("set_new_password");
-    if (!ready) return <UnauthLayout>{null}</UnauthLayout>;
+    if (!ready) return <SignInLayout>{null}</SignInLayout>;
     return (
-      <UnauthLayout>
+      <SignInLayout>
         <div className="flex flex-col gap-5">
           <Heading>{SET_NEW_PASSWORD_SCREEN.title}</Heading>
           <Intro>{SET_NEW_PASSWORD_SCREEN.body}</Intro>
@@ -234,7 +236,7 @@ export const NewPasswordRoute = createRoute({
             hideLabel={PASSWORD_SCREEN.hide}
           />
         </div>
-      </UnauthLayout>
+      </SignInLayout>
     );
   },
 });
@@ -245,7 +247,7 @@ export const ResetExpiredRoute = createRoute({
   path: "/reset-password/expired",
   component: function ResetExpiredScreen() {
     return (
-      <UnauthLayout>
+      <SignInLayout>
         <div className="flex flex-col gap-5">
           <Heading>{RESET_EXPIRED_SCREEN.title}</Heading>
           <Intro>{RESET_EXPIRED_SCREEN.body}</Intro>
@@ -254,7 +256,7 @@ export const ResetExpiredRoute = createRoute({
             submitLabel={RESET_EXPIRED_SCREEN.submit}
           />
         </div>
-      </UnauthLayout>
+      </SignInLayout>
     );
   },
 });
@@ -266,15 +268,15 @@ export const PasswordUpdatedRoute = createRoute({
   component: function PasswordUpdatedScreen() {
     const navigate = useNavigate();
     return (
-      <UnauthLayout>
+      <SignInLayout>
         <div className="flex flex-col gap-5">
           <Heading>{PASSWORD_UPDATED_SCREEN.title}</Heading>
           <Intro>{PASSWORD_UPDATED_SCREEN.body}</Intro>
-          <Button onClick={() => void navigate({ to: "/login" })}>
+          <Button fullWidth onClick={() => void navigate({ to: "/login" })}>
             {PASSWORD_UPDATED_SCREEN.signIn}
           </Button>
         </div>
-      </UnauthLayout>
+      </SignInLayout>
     );
   },
 });

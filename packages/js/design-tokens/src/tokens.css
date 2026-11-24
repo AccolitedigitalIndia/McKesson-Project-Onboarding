@@ -342,4 +342,45 @@
   --link-decoration-hover: underline; /* hover and active */
   --link-focus-ring: var(--color-mck-blue-100);
   --link-focus-radius: 0.25rem; /* 4 */
+
+  /*
+   * Sign-in components (Figma "CR - UI Sign In - Create Account",
+   * cgBTyj0zycQwQSsZpIni1D), used by @lasso/ui's fields, alert, ring and the
+   * unauthenticated layout.
+   */
+
+  /* Field — "Forms / Inline Fields" (1:49): 44px, outlined, floating label */
+  --field-height: 2.75rem; /* 44 */
+  --field-radius: 0.5rem; /* 8 */
+  --field-bg: var(--color-mck-white);
+  --field-fg: var(--color-mck-navy-100);
+  --field-label: var(--color-mck-navy-80);
+  --field-border: #59595a; /* "Gray · 80" in the sign-in file; not a palette swatch */
+  --field-border-focus: var(--color-mck-blue-100);
+  --field-border-error: var(--color-mck-red-100);
+  --field-error-fg: var(--color-mck-red-100);
+  --field-icon: var(--color-mck-blue-100); /* eye toggle */
+
+  /* Code boxes (1:943): six 56x72 outlined digits */
+  --code-box-width: 3.5rem; /* 56 */
+  --code-box-height: 4.5rem; /* 72 */
+  --code-box-fg: var(--color-mck-navy-80);
+
+  /* Alert — error banner (1:982) */
+  --alert-error-bg: var(--color-mck-red-10);
+  --alert-error-icon: var(--color-mck-red-100);
+  --alert-fg: var(--color-mck-navy-100);
+  --alert-radius: 0.75rem; /* 12 */
+
+  /* Progress ring (1:1650, 1:2103) */
+  --ring-track: var(--color-mck-blue-10);
+  --ring-arc: var(--color-mck-blue-100);
+
+  /* Unauthenticated layout (1:2059) */
+  --unauth-page-bg: var(--color-mck-blue-10);
+  --unauth-panel-radius: 2rem; /* 32, the white card */
+  --unauth-hero-radius: 10rem; /* 160, the photo panel's top-right corner */
+  --unauth-divider: var(--color-mck-navy-20);
+  --unauth-legal-fg: var(--color-mck-gray-80);
+  --overlay-bg: var(--color-mck-gray-40); /* behind the workspace-loading card (1:2102) */
 }

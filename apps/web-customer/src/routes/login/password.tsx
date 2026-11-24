@@ -15,8 +15,8 @@ import {
   PasswordField,
   TextButton,
   TextLink,
-  UnauthLayout,
-} from "../../design-system";
+} from "@lasso/ui";
+import { SignInLayout } from "../../components/signin/SignInLayout";
 
 export const Route = createRoute({
   getParentRoute: () => rootRoute,
@@ -76,11 +76,11 @@ function PasswordScreen() {
     await navigate({ to: "/login" });
   }
 
-  if (!ready) return <UnauthLayout>{null}</UnauthLayout>;
+  if (!ready) return <SignInLayout>{null}</SignInLayout>;
 
   // Layout from Figma 1:1195 (no glow on this screen).
   return (
-    <UnauthLayout glow={false}>
+    <SignInLayout glow={false}>
       <div className="flex flex-col gap-6">
         <form
           noValidate
@@ -113,16 +113,16 @@ function PasswordScreen() {
               {error && <Alert id="password-error">{error}</Alert>}
             </div>
             <div className="flex flex-col gap-4">
-              <Button type="submit" aria-disabled={submit.isPending || !password}>
+              <Button fullWidth type="submit" aria-disabled={submit.isPending || !password}>
                 {submit.isPending ? PASSWORD_SCREEN.submitting : PASSWORD_SCREEN.submit}
               </Button>
               {hasPasskey && (
-                <Button variant="secondary" onClick={() => void handlePasskeyInstead()}>
+                <Button fullWidth variant="secondary" onClick={() => void handlePasskeyInstead()}>
                   {PASSWORD_EXTRA.usePasskey}
                 </Button>
               )}
               <p className="flex justify-center">
-                <TextLink variant="action" to="/forgot-password">
+                <TextLink variant="secondary" chevron="right" to="/forgot-password">
                   {PASSWORD_SCREEN.forgotPassword}
                 </TextLink>
               </p>
@@ -130,13 +130,17 @@ function PasswordScreen() {
           </div>
         </form>
         <Divider />
-        <p className="text-navy-100 type-label-m flex flex-wrap items-center justify-center gap-x-2.5">
+        <p className="text-content-brand type-body-m flex flex-wrap items-center justify-center gap-x-2.5 font-medium">
           <span>{PASSWORD_SCREEN.notYou}</span>
-          <TextButton arrow onClick={() => void handleDifferentEmail()} disabled={cancel.isPending}>
+          <TextButton
+            chevron="right"
+            onClick={() => void handleDifferentEmail()}
+            disabled={cancel.isPending}
+          >
             {PASSWORD_SCREEN.differentEmail}
           </TextButton>
         </p>
       </div>
-    </UnauthLayout>
+    </SignInLayout>
   );
 }

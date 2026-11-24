@@ -75,9 +75,34 @@ describe("ButtonAnchor", () => {
         McKesson.com
       </ButtonAnchor>,
     );
-    const link = screen.getByRole("link", { name: "McKesson.com" });
+    // External: opens in a new tab and says so to screen readers.
+    const link = screen.getByRole("link", { name: "McKesson.com (opens in a new tab)" });
     expect(link.getAttribute("href")).toBe("https://www.mckesson.com");
+    expect(link.getAttribute("target")).toBe("_blank");
+    expect(link.getAttribute("rel")).toBe("noopener noreferrer");
     expect(link.className).toContain("inset-ring-(--button-secondary-border)");
+  });
+
+  it("shows an unconfigured destination as unavailable, with the note", () => {
+    render(
+      <ButtonAnchor href={undefined} unavailableHint="This link isn't available yet." fullWidth>
+        Contact support
+      </ButtonAnchor>,
+    );
+    const link = screen.getByRole("link", { name: "Contact support" });
+    expect(link.hasAttribute("href")).toBe(false);
+    expect(link.getAttribute("aria-disabled")).toBe("true");
+    expect(link.getAttribute("aria-describedby")).toBe(
+      screen.getByText("This link isn't available yet.").id,
+    );
+    expect(link.className).toContain("w-full");
+  });
+
+  it("styles a busy (aria-disabled) button as disabled but keeps it focusable", () => {
+    render(<Button aria-disabled="true">Verifying…</Button>);
+    const button = screen.getByRole("button", { name: "Verifying…" });
+    expect(button.hasAttribute("disabled")).toBe(false);
+    expect(button.dataset.disabled).toBe("");
   });
 
   it("drops the href, ignores clicks and is announced as disabled when disabled", () => {

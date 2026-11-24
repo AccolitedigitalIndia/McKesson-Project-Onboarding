@@ -1,4 +1,7 @@
+// Author: Mehzabeen Malik
+
 import { useEffect, useRef, type ClipboardEvent, type KeyboardEvent } from "react";
+import { cx } from "./cx";
 
 interface CodeInputProps {
   value: string; // 0..6 digits
@@ -15,7 +18,7 @@ interface CodeInputProps {
 
 const LENGTH = 6;
 
-// Six single-digit boxes (Figma 1:943: 56x72, 12px apart, outlined like
+// Six single-digit boxes (Figma "CR - UI Sign In - Create Account" 1:943: 56x72, 12px apart, outlined like
 // "Forms / Inline Fields"; red outline in the error state, 1:982). Typing
 // moves forward, Backspace moves back, and pasting (or the OS one-time-code
 // autofill) fills every box at once.
@@ -103,13 +106,13 @@ export function CodeInput({
             maxLength={i === 0 ? LENGTH : 1}
             aria-label={digitLabel(i + 1)}
             aria-invalid={invalid || undefined}
-            className={[
-              "rounded-input text-navy-80 type-h4 h-[72px] w-full min-w-0 max-w-14 bg-white text-center outline-none",
+            className={cx(
+              "type-h4 h-(--code-box-height) max-w-(--code-box-width) rounded-(--field-radius) bg-(--field-bg) text-(--code-box-fg) w-full min-w-0 text-center outline-none",
               // A 2px focus border would shift the digit, so focus adds an inset ring instead.
               invalid
-                ? "border-error-red border"
-                : "border-gray-80 focus:border-primary focus:ring-primary border focus:ring-1 focus:ring-inset",
-            ].join(" ")}
+                ? "border-(--field-border-error) border"
+                : "border-(--field-border) focus:border-(--field-border-focus) focus:inset-ring focus:inset-ring-(--field-border-focus) border",
+            )}
           />
         ))}
       </div>

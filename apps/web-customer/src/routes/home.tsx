@@ -4,7 +4,7 @@ import { HOME_SCREEN } from "../content/signinCopy";
 import { useCurrentUser } from "../hooks/useCurrentUser";
 import { loadMe } from "../lib/me";
 import { Route as rootRoute } from "./__root";
-import { Button } from "../design-system";
+import { Button } from "@lasso/ui";
 
 const HONORIFIC = /^(dr|mr|mrs|ms|mx|prof)\.?$/i;
 
@@ -38,6 +38,7 @@ function HomeScreen() {
         </h1>
         <p className="text-slate-80 text-sm leading-6">{HOME_SCREEN.body(customerName)}</p>
         <Button
+          fullWidth
           onClick={() => void navigate({ to: "/onboarding/welcome", search: { customerId } })}
         >
           {HOME_SCREEN.continue}

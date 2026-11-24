@@ -3,7 +3,7 @@ import { useRef, useState } from "react";
 import { CREATE_PASSWORD_SCREEN, RATE_LIMITED } from "../../content/signinCopy";
 import { useStepAction } from "../../hooks/signin/useStepAction";
 import { meetsAllRules, PasswordRules } from "./PasswordRules";
-import { Alert, Button, PasswordField } from "../../design-system";
+import { Alert, Button, PasswordField } from "@lasso/ui";
 
 interface NewPasswordFormProps {
   labels: {
@@ -101,7 +101,7 @@ export function NewPasswordForm({ labels, submit, showLabel, hideLabel }: NewPas
       </div>
       <PasswordRules id="password-rules" password={password} serverFailed={serverFailed} />
       {error && <Alert id="new-password-error">{error}</Alert>}
-      <Button type="submit" aria-disabled={pending}>
+      <Button fullWidth type="submit" aria-disabled={pending}>
         {labels.submit}
       </Button>
     </form>

@@ -7,15 +7,8 @@ import { useStepAction } from "../../hooks/signin/useStepAction";
 import { getPasskey, PasskeyError } from "../../lib/webauthn";
 import { postPasskeyOptions, postPasskeySignin, postSwitchMethod } from "../../services/signinApi";
 import { Route as rootRoute } from "../__root";
-import {
-  Alert,
-  Button,
-  Heading,
-  Intro,
-  ProgressRing,
-  TextButton,
-  UnauthLayout,
-} from "../../design-system";
+import { Alert, Button, Heading, Intro, ProgressRing, TextButton } from "@lasso/ui";
+import { SignInLayout } from "../../components/signin/SignInLayout";
 
 export const Route = createRoute({
   getParentRoute: () => rootRoute,
@@ -86,15 +79,19 @@ function PasskeySigninScreen() {
     await navigate({ to: "/login" });
   }
 
-  if (!ready) return <UnauthLayout>{null}</UnauthLayout>;
+  if (!ready) return <SignInLayout>{null}</SignInLayout>;
 
   return (
-    <UnauthLayout>
+    <SignInLayout>
       <div className="flex flex-col gap-5">
         <Heading>{PASSKEY_SCREEN.title}</Heading>
         <Intro>{PASSKEY_SCREEN.signingInAs(maskedEmail)}</Intro>
         <div className="flex flex-col gap-1.5">
-          <Button onClick={() => void handleUsePasskey()} aria-disabled={pending || waiting}>
+          <Button
+            fullWidth
+            onClick={() => void handleUsePasskey()}
+            aria-disabled={pending || waiting}
+          >
             {waiting ? PASSKEY_SCREEN.waiting : PASSKEY_SCREEN.usePasskey}
           </Button>
           <p className="text-slate-80 text-xs leading-4">{PASSKEY_SCREEN.hint}</p>
@@ -131,6 +128,6 @@ function PasskeySigninScreen() {
           </TextButton>
         </p>
       </div>
-    </UnauthLayout>
+    </SignInLayout>
   );
 }

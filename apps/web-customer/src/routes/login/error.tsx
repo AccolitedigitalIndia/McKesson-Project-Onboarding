@@ -1,8 +1,9 @@
 import { createRoute, useNavigate } from "@tanstack/react-router";
-import { FAILURE_SCREEN, STAFF_FAILURE_SCREEN } from "../../content/signinCopy";
+import { FAILURE_SCREEN, STAFF_FAILURE_SCREEN, LINK_UNAVAILABLE } from "../../content/signinCopy";
 import { SIGNIN_LINKS } from "../../lib/signinLinks";
 import { Route as rootRoute } from "../__root";
-import { Button, ButtonLink, Heading, Intro, UnauthLayout } from "../../design-system";
+import { Button, ButtonAnchor, Heading, Intro } from "@lasso/ui";
+import { SignInLayout } from "../../components/signin/SignInLayout";
 
 // Only a well-formed reference is shown, so the URL cannot inject text.
 const REFERENCE = /^[A-Z]{2,10}-[A-Z]{2,10}-\d{5}$/;
@@ -29,16 +30,25 @@ function FailureScreen() {
     : { ...FAILURE_SCREEN, contact: FAILURE_SCREEN.contactSupport };
   const support = staff ? SIGNIN_LINKS.itSupport : SIGNIN_LINKS.support;
   return (
-    <UnauthLayout>
+    <SignInLayout>
       <div className="flex flex-col gap-5">
         <Heading>{copy.title}</Heading>
         <Intro>{copy.body}</Intro>
-        <Button onClick={() => void navigate({ to: "/login" })}>{copy.retry}</Button>
-        <ButtonLink href={support}>{copy.contact}</ButtonLink>
+        <Button fullWidth onClick={() => void navigate({ to: "/login" })}>
+          {copy.retry}
+        </Button>
+        <ButtonAnchor
+          variant="secondary"
+          fullWidth
+          unavailableHint={LINK_UNAVAILABLE}
+          href={support}
+        >
+          {copy.contact}
+        </ButtonAnchor>
         {ref && (
           <p className="text-text-legal text-sm leading-6">{FAILURE_SCREEN.reference(ref)}</p>
         )}
       </div>
-    </UnauthLayout>
+    </SignInLayout>
   );
 }

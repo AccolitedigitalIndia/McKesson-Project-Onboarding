@@ -6,7 +6,7 @@ import { useGoToStep, useResendCode, useSubmitCode } from "../../hooks/signin/us
 import { ApiError } from "../../services/onboardingApi";
 import { Route as rootRoute } from "../__root";
 import { CodeForm, type CodeError } from "../../components/signin/CodeForm";
-import { UnauthLayout } from "../../design-system";
+import { SignInLayout } from "../../components/signin/SignInLayout";
 
 export const Route = createRoute({
   getParentRoute: () => rootRoute,
@@ -93,10 +93,10 @@ function VerifyScreen() {
     refocus();
   }
 
-  if (!ready) return <UnauthLayout>{null}</UnauthLayout>;
+  if (!ready) return <SignInLayout>{null}</SignInLayout>;
 
   return (
-    <UnauthLayout>
+    <SignInLayout>
       <CodeForm
         title={CODE_SCREEN.title}
         intro={CODE_SCREEN.sentTo(maskedEmail)}
@@ -114,6 +114,6 @@ function VerifyScreen() {
         onResend={() => void onResend()}
         focusToken={focusToken}
       />
-    </UnauthLayout>
+    </SignInLayout>
   );
 }

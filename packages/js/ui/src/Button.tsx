@@ -10,10 +10,16 @@
 //   <ButtonAnchor>  a plain <a href> that looks like a button (external URLs)
 //
 // Every value comes from the --button-* tokens in @lasso/design-tokens.
+//
+// Additions for the sign-in designs: `fullWidth` (the buttons span the card),
+// aria-disabled="true" gets the disabled look while staying focusable (a form
+// that is busy keeps focus on its button), and ButtonAnchor's
+// `unavailableHint` for a destination whose URL is not configured yet.
 
 import { createLink } from "@tanstack/react-router";
-import type { ComponentPropsWithRef, MouseEvent, ReactNode } from "react";
+import { useId, type ComponentPropsWithRef, type MouseEvent, type ReactNode } from "react";
 import { Chevron, type ChevronDirection } from "./Chevron";
+import { NEW_TAB_LABEL } from "./TextLink";
 import { cx } from "./cx";
 
 export type ButtonVariant = "primary" | "secondary" | "tertiary";
@@ -56,9 +62,14 @@ const VARIANTS: Record<ButtonVariant, string> = {
 /** The classes for a button of the given variant, for the rare element none of the components fit. */
 export function buttonClassName({
   variant = "primary",
+  fullWidth = false,
   className,
-}: { variant?: ButtonVariant; className?: string } = {}): string {
-  return cx(BASE, VARIANTS[variant], className);
+}: { variant?: ButtonVariant; fullWidth?: boolean; className?: string } = {}): string {
+  return cx(BASE, VARIANTS[variant], fullWidth && "w-full", className);
+}
+
+function isAriaDisabled(value: unknown): boolean {
+  return value === true || value === "true";
 }
 
 interface ButtonOwnProps {
@@ -66,6 +77,8 @@ interface ButtonOwnProps {
   variant?: ButtonVariant;
   /** Figma "Icon": a chevron before (left) or after (right) the label. */
   chevron?: ChevronDirection;
+  /** Stretch to the width of the container. */
+  fullWidth?: boolean;
   children: ReactNode;
 }
 
@@ -88,20 +101,22 @@ export type ButtonProps = ButtonOwnProps & Omit<ComponentPropsWithRef<"button">,
 export function Button({
   variant = "primary",
   chevron,
+  fullWidth,
   type = "button",
   disabled,
   className,
   children,
   ...rest
 }: ButtonProps) {
+  const looksDisabled = disabled || isAriaDisabled(rest["aria-disabled"]);
   return (
     <button
       {...rest}
       type={type}
       disabled={disabled}
       data-variant={variant}
-      data-disabled={disabled ? "" : undefined}
-      className={buttonClassName({ variant, className })}
+      data-disabled={looksDisabled ? "" : undefined}
+      className={buttonClassName({ variant, fullWidth, className })}
     >
       <ButtonContent chevron={chevron}>{children}</ButtonContent>
     </button>
@@ -112,6 +127,15 @@ export type ButtonAnchorProps = ButtonOwnProps &
   Omit<ComponentPropsWithRef<"a">, "children"> & {
     /** Renders without an href and ignores clicks; announced as a disabled link. */
     disabled?: boolean;
+    /**
+     * Without an href, show the button as unavailable with this note under it
+     * (for a destination whose URL is not configured yet).
+     */
+    unavailableHint?: string;
+    /** Open in a new tab. Defaults to true for https:, http: and mailto: links. */
+    newTab?: boolean;
+    /** Screen-reader text for links that open in a new tab. */
+    newTabLabel?: string;
   };
 
 function preventDefault(event: MouseEvent) {
@@ -121,26 +145,46 @@ function preventDefault(event: MouseEvent) {
 export function ButtonAnchor({
   variant = "primary",
   chevron,
+  fullWidth,
   disabled,
+  unavailableHint,
+  newTab,
+  newTabLabel = NEW_TAB_LABEL,
   href,
   onClick,
   className,
   children,
   ...rest
 }: ButtonAnchorProps) {
-  return (
+  const hintId = useId();
+  const unavailable = !href && Boolean(unavailableHint);
+  const off = disabled || unavailable;
+  const opensNewTab = !off && (newTab ?? (href ? /^(https?:|mailto:)/i.test(href) : false));
+  const anchor = (
     <a
       {...rest}
-      href={disabled ? undefined : href}
-      onClick={disabled ? preventDefault : onClick}
-      role={disabled ? "link" : rest.role}
-      aria-disabled={disabled || undefined}
+      href={off ? undefined : href}
+      onClick={off ? preventDefault : onClick}
+      role={off ? "link" : rest.role}
+      aria-disabled={off || undefined}
+      aria-describedby={unavailable ? hintId : rest["aria-describedby"]}
+      {...(opensNewTab ? { target: "_blank", rel: "noopener noreferrer" } : {})}
       data-variant={variant}
-      data-disabled={disabled ? "" : undefined}
-      className={buttonClassName({ variant, className })}
+      data-disabled={off ? "" : undefined}
+      className={buttonClassName({ variant, fullWidth, className })}
     >
       <ButtonContent chevron={chevron}>{children}</ButtonContent>
+      {opensNewTab && <span className="sr-only"> {newTabLabel}</span>}
     </a>
+  );
+  if (!unavailable) return anchor;
+  return (
+    <span className={cx("flex flex-col gap-1", fullWidth && "w-full")}>
+      {anchor}
+      <span id={hintId} className="type-body-s text-content-muted">
+        {unavailableHint}
+      </span>
+    </span>
   );
 }
 

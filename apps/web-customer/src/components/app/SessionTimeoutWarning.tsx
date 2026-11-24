@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { SESSION_WARNING } from "../../content/signinCopy";
-import { Button, TextButton } from "../../design-system";
+import { Button, TextButton } from "@lasso/ui";
 
 interface Props {
   secondsLeft: number;
@@ -94,7 +94,7 @@ export function SessionTimeoutWarning({ secondsLeft, onStay, onSignOut }: Props)
             {SESSION_WARNING.failed}
           </p>
         )}
-        <Button ref={stayRef} onClick={() => void stay()}>
+        <Button fullWidth ref={stayRef} onClick={() => void stay()}>
           {SESSION_WARNING.stay}
         </Button>
         <TextButton onClick={onSignOut}>{SESSION_WARNING.signOut}</TextButton>

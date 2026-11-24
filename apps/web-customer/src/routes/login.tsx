@@ -8,17 +8,8 @@ import { authProvider } from "../lib/auth";
 import { SIGNIN_LINKS } from "../lib/signinLinks";
 import { ApiError } from "../services/onboardingApi";
 import { Route as rootRoute } from "./__root";
-import {
-  Alert,
-  Button,
-  Divider,
-  Heading,
-  Intro,
-  LegalLine,
-  TextField,
-  TextLink,
-  UnauthLayout,
-} from "../design-system";
+import { Alert, Button, Divider, Heading, Intro, TextAnchor, TextField, TextLink } from "@lasso/ui";
+import { LegalLine, SignInLayout } from "../components/signin/SignInLayout";
 
 export const Route = createRoute({
   getParentRoute: () => rootRoute,
@@ -69,7 +60,7 @@ function EmailScreen() {
   });
 
   return (
-    <UnauthLayout footer="notice" glow={false}>
+    <SignInLayout footer="notice" glow={false}>
       {/* Order and spacing from Figma 1:2059 (0.1) and 1:1689 (0.2). */}
       <div className="flex flex-col gap-6">
         <form
@@ -131,7 +122,7 @@ function EmailScreen() {
             <div className="flex flex-col gap-2.5">
               <form.Subscribe selector={(s) => s.isSubmitting}>
                 {(isSubmitting) => (
-                  <Button type="submit" aria-disabled={isSubmitting}>
+                  <Button fullWidth type="submit" aria-disabled={isSubmitting}>
                     {isSubmitting
                       ? EMAIL_SCREEN.submitting
                       : notFound
@@ -141,7 +132,7 @@ function EmailScreen() {
                 )}
               </form.Subscribe>
               <p className="flex justify-center">
-                <TextLink variant="action" to="/login/forgot-email">
+                <TextLink variant="secondary" chevron="right" to="/login/forgot-email">
                   {EMAIL_SCREEN.forgotEmail}
                 </TextLink>
               </p>
@@ -151,20 +142,20 @@ function EmailScreen() {
 
         <Divider />
 
-        <div className="text-navy-80 type-body-m flex flex-col gap-[5px]">
+        <div className="text-mck-navy-80 type-body-m flex flex-col gap-[5px]">
           <p className="font-bold">{EMAIL_SCREEN.helpTitle}</p>
           <p>{EMAIL_SCREEN.helpCustomers}</p>
           <p>
             {EMAIL_SCREEN.helpStaffPrefix}
-            <TextLink variant="inline" href={SIGNIN_LINKS.itSupport}>
+            <TextAnchor variant="inline" href={SIGNIN_LINKS.itSupport}>
               {EMAIL_SCREEN.itSupport}
-            </TextLink>
+            </TextAnchor>
           </p>
         </div>
 
         <LegalLine />
       </div>
-    </UnauthLayout>
+    </SignInLayout>
   );
 }
 

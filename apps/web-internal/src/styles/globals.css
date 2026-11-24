@@ -109,7 +109,6 @@
   --color-signin-cta-hover: #8fd0f5; /* derived — one step darker for hover */
   --color-text-legal: #4e4e4e; /* Gray/Light Gray · 100 */
   --color-slate-80: #365d7d; /* Navy/Navy · 80 — card body text */
-  --color-overlay: #a4a6a7; /* backdrop behind the workspace-loading card (1:2102) */
 
   /* Text hierarchy */
   --color-text-primary: var(--color-mck-gray-100); /* #333333, Grayscale/Black */

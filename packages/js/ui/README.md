@@ -69,6 +69,53 @@ import { TextAnchor, TextLink } from "@lasso/ui";
 Link blue, Medium weight. Underlined on hover and active, navy-20 when disabled, and a 1px link-blue
 focus ring.
 
+### Sign-in additions
+
+From the sign-in designs (Figma **CR - UI Sign In - Create Account**):
+
+- `variant="inline"`: a link inside a sentence. It takes the surrounding text style and is always
+  underlined ("contact IT Support", the legal line).
+- `underline`: always underlined (the unauthenticated footer links).
+- External `https:`, `http:` and `mailto:` links open in a new tab and say so to screen readers
+  (`newTab`, `newTabLabel` to override).
+- A `TextAnchor` without an `href` (a URL not configured yet) renders its text as plain text.
+- `Button` / `ButtonAnchor`: `fullWidth`; `aria-disabled="true"` gets the disabled look but stays
+  focusable (a busy form keeps focus on its button); `ButtonAnchor`'s `unavailableHint` shows an
+  unconfigured destination as unavailable with a note.
+
+## Sign-in components
+
+Built from **CR - UI Sign In - Create Account**. Values come from the field, alert, ring and
+unauthenticated-layout tokens in `@lasso/design-tokens`. No app copy, links or images live here:
+they are props.
+
+| Component                    | Figma           | Notes                                                                  |
+| ---------------------------- | --------------- | ---------------------------------------------------------------------- |
+| `UnauthLayout`               | 1:2059          | Logo header, photo panel, centred card, footer slot, optional glow     |
+| `UnauthFooter`               | 1:2096 / 1:1739 | With `notice`: notice, then copyright and links; without: links spread |
+| `LegalText`                  | 1:2090          | 14/24 legal text; put inline `TextAnchor`s in it                       |
+| `Heading`, `Intro`           | H4, M Regular   | `Heading` takes focus when a screen opens                              |
+| `TextField`, `PasswordField` | 1:49, 1:1709    | 44px outlined, floating label, error state; password has an eye toggle |
+| `CodeInput`                  | 1:943, 1:982    | Six 56x72 digit boxes, paste and autofill, red when `invalid`          |
+| `Alert`                      | 1:982           | Error banner, optional `title`; announced                              |
+| `StatusMessage`, `Divider`   | 1:2087          | Polite status text; 0.5px rule                                         |
+| `TextButton`                 | Link look       | A `<button>` styled as a secondary link, optional `chevron`            |
+| `ProgressRing`               | 1:1650, 1:2103  | Turning ring, any size, optional centre content                        |
+| `WorkspaceLoading`           | 1:2102          | "Setting up your workspace…" card on the grey backdrop                 |
+
+```tsx
+<TextField id="email" label="Email address" errorText={error} errorPlacement="overlay" />
+<PasswordField id="password" label="Password" showLabel="Show password" hideLabel="Hide password" />
+<Alert title="That code isn't right">Check the most recent email and try again.</Alert>
+```
+
+`TextField` error text takes space under the field by default; `errorPlacement="overlay"` puts it
+in the gap below instead, which needs at least 24px under the field.
+
+Icons (`CircleExclamationIcon`, `EyeIcon`, `EyeSlashIcon`, `CapsulesIcon`) are single glyphs from
+McKesson's Font Awesome Pro font, inline as SVG and filled with `currentColor`; the font is not
+shipped.
+
 ## Names
 
 `TextLink` and `ButtonLink` are TanStack Router links (`to`, `params`, `search`, typed against the
@@ -81,5 +128,6 @@ return the classes.
 ## Tests
 
 `pnpm --filter @lasso/ui test` covers rendering, variants, chevrons, disabled behavior, router
-navigation, and compiles every class the components use against the tokens, so a mistyped class
-fails the build instead of shipping an unstyled button.
+navigation and the code boxes, and compiles every class the components use against the tokens
+(including a render of every component in each state), so a mistyped class fails the build instead
+of shipping an unstyled control.
