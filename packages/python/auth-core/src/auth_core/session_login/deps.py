@@ -179,6 +179,13 @@ def peek_session(request: Request, settings: Settings, store: SessionStore) -> S
     if (
         t - session.created_at > settings.session_absolute_seconds
         or t - session.last_seen_at > settings.session_idle_seconds
+        # Same cutoff as resolve_session: without a refresh token the session
+        # ends when the access token is due, so report it signed out (401)
+        # rather than "0 seconds left".
+        or (
+            not session.refresh_token
+            and session.access_expires_at - t < settings.refresh_skew_seconds
+        )
     ):
         store.delete(session_id)  # type: ignore[arg-type]
         return None

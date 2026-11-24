@@ -202,6 +202,20 @@ def test_session_status_after_idle_timeout_is_401(monkeypatch: pytest.MonkeyPatc
     assert client.get("/auth/session").status_code == 401
 
 
+def test_session_status_is_401_once_a_non_refreshable_token_is_due(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The session has no refresh token and its access token lasts 3600s; with
+    # the default 60s refresh skew it ends at 3540s, even though the idle and
+    # absolute timeouts have not passed.
+    client = client_with(["OnBoard-Users"], session_idle_seconds=7200)
+    start = time.time()
+    monkeypatch.setattr("auth_core.session_login.deps.now", lambda: start + 100)
+    assert client.get("/auth/session").status_code == 200
+    monkeypatch.setattr("auth_core.session_login.deps.now", lambda: start + 3560)
+    assert client.get("/auth/session").status_code == 401
+
+
 # --- mock McKesson federation (local dev only) --------------------------------
 
 
