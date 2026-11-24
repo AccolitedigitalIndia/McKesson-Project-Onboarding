@@ -1,0 +1,298 @@
+# ruff: noqa: E501
+"""How the migrations get a database from one state to another."""
+
+from __future__ import annotations
+
+import os
+import re
+import subprocess
+import sys
+import time
+
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine
+
+from tests.helpers import MODULE_ROOT, alembic, link_tenant, scalar, sync_url, wipe_database
+
+
+async def test_downgrade_removes_the_schema_and_upgrade_restores_it(engine: AsyncEngine) -> None:
+    alembic("downgrade", "0002")
+    async with engine.connect() as c:
+        assert await scalar(c, "SELECT count(*) FROM pg_namespace WHERE nspname = 'onboard'") == 0
+    alembic("upgrade", "head")
+    async with engine.connect() as c:
+        assert await scalar(c, "SELECT count(*) FROM onboard.tenant") == 2
+
+
+async def test_a_database_already_at_0002_upgrades_without_losing_data(engine: AsyncEngine) -> None:
+    """The path every existing deployment takes: customers exist, 0003 is new."""
+    await wipe_database()
+    alembic("upgrade", "0002")
+    async with engine.begin() as c:
+        await c.execute(
+            text(
+                "INSERT INTO customers (customer_code, archetype, legal_name, tax_id) "
+                "VALUES ('cust-keep', 'other', 'Keep Me', '12-3456789')"
+            )
+        )
+    alembic("upgrade", "head")
+    async with engine.connect() as c:
+        assert (
+            await scalar(c, "SELECT legal_name FROM customers WHERE customer_code = 'cust-keep'")
+            == "Keep Me"
+        )
+        assert await scalar(c, "SELECT version_num FROM alembic_version") == "0005"
+        assert await scalar(c, "SELECT count(*) FROM onboard.tenant") == 2
+    async with engine.begin() as c:
+        await c.execute(text("DELETE FROM customers WHERE customer_code = 'cust-keep'"))
+
+
+def test_there_is_exactly_one_head() -> None:
+    """Two heads mean two branches of history, which must be merged before release."""
+    from alembic.config import Config
+    from alembic.script import ScriptDirectory
+
+    config = Config(str(MODULE_ROOT / "alembic.ini"))
+    config.set_main_option("script_location", str(MODULE_ROOT / "migrations"))
+    assert ScriptDirectory.from_config(config).get_heads() == ["0005"]
+
+
+async def test_upgrading_twice_changes_nothing(engine: AsyncEngine) -> None:
+    alembic("upgrade", "head")
+    alembic("upgrade", "head")
+    async with engine.connect() as c:
+        assert await scalar(c, "SELECT version_num FROM alembic_version") == "0005"
+        assert await scalar(c, "SELECT count(*) FROM onboard.tenant") == 2
+
+
+async def test_every_migration_can_be_undone_and_redone(engine: AsyncEngine) -> None:
+    """All the way down to an empty database, then all the way back up."""
+    alembic("downgrade", "base")
+    async with engine.connect() as c:
+        assert await scalar(c, "SELECT count(*) FROM pg_namespace WHERE nspname = 'onboard'") == 0
+        assert (
+            await scalar(
+                c, "SELECT count(*) FROM information_schema.tables WHERE table_name = 'customers'"
+            )
+            == 0
+        )
+    alembic("upgrade", "head")
+    async with engine.connect() as c:
+        assert await scalar(c, "SELECT version_num FROM alembic_version") == "0005"
+
+
+async def test_concurrent_upgrades_are_serialised_by_the_advisory_lock(engine: AsyncEngine) -> None:
+    """Three runs at once on an empty database, as when a migrate Job has several pods or two
+    developers start together. Without the lock they race to create the same tables and one fails."""
+    await wipe_database()
+    command = [sys.executable, "-m", "alembic", "-c", "alembic.ini", "upgrade", "head"]
+    env = {**os.environ, "DATABASE_URL": sync_url()}
+    runs = [
+        subprocess.Popen(
+            command,
+            cwd=MODULE_ROOT,
+            env=env,
+            text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+        )
+        for _ in range(3)
+    ]
+    try:
+        outputs = [run.communicate(timeout=180)[0] for run in runs]
+    finally:
+        for run in runs:  # never leave a child behind if the wait above times out
+            if run.poll() is None:
+                run.kill()
+    assert [run.returncode for run in runs] == [0, 0, 0], "\n---\n".join(outputs)
+    async with engine.connect() as c:
+        assert await scalar(c, "SELECT version_num FROM alembic_version") == "0005"
+        assert await scalar(c, "SELECT count(*) FROM onboard.tenant") == 2
+
+
+async def test_a_stuck_lock_makes_a_run_fail_instead_of_hanging(engine: AsyncEngine) -> None:
+    """If another session holds the migration lock, a run gives up after the timeout (here 2 s)
+    with a clear message, so a stuck session cannot hold every migrate pod forever."""
+    await wipe_database()
+    env_py = (MODULE_ROOT / "migrations" / "env.py").read_text(encoding="utf-8")
+    found = re.search(r"MIGRATION_LOCK_KEY = ([0-9_]+)", env_py)
+    assert found, "MIGRATION_LOCK_KEY not found in env.py"
+    key = int(found.group(1).replace("_", ""))
+    command = [sys.executable, "-m", "alembic", "-c", "alembic.ini", "upgrade", "head"]
+    env = {**os.environ, "DATABASE_URL": sync_url(), "MIGRATION_LOCK_TIMEOUT_SECONDS": "2"}
+
+    async with engine.connect() as holder:
+        await holder.execute(text("SELECT pg_advisory_lock(:k)"), {"k": key})  # held until unlocked
+        try:
+            started = time.monotonic()
+            blocked = subprocess.run(
+                command, cwd=MODULE_ROOT, env=env, capture_output=True, text=True, timeout=120
+            )
+            elapsed = time.monotonic() - started
+        finally:
+            await holder.execute(text("SELECT pg_advisory_unlock(:k)"), {"k": key})
+
+    assert blocked.returncode != 0
+    assert "lock timeout" in (blocked.stdout + blocked.stderr).lower()
+    assert elapsed < 60, f"took {elapsed:.0f}s: the timeout did not stop it"
+    alembic("upgrade", "head")  # and once the lock is free the same run succeeds
+    async with engine.connect() as c:
+        assert await scalar(c, "SELECT version_num FROM alembic_version") == "0005"
+
+
+async def test_downgrading_0004_refuses_while_users_are_invited(engine: AsyncEngine) -> None:
+    alembic("upgrade", "head")
+    async with engine.begin() as c:
+        await c.execute(
+            text(
+                'INSERT INTO onboard."user" (user_type, email, display_name, status) '
+                "VALUES ('external', 'i@example.com', 'I', 'invited')"
+            )
+        )
+        await link_tenant(
+            c,
+            str(await scalar(c, "SELECT uid FROM onboard.\"user\" WHERE email = 'i@example.com'")),
+            "00000000-0000-0000-0000-000000000002",
+        )
+    try:
+        result = subprocess.run(
+            [sys.executable, "-m", "alembic", "-c", "alembic.ini", "downgrade", "0003"],
+            cwd=MODULE_ROOT,
+            env={**os.environ, "DATABASE_URL": sync_url()},
+            capture_output=True,
+            text=True,
+        )
+        assert result.returncode != 0
+        assert "Cannot downgrade 0004" in result.stdout + result.stderr
+        async with engine.connect() as c:  # nothing was deleted, and the schema is still at 0004
+            assert await scalar(c, "SELECT version_num FROM alembic_version") == "0005"
+            assert await scalar(c, 'SELECT count(*) FROM onboard."user"') == 1
+    finally:
+        async with engine.begin() as c:
+            await c.execute(text('DELETE FROM onboard."user"'))
+
+
+async def _user_at_0004(engine: AsyncEngine, email: str, tenant_uid: str) -> str:
+    """A user the way 0004 stored it: the tenant is a column on the user."""
+    async with engine.begin() as c:
+        return str(
+            await scalar(
+                c,
+                'INSERT INTO onboard."user" (user_type, tenant_uid, email, display_name) '
+                "VALUES ('internal', :t, :e, 'U') RETURNING uid",
+                t=tenant_uid,
+                e=email,
+            )
+        )
+
+
+def _alembic_result(*args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, "-m", "alembic", "-c", "alembic.ini", *args],
+        cwd=MODULE_ROOT,
+        env={**os.environ, "DATABASE_URL": sync_url()},
+        capture_output=True,
+        text=True,
+    )
+
+
+async def test_0005_gives_every_existing_user_a_membership_and_drops_the_column(
+    engine: AsyncEngine,
+) -> None:
+    internal = "00000000-0000-0000-0000-000000000001"
+    await wipe_database()
+    alembic("upgrade", "0004")
+    one = await _user_at_0004(engine, "one@example.com", internal)
+    two = await _user_at_0004(engine, "two@example.com", internal)
+    alembic("upgrade", "head")
+    async with engine.connect() as c:
+        rows = (
+            await c.execute(
+                text("SELECT user_uid::text, tenant_uid::text FROM onboard.user_tenant")
+            )
+        ).all()
+        assert sorted(rows) == sorted([(one, internal), (two, internal)])
+        assert (
+            await scalar(
+                c,
+                "SELECT count(*) FROM information_schema.columns "
+                "WHERE table_schema = 'onboard' AND table_name = 'user' AND column_name = 'tenant_uid'",
+            )
+            == 0
+        )
+    async with engine.begin() as c:
+        await c.execute(text('DELETE FROM onboard."user"'))
+
+
+async def test_downgrading_0005_puts_the_tenant_back_on_the_user(engine: AsyncEngine) -> None:
+    internal = "00000000-0000-0000-0000-000000000001"
+    await wipe_database()
+    alembic("upgrade", "0004")
+    uid = await _user_at_0004(engine, "back@example.com", internal)
+    alembic("upgrade", "head")
+    alembic("downgrade", "0004")
+    async with engine.connect() as c:
+        assert (
+            await scalar(c, 'SELECT tenant_uid::text FROM onboard."user" WHERE uid = :u', u=uid)
+            == internal
+        )
+        assert await scalar(c, "SELECT to_regclass('onboard.user_tenant') IS NULL") is True
+        assert await scalar(c, "SELECT version_num FROM alembic_version") == "0004"
+    alembic("upgrade", "head")  # and forward again: the round trip loses nothing
+    async with engine.connect() as c:
+        assert await scalar(c, "SELECT count(*) FROM onboard.user_tenant") == 1
+    async with engine.begin() as c:
+        await c.execute(text('DELETE FROM onboard."user"'))
+
+
+async def test_downgrading_0005_refuses_when_a_user_has_no_tenant_or_several(
+    engine: AsyncEngine,
+) -> None:
+    internal = "00000000-0000-0000-0000-000000000001"
+    unassigned = "00000000-0000-0000-0000-000000000002"
+    await wipe_database()
+    alembic("upgrade", "head")
+    async with engine.begin() as c:
+        await c.execute(
+            text(
+                'INSERT INTO onboard."user" (user_type, email, display_name) '
+                "VALUES ('internal', 'none@example.com', 'N')"
+            )
+        )
+    try:
+        for case in ("no tenant", "two tenants"):
+            if case == "two tenants":
+                async with engine.begin() as c:
+                    uid = await scalar(
+                        c, "SELECT uid FROM onboard.\"user\" WHERE email = 'none@example.com'"
+                    )
+                    await link_tenant(c, str(uid), internal)
+                    await c.execute(
+                        text(
+                            'INSERT INTO onboard."user" (user_type, email, display_name) '
+                            "VALUES ('external', 'multi@example.com', 'M')"
+                        )
+                    )
+                    multi = await scalar(
+                        c, "SELECT uid FROM onboard.\"user\" WHERE email = 'multi@example.com'"
+                    )
+                    await c.execute(
+                        text(
+                            "INSERT INTO onboard.tenant (tenant_code, tenant_type, name) "
+                            "VALUES ('MULTI', 'external', 'Multi')"
+                        )
+                    )
+                    other = await scalar(
+                        c, "SELECT uid FROM onboard.tenant WHERE tenant_code = 'MULTI'"
+                    )
+                    await link_tenant(c, str(multi), unassigned)
+                    await link_tenant(c, str(multi), str(other))
+            result = _alembic_result("downgrade", "0004")
+            assert result.returncode != 0, case
+            assert "Cannot downgrade 0005" in result.stdout + result.stderr, case
+            async with engine.connect() as c:  # nothing changed
+                assert await scalar(c, "SELECT version_num FROM alembic_version") == "0005"
+    finally:
+        async with engine.begin() as c:
+            await c.execute(text('DELETE FROM onboard."user"'))
+            await c.execute(text("DELETE FROM onboard.tenant WHERE tenant_code = 'MULTI'"))

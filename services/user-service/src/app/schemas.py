@@ -1,0 +1,124 @@
+"""Request and response bodies. Rules that the database enforces are not repeated here."""
+
+from __future__ import annotations
+
+import uuid
+from datetime import datetime
+from typing import Annotated, Self
+
+from mckesson_db import INTERNAL_TENANT_UID
+from mckesson_db.constants import UserStatus, UserType
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    EmailStr,
+    Field,
+    StringConstraints,
+    computed_field,
+    model_validator,
+)
+
+DisplayName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+Email = Annotated[EmailStr, StringConstraints(strip_whitespace=True, max_length=320)]
+
+
+class UserCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    user_type: UserType
+    tenant_uid: uuid.UUID | None = None
+    email: Email
+    display_name: DisplayName
+    # Optional starting status: `invited` (an external user whose invitation was just sent) or
+    # `active` (the default). `disabled` is not a starting state.
+    status: UserStatus | None = None
+
+    @model_validator(mode="after")
+    def _starting_status(self) -> Self:
+        if self.status is UserStatus.DISABLED:
+            raise ValueError("status cannot be disabled when creating a user")
+        if self.status is UserStatus.INVITED and self.user_type is not UserType.EXTERNAL:
+            raise ValueError("only an external user can be invited")
+        return self
+
+    @model_validator(mode="after")
+    def _tenant(self) -> Self:
+        if self.tenant_uid is None:
+            if self.user_type is UserType.EXTERNAL:
+                raise ValueError("tenant_uid is required for an external user")
+            self.tenant_uid = INTERNAL_TENANT_UID
+        return self
+
+
+class UserUpdate(BaseModel):
+    """Only these three fields can change. tenant_uid and user_type are rejected (extra=forbid);
+    tenants change through POST and DELETE /users/{uid}/tenants."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    display_name: DisplayName | None = None
+    email: Email | None = None
+    status: UserStatus | None = None
+
+    @model_validator(mode="after")
+    def _not_empty(self) -> Self:
+        if not self.model_fields_set:
+            raise ValueError("at least one of display_name, email, status is required")
+        if any(getattr(self, name) is None for name in self.model_fields_set):
+            raise ValueError("display_name, email and status cannot be null")
+        return self
+
+
+class AddonInfoOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    okta_login: str
+    okta_status: str | None
+    sync_state: str
+    last_synced_at: datetime | None
+
+
+class TenantLinkOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    tenant_uid: uuid.UUID
+    created_at: datetime
+
+
+class TenantLinkCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    tenant_uid: uuid.UUID
+
+
+class UserOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    uid: uuid.UUID
+    user_type: str
+    email: str
+    display_name: str
+    status: str
+    last_login_at: datetime | None
+    created_at: datetime
+    updated_at: datetime
+    created_by: uuid.UUID | None
+    updated_by: uuid.UUID | None
+    addon_info: AddonInfoOut | None
+    # Read from the ORM object (loaded with the user) and never serialized: `tenant_uids` is the
+    # public form.
+    tenant_links: list[TenantLinkOut] = Field(exclude=True)
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def tenant_uids(self) -> list[uuid.UUID]:
+        """The tenants the user belongs to, oldest membership first."""
+        links = sorted(self.tenant_links, key=lambda link: (link.created_at, link.tenant_uid))
+        return [link.tenant_uid for link in links]
+
+
+class UserPage(BaseModel):
+    items: list[UserOut]
+    total: int
+    limit: int
+    offset: int

@@ -1,8 +1,8 @@
 from __future__ import annotations
 
 import pytest
-from auth_core.log import _scrub
 from auth_core.oidc import AuthContext, auth_context_from_claims, internal_groups, is_internal
+from onboard_logging import scrub
 
 
 def test_context_from_claims_maps_top_level_claims() -> None:
@@ -23,7 +23,7 @@ def test_internal_groups_uses_env(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_scrub_redacts_secret_keys() -> None:
-    out = _scrub({"refresh_token": "x", "nested": {"client_secret": "y", "ok": 1}})
+    out = scrub({"refresh_token": "x", "nested": {"client_secret": "y", "ok": 1}})
     assert out == {
         "refresh_token": "[REDACTED]",
         "nested": {"client_secret": "[REDACTED]", "ok": 1},
@@ -65,4 +65,38 @@ def test_client_id_pins_token_to_one_app(monkeypatch: pytest.MonkeyPatch) -> Non
         verify_oidc_token(token, client_id="app-b", **common)
     # No client_id configured: no cid check.
     assert verify_oidc_token(token, **common)["cid"] == "app-a"
+    jwks_clients.clear()
+
+
+def test_small_clock_skew_is_tolerated_but_a_large_one_is_not(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import time
+
+    import jwt
+    from auth_core.oidc import CLOCK_SKEW_LEEWAY_SECONDS, jwks_clients, verify_oidc_token
+    from jwt import PyJWKClient
+
+    common = {
+        "jwks_url": "https://i.test/keys",
+        "issuer": "https://i.test",
+        "audience": "api://default",
+    }
+    now = int(time.time())
+
+    def verify(claims: dict[str, object]) -> dict[str, object]:
+        jwks_clients.clear()
+        token, jwk_set = _signed(claims)
+        monkeypatch.setattr(PyJWKClient, "fetch_data", lambda _self: jwk_set)
+        return verify_oidc_token(token, **common)
+
+    # Okta's clock a few seconds ahead of ours: the token's iat/nbf look like the future.
+    assert verify({"iat": now + 5, "nbf": now + 5})
+    # Just expired, inside the allowance.
+    assert verify({"exp": now - 5})
+    # Well outside it, in both directions: still rejected.
+    with pytest.raises(jwt.ImmatureSignatureError):
+        verify({"iat": now + CLOCK_SKEW_LEEWAY_SECONDS + 120})
+    with pytest.raises(jwt.ExpiredSignatureError):
+        verify({"exp": now - CLOCK_SKEW_LEEWAY_SECONDS - 120})
     jwks_clients.clear()

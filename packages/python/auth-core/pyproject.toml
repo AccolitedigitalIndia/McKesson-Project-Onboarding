@@ -1,7 +1,7 @@
 [tool.poetry]
 name = "lasso-auth-core"
 version = "0.1.0"
-description = "Shared OIDC token verification, auth context and log redaction for the BFFs"
+description = "Shared OIDC token verification, auth context and server-side session login for the BFFs"
 package-mode = false
 
 [tool.poetry.dependencies]
@@ -10,6 +10,9 @@ pyjwt = {extras = ["crypto"], version = "^2.10"}
 structlog = ">=24.0"
 fastapi = ">=0.115"
 httpx = ">=0.28"
+# Imported by the shared onboard-logging package (packages/python/logging), which auth_core.log re-exports.
+opentelemetry-api = ">=1.27"
+opentelemetry-sdk = ">=1.27"
 
 [tool.poetry.group.dev.dependencies]
 ruff = ">=0.9"
@@ -17,7 +20,7 @@ mypy = ">=1.14"
 pytest = ">=8.0"
 
 [tool.pytest.ini_options]
-pythonpath = ["src"]
+pythonpath = ["src", "../logging/src"]
 testpaths = ["tests"]
 
 [build-system]

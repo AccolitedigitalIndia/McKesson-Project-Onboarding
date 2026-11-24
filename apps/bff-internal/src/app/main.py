@@ -5,8 +5,9 @@ from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 
 import httpx
-from app.logging import configure_logging
+from app.db.engine import check_db_configuration, dispose_engine
 from app.mock_federation import build_mock_federation_router
+from app.routes import permissions
 from app.staff_access import access_for, require_role
 from auth_core.session_login import (
     CurrentSession,
@@ -19,8 +20,10 @@ from auth_core.session_login import (
 )
 from auth_core.session_login.settings import absolute_url
 from fastapi import Depends, FastAPI
+from onboard_logging import CorrelationMiddleware, configure_logging, get_logger, init_telemetry
 
 configure_logging()
+log = get_logger(__name__)
 
 
 def create_app(
@@ -30,10 +33,16 @@ def create_app(
 ) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        check_db_configuration()  # a bad DATABASE_URL / DB_* value stops the start-up
         await init_session_login(app)
-        yield
+        try:
+            yield
+        finally:
+            await dispose_engine()
 
     app = FastAPI(title="Internal API", version="0.1.0", lifespan=lifespan)
+    app.add_middleware(CorrelationMiddleware)
+    init_telemetry(app)  # no-op export unless OTEL_EXPORTER_OTLP_ENDPOINT is set
     # Staff login: the shared server-side Okta flow. required=True means it refuses
     # to boot outside local dev if the Okta settings are missing or wrong.
     install_session_login(
@@ -52,6 +61,7 @@ def create_app(
         )
         app.include_router(build_mock_federation_router(customer_signin))
     app.include_router(build_auth_router(login_event="staff_login"))
+    app.include_router(permissions.router)
 
     @app.get("/api/access")
     async def access(session: CurrentSession) -> dict[str, object]:

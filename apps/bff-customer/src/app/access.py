@@ -15,7 +15,7 @@ import os
 
 import httpx
 from app.auth import AuthContext, is_demo_mode, is_mock_mode
-from app.data import customer_repo
+from app.data import customer_repo, onboard_users
 from app.data.customer_repo import CustomerLink
 from app.db.engine import is_db_enabled
 from app.logging import get_logger
@@ -59,12 +59,16 @@ async def _email_from_userinfo(user: AuthContext) -> str | None:
 
 
 async def resolve_link(user: AuthContext) -> CustomerLink | None:
-    """The caller's customer link, claiming a pending invite on first login.
+    """The caller's customer: from their `onboard.user` and its tenant, else the older link table.
 
-    The email (from the token, else the IdP's /userinfo) is trusted only for
-    that one-time claim (Okta emails are admin-managed); every later request is
-    resolved by `sub`.
+    The person is looked up in `onboard.user` by identity-provider id, then (once, for a first
+    login before the id is recorded) by email. The email, from the token else the IdP's /userinfo,
+    is trusted only for that lookup and the one-time claim of an older `customer_users` invite
+    (Okta emails are admin-managed); every later request is resolved by id.
     """
+    link = await onboard_users.find_customer_link(idp_user_id=user.link_key)
+    if link is not None:
+        return link
     try:
         link = await customer_repo.get_link_for_sub(user.link_key)
     except customer_repo.DatabaseNotConfigured:
@@ -80,7 +84,17 @@ async def resolve_link(user: AuthContext) -> CustomerLink | None:
     if link is None:
         email = user.email or await _email_from_userinfo(user)
         if email:
-            link = await customer_repo.claim_invite(user.link_key, email)
+            link = await onboard_users.find_customer_link(email=email)
+            if link is None:
+                link = await customer_repo.claim_invite(user.link_key, email)
+        if link is None:
+            # Flags only, never the identity or email: which lookup had nothing to go on.
+            logger.info(
+                "customer_link_not_found",
+                has_idp_id=bool(user.idp_user_id),
+                has_email=bool(email),
+                issuer_configured=bool(onboard_users.idp_issuer()),
+            )
     return link
 
 

@@ -1,10 +1,16 @@
 """Internal API application package.
 
-Runtime sys.path bootstrap for `auth_core`: it is a sibling package, not an
-installed dependency (poetry `package-mode = false`). Pytest gets it from the
-`pythonpath` setting in pyproject.toml; uvicorn at `pnpm dev` needs this walk.
-In Docker the package is copied to /app/shared-py-src and surfaced via
-PYTHONPATH, so the walk no-ops there.
+Runtime sys.path bootstrap for the sibling packages this service imports. They are not installed
+dependencies (the poetry projects use `package-mode = false`), so uvicorn at `pnpm dev` and direct
+`python` entry points would not find them. Pytest gets them from `pythonpath` in pyproject.toml.
+
+- `auth_core`: the shared Okta session login (packages/python/auth-core)
+- `mckesson_db`: the shared SQLAlchemy models and engine helpers (packages/python/db-migrations)
+- `onboard_logging`: shared logging, correlation and telemetry (packages/python/logging, ADR-0005)
+
+In the Docker image the sources are copied to /app/shared-py-src, /app/db-src and
+/app/shared-logging-src and surfaced through PYTHONPATH (see apps/bff-internal/Dockerfile), so
+this walk finds nothing and does nothing.
 """
 
 from __future__ import annotations
@@ -12,10 +18,13 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+# Bounded walk up from app/ (a copied-in path such as /app/src/app/__init__.py is shallow, so
+# the search ends quickly and no-ops).
 _here = Path(__file__).resolve()
-for _parent in _here.parents[: min(6, len(_here.parents))]:
-    _candidate = _parent / "packages" / "python" / "auth-core" / "src"
-    if _candidate.is_dir():
-        if str(_candidate) not in sys.path:
-            sys.path.insert(0, str(_candidate))
-        break
+for _package in ("auth-core", "db-migrations", "logging"):
+    for _parent in _here.parents[: min(6, len(_here.parents))]:
+        _candidate = _parent / "packages" / "python" / _package / "src"
+        if _candidate.is_dir():
+            if str(_candidate) not in sys.path:
+                sys.path.insert(0, str(_candidate))
+            break

@@ -61,6 +61,8 @@ export const API_PATHS = {
   recoveryResend: "/auth/recovery/resend",
   recoveryToken: "/auth/recovery/token",
   recoveryPassword: "/auth/recovery/password",
+  // Shared sign-in page: which login (staff or customer) does this email use?
+  authRoute: "/auth/route",
 } as const;
 
 export type ApiPath = (typeof API_PATHS)[keyof typeof API_PATHS];

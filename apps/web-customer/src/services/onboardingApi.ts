@@ -95,6 +95,20 @@ export function fetchCustomer(id: string): Promise<CustomerProfile> {
   return apiFetch<CustomerProfile>(buildPath(API_PATHS.customer, { id }));
 }
 
+export interface SignInRoute {
+  audience: "staff" | "customer";
+  // Relative for customers (same origin as the sign-in page), absolute for staff.
+  login_url: string;
+}
+
+// Unauthenticated: tells the shared sign-in page which login to start for an email.
+export function routeSignIn(email: string): Promise<SignInRoute> {
+  return apiFetch<SignInRoute>(API_PATHS.authRoute, {
+    method: "POST",
+    body: JSON.stringify({ email }),
+  });
+}
+
 export function fetchMe(): Promise<MeResponse> {
   return apiFetch<MeResponse>(API_PATHS.me);
 }

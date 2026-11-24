@@ -1,8 +1,10 @@
-"""Structured logging for the API: re-exported from the shared auth_core package."""
+"""Logging entry point for the API.
 
-from __future__ import annotations
+Implementation lives in the shared `onboard-logging` package (ADR-0005); this module keeps the
+`from app.logging import get_logger` import path stable for existing call sites.
+"""
 
-from auth_core.log import (
+from onboard_logging import (
     bind_request_context,
     clear_request_context,
     configure_logging,

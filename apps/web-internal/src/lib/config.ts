@@ -1,17 +1,23 @@
 import { getEnv } from "@lasso/api-types";
+import { SIGN_IN_URL } from "./signInUrl";
+
+function urlCheckContext() {
+  const env = (import.meta as unknown as { env?: { PROD?: boolean } }).env;
+  return {
+    production: Boolean(env?.PROD),
+    staffOrigin: typeof window !== "undefined" ? window.location.origin : undefined,
+  };
+}
 
 // The customer app hosts the shared email screen (0.1), the sign-in failure
 // screen (1.10), the signed-out screen (1.9b) and the legal pages.
 function customerAppUrl(): string {
-  const env = (import.meta as unknown as { env?: { PROD?: boolean } }).env;
+  const context = urlCheckContext();
   // Required in production builds: a localhost default would send staff nowhere.
-  const raw = env?.PROD
+  const raw = context.production
     ? getEnv("VITE_CUSTOMER_APP_URL")
     : getEnv("VITE_CUSTOMER_APP_URL", "http://localhost:5173");
-  return checkCustomerAppUrl(raw, {
-    production: Boolean(env?.PROD),
-    staffOrigin: typeof window !== "undefined" ? window.location.origin : undefined,
-  });
+  return checkCustomerAppUrl(raw, context);
 }
 
 /** Validates VITE_CUSTOMER_APP_URL and returns its origin (exported for tests). */
@@ -46,7 +52,13 @@ function optionalUrl(key: string): string | undefined {
 }
 
 export const STAFF_LINKS = {
+  // The shared sign-in page: VITE_SIGNIN_URL when set, else the customer app's
+  // /login. Either way it must pass the same checks (https, not this app).
   get signIn() {
+    if (SIGN_IN_URL) {
+      checkCustomerAppUrl(SIGN_IN_URL, urlCheckContext());
+      return SIGN_IN_URL;
+    }
     return `${customerAppUrl()}/login`;
   },
   get signedOut() {

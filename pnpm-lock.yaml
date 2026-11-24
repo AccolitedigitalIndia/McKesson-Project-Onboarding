@@ -185,7 +185,9 @@ importers:
         specifier: ^4.19.0
         version: 4.21.0
 
-  services/example-service: {}
+  services/invitation-service: {}
+
+  services/user-service: {}
 
 packages:
 

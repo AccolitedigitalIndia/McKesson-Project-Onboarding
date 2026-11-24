@@ -168,3 +168,10 @@ export {
   type StaffAccess,
   type StaffAccessStatus,
 } from "./staff.js";
+
+export {
+  ErrorDetailSchema,
+  ErrorEnvelopeSchema,
+  type ErrorDetail,
+  type ErrorEnvelope,
+} from "./errors.js";

@@ -889,3 +889,19 @@ class SigninStepResponse(BaseModel):
     failed_rules: list[str] | None = None
     # LOCAL DEV ONLY (mock gateway): the link an email would have carried.
     dev_link: str | None = None
+
+
+class ErrorDetail(BaseModel):
+    """Body of the standard unhandled-error response (ADR-0005, AC2).
+
+    `reference` is the request correlation ID — quote it to support to find the matching log lines.
+    Emitted by `onboard_logging.error_envelope`; keep the two in sync.
+    """
+
+    code: str
+    message: str
+    reference: str
+
+
+class ErrorEnvelope(BaseModel):
+    error: ErrorDetail
