@@ -1,8 +1,7 @@
 import { createRoute, useNavigate } from "@tanstack/react-router";
-import { SignInLayout } from "../../components/signin/SignInLayout";
-import { SignInButton, SignInHeading, SignInIntro } from "../../components/signin/controls";
 import { SIGNED_OUT_SCREEN } from "../../content/signinCopy";
 import { Route as rootRoute } from "../__root";
+import { Button, Heading, Intro, UnauthLayout } from "../../design-system";
 
 export const Route = createRoute({
   getParentRoute: () => rootRoute,
@@ -14,14 +13,17 @@ export const Route = createRoute({
 function SignedOutScreen() {
   const navigate = useNavigate();
   return (
-    <SignInLayout>
-      <div className="flex flex-col gap-5">
-        <SignInHeading>{SIGNED_OUT_SCREEN.title}</SignInHeading>
-        <SignInIntro>{SIGNED_OUT_SCREEN.body}</SignInIntro>
-        <SignInButton onClick={() => void navigate({ to: "/login" })}>
+    <UnauthLayout>
+      {/* Figma 1:1874 */}
+      <div className="flex flex-col gap-6">
+        <div className="flex flex-col gap-2">
+          <Heading>{SIGNED_OUT_SCREEN.title}</Heading>
+          <Intro>{SIGNED_OUT_SCREEN.body}</Intro>
+        </div>
+        <Button onClick={() => void navigate({ to: "/login" })}>
           {SIGNED_OUT_SCREEN.signInAgain}
-        </SignInButton>
+        </Button>
       </div>
-    </SignInLayout>
+    </UnauthLayout>
   );
 }

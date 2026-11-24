@@ -3,14 +3,12 @@ import { useRef, useState } from "react";
 import { CREATE_PASSWORD_SCREEN, RATE_LIMITED } from "../../content/signinCopy";
 import { useStepAction } from "../../hooks/signin/useStepAction";
 import { meetsAllRules, PasswordRules } from "./PasswordRules";
-import { PasswordField, SignInAlert, SignInButton } from "./controls";
+import { Alert, Button, PasswordField } from "../../design-system";
 
 interface NewPasswordFormProps {
   labels: {
     passwordLabel: string;
-    passwordPlaceholder: string;
     confirmLabel: string;
-    confirmPlaceholder: string;
     submit: string;
   };
   submit: (password: string) => Promise<SigninStepResponse>;
@@ -18,8 +16,8 @@ interface NewPasswordFormProps {
   hideLabel: string;
 }
 
-// 2.8 Create Your Password and 3.8 Set a New Password: new + confirm, with
-// the live rule checklist. The server (identity provider) has the final say.
+// 2.8 Create Your Password (Figma 1:1066) and 3.8 Set a New Password: new +
+// confirm, then the password rules. The identity provider has the final say.
 export function NewPasswordForm({ labels, submit, showLabel, hideLabel }: NewPasswordFormProps) {
   const { run, pending, goToStep } = useStepAction();
   const fieldRef = useRef<HTMLInputElement>(null);
@@ -62,50 +60,50 @@ export function NewPasswordForm({ labels, submit, showLabel, hideLabel }: NewPas
         e.preventDefault();
         void onSubmit();
       }}
-      className="flex flex-col gap-5"
+      className="flex flex-col gap-8"
     >
-      <PasswordField
-        ref={fieldRef}
-        id="new-password"
-        label={labels.passwordLabel}
-        placeholder={labels.passwordPlaceholder}
-        autoComplete="new-password"
-        autoFocus
-        required
-        value={password}
-        onChange={(e) => {
-          setPassword(e.target.value);
-          setServerFailed([]);
-        }}
-        invalid={Boolean(error) && error !== CREATE_PASSWORD_SCREEN.mismatch}
-        aria-describedby={
-          error && error !== CREATE_PASSWORD_SCREEN.mismatch
-            ? "new-password-error password-rules"
-            : "password-rules"
-        }
-        showLabel={showLabel}
-        hideLabel={hideLabel}
-      />
-      <PasswordField
-        id="confirm-password"
-        label={labels.confirmLabel}
-        placeholder={labels.confirmPlaceholder}
-        autoComplete="new-password"
-        required
-        value={confirm}
-        onChange={(e) => setConfirm(e.target.value)}
-        invalid={error === CREATE_PASSWORD_SCREEN.mismatch}
-        aria-describedby={
-          error === CREATE_PASSWORD_SCREEN.mismatch ? "new-password-error" : undefined
-        }
-        showLabel={showLabel}
-        hideLabel={hideLabel}
-      />
+      <div className="flex flex-col gap-8">
+        <PasswordField
+          ref={fieldRef}
+          id="new-password"
+          label={labels.passwordLabel}
+          autoComplete="new-password"
+          autoFocus
+          required
+          value={password}
+          onChange={(e) => {
+            setPassword(e.target.value);
+            setServerFailed([]);
+          }}
+          invalid={Boolean(error) && error !== CREATE_PASSWORD_SCREEN.mismatch}
+          aria-describedby={
+            error && error !== CREATE_PASSWORD_SCREEN.mismatch
+              ? "new-password-error password-rules"
+              : "password-rules"
+          }
+          showLabel={showLabel}
+          hideLabel={hideLabel}
+        />
+        <PasswordField
+          id="confirm-password"
+          label={labels.confirmLabel}
+          autoComplete="new-password"
+          required
+          value={confirm}
+          onChange={(e) => setConfirm(e.target.value)}
+          invalid={error === CREATE_PASSWORD_SCREEN.mismatch}
+          aria-describedby={
+            error === CREATE_PASSWORD_SCREEN.mismatch ? "new-password-error" : undefined
+          }
+          showLabel={showLabel}
+          hideLabel={hideLabel}
+        />
+      </div>
       <PasswordRules id="password-rules" password={password} serverFailed={serverFailed} />
-      {error && <SignInAlert id="new-password-error">{error}</SignInAlert>}
-      <SignInButton type="submit" aria-disabled={pending}>
+      {error && <Alert id="new-password-error">{error}</Alert>}
+      <Button type="submit" aria-disabled={pending}>
         {labels.submit}
-      </SignInButton>
+      </Button>
     </form>
   );
 }

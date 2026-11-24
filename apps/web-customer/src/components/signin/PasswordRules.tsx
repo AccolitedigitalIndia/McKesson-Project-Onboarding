@@ -1,8 +1,9 @@
 import { PASSWORD_RULES, type PasswordRuleId } from "@lasso/api-types";
 import { CREATE_PASSWORD_SCREEN, PASSWORD_RULE_LABELS } from "../../content/signinCopy";
 
-// 2.8 / 3.8 "Password must include": ticks off as the user types. The
-// identity provider still enforces the real policy on submit.
+// 2.8 / 3.8 "Password must include" (Figma 1:1066): the rules as a bulleted
+// list. Screen readers also hear whether each rule is met as the user types.
+// The identity provider still enforces the real policy on submit.
 export function PasswordRules({
   password,
   serverFailed = [],
@@ -13,23 +14,15 @@ export function PasswordRules({
   id: string;
 }) {
   return (
-    <div id={id} className="flex flex-col gap-1.5">
-      <p className="text-slate text-xs leading-4">{CREATE_PASSWORD_SCREEN.rulesTitle}</p>
-      <ul className="flex flex-col gap-1">
+    <div id={id} className="flex flex-col gap-2">
+      <p className="text-navy-100 type-label-m">{CREATE_PASSWORD_SCREEN.rulesTitle}</p>
+      <ul className="flex flex-col gap-0.5">
         {PASSWORD_RULES.map((rule) => {
           const met = rule.test(password) && !serverFailed.includes(rule.id);
           return (
-            <li key={rule.id} className="flex items-center gap-2 text-sm">
-              <span
-                aria-hidden="true"
-                className={[
-                  "flex size-4 items-center justify-center rounded-full text-[10px] font-bold",
-                  met ? "bg-success text-white" : "border-border border bg-white",
-                ].join(" ")}
-              >
-                {met ? "✓" : ""}
-              </span>
-              <span className={met ? "text-slate" : "text-slate-80"}>
+            <li key={rule.id} className="text-navy-80 type-body-m flex items-center gap-1">
+              <span aria-hidden="true" className="bg-navy-100 size-1 shrink-0 rounded-full" />
+              <span>
                 {PASSWORD_RULE_LABELS[rule.id as PasswordRuleId]}
                 <span className="sr-only">
                   {", "}

@@ -1,10 +1,10 @@
 import { createRoute, redirect, useNavigate } from "@tanstack/react-router";
 import { AppCard, AppPageShell } from "../components/app/AppPageShell";
-import { SignInButton } from "../components/signin/controls";
 import { HOME_SCREEN } from "../content/signinCopy";
 import { useCurrentUser } from "../hooks/useCurrentUser";
 import { loadMe } from "../lib/me";
 import { Route as rootRoute } from "./__root";
+import { Button } from "../design-system";
 
 const HONORIFIC = /^(dr|mr|mrs|ms|mx|prof)\.?$/i;
 
@@ -37,11 +37,11 @@ function HomeScreen() {
           {HOME_SCREEN.title(firstName(user?.name))}
         </h1>
         <p className="text-slate-80 text-sm leading-6">{HOME_SCREEN.body(customerName)}</p>
-        <SignInButton
+        <Button
           onClick={() => void navigate({ to: "/onboarding/welcome", search: { customerId } })}
         >
           {HOME_SCREEN.continue}
-        </SignInButton>
+        </Button>
         {/* "Start over from the invitation" arrives with the invitation flows. */}
       </AppCard>
     </AppPageShell>

@@ -1,22 +1,24 @@
 import { SigninIdentifyRequestSchema, WEB_ENV } from "@lasso/api-types";
 import { useForm } from "@tanstack/react-form";
-import { createRoute, Link, redirect, useNavigate } from "@tanstack/react-router";
+import { createRoute, redirect, useNavigate } from "@tanstack/react-router";
 import { useState, type ReactNode } from "react";
-import { SignInLayout, SignInLegalLine } from "../components/signin/SignInLayout";
-import { OptionalLink } from "../components/signin/OptionalLink";
-import {
-  SignInAlert,
-  SignInButton,
-  SignInField,
-  SignInHeading,
-  SignInIntro,
-} from "../components/signin/controls";
 import { EMAIL_SCREEN, NOT_FOUND_SCREEN, RATE_LIMITED } from "../content/signinCopy";
 import { useGoToStep, useIdentify } from "../hooks/signin/useSignin";
 import { authProvider } from "../lib/auth";
 import { SIGNIN_LINKS } from "../lib/signinLinks";
 import { ApiError } from "../services/onboardingApi";
 import { Route as rootRoute } from "./__root";
+import {
+  Alert,
+  Button,
+  Divider,
+  Heading,
+  Intro,
+  LegalLine,
+  TextField,
+  TextLink,
+  UnauthLayout,
+} from "../design-system";
 
 export const Route = createRoute({
   getParentRoute: () => rootRoute,
@@ -67,9 +69,9 @@ function EmailScreen() {
   });
 
   return (
-    <SignInLayout>
-      {/* Spacing and order from 431:2128. */}
-      <div className="flex flex-col gap-8">
+    <UnauthLayout footer="notice" glow={false}>
+      {/* Order and spacing from Figma 1:2059 (0.1) and 1:1689 (0.2). */}
+      <div className="flex flex-col gap-6">
         <form
           noValidate
           onSubmit={(e) => {
@@ -80,8 +82,8 @@ function EmailScreen() {
           className="flex flex-col gap-6"
         >
           <div className="flex flex-col gap-2">
-            <SignInHeading>{notFound ? NOT_FOUND_SCREEN.title : EMAIL_SCREEN.title}</SignInHeading>
-            <SignInIntro>{notFound ? NOT_FOUND_SCREEN.intro : EMAIL_SCREEN.intro}</SignInIntro>
+            <Heading>{notFound ? NOT_FOUND_SCREEN.title : EMAIL_SCREEN.title}</Heading>
+            {notFound && <Intro>{NOT_FOUND_SCREEN.intro}</Intro>}
           </div>
 
           <div className="flex flex-col gap-8">
@@ -103,7 +105,7 @@ function EmailScreen() {
                     : undefined;
                 return (
                   <div className="flex flex-col gap-4">
-                    <SignInField
+                    <TextField
                       id="email"
                       label={EMAIL_SCREEN.emailLabel}
                       type="email"
@@ -117,58 +119,52 @@ function EmailScreen() {
                       }}
                       onBlur={field.handleBlur}
                       errorText={errorText}
+                      errorPlacement="overlay"
                       aria-describedby={rateLimited ? "email-rate-limited" : undefined}
                     />
-                    {rateLimited && (
-                      <SignInAlert id="email-rate-limited">{RATE_LIMITED}</SignInAlert>
-                    )}
+                    {rateLimited && <Alert id="email-rate-limited">{RATE_LIMITED}</Alert>}
                   </div>
                 );
               }}
             </form.Field>
 
-            <div className="flex flex-col gap-4">
+            <div className="flex flex-col gap-2.5">
               <form.Subscribe selector={(s) => s.isSubmitting}>
                 {(isSubmitting) => (
-                  <SignInButton type="submit" aria-disabled={isSubmitting}>
+                  <Button type="submit" aria-disabled={isSubmitting}>
                     {isSubmitting
                       ? EMAIL_SCREEN.submitting
                       : notFound
                         ? NOT_FOUND_SCREEN.submit
                         : EMAIL_SCREEN.submit}
-                  </SignInButton>
+                  </Button>
                 )}
               </form.Subscribe>
-              <p className="text-sm leading-6">
-                <Link
-                  to="/login/forgot-email"
-                  className="text-primary hover:text-primary-hover focus-visible:ring-primary inline-flex items-center gap-1 rounded-sm font-medium focus-visible:outline-none focus-visible:ring-2"
-                >
+              <p className="flex justify-center">
+                <TextLink variant="action" to="/login/forgot-email">
                   {EMAIL_SCREEN.forgotEmail}
-                  <img
-                    src="/images/icon-right-arrow.svg"
-                    alt=""
-                    aria-hidden="true"
-                    width={16}
-                    height={16}
-                    className="size-4 shrink-0"
-                  />
-                </Link>
+                </TextLink>
               </p>
             </div>
           </div>
         </form>
 
-        <SignInLegalLine />
+        <Divider />
 
-        <p className="flex max-w-[352px] flex-wrap items-center justify-between gap-x-4 text-sm leading-6">
-          <span className="text-slate font-medium">{EMAIL_SCREEN.otherInquiries}</span>
-          <OptionalLink href={SIGNIN_LINKS.itSupport} arrow>
-            {EMAIL_SCREEN.itSupport}
-          </OptionalLink>
-        </p>
+        <div className="text-navy-80 type-body-m flex flex-col gap-[5px]">
+          <p className="font-bold">{EMAIL_SCREEN.helpTitle}</p>
+          <p>{EMAIL_SCREEN.helpCustomers}</p>
+          <p>
+            {EMAIL_SCREEN.helpStaffPrefix}
+            <TextLink variant="inline" href={SIGNIN_LINKS.itSupport}>
+              {EMAIL_SCREEN.itSupport}
+            </TextLink>
+          </p>
+        </div>
+
+        <LegalLine />
       </div>
-    </SignInLayout>
+    </UnauthLayout>
   );
 }
 

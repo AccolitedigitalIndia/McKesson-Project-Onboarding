@@ -11,7 +11,7 @@ import { useEffect } from "react";
 import { authProvider } from "./auth";
 import { SessionTimeoutWarning } from "./components/app/SessionTimeoutWarning";
 import { StaffCard, StaffPageShell } from "./components/app/StaffPageShell";
-import { Button, ButtonLink, Spinner, TextButton, TextLink } from "./components/app/ui";
+import { Button, ButtonLink, TextButton, TextLink, WorkspaceLoading } from "./components/app/ui";
 import { DashboardHero } from "./components/DashboardHero";
 import { InternalTopNav } from "./components/InternalTopNav";
 import {
@@ -88,16 +88,7 @@ const rootRoute = createRootRoute({
 
 // 1.4 Role Resolution: shown while /api/access decides which screen applies.
 function RoleResolutionScreen() {
-  return (
-    <StaffPageShell>
-      <StaffCard title={ROLE_RESOLUTION.title}>
-        <Spinner />
-        <p role="status" className="text-slate-80 text-sm leading-6">
-          {ROLE_RESOLUTION.body}
-        </p>
-      </StaffCard>
-    </StaffPageShell>
-  );
+  return <WorkspaceLoading title={ROLE_RESOLUTION.title} body={ROLE_RESOLUTION.body} />;
 }
 
 // 1.5 Command Center landing (ported from web-customer /internal/dashboard).

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { SESSION_WARNING } from "../../content/signinCopy";
-import { SignInButton, TextButton } from "../signin/controls";
+import { Button, TextButton } from "../../design-system";
 
 interface Props {
   secondsLeft: number;
@@ -94,9 +94,9 @@ export function SessionTimeoutWarning({ secondsLeft, onStay, onSignOut }: Props)
             {SESSION_WARNING.failed}
           </p>
         )}
-        <SignInButton ref={stayRef} onClick={() => void stay()}>
+        <Button ref={stayRef} onClick={() => void stay()}>
           {SESSION_WARNING.stay}
-        </SignInButton>
+        </Button>
         <TextButton onClick={onSignOut}>{SESSION_WARNING.signOut}</TextButton>
       </div>
     </dialog>

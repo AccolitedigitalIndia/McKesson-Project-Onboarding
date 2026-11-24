@@ -1,21 +1,8 @@
 import { createRoute, Link, redirect, useNavigate } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
-import { Spinner } from "../components/app/Spinner";
 import { CodeStep } from "../components/signin/CodeStep";
 import { DevLinkNote } from "../components/signin/DevLinkNote";
 import { NewPasswordForm } from "../components/signin/NewPasswordForm";
-import { OptionalLink } from "../components/signin/OptionalLink";
-import { SignInLayout } from "../components/signin/SignInLayout";
-import {
-  SignInAlert,
-  SignInButton,
-  SignInButtonLink,
-  SignInField,
-  SignInHeading,
-  SignInIntro,
-  SignInStatus,
-  TextButton,
-} from "../components/signin/controls";
 import {
   ACCOUNT_READY_SCREEN,
   CHOOSE_METHOD_SCREEN,
@@ -53,6 +40,19 @@ import {
   postRequestInvitation,
 } from "../services/signinApi";
 import { Route as rootRoute } from "./__root";
+import {
+  Alert,
+  Button,
+  ButtonLink,
+  Heading,
+  Intro,
+  ProgressRing,
+  StatusMessage,
+  TextButton,
+  TextField,
+  TextLink,
+  UnauthLayout,
+} from "../design-system";
 
 // ---------------------------------------------------------------------------
 // Entry: /activate?token=... (the invitation email's "Begin onboarding" link)
@@ -99,12 +99,12 @@ function ActivateEntry() {
   }, [token, run, goToStep, navigate]);
 
   return (
-    <SignInLayout>
+    <UnauthLayout>
       <p role="status" className="text-slate flex items-center gap-3 text-sm">
-        <Spinner size={24} />
+        <ProgressRing size={24} />
         {VERIFY_EMAIL_SCREEN.submitting}
       </p>
-    </SignInLayout>
+    </UnauthLayout>
   );
 }
 
@@ -123,7 +123,6 @@ export const VerifyRoute = createRoute({
       submitLabel={VERIFY_EMAIL_SCREEN.submit}
       submit={postActivationVerify}
       resend={postActivationResend}
-      showLegalLine
     />
   ),
 });
@@ -156,10 +155,10 @@ function ChooseMethodScreen() {
     if (outcome?.kind === "result") await goToStep(outcome.result);
   }
 
-  if (!ready) return <SignInLayout>{null}</SignInLayout>;
+  if (!ready) return <UnauthLayout>{null}</UnauthLayout>;
 
   return (
-    <SignInLayout showLegalLine>
+    <UnauthLayout showLegalLine>
       <form
         noValidate
         onSubmit={(e) => {
@@ -168,8 +167,8 @@ function ChooseMethodScreen() {
         }}
         className="flex flex-col gap-5"
       >
-        <SignInHeading>{CHOOSE_METHOD_SCREEN.title}</SignInHeading>
-        <SignInIntro>{CHOOSE_METHOD_SCREEN.body(customerName)}</SignInIntro>
+        <Heading>{CHOOSE_METHOD_SCREEN.title}</Heading>
+        <Intro>{CHOOSE_METHOD_SCREEN.body(customerName)}</Intro>
         <fieldset className="flex flex-col gap-3">
           <legend className="text-slate mb-2 text-xs leading-4">
             {CHOOSE_METHOD_SCREEN.legend}
@@ -193,7 +192,7 @@ function ChooseMethodScreen() {
             extraDescribedBy={passkeyUnavailable ? "passkey-unavailable" : undefined}
           />
           {passkeyUnavailable && (
-            <SignInAlert id="passkey-unavailable">{CHOOSE_METHOD_SCREEN.unavailable}</SignInAlert>
+            <Alert id="passkey-unavailable">{CHOOSE_METHOD_SCREEN.unavailable}</Alert>
           )}
           <MethodOption
             value="password"
@@ -203,22 +202,22 @@ function ChooseMethodScreen() {
             body={CHOOSE_METHOD_SCREEN.passwordBody}
           />
         </fieldset>
-        {error && <SignInAlert>{error}</SignInAlert>}
-        <SignInButton type="submit" aria-disabled={pending}>
+        {error && <Alert>{error}</Alert>}
+        <Button type="submit" aria-disabled={pending}>
           {passkeyUnavailable
             ? CHOOSE_METHOD_SCREEN.continueWithPassword
             : CHOOSE_METHOD_SCREEN.continue}
-        </SignInButton>
+        </Button>
         {passkeyUnavailable && (
           <p className="text-slate flex flex-wrap items-center gap-x-1.5 text-sm leading-6">
             <span>{CHOOSE_METHOD_SCREEN.helpPrefix}</span>
-            <OptionalLink href={SIGNIN_LINKS.contactRepresentative} arrow>
+            <TextLink variant="action" href={SIGNIN_LINKS.contactRepresentative}>
               {CHOOSE_METHOD_SCREEN.contactSpecialist}
-            </OptionalLink>
+            </TextLink>
           </p>
         )}
       </form>
-    </SignInLayout>
+    </UnauthLayout>
   );
 }
 
@@ -358,25 +357,23 @@ function CreatePasskeyScreen() {
     if (outcome?.kind === "result") await goToStep(outcome.result);
   }
 
-  if (!ready) return <SignInLayout>{null}</SignInLayout>;
+  if (!ready) return <UnauthLayout>{null}</UnauthLayout>;
 
   return (
-    <SignInLayout>
+    <UnauthLayout>
       <div className="flex flex-col gap-5">
-        <SignInHeading>{CREATE_PASSKEY_SCREEN.title}</SignInHeading>
-        <SignInIntro>{CREATE_PASSKEY_SCREEN.body}</SignInIntro>
+        <Heading>{CREATE_PASSKEY_SCREEN.title}</Heading>
+        <Intro>{CREATE_PASSKEY_SCREEN.body}</Intro>
         {waiting && (
           <p role="status" className="text-text-legal flex items-center gap-3 text-sm">
-            <Spinner size={28} />
+            <ProgressRing size={28} />
             {CREATE_PASSKEY_SCREEN.waiting}
           </p>
         )}
         {cancelled && (
           <>
-            <SignInAlert>{CREATE_PASSKEY_SCREEN.cancelled}</SignInAlert>
-            <SignInButton onClick={() => void create()}>
-              {CREATE_PASSKEY_SCREEN.tryAgain}
-            </SignInButton>
+            <Alert>{CREATE_PASSKEY_SCREEN.cancelled}</Alert>
+            <Button onClick={() => void create()}>{CREATE_PASSKEY_SCREEN.tryAgain}</Button>
           </>
         )}
         <p className="text-sm leading-6">
@@ -385,7 +382,7 @@ function CreatePasskeyScreen() {
           </TextButton>
         </p>
       </div>
-    </SignInLayout>
+    </UnauthLayout>
   );
 }
 
@@ -401,12 +398,15 @@ export const PasswordRoute = createRoute({
 
 function CreatePasswordScreen() {
   const { ready, customerName } = useRequireStep("create_password");
-  if (!ready) return <SignInLayout>{null}</SignInLayout>;
+  if (!ready) return <UnauthLayout>{null}</UnauthLayout>;
   return (
-    <SignInLayout>
-      <div className="flex flex-col gap-5">
-        <SignInHeading>{CREATE_PASSWORD_SCREEN.title}</SignInHeading>
-        <SignInIntro>{CREATE_PASSWORD_SCREEN.body(customerName)}</SignInIntro>
+    // Figma 1:1066 (no glow on this screen).
+    <UnauthLayout glow={false}>
+      <div className="flex flex-col gap-6">
+        <div className="flex flex-col gap-2">
+          <Heading>{CREATE_PASSWORD_SCREEN.title}</Heading>
+          <Intro>{CREATE_PASSWORD_SCREEN.body(customerName)}</Intro>
+        </div>
         <NewPasswordForm
           labels={CREATE_PASSWORD_SCREEN}
           submit={postActivationPassword}
@@ -414,7 +414,7 @@ function CreatePasswordScreen() {
           hideLabel={PASSWORD_SCREEN.hide}
         />
       </div>
-    </SignInLayout>
+    </UnauthLayout>
   );
 }
 
@@ -447,20 +447,20 @@ function AccountReadyScreen() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   return (
-    <SignInLayout>
+    <UnauthLayout>
       <div className="flex flex-col gap-5">
-        <SignInHeading>{ACCOUNT_READY_SCREEN.title}</SignInHeading>
-        <SignInIntro>{ACCOUNT_READY_SCREEN.body}</SignInIntro>
-        <SignInButton
+        <Heading>{ACCOUNT_READY_SCREEN.title}</Heading>
+        <Intro>{ACCOUNT_READY_SCREEN.body}</Intro>
+        <Button
           onClick={() => {
             queryClient.clear();
             void navigate({ to: "/" });
           }}
         >
           {ACCOUNT_READY_SCREEN.continue}
-        </SignInButton>
+        </Button>
       </div>
-    </SignInLayout>
+    </UnauthLayout>
   );
 }
 
@@ -491,7 +491,7 @@ function ExpiredInvitationScreen() {
   }
 
   return (
-    <SignInLayout>
+    <UnauthLayout>
       <form
         noValidate
         onSubmit={(e) => {
@@ -500,16 +500,16 @@ function ExpiredInvitationScreen() {
         }}
         className="flex flex-col gap-5"
       >
-        <SignInHeading>{EXPIRED_INVITATION_SCREEN.title}</SignInHeading>
-        <SignInIntro>{EXPIRED_INVITATION_SCREEN.body}</SignInIntro>
+        <Heading>{EXPIRED_INVITATION_SCREEN.title}</Heading>
+        <Intro>{EXPIRED_INVITATION_SCREEN.body}</Intro>
         {sent ? (
           <>
-            <SignInStatus>{INVITATION_SENT}</SignInStatus>
+            <StatusMessage>{INVITATION_SENT}</StatusMessage>
             <DevLinkNote href={sent.devLink} />
           </>
         ) : (
           <>
-            <SignInField
+            <TextField
               id="invite-email"
               label={EXPIRED_INVITATION_SCREEN.emailLabel}
               type="email"
@@ -519,14 +519,14 @@ function ExpiredInvitationScreen() {
               onChange={(e) => setEmail(e.target.value)}
               errorText={error === EMAIL_SCREEN.invalidEmail ? error : undefined}
             />
-            {error && error !== EMAIL_SCREEN.invalidEmail && <SignInAlert>{error}</SignInAlert>}
-            <SignInButton type="submit" aria-disabled={pending}>
+            {error && error !== EMAIL_SCREEN.invalidEmail && <Alert>{error}</Alert>}
+            <Button type="submit" aria-disabled={pending}>
               {EXPIRED_INVITATION_SCREEN.submit}
-            </SignInButton>
+            </Button>
           </>
         )}
       </form>
-    </SignInLayout>
+    </UnauthLayout>
   );
 }
 
@@ -545,13 +545,13 @@ function ExistingAccountScreen() {
     if (!masked) void navigate({ to: "/login", replace: true });
   }, [masked, navigate]);
   return (
-    <SignInLayout showLegalLine>
+    <UnauthLayout showLegalLine>
       <div className="flex flex-col gap-5">
-        <SignInHeading>{EXISTING_ACCOUNT_SCREEN.title}</SignInHeading>
-        <SignInIntro>{EXISTING_ACCOUNT_SCREEN.body(masked)}</SignInIntro>
-        <SignInButton onClick={() => void navigate({ to: "/login" })}>
+        <Heading>{EXISTING_ACCOUNT_SCREEN.title}</Heading>
+        <Intro>{EXISTING_ACCOUNT_SCREEN.body(masked)}</Intro>
+        <Button onClick={() => void navigate({ to: "/login" })}>
           {EXISTING_ACCOUNT_SCREEN.signIn}
-        </SignInButton>
+        </Button>
         <p className="text-sm leading-6">
           <Link
             to="/login"
@@ -562,12 +562,12 @@ function ExistingAccountScreen() {
         </p>
         <p className="text-slate flex flex-wrap items-center gap-x-1.5 text-sm leading-6">
           <span>{EXISTING_ACCOUNT_SCREEN.helpPrefix}</span>
-          <OptionalLink href={SIGNIN_LINKS.contactRepresentative} arrow>
+          <TextLink variant="action" href={SIGNIN_LINKS.contactRepresentative}>
             {EXISTING_ACCOUNT_SCREEN.contactSpecialist}
-          </OptionalLink>
+          </TextLink>
         </p>
       </div>
-    </SignInLayout>
+    </UnauthLayout>
   );
 }
 
@@ -593,29 +593,29 @@ function VerificationLockedScreen() {
     await goToStep(outcome.result);
   }
 
-  if (!ready && !sent) return <SignInLayout>{null}</SignInLayout>;
+  if (!ready && !sent) return <UnauthLayout>{null}</UnauthLayout>;
 
   return (
-    <SignInLayout>
+    <UnauthLayout>
       <div className="flex flex-col gap-5">
-        <SignInHeading>{VERIFICATION_LOCKED_SCREEN.title}</SignInHeading>
-        <SignInIntro>{VERIFICATION_LOCKED_SCREEN.body}</SignInIntro>
+        <Heading>{VERIFICATION_LOCKED_SCREEN.title}</Heading>
+        <Intro>{VERIFICATION_LOCKED_SCREEN.body}</Intro>
         {sent ? (
           <>
-            <SignInStatus>{INVITATION_SENT}</SignInStatus>
+            <StatusMessage>{INVITATION_SENT}</StatusMessage>
             <DevLinkNote href={sent.devLink} />
           </>
         ) : (
-          <SignInButton onClick={() => void requestNew()} aria-disabled={pending}>
+          <Button onClick={() => void requestNew()} aria-disabled={pending}>
             {VERIFICATION_LOCKED_SCREEN.requestNew}
-          </SignInButton>
+          </Button>
         )}
-        {error && <SignInAlert>{error}</SignInAlert>}
-        <SignInButtonLink href={SIGNIN_LINKS.support}>
+        {error && <Alert>{error}</Alert>}
+        <ButtonLink href={SIGNIN_LINKS.support}>
           {VERIFICATION_LOCKED_SCREEN.contactSupport}
-        </SignInButtonLink>
+        </ButtonLink>
       </div>
-    </SignInLayout>
+    </UnauthLayout>
   );
 }
 

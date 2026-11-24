@@ -2,12 +2,10 @@ import { getEnv, type SigninStepResponse } from "@lasso/api-types";
 import { useQueryClient } from "@tanstack/react-query";
 import { createRoute, useNavigate } from "@tanstack/react-router";
 import { useEffect } from "react";
-import { Spinner } from "../../components/app/Spinner";
-import { SignInLayout } from "../../components/signin/SignInLayout";
-import { SignInHeading, SignInIntro } from "../../components/signin/controls";
 import { STAFF_REDIRECT_SCREEN } from "../../content/signinCopy";
 import { SIGNIN_STATE_KEY } from "../../hooks/signin/useSignin";
 import { Route as rootRoute } from "../__root";
+import { Heading, Intro, ProgressRing, UnauthLayout } from "../../design-system";
 
 // Short pause so the screen is readable before the browser leaves.
 const HANDOFF_DELAY_MS = 800;
@@ -66,15 +64,18 @@ function StaffRedirectScreen() {
   }, [target, navigate, queryClient]);
 
   return (
-    <SignInLayout>
-      <div className="flex flex-col gap-5">
-        <SignInHeading>{STAFF_REDIRECT_SCREEN.title}</SignInHeading>
-        <SignInIntro>{STAFF_REDIRECT_SCREEN.body}</SignInIntro>
-        <p role="status" className="text-text-legal flex items-center gap-3.5 text-sm">
-          <Spinner size={28} />
+    <UnauthLayout>
+      {/* Figma 1:1650 */}
+      <div className="flex flex-col gap-8">
+        <div className="flex flex-col gap-2">
+          <Heading>{STAFF_REDIRECT_SCREEN.title}</Heading>
+          <Intro>{STAFF_REDIRECT_SCREEN.body}</Intro>
+        </div>
+        <p role="status" className="text-navy-80 type-body-m flex items-center gap-5">
+          <ProgressRing size={48} />
           {STAFF_REDIRECT_SCREEN.waiting}
         </p>
       </div>
-    </SignInLayout>
+    </UnauthLayout>
   );
 }

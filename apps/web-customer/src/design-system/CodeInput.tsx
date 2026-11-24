@@ -15,8 +15,10 @@ interface CodeInputProps {
 
 const LENGTH = 6;
 
-// 3.4: six single-digit boxes. Typing moves forward, Backspace moves back,
-// and pasting (or the OS one-time-code autofill) fills every box at once.
+// Six single-digit boxes (Figma 1:943: 56x72, 12px apart, outlined like
+// "Forms / Inline Fields"; red outline in the error state, 1:982). Typing
+// moves forward, Backspace moves back, and pasting (or the OS one-time-code
+// autofill) fills every box at once.
 export function CodeInput({
   value,
   onChange,
@@ -81,7 +83,7 @@ export function CodeInput({
   return (
     <fieldset aria-describedby={describedBy} aria-busy={busy || undefined}>
       <legend className="sr-only">{label}</legend>
-      <div className="flex justify-between gap-2">
+      <div className="flex justify-between gap-2 sm:gap-3">
         {digits.map((digit, i) => (
           <input
             key={i}
@@ -102,8 +104,11 @@ export function CodeInput({
             aria-label={digitLabel(i + 1)}
             aria-invalid={invalid || undefined}
             className={[
-              "bg-signin-input text-slate focus:ring-primary h-14 w-12 rounded-lg text-center text-[22px] leading-8 outline-none focus:ring-2",
-              invalid ? "ring-error ring-2" : "",
+              "rounded-input text-navy-80 type-h4 h-[72px] w-full min-w-0 max-w-14 bg-white text-center outline-none",
+              // A 2px focus border would shift the digit, so focus adds an inset ring instead.
+              invalid
+                ? "border-error-red border"
+                : "border-gray-80 focus:border-primary focus:ring-primary border focus:ring-1 focus:ring-inset",
             ].join(" ")}
           />
         ))}

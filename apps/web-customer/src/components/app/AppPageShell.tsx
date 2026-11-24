@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { APP_SHELL, BRAND, LEGAL } from "../../content/signinCopy";
 import { LEGAL_LINKS, SIGNIN_LINKS } from "../../lib/signinLinks";
-import { SignInLink } from "../signin/SignInLink";
+import { TextLink } from "../../design-system";
 
 // Shell for the screens right after sign-in (wireframes 0.5, 3.13): logo and
 // "OnBoard" on the left, help on the right, legal links in the footer. Visual
@@ -23,7 +23,7 @@ export function AppPageShell({ children }: { children: ReactNode }) {
         </div>
         <p className="flex items-center gap-2 text-sm">
           <span>{APP_SHELL.needHelp}</span>
-          <SignInLink href={SIGNIN_LINKS.contactMcKesson}>{APP_SHELL.contactMcKesson}</SignInLink>
+          <TextLink href={SIGNIN_LINKS.contactMcKesson}>{APP_SHELL.contactMcKesson}</TextLink>
         </p>
       </header>
       <main className="flex flex-1 items-center justify-center px-4 py-16">{children}</main>
@@ -32,16 +32,16 @@ export function AppPageShell({ children }: { children: ReactNode }) {
         <nav aria-label="Legal">
           <ul className="flex flex-wrap gap-x-6 gap-y-1">
             <li>
-              <SignInLink href={LEGAL_LINKS.privacyNotice}>{LEGAL.privacyNotice}</SignInLink>
+              <TextLink href={LEGAL_LINKS.privacyNotice}>{LEGAL.privacyNotice}</TextLink>
             </li>
             <li>
-              <SignInLink href={LEGAL_LINKS.termsOfUse}>{LEGAL.termsOfUse}</SignInLink>
+              <TextLink href={LEGAL_LINKS.termsOfUse}>{LEGAL.termsOfUse}</TextLink>
             </li>
             <li>
-              <SignInLink href={LEGAL_LINKS.doNotSell}>{LEGAL.doNotSell}</SignInLink>
+              <TextLink href={LEGAL_LINKS.doNotSell}>{LEGAL.doNotSell}</TextLink>
             </li>
             <li>
-              <SignInLink href={SIGNIN_LINKS.contactMcKesson}>{APP_SHELL.contactUs}</SignInLink>
+              <TextLink href={SIGNIN_LINKS.contactMcKesson}>{APP_SHELL.contactUs}</TextLink>
             </li>
           </ul>
         </nav>

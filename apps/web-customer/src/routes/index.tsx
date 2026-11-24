@@ -2,8 +2,7 @@ import { createRoute, Link, redirect } from "@tanstack/react-router";
 import { loadMe } from "../lib/me";
 import { Route as rootRoute } from "./__root";
 import { AppShell } from "../components/layout/AppShell";
-import { AppCard, AppPageShell } from "../components/app/AppPageShell";
-import { Spinner } from "../components/app/Spinner";
+import { WorkspaceLoading } from "../design-system";
 import { ROUTING_SCREEN } from "../content/signinCopy";
 import { SectionCard, SectionCardHeader } from "../components/common";
 import { useCustomers } from "../hooks/onboarding/useCustomers";
@@ -28,18 +27,9 @@ export const Route = createRoute({
   component: LandingPage,
 });
 
+// 0.5: the workspace-loading pattern (Figma 1:2102).
 function RoutingScreen() {
-  return (
-    <AppPageShell>
-      <AppCard>
-        <Spinner />
-        <h1 className="text-2xl font-medium leading-8">{ROUTING_SCREEN.title}</h1>
-        <p role="status" className="text-slate-80 text-sm leading-6">
-          {ROUTING_SCREEN.body}
-        </p>
-      </AppCard>
-    </AppPageShell>
-  );
+  return <WorkspaceLoading title={ROUTING_SCREEN.title} body={ROUTING_SCREEN.body} />;
 }
 
 function LandingPage() {

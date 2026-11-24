@@ -1,14 +1,8 @@
 import { createRoute, useNavigate } from "@tanstack/react-router";
-import { SignInLayout } from "../../components/signin/SignInLayout";
-import {
-  SignInButton,
-  SignInButtonLink,
-  SignInHeading,
-  SignInIntro,
-} from "../../components/signin/controls";
 import { LOCKED_SCREEN } from "../../content/signinCopy";
 import { SIGNIN_LINKS } from "../../lib/signinLinks";
 import { Route as rootRoute } from "../__root";
+import { Button, ButtonLink, Heading, Intro, UnauthLayout } from "../../design-system";
 
 export const Route = createRoute({
   getParentRoute: () => rootRoute,
@@ -22,15 +16,15 @@ function LockedScreen() {
   const support = SIGNIN_LINKS.support;
   const navigate = useNavigate();
   return (
-    <SignInLayout>
+    <UnauthLayout>
       <div className="flex flex-col gap-5">
-        <SignInHeading>{LOCKED_SCREEN.title}</SignInHeading>
-        <SignInIntro>{LOCKED_SCREEN.body}</SignInIntro>
-        <SignInButton onClick={() => void navigate({ to: "/forgot-password" })}>
+        <Heading>{LOCKED_SCREEN.title}</Heading>
+        <Intro>{LOCKED_SCREEN.body}</Intro>
+        <Button onClick={() => void navigate({ to: "/forgot-password" })}>
           {LOCKED_SCREEN.resetPassword}
-        </SignInButton>
-        <SignInButtonLink href={support}>{LOCKED_SCREEN.contactSupport}</SignInButtonLink>
+        </Button>
+        <ButtonLink href={support}>{LOCKED_SCREEN.contactSupport}</ButtonLink>
       </div>
-    </SignInLayout>
+    </UnauthLayout>
   );
 }

@@ -3,16 +3,8 @@ import { useState } from "react";
 import { CODE_SCREEN, RATE_LIMITED } from "../../content/signinCopy";
 import { useRequireStep } from "../../hooks/signin/useRequireStep";
 import { useStepAction } from "../../hooks/signin/useStepAction";
-import { CodeInput } from "./CodeInput";
-import { SignInLayout } from "./SignInLayout";
-import {
-  SignInAlert,
-  SignInButton,
-  SignInHeading,
-  SignInIntro,
-  SignInStatus,
-  TextButton,
-} from "./controls";
+import { UnauthLayout } from "../../design-system";
+import { CodeForm, type CodeError } from "./CodeForm";
 
 interface CodeStepProps {
   step: SigninStep;
@@ -39,7 +31,7 @@ export function CodeStep({
   const { ready, maskedEmail } = useRequireStep(step);
   const { run, pending, goToStep } = useStepAction();
   const [code, setCode] = useState("");
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<CodeError | null>(null);
   const [status, setStatus] = useState<string | null>(null);
   const [focusToken, setFocusToken] = useState(0);
   const refocus = () => setFocusToken((n) => n + 1);
@@ -47,7 +39,7 @@ export function CodeStep({
   async function onSubmit() {
     setStatus(null);
     if (code.length !== 6) {
-      setError(CODE_SCREEN.incomplete);
+      setError({ text: CODE_SCREEN.incomplete });
       refocus();
       return;
     }
@@ -56,14 +48,17 @@ export function CodeStep({
     if (outcome === null) return; // another submit is already in flight
     setCode("");
     if (outcome?.kind === "rate_limited") {
-      setError(RATE_LIMITED);
+      setError({ text: RATE_LIMITED });
       refocus();
       return;
     }
     if (outcome?.kind !== "result") return;
     const r = outcome.result;
     if (r.step === step && r.error === "invalid_code") {
-      setError(CODE_SCREEN.wrongCode(r.attempt ?? 1, r.maxAttempts ?? 3));
+      setError({
+        title: CODE_SCREEN.wrongCodeTitle,
+        text: CODE_SCREEN.wrongCode(r.attempt ?? 1, r.maxAttempts ?? 3),
+      });
       refocus();
       return;
     }
@@ -74,7 +69,7 @@ export function CodeStep({
     setError(null);
     setStatus(null);
     const outcome = await run(resend);
-    if (outcome?.kind === "rate_limited") return setError(RATE_LIMITED);
+    if (outcome?.kind === "rate_limited") return setError({ text: RATE_LIMITED });
     if (outcome?.kind !== "result") return;
     const r = outcome.result;
     if (r.step !== step) return void goToStep(r);
@@ -86,45 +81,27 @@ export function CodeStep({
     refocus();
   }
 
-  if (!ready) return <SignInLayout>{null}</SignInLayout>;
+  if (!ready) return <UnauthLayout>{null}</UnauthLayout>;
 
   return (
-    <SignInLayout showLegalLine={showLegalLine}>
-      <form
-        noValidate
-        onSubmit={(e) => {
-          e.preventDefault();
-          void onSubmit();
+    <UnauthLayout showLegalLine={showLegalLine}>
+      <CodeForm
+        title={title}
+        intro={intro(maskedEmail)}
+        code={code}
+        onCodeChange={(v) => {
+          setCode(v);
+          if (error) setError(null);
         }}
-        className="flex flex-col gap-5"
-      >
-        <SignInHeading>{title}</SignInHeading>
-        <SignInIntro>{intro(maskedEmail)}</SignInIntro>
-        <CodeInput
-          value={code}
-          onChange={(v) => {
-            setCode(v);
-            if (error) setError(null);
-          }}
-          label={CODE_SCREEN.codeLabel}
-          digitLabel={CODE_SCREEN.digitLabel}
-          invalid={Boolean(error)}
-          describedBy={error ? "code-error" : undefined}
-          busy={pending}
-          focusToken={focusToken}
-        />
-        {error && <SignInAlert id="code-error">{error}</SignInAlert>}
-        <p className="text-slate flex flex-wrap items-center gap-x-1.5 text-sm leading-6">
-          <span>{CODE_SCREEN.resendPrefix}</span>
-          <TextButton onClick={() => void onResend()} aria-disabled={pending}>
-            {CODE_SCREEN.resend}
-          </TextButton>
-        </p>
-        {status && <SignInStatus>{status}</SignInStatus>}
-        <SignInButton type="submit" aria-disabled={pending}>
-          {pending ? CODE_SCREEN.submitting : submitLabel}
-        </SignInButton>
-      </form>
-    </SignInLayout>
+        error={error}
+        status={status}
+        submitting={pending}
+        resending={pending}
+        submitLabel={submitLabel}
+        onSubmit={() => void onSubmit()}
+        onResend={() => void onResend()}
+        focusToken={focusToken}
+      />
+    </UnauthLayout>
   );
 }

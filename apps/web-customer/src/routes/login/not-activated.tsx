@@ -1,21 +1,21 @@
 import { createRoute } from "@tanstack/react-router";
 import { useState } from "react";
 import { DevLinkNote } from "../../components/signin/DevLinkNote";
-import { OptionalLink } from "../../components/signin/OptionalLink";
-import { SignInLayout } from "../../components/signin/SignInLayout";
-import {
-  SignInAlert,
-  SignInButton,
-  SignInHeading,
-  SignInIntro,
-  SignInStatus,
-} from "../../components/signin/controls";
 import { INVITATION_SENT, NOT_ACTIVATED_SCREEN, RATE_LIMITED } from "../../content/signinCopy";
 import { useRequireStep } from "../../hooks/signin/useRequireStep";
 import { useStepAction } from "../../hooks/signin/useStepAction";
 import { SIGNIN_LINKS } from "../../lib/signinLinks";
 import { postResendInvitation } from "../../services/signinApi";
 import { Route as rootRoute } from "../__root";
+import {
+  Alert,
+  Button,
+  Heading,
+  Intro,
+  StatusMessage,
+  TextLink,
+  UnauthLayout,
+} from "../../design-system";
 
 export const Route = createRoute({
   getParentRoute: () => rootRoute,
@@ -42,31 +42,31 @@ function NotActivatedScreen() {
     await goToStep(outcome.result);
   }
 
-  if (!ready && !sent) return <SignInLayout>{null}</SignInLayout>;
+  if (!ready && !sent) return <UnauthLayout>{null}</UnauthLayout>;
 
   return (
-    <SignInLayout>
+    <UnauthLayout>
       <div className="flex flex-col gap-5">
-        <SignInHeading>{NOT_ACTIVATED_SCREEN.title}</SignInHeading>
-        <SignInIntro>{NOT_ACTIVATED_SCREEN.body}</SignInIntro>
+        <Heading>{NOT_ACTIVATED_SCREEN.title}</Heading>
+        <Intro>{NOT_ACTIVATED_SCREEN.body}</Intro>
         {sent ? (
           <>
-            <SignInStatus>{INVITATION_SENT}</SignInStatus>
+            <StatusMessage>{INVITATION_SENT}</StatusMessage>
             <DevLinkNote href={sent.devLink} />
           </>
         ) : (
-          <SignInButton onClick={() => void resend()} aria-disabled={pending}>
+          <Button onClick={() => void resend()} aria-disabled={pending}>
             {NOT_ACTIVATED_SCREEN.resend}
-          </SignInButton>
+          </Button>
         )}
-        {error && <SignInAlert>{error}</SignInAlert>}
+        {error && <Alert>{error}</Alert>}
         <p className="text-slate flex flex-wrap items-center gap-x-1.5 text-sm leading-6">
           <span>{NOT_ACTIVATED_SCREEN.helpPrefix}</span>
-          <OptionalLink href={SIGNIN_LINKS.support} arrow>
+          <TextLink variant="action" href={SIGNIN_LINKS.support}>
             {NOT_ACTIVATED_SCREEN.contactSupport}
-          </OptionalLink>
+          </TextLink>
         </p>
       </div>
-    </SignInLayout>
+    </UnauthLayout>
   );
 }

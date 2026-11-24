@@ -1,14 +1,5 @@
 import { createRoute, useNavigate } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
-import { Spinner } from "../../components/app/Spinner";
-import { SignInLayout } from "../../components/signin/SignInLayout";
-import {
-  SignInAlert,
-  SignInButton,
-  SignInHeading,
-  SignInIntro,
-  TextButton,
-} from "../../components/signin/controls";
 import { PASSKEY_SCREEN, RATE_LIMITED } from "../../content/signinCopy";
 import { useRequireStep } from "../../hooks/signin/useRequireStep";
 import { useCancelSignin } from "../../hooks/signin/useSignin";
@@ -16,6 +7,15 @@ import { useStepAction } from "../../hooks/signin/useStepAction";
 import { getPasskey, PasskeyError } from "../../lib/webauthn";
 import { postPasskeyOptions, postPasskeySignin, postSwitchMethod } from "../../services/signinApi";
 import { Route as rootRoute } from "../__root";
+import {
+  Alert,
+  Button,
+  Heading,
+  Intro,
+  ProgressRing,
+  TextButton,
+  UnauthLayout,
+} from "../../design-system";
 
 export const Route = createRoute({
   getParentRoute: () => rootRoute,
@@ -86,26 +86,26 @@ function PasskeySigninScreen() {
     await navigate({ to: "/login" });
   }
 
-  if (!ready) return <SignInLayout>{null}</SignInLayout>;
+  if (!ready) return <UnauthLayout>{null}</UnauthLayout>;
 
   return (
-    <SignInLayout>
+    <UnauthLayout>
       <div className="flex flex-col gap-5">
-        <SignInHeading>{PASSKEY_SCREEN.title}</SignInHeading>
-        <SignInIntro>{PASSKEY_SCREEN.signingInAs(maskedEmail)}</SignInIntro>
+        <Heading>{PASSKEY_SCREEN.title}</Heading>
+        <Intro>{PASSKEY_SCREEN.signingInAs(maskedEmail)}</Intro>
         <div className="flex flex-col gap-1.5">
-          <SignInButton onClick={() => void handleUsePasskey()} aria-disabled={pending || waiting}>
+          <Button onClick={() => void handleUsePasskey()} aria-disabled={pending || waiting}>
             {waiting ? PASSKEY_SCREEN.waiting : PASSKEY_SCREEN.usePasskey}
-          </SignInButton>
+          </Button>
           <p className="text-slate-80 text-xs leading-4">{PASSKEY_SCREEN.hint}</p>
         </div>
         {waiting && (
           <p role="status" className="text-text-legal flex items-center gap-3 text-sm">
-            <Spinner size={20} />
+            <ProgressRing size={20} />
             {PASSKEY_SCREEN.waiting}
           </p>
         )}
-        {error && <SignInAlert>{error}</SignInAlert>}
+        {error && <Alert>{error}</Alert>}
         <hr className="border-border-light" />
         <div className="flex flex-col gap-2">
           <p className="text-slate text-xs leading-4">{PASSKEY_SCREEN.otherMethods}</p>
@@ -131,6 +131,6 @@ function PasskeySigninScreen() {
           </TextButton>
         </p>
       </div>
-    </SignInLayout>
+    </UnauthLayout>
   );
 }

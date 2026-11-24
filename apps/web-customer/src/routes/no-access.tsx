@@ -1,12 +1,12 @@
 import { createRoute, useNavigate } from "@tanstack/react-router";
 import { AppCard, AppPageShell } from "../components/app/AppPageShell";
-import { SignInButton } from "../components/signin/controls";
 import { NO_ACCESS_SCREEN } from "../content/signinCopy";
 import { useCurrentUser } from "../hooks/useCurrentUser";
 import { authProvider } from "../lib/auth";
 import { ME_QUERY_KEY } from "../lib/me";
 import { queryClient } from "../lib/queryClient";
 import { Route as rootRoute } from "./__root";
+import { Button } from "../design-system";
 
 export const Route = createRoute({
   getParentRoute: () => rootRoute,
@@ -32,10 +32,10 @@ function NoAccessPage() {
         <h1 className="text-2xl font-medium leading-8">{NO_ACCESS_SCREEN.title}</h1>
         <p className="text-slate-80 text-sm leading-6">{NO_ACCESS_SCREEN.body(user?.email)}</p>
         <div className="flex w-full flex-col gap-3">
-          <SignInButton onClick={retry}>{NO_ACCESS_SCREEN.checkAgain}</SignInButton>
-          <SignInButton variant="secondary" onClick={() => void authProvider.signOut()}>
+          <Button onClick={retry}>{NO_ACCESS_SCREEN.checkAgain}</Button>
+          <Button variant="secondary" onClick={() => void authProvider.signOut()}>
             {NO_ACCESS_SCREEN.signOut}
-          </SignInButton>
+          </Button>
         </div>
       </AppCard>
     </AppPageShell>

@@ -2,19 +2,8 @@ import { SigninIdentifyRequestSchema, type SigninStepResponse } from "@lasso/api
 import { useQueryClient } from "@tanstack/react-query";
 import { createRoute, useNavigate } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
-import { Spinner } from "../components/app/Spinner";
 import { DevLinkNote } from "../components/signin/DevLinkNote";
 import { NewPasswordForm } from "../components/signin/NewPasswordForm";
-import { SignInLayout } from "../components/signin/SignInLayout";
-import {
-  SignInAlert,
-  SignInButton,
-  SignInField,
-  SignInHeading,
-  SignInIntro,
-  SignInStatus,
-  TextButton,
-} from "../components/signin/controls";
 import {
   EMAIL_SCREEN,
   FORGOT_PASSWORD_SCREEN,
@@ -35,6 +24,17 @@ import {
   postRecoveryToken,
 } from "../services/signinApi";
 import { Route as rootRoute } from "./__root";
+import {
+  Alert,
+  Button,
+  Heading,
+  Intro,
+  ProgressRing,
+  StatusMessage,
+  TextButton,
+  TextField,
+  UnauthLayout,
+} from "../design-system";
 
 // Shared by 3.6 and 3.9: one email field that asks for a reset link.
 function ResetRequestForm({
@@ -67,7 +67,7 @@ function ResetRequestForm({
       }}
       className="flex flex-col gap-5"
     >
-      <SignInField
+      <TextField
         id="reset-email"
         label={emailLabel}
         type="email"
@@ -78,10 +78,10 @@ function ResetRequestForm({
         onChange={(e) => setEmail(e.target.value)}
         errorText={error === EMAIL_SCREEN.invalidEmail ? error : undefined}
       />
-      {error && error !== EMAIL_SCREEN.invalidEmail && <SignInAlert>{error}</SignInAlert>}
-      <SignInButton type="submit" aria-disabled={pending}>
+      {error && error !== EMAIL_SCREEN.invalidEmail && <Alert>{error}</Alert>}
+      <Button type="submit" aria-disabled={pending}>
         {submitLabel}
-      </SignInButton>
+      </Button>
     </form>
   );
 }
@@ -93,10 +93,10 @@ export const ForgotPasswordRoute = createRoute({
   component: function ForgotPasswordScreen() {
     const navigate = useNavigate();
     return (
-      <SignInLayout>
+      <UnauthLayout>
         <div className="flex flex-col gap-5">
-          <SignInHeading>{FORGOT_PASSWORD_SCREEN.title}</SignInHeading>
-          <SignInIntro>{FORGOT_PASSWORD_SCREEN.body}</SignInIntro>
+          <Heading>{FORGOT_PASSWORD_SCREEN.title}</Heading>
+          <Intro>{FORGOT_PASSWORD_SCREEN.body}</Intro>
           <ResetRequestForm
             emailLabel={FORGOT_PASSWORD_SCREEN.emailLabel}
             submitLabel={FORGOT_PASSWORD_SCREEN.submit}
@@ -107,7 +107,7 @@ export const ForgotPasswordRoute = createRoute({
             </TextButton>
           </p>
         </div>
-      </SignInLayout>
+      </UnauthLayout>
     );
   },
 });
@@ -136,13 +136,13 @@ export const ResetSentRoute = createRoute({
       setStatus(RESET_SENT_SCREEN.resent);
     }
 
-    if (!ready) return <SignInLayout>{null}</SignInLayout>;
+    if (!ready) return <UnauthLayout>{null}</UnauthLayout>;
 
     return (
-      <SignInLayout>
+      <UnauthLayout>
         <div className="flex flex-col gap-5">
-          <SignInHeading>{RESET_SENT_SCREEN.title}</SignInHeading>
-          <SignInIntro>{RESET_SENT_SCREEN.body}</SignInIntro>
+          <Heading>{RESET_SENT_SCREEN.title}</Heading>
+          <Intro>{RESET_SENT_SCREEN.body}</Intro>
           <DevLinkNote href={link ?? devLink} />
           <p className="text-slate flex flex-wrap items-center gap-x-1.5 text-sm leading-6">
             <span>{RESET_SENT_SCREEN.resendPrefix}</span>
@@ -150,12 +150,10 @@ export const ResetSentRoute = createRoute({
               {RESET_SENT_SCREEN.resend}
             </TextButton>
           </p>
-          {status && <SignInStatus>{status}</SignInStatus>}
-          <SignInButton onClick={() => void navigate({ to: "/login" })}>
-            {RESET_SENT_SCREEN.back}
-          </SignInButton>
+          {status && <StatusMessage>{status}</StatusMessage>}
+          <Button onClick={() => void navigate({ to: "/login" })}>{RESET_SENT_SCREEN.back}</Button>
         </div>
-      </SignInLayout>
+      </UnauthLayout>
     );
   },
 });
@@ -207,12 +205,12 @@ export const ResetPasswordRoute = createRoute({
     }, [token, run, goToStep, navigate]);
 
     return (
-      <SignInLayout>
+      <UnauthLayout>
         <p role="status" className="text-slate flex items-center gap-3 text-sm">
-          <Spinner size={24} />
+          <ProgressRing size={24} />
           {PASSWORD_SCREEN.submitting}
         </p>
-      </SignInLayout>
+      </UnauthLayout>
     );
   },
 });
@@ -223,12 +221,12 @@ export const NewPasswordRoute = createRoute({
   path: "/reset-password/new",
   component: function SetNewPasswordScreen() {
     const { ready } = useRequireStep("set_new_password");
-    if (!ready) return <SignInLayout>{null}</SignInLayout>;
+    if (!ready) return <UnauthLayout>{null}</UnauthLayout>;
     return (
-      <SignInLayout>
+      <UnauthLayout>
         <div className="flex flex-col gap-5">
-          <SignInHeading>{SET_NEW_PASSWORD_SCREEN.title}</SignInHeading>
-          <SignInIntro>{SET_NEW_PASSWORD_SCREEN.body}</SignInIntro>
+          <Heading>{SET_NEW_PASSWORD_SCREEN.title}</Heading>
+          <Intro>{SET_NEW_PASSWORD_SCREEN.body}</Intro>
           <NewPasswordForm
             labels={SET_NEW_PASSWORD_SCREEN}
             submit={postRecoveryPassword}
@@ -236,7 +234,7 @@ export const NewPasswordRoute = createRoute({
             hideLabel={PASSWORD_SCREEN.hide}
           />
         </div>
-      </SignInLayout>
+      </UnauthLayout>
     );
   },
 });
@@ -247,16 +245,16 @@ export const ResetExpiredRoute = createRoute({
   path: "/reset-password/expired",
   component: function ResetExpiredScreen() {
     return (
-      <SignInLayout>
+      <UnauthLayout>
         <div className="flex flex-col gap-5">
-          <SignInHeading>{RESET_EXPIRED_SCREEN.title}</SignInHeading>
-          <SignInIntro>{RESET_EXPIRED_SCREEN.body}</SignInIntro>
+          <Heading>{RESET_EXPIRED_SCREEN.title}</Heading>
+          <Intro>{RESET_EXPIRED_SCREEN.body}</Intro>
           <ResetRequestForm
             emailLabel={RESET_EXPIRED_SCREEN.emailLabel}
             submitLabel={RESET_EXPIRED_SCREEN.submit}
           />
         </div>
-      </SignInLayout>
+      </UnauthLayout>
     );
   },
 });
@@ -268,15 +266,15 @@ export const PasswordUpdatedRoute = createRoute({
   component: function PasswordUpdatedScreen() {
     const navigate = useNavigate();
     return (
-      <SignInLayout>
+      <UnauthLayout>
         <div className="flex flex-col gap-5">
-          <SignInHeading>{PASSWORD_UPDATED_SCREEN.title}</SignInHeading>
-          <SignInIntro>{PASSWORD_UPDATED_SCREEN.body}</SignInIntro>
-          <SignInButton onClick={() => void navigate({ to: "/login" })}>
+          <Heading>{PASSWORD_UPDATED_SCREEN.title}</Heading>
+          <Intro>{PASSWORD_UPDATED_SCREEN.body}</Intro>
+          <Button onClick={() => void navigate({ to: "/login" })}>
             {PASSWORD_UPDATED_SCREEN.signIn}
-          </SignInButton>
+          </Button>
         </div>
-      </SignInLayout>
+      </UnauthLayout>
     );
   },
 });

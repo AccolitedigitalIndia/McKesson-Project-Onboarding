@@ -90,16 +90,65 @@ export function TextButton(props: ComponentPropsWithRef<"button">) {
   );
 }
 
-export function Spinner({ size = 40 }: { size?: number }) {
+// Same component as web-customer's design-system ProgressRing (Figma 1:1650,
+// 1:2103): a Blue · 10 track with a 60° Link Blue arc, turning continuously.
+export function ProgressRing({ size = 48, children }: { size?: number; children?: ReactNode }) {
+  const r = 50 - 7.5 / 2;
+  const circumference = 2 * Math.PI * r;
+  const arc = circumference / 6;
   return (
-    <img
-      src="/images/spinner.svg"
-      alt=""
+    <span
       aria-hidden="true"
-      width={size}
-      height={size}
-      className="animate-spin motion-reduce:animate-none"
+      className="relative inline-flex shrink-0 items-center justify-center"
       style={{ width: size, height: size }}
-    />
+    >
+      <svg
+        viewBox="0 0 100 100"
+        width={size}
+        height={size}
+        className="absolute inset-0 animate-spin motion-reduce:animate-none"
+      >
+        <circle cx="50" cy="50" r={r} fill="none" strokeWidth="7.5" className="stroke-signin-bg" />
+        <circle
+          cx="50"
+          cy="50"
+          r={r}
+          fill="none"
+          strokeWidth="7.5"
+          strokeDasharray={`${arc} ${circumference - arc}`}
+          transform="rotate(187 50 50)"
+          className="stroke-primary"
+        />
+      </svg>
+      {children}
+    </span>
+  );
+}
+
+// "Setting up your workspace…" (Figma 1:2102), as in web-customer: the card on
+// a grey backdrop with the ring around a capsules icon.
+export function WorkspaceLoading({ title, body }: { title: string; body: string }) {
+  return (
+    <div className="bg-overlay fixed inset-0 flex items-center justify-center p-4">
+      <div className="flex w-full max-w-[608px] flex-col items-center gap-8 rounded-[32px] bg-white px-6 py-12 text-center sm:px-14">
+        <ProgressRing size={104}>
+          <span className="bg-signin-bg flex size-16 items-center justify-center rounded-full">
+            <img
+              src="/images/icon-capsules.svg"
+              alt=""
+              width={19.29}
+              height={15.04}
+              className="h-[15.04px] w-[19.29px]"
+            />
+          </span>
+        </ProgressRing>
+        <div className="flex flex-col gap-2">
+          <h1 className="text-slate text-2xl font-medium leading-8">{title}</h1>
+          <p role="status" className="text-slate-80 text-sm leading-6">
+            {body}
+          </p>
+        </div>
+      </div>
+    </div>
   );
 }
