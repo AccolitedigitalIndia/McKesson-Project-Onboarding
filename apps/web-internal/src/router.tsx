@@ -11,7 +11,8 @@ import { useEffect } from "react";
 import { authProvider } from "./auth";
 import { SessionTimeoutWarning } from "./components/app/SessionTimeoutWarning";
 import { StaffCard, StaffPageShell } from "./components/app/StaffPageShell";
-import { Button, ButtonLink, TextButton, TextLink, WorkspaceLoading } from "./components/app/ui";
+import { WorkspaceLoading } from "@lasso/ui";
+import { Button, ButtonLink, TextButton, TextLink } from "./components/app/ui";
 import { DashboardHero } from "./components/DashboardHero";
 import { InternalTopNav } from "./components/InternalTopNav";
 import {

@@ -1,5 +1,10 @@
 # Design Tokens
 
+> **Legacy.** The McKesson.com Design System 2026 foundations now live in
+> [`@lasso/design-tokens`](../../../../packages/js/design-tokens/README.md). This page documents the
+> app's older tokens in `globals.css`, kept while screens move over. Write new code against the
+> package.
+
 **Source of truth:** `apps/web-customer/src/styles/globals.css` (`@theme {}` block).
 **Figma source:** `McKesson-UI-Design` (`96MJl0mMhnoRyRWy7almG7`), node `608:4083` (Welcome Pre-Onboarding-0).
 

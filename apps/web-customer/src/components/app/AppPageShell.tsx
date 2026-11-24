@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { APP_SHELL, BRAND, LEGAL } from "../../content/signinCopy";
 import { LEGAL_LINKS, SIGNIN_LINKS } from "../../lib/signinLinks";
-import { TextLink } from "../../design-system";
+import { TextAnchor } from "@lasso/ui";
 
 // Shell for the screens right after sign-in (wireframes 0.5, 3.13): logo and
 // "OnBoard" on the left, help on the right, legal links in the footer. Visual
@@ -23,7 +23,9 @@ export function AppPageShell({ children }: { children: ReactNode }) {
         </div>
         <p className="flex items-center gap-2 text-sm">
           <span>{APP_SHELL.needHelp}</span>
-          <TextLink href={SIGNIN_LINKS.contactMcKesson}>{APP_SHELL.contactMcKesson}</TextLink>
+          <TextAnchor variant="secondary" underline href={SIGNIN_LINKS.contactMcKesson}>
+            {APP_SHELL.contactMcKesson}
+          </TextAnchor>
         </p>
       </header>
       <main className="flex flex-1 items-center justify-center px-4 py-16">{children}</main>
@@ -32,16 +34,24 @@ export function AppPageShell({ children }: { children: ReactNode }) {
         <nav aria-label="Legal">
           <ul className="flex flex-wrap gap-x-6 gap-y-1">
             <li>
-              <TextLink href={LEGAL_LINKS.privacyNotice}>{LEGAL.privacyNotice}</TextLink>
+              <TextAnchor variant="secondary" underline href={LEGAL_LINKS.privacyNotice}>
+                {LEGAL.privacyNotice}
+              </TextAnchor>
             </li>
             <li>
-              <TextLink href={LEGAL_LINKS.termsOfUse}>{LEGAL.termsOfUse}</TextLink>
+              <TextAnchor variant="secondary" underline href={LEGAL_LINKS.termsOfUse}>
+                {LEGAL.termsOfUse}
+              </TextAnchor>
             </li>
             <li>
-              <TextLink href={LEGAL_LINKS.doNotSell}>{LEGAL.doNotSell}</TextLink>
+              <TextAnchor variant="secondary" underline href={LEGAL_LINKS.doNotSell}>
+                {LEGAL.doNotSell}
+              </TextAnchor>
             </li>
             <li>
-              <TextLink href={SIGNIN_LINKS.contactMcKesson}>{APP_SHELL.contactUs}</TextLink>
+              <TextAnchor variant="secondary" underline href={SIGNIN_LINKS.contactMcKesson}>
+                {APP_SHELL.contactUs}
+              </TextAnchor>
             </li>
           </ul>
         </nav>

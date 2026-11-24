@@ -1,7 +1,8 @@
 import { createRoute, useNavigate } from "@tanstack/react-router";
 import { FORGOT_EMAIL_SCREEN } from "../../content/signinCopy";
 import { Route as rootRoute } from "../__root";
-import { Button, Heading, Intro, UnauthLayout } from "../../design-system";
+import { Button, Heading, Intro } from "@lasso/ui";
+import { SignInLayout } from "../../components/signin/SignInLayout";
 
 export const Route = createRoute({
   getParentRoute: () => rootRoute,
@@ -15,15 +16,17 @@ export const Route = createRoute({
 function ForgotEmailScreen() {
   const navigate = useNavigate();
   return (
-    <UnauthLayout>
+    <SignInLayout>
       {/* Figma 1:1746 */}
       <div className="flex flex-col gap-6">
         <div className="flex flex-col gap-2">
           <Heading>{FORGOT_EMAIL_SCREEN.title}</Heading>
           <Intro>{FORGOT_EMAIL_SCREEN.body}</Intro>
         </div>
-        <Button onClick={() => void navigate({ to: "/login" })}>{FORGOT_EMAIL_SCREEN.back}</Button>
+        <Button fullWidth onClick={() => void navigate({ to: "/login" })}>
+          {FORGOT_EMAIL_SCREEN.back}
+        </Button>
       </div>
-    </UnauthLayout>
+    </SignInLayout>
   );
 }

@@ -5,7 +5,8 @@ import { useEffect } from "react";
 import { STAFF_REDIRECT_SCREEN } from "../../content/signinCopy";
 import { SIGNIN_STATE_KEY } from "../../hooks/signin/useSignin";
 import { Route as rootRoute } from "../__root";
-import { Heading, Intro, ProgressRing, UnauthLayout } from "../../design-system";
+import { Heading, Intro, ProgressRing } from "@lasso/ui";
+import { SignInLayout } from "../../components/signin/SignInLayout";
 
 // Short pause so the screen is readable before the browser leaves.
 const HANDOFF_DELAY_MS = 800;
@@ -64,18 +65,18 @@ function StaffRedirectScreen() {
   }, [target, navigate, queryClient]);
 
   return (
-    <UnauthLayout>
+    <SignInLayout>
       {/* Figma 1:1650 */}
       <div className="flex flex-col gap-8">
         <div className="flex flex-col gap-2">
           <Heading>{STAFF_REDIRECT_SCREEN.title}</Heading>
           <Intro>{STAFF_REDIRECT_SCREEN.body}</Intro>
         </div>
-        <p role="status" className="text-navy-80 type-body-m flex items-center gap-5">
+        <p role="status" className="text-mck-navy-80 type-body-m flex items-center gap-5">
           <ProgressRing size={48} />
           {STAFF_REDIRECT_SCREEN.waiting}
         </p>
       </div>
-    </UnauthLayout>
+    </SignInLayout>
   );
 }

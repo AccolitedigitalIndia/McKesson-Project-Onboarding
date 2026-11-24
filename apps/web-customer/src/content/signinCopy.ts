@@ -7,7 +7,6 @@
 // Keep all sign-in strings here so copy changes do not touch the screens.
 
 export const BRAND = {
-  eyebrow: "McKESSON ONBOARD",
   product: "McKesson OnBoard",
   copyright: "©2026 McKesson Corporation",
 } as const;

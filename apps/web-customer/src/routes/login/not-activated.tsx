@@ -7,15 +7,8 @@ import { useStepAction } from "../../hooks/signin/useStepAction";
 import { SIGNIN_LINKS } from "../../lib/signinLinks";
 import { postResendInvitation } from "../../services/signinApi";
 import { Route as rootRoute } from "../__root";
-import {
-  Alert,
-  Button,
-  Heading,
-  Intro,
-  StatusMessage,
-  TextLink,
-  UnauthLayout,
-} from "../../design-system";
+import { Alert, Button, Heading, Intro, StatusMessage, TextAnchor } from "@lasso/ui";
+import { SignInLayout } from "../../components/signin/SignInLayout";
 
 export const Route = createRoute({
   getParentRoute: () => rootRoute,
@@ -42,10 +35,10 @@ function NotActivatedScreen() {
     await goToStep(outcome.result);
   }
 
-  if (!ready && !sent) return <UnauthLayout>{null}</UnauthLayout>;
+  if (!ready && !sent) return <SignInLayout>{null}</SignInLayout>;
 
   return (
-    <UnauthLayout>
+    <SignInLayout>
       <div className="flex flex-col gap-5">
         <Heading>{NOT_ACTIVATED_SCREEN.title}</Heading>
         <Intro>{NOT_ACTIVATED_SCREEN.body}</Intro>
@@ -55,18 +48,18 @@ function NotActivatedScreen() {
             <DevLinkNote href={sent.devLink} />
           </>
         ) : (
-          <Button onClick={() => void resend()} aria-disabled={pending}>
+          <Button fullWidth onClick={() => void resend()} aria-disabled={pending}>
             {NOT_ACTIVATED_SCREEN.resend}
           </Button>
         )}
         {error && <Alert>{error}</Alert>}
         <p className="text-slate flex flex-wrap items-center gap-x-1.5 text-sm leading-6">
           <span>{NOT_ACTIVATED_SCREEN.helpPrefix}</span>
-          <TextLink variant="action" href={SIGNIN_LINKS.support}>
+          <TextAnchor variant="secondary" chevron="right" href={SIGNIN_LINKS.support}>
             {NOT_ACTIVATED_SCREEN.contactSupport}
-          </TextLink>
+          </TextAnchor>
         </p>
       </div>
-    </UnauthLayout>
+    </SignInLayout>
   );
 }

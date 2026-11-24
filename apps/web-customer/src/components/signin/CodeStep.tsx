@@ -3,8 +3,8 @@ import { useState } from "react";
 import { CODE_SCREEN, RATE_LIMITED } from "../../content/signinCopy";
 import { useRequireStep } from "../../hooks/signin/useRequireStep";
 import { useStepAction } from "../../hooks/signin/useStepAction";
-import { UnauthLayout } from "../../design-system";
 import { CodeForm, type CodeError } from "./CodeForm";
+import { SignInLayout } from "./SignInLayout";
 
 interface CodeStepProps {
   step: SigninStep;
@@ -81,10 +81,10 @@ export function CodeStep({
     refocus();
   }
 
-  if (!ready) return <UnauthLayout>{null}</UnauthLayout>;
+  if (!ready) return <SignInLayout>{null}</SignInLayout>;
 
   return (
-    <UnauthLayout showLegalLine={showLegalLine}>
+    <SignInLayout showLegalLine={showLegalLine}>
       <CodeForm
         title={title}
         intro={intro(maskedEmail)}
@@ -102,6 +102,6 @@ export function CodeStep({
         onResend={() => void onResend()}
         focusToken={focusToken}
       />
-    </UnauthLayout>
+    </SignInLayout>
   );
 }

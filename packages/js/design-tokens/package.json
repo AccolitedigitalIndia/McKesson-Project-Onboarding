@@ -1,0 +1,24 @@
+{
+  "name": "@lasso/design-tokens",
+  "version": "0.0.0",
+  "private": true,
+  "description": "McKesson.com Design System 2026 foundations: color, type, grid, radius, button and link tokens as Tailwind v4 CSS, plus the logo.",
+  "author": "Mehzabeen Malik",
+  "type": "module",
+  "exports": {
+    "./tokens.css": "./src/tokens.css",
+    "./logo/full-color.svg": "./src/logo/mckesson-logo.svg",
+    "./logo/white.svg": "./src/logo/mckesson-logo-white.svg"
+  },
+  "files": [
+    "src"
+  ],
+  "scripts": {
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@tailwindcss/node": "^4.0.0",
+    "tailwindcss": "^4.0.0",
+    "vitest": "^3.0.0"
+  }
+}

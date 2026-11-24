@@ -1,7 +1,9 @@
+// Author: Mehzabeen Malik
+
 import { fireEvent, render, screen } from "@testing-library/react";
 import { useState } from "react";
 import { describe, expect, it } from "vitest";
-import { CodeInput } from "./CodeInput";
+import { CodeInput } from "../src";
 
 function Harness({ initial = "" }: { initial?: string }) {
   const [value, setValue] = useState(initial);

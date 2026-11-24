@@ -1,13 +1,5 @@
 import { CODE_SCREEN } from "../../content/signinCopy";
-import {
-  Alert,
-  Button,
-  CodeInput,
-  Heading,
-  Intro,
-  StatusMessage,
-  TextButton,
-} from "../../design-system";
+import { Alert, Button, CodeInput, Heading, Intro, StatusMessage, TextButton } from "@lasso/ui";
 
 export interface CodeError {
   title?: string;
@@ -76,12 +68,12 @@ export function CodeForm({
           focusToken={focusToken}
         />
         <div className="flex flex-col gap-4">
-          <Button type="submit" aria-disabled={submitting}>
+          <Button fullWidth type="submit" aria-disabled={submitting}>
             {submitting ? CODE_SCREEN.submitting : submitLabel}
           </Button>
-          <p className="text-navy-100 type-label-m flex flex-wrap items-center justify-center gap-x-2.5">
+          <p className="text-content-brand type-body-m flex flex-wrap items-center justify-center gap-x-2.5 font-medium">
             <span>{CODE_SCREEN.resendPrefix}</span>
-            <TextButton arrow onClick={onResend} aria-disabled={resending}>
+            <TextButton chevron="right" onClick={onResend} aria-disabled={resending}>
               {CODE_SCREEN.resend}
             </TextButton>
           </p>

@@ -15,13 +15,15 @@ export function PasswordRules({
 }) {
   return (
     <div id={id} className="flex flex-col gap-2">
-      <p className="text-navy-100 type-label-m">{CREATE_PASSWORD_SCREEN.rulesTitle}</p>
+      <p className="text-content-brand type-body-m font-medium">
+        {CREATE_PASSWORD_SCREEN.rulesTitle}
+      </p>
       <ul className="flex flex-col gap-0.5">
         {PASSWORD_RULES.map((rule) => {
           const met = rule.test(password) && !serverFailed.includes(rule.id);
           return (
-            <li key={rule.id} className="text-navy-80 type-body-m flex items-center gap-1">
-              <span aria-hidden="true" className="bg-navy-100 size-1 shrink-0 rounded-full" />
+            <li key={rule.id} className="text-mck-navy-80 type-body-m flex items-center gap-1">
+              <span aria-hidden="true" className="bg-mck-navy-100 size-1 shrink-0 rounded-full" />
               <span>
                 {PASSWORD_RULE_LABELS[rule.id as PasswordRuleId]}
                 <span className="sr-only">
