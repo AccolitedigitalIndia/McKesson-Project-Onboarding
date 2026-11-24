@@ -116,6 +116,13 @@ env_get() {
     | sed -E "s/^[^=]*=[[:space:]]*//; s/[[:space:]]+\$//; s/^['\"]//; s/['\"]\$//" | tr -d '\r'
 }
 
+# env_get, or a default when the key is unset or empty.
+env_or() {
+  local value
+  value=$(env_get "$1" "$2")
+  printf '%s' "${value:-$3}"
+}
+
 # ---------------------------------------------------------------- commands --
 
 cmd_cluster() {
@@ -152,6 +159,8 @@ cmd_build() {
         --build-arg "VITE_AUTH_PROVIDER=${provider:-okta}" \
         --build-arg "VITE_OKTA_ISSUER=$(env_get "$envfile" VITE_OKTA_ISSUER)" \
         --build-arg "VITE_OKTA_CLIENT_ID=$(env_get "$envfile" VITE_OKTA_CLIENT_ID)" \
+        --build-arg "VITE_CUSTOMER_APP_URL=$(env_or "$envfile" VITE_CUSTOMER_APP_URL http://localhost:5173)" \
+        --build-arg "VITE_STAFF_APP_URL=$(env_or "$envfile" VITE_STAFF_APP_URL http://localhost:5174)" \
         -t "$image" .)
     else
       (cd "$ROOT" && run docker build -f "${DOCKERFILE[$s]}" -t "$image" "${CONTEXT[$s]}")

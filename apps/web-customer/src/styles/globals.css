@@ -32,7 +32,7 @@
   --color-sidebar-active-bg: rgba(204, 204, 204, 0.2);
 
   /* Primary blue — Cobalt Blue (Corporate Primary/Cobalt blue) */
-  --color-primary: #007bc7;
+  --color-primary: var(--color-link-blue-100); /* #007bc7 */
   --color-primary-hover: #005a8c;
   --color-accent: #007bc7; /* alias of primary — enables accent-* Tailwind utilities */
   /*
@@ -46,7 +46,7 @@
   --color-primary-light: #ecf5f8; /* alias of --color-surface-header */
 
   /* Dark Slate Blue — heavy headings, dark surfaces */
-  --color-slate: #143359; /* Corporate Primary/Dark Slate Blue */
+  --color-slate: var(--color-navy-100); /* #143359, Corporate Primary/Dark Slate Blue */
 
   /* Mack AI badge background (Figma fill_9E90WA — rgba orange tint, no Figma token name) */
   --color-mack-badge-bg: rgba(255, 201, 138, 0.08);
@@ -90,6 +90,35 @@
   --color-surface-muted: #e4e4e4; /* Grayscale/Disabled_Slider — AIInsightCard bg */
   --color-border: #d0d6de; /* Grayscale/Border */
   --color-border-light: #b6e2fa; /* Corporate Primary/Light Blue — card/section borders */
+
+  /*
+   * McKesson palette, named as in Figma ("CR - UI Sign In - Create Account",
+   * 1:2059). The design-system components (src/design-system) use these
+   * through the semantic aliases below; change a value here and every screen
+   * follows.
+   */
+  --color-navy-100: #143359; /* Navy/Navy · 100 — headings, body on light */
+  --color-navy-80: #365d7d; /* Navy/Navy · 80 — supporting text, field label */
+  --color-navy-20: #cdd6de; /* Navy/Navy · 20 — dividers */
+  --color-blue-10: #e8f4fa; /* Blue/Blue · 10 — unauthenticated page background */
+  --color-light-blue-40: #b6e2fa; /* Blue/Light Blue · 40 — primary pill button */
+  --color-link-blue-100: #007bc7; /* Blue/Link Blue · 100 — links */
+  --color-gray-80: #59595a; /* Gray/Gray · 80 — outlined field border */
+  --color-light-gray-100: #4e4e4e; /* Gray/Light Gray · 100 — legal text */
+  --color-error-red-100: #da291c; /* Red/Error Red · 100 — field error state */
+  --color-error-red-10: #fbeae8; /* Red/Error Red · 10 — error banner background (1:982) */
+  --color-overlay: #a4a6a7; /* backdrop behind the workspace-loading card (1:2102) */
+  --color-off-white-10: #eff2f4; /* Gray/Off-white · 10 — filled input */
+
+  /* Semantic aliases for the unauthenticated screens (sign-in, activation, recovery) */
+  --color-signin-bg: var(--color-blue-10);
+  --color-signin-input: var(--color-off-white-10);
+  --color-signin-cta: var(--color-light-blue-40);
+  --color-signin-cta-hover: #8fd0f5; /* derived — one step darker for hover */
+  --color-text-legal: var(--color-light-gray-100);
+  --color-slate-80: var(--color-navy-80);
+  --color-error-red: var(--color-error-red-100);
+  --color-divider: var(--color-navy-20);
 
   /* Text hierarchy */
   --color-text-primary: #333333; /* Grayscale/Black */
@@ -161,6 +190,8 @@
   --radius-button: 6.25rem; /* 100px — pill-shaped CTA buttons */
   --radius-badge: 6.25rem; /* 100px — status pills, archetype chips */
   --radius-input: 0.5rem; /* 8px  — form fields (reasonable default) */
+  --radius-panel: 2rem; /* 32px — unauthenticated card (1:2059) */
+  --radius-hero: 10rem; /* 160px — photo panel's top-right corner (1:2059) */
 
   /* ─── Spacing Overrides ─────────────────────────────────────────── */
   /*
@@ -186,6 +217,41 @@
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
   }
+}
+
+/* ─── Text styles (Figma shared styles, 1:2059) ─────────────────── */
+/*
+ * One utility per Figma text style, so a type change is made once:
+ *   type-h4         Desktop/H4           24/32 Medium
+ *   type-body-l     Shared Styles/L      16/24 Regular
+ *   type-body-m     Shared Styles/M      14/24 Regular
+ *   type-label-m    Shared Styles/M      14/24 Medium (buttons, links)
+ *   type-body-s     Shared Styles/S      12/16 Regular (field label, helper text)
+ */
+@utility type-h4 {
+  font-size: var(--font-size-2xl);
+  line-height: 2rem;
+  font-weight: var(--font-weight-medium);
+}
+@utility type-body-l {
+  font-size: var(--font-size-base);
+  line-height: 1.5rem;
+  font-weight: var(--font-weight-normal);
+}
+@utility type-body-m {
+  font-size: var(--font-size-sm);
+  line-height: 1.5rem;
+  font-weight: var(--font-weight-normal);
+}
+@utility type-label-m {
+  font-size: var(--font-size-sm);
+  line-height: 1.5rem;
+  font-weight: var(--font-weight-medium);
+}
+@utility type-body-s {
+  font-size: 0.75rem;
+  line-height: 1rem;
+  font-weight: var(--font-weight-normal);
 }
 
 /* ─── Sidebar gradient utility ──────────────────────────────────── */

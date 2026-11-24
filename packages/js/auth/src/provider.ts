@@ -13,7 +13,9 @@ export interface AuthProvider {
   // Display identity of the signed-in user (null when signed out).
   getUser(): Promise<AuthUser | null>;
   isAuthenticated(): boolean;
-  signOut(): void;
+  // `redirectTo` overrides where the browser lands afterwards (e.g. the
+  // "You've been signed out" screen after an idle timeout).
+  signOut(redirectTo?: string): void;
   // email is only used by the mock provider; redirect-based IdPs ignore it.
   signIn(email?: string): Promise<SignInResult>;
   // Redirect-based providers finish the login on /auth/callback.

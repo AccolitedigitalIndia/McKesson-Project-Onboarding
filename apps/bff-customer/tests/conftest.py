@@ -51,6 +51,14 @@ def _mock_auth_env(monkeypatch: pytest.MonkeyPatch, mock_jwt_secret: str) -> Non
         "OKTA_CLIENT_SECRET",
         "OKTA_REDIRECT_URI",
         "WEB_ORIGIN",
+        "SIGNIN_GATEWAY",
+        "SIGNIN_ENUMERATION_MODE",
+        "MOCK_SIGNIN_PASSWORD",
+        "MOCK_SIGNIN_CODE",
+        "STAFF_EMAIL_DOMAINS",
+        "STAFF_SIGNIN_URL",
+        "LOGIN_FAILURE_URL",
+        "SESSION_WARNING_SECONDS",
     ):
         monkeypatch.delenv(name, raising=False)
 
