@@ -19,7 +19,7 @@ export async function loadMe(): Promise<MeResponse | null> {
       staleTime: Infinity,
     });
   } catch (err) {
-    const fallbackAllowed = WEB_ENV.authProvider !== "okta" || import.meta.env.DEV;
+    const fallbackAllowed = WEB_ENV.authProvider !== "bff" || import.meta.env.DEV;
     if (err instanceof ApiError && err.status === 503 && fallbackAllowed) {
       return null;
     }

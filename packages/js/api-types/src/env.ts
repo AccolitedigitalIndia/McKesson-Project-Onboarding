@@ -14,7 +14,11 @@ export const WEB_ENV = {
   get apiBaseUrl() {
     return getEnv("VITE_API_BASE_URL", "http://localhost:8000");
   },
-  get authProvider() {
-    return getEnv("VITE_AUTH_PROVIDER", "mock");
+  // "mock": dev-only Bearer JWT from /auth/mock-token (no sign-in screens).
+  // "bff" (alias "okta"): server-side session cookie set by the BFF, through
+  // the app's own sign-in screens; the BFF picks the identity gateway.
+  get authProvider(): "mock" | "bff" {
+    const value = getEnv("VITE_AUTH_PROVIDER", "mock");
+    return value === "okta" || value === "bff" ? "bff" : "mock";
   },
 };

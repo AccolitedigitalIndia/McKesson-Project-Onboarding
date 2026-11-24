@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Preflight — run before pushing to reduce surprise pipeline failures.
-# Mirrors the key checks in bitbucket-pipelines.yml.
+# Mirrors the key checks run in CI.
 
 set -e
 

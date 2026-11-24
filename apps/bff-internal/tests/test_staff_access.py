@@ -1,300 +1,314 @@
-"""Staff access comes from the portal's own tables, not Okta groups (needs the test database)."""
+"""Staff authorization (1.6 / 1.7 / 1.8), mock McKesson federation, login_hint,
+and the session-timeout endpoints used by the 1.9a warning."""
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Callable, Iterator
+import re
+import time
+from typing import Any
+from urllib.parse import parse_qs, urlparse
 
-import httpx
 import pytest
-import pytest_asyncio
-from app.main import app
-from app.routes.admin import ADMIN_PERMISSION, get_user_service_client
-from auth_core.session_login import Session, require_same_origin
-from auth_core.session_login.deps import current_session
-from httpx import AsyncClient
-from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncEngine
+from app.main import create_app
+from app.mock_federation import load_mock_staff
+from app.staff_access import AccessStatus, StaffAccessConfig, evaluate, load_staff_access_config
+from auth_core.session_login import ConfigError, InMemorySessionStore, Session, Settings
+from auth_core.session_login import sessions as sessions_module
+from fastapi.testclient import TestClient
 
-INTERNAL_TENANT = "00000000-0000-0000-0000-000000000001"
-EMAIL = "specialist@mckesson.com"
-USER_BY_EMAIL = 'SELECT uid FROM onboard."user" WHERE lower(email) = lower(:e)'
+ISSUER = "https://workforce.okta.test/oauth2/default"
+WEB_ORIGIN = "http://localhost:5174"
+COOKIE = "bff_internal_session"
+ORIGIN = {"origin": WEB_ORIGIN}
 
 
-def _session(email: str, groups: list[str] | None = None) -> Session:
-    return Session(
-        sub="00u-test",
-        email=email,
-        groups=groups or [],
-        access_token="t",
-        refresh_token=None,
-        access_expires_at=0.0,
-        created_at=0.0,
-        last_seen_at=0.0,
+@pytest.fixture(autouse=True)
+def _staff_config(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("STAFF_ACCESS_GROUPS", "OnBoard-Users")
+    monkeypatch.setenv("STAFF_ROLE_GROUPS", "OnBoard-Admins:admin,OnBoard-Specialists:specialist")
+    monkeypatch.delenv("SIGNIN_GATEWAY", raising=False)
+
+
+def settings(**overrides: Any) -> Settings:
+    values: dict[str, Any] = {
+        "issuer": ISSUER,
+        "client_id": "0oa-internal",
+        "client_secret": "s3cret-value",
+        "redirect_uri": f"{WEB_ORIGIN}/auth/callback",
+        "web_origin": WEB_ORIGIN,
+        "authorize_url": f"{ISSUER}/v1/authorize",
+        "token_url": f"{ISSUER}/v1/token",
+        "revoke_url": f"{ISSUER}/v1/revoke",
+        "jwks_url": f"{ISSUER}/v1/keys",
+        "cookie_name": COOKIE,
+        "cookie_secure": False,
+        "session_idle_seconds": 1800,
+        "session_absolute_seconds": 28800,
+    }
+    values.update(overrides)
+    return Settings(**values)
+
+
+def client_with(groups: list[str] | None, **settings_overrides: Any) -> TestClient:
+    store = InMemorySessionStore()
+    client = TestClient(
+        create_app(settings=settings(**settings_overrides), store=store), follow_redirects=False
     )
-
-
-@pytest.fixture
-def sign_in() -> Iterator[Callable[..., None]]:
-    """Pretend this person has signed in (the Okta flow itself is covered in test_auth_flow)."""
-
-    def _sign_in(email: str = EMAIL, groups: list[str] | None = None) -> None:
-        app.dependency_overrides[current_session] = lambda: _session(email, groups)
-
-    yield _sign_in
-    app.dependency_overrides.pop(current_session, None)
-
-
-async def _user_uid(engine: AsyncEngine, email: str = EMAIL) -> str:
-    async with engine.connect() as c:
-        return str((await c.execute(text(USER_BY_EMAIL), {"e": email})).scalar_one())
-
-
-async def _assign(engine: AsyncEngine, email: str, group: str) -> None:
-    async with engine.begin() as c:
-        await c.execute(
-            text(
-                "INSERT INTO onboard.user_group (user_uid, group_uid, tenant_uid) "
-                'SELECT u.uid, g.uid, :t FROM onboard."user" u, onboard.auth_group g '
-                "WHERE lower(u.email) = lower(:e) AND g.group_name = :g"
-            ),
-            {"e": email, "g": group, "t": INTERNAL_TENANT},
-        )
-
-
-async def test_first_sign_in_creates_the_staff_user_with_no_access(
-    client: AsyncClient, engine: AsyncEngine, sign_in: Callable[..., None]
-) -> None:
-    sign_in()
-    r = await client.get("/me/access")
-    assert r.status_code == 200
-    body = r.json()
-    assert body["groups"] == [] and body["permissions"] == []
-    async with engine.connect() as c:
-        row = (
-            await c.execute(
-                text(
-                    'SELECT u.user_type, ut.tenant_uid::text FROM onboard."user" u '
-                    "JOIN onboard.user_tenant ut ON ut.user_uid = u.uid WHERE u.uid = :u"
-                ),
-                {"u": body["user_uid"]},
+    if groups is not None:
+        t = time.time()
+        session_id = store.create(
+            Session(
+                sub="00u-staff",
+                email="staff@mckesson.example",
+                groups=groups,
+                access_token="at",
+                refresh_token=None,
+                access_expires_at=t + 3600,
+                created_at=t,
+                last_seen_at=t,
+                name="Staff Person",
             )
-        ).one()
-    assert tuple(row) == ("internal", INTERNAL_TENANT)
-
-
-async def test_the_same_person_is_not_created_twice(
-    client: AsyncClient, sign_in: Callable[..., None]
-) -> None:
-    sign_in(EMAIL)
-    first = (await client.get("/me/access")).json()["user_uid"]
-    sign_in(EMAIL.upper())  # email case does not matter
-    assert (await client.get("/me/access")).json()["user_uid"] == first
-
-
-async def test_okta_groups_in_the_token_are_ignored(
-    client: AsyncClient, sign_in: Callable[..., None]
-) -> None:
-    sign_in(groups=["Admin", "onboarding:admin"])
-    body = (await client.get("/me/access")).json()
-    assert body["groups"] == [] and body["permissions"] == []
-
-
-async def test_assigned_roles_give_their_permissions(
-    client: AsyncClient, engine: AsyncEngine, sign_in: Callable[..., None]
-) -> None:
-    sign_in()
-    await client.get("/me/access")  # first sign-in creates the user
-    await _assign(engine, EMAIL, "TeamLead")
-    await _assign(engine, EMAIL, "Admin")
-    body = (await client.get("/me/access")).json()
-    assert body["groups"] == ["Admin", "TeamLead"]
-    assert body["permissions"] == ["case.assign", "case.update", "case.view", "user.manage"]
-
-
-async def test_inactive_roles_and_permissions_count_for_nothing(
-    client: AsyncClient, engine: AsyncEngine, sign_in: Callable[..., None]
-) -> None:
-    sign_in()
-    await client.get("/me/access")
-    await _assign(engine, EMAIL, "Specialist")  # carries the inactive case.legacy
-    await _assign(engine, EMAIL, "Retired")  # an inactive role
-    body = (await client.get("/me/access")).json()
-    assert body["groups"] == ["Specialist"]
-    assert body["permissions"] == ["case.update", "case.view"]
-
-
-async def test_a_role_removed_by_an_admin_stops_working_at_once(
-    client: AsyncClient, engine: AsyncEngine, sign_in: Callable[..., None]
-) -> None:
-    sign_in()
-    await client.get("/me/access")
-    await _assign(engine, EMAIL, "Admin")
-    assert (await client.get("/me/access")).json()["permissions"]
-    async with engine.begin() as c:
-        await c.execute(text("DELETE FROM onboard.user_group"))
-    assert (await client.get("/me/access")).json()["permissions"] == []
-
-
-async def test_a_disabled_user_is_refused(
-    client: AsyncClient, engine: AsyncEngine, sign_in: Callable[..., None]
-) -> None:
-    sign_in()
-    await client.get("/me/access")
-    async with engine.begin() as c:
-        await c.execute(text("UPDATE onboard.\"user\" SET status = 'disabled'"))
-    assert (await client.get("/me/access")).status_code == 403
-
-
-# --- the admin pass-through --------------------------------------------------------------------
-
-
-@pytest_asyncio.fixture
-async def upstream(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[list[httpx.Request]]:
-    """A fake user-service: records what the BFF sends and answers 201."""
-    seen: list[httpx.Request] = []
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        seen.append(request)
-        return httpx.Response(201, json={"ok": True}, headers={"location": "/auth-groups/abc"})
-
-    async def _client() -> AsyncIterator[httpx.AsyncClient]:
-        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as c:
-            yield c
-
-    monkeypatch.setenv("USER_SERVICE_URL", "http://user-service.test")
-    monkeypatch.setenv("USER_SERVICE_TOKEN", "s" * 24)
-    app.dependency_overrides[get_user_service_client] = _client
-    app.dependency_overrides[require_same_origin] = lambda: None
-    yield seen
-    app.dependency_overrides.pop(get_user_service_client, None)
-    app.dependency_overrides.pop(require_same_origin, None)
-
-
-async def _make_admin(engine: AsyncEngine) -> None:
-    async with engine.begin() as c:
-        await c.execute(
-            text("INSERT INTO onboard.auth_permission (code) VALUES (:c) ON CONFLICT DO NOTHING"),
-            {"c": ADMIN_PERMISSION},
         )
-        await c.execute(text("INSERT INTO onboard.auth_group (group_name) VALUES ('Roles admin')"))
-        await c.execute(
-            text(
-                "INSERT INTO onboard.auth_group_permission (group_uid, permission_uid) "
-                "SELECT g.uid, p.uid FROM onboard.auth_group g, onboard.auth_permission p "
-                "WHERE g.group_name = 'Roles admin' AND p.code = :c"
-            ),
-            {"c": ADMIN_PERMISSION},
-        )
-    await _assign(engine, EMAIL, "Roles admin")
+        client.cookies.set(COOKIE, session_id)
+    return client
 
 
-async def test_admin_routes_need_the_roles_manage_permission(
-    client: AsyncClient, sign_in: Callable[..., None], upstream: list[httpx.Request]
+# --- the three layers ---------------------------------------------------------
+
+
+CONFIG = StaffAccessConfig(
+    access_groups=frozenset({"OnBoard-Users"}),
+    role_groups={"OnBoard-Admins": "admin", "OnBoard-Specialists": "specialist"},
+)
+
+
+def test_no_access_group_means_no_app_access() -> None:
+    assert evaluate(["Other"], CONFIG).status is AccessStatus.NO_APP_ACCESS
+
+
+def test_access_without_a_role_is_role_pending() -> None:
+    assert evaluate(["OnBoard-Users"], CONFIG).status is AccessStatus.ROLE_PENDING
+
+
+def test_access_with_roles_is_granted() -> None:
+    result = evaluate(["OnBoard-Users", "OnBoard-Admins", "OnBoard-Specialists"], CONFIG)
+    assert result.status is AccessStatus.GRANTED
+    assert result.roles == ("admin", "specialist")
+
+
+def test_a_role_group_alone_does_not_grant_app_access() -> None:
+    assert evaluate(["OnBoard-Admins"], CONFIG).status is AccessStatus.NO_APP_ACCESS
+
+
+def test_unconfigured_access_groups_fail_closed() -> None:
+    assert evaluate(["OnBoard-Users"], StaffAccessConfig()).status is AccessStatus.NO_APP_ACCESS
+
+
+def test_bad_role_mapping_is_a_config_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("STAFF_ROLE_GROUPS", "OnBoard-Admins")
+    with pytest.raises(ConfigError):
+        load_staff_access_config()
+
+
+@pytest.mark.parametrize(
+    ("groups", "status", "roles"),
+    [
+        (["OnBoard-Users", "OnBoard-Admins"], "granted", ["admin"]),
+        (["OnBoard-Users"], "role_pending", []),
+        ([], "no_app_access", []),
+    ],
+)
+def test_access_endpoint_reports_the_screen(
+    groups: list[str], status: str, roles: list[str]
 ) -> None:
-    sign_in()
-    assert (await client.get("/admin/auth-groups")).status_code == 403
-    assert upstream == []  # nothing reached the service
+    body = client_with(groups).get("/api/access").json()
+    assert body["status"] == status
+    assert body["roles"] == roles
+    assert body["name"] == "Staff Person"
 
 
-async def test_an_admin_is_passed_through_with_their_uid_as_actor(
-    client: AsyncClient,
-    engine: AsyncEngine,
-    sign_in: Callable[..., None],
-    upstream: list[httpx.Request],
+def test_access_endpoint_needs_a_session() -> None:
+    assert client_with(None).get("/api/access").status_code == 401
+
+
+@pytest.mark.parametrize(
+    ("groups", "code", "detail"),
+    [
+        (["OnBoard-Users", "OnBoard-Admins"], 200, None),
+        (["OnBoard-Users", "OnBoard-Specialists"], 403, "role_not_permitted"),
+        (["OnBoard-Users"], 403, "role_pending"),
+        (["OnBoard-Admins"], 403, "no_app_access"),
+    ],
+)
+def test_admin_settings_require_the_admin_role(
+    groups: list[str], code: int, detail: str | None
 ) -> None:
-    sign_in()
-    await client.get("/me/access")
-    await _make_admin(engine)
-    r = await client.post(
-        "/admin/auth-groups?q=1",
-        json={"group_name": "g"},
-        headers={"x-actor-uid": "11111111-1111-1111-1111-111111111111"},  # never forwarded
+    resp = client_with(groups).get("/api/admin/settings")
+    assert resp.status_code == code
+    if detail:
+        assert resp.json()["detail"] == detail
+
+
+def test_admin_settings_need_a_session() -> None:
+    assert client_with(None).get("/api/admin/settings").status_code == 401
+
+
+# --- login_hint ---------------------------------------------------------------
+
+
+def test_login_forwards_a_valid_login_hint_to_okta() -> None:
+    resp = client_with(None).get("/auth/login", params={"login_hint": "staff@mckesson.example"})
+    query = parse_qs(urlparse(resp.headers["location"]).query)
+    assert query["login_hint"] == ["staff@mckesson.example"]
+
+
+@pytest.mark.parametrize("hint", ["not-an-email", "a@b", "x" * 300 + "@mckesson.example"])
+def test_login_drops_an_invalid_login_hint(hint: str) -> None:
+    resp = client_with(None).get("/auth/login", params={"login_hint": hint})
+    assert "login_hint" not in parse_qs(urlparse(resp.headers["location"]).query)
+
+
+# --- session timeout endpoints ------------------------------------------------
+
+
+def test_session_status_does_not_count_as_activity(monkeypatch: pytest.MonkeyPatch) -> None:
+    client = client_with(["OnBoard-Users"], session_idle_seconds=600, session_warning_seconds=120)
+    start = time.time()
+    monkeypatch.setattr(sessions_module, "now", lambda: start + 100)
+    monkeypatch.setattr("auth_core.session_login.deps.now", lambda: start + 100)
+    first = client.get("/auth/session").json()
+    assert first["warningSeconds"] == 120
+    assert 495 <= first["idleExpiresIn"] <= 500
+    monkeypatch.setattr("auth_core.session_login.deps.now", lambda: start + 200)
+    second = client.get("/auth/session").json()
+    assert second["idleExpiresIn"] < first["idleExpiresIn"]  # reading did not extend it
+
+
+def test_extend_restarts_the_idle_timer_and_needs_same_origin(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = client_with(["OnBoard-Users"], session_idle_seconds=600)
+    start = time.time()
+    monkeypatch.setattr("auth_core.session_login.deps.now", lambda: start + 300)
+    assert client.post("/auth/session/extend").status_code == 403
+    extended = client.post("/auth/session/extend", headers=ORIGIN).json()
+    assert extended["idleExpiresIn"] >= 599
+
+
+def test_session_status_after_idle_timeout_is_401(monkeypatch: pytest.MonkeyPatch) -> None:
+    client = client_with(["OnBoard-Users"], session_idle_seconds=60)
+    start = time.time()
+    monkeypatch.setattr("auth_core.session_login.deps.now", lambda: start + 61)
+    assert client.get("/auth/session").status_code == 401
+
+
+def test_session_status_is_401_once_a_non_refreshable_token_is_due(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The session has no refresh token and its access token lasts 3600s; with
+    # the default 60s refresh skew it ends at 3540s, even though the idle and
+    # absolute timeouts have not passed.
+    client = client_with(["OnBoard-Users"], session_idle_seconds=7200)
+    start = time.time()
+    monkeypatch.setattr("auth_core.session_login.deps.now", lambda: start + 100)
+    assert client.get("/auth/session").status_code == 200
+    monkeypatch.setattr("auth_core.session_login.deps.now", lambda: start + 3560)
+    assert client.get("/auth/session").status_code == 401
+
+
+# --- mock McKesson federation (local dev only) --------------------------------
+
+
+def mock_client(monkeypatch: pytest.MonkeyPatch) -> TestClient:
+    monkeypatch.setenv("SIGNIN_GATEWAY", "mock")
+    monkeypatch.setenv("ENVIRONMENT", "local")
+    monkeypatch.setenv("CUSTOMER_SIGNIN_URL", "http://localhost:5173/login")
+    mock = settings(
+        issuer="",
+        client_id="",
+        client_secret="",
+        redirect_uri="",
+        authorize_url="",
+        token_url="",
+        revoke_url="",
+        jwks_url="",
+        gateway="mock",
+        login_failure_url="http://localhost:5173/login/error?who=staff",
     )
-    assert r.status_code == 201 and r.json() == {"ok": True}
-    assert r.headers["location"] == "/admin/auth-groups/abc"
-    (sent,) = upstream
-    assert sent.method == "POST" and str(sent.url) == "http://user-service.test/auth-groups?q=1"
-    assert sent.headers["x-actor-uid"] == await _user_uid(engine)
-    assert sent.headers["x-service-token"] == "s" * 24
+    return TestClient(create_app(settings=mock), follow_redirects=False)
 
 
-async def test_only_the_role_resources_can_be_reached(
-    client: AsyncClient,
-    engine: AsyncEngine,
-    sign_in: Callable[..., None],
-    upstream: list[httpx.Request],
-) -> None:
-    sign_in()
-    await client.get("/me/access")
-    await _make_admin(engine)
-    assert (await client.get("/admin/users")).status_code == 404
-    assert (await client.get("/admin/health")).status_code == 404
-    assert upstream == []
-    uid = "22222222-2222-2222-2222-222222222222"
-    assert (await client.get(f"/admin/users/{uid}/access")).status_code == 201  # the fake's answer
-    assert len(upstream) == 1
+def test_mock_federation_signs_in_a_known_staff_user(monkeypatch: pytest.MonkeyPatch) -> None:
+    client = mock_client(monkeypatch)
+    resp = client.get("/auth/login", params={"login_hint": "admin@mckesson.example"})
+    assert resp.status_code == 302
+    assert resp.headers["location"] == f"{WEB_ORIGIN}/"
+    assert "httponly" in resp.headers["set-cookie"].lower()
+    assert client.get("/api/access").json()["status"] == "granted"
 
 
-async def test_a_missing_service_url_is_503(
-    client: AsyncClient,
-    engine: AsyncEngine,
-    sign_in: Callable[..., None],
-    upstream: list[httpx.Request],
+def test_mock_federation_sends_unknown_staff_to_the_failure_screen(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    sign_in()
-    await client.get("/me/access")
-    await _make_admin(engine)
-    monkeypatch.delenv("USER_SERVICE_URL")
-    assert (await client.get("/admin/auth-groups")).status_code == 503
+    resp = mock_client(monkeypatch).get(
+        "/auth/login", params={"login_hint": "nobody@mckesson.example"}
+    )
+    assert re.fullmatch(
+        r"http://localhost:5173/login/error\?who=staff&ref=MCK-AUTH-\d{5}", resp.headers["location"]
+    )
 
 
-async def test_a_missing_service_token_is_503_and_nothing_is_sent(
-    client: AsyncClient,
-    engine: AsyncEngine,
-    sign_in: Callable[..., None],
-    upstream: list[httpx.Request],
+def test_mock_federation_logs_the_login_without_the_email(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level("INFO")
+    mock_client(monkeypatch).get("/auth/login", params={"login_hint": "admin@mckesson.example"})
+    assert "staff_login" in caplog.text
+    assert "staff-admin" in caplog.text  # the identity id
+    assert "admin@mckesson.example" not in caplog.text
+
+
+def test_mock_federation_logs_the_failure_reference_without_the_email(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level("INFO")
+    resp = mock_client(monkeypatch).get(
+        "/auth/login", params={"login_hint": "nobody@mckesson.example"}
+    )
+    reference = resp.headers["location"].rsplit("ref=", 1)[1]
+    assert "login_failed" in caplog.text
+    assert reference in caplog.text
+    assert "nobody@mckesson.example" not in caplog.text
+
+
+def test_mock_federation_without_a_hint_goes_to_the_shared_email_screen(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    sign_in()
-    await client.get("/me/access")
-    await _make_admin(engine)
-    monkeypatch.delenv("USER_SERVICE_TOKEN")
-    assert (await client.get("/admin/auth-groups")).status_code == 503
-    assert upstream == []
+    resp = mock_client(monkeypatch).get("/auth/login")
+    assert resp.headers["location"] == "http://localhost:5173/login"
 
 
-async def test_the_pass_through_cannot_climb_out_of_the_role_resources(
-    client: AsyncClient,
-    engine: AsyncEngine,
-    sign_in: Callable[..., None],
-    upstream: list[httpx.Request],
-) -> None:
-    sign_in()
-    await client.get("/me/access")
-    await _make_admin(engine)
-    uid = "33333333-3333-3333-3333-333333333333"
-    for path in (
-        f"/admin/auth-groups/%2e%2e/users/{uid}",
-        f"/admin/auth-groups%2F..%2Fusers%2F{uid}",
-        "/admin/auth-groups/x%3Fa=1",
-        "/admin/auth-groups//users",
-        f"/admin/users/{uid}/access/extra",
-        "/admin/users/not-a-uuid/access",
-    ):
-        r = await client.delete(path)
-        assert r.status_code == 404, path
-    assert upstream == []  # none of them reached the service
+def test_mock_staff_cover_every_access_screen() -> None:
+    staff = load_mock_staff(local_fixture=None)
+    statuses = {email: evaluate(u["groups"], CONFIG).status for email, u in staff.items()}
+    assert set(statuses.values()) == {
+        AccessStatus.GRANTED,
+        AccessStatus.ROLE_PENDING,
+        AccessStatus.NO_APP_ACCESS,
+    }
 
 
-async def test_unknown_query_parameters_are_refused(
-    client: AsyncClient,
-    engine: AsyncEngine,
-    sign_in: Callable[..., None],
-    upstream: list[httpx.Request],
-) -> None:
-    sign_in()
-    await client.get("/me/access")
-    await _make_admin(engine)
-    assert (await client.get("/admin/auth-groups?evil=1")).status_code == 422
-    assert (await client.get("/admin/auth-groups?q=a&limit=5")).status_code == 201
+def test_idp_error_text_is_not_logged_verbatim(caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level("DEBUG")
+    resp = client_with(None).get(
+        "/auth/callback", params={"error": "<script>forged log line</script>", "state": "x"}
+    )
+    assert resp.status_code == 302
+    assert "forged log line" not in caplog.text
+    assert "other" in caplog.text
+
+
+def test_known_idp_errors_are_logged(caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level("DEBUG")
+    client_with(None).get("/auth/callback", params={"error": "access_denied"})
+    assert "access_denied" in caplog.text

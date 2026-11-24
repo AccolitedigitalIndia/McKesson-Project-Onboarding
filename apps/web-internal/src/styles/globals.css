@@ -4,6 +4,12 @@
  * Source: Figma file "McKesson-UI-Design" (96MJl0mMhnoRyRWy7almG7),
  *         extracted from node 608:4083 (Welcome Pre-Onboarding-0).
  *
+ * Legacy app tokens. The design-system foundations now live in
+ * @lasso/design-tokens (Figma "Client-McKesson.com-Design-System-2026"), imported
+ * before this file. Tokens here whose value matches a new palette swatch point
+ * at it (var(--color-mck-*)); the rest keep their old values until screens move
+ * to the new semantic tokens. Write new code against @lasso/design-tokens.
+ *
  * Token naming: --color-<role>[-<variant>], --font-<property>-<scale>, --radius-<component>
  *
  * Tailwind v4 auto-generates utility classes from every custom property
@@ -22,19 +28,21 @@
   /* ─── Colors ───────────────────────────────────────────────────── */
 
   /* Page background (Grayscale/Bg_light_beige) */
-  --color-page-bg: #f5f4f1;
+  --color-page-bg: var(--color-mck-neutral-20); /* #f5f4f1 */
 
   /* Sidebar — dark navy gradient (135deg from Dark Slate to Cobalt) */
   --color-sidebar-from: #1d3257;
-  --color-sidebar-to: #005a8c;
-  --color-sidebar-text: #ffffff;
+  --color-sidebar-to: var(--color-mck-mckesson-blue-100); /* #005a8c */
+  --color-sidebar-text: var(--color-mck-white); /* #ffffff */
   --color-sidebar-muted: rgba(255, 255, 255, 0.55);
   --color-sidebar-active-bg: rgba(204, 204, 204, 0.2);
 
   /* Primary blue — Cobalt Blue (Corporate Primary/Cobalt blue) */
-  --color-primary: #007bc7;
-  --color-primary-hover: #005a8c;
-  --color-accent: #007bc7; /* alias of primary — enables accent-* Tailwind utilities */
+  --color-primary: var(--color-mck-blue-100); /* #007bc7 */
+  --color-primary-hover: var(--color-mck-mckesson-blue-100); /* #005a8c */
+  --color-accent: var(
+    --color-mck-blue-100
+  ); /* #007bc7, alias of primary — enables accent-* Tailwind utilities */
   /*
    * --color-primary-light and --color-surface-header are both #ecf5f8
    * (Corporate Primary/Lightest Blue). --color-surface-header is the
@@ -43,10 +51,10 @@
    * where the cobalt palette lineage is meaningful (e.g. info banners).
    * If the Figma value diverges in future, update --color-surface-header first.
    */
-  --color-primary-light: #ecf5f8; /* alias of --color-surface-header */
+  --color-primary-light: var(--color-mck-off-blue); /* #ecf5f8, alias of --color-surface-header */
 
   /* Dark Slate Blue — heavy headings, dark surfaces */
-  --color-slate: #143359; /* Corporate Primary/Dark Slate Blue */
+  --color-slate: var(--color-mck-navy-100); /* #143359, Corporate Primary/Dark Slate Blue */
 
   /* Mack AI badge background (Figma fill_9E90WA — rgba orange tint, no Figma token name) */
   --color-mack-badge-bg: rgba(255, 201, 138, 0.08);
@@ -57,9 +65,9 @@
   --color-teal-dark: #2d9e8f; /* derived — teal text on light backgrounds */
 
   /* Orange CTA (Corporate Primary/Orange) */
-  --color-cta: #ef8200;
+  --color-cta: var(--color-mck-orange-100); /* #ef8200 */
   --color-cta-hover: #c96d00; /* ~15% darker */
-  --color-cta-text: #ffffff;
+  --color-cta-text: var(--color-mck-white); /* #ffffff */
   /* Warm peach CTA — Figma fill_9E90WA, used on dark sidebar-gradient surfaces */
   --color-cta-warm: #ffc98a;
   --color-cta-warm-hover: #d9ab75; /* ~15% darker */
@@ -83,16 +91,27 @@
   --color-blocked: #d51a52;
 
   /* Surfaces */
-  --color-surface: #ffffff; /* Grayscale/White */
-  --color-surface-header: #ecf5f8; /* Corporate Primary/Lightest Blue — canonical */
+  --color-surface: var(--color-mck-white); /* #ffffff, Grayscale/White */
+  --color-surface-header: var(
+    --color-mck-off-blue
+  ); /* #ecf5f8, Corporate Primary/Lightest Blue — canonical */
   --color-surface-accent: #d0e6f2; /* Corporate Primary/Light Blue — tinted rows */
   --color-surface-neutral: #f1f1f1; /* Figma fill_TDYJEM — neutral gray for default/pending status badges */
   --color-surface-muted: #e4e4e4; /* Grayscale/Disabled_Slider — AIInsightCard bg */
   --color-border: #d0d6de; /* Grayscale/Border */
-  --color-border-light: #b6e2fa; /* Corporate Primary/Light Blue — card/section borders */
+  --color-border-light: var(
+    --color-mck-blue-40
+  ); /* #b6e2fa, Corporate Primary/Light Blue — card/section borders */
+
+  /* Sign-in / access screens (Figma "Direction 1 - Desktop" 418:1712, 429:1790) */
+  --color-signin-bg: #e8f4fa; /* Blue/Blue · 10 — page background */
+  --color-signin-cta: #b6e2fa; /* Blue/Light Blue · 40 — primary pill button */
+  --color-signin-cta-hover: #8fd0f5; /* derived — one step darker for hover */
+  --color-text-legal: #4e4e4e; /* Gray/Light Gray · 100 */
+  --color-slate-80: #365d7d; /* Navy/Navy · 80 — card body text */
 
   /* Text hierarchy */
-  --color-text-primary: #333333; /* Grayscale/Black */
+  --color-text-primary: var(--color-mck-gray-100); /* #333333, Grayscale/Black */
   --color-text-secondary: #4a5565; /* dark slate-gray — labels, helper text */
   /*
    * --color-text-hint: Figma "Grayscale/Hint_text" (#4b3a5a).

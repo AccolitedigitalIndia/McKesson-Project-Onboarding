@@ -10,6 +10,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import re
 import time
 from collections.abc import Callable
 from typing import Any
@@ -76,11 +77,13 @@ class FakeOkta:
         self.rsa_key = rsa_key
         self.nonce = ""
         self.id_claims: dict[str, Any] = {}
+        # Claims for the ID token a refresh returns; None returns no ID token.
+        self.refresh_id_claims: dict[str, Any] | None = {}
         self.token_status = 200
         self.refresh_status = 200
         self.requests: list[tuple[str, dict[str, str]]] = []
 
-    def id_token(self) -> str:
+    def id_token(self, *, refresh: bool = False) -> str:
         now = int(time.time())
         claims: dict[str, Any] = {
             "iss": ISSUER,
@@ -89,11 +92,12 @@ class FakeOkta:
             "email": "staff@mckesson.test",
             "name": "Staff User",
             "groups": ["Everyone", "onboarding:admin"],
-            "nonce": self.nonce,
             "iat": now,
             "exp": now + 3600,
         }
-        claims.update(self.id_claims)
+        if not refresh:
+            claims["nonce"] = self.nonce  # Okta's refreshed ID tokens carry no nonce
+        claims.update(self.refresh_id_claims if refresh else self.id_claims)
         return jwt.encode(claims, self.rsa_key, algorithm="RS256", headers={"kid": KID})
 
     def handler(self, request: httpx.Request) -> httpx.Response:
@@ -105,14 +109,14 @@ class FakeOkta:
         if grant == "refresh_token":
             if self.refresh_status != 200:
                 return httpx.Response(self.refresh_status, json={"error": "invalid_grant"})
-            return httpx.Response(
-                200,
-                json={
-                    "access_token": "access-2",
-                    "refresh_token": "refresh-2",
-                    "expires_in": 3600,
-                },
-            )
+            body: dict[str, Any] = {
+                "access_token": "access-2",
+                "refresh_token": "refresh-2",
+                "expires_in": 3600,
+            }
+            if self.refresh_id_claims is not None:
+                body["id_token"] = self.id_token(refresh=True)
+            return httpx.Response(200, json=body)
         if self.token_status != 200:
             return httpx.Response(self.token_status, json={"error": "invalid_grant"})
         return httpx.Response(
@@ -252,7 +256,12 @@ def test_early_refresh_skew_refreshes_and_logs(
     assert form["grant_type"] == "refresh_token"
     assert (
         "session_refreshed",
-        {"sub": "00u-staff-1", "expires_in": 3600, "refresh_token_rotated": True},
+        {
+            "sub": "00u-staff-1",
+            "expires_in": 3600,
+            "refresh_token_rotated": True,
+            "groups_changed": False,
+        },
     ) in logged
 
 
@@ -268,20 +277,31 @@ def test_code_exchange_sends_secret_and_matching_pkce_verifier(
     assert base64.urlsafe_b64encode(digest).rstrip(b"=").decode() == query["code_challenge"]
 
 
+def assert_failure_redirect(resp: Any) -> None:
+    """Login failures land on the sign-in failure screen with a support reference."""
+    assert resp.status_code == 302
+    location = resp.headers["location"]
+    assert location.startswith(f"{WEB_ORIGIN}/login/error?ref=")
+    assert re.fullmatch(r"MCK-AUTH-\d{5}", location.split("ref=", 1)[1])
+    assert "set-cookie" not in resp.headers or "bff_internal_session=" not in resp.headers.get(
+        "set-cookie", ""
+    )
+
+
 def test_callback_with_unknown_state_is_rejected(client: TestClient) -> None:
     resp = client.get("/auth/callback", params={"code": "abc", "state": "nope"})
-    assert resp.status_code == 400
+    assert_failure_redirect(resp)
 
 
 def test_callback_cannot_be_replayed(client: TestClient, okta: FakeOkta) -> None:
     query = sign_in(client, okta)
     again = client.get("/auth/callback", params={"code": "abc", "state": query["state"]})
-    assert again.status_code == 400
+    assert_failure_redirect(again)
 
 
 def test_callback_without_code_or_with_idp_error(client: TestClient) -> None:
-    assert client.get("/auth/callback", params={"state": "x"}).status_code == 400
-    assert client.get("/auth/callback", params={"error": "access_denied"}).status_code == 400
+    assert_failure_redirect(client.get("/auth/callback", params={"state": "x"}))
+    assert_failure_redirect(client.get("/auth/callback", params={"error": "access_denied"}))
 
 
 @pytest.mark.parametrize(
@@ -290,7 +310,7 @@ def test_callback_without_code_or_with_idp_error(client: TestClient) -> None:
         {"nonce": "someone-elses-nonce"},
         {"iss": "https://customer.okta.test/oauth2/default"},
         {"aud": "0oa-some-other-app"},
-        {"exp": int(time.time()) - 10},
+        {"exp": int(time.time()) - 120},  # past the 60s clock allowance,
     ],
     ids=["wrong-nonce", "wrong-issuer", "wrong-audience", "expired"],
 )
@@ -300,7 +320,7 @@ def test_bad_id_token_is_rejected(
     query = start_login(client, okta)
     okta.id_claims = claims
     resp = client.get("/auth/callback", params={"code": "abc", "state": query["state"]})
-    assert resp.status_code == 401
+    assert_failure_redirect(resp)
     assert client.get("/auth/me").status_code == 401
 
 
@@ -308,7 +328,7 @@ def test_token_endpoint_failure_is_rejected(client: TestClient, okta: FakeOkta) 
     query = start_login(client, okta)
     okta.token_status = 400
     resp = client.get("/auth/callback", params={"code": "abc", "state": query["state"]})
-    assert resp.status_code == 401
+    assert_failure_redirect(resp)
 
 
 def test_me_requires_a_session(client: TestClient) -> None:
@@ -356,6 +376,103 @@ def test_failed_refresh_ends_the_session(
     next(iter(store._sessions.values())).access_expires_at = time.time() - 5
     okta.refresh_status = 400
     assert client.get("/auth/me").status_code == 401
+    assert store._sessions == {}
+
+
+# --- Refreshed groups: a role change in Okta applies within one token lifetime ---
+
+
+def _expire_access(store: InMemorySessionStore) -> Any:
+    session = next(iter(store._sessions.values()))
+    session.access_expires_at = time.time() - 5
+    return session
+
+
+def test_refresh_replaces_groups_with_the_refreshed_id_token(
+    client: TestClient, okta: FakeOkta, store: InMemorySessionStore
+) -> None:
+    sign_in(client, okta)
+    session = _expire_access(store)
+    assert "onboarding:admin" in session.groups
+    okta.refresh_id_claims = {"groups": ["Everyone"]}  # admin removed in Okta
+
+    me = client.get("/auth/me")
+    assert me.status_code == 200
+    assert me.json()["groups"] == ["Everyone"]
+    assert session.groups == ["Everyone"]
+
+
+@pytest.mark.parametrize(
+    "refresh_claims",
+    [
+        None,  # no ID token in the refresh answer
+        {"sub": "00u-someone-else"},
+        {"aud": "0oa-some-other-app"},
+        {"iss": "https://customer.okta.test/oauth2/default"},
+        {"exp": int(time.time()) - 120},
+    ],
+    ids=["no-id-token", "other-user", "wrong-audience", "wrong-issuer", "expired"],
+)
+def test_refresh_without_a_valid_id_token_for_the_same_user_ends_the_session(
+    client: TestClient,
+    okta: FakeOkta,
+    store: InMemorySessionStore,
+    refresh_claims: dict[str, Any] | None,
+) -> None:
+    sign_in(client, okta)
+    _expire_access(store)
+    okta.refresh_id_claims = refresh_claims
+    assert client.get("/auth/me").status_code == 401
+    assert store._sessions == {}
+
+
+# --- Login CSRF: the callback must return to the browser that started the login ---
+
+LOGIN_COOKIE = f"{SESSION_COOKIE}-login"
+
+
+def test_login_sets_a_short_lived_httponly_binding_cookie(client: TestClient) -> None:
+    resp = client.get("/auth/login")
+    state = parse_qs(urlparse(resp.headers["location"]).query)["state"][0]
+    set_cookie = resp.headers["set-cookie"]
+    assert set_cookie.startswith(f"{LOGIN_COOKIE}={state};")
+    lowered = set_cookie.lower()
+    assert "httponly" in lowered
+    assert "samesite=lax" in lowered
+    assert "max-age=600" in lowered
+    assert "path=/" in lowered
+
+
+def test_callback_clears_the_binding_cookie(client: TestClient, okta: FakeOkta) -> None:
+    query = start_login(client, okta)
+    resp = client.get("/auth/callback", params={"code": "abc", "state": query["state"]})
+    assert resp.status_code == 302
+    cleared = [c for c in resp.headers.get_list("set-cookie") if c.startswith(f"{LOGIN_COOKIE}=")]
+    assert cleared and "max-age=0" in cleared[0].lower()
+
+
+def test_forwarded_callback_does_not_sign_in_another_browser(
+    client: TestClient, okta: FakeOkta, store: InMemorySessionStore
+) -> None:
+    # The attacker starts a login in their own browser and stops at the callback...
+    query = start_login(client, okta)
+    # ...then sends that callback URL to a victim, whose browser has no binding cookie.
+    victim = TestClient(client.app, follow_redirects=False)
+    resp = victim.get("/auth/callback", params={"code": "abc", "state": query["state"]})
+    assert_failure_redirect(resp)
+    assert store._sessions == {}
+    assert victim.get("/auth/me").status_code == 401
+    # No code exchange happened for the forwarded link.
+    assert not [f for _, f in okta.requests if f.get("grant_type") == "authorization_code"]
+
+
+def test_callback_with_a_different_binding_cookie_is_rejected(
+    client: TestClient, okta: FakeOkta, store: InMemorySessionStore
+) -> None:
+    query = start_login(client, okta)
+    client.cookies.set(LOGIN_COOKIE, "state-of-another-attempt")
+    resp = client.get("/auth/callback", params={"code": "abc", "state": query["state"]})
+    assert_failure_redirect(resp)
     assert store._sessions == {}
 
 

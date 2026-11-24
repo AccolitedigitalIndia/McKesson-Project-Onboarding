@@ -1,19 +1,25 @@
 from __future__ import annotations
 
+import os
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 
 import httpx
 from app.db.engine import check_db_configuration, dispose_engine
+from app.mock_federation import build_mock_federation_router
 from app.routes import admin, me
+from app.staff_access import access_for, require_role
 from auth_core.session_login import (
+    CurrentSession,
     SessionStore,
     Settings,
     build_auth_router,
     init_session_login,
     install_session_login,
+    signin_gateway,
 )
-from fastapi import FastAPI
+from auth_core.session_login.settings import absolute_url
+from fastapi import Depends, FastAPI
 from onboard_logging import CorrelationMiddleware, configure_logging, get_logger, init_telemetry
 
 configure_logging()
@@ -47,9 +53,32 @@ def create_app(
         store=store,
         http_client_factory=http_client_factory,
     )
+    if signin_gateway() == "mock":
+        # LOCAL DEV ONLY: mock McKesson federation. Registered first so its
+        # /auth/login wins over the Okta redirect.
+        customer_signin = absolute_url(
+            "CUSTOMER_SIGNIN_URL", os.getenv("CUSTOMER_SIGNIN_URL", "http://localhost:5173/login")
+        )
+        app.include_router(build_mock_federation_router(customer_signin))
     app.include_router(build_auth_router(login_event="staff_login"))
     app.include_router(me.router)
     app.include_router(admin.router)
+
+    @app.get("/api/access")
+    async def access(session: CurrentSession) -> dict[str, object]:
+        """Which staff screen applies: Command Center, 1.6 or 1.7."""
+        result = access_for(session)
+        return {
+            "status": result.status.value,
+            "roles": list(result.roles),
+            "name": session.name,
+            "email": session.email,
+        }
+
+    @app.get("/api/admin/settings", dependencies=[Depends(require_role("admin"))])
+    async def admin_settings() -> dict[str, object]:
+        """Placeholder for Admin settings: admin role only (else 1.8)."""
+        return {"settings": [], "note": "Admin settings are not built yet."}
 
     @app.get("/health")
     async def health() -> dict[str, str]:

@@ -22,6 +22,7 @@ from app.routes.okta_events import router as okta_events_router
 from app.routes.onboarding import router as onboarding_router
 from app.routes.requirements import router as requirements_router
 from app.routes.validation import router as validation_router
+from app.signin import install_signin
 from app.workflow.demo_seed import seed_if_enabled
 from auth_core.session_login import build_auth_router, init_session_login, install_session_login
 from fastapi import FastAPI
@@ -121,6 +122,8 @@ def create_app() -> FastAPI:
     app.include_router(health_router)
     app.include_router(auth_router)
     app.include_router(build_auth_router(login_event="customer_login"))
+    # The app's own sign-in screens (email -> password -> email code).
+    install_signin(app)
     app.include_router(customer_router)
     app.include_router(current_user_router)
     app.include_router(okta_events_router)

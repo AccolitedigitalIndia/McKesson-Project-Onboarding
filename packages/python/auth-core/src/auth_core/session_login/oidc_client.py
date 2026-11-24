@@ -77,23 +77,6 @@ def new_pkce_pair() -> tuple[str, str]:
     return verifier, base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
 
 
-_LOGIN_HINT_RE = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
-_MAX_LOGIN_HINT_CHARS = 254
-
-
-def normalize_login_hint(value: str | None) -> str | None:
-    """An email to pre-fill Okta's username field, or None when it is not usable.
-
-    Only a convenience for the user, so a bad value is dropped, never an error.
-    """
-    if value is None:
-        return None
-    hint = value.strip()
-    if not hint or len(hint) > _MAX_LOGIN_HINT_CHARS or not _LOGIN_HINT_RE.fullmatch(hint):
-        return None
-    return hint
-
-
 def build_authorize_url(
     settings: Settings,
     *,
@@ -112,9 +95,10 @@ def build_authorize_url(
         "code_challenge": challenge,
         "code_challenge_method": "S256",
     }
-    hint = normalize_login_hint(login_hint)
-    if hint:
-        params["login_hint"] = hint  # Okta pre-fills the username; it is not an access check
+    if login_hint:
+        # Pre-fills the username and lets Okta's IdP routing rules send the user
+        # straight to their identity provider (e.g. McKesson's, for staff).
+        params["login_hint"] = login_hint
     return f"{settings.authorize_url}?{urlencode(params)}"
 
 
