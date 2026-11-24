@@ -3,20 +3,33 @@
 from __future__ import annotations
 
 import asyncio
+import re
 import secrets
+from collections.abc import Callable
+from urllib.parse import urlencode
 
+import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import RedirectResponse
 from jwt.exceptions import InvalidTokenError, PyJWKClientError
 
 from auth_core.log import get_logger
 from auth_core.oidc import auth_context_from_claims, verify_oidc_token
+from auth_core.session_login.cookies import (
+    clear_login_binding_cookie,
+    clear_session_cookie,
+    login_binding_cookie_name,
+    set_login_binding_cookie,
+    set_session_cookie,
+)
 from auth_core.session_login.deps import (
     ClientFactoryDep,
     CurrentSession,
     SettingsDep,
     StoreDep,
+    peek_session,
     require_same_origin,
+    session_status,
 )
 from auth_core.session_login.dpop import generate_key
 from auth_core.session_login.oidc_client import (
@@ -26,9 +39,46 @@ from auth_core.session_login.oidc_client import (
     new_pkce_pair,
     revoke_token,
 )
-from auth_core.session_login.sessions import PendingLogin, Session, now
+from auth_core.session_login.reference import new_reference
+from auth_core.session_login.sessions import PendingLogin, Session, SessionStore, now
+from auth_core.session_login.settings import Settings
 
 logger = get_logger(__name__)
+
+# OAuth 2.0 / OIDC error codes an IdP may send back; anything else is logged
+# as "other" so an attacker cannot write arbitrary text into the logs.
+_KNOWN_IDP_ERRORS = frozenset(
+    {
+        "access_denied",
+        "invalid_request",
+        "unauthorized_client",
+        "unsupported_response_type",
+        "invalid_scope",
+        "server_error",
+        "temporarily_unavailable",
+        "login_required",
+        "consent_required",
+        "interaction_required",
+        "account_selection_required",
+    }
+)
+
+# A plausible email for login_hint; anything else is dropped, not forwarded.
+_LOGIN_HINT = re.compile(r"^[^@\s]{1,64}@[^@\s]{1,189}\.[^@\s]{1,63}$")
+
+
+def _failure_redirect(settings: Settings, reason: str, **log: object) -> RedirectResponse:
+    """Send the browser to the sign-in failure screen with a support reference.
+
+    The browser never sees the technical reason; it is logged against the
+    reference so support can find it.
+    """
+    reference = new_reference()
+    logger.warning("login_failed", reason=reason, reference=reference, **log)
+    sep = "&" if "?" in settings.failure_url else "?"
+    return RedirectResponse(
+        f"{settings.failure_url}{sep}{urlencode({'ref': reference})}", status_code=302
+    )
 
 
 def build_auth_router(login_event: str = "login") -> APIRouter:
@@ -36,16 +86,32 @@ def build_auth_router(login_event: str = "login") -> APIRouter:
     auth_router = APIRouter(prefix="/auth", tags=["auth"])
 
     @auth_router.get("/login")
-    async def login(settings: SettingsDep, store: StoreDep) -> RedirectResponse:
+    async def login(
+        settings: SettingsDep, store: StoreDep, login_hint: str | None = None
+    ) -> RedirectResponse:
+        if settings.is_mock:
+            # The mock gateway has no hosted login page; the app's own sign-in
+            # screens are the only way in.
+            raise HTTPException(status_code=404, detail="Not Found")
         state = secrets.token_urlsafe(32)
         nonce = secrets.token_urlsafe(32)
         verifier, challenge = new_pkce_pair()
         store.put_pending(state, PendingLogin(nonce=nonce, verifier=verifier, created_at=now()))
-        url = build_authorize_url(settings, state=state, nonce=nonce, challenge=challenge)
-        return RedirectResponse(url, status_code=302)
+        hint = login_hint.strip() if login_hint else ""
+        url = build_authorize_url(
+            settings,
+            state=state,
+            nonce=nonce,
+            challenge=challenge,
+            login_hint=hint if hint and len(hint) <= 254 and _LOGIN_HINT.match(hint) else None,
+        )
+        response = RedirectResponse(url, status_code=302)
+        set_login_binding_cookie(response, settings, state)
+        return response
 
     @auth_router.get("/callback")
     async def callback(
+        request: Request,
         settings: SettingsDep,
         store: StoreDep,
         client_factory: ClientFactoryDep,
@@ -53,15 +119,41 @@ def build_auth_router(login_event: str = "login") -> APIRouter:
         state: str | None = None,
         error: str | None = None,
     ) -> RedirectResponse:
+        if settings.is_mock:
+            raise HTTPException(status_code=404, detail="Not Found")
+        # The binding cookie is single use: every callback answer clears it.
+        response = await _complete_callback(
+            request, settings, store, client_factory, code=code, state=state, error=error
+        )
+        clear_login_binding_cookie(response, settings)
+        return response
+
+    async def _complete_callback(
+        request: Request,
+        settings: Settings,
+        store: SessionStore,
+        client_factory: Callable[[], httpx.AsyncClient],
+        *,
+        code: str | None,
+        state: str | None,
+        error: str | None,
+    ) -> RedirectResponse:
         if error:
-            logger.warning("login_denied_by_idp", error=error)
-            raise HTTPException(status_code=400, detail="Login was not completed")
+            if state:
+                store.pop_pending(state)  # this attempt is over
+            idp_error = error if error in _KNOWN_IDP_ERRORS else "other"
+            return _failure_redirect(settings, "denied_by_idp", idp_error=idp_error)
         if not code or not state:
-            raise HTTPException(status_code=400, detail="Missing code or state")
+            return _failure_redirect(settings, "missing_code_or_state")
 
         pending = store.pop_pending(state)
         if pending is None:
-            raise HTTPException(status_code=400, detail="Unknown or expired login attempt")
+            return _failure_redirect(settings, "unknown_or_expired_state")
+        # Login CSRF: the callback must come back to the browser that started
+        # the login. A forwarded callback URL arrives without the cookie.
+        binding = request.cookies.get(login_binding_cookie_name(settings), "")
+        if not secrets.compare_digest(binding.encode(), state.encode()):
+            return _failure_redirect(settings, "login_started_in_another_browser")
 
         dpop_key = generate_key() if settings.dpop_enabled else None
         try:
@@ -70,11 +162,11 @@ def build_auth_router(login_event: str = "login") -> APIRouter:
                     client, settings, code=code, verifier=pending.verifier, dpop_key=dpop_key
                 )
         except TokenError as e:
-            logger.warning("code_exchange_failed", error=str(e))
-            raise HTTPException(status_code=401, detail="Login failed") from e
+            # Only the type: provider responses can carry request details.
+            return _failure_redirect(settings, "code_exchange_failed", error_type=type(e).__name__)
 
         if not tokens.id_token:
-            raise HTTPException(status_code=401, detail="Login failed")
+            return _failure_redirect(settings, "no_id_token")
 
         try:
             # PyJWKClient does blocking network I/O for the key set; keep it off the loop.
@@ -87,8 +179,7 @@ def build_auth_router(login_event: str = "login") -> APIRouter:
                 nonce=pending.nonce,
             )
         except (InvalidTokenError, PyJWKClientError, OSError, ValueError) as e:
-            logger.warning("id_token_rejected", error=str(e))
-            raise HTTPException(status_code=401, detail="Login failed") from e
+            return _failure_redirect(settings, "id_token_rejected", error_type=type(e).__name__)
 
         ctx = auth_context_from_claims(claims)
         name = str(claims.get("name") or "")
@@ -120,15 +211,7 @@ def build_auth_router(login_event: str = "login") -> APIRouter:
             )
         )
         response = RedirectResponse(settings.post_login_url, status_code=302)
-        response.set_cookie(
-            settings.cookie_name,
-            session_id,
-            max_age=settings.session_absolute_seconds,
-            httponly=True,
-            secure=settings.cookie_secure,
-            samesite="lax",
-            path="/",
-        )
+        set_session_cookie(response, settings, session_id)
         return response
 
     @auth_router.post("/logout", status_code=204, dependencies=[Depends(require_same_origin)])
@@ -142,7 +225,7 @@ def build_auth_router(login_event: str = "login") -> APIRouter:
         session = store.get(session_id) if session_id else None
         if session_id:
             store.delete(session_id)
-        if session is not None:
+        if session is not None and not settings.is_mock:
             async with client_factory() as client:
                 if session.refresh_token:
                     await revoke_token(
@@ -152,8 +235,23 @@ def build_auth_router(login_event: str = "login") -> APIRouter:
                     client, settings, token=session.access_token, hint="access_token"
                 )
         response = Response(status_code=204)
-        response.delete_cookie(settings.cookie_name, path="/")
+        clear_session_cookie(response, settings)
         return response
+
+    @auth_router.get("/session")
+    async def session_info(
+        request: Request, settings: SettingsDep, store: StoreDep
+    ) -> dict[str, int]:
+        """Time left before the session times out. Reading it is not activity."""
+        session = peek_session(request, settings, store)
+        if session is None:
+            raise HTTPException(status_code=401, detail="Not authenticated")
+        return session_status(session, settings)
+
+    @auth_router.post("/session/extend", dependencies=[Depends(require_same_origin)])
+    async def extend_session(session: CurrentSession, settings: SettingsDep) -> dict[str, int]:
+        """'Stay signed in': counts as activity, so the idle timer restarts."""
+        return session_status(session, settings)
 
     @auth_router.get("/me")
     async def me(session: CurrentSession) -> dict[str, object]:

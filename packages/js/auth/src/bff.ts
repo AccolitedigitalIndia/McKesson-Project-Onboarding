@@ -18,6 +18,8 @@ export interface BffAuthProvider extends AuthProvider {
   // Asks the BFF whether a session cookie is valid. Await before mounting the
   // router so route guards see an accurate isAuthenticated().
   init(): Promise<void>;
+  // Re-reads the session after the app's own sign-in screens set the cookie.
+  refresh(): Promise<void>;
   // Always present (a no-op): the BFF finishes the login before the SPA loads.
   handleCallback(): Promise<void>;
 }
@@ -56,6 +58,10 @@ export function createBffAuthProvider(config: BffAuthConfig): BffAuthProvider {
       initPromise ??= loadSession();
       return initPromise;
     },
+    refresh() {
+      initPromise = loadSession();
+      return initPromise;
+    },
     async getToken() {
       return null;
     },
@@ -65,12 +71,12 @@ export function createBffAuthProvider(config: BffAuthConfig): BffAuthProvider {
     isAuthenticated() {
       return user !== null;
     },
-    signOut() {
+    signOut(redirectTo?: string) {
       config.onSignOut?.();
       user = null;
       void doFetch(config.logoutPath, { method: "POST", credentials: "include" })
         .catch(() => undefined)
-        .finally(() => navigate(config.postLogoutPath ?? "/login"));
+        .finally(() => navigate(redirectTo ?? config.postLogoutPath ?? "/login"));
     },
     async signIn() {
       navigate(config.loginPath);

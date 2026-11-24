@@ -2,6 +2,18 @@ import { createRouter } from "@tanstack/react-router";
 import { Route as rootRoute } from "./routes/__root";
 import { Route as indexRoute } from "./routes/index";
 import { Route as loginRoute } from "./routes/login";
+import { Route as loginPasswordRoute } from "./routes/login/password";
+import { Route as loginVerifyRoute } from "./routes/login/verify";
+import { Route as loginLockedRoute } from "./routes/login/locked";
+import { Route as loginErrorRoute } from "./routes/login/error";
+import { Route as loginRedirectingRoute } from "./routes/login/redirecting";
+import { Route as loginSignedOutRoute } from "./routes/login/signed-out";
+import { Route as homeRoute } from "./routes/home";
+import { Route as loginPasskeyRoute } from "./routes/login/passkey";
+import { Route as loginNotActivatedRoute } from "./routes/login/not-activated";
+import { Route as loginForgotEmailRoute } from "./routes/login/forgot-email";
+import { activationRoutes } from "./routes/activate";
+import { recoveryRoutes } from "./routes/recovery";
 import { Route as noAccessRoute } from "./routes/no-access";
 import { Route as onboardingLayoutRoute } from "./routes/onboarding/__layout";
 import { Route as welcomeRoute } from "./routes/onboarding/welcome";
@@ -36,6 +48,18 @@ const onboardingTree = onboardingLayoutRoute.addChildren([
 const routeTree = rootRoute.addChildren([
   indexRoute,
   loginRoute,
+  loginPasswordRoute,
+  loginVerifyRoute,
+  loginLockedRoute,
+  loginErrorRoute,
+  loginRedirectingRoute,
+  loginSignedOutRoute,
+  homeRoute,
+  loginPasskeyRoute,
+  loginNotActivatedRoute,
+  loginForgotEmailRoute,
+  ...activationRoutes,
+  ...recoveryRoutes,
   noAccessRoute,
   onboardingTree,
   internalLayoutRoute.addChildren([

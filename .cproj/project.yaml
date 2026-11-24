@@ -1,6 +1,6 @@
 name: mckesson
 type: web-app
-base_branch: develop
+base_branch: dev
 
 features:
   claude_workspace: true

@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Annotated
 
 import httpx
 from fastapi import Depends, HTTPException, Request
+from jwt.exceptions import InvalidTokenError, PyJWKClientError
 
 from auth_core.log import get_logger
-from auth_core.oidc import AuthContext
+from auth_core.oidc import AuthContext, auth_context_from_claims, verify_oidc_token
 from auth_core.session_login.oidc_client import TokenError, refresh_tokens
 from auth_core.session_login.sessions import Session, SessionStore, now
 from auth_core.session_login.settings import Settings
@@ -115,6 +117,37 @@ async def resolve_session(
             logger.warning("session_refresh_failed", error=str(e))
             store.delete(session_id)
             raise _unauthorized() from e
+        # Groups (and so staff roles) were copied in at login. Re-read them from
+        # the refreshed ID token so a role removed in Okta stops working within
+        # one access-token lifetime, not at the end of the session. If the
+        # refresh brings no verifiable ID token for the same user, end the
+        # session rather than keep trusting the old groups.
+        if not tokens.id_token:
+            logger.warning("session_refresh_failed", error="no_id_token")
+            store.delete(session_id)
+            raise _unauthorized()
+        try:
+            # PyJWKClient does blocking network I/O for the key set; keep it off the loop.
+            claims = await asyncio.to_thread(
+                verify_oidc_token,
+                tokens.id_token,
+                jwks_url=settings.jwks_url,
+                issuer=settings.issuer,
+                audience=settings.client_id,  # an ID token's audience is the client id
+            )
+        except (InvalidTokenError, PyJWKClientError, OSError, ValueError) as e:
+            logger.warning("session_refresh_failed", error=f"id_token_rejected:{type(e).__name__}")
+            store.delete(session_id)
+            raise _unauthorized() from e
+        refreshed = auth_context_from_claims(claims)
+        if refreshed.user_id != session.sub:
+            logger.warning("session_refresh_failed", error="id_token_subject_changed")
+            store.delete(session_id)
+            raise _unauthorized()
+        groups_changed = set(refreshed.groups) != set(session.groups)
+        session.groups = refreshed.groups
+        session.org_id = refreshed.org_id
+
         rotated = tokens.refresh_token is not None and tokens.refresh_token != session.refresh_token
         session.access_token = tokens.access_token
         # Okta rotates refresh tokens: keep the new one, or the old if none was returned.
@@ -124,11 +157,59 @@ async def resolve_session(
             sub=session.sub,
             expires_in=tokens.expires_in,
             refresh_token_rotated=rotated,
+            groups_changed=groups_changed,
         )
         session.access_expires_at = t + tokens.expires_in
 
     session.last_seen_at = t
     return session
+
+
+def peek_session(request: Request, settings: Settings, store: SessionStore) -> Session | None:
+    """The live session behind the cookie WITHOUT counting this as activity.
+
+    Used by the timeout warning to read the remaining time: polling it must not
+    keep an idle session alive. Expired sessions are dropped and return None.
+    """
+    session_id = request.cookies.get(settings.cookie_name)
+    session = store.get(session_id) if session_id else None
+    if session is None:
+        return None
+    t = now()
+    if (
+        t - session.created_at > settings.session_absolute_seconds
+        or t - session.last_seen_at > settings.session_idle_seconds
+        # Same cutoff as resolve_session: without a refresh token the session
+        # ends when the access token is due, so report it signed out (401)
+        # rather than "0 seconds left".
+        or (
+            not session.refresh_token
+            and session.access_expires_at - t < settings.refresh_skew_seconds
+        )
+    ):
+        store.delete(session_id)  # type: ignore[arg-type]
+        return None
+    return session
+
+
+def session_status(session: Session, settings: Settings) -> dict[str, int]:
+    """Seconds until the idle and absolute timeouts, and when to warn."""
+    t = now()
+    idle = max(0, int(session.last_seen_at + settings.session_idle_seconds - t))
+    absolute = max(0, int(session.created_at + settings.session_absolute_seconds - t))
+    ends_in = min(idle, absolute)
+    if not session.refresh_token:
+        # Without a refresh token the session also ends when the access token
+        # is due for refresh (resolve_session drops it then).
+        ends_in = min(
+            ends_in, max(0, int(session.access_expires_at - settings.refresh_skew_seconds - t))
+        )
+    return {
+        "idleExpiresIn": idle,
+        "absoluteExpiresIn": absolute,
+        "expiresIn": ends_in,
+        "warningSeconds": settings.session_warning_seconds,
+    }
 
 
 async def current_session(

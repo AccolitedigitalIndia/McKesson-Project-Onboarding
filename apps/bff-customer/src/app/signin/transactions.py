@@ -1,0 +1,88 @@
+"""Server-side record of one sign-in attempt (email -> password -> code).
+
+The browser only holds an opaque, HttpOnly transaction cookie. Like the session
+store, only a hash of that value is kept, and records expire after the TTL.
+In-memory for now (lost on restart, not shared across replicas); swap for a
+shared store alongside the session store.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import secrets
+import time
+from dataclasses import dataclass, field
+from enum import StrEnum
+from typing import Any
+
+
+def now() -> float:
+    return time.time()
+
+
+class Step(StrEnum):
+    # Sign-in
+    PASSWORD = "password"  # email accepted, waiting for the password
+    CODE = "code"  # password verified, waiting for the email code
+    PASSKEY = "passkey"  # email accepted, signing in with a passkey (3.3)
+    NOT_ACTIVATED = "not_activated"  # 3.16: can only ask for a new invitation
+    # Invitation and activation
+    VERIFY_EMAIL = "verify_email"  # 2.2: waiting for the email code
+    CHOOSE_METHOD = "choose_method"  # 2.6
+    CREATE_PASSKEY = "create_passkey"  # 2.7
+    CREATE_PASSWORD = "create_password"  # 2.8
+    ENROLL_MFA = "enroll_mfa"  # 2.9
+    VERIFICATION_LOCKED = "verification_locked"  # 2.4: can only ask for a new invitation
+    # Recovery
+    RESET_SENT = "reset_sent"  # 3.7: can resend the link
+    SET_NEW_PASSWORD = "set_new_password"  # 3.8
+
+
+@dataclass
+class SigninTransaction:
+    email: str
+    step: Step
+    created_at: float
+    # The gateway's own per-attempt data (e.g. Okta stateHandle). Never sent out.
+    gateway_state: dict[str, Any] = field(default_factory=dict, repr=False)
+    # True when the email matched no account but the enumeration mode is generic.
+    unknown_account: bool = False
+    code_attempts: int = 0
+    code_sent_at: float = 0.0
+    has_passkey: bool = False
+    customer_name: str = ""
+    # 2.10: a passkey could not be created here; the method choice says so.
+    passkey_failed: bool = False
+
+
+def _hash(value: str) -> str:
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+
+class InMemoryTransactionStore:
+    def __init__(self, ttl_seconds: int) -> None:
+        self._ttl = ttl_seconds
+        self._items: dict[str, SigninTransaction] = {}
+
+    def _expired(self, txn: SigninTransaction) -> bool:
+        return now() - txn.created_at > self._ttl
+
+    def create(self, txn: SigninTransaction) -> str:
+        for key in [k for k, v in self._items.items() if self._expired(v)]:
+            del self._items[key]
+        txn_id = secrets.token_urlsafe(32)
+        self._items[_hash(txn_id)] = txn
+        return txn_id
+
+    def get(self, txn_id: str | None) -> SigninTransaction | None:
+        if not txn_id:
+            return None
+        txn = self._items.get(_hash(txn_id))
+        if txn is None or self._expired(txn):
+            self._items.pop(_hash(txn_id), None)
+            return None
+        return txn
+
+    def delete(self, txn_id: str | None) -> None:
+        if txn_id:
+            self._items.pop(_hash(txn_id), None)

@@ -103,6 +103,50 @@
     --color-mck-blue-40
   ); /* #b6e2fa, Corporate Primary/Light Blue — card/section borders */
 
+  /*
+   * Sign-in palette names (Figma "CR - UI Sign In - Create Account", 1:2059),
+   * used by src/design-system through the semantic aliases below. Each points
+   * at the matching @lasso/design-tokens swatch; #59595a has no swatch there.
+   */
+  --color-navy-100: var(
+    --color-mck-navy-100
+  ); /* #143359, Navy/Navy · 100 — headings, body on light */
+  --color-navy-80: var(
+    --color-mck-navy-80
+  ); /* #365d7d, Navy/Navy · 80 — supporting text, field label */
+  --color-navy-20: var(--color-mck-navy-20); /* #cdd6de, Navy/Navy · 20 — dividers */
+  --color-blue-10: var(
+    --color-mck-blue-10
+  ); /* #e8f4fa, Blue/Blue · 10 — unauthenticated page background */
+  --color-light-blue-40: var(
+    --color-mck-blue-40
+  ); /* #b6e2fa, Blue/Light Blue · 40 — primary pill button */
+  --color-link-blue-100: var(--color-mck-blue-100); /* #007bc7, Blue/Link Blue · 100 — links */
+  --color-gray-80: #59595a; /* Gray/Gray · 80 — outlined field border */
+  --color-light-gray-100: var(
+    --color-mck-gray-80
+  ); /* #4e4e4e, Gray/Light Gray · 100 — legal text */
+  --color-error-red-100: var(
+    --color-mck-red-100
+  ); /* #da291c, Red/Error Red · 100 — field error state */
+  --color-error-red-10: var(
+    --color-mck-red-10
+  ); /* #fbeae8, Red/Error Red · 10 — error banner background (1:982) */
+  --color-overlay: var(
+    --color-mck-gray-40
+  ); /* #a4a6a7, backdrop behind the workspace-loading card (1:2102) */
+  --color-off-white-10: var(--color-mck-gray-10); /* #eff2f4, Gray/Off-white · 10 — filled input */
+
+  /* Semantic aliases for the unauthenticated screens (sign-in, activation, recovery) */
+  --color-signin-bg: var(--color-blue-10);
+  --color-signin-input: var(--color-off-white-10);
+  --color-signin-cta: var(--color-light-blue-40);
+  --color-signin-cta-hover: #8fd0f5; /* derived — one step darker for hover */
+  --color-text-legal: var(--color-light-gray-100);
+  --color-slate-80: var(--color-navy-80);
+  --color-error-red: var(--color-error-red-100);
+  --color-divider: var(--color-navy-20);
+
   /* Text hierarchy */
   --color-text-primary: var(--color-mck-gray-100); /* #333333, Grayscale/Black */
   --color-text-secondary: #4a5565; /* dark slate-gray — labels, helper text */
@@ -173,6 +217,8 @@
   --radius-button: 6.25rem; /* 100px — pill-shaped CTA buttons */
   --radius-badge: 6.25rem; /* 100px — status pills, archetype chips */
   --radius-input: 0.5rem; /* 8px  — form fields (reasonable default) */
+  --radius-panel: 2rem; /* 32px — unauthenticated card (1:2059) */
+  --radius-hero: 10rem; /* 160px — photo panel's top-right corner (1:2059) */
 
   /* ─── Spacing Overrides ─────────────────────────────────────────── */
   /*
@@ -198,6 +244,17 @@
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
   }
+}
+
+/* ─── Text styles ────────────────────────────────────────────────── */
+/*
+ * type-h4, type-body-l, type-body-m and type-body-s come from
+ * @lasso/design-tokens. The sign-in screens also need Shared Styles/M Medium
+ * (14/24, 500: buttons, standalone links), which the shared set doesn't have.
+ */
+@utility type-label-m {
+  @apply text-body-m;
+  font-weight: var(--font-weight-medium);
 }
 
 /* ─── Sidebar gradient utility ──────────────────────────────────── */

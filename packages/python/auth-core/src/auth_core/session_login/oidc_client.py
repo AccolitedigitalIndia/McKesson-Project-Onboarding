@@ -38,20 +38,29 @@ def new_pkce_pair() -> tuple[str, str]:
     return verifier, base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
 
 
-def build_authorize_url(settings: Settings, *, state: str, nonce: str, challenge: str) -> str:
-    query = urlencode(
-        {
-            "client_id": settings.client_id,
-            "response_type": "code",
-            "scope": settings.scopes,
-            "redirect_uri": settings.redirect_uri,
-            "state": state,
-            "nonce": nonce,
-            "code_challenge": challenge,
-            "code_challenge_method": "S256",
-        }
-    )
-    return f"{settings.authorize_url}?{query}"
+def build_authorize_url(
+    settings: Settings,
+    *,
+    state: str,
+    nonce: str,
+    challenge: str,
+    login_hint: str | None = None,
+) -> str:
+    params = {
+        "client_id": settings.client_id,
+        "response_type": "code",
+        "scope": settings.scopes,
+        "redirect_uri": settings.redirect_uri,
+        "state": state,
+        "nonce": nonce,
+        "code_challenge": challenge,
+        "code_challenge_method": "S256",
+    }
+    if login_hint:
+        # Pre-fills the username and lets Okta's IdP routing rules send the user
+        # straight to their identity provider (e.g. McKesson's, for staff).
+        params["login_hint"] = login_hint
+    return f"{settings.authorize_url}?{urlencode(params)}"
 
 
 async def _token_request(
