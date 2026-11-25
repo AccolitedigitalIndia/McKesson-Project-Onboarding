@@ -36,6 +36,9 @@ _RETRYABLE_TRANSPORT_ERRORS = (
     httpx.RemoteProtocolError,
 )
 
+# The request never reached Okta, so repeating it cannot duplicate a side effect.
+_NEVER_SENT_ERRORS = (httpx.ConnectError, httpx.ConnectTimeout)
+
 
 class OktaError(Exception):
     """Okta answered with an error (or could not be reached).
@@ -164,8 +167,15 @@ class OktaUsersApiClient:
             failure=failure,
         )
 
-    async def _request(self, method: str, url: str, **kwargs: Any) -> dict[str, Any]:
+    async def _request(
+        self, method: str, url: str, *, safe_to_repeat: bool = True, **kwargs: Any
+    ) -> dict[str, Any]:
         """Send one call, retrying a rate limit, a 5xx and a transport failure with a back-off.
+
+        With ``safe_to_repeat=False`` (calls with a side effect, such as sending an email) only
+        a retry that cannot duplicate the effect is made: a 429 (Okta refused the call) or a
+        failure to connect (the request never left). A 5xx, a read timeout or a dropped
+        connection may have happened after Okta acted, so those fail at once.
 
         Every attempt is a real HTTP exchange, so each one is written to the response log and the
         exchange archive. The request is built again for each attempt.
@@ -194,6 +204,7 @@ class OktaUsersApiClient:
                 delay = (
                     self._next_delay(None, retries_done, waited)
                     if isinstance(exc, _RETRYABLE_TRANSPORT_ERRORS)
+                    and (safe_to_repeat or isinstance(exc, _NEVER_SENT_ERRORS))
                     else None
                 )
                 if delay is None:
@@ -243,7 +254,7 @@ class OktaUsersApiClient:
                 raise OktaUserExistsError(
                     "user already exists", status_code=400, code=code, request_id=request_id
                 )
-            if is_retryable_status(status_code):
+            if is_retryable_status(status_code) and (safe_to_repeat or status_code == 429):
                 delay = self._next_delay(response, retries_done, waited)
                 if delay is not None:
                     retries_done += 1
@@ -294,6 +305,7 @@ class OktaUsersApiClient:
         await self._request(
             "POST",
             f"/api/v1/users/{quote(user_id, safe='')}/lifecycle/activate",
+            safe_to_repeat=False,  # sends an email and may reissue the activation token
             params={"sendEmail": "true"},
         )
 
@@ -302,5 +314,6 @@ class OktaUsersApiClient:
         await self._request(
             "POST",
             f"/api/v1/users/{quote(user_id, safe='')}/lifecycle/reactivate",
+            safe_to_repeat=False,  # sends an email and may reissue the activation token
             params={"sendEmail": "true"},
         )

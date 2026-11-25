@@ -203,6 +203,46 @@ async def test_a_create_that_timed_out_but_went_through_is_reported_as_existing(
     assert fake.calls == 2
 
 
+async def test_a_server_error_ignores_the_rate_limit_reset_header() -> None:
+    """Okta sends X-Rate-Limit-Reset on every response; on a 5xx it must not set the wait."""
+    far = httpx.Response(503, headers={"x-rate-limit-reset": "1060"})  # fake clock says 1000
+    fake, sleeps = Fake(far, ok()), []
+    await make(fake, sleeps=sleeps).get_user(EMAIL)
+    assert fake.calls == 2
+    assert sleeps == [0.5]
+
+
+# --- calls with a side effect (activation emails) -----------------------------------------------
+
+
+@pytest.mark.parametrize("call", ["activate_and_send_email", "resend_activation"])
+@pytest.mark.parametrize(
+    "step",
+    [httpx.Response(503), httpx.Response(500), httpx.ReadTimeout("lost reply")],
+)
+async def test_an_activation_is_not_repeated_when_it_may_have_gone_through(
+    call: str, step: Step
+) -> None:
+    fake = Fake(step, httpx.Response(200, json={}))
+    with pytest.raises((OktaUnavailableError, OktaError)):
+        await getattr(make(fake), call)("00u1")
+    assert fake.calls == 1
+
+
+@pytest.mark.parametrize("call", ["activate_and_send_email", "resend_activation"])
+async def test_an_activation_is_retried_after_a_rate_limit(call: str) -> None:
+    fake, sleeps = Fake(limited(**{"retry-after": "2"}), httpx.Response(200, json={})), []
+    await getattr(make(fake, sleeps=sleeps), call)("00u1")
+    assert fake.calls == 2
+    assert sleeps == [2.0]
+
+
+async def test_an_activation_is_retried_when_the_connection_was_never_made() -> None:
+    fake = Fake(httpx.ConnectError("refused"), httpx.Response(200, json={}))
+    await make(fake).activate_and_send_email("00u1")
+    assert fake.calls == 2
+
+
 # --- errors that waiting cannot fix -------------------------------------------------------------
 
 

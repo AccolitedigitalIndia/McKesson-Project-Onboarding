@@ -75,11 +75,13 @@ def retry_delay(
 ) -> float:
     """Seconds to wait before retry number ``attempt + 1`` (``attempt`` counts retries so far).
 
-    Okta's own hint wins. Without one the wait is ``base_delay * 2**attempt`` up to
-    ``max_delay``; with jitter it lands in the upper half of that range, so a retry never fires
-    immediately.
+    On a 429 Okta's own hint wins. The hint is ignored for every other status: Okta sends
+    ``X-Rate-Limit-Reset`` on nearly every response, and it describes the rate-limit window, not
+    when a failing server will recover. Without a hint the wait is ``base_delay * 2**attempt`` up
+    to ``max_delay``; with jitter it lands in the upper half of that range, so a retry never
+    fires immediately.
     """
-    if response is not None:
+    if response is not None and response.status_code == 429:
         hint = response.headers.get("retry-after")
         if hint:
             seconds = _from_retry_after(hint.strip(), now)
