@@ -269,8 +269,42 @@ def test_inviting_an_invited_address_again_resends_without_creating_another_user
 
 
 def test_an_okta_failure_answers_502(env: Env) -> None:
-    env.okta["fn"] = lambda _: httpx.Response(500, json={})
+    # retry-after 0: the client retries at once, so the test does not wait
+    env.okta["fn"] = lambda _: httpx.Response(500, json={}, headers={"retry-after": "0"})
     assert env.invite().status_code == 502
+
+
+def okta_rate_limited_then_ok(times: int) -> Handler:
+    """Okta answers 429 (retry at once) `times` times, then behaves."""
+    seen = {"n": 0}
+    working = okta_ok()
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if seen["n"] < times:
+            seen["n"] += 1
+            return httpx.Response(
+                429,
+                json={"errorCode": "E0000047", "errorSummary": "rate limit"},
+                headers={"retry-after": "0"},
+            )
+        return working(request)
+
+    return handle
+
+
+def test_a_rate_limited_okta_is_retried_and_the_invitation_still_succeeds(env: Env) -> None:
+    env.okta["fn"] = okta_rate_limited_then_ok(2)
+    response = env.invite()
+    assert response.status_code == 201
+    creates = [c for c in env.okta_calls if c.method == "POST" and c.url.path == "/api/v1/users"]
+    assert len(creates) == 3  # two 429s, then the create
+
+
+def test_an_okta_that_stays_rate_limited_answers_502_after_the_retries(env: Env) -> None:
+    env.okta["fn"] = okta_rate_limited_then_ok(1000)
+    assert env.invite().status_code == 502
+    assert len(env.okta_calls) == 4  # the first try and 3 retries, then it gives up
+    assert not any(c.url.path.endswith("/lifecycle/activate") for c in env.okta_calls)
 
 
 def test_an_address_owned_by_an_active_okta_user_is_a_conflict(env: Env) -> None:
