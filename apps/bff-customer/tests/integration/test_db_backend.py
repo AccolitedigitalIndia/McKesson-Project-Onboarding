@@ -404,23 +404,10 @@ async def test_login_then_cookie_authenticates_an_internal_user(
     assert await _permission_codes(uid) == {"case.view", "user.manage"}
 
 
-async def test_by_default_a_second_sign_in_leaves_the_first_session_alive(
+async def test_a_new_sign_in_ends_the_users_other_sessions(
     db: None, backend: SessionCoreBackend, okta: FakeOkta
 ) -> None:
     await _user()
-    first = await _login(backend, okta)
-    second = await _login(backend, okta)
-
-    assert await _sessions() == 2
-    await backend.authenticate(first)
-    await backend.authenticate(second)
-
-
-async def test_with_single_session_a_new_sign_in_ends_the_users_other_sessions(
-    db: None, backend: SessionCoreBackend, okta: FakeOkta
-) -> None:
-    await _user()
-    backend.single_session_per_user = True
     first = await _login(backend, okta)
     second = await _login(backend, okta)
 
@@ -430,12 +417,11 @@ async def test_with_single_session_a_new_sign_in_ends_the_users_other_sessions(
     assert ctx.is_internal is True
 
 
-async def test_single_session_does_not_touch_another_users_sessions(
+async def test_a_new_sign_in_does_not_touch_another_users_sessions(
     db: None, backend: SessionCoreBackend, okta: FakeOkta
 ) -> None:
     await _user()
     await _user(email="dr@clinic.test", user_type="external", uid="00u2")
-    backend.single_session_per_user = True
     other = await backend.login(
         _claims(uid="00u2", email="dr@clinic.test"),
         _tokens(okta, uid="00u2", email="dr@clinic.test", groups=[]),
@@ -684,13 +670,12 @@ async def test_an_external_user_who_lost_their_tenant_gets_no_service_token(
 # -- sign out -----------------------------------------------------------------------------------
 
 
-async def test_logout_revokes_the_refresh_token_then_ends_every_session(
+async def test_logout_revokes_the_refresh_token_then_ends_the_session(
     db: None, backend: SessionCoreBackend, okta: FakeOkta
 ) -> None:
     await _user()
     cookie = await _login(backend, okta)
-    await _login(backend, okta)  # a second session of the same user
-    assert await _sessions() == 2
+    assert await _sessions() == 1
 
     await backend.logout(cookie)
 

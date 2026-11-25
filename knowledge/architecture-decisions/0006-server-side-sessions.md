@@ -46,8 +46,10 @@
    more than 300) for that one service. It carries only the user id, the session id and the user's
    tenant ids. Permissions are not in the token: the service reads them on every call. Only the BFF
    holds the private key; services hold public keys by key id, so keys rotate without downtime.
-6. **Sign-out ends every session of the user.** `end_user_sessions` is the single entry point for an Okta
-   event-hook handler.
+6. **One session per user.** A new sign-in ends the user's other sessions, in the same transaction that
+   creates the new one, so a user is signed in on one device at a time (the older browser gets 401 on
+   its next call). **Sign-out ends every session of the user.** `end_user_sessions` is the single entry
+   point for both and for an Okta event-hook handler.
 7. **Every lifetime is configuration** (idle 5 minutes, maximum 8 hours, token
    60 seconds, tenants per token 50). A bad value stops start-up.
 8. **Fail closed.** Any store, key or token problem refuses the request. A route that declares no

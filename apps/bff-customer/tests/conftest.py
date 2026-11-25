@@ -66,7 +66,6 @@ def _mock_auth_env(monkeypatch: pytest.MonkeyPatch, mock_jwt_secret: str) -> Non
         "SERVICE_TOKEN_PRIVATE_KEY_PEM",
         "SERVICE_TOKEN_KID",
         "SESSION_COOKIE_PERSISTENT",
-        "SESSION_SINGLE_PER_USER",
         "SESSION_WARNING_SECONDS",
         "ENABLE_GUARD_DEMO",
         "USER_SERVICE_URL",

@@ -124,9 +124,6 @@ def build_session_backend(
         settings_provider,
         client_factory or _default_client_factory,
         policy,
-        single_session_per_user=(
-            os.environ.get("SESSION_SINGLE_PER_USER", "false").strip().lower() == "true"
-        ),
     )
 
 

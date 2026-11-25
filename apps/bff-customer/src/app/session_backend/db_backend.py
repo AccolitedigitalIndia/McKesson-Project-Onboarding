@@ -82,10 +82,7 @@ class SessionCoreBackend:
         settings_provider: Callable[[], Settings],
         client_factory: Callable[[], httpx.AsyncClient],
         policy: SessionPolicy,
-        single_session_per_user: bool = False,
     ) -> None:
-        # True: a new sign-in ends the user's other sessions (one device at a time).
-        self.single_session_per_user = single_session_per_user
         self._sessionmaker = sessionmaker
         self._reader = reader
         self._service = service_factory
@@ -124,9 +121,9 @@ class SessionCoreBackend:
                     refusal = "no_user"
                 else:
                     keep_refresh = user.user_type == UserType.INTERNAL
-                    if self.single_session_per_user:
-                        # Same transaction as the new session: both happen or neither does.
-                        await self._service(db).end_user_sessions(user.uid, "new_sign_in")
+                    # One session per user: a new sign-in ends the user's other sessions, in the
+                    # same transaction as the new one (both happen or neither does).
+                    await self._service(db).end_user_sessions(user.uid, "new_sign_in")
                     try:
                         issued = await self._service(db).login(
                             okta,
