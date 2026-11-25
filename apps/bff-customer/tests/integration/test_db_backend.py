@@ -9,6 +9,7 @@ shared migrations are applied to it once per module):
 
 from __future__ import annotations
 
+import asyncio
 import os
 import subprocess
 import sys
@@ -175,6 +176,11 @@ async def _user(
 async def _scalar(sql: str, **params: object) -> Any:
     async with get_engine().connect() as conn:
         return (await conn.execute(text(sql), params)).scalar()
+
+
+async def _exec(sql: str, **params: object) -> None:
+    async with get_engine().begin() as conn:
+        await conn.execute(text(sql), params)
 
 
 async def _sessions() -> int:
@@ -415,6 +421,65 @@ async def test_a_new_sign_in_ends_the_users_other_sessions(
     await _expect(backend, first, 401)
     ctx = await backend.authenticate(second)
     assert ctx.is_internal is True
+
+
+async def test_two_simultaneous_sign_ins_leave_exactly_one_session(
+    db: None, backend: SessionCoreBackend, okta: FakeOkta
+) -> None:
+    await _user()
+    cookies = await asyncio.gather(*[_login(backend, okta) for _ in range(4)])
+
+    assert await _sessions() == 1
+    alive = 0
+    for cookie in cookies:
+        try:
+            await backend.authenticate(cookie)
+            alive += 1
+        except HTTPException:
+            pass
+    assert alive == 1
+
+
+async def test_a_sign_in_waits_while_another_sign_in_of_the_same_user_is_in_progress(
+    db: None, backend: SessionCoreBackend, okta: FakeOkta
+) -> None:
+    """The row lock is what makes concurrent sign-ins take turns (checked by holding it)."""
+    await _user()
+    uid = await _scalar('SELECT uid FROM onboard."user"')
+    async with get_sessionmaker().begin() as in_progress:
+        await DbSessionStore(in_progress).lock_user(uid)
+        waiting = asyncio.create_task(_login(backend, okta))
+        await asyncio.sleep(0.7)
+        assert not waiting.done()  # blocked on the user's row, not racing ahead
+    cookie = await asyncio.wait_for(waiting, timeout=10)
+
+    assert await _sessions() == 1
+    await backend.authenticate(cookie)
+
+
+async def test_a_refused_sign_in_does_not_sign_the_user_out_elsewhere(
+    db: None, backend: SessionCoreBackend, okta: FakeOkta
+) -> None:
+    await _user()
+    await _login(backend, okta)
+    await _exec("UPDATE onboard.\"user\" SET status = 'disabled'")
+    with pytest.raises(LoginRefused):
+        await _login(backend, okta)
+
+    assert await _sessions() == 1  # the earlier session was not ended by the refused attempt
+
+
+async def test_last_login_is_stamped_only_when_a_session_is_issued(
+    db: None, backend: SessionCoreBackend, okta: FakeOkta
+) -> None:
+    await _user(status="disabled")
+    with pytest.raises(LoginRefused):
+        await _login(backend, okta)
+    assert await _scalar('SELECT last_login_at IS NULL FROM onboard."user"') is True
+
+    await _exec("UPDATE onboard.\"user\" SET status = 'active'")
+    await _login(backend, okta)
+    assert await _scalar('SELECT last_login_at IS NOT NULL FROM onboard."user"') is True
 
 
 async def test_a_new_sign_in_does_not_touch_another_users_sessions(

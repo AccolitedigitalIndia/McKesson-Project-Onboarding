@@ -12,7 +12,12 @@ import uuid
 
 import pytest
 from app.db.engine import get_engine, get_sessionmaker
-from app.session_backend.user_lookup import UserIdentity, find_login_user, identity_for
+from app.session_backend.user_lookup import (
+    UserIdentity,
+    find_login_user,
+    identity_for,
+    record_login,
+)
 from session_core.sessions import UserRef
 from sqlalchemy import text
 
@@ -85,12 +90,20 @@ async def _row(uid: str) -> tuple[str, bool]:
     return r[0], r[1]
 
 
-async def test_an_external_user_is_found_by_their_okta_id_and_last_login_is_stamped(
+async def test_an_external_user_is_found_by_their_okta_id_without_stamping_a_login(
     pg: None,  # noqa: F811
 ) -> None:
     uid = await _user("a@clinic.test", okta_user_id="00u1")
     user = await _find("00u1", None)
     assert user is not None and str(user.uid) == uid and user.status == "active"
+    # Finding someone is not signing them in: a refused sign-in must leave no last_login_at.
+    assert (await _row(uid))[1] is False
+
+
+async def test_record_login_stamps_the_last_sign_in(pg: None) -> None:  # noqa: F811
+    uid = await _user("a@clinic.test", okta_user_id="00u1")
+    async with get_sessionmaker().begin() as db:
+        await record_login(db, uuid.UUID(uid))
     assert (await _row(uid))[1] is True
 
 
@@ -132,7 +145,7 @@ async def test_a_staff_member_is_matched_by_their_email_and_nothing_is_recorded(
     uid = await _user("staff@mck.test", user_type="internal")
     user = await _find("00u7", "STAFF@mck.test")
     assert user is not None and user.user_type == "internal" and str(user.uid) == uid
-    assert (await _row(uid))[1] is True
+    assert (await _row(uid))[1] is False  # finding is not signing in
     assert await _okta_id(uid) is None  # staff have no Okta id on the user
     assert await _find("00u7", None) is None  # without the email there is nothing to match
 

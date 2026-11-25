@@ -23,7 +23,12 @@ from typing import Any
 
 import httpx
 from app.logging import get_logger
-from app.session_backend.user_lookup import UserIdentity, find_login_user, identity_for
+from app.session_backend.user_lookup import (
+    UserIdentity,
+    find_login_user,
+    identity_for,
+    record_login,
+)
 from auth_core.oidc import AuthContext
 from auth_core.session_login import LoginRefused, TokenSet, revoke_token
 from auth_core.session_login.dpop import DPoPKey
@@ -121,9 +126,8 @@ class SessionCoreBackend:
                     refusal = "no_user"
                 else:
                     keep_refresh = user.user_type == UserType.INTERNAL
-                    # One session per user: a new sign-in ends the user's other sessions, in the
-                    # same transaction as the new one (both happen or neither does).
-                    await self._service(db).end_user_sessions(user.uid, "new_sign_in")
+                    # SessionService.login ends the user's other sessions (one session per user)
+                    # once the sign-in is valid, under a lock on the user row.
                     try:
                         issued = await self._service(db).login(
                             okta,
@@ -131,6 +135,7 @@ class SessionCoreBackend:
                             refresh_token=tokens.refresh_token if keep_refresh else None,
                         )
                         issued_secret = issued.secret
+                        await record_login(db, user.uid)  # only a sign-in that got a session
                     except NotActive:
                         refusal = "not_active"
                     except NoRole:

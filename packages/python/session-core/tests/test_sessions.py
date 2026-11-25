@@ -25,6 +25,7 @@ from session_core.errors import (
 from session_core.okta import OktaClaims
 from session_core.policy import SessionPolicy
 from session_core.sessions import (
+    NewSession,
     SessionService,
     SessionView,
     TokenVault,
@@ -156,13 +157,61 @@ async def test_the_secret_is_never_stored(env: Env) -> None:
     assert issued.secret.encode() not in row.token_hash
 
 
-async def test_every_sign_in_creates_a_new_session(env: Env) -> None:
+async def test_a_new_sign_in_ends_the_users_other_sessions(env: Env) -> None:
     user = make_user(env.store)
     first = await env.service().login(claims(), user)
     second = await env.service().login(claims(), user)
     assert first.secret != second.secret
     assert first.session_uid != second.session_uid
-    assert len(env.store.rows) == 2
+    assert list(env.store.rows) == [second.session_uid]  # one session per user
+
+
+async def test_a_new_sign_in_leaves_other_users_sessions_alone(env: Env) -> None:
+    other = make_user(env.store)
+    kept = await env.service().login(claims(), other)
+    user = make_user(env.store)
+    await env.service().login(claims(), user)
+    assert kept.session_uid in env.store.rows and len(env.store.rows) == 2
+
+
+async def test_the_user_row_is_locked_before_the_old_sessions_are_ended(env: Env) -> None:
+    """Two simultaneous sign-ins must take turns, or both could leave a session behind."""
+    user = make_user(env.store)
+    await env.service().login(claims(), user)
+    env.store.calls.clear()
+    await env.service().login(claims(), user)
+    assert env.store.calls[:2] == ["lock_user", "delete_for_user"]
+
+
+@pytest.mark.parametrize("problem", ["not_active", "no_tenant"])
+async def test_a_refused_sign_in_leaves_the_existing_session_alone(env: Env, problem: str) -> None:
+    user = make_user(env.store, "external")
+    env.tenants.by_user[user.uid] = frozenset({uuid.uuid4()})
+    env.permissions.roles[user.uid] = "primary"
+    live = await env.service().login(claims(), user)
+    attempt = user
+    if problem == "not_active":
+        attempt = replace(user, status="disabled")
+        refused: type[Exception] = NotActive
+    else:
+        env.tenants.by_user[user.uid] = frozenset()
+        refused = NoTenant
+    with pytest.raises(refused):
+        await env.service().login(claims(), attempt)
+    assert list(env.store.rows) == [live.session_uid]
+
+
+async def test_ending_other_sessions_is_audited_only_when_there_were_any(env: Env) -> None:
+    user = make_user(env.store)
+    await env.service().login(claims(), user)
+    assert [e[0] for e in env.audit.events] == ["session_started"]  # nothing ended
+    await env.service().login(claims(), user)
+    assert [e[0] for e in env.audit.events] == [
+        "session_started",
+        "sessions_ended",
+        "session_started",
+    ]
+    assert env.audit.events[1][3] == "new_sign_in"
 
 
 @pytest.mark.parametrize("status", ["invited", "disabled"])
@@ -319,16 +368,34 @@ async def test_a_role_removed_in_the_portal_ends_the_session_at_the_next_refresh
 # --- sign-out --------------------------------------------------------------------------------
 
 
+async def _extra_session(env: Env, user: UserRef) -> uuid.UUID:
+    """A second live session for one user. Sign-in never leaves two (one session per user), but
+    rows can exist, e.g. from before that rule, and sign-out and the Okta hook must end them all."""
+    now = env.clock.now
+    view = await env.store.create(
+        NewSession(
+            user_uid=user.uid,
+            token_hash=hash_secret(new_secret()),
+            idp_issuer="https://idp.example.test",
+            idp_session_id=None,
+            expires_at=now + timedelta(hours=1),
+            now=now,
+            refresh_token_enc=None,
+        )
+    )
+    return view.uid
+
+
 async def test_signing_out_ends_every_session_of_the_user(env: Env) -> None:
     user = make_user(env.store)
     other = make_user(env.store)
     laptop = await env.service().login(claims(), user)
-    phone = await env.service().login(claims(), user)
+    phone = await _extra_session(env, user)
     colleague = await env.service().login(claims(), other)
     await env.service().logout(laptop.secret)
-    for issued in (laptop, phone):
-        with pytest.raises(SessionInvalid):
-            await env.service().authenticate(issued.secret)
+    assert laptop.session_uid not in env.store.rows and phone not in env.store.rows
+    with pytest.raises(SessionInvalid):
+        await env.service().authenticate(laptop.secret)
     await env.service().authenticate(colleague.secret)  # someone else is untouched
 
 
@@ -340,7 +407,7 @@ async def test_signing_out_with_an_unknown_secret_is_harmless(env: Env) -> None:
 async def test_ending_a_users_sessions_reports_how_many_and_why(env: Env) -> None:
     user = make_user(env.store)
     await env.service().login(claims(), user)
-    await env.service().login(claims(), user)
+    await _extra_session(env, user)
     assert await env.service().end_user_sessions(user.uid, "okta_deactivated") == 2
     assert env.audit.events[-1] == ("sessions_ended", user.uid, None, "okta_deactivated")
 
@@ -462,10 +529,9 @@ async def test_rotating_without_an_encryption_key_is_refused(env: Env) -> None:
 
 
 async def test_expired_sessions_are_purged_in_batches(env: Env) -> None:
-    user = make_user(env.store)
-    old = [await env.service().login(claims(), user) for _ in range(3)]
+    old = [await env.service().login(claims(), make_user(env.store)) for _ in range(3)]
     env.clock.advance(hours=9)
-    fresh = await env.service().login(claims(), user)
+    fresh = await env.service().login(claims(), make_user(env.store))
     assert await env.service().purge_expired(limit=2) == 2
     assert await env.service().purge_expired(limit=2) == 1
     assert await env.service().purge_expired(limit=2) == 0
@@ -638,10 +704,9 @@ async def test_loaded_staff_permissions_and_an_empty_external_role_are_logged(en
 
 
 async def test_idle_sessions_are_purged_too(env: Env) -> None:
-    user = make_user(env.store)
-    idle = await env.service().login(claims(), user)
+    idle = await env.service().login(claims(), make_user(env.store))
     env.clock.advance(seconds=400)  # idle (300 s) but nowhere near the 8 h maximum
-    live = await env.service().login(claims(), user)
+    live = await env.service().login(claims(), make_user(env.store))
     assert await env.service().purge_expired() == 1
     assert set(env.store.rows) == {live.session_uid}
     assert idle.session_uid not in env.store.rows

@@ -10,7 +10,7 @@ from urllib.parse import urlencode
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from fastapi.responses import RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from jwt.exceptions import InvalidTokenError, PyJWKClientError
 
 from auth_core.log import get_logger
@@ -207,7 +207,14 @@ def build_auth_router(login_event: str = "login") -> APIRouter:
     async def logout(request: Request, settings: SettingsDep, backend: BackendDep) -> Response:
         session_id = request.cookies.get(settings.cookie_name)
         if session_id:
-            await backend.logout(session_id)
+            try:
+                await backend.logout(session_id)
+            except HTTPException as e:
+                # The store was unavailable: say so (503), but still drop the cookie so the
+                # browser is signed out; the server-side session ends on its own timeouts.
+                failed = JSONResponse(status_code=e.status_code, content={"detail": e.detail})
+                clear_session_cookie(failed, settings)
+                return failed
         response = Response(status_code=204)
         clear_session_cookie(response, settings)
         return response

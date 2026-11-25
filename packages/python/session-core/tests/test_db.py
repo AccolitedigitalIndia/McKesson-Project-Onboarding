@@ -341,12 +341,14 @@ def okta(groups: set[str]) -> OktaClaims:
     )
 
 
-async def test_an_internal_user_signs_in_works_and_signs_out_everywhere(db: AsyncSession) -> None:
+async def test_an_internal_user_signs_in_works_and_signs_out(db: AsyncSession) -> None:
     await make_matrix(db)
     user = await make_user(db)
     service, public = service_for(db)
-    laptop = await service.login(okta({"Specialist"}), user, refresh_token="okta-refresh")
     phone = await service.login(okta({"Specialist"}), user)
+    laptop = await service.login(okta({"Specialist"}), user, refresh_token="okta-refresh")
+    with pytest.raises(SessionInvalid):  # one session per user: the newer sign-in ended this one
+        await service.authenticate(phone.secret)
     view = await service.authenticate(laptop.secret)
     claims = ServiceTokenVerifier({"k1": public}, "bff-internal", "svc").verify(
         await service.service_token(view, "svc")
@@ -355,9 +357,8 @@ async def test_an_internal_user_signs_in_works_and_signs_out_everywhere(db: Asyn
     assert claims.tenant_uids == {INTERNAL_TENANT}
     assert await service.refresh_token(laptop.session_uid) == "okta-refresh"
     await service.logout(laptop.secret)
-    for issued in (laptop, phone):
-        with pytest.raises(SessionInvalid):
-            await service.authenticate(issued.secret)
+    with pytest.raises(SessionInvalid):
+        await service.authenticate(laptop.secret)
 
 
 async def test_a_disabled_user_loses_the_session_on_the_next_request(db: AsyncSession) -> None:
@@ -471,8 +472,11 @@ async def test_a_suspended_tenant_is_not_listed(db: AsyncSession) -> None:
     assert await DbTenantDirectory(db).tenant_uids(user.uid) == {live}
 
 
-async def test_two_sign_ins_at_the_same_moment_each_get_a_session(engine: AsyncEngine) -> None:
-    """Sign-in writes no permissions any more, so overlapping sign-ins of one user just work."""
+async def test_overlapping_sign_ins_of_one_user_take_turns_and_leave_one_session(
+    engine: AsyncEngine,
+) -> None:
+    """The user's row lock serialises them: each succeeds, and exactly one session is left (without
+    the lock all four would insert and four would survive)."""
     import asyncio
 
     async with engine.begin() as c:
@@ -517,12 +521,12 @@ async def test_two_sign_ins_at_the_same_moment_each_get_a_session(engine: AsyncE
                 return issued.session_uid
 
         sessions = await asyncio.gather(*(sign_in() for _ in range(4)))
-        assert len(set(sessions)) == 4
+        assert len(set(sessions)) == 4  # every sign-in succeeded
         async with engine.connect() as c:
             count = await c.scalar(
                 text("SELECT count(*) FROM onboard.user_session WHERE user_uid = :u"), {"u": uid}
             )
-            assert count == 4
+            assert count == 1
     finally:
         async with engine.begin() as c:
             await c.execute(text('DELETE FROM onboard."user" WHERE uid = :u'), {"u": uid})

@@ -63,6 +63,7 @@ class Row:
 class MemoryStore:
     users: dict[uuid.UUID, UserRef] = field(default_factory=dict)
     rows: dict[uuid.UUID, Row] = field(default_factory=dict)
+    calls: list[str] = field(default_factory=list)  # the order of lock and delete calls
 
     def _view(self, row: Row) -> SessionView:
         user = self.users[row.user_uid]
@@ -108,7 +109,11 @@ class MemoryStore:
     async def delete(self, session_uid: uuid.UUID) -> None:
         self.rows.pop(session_uid, None)
 
+    async def lock_user(self, user_uid: uuid.UUID) -> None:
+        self.calls.append("lock_user")
+
     async def delete_for_user(self, user_uid: uuid.UUID) -> int:
+        self.calls.append("delete_for_user")
         doomed = [uid for uid, r in self.rows.items() if r.user_uid == user_uid]
         for uid in doomed:
             del self.rows[uid]

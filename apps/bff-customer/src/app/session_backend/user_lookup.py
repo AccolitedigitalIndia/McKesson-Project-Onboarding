@@ -80,7 +80,6 @@ async def find_login_user(
     """The user this sign-in is for, or None when no single row fits."""
     row = (await db.execute(_BY_OKTA_ID, {"okta_user_id": okta_user_id})).first()
     if row is not None:
-        await db.execute(_TOUCH_LOGIN, {"uid": row.uid})
         return UserRef(uid=row.uid, user_type=row.user_type, status=row.status)
 
     if not email:
@@ -103,9 +102,14 @@ async def find_login_user(
             # session to an identity that could not be recorded against the user.
             log.info("login_user_not_found", matched_by="email", reason="link_not_recorded")
             return None
-    await db.execute(_TOUCH_LOGIN, {"uid": found.uid})
     log.info("login_user_linked", user_id=str(found.uid), user_type=found.user_type)
     return UserRef(uid=found.uid, user_type=found.user_type, status=found.status)
+
+
+async def record_login(db: AsyncSession, user_uid: uuid.UUID) -> None:
+    """Stamp the last sign-in. Called only once a session was issued, so a refused sign-in (an
+    invited or disabled user, no role) leaves no trace in `last_login_at`."""
+    await db.execute(_TOUCH_LOGIN, {"uid": user_uid})
 
 
 @dataclass(frozen=True)

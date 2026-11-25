@@ -207,6 +207,7 @@ class SessionStore(SessionReader, Protocol):
     async def touch(self, session_uid: uuid.UUID, now: datetime) -> None: ...
     async def mark_roles_refreshed(self, session_uid: uuid.UUID, now: datetime) -> None: ...
     async def delete(self, session_uid: uuid.UUID) -> None: ...
+    async def lock_user(self, user_uid: uuid.UUID) -> None: ...
     async def delete_for_user(self, user_uid: uuid.UUID) -> int: ...
     async def delete_expired(self, now: datetime, limit: int, idle_before: datetime) -> int: ...
     async def refresh_token_enc(self, session_uid: uuid.UUID) -> bytes | None: ...
@@ -286,6 +287,11 @@ class DbSessionStore:
 
     async def delete(self, session_uid: uuid.UUID) -> None:
         await self._session.execute(delete(UserSession).where(UserSession.uid == session_uid))
+
+    async def lock_user(self, user_uid: uuid.UUID) -> None:
+        """Take the user's row lock until this transaction ends, so two sign-ins of the same user
+        take turns instead of both leaving a session behind."""
+        await self._session.execute(select(User.uid).where(User.uid == user_uid).with_for_update())
 
     async def delete_for_user(self, user_uid: uuid.UUID) -> int:
         result = await self._session.execute(
@@ -376,6 +382,13 @@ class SessionService:
             self._audit.record("login_refused", user.uid, None, "no_role")
             await self.end_user_sessions(user.uid, "no_role")  # no permission, no session at all
             raise NoRole()
+
+        # One session per user, decided only now that the sign-in is valid (a refused sign-in must
+        # not sign anyone out). The row lock makes two simultaneous sign-ins take turns: the second
+        # waits, then ends the first's new session instead of leaving two.
+        await self._store.lock_user(user.uid)
+        if await self._store.delete_for_user(user.uid):
+            self._audit.record("sessions_ended", user.uid, None, "new_sign_in")
 
         now = self._clock()
         secret = new_secret()
