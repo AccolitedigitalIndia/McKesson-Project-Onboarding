@@ -404,6 +404,48 @@ async def test_login_then_cookie_authenticates_an_internal_user(
     assert await _permission_codes(uid) == {"case.view", "user.manage"}
 
 
+async def test_by_default_a_second_sign_in_leaves_the_first_session_alive(
+    db: None, backend: SessionCoreBackend, okta: FakeOkta
+) -> None:
+    await _user()
+    first = await _login(backend, okta)
+    second = await _login(backend, okta)
+
+    assert await _sessions() == 2
+    await backend.authenticate(first)
+    await backend.authenticate(second)
+
+
+async def test_with_single_session_a_new_sign_in_ends_the_users_other_sessions(
+    db: None, backend: SessionCoreBackend, okta: FakeOkta
+) -> None:
+    await _user()
+    backend.single_session_per_user = True
+    first = await _login(backend, okta)
+    second = await _login(backend, okta)
+
+    assert await _sessions() == 1
+    await _expect(backend, first, 401)
+    ctx = await backend.authenticate(second)
+    assert ctx.is_internal is True
+
+
+async def test_single_session_does_not_touch_another_users_sessions(
+    db: None, backend: SessionCoreBackend, okta: FakeOkta
+) -> None:
+    await _user()
+    await _user(email="dr@clinic.test", user_type="external", uid="00u2")
+    backend.single_session_per_user = True
+    other = await backend.login(
+        _claims(uid="00u2", email="dr@clinic.test"),
+        _tokens(okta, uid="00u2", email="dr@clinic.test", groups=[]),
+    )
+    await _login(backend, okta)
+
+    assert await _sessions() == 2
+    await backend.authenticate(other)
+
+
 async def test_the_table_holds_no_token_group_or_email(
     db: None, backend: SessionCoreBackend, okta: FakeOkta
 ) -> None:
