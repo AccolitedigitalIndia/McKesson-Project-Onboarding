@@ -55,10 +55,26 @@ def get_processor(event_type: str) -> EventProcessor:
 
 
 async def dispatch(event: OktaEvent) -> EventResult:
-    """Run the event through its processor, logging the outcome and duration."""
+    """Run the event through its processor, logging the outcome and duration.
+
+    A processor error is logged (`result=failed`, with exception info) and re-raised, so the
+    route still answers 5xx and Okta redelivers; nothing is swallowed here.
+    """
     processor = get_processor(event.event_type)
     started = time.perf_counter()
-    result = await processor.process(event)
+    try:
+        result = await processor.process(event)
+    except Exception:
+        log.error(
+            "okta_event_processed",
+            event_type=event.event_type,
+            event_id=event.event_id,
+            processor=type(processor).__name__,
+            result="failed",
+            duration_ms=round((time.perf_counter() - started) * 1000, 2),
+            exc_info=True,
+        )
+        raise
     log.info(
         "okta_event_processed",
         event_type=event.event_type,

@@ -116,7 +116,9 @@ async def test_dispatch_returns_the_processor_result_and_logs_it(
     assert "duration_ms" in caplog.text
 
 
-async def test_a_processor_error_propagates(isolated_registry: dict[str, Any]) -> None:
+async def test_a_processor_error_is_logged_as_failed_and_propagates(
+    isolated_registry: dict[str, Any], caplog: pytest.LogCaptureFixture
+) -> None:
     @register
     class Boom:
         event_types: ClassVar[tuple[str, ...]] = ("a.boom",)
@@ -124,8 +126,20 @@ async def test_a_processor_error_propagates(isolated_registry: dict[str, Any]) -
         async def process(self, event: OktaEvent) -> EventResult:
             raise RuntimeError("db down")
 
+    caplog.set_level("INFO")
     with pytest.raises(RuntimeError):
-        await dispatch(_event(event_type="a.boom"))
+        await dispatch(_event(event_type="a.boom", event_id="evt-boom"))
+
+    failed = [r for r in caplog.records if "okta_event_processed" in r.getMessage()]
+    assert len(failed) == 1
+    assert failed[0].levelname == "ERROR"
+    text = caplog.text
+    assert "Traceback" in text
+    assert "RuntimeError: db down" in text
+    assert "failed" in text
+    assert "evt-boom" in text
+    assert "Boom" in text
+    assert "duration_ms" in text
 
 
 @pytest.fixture
