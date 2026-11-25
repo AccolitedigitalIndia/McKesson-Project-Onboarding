@@ -13,7 +13,7 @@ from typing import Annotated
 import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
-from fastapi import APIRouter, Depends, FastAPI, WebSocket
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, WebSocket
 from fastapi.staticfiles import StaticFiles
 from fastapi.testclient import TestClient
 from structlog.testing import capture_logs
@@ -69,6 +69,8 @@ class FakeLookup:
             )
         }
         self.codes: dict[uuid.UUID, set[str]] = {USER: {"case.view"}}
+        # The tenants the user belongs to now (active ones), read on every call for an external user.
+        self.tenants: dict[uuid.UUID, set[uuid.UUID]] = {USER: {TENANT}}
         self.broken = False
         self.broken_codes = False
         self.delay = 0.0
@@ -86,6 +88,9 @@ class FakeLookup:
         if self.broken_codes:
             raise ConnectionError("password=hunter2 host=db")
         return set(self.codes.get(user_uid, set()))
+
+    async def tenant_uids(self, user_uid: uuid.UUID) -> frozenset[uuid.UUID]:
+        return frozenset(self.tenants.get(user_uid, set()))
 
 
 class Rig:
@@ -108,6 +113,7 @@ class Rig:
             self.policy,
             lookup_timeout=timeout,
         )
+        self.guard = guard
         app = FastAPI(dependencies=[Depends(guard)])
         router = APIRouter()
 
@@ -344,6 +350,61 @@ def test_an_external_user_with_no_tenant_in_the_token_is_refused(rig: Rig) -> No
     rig.lookup.sessions[SESSION] = replace(rig.lookup.sessions[SESSION], user_type="external")
     assert rig.get("/cases", rig.token(tenant_uids=())) == 403
     assert rig.get("/cases", rig.token()) == 200
+
+
+OTHER_TENANT = uuid.UUID("00000000-0000-4000-8000-0000000000c3")
+
+
+def _external(rig: Rig) -> None:
+    rig.lookup.sessions[SESSION] = replace(rig.lookup.sessions[SESSION], user_type="external")
+
+
+def test_a_tenant_removed_after_the_token_was_minted_stops_working_at_once(rig: Rig) -> None:
+    _external(rig)
+    token = rig.token(tenant_uids=(TENANT, OTHER_TENANT))  # minted while the user had both
+    rig.lookup.tenants[USER] = {TENANT, OTHER_TENANT}
+    body = rig.client.get("/me", headers={"Authorization": f"Bearer {token}"}).json()
+    assert body["tenants"] == sorted([str(TENANT), str(OTHER_TENANT)])
+
+    rig.lookup.tenants[USER] = {
+        OTHER_TENANT
+    }  # an admin removes the user from TENANT (or disables it)
+    body = rig.client.get("/me", headers={"Authorization": f"Bearer {token}"}).json()
+    assert body["tenants"] == [str(OTHER_TENANT)]  # the token's list is narrowed, not trusted
+
+    rig.lookup.tenants[USER] = set()  # nothing left
+    assert rig.get("/cases", token) == 403
+
+
+def test_a_tenant_the_token_does_not_name_is_never_added(rig: Rig) -> None:
+    _external(rig)
+    rig.lookup.tenants[USER] = {TENANT, OTHER_TENANT}  # the user has two now, the token names one
+    body = rig.client.get(
+        "/me", headers={"Authorization": f"Bearer {rig.token(tenant_uids=(TENANT,))}"}
+    ).json()
+    assert body["tenants"] == [str(TENANT)]
+
+
+def test_an_unmatched_request_is_a_404_and_not_an_error_log(rig: Rig) -> None:
+    """No route matched (so there is nothing to forget to declare): scanners must not be able to
+    raise ERROR-level alerts, and must not learn that a 403 route exists."""
+    from structlog.testing import capture_logs
+
+    request = Request({"type": "http", "method": "GET", "path": "/nope", "headers": []})
+    with capture_logs() as logs, pytest.raises(HTTPException) as caught:
+        asyncio.run(rig.guard(request))
+
+    assert caught.value.status_code == 404
+    assert not [e for e in logs if e["log_level"] == "error"]
+    assert [e["event"] for e in logs] == ["route_unmatched"]
+
+
+def test_a_matched_route_with_no_declaration_is_still_an_error(rig: Rig) -> None:
+    from structlog.testing import capture_logs
+
+    with capture_logs() as logs:
+        assert rig.get("/forgotten", rig.token()) == 403
+    assert [e["log_level"] for e in logs if e["event"] == "route_undeclared"] == ["error"]
 
 
 def test_an_internal_user_does_not_need_a_tenant_list(rig: Rig) -> None:

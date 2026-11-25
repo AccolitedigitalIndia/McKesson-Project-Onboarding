@@ -248,19 +248,28 @@ class SessionCoreBackend:
     async def session_status(self, cookie: str, *, extend: bool) -> dict[str, int]:
         """The time left before the session times out (the sign-in timeout warning).
 
-        Reading is not activity. `extend=True` ("stay signed in") authenticates first, which
-        counts as activity and applies every session rule.
+        Reading is not activity. `extend=True` ("stay signed in") applies every session rule and
+        counts as activity. One transaction either way, so the answer is about one read of the
+        session (it cannot be deleted between a check and a second read).
         """
-        if extend:
-            await self.authenticate(cookie)
         view: SessionView | None = None
+        problem: str | None = None
         try:
             async with self._sessionmaker.begin() as db:
-                view = await DbSessionStore(db).get_by_hash(hash_secret(cookie))
+                if extend:
+                    try:
+                        view = await self._service(db).authenticate(cookie)
+                    except SessionInvalid as e:
+                        problem = e.reason  # the deletion it made commits when this block exits
+                else:
+                    view = await DbSessionStore(db).get_by_hash(hash_secret(cookie))
         except _STORE_ERRORS as e:
             log.error("session_store_failed", operation="session_status", error=type(e).__name__)
             raise _unavailable() from e
         now = datetime.now(UTC)
+        if problem is not None:
+            log.info("session_rejected", reason=problem)
+            raise _unauthorized()
         if view is None or session_problem(view, self._policy, now) is not None:
             raise _unauthorized()
         idle = max(0, int((view.last_seen_at + self._policy.idle_timeout - now).total_seconds()))
@@ -277,31 +286,37 @@ class SessionCoreBackend:
     async def service_token_for(self, cookie: str, audience: str) -> str:
         """A short-lived token for one service, naming the user, the session and the tenants.
 
-        The session is authenticated first (a 401 or 503 comes from there). A user who has no
-        tenant, or too many to list in one token, is refused with a generic 403.
+        The session is authenticated first (401 or 503), in the same transaction that reads the
+        tenants for the token: one read of the session, not two. A user who has no tenant, or too
+        many to list in one token, is refused with a generic 403.
         """
-        await self.authenticate(cookie)
         started = time.monotonic()
         token: str | None = None
         refusal: str | None = None
+        problem: str | None = None
         user_id = session_id = ""
         try:
             async with self._sessionmaker.begin() as db:
-                view = await DbSessionStore(db).get_by_hash(hash_secret(cookie))
-                if view is None:
-                    refusal = "unknown_session"
+                service = self._service(db)
+                try:
+                    view = await service.authenticate(cookie)
+                except SessionInvalid as e:
+                    problem = e.reason  # the deletion it made commits when this block exits
                 else:
                     user_id, session_id = str(view.user_uid), str(view.uid)
                     try:
-                        token = await self._service(db).service_token(view, audience)
+                        token = await service.service_token(view, audience)
                     except (NoTenant, TooManyTenants) as e:
                         refusal = type(e).__name__
         except _STORE_ERRORS as e:
             log.error("session_store_failed", operation="service_token", error=type(e).__name__)
             raise _unavailable() from e
+        if problem is not None:
+            log.info("session_rejected", reason=problem)
+            raise _unauthorized()
         if token is None:
             log.warning("service_token_refused", reason=refusal, audience=audience)
-            raise _unauthorized() if refusal == "unknown_session" else _forbidden()
+            raise _forbidden()
         log.info(
             "service_token_minted",
             user_id=user_id,
@@ -332,11 +347,15 @@ class SessionCoreBackend:
             raise _unavailable() from e
 
         if refresh_token is not None:
-            async with self._client_factory() as client:
-                # revoke_token swallows network errors: a failed revoke must not block sign-out.
-                await revoke_token(
-                    client, self._settings(), token=refresh_token, hint="refresh_token"
-                )
+            try:
+                async with self._client_factory() as client:
+                    # revoke_token swallows network errors itself.
+                    await revoke_token(
+                        client, self._settings(), token=refresh_token, hint="refresh_token"
+                    )
+            except Exception as e:  # noqa: BLE001  best effort: whatever fails, sign-out goes on
+                # Type only: the message of a provider error can carry request details.
+                log.warning("refresh_token_revoke_failed", error=type(e).__name__)
         try:
             async with self._sessionmaker.begin() as db:
                 await self._service(db).logout(cookie)

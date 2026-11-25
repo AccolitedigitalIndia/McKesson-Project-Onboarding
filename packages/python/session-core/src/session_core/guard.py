@@ -17,7 +17,10 @@ For a route that needs permissions the guard:
 2. loads the session named in the token and applies ``session_problem`` (expired, idle, user no
    longer active): 401 otherwise. The token's user must be the session's user;
 3. reads the user's permissions from the database **on this call** (never from the token), so a
-   removed permission stops working at once: 403 if one required code is missing.
+   removed permission stops working at once: 403 if one required code is missing;
+4. for an external user, narrows the token's tenant list to the tenants the user belongs to **now**
+   (active ones), so a removed or disabled tenant stops working at once too, not when the token
+   expires. A tenant the token does not name is never added.
 
 Whatever else goes wrong (no database, a query error) is 503, never an allow. The guard only reads;
 it never writes or ends a session (the BFF owns that). It never calls the identity provider.
@@ -43,7 +46,7 @@ from onboard_logging import get_logger
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from session_core.errors import InvalidServiceToken
-from session_core.permissions import DbPermissionStore
+from session_core.permissions import DbPermissionStore, DbTenantDirectory
 from session_core.policy import SessionPolicy
 from session_core.sessions import DbSessionStore, SessionView, session_problem
 from session_core.tokens import ServiceTokenVerifier
@@ -104,6 +107,8 @@ class Lookup(Protocol):
 
     async def permission_codes(self, user_uid: uuid.UUID, user_type: str) -> set[str]: ...
 
+    async def tenant_uids(self, user_uid: uuid.UUID) -> frozenset[uuid.UUID]: ...
+
 
 LookupProvider = Callable[[], AbstractAsyncContextManager[Lookup]]
 
@@ -114,12 +119,16 @@ class DbLookup:
     def __init__(self, db: AsyncSession) -> None:
         self._sessions = DbSessionStore(db)
         self._permissions = DbPermissionStore(db)
+        self._tenants = DbTenantDirectory(db)
 
     async def session(self, session_uid: uuid.UUID) -> SessionView | None:
         return await self._sessions.get(session_uid)
 
     async def permission_codes(self, user_uid: uuid.UUID, user_type: str) -> set[str]:
         return await self._permissions.codes_for_user(user_uid, user_type)
+
+    async def tenant_uids(self, user_uid: uuid.UUID) -> frozenset[uuid.UUID]:
+        return await self._tenants.tenant_uids(user_uid)
 
 
 def db_lookup_provider(factory: async_sessionmaker[AsyncSession]) -> LookupProvider:
@@ -180,8 +189,16 @@ class ServiceGuard:
         if getattr(endpoint, PUBLIC_ATTR, False):
             return
 
+        if route is None:
+            # Nothing matched (a scanner, a typo): there is no route to have forgotten to declare,
+            # so this is not an alert, and it answers like any unknown path (404, not a 403 that
+            # would show a guarded route exists).
+            log.warning("route_unmatched", method=request.method)
+            raise HTTPException(status_code=404, detail="Not Found")
+
         required: tuple[str, ...] | None = getattr(endpoint, REQUIRES_ATTR, None)
         if not required:
+            # A matched route that declared nothing: a forgotten decorator, worth an alert.
             log.error("route_undeclared", method=request.method, route=path)
             raise _forbidden()
 
@@ -199,12 +216,16 @@ class ServiceGuard:
         view: SessionView | None = None
         problem: str | None = None
         granted: set[str] = set()
+        tenants = claims.tenant_uids
         try:
             async with asyncio.timeout(self._lookup_timeout), self._lookup() as lookup:
                 view = await lookup.session(claims.session_uid)
                 problem = self._problem(view, claims.user_uid)
                 if problem is None and view is not None:
                     granted = await lookup.permission_codes(view.user_uid, view.user_type)
+                    if view.user_type != UserType.INTERNAL:
+                        # Narrow, never widen: only tenants the token names AND the user has now.
+                        tenants = tenants & await lookup.tenant_uids(view.user_uid)
         except Exception as exc:  # fail closed on anything, a timeout included
             # Type only: the message can carry SQL parameters.
             log.error(
@@ -225,9 +246,9 @@ class ServiceGuard:
             )
             raise _unauthorized()
 
-        if view.user_type != UserType.INTERNAL and not claims.tenant_uids:
-            # The issuer never mints this; a token like it must not give a handler an empty tenant
-            # set that could be read as "no tenant filter".
+        if view.user_type != UserType.INTERNAL and not tenants:
+            # No tenant left (never in the token, or removed since): a handler must not get an empty
+            # tenant set that could be read as "no tenant filter".
             log.warning(
                 "access_denied",
                 reason="no_tenant",
@@ -256,7 +277,7 @@ class ServiceGuard:
                 user_uid=view.user_uid,
                 session_uid=view.uid,
                 user_type=view.user_type,
-                tenant_uids=claims.tenant_uids,
+                tenant_uids=tenants,
                 permissions=frozenset(granted),
             ),
         )

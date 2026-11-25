@@ -110,6 +110,28 @@ async def test_an_external_user_gets_the_permissions_of_their_role(db: AsyncSess
         assert (await client.post("/cases", headers=bearer(token))).status_code == 403
 
 
+async def test_a_disabled_tenant_stops_an_external_users_token_at_once(db: AsyncSession) -> None:
+    await make_matrix(db)
+    tenant = await make_tenant(db, "PATEL")
+    user = await make_user(db, "external", (tenant,))
+    await sql(
+        db,
+        "INSERT INTO onboard.user_addon_info (user_uid, okta_login, is_primary) VALUES (:u, 'login', true) RETURNING uid",
+        u=user.uid,
+    )
+    service, public_pem = service_for(db)
+    issued = await service.login(okta(set()), user)
+    token = await service.service_token(await service.authenticate(issued.secret), "svc")
+    async with await app_for(db, public_pem) as client:
+        assert (await client.get("/cases", headers=bearer(token))).status_code == 200
+        await sql(
+            db,
+            "UPDATE onboard.tenant SET status = 'disabled' WHERE uid = :t RETURNING uid",
+            t=tenant,
+        )  # an admin disables the tenant: the token (60 s) still names it
+        assert (await client.get("/cases", headers=bearer(token))).status_code == 403
+
+
 async def test_signing_out_stops_a_token_that_has_not_expired_yet(db: AsyncSession) -> None:
     await make_matrix(db)
     user = await make_user(db)

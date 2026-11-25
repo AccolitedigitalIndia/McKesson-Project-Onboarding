@@ -38,7 +38,7 @@ from session_core.permissions import DbPermissionStore, DbTenantDirectory
 from session_core.policy import SessionPolicy
 from session_core.sessions import DbSessionStore, SessionService, TokenVault
 from session_core.tokens import KeySet, ServiceTokenIssuer, ServiceTokenVerifier
-from sqlalchemy import text
+from sqlalchemy import event, text
 from sqlalchemy.exc import OperationalError
 
 pytestmark = pytest.mark.skipif(
@@ -218,6 +218,7 @@ class FakeOkta:
         self.next_refresh_token = "rt-2"
         self.token_unreachable = False
         self.revoke_unreachable = False
+        self.revoke_breaks = False  # an error that is not a network error
         # What /userinfo says (Okta puts email_verified there, not in the authorization-code ID
         # token). `userinfo_sub` None means: the uid of the access token presented, like Okta.
         self.userinfo_email: str | None = EMAIL
@@ -302,6 +303,8 @@ class FakeOkta:
         if path.endswith("/revoke"):
             if self.revoke_unreachable:
                 raise httpx.ConnectError("down")
+            if self.revoke_breaks:
+                raise RuntimeError("not a network error")
             self.revoked.append(form["token_type_hint"][0])
             return httpx.Response(200)
         if path.endswith("/userinfo"):
@@ -653,6 +656,53 @@ async def test_a_user_already_linked_by_okta_id_never_triggers_userinfo(
     assert okta.userinfo_calls == 0
 
 
+# -- one read of the session per operation ------------------------------------------------------
+
+
+async def _transactions_during(operation: Any) -> int:
+    """How many database transactions an awaitable opened."""
+    begun: list[int] = []
+    engine = get_engine().sync_engine
+
+    def on_begin(_conn: Any) -> None:
+        begun.append(1)
+
+    event.listen(engine, "begin", on_begin)
+    try:
+        await operation
+    finally:
+        event.remove(engine, "begin", on_begin)
+    return len(begun)
+
+
+async def test_stay_signed_in_reads_the_session_once(
+    db: None, backend: SessionCoreBackend, okta: FakeOkta
+) -> None:
+    await _user()
+    cookie = await _login(backend, okta)
+
+    status: dict[str, int] = {}
+
+    async def extend() -> None:
+        status.update(await backend.session_status(cookie, extend=True))
+
+    # One transaction: nothing can delete the session between "is it valid" and "how long left".
+    assert await _transactions_during(extend()) == 1
+    assert status["idleExpiresIn"] > 0
+
+
+async def test_a_service_token_is_minted_from_one_read_of_the_session(
+    db: None, backend: SessionCoreBackend, okta: FakeOkta
+) -> None:
+    await _user()
+    cookie = await _login(backend, okta)
+
+    async def mint() -> None:
+        await backend.service_token_for(cookie, "user-service")
+
+    assert await _transactions_during(mint()) == 1
+
+
 # -- every request ------------------------------------------------------------------------------
 
 
@@ -825,6 +875,18 @@ async def test_logout_still_ends_the_sessions_when_the_revoke_fails(
     await _user()
     cookie = await _login(backend, okta)
     okta.revoke_unreachable = True
+
+    await backend.logout(cookie)
+
+    assert await _sessions() == 0
+
+
+async def test_logout_still_ends_the_sessions_when_the_revoke_fails_unexpectedly(
+    db: None, backend: SessionCoreBackend, okta: FakeOkta
+) -> None:
+    await _user()
+    cookie = await _login(backend, okta)
+    okta.revoke_breaks = True  # not a network error: still must not block sign-out
 
     await backend.logout(cookie)
 
