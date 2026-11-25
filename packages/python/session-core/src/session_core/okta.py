@@ -29,7 +29,7 @@ from jwt import PyJWKClient
 from jwt.exceptions import InvalidTokenError, PyJWKClientConnectionError, PyJWKClientError
 from onboard_logging import get_logger
 
-from session_core.errors import AuthConfigError, InvalidOktaToken
+from session_core.errors import AuthConfigError, InvalidOktaToken, OktaUnavailable
 
 log = get_logger(__name__)
 
@@ -174,9 +174,15 @@ class OktaTokenReader:
         settings = self._settings
         required = ["exp", "iss", "sub"] + (["aud"] if settings.audience else [])
         try:
+            try:
+                key = self._resolve(access_token)
+            except (PyJWKClientConnectionError, OSError) as exc:
+                # Okta is unreachable: that is an outage to retry, not an invalid token.
+                log.error("okta_keys_unavailable", error=type(exc).__name__)
+                raise OktaUnavailable("the key set could not be fetched") from None
             payload = jwt.decode(
                 access_token,
-                self._resolve(access_token),
+                key,
                 algorithms=ALLOWED_ALGORITHMS,
                 issuer=settings.issuer,
                 audience=settings.audience,

@@ -10,7 +10,7 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
 from jwt.exceptions import PyJWKClientConnectionError, PyJWKClientError
 
-from session_core.errors import AuthConfigError, InvalidOktaToken
+from session_core.errors import AuthConfigError, InvalidOktaToken, OktaUnavailable
 from session_core.okta import JwksKeys, OktaSettings, OktaTokenReader
 
 ISSUER = "https://staff.example.test/oauth2/default"
@@ -183,14 +183,27 @@ def test_the_claim_names_are_configurable(rsa_key: Any, make_token: MakeToken) -
     assert claims.email == "x@y.z"
 
 
-def test_a_key_set_that_cannot_be_fetched_is_a_rejection(
+@pytest.mark.parametrize("outage", [PyJWKClientConnectionError("unreachable"), OSError("down")])
+def test_a_key_set_that_cannot_be_fetched_is_unavailable_not_a_rejection(
+    settings: OktaSettings, make_token: MakeToken, outage: Exception
+) -> None:
+    """Okta being unreachable is retryable (the caller answers 503); the token is not at fault."""
+
+    def boom(token: str) -> Any:
+        raise outage
+
+    with pytest.raises(OktaUnavailable):
+        OktaTokenReader(settings, key_resolver=boom).read(make_token())
+
+
+def test_an_unknown_signing_key_is_still_a_rejection(
     settings: OktaSettings, make_token: MakeToken
 ) -> None:
-    def boom(token: str) -> Any:
-        raise PyJWKClientConnectionError("unreachable")
+    def unknown(token: str) -> Any:
+        raise PyJWKClientError("Unable to find a signing key that matches")
 
     with pytest.raises(InvalidOktaToken):
-        OktaTokenReader(settings, key_resolver=boom).read(make_token())
+        OktaTokenReader(settings, key_resolver=unknown).read(make_token())
 
 
 def test_an_unknown_key_id_is_not_fetched_again_on_every_request() -> None:

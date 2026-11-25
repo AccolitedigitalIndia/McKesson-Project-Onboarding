@@ -18,6 +18,11 @@ class InvalidOktaToken(Exception):
     """An Okta access token failed verification. The message never says which check failed."""
 
 
+class OktaUnavailable(Exception):
+    """Okta's key set could not be fetched (network or outage). Not the token's fault and
+    retryable: the caller answers 503, not a refusal."""
+
+
 class SessionInvalid(Exception):
     """The session does not exist, has expired, or its user may no longer sign in."""
 

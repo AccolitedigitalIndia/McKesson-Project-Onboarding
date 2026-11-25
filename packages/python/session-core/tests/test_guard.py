@@ -385,9 +385,9 @@ def test_a_tenant_the_token_does_not_name_is_never_added(rig: Rig) -> None:
     assert body["tenants"] == [str(TENANT)]
 
 
-def test_an_unmatched_request_is_a_404_and_not_an_error_log(rig: Rig) -> None:
-    """No route matched (so there is nothing to forget to declare): scanners must not be able to
-    raise ERROR-level alerts, and must not learn that a 403 route exists."""
+def test_a_call_without_a_matched_route_is_a_404_and_not_an_error_log(rig: Rig) -> None:
+    """Defensive branch (an app-level dependency only runs for matched routes, so it is reached
+    only if the guard is called without one): no ERROR alert, and a 404 rather than a 403."""
     from structlog.testing import capture_logs
 
     request = Request({"type": "http", "method": "GET", "path": "/nope", "headers": []})

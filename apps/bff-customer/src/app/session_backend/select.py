@@ -50,12 +50,33 @@ def selected_backend(environ: Mapping[str, str] | None = None) -> str:
     return value
 
 
+# The web app's timeout warning, in seconds before the idle timeout, when none is configured.
+_DEFAULT_WARNING_SECONDS = 300
+# In db mode only the SESSION_*_TIMEOUT / MAX_LIFETIME names apply (session-core's policy); these
+# belong to the in-memory login and would be silently ignored, so they are refused instead.
+_IGNORED_IN_DB_MODE = {
+    "SESSION_IDLE_SECONDS": "SESSION_IDLE_TIMEOUT_SECONDS",
+    "SESSION_ABSOLUTE_SECONDS": "SESSION_MAX_LIFETIME_SECONDS",
+}
+
+
 def _seconds(env: Mapping[str, str], name: str, default: int) -> int:
     raw = env.get(name, "").strip()
     try:
-        return int(raw) if raw else default
+        value = int(raw) if raw else default
     except ValueError:
         raise RuntimeError(f"{name} must be a whole number of seconds") from None
+    if value < 1:
+        raise RuntimeError(f"{name} must be at least 1 second")
+    return value
+
+
+def effective_warning_seconds(env: Mapping[str, str], *, idle: int) -> int:
+    """The timeout warning window: the configured value, else a fifth of the idle timeout (at most
+    five minutes, at least one second), so the defaults always leave it below the idle timeout."""
+    if env.get("SESSION_WARNING_SECONDS", "").strip():
+        return _seconds(env, "SESSION_WARNING_SECONDS", _DEFAULT_WARNING_SECONDS)
+    return max(1, min(_DEFAULT_WARNING_SECONDS, idle // 5))
 
 
 def check_db_mode_config(environ: Mapping[str, str] | None = None) -> None:
@@ -69,8 +90,14 @@ def check_db_mode_config(environ: Mapping[str, str] | None = None) -> None:
     if env.get("SIGNIN_GATEWAY", "okta").strip().lower() == "mock":
         # Mock identities carry no verifiable Okta token, which a database session needs.
         raise RuntimeError(f"{SESSION_BACKEND_ENV}=db does not support SIGNIN_GATEWAY=mock")
+    for ignored, use in _IGNORED_IN_DB_MODE.items():
+        if env.get(ignored, "").strip():
+            raise RuntimeError(
+                f"{ignored} is not used in {SESSION_BACKEND_ENV}=db mode (it would be silently "
+                f"ignored): set {use} instead"
+            )
     idle = _seconds(env, "SESSION_IDLE_TIMEOUT_SECONDS", 300)
-    warning = _seconds(env, "SESSION_WARNING_SECONDS", 300)
+    warning = effective_warning_seconds(env, idle=idle)
     if warning >= idle:
         # The web app warns when the time left is at or below this, so it would show from the
         # first second of every session.
@@ -124,6 +151,9 @@ def build_session_backend(
         settings_provider,
         client_factory or _default_client_factory,
         policy,
+        warning_seconds=effective_warning_seconds(
+            os.environ, idle=int(policy.idle_timeout.total_seconds())
+        ),
     )
 
 

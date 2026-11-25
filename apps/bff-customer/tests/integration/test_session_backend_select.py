@@ -13,6 +13,7 @@ from app.auth import CurrentUser
 from app.session_backend.select import (
     build_session_backend,
     check_db_mode_config,
+    effective_warning_seconds,
     selected_backend,
 )
 from auth_core.oidc import AuthContext
@@ -62,14 +63,42 @@ def test_db_mode_refuses_to_boot_when_a_dependency_is_missing(missing: str) -> N
         check_db_mode_config(env)
 
 
-def test_db_mode_refuses_a_warning_window_not_below_the_idle_timeout() -> None:
-    # The defaults (300 s each) would make the web app's timeout warning show from the first second.
+def test_db_mode_boots_with_the_default_timeouts() -> None:
+    # Neither timeout set: idle defaults to 300 s and the warning is derived below it.
     env = {k: v for k, v in _FULL_DB_ENV.items() if k != "SESSION_WARNING_SECONDS"}
+    check_db_mode_config(env)
+
+
+def test_db_mode_refuses_a_warning_window_not_below_the_idle_timeout() -> None:
+    # An explicit warning at or above the idle timeout would show the banner from the first second.
     with pytest.raises(RuntimeError, match="SESSION_WARNING_SECONDS"):
-        check_db_mode_config(env)
+        check_db_mode_config({**_FULL_DB_ENV, "SESSION_WARNING_SECONDS": "300"})
     with pytest.raises(RuntimeError, match="SESSION_WARNING_SECONDS"):
         check_db_mode_config({**_FULL_DB_ENV, "SESSION_IDLE_TIMEOUT_SECONDS": "60"})
     check_db_mode_config({**_FULL_DB_ENV, "SESSION_IDLE_TIMEOUT_SECONDS": "600"})
+
+
+@pytest.mark.parametrize("name", ["SESSION_WARNING_SECONDS", "SESSION_IDLE_TIMEOUT_SECONDS"])
+@pytest.mark.parametrize("bad", ["0", "-5"])
+def test_db_mode_refuses_zero_and_negative_timeouts(name: str, bad: str) -> None:
+    with pytest.raises(RuntimeError, match=name):
+        check_db_mode_config({**_FULL_DB_ENV, name: bad})
+
+
+@pytest.mark.parametrize("ignored", ["SESSION_IDLE_SECONDS", "SESSION_ABSOLUTE_SECONDS"])
+def test_db_mode_refuses_the_in_memory_timeout_variables_instead_of_ignoring_them(
+    ignored: str,
+) -> None:
+    """In db mode these do nothing; a configured timeout must not be silently dropped."""
+    with pytest.raises(RuntimeError, match=ignored):
+        check_db_mode_config({**_FULL_DB_ENV, ignored: "1800"})
+
+
+def test_the_warning_default_is_derived_from_the_idle_timeout() -> None:
+    assert effective_warning_seconds({}, idle=300) == 60  # a fifth of the idle time
+    assert effective_warning_seconds({}, idle=1800) == 300  # capped at the usual five minutes
+    assert effective_warning_seconds({}, idle=3) == 1  # never zero
+    assert effective_warning_seconds({"SESSION_WARNING_SECONDS": "45"}, idle=300) == 45
 
 
 def test_db_mode_refuses_dpop() -> None:

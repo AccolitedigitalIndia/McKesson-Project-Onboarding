@@ -190,9 +190,11 @@ class ServiceGuard:
             return
 
         if route is None:
-            # Nothing matched (a scanner, a typo): there is no route to have forgotten to declare,
-            # so this is not an alert, and it answers like any unknown path (404, not a 403 that
-            # would show a guarded route exists).
+            # Defensive only: registered on the app (``FastAPI(dependencies=[...])``) the guard
+            # runs for matched routes, so this cannot happen there. If it is ever called without
+            # one (a router mounted differently, a direct call), there is no route to have
+            # forgotten to declare: not an alert, and a 404 like any unknown path, not a 403 that
+            # would show a guarded route exists.
             log.warning("route_unmatched", method=request.method)
             raise HTTPException(status_code=404, detail="Not Found")
 

@@ -32,6 +32,7 @@ from cryptography.fernet import Fernet
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec, rsa
 from fastapi import HTTPException
+from jwt.exceptions import PyJWKClientConnectionError
 from session_core.errors import AuthConfigError, InvalidServiceToken
 from session_core.okta import OktaSettings, OktaTokenReader
 from session_core.permissions import DbPermissionStore, DbTenantDirectory
@@ -475,6 +476,26 @@ async def test_a_sign_in_waits_while_another_sign_in_of_the_same_user_is_in_prog
     await backend.authenticate(cookie)
 
 
+async def test_an_okta_key_set_outage_is_a_503_not_a_refusal(
+    db: None, backend: SessionCoreBackend, okta: FakeOkta
+) -> None:
+    """Okta being unreachable is retryable: the browser must not be told its sign-in was refused."""
+    await _user()
+
+    def down(_token: str) -> Any:
+        raise PyJWKClientConnectionError("unreachable")
+
+    backend._reader = OktaTokenReader(  # noqa: SLF001
+        OktaSettings(jwks_url=f"{ISSUER}/v1/keys", issuer=ISSUER, audience=AUDIENCE),
+        key_resolver=down,
+    )
+    with pytest.raises(HTTPException) as caught:
+        await _login(backend, okta)
+
+    assert caught.value.status_code == 503
+    assert await _sessions() == 0
+
+
 async def test_a_refused_sign_in_does_not_sign_the_user_out_elsewhere(
     db: None, backend: SessionCoreBackend, okta: FakeOkta
 ) -> None:
@@ -879,6 +900,29 @@ async def test_logout_still_ends_the_sessions_when_the_revoke_fails(
     await backend.logout(cookie)
 
     assert await _sessions() == 0
+
+
+async def test_logout_does_not_revoke_the_okta_token_when_the_sessions_cannot_be_ended(
+    db: None,
+    backend: SessionCoreBackend,
+    okta: FakeOkta,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Delete first, revoke after: if the delete fails the sessions are live, so the token must not
+    already be revoked (the user would be signed in with a dead token)."""
+    await _user()
+    cookie = await _login(backend, okta)
+
+    async def failing_logout(self: SessionService, secret: str) -> None:
+        raise OperationalError("DELETE", {}, Exception("db down"))
+
+    monkeypatch.setattr(SessionService, "logout", failing_logout)
+    with pytest.raises(HTTPException) as caught:
+        await backend.logout(cookie)
+
+    assert caught.value.status_code == 503
+    assert okta.revoked == []
+    assert await _sessions() == 1
 
 
 async def test_logout_still_ends_the_sessions_when_the_revoke_fails_unexpectedly(

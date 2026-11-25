@@ -42,6 +42,7 @@ from session_core.errors import (
     NoRole,
     NotActive,
     NoTenant,
+    OktaUnavailable,
     SessionInvalid,
     TooManyTenants,
 )
@@ -88,7 +89,10 @@ class SessionCoreBackend:
         settings_provider: Callable[[], Settings],
         client_factory: Callable[[], httpx.AsyncClient],
         policy: SessionPolicy,
+        warning_seconds: int | None = None,
     ) -> None:
+        # None: whatever the sign-in settings say (tests); the app passes the derived value.
+        self._warning_seconds = warning_seconds
         self._sessionmaker = sessionmaker
         self._reader = reader
         self._service = service_factory
@@ -110,6 +114,10 @@ class SessionCoreBackend:
     ) -> str:
         try:
             okta = await self._reader.read_async(tokens.access_token)
+        except OktaUnavailable as e:
+            # Okta's keys could not be fetched: retryable, not a refusal of this sign-in.
+            log.error("login_unavailable", reason="okta_keys_unavailable")
+            raise _unavailable() from e
         except InvalidOktaToken as e:
             log.warning("login_refused", reason="invalid_access_token")
             raise LoginRefused("invalid_access_token") from e
@@ -278,7 +286,11 @@ class SessionCoreBackend:
             "idleExpiresIn": idle,
             "absoluteExpiresIn": absolute,
             "expiresIn": min(idle, absolute),
-            "warningSeconds": self._settings().session_warning_seconds,
+            "warningSeconds": (
+                self._warning_seconds
+                if self._warning_seconds is not None
+                else self._settings().session_warning_seconds
+            ),
         }
 
     # -- calling a service -----------------------------------------------------------------
@@ -329,8 +341,9 @@ class SessionCoreBackend:
     # -- sign out --------------------------------------------------------------------------
 
     async def logout(self, cookie: str) -> None:
-        """Revoke the stored Okta refresh token (best effort), then end every session of the
-        user (ADR-0006: sign-out ends them all)."""
+        """End every session of the user (ADR-0006: sign-out ends them all), then revoke the stored
+        Okta refresh token, best effort. In that order: if the delete fails the sessions are still
+        live and the token must not already be dead."""
         refresh_token: str | None = None
         try:
             async with self._sessionmaker.begin() as db:
@@ -346,6 +359,13 @@ class SessionCoreBackend:
             log.error("session_store_failed", operation="logout_read", error=type(e).__name__)
             raise _unavailable() from e
 
+        try:
+            async with self._sessionmaker.begin() as db:
+                await self._service(db).logout(cookie)
+        except _STORE_ERRORS as e:
+            log.error("session_store_failed", operation="logout", error=type(e).__name__)
+            raise _unavailable() from e
+
         if refresh_token is not None:
             try:
                 async with self._client_factory() as client:
@@ -353,15 +373,9 @@ class SessionCoreBackend:
                     await revoke_token(
                         client, self._settings(), token=refresh_token, hint="refresh_token"
                     )
-            except Exception as e:  # noqa: BLE001  best effort: whatever fails, sign-out goes on
+            except Exception as e:  # noqa: BLE001  best effort: the sessions are already gone
                 # Type only: the message of a provider error can carry request details.
                 log.warning("refresh_token_revoke_failed", error=type(e).__name__)
-        try:
-            async with self._sessionmaker.begin() as db:
-                await self._service(db).logout(cookie)
-        except _STORE_ERRORS as e:
-            log.error("session_store_failed", operation="logout", error=type(e).__name__)
-            raise _unavailable() from e
 
 
 def _context(view: SessionView, identity: UserIdentity | None, has_permission: bool) -> AuthContext:
