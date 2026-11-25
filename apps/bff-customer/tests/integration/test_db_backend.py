@@ -218,7 +218,12 @@ class FakeOkta:
         self.next_refresh_token = "rt-2"
         self.token_unreachable = False
         self.revoke_unreachable = False
-        self.userinfo_email: str | None = None
+        # What /userinfo says (Okta puts email_verified there, not in the authorization-code ID
+        # token). `userinfo_sub` None means: the uid of the access token presented, like Okta.
+        self.userinfo_email: str | None = EMAIL
+        self.userinfo_verified: bool | None = True
+        self.userinfo_sub: str | None = None
+        self.userinfo_status = 200
         self.refresh_calls = 0
         self.userinfo_calls = 0
         self.revoked: list[str] = []
@@ -301,7 +306,17 @@ class FakeOkta:
             return httpx.Response(200)
         if path.endswith("/userinfo"):
             self.userinfo_calls += 1
-            return httpx.Response(200, json={"email": self.userinfo_email})
+            if self.userinfo_status != 200:
+                return httpx.Response(self.userinfo_status, json={"error": "server_error"})
+            bearer = request.headers["authorization"].split(" ", 1)[1]
+            presented = jwt.decode(bearer, options={"verify_signature": False})
+            body: dict[str, Any] = {
+                "sub": self.userinfo_sub if self.userinfo_sub is not None else presented["uid"],
+                "email": self.userinfo_email,
+            }
+            if self.userinfo_verified is not None:
+                body["email_verified"] = self.userinfo_verified
+            return httpx.Response(200, json=body)
         return httpx.Response(404)
 
 
@@ -567,19 +582,75 @@ async def test_an_unknown_person_is_refused(
     assert await _sessions() == 0
 
 
-async def test_userinfo_is_called_only_when_the_id_token_has_no_email(
+# -- the email a sign-in is matched on must be proven verified (Okta: /userinfo) ---------------
+
+
+async def test_matching_by_email_asks_userinfo_because_the_id_token_has_no_verification(
     db: None, backend: SessionCoreBackend, okta: FakeOkta
 ) -> None:
     uid = await _user()  # staff: matched by email
-    okta.userinfo_email = EMAIL
-    cookie = await backend.login(
-        {"sub": "00u1", "uid": "00u1"}, _tokens(okta, email=None)
-    )  # neither the ID token nor the access token carries an email
+    cookie = await _login(backend, okta)  # an ID token with an email but no email_verified
+
     assert okta.userinfo_calls == 1
     assert (await backend.authenticate(cookie)).user_id == uid
 
-    await backend.login(_claims(), _tokens(okta))  # the ID token has the email this time
+
+async def test_userinfo_gives_the_email_when_the_tokens_carry_none(
+    db: None, backend: SessionCoreBackend, okta: FakeOkta
+) -> None:
+    uid = await _user()
+    cookie = await backend.login({"sub": "00u1", "uid": "00u1"}, _tokens(okta, email=None))
+
     assert okta.userinfo_calls == 1
+    assert (await backend.authenticate(cookie)).user_id == uid
+
+
+async def test_an_id_token_that_says_verified_needs_no_userinfo(
+    db: None, backend: SessionCoreBackend, okta: FakeOkta
+) -> None:
+    await _user()
+    await backend.login(_claims(email_verified=True), _tokens(okta))
+    assert okta.userinfo_calls == 0
+
+
+async def test_an_id_token_that_says_unverified_is_refused_without_asking_userinfo(
+    db: None, backend: SessionCoreBackend, okta: FakeOkta
+) -> None:
+    await _user()
+    with pytest.raises(LoginRefused):
+        await backend.login(_claims(email_verified=False), _tokens(okta))
+    assert okta.userinfo_calls == 0 and await _sessions() == 0
+
+
+@pytest.mark.parametrize(
+    "problem", ["unverified", "no_claim", "userinfo_down", "someone_elses_userinfo"]
+)
+async def test_an_email_that_userinfo_does_not_prove_never_matches_a_user(
+    db: None, backend: SessionCoreBackend, okta: FakeOkta, problem: str
+) -> None:
+    await _user()
+    if problem == "unverified":
+        okta.userinfo_verified = False
+    elif problem == "no_claim":
+        okta.userinfo_verified = None  # absence is not verification
+    elif problem == "userinfo_down":
+        okta.userinfo_status = 500
+    else:
+        okta.userinfo_sub = "00u-someone-else"  # userinfo of another account than the token's
+
+    with pytest.raises(LoginRefused):
+        await _login(backend, okta)
+    assert await _sessions() == 0
+
+
+async def test_a_user_already_linked_by_okta_id_never_triggers_userinfo(
+    db: None, backend: SessionCoreBackend, okta: FakeOkta
+) -> None:
+    await _user(email="dr@clinic.test", user_type="external", uid="00u2")  # Okta id recorded
+    await backend.login(
+        {"sub": "00u2", "uid": "00u2"}, _tokens(okta, uid="00u2", email=None, groups=[])
+    )
+    assert okta.userinfo_calls == 0
 
 
 # -- every request ------------------------------------------------------------------------------

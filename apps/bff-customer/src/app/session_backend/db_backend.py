@@ -27,6 +27,7 @@ from app.session_backend.user_lookup import (
     UserIdentity,
     find_login_user,
     identity_for,
+    is_linked,
     record_login,
 )
 from auth_core.oidc import AuthContext
@@ -116,7 +117,7 @@ class SessionCoreBackend:
             log.warning("login_refused", reason="no_uid")
             raise LoginRefused("no_uid")
 
-        email = await self._email_for_login(claims, okta, tokens)
+        email = await self._email_to_link_on(claims, okta, tokens)
         refusal: str | None = None
         issued_secret: str | None = None
         try:
@@ -155,20 +156,41 @@ class SessionCoreBackend:
             raise LoginRefused(refusal or "unknown")
         return issued_secret
 
-    async def _email_for_login(
+    async def _email_to_link_on(
         self, claims: dict[str, object], okta: OktaClaims, tokens: TokenSet
     ) -> str | None:
-        """The verified email, used only to link a person on their first sign-in."""
-        if claims.get("email_verified") is False:
-            return None  # the IdP says it has not verified the address: never match on it
-        email = claims.get("email") or okta.email
-        if isinstance(email, str) and email.strip():
-            return email.strip()
-        return await self._userinfo_email(tokens.access_token)
+        """The email to match a person on, or None. Only needed when the Okta id is not recorded
+        yet (a first sign-in, and staff, who are matched by email). Never inside a transaction:
+        it may call Okta."""
+        try:
+            async with self._sessionmaker.begin() as db:
+                if await is_linked(db, okta.idp_user_id):
+                    return None
+        except _STORE_ERRORS as e:
+            log.error("session_store_failed", operation="login_lookup", error=type(e).__name__)
+            raise _unavailable() from e
+        return await self._verified_email(claims, okta, tokens)
 
-    async def _userinfo_email(self, access_token: str) -> str | None:
-        """The one other use of the access token: the IdP's /userinfo, when the ID token has no
-        email. The token is dropped right after."""
+    async def _verified_email(
+        self, claims: dict[str, object], okta: OktaClaims, tokens: TokenSet
+    ) -> str | None:
+        """An email Okta has vouched for, or None. An address is the key that attaches a sign-in
+        to a staff row or an invited customer, so it must be proven: absence of the claim is not
+        proof. Okta's authorization-code ID token carries no email_verified, so unless the ID token
+        says so itself, ask /userinfo."""
+        verified = claims.get("email_verified")
+        if verified is False:
+            log.info("email_not_verified", source="id_token")
+            return None
+        email = claims.get("email")
+        if verified is True and isinstance(email, str) and email.strip():
+            return email.strip()
+        return await self._userinfo_email(okta, tokens.access_token)
+
+    async def _userinfo_email(self, okta: OktaClaims, access_token: str) -> str | None:
+        """The one other use of the access token: the IdP's /userinfo. Its email counts only if
+        Okta says email_verified is true and the answer is about the same account as the token.
+        The token is dropped right after."""
         settings = self._settings()
         try:
             async with self._client_factory() as client:
@@ -181,10 +203,14 @@ class SessionCoreBackend:
         except (httpx.HTTPError, ValueError) as e:
             log.warning("userinfo_failed", error=type(e).__name__)
             return None
-        if info.get("email_verified") is False:
+        if not isinstance(info, dict) or info.get("email_verified") is not True:
+            log.info("email_not_verified", source="userinfo")
+            return None
+        if info.get("sub") != okta.idp_user_id:
+            log.warning("userinfo_subject_mismatch")
             return None
         email = info.get("email")
-        return email if isinstance(email, str) and email else None
+        return email.strip() if isinstance(email, str) and email.strip() else None
 
     # -- every request ---------------------------------------------------------------------
 

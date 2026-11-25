@@ -74,6 +74,11 @@ _IDENTITY = text(
 )
 
 
+async def is_linked(db: AsyncSession, okta_user_id: str) -> bool:
+    """Whether this Okta id is already recorded on a user, so the sign-in needs no email."""
+    return (await db.execute(_BY_OKTA_ID, {"okta_user_id": okta_user_id})).first() is not None
+
+
 async def find_login_user(
     db: AsyncSession, *, okta_user_id: str, email: str | None
 ) -> UserRef | None:
