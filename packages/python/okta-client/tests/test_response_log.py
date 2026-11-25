@@ -8,6 +8,7 @@ from pathlib import Path
 import httpx
 import pytest
 from okta_client.response_log import OktaResponseLog, endpoint_template
+from okta_client.retry import RetryPolicy
 from okta_client.users_api import OktaError, OktaUsersApiClient
 
 
@@ -70,6 +71,7 @@ async def test_a_success_and_a_network_failure_are_both_recorded(tmp_path: Path)
     client = OktaUsersApiClient(
         httpx.AsyncClient(base_url="https://okta.test", transport=httpx.MockTransport(handle)),
         OktaResponseLog(str(path)),
+        retry=RetryPolicy(max_retries=0),  # one failed exchange, one log line
     )
     await client.get_user("someone@example.com")
     with pytest.raises(OktaError):

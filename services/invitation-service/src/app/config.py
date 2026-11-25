@@ -38,6 +38,10 @@ class Settings(BaseSettings):
     okta_org_url: str
     okta_api_token: SecretStr
     okta_timeout_seconds: float = Field(default=10.0, gt=0)
+    # Retries when Okta rate-limits (429), answers 5xx or times out, with a back-off. The total
+    # wait is capped because a person is waiting on the invitation request.
+    okta_max_retries: int = Field(default=3, ge=0, le=10)
+    okta_retry_max_total_seconds: float = Field(default=10.0, ge=0)
     # Optional file that records what Okta answers to every call (status, error code and summary;
     # never the token, bodies or emails). Unset = stdout log only. Example: logs/okta-responses.log
     okta_response_log_file: str | None = None

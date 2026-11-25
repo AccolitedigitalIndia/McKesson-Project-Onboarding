@@ -12,27 +12,66 @@ never reach a log line or an API response.
 
 from __future__ import annotations
 
+import asyncio
+import random
 import time
+from collections.abc import Awaitable, Callable
 from typing import Any
 from urllib.parse import quote
 
 import httpx
+import structlog
 
 from okta_client.exchange_archive import ExchangeSink, record_exchange
-from okta_client.response_log import OktaResponseLog
+from okta_client.response_log import OktaResponseLog, endpoint_template
+from okta_client.retry import RetryPolicy, is_retryable_status, retry_delay
+
+log = structlog.get_logger(__name__)
+
+# A timeout, a refused or dropped connection: the next try may well work. Anything else httpx
+# raises (a bad URL, a decoding problem) is a bug, and retrying it would not help.
+_RETRYABLE_TRANSPORT_ERRORS = (
+    httpx.TimeoutException,
+    httpx.NetworkError,
+    httpx.RemoteProtocolError,
+)
 
 
 class OktaError(Exception):
-    """Okta answered with an error (or could not be reached)."""
+    """Okta answered with an error (or could not be reached).
 
-    def __init__(self, message: str, *, status_code: int | None = None, code: str | None = None):
+    ``status_code`` and ``code`` (Okta's ``errorCode``) say what happened. ``request_id`` is
+    Okta's ``X-Okta-Request-Id``, the value Okta support asks for. None of them holds personal data.
+    """
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        status_code: int | None = None,
+        code: str | None = None,
+        request_id: str | None = None,
+    ):
         super().__init__(message)
         self.status_code = status_code
         self.code = code  # Okta errorCode, e.g. E0000001
+        self.request_id = request_id
 
 
 class OktaUserExistsError(OktaError):
     """A user with this login already exists in Okta."""
+
+
+class OktaRateLimitError(OktaError):
+    """Okta kept answering 429 (or asked for a longer wait than the retry budget allows)."""
+
+
+class OktaUnavailableError(OktaError):
+    """Okta could not be reached, or kept answering 5xx, after the retries."""
+
+
+class OktaAuthError(OktaError):
+    """401: the API token is missing, wrong or expired. Retrying cannot help; fix the token."""
 
 
 class OktaUsersApiClient:
@@ -41,10 +80,20 @@ class OktaUsersApiClient:
         http: httpx.AsyncClient,
         response_log: OktaResponseLog | None = None,
         exchange_sink: ExchangeSink | None = None,
+        *,
+        retry: RetryPolicy | None = None,
+        sleep: Callable[[float], Awaitable[None]] | None = None,
+        rng: random.Random | None = None,
+        clock: Callable[[], float] | None = None,
     ):
         self._http = http
         self._response_log = response_log or OktaResponseLog()
         self._exchange_sink = exchange_sink
+        # The last three exist so tests can run the retry logic without really waiting.
+        self._retry = retry or RetryPolicy()
+        self._sleep = sleep or asyncio.sleep
+        self._rng = rng or random.Random()
+        self._clock = clock or time.time
 
     @classmethod
     def from_config(
@@ -56,6 +105,7 @@ class OktaUsersApiClient:
         response_log_file: str | None = None,
         exchange_sink: ExchangeSink | None = None,
         transport: httpx.AsyncBaseTransport | None = None,
+        retry: RetryPolicy | None = None,
     ) -> OktaUsersApiClient:
         """Build a client for one Okta org. `api_token` is an SSWS token and is never logged.
 
@@ -71,69 +121,151 @@ class OktaUsersApiClient:
             timeout=timeout_seconds,
             transport=transport,
         )
-        return cls(http, OktaResponseLog(response_log_file), exchange_sink)
+        return cls(http, OktaResponseLog(response_log_file), exchange_sink, retry=retry)
 
     async def aclose(self) -> None:
         await self._http.aclose()
 
+    def _next_delay(
+        self, response: httpx.Response | None, retries_done: int, waited: float
+    ) -> float | None:
+        """Seconds to wait before the next try, or None when it is time to give up.
+
+        Gives up after ``max_retries`` retries, or when the wait would push the total waiting
+        past ``max_total_wait`` (for example Okta asks for 60 s and the budget is 10 s).
+        """
+        if retries_done >= self._retry.max_retries:
+            return None
+        delay = retry_delay(response, retries_done, self._retry, now=self._clock(), rng=self._rng)
+        if waited + delay > self._retry.max_total_wait:
+            return None
+        return delay
+
+    @staticmethod
+    def _log_retry(
+        method: str,
+        url: str,
+        retry_number: int,
+        delay: float,
+        *,
+        status_code: int | None = None,
+        code: str | None = None,
+        failure: str | None = None,
+    ) -> None:
+        """One line per retry. The path is the template: after /users/ it can be an email."""
+        log.warning(
+            "okta_request_retry",
+            method=method,
+            path=endpoint_template(url),
+            retry=retry_number,
+            delay_ms=round(delay * 1000),
+            status_code=status_code,
+            okta_error_code=code,
+            failure=failure,
+        )
+
     async def _request(self, method: str, url: str, **kwargs: Any) -> dict[str, Any]:
-        request = self._http.build_request(method, url, **kwargs)
-        started = time.perf_counter()
-        try:
-            response = await self._http.send(request)
-        except httpx.HTTPError as exc:
-            # Class name only: httpx messages can include the request URL.
+        """Send one call, retrying a rate limit, a 5xx and a transport failure with a back-off.
+
+        Every attempt is a real HTTP exchange, so each one is written to the response log and the
+        exchange archive. The request is built again for each attempt.
+        """
+        retries_done = 0
+        waited = 0.0
+        while True:
+            request = self._http.build_request(method, url, **kwargs)
+            started = time.perf_counter()
+            try:
+                response = await self._http.send(request)
+            except httpx.HTTPError as exc:
+                duration_ms = (time.perf_counter() - started) * 1000
+                # Class name only: httpx messages can include the request URL.
+                failure = type(exc).__name__
+                self._response_log.record(
+                    method=method,
+                    path=url,
+                    status_code=None,
+                    duration_ms=duration_ms,
+                    failure=failure,
+                )
+                record_exchange(
+                    self._exchange_sink, request, None, duration_ms=duration_ms, failure=failure
+                )
+                delay = (
+                    self._next_delay(None, retries_done, waited)
+                    if isinstance(exc, _RETRYABLE_TRANSPORT_ERRORS)
+                    else None
+                )
+                if delay is None:
+                    raise OktaUnavailableError(f"Okta unreachable ({failure})") from exc
+                retries_done += 1
+                self._log_retry(method, url, retries_done, delay, failure=failure)
+                await self._sleep(delay)
+                waited += delay
+                continue
+
+            duration_ms = (time.perf_counter() - started) * 1000
+            record_exchange(self._exchange_sink, request, response, duration_ms=duration_ms)
+            if response.is_success:
+                self._response_log.record(
+                    method=method,
+                    path=url,
+                    status_code=response.status_code,
+                    duration_ms=duration_ms,
+                )
+                body = response.json() if response.content else {}
+                return body if isinstance(body, dict) else {}
+
+            try:
+                err = response.json()
+            except ValueError:
+                err = {}
+            code = err.get("errorCode") if isinstance(err, dict) else None
+            summary = err.get("errorSummary", "") if isinstance(err, dict) else ""
+            cause_list = (
+                [str(c.get("errorSummary", "")) for c in (err.get("errorCauses") or [])]
+                if isinstance(err, dict)
+                else []
+            )
+            causes = " ".join(cause_list)
             self._response_log.record(
                 method=method,
                 path=url,
-                status_code=None,
-                duration_ms=(time.perf_counter() - started) * 1000,
-                failure=type(exc).__name__,
+                status_code=response.status_code,
+                duration_ms=duration_ms,
+                okta_error_code=code,
+                okta_error_summary=summary,
+                okta_error_causes=cause_list,
             )
-            record_exchange(
-                self._exchange_sink,
-                request,
-                None,
-                duration_ms=(time.perf_counter() - started) * 1000,
-                failure=type(exc).__name__,
+            request_id = response.headers.get("x-okta-request-id")
+            status_code = response.status_code
+            if status_code == 400 and "already exists" in f"{summary} {causes}".lower():
+                raise OktaUserExistsError(
+                    "user already exists", status_code=400, code=code, request_id=request_id
+                )
+            if is_retryable_status(status_code):
+                delay = self._next_delay(response, retries_done, waited)
+                if delay is not None:
+                    retries_done += 1
+                    self._log_retry(
+                        method, url, retries_done, delay, status_code=status_code, code=code
+                    )
+                    await self._sleep(delay)
+                    waited += delay
+                    continue
+                error_class: type[OktaError] = (
+                    OktaRateLimitError if status_code == 429 else OktaUnavailableError
+                )
+            elif status_code == 401:
+                error_class = OktaAuthError
+            else:
+                error_class = OktaError
+            raise error_class(
+                f"Okta returned HTTP {status_code}",
+                status_code=status_code,
+                code=code,
+                request_id=request_id,
             )
-            raise OktaError(f"Okta unreachable ({type(exc).__name__})") from exc
-        duration_ms = (time.perf_counter() - started) * 1000
-        record_exchange(self._exchange_sink, request, response, duration_ms=duration_ms)
-        if response.is_success:
-            self._response_log.record(
-                method=method, path=url, status_code=response.status_code, duration_ms=duration_ms
-            )
-            body = response.json() if response.content else {}
-            return body if isinstance(body, dict) else {}
-        try:
-            err = response.json()
-        except ValueError:
-            err = {}
-        code = err.get("errorCode") if isinstance(err, dict) else None
-        summary = err.get("errorSummary", "") if isinstance(err, dict) else ""
-        cause_list = (
-            [str(c.get("errorSummary", "")) for c in (err.get("errorCauses") or [])]
-            if isinstance(err, dict)
-            else []
-        )
-        causes = " ".join(cause_list)
-        self._response_log.record(
-            method=method,
-            path=url,
-            status_code=response.status_code,
-            duration_ms=duration_ms,
-            okta_error_code=code,
-            okta_error_summary=summary,
-            okta_error_causes=cause_list,
-        )
-        if response.status_code == 400 and "already exists" in f"{summary} {causes}".lower():
-            raise OktaUserExistsError("user already exists", status_code=400, code=code)
-        raise OktaError(
-            f"Okta returned HTTP {response.status_code}",
-            status_code=response.status_code,
-            code=code,
-        )
 
     async def create_staged_user(self, *, email: str, first_name: str, last_name: str) -> str:
         """POST /api/v1/users?activate=false -> the new user's id (status STAGED)."""

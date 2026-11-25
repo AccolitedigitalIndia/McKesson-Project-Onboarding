@@ -8,6 +8,7 @@ from typing import Any
 import httpx
 import structlog
 from okta_client.redaction import MASK, mask_headers, mask_json
+from okta_client.retry import RetryPolicy
 from okta_client.users_api import OktaError, OktaUsersApiClient
 
 TOKEN = "SSWS-ADMIN-TOKEN"
@@ -32,7 +33,8 @@ def make_client(handle: Any, sink: Any) -> OktaUsersApiClient:
         headers={"Authorization": f"SSWS {TOKEN}"},
         transport=httpx.MockTransport(handle),
     )
-    return OktaUsersApiClient(http, exchange_sink=sink)
+    # No retries: these tests are about what one exchange looks like in the archive.
+    return OktaUsersApiClient(http, exchange_sink=sink, retry=RetryPolicy(max_retries=0))
 
 
 def test_masking_covers_the_known_secret_fields() -> None:

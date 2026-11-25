@@ -17,8 +17,48 @@ await okta.resend_activation(user_id)  # for a user that is already PROVISIONED
 await okta.get_user(login)  # {"id", "status"}
 ```
 
-Errors: `OktaError` (carries `status_code` and Okta's `code`), and `OktaUserExistsError` when the
-login already exists. The activation token/link in Okta's response is discarded.
+The activation token/link in Okta's response is discarded.
+
+## Retries and errors
+
+Every call goes through one method, so every call gets the same handling.
+
+**Retried** (up to `max_retries` times, waiting between tries):
+
+| What happened | Wait |
+|---|---|
+| HTTP 429 (rate limit) | Okta's `Retry-After`, else `X-Rate-Limit-Reset`, else exponential back-off |
+| HTTP 500, 502, 503, 504 | exponential back-off (`base_delay` * 2^n, up to `max_delay`, with jitter) |
+| Timeout, dropped or refused connection | exponential back-off |
+
+The defaults are 3 retries and at most 10 s of waiting in total (`RetryPolicy`). A wait that would
+go past the total is not started: Okta asking for 60 s fails at once instead of hanging a request.
+A POST is retried too. If a create timed out but Okta did create the user, the retry answers
+"already exists" (`OktaUserExistsError`), which callers already handle by looking the user up.
+
+```python
+from okta_client import OktaUsersApiClient, RetryPolicy
+
+okta = OktaUsersApiClient.from_config(
+    org_url=..., api_token=..., retry=RetryPolicy(max_retries=5, max_total_wait=20.0)
+)
+```
+
+**Not retried**: fails at once with an `OktaError` carrying `status_code`, Okta's `code` and
+`request_id` (Okta's `X-Okta-Request-Id`, what Okta support asks for).
+
+| Error | When |
+|---|---|
+| `OktaRateLimitError` | still 429 after the retries, or the wait would exceed the budget |
+| `OktaUnavailableError` | still 5xx, or Okta unreachable, after the retries |
+| `OktaAuthError` | 401: the API token is missing, wrong or expired |
+| `OktaUserExistsError` | 400, the login already exists |
+| `OktaError` | anything else (other 400, 403, 404, ...) |
+
+All are subclasses of `OktaError`, so `except OktaError` still catches everything.
+
+Each retry logs `okta_request_retry` (method, endpoint template, retry number, `delay_ms`, status,
+Okta error code). Every attempt is also written to the response log and the exchange archive.
 
 ## Okta response log
 
