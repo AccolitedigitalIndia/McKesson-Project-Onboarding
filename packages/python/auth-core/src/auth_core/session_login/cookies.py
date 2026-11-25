@@ -7,12 +7,20 @@ from starlette.responses import Response
 from auth_core.session_login.settings import Settings
 
 
-def set_session_cookie(response: Response, settings: Settings, session_id: str) -> None:
-    """HttpOnly, SameSite=Lax, Secure per config. The value is the only copy of the id."""
+def set_session_cookie(
+    response: Response, settings: Settings, session_id: str, max_age: int | None = None
+) -> None:
+    """HttpOnly, SameSite=Lax, Secure per config. The value is the only copy of the id.
+
+    `max_age` is the session backend's lifetime for the cookie; without it the login settings'
+    absolute timeout is used (the in-memory sessions).
+    """
+    lifetime = settings.session_absolute_seconds if max_age is None else max_age
     response.set_cookie(
         settings.cookie_name,
         session_id,
-        max_age=settings.session_absolute_seconds,
+        # No Max-Age: the browser keeps the cookie only until it is closed.
+        max_age=lifetime if settings.session_cookie_persistent else None,
         httponly=True,
         secure=settings.cookie_secure,
         samesite="lax",

@@ -19,6 +19,8 @@ It demonstrates AI-assisted onboarding workflows for pharmaceutical distribution
 
 Deployed: **Supabase Auth** (email OTP) as a bridge to Okta at H1 — see ADR-0004. Local dev and tests: mock JWT (`/auth/mock-token`) gated on `ENVIRONMENT=local|development|dev` AND `MOCK_AUTH=true`. `DEMO_MODE` is a separate flag that (a) registers `/debug/controls` and (b) relaxes per-user ownership on the onboarding lane — `/save` and `/submit` coerce the ownership key to `user-demo`, while `/{id}/status` and `/{id}/action` skip the ownership check directly (same outcome, different mechanisms). Without DEMO_MODE, those routes 404 a request against a seeded session unless the caller's `sub` is `user-demo` (the mock-token route derives `sub` from the email's local-part, so `demo@example.com` maps to `user-demo` — the user that owns every seeded session in `apps/bff-customer/src/app/data/seed_sessions.json`). Backend verification is vendor-neutral JWKS (`OIDC_JWKS_URL`/`OIDC_ISSUER`/`OIDC_AUDIENCE`) in `apps/bff-customer/src/app/auth.py`. Claim reader prefers `app_metadata.{groups,org_id}` (Supabase shape) with top-level fallback (Okta/Auth0/WorkOS shape).
 
+Sessions (ADR-0006): `packages/python/session-core` keeps server-side sessions in `onboard.user_session` for internal and external users (the browser holds only a cookie; only a hash of its secret is stored), mints short-lived signed service tokens that carry the user, the session and the user's tenants, and reads permissions on every call. A sign-in never activates an account. Delete dead sessions on a schedule with `python -m session_core.purge`. `bff-customer` uses it when `SESSION_BACKEND=db` (default `memory` keeps `auth-core`'s in-process login; `bff-internal` still uses that); `auth-core`'s `SessionBackend` is the seam, `SessionCoreBackend` in `apps/bff-customer/src/app/session_backend/` the database implementation, and `ServiceGuard` the service-side route guard (only on two temporary `/demo` routes in `user-service` so far).
+
 ## Archetypes
 
 Customer archetypes drive requirements configuration:
@@ -114,6 +116,7 @@ packages/
     schemas/      -- Shared Python Pydantic models
     db-migrations/ -- The database: SQLAlchemy models (`mckesson_db`) + Alembic migrations (belongs to no service)
     logging/      -- Shared structlog config, correlation middleware, error envelope, PII masking (ADR-0005)
+    session-core/ -- Server-side sessions (Postgres), service tokens, Okta token reader, session purge (ADR-0006)
 infra/
   pulumi/         -- Azure infrastructure (Pulumi TypeScript)
 scripts/

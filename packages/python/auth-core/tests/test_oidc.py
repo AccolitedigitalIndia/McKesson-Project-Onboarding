@@ -22,6 +22,26 @@ def test_internal_groups_uses_env(monkeypatch: pytest.MonkeyPatch) -> None:
     assert not is_internal(AuthContext(user_id="u", org_id="", email="", groups=["c"]))
 
 
+def test_is_internal_prefers_explicit_flag(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("INTERNAL_GROUPS", "onboarding:admin")
+    # Server-side sessions keep no group list: the flag is the answer, whatever `groups` holds.
+    assert is_internal(AuthContext(user_id="u", org_id="", email="", groups=[], is_internal=True))
+    assert not is_internal(
+        AuthContext(
+            user_id="u", org_id="", email="", groups=["onboarding:admin"], is_internal=False
+        )
+    )
+
+
+def test_is_internal_falls_back_to_groups_when_flag_unset(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("INTERNAL_GROUPS", "a")
+    assert AuthContext(user_id="u", org_id="", email="", groups=["a"]).is_internal is None
+    assert is_internal(AuthContext(user_id="u", org_id="", email="", groups=["a"]))
+    assert not is_internal(AuthContext(user_id="u", org_id="", email="", groups=["z"]))
+
+
 def test_scrub_redacts_secret_keys() -> None:
     out = scrub({"refresh_token": "x", "nested": {"client_secret": "y", "ok": 1}})
     assert out == {

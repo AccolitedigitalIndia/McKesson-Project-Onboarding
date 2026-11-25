@@ -55,6 +55,10 @@ class Settings:
     login_failure_url: str = ""
     # How long before an idle timeout the web app warns the user (1.9a).
     session_warning_seconds: int = 300
+    # True (default): the session cookie lives as long as the session. False: a browser-session
+    # cookie with no lifetime, which the browser drops when it is closed (the server-side
+    # session still ends on its own idle and maximum timeouts).
+    session_cookie_persistent: bool = True
 
     @property
     def post_login_url(self) -> str:
@@ -87,6 +91,10 @@ def signin_gateway() -> str:
 def okta_env_present() -> bool:
     """True if any of the required Okta variables is set (even if others are missing)."""
     return any(os.getenv(name) for name in _REQUIRED)
+
+
+def _persistent_cookie() -> bool:
+    return os.getenv("SESSION_COOKIE_PERSISTENT", "true").strip().lower() != "false"
 
 
 def _optional_url(name: str) -> str:
@@ -149,6 +157,7 @@ def load_mock_settings(default_cookie_name: str = "session") -> Settings:
         gateway=GATEWAY_MOCK,
         login_failure_url=_optional_url("LOGIN_FAILURE_URL"),
         session_warning_seconds=int(os.getenv("SESSION_WARNING_SECONDS", "300")),
+        session_cookie_persistent=_persistent_cookie(),
     )
 
 
@@ -193,6 +202,7 @@ def load_settings(default_cookie_name: str = "session") -> Settings:
         dpop_enabled=os.getenv("OKTA_DPOP_ENABLED", "false").lower() == "true",
         login_failure_url=_optional_url("LOGIN_FAILURE_URL"),
         session_warning_seconds=int(os.getenv("SESSION_WARNING_SECONDS", "300")),
+        session_cookie_persistent=_persistent_cookie(),
     )
 
 

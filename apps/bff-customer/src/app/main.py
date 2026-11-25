@@ -15,6 +15,7 @@ from app.routes.current_user import router as current_user_router
 from app.routes.customer import router as customer_router
 from app.routes.debug import router as debug_router
 from app.routes.documents import router as documents_router
+from app.routes.guard_demo import router as guard_demo_router  # TEMPORARY: removed with the demo
 from app.routes.health import router as health_router
 from app.routes.insights import router as insights_router
 from app.routes.intake import router as intake_router
@@ -22,6 +23,7 @@ from app.routes.okta_events import router as okta_events_router
 from app.routes.onboarding import router as onboarding_router
 from app.routes.requirements import router as requirements_router
 from app.routes.validation import router as validation_router
+from app.session_backend.select import build_session_backend, login_settings_provider
 from app.signin import install_signin
 from app.workflow.demo_seed import seed_if_enabled
 from auth_core.session_login import build_auth_router, init_session_login, install_session_login
@@ -117,7 +119,14 @@ def create_app() -> FastAPI:
     # ADR-0005: added last so the OTel span is active when CorrelationMiddleware runs.
     init_telemetry(app, service_name=os.getenv("SERVICE_NAME", "bff-customer"), sqlalchemy=True)
 
-    install_session_login(app, default_cookie_name="bff_customer_session", required=False)
+    # SESSION_BACKEND=db keeps sessions in the database through session-core; the default keeps the
+    # in-process login. A half-configured db mode stops the boot here.
+    install_session_login(
+        app,
+        default_cookie_name="bff_customer_session",
+        required=False,
+        backend=build_session_backend(login_settings_provider(app)),
+    )
 
     app.include_router(health_router)
     app.include_router(auth_router)
@@ -134,6 +143,10 @@ def create_app() -> FastAPI:
     app.include_router(documents_router)
     app.include_router(brokers_router)
     app.include_router(onboarding_router)
+    if (
+        os.getenv("ENABLE_GUARD_DEMO", "false").lower() == "true"
+    ):  # TEMPORARY: removed with the demo
+        app.include_router(guard_demo_router)
     # ADR-0003: /debug/* is registered conditionally so the routes do not
     # exist in the ASGI app at all when DEMO_MODE is off. Eliminates the
     # surface by construction, on top of the per-handler 404 gate and

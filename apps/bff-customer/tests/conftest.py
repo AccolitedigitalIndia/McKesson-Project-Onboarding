@@ -59,6 +59,16 @@ def _mock_auth_env(monkeypatch: pytest.MonkeyPatch, mock_jwt_secret: str) -> Non
         "STAFF_SIGNIN_URL",
         "LOGIN_FAILURE_URL",
         "SESSION_WARNING_SECONDS",
+        # ADR-0006 sessions: a developer's SESSION_BACKEND=db (and the keys it needs) must not
+        # switch the whole suite to database sessions. Tests that want them set them themselves.
+        "SESSION_BACKEND",
+        "SESSION_REFRESH_TOKEN_KEYS",
+        "SERVICE_TOKEN_PRIVATE_KEY_PEM",
+        "SERVICE_TOKEN_KID",
+        "SESSION_COOKIE_PERSISTENT",
+        "SESSION_WARNING_SECONDS",
+        "ENABLE_GUARD_DEMO",
+        "USER_SERVICE_URL",
     ):
         monkeypatch.delenv(name, raising=False)
 

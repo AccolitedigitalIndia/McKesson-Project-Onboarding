@@ -47,6 +47,8 @@ COPY --from=builder --chown=lasso:lasso /app/.venv ./.venv
 COPY --chown=lasso:lasso apps/bff-customer/src ./src
 COPY --chown=lasso:lasso packages/python/schemas/src ./shared-py-src
 COPY --chown=lasso:lasso packages/python/auth-core/src ./shared-py-src
+COPY --chown=lasso:lasso packages/python/session-core/src ./shared-py-src
+COPY --chown=lasso:lasso packages/python/db-migrations/src ./shared-py-src
 COPY --chown=lasso:lasso packages/python/logging/src ./shared-logging-src
 
 # Seed/link scripts (`python scripts/seed_customers.py`, `scripts/link_user.py`), run by the

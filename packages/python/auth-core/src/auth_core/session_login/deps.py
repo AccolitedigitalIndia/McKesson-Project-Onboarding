@@ -13,6 +13,7 @@ from jwt.exceptions import InvalidTokenError, PyJWKClientError
 
 from auth_core.log import get_logger
 from auth_core.oidc import AuthContext, auth_context_from_claims, verify_oidc_token
+from auth_core.session_login.backend import SessionBackend
 from auth_core.session_login.oidc_client import TokenError, refresh_tokens
 from auth_core.session_login.sessions import Session, SessionStore, now
 from auth_core.session_login.settings import Settings
@@ -33,6 +34,8 @@ class SessionLoginState:
     # True: refuse to boot outside dev if login is not configured. False: no Okta
     # variables at all just means cookie login is off (e.g. a Bearer-only deploy).
     required: bool = True
+    # Where sessions live. Set by install_session_login (the in-memory backend by default).
+    backend: SessionBackend | None = None
 
 
 def get_state(request: Request) -> SessionLoginState:
@@ -82,11 +85,22 @@ async def resolve_session(
     store: SessionStore,
     client_factory: Callable[[], httpx.AsyncClient],
 ) -> Session:
-    """Look up the session behind the cookie, enforce timeouts, refresh when due.
+    """Look up the session behind the request's cookie (see `resolve_session_by_id`)."""
+    return await resolve_session_by_id(
+        request.cookies.get(settings.cookie_name), settings, store, client_factory
+    )
+
+
+async def resolve_session_by_id(
+    session_id: str | None,
+    settings: Settings,
+    store: SessionStore,
+    client_factory: Callable[[], httpx.AsyncClient],
+) -> Session:
+    """Look up the session for a cookie value, enforce timeouts, refresh when due.
 
     Raises 401 if there is no valid session.
     """
-    session_id = request.cookies.get(settings.cookie_name)
     if not session_id:
         raise _unauthorized()
     session = store.get(session_id)
@@ -166,12 +180,18 @@ async def resolve_session(
 
 
 def peek_session(request: Request, settings: Settings, store: SessionStore) -> Session | None:
-    """The live session behind the cookie WITHOUT counting this as activity.
+    """The live session behind the request's cookie (see `peek_session_by_id`)."""
+    return peek_session_by_id(request.cookies.get(settings.cookie_name), settings, store)
+
+
+def peek_session_by_id(
+    session_id: str | None, settings: Settings, store: SessionStore
+) -> Session | None:
+    """The live session for a cookie value WITHOUT counting this as activity.
 
     Used by the timeout warning to read the remaining time: polling it must not
     keep an idle session alive. Expired sessions are dropped and return None.
     """
-    session_id = request.cookies.get(settings.cookie_name)
     session = store.get(session_id) if session_id else None
     if session is None:
         return None
@@ -246,4 +266,42 @@ def auth_context_from_session(session: Session) -> AuthContext:
         groups=list(session.groups),
         access_token=session.access_token,
         idp_user_id=session.idp_user_id,
+        name=session.name,
     )
+
+
+def get_backend(request: Request) -> SessionBackend:
+    backend = get_state(request).backend
+    if backend is None:
+        raise HTTPException(status_code=503, detail="Authentication is not configured")
+    return backend
+
+
+BackendDep = Annotated[SessionBackend, Depends(get_backend)]
+
+
+async def current_auth(request: Request) -> AuthContext:
+    """The signed-in user for this request's cookie, through the session backend (401 if none)."""
+    settings = get_settings(request)
+    cookie = request.cookies.get(settings.cookie_name)
+    if not cookie:
+        raise _unauthorized()
+    return await get_backend(request).authenticate(cookie)
+
+
+CurrentAuth = Annotated[AuthContext, Depends(current_auth)]
+
+
+async def optional_auth_context(request: Request) -> AuthContext | None:
+    """Like `optional_session`, but through the backend and returning the signed-in user.
+
+    None if cookie login is off or no cookie is sent. Raises (401, 403 or 503) when a cookie is
+    sent and the backend refuses it: a 503 must reach the caller, never turn into "no session".
+    """
+    state: SessionLoginState | None = getattr(request.app.state, "session_login", None)
+    if state is None or state.settings is None or state.backend is None:
+        return None
+    cookie = request.cookies.get(state.settings.cookie_name)
+    if not cookie:
+        return None
+    return await state.backend.authenticate(cookie)
