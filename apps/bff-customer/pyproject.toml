@@ -42,7 +42,14 @@ pytest-cov = ">=7.0"
 python-dotenv = ">=1.0"
 
 [tool.pytest.ini_options]
-pythonpath = ["src", "../../packages/python/schemas/src", "../../packages/python/auth-core/src", "../../packages/python/logging/src"]
+pythonpath = [
+  "src",
+  "../../packages/python/schemas/src",
+  "../../packages/python/auth-core/src",
+  "../../packages/python/session-core/src",
+  "../../packages/python/db-migrations/src",
+  "../../packages/python/logging/src",
+]
 testpaths = ["tests"]
 asyncio_mode = "auto"
 # L1.5 evals are live-API tests (real Anthropic calls, ANTHROPIC_API_KEY required).

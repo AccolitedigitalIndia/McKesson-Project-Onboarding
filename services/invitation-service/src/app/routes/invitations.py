@@ -106,7 +106,15 @@ def _names(body: InvitationCreate) -> tuple[str, str]:
 
 
 def _okta_failed(event: str, exc: OktaError) -> HTTPException:
-    log.warning(event, status_code=exc.status_code, code=exc.code)
+    # error_type tells a rate limit from an outage or a bad token; request_id is what Okta support
+    # asks for. Neither holds personal data.
+    log.warning(
+        event,
+        status_code=exc.status_code,
+        code=exc.code,
+        error_type=type(exc).__name__,
+        request_id=exc.request_id,
+    )
     return HTTPException(status.HTTP_502_BAD_GATEWAY, "Okta request failed")
 
 

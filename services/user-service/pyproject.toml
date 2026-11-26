@@ -11,6 +11,8 @@ uvicorn = {extras = ["standard"], version = ">=0.34"}
 pydantic = ">=2.10"
 email-validator = ">=2.0"
 mckesson-db = {path = "../../packages/python/db-migrations", develop = true}
+# TEMPORARY (guard demo routes, removed with them): the service-side route guard.
+mckesson-session-core = {path = "../../packages/python/session-core", develop = true}
 
 [tool.poetry.group.dev.dependencies]
 ruff = ">=0.9"
@@ -20,7 +22,8 @@ pytest-asyncio = ">=0.25"
 httpx = ">=0.28"
 
 [tool.pytest.ini_options]
-pythonpath = ["src"]
+# onboard_logging is not an installed package: the host puts packages/python/logging/src on the path.
+pythonpath = ["src", "../../packages/python/logging/src"]
 testpaths = ["tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "session"

@@ -22,7 +22,7 @@ from contextlib import asynccontextmanager
 
 import httpx
 from fastapi import FastAPI
-from okta_client import ExchangeSink, OktaUsersApiClient
+from okta_client import ExchangeSink, OktaUsersApiClient, RetryPolicy
 from onboard_logging import CorrelationMiddleware, configure_logging, get_logger, init_telemetry
 
 from app import __version__, demo_print
@@ -92,6 +92,10 @@ def create_app(
             response_log_file=resolved.okta_response_log_file,
             exchange_sink=sink,
             transport=okta_transport,
+            retry=RetryPolicy(
+                max_retries=resolved.okta_max_retries,
+                max_total_wait=resolved.okta_retry_max_total_seconds,
+            ),
         )
         app.state.okta = okta
         if resolved.demo_print_enabled:
