@@ -18,6 +18,7 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import urlsplit, urlunsplit
 
 from app.logging import get_logger
 from shared_api.schemas import LegalDocumentSlugEnum
@@ -109,7 +110,15 @@ def _supplied_file(slug: LegalDocumentSlugEnum) -> Path | None:
 
 
 def _normalise(url: str) -> str:
-    return url.split("#", 1)[0].split("?", 1)[0].rstrip("/").lower()
+    """Compare URLs the way the documents are told apart.
+
+    Scheme, host and path ignore case and a trailing slash; the fragment is
+    ignored. The query is kept as it is: a CMS may serve different documents
+    from one path (``/doc?id=terms``, ``/doc?id=privacy``).
+    """
+    parts = urlsplit(url.strip())
+    path = parts.path.rstrip("/").lower()
+    return urlunsplit((parts.scheme.lower(), parts.netloc.lower(), path, parts.query, ""))
 
 
 def portal_paths_by_url() -> dict[str, str]:

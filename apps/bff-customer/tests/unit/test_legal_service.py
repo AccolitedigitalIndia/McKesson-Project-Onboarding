@@ -12,7 +12,12 @@ from pathlib import Path
 import pytest
 from app.legal import config as config_module
 from app.legal import service
-from app.legal.config import LegalDocumentConfig, document_config
+from app.legal.config import (
+    LegalDocumentConfig,
+    document_config,
+    portal_path_for,
+    portal_paths_by_url,
+)
 from app.legal.service import LegalContentUnavailable, get_legal_document
 from app.legal.sources import LegalSourceError
 from shared_api.schemas import LegalDocument, LegalDocumentSlugEnum, LegalSection
@@ -217,3 +222,27 @@ async def test_pauses_retries_even_with_nothing_cached(
     monkeypatch.setitem(service._retry_at, TERMS, 0.0)
     fake.fail = False
     assert (await get_legal_document(TERMS)).title == "Title 2"
+
+
+def test_links_tell_documents_apart_by_query(monkeypatch: pytest.MonkeyPatch) -> None:
+    # A CMS serving both documents from one path, told apart by the query.
+    monkeypatch.setenv("LEGAL_TERMS_OF_USE_URL", "https://cms.example.com/doc?id=terms")
+    monkeypatch.setenv("LEGAL_PRIVACY_NOTICE_URL", "https://cms.example.com/doc?id=privacy")
+    paths = portal_paths_by_url()
+    assert portal_path_for("https://cms.example.com/doc?id=terms", paths) == "/legal/terms-of-use"
+    assert (
+        portal_path_for("https://cms.example.com/doc?id=privacy", paths) == "/legal/privacy-notice"
+    )
+    # Not a document the portal shows: stays a link to that site.
+    assert portal_path_for("https://cms.example.com/doc", paths) is None
+    assert portal_path_for("https://cms.example.com/doc?id=other", paths) is None
+
+
+def test_links_ignore_case_trailing_slash_and_fragment() -> None:
+    paths = portal_paths_by_url()
+    for url in (
+        "https://www.mckesson.com/utility/terms-of-use/",
+        "https://www.mckesson.com/utility/terms-of-use",
+        "HTTPS://WWW.McKesson.com/Utility/Terms-of-Use/#section-3",
+    ):
+        assert portal_path_for(url, paths) == "/legal/terms-of-use", url
