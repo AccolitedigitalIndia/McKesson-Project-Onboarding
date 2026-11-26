@@ -167,6 +167,17 @@ def dev_link_value(link: DevLink | None, signin: SigninState) -> str | None:
     return link.url
 
 
+class SigninRefusedError(HTTPException):
+    """The session backend refused the signed-in user (`LoginRefused` is the cause).
+
+    Still a plain 403 for the gateway routes; /auth/signin/okta/complete catches it
+    and answers the failed screen with a support reference instead.
+    """
+
+    def __init__(self) -> None:
+        super().__init__(status_code=403, detail="Forbidden")
+
+
 async def finish_signin(
     request: Request,
     response: Response,
@@ -190,7 +201,7 @@ async def finish_signin(
         session_id = await backend.login(*_claims_and_tokens(identity))
     except LoginRefused as e:
         logger.warning("signin_refused", reason=str(e))
-        raise HTTPException(status_code=403, detail="Forbidden") from e
+        raise SigninRefusedError from e
     set_session_cookie(response, settings, session_id, max_age=backend.cookie_max_age())
     audit("customer_login", sub=identity.sub, method=method, gateway=signin.gateway.name)
 

@@ -789,3 +789,167 @@ def test_activation_logs_never_contain_code_verifier_or_state(
         "okta-access-token",
     ):
         assert secret not in out
+
+
+# --- the session backend refuses the signed-in user (e.g. session-core, still `invited`) ---
+
+
+def _refuse_logins(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    from auth_core.session_login import LoginRefused
+
+    async def refuse(*_args: Any, **_kwargs: Any) -> str:
+        raise LoginRefused("not_active")
+
+    backend = client.app.state.session_login.backend  # type: ignore[attr-defined]
+    monkeypatch.setattr(backend, "login", refuse)
+
+
+@pytest.mark.parametrize("kind", ["signin", "activation"])
+def test_complete_login_refused_returns_failed_with_reference_and_no_session(
+    client: TestClient,
+    okta: FakeOkta,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    kind: str,
+) -> None:
+    caplog.set_level("DEBUG")
+    _refuse_logins(client, monkeypatch)
+    state = (start(client) if kind == "signin" else activation_start(client))["state"]
+
+    resp = complete(client, state)
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["step"] == "failed"
+    assert body["reference"].startswith("MCK-AUTH-")
+    assert COOKIE not in client.cookies
+    assert TXN_COOKIE not in client.cookies
+    failures = [r for r in caplog.records if "okta_idx_failed" in r.getMessage()]
+    assert len(failures) == 1
+    assert "not_active" in failures[0].getMessage()
+    assert body["reference"] in failures[0].getMessage()
+    for secret in (USER, "okta-access-token", "okta-refresh-token", state):
+        assert secret not in caplog.text
+
+
+# --- activation attempts live longer than sign-in attempts ---
+
+
+def _client_with_ttls(okta: FakeOkta, signin_ttl: int, activation_ttl: int) -> TestClient:
+    app = create_app()
+    install_session_login(
+        app,
+        default_cookie_name=COOKIE,
+        required=False,
+        settings=_settings(),
+        store=InMemorySessionStore(),
+        http_client_factory=lambda: httpx.AsyncClient(transport=httpx.MockTransport(okta.handler)),
+    )
+    install_signin(
+        app,
+        config=SigninConfig(
+            transport="okta_js",
+            transaction_ttl_seconds=signin_ttl,
+            activation_ttl_seconds=activation_ttl,
+        ),
+        gateway=OktaIdxGateway(),
+    )
+    return TestClient(app, follow_redirects=False)
+
+
+def _advance(monkeypatch: pytest.MonkeyPatch, seconds: int) -> None:
+    from app.signin import transactions
+
+    real_now = transactions.now()
+    monkeypatch.setattr(transactions, "now", lambda: real_now + seconds)
+
+
+def test_activation_attempt_outlives_the_signin_ttl(
+    okta: FakeOkta, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client = _client_with_ttls(okta, signin_ttl=600, activation_ttl=1800)
+    resp = client.post(ACTIVATION_START, json={}, headers=ORIGIN)
+    assert "Max-Age=1800" in resp.headers["set-cookie"]
+    _advance(monkeypatch, 1200)
+
+    assert complete(client, resp.json()["state"]).json()["step"] == "account_ready"
+
+
+def test_activation_attempt_expires_after_its_own_ttl(
+    okta: FakeOkta, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client = _client_with_ttls(okta, signin_ttl=600, activation_ttl=1800)
+    state = activation_start(client)["state"]
+    _advance(monkeypatch, 1801)
+
+    body = complete(client, state).json()
+
+    assert body["step"] == "failed"
+    assert body["reference"].startswith("MCK-AUTH-")
+    assert okta.token_requests == []
+
+
+def test_signin_attempt_keeps_the_signin_ttl(
+    okta: FakeOkta, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client = _client_with_ttls(okta, signin_ttl=600, activation_ttl=1800)
+    resp = client.post("/auth/signin/okta/start", json={"email": USER}, headers=ORIGIN)
+    assert "Max-Age=600" in resp.headers["set-cookie"]
+    _advance(monkeypatch, 601)
+
+    assert complete(client, resp.json()["state"]).json()["step"] == "failed"
+    assert okta.token_requests == []
+
+
+def test_load_signin_config_reads_activation_ttl(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.signin.config import load_signin_config
+
+    monkeypatch.delenv("SIGNIN_ACTIVATION_TTL_SECONDS", raising=False)
+    assert load_signin_config().activation_ttl_seconds == 1800
+    monkeypatch.setenv("SIGNIN_ACTIVATION_TTL_SECONDS", "3600")
+    assert load_signin_config().activation_ttl_seconds == 3600
+
+
+@pytest.mark.parametrize("raw", ["0", "59", "-5", "soon"])
+def test_load_signin_config_rejects_invalid_activation_ttl(
+    monkeypatch: pytest.MonkeyPatch, raw: str
+) -> None:
+    from app.signin.config import load_signin_config
+
+    monkeypatch.setenv("SIGNIN_ACTIVATION_TTL_SECONDS", raw)
+    with pytest.raises(ConfigError, match="SIGNIN_ACTIVATION_TTL_SECONDS"):
+        load_signin_config()
+
+
+# --- activation start: dormant under the gateway transport, rate limited under okta_js ---
+
+
+def test_activation_start_is_404_under_gateway_transport(okta: FakeOkta) -> None:
+    from app.signin.mock_gateway import MockGateway
+
+    app = create_app()
+    install_session_login(
+        app,
+        default_cookie_name=COOKIE,
+        required=False,
+        settings=_settings(),
+        store=InMemorySessionStore(),
+    )
+    install_signin(
+        app,
+        config=SigninConfig(),
+        gateway=MockGateway(password="Test-only-pass-1", code="135790"),
+    )
+    client = TestClient(app, follow_redirects=False)
+
+    assert client.post(ACTIVATION_START, json={}, headers=ORIGIN).status_code == 404
+    assert TXN_COOKIE not in client.cookies
+
+
+def test_activation_start_is_rate_limited_to_10_per_minute(client: TestClient) -> None:
+    statuses = [
+        client.post(ACTIVATION_START, json={}, headers=ORIGIN).status_code for _ in range(11)
+    ]
+
+    assert statuses[:10] == [200] * 10
+    assert statuses[10] == 429

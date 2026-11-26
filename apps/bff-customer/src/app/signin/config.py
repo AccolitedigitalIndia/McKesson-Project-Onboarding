@@ -28,6 +28,9 @@ class SigninConfig:
     enumeration_mode: EnumerationMode = EnumerationMode.EXPLICIT
     # How long one sign-in attempt (email -> code) may take.
     transaction_ttl_seconds: int = 600
+    # How long an okta_js activation attempt (link opened -> account set up) may take:
+    # choosing a method, a compliant password and the emailed code can exceed 10 minutes.
+    activation_ttl_seconds: int = 1800
     # Wrong codes allowed before the attempt is ended (designs: "Attempt 2 of 3").
     max_code_attempts: int = 3
     # Minimum gap between "Resend" requests.
@@ -79,6 +82,7 @@ def load_signin_config() -> SigninConfig:
         transport=transport,
         enumeration_mode=mode,
         transaction_ttl_seconds=_int("SIGNIN_TRANSACTION_TTL_SECONDS", 600, minimum=60),
+        activation_ttl_seconds=_int("SIGNIN_ACTIVATION_TTL_SECONDS", 1800, minimum=60),
         max_code_attempts=_int("SIGNIN_MAX_CODE_ATTEMPTS", 3),
         resend_cooldown_seconds=_int("SIGNIN_RESEND_COOLDOWN_SECONDS", 30, minimum=0),
         reference_prefix=os.getenv("SIGNIN_REFERENCE_PREFIX") or "MCK-AUTH",

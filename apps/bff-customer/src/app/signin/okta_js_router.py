@@ -9,7 +9,16 @@ only does the two things that must not happen in the browser:
 * complete: redeem the interaction code with the client secret, verify the ID
   token, check that the token is for the address the attempt started with (and
   not a staff address), and create the session through the same `finish_signin`
-  as every other sign-in, so there is one place sessions are issued.
+  as every other sign-in, so there is one place sessions are issued. A session
+  backend that refuses the user (session-core: not active yet) is the failed
+  screen with a support reference; a sign-in never activates anyone (ADR-0006).
+
+Activation attempts (/activation/start, an invitee opening an email link) have no
+start address, so there is nothing to compare the token with: the verified ID
+token, the staff-domain and empty-claim checks, the state binding and single use
+decide who signs in, and the emailed code Okta asks for is what stops someone
+activating another invitee's token. They live `SIGNIN_ACTIVATION_TTL_SECONDS`
+(longer than a sign-in attempt: setting up an account takes a while).
 
 The `state` only proves the same browser called /start; it does not bind the
 interaction code to the attempt (Okta's code is bound to the PKCE verifier the
@@ -32,6 +41,7 @@ from app.signin.audit import audit, email_fingerprint
 from app.signin.config import SigninConfig
 from app.signin.gateway import SignedInIdentity
 from app.signin.router import (
+    SigninRefusedError,
     SigninState,
     _clear_txn_cookie,
     _current_step,
@@ -139,14 +149,16 @@ async def activation_start(
 
     signin = get_signin_state(request)
     state = secrets.token_urlsafe(32)
+    ttl = signin.config.activation_ttl_seconds
     txn = SigninTransaction(
         email="",
         step=Step.OKTA_IDX_ACTIVATION,
         created_at=now(),
         gateway_state={_STATE_KEY: state},
+        ttl_seconds=ttl,
     )
     txn_id = signin.transactions.create(txn)
-    _set_txn_cookie(response, settings, txn_id, signin.config.transaction_ttl_seconds)
+    _set_txn_cookie(response, settings, txn_id, ttl)
     logger.info("okta_idx_activation_started", outcome="idx")
     return OktaStartResponse(step="idx", state=state)
 
@@ -282,7 +294,22 @@ async def complete(
         expires_in=tokens.expires_in,
     )
     method = "okta_idx_activation" if activation else "okta_idx"
-    await finish_signin(request, response, settings, store, signin, txn_id, identity, method)
+    try:
+        await finish_signin(request, response, settings, store, signin, txn_id, identity, method)
+    except SigninRefusedError as e:
+        # A valid Okta sign-in the session backend will not accept (session-core: the
+        # account is not active yet). No session; never activate here (ADR-0006).
+        reason = str(e.__cause__) if e.__cause__ is not None else "unknown"
+        result = failed(response, settings, signin, txn_id, e, "not_active")
+        logger.error(
+            "okta_idx_failed",
+            reference=result.reference,
+            stage="not_active",
+            reason=reason,
+            idp_user_id=idp_user_id,
+            email_fingerprint=fingerprint,
+        )
+        return result
     logger.info("okta_idx_completed", idp_user_id=idp_user_id, email_fingerprint=fingerprint)
     if activation:
         return _step(SigninStep.ACCOUNT_READY, redirect_to=settings.post_login_path)

@@ -1,7 +1,8 @@
 """Server-side record of one sign-in attempt (email -> password -> code).
 
 The browser only holds an opaque, HttpOnly transaction cookie. Like the session
-store, only a hash of that value is kept, and records expire after the TTL.
+store, only a hash of that value is kept, and records expire after the TTL (the
+store's default, or the attempt's own `ttl_seconds`).
 In-memory for now (lost on restart, not shared across replicas); swap for a
 shared store alongside the session store.
 """
@@ -56,6 +57,8 @@ class SigninTransaction:
     customer_name: str = ""
     # 2.10: a passkey could not be created here; the method choice says so.
     passkey_failed: bool = False
+    # This attempt's own lifetime; None uses the store's default (the sign-in TTL).
+    ttl_seconds: int | None = None
 
 
 def _hash(value: str) -> str:
@@ -68,7 +71,8 @@ class InMemoryTransactionStore:
         self._items: dict[str, SigninTransaction] = {}
 
     def _expired(self, txn: SigninTransaction) -> bool:
-        return now() - txn.created_at > self._ttl
+        ttl = txn.ttl_seconds if txn.ttl_seconds is not None else self._ttl
+        return now() - txn.created_at > ttl
 
     def create(self, txn: SigninTransaction) -> str:
         for key in [k for k, v in self._items.items() if self._expired(v)]:
