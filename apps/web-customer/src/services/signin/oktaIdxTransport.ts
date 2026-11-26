@@ -46,6 +46,7 @@ import {
   passkeyFirst,
   passkeyRequestOptions,
   passkeyStep,
+  passwordEnrolled,
   verificationData,
 } from "./idxStepMapper";
 
@@ -312,11 +313,66 @@ export const idxSwitchMethod = (method: "password" | "passkey"): Promise<SigninS
 // enrolment it was on, with the method list still offered beside it. Whether
 // the user went back, and whether the passkey already failed in this attempt,
 // is kept here. Memory only: after a reload the enrolment Okta is on shows.
-const activationChoice = { back: false, passkeyFailed: false };
+// `passwordSet`: Okta accepted the password in this attempt, so the email code
+// that follows is the second step (enroll_mfa). Only flags, never the password.
+const activationChoice = { back: false, passkeyFailed: false, passwordSet: false };
 
 function resetActivationChoice(): void {
   activationChoice.back = false;
   activationChoice.passkeyFailed = false;
+  activationChoice.passwordSet = false;
+}
+
+// After the password, what Okta asks before the emailed code is answered for
+// the user: choose the email (to enrol, or to answer one it already has),
+// confirm its email method, or skip an optional authenticator offered without
+// the email. Undefined: nothing to answer (map the transaction).
+function secondStepAnswer(tx: IdxTransaction): ProceedOptions | undefined {
+  const remediation = currentRemediation(tx);
+  if (
+    remediation === IDX_REMEDIATION.SELECT_AUTHENTICATOR_ENROLL ||
+    remediation === IDX_REMEDIATION.SELECT_AUTHENTICATOR
+  ) {
+    if (offeredAuthenticatorKeys(tx, remediation).includes(IDX_AUTHENTICATOR.EMAIL)) {
+      return { step: remediation, authenticator: IDX_AUTHENTICATOR.EMAIL };
+    }
+    const canSkip = tx.neededToProceed?.some(({ name }) => name === IDX_REMEDIATION.SKIP);
+    return remediation === IDX_REMEDIATION.SELECT_AUTHENTICATOR_ENROLL && canSkip
+      ? { step: IDX_REMEDIATION.SKIP }
+      : undefined;
+  }
+  if (
+    remediation === IDX_REMEDIATION.VERIFICATION_DATA ||
+    remediation === IDX_REMEDIATION.ENROLLMENT_DATA
+  ) {
+    const data = verificationData(tx, remediation);
+    const isEmail =
+      data?.authenticatorKey === IDX_AUTHENTICATOR.EMAIL &&
+      data.methodTypes.includes(IDX_METHOD.EMAIL);
+    return isEmail ? { step: remediation, methodType: IDX_METHOD.EMAIL } : undefined;
+  }
+  return undefined;
+}
+
+// Second step (after the password): the emailed code. Shares the bound on
+// automatic answers with settleActivation. Anything else ends the attempt.
+async function settleSecondStep(
+  client: OktaAuth,
+  tx: IdxTransaction,
+  autoSteps: number,
+): Promise<SigninStepResponse> {
+  const answer = secondStepAnswer(tx);
+  if (answer) {
+    if (autoSteps >= MAX_AUTO_STEPS) return failed();
+    return settleActivation(client, await proceed(client, answer), autoSteps + 1);
+  }
+  const result = mapActivationTransaction(tx, { passwordSet: true });
+  if (result.step === "failed") {
+    // Locked or not resumable as a second step: start over from the link.
+    client.idx.clearTransactionMeta();
+    resetActivationChoice();
+  }
+  return result;
 }
 
 function chooseMethod(): SigninStepResponse {
@@ -329,17 +385,25 @@ function chooseMethod(): SigninStepResponse {
 // enrols the email for the user when it is the only thing Okta offers (Email
 // required before the method choice), maps the rest. Shares the bound on
 // automatic answers.
-async function settleActivation(client: OktaAuth, tx: IdxTransaction): Promise<SigninStepResponse> {
-  for (let autoSteps = 0; ; autoSteps++) {
+async function settleActivation(
+  client: OktaAuth,
+  tx: IdxTransaction,
+  autoStepsSoFar = 0,
+): Promise<SigninStepResponse> {
+  for (let autoSteps = autoStepsSoFar; ; autoSteps++) {
     if (tx.interactionCode && String(tx.status) === IDX_STATUS.SUCCESS) {
       resetActivationChoice();
       return complete(client, tx);
     }
     if (String(tx.status) !== IDX_STATUS.PENDING) {
       // Ended (token rejected, locked, expired): nothing left to resume.
+      const passwordSet = activationChoice.passwordSet || passwordEnrolled(tx);
       client.idx.clearTransactionMeta();
       resetActivationChoice();
-      return mapActivationTransaction(tx);
+      return mapActivationTransaction(tx, { passwordSet });
+    }
+    if (activationChoice.passwordSet || passwordEnrolled(tx)) {
+      return settleSecondStep(client, tx, autoSteps);
     }
     if (
       currentRemediation(tx) === IDX_REMEDIATION.SELECT_AUTHENTICATOR_ENROLL &&
@@ -402,9 +466,10 @@ export const idxActivationStart = (token: string): Promise<SigninStepResponse> =
     return settleActivation(client, tx);
   });
 
-// The emailed code, when Okta asks for one before the method choice (to enrol
-// the email, or to answer an email it already has).
-export const idxActivationVerify = (code: string): Promise<SigninStepResponse> =>
+// The emailed code: before the method choice (verify_email) or, after the
+// password, as the second step (enroll_mfa). Either to enrol the email or to
+// answer an email Okta already has.
+const submitEmailCode = (code: string): Promise<SigninStepResponse> =>
   guarded(async () => {
     const client = getOktaAuthClient();
     if (!client.idx.canProceed()) return failed();
@@ -415,7 +480,7 @@ export const idxActivationVerify = (code: string): Promise<SigninStepResponse> =
     return settleActivation(client, await proceed(client, { step, verificationCode: code }));
   });
 
-export const idxActivationResend = (): Promise<SigninStepResponse> =>
+const resendEmailCode = (): Promise<SigninStepResponse> =>
   guarded(async () => {
     const client = getOktaAuthClient();
     if (!client.idx.canProceed()) return failed();
@@ -426,6 +491,38 @@ export const idxActivationResend = (): Promise<SigninStepResponse> =>
     }
     return settleActivation(client, await proceed(client, { resend: true }));
   });
+
+export const idxActivationVerify = submitEmailCode;
+export const idxActivationResend = resendEmailCode;
+
+// 2.8: the new password goes to Okta (its password enrolment). Okta enforces
+// its policy: a rejection stays on the screen with the rules it named.
+// Accepted: Okta moves on to the email (answered for the user) and sends the
+// 6-digit code, the second step. The password is passed to auth-js only.
+export const idxActivationPassword = (password: string): Promise<SigninStepResponse> =>
+  guarded(async () => {
+    const client = getOktaAuthClient();
+    if (!client.idx.canProceed()) return failed();
+    const current = await readSaved(client);
+    // Not on the password enrolment: show where the attempt really is.
+    if (
+      String(current.status) !== IDX_STATUS.PENDING ||
+      enrollingAuthenticatorKey(current) !== IDX_AUTHENTICATOR.PASSWORD
+    ) {
+      return settleActivation(client, current);
+    }
+    const tx = await proceed(client, { step: IDX_REMEDIATION.ENROLL_AUTHENTICATOR, password });
+    // Okta moved past the password enrolment: the password is saved there.
+    if (enrollingAuthenticatorKey(tx) !== IDX_AUTHENTICATOR.PASSWORD) {
+      activationChoice.passwordSet = true;
+    }
+    return settleActivation(client, tx);
+  });
+
+// 2.9: the emailed code that finishes the password path; the last one
+// completes at the BFF (account_ready). Resend keeps the same screen.
+export const idxActivationMfa = submitEmailCode;
+export const idxActivationMfaResend = resendEmailCode;
 
 // Base64url for the JSON options createPasskey (src/lib/webauthn.ts) takes.
 const toBase64Url = (buffer: BufferSource): string =>

@@ -59,3 +59,14 @@ export const postActivationBack = (passkeyUnavailable = false): Promise<SigninSt
   useOktaJs()
     ? idx.idxActivationBack(passkeyUnavailable)
     : gateway.postActivationBack(passkeyUnavailable);
+
+// Password path (2.8 create the password, 2.9 the emailed code as MFA).
+
+export const postActivationPassword = (password: string): Promise<SigninStepResponse> =>
+  useOktaJs() ? idx.idxActivationPassword(password) : gateway.postActivationPassword(password);
+
+export const postActivationMfa = (code: string): Promise<SigninStepResponse> =>
+  useOktaJs() ? idx.idxActivationMfa(code) : gateway.postActivationMfa(code);
+
+export const postActivationMfaResend = (): Promise<SigninStepResponse> =>
+  useOktaJs() ? idx.idxActivationMfaResend() : gateway.postActivationMfaResend();

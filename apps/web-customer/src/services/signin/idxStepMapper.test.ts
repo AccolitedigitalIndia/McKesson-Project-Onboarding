@@ -1,14 +1,17 @@
+import { PASSWORD_RULES } from "@lasso/api-types";
 import type { IdxTransaction } from "@okta/okta-auth-js";
 import { describe, expect, it } from "vitest";
 import {
   IDX_AUTHENTICATOR,
   IDX_MESSAGE_KEYS,
   IDX_METHOD,
+  IDX_PASSWORD_RULE_KEYS,
   IDX_REMEDIATION,
   enrollingAuthenticatorKey,
   mapActivationTransaction,
   mapIdxTransaction,
   offeredAuthenticatorKeys,
+  passwordEnrolled,
   verificationData,
 } from "./idxStepMapper";
 
@@ -566,5 +569,134 @@ describe("mapActivationTransaction", () => {
     ).toEqual([IDX_AUTHENTICATOR.PASSWORD, IDX_AUTHENTICATOR.WEBAUTHN]);
     // The sign-in default still reads select-authenticator-authenticate only.
     expect(offeredAuthenticatorKeys(enrollChoice([IDX_AUTHENTICATOR.PASSWORD]))).toEqual([]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Activation, password path: the password, then the emailed code as MFA.
+// ---------------------------------------------------------------------------
+
+describe("mapActivationTransaction (password and email code)", () => {
+  const passwordAuthenticator = { key: IDX_AUTHENTICATOR.PASSWORD };
+
+  it("okta_policy_rejection_keeps_create_password_with_error", () => {
+    const [lengthKey, uppercaseKey] = Object.keys(IDX_PASSWORD_RULE_KEYS);
+    const result = mapActivationTransaction(
+      enrolling(passwordAuthenticator, [
+        errorMessage(IDX_MESSAGE_KEYS.PASSWORD_POLICY[0]),
+        errorMessage(uppercaseKey!),
+        errorMessage(lengthKey!),
+      ]),
+    );
+    // Rule ids in the screen's order, each once.
+    const expected = PASSWORD_RULES.map((rule) => rule.id).filter((id) =>
+      [IDX_PASSWORD_RULE_KEYS[lengthKey!], IDX_PASSWORD_RULE_KEYS[uppercaseKey!]].includes(id),
+    );
+    expect(result).toEqual({
+      step: "create_password",
+      error: "password_policy",
+      failedRules: expected,
+    });
+    // Every rule key maps to a rule the screen knows.
+    const known: string[] = PASSWORD_RULES.map((rule) => rule.id);
+    for (const ruleId of Object.values(IDX_PASSWORD_RULE_KEYS)) {
+      expect(known).toContain(ruleId);
+    }
+  });
+
+  it("unmapped_policy_rejection_keeps_create_password_with_empty_failed_rules", () => {
+    expect(
+      mapActivationTransaction(
+        enrolling(passwordAuthenticator, [errorMessage(IDX_MESSAGE_KEYS.PASSWORD_POLICY[0])]),
+      ),
+    ).toEqual({ step: "create_password", error: "password_policy", failedRules: [] });
+    // An error we do not know on the password: failed, not a silent retry.
+    expect(
+      mapActivationTransaction(enrolling(passwordAuthenticator, [errorMessage("x.unknown")])),
+    ).toEqual({ step: "failed" });
+  });
+
+  it("password_accepted_moves_to_enroll_mfa", () => {
+    const email = { key: IDX_AUTHENTICATOR.EMAIL, profile: { email: "i***e@example.com" } };
+    // After the password the email code is the second step, not "verify email".
+    expect(mapActivationTransaction(enrolling(email), { passwordSet: true })).toEqual({
+      step: "enroll_mfa",
+      maskedEmail: "i***e@example.com",
+    });
+    // Okta may challenge (not enrol) an email it already has: same screen.
+    expect(
+      mapActivationTransaction(
+        tx({ step: IDX_REMEDIATION.CHALLENGE_AUTHENTICATOR, authenticator: EMAIL }),
+        { passwordSet: true },
+      ),
+    ).toEqual({ step: "enroll_mfa", maskedEmail: "a***l@patelophthalmology.com" });
+    // A password Okta already lists as enrolled counts as set (reload).
+    const withPassword = {
+      ...enrolling(email),
+      context: {
+        user: { type: "object", value: { identifier: INVITEE } },
+        authenticatorEnrollments: { type: "array", value: [{ key: IDX_AUTHENTICATOR.PASSWORD }] },
+      },
+    } as unknown as IdxTransaction;
+    expect(passwordEnrolled(withPassword)).toBe(true);
+    expect(passwordEnrolled(enrolling(email))).toBe(false);
+  });
+
+  it("wrong_email_code_keeps_enroll_mfa_with_error", () => {
+    const email = { key: IDX_AUTHENTICATOR.EMAIL };
+    const second = { passwordSet: true };
+    expect(
+      mapActivationTransaction(
+        enrolling(email, [errorMessage(IDX_MESSAGE_KEYS.INVALID_CODE[0])]),
+        second,
+      ),
+    ).toEqual({ step: "enroll_mfa", maskedEmail: "i••••••@example.com", error: "invalid_code" });
+    expect(
+      mapActivationTransaction(
+        enrolling(email, [errorMessage(IDX_MESSAGE_KEYS.CODE_EXPIRED[0])]),
+        second,
+      ),
+    ).toMatchObject({ step: "enroll_mfa", error: "code_expired" });
+    expect(mapActivationTransaction(enrolling(email, [errorMessage("x.unknown")]), second)).toEqual(
+      { step: "failed" },
+    );
+  });
+
+  it("too_many_wrong_codes_maps_to_verification_locked_or_failed", () => {
+    // The second-step screen ends a locked attempt on the failed screen (3.14),
+    // as the gateway does; "verification locked" is the invitation's screen.
+    for (const status of ["TERMINAL", "PENDING"]) {
+      expect(
+        mapActivationTransaction(
+          {
+            status,
+            neededToProceed: [],
+            messages: [errorMessage(IDX_MESSAGE_KEYS.LOCKED[0])],
+            actions: {},
+          } as unknown as IdxTransaction,
+          { passwordSet: true },
+        ),
+      ).toEqual({ step: "failed" });
+    }
+  });
+
+  it("after_the_password_anything_but_the_email_code_fails_closed", () => {
+    const second = { passwordSet: true };
+    // Never back to the method choice or a sign-in screen once the password is set.
+    expect(
+      mapActivationTransaction(
+        enrollChoice([IDX_AUTHENTICATOR.PASSWORD, IDX_AUTHENTICATOR.WEBAUTHN]),
+        second,
+      ),
+    ).toEqual({ step: "failed" });
+    expect(
+      mapActivationTransaction(tx({ step: IDX_REMEDIATION.SELECT_AUTHENTICATOR }), second),
+    ).toEqual({ step: "failed" });
+    expect(mapActivationTransaction(enrolling(passwordAuthenticator), second)).toEqual({
+      step: "failed",
+    });
+    expect(
+      mapActivationTransaction(enrolling({ key: IDX_AUTHENTICATOR.WEBAUTHN }), second),
+    ).toEqual({ step: "failed" });
   });
 });
