@@ -36,7 +36,7 @@ bffCustomer:
     WEB_ORIGIN: https://onboard.4.187.181.218.nip.io
     COOKIE_SECURE: "true"
     OKTA_ISSUER: https://integrator-7901579.okta.com/oauth2/default
-    OKTA_CLIENT_ID: 0oa1ac288y8zqLr6O698 # Okta app "Onboarding Customer (dev)" in integrator-7901579
+    OKTA_CLIENT_ID: 0oa1abqwahrC8sDde698 # Okta app "Mckesson" in integrator-7901579
     OKTA_REDIRECT_URI: https://onboard.4.187.181.218.nip.io/auth/callback
     # Bearer-token verification (same Okta authorization server).
     OIDC_ISSUER: https://integrator-7901579.okta.com/oauth2/default
