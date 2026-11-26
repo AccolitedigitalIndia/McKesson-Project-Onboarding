@@ -23,9 +23,12 @@ import {
   idxCancel,
   idxCode,
   idxIdentify,
+  idxPasskeyOptions,
+  idxPasskeySignin,
   idxPassword,
   idxResendCode,
   idxState,
+  idxSwitchMethod,
 } from "./oktaIdxTransport";
 
 const EMAIL_ADDRESS = "amit.patel@patelophthalmology.com";
@@ -412,5 +415,356 @@ describe("oktaIdxTransport", () => {
     client.idx.proceed.mockResolvedValueOnce(codeTx());
     await idxResendCode();
     expect(JSON.stringify(client.idx.proceed.mock.calls[1])).not.toContain(secret);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Passkey-first (synthetic values only). Shapes follow the auth-js 8.x types:
+// select-authenticator options carry the authenticator on `relatesTo`; the
+// WebAuthn challenge carries `contextualData.challengeData` and the enrolled
+// credential ids sit in `context.authenticatorEnrollments`.
+// ---------------------------------------------------------------------------
+
+const PASSKEY_USER = "user@example.com";
+const PASSKEY_MASKED = "u••••••@example.com";
+const CHALLENGE = "c3ludGhldGljLWNoYWxsZW5nZQ"; // base64url, synthetic
+const RP_ID = "login.example.com";
+const CREDENTIAL_ID = "Y3JlZGVudGlhbC1zeW50aGV0aWM"; // base64url, synthetic
+
+const WEBAUTHN_AUTHENTICATOR = {
+  key: IDX_AUTHENTICATOR.WEBAUTHN,
+  id: "aut-synthetic-webauthn",
+  type: "security_key",
+  contextualData: {
+    challengeData: { challenge: CHALLENGE, userVerification: "preferred", rpId: RP_ID },
+  },
+};
+const PASSWORD_AUTHENTICATOR = {
+  key: IDX_AUTHENTICATOR.PASSWORD,
+  id: "aut-synthetic-pw",
+  type: "password",
+};
+
+function selectOf(keys: string[]) {
+  return {
+    name: IDX_REMEDIATION.SELECT_AUTHENTICATOR,
+    value: [
+      {
+        name: "authenticator",
+        options: keys.map((key) => ({ label: key, value: {}, relatesTo: { key } })),
+      },
+    ],
+  };
+}
+
+const passkeyContext = {
+  user: { type: "object", value: { identifier: PASSKEY_USER } },
+  authenticatorEnrollments: {
+    type: "array",
+    value: [
+      {
+        key: IDX_AUTHENTICATOR.WEBAUTHN,
+        id: "aut-synthetic-webauthn",
+        credentialId: CREDENTIAL_ID,
+      },
+      { key: IDX_AUTHENTICATOR.EMAIL, id: "aut-synthetic-email" },
+    ],
+  },
+};
+
+// After identify: Okta asks to choose; password and passkey are offered.
+const passkeyFirstTx = (keys = [IDX_AUTHENTICATOR.PASSWORD, IDX_AUTHENTICATOR.WEBAUTHN]) =>
+  ({
+    status: "PENDING",
+    nextStep: { name: IDX_REMEDIATION.SELECT_AUTHENTICATOR },
+    neededToProceed: [selectOf(keys)],
+    context: passkeyContext,
+    actions: {},
+  }) as unknown as IdxTransaction;
+
+// A challenge for `authenticator`, with select-authenticator still offered so
+// the user can switch method.
+const challengeOf = (
+  authenticator: object,
+  messages: object[] = [],
+  selectable: string[] = [IDX_AUTHENTICATOR.PASSWORD, IDX_AUTHENTICATOR.WEBAUTHN],
+) =>
+  ({
+    status: "PENDING",
+    nextStep: { name: IDX_REMEDIATION.CHALLENGE_AUTHENTICATOR, authenticator },
+    neededToProceed: [
+      { name: IDX_REMEDIATION.CHALLENGE_AUTHENTICATOR, relatesTo: { value: authenticator } },
+      selectOf(selectable),
+    ],
+    messages,
+    context: passkeyContext,
+    actions: {},
+  }) as unknown as IdxTransaction;
+
+const webauthnChallengeTx = (messages: object[] = []) =>
+  challengeOf(WEBAUTHN_AUTHENTICATOR, messages);
+const passwordChallengeTx = () => challengeOf(PASSWORD_AUTHENTICATOR);
+
+// What getPasskey() (src/lib/webauthn.ts) returns: base64url strings.
+const ASSERTION = {
+  id: "cred-synthetic",
+  rawId: "cred-synthetic",
+  type: "public-key",
+  response: {
+    clientDataJSON: "AQID-_8", // bytes 01 02 03 fb ff
+    authenticatorData: "BAUG", // bytes 04 05 06
+    signature: "-_-_", // bytes fb ff bf
+    userHandle: "dXNlci1oYW5kbGU",
+  },
+};
+
+const PASSKEY_OPTIONS = {
+  challenge: CHALLENGE,
+  rpId: RP_ID,
+  userVerification: "preferred",
+  allowCredentials: [{ type: "public-key", id: CREDENTIAL_ID }],
+};
+
+function proceedCalls(): Record<string, unknown>[] {
+  return (client.idx.proceed.mock.calls as [Record<string, unknown>][]).map(([o]) => o);
+}
+
+describe("oktaIdxTransport passkey", () => {
+  it("passkey_options_built_from_challenge_data", async () => {
+    client.idx.proceed
+      .mockResolvedValueOnce(passkeyFirstTx()) // read the saved transaction
+      .mockResolvedValueOnce(webauthnChallengeTx()); // passkey selected
+
+    await expect(idxPasskeyOptions()).resolves.toEqual({
+      step: "passkey",
+      maskedEmail: PASSKEY_MASKED,
+      hasPasskey: true,
+      passkeyOptions: PASSKEY_OPTIONS,
+    });
+    expect(proceedCalls()).toEqual([
+      expect.objectContaining({ autoRemediate: false, exchangeCodeForTokens: false }),
+      {
+        step: IDX_REMEDIATION.SELECT_AUTHENTICATOR,
+        authenticator: IDX_AUTHENTICATOR.WEBAUTHN,
+        exchangeCodeForTokens: false,
+      },
+    ]);
+
+    // Already on the WebAuthn challenge (a retry after a cancelled prompt):
+    // the options come from it, the authenticator is not selected again.
+    client.idx.proceed.mockReset();
+    client.idx.proceed.mockResolvedValueOnce(webauthnChallengeTx());
+    await expect(idxPasskeyOptions()).resolves.toMatchObject({
+      step: "passkey",
+      passkeyOptions: PASSKEY_OPTIONS,
+    });
+    expect(client.idx.proceed).toHaveBeenCalledTimes(1);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("passkey_options_fail_closed_when_unexpected", async () => {
+    // Passkey not offered: never a passkey step, nothing selected.
+    client.idx.proceed.mockResolvedValueOnce(passkeyFirstTx([IDX_AUTHENTICATOR.PASSWORD]));
+    await expect(idxPasskeyOptions()).resolves.toEqual({ step: "failed" });
+    expect(client.idx.proceed).toHaveBeenCalledTimes(1);
+
+    // Selected, but Okta sent no challenge data.
+    client.idx.proceed
+      .mockResolvedValueOnce(passkeyFirstTx())
+      .mockResolvedValueOnce(challengeOf({ key: IDX_AUTHENTICATOR.WEBAUTHN, id: "aut-x" }));
+    await expect(idxPasskeyOptions()).resolves.toEqual({ step: "failed" });
+
+    // No saved transaction.
+    client.idx.canProceed.mockReturnValue(false);
+    await expect(idxPasskeyOptions()).resolves.toEqual({ step: "failed" });
+    await expect(idxSwitchMethod("password")).resolves.toEqual({ step: "failed" });
+  });
+
+  it("passkey_assertion_is_translated_to_idx_credentials", async () => {
+    client.idx.proceed.mockResolvedValueOnce(webauthnChallengeTx());
+
+    await idxPasskeySignin(ASSERTION);
+
+    // clientDataJSON -> clientData, authenticatorData -> authenticatorData,
+    // signature -> signatureData, in the encoding OktaAuth.webauthn.getAssertion
+    // produces (auth-js bufferToBase64Url: standard base64). Nothing else
+    // (id, userHandle) is sent.
+    expect(proceedCalls()).toEqual([
+      {
+        step: IDX_REMEDIATION.CHALLENGE_AUTHENTICATOR,
+        credentials: {
+          clientData: "AQID+/8=",
+          authenticatorData: "BAUG",
+          signatureData: "+/+/",
+        },
+        exchangeCodeForTokens: false,
+      },
+    ]);
+    expect(fetchMock).not.toHaveBeenCalled();
+    for (const store of [sessionStorage, localStorage]) {
+      for (let i = 0; i < store.length; i++) {
+        expect(store.getItem(store.key(i)!)).not.toContain("AQID");
+      }
+    }
+
+    // A credential missing a field never reaches Okta.
+    client.idx.proceed.mockReset();
+    await expect(
+      idxPasskeySignin({ ...ASSERTION, response: { clientDataJSON: "AQID" } }),
+    ).resolves.toEqual({ step: "failed" });
+    await expect(idxPasskeySignin({})).resolves.toEqual({ step: "failed" });
+    expect(client.idx.proceed).not.toHaveBeenCalled();
+  });
+
+  it("valid_passkey_completes_via_bff_and_returns_done", async () => {
+    client.idx.proceed.mockResolvedValueOnce(successTx());
+    fetchMock.mockResolvedValueOnce(json({ step: "done", redirectTo: "/onboarding" }));
+
+    await expect(idxPasskeySignin(ASSERTION)).resolves.toEqual({
+      step: "done",
+      redirectTo: "/onboarding",
+    });
+
+    const [[, init]] = calls("/auth/signin/okta/complete");
+    expect(JSON.parse(String(init.body))).toEqual({
+      state: STATE,
+      interactionCode: INTERACTION_CODE,
+      codeVerifier: CODE_VERIFIER,
+    });
+    // The assertion went to auth-js only, never to the BFF.
+    expect(String(init.body)).not.toContain("AQID");
+    for (const options of proceedCalls()) expect(options.exchangeCodeForTokens).toBe(false);
+    expect(client.token.exchangeCodeForTokens).not.toHaveBeenCalled();
+    expect(client.tokenManager.setTokens).not.toHaveBeenCalled();
+    expect(client.idx.clearTransactionMeta).toHaveBeenCalled();
+  });
+
+  it("rejected_assertion_maps_to_passkey_failed", async () => {
+    // Okta answers with the WebAuthn challenge again plus an error.
+    client.idx.proceed.mockResolvedValueOnce(
+      webauthnChallengeTx([
+        { message: "x", class: "ERROR", i18n: { key: "synthetic.webauthn.error" } },
+      ]),
+    );
+
+    await expect(idxPasskeySignin(ASSERTION)).resolves.toEqual({
+      step: "passkey",
+      maskedEmail: PASSKEY_MASKED,
+      hasPasskey: true,
+      error: "passkey_failed",
+    });
+    // The transaction is kept: the user can retry or switch to the password.
+    expect(client.idx.clearTransactionMeta).not.toHaveBeenCalled();
+    expect(client.idx.cancel).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    // auth-js throwing is failed, never an unhandled rejection.
+    client.idx.proceed.mockRejectedValueOnce(new Error("AuthApiError"));
+    await expect(idxPasskeySignin(ASSERTION)).resolves.toEqual({ step: "failed" });
+  });
+
+  it("switch_to_password_selects_password_authenticator", async () => {
+    client.idx.proceed
+      .mockResolvedValueOnce(webauthnChallengeTx()) // read the saved transaction
+      .mockResolvedValueOnce(passwordChallengeTx()); // password selected
+
+    await expect(idxSwitchMethod("password")).resolves.toEqual({
+      step: "password",
+      maskedEmail: PASSKEY_MASKED,
+      hasPasskey: true,
+    });
+    expect(proceedCalls()[1]).toEqual({
+      step: IDX_REMEDIATION.SELECT_AUTHENTICATOR,
+      authenticator: IDX_AUTHENTICATOR.PASSWORD,
+      exchangeCodeForTokens: false,
+    });
+
+    // And back to the passkey from the password screen.
+    client.idx.proceed.mockReset();
+    client.idx.proceed
+      .mockResolvedValueOnce(passwordChallengeTx())
+      .mockResolvedValueOnce(webauthnChallengeTx());
+    await expect(idxSwitchMethod("passkey")).resolves.toEqual({
+      step: "passkey",
+      maskedEmail: PASSKEY_MASKED,
+      hasPasskey: true,
+    });
+    expect(proceedCalls()[1]).toEqual({
+      step: IDX_REMEDIATION.SELECT_AUTHENTICATOR,
+      authenticator: IDX_AUTHENTICATOR.WEBAUTHN,
+      exchangeCodeForTokens: false,
+    });
+
+    // Already on the requested method: nothing is selected again.
+    client.idx.proceed.mockReset();
+    client.idx.proceed.mockResolvedValueOnce(passwordChallengeTx());
+    await expect(idxSwitchMethod("password")).resolves.toMatchObject({ step: "password" });
+    expect(client.idx.proceed).toHaveBeenCalledTimes(1);
+
+    // Passkey not offered: failed, nothing selected.
+    client.idx.proceed.mockReset();
+    client.idx.proceed.mockResolvedValueOnce(passkeyFirstTx([IDX_AUTHENTICATOR.PASSWORD]));
+    await expect(idxSwitchMethod("passkey")).resolves.toEqual({ step: "failed" });
+    expect(client.idx.proceed).toHaveBeenCalledTimes(1);
+  });
+
+  it("passkey_cancelled_keeps_fallback_to_password", async () => {
+    fetchMock
+      .mockResolvedValueOnce(json({ step: "idx", state: STATE }))
+      .mockResolvedValueOnce(json({ step: "done", redirectTo: "/onboarding" }));
+    client.idx.start.mockResolvedValueOnce(identifyTx());
+    client.idx.proceed
+      .mockResolvedValueOnce(passkeyFirstTx()) // identify: password or passkey
+      .mockResolvedValueOnce(passkeyFirstTx()) // passkey screen reads the state
+      .mockResolvedValueOnce(passkeyFirstTx()) // options: read
+      .mockResolvedValueOnce(webauthnChallengeTx()) // options: passkey selected
+      // (the user cancels the browser prompt: no call)
+      .mockResolvedValueOnce(webauthnChallengeTx()) // refetch on focus
+      .mockResolvedValueOnce(webauthnChallengeTx()) // "use password": read
+      .mockResolvedValueOnce(passwordChallengeTx()) // "use password": selected
+      .mockResolvedValueOnce(successTx()); // password accepted
+
+    // The passkey is offered: the first screen is the passkey, nothing auto-picked.
+    await expect(idxIdentify(PASSKEY_USER)).resolves.toEqual({
+      step: "passkey",
+      maskedEmail: PASSKEY_MASKED,
+      hasPasskey: true,
+    });
+    await expect(idxState()).resolves.toMatchObject({ step: "passkey" });
+    await expect(idxPasskeyOptions()).resolves.toMatchObject({ step: "passkey" });
+    const clearsBefore = client.idx.clearTransactionMeta.mock.calls.length;
+
+    // Prompt cancelled in the browser; the attempt is still alive.
+    await expect(idxState()).resolves.toMatchObject({ step: "passkey" });
+    await expect(idxSwitchMethod("password")).resolves.toMatchObject({ step: "password" });
+    expect(client.idx.clearTransactionMeta).toHaveBeenCalledTimes(clearsBefore);
+    expect(client.idx.cancel).not.toHaveBeenCalled();
+
+    await expect(idxPassword("synthetic-password")).resolves.toEqual({
+      step: "done",
+      redirectTo: "/onboarding",
+    });
+    expect(proceedCalls().map((o) => o.step)).toEqual([
+      IDX_REMEDIATION.IDENTIFY,
+      undefined,
+      undefined,
+      IDX_REMEDIATION.SELECT_AUTHENTICATOR,
+      undefined,
+      undefined,
+      IDX_REMEDIATION.SELECT_AUTHENTICATOR,
+      IDX_REMEDIATION.CHALLENGE_AUTHENTICATOR,
+    ]);
+  });
+
+  it("passkey_not_offered_after_identify_keeps_password_first", async () => {
+    // Enrolled passkey, but the policy offers only the password.
+    fetchMock.mockResolvedValueOnce(json({ step: "idx", state: STATE }));
+    client.idx.start.mockResolvedValueOnce(identifyTx());
+    client.idx.proceed
+      .mockResolvedValueOnce(passkeyFirstTx([IDX_AUTHENTICATOR.PASSWORD]))
+      .mockResolvedValueOnce(challengeOf(PASSWORD_AUTHENTICATOR, [], [IDX_AUTHENTICATOR.PASSWORD]));
+    const result = await idxIdentify(PASSKEY_USER);
+    expect(result).toEqual({ step: "password", maskedEmail: PASSKEY_MASKED, hasPasskey: false });
+    expect(proceedCalls()[1]).toMatchObject({ authenticator: IDX_AUTHENTICATOR.PASSWORD });
   });
 });

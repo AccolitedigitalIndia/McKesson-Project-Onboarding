@@ -7,15 +7,15 @@
  * it: on the last step auth-js is told not to redeem the interaction code
  * (`exchangeCodeForTokens: false`); the code and the PKCE verifier go to the
  * BFF, which redeems them and sets the session cookie. The browser never
- * requests or holds a token, and the password is passed straight to auth-js
- * and not kept here.
+ * requests or holds a token, and the password and the passkey assertion are
+ * passed straight to auth-js and not kept here.
  *
  * Every auth-js, network or contract error resolves to `{ step: "failed" }`:
  * no unhandled rejection, no stuck spinner.
  */
 
 import type { SigninStepResponse } from "@lasso/api-types";
-import type { IdxTransaction, OktaAuth, ProceedOptions } from "@okta/okta-auth-js";
+import { OktaAuth, crypto, type IdxTransaction, type ProceedOptions } from "@okta/okta-auth-js";
 import { getOktaAuthClient } from "../../lib/signin/oktaAuthClient";
 import { postCancelSignin, postOktaComplete, postOktaStart } from "../signinApi";
 import {
@@ -23,9 +23,13 @@ import {
   IDX_METHOD,
   IDX_REMEDIATION,
   IDX_STATUS,
+  challengedAuthenticatorKey,
   currentRemediation,
   mapIdxTransaction,
   offeredAuthenticatorKeys,
+  passkeyFirst,
+  passkeyRequestOptions,
+  passkeyStep,
   verificationData,
 } from "./idxStepMapper";
 
@@ -33,7 +37,9 @@ import {
 const NO_TOKENS = { exchangeCodeForTokens: false } as const;
 
 // Which authenticator to pick when Okta asks to choose, in order. Password is
-// the first factor, the email code the second (passkey: Task 4).
+// the first factor, the email code the second. The passkey is never picked for
+// the user: offered as the first factor, the passkey screen shows
+// (passkey-first) and the user chooses there.
 const SELECT_PREFERENCE = [IDX_AUTHENTICATOR.PASSWORD, IDX_AUTHENTICATOR.EMAIL] as const;
 // Guard against a policy that keeps asking (choose an authenticator, confirm
 // the email method): at most this many automatic answers per user action.
@@ -80,7 +86,7 @@ async function settle(client: OktaAuth, tx: IdxTransaction): Promise<SigninStepR
       });
       continue;
     }
-    if (remediation !== IDX_REMEDIATION.SELECT_AUTHENTICATOR) {
+    if (remediation !== IDX_REMEDIATION.SELECT_AUTHENTICATOR || passkeyFirst(tx)) {
       return mapIdxTransaction(tx);
     }
     const offered = offeredAuthenticatorKeys(tx);
@@ -107,12 +113,17 @@ async function complete(client: OktaAuth, tx: IdxTransaction): Promise<SigninSte
   }
 }
 
+// Read the saved transaction only: no remediation, so no new email is sent and
+// no new passkey challenge is asked for.
+function readSaved(client: OktaAuth): Promise<IdxTransaction> {
+  return proceed(client, { autoRemediate: false });
+}
+
 export const idxState = (): Promise<SigninStepResponse> =>
   guarded(async () => {
     const client = getOktaAuthClient();
     if (!client.idx.canProceed()) return { step: "email" };
-    // Read the saved transaction only: no remediation, so no new email is sent.
-    return settle(client, await proceed(client, { autoRemediate: false }));
+    return settle(client, await readSaved(client));
   });
 
 export const idxIdentify = (email: string): Promise<SigninStepResponse> =>
@@ -175,13 +186,93 @@ export async function idxCancel(): Promise<void> {
   await postCancelSignin().catch(() => undefined);
 }
 
-const notImplemented = (): never => {
-  throw new Error("okta_js passkey sign-in not implemented yet");
-};
+// The passkey screen asks for the browser options: selects the passkey (unless
+// Okta already challenges for it, e.g. a retry after a cancelled prompt) and
+// returns the request options built from Okta's challenge data. The
+// transaction is kept, so a cancelled prompt can still fall back to password.
+export const idxPasskeyOptions = (): Promise<SigninStepResponse> =>
+  guarded(async () => {
+    const client = getOktaAuthClient();
+    if (!client.idx.canProceed()) return failed();
+    let tx = await readSaved(client);
+    if (challengedAuthenticatorKey(tx) !== IDX_AUTHENTICATOR.WEBAUTHN) {
+      if (!offeredAuthenticatorKeys(tx).includes(IDX_AUTHENTICATOR.WEBAUTHN)) return failed();
+      tx = await proceed(client, {
+        step: IDX_REMEDIATION.SELECT_AUTHENTICATOR,
+        authenticator: IDX_AUTHENTICATOR.WEBAUTHN,
+      });
+    }
+    const passkeyOptions = passkeyRequestOptions(tx);
+    if (!passkeyOptions) {
+      // Ended (locked, expired): settle clears it and maps. Anything else: failed.
+      return String(tx.status) === IDX_STATUS.PENDING ? failed() : settle(client, tx);
+    }
+    return { ...passkeyStep(tx), passkeyOptions };
+  });
 
-export const idxPasskeyOptions = (): Promise<SigninStepResponse> => notImplemented();
+// getPasskey() returns base64url strings. auth-js's own getAssertion turns a
+// browser credential into the WebAuthn verification values Okta expects
+// (clientData, authenticatorData, signatureData): decode with auth-js and let
+// getAssertion encode, so the values are exactly what auth-js would send.
+function assertionCredentials(credential: Record<string, unknown>) {
+  const response = credential.response;
+  if (typeof response !== "object" || response === null) return undefined;
+  const { clientDataJSON, authenticatorData, signature } = response as Record<string, unknown>;
+  if (
+    typeof clientDataJSON !== "string" ||
+    typeof authenticatorData !== "string" ||
+    typeof signature !== "string" ||
+    !clientDataJSON ||
+    !authenticatorData ||
+    !signature
+  ) {
+    return undefined;
+  }
+  const values = OktaAuth.webauthn.getAssertion({
+    id: typeof credential.id === "string" ? credential.id : "",
+    response: {
+      clientDataJSON: crypto.base64UrlToBuffer(clientDataJSON),
+      authenticatorData: crypto.base64UrlToBuffer(authenticatorData),
+      signature: crypto.base64UrlToBuffer(signature),
+    },
+  } as unknown as PublicKeyCredential);
+  // Only the three verification values: the credential id and user handle are
+  // not inputs of Okta's challenge-authenticator form.
+  return {
+    clientData: values.clientData,
+    authenticatorData: values.authenticatorData,
+    signatureData: values.signatureData,
+  };
+}
+
 export const idxPasskeySignin = (
-  _credential: Record<string, unknown>,
-): Promise<SigninStepResponse> => notImplemented();
-export const idxSwitchMethod = (_method: "password" | "passkey"): Promise<SigninStepResponse> =>
-  notImplemented();
+  credential: Record<string, unknown>,
+): Promise<SigninStepResponse> =>
+  guarded(async () => {
+    const credentials = assertionCredentials(credential);
+    if (!credentials) return failed();
+    const client = getOktaAuthClient();
+    // Success completes at the BFF; a rejected assertion comes back as the
+    // WebAuthn challenge with an error (passkey_failed), transaction kept.
+    return settle(
+      client,
+      await proceed(client, { step: IDX_REMEDIATION.CHALLENGE_AUTHENTICATOR, credentials }),
+    );
+  });
+
+// "Use password instead" / "use a passkey instead": select that authenticator.
+// Already on it: show it again without selecting (auth-js does not reselect
+// the current authenticator). Not offered: failed.
+export const idxSwitchMethod = (method: "password" | "passkey"): Promise<SigninStepResponse> =>
+  guarded(async () => {
+    const key = method === "passkey" ? IDX_AUTHENTICATOR.WEBAUTHN : IDX_AUTHENTICATOR.PASSWORD;
+    const client = getOktaAuthClient();
+    if (!client.idx.canProceed()) return failed();
+    const tx = await readSaved(client);
+    if (challengedAuthenticatorKey(tx) === key) return mapIdxTransaction(tx);
+    if (!offeredAuthenticatorKeys(tx).includes(key)) return failed();
+    return settle(
+      client,
+      await proceed(client, { step: IDX_REMEDIATION.SELECT_AUTHENTICATOR, authenticator: key }),
+    );
+  });

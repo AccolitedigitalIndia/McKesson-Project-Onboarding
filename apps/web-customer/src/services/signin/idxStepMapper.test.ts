@@ -178,6 +178,130 @@ describe("mapIdxTransaction", () => {
   });
 });
 
+// Passkey-first fixtures (synthetic values; shapes per auth-js 8.x types:
+// select-authenticator options carry the authenticator on `relatesTo`, the
+// WebAuthn challenge carries `contextualData.challengeData`).
+const SYNTHETIC_EMAIL = "user@example.com";
+const WEBAUTHN = {
+  key: IDX_AUTHENTICATOR.WEBAUTHN,
+  id: "aut-synthetic-webauthn",
+  contextualData: { challengeData: { challenge: "c3ludGhldGlj", userVerification: "preferred" } },
+};
+const WEBAUTHN_ENROLLMENT = {
+  key: IDX_AUTHENTICATOR.WEBAUTHN,
+  id: "aut-synthetic-webauthn",
+  credentialId: "Y3JlZC1zeW50aGV0aWM",
+};
+
+function selectRemediation(keys: string[]) {
+  return {
+    name: IDX_REMEDIATION.SELECT_AUTHENTICATOR,
+    value: [
+      {
+        name: "authenticator",
+        options: keys.map((key) => ({ label: key, value: {}, relatesTo: { key } })),
+      },
+    ],
+  };
+}
+
+const passkeyContext = {
+  user: { type: "object", value: { identifier: SYNTHETIC_EMAIL } },
+  // Enrolled, whether or not the policy offers it.
+  authenticatorEnrollments: { type: "array", value: [WEBAUTHN_ENROLLMENT] },
+};
+
+function selectTx(keys: string[], messages: { key: string }[] = []): IdxTransaction {
+  return {
+    status: "PENDING",
+    nextStep: { name: IDX_REMEDIATION.SELECT_AUTHENTICATOR },
+    neededToProceed: [selectRemediation(keys)],
+    messages: messages.map(({ key }) => ({ message: "x", class: "ERROR", i18n: { key } })),
+    context: passkeyContext,
+    actions: {},
+  } as unknown as IdxTransaction;
+}
+
+function challengeTx(authenticator: object, selectable: string[]): IdxTransaction {
+  const relatesTo = { type: "object", value: authenticator };
+  return {
+    status: "PENDING",
+    nextStep: { name: IDX_REMEDIATION.CHALLENGE_AUTHENTICATOR, authenticator },
+    neededToProceed: [
+      { name: IDX_REMEDIATION.CHALLENGE_AUTHENTICATOR, relatesTo },
+      ...(selectable.length ? [selectRemediation(selectable)] : []),
+    ],
+    messages: [],
+    context: passkeyContext,
+    actions: {},
+  } as unknown as IdxTransaction;
+}
+
+const PASSKEY_STEP = {
+  step: "passkey",
+  maskedEmail: "u••••••@example.com",
+  hasPasskey: true,
+};
+
+describe("mapIdxTransaction (passkey-first)", () => {
+  it("webauthn_offered_after_identify_maps_to_passkey_step", () => {
+    // Okta asks to choose, and the passkey is one of the choices.
+    expect(
+      mapIdxTransaction(selectTx([IDX_AUTHENTICATOR.PASSWORD, IDX_AUTHENTICATOR.WEBAUTHN])),
+    ).toEqual(PASSKEY_STEP);
+    // Passkey is the only first factor offered.
+    expect(mapIdxTransaction(selectTx([IDX_AUTHENTICATOR.WEBAUTHN]))).toEqual(PASSKEY_STEP);
+    // Okta went straight to the WebAuthn challenge (current authenticator).
+    expect(mapIdxTransaction(challengeTx(WEBAUTHN, [IDX_AUTHENTICATOR.PASSWORD]))).toEqual(
+      PASSKEY_STEP,
+    );
+    // An error on the choice itself is not something the user can act on.
+    expect(
+      mapIdxTransaction(
+        selectTx([IDX_AUTHENTICATOR.PASSWORD, IDX_AUTHENTICATOR.WEBAUTHN], [{ key: "some.error" }]),
+      ),
+    ).toEqual({ step: "failed" });
+  });
+
+  it("passkey_not_offered_never_returns_passkey_step", () => {
+    // A passkey is enrolled (context.authenticatorEnrollments) but the policy
+    // does not offer it: never a passkey step.
+    const shapes = [
+      selectTx([IDX_AUTHENTICATOR.PASSWORD]),
+      selectTx([IDX_AUTHENTICATOR.PASSWORD, IDX_AUTHENTICATOR.EMAIL]),
+      selectTx([IDX_AUTHENTICATOR.EMAIL]),
+      challengeTx({ key: IDX_AUTHENTICATOR.PASSWORD }, [IDX_AUTHENTICATOR.PASSWORD]),
+      challengeTx({ key: IDX_AUTHENTICATOR.PASSWORD }, []),
+    ];
+    for (const shape of shapes) {
+      const result = mapIdxTransaction(shape);
+      expect(result.step).not.toBe("passkey");
+      expect(result.hasPasskey ?? false).toBe(false);
+    }
+    // After the password (password no longer offered), email plus passkey is
+    // the second factor: not passkey-first (Task 3 owns that choice).
+    expect(
+      mapIdxTransaction(selectTx([IDX_AUTHENTICATOR.EMAIL, IDX_AUTHENTICATOR.WEBAUTHN])).step,
+    ).not.toBe("passkey");
+  });
+
+  it("has_passkey_true_only_when_webauthn_offered", () => {
+    const password = { key: IDX_AUTHENTICATOR.PASSWORD };
+    expect(
+      mapIdxTransaction(
+        challengeTx(password, [IDX_AUTHENTICATOR.PASSWORD, IDX_AUTHENTICATOR.WEBAUTHN]),
+      ),
+    ).toEqual({ step: "password", maskedEmail: "u••••••@example.com", hasPasskey: true });
+    expect(
+      mapIdxTransaction(
+        challengeTx(password, [IDX_AUTHENTICATOR.PASSWORD, IDX_AUTHENTICATOR.EMAIL]),
+      ),
+    ).toEqual({ step: "password", maskedEmail: "u••••••@example.com", hasPasskey: false });
+    // Enrolled but not offered: false.
+    expect(mapIdxTransaction(challengeTx(password, [])).hasPasskey).toBe(false);
+  });
+});
+
 describe("verificationData", () => {
   const email = { id: "eae-synthetic-1", key: IDX_AUTHENTICATOR.EMAIL, type: "email" };
   const form = (options: { label: string; value: unknown }[]) => [

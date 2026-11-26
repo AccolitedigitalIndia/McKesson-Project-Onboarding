@@ -9,7 +9,12 @@
  */
 
 import type { SigninError, SigninStepResponse } from "@lasso/api-types";
-import type { IdxAuthenticator, IdxMessage, IdxTransaction } from "@okta/okta-auth-js";
+import type {
+  ChallengeData,
+  IdxAuthenticator,
+  IdxMessage,
+  IdxTransaction,
+} from "@okta/okta-auth-js";
 
 // ---------------------------------------------------------------------------
 // SPIKE-DEPENDENT VALUES (Task 0 has not run against a real Okta org).
@@ -39,7 +44,16 @@ export const IDX_METHOD = {
 export const IDX_AUTHENTICATOR = {
   PASSWORD: "okta_password",
   EMAIL: "okta_email",
+  // Passkey (FIDO2 / WebAuthn). auth-js AuthenticatorKey.WEBAUTHN; NOT yet
+  // seen live (no passkey user in the spike org).
+  WEBAUTHN: "webauthn",
 } as const;
+
+/**
+ * WebAuthn credential descriptor type sent to the browser (allowCredentials),
+ * as auth-js `webauthn.buildCredentialRequestOptions` builds it.
+ */
+export const WEBAUTHN_CREDENTIAL_TYPE = "public-key";
 
 /** IDX transaction statuses (auth-js `IdxStatus`). */
 export const IDX_STATUS = {
@@ -59,6 +73,11 @@ export const IDX_MESSAGE_KEYS = {
   LOCKED: ["errors.E0000119"],
 } as const satisfies Record<string, readonly string[]>;
 
+// A rejected passkey: Okta is assumed to answer with the WebAuthn challenge
+// again plus an ERROR message. Its i18n key is unknown (not seen live), so ANY
+// error on the WebAuthn challenge maps to `passkey_failed` (the passkey screen
+// lets the user retry or switch to the password; lockout is checked first).
+
 // ---------------------------------------------------------------------------
 
 const FAILED: SigninStepResponse = { step: "failed" };
@@ -75,6 +94,10 @@ export function mapIdxTransaction(tx: IdxTransaction): SigninStepResponse {
       return errorKeys.length ? { ...FAILED } : { step: "email" };
     case IDX_REMEDIATION.CHALLENGE_AUTHENTICATOR:
       return mapChallenge(tx, errorKeys);
+    case IDX_REMEDIATION.SELECT_AUTHENTICATOR:
+      // The transport answers every other choice itself; only the
+      // passkey-first choice is a screen (the passkey one).
+      return passkeyFirst(tx) && !errorKeys.length ? passkeyStep(tx) : { ...FAILED };
     default:
       return { ...FAILED };
   }
@@ -86,7 +109,7 @@ function mapChallenge(tx: IdxTransaction, errorKeys: string[]): SigninStepRespon
     const base: SigninStepResponse = {
       step: "password",
       maskedEmail: maskEmail(identifier(tx)),
-      hasPasskey: false,
+      hasPasskey: offeredAuthenticatorKeys(tx).includes(IDX_AUTHENTICATOR.WEBAUTHN),
     };
     return withError(base, errorKeys, [["invalid_password", IDX_MESSAGE_KEYS.INVALID_PASSWORD]]);
   }
@@ -102,7 +125,62 @@ function mapChallenge(tx: IdxTransaction, errorKeys: string[]): SigninStepRespon
       ["invalid_code", IDX_MESSAGE_KEYS.INVALID_CODE],
     ]);
   }
+  if (authenticator?.key === IDX_AUTHENTICATOR.WEBAUTHN) {
+    return errorKeys.length ? { ...passkeyStep(tx), error: "passkey_failed" } : passkeyStep(tx);
+  }
   return { ...FAILED };
+}
+
+/** The passkey screen for this transaction (no error, no options). */
+export function passkeyStep(tx: IdxTransaction): SigninStepResponse {
+  return { step: "passkey", maskedEmail: maskEmail(identifier(tx)), hasPasskey: true };
+}
+
+/**
+ * Okta asks to choose the first factor and the passkey is one of the choices:
+ * offered with the password, or on its own. After the password (password no
+ * longer offered) a passkey offered next to the email code is the second
+ * factor, which this does not cover.
+ */
+export function passkeyFirst(tx: IdxTransaction): boolean {
+  const offered = offeredAuthenticatorKeys(tx);
+  if (!offered.includes(IDX_AUTHENTICATOR.WEBAUTHN)) return false;
+  return offered.includes(IDX_AUTHENTICATOR.PASSWORD) || offered.length === 1;
+}
+
+/** The key of the authenticator the user is being challenged for, if any. */
+export function challengedAuthenticatorKey(tx: IdxTransaction): string | undefined {
+  if (currentRemediation(tx) !== IDX_REMEDIATION.CHALLENGE_AUTHENTICATOR) return undefined;
+  return currentAuthenticator(tx)?.key;
+}
+
+/**
+ * Browser request options for the WebAuthn challenge, in the JSON shape
+ * `getPasskey` (src/lib/webauthn.ts) takes: the same fields auth-js
+ * `webauthn.buildCredentialRequestOptions(challengeData, enrollments)` sets
+ * (challenge, userVerification, allowCredentials from the enrolled WebAuthn
+ * credential ids, rpId when Okta sends one), left as the base64url strings
+ * Okta sends instead of decoded to buffers. Undefined when this is not a
+ * WebAuthn challenge or Okta sent no challenge.
+ */
+export function passkeyRequestOptions(tx: IdxTransaction): Record<string, unknown> | undefined {
+  if (challengedAuthenticatorKey(tx) !== IDX_AUTHENTICATOR.WEBAUTHN) return undefined;
+  const challengeData: Partial<ChallengeData> | undefined =
+    currentAuthenticator(tx)?.contextualData?.challengeData;
+  if (typeof challengeData?.challenge !== "string" || !challengeData.challenge) return undefined;
+  const enrollments =
+    tx.nextStep?.authenticatorEnrollments ?? tx.context?.authenticatorEnrollments?.value ?? [];
+  const allowCredentials = enrollments
+    .filter((enrollment) => enrollment.key === IDX_AUTHENTICATOR.WEBAUTHN)
+    .map((enrollment) => enrollment.credentialId)
+    .filter((id): id is string => typeof id === "string" && id.length > 0)
+    .map((id) => ({ type: WEBAUTHN_CREDENTIAL_TYPE, id }));
+  return {
+    challenge: challengeData.challenge,
+    ...(challengeData.rpId && { rpId: challengeData.rpId }),
+    ...(challengeData.userVerification && { userVerification: challengeData.userVerification }),
+    allowCredentials,
+  };
 }
 
 // No error: the step itself. A recognised error: the step plus its inline
