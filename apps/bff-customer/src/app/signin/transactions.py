@@ -27,6 +27,8 @@ class Step(StrEnum):
     PASSKEY = "passkey"  # email accepted, signing in with a passkey (3.3)
     NOT_ACTIVATED = "not_activated"  # 3.16: can only ask for a new invitation
     OKTA_IDX = "okta_idx"  # okta_js transport: the browser is signing in with Okta directly
+    # okta_js transport, invitee: opened from an email link, no address known at start
+    OKTA_IDX_ACTIVATION = "okta_idx_activation"
     # Invitation and activation
     VERIFY_EMAIL = "verify_email"  # 2.2: waiting for the email code
     CHOOSE_METHOD = "choose_method"  # 2.6

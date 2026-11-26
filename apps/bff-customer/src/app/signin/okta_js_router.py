@@ -120,6 +120,38 @@ async def start(
 
 
 @router.post(
+    "/activation/start",
+    response_model=OktaStartResponse,
+    response_model_exclude_none=True,
+    dependencies=csrf,
+)
+@limiter.limit("10/minute")  # type: ignore[untyped-decorator]
+async def activation_start(
+    request: Request,
+    response: Response,
+    settings: SettingsDep,
+) -> OktaStartResponse:
+    """Begin an invitee's attempt. No email exists yet (the link carries only a token)."""
+    existing: SigninState | None = getattr(request.app.state, "signin", None)
+    if existing is not None:
+        existing.transactions.delete(request.cookies.get(_txn_cookie(settings)))
+    _clear_txn_cookie(response, settings)
+
+    signin = get_signin_state(request)
+    state = secrets.token_urlsafe(32)
+    txn = SigninTransaction(
+        email="",
+        step=Step.OKTA_IDX_ACTIVATION,
+        created_at=now(),
+        gateway_state={_STATE_KEY: state},
+    )
+    txn_id = signin.transactions.create(txn)
+    _set_txn_cookie(response, settings, txn_id, signin.config.transaction_ttl_seconds)
+    logger.info("okta_idx_activation_started", outcome="idx")
+    return OktaStartResponse(step="idx", state=state)
+
+
+@router.post(
     "/complete",
     response_model=SigninStepResponse,
     response_model_exclude_none=True,
@@ -151,20 +183,25 @@ async def complete(
         )
         logger.warning("okta_idx_failed", stage="no_attempt", reference=result.reference)
         return result
-    if txn.step is not Step.OKTA_IDX:
+    activation = txn.step is Step.OKTA_IDX_ACTIVATION
+    if txn.step is not Step.OKTA_IDX and not activation:
         # Another kind of attempt: report where we are, create nothing.
         return _current_step(txn)
 
     expected = str(txn.gateway_state.get(_STATE_KEY, ""))
     if not expected or not secrets.compare_digest(expected.encode(), body.state.encode()):
         # A response that did not come from this attempt: end it.
-        audit("signin_order_violation", email_fp=email_fingerprint(txn.email))
+        audit(
+            "signin_order_violation",
+            email_fp=None if activation else email_fingerprint(txn.email),
+        )
         logger.warning("okta_idx_failed", stage="state_mismatch", reference=None)
         signin.transactions.delete(txn_id)
         _clear_txn_cookie(response, settings)
         return _current_step(None)
 
-    fingerprint = email_fingerprint(txn.email)
+    # An activation attempt has no address until the token names one.
+    fingerprint = None if activation else email_fingerprint(txn.email)
     # Reserve the attempt BEFORE awaiting Okta: a concurrent or repeated request on
     # this attempt finds nothing, so one attempt mints at most one session.
     signin.transactions.delete(txn_id)
@@ -215,7 +252,7 @@ async def complete(
     rejection = None
     if not ctx.user_id or not token_email:
         rejection = "bad_claims"
-    elif token_email != txn.email:
+    elif not activation and token_email != txn.email:
         # Someone else's code (or a swapped verifier): not who this attempt started for.
         rejection = "identity_mismatch"
     elif config.is_staff_email(token_email):
@@ -230,6 +267,8 @@ async def complete(
         )
         return result
 
+    if activation:
+        fingerprint = email_fingerprint(token_email)
     idp_user_id = ctx.idp_user_id or ctx.user_id  # Okta uid, else sub
     identity = SignedInIdentity(
         sub=ctx.user_id,
@@ -242,8 +281,11 @@ async def complete(
         refresh_token=tokens.refresh_token,
         expires_in=tokens.expires_in,
     )
-    await finish_signin(request, response, settings, store, signin, txn_id, identity, "okta_idx")
+    method = "okta_idx_activation" if activation else "okta_idx"
+    await finish_signin(request, response, settings, store, signin, txn_id, identity, method)
     logger.info("okta_idx_completed", idp_user_id=idp_user_id, email_fingerprint=fingerprint)
+    if activation:
+        return _step(SigninStep.ACCOUNT_READY, redirect_to=settings.post_login_path)
     return _step(SigninStep.DONE, redirect_to=settings.post_login_path)
 
 

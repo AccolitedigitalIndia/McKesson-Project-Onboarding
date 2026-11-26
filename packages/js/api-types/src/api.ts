@@ -47,6 +47,7 @@ export const API_PATHS = {
   // okta_js transport: the browser drives Okta, the BFF starts and completes the attempt.
   signinOktaStart: "/auth/signin/okta/start",
   signinOktaComplete: "/auth/signin/okta/complete",
+  signinOktaActivationStart: "/auth/signin/okta/activation/start",
   // Invitation and activation (2.x)
   activationStart: "/auth/activation/start",
   activationVerify: "/auth/activation/verify",

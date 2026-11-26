@@ -144,7 +144,7 @@ def _current_step(txn: SigninTransaction | None) -> SigninStepResponse:
     extra: dict[str, object] = {}
     if txn.step in (Step.PASSWORD, Step.PASSKEY):
         extra["has_passkey"] = txn.has_passkey
-    if txn.step is Step.OKTA_IDX:
+    if txn.step in (Step.OKTA_IDX, Step.OKTA_IDX_ACTIVATION):
         # The browser is signing in with Okta directly: nothing server-side to resume.
         return _step(SigninStep.EMAIL)
     if txn.customer_name:

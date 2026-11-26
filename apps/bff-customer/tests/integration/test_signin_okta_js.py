@@ -621,3 +621,171 @@ def test_explicit_config_selects_matching_gateway(monkeypatch: pytest.MonkeyPatc
     app = _app_with_settings(dpop=False)
     install_signin(app, config=SigninConfig(transport="okta_js"))
     assert isinstance(app.state.signin.gateway, OktaIdxGateway)
+
+
+# --- activation attempt: an invitee opens an email link, no email is known at start ---
+
+ACTIVATION_START = "/auth/signin/okta/activation/start"
+
+
+def activation_start(client: TestClient) -> dict[str, Any]:
+    resp = client.post(ACTIVATION_START, json={}, headers=ORIGIN)
+    assert resp.status_code == 200, resp.text
+    return resp.json()
+
+
+def test_activation_start_sets_attempt_cookie_and_returns_state(client: TestClient) -> None:
+    resp = client.post(ACTIVATION_START, json={}, headers=ORIGIN)
+
+    body = resp.json()
+    assert resp.status_code == 200
+    assert body["step"] == "idx"
+    assert len(body["state"]) >= 32
+    assert "redirectTo" not in body
+    assert client.cookies.get(TXN_COOKIE)
+    assert "HttpOnly" in resp.headers["set-cookie"]
+    assert body["state"] != activation_start(client)["state"]  # fresh per attempt
+
+
+def test_activation_start_cross_origin_is_rejected(client: TestClient) -> None:
+    resp = client.post(ACTIVATION_START, json={}, headers={"origin": "http://evil.test"})
+
+    assert resp.status_code == 403
+    assert TXN_COOKIE not in client.cookies
+
+
+def test_activation_complete_signs_in_and_returns_account_ready(
+    client: TestClient, okta: FakeOkta
+) -> None:
+    state = activation_start(client)["state"]
+
+    resp = complete(client, state)
+
+    assert resp.status_code == 200
+    assert resp.json() == {"step": "account_ready", "redirectTo": "/"}
+    assert client.cookies.get(COOKIE)
+    assert TXN_COOKIE not in client.cookies
+    assert len(okta.token_requests) == 1
+    assert client.get("/auth/me").json()["email"] == USER
+
+
+def test_activation_complete_signs_in_with_activation_method(
+    client: TestClient, okta: FakeOkta, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.signin import okta_js_router
+
+    seen: list[Any] = []
+
+    async def capture(*args: Any) -> None:
+        seen.append(args[7])  # the sign-in method
+
+    monkeypatch.setattr(okta_js_router, "finish_signin", capture)
+    state = activation_start(client)["state"]
+
+    assert complete(client, state).json()["step"] == "account_ready"
+    assert seen == ["okta_idx_activation"]
+
+
+def test_activation_complete_rejects_staff_domain_token_email(
+    client: TestClient, okta: FakeOkta, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level("DEBUG")
+    okta.claim_overrides = {"email": STAFF}
+    state = activation_start(client)["state"]
+
+    resp = complete(client, state)
+
+    assert resp.json()["step"] == "failed"
+    assert resp.json()["reference"].startswith("MCK-AUTH-")
+    assert COOKIE not in client.cookies
+    assert TXN_COOKIE not in client.cookies
+    assert "staff_identity" in caplog.text
+    assert STAFF not in caplog.text
+
+
+@pytest.mark.parametrize("override", [{"email": ""}, {"sub": ""}])
+def test_activation_complete_rejects_empty_email(
+    client: TestClient, okta: FakeOkta, override: dict[str, str]
+) -> None:
+    okta.claim_overrides = override
+    state = activation_start(client)["state"]
+
+    resp = complete(client, state)
+
+    assert resp.json()["step"] == "failed"
+    assert COOKIE not in client.cookies
+    assert TXN_COOKIE not in client.cookies
+
+
+def test_activation_complete_twice_mints_one_session(client: TestClient, okta: FakeOkta) -> None:
+    state = activation_start(client)["state"]
+    txn_cookie = client.cookies.get(TXN_COOKIE)
+
+    first = complete(client, state)
+    assert first.json()["step"] == "account_ready"
+    client.cookies.clear()
+    client.cookies.set(TXN_COOKIE, txn_cookie, path="/auth")
+    second = complete(client, state)
+
+    assert second.json()["step"] == "failed"
+    assert COOKIE not in client.cookies
+    assert len(okta.token_requests) == 1
+
+
+def test_activation_complete_without_attempt_returns_failed_with_reference(
+    client: TestClient, okta: FakeOkta
+) -> None:
+    state = activation_start(client)["state"]
+    client.cookies.clear()
+
+    resp = complete(client, state)
+
+    assert resp.json()["step"] == "failed"
+    assert resp.json()["reference"].startswith("MCK-AUTH-")
+    assert COOKIE not in client.cookies
+    assert okta.token_requests == []
+
+
+def test_activation_complete_with_wrong_state_creates_no_session(
+    client: TestClient, okta: FakeOkta
+) -> None:
+    activation_start(client)
+
+    resp = complete(client, "not-the-state")
+
+    assert resp.json()["step"] == "email"
+    assert COOKIE not in client.cookies
+    assert okta.token_requests == []
+    assert client.get("/auth/signin/state").json() == {"step": "email"}
+
+
+def test_activation_attempt_reports_email_step_on_state(client: TestClient) -> None:
+    activation_start(client)
+
+    assert client.get("/auth/signin/state").json() == {"step": "email"}
+
+
+def test_activation_logs_never_contain_code_verifier_or_state(
+    client: TestClient, okta: FakeOkta, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level("DEBUG")
+    state = activation_start(client)["state"]
+    assert complete(client, state).json()["step"] == "account_ready"
+    okta.mode = "reject"
+    state2 = activation_start(client)["state"]
+    assert complete(client, state2).json()["step"] == "failed"
+
+    out = caplog.text
+    assert "okta_idx_activation_started" in out
+    assert "okta_idx_completed" in out
+    assert "okta_idx_failed" in out
+    for secret in (
+        INTERACTION_CODE,
+        VERIFIER,
+        "VERIFIER-SECRET",
+        state,
+        state2,
+        USER,
+        "okta-access-token",
+    ):
+        assert secret not in out
