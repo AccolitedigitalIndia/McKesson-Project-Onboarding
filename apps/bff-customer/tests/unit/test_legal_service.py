@@ -196,3 +196,24 @@ async def test_a_burst_during_an_outage_makes_one_call_too(
     documents = await asyncio.gather(*(get_legal_document(TERMS) for _ in range(10)))
     assert fake.calls == 2  # the first fetch, then one failed refresh
     assert all(doc is good for doc in documents)
+
+
+async def test_pauses_retries_even_with_nothing_cached(
+    fake: FakeSource, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("LEGAL_RETRY_SECONDS", "60")
+    fake.fail = True
+    with pytest.raises(LegalContentUnavailable):
+        await get_legal_document(TERMS)
+    assert fake.calls == 1
+    # During the pause: unavailable at once, without calling the source again,
+    # also for a burst of requests.
+    results = await asyncio.gather(
+        *(get_legal_document(TERMS) for _ in range(5)), return_exceptions=True
+    )
+    assert all(isinstance(r, LegalContentUnavailable) for r in results)
+    assert fake.calls == 1
+    # After the pause the source is tried again, and a success is served.
+    monkeypatch.setitem(service._retry_at, TERMS, 0.0)
+    fake.fail = False
+    assert (await get_legal_document(TERMS)).title == "Title 2"

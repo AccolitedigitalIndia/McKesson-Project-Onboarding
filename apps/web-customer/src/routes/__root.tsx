@@ -7,33 +7,15 @@ import { ERROR_PAGE, NOT_FOUND_PAGE } from "../content/signinCopy";
 import { Button, ButtonLink } from "@lasso/ui";
 import { useSessionTimeout } from "../hooks/session/useSessionTimeout";
 import { authProvider } from "../lib/auth";
-
-// The sign-in screens (/login/*), the legal pages (/legal/*), activation (/activate/*), password recovery
-// (/forgot-password/*, /reset-password/*) and /auth/callback must stay
-// reachable while signed out. In development, so do the design system
-// gallery and its page examples (no data; production builds do not have them).
-function isPublicPath(path: string): boolean {
-  return (
-    (import.meta.env.DEV &&
-      ["/dev/design-system", "/dev/legal-page", "/dev/status-page"].includes(path)) ||
-    path === "/login" ||
-    path.startsWith("/login/") ||
-    path.startsWith("/legal/") ||
-    path === "/activate" ||
-    path.startsWith("/activate/") ||
-    path === "/forgot-password" ||
-    path.startsWith("/forgot-password/") ||
-    path === "/reset-password" ||
-    path.startsWith("/reset-password/") ||
-    path === "/auth/callback"
-  );
-}
+import { isPublicPath, monitorsSession } from "../lib/publicPaths";
 
 // 1.9a/1.9b: warn before the idle timeout, then sign out to the signed-out screen.
 function SessionTimeout() {
   const path = useRouterState({ select: (s) => s.location.pathname });
+  // Also on the legal pages: a signed-in customer reading the terms keeps the
+  // expiry warning and keep-alive. Not on the sign-in flows (no session yet).
   const enabled =
-    WEB_ENV.authProvider === "bff" && authProvider.isAuthenticated() && !isPublicPath(path);
+    WEB_ENV.authProvider === "bff" && authProvider.isAuthenticated() && monitorsSession(path);
   const toSignedOut = () => authProvider.signOut("/login/signed-out");
   const { state, stayActive } = useSessionTimeout(enabled, toSignedOut);
   if (!enabled || state.phase !== "warning") return null;

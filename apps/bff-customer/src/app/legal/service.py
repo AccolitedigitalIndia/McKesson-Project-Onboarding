@@ -7,7 +7,8 @@ one hour). If a refresh fails, or the document's source has gone (a supplied
 file removed, a source no longer registered), the last good copy is served and
 a warning logged; with no copy at all the caller gets `LegalContentUnavailable`.
 After a failed refresh the source is not tried again for ``LEGAL_RETRY_SECONDS``
-(default one minute), so an outage does not make every request wait on it.
+(default one minute), cached copy or not, so an outage does not make every
+request wait on it.
 Only one request refreshes a document at a time; the others wait for it and
 use its result, so a burst of traffic makes one call to the source.
 """
@@ -75,12 +76,19 @@ def _serve_stale(slug: LegalDocumentSlugEnum, document: LegalDocument) -> LegalD
 
 
 def _usable_copy(slug: LegalDocumentSlugEnum) -> LegalDocument | None:
-    """The cached copy, if it is fresh or a failed refresh is still pausing retries."""
+    """The cached copy, if it is fresh or a failed refresh is still pausing retries.
+
+    While retries are paused and nothing is cached, the document is unavailable
+    without asking the source again.
+    """
     cached = _cache.get(slug)
-    if cached is None:
-        return None
     now = time.monotonic()
-    if now - cached[0] < _ttl_seconds() or now < _retry_at.get(slug, 0.0):
+    pausing = now < _retry_at.get(slug, 0.0)
+    if cached is None:
+        if pausing:
+            raise LegalContentUnavailable(slug.value)
+        return None
+    if now - cached[0] < _ttl_seconds() or pausing:
         return cached[1]
     return None
 
@@ -134,6 +142,8 @@ async def _refresh(slug: LegalDocumentSlugEnum) -> LegalDocument:
         )
         if cached:
             return _serve_stale(slug, cached[1])
+        # Nothing to fall back on: still pause, so an outage costs one wait.
+        _retry_at[slug] = time.monotonic() + _retry_seconds()
         raise LegalContentUnavailable(slug.value) from e
 
     log.info(
