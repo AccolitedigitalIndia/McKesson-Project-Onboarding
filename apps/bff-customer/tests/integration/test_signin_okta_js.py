@@ -353,3 +353,74 @@ def test_logs_never_contain_code_verifier_or_interaction_code(
     assert "okta_idx_failed" in out
     for secret in (INTERACTION_CODE, VERIFIER, "VERIFIER-SECRET", state, USER, "okta-access-token"):
         assert secret not in out
+
+
+def _unreachable(_request: httpx.Request) -> httpx.Response:
+    raise httpx.ConnectError("okta is unreachable")
+
+
+def test_staff_signin_unchanged_when_transport_is_okta_js(
+    okta: FakeOkta, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Okta down: the token endpoint and the key set both fail.
+    def _jwks_down(_self: PyJWKClient) -> dict[str, Any]:
+        raise httpx.ConnectError("okta is unreachable")
+
+    monkeypatch.setattr(PyJWKClient, "fetch_data", _jwks_down)
+    okta.handler = _unreachable  # type: ignore[method-assign]
+    client, _store = _make_client(okta)
+
+    for path in ("/auth/signin/identify", "/auth/signin/okta/start"):
+        resp = client.post(path, json={"email": STAFF.upper()}, headers=ORIGIN)
+
+        assert resp.status_code == 200, (path, resp.text)
+        body = resp.json()
+        assert body["step"] == "staff", path
+        target = urlsplit(body["redirectTo"])
+        assert f"{target.scheme}://{target.netloc}{target.path}" == STAFF_URL
+        assert parse_qs(target.query) == {"login_hint": [STAFF]}
+        assert TXN_COOKIE not in client.cookies  # no attempt, no session
+        assert COOKIE not in client.cookies
+
+
+def test_gateway_transport_still_default(okta: FakeOkta, monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.signin.mock_gateway import MockGateway
+
+    monkeypatch.delenv("SIGNIN_TRANSPORT", raising=False)
+    assert SigninConfig().transport == "gateway"
+
+    app = create_app()
+    store = InMemorySessionStore()
+    install_session_login(
+        app,
+        default_cookie_name=COOKIE,
+        required=False,
+        settings=_settings(),
+        store=store,
+    )
+    install_signin(
+        app,
+        config=SigninConfig(
+            staff_email_domains=frozenset({"mckesson.example"}), staff_signin_url=STAFF_URL
+        ),
+        gateway=MockGateway(password="Test-only-pass-1", code="135790", lockout_threshold=3),
+    )
+    client = TestClient(app, follow_redirects=False)
+
+    # The okta_js routes are not mounted at all.
+    for path in ("/auth/signin/okta/start", "/auth/signin/okta/complete"):
+        assert client.post(path, json={}, headers=ORIGIN).status_code == 404, path
+    # Staff handoff is the same as ever.
+    staff = client.post("/auth/signin/identify", json={"email": STAFF}, headers=ORIGIN).json()
+    assert staff["step"] == "staff"
+    # The gateway-driven mock flow still signs a customer in.
+    step = client.post("/auth/signin/identify", json={"email": USER}, headers=ORIGIN).json()
+    assert step["step"] == "password"
+    step = client.post(
+        "/auth/signin/password", json={"password": "Test-only-pass-1"}, headers=ORIGIN
+    ).json()
+    assert step["step"] == "code"
+    step = client.post("/auth/signin/code", json={"code": "135790"}, headers=ORIGIN).json()
+    assert step["step"] == "done"
+    assert client.cookies.get(COOKIE)
+    assert client.get("/auth/me").json()["email"] == USER
