@@ -90,9 +90,51 @@ export const IDX_MESSAGE_KEYS = {
   ACTIVATION_TOKEN_INVALID: ["idx.expired.activation.token", "idx.missing.activation.token"],
 } as const satisfies Record<string, readonly string[]>;
 
+/**
+ * A rejected activation token at Okta's /interact. Live run (2026-11-26): a
+ * made-up token makes /interact answer HTTP 400 and auth-js `idx.start`
+ * throws. auth-js 8.0.1 (http/request.js formatError) throws an `OAuthError`
+ * (body with `error` + `error_description`, HTTP answer on `resp`) or else an
+ * `AuthApiError` (HTTP answer on `xhr`). UNCONFIRMED: the real 400 body, and
+ * whether an expired, an already-used and an unknown token all answer 400.
+ * Only the error name and the status are relied on, not the error code.
+ */
+export const IDX_INTERACT_REJECTION = {
+  ERROR_NAMES: ["OAuthError", "AuthApiError"],
+  STATUS: 400,
+} as const;
+
 // ---------------------------------------------------------------------------
 
 const FAILED: SigninStepResponse = { step: "failed" };
+
+/**
+ * True when `err` (or an error it wraps through `cause`) is auth-js's error
+ * for an HTTP 400 answer from Okta. Only meaningful around `idx.start` with an
+ * activation token, whose first request is /interact. A fetch exception
+ * (network, CORS) has no HTTP answer, so it is never a rejection.
+ */
+export function isActivationTokenRejection(err: unknown): boolean {
+  for (let current = err, depth = 0; depth < 4; depth++) {
+    if (typeof current !== "object" || current === null) return false;
+    const candidate = current as {
+      name?: unknown;
+      resp?: { status?: unknown } | null;
+      xhr?: { status?: unknown } | null;
+      cause?: unknown;
+    };
+    const status = candidate.resp?.status ?? candidate.xhr?.status;
+    if (
+      typeof candidate.name === "string" &&
+      includes(IDX_INTERACT_REJECTION.ERROR_NAMES, candidate.name) &&
+      status === IDX_INTERACT_REJECTION.STATUS
+    ) {
+      return true;
+    }
+    current = candidate.cause;
+  }
+  return false;
+}
 
 export function mapIdxTransaction(tx: IdxTransaction): SigninStepResponse {
   const errorKeys = errorMessageKeys(tx.messages);

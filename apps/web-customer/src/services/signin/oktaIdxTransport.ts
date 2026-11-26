@@ -38,6 +38,7 @@ import {
   currentRemediation,
   emailCodeRemediation,
   enrollingAuthenticatorKey,
+  isActivationTokenRejection,
   mapActivationTransaction,
   mapIdxTransaction,
   offeredAuthenticatorKeys,
@@ -138,13 +139,13 @@ export const idxState = (): Promise<SigninStepResponse> =>
   guarded(async () => {
     const client = getOktaAuthClient();
     if (!client.idx.canProceed()) return { step: "email" };
-    const tx = await readSaved(client);
     // A transaction started from an invitation link (auth-js keeps the token
-    // in its own transaction meta) is read as an activation.
-    if (client.idx.getSavedTransactionMeta()?.activationToken) {
-      return settleActivation(client, tx);
-    }
-    return settle(client, tx);
+    // in its own transaction meta) is read as an activation. Checked before
+    // the read: auth-js clears the saved meta itself after a terminal success
+    // or a cancel.
+    const isActivation = !!client.idx.getSavedTransactionMeta()?.activationToken;
+    const tx = await readSaved(client);
+    return isActivation ? settleActivation(client, tx) : settle(client, tx);
   });
 
 export const idxIdentify = (email: string): Promise<SigninStepResponse> =>
@@ -355,7 +356,11 @@ async function settleActivation(client: OktaAuth, tx: IdxTransaction): Promise<S
       continue;
     }
     const result = mapActivationTransaction(tx);
-    if (result.step === "invitation_expired" || result.step === "existing_account") {
+    if (
+      result.step === "invitation_expired" ||
+      result.step === "existing_account" ||
+      result.step === "verification_locked"
+    ) {
       // Not resumed as an activation: a new link, or sign in from /login.
       client.idx.clearTransactionMeta();
       resetActivationChoice();
@@ -380,8 +385,20 @@ export const idxActivationStart = (token: string): Promise<SigninStepResponse> =
     const client = getOktaAuthClient();
     // A transaction saved for an earlier link or another user must not be reused.
     client.idx.clearTransactionMeta();
-    // The token goes to auth-js only (its /interact call); it is not kept here.
-    const tx = await client.idx.start({ activationToken: token, state: start.state, ...NO_TOKENS });
+    // The token goes to auth-js only (its /interact call); this module does
+    // not keep it. auth-js itself keeps it in its saved transaction meta (in
+    // sessionStorage) until the flow ends or is cancelled.
+    let tx: IdxTransaction;
+    try {
+      tx = await client.idx.start({ activationToken: token, state: start.state, ...NO_TOKENS });
+    } catch (err) {
+      // Okta's /interact refused the token (HTTP 400): the used/expired link
+      // screen. Any other error (network, CORS, 5xx, 429) stays failed.
+      if (!isActivationTokenRejection(err)) throw err;
+      client.idx.clearTransactionMeta();
+      resetActivationChoice();
+      return { step: "invitation_expired" };
+    }
     return settleActivation(client, tx);
   });
 
@@ -401,6 +418,12 @@ export const idxActivationVerify = (code: string): Promise<SigninStepResponse> =
 export const idxActivationResend = (): Promise<SigninStepResponse> =>
   guarded(async () => {
     const client = getOktaAuthClient();
+    if (!client.idx.canProceed()) return failed();
+    const tx = await readSaved(client);
+    // Not on an email code step: show where the attempt really is, send nothing.
+    if (!emailCodeRemediation(tx) || String(tx.status) !== IDX_STATUS.PENDING) {
+      return settleActivation(client, tx);
+    }
     return settleActivation(client, await proceed(client, { resend: true }));
   });
 

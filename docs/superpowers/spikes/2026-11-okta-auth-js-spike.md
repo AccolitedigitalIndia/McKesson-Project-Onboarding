@@ -30,6 +30,7 @@ Partial run against the dev org with a customer test user. S1-S3 are NOT yet pas
 - (c) After the password, Okta's first remediation is `authenticator-verification-data` (confirm the email method; `methodType` option `email`, `relatesTo` the current enrollment) and the second is `select-authenticator-authenticate` (offering only Email). The email enrollment (`key: okta_email`, `type: email`, masked `profile.email`, a `resend` action) is in `currentAuthenticatorEnrollment`. The web adapter now answers `authenticator-verification-data` with `methodType: email` automatically.
 - (d) The guessed message keys in `IDX_MESSAGE_KEYS` (`apps/web-customer/src/services/signin/idxStepMapper.ts`) are still unconfirmed.
 - (e) The rest of S1 (the emailed code, the interaction code, the BFF `/auth/signin/okta/complete`) has not been observed yet.
+- (f) Activation link run (2026-11-26): opening the invitation link with a real, unused token reached the choose password/passkey screen; no emailed code was asked before the method choice. A made-up token makes Okta's /interact answer 400 (auth-js throws).
 
 ## Decision gate
 

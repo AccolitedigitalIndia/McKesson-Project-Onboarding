@@ -1,4 +1,4 @@
-import type { IdxTransaction } from "@okta/okta-auth-js";
+import { AuthApiError, OAuthError, type IdxTransaction } from "@okta/okta-auth-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { IDX_AUTHENTICATOR, IDX_MESSAGE_KEYS, IDX_METHOD, IDX_REMEDIATION } from "./idxStepMapper";
 
@@ -942,7 +942,9 @@ describe("oktaIdxTransport activation", () => {
     expect(client.token.getWithoutPrompt).not.toHaveBeenCalled();
     expect(client.tokenManager.setTokens).not.toHaveBeenCalled();
     expect(client.tokenManager.add).not.toHaveBeenCalled();
-    // The token is not kept by this module (auth-js keeps its own meta).
+    // Our code does not write the token to web storage. (auth-js, faked here,
+    // does keep it in its own saved transaction meta in sessionStorage until
+    // the flow ends or is cancelled; this test cannot and does not cover that.)
     for (const store of [sessionStorage, localStorage]) {
       for (let i = 0; i < store.length; i++) {
         expect(store.getItem(store.key(i)!)).not.toContain(ACTIVATION_TOKEN);
@@ -1148,7 +1150,9 @@ describe("oktaIdxTransport activation", () => {
     });
 
     // Resend: same screen.
-    client.idx.proceed.mockResolvedValueOnce(enrollEmailTx());
+    client.idx.proceed
+      .mockResolvedValueOnce(enrollEmailTx()) // read: on the email enrolment
+      .mockResolvedValueOnce(enrollEmailTx());
     await expect(idxActivationResend()).resolves.toMatchObject({ step: "verify_email" });
     expect(proceedCalls().at(-1)).toEqual({ resend: true, exchangeCodeForTokens: false });
 
@@ -1206,5 +1210,110 @@ describe("oktaIdxTransport activation", () => {
     client.idx.getSavedTransactionMeta.mockReturnValue({ state: STATE });
     client.idx.proceed.mockResolvedValueOnce(enrollPasswordTx());
     await expect(idxState()).resolves.toEqual({ step: "failed" });
+  });
+
+  it("activation_is_detected_before_the_saved_transaction_is_read", async () => {
+    // auth-js may clear its saved meta while reading (terminal success or
+    // cancel): the activation check uses the meta as it was before the read.
+    client.idx.getSavedTransactionMeta.mockReturnValue(ACTIVATION_META);
+    client.idx.proceed.mockImplementationOnce(() => {
+      // The read itself drops the saved meta.
+      client.idx.getSavedTransactionMeta.mockReturnValue(undefined);
+      return Promise.resolve(chooseTx());
+    });
+
+    await expect(idxState()).resolves.toEqual({ step: "choose_method" });
+  });
+
+  it("locked_while_pending_clears_saved_transaction", async () => {
+    client.idx.clearTransactionMeta.mockClear();
+    client.idx.proceed
+      .mockResolvedValueOnce(enrollEmailTx()) // read: on the email enrolment
+      .mockResolvedValueOnce(enrollEmailTx([errorOf(IDX_MESSAGE_KEYS.LOCKED[0])]));
+
+    await expect(idxActivationVerify("000000")).resolves.toEqual({ step: "verification_locked" });
+    expect(client.idx.clearTransactionMeta).toHaveBeenCalled();
+  });
+
+  it("resend_only_on_an_email_code_step", async () => {
+    // No saved transaction: failed, nothing sent.
+    client.idx.canProceed.mockReturnValue(false);
+    await expect(idxActivationResend()).resolves.toEqual({ step: "failed" });
+    expect(client.idx.proceed).not.toHaveBeenCalled();
+
+    // Not on an email code step: the current step, no resend.
+    client.idx.canProceed.mockReturnValue(true);
+    client.idx.proceed.mockResolvedValueOnce(chooseTx());
+    await expect(idxActivationResend()).resolves.toEqual({ step: "choose_method" });
+    expect(proceedCalls()).toEqual([expect.objectContaining({ autoRemediate: false })]);
+  });
+
+  // Okta's /interact answers 400 for a made-up token (live run); auth-js
+  // turns that into a thrown OAuthError (OAuth-shaped body) or AuthApiError
+  // (any other body), with the HTTP answer on `resp` / `xhr`.
+  const interact400 = () =>
+    new OAuthError("invalid_request", "synthetic description", {
+      status: 400,
+      responseText: "{}",
+    } as never);
+
+  it("invalid_activation_token_400_maps_to_invitation_expired", async () => {
+    // Earlier passkey failure in this tab, then a bad link: the memory resets.
+    startActivationMocks(chooseTx());
+    await idxActivationStart(ACTIVATION_TOKEN);
+    client.idx.proceed.mockResolvedValueOnce(chooseTx());
+    await idxActivationBack(true);
+
+    const rejections: unknown[] = [
+      interact400(),
+      new AuthApiError({ errorSummary: "synthetic" }, { status: 400, responseText: "{}" } as never),
+      // Wrapped by something on the way.
+      new Error("wrapped", { cause: interact400() }),
+    ];
+    for (const rejection of rejections) {
+      fetchMock.mockResolvedValueOnce(json({ step: "idx", state: ACTIVATION_STATE }));
+      client.idx.start.mockRejectedValueOnce(rejection);
+      await expect(idxActivationStart(ACTIVATION_TOKEN)).resolves.toEqual({
+        step: "invitation_expired",
+      });
+    }
+    client.idx.proceed.mockResolvedValueOnce(chooseTx());
+    await expect(idxActivationBack(false)).resolves.toEqual({ step: "choose_method" });
+  });
+
+  it("network_error_on_activation_start_still_maps_to_failed", async () => {
+    const rejections: unknown[] = [
+      new TypeError("Failed to fetch"),
+      // What auth-js makes of a fetch exception (no HTTP answer).
+      new AuthApiError({ errorSummary: "Failed to fetch" }),
+    ];
+    for (const rejection of rejections) {
+      fetchMock.mockResolvedValueOnce(json({ step: "idx", state: ACTIVATION_STATE }));
+      client.idx.start.mockRejectedValueOnce(rejection);
+      await expect(idxActivationStart(ACTIVATION_TOKEN)).resolves.toEqual({ step: "failed" });
+    }
+  });
+
+  it("server_error_on_activation_start_still_maps_to_failed", async () => {
+    const rejections: unknown[] = [
+      new AuthApiError({ errorSummary: "Unknown error" }, { status: 500 } as never),
+      new OAuthError("server_error", "synthetic", { status: 503 } as never),
+      new OAuthError("too_many_requests", "synthetic", { status: 429 } as never),
+      new AuthApiError({ errorSummary: "x" }, { status: 401 } as never),
+    ];
+    for (const rejection of rejections) {
+      fetchMock.mockResolvedValueOnce(json({ step: "idx", state: ACTIVATION_STATE }));
+      client.idx.start.mockRejectedValueOnce(rejection);
+      await expect(idxActivationStart(ACTIVATION_TOKEN)).resolves.toEqual({ step: "failed" });
+    }
+  });
+
+  it("bff_403_on_activation_start_still_maps_to_failed", async () => {
+    fetchMock.mockResolvedValueOnce(json({ detail: "forbidden" }, 403));
+    await expect(idxActivationStart(ACTIVATION_TOKEN)).resolves.toEqual({ step: "failed" });
+    // A 400 from our own BFF is not a rejected token either.
+    fetchMock.mockResolvedValueOnce(json({ detail: "bad" }, 400));
+    await expect(idxActivationStart(ACTIVATION_TOKEN)).resolves.toEqual({ step: "failed" });
+    expect(client.idx.start).not.toHaveBeenCalled();
   });
 });
