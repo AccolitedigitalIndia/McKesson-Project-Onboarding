@@ -134,7 +134,6 @@ function currentAuthenticator(tx: IdxTransaction): IdxAuthenticator | undefined 
   );
 }
 
-/** Authenticator keys offered by a select-authenticator remediation. */
 export type VerificationData = { authenticatorKey: string | undefined; methodTypes: string[] };
 
 /**
@@ -159,6 +158,7 @@ export function verificationData(tx: IdxTransaction): VerificationData | undefin
   return { authenticatorKey: authenticator?.key, methodTypes };
 }
 
+/** Authenticator keys offered by a select-authenticator remediation. */
 export function offeredAuthenticatorKeys(tx: IdxTransaction): string[] {
   const remediation = tx.neededToProceed?.find(
     ({ name }) => name === IDX_REMEDIATION.SELECT_AUTHENTICATOR,

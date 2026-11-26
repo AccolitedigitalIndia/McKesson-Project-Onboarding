@@ -136,6 +136,8 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.clearAllMocks();
+  // Drop persistent or unused queued proceed results so they cannot leak.
+  client.idx.proceed.mockReset();
   fetchMock.mockReset();
   vi.unstubAllGlobals();
   sessionStorage.clear();
@@ -340,11 +342,37 @@ describe("oktaIdxTransport", () => {
   });
 
   it("verification_data_loop_is_bounded", async () => {
-    // A policy that keeps asking to confirm the method never loops forever.
+    // A policy that keeps asking to confirm the method never loops forever:
+    // the user's own call plus exactly 3 automatic answers, then failed.
     client.idx.proceed.mockResolvedValue(verificationDataTx());
     await expect(idxPassword("pw")).resolves.toEqual({ step: "failed" });
-    expect(client.idx.proceed.mock.calls.length).toBeLessThanOrEqual(4);
+    expect(client.idx.proceed).toHaveBeenCalledTimes(4);
+    const steps = (client.idx.proceed.mock.calls as [{ step?: string }][]).map(([o]) => o.step);
+    expect(steps).toEqual([
+      IDX_REMEDIATION.CHALLENGE_AUTHENTICATOR,
+      IDX_REMEDIATION.VERIFICATION_DATA,
+      IDX_REMEDIATION.VERIFICATION_DATA,
+      IDX_REMEDIATION.VERIFICATION_DATA,
+    ]);
+
+    // The bound is shared: alternating "confirm the method" and "choose an
+    // authenticator" still stops after 3 automatic answers in total.
     client.idx.proceed.mockReset();
+    client.idx.proceed
+      .mockResolvedValueOnce(verificationDataTx()) // the password answer
+      .mockResolvedValueOnce(selectEmailTx())
+      .mockResolvedValueOnce(verificationDataTx())
+      .mockResolvedValueOnce(selectEmailTx())
+      .mockResolvedValueOnce(codeTx()); // must never be reached
+    await expect(idxPassword("pw")).resolves.toEqual({ step: "failed" });
+    expect(client.idx.proceed).toHaveBeenCalledTimes(4);
+    const mixed = (client.idx.proceed.mock.calls as [{ step?: string }][]).map(([o]) => o.step);
+    expect(mixed).toEqual([
+      IDX_REMEDIATION.CHALLENGE_AUTHENTICATOR,
+      IDX_REMEDIATION.VERIFICATION_DATA,
+      IDX_REMEDIATION.SELECT_AUTHENTICATOR,
+      IDX_REMEDIATION.VERIFICATION_DATA,
+    ]);
   });
 
   it("cancel_clears_saved_transaction", async () => {

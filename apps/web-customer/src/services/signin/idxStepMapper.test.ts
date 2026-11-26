@@ -3,8 +3,10 @@ import { describe, expect, it } from "vitest";
 import {
   IDX_AUTHENTICATOR,
   IDX_MESSAGE_KEYS,
+  IDX_METHOD,
   IDX_REMEDIATION,
   mapIdxTransaction,
+  verificationData,
 } from "./idxStepMapper";
 
 // Fixtures follow the auth-js 8.x step-mode transaction shape: `status`,
@@ -173,5 +175,56 @@ describe("mapIdxTransaction", () => {
     expect(mapIdxTransaction(tx({ status: "SOMETHING_NEW", step: "identify" }))).toEqual({
       step: "failed",
     });
+  });
+});
+
+describe("verificationData", () => {
+  const email = { id: "eae-synthetic-1", key: IDX_AUTHENTICATOR.EMAIL, type: "email" };
+  const form = (options: { label: string; value: unknown }[]) => [
+    {
+      name: "authenticator",
+      form: {
+        value: [
+          { name: "id", value: email.id },
+          { name: "methodType", type: "string", options },
+        ],
+      },
+    },
+  ];
+
+  it("falls back to the current enrollment when the remediation has no relatesTo", () => {
+    const result = verificationData({
+      neededToProceed: [
+        {
+          name: IDX_REMEDIATION.VERIFICATION_DATA,
+          value: form([{ label: "Email", value: IDX_METHOD.EMAIL }]),
+        },
+      ],
+      context: { currentAuthenticatorEnrollment: { type: "object", value: email } },
+    } as unknown as IdxTransaction);
+    expect(result).toEqual({
+      authenticatorKey: IDX_AUTHENTICATOR.EMAIL,
+      methodTypes: [IDX_METHOD.EMAIL],
+    });
+  });
+
+  it("ignores methodType options whose value is not a string", () => {
+    const result = verificationData({
+      neededToProceed: [
+        {
+          name: IDX_REMEDIATION.VERIFICATION_DATA,
+          relatesTo: { type: "object", value: email },
+          value: form([{ label: "Email", value: { form: { value: [{ name: "email" }] } } }]),
+        },
+      ],
+    } as unknown as IdxTransaction);
+    expect(result).toEqual({ authenticatorKey: IDX_AUTHENTICATOR.EMAIL, methodTypes: [] });
+    expect(result?.methodTypes).not.toContain(IDX_METHOD.EMAIL);
+  });
+
+  it("is undefined when there is no verification-data remediation", () => {
+    expect(
+      verificationData({ neededToProceed: [{ name: "identify" }] } as unknown as IdxTransaction),
+    ).toBeUndefined();
   });
 });
