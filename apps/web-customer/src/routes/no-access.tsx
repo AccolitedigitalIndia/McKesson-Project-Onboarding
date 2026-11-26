@@ -1,12 +1,12 @@
 import { createRoute, useNavigate } from "@tanstack/react-router";
-import { AppCard, AppPageShell } from "../components/app/AppPageShell";
+import { SignedInStatusPage } from "../components/app/SignedInStatusPage";
 import { NO_ACCESS_SCREEN } from "../content/signinCopy";
 import { useCurrentUser } from "../hooks/useCurrentUser";
 import { authProvider } from "../lib/auth";
 import { ME_QUERY_KEY } from "../lib/me";
 import { queryClient } from "../lib/queryClient";
 import { Route as rootRoute } from "./__root";
-import { Button } from "@lasso/ui";
+import { Button, TextButton } from "@lasso/ui";
 
 export const Route = createRoute({
   getParentRoute: () => rootRoute,
@@ -15,7 +15,7 @@ export const Route = createRoute({
 });
 
 // Signed in with Okta, but the account is not linked to a customer yet.
-// Same shell and card as the other signed-in screens (0.5, 3.13).
+// The signed-in message page (StatusPage, Figma 2533:3995).
 function NoAccessPage() {
   const { user } = useCurrentUser();
   const navigate = useNavigate();
@@ -27,19 +27,16 @@ function NoAccessPage() {
   }
 
   return (
-    <AppPageShell>
-      <AppCard>
-        <h1 className="text-2xl font-medium leading-8">{NO_ACCESS_SCREEN.title}</h1>
-        <p className="text-slate-80 text-sm leading-6">{NO_ACCESS_SCREEN.body(user?.email)}</p>
-        <div className="flex w-full flex-col gap-3">
-          <Button fullWidth onClick={retry}>
-            {NO_ACCESS_SCREEN.checkAgain}
-          </Button>
-          <Button fullWidth variant="secondary" onClick={() => void authProvider.signOut()}>
-            {NO_ACCESS_SCREEN.signOut}
-          </Button>
-        </div>
-      </AppCard>
-    </AppPageShell>
+    <SignedInStatusPage
+      title={NO_ACCESS_SCREEN.title}
+      description={NO_ACCESS_SCREEN.body(user?.email)}
+    >
+      <Button fullWidth onClick={retry}>
+        {NO_ACCESS_SCREEN.checkAgain}
+      </Button>
+      <TextButton chevron="right" onClick={() => void authProvider.signOut()}>
+        {NO_ACCESS_SCREEN.signOut}
+      </TextButton>
+    </SignedInStatusPage>
   );
 }

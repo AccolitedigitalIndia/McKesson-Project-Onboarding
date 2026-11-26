@@ -250,7 +250,7 @@ def build_auth_router(login_event: str = "login") -> APIRouter:
 
     @auth_router.post("/session/extend", dependencies=[Depends(require_same_origin)])
     async def extend_session(session: CurrentSession, settings: SettingsDep) -> dict[str, int]:
-        """'Stay signed in': counts as activity, so the idle timer restarts."""
+        """'Stay logged in': counts as activity, so the idle timer restarts."""
         return session_status(session, settings)
 
     @auth_router.get("/me")

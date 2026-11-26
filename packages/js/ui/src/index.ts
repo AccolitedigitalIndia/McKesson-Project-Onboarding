@@ -24,14 +24,53 @@ export {
   type TextFieldProps,
 } from "./TextField";
 export { CodeInput } from "./CodeInput";
-export { Alert, Divider, StatusMessage } from "./Feedback";
+export { Alert, Divider, StatusMessage, type AlertType } from "./Feedback";
+export { Modal, type ModalProps } from "./Modal";
+export { RequirementList, type Requirement, type RequirementListProps } from "./RequirementList";
+export {
+  AppHeader,
+  type AccountMenuItem,
+  type AccountSummary,
+  type AppHeaderProps,
+  type HeaderNotifications,
+} from "./AppHeader";
+export { StatusPage, type StatusPageProps } from "./StatusPage";
+export {
+  RadioCard,
+  RadioCardGroup,
+  type RadioCardGroupProps,
+  type RadioCardProps,
+} from "./RadioCard";
 export { Heading, Intro } from "./Typography";
 export { ProgressRing, WorkspaceLoading } from "./ProgressRing";
 export {
+  LegalEmbed,
+  LegalPage,
+  LegalSection,
+  type LegalEmbedProps,
+  type LegalPageProps,
+  type LegalSectionProps,
+} from "./LegalPage";
+export {
   LegalText,
   UnauthFooter,
+  UnauthHeader,
   UnauthLayout,
   type FooterLink,
   type UnauthLayoutProps,
 } from "./UnauthLayout";
-export { CapsulesIcon, CircleExclamationIcon, EyeIcon, EyeSlashIcon } from "./icons";
+export {
+  ArrowBackIosNewIcon,
+  ArrowForwardIosIcon,
+  CheckIcon,
+  ErrorIcon,
+  InfoIcon,
+  LockIcon,
+  NotificationsIcon,
+  PillIcon,
+  VerifiedIcon,
+  VisibilityIcon,
+  VisibilityOffIcon,
+  WarningIcon,
+  type IconProps,
+} from "./icons";

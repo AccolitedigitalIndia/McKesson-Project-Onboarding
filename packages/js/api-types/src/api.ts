@@ -46,8 +46,8 @@ export const API_PATHS = {
   signinResendInvitation: "/auth/signin/resend-invitation",
   // Invitation and activation (2.x)
   activationStart: "/auth/activation/start",
-  activationVerify: "/auth/activation/verify",
-  activationResend: "/auth/activation/verify/resend",
+  // The invitation's login screen: Continue sends the email code (2.2).
+  activationContinue: "/auth/activation/continue",
   activationMethod: "/auth/activation/method",
   activationBack: "/auth/activation/back",
   activationPasskey: "/auth/activation/passkey",
@@ -63,6 +63,8 @@ export const API_PATHS = {
   recoveryPassword: "/auth/recovery/password",
   // Shared sign-in page: which login (staff or customer) does this email use?
   authRoute: "/auth/route",
+  // Legal documents (terms, privacy) shown in the portal; public, no sign-in.
+  legalDocument: "/legal/:slug",
 } as const;
 
 export type ApiPath = (typeof API_PATHS)[keyof typeof API_PATHS];

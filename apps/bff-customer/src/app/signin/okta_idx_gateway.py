@@ -57,13 +57,17 @@ Phase 3 (activation, passkeys, recovery), same IDX conversation style:
   start_activation(token)
     POST {org}/idp/idx/introspect with the activation token from the invitation
     link (or /v1/interact with activation_token). Expired or used tokens come
-    back as an error -> EXPIRED/INVALID. Then enroll the Email authenticator
-    to verify the address (verify_activation_email).
+    back as an error -> EXPIRED/INVALID. Nothing is enrolled yet.
 
   passkey_registration_options / register_passkey
     "select-authenticator-enroll" with key "webauthn"; Okta returns
     activationData (the PublicKeyCredentialCreationOptions). Post the
     attestation (clientData, attestation) to challenge/answer.
+    The app asks for the emailed code (2.9) after the passkey or password,
+    and expects nothing saved before it checks out. Okta's IDX enrolls each
+    authenticator as it is answered, so the flow there must enroll the Email
+    authenticator (and verify its code) before the passkey or password is
+    committed, or keep the user pending until it is. See OKTA-CR-003.
 
   set_initial_password / verify_mfa_enrollment
     Enroll the Password authenticator (credentials.passcode), then the Email
@@ -148,9 +152,6 @@ class OktaIdxGateway:
         # POST /api/v1/users/{id}/lifecycle/deactivate then reactivate on the
         # next "Request a new invitation"). Server side only.
         raise OktaIdxNotImplementedError("revoke_invitation")
-
-    async def verify_activation_email(self, state: dict[str, Any], code: str) -> OtpResult:
-        raise OktaIdxNotImplementedError("verify_activation_email")
 
     async def passkey_registration_options(self, state: dict[str, Any]) -> PasskeyOptions:
         raise OktaIdxNotImplementedError("passkey_registration_options")

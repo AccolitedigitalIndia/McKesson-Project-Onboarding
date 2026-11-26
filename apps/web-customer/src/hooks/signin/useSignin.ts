@@ -92,8 +92,8 @@ export function useGoToStep() {
         await routerNavigate({ replace, to: "/login/not-activated" });
         return true;
       // Invitation and activation
-      case "verify_email":
-        await routerNavigate({ replace, to: "/activate/verify" });
+      case "activation_signin":
+        await routerNavigate({ replace, to: "/activate/login" });
         return true;
       case "choose_method":
         await routerNavigate({ replace, to: "/activate/method" });

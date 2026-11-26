@@ -27,11 +27,11 @@ class Step(StrEnum):
     PASSKEY = "passkey"  # email accepted, signing in with a passkey (3.3)
     NOT_ACTIVATED = "not_activated"  # 3.16: can only ask for a new invitation
     # Invitation and activation
-    VERIFY_EMAIL = "verify_email"  # 2.2: waiting for the email code
+    ACTIVATION_SIGNIN = "activation_signin"  # link checked; the Log In screen
     CHOOSE_METHOD = "choose_method"  # 2.6
     CREATE_PASSKEY = "create_passkey"  # 2.7
     CREATE_PASSWORD = "create_password"  # 2.8
-    ENROLL_MFA = "enroll_mfa"  # 2.9
+    ENROLL_MFA = "enroll_mfa"  # 2.9: the one emailed code, after the sign-in is created
     VERIFICATION_LOCKED = "verification_locked"  # 2.4: can only ask for a new invitation
     # Recovery
     RESET_SENT = "reset_sent"  # 3.7: can resend the link
@@ -53,6 +53,8 @@ class SigninTransaction:
     customer_name: str = ""
     # 2.10: a passkey could not be created here; the method choice says so.
     passkey_failed: bool = False
+    # Activation: the method chosen on 2.6 ("passkey" or "password").
+    method: str = ""
 
 
 def _hash(value: str) -> str:

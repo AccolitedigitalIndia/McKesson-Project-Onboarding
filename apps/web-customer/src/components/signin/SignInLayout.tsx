@@ -1,35 +1,29 @@
 import type { ReactNode } from "react";
-import { LegalText, TextAnchor, UnauthFooter, UnauthLayout } from "@lasso/ui";
+import { LegalText, UnauthFooter, UnauthLayout } from "@lasso/ui";
 import { BRAND, LEGAL } from "../../content/signinCopy";
-import { LEGAL_LINKS, SIGNIN_LINKS } from "../../lib/signinLinks";
+import { legalLink, SIGNIN_LINKS } from "../../lib/signinLinks";
+import { LegalLink } from "../legal/LegalLink";
 
 // The app's copy, links and images wired into @lasso/ui's unauthenticated
 // layout (Figma "CR - UI Sign In - Create Account", 1:2059 and siblings).
+// Every page before sign-in uses it, so they all share one footer.
 
 interface SignInLayoutProps {
   children: ReactNode;
   // Legal line at the bottom of the card.
   showLegalLine?: boolean;
-  // "notice": the sign-in screen's footer (Do Not Sell notice, then the
-  // copyright with Contact Us). "links": the other screens' footer.
-  footer?: "notice" | "links";
   // Soft glow behind the card (most screens; the sign-in design has none).
   glow?: boolean;
 }
 
-export function SignInLayout({
-  children,
-  showLegalLine = false,
-  footer = "links",
-  glow = true,
-}: SignInLayoutProps) {
+export function SignInLayout({ children, showLegalLine = false, glow = true }: SignInLayoutProps) {
   return (
     <UnauthLayout
       logo={{ src: "/mckesson-logo.svg", alt: "McKesson" }}
       photoSrc="/images/signin-photo.jpg"
       glowSrc={glow ? "/images/signin-glow.svg" : undefined}
       cardFooter={showLegalLine ? <LegalLine /> : undefined}
-      footer={footer === "notice" ? <NoticeFooter /> : <LinksFooter />}
+      footer={<SignInFooter />}
     >
       {children}
     </UnauthLayout>
@@ -41,44 +35,30 @@ export function LegalLine() {
   return (
     <LegalText>
       {LEGAL.agreePrefix}
-      <TextAnchor variant="inline" href={LEGAL_LINKS.termsOfUse}>
+      <LegalLink variant="inline" slug="terms-of-use">
         {LEGAL.termsOfUse}
-      </TextAnchor>
+      </LegalLink>
       {LEGAL.agreeMiddle}
-      <TextAnchor variant="inline" href={LEGAL_LINKS.privacyNotice}>
+      <LegalLink variant="inline" slug="privacy-notice">
         {LEGAL.privacyNotice}
-      </TextAnchor>
+      </LegalLink>
       {LEGAL.agreeSuffix}
     </LegalText>
   );
 }
 
-function NoticeFooter() {
-  return (
-    <UnauthFooter
-      copyright={BRAND.copyright}
-      notice={
-        <>
-          {LEGAL.doNotSellPrefix}
-          <TextAnchor variant="inline" href={LEGAL_LINKS.doNotSell}>
-            {LEGAL.doNotSell}
-          </TextAnchor>
-          {LEGAL.doNotSellSuffix}
-        </>
-      }
-      links={[{ href: SIGNIN_LINKS.contactMcKesson, label: LEGAL.contactUs }]}
-    />
-  );
-}
-
-function LinksFooter() {
+// The footer of every unauthenticated page: copyright, then Do Not Sell My
+// Information, Privacy Notice and Terms of Use (the portal's own legal pages,
+// except any still on McKesson's site; see legalLink) and Contact Us
+// (McKesson's contact page, in a new tab).
+export function SignInFooter() {
   return (
     <UnauthFooter
       copyright={BRAND.copyright}
       links={[
-        { href: LEGAL_LINKS.doNotSell, label: LEGAL.doNotSell },
-        { href: LEGAL_LINKS.privacyNotice, label: LEGAL.privacyNotice },
-        { href: LEGAL_LINKS.termsOfUse, label: LEGAL.termsOfUse },
+        { ...legalLink("do-not-sell"), label: LEGAL.doNotSell },
+        { ...legalLink("privacy-notice"), label: LEGAL.privacyNotice },
+        { ...legalLink("terms-of-use"), label: LEGAL.termsOfUse },
         { href: SIGNIN_LINKS.contactMcKesson, label: LEGAL.contactUs },
       ]}
     />

@@ -15,7 +15,7 @@ export const SigninStepEnum = z.enum([
   "failed",
   "done",
   "invitation_sent",
-  "verify_email",
+  "activation_signin",
   "choose_method",
   "create_passkey",
   "create_password",
@@ -59,6 +59,8 @@ export type SigninCodeRequest = z.infer<typeof SigninCodeRequestSchema>;
 export const SigninStepResponseSchema = z.object({
   step: SigninStepEnum,
   maskedEmail: z.string().nullish(),
+  // The full email, only with activation_signin (the invitation's login screen).
+  email: z.string().nullish(),
   error: SigninErrorEnum.nullish(),
   attempt: z.number().int().nullish(),
   maxAttempts: z.number().int().nullish(),

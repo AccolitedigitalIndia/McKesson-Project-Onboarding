@@ -336,12 +336,6 @@ class MockGateway:
         if user is not None and user.pending:
             user.invite_token = ""  # the link no longer works
 
-    async def verify_activation_email(self, state: dict[str, Any], code: str) -> OtpResult:
-        user = self._user(state)
-        if user is None or not user.pending or not _equal(code, self._code):
-            return OtpResult(OtpStatus.INVALID, state=state)
-        return OtpResult(OtpStatus.OK, state={**state, "email_verified": True})
-
     async def passkey_registration_options(self, state: dict[str, Any]) -> PasskeyOptions:
         user = self._user(state)
         challenge = _b64url(secrets.token_bytes(32))
@@ -381,39 +375,47 @@ class MockGateway:
         if (
             user is None
             or not user.pending
-            or not state.get("email_verified")
             or not challenge
             or not cred_id
             or not self._check_client_data(credential, challenge, "webauthn.create")
         ):
             return OtpResult(OtpStatus.INVALID, state=state)
-        user.passkeys.add(cred_id)
-        user.pending = False
-        user.invite_token = ""
-        return OtpResult(OtpStatus.OK, identity=self._identity(user), state=state)
+        # Held until the emailed code checks out (verify_mfa_enrollment).
+        held = {k: v for k, v in state.items() if k not in ("passkey_challenge", "held_password")}
+        return OtpResult(OtpStatus.OK, state={**held, "held_passkey": cred_id})
 
     async def set_initial_password(self, state: dict[str, Any], password: str) -> PasswordSetResult:
         user = self._user(state)
         failed = failed_rules(password)
-        if user is None or not user.pending or not state.get("email_verified"):
+        if user is None or not user.pending:
             return PasswordSetResult(False, failed_rules=["invalid"], state=state)
         if failed:
             return PasswordSetResult(False, failed_rules=failed, state=state)
-        user.password = password
-        return PasswordSetResult(True, state={**state, "password_set": True})
+        # Held until the emailed code checks out (verify_mfa_enrollment). The
+        # state stays on the server, in the attempt; it is never sent out.
+        held = {k: v for k, v in state.items() if k != "held_passkey"}
+        return PasswordSetResult(True, state={**held, "held_password": password})
 
     async def verify_mfa_enrollment(self, state: dict[str, Any], code: str) -> OtpResult:
         user = self._user(state)
+        held_password = state.get("held_password")
+        held_passkey = state.get("held_passkey")
         if (
             user is None
             or not user.pending
-            or not state.get("password_set")
+            or not (held_password or held_passkey)
             or not _equal(code, self._code)
         ):
             return OtpResult(OtpStatus.INVALID, state=state)
+        # The inbox is proven: save what was held and finish activation.
+        if held_password:
+            user.password = str(held_password)
+        if held_passkey:
+            user.passkeys.add(str(held_passkey))
         user.pending = False
         user.invite_token = ""
-        return OtpResult(OtpStatus.OK, identity=self._identity(user), state=state)
+        clean = {k: v for k, v in state.items() if k not in ("held_password", "held_passkey")}
+        return OtpResult(OtpStatus.OK, identity=self._identity(user), state=clean)
 
     # --- recovery --------------------------------------------------------------
 

@@ -1,52 +1,39 @@
 import type { ReactNode } from "react";
 import { APP_SHELL, BRAND, LEGAL } from "../../content/signinCopy";
-import { LEGAL_LINKS, SIGNIN_LINKS } from "../../lib/signinLinks";
-import { TextAnchor } from "@lasso/ui";
+import { SIGNIN_LINKS } from "../../lib/signinLinks";
+import { AppHeader, TextAnchor } from "@lasso/ui";
+import { useSignedInHeader } from "../../hooks/useSignedInHeader";
+import { LegalLink } from "../legal/LegalLink";
 
-// Shell for the screens right after sign-in (wireframes 0.5, 3.13): logo and
-// "OnBoard" on the left, help on the right, legal links in the footer. Visual
-// language from the branded sign-in design (418:1712, 429:1790).
+// Shell for the screens right after sign-in (3.13): the design system's
+// signed-in header (Figma 2535:4111: logo, notifications, the account and its
+// Sign out menu) and
+// legal links in the footer (the portal's /legal pages, or McKesson's site for
+// any not brought in yet; Contact Us opens McKesson's site).
 export function AppPageShell({ children }: { children: ReactNode }) {
+  const header = useSignedInHeader();
   return (
-    <div className="bg-signin-bg text-slate flex min-h-screen flex-col">
-      <header className="border-border-light flex h-[72px] shrink-0 items-center justify-between border-b bg-white px-6 lg:px-12">
-        <div className="flex items-center gap-3">
-          <img
-            src="/mckesson-logo.svg"
-            alt="McKesson"
-            width={150}
-            height={20}
-            className="h-5 w-[150px]"
-          />
-          <span aria-hidden="true" className="bg-border h-5 w-px" />
-          <span className="text-slate-80 text-base font-medium">{APP_SHELL.product}</span>
-        </div>
-        <p className="flex items-center gap-2 text-sm">
-          <span>{APP_SHELL.needHelp}</span>
-          <TextAnchor variant="secondary" underline href={SIGNIN_LINKS.contactMcKesson}>
-            {APP_SHELL.contactMcKesson}
-          </TextAnchor>
-        </p>
-      </header>
+    <div className="bg-(--app-page-bg) text-slate flex min-h-screen flex-col">
+      <AppHeader logo={{ src: "/mckesson-logo.svg", alt: "McKesson" }} {...header} />
       <main className="flex flex-1 items-center justify-center px-4 py-16">{children}</main>
       <footer className="border-border-light flex flex-col gap-2 border-t bg-white px-6 py-5 text-sm md:flex-row md:items-center md:justify-between lg:px-12">
         <p>{BRAND.copyright}</p>
         <nav aria-label="Legal">
           <ul className="flex flex-wrap gap-x-6 gap-y-1">
             <li>
-              <TextAnchor variant="secondary" underline href={LEGAL_LINKS.privacyNotice}>
+              <LegalLink variant="secondary" underline slug="privacy-notice">
                 {LEGAL.privacyNotice}
-              </TextAnchor>
+              </LegalLink>
             </li>
             <li>
-              <TextAnchor variant="secondary" underline href={LEGAL_LINKS.termsOfUse}>
+              <LegalLink variant="secondary" underline slug="terms-of-use">
                 {LEGAL.termsOfUse}
-              </TextAnchor>
+              </LegalLink>
             </li>
             <li>
-              <TextAnchor variant="secondary" underline href={LEGAL_LINKS.doNotSell}>
+              <LegalLink variant="secondary" underline slug="do-not-sell">
                 {LEGAL.doNotSell}
-              </TextAnchor>
+              </LegalLink>
             </li>
             <li>
               <TextAnchor variant="secondary" underline href={SIGNIN_LINKS.contactMcKesson}>

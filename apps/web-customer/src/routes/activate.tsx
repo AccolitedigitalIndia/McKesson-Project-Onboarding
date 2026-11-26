@@ -15,7 +15,6 @@ import {
   PASSWORD_SCREEN,
   RATE_LIMITED,
   VERIFICATION_LOCKED_SCREEN,
-  VERIFY_EMAIL_SCREEN,
   EMAIL_SCREEN,
   LINK_UNAVAILABLE,
 } from "../content/signinCopy";
@@ -34,9 +33,8 @@ import {
   postActivationMfaResend,
   postActivationPasskey,
   postActivationPassword,
-  postActivationResend,
+  postActivationContinue,
   postActivationStart,
-  postActivationVerify,
   postLockedResendInvitation,
   postRequestInvitation,
 } from "../services/signinApi";
@@ -45,18 +43,23 @@ import {
   Alert,
   Button,
   ButtonAnchor,
+  Divider,
   Heading,
   Intro,
   ProgressRing,
+  RadioCard,
+  RadioCardGroup,
   StatusMessage,
   TextAnchor,
   TextButton,
   TextField,
 } from "@lasso/ui";
-import { SignInLayout } from "../components/signin/SignInLayout";
+import { SignInHelp } from "../components/signin/SignInHelp";
+import { LegalLine, SignInLayout } from "../components/signin/SignInLayout";
 
 // ---------------------------------------------------------------------------
-// Entry: /activate?token=... (the invitation email's "Begin onboarding" link)
+// Entry: /activate?token=... (the invitation email's "Begin onboarding" link).
+// The link opens the Log In screen for the invited email (below).
 // ---------------------------------------------------------------------------
 
 export const ActivateRoute = createRoute({
@@ -103,30 +106,76 @@ function ActivateEntry() {
     <SignInLayout>
       <p role="status" className="text-slate flex items-center gap-3 text-sm">
         <ProgressRing size={24} />
-        {VERIFY_EMAIL_SCREEN.submitting}
+        {EMAIL_SCREEN.submitting}
       </p>
     </SignInLayout>
   );
 }
 
 // ---------------------------------------------------------------------------
-// 2.2 / 2.3 Verify your email
+// The invitation's Log In screen: 0.1 with the invited email filled in. Continue
+// goes on to the method choice (2.6); the one emailed code comes after the
+// passkey or password is created (2.9). The email can't be changed here: the
+// invitation is for that address.
 // ---------------------------------------------------------------------------
 
-export const VerifyRoute = createRoute({
+export const ActivationLoginRoute = createRoute({
   getParentRoute: () => rootRoute,
-  path: "/activate/verify",
-  component: () => (
-    <CodeStep
-      step="verify_email"
-      title={VERIFY_EMAIL_SCREEN.title}
-      intro={VERIFY_EMAIL_SCREEN.sentTo}
-      submitLabel={VERIFY_EMAIL_SCREEN.submit}
-      submit={postActivationVerify}
-      resend={postActivationResend}
-    />
-  ),
+  path: "/activate/login",
+  component: ActivationLoginScreen,
 });
+
+function ActivationLoginScreen() {
+  const { ready, email } = useRequireStep("activation_signin");
+  const { run, pending, goToStep } = useStepAction();
+  const [error, setError] = useState<string | null>(null);
+
+  async function onContinue() {
+    setError(null);
+    const outcome = await run(postActivationContinue);
+    if (outcome?.kind === "rate_limited") return setError(RATE_LIMITED);
+    if (outcome?.kind === "result") await goToStep(outcome.result);
+  }
+
+  if (!ready) return <SignInLayout glow={false}>{null}</SignInLayout>;
+
+  return (
+    <SignInLayout glow={false}>
+      <div className="flex flex-col gap-6">
+        <form
+          noValidate
+          onSubmit={(e) => {
+            e.preventDefault();
+            void onContinue();
+          }}
+          className="flex flex-col gap-6"
+        >
+          <Heading>{EMAIL_SCREEN.title}</Heading>
+          <div className="flex flex-col gap-8">
+            <div className="flex flex-col gap-4">
+              <TextField
+                id="email"
+                label={EMAIL_SCREEN.emailLabel}
+                type="email"
+                autoComplete="username"
+                value={email}
+                readOnly
+                aria-describedby={error ? "activation-login-error" : undefined}
+              />
+              {error && <Alert id="activation-login-error">{error}</Alert>}
+            </div>
+            <Button fullWidth type="submit" aria-disabled={pending}>
+              {pending ? EMAIL_SCREEN.submitting : EMAIL_SCREEN.submit}
+            </Button>
+          </div>
+        </form>
+        <Divider />
+        <SignInHelp />
+        <LegalLine />
+      </div>
+    </SignInLayout>
+  );
+}
 
 // ---------------------------------------------------------------------------
 // 2.6 / 2.10 Choose how you'll sign in
@@ -170,39 +219,37 @@ function ChooseMethodScreen() {
       >
         <Heading>{CHOOSE_METHOD_SCREEN.title}</Heading>
         <Intro>{CHOOSE_METHOD_SCREEN.body(customerName)}</Intro>
-        <fieldset className="flex flex-col gap-3">
-          <legend className="text-slate mb-2 text-xs leading-4">
-            {CHOOSE_METHOD_SCREEN.legend}
-          </legend>
-          <MethodOption
+        <RadioCardGroup
+          name="method"
+          legend={CHOOSE_METHOD_SCREEN.legend}
+          value={method}
+          onChange={setChoice}
+        >
+          <RadioCard
             value="passkey"
-            checked={method === "passkey"}
             disabled={passkeyUnavailable}
-            onSelect={() => setChoice("passkey")}
             title={CHOOSE_METHOD_SCREEN.passkey}
-            pill={
+            tag={
               passkeyUnavailable
                 ? CHOOSE_METHOD_SCREEN.notAvailable
                 : CHOOSE_METHOD_SCREEN.recommended
             }
-            body={
+            description={
               passkeyUnavailable
                 ? CHOOSE_METHOD_SCREEN.passkeyBodyShort
                 : CHOOSE_METHOD_SCREEN.passkeyBody
             }
-            extraDescribedBy={passkeyUnavailable ? "passkey-unavailable" : undefined}
+            describedBy={passkeyUnavailable ? "passkey-unavailable" : undefined}
           />
           {passkeyUnavailable && (
             <Alert id="passkey-unavailable">{CHOOSE_METHOD_SCREEN.unavailable}</Alert>
           )}
-          <MethodOption
+          <RadioCard
             value="password"
-            checked={method === "password"}
-            onSelect={() => setChoice("password")}
             title={CHOOSE_METHOD_SCREEN.password}
-            body={CHOOSE_METHOD_SCREEN.passwordBody}
+            description={CHOOSE_METHOD_SCREEN.passwordBody}
           />
-        </fieldset>
+        </RadioCardGroup>
         {error && <Alert>{error}</Alert>}
         <Button fullWidth type="submit" aria-disabled={pending}>
           {passkeyUnavailable
@@ -223,65 +270,6 @@ function ChooseMethodScreen() {
         )}
       </form>
     </SignInLayout>
-  );
-}
-
-// Radio card (branded design 429:1790 "Forms / Radio Box Selection"). The
-// radio's name is the title; the pill and description are its description.
-function MethodOption(props: {
-  value: string;
-  checked: boolean;
-  disabled?: boolean;
-  onSelect: () => void;
-  title: string;
-  pill?: string;
-  body: string;
-  extraDescribedBy?: string;
-}) {
-  const id = `method-${props.value}`;
-  const descId = `${id}-desc`;
-  return (
-    <div
-      className={[
-        "focus-within:ring-primary flex items-start justify-between gap-3 rounded-xl p-4 transition-colors focus-within:ring-2 focus-within:ring-offset-2",
-        props.checked ? "border-primary border-2" : "border-slate-80 border",
-        props.disabled ? "opacity-60" : "bg-white",
-      ].join(" ")}
-    >
-      <div className="flex flex-col gap-1">
-        <div className="flex items-center gap-2">
-          <label
-            htmlFor={id}
-            className={[
-              "text-slate text-sm font-semibold",
-              props.disabled ? "cursor-not-allowed" : "cursor-pointer",
-            ].join(" ")}
-          >
-            {props.title}
-          </label>
-          {props.pill && (
-            <span className="bg-signin-input text-slate rounded-md px-1.5 py-0.5 text-xs font-medium">
-              {props.pill}
-            </span>
-          )}
-        </div>
-        <p id={descId} className="text-slate-80 text-sm leading-6">
-          {props.pill ? `${props.pill}. ` : ""}
-          {props.body}
-        </p>
-      </div>
-      <input
-        id={id}
-        type="radio"
-        name="method"
-        value={props.value}
-        checked={props.checked}
-        disabled={props.disabled}
-        onChange={props.onSelect}
-        aria-describedby={[descId, props.extraDescribedBy].filter(Boolean).join(" ")}
-        className="accent-primary mt-1 size-4 shrink-0 cursor-pointer disabled:cursor-not-allowed"
-      />
-    </div>
   );
 }
 
@@ -428,17 +416,25 @@ function CreatePasswordScreen() {
 export const SecondStepRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/activate/second-step",
-  component: () => (
+  component: EmailCodeScreen,
+});
+
+// 2.9: the one emailed code, after the passkey or password is created. It
+// proves the invited inbox; for a password it also sets up the email second
+// step used at every sign-in, so the wording differs by path.
+function EmailCodeScreen() {
+  const { hasPasskey } = useRequireStep("enroll_mfa");
+  return (
     <CodeStep
       step="enroll_mfa"
-      title={ENROLL_MFA_SCREEN.title}
-      intro={ENROLL_MFA_SCREEN.sentTo}
+      title={hasPasskey ? ENROLL_MFA_SCREEN.passkeyTitle : ENROLL_MFA_SCREEN.title}
+      intro={hasPasskey ? ENROLL_MFA_SCREEN.passkeySentTo : ENROLL_MFA_SCREEN.sentTo}
       submitLabel={ENROLL_MFA_SCREEN.submit}
       submit={postActivationMfa}
       resend={postActivationMfaResend}
     />
-  ),
-});
+  );
+}
 
 export const ReadyRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -634,7 +630,7 @@ function VerificationLockedScreen() {
 
 export const activationRoutes = [
   ActivateRoute,
-  VerifyRoute,
+  ActivationLoginRoute,
   MethodRoute,
   PasskeyRoute,
   PasswordRoute,

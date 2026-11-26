@@ -25,6 +25,10 @@ opentelemetry-exporter-otlp-proto-http = ">=1.27"
 opentelemetry-instrumentation-fastapi = ">=0.48b0"
 opentelemetry-instrumentation-httpx = ">=0.48b0"
 opentelemetry-instrumentation-sqlalchemy = ">=0.48b0"
+# Legal pages (app/legal): fetch the published text, parse it and sanitise it to an allow-list.
+httpx = ">=0.28"
+beautifulsoup4 = ">=4.12"
+nh3 = ">=0.2.17"
 
 [tool.poetry.group.dev.dependencies]
 ruff = ">=0.9"
@@ -32,7 +36,6 @@ mypy = ">=1.14"
 pytest = ">=8.0"
 pytest-asyncio = ">=0.25"
 pytest-cov = ">=7.0"
-httpx = ">=0.28"
 # L1.5 evals conftest auto-loads apps/bff-customer/.env. Available transitively via
 # uvicorn[standard]'s extras, but declared here so the harness doesn't break
 # silently if uvicorn is ever swapped or its [standard] extra dropped.

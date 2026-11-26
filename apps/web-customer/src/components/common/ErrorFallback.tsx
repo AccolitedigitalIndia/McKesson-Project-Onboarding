@@ -27,7 +27,8 @@ const STATUS_MESSAGES: Record<number, string> = {
   422: "The submitted data could not be validated.",
 };
 
-function toUserMessage(error: Error): string {
+// Friendly copy for an error, never the server's text (also used by the root error page).
+export function toUserMessage(error: Error): string {
   if (error instanceof ApiError) {
     if (error.status in STATUS_MESSAGES) return STATUS_MESSAGES[error.status];
     if (error.status >= 500) return "A server error occurred. Please try again.";
