@@ -1,6 +1,6 @@
 import type { IdxTransaction } from "@okta/okta-auth-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { IDX_AUTHENTICATOR, IDX_METHOD, IDX_REMEDIATION } from "./idxStepMapper";
+import { IDX_AUTHENTICATOR, IDX_MESSAGE_KEYS, IDX_METHOD, IDX_REMEDIATION } from "./idxStepMapper";
 
 // auth-js is replaced by a fake client; fetch is stubbed. Nothing reaches Okta
 // or the BFF.
@@ -574,6 +574,18 @@ describe("oktaIdxTransport passkey", () => {
       .mockResolvedValueOnce(challengeOf({ key: IDX_AUTHENTICATOR.WEBAUTHN, id: "aut-x" }));
     await expect(idxPasskeyOptions()).resolves.toEqual({ step: "failed" });
 
+    // The saved transaction already ended (locked): mapped, not a bare failed.
+    client.idx.clearTransactionMeta.mockClear();
+    client.idx.proceed.mockResolvedValueOnce({
+      status: "TERMINAL",
+      neededToProceed: [],
+      messages: [{ message: "x", class: "ERROR", i18n: { key: IDX_MESSAGE_KEYS.LOCKED[0] } }],
+      actions: {},
+    } as unknown as IdxTransaction);
+    await expect(idxPasskeyOptions()).resolves.toEqual({ step: "locked" });
+    expect(client.idx.proceed).toHaveBeenCalledTimes(4);
+    expect(client.idx.clearTransactionMeta).toHaveBeenCalled();
+
     // No saved transaction.
     client.idx.canProceed.mockReturnValue(false);
     await expect(idxPasskeyOptions()).resolves.toEqual({ step: "failed" });
@@ -643,7 +655,7 @@ describe("oktaIdxTransport passkey", () => {
     // Okta answers with the WebAuthn challenge again plus an error.
     client.idx.proceed.mockResolvedValueOnce(
       webauthnChallengeTx([
-        { message: "x", class: "ERROR", i18n: { key: "synthetic.webauthn.error" } },
+        { message: "x", class: "ERROR", i18n: { key: IDX_MESSAGE_KEYS.PASSKEY_REJECTED[0] } },
       ]),
     );
 

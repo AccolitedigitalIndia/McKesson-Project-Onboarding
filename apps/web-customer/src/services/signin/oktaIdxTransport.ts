@@ -15,7 +15,12 @@
  */
 
 import type { SigninStepResponse } from "@lasso/api-types";
-import { OktaAuth, crypto, type IdxTransaction, type ProceedOptions } from "@okta/okta-auth-js";
+import {
+  OktaAuth,
+  crypto as oktaCrypto,
+  type IdxTransaction,
+  type ProceedOptions,
+} from "@okta/okta-auth-js";
 import { getOktaAuthClient } from "../../lib/signin/oktaAuthClient";
 import { postCancelSignin, postOktaComplete, postOktaStart } from "../signinApi";
 import {
@@ -195,6 +200,8 @@ export const idxPasskeyOptions = (): Promise<SigninStepResponse> =>
     const client = getOktaAuthClient();
     if (!client.idx.canProceed()) return failed();
     let tx = await readSaved(client);
+    // Ended (locked, expired): settle clears it and maps.
+    if (String(tx.status) !== IDX_STATUS.PENDING) return settle(client, tx);
     if (challengedAuthenticatorKey(tx) !== IDX_AUTHENTICATOR.WEBAUTHN) {
       if (!offeredAuthenticatorKeys(tx).includes(IDX_AUTHENTICATOR.WEBAUTHN)) return failed();
       tx = await proceed(client, {
@@ -231,9 +238,9 @@ function assertionCredentials(credential: Record<string, unknown>) {
   const values = OktaAuth.webauthn.getAssertion({
     id: typeof credential.id === "string" ? credential.id : "",
     response: {
-      clientDataJSON: crypto.base64UrlToBuffer(clientDataJSON),
-      authenticatorData: crypto.base64UrlToBuffer(authenticatorData),
-      signature: crypto.base64UrlToBuffer(signature),
+      clientDataJSON: oktaCrypto.base64UrlToBuffer(clientDataJSON),
+      authenticatorData: oktaCrypto.base64UrlToBuffer(authenticatorData),
+      signature: oktaCrypto.base64UrlToBuffer(signature),
     },
   } as unknown as PublicKeyCredential);
   // Only the three verification values: the credential id and user handle are

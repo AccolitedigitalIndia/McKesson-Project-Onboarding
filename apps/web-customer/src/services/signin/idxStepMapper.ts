@@ -71,12 +71,12 @@ export const IDX_MESSAGE_KEYS = {
   INVALID_CODE: ["api.authn.error.PASSCODE_INVALID"],
   CODE_EXPIRED: ["api.authn.error.PASSCODE_EXPIRED"],
   LOCKED: ["errors.E0000119"],
+  // A rejected passkey assertion (Okta answers with the WebAuthn challenge
+  // again plus this error). UNCONFIRMED: not in the auth-js SDK; a guess
+  // following Okta's `authfactor.<factor>.error.*` key pattern. Any other
+  // error on the WebAuthn challenge fails closed.
+  PASSKEY_REJECTED: ["authfactor.webauthn.error.invalid_assertion"],
 } as const satisfies Record<string, readonly string[]>;
-
-// A rejected passkey: Okta is assumed to answer with the WebAuthn challenge
-// again plus an ERROR message. Its i18n key is unknown (not seen live), so ANY
-// error on the WebAuthn challenge maps to `passkey_failed` (the passkey screen
-// lets the user retry or switch to the password; lockout is checked first).
 
 // ---------------------------------------------------------------------------
 
@@ -126,7 +126,9 @@ function mapChallenge(tx: IdxTransaction, errorKeys: string[]): SigninStepRespon
     ]);
   }
   if (authenticator?.key === IDX_AUTHENTICATOR.WEBAUTHN) {
-    return errorKeys.length ? { ...passkeyStep(tx), error: "passkey_failed" } : passkeyStep(tx);
+    return withError(passkeyStep(tx), errorKeys, [
+      ["passkey_failed", IDX_MESSAGE_KEYS.PASSKEY_REJECTED],
+    ]);
   }
   return { ...FAILED };
 }

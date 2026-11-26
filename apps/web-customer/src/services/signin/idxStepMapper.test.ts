@@ -285,6 +285,37 @@ describe("mapIdxTransaction (passkey-first)", () => {
     ).not.toBe("passkey");
   });
 
+  const webauthnWithError = (key: string, status = "PENDING") =>
+    ({
+      ...challengeTx(WEBAUTHN, [IDX_AUTHENTICATOR.PASSWORD]),
+      status,
+      messages: [{ message: "server text", class: "ERROR", i18n: { key } }],
+    }) as unknown as IdxTransaction;
+
+  it("known_passkey_rejection_key_maps_to_passkey_failed", () => {
+    expect(mapIdxTransaction(webauthnWithError(IDX_MESSAGE_KEYS.PASSKEY_REJECTED[0]!))).toEqual({
+      ...PASSKEY_STEP,
+      error: "passkey_failed",
+    });
+  });
+
+  it("unknown_webauthn_error_maps_to_failed", () => {
+    // Not a retryable rejection we recognise (credential unknown, authenticator
+    // disabled, policy denied, an unrecognised lockout): fail closed.
+    expect(mapIdxTransaction(webauthnWithError("some.new.okta.error"))).toEqual({
+      step: "failed",
+    });
+  });
+
+  it("locked_account_on_passkey_challenge_maps_to_locked", () => {
+    expect(mapIdxTransaction(webauthnWithError(IDX_MESSAGE_KEYS.LOCKED[0]!))).toEqual({
+      step: "locked",
+    });
+    expect(mapIdxTransaction(webauthnWithError(IDX_MESSAGE_KEYS.LOCKED[0]!, "TERMINAL"))).toEqual({
+      step: "locked",
+    });
+  });
+
   it("has_passkey_true_only_when_webauthn_offered", () => {
     const password = { key: IDX_AUTHENTICATOR.PASSWORD };
     expect(
