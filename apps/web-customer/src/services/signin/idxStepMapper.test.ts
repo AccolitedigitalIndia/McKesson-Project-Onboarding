@@ -12,6 +12,7 @@ import {
   enrolmentAfterPassword,
   mapIdxTransaction,
   offeredAuthenticatorKeys,
+  passkeyActivationData,
   passwordEnrolled,
   verificationData,
 } from "./idxStepMapper";
@@ -555,6 +556,65 @@ describe("mapActivationTransaction", () => {
       ),
     ).toEqual({ step: "failed" });
     expect(mapActivationTransaction(tx({ status: "TERMINAL" }))).toEqual({ step: "failed" });
+  });
+
+  it("passkey_rejected_returns_choose_method_with_passkey_failed", () => {
+    // Okta answers the passkey registration with the passkey enrolment again
+    // plus an error. The rejection keys are unknown, so any error counts.
+    const webauthn = { key: IDX_AUTHENTICATOR.WEBAUTHN };
+    const rejected = (withChoice: boolean, key = "synthetic.passkey.rejected") => {
+      const base = enrolling(webauthn, [errorMessage(key)]) as unknown as {
+        neededToProceed: object[];
+      };
+      const choice = enrollChoice([IDX_AUTHENTICATOR.PASSWORD, IDX_AUTHENTICATOR.WEBAUTHN]);
+      return {
+        ...base,
+        neededToProceed: withChoice
+          ? [...base.neededToProceed, ...choice.neededToProceed]
+          : base.neededToProceed,
+      } as unknown as IdxTransaction;
+    };
+    expect(mapActivationTransaction(rejected(true))).toEqual({
+      step: "choose_method",
+      error: "passkey_failed",
+    });
+    expect(mapActivationTransaction(rejected(true, "another.synthetic.key"))).toEqual({
+      step: "choose_method",
+      error: "passkey_failed",
+    });
+    // No method list to go back to: fail closed.
+    expect(mapActivationTransaction(rejected(false))).toEqual({ step: "failed" });
+    // A lockout is still a lockout.
+    expect(mapActivationTransaction(rejected(true, IDX_MESSAGE_KEYS.LOCKED[0]))).toEqual({
+      step: "verification_locked",
+    });
+  });
+
+  it("passkey_options_built_from_activation_data", () => {
+    const activationData = {
+      challenge: "Y2hhbGxlbmdlLXN5bnRoZXRpYw",
+      rp: { name: "Example Org" },
+      user: { id: "dXNlci1zeW50aGV0aWM", name: INVITEE, displayName: "Synthetic Invitee" },
+      pubKeyCredParams: [{ type: "public-key", alg: -7 }],
+    };
+    const webauthn = { key: IDX_AUTHENTICATOR.WEBAUTHN, contextualData: { activationData } };
+    expect(passkeyActivationData(enrolling(webauthn))).toEqual({
+      activationData,
+      enrollments: [],
+    });
+    // Not a passkey enrolment, or no usable activation data: nothing to build.
+    expect(passkeyActivationData(enrolling({ key: IDX_AUTHENTICATOR.PASSWORD }))).toBeUndefined();
+    expect(
+      passkeyActivationData(enrolling({ key: IDX_AUTHENTICATOR.WEBAUTHN, contextualData: {} })),
+    ).toBeUndefined();
+    expect(
+      passkeyActivationData(
+        enrolling({
+          key: IDX_AUTHENTICATOR.WEBAUTHN,
+          contextualData: { activationData: { ...activationData, challenge: "" } },
+        }),
+      ),
+    ).toBeUndefined();
   });
 
   it("enrolling_authenticator_key_and_enrol_options", () => {

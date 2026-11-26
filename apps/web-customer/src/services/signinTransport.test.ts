@@ -32,6 +32,7 @@ vi.mock("./signinApi", () => ({
   postActivationPassword: vi.fn().mockResolvedValue({ step: "gateway" }),
   postActivationMfa: vi.fn().mockResolvedValue({ step: "gateway" }),
   postActivationMfaResend: vi.fn().mockResolvedValue({ step: "gateway" }),
+  postActivationPasskey: vi.fn().mockResolvedValue({ step: "gateway" }),
 }));
 vi.mock("./signin/oktaIdxTransport", () => ({
   idxActivationStart: vi.fn().mockResolvedValue({ step: "okta_js" }),
@@ -42,6 +43,7 @@ vi.mock("./signin/oktaIdxTransport", () => ({
   idxActivationPassword: vi.fn().mockResolvedValue({ step: "okta_js" }),
   idxActivationMfa: vi.fn().mockResolvedValue({ step: "okta_js" }),
   idxActivationMfaResend: vi.fn().mockResolvedValue({ step: "okta_js" }),
+  idxActivationPasskey: vi.fn().mockResolvedValue({ step: "okta_js" }),
   idxState: vi.fn(),
   idxIdentify: vi.fn().mockResolvedValue({ step: "okta_js" }),
   idxPassword: vi.fn(),
@@ -94,6 +96,7 @@ describe("signinTransport", () => {
       ["postActivationPassword", "idxActivationPassword", ["Synthetic-Passw0rd!"]],
       ["postActivationMfa", "idxActivationMfa", ["123456"]],
       ["postActivationMfaResend", "idxActivationMfaResend", []],
+      ["postActivationPasskey", "idxActivationPasskey", [{ id: "synthetic-credential" }]],
     ] as const;
     for (const [exportName, idxName, args] of cases) {
       const call = transport[exportName] as (...a: unknown[]) => Promise<unknown>;

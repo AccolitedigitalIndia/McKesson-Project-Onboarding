@@ -104,6 +104,11 @@ export const IDX_MESSAGE_KEYS = {
   // auth-js SDK; the Okta sign-in widget's key. Any other error on the
   // password enrolment fails closed.
   PASSWORD_POLICY: ["password.passwordRequirementsNotMet"],
+  // A rejected NEW passkey (enroll-authenticator for webauthn answered again
+  // with an error) deliberately has no key list: the keys are not in the
+  // auth-js SDK and no passkey has been enrolled live yet (Okta's RP ID is its
+  // own domain, so localhost cannot create one). ANY error there is treated as
+  // a rejection (see passkeyRejected); record the real keys in the live run.
 } as const satisfies Record<string, readonly string[]>;
 
 /**
@@ -283,18 +288,20 @@ export function passkeyRequestOptions(tx: IdxTransaction): Record<string, unknow
  * - choose a method to enrol, password or passkey offered -> choose_method
  * - email code to enrol or to answer -> verify_email (with its inline errors)
  * - enrolling the password / the passkey -> create_password / create_passkey
- *   (Okta's password policy rejection -> create_password, password_policy)
+ *   (Okta's password policy rejection -> create_password, password_policy;
+ *   Okta rejecting the new passkey -> choose_method, passkey_failed)
  * - Okta asks to sign in with an existing password or passkey -> existing_account
  * - anything else -> failed
  *
- * Once the password is set (`passwordSet`): the emailed code is the second
- * step -> enroll_mfa (with its inline errors); a lockout or anything else ->
- * failed.
+ * Once the sign-in method is set (`passwordSet`): the emailed code is the
+ * second step -> enroll_mfa (with its inline errors); a lockout or anything
+ * else -> failed.
  */
 export type ActivationPhase = {
   /**
-   * The password is set (saved in Okta): the email code is the second step
-   * (enroll_mfa), and nothing but that code step is expected any more.
+   * The sign-in method is set (the password, or the passkey, saved in Okta):
+   * the email code is the second step (enroll_mfa), and nothing but that code
+   * step is expected any more. Named for the password path, which came first.
    */
   passwordSet?: boolean;
 };
@@ -326,7 +333,7 @@ export function mapActivationTransaction(
       if (key === IDX_AUTHENTICATOR.PASSWORD && errorKeys.length) {
         return passwordRejected(errorKeys);
       }
-      // Passkey errors are not mapped yet: failed.
+      if (key === IDX_AUTHENTICATOR.WEBAUTHN && errorKeys.length) return passkeyRejected(tx);
       if (errorKeys.length) return { ...FAILED };
       if (key === IDX_AUTHENTICATOR.PASSWORD) return { step: "create_password" };
       if (key === IDX_AUTHENTICATOR.WEBAUTHN) return { step: "create_passkey" };
@@ -387,6 +394,20 @@ function passwordRejected(errorKeys: string[]): SigninStepResponse {
     error: "password_policy",
     failedRules: PASSWORD_RULES.map((rule) => rule.id).filter((id) => named.has(id)),
   };
+}
+
+/**
+ * Okta did not accept the new passkey: it answers with the passkey enrolment
+ * again plus an error. The rejection keys are unknown (see the note in
+ * IDX_MESSAGE_KEYS), so any error on the passkey enrolment
+ * counts (a lockout was already mapped). Back to the method choice with the
+ * passkey marked unavailable, so the password still works; no method list to
+ * go back to: failed.
+ */
+export function passkeyRejected(tx: IdxTransaction): SigninStepResponse {
+  return activationChoiceOffered(tx)
+    ? { step: "choose_method", error: "passkey_failed" }
+    : { ...FAILED };
 }
 
 /**

@@ -7,8 +7,8 @@
  * it: on the last step auth-js is told not to redeem the interaction code
  * (`exchangeCodeForTokens: false`); the code and the PKCE verifier go to the
  * BFF, which redeems them and sets the session cookie. The browser never
- * requests or holds a token, and the password and the passkey assertion are
- * passed straight to auth-js and not kept here.
+ * requests or holds a token, and the password and the passkey assertion and
+ * attestation are passed straight to auth-js and not kept here.
  *
  * Every auth-js, network or contract error resolves to `{ step: "failed" }`:
  * no unhandled rejection, no stuck spinner.
@@ -45,6 +45,7 @@ import {
   offeredAuthenticatorKeys,
   passkeyActivationData,
   passkeyFirst,
+  passkeyRejected,
   passkeyRequestOptions,
   passkeyStep,
   verificationData,
@@ -313,15 +314,25 @@ export const idxSwitchMethod = (method: "password" | "passkey"): Promise<SigninS
 // enrolment it was on, with the method list still offered beside it. Whether
 // the user went back, and whether the passkey already failed in this attempt,
 // is kept here. Memory only: after a reload the enrolment Okta is on shows.
-// `passwordSet`: Okta accepted the password in this attempt, so the email code
-// that follows is the second step (enroll_mfa). Only flags, never the password.
-const activationChoice = { back: false, passkeyFailed: false, passwordSet: false };
+// `passwordSet` / `passkeySet`: Okta accepted the password or the new passkey
+// in this attempt, so the email code that follows is the second step
+// (enroll_mfa). Only flags, never the password or any passkey data.
+const activationChoice = {
+  back: false,
+  passkeyFailed: false,
+  passwordSet: false,
+  passkeySet: false,
+};
 
 function resetActivationChoice(): void {
   activationChoice.back = false;
   activationChoice.passkeyFailed = false;
   activationChoice.passwordSet = false;
+  activationChoice.passkeySet = false;
 }
+
+// The sign-in method (password or passkey) is saved in Okta in this attempt.
+const methodSet = (): boolean => activationChoice.passwordSet || activationChoice.passkeySet;
 
 // After the password, what Okta asks before the emailed code is answered for
 // the user: choose the email (to enrol, or to answer one it already has) and
@@ -356,7 +367,7 @@ function secondStepAnswer(tx: IdxTransaction, codeAccepted: boolean): ProceedOpt
   return undefined;
 }
 
-// Second step (after the password): the emailed code. Shares the bound on
+// Second step (after the password or the passkey): the emailed code. Shares the bound on
 // automatic answers with settleActivation. Anything else ends the attempt.
 async function settleSecondStep(
   client: OktaAuth,
@@ -387,6 +398,14 @@ function chooseMethod(): SigninStepResponse {
     : { step: "choose_method" };
 }
 
+// The passkey could not be set up (browser, or Okta said no): back to the
+// choice with the passkey marked unavailable for the rest of this attempt.
+function markPasskeyFailed(): SigninStepResponse {
+  activationChoice.back = true;
+  activationChoice.passkeyFailed = true;
+  return chooseMethod();
+}
+
 // Activation twin of settle(): completes a finished attempt at the BFF,
 // enrols the email for the user when it is the only thing Okta offers (Email
 // required before the method choice), maps the rest. Shares the bound on
@@ -403,12 +422,12 @@ async function settleActivation(
     }
     if (String(tx.status) !== IDX_STATUS.PENDING) {
       // Ended (token rejected, locked, expired): nothing left to resume.
-      const passwordSet = activationChoice.passwordSet;
+      const passwordSet = methodSet();
       client.idx.clearTransactionMeta();
       resetActivationChoice();
       return mapActivationTransaction(tx, { passwordSet });
     }
-    if (activationChoice.passwordSet || enrolmentAfterPassword(tx)) {
+    if (methodSet() || enrolmentAfterPassword(tx)) {
       return settleSecondStep(client, tx, autoSteps, codeAccepted);
     }
     if (
@@ -435,6 +454,10 @@ async function settleActivation(
       client.idx.clearTransactionMeta();
       resetActivationChoice();
       return result;
+    }
+    if (result.step === "choose_method" && result.error === "passkey_failed") {
+      // Okta rejected the new passkey (also when read again after a reload).
+      markPasskeyFailed();
     }
     const enrolling = result.step === "create_password" || result.step === "create_passkey";
     if (
@@ -609,7 +632,108 @@ export const idxActivationBack = (passkeyUnavailable: boolean): Promise<SigninSt
     const tx = await readSaved(client);
     if (String(tx.status) !== IDX_STATUS.PENDING) return settleActivation(client, tx);
     if (!activationChoiceOffered(tx)) return failed();
+    if (passkeyUnavailable) return markPasskeyFailed();
     activationChoice.back = true;
-    if (passkeyUnavailable) activationChoice.passkeyFailed = true;
     return chooseMethod();
+  });
+
+// createPasskey() returns base64url strings. auth-js's own getAttestation
+// turns a browser credential into the WebAuthn enrolment values Okta expects
+// (clientData, attestation, transports as the JSON text of getTransports()):
+// decode with auth-js and let getAttestation encode, so the values are exactly
+// what auth-js would send. Malformed (a field missing, not a string, not
+// base64url, transports not a list of strings): undefined, never sent.
+function attestationCredentials(
+  credential: Record<string, unknown>,
+): { clientData: string; attestation: string; transports?: string } | undefined {
+  const response = credential.response;
+  if (typeof response !== "object" || response === null) return undefined;
+  const { clientDataJSON, attestationObject, transports } = response as Record<string, unknown>;
+  if (
+    typeof clientDataJSON !== "string" ||
+    typeof attestationObject !== "string" ||
+    !clientDataJSON ||
+    !attestationObject
+  ) {
+    return undefined;
+  }
+  if (
+    transports !== undefined &&
+    !(Array.isArray(transports) && transports.every((value) => typeof value === "string"))
+  ) {
+    return undefined;
+  }
+  const browserTransports = (transports ?? []) as string[];
+  try {
+    const values = OktaAuth.webauthn.getAttestation({
+      // The credential id is not an input of Okta's passkey enrolment form.
+      id: "",
+      response: {
+        clientDataJSON: oktaCrypto.base64UrlToBuffer(clientDataJSON),
+        attestationObject: oktaCrypto.base64UrlToBuffer(attestationObject),
+        // No transports from the browser: none sent, as auth-js does when the
+        // browser has no getTransports().
+        ...(browserTransports.length ? { getTransports: () => browserTransports } : {}),
+      },
+    } as unknown as PublicKeyCredential);
+    if (!values.clientData || !values.attestation) return undefined;
+    return {
+      clientData: values.clientData,
+      attestation: values.attestation,
+      ...(values.transports ? { transports: values.transports } : {}),
+    };
+  } catch {
+    // Not base64url.
+    return undefined;
+  }
+}
+
+// 2.7: register the new passkey with Okta (its webauthn enrolment).
+// - Accepted and done: completes at the BFF (account_ready).
+// - Accepted, Okta still requires the email: the emailed code as the second
+//   step (enroll_mfa), answered like the password path's.
+// - Okta says no (the passkey enrolment again, with or without an error), a
+//   malformed credential (never sent) or auth-js throwing on the submit: back
+//   to the choice with the passkey unavailable, transaction kept so the
+//   password still works. No method list to go back to: failed.
+// A cancelled browser prompt never gets here (the screen offers a retry).
+// The credential goes to auth-js only and is not kept.
+export const idxActivationPasskey = (
+  credential: Record<string, unknown>,
+): Promise<SigninStepResponse> =>
+  guarded(async () => {
+    const client = getOktaAuthClient();
+    if (!client.idx.canProceed()) return failed();
+    const credentials = attestationCredentials(credential);
+    if (!credentials) return markPasskeyFailed();
+    const current = await readSaved(client);
+    // Not on the passkey enrolment: show where the attempt really is.
+    if (
+      String(current.status) !== IDX_STATUS.PENDING ||
+      enrollingAuthenticatorKey(current) !== IDX_AUTHENTICATOR.WEBAUTHN
+    ) {
+      return settleActivation(client, current);
+    }
+    let tx: IdxTransaction;
+    try {
+      tx = await proceed(client, { step: IDX_REMEDIATION.ENROLL_AUTHENTICATOR, credentials });
+    } catch {
+      return markPasskeyFailed();
+    }
+    if (
+      String(tx.status) === IDX_STATUS.PENDING &&
+      enrollingAuthenticatorKey(tx) === IDX_AUTHENTICATOR.WEBAUTHN
+    ) {
+      const mapped = mapActivationTransaction(tx);
+      // No error, but still asked for the passkey: not accepted either.
+      const result = mapped.step === "create_passkey" ? passkeyRejected(tx) : mapped;
+      if (result.step === "choose_method") return markPasskeyFailed();
+      // Locked, or nothing to go back to: start over from the link.
+      client.idx.clearTransactionMeta();
+      resetActivationChoice();
+      return result;
+    }
+    // Okta moved past the passkey enrolment: the passkey is saved there.
+    if (String(tx.status) === IDX_STATUS.PENDING) activationChoice.passkeySet = true;
+    return settleActivation(client, tx);
   });

@@ -27,16 +27,13 @@ import { SIGNIN_STATE_KEY } from "../hooks/signin/useSignin";
 import { useStepAction } from "../hooks/signin/useStepAction";
 import { SIGNIN_LINKS } from "../lib/signinLinks";
 import { createPasskey, PasskeyError, passkeysSupported } from "../lib/webauthn";
-import {
-  postActivationPasskey,
-  postLockedResendInvitation,
-  postRequestInvitation,
-} from "../services/signinApi";
+import { postLockedResendInvitation, postRequestInvitation } from "../services/signinApi";
 import {
   postActivationBack,
   postActivationMethod,
   postActivationMfa,
   postActivationMfaResend,
+  postActivationPasskey,
   postActivationPassword,
   postActivationResend,
   postActivationStart,
