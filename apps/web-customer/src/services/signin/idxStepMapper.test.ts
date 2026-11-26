@@ -66,6 +66,43 @@ describe("mapIdxTransaction", () => {
     );
     expect(result).toEqual({ step: "code", maskedEmail: "a***l@patelophthalmology.com" });
     expect(result.maxAttempts).toBeUndefined();
+
+    // The other shapes auth-js produces for the same challenge must map the same.
+    const expected = { step: "code", maskedEmail: "a***l@patelophthalmology.com" };
+    const base = {
+      status: "PENDING",
+      messages: [],
+      context: {
+        user: { type: "object", value: { identifier: "amit.patel@patelophthalmology.com" } },
+      },
+      actions: {},
+    };
+    const relatesTo = { type: "object", value: EMAIL };
+    const challenge = IDX_REMEDIATION.CHALLENGE_AUTHENTICATOR;
+    // Step-mode proceed after a successful call: GenericRemediator copies the
+    // remediation, so the authenticator is on nextStep.relatesTo.
+    expect(
+      mapIdxTransaction({
+        ...base,
+        nextStep: { name: challenge, relatesTo },
+        neededToProceed: [{ name: challenge, relatesTo }],
+      } as unknown as IdxTransaction),
+    ).toEqual(expected);
+    // Resume (autoRemediate: false): no nextStep, only the raw remediation.
+    expect(
+      mapIdxTransaction({
+        ...base,
+        neededToProceed: [{ name: challenge, relatesTo }],
+      } as unknown as IdxTransaction),
+    ).toEqual(expected);
+    // Resume where only the context names the authenticator.
+    expect(
+      mapIdxTransaction({
+        ...base,
+        neededToProceed: [{ name: challenge }],
+        context: { ...base.context, currentAuthenticatorEnrollment: relatesTo },
+      } as unknown as IdxTransaction),
+    ).toEqual(expected);
   });
 
   it("wrong_password_maps_to_invalid_password", () => {

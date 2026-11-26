@@ -216,9 +216,32 @@ describe("oktaIdxTransport", () => {
 
   it("resumes_code_step_after_reload", async () => {
     client.idx.canProceed.mockReturnValue(true);
-    client.idx.proceed.mockResolvedValueOnce(codeTx());
+    // With autoRemediate: false auth-js skips remediation, so the resumed
+    // transaction has NO nextStep: only the raw remediations (relatesTo
+    // resolved by idx-js) and the context.
+    const resumedTx = {
+      status: "PENDING",
+      neededToProceed: [
+        {
+          name: IDX_REMEDIATION.CHALLENGE_AUTHENTICATOR,
+          relatesTo: {
+            type: "object",
+            value: {
+              key: IDX_AUTHENTICATOR.EMAIL,
+              profile: { email: "a***l@patelophthalmology.com" },
+            },
+          },
+        },
+      ],
+      context: { user: { type: "object", value: { identifier: EMAIL_ADDRESS } } },
+      actions: {},
+    } as unknown as IdxTransaction;
+    client.idx.proceed.mockResolvedValueOnce(resumedTx);
 
-    await expect(idxState()).resolves.toMatchObject({ step: "code" });
+    await expect(idxState()).resolves.toEqual({
+      step: "code",
+      maskedEmail: "a***l@patelophthalmology.com",
+    });
     // Resume reads the saved transaction; it must not remediate (no new email).
     expect(client.idx.proceed).toHaveBeenCalledWith(
       expect.objectContaining({ autoRemediate: false }),
