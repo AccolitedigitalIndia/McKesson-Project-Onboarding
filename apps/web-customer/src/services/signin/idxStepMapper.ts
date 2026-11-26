@@ -24,6 +24,15 @@ export const IDX_REMEDIATION = {
   IDENTIFY: "identify",
   SELECT_AUTHENTICATOR: "select-authenticator-authenticate",
   CHALLENGE_AUTHENTICATOR: "challenge-authenticator",
+  // Seen in the live run (2026-11-26): after the password, Okta first asks to
+  // confirm the email method (auth-js AuthenticatorVerificationData, input
+  // `methodType`), before select-authenticator-authenticate.
+  VERIFICATION_DATA: "authenticator-verification-data",
+} as const;
+
+/** `methodType` values for authenticator-verification-data. */
+export const IDX_METHOD = {
+  EMAIL: "email",
 } as const;
 
 /** Authenticator keys (auth-js `AuthenticatorKey`). */
@@ -126,6 +135,30 @@ function currentAuthenticator(tx: IdxTransaction): IdxAuthenticator | undefined 
 }
 
 /** Authenticator keys offered by a select-authenticator remediation. */
+export type VerificationData = { authenticatorKey: string | undefined; methodTypes: string[] };
+
+/**
+ * The authenticator-verification-data remediation, when present: which
+ * authenticator it is about (its relatesTo, else the current enrollment) and
+ * the method types Okta offers in the authenticator form.
+ */
+export function verificationData(tx: IdxTransaction): VerificationData | undefined {
+  const remediation = tx.neededToProceed?.find(
+    ({ name }) => name === IDX_REMEDIATION.VERIFICATION_DATA,
+  );
+  if (!remediation) return undefined;
+  const authenticator =
+    remediation.relatesTo?.value ?? tx.context?.currentAuthenticatorEnrollment?.value;
+  const methodTypes = (remediation.value ?? [])
+    .filter((field) => field.name === "authenticator")
+    .flatMap((field) => field.form?.value ?? [])
+    .filter((input) => input.name === "methodType")
+    .flatMap((input) => input.options ?? [])
+    .map((option) => option.value)
+    .filter((value): value is string => typeof value === "string");
+  return { authenticatorKey: authenticator?.key, methodTypes };
+}
+
 export function offeredAuthenticatorKeys(tx: IdxTransaction): string[] {
   const remediation = tx.neededToProceed?.find(
     ({ name }) => name === IDX_REMEDIATION.SELECT_AUTHENTICATOR,

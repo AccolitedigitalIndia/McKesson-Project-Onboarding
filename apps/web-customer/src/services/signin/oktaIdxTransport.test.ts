@@ -1,6 +1,6 @@
 import type { IdxTransaction } from "@okta/okta-auth-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { IDX_AUTHENTICATOR, IDX_REMEDIATION } from "./idxStepMapper";
+import { IDX_AUTHENTICATOR, IDX_METHOD, IDX_REMEDIATION } from "./idxStepMapper";
 
 // auth-js is replaced by a fake client; fetch is stubbed. Nothing reaches Okta
 // or the BFF.
@@ -62,6 +62,54 @@ const selectEmailTx = () =>
       },
     ],
   });
+// After the password Okta asks to confirm the email method first, then offers
+// select-authenticator (live run shape; synthetic values). No nextStep: the
+// transaction is read straight from the remediations.
+const verificationDataTx = (key: string = IDX_AUTHENTICATOR.EMAIL, method = "email") => {
+  const enrollment = {
+    id: "eae-synthetic-1",
+    key,
+    type: key === IDX_AUTHENTICATOR.EMAIL ? "email" : "phone",
+    profile: { email: "a***l@example.com" },
+  };
+  const relatesTo = { type: "object", value: enrollment };
+  return {
+    status: "PENDING",
+    neededToProceed: [
+      {
+        name: IDX_REMEDIATION.VERIFICATION_DATA,
+        relatesTo,
+        value: [
+          {
+            name: "authenticator",
+            label: "Email",
+            form: {
+              value: [
+                { name: "id", required: true, mutable: false, value: enrollment.id },
+                {
+                  name: "methodType",
+                  type: "string",
+                  required: true,
+                  options: [{ label: "Email", value: method }],
+                },
+              ],
+            },
+          },
+          { name: "stateHandle", visible: false, value: "synthetic-state-handle" },
+        ],
+      },
+      {
+        name: IDX_REMEDIATION.SELECT_AUTHENTICATOR,
+        value: [{ name: "authenticator", options: [{ label: "Email", value: {}, relatesTo }] }],
+      },
+    ],
+    context: {
+      currentAuthenticatorEnrollment: relatesTo,
+      user: { type: "object", value: { identifier: "amit.patel@example.com" } },
+    },
+    actions: {},
+  } as unknown as IdxTransaction;
+};
 const successTx = () =>
   ({
     status: "SUCCESS",
@@ -264,6 +312,39 @@ describe("oktaIdxTransport", () => {
     // Nothing saved: start again at the email screen.
     client.idx.canProceed.mockReturnValue(false);
     await expect(idxState()).resolves.toEqual({ step: "email" });
+  });
+
+  it("verification_data_step_is_submitted_with_email_method_then_code_step", async () => {
+    client.idx.proceed
+      .mockResolvedValueOnce(verificationDataTx()) // password accepted
+      .mockResolvedValueOnce(codeTx()); // email method confirmed, code sent
+
+    await expect(idxPassword("correct horse")).resolves.toMatchObject({ step: "code" });
+    expect(client.idx.proceed).toHaveBeenCalledTimes(2);
+    expect(client.idx.proceed).toHaveBeenNthCalledWith(2, {
+      step: IDX_REMEDIATION.VERIFICATION_DATA,
+      methodType: IDX_METHOD.EMAIL,
+      exchangeCodeForTokens: false,
+    });
+  });
+
+  it("verification_data_for_non_email_authenticator_maps_to_failed", async () => {
+    client.idx.proceed.mockResolvedValueOnce(verificationDataTx("phone_number", "sms"));
+    await expect(idxPassword("pw")).resolves.toEqual({ step: "failed" });
+    expect(client.idx.proceed).toHaveBeenCalledTimes(1);
+
+    // Email authenticator but a method type we do not know: also failed.
+    client.idx.proceed.mockResolvedValueOnce(verificationDataTx(IDX_AUTHENTICATOR.EMAIL, "voice"));
+    await expect(idxPassword("pw")).resolves.toEqual({ step: "failed" });
+    expect(client.idx.proceed).toHaveBeenCalledTimes(2);
+  });
+
+  it("verification_data_loop_is_bounded", async () => {
+    // A policy that keeps asking to confirm the method never loops forever.
+    client.idx.proceed.mockResolvedValue(verificationDataTx());
+    await expect(idxPassword("pw")).resolves.toEqual({ step: "failed" });
+    expect(client.idx.proceed.mock.calls.length).toBeLessThanOrEqual(4);
+    client.idx.proceed.mockReset();
   });
 
   it("cancel_clears_saved_transaction", async () => {

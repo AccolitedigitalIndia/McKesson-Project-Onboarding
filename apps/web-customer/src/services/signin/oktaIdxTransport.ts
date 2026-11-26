@@ -20,11 +20,13 @@ import { getOktaAuthClient } from "../../lib/signin/oktaAuthClient";
 import { postCancelSignin, postOktaComplete, postOktaStart } from "../signinApi";
 import {
   IDX_AUTHENTICATOR,
+  IDX_METHOD,
   IDX_REMEDIATION,
   IDX_STATUS,
   currentRemediation,
   mapIdxTransaction,
   offeredAuthenticatorKeys,
+  verificationData,
 } from "./idxStepMapper";
 
 // Asked on every IDX call, since any call can be the last one.
@@ -33,8 +35,9 @@ const NO_TOKENS = { exchangeCodeForTokens: false } as const;
 // Which authenticator to pick when Okta asks to choose, in order. Password is
 // the first factor, the email code the second (passkey: Task 4).
 const SELECT_PREFERENCE = [IDX_AUTHENTICATOR.PASSWORD, IDX_AUTHENTICATOR.EMAIL] as const;
-// Guard against a policy that keeps asking to choose.
-const MAX_AUTO_SELECTS = 2;
+// Guard against a policy that keeps asking (choose an authenticator, confirm
+// the email method): at most this many automatic answers per user action.
+const MAX_AUTO_STEPS = 3;
 
 const failed = (): SigninStepResponse => ({ step: "failed" });
 
@@ -51,9 +54,10 @@ function proceed(client: OktaAuth, options: ProceedOptions): Promise<IdxTransact
 }
 
 // Turns an IDX transaction into the next screen: completes a finished attempt
-// at the BFF, answers "choose an authenticator" itself, maps the rest.
+// at the BFF, answers "choose an authenticator" and "confirm the email
+// method" itself, maps the rest.
 async function settle(client: OktaAuth, tx: IdxTransaction): Promise<SigninStepResponse> {
-  for (let selects = 0; ; selects++) {
+  for (let autoSteps = 0; ; autoSteps++) {
     if (tx.interactionCode && String(tx.status) === IDX_STATUS.SUCCESS) {
       return complete(client, tx);
     }
@@ -62,12 +66,26 @@ async function settle(client: OktaAuth, tx: IdxTransaction): Promise<SigninStepR
       client.idx.clearTransactionMeta();
       return mapIdxTransaction(tx);
     }
-    if (currentRemediation(tx) !== IDX_REMEDIATION.SELECT_AUTHENTICATOR) {
+    const remediation = currentRemediation(tx);
+    if (remediation === IDX_REMEDIATION.VERIFICATION_DATA) {
+      // Only the email method of the email authenticator is answered for the user.
+      const data = verificationData(tx);
+      const isEmail =
+        data?.authenticatorKey === IDX_AUTHENTICATOR.EMAIL &&
+        data.methodTypes.includes(IDX_METHOD.EMAIL);
+      if (!isEmail || autoSteps >= MAX_AUTO_STEPS) return failed();
+      tx = await proceed(client, {
+        step: IDX_REMEDIATION.VERIFICATION_DATA,
+        methodType: IDX_METHOD.EMAIL,
+      });
+      continue;
+    }
+    if (remediation !== IDX_REMEDIATION.SELECT_AUTHENTICATOR) {
       return mapIdxTransaction(tx);
     }
     const offered = offeredAuthenticatorKeys(tx);
     const choice = SELECT_PREFERENCE.find((key) => offered.includes(key));
-    if (!choice || selects >= MAX_AUTO_SELECTS) return failed();
+    if (!choice || autoSteps >= MAX_AUTO_STEPS) return failed();
     tx = await proceed(client, {
       step: IDX_REMEDIATION.SELECT_AUTHENTICATOR,
       authenticator: choice,

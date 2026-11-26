@@ -21,6 +21,16 @@
 | S6  | Remediation names for `idx.recoverPassword`, expired or admin-reset password during sign-in, and `idx.unlockAccount` (incl. which authenticators unlock offers)                                         |        |                                                     |
 | S7  | auth-js version to pin (8.x is step mode: `idx.proceed({ step })`)                                                                                                                                      |        |                                                     |
 
+## Findings from the live run (2026-11-26)
+
+Partial run against the dev org with a customer test user. S1-S3 are NOT yet passed.
+
+- (a) Browser calls to `/v1/interact` failed on CORS until `http://localhost:5173` was added as a Trusted Origin.
+- (b) With the Trusted Origin in place, interact, introspect, identify and the password answer all returned 200 for a customer user.
+- (c) After the password, Okta's first remediation is `authenticator-verification-data` (confirm the email method; `methodType` option `email`, `relatesTo` the current enrollment) and the second is `select-authenticator-authenticate` (offering only Email). The email enrollment (`key: okta_email`, `type: email`, masked `profile.email`, a `resend` action) is in `currentAuthenticatorEnrollment`. The web adapter now answers `authenticator-verification-data` with `methodType: email` automatically.
+- (d) The guessed message keys in `IDX_MESSAGE_KEYS` (`apps/web-customer/src/services/signin/idxStepMapper.ts`) are still unconfirmed.
+- (e) The rest of S1 (the emailed code, the interaction code, the BFF `/auth/signin/okta/complete`) has not been observed yet.
+
 ## Decision gate
 
 - S1, S2, S3 pass: continue to the Task 3+ validation.
