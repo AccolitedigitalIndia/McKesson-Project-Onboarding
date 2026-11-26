@@ -3,14 +3,20 @@
 The browser drives Okta Identity Engine itself (password, email code). The BFF
 only does the two things that must not happen in the browser:
 
-* start: bind the attempt to a server-side transaction (HttpOnly cookie) and hand
-  staff addresses to the staff app, exactly like /auth/signin/identify;
+* start: open a server-side attempt (HttpOnly cookie, a `state` echoed back by the
+  browser) and hand staff addresses to the staff app, exactly like
+  /auth/signin/identify;
 * complete: redeem the interaction code with the client secret, verify the ID
-  token, and create the session through the same `finish_signin` as every other
-  sign-in, so there is one place sessions are issued.
+  token, check that the token is for the address the attempt started with (and
+  not a staff address), and create the session through the same `finish_signin`
+  as every other sign-in, so there is one place sessions are issued.
 
-Selected with SIGNIN_TRANSPORT=okta_js. Interaction codes, PKCE verifiers and
-tokens are never logged or returned.
+The `state` only proves the same browser called /start; it does not bind the
+interaction code to the attempt (Okta's code is bound to the PKCE verifier the
+browser holds). Who signed in is therefore checked on the verified ID token.
+
+Selected with SIGNIN_TRANSPORT=okta_js. DPoP must be off (refused at startup).
+Interaction codes, PKCE verifiers and tokens are never logged or returned.
 """
 
 from __future__ import annotations
@@ -128,12 +134,25 @@ async def complete(
     store: StoreDep,
     client_factory: ClientFactoryDep,
     signin: SigninState = Depends(get_signin_state),
+    config: SigninConfig = Depends(get_signin_config),
 ) -> SigninStepResponse:
-    """Redeem the interaction code, verify the ID token and sign the user in."""
+    """Redeem the interaction code, verify the ID token and sign the user in.
+
+    The attempt must exist (a missing or expired one is the failed screen, not a
+    silent restart) and the verified token must be for the address it started with.
+    """
     txn_id = request.cookies.get(_txn_cookie(settings))
     txn = signin.transactions.get(txn_id)
-    if txn is None or txn.step is not Step.OKTA_IDX:
-        # No attempt (or another kind): report where we are, create nothing.
+    if txn is None:
+        # The user did everything right but the attempt is gone (expired, restarted
+        # elsewhere, another instance): say so with a reference, create nothing.
+        result = failed(
+            response, settings, signin, txn_id, ValueError("no sign-in attempt"), "no_attempt"
+        )
+        logger.warning("okta_idx_failed", stage="no_attempt", reference=result.reference)
+        return result
+    if txn.step is not Step.OKTA_IDX:
+        # Another kind of attempt: report where we are, create nothing.
         return _current_step(txn)
 
     expected = str(txn.gateway_state.get(_STATE_KEY, ""))
@@ -192,19 +211,39 @@ async def complete(
         return result
 
     ctx = auth_context_from_claims(claims)
+    token_email = ctx.email.strip().lower()
+    rejection = None
+    if not ctx.user_id or not token_email:
+        rejection = "bad_claims"
+    elif token_email != txn.email:
+        # Someone else's code (or a swapped verifier): not who this attempt started for.
+        rejection = "identity_mismatch"
+    elif config.is_staff_email(token_email):
+        rejection = "staff_identity"
+    if rejection is not None:
+        result = failed(response, settings, signin, txn_id, ValueError(rejection), rejection)
+        logger.error(
+            "okta_idx_failed",
+            reference=result.reference,
+            stage=rejection,
+            email_fingerprint=fingerprint,
+        )
+        return result
+
+    idp_user_id = ctx.idp_user_id or ctx.user_id  # Okta uid, else sub
     identity = SignedInIdentity(
         sub=ctx.user_id,
         email=ctx.email,
         name=str(claims.get("name") or ""),
         groups=ctx.groups,
         org_id=ctx.org_id,
-        idp_user_id=ctx.idp_user_id,
+        idp_user_id=idp_user_id,
         access_token=tokens.access_token,
         refresh_token=tokens.refresh_token,
         expires_in=tokens.expires_in,
     )
     await finish_signin(request, response, settings, store, signin, txn_id, identity, "okta_idx")
-    logger.info("okta_idx_completed", idp_user_id=ctx.idp_user_id, email_fingerprint=fingerprint)
+    logger.info("okta_idx_completed", idp_user_id=idp_user_id, email_fingerprint=fingerprint)
     return _step(SigninStep.DONE, redirect_to=settings.post_login_path)
 
 

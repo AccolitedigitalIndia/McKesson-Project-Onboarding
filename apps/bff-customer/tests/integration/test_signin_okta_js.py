@@ -24,6 +24,7 @@ from app.signin.config import SigninConfig
 from app.signin.okta_idx_gateway import OktaIdxGateway
 from auth_core.oidc import jwks_clients
 from auth_core.session_login import (
+    ConfigError,
     InMemorySessionStore,
     Session,
     Settings,
@@ -54,10 +55,11 @@ class FakeOkta:
         self.key = rsa_key
         self.mode = "ok"  # ok | reject | bad_issuer
         self.token_requests: list[dict[str, str]] = []
+        self.claim_overrides: dict[str, Any] = {}  # merged over the default claims
 
     def id_token(self, issuer: str = ISSUER) -> str:
         now = int(time.time())
-        claims = {
+        claims: dict[str, Any] = {
             "iss": issuer,
             "aud": CLIENT_ID,
             "sub": USER,
@@ -68,6 +70,7 @@ class FakeOkta:
             "exp": now + 600,
             "groups": ["customer"],
         }
+        claims.update(self.claim_overrides)
         return jwt.encode(claims, self.key, algorithm="RS256", headers={"kid": "k1"})
 
     def handler(self, request: httpx.Request) -> httpx.Response:
@@ -218,9 +221,31 @@ def test_complete_without_txn_cookie_creates_no_session(client: TestClient, okta
     resp = complete(client, state)
 
     assert resp.status_code == 200
-    assert resp.json()["step"] == "email"
+    assert resp.json()["step"] == "failed"
+    assert resp.json()["reference"].startswith("MCK-AUTH-")
     assert COOKIE not in client.cookies
     assert okta.token_requests == []  # Okta is not even called
+
+
+def test_complete_with_expired_attempt_returns_failed_and_clears_cookie(
+    okta: FakeOkta, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.signin import transactions
+
+    client, _store = _make_client(okta)
+    state = start(client)["state"]
+    assert client.cookies.get(TXN_COOKIE)
+    real_now = transactions.now()
+    monkeypatch.setattr(transactions, "now", lambda: real_now + 10_000)
+
+    resp = complete(client, state)
+
+    body = resp.json()
+    assert body["step"] == "failed"
+    assert body["reference"].startswith("MCK-AUTH-")
+    assert TXN_COOKIE not in client.cookies  # the stale cookie is cleared
+    assert COOKIE not in client.cookies
+    assert okta.token_requests == []
 
 
 def test_complete_with_wrong_state_creates_no_session(client: TestClient, okta: FakeOkta) -> None:
@@ -299,7 +324,7 @@ def test_complete_twice_mints_one_session(client: TestClient, okta: FakeOkta) ->
     client.cookies.set(TXN_COOKIE, txn_cookie, path="/auth")
     second = complete(client, state)
 
-    assert second.json()["step"] == "email"
+    assert second.json()["step"] == "failed"  # the attempt is gone
     assert COOKIE not in client.cookies
     assert len(okta.token_requests) == 1
 
@@ -329,6 +354,111 @@ def test_complete_with_bad_issuer_id_token_returns_failed(
     assert resp.json()["step"] == "failed"
     assert resp.json()["reference"].startswith("MCK-AUTH-")
     assert COOKIE not in client.cookies
+
+
+def test_complete_with_other_users_token_is_rejected(
+    client: TestClient, okta: FakeOkta, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level("DEBUG")
+    okta.claim_overrides = {"email": "someone.else@other.example", "sub": "someone.else"}
+    state = start(client)["state"]
+
+    resp = complete(client, state)
+
+    body = resp.json()
+    assert body["step"] == "failed"
+    assert body["reference"].startswith("MCK-AUTH-")
+    assert COOKIE not in client.cookies
+    assert TXN_COOKIE not in client.cookies
+    assert "identity_mismatch" in caplog.text
+    assert "someone.else" not in caplog.text
+    assert USER not in caplog.text
+
+
+def test_complete_with_staff_token_email_is_rejected(
+    client: TestClient, okta: FakeOkta, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level("DEBUG")
+    # The attempt started for a customer address, but the token is a staff identity.
+    okta.claim_overrides = {"email": STAFF}
+    state = start(client)["state"]
+
+    resp = complete(client, state)
+
+    assert resp.json()["step"] == "failed"
+    assert COOKIE not in client.cookies
+    # Staff domain is checked with its own stage only when the addresses match; here
+    # the attempt email differs, so the mismatch fires first.
+    assert "identity_mismatch" in caplog.text
+
+
+def test_complete_with_staff_domain_attempt_and_token_is_rejected(
+    okta: FakeOkta, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    # Attempt and token agree, but the address is on a staff domain (config changed
+    # between /start and /complete): never sign it in here.
+    from app.signin import okta_js_router
+
+    caplog.set_level("DEBUG")
+    client, _store = _make_client(okta)
+    state = start(client)["state"]
+    monkeypatch.setattr(SigninConfig, "is_staff_email", lambda _self, email: email == USER)
+
+    resp = complete(client, state)
+
+    assert resp.json()["step"] == "failed"
+    assert "staff_identity" in caplog.text
+    assert COOKIE not in client.cookies
+    assert okta_js_router  # imported to make the module under test explicit
+
+
+def test_complete_matches_token_email_case_insensitively(
+    client: TestClient, okta: FakeOkta
+) -> None:
+    okta.claim_overrides = {"email": USER.upper()}
+    state = start(client)["state"]
+
+    assert complete(client, state).json()["step"] == "done"
+    assert client.cookies.get(COOKIE)
+
+
+@pytest.mark.parametrize("override", [{"sub": ""}, {"email": ""}])
+def test_complete_rejects_empty_sub_or_email(
+    client: TestClient, okta: FakeOkta, override: dict[str, str]
+) -> None:
+    okta.claim_overrides = override
+    state = start(client)["state"]
+
+    resp = complete(client, state)
+
+    assert resp.json()["step"] == "failed"
+    assert COOKIE not in client.cookies
+
+
+@pytest.mark.parametrize(
+    ("claims", "expected"),
+    [({}, "00uPATEL"), ({"uid": None}, USER), ({"uid": ""}, USER)],
+)
+def test_idp_user_id_is_uid_else_sub(
+    client: TestClient,
+    okta: FakeOkta,
+    monkeypatch: pytest.MonkeyPatch,
+    claims: dict[str, Any],
+    expected: str,
+) -> None:
+    from app.signin import okta_js_router
+
+    seen: list[Any] = []
+
+    async def capture(*args: Any) -> None:
+        seen.append(args[6])  # the SignedInIdentity
+
+    monkeypatch.setattr(okta_js_router, "finish_signin", capture)
+    okta.claim_overrides = claims
+    state = start(client)["state"]
+
+    assert complete(client, state).json()["step"] == "done"
+    assert seen[0].idp_user_id == expected
 
 
 def test_state_after_start_reports_email_step(client: TestClient) -> None:
@@ -424,3 +554,70 @@ def test_gateway_transport_still_default(okta: FakeOkta, monkeypatch: pytest.Mon
     assert step["step"] == "done"
     assert client.cookies.get(COOKIE)
     assert client.get("/auth/me").json()["email"] == USER
+
+
+def _app_with_settings(dpop: bool) -> Any:
+    from dataclasses import replace
+
+    app = create_app()
+    install_session_login(
+        app,
+        default_cookie_name=COOKIE,
+        required=False,
+        settings=replace(_settings(), dpop_enabled=dpop),
+        store=InMemorySessionStore(),
+    )
+    return app
+
+
+def test_okta_js_with_dpop_refuses_to_boot() -> None:
+    app = _app_with_settings(dpop=True)
+    with pytest.raises(ConfigError, match="DPOP"):
+        install_signin(app, config=SigninConfig(transport="okta_js"), gateway=OktaIdxGateway())
+
+
+def test_okta_js_with_dpop_from_env_refuses_to_boot(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("OKTA_DPOP_ENABLED", "true")
+    monkeypatch.setenv("SIGNIN_TRANSPORT", "okta_js")
+    with pytest.raises(ConfigError, match="DPOP"):
+        install_signin(create_app())
+
+
+def test_okta_js_without_dpop_boots() -> None:
+    install_signin(
+        _app_with_settings(dpop=False),
+        config=SigninConfig(transport="okta_js"),
+        gateway=OktaIdxGateway(),
+    )
+
+
+def test_gateway_transport_with_dpop_is_unaffected() -> None:
+    from app.signin.mock_gateway import MockGateway
+
+    app = _app_with_settings(dpop=True)
+    install_signin(
+        app,
+        config=SigninConfig(),
+        gateway=MockGateway(password="Test-only-pass-1", code="135790"),
+    )  # does not raise
+
+
+def test_load_signin_config_rejects_invalid_transport(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.signin.config import load_signin_config
+
+    monkeypatch.setenv("SIGNIN_TRANSPORT", "bogus")
+    with pytest.raises(ConfigError, match="SIGNIN_TRANSPORT"):
+        load_signin_config()
+    monkeypatch.setenv("SIGNIN_TRANSPORT", "okta_js")
+    assert load_signin_config().transport == "okta_js"
+    monkeypatch.delenv("SIGNIN_TRANSPORT")
+    assert load_signin_config().transport == "gateway"
+
+
+def test_explicit_config_selects_matching_gateway(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Env says gateway, explicit config says okta_js: the gateway follows the config.
+    monkeypatch.delenv("SIGNIN_TRANSPORT", raising=False)
+    monkeypatch.delenv("SIGNIN_GATEWAY", raising=False)
+    app = _app_with_settings(dpop=False)
+    install_signin(app, config=SigninConfig(transport="okta_js"))
+    assert isinstance(app.state.signin.gateway, OktaIdxGateway)

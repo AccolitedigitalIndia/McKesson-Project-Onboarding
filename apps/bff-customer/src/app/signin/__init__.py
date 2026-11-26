@@ -6,7 +6,7 @@ import os
 
 from app.logging import get_logger
 from app.signin.activation_router import build_activation_router
-from app.signin.config import SigninConfig, load_signin_config
+from app.signin.config import SigninConfig, ensure_okta_js_compatible, load_signin_config
 from app.signin.gateway import IdentityGateway
 from app.signin.mock_gateway import MockGateway
 from app.signin.okta_idx_gateway import OktaIdxGateway
@@ -20,10 +20,10 @@ from fastapi import FastAPI
 logger = get_logger(__name__)
 
 
-def _gateway_from_env() -> IdentityGateway | None:
+def _gateway_from_env(cfg: SigninConfig) -> IdentityGateway | None:
     if signin_gateway() == "mock":
         return MockGateway.from_env()
-    if os.getenv("SIGNIN_TRANSPORT", "gateway").strip().lower() == "okta_js":
+    if cfg.transport == "okta_js":
         # The browser drives Okta (okta-auth-js); the gateway is only a stand-in so the
         # attempt state exists. The gateway-driven routes fail into the 3.14 screen.
         return OktaIdxGateway()
@@ -45,7 +45,16 @@ def install_signin(
 ) -> None:
     """Mount /auth/signin/*. `config` and `gateway` are for tests."""
     cfg = config or load_signin_config()
-    active = gateway or _gateway_from_env()
+    # Fail fast at boot (settings are injected in tests, else read from the same env as startup).
+    login = getattr(app.state, "session_login", None)
+    settings = getattr(login, "settings", None)
+    dpop = (
+        settings.dpop_enabled
+        if settings is not None
+        else os.getenv("OKTA_DPOP_ENABLED", "false").lower() == "true"
+    )
+    ensure_okta_js_compatible(cfg, dpop_enabled=dpop)
+    active = gateway or _gateway_from_env(cfg)
     # Kept even without a gateway: staff domain discovery on the email screen
     # does not need the customer identity provider.
     app.state.signin_config = cfg

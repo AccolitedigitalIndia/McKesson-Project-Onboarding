@@ -89,3 +89,17 @@ def load_signin_config() -> SigninConfig:
         ),
         staff_signin_url=_staff_signin_url(),
     )
+
+
+def ensure_okta_js_compatible(config: SigninConfig, *, dpop_enabled: bool) -> None:
+    """Refuse to boot okta_js with DPoP: the interaction-code redemption sends no DPoP proof.
+
+    The hosted callback honours OKTA_DPOP_ENABLED; /auth/signin/okta/complete does not,
+    so tokens would come back unusable (or the exchange would fail). Gateway transport
+    is unaffected.
+    """
+    if config.transport == "okta_js" and dpop_enabled:
+        raise ConfigError(
+            "SIGNIN_TRANSPORT=okta_js does not support OKTA_DPOP_ENABLED=true; "
+            "turn DPoP off or use the gateway transport"
+        )

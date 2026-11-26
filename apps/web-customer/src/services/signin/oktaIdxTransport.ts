@@ -103,6 +103,8 @@ export const idxIdentify = (email: string): Promise<SigninStepResponse> =>
     if (start.step === "staff") return { step: "staff", redirectTo: start.redirectTo };
     if (!start.state) return failed();
     const client = getOktaAuthClient();
+    // A transaction saved for an earlier (or another) user must not be reused.
+    client.idx.clearTransactionMeta();
     let tx = await client.idx.start({ state: start.state, ...NO_TOKENS });
     if (currentRemediation(tx) === IDX_REMEDIATION.IDENTIFY) {
       tx = await proceed(client, { step: IDX_REMEDIATION.IDENTIFY, username: email });

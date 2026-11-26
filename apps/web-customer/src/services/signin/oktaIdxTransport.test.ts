@@ -115,6 +115,19 @@ describe("oktaIdxTransport", () => {
     expect(client.idx.start).not.toHaveBeenCalled();
   });
 
+  it("clears_saved_transaction_before_identify", async () => {
+    fetchMock.mockResolvedValueOnce(json({ step: "idx", state: STATE }));
+    client.idx.start.mockResolvedValueOnce(identifyTx());
+    client.idx.proceed.mockResolvedValueOnce(passwordTx());
+
+    await idxIdentify(EMAIL_ADDRESS);
+
+    expect(client.idx.clearTransactionMeta).toHaveBeenCalled();
+    expect(client.idx.clearTransactionMeta.mock.invocationCallOrder[0]).toBeLessThan(
+      client.idx.start.mock.invocationCallOrder[0] ?? 0,
+    );
+  });
+
   it("password_then_code_completes_with_bff_and_returns_done", async () => {
     fetchMock
       .mockResolvedValueOnce(json({ step: "idx", state: STATE }))

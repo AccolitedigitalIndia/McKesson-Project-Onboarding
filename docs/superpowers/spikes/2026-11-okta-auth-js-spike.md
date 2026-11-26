@@ -11,21 +11,34 @@
 
 ## Questions
 
-| # | Question | Result | Evidence (calls, remediation names, request shapes) |
-|---|---|---|---|
-| S1 | A browser using the confidential Web app's `clientId` completes `idx.start` -> identify -> password -> email code and gets an `interactionCode` with `exchangeCodeForTokens: false` | | |
-| S2 | Server-side `POST {issuer}/v1/token` (`grant_type=interaction_code`, code, verifier, client id + secret, form-encoded) returns tokens and the ID token verifies with `verify_oidc_token` | | |
-| S3 | The sequence works only with the Password + Email policy | | |
-| S4 | Passkey: remediation returned, where the WebAuthn challenge appears, and the exact field names and encoding auth-js needs back (compare `getPasskey` output in `apps/web-customer/src/lib/webauthn.ts`) | | |
-| S5 | The Okta System Log shows the browser's real IP | | |
-| S6 | Remediation names for `idx.recoverPassword`, expired or admin-reset password during sign-in, and `idx.unlockAccount` (incl. which authenticators unlock offers) | | |
-| S7 | auth-js version to pin (8.x is step mode: `idx.proceed({ step })`) | | |
+| #   | Question                                                                                                                                                                                                | Result | Evidence (calls, remediation names, request shapes) |
+| --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------ | --------------------------------------------------- |
+| S1  | A browser using the confidential Web app's `clientId` completes `idx.start` -> identify -> password -> email code and gets an `interactionCode` with `exchangeCodeForTokens: false`                     |        |                                                     |
+| S2  | Server-side `POST {issuer}/v1/token` (`grant_type=interaction_code`, code, verifier, client id + secret, form-encoded) returns tokens and the ID token verifies with `verify_oidc_token`                |        |                                                     |
+| S3  | The sequence works only with the Password + Email policy                                                                                                                                                |        |                                                     |
+| S4  | Passkey: remediation returned, where the WebAuthn challenge appears, and the exact field names and encoding auth-js needs back (compare `getPasskey` output in `apps/web-customer/src/lib/webauthn.ts`) |        |                                                     |
+| S5  | The Okta System Log shows the browser's real IP                                                                                                                                                         |        |                                                     |
+| S6  | Remediation names for `idx.recoverPassword`, expired or admin-reset password during sign-in, and `idx.unlockAccount` (incl. which authenticators unlock offers)                                         |        |                                                     |
+| S7  | auth-js version to pin (8.x is step mode: `idx.proceed({ step })`)                                                                                                                                      |        |                                                     |
 
 ## Decision gate
 
 - S1, S2, S3 pass: continue to the Task 3+ validation.
 - Any of S1-S3 fails: stop; use the Okta-hosted redirect (`/auth/login`) for all sign-in and drop the okta-auth-js plan.
 - S4 fails: skip Task 4; send passkey users to the hosted redirect.
+
+## Enablement checklist (must be complete before either flag is set outside local dev)
+
+The BFF `SIGNIN_TRANSPORT=okta_js` and the web `VITE_SIGNIN_TRANSPORT=okta_js` are UNVALIDATED. Both stay off outside local dev until every item below is done.
+
+- [ ] Spike S1-S3 pass (table above).
+- [ ] BFF `SIGNIN_TRANSPORT` and web `VITE_SIGNIN_TRANSPORT` are both `okta_js` and match; `VITE_OKTA_ISSUER` equals the BFF's `OKTA_ISSUER`.
+- [ ] Deployed CSP `connect-src` in `apps/web-customer/public/staticwebapp.config.json` includes the Okta issuer origin. Today it lists only `'self'` and the API host, so auth-js calls to Okta are blocked by the browser. That file is intentionally NOT changed by this work.
+- [ ] Okta Trusted Origin is set for the deployed web origin (CORS and redirect).
+- [ ] Attempts are held in memory: run a single instance, or use sticky sessions, or move to a shared attempt store. Otherwise `/complete` fails with "no attempt" on another instance.
+- [ ] Activation (`routes/activate.tsx`), recovery (`routes/recovery.tsx`) and not-activated (`routes/login/not-activated.tsx`) still import `signinApi` and hit the `OktaIdxGateway` placeholder under BFF `okta_js`, so they show the failed screen. Build them for okta_js or route them to the hosted redirect.
+- [ ] Passkey-only customers get the failed screen (the step mapper always reports `hasPasskey` false; Tasks 4 and 5 are not built). `okta_js` is not enableable until Task 4, Task 5 and activation are done, or those users are routed to the hosted redirect.
+- [ ] DPoP is off (`OKTA_DPOP_ENABLED` not `true`); the BFF refuses to boot with `okta_js` and DPoP on.
 
 ## Decision
 
