@@ -9,6 +9,7 @@ import {
   IDX_REMEDIATION,
   enrollingAuthenticatorKey,
   mapActivationTransaction,
+  enrolmentAfterPassword,
   mapIdxTransaction,
   offeredAuthenticatorKeys,
   passwordEnrolled,
@@ -698,5 +699,83 @@ describe("mapActivationTransaction (password and email code)", () => {
     expect(
       mapActivationTransaction(enrolling({ key: IDX_AUTHENTICATOR.WEBAUTHN }), second),
     ).toEqual({ step: "failed" });
+  });
+});
+
+describe("mapActivationTransaction (password path, fix round 1)", () => {
+  const withEnrollments = (base: IdxTransaction, keys: string[]) =>
+    ({
+      ...base,
+      context: {
+        user: { type: "object", value: { identifier: INVITEE } },
+        authenticatorEnrollments: { type: "array", value: keys.map((key) => ({ key })) },
+      },
+    }) as unknown as IdxTransaction;
+  const active = [IDX_AUTHENTICATOR.PASSWORD, IDX_AUTHENTICATOR.EMAIL];
+
+  it("password_rejection_with_unknown_or_prototype_keys_fails_closed", () => {
+    const password = { key: IDX_AUTHENTICATOR.PASSWORD };
+    // Object prototype names are not Okta rule keys.
+    for (const key of ["constructor", "toString", "__proto__", "hasOwnProperty"]) {
+      expect(mapActivationTransaction(enrolling(password, [errorMessage(key)]))).toEqual({
+        step: "failed",
+      });
+    }
+    // A policy key next to an error we do not know: failed (fail closed).
+    expect(
+      mapActivationTransaction(
+        enrolling(password, [
+          errorMessage(IDX_MESSAGE_KEYS.PASSWORD_POLICY[0]),
+          errorMessage("x.unknown"),
+        ]),
+      ),
+    ).toEqual({ step: "failed" });
+  });
+
+  it("enrolment_after_password_only_on_steps_that_follow_a_password_enrolment", () => {
+    const email = { key: IDX_AUTHENTICATOR.EMAIL };
+    // Steps that can follow the password enrolment, with the password listed.
+    expect(enrolmentAfterPassword(withEnrollments(enrolling(email), active))).toBe(true);
+    expect(
+      enrolmentAfterPassword(
+        withEnrollments(
+          enrollChoice([IDX_AUTHENTICATOR.EMAIL, IDX_AUTHENTICATOR.WEBAUTHN]),
+          active,
+        ),
+      ),
+    ).toBe(true);
+    // No password listed: not after the password.
+    expect(enrolmentAfterPassword(enrolling(email))).toBe(false);
+    // Sign-in steps of an already-active user: never the second step.
+    expect(
+      enrolmentAfterPassword(
+        withEnrollments(tx({ step: IDX_REMEDIATION.SELECT_AUTHENTICATOR }), active),
+      ),
+    ).toBe(false);
+    for (const authenticator of [PASSWORD, EMAIL, { key: IDX_AUTHENTICATOR.WEBAUTHN }]) {
+      expect(
+        enrolmentAfterPassword(
+          withEnrollments(
+            tx({ step: IDX_REMEDIATION.CHALLENGE_AUTHENTICATOR, authenticator }),
+            active,
+          ),
+        ),
+      ).toBe(false);
+    }
+    // Enrolling the password itself is not after it.
+    expect(
+      enrolmentAfterPassword(
+        withEnrollments(enrolling({ key: IDX_AUTHENTICATOR.PASSWORD }), active),
+      ),
+    ).toBe(false);
+    // The already-active map is unchanged: existing_account.
+    expect(
+      mapActivationTransaction(
+        withEnrollments(
+          tx({ step: IDX_REMEDIATION.CHALLENGE_AUTHENTICATOR, authenticator: PASSWORD }),
+          active,
+        ),
+      ),
+    ).toMatchObject({ step: "existing_account" });
   });
 });

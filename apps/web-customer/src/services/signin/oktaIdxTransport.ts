@@ -37,6 +37,7 @@ import {
   challengedAuthenticatorKey,
   currentRemediation,
   emailCodeRemediation,
+  enrolmentAfterPassword,
   enrollingAuthenticatorKey,
   isActivationTokenRejection,
   mapActivationTransaction,
@@ -46,7 +47,6 @@ import {
   passkeyFirst,
   passkeyRequestOptions,
   passkeyStep,
-  passwordEnrolled,
   verificationData,
 } from "./idxStepMapper";
 
@@ -324,10 +324,12 @@ function resetActivationChoice(): void {
 }
 
 // After the password, what Okta asks before the emailed code is answered for
-// the user: choose the email (to enrol, or to answer one it already has),
-// confirm its email method, or skip an optional authenticator offered without
-// the email. Undefined: nothing to answer (map the transaction).
-function secondStepAnswer(tx: IdxTransaction): ProceedOptions | undefined {
+// the user: choose the email (to enrol, or to answer one it already has) and
+// confirm its email method. Once the emailed code is accepted (`codeAccepted`,
+// only on the reply to a code submit), an optional authenticator offered with
+// a skip is skipped: the password path is password, emailed code, done.
+// Undefined: nothing to answer (map the transaction).
+function secondStepAnswer(tx: IdxTransaction, codeAccepted: boolean): ProceedOptions | undefined {
   const remediation = currentRemediation(tx);
   if (
     remediation === IDX_REMEDIATION.SELECT_AUTHENTICATOR_ENROLL ||
@@ -337,7 +339,7 @@ function secondStepAnswer(tx: IdxTransaction): ProceedOptions | undefined {
       return { step: remediation, authenticator: IDX_AUTHENTICATOR.EMAIL };
     }
     const canSkip = tx.neededToProceed?.some(({ name }) => name === IDX_REMEDIATION.SKIP);
-    return remediation === IDX_REMEDIATION.SELECT_AUTHENTICATOR_ENROLL && canSkip
+    return codeAccepted && remediation === IDX_REMEDIATION.SELECT_AUTHENTICATOR_ENROLL && canSkip
       ? { step: IDX_REMEDIATION.SKIP }
       : undefined;
   }
@@ -360,11 +362,15 @@ async function settleSecondStep(
   client: OktaAuth,
   tx: IdxTransaction,
   autoSteps: number,
+  codeAccepted: boolean,
 ): Promise<SigninStepResponse> {
-  const answer = secondStepAnswer(tx);
+  const answer = secondStepAnswer(tx, codeAccepted);
   if (answer) {
     if (autoSteps >= MAX_AUTO_STEPS) return failed();
-    return settleActivation(client, await proceed(client, answer), autoSteps + 1);
+    return settleActivation(client, await proceed(client, answer), {
+      autoSteps: autoSteps + 1,
+      codeAccepted,
+    });
   }
   const result = mapActivationTransaction(tx, { passwordSet: true });
   if (result.step === "failed") {
@@ -388,7 +394,7 @@ function chooseMethod(): SigninStepResponse {
 async function settleActivation(
   client: OktaAuth,
   tx: IdxTransaction,
-  autoStepsSoFar = 0,
+  { autoSteps: autoStepsSoFar = 0, codeAccepted = false } = {},
 ): Promise<SigninStepResponse> {
   for (let autoSteps = autoStepsSoFar; ; autoSteps++) {
     if (tx.interactionCode && String(tx.status) === IDX_STATUS.SUCCESS) {
@@ -397,13 +403,13 @@ async function settleActivation(
     }
     if (String(tx.status) !== IDX_STATUS.PENDING) {
       // Ended (token rejected, locked, expired): nothing left to resume.
-      const passwordSet = activationChoice.passwordSet || passwordEnrolled(tx);
+      const passwordSet = activationChoice.passwordSet;
       client.idx.clearTransactionMeta();
       resetActivationChoice();
       return mapActivationTransaction(tx, { passwordSet });
     }
-    if (activationChoice.passwordSet || passwordEnrolled(tx)) {
-      return settleSecondStep(client, tx, autoSteps);
+    if (activationChoice.passwordSet || enrolmentAfterPassword(tx)) {
+      return settleSecondStep(client, tx, autoSteps, codeAccepted);
     }
     if (
       currentRemediation(tx) === IDX_REMEDIATION.SELECT_AUTHENTICATOR_ENROLL &&
@@ -477,7 +483,11 @@ const submitEmailCode = (code: string): Promise<SigninStepResponse> =>
     const step = emailCodeRemediation(tx);
     // Not on an email code step: show where the attempt really is.
     if (!step || String(tx.status) !== IDX_STATUS.PENDING) return settleActivation(client, tx);
-    return settleActivation(client, await proceed(client, { step, verificationCode: code }));
+    const next = await proceed(client, { step, verificationCode: code });
+    // Okta moved past the email code step: the code was accepted.
+    const codeAccepted =
+      String(next.status) === IDX_STATUS.PENDING && emailCodeRemediation(next) === undefined;
+    return settleActivation(client, next, { codeAccepted });
   });
 
 const resendEmailCode = (): Promise<SigninStepResponse> =>

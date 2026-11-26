@@ -374,19 +374,37 @@ function secondStep(tx: IdxTransaction, errorKeys: string[]): SigninStepResponse
 }
 
 // Okta's password policy said no: stay on the password screen with the rules
-// Okta named (in the screen's order), none when it named none. An error that
-// is not a policy rejection: failed.
+// Okta named (in the screen's order), none when it named none. Any error key
+// that is not a policy key (alone or next to one): failed.
 function passwordRejected(errorKeys: string[]): SigninStepResponse {
-  const isPolicy = errorKeys.some(
-    (key) => includes(IDX_MESSAGE_KEYS.PASSWORD_POLICY, key) || key in IDX_PASSWORD_RULE_KEYS,
-  );
-  if (!isPolicy) return { ...FAILED };
-  const named = new Set(errorKeys.map((key) => IDX_PASSWORD_RULE_KEYS[key]));
+  const isRuleKey = (key: string) => Object.hasOwn(IDX_PASSWORD_RULE_KEYS, key);
+  const isPolicy = (key: string) =>
+    includes(IDX_MESSAGE_KEYS.PASSWORD_POLICY, key) || isRuleKey(key);
+  if (!errorKeys.every(isPolicy)) return { ...FAILED };
+  const named = new Set(errorKeys.filter(isRuleKey).map((key) => IDX_PASSWORD_RULE_KEYS[key]));
   return {
     step: "create_password",
     error: "password_policy",
     failedRules: PASSWORD_RULES.map((rule) => rule.id).filter((id) => named.has(id)),
   };
+}
+
+/**
+ * Okta is on a step that can follow the password enrolment (choose an
+ * authenticator to enrol, or enrol the email) and already lists the password
+ * as enrolled: the second step, also after a reload. Sign-in steps
+ * (select-authenticator-authenticate, challenge-authenticator) never are: an
+ * already-active user opening the link must reach existing_account.
+ */
+export function enrolmentAfterPassword(tx: IdxTransaction): boolean {
+  if (!passwordEnrolled(tx)) return false;
+  const remediation = currentRemediation(tx);
+  if (remediation === IDX_REMEDIATION.SELECT_AUTHENTICATOR_ENROLL) return true;
+  return (
+    (remediation === IDX_REMEDIATION.ENROLL_AUTHENTICATOR ||
+      remediation === IDX_REMEDIATION.ENROLLMENT_DATA) &&
+    currentAuthenticator(tx)?.key === IDX_AUTHENTICATOR.EMAIL
+  );
 }
 
 /** Okta lists the password among the user's enrolled authenticators. */

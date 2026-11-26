@@ -1564,13 +1564,11 @@ describe("oktaIdxTransport activation password path", () => {
     expect(client.idx.clearTransactionMeta).not.toHaveBeenCalled();
     expect(fetchMock).not.toHaveBeenCalled();
 
-    // Not on an email code step: nothing is submitted.
+    // Not on an email code step: nothing is submitted (and nothing skipped).
     client.idx.proceed.mockReset();
-    client.idx.proceed
-      .mockResolvedValueOnce(optionalPasskeyTx())
-      .mockResolvedValueOnce(enrollEmailTx());
-    await idxActivationMfa("000000");
-    expect(proceedCalls().some((options) => "verificationCode" in options)).toBe(false);
+    client.idx.proceed.mockResolvedValueOnce(optionalPasskeyTx());
+    await expect(idxActivationMfa("000000")).resolves.toEqual({ step: "failed" });
+    expect(client.idx.proceed).toHaveBeenCalledTimes(1);
 
     // No saved transaction: failed.
     client.idx.canProceed.mockReturnValue(false);
@@ -1595,11 +1593,9 @@ describe("oktaIdxTransport activation password path", () => {
 
     // Not on an email code step: the current step, nothing sent.
     client.idx.proceed.mockReset();
-    client.idx.proceed
-      .mockResolvedValueOnce(optionalPasskeyTx())
-      .mockResolvedValueOnce(enrollEmailTx());
+    client.idx.proceed.mockResolvedValueOnce(optionalPasskeyTx());
     await idxActivationMfaResend();
-    expect(proceedCalls().some((options) => options.resend === true)).toBe(false);
+    expect(client.idx.proceed).toHaveBeenCalledTimes(1);
 
     // No saved transaction: failed, nothing sent.
     client.idx.proceed.mockReset();
@@ -1673,5 +1669,146 @@ describe("oktaIdxTransport activation password path", () => {
     const later = JSON.stringify(proceedCalls().slice(-2));
     expect(later).not.toContain(NEW_PASSWORD);
     expect(later).not.toContain(code);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Fix round 1: an already-active user (password enrolled) opening the link is
+// never taken into the second step; the optional-authenticator skip only
+// follows an accepted email code.
+// ---------------------------------------------------------------------------
+
+// The user already has a password (and the email): Okta lists both.
+const activeContext = {
+  user: { type: "object", value: { identifier: INVITEE } },
+  authenticatorEnrollments: {
+    type: "array",
+    value: [
+      { key: IDX_AUTHENTICATOR.PASSWORD, id: "lae-synthetic-pw" },
+      { key: IDX_AUTHENTICATOR.EMAIL, id: "eae-synthetic" },
+    ],
+  },
+};
+const activeSelectTx = () =>
+  ({
+    status: "PENDING",
+    neededToProceed: [selectOf([IDX_AUTHENTICATOR.PASSWORD, IDX_AUTHENTICATOR.EMAIL])],
+    context: activeContext,
+    actions: {},
+  }) as unknown as IdxTransaction;
+const activePasswordChallengeTx = () =>
+  ({
+    status: "PENDING",
+    nextStep: {
+      name: IDX_REMEDIATION.CHALLENGE_AUTHENTICATOR,
+      authenticator: PASSWORD_AUTHENTICATOR,
+    },
+    neededToProceed: [
+      {
+        name: IDX_REMEDIATION.CHALLENGE_AUTHENTICATOR,
+        relatesTo: { value: PASSWORD_AUTHENTICATOR },
+      },
+      selectOf([IDX_AUTHENTICATOR.PASSWORD, IDX_AUTHENTICATOR.EMAIL]),
+    ],
+    context: activeContext,
+    actions: {},
+  }) as unknown as IdxTransaction;
+
+describe("oktaIdxTransport activation password path, fix round 1", () => {
+  afterEach(async () => {
+    await idxCancel();
+    client.idx.getSavedTransactionMeta.mockReset();
+  });
+
+  it("already_active_user_with_password_maps_to_existing_account", async () => {
+    for (const first of [activeSelectTx(), activePasswordChallengeTx()]) {
+      client.idx.clearTransactionMeta.mockClear();
+      startActivationMocks(first);
+      await expect(idxActivationStart(ACTIVATION_TOKEN)).resolves.toEqual({
+        step: "existing_account",
+        maskedEmail: INVITEE_MASKED,
+      });
+      // Nothing answered for the user: no email chosen, no code sent.
+      expect(client.idx.proceed).not.toHaveBeenCalled();
+      expect(fetchMock).toHaveBeenCalledTimes(1); // the BFF start only
+      expect(client.idx.clearTransactionMeta).toHaveBeenCalledTimes(2);
+      fetchMock.mockReset();
+
+      // A state read of the same transaction: the same screen, nothing sent.
+      client.idx.getSavedTransactionMeta.mockReturnValue(ACTIVATION_META);
+      client.idx.proceed.mockResolvedValueOnce(first);
+      await expect(idxState()).resolves.toMatchObject({ step: "existing_account" });
+      expect(proceedCalls()).toEqual([expect.objectContaining({ autoRemediate: false })]);
+      client.idx.proceed.mockReset();
+      client.idx.getSavedTransactionMeta.mockReset();
+    }
+  });
+
+  it("skip_not_attempted_on_state_read", async () => {
+    await passwordAccepted();
+    client.idx.getSavedTransactionMeta.mockReturnValue(ACTIVATION_META);
+    client.idx.proceed.mockResolvedValueOnce(optionalPasskeyTx());
+
+    await expect(idxState()).resolves.toEqual({ step: "failed" });
+    expect(proceedCalls().some((options) => options.step === IDX_REMEDIATION.SKIP)).toBe(false);
+    expect(client.idx.proceed).toHaveBeenCalledTimes(3 + 1);
+  });
+
+  it("skip_not_attempted_on_wrong_code", async () => {
+    await passwordAccepted();
+    // A wrong code: Okta stays on the email enrolment (a skip listed too).
+    const wrong = {
+      ...enrollEmailTx([errorOf(IDX_MESSAGE_KEYS.INVALID_CODE[0])]),
+    } as unknown as { neededToProceed: object[] };
+    wrong.neededToProceed = [...wrong.neededToProceed, { name: IDX_REMEDIATION.SKIP }];
+    client.idx.proceed
+      .mockResolvedValueOnce(enrollEmailTx())
+      .mockResolvedValueOnce(wrong as unknown as IdxTransaction);
+    await expect(idxActivationMfa("000000")).resolves.toMatchObject({
+      step: "enroll_mfa",
+      error: "invalid_code",
+    });
+
+    // Not on the email code step: no code submitted, nothing skipped.
+    client.idx.proceed.mockReset();
+    client.idx.proceed.mockResolvedValueOnce(optionalPasskeyTx());
+    await expect(idxActivationMfa("000000")).resolves.toEqual({ step: "failed" });
+    expect(client.idx.proceed).toHaveBeenCalledTimes(1);
+    expect(proceedCalls().some((options) => options.step === IDX_REMEDIATION.SKIP)).toBe(false);
+  });
+
+  it("skip_attempted_after_code_accepted_when_okta_offers_it", async () => {
+    await passwordAccepted();
+    fetchMock.mockResolvedValueOnce(json({ step: "account_ready" }));
+    client.idx.proceed
+      .mockResolvedValueOnce(enrollEmailTx()) // read: on the email enrolment
+      .mockResolvedValueOnce(optionalPasskeyTx()) // code accepted, optional passkey offered
+      .mockResolvedValueOnce(successTx()); // skipped
+    await expect(idxActivationMfa("123456")).resolves.toEqual({ step: "account_ready" });
+    expect(proceedCalls().at(-1)).toEqual({
+      step: IDX_REMEDIATION.SKIP,
+      exchangeCodeForTokens: false,
+    });
+
+    // No skip offered: nothing chosen for the user, failed.
+    await idxCancel();
+    client.idx.proceed.mockReset();
+    await passwordAccepted();
+    client.idx.proceed.mockResolvedValueOnce(enrollEmailTx()).mockResolvedValueOnce({
+      ...optionalPasskeyTx(),
+      neededToProceed: [enrollChoiceOf([IDX_AUTHENTICATOR.WEBAUTHN])],
+    } as unknown as IdxTransaction);
+    await expect(idxActivationMfa("123456")).resolves.toEqual({ step: "failed" });
+    expect(proceedCalls().some((options) => options.step === IDX_REMEDIATION.SKIP)).toBe(false);
+
+    // Okta keeps offering the skip: bounded.
+    await idxCancel();
+    client.idx.proceed.mockReset();
+    await passwordAccepted();
+    client.idx.proceed
+      .mockResolvedValueOnce(enrollEmailTx())
+      .mockResolvedValue(optionalPasskeyTx());
+    await expect(idxActivationMfa("123456")).resolves.toEqual({ step: "failed" });
+    expect(client.idx.proceed).toHaveBeenCalledTimes(3 + 2 + 3);
   });
 });
