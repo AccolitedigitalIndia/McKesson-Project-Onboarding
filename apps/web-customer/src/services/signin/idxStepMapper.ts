@@ -560,6 +560,11 @@ export function offeredAuthenticatorKeys(
   return [...new Set(keys)];
 }
 
+/** Okta's reply carries at least one error message. */
+export function hasIdxError(tx: IdxTransaction): boolean {
+  return errorMessageKeys(tx.messages).length > 0;
+}
+
 function errorMessageKeys(messages: IdxMessage[] | undefined): string[] {
   return (messages ?? [])
     .filter((message) => message.class === IDX_ERROR_CLASS)

@@ -2169,4 +2169,135 @@ describe("oktaIdxTransport activation passkey path", () => {
       spy.mockRestore();
     }
   });
+
+  it("passkey_error_reply_on_another_step_does_not_set_passkey_or_request_code", async () => {
+    // Okta answers the passkey submit on another step but with an error: the
+    // passkey is not saved, so the email is not chosen for a second step.
+    const errorReply = {
+      ...(chooseTx([IDX_AUTHENTICATOR.EMAIL, IDX_AUTHENTICATOR.PASSWORD]) as unknown as object),
+      messages: [errorOf("synthetic.passkey.error")],
+    } as unknown as IdxTransaction;
+
+    await expect(passkeySubmitted(errorReply)).resolves.toEqual({ step: "failed" });
+
+    expect(proceedCalls().filter((options) => options.authenticator)).toEqual([]);
+    expect(client.idx.proceed).toHaveBeenCalledTimes(2); // the read and the submit only
+    expect(client.idx.clearTransactionMeta).toHaveBeenCalled();
+
+    // An email code step read afterwards is the invitation's, not a second step.
+    client.idx.getSavedTransactionMeta.mockReturnValue(ACTIVATION_META);
+    client.idx.proceed.mockResolvedValueOnce(enrollEmailTx());
+    await expect(idxState()).resolves.toMatchObject({ step: "verify_email" });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Final review fixes: per-attempt state, passkey not offered, failed clears.
+// ---------------------------------------------------------------------------
+
+describe("oktaIdxTransport activation, final review", () => {
+  afterEach(async () => {
+    await idxCancel();
+    client.idx.getSavedTransactionMeta.mockReset();
+  });
+
+  it("passkey_not_offered_returns_choose_method_with_passkey_failed", async () => {
+    // The policy offers only the password: choosing the passkey goes back to
+    // the choice with the passkey unavailable, nothing selected or cleared.
+    client.idx.proceed.mockResolvedValueOnce(chooseTx([IDX_AUTHENTICATOR.PASSWORD]));
+
+    await expect(idxActivationMethod("passkey")).resolves.toEqual({
+      step: "choose_method",
+      error: "passkey_failed",
+    });
+    expect(client.idx.proceed).toHaveBeenCalledTimes(1);
+    expect(client.idx.clearTransactionMeta).not.toHaveBeenCalled();
+
+    // The choice screen mounting keeps the passkey unavailable.
+    client.idx.getSavedTransactionMeta.mockReturnValue(ACTIVATION_META);
+    client.idx.proceed.mockResolvedValueOnce(chooseTx([IDX_AUTHENTICATOR.PASSWORD]));
+    await expect(idxState()).resolves.toEqual({ step: "choose_method", error: "passkey_failed" });
+
+    // The password path still works.
+    client.idx.proceed
+      .mockResolvedValueOnce(chooseTx([IDX_AUTHENTICATOR.PASSWORD]))
+      .mockResolvedValueOnce(enrollPasswordTx());
+    await expect(idxActivationMethod("password")).resolves.toEqual({ step: "create_password" });
+    expect(proceedCalls().at(-1)).toEqual({
+      step: IDX_REMEDIATION.SELECT_AUTHENTICATOR_ENROLL,
+      authenticator: IDX_AUTHENTICATOR.PASSWORD,
+      exchangeCodeForTokens: false,
+    });
+  });
+
+  it("password_error_reply_on_another_step_does_not_request_code", async () => {
+    // Same rule on the password path: a pending error reply is not "saved".
+    client.idx.proceed.mockResolvedValueOnce(enrollPasswordTx()).mockResolvedValueOnce({
+      ...(chooseTx([IDX_AUTHENTICATOR.EMAIL, IDX_AUTHENTICATOR.WEBAUTHN]) as unknown as object),
+      messages: [errorOf("synthetic.password.error")],
+    } as unknown as IdxTransaction);
+
+    await expect(idxActivationPassword("Synthetic-Passw0rd!")).resolves.toEqual({
+      step: "failed",
+    });
+    expect(proceedCalls().filter((options) => options.authenticator)).toEqual([]);
+    expect(client.idx.proceed).toHaveBeenCalledTimes(2);
+  });
+
+  it("passkey_not_offered_without_a_method_list_still_fails_closed", async () => {
+    // No method list at all (an unexpected state): failed, nothing selected.
+    client.idx.proceed.mockResolvedValueOnce(enrollEmailTx());
+
+    await expect(idxActivationMethod("passkey")).resolves.toEqual({ step: "failed" });
+    expect(client.idx.proceed).toHaveBeenCalledTimes(1);
+  });
+
+  it("identify_resets_activation_choice", async () => {
+    // An activation attempt marked the passkey unavailable...
+    startActivationMocks(chooseTx());
+    await idxActivationStart(ACTIVATION_TOKEN);
+    client.idx.proceed.mockResolvedValueOnce(enrollPasskeyTx());
+    await expect(idxActivationBack(true)).resolves.toEqual({
+      step: "choose_method",
+      error: "passkey_failed",
+    });
+
+    // ...then the user signs in instead: that attempt's state is dropped.
+    fetchMock.mockResolvedValueOnce(json({ step: "idx", state: STATE }));
+    client.idx.start.mockResolvedValueOnce(identifyTx());
+    client.idx.proceed.mockResolvedValueOnce(passwordTx());
+    await idxIdentify(EMAIL_ADDRESS);
+
+    // A later activation read starts clean (no carried-over passkey failure).
+    client.idx.getSavedTransactionMeta.mockReturnValue(ACTIVATION_META);
+    client.idx.proceed.mockResolvedValueOnce(chooseTx());
+    await expect(idxState()).resolves.toEqual({ step: "choose_method" });
+  });
+
+  it("settle_activation_failed_clears_saved_transaction", async () => {
+    // Okta answers the link with the method list plus an error: failed, and
+    // the saved transaction (it holds the activation token) is dropped.
+    startActivationMocks({
+      ...(chooseTx() as unknown as object),
+      messages: [errorOf("synthetic.unexpected.error")],
+    } as unknown as IdxTransaction);
+
+    await expect(idxActivationStart(ACTIVATION_TOKEN)).resolves.toEqual({ step: "failed" });
+    // Before the start, and again on the failed result.
+    expect(client.idx.clearTransactionMeta).toHaveBeenCalledTimes(2);
+
+    // An activation state read on a step we do not know: failed, cleared too.
+    client.idx.clearTransactionMeta.mockClear();
+    client.idx.getSavedTransactionMeta.mockReturnValue(ACTIVATION_META);
+    client.idx.proceed.mockResolvedValueOnce(pending("synthetic-unknown-step"));
+    await expect(idxState()).resolves.toEqual({ step: "failed" });
+    expect(client.idx.clearTransactionMeta).toHaveBeenCalledTimes(1);
+
+    // Okta keeps asking to choose the email: bounded, failed, cleared.
+    client.idx.clearTransactionMeta.mockClear();
+    startActivationMocks(emailOnlyChoiceTx());
+    client.idx.proceed.mockResolvedValue(emailOnlyChoiceTx());
+    await expect(idxActivationStart(ACTIVATION_TOKEN)).resolves.toEqual({ step: "failed" });
+    expect(client.idx.clearTransactionMeta).toHaveBeenCalledTimes(2);
+  });
 });

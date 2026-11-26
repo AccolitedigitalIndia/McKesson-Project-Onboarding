@@ -39,6 +39,7 @@ import {
   emailCodeRemediation,
   enrolmentAfterPassword,
   enrollingAuthenticatorKey,
+  hasIdxError,
   isActivationTokenRejection,
   mapActivationTransaction,
   mapIdxTransaction,
@@ -156,8 +157,10 @@ export const idxIdentify = (email: string): Promise<SigninStepResponse> =>
     if (start.step === "staff") return { step: "staff", redirectTo: start.redirectTo };
     if (!start.state) return failed();
     const client = getOktaAuthClient();
-    // A transaction saved for an earlier (or another) user must not be reused.
+    // A transaction saved for an earlier (or another) user must not be reused,
+    // nor the memory of an earlier activation attempt.
     client.idx.clearTransactionMeta();
+    resetActivationChoice();
     let tx = await client.idx.start({ state: start.state, ...NO_TOKENS });
     if (currentRemediation(tx) === IDX_REMEDIATION.IDENTIFY) {
       tx = await proceed(client, { step: IDX_REMEDIATION.IDENTIFY, username: email });
@@ -383,13 +386,9 @@ async function settleSecondStep(
       codeAccepted,
     });
   }
-  const result = mapActivationTransaction(tx, { passwordSet: true });
-  if (result.step === "failed") {
-    // Locked or not resumable as a second step: start over from the link.
-    client.idx.clearTransactionMeta();
-    resetActivationChoice();
-  }
-  return result;
+  // Locked or not resumable as a second step (failed): settleActivation drops
+  // the saved transaction, the user starts over from the link.
+  return mapActivationTransaction(tx, { passwordSet: true });
 }
 
 function chooseMethod(): SigninStepResponse {
@@ -406,14 +405,30 @@ function markPasskeyFailed(): SigninStepResponse {
   return chooseMethod();
 }
 
+type SettleOptions = { autoSteps?: number; codeAccepted?: boolean };
+
 // Activation twin of settle(): completes a finished attempt at the BFF,
 // enrols the email for the user when it is the only thing Okta offers (Email
 // required before the method choice), maps the rest. Shares the bound on
-// automatic answers.
+// automatic answers. A failed result ends the attempt: the saved transaction
+// (auth-js keeps the activation token in it, in sessionStorage) is dropped.
 async function settleActivation(
   client: OktaAuth,
   tx: IdxTransaction,
-  { autoSteps: autoStepsSoFar = 0, codeAccepted = false } = {},
+  options: SettleOptions = {},
+): Promise<SigninStepResponse> {
+  const result = await settleActivationSteps(client, tx, options);
+  if (result.step === "failed") {
+    client.idx.clearTransactionMeta();
+    resetActivationChoice();
+  }
+  return result;
+}
+
+async function settleActivationSteps(
+  client: OktaAuth,
+  tx: IdxTransaction,
+  { autoSteps: autoStepsSoFar = 0, codeAccepted = false }: SettleOptions,
 ): Promise<SigninStepResponse> {
   for (let autoSteps = autoStepsSoFar; ; autoSteps++) {
     if (tx.interactionCode && String(tx.status) === IDX_STATUS.SUCCESS) {
@@ -545,8 +560,10 @@ export const idxActivationPassword = (password: string): Promise<SigninStepRespo
       return settleActivation(client, current);
     }
     const tx = await proceed(client, { step: IDX_REMEDIATION.ENROLL_AUTHENTICATOR, password });
-    // Okta moved past the password enrolment: the password is saved there.
-    if (enrollingAuthenticatorKey(tx) !== IDX_AUTHENTICATOR.PASSWORD) {
+    // Okta moved past the password enrolment: the password is saved there. A
+    // pending reply with an error is not that (no email code is asked for on it).
+    const pendingError = String(tx.status) === IDX_STATUS.PENDING && hasIdxError(tx);
+    if (enrollingAuthenticatorKey(tx) !== IDX_AUTHENTICATOR.PASSWORD && !pendingError) {
       activationChoice.passwordSet = true;
     }
     return settleActivation(client, tx);
@@ -595,7 +612,10 @@ function passkeyCreationOptions(
 
 // 2.6: enrol the chosen method. Already enrolling it (a refresh, or the passkey
 // screen asking again for options): shown again without selecting (auth-js
-// does not reselect the current authenticator). Not offered: failed.
+// does not reselect the current authenticator). The passkey not offered while
+// the method list is (the screen cannot know what the policy offers): back to
+// the choice with the passkey unavailable, so the password still works.
+// Anything else not offered: failed.
 export const idxActivationMethod = (method: "passkey" | "password"): Promise<SigninStepResponse> =>
   guarded(async () => {
     const key = method === "passkey" ? IDX_AUTHENTICATOR.WEBAUTHN : IDX_AUTHENTICATOR.PASSWORD;
@@ -608,7 +628,7 @@ export const idxActivationMethod = (method: "passkey" | "password"): Promise<Sig
       if (
         !offeredAuthenticatorKeys(tx, IDX_REMEDIATION.SELECT_AUTHENTICATOR_ENROLL).includes(key)
       ) {
-        return failed();
+        return method === "passkey" && activationChoiceOffered(tx) ? markPasskeyFailed() : failed();
       }
       tx = await proceed(client, {
         step: IDX_REMEDIATION.SELECT_AUTHENTICATOR_ENROLL,
@@ -733,7 +753,10 @@ export const idxActivationPasskey = (
       resetActivationChoice();
       return result;
     }
-    // Okta moved past the passkey enrolment: the passkey is saved there.
-    if (String(tx.status) === IDX_STATUS.PENDING) activationChoice.passkeySet = true;
+    // Okta moved past the passkey enrolment without an error: the passkey is
+    // saved there. An error reply is not that: no email code is asked for on it.
+    if (String(tx.status) === IDX_STATUS.PENDING && !hasIdxError(tx)) {
+      activationChoice.passkeySet = true;
+    }
     return settleActivation(client, tx);
   });
