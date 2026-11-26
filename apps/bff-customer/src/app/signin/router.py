@@ -144,11 +144,20 @@ def _current_step(txn: SigninTransaction | None) -> SigninStepResponse:
     extra: dict[str, object] = {}
     if txn.step in (Step.PASSWORD, Step.PASSKEY):
         extra["has_passkey"] = txn.has_passkey
+    if txn.step is Step.OKTA_IDX:
+        # The browser is signing in with Okta directly: nothing server-side to resume.
+        return _step(SigninStep.EMAIL)
     if txn.customer_name:
         extra["customer_name"] = txn.customer_name
     if txn.step is Step.CHOOSE_METHOD and txn.passkey_failed:
         extra["error"] = SigninError.PASSKEY_FAILED
     return _step(SigninStep(txn.step.value), txn, **extra)
+
+
+def staff_redirect_target(config: SigninConfig, email: str) -> str:
+    """The staff app sign-in URL with the email as login_hint."""
+    sep = "&" if "?" in config.staff_signin_url else "?"
+    return f"{config.staff_signin_url}{sep}{urlencode({'login_hint': email})}"
 
 
 def dev_link_value(link: DevLink | None, signin: SigninState) -> str | None:
@@ -256,9 +265,7 @@ async def identify(
         # them in through McKesson's identity provider (separate Okta org).
         # This works even when the customer gateway is unavailable.
         audit("signin_staff_redirect", email_fp=fingerprint)
-        sep = "&" if "?" in config.staff_signin_url else "?"
-        target = f"{config.staff_signin_url}{sep}{urlencode({'login_hint': email})}"
-        return _step(SigninStep.STAFF, redirect_to=target)
+        return _step(SigninStep.STAFF, redirect_to=staff_redirect_target(config, email))
     # Customer steps need the identity provider (503 until it is configured).
     signin = get_signin_state(request)
     try:

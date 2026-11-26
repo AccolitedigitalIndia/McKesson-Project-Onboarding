@@ -74,6 +74,27 @@ export const SigninStepResponseSchema = z.object({
 });
 export type SigninStepResponse = z.infer<typeof SigninStepResponseSchema>;
 
+// okta_js transport (SIGNIN_TRANSPORT=okta_js): the browser signs in with Okta
+// (okta-auth-js); the BFF only starts and completes the attempt.
+export const OktaStartRequestSchema = z.object({
+  email: z.string().email().max(254),
+});
+export type OktaStartRequest = z.infer<typeof OktaStartRequestSchema>;
+
+export const OktaStartResponseSchema = z.object({
+  step: z.enum(["staff", "idx"]),
+  redirectTo: z.string().nullish(),
+  state: z.string().nullish(),
+});
+export type OktaStartResponse = z.infer<typeof OktaStartResponseSchema>;
+
+export const OktaCompleteRequestSchema = z.object({
+  state: z.string().min(1).max(256),
+  interactionCode: z.string().min(1).max(2048),
+  codeVerifier: z.string().min(43).max(128),
+});
+export type OktaCompleteRequest = z.infer<typeof OktaCompleteRequestSchema>;
+
 export const SigninPasskeyRequestSchema = z.object({
   credential: z.record(z.unknown()),
 });

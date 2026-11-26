@@ -1,0 +1,212 @@
+"""okta_js sign-in transport: the browser signs in with Okta (okta-auth-js), the BFF finishes it.
+
+The browser drives Okta Identity Engine itself (password, email code). The BFF
+only does the two things that must not happen in the browser:
+
+* start: bind the attempt to a server-side transaction (HttpOnly cookie) and hand
+  staff addresses to the staff app, exactly like /auth/signin/identify;
+* complete: redeem the interaction code with the client secret, verify the ID
+  token, and create the session through the same `finish_signin` as every other
+  sign-in, so there is one place sessions are issued.
+
+Selected with SIGNIN_TRANSPORT=okta_js. Interaction codes, PKCE verifiers and
+tokens are never logged or returned.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import secrets
+import time
+
+import httpx
+from app.limiter import limiter
+from app.logging import get_logger
+from app.signin.audit import audit, email_fingerprint
+from app.signin.config import SigninConfig
+from app.signin.gateway import SignedInIdentity
+from app.signin.router import (
+    SigninState,
+    _clear_txn_cookie,
+    _current_step,
+    _set_txn_cookie,
+    _step,
+    _txn_cookie,
+    csrf,
+    failed,
+    finish_signin,
+    get_signin_config,
+    get_signin_state,
+    staff_redirect_target,
+)
+from app.signin.transactions import SigninTransaction, Step, now
+from auth_core.oidc import auth_context_from_claims, verify_oidc_token
+from auth_core.session_login import TokenError
+from auth_core.session_login.deps import ClientFactoryDep, SettingsDep, StoreDep
+from auth_core.session_login.oidc_client import exchange_interaction_code
+from fastapi import APIRouter, Depends, Request, Response
+from jwt.exceptions import InvalidTokenError, PyJWKClientError
+from shared_api.schemas import (
+    OktaCompleteRequest,
+    OktaStartRequest,
+    OktaStartResponse,
+    SigninStep,
+    SigninStepResponse,
+)
+
+logger = get_logger(__name__)
+
+_STATE_KEY = "okta_state"
+
+# Provider failures of the exchange or the ID token check: all become the 3.14 screen.
+_COMPLETE_ERRORS = (
+    TokenError,
+    InvalidTokenError,
+    PyJWKClientError,
+    httpx.HTTPError,
+    TimeoutError,
+    OSError,
+    ValueError,
+)
+
+router = APIRouter(prefix="/auth/signin/okta", tags=["auth"])
+
+
+@router.post(
+    "/start",
+    response_model=OktaStartResponse,
+    response_model_exclude_none=True,
+    dependencies=csrf,
+)
+@limiter.limit("10/minute")  # type: ignore[untyped-decorator]
+async def start(
+    request: Request,
+    response: Response,
+    body: OktaStartRequest,
+    settings: SettingsDep,
+    config: SigninConfig = Depends(get_signin_config),
+) -> OktaStartResponse:
+    """Begin an attempt: staff go to the staff app, customers get a `state` to echo back."""
+    existing: SigninState | None = getattr(request.app.state, "signin", None)
+    if existing is not None:
+        existing.transactions.delete(request.cookies.get(_txn_cookie(settings)))
+    _clear_txn_cookie(response, settings)
+
+    email = str(body.email).strip().lower()
+    fingerprint = email_fingerprint(email)
+    if config.is_staff_email(email):
+        audit("signin_staff_redirect", email_fp=fingerprint)
+        logger.info("okta_idx_started", outcome="staff_redirect", email_fingerprint=fingerprint)
+        return OktaStartResponse(step="staff", redirect_to=staff_redirect_target(config, email))
+
+    signin = get_signin_state(request)
+    state = secrets.token_urlsafe(32)
+    txn = SigninTransaction(
+        email=email,
+        step=Step.OKTA_IDX,
+        created_at=now(),
+        gateway_state={_STATE_KEY: state},
+    )
+    txn_id = signin.transactions.create(txn)
+    _set_txn_cookie(response, settings, txn_id, signin.config.transaction_ttl_seconds)
+    logger.info("okta_idx_started", outcome="idx", email_fingerprint=fingerprint)
+    return OktaStartResponse(step="idx", state=state)
+
+
+@router.post(
+    "/complete",
+    response_model=SigninStepResponse,
+    response_model_exclude_none=True,
+    dependencies=csrf,
+)
+@limiter.limit("10/minute")  # type: ignore[untyped-decorator]
+async def complete(
+    request: Request,
+    response: Response,
+    body: OktaCompleteRequest,
+    settings: SettingsDep,
+    store: StoreDep,
+    client_factory: ClientFactoryDep,
+    signin: SigninState = Depends(get_signin_state),
+) -> SigninStepResponse:
+    """Redeem the interaction code, verify the ID token and sign the user in."""
+    txn_id = request.cookies.get(_txn_cookie(settings))
+    txn = signin.transactions.get(txn_id)
+    if txn is None or txn.step is not Step.OKTA_IDX:
+        # No attempt (or another kind): report where we are, create nothing.
+        return _current_step(txn)
+
+    expected = str(txn.gateway_state.get(_STATE_KEY, ""))
+    if not expected or not secrets.compare_digest(expected.encode(), body.state.encode()):
+        # A response that did not come from this attempt: end it.
+        audit("signin_order_violation", email_fp=email_fingerprint(txn.email))
+        logger.warning("okta_idx_failed", stage="state_mismatch", reference=None)
+        signin.transactions.delete(txn_id)
+        _clear_txn_cookie(response, settings)
+        return _current_step(None)
+
+    fingerprint = email_fingerprint(txn.email)
+    # Reserve the attempt BEFORE awaiting Okta: a concurrent or repeated request on
+    # this attempt finds nothing, so one attempt mints at most one session.
+    signin.transactions.delete(txn_id)
+
+    stage = "exchange"
+    started = time.perf_counter()
+    try:
+        async with client_factory() as client:
+            tokens = await exchange_interaction_code(
+                client,
+                settings,
+                interaction_code=body.interaction_code,
+                verifier=body.code_verifier,
+            )
+        duration_ms = round((time.perf_counter() - started) * 1000)
+        logger.info("okta_idx_token_exchanged", duration_ms=duration_ms, outcome="ok")
+        if not tokens.id_token:
+            raise ValueError("token response has no id_token")
+        stage = "id_token"
+        # PyJWKClient does blocking network I/O for the key set; keep it off the loop.
+        claims = await asyncio.to_thread(
+            verify_oidc_token,
+            tokens.id_token,
+            jwks_url=settings.jwks_url,
+            issuer=settings.issuer,
+            audience=settings.client_id,  # an ID token's audience is the client id
+        )
+    except _COMPLETE_ERRORS as e:
+        if stage == "exchange":
+            logger.warning(
+                "okta_idx_token_exchanged",
+                duration_ms=round((time.perf_counter() - started) * 1000),
+                outcome="error",
+                error_type=type(e).__name__,
+            )
+        result = failed(response, settings, signin, txn_id, e, stage)
+        logger.error(
+            "okta_idx_failed",
+            reference=result.reference,
+            stage=stage,
+            error_type=type(e).__name__,
+            email_fingerprint=fingerprint,
+        )
+        return result
+
+    ctx = auth_context_from_claims(claims)
+    identity = SignedInIdentity(
+        sub=ctx.user_id,
+        email=ctx.email,
+        name=str(claims.get("name") or ""),
+        groups=ctx.groups,
+        org_id=ctx.org_id,
+        idp_user_id=ctx.idp_user_id,
+        access_token=tokens.access_token,
+        refresh_token=tokens.refresh_token,
+        expires_in=tokens.expires_in,
+    )
+    await finish_signin(request, response, settings, store, signin, txn_id, identity, "okta_idx")
+    logger.info("okta_idx_completed", idp_user_id=ctx.idp_user_id, email_fingerprint=fingerprint)
+    return _step(SigninStep.DONE, redirect_to=settings.post_login_path)
+
+
+def build_okta_js_router() -> APIRouter:
+    return router

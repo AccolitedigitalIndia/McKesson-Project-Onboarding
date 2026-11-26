@@ -1,0 +1,355 @@
+"""okta_js sign-in transport: the browser signs in with Okta, the BFF starts and completes it.
+
+Okta's token endpoint is a MockTransport and its key set is served from a synthetic RSA
+key, so no network is used. Covers the staff handoff, the transaction binding (cookie and
+state), session fixation, single use of an attempt, provider failures, and that codes and
+verifiers never reach the logs.
+"""
+
+from __future__ import annotations
+
+import json
+import time
+from collections.abc import Iterator
+from typing import Any
+from urllib.parse import parse_qs, urlsplit
+
+import httpx
+import jwt
+import pytest
+from app.limiter import limiter
+from app.main import create_app
+from app.signin import install_signin
+from app.signin.config import SigninConfig
+from app.signin.okta_idx_gateway import OktaIdxGateway
+from auth_core.oidc import jwks_clients
+from auth_core.session_login import (
+    InMemorySessionStore,
+    Session,
+    Settings,
+    install_session_login,
+)
+from cryptography.hazmat.primitives.asymmetric import rsa
+from fastapi.testclient import TestClient
+from jwt import PyJWKClient
+from jwt.algorithms import RSAAlgorithm
+
+WEB_ORIGIN = "http://localhost:5173"
+COOKIE = "bff_customer_session"
+TXN_COOKIE = f"{COOKIE}_signin"
+ORIGIN = {"origin": WEB_ORIGIN}
+
+ISSUER = "https://customer.okta.example.test/oauth2/default"
+CLIENT_ID = "0oaCUSTOMER"
+USER = "amit.patel@patelophthalmology.example"
+STAFF = "someone@mckesson.example"
+STAFF_URL = "http://localhost:8001/auth/login"
+
+INTERACTION_CODE = "INTERACTION-CODE-SECRET-xyz"
+VERIFIER = "v" * 20 + "VERIFIER-SECRET" + "w" * 20  # 55 chars, within PKCE's 43..128
+
+
+class FakeOkta:
+    def __init__(self, rsa_key: rsa.RSAPrivateKey) -> None:
+        self.key = rsa_key
+        self.mode = "ok"  # ok | reject | bad_issuer
+        self.token_requests: list[dict[str, str]] = []
+
+    def id_token(self, issuer: str = ISSUER) -> str:
+        now = int(time.time())
+        claims = {
+            "iss": issuer,
+            "aud": CLIENT_ID,
+            "sub": USER,
+            "uid": "00uPATEL",
+            "email": USER,
+            "name": "Amit Patel",
+            "iat": now,
+            "exp": now + 600,
+            "groups": ["customer"],
+        }
+        return jwt.encode(claims, self.key, algorithm="RS256", headers={"kid": "k1"})
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        assert request.url.path.endswith("/v1/token")
+        self.token_requests.append({k: v[0] for k, v in parse_qs(request.content.decode()).items()})
+        if self.mode == "reject":
+            return httpx.Response(400, json={"error": "invalid_grant"})
+        issuer = "https://evil.example.test" if self.mode == "bad_issuer" else ISSUER
+        return httpx.Response(
+            200,
+            json={
+                "access_token": "okta-access-token",
+                "id_token": self.id_token(issuer),
+                "refresh_token": "okta-refresh-token",
+                "expires_in": 3600,
+                "token_type": "Bearer",
+            },
+        )
+
+
+def _settings() -> Settings:
+    return Settings(
+        issuer=ISSUER,
+        client_id=CLIENT_ID,
+        client_secret="client-secret",
+        redirect_uri=f"{WEB_ORIGIN}/auth/callback",
+        web_origin=WEB_ORIGIN,
+        cookie_secure=False,
+        session_idle_seconds=1800,
+        session_absolute_seconds=28800,
+        token_url=f"{ISSUER}/v1/token",
+        jwks_url=f"{ISSUER}/v1/keys",
+        cookie_name=COOKIE,
+    )
+
+
+@pytest.fixture(autouse=True)
+def _reset_rate_limits() -> None:
+    limiter.reset()
+
+
+@pytest.fixture
+def okta(monkeypatch: pytest.MonkeyPatch) -> Iterator[FakeOkta]:
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    jwk = json.loads(RSAAlgorithm.to_jwk(key.public_key()))
+    jwk.update({"kid": "k1", "alg": "RS256", "use": "sig"})
+    monkeypatch.setattr(PyJWKClient, "fetch_data", lambda _self: {"keys": [jwk]})
+    jwks_clients.clear()
+    yield FakeOkta(key)
+    jwks_clients.clear()
+
+
+def _make_client(okta: FakeOkta) -> tuple[TestClient, InMemorySessionStore]:
+    app = create_app()
+    store = InMemorySessionStore()
+    install_session_login(
+        app,
+        default_cookie_name=COOKIE,
+        required=False,
+        settings=_settings(),
+        store=store,
+        http_client_factory=lambda: httpx.AsyncClient(transport=httpx.MockTransport(okta.handler)),
+    )
+    install_signin(
+        app,
+        config=SigninConfig(
+            transport="okta_js",
+            staff_email_domains=frozenset({"mckesson.example"}),
+            staff_signin_url=STAFF_URL,
+        ),
+        gateway=OktaIdxGateway(),
+    )
+    return TestClient(app, follow_redirects=False), store
+
+
+@pytest.fixture
+def client(okta: FakeOkta) -> TestClient:
+    return _make_client(okta)[0]
+
+
+def start(client: TestClient, email: str = USER) -> dict[str, Any]:
+    resp = client.post("/auth/signin/okta/start", json={"email": email}, headers=ORIGIN)
+    assert resp.status_code == 200, resp.text
+    return resp.json()
+
+
+def complete(
+    client: TestClient,
+    state: str,
+    code: str = INTERACTION_CODE,
+    verifier: str = VERIFIER,
+) -> httpx.Response:
+    return client.post(
+        "/auth/signin/okta/complete",
+        json={"state": state, "interactionCode": code, "codeVerifier": verifier},
+        headers=ORIGIN,
+    )
+
+
+def test_start_staff_email_returns_staff_redirect(client: TestClient) -> None:
+    body = start(client, STAFF)
+
+    assert body["step"] == "staff"
+    target = urlsplit(body["redirectTo"])
+    assert f"{target.scheme}://{target.netloc}{target.path}" == STAFF_URL
+    assert parse_qs(target.query) == {"login_hint": [STAFF]}
+    assert "state" not in body
+    assert TXN_COOKIE not in client.cookies  # no attempt for staff
+
+
+def test_start_customer_sets_txn_cookie_and_returns_state(client: TestClient) -> None:
+    body = start(client)
+
+    assert body["step"] == "idx"
+    assert len(body["state"]) >= 32
+    assert "redirectTo" not in body
+    assert client.cookies.get(TXN_COOKIE)
+    set_cookie = client.post(
+        "/auth/signin/okta/start", json={"email": USER}, headers=ORIGIN
+    ).headers["set-cookie"]
+    assert "HttpOnly" in set_cookie
+    assert body["state"] != start(client)["state"]  # fresh per attempt
+
+
+def test_start_cross_origin_is_rejected(client: TestClient) -> None:
+    resp = client.post(
+        "/auth/signin/okta/start", json={"email": USER}, headers={"origin": "http://evil.test"}
+    )
+    assert resp.status_code == 403
+    assert TXN_COOKIE not in client.cookies
+
+
+def test_complete_cross_origin_is_rejected(client: TestClient, okta: FakeOkta) -> None:
+    state = start(client)["state"]
+    resp = client.post(
+        "/auth/signin/okta/complete",
+        json={"state": state, "interactionCode": INTERACTION_CODE, "codeVerifier": VERIFIER},
+        headers={"origin": "http://evil.test"},
+    )
+    assert resp.status_code == 403
+    assert okta.token_requests == []
+
+
+def test_complete_without_txn_cookie_creates_no_session(client: TestClient, okta: FakeOkta) -> None:
+    state = start(client)["state"]
+    client.cookies.clear()
+
+    resp = complete(client, state)
+
+    assert resp.status_code == 200
+    assert resp.json()["step"] == "email"
+    assert COOKIE not in client.cookies
+    assert okta.token_requests == []  # Okta is not even called
+
+
+def test_complete_with_wrong_state_creates_no_session(client: TestClient, okta: FakeOkta) -> None:
+    start(client)
+
+    resp = complete(client, "not-the-state")
+
+    assert resp.json()["step"] == "email"
+    assert COOKIE not in client.cookies
+    assert okta.token_requests == []
+    # The attempt is over: even the right state no longer works.
+    assert client.get("/auth/signin/state").json() == {"step": "email"}
+
+
+def test_complete_success_sets_session_cookie_and_returns_done(
+    client: TestClient, okta: FakeOkta
+) -> None:
+    state = start(client)["state"]
+
+    resp = complete(client, state)
+
+    assert resp.status_code == 200
+    assert resp.json() == {"step": "done", "redirectTo": "/"}
+    assert client.cookies.get(COOKIE)
+    assert TXN_COOKIE not in client.cookies
+    assert okta.token_requests == [
+        {
+            "client_id": CLIENT_ID,
+            "client_secret": "client-secret",
+            "grant_type": "interaction_code",
+            "interaction_code": INTERACTION_CODE,
+            "code_verifier": VERIFIER,
+        }
+    ]
+    me = client.get("/auth/me").json()
+    assert me["email"] == USER
+    assert me["sub"] == USER
+    assert me["groups"] == ["customer"]
+
+
+def test_complete_replaces_existing_session_id(okta: FakeOkta) -> None:
+    client, store = _make_client(okta)
+    state = start(client)["state"]
+    t = time.time()
+    planted = store.create(
+        Session(
+            sub="someone-else",
+            email="x@example.com",
+            groups=[],
+            access_token="a",
+            refresh_token=None,
+            access_expires_at=t + 3600,
+            created_at=t,
+            last_seen_at=t,
+        )
+    )
+    client.cookies.set(COOKIE, planted, domain="testserver.local", path="/")
+
+    resp = complete(client, state)
+
+    assert resp.json()["step"] == "done"
+    new_id = client.cookies.get(COOKIE)
+    assert new_id and new_id != planted
+    assert store.get(new_id) is not None
+    assert store.get(planted) is None  # the old id is dead, not adopted
+
+
+def test_complete_twice_mints_one_session(client: TestClient, okta: FakeOkta) -> None:
+    state = start(client)["state"]
+    txn_cookie = client.cookies.get(TXN_COOKIE)
+
+    first = complete(client, state)
+    assert first.json()["step"] == "done"
+    # Replay the same request, with the old transaction cookie.
+    client.cookies.clear()
+    client.cookies.set(TXN_COOKIE, txn_cookie, path="/auth")
+    second = complete(client, state)
+
+    assert second.json()["step"] == "email"
+    assert COOKIE not in client.cookies
+    assert len(okta.token_requests) == 1
+
+
+def test_complete_with_rejected_code_returns_failed(client: TestClient, okta: FakeOkta) -> None:
+    okta.mode = "reject"
+    state = start(client)["state"]
+
+    resp = complete(client, state)
+
+    body = resp.json()
+    assert resp.status_code == 200
+    assert body["step"] == "failed"
+    assert body["reference"].startswith("MCK-AUTH-")
+    assert COOKIE not in client.cookies
+    assert TXN_COOKIE not in client.cookies
+
+
+def test_complete_with_bad_issuer_id_token_returns_failed(
+    client: TestClient, okta: FakeOkta
+) -> None:
+    okta.mode = "bad_issuer"
+    state = start(client)["state"]
+
+    resp = complete(client, state)
+
+    assert resp.json()["step"] == "failed"
+    assert resp.json()["reference"].startswith("MCK-AUTH-")
+    assert COOKIE not in client.cookies
+
+
+def test_state_after_start_reports_email_step(client: TestClient) -> None:
+    start(client)
+
+    assert client.get("/auth/signin/state").json() == {"step": "email"}
+
+
+def test_logs_never_contain_code_verifier_or_interaction_code(
+    client: TestClient, okta: FakeOkta, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level("DEBUG")
+    state = start(client)["state"]
+    assert complete(client, state).json()["step"] == "done"
+    okta.mode = "reject"
+    state = start(client)["state"]
+    assert complete(client, state).json()["step"] == "failed"
+
+    out = caplog.text
+    assert "okta_idx_started" in out
+    assert "okta_idx_completed" in out
+    assert "okta_idx_failed" in out
+    for secret in (INTERACTION_CODE, VERIFIER, "VERIFIER-SECRET", state, USER, "okta-access-token"):
+        assert secret not in out

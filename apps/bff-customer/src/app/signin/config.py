@@ -39,6 +39,9 @@ class SigninConfig:
     staff_email_domains: frozenset[str] = frozenset()
     # Staff app sign-in entry (bff-internal /auth/login); login_hint is added.
     staff_signin_url: str = ""
+    # "gateway": the BFF drives sign-in through an IdentityGateway (/auth/signin/identify...).
+    # "okta_js": the browser drives Okta (okta-auth-js); the BFF only starts and completes it.
+    transport: str = "gateway"
 
     def is_staff_email(self, email: str) -> bool:
         domain = email.rpartition("@")[2].lower()
@@ -69,7 +72,11 @@ def load_signin_config() -> SigninConfig:
         mode = EnumerationMode(raw_mode)
     except ValueError as e:
         raise ConfigError("SIGNIN_ENUMERATION_MODE must be 'explicit' or 'generic'") from e
+    transport = os.getenv("SIGNIN_TRANSPORT", "gateway").strip().lower() or "gateway"
+    if transport not in ("gateway", "okta_js"):
+        raise ConfigError("SIGNIN_TRANSPORT must be 'gateway' or 'okta_js'")
     return SigninConfig(
+        transport=transport,
         enumeration_mode=mode,
         transaction_ttl_seconds=_int("SIGNIN_TRANSACTION_TTL_SECONDS", 600, minimum=60),
         max_code_attempts=_int("SIGNIN_MAX_CODE_ATTEMPTS", 3),
