@@ -8,10 +8,13 @@ file removed, a source no longer registered), the last good copy is served and
 a warning logged; with no copy at all the caller gets `LegalContentUnavailable`.
 After a failed refresh the source is not tried again for ``LEGAL_RETRY_SECONDS``
 (default one minute), so an outage does not make every request wait on it.
+Only one request refreshes a document at a time; the others wait for it and
+use its result, so a burst of traffic makes one call to the source.
 """
 
 from __future__ import annotations
 
+import asyncio
 import os
 import time
 
@@ -36,6 +39,8 @@ SOURCES: dict[str, LegalContentSource] = {
 _cache: dict[LegalDocumentSlugEnum, tuple[float, LegalDocument]] = {}
 # After a failed refresh: when to try the source again (monotonic seconds).
 _retry_at: dict[LegalDocumentSlugEnum, float] = {}
+# One refresh per document at a time (see get_legal_document).
+_refreshing: dict[LegalDocumentSlugEnum, asyncio.Lock] = {}
 
 
 class LegalContentUnavailable(Exception):
@@ -60,6 +65,7 @@ def _retry_seconds() -> float:
 def clear_cache() -> None:
     _cache.clear()
     _retry_at.clear()
+    _refreshing.clear()
 
 
 def _serve_stale(slug: LegalDocumentSlugEnum, document: LegalDocument) -> LegalDocument:
@@ -68,15 +74,31 @@ def _serve_stale(slug: LegalDocumentSlugEnum, document: LegalDocument) -> LegalD
     return document
 
 
-async def get_legal_document(slug: LegalDocumentSlugEnum) -> LegalDocument:
+def _usable_copy(slug: LegalDocumentSlugEnum) -> LegalDocument | None:
+    """The cached copy, if it is fresh or a failed refresh is still pausing retries."""
     cached = _cache.get(slug)
+    if cached is None:
+        return None
     now = time.monotonic()
-    if cached and now - cached[0] < _ttl_seconds():
+    if now - cached[0] < _ttl_seconds() or now < _retry_at.get(slug, 0.0):
         return cached[1]
-    if cached and now < _retry_at.get(slug, 0.0):
-        # A refresh failed moments ago: keep serving the last good copy.
-        return cached[1]
+    return None
 
+
+async def get_legal_document(slug: LegalDocumentSlugEnum) -> LegalDocument:
+    ready = _usable_copy(slug)
+    if ready is not None:
+        return ready
+    async with _refreshing.setdefault(slug, asyncio.Lock()):
+        # Another request may have refreshed it while this one waited.
+        ready = _usable_copy(slug)
+        if ready is not None:
+            return ready
+        return await _refresh(slug)
+
+
+async def _refresh(slug: LegalDocumentSlugEnum) -> LegalDocument:
+    cached = _cache.get(slug)
     config = document_config(slug)
     if not config.available:
         if cached:

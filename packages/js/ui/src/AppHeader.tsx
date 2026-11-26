@@ -118,7 +118,8 @@ function AccountContent({
 
 // A menu button (WAI-ARIA APG "Menu Button"): opening it moves focus to the
 // first item; arrows, Home and End move between items; Escape closes it and
-// returns focus to the button; Tab, or a click outside, closes it.
+// returns focus to the button; Tab closes it and moves on from the button; a
+// click outside closes it.
 function AccountMenu({
   account,
   items,
@@ -163,7 +164,12 @@ function AccountMenu({
     else if (event.key === "Escape") {
       event.preventDefault();
       close(true);
-    } else if (event.key === "Tab") close(false);
+    } else if (event.key === "Tab") {
+      // Put focus back on the account first, then let the browser's own Tab
+      // (or Shift+Tab) move on from there, instead of losing focus to the page
+      // when the focused item unmounts.
+      close(true);
+    }
   }
 
   return (

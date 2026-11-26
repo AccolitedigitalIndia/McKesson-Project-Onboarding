@@ -205,8 +205,8 @@ The title takes focus when the page opens. On small screens the header shows onl
 name stays for screen readers. With `accountMenu` (e.g. `[{ label: "Sign out", onSelect: signOut }]`),
 the account becomes a button that opens a small menu (not in Figma: a white card with Navy · 100
 items, `--app-menu-*`). It follows the WAI-ARIA menu button pattern: focus moves to the first item,
-the arrow keys, Home and End move, Escape closes it and returns to the account, and Tab or a click
-outside closes it. In the apps, use `SignedInStatusPage` (web-customer) or
+the arrow keys, Home and End move, Escape closes it and returns to the account, Tab closes it and moves
+on from the account, and a click outside closes it. In the apps, use `SignedInStatusPage` (web-customer) or
 `StaffStatusPage` (web-internal), which add the logo and the signed-in account. `/dev/status-page`
 shows the page in development.
 

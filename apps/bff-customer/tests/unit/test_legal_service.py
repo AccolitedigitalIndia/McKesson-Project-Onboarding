@@ -5,6 +5,7 @@ Author: Mehzabeen Malik
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -28,6 +29,7 @@ class FakeSource:
 
     async def fetch(self, config: LegalDocumentConfig) -> LegalDocument:
         self.calls += 1
+        await asyncio.sleep(0.01)  # a real source takes a while
         if self.fail:
             raise LegalSourceError("timeout")
         return LegalDocument(
@@ -177,3 +179,20 @@ async def test_waits_before_retrying_a_failed_source(
     fake.fail = False
     assert (await get_legal_document(TERMS)).title == f"Title {calls + 1}"
     assert TERMS not in service._retry_at
+
+
+async def test_a_burst_of_requests_makes_one_call_to_the_source(fake: FakeSource) -> None:
+    documents = await asyncio.gather(*(get_legal_document(TERMS) for _ in range(10)))
+    assert fake.calls == 1
+    assert all(doc is documents[0] for doc in documents)
+
+
+async def test_a_burst_during_an_outage_makes_one_call_too(
+    fake: FakeSource, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    good = await get_legal_document(TERMS)
+    monkeypatch.setitem(service._cache, TERMS, (0.0, good))  # expired
+    fake.fail = True
+    documents = await asyncio.gather(*(get_legal_document(TERMS) for _ in range(10)))
+    assert fake.calls == 2  # the first fetch, then one failed refresh
+    assert all(doc is good for doc in documents)

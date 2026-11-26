@@ -119,6 +119,16 @@ describe("AppHeader account menu", () => {
     expect(screen.queryByRole("menu")).toBeNull();
   });
 
+  it("closes on Tab with focus back on the account, so Tab moves on from there", () => {
+    const trigger = renderMenu();
+    fireEvent.click(trigger);
+    expect(document.activeElement?.textContent).toBe("Profile");
+    const tab = fireEvent.keyDown(screen.getByRole("menu"), { key: "Tab" });
+    expect(tab).toBe(true); // not prevented: the browser's Tab still happens
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+  });
+
   it("closes on a click outside", () => {
     const trigger = renderMenu();
     fireEvent.click(trigger);

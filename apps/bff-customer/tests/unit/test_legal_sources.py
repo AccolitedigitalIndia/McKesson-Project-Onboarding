@@ -228,3 +228,28 @@ async def test_supplied_source_without_a_copy() -> None:
     with pytest.raises(LegalSourceError) as error:
         await SuppliedSource().fetch(PRIVACY)
     assert error.value.reason == "not_configured"
+
+
+# The filter must never throw: nh3 would swallow the error and pytest reports it
+# as an unraisable-exception warning, which this turns into a failure.
+@pytest.mark.filterwarnings("error::pytest.PytestUnraisableExceptionWarning")
+@pytest.mark.parametrize(
+    ("value", "kept"),
+    [
+        ("2", True),
+        ("50", True),
+        ("51", False),
+        ("0", False),
+        ("02", False),
+        ("²", False),
+        ("٣", False),
+        ("9" * 30, False),
+        ("12x", False),
+        ("", False),
+    ],
+)
+def test_spans_keep_only_ascii_1_to_50(value: str, kept: bool) -> None:
+    html = sanitize_fragment(f'<table><tr><td colspan="{value}">x</td></tr></table>')
+    assert ('colspan="' in html) is kept
+    if kept:
+        assert f'colspan="{value}"' in html
