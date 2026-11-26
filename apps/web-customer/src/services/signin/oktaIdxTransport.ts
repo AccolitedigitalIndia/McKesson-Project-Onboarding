@@ -37,6 +37,7 @@ import {
   challengedAuthenticatorKey,
   currentRemediation,
   emailCodeRemediation,
+  emailEnrolled,
   enrolmentAfterPassword,
   enrollingAuthenticatorKey,
   hasIdxError,
@@ -343,7 +344,11 @@ const methodSet = (): boolean => activationChoice.passwordSet || activationChoic
 // only on the reply to a code submit), an optional authenticator offered with
 // a skip is skipped: the password path is password, emailed code, done.
 // Undefined: nothing to answer (map the transaction).
-function secondStepAnswer(tx: IdxTransaction, codeAccepted: boolean): ProceedOptions | undefined {
+function secondStepAnswer(
+  tx: IdxTransaction,
+  codeAccepted: boolean,
+  skipWhenEmailEnrolled: boolean,
+): ProceedOptions | undefined {
   const remediation = currentRemediation(tx);
   if (
     remediation === IDX_REMEDIATION.SELECT_AUTHENTICATOR_ENROLL ||
@@ -353,7 +358,12 @@ function secondStepAnswer(tx: IdxTransaction, codeAccepted: boolean): ProceedOpt
       return { step: remediation, authenticator: IDX_AUTHENTICATOR.EMAIL };
     }
     const canSkip = tx.neededToProceed?.some(({ name }) => name === IDX_REMEDIATION.SKIP);
-    return codeAccepted && remediation === IDX_REMEDIATION.SELECT_AUTHENTICATOR_ENROLL && canSkip
+    // Skipped after an accepted code, or when the email is already enrolled and
+    // Okta asks for nothing but optional authenticators (it sends no code then).
+    const nothingLeftToAsk = codeAccepted || (skipWhenEmailEnrolled && emailEnrolled(tx));
+    return nothingLeftToAsk &&
+      remediation === IDX_REMEDIATION.SELECT_AUTHENTICATOR_ENROLL &&
+      canSkip
       ? { step: IDX_REMEDIATION.SKIP }
       : undefined;
   }
@@ -377,13 +387,15 @@ async function settleSecondStep(
   tx: IdxTransaction,
   autoSteps: number,
   codeAccepted: boolean,
+  skipWhenEmailEnrolled: boolean,
 ): Promise<SigninStepResponse> {
-  const answer = secondStepAnswer(tx, codeAccepted);
+  const answer = secondStepAnswer(tx, codeAccepted, skipWhenEmailEnrolled);
   if (answer) {
     if (autoSteps >= MAX_AUTO_STEPS) return failed();
     return settleActivation(client, await proceed(client, answer), {
       autoSteps: autoSteps + 1,
       codeAccepted,
+      skipWhenEmailEnrolled,
     });
   }
   // Locked or not resumable as a second step (failed): settleActivation drops
@@ -405,7 +417,13 @@ function markPasskeyFailed(): SigninStepResponse {
   return chooseMethod();
 }
 
-type SettleOptions = { autoSteps?: number; codeAccepted?: boolean };
+// skipWhenEmailEnrolled: only the reply to the password submit sets it (the email
+// is enrolled and Okta asks for nothing but optional authenticators: no code).
+type SettleOptions = {
+  autoSteps?: number;
+  codeAccepted?: boolean;
+  skipWhenEmailEnrolled?: boolean;
+};
 
 // Activation twin of settle(): completes a finished attempt at the BFF,
 // enrols the email for the user when it is the only thing Okta offers (Email
@@ -428,7 +446,11 @@ async function settleActivation(
 async function settleActivationSteps(
   client: OktaAuth,
   tx: IdxTransaction,
-  { autoSteps: autoStepsSoFar = 0, codeAccepted = false }: SettleOptions,
+  {
+    autoSteps: autoStepsSoFar = 0,
+    codeAccepted = false,
+    skipWhenEmailEnrolled = false,
+  }: SettleOptions,
 ): Promise<SigninStepResponse> {
   for (let autoSteps = autoStepsSoFar; ; autoSteps++) {
     if (tx.interactionCode && String(tx.status) === IDX_STATUS.SUCCESS) {
@@ -443,7 +465,7 @@ async function settleActivationSteps(
       return mapActivationTransaction(tx, { passwordSet });
     }
     if (methodSet() || enrolmentAfterPassword(tx)) {
-      return settleSecondStep(client, tx, autoSteps, codeAccepted);
+      return settleSecondStep(client, tx, autoSteps, codeAccepted, skipWhenEmailEnrolled);
     }
     if (
       currentRemediation(tx) === IDX_REMEDIATION.SELECT_AUTHENTICATOR_ENROLL &&
@@ -566,7 +588,7 @@ export const idxActivationPassword = (password: string): Promise<SigninStepRespo
     if (enrollingAuthenticatorKey(tx) !== IDX_AUTHENTICATOR.PASSWORD && !pendingError) {
       activationChoice.passwordSet = true;
     }
-    return settleActivation(client, tx);
+    return settleActivation(client, tx, { skipWhenEmailEnrolled: true });
   });
 
 // 2.9: the emailed code that finishes the password path; the last one

@@ -428,6 +428,13 @@ export function enrolmentAfterPassword(tx: IdxTransaction): boolean {
   );
 }
 
+/** Okta lists the email among the user's enrolled authenticators. */
+export function emailEnrolled(tx: IdxTransaction): boolean {
+  return (tx.context?.authenticatorEnrollments?.value ?? []).some(
+    (enrollment) => enrollment.key === IDX_AUTHENTICATOR.EMAIL,
+  );
+}
+
 /** Okta lists the password among the user's enrolled authenticators. */
 export function passwordEnrolled(tx: IdxTransaction): boolean {
   return (tx.context?.authenticatorEnrollments?.value ?? []).some(

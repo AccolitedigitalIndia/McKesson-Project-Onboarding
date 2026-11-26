@@ -1814,6 +1814,63 @@ describe("oktaIdxTransport activation password path, fix round 1", () => {
   });
 });
 
+// Live reply after the password (2026-11-27): the email is already enrolled, Okta
+// offers only optional authenticators (not the email) with a skip. Nothing asks
+// for an emailed code; the optional step is skipped and the account is ready.
+describe("oktaIdxTransport activation password path, email already enrolled", () => {
+  afterEach(async () => {
+    await idxCancel();
+    client.idx.getSavedTransactionMeta.mockReset();
+    client.idx.proceed.mockReset();
+  });
+
+  const emailEnrolledOptionalTx = () =>
+    ({
+      status: "PENDING",
+      neededToProceed: [
+        enrollChoiceOf([IDX_AUTHENTICATOR.WEBAUTHN]),
+        { name: IDX_REMEDIATION.SKIP },
+      ],
+      context: {
+        user: { type: "object", value: { identifier: INVITEE } },
+        authenticatorEnrollments: {
+          type: "array",
+          value: [
+            { key: IDX_AUTHENTICATOR.EMAIL, id: "eae-synthetic" },
+            { key: IDX_AUTHENTICATOR.PASSWORD, id: "lae-synthetic-pw" },
+          ],
+        },
+      },
+      actions: {},
+    }) as unknown as IdxTransaction;
+
+  it("email_enrolled_and_only_optional_offered_skips_to_account_ready", async () => {
+    fetchMock.mockResolvedValueOnce(json({ step: "account_ready" }));
+    client.idx.proceed
+      .mockResolvedValueOnce(enrollPasswordTx()) // read: on the password enrolment
+      .mockResolvedValueOnce(emailOnlyChoiceTx()) // password saved, email chosen for the user
+      .mockResolvedValueOnce(emailEnrolledOptionalTx()) // email already enrolled: optional only
+      .mockResolvedValueOnce(successTx()); // skipped
+    await expect(idxActivationPassword(NEW_PASSWORD)).resolves.toEqual({ step: "account_ready" });
+    expect(proceedCalls().at(-1)).toEqual({
+      step: IDX_REMEDIATION.SKIP,
+      exchangeCodeForTokens: false,
+    });
+  });
+
+  it("email_enrolled_without_a_skip_still_fails_closed", async () => {
+    client.idx.proceed
+      .mockResolvedValueOnce(enrollPasswordTx())
+      .mockResolvedValueOnce(emailOnlyChoiceTx())
+      .mockResolvedValueOnce({
+        ...emailEnrolledOptionalTx(),
+        neededToProceed: [enrollChoiceOf([IDX_AUTHENTICATOR.WEBAUTHN])],
+      } as unknown as IdxTransaction);
+    await expect(idxActivationPassword(NEW_PASSWORD)).resolves.toEqual({ step: "failed" });
+    expect(proceedCalls().some((o) => o.step === IDX_REMEDIATION.SKIP)).toBe(false);
+  });
+});
+
 // ---------------------------------------------------------------------------
 // Activation, passkey path: create the passkey in the browser, register it
 // with Okta (enroll-authenticator for webauthn), then account ready ("yes")
