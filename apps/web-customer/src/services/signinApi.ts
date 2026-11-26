@@ -7,11 +7,27 @@
  * the shared Zod schema.
  */
 
-import { API_PATHS, SigninStepResponseSchema, type SigninStepResponse } from "@lasso/api-types";
+import {
+  API_PATHS,
+  OktaCompleteRequestSchema,
+  OktaStartResponseSchema,
+  SigninStepResponseSchema,
+  type OktaCompleteRequest,
+  type OktaStartResponse,
+  type SigninStepResponse,
+} from "@lasso/api-types";
 import { ApiError } from "./onboardingApi";
 
 // Any sign-in / activation / recovery step: POST with a body (or GET without).
-export async function signinFetch(path: string, body?: unknown): Promise<SigninStepResponse> {
+export function signinFetch(path: string, body?: unknown): Promise<SigninStepResponse> {
+  return bffRequest(path, body, SigninStepResponseSchema);
+}
+
+async function bffRequest<T>(
+  path: string,
+  body: unknown,
+  schema: { parse: (data: unknown) => T },
+): Promise<T> {
   // No body: a read (GET /state). With a body: a step (POST, CSRF-checked by Origin).
   const response = await fetch(path, {
     method: body === undefined ? "GET" : "POST",
@@ -23,7 +39,7 @@ export async function signinFetch(path: string, body?: unknown): Promise<SigninS
     // 422 (bad input), 429 (rate limited), 403 (origin), 5xx: no server text reaches the UI.
     throw new ApiError(response.status);
   }
-  return SigninStepResponseSchema.parse(await response.json());
+  return schema.parse(await response.json());
 }
 
 export function fetchSigninState(): Promise<SigninStepResponse> {
@@ -53,6 +69,15 @@ export async function postCancelSignin(): Promise<void> {
   });
   if (!response.ok && response.status !== 204) throw new ApiError(response.status);
 }
+
+// --- okta_js transport: the BFF only starts and completes the attempt ---------
+
+export const postOktaStart = (email: string): Promise<OktaStartResponse> =>
+  bffRequest(API_PATHS.signinOktaStart, { email }, OktaStartResponseSchema);
+
+// Interaction code + PKCE verifier only; the BFF redeems them, never the browser.
+export const postOktaComplete = (body: OktaCompleteRequest): Promise<SigninStepResponse> =>
+  signinFetch(API_PATHS.signinOktaComplete, OktaCompleteRequestSchema.parse(body));
 
 // --- Phase 3 -----------------------------------------------------------------
 

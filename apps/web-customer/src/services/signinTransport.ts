@@ -5,7 +5,7 @@
  */
 
 import { WEB_ENV, type SigninStepResponse } from "@lasso/api-types";
-import * as idx from "./oktaIdxTransport";
+import * as idx from "./signin/oktaIdxTransport";
 import * as gateway from "./signinApi";
 
 const useOktaJs = (): boolean => WEB_ENV.signinTransport === "okta_js";

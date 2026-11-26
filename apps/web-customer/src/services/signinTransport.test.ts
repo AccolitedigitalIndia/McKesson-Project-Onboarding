@@ -25,7 +25,7 @@ vi.mock("./signinApi", () => ({
   postPasskeySignin: vi.fn(),
   postSwitchMethod: vi.fn(),
 }));
-vi.mock("./oktaIdxTransport", () => ({
+vi.mock("./signin/oktaIdxTransport", () => ({
   idxState: vi.fn(),
   idxIdentify: vi.fn().mockResolvedValue({ step: "okta_js" }),
   idxPassword: vi.fn(),
@@ -37,7 +37,7 @@ vi.mock("./oktaIdxTransport", () => ({
   idxSwitchMethod: vi.fn(),
 }));
 
-import * as idx from "./oktaIdxTransport";
+import * as idx from "./signin/oktaIdxTransport";
 import * as gateway from "./signinApi";
 import { postIdentify, postSwitchMethod } from "./signinTransport";
 
