@@ -24,8 +24,18 @@ vi.mock("./signinApi", () => ({
   postPasskeyOptions: vi.fn(),
   postPasskeySignin: vi.fn(),
   postSwitchMethod: vi.fn(),
+  postActivationStart: vi.fn().mockResolvedValue({ step: "gateway" }),
+  postActivationMethod: vi.fn().mockResolvedValue({ step: "gateway" }),
+  postActivationBack: vi.fn().mockResolvedValue({ step: "gateway" }),
+  postActivationVerify: vi.fn().mockResolvedValue({ step: "gateway" }),
+  postActivationResend: vi.fn().mockResolvedValue({ step: "gateway" }),
 }));
 vi.mock("./signin/oktaIdxTransport", () => ({
+  idxActivationStart: vi.fn().mockResolvedValue({ step: "okta_js" }),
+  idxActivationMethod: vi.fn().mockResolvedValue({ step: "okta_js" }),
+  idxActivationBack: vi.fn().mockResolvedValue({ step: "okta_js" }),
+  idxActivationVerify: vi.fn().mockResolvedValue({ step: "okta_js" }),
+  idxActivationResend: vi.fn().mockResolvedValue({ step: "okta_js" }),
   idxState: vi.fn(),
   idxIdentify: vi.fn().mockResolvedValue({ step: "okta_js" }),
   idxPassword: vi.fn(),
@@ -39,6 +49,7 @@ vi.mock("./signin/oktaIdxTransport", () => ({
 
 import * as idx from "./signin/oktaIdxTransport";
 import * as gateway from "./signinApi";
+import * as transport from "./signinTransport";
 import { postIdentify, postSwitchMethod } from "./signinTransport";
 
 afterEach(() => {
@@ -65,5 +76,36 @@ describe("signinTransport", () => {
     await postSwitchMethod("passkey");
     expect(idx.idxSwitchMethod).toHaveBeenCalledWith("passkey");
     expect(gateway.postSwitchMethod).not.toHaveBeenCalled();
+  });
+
+  it("each_activation_export_follows_the_transport_flag", async () => {
+    const cases = [
+      ["postActivationStart", "idxActivationStart", ["synthetic-token"]],
+      ["postActivationMethod", "idxActivationMethod", ["password"]],
+      ["postActivationBack", "idxActivationBack", [true]],
+      ["postActivationVerify", "idxActivationVerify", ["123456"]],
+      ["postActivationResend", "idxActivationResend", []],
+    ] as const;
+    for (const [exportName, idxName, args] of cases) {
+      const call = transport[exportName] as (...a: unknown[]) => Promise<unknown>;
+      const gatewayFn = gateway[exportName] as unknown as ReturnType<typeof vi.fn>;
+      const idxFn = idx[idxName] as unknown as ReturnType<typeof vi.fn>;
+
+      transportRef.value = "gateway";
+      await expect(call(...args)).resolves.toEqual({ step: "gateway" });
+      expect(gatewayFn).toHaveBeenCalledWith(...args);
+      expect(idxFn).not.toHaveBeenCalled();
+
+      vi.clearAllMocks();
+      transportRef.value = "okta_js";
+      await expect(call(...args)).resolves.toEqual({ step: "okta_js" });
+      expect(idxFn).toHaveBeenCalledWith(...args);
+      expect(gatewayFn).not.toHaveBeenCalled();
+      vi.clearAllMocks();
+    }
+    // The default for "back" is no passkey failure, on both transports.
+    transportRef.value = "okta_js";
+    await transport.postActivationBack();
+    expect(idx.idxActivationBack).toHaveBeenCalledWith(false);
   });
 });

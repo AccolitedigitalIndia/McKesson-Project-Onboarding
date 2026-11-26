@@ -38,3 +38,24 @@ export const postPasskeySignin = (
 
 export const postSwitchMethod = (method: "password" | "passkey"): Promise<SigninStepResponse> =>
   useOktaJs() ? idx.idxSwitchMethod(method) : gateway.postSwitchMethod(method);
+
+// Invitation link and method choice (2.x).
+
+export const postActivationStart = (token: string): Promise<SigninStepResponse> =>
+  useOktaJs() ? idx.idxActivationStart(token) : gateway.postActivationStart(token);
+
+export const postActivationVerify = (code: string): Promise<SigninStepResponse> =>
+  useOktaJs() ? idx.idxActivationVerify(code) : gateway.postActivationVerify(code);
+
+export const postActivationResend = (): Promise<SigninStepResponse> =>
+  useOktaJs() ? idx.idxActivationResend() : gateway.postActivationResend();
+
+export const postActivationMethod = (
+  method: "passkey" | "password",
+): Promise<SigninStepResponse> =>
+  useOktaJs() ? idx.idxActivationMethod(method) : gateway.postActivationMethod(method);
+
+export const postActivationBack = (passkeyUnavailable = false): Promise<SigninStepResponse> =>
+  useOktaJs()
+    ? idx.idxActivationBack(passkeyUnavailable)
+    : gateway.postActivationBack(passkeyUnavailable);

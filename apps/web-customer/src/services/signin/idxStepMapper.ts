@@ -10,6 +10,7 @@
 
 import type { SigninError, SigninStepResponse } from "@lasso/api-types";
 import type {
+  ActivationData,
   ChallengeData,
   IdxAuthenticator,
   IdxMessage,
@@ -33,6 +34,12 @@ export const IDX_REMEDIATION = {
   // confirm the email method (auth-js AuthenticatorVerificationData, input
   // `methodType`), before select-authenticator-authenticate.
   VERIFICATION_DATA: "authenticator-verification-data",
+  // Activation (invitation link), from the auth-js 8.x remediators
+  // (SelectAuthenticatorEnroll, EnrollAuthenticator). NOT yet seen live: which
+  // of these Okta returns after the activation token, and in what order, is
+  // spike S8.
+  SELECT_AUTHENTICATOR_ENROLL: "select-authenticator-enroll",
+  ENROLL_AUTHENTICATOR: "enroll-authenticator",
 } as const;
 
 /** `methodType` values for authenticator-verification-data. */
@@ -76,6 +83,11 @@ export const IDX_MESSAGE_KEYS = {
   // following Okta's `authfactor.<factor>.error.*` key pattern. Any other
   // error on the WebAuthn challenge fails closed.
   PASSKEY_REJECTED: ["authfactor.webauthn.error.invalid_assertion"],
+  // A used, expired or invalid activation token. UNCONFIRMED: not in the
+  // auth-js SDK; guesses following the Okta sign-in widget's `idx.*` key
+  // naming. If Okta answers differently (another key, or an HTTP error that
+  // auth-js throws), the link ends on the failed screen instead.
+  ACTIVATION_TOKEN_INVALID: ["idx.expired.activation.token", "idx.missing.activation.token"],
 } as const satisfies Record<string, readonly string[]>;
 
 // ---------------------------------------------------------------------------
@@ -185,6 +197,127 @@ export function passkeyRequestOptions(tx: IdxTransaction): Record<string, unknow
   };
 }
 
+// ---------------------------------------------------------------------------
+// Activation (invitation link -> set up a sign-in method)
+// ---------------------------------------------------------------------------
+
+/**
+ * The activation screens' step for a transaction started with an activation
+ * token. Pure, like mapIdxTransaction; the transport answers the email-only
+ * enrolment choice itself and adds the passkey options.
+ *
+ * - token rejected (message key) or Okta asks who the user is -> invitation_expired
+ * - lockout key -> verification_locked
+ * - choose a method to enrol, password or passkey offered -> choose_method
+ * - email code to enrol or to answer -> verify_email (with its inline errors)
+ * - enrolling the password / the passkey -> create_password / create_passkey
+ * - Okta asks to sign in with an existing password or passkey -> existing_account
+ * - anything else -> failed
+ */
+export function mapActivationTransaction(tx: IdxTransaction): SigninStepResponse {
+  const errorKeys = errorMessageKeys(tx.messages);
+  if (errorKeys.some((key) => includes(IDX_MESSAGE_KEYS.ACTIVATION_TOKEN_INVALID, key))) {
+    return { step: "invitation_expired" };
+  }
+  if (errorKeys.some((key) => includes(IDX_MESSAGE_KEYS.LOCKED, key))) {
+    return { step: "verification_locked" };
+  }
+  if (String(tx.status) !== IDX_STATUS.PENDING) return { ...FAILED };
+
+  const key = currentAuthenticator(tx)?.key;
+  switch (currentRemediation(tx)) {
+    case IDX_REMEDIATION.SELECT_AUTHENTICATOR_ENROLL:
+      return !errorKeys.length && activationChoiceOffered(tx)
+        ? { step: "choose_method" }
+        : { ...FAILED };
+    case IDX_REMEDIATION.ENROLL_AUTHENTICATOR:
+      if (key === IDX_AUTHENTICATOR.EMAIL) return verifyEmailStep(tx, errorKeys);
+      // Password-policy and passkey errors are not mapped yet: failed.
+      if (errorKeys.length) return { ...FAILED };
+      if (key === IDX_AUTHENTICATOR.PASSWORD) return { step: "create_password" };
+      if (key === IDX_AUTHENTICATOR.WEBAUTHN) return { step: "create_passkey" };
+      return { ...FAILED };
+    case IDX_REMEDIATION.CHALLENGE_AUTHENTICATOR:
+      if (key === IDX_AUTHENTICATOR.EMAIL) return verifyEmailStep(tx, errorKeys);
+      if (errorKeys.length) return { ...FAILED };
+      return key === IDX_AUTHENTICATOR.PASSWORD || key === IDX_AUTHENTICATOR.WEBAUTHN
+        ? existingAccount(tx)
+        : { ...FAILED };
+    case IDX_REMEDIATION.SELECT_AUTHENTICATOR:
+      return errorKeys.length ? { ...FAILED } : existingAccount(tx);
+    case IDX_REMEDIATION.IDENTIFY:
+      return errorKeys.length ? { ...FAILED } : { step: "invitation_expired" };
+    default:
+      return { ...FAILED };
+  }
+}
+
+function verifyEmailStep(tx: IdxTransaction, errorKeys: string[]): SigninStepResponse {
+  const profileEmail = currentAuthenticator(tx)?.profile?.email;
+  const base: SigninStepResponse = {
+    step: "verify_email",
+    maskedEmail: typeof profileEmail === "string" ? profileEmail : maskEmail(identifier(tx)),
+  };
+  return withError(base, errorKeys, [
+    ["code_expired", IDX_MESSAGE_KEYS.CODE_EXPIRED],
+    ["invalid_code", IDX_MESSAGE_KEYS.INVALID_CODE],
+  ]);
+}
+
+function existingAccount(tx: IdxTransaction): SigninStepResponse {
+  const maskedEmail = maskEmail(identifier(tx));
+  return { step: "existing_account", ...(maskedEmail && { maskedEmail }) };
+}
+
+/** Okta offers the password or the passkey to enrol: the user's method choice. */
+export function activationChoiceOffered(tx: IdxTransaction): boolean {
+  const offered = offeredAuthenticatorKeys(tx, IDX_REMEDIATION.SELECT_AUTHENTICATOR_ENROLL);
+  return (
+    offered.includes(IDX_AUTHENTICATOR.PASSWORD) || offered.includes(IDX_AUTHENTICATOR.WEBAUTHN)
+  );
+}
+
+/** The key of the authenticator being enrolled, if Okta is on enroll-authenticator. */
+export function enrollingAuthenticatorKey(tx: IdxTransaction): string | undefined {
+  if (currentRemediation(tx) !== IDX_REMEDIATION.ENROLL_AUTHENTICATOR) return undefined;
+  return currentAuthenticator(tx)?.key;
+}
+
+/** The remediation to send an email code to (enrol or challenge), if Okta asks for one. */
+export function emailCodeRemediation(tx: IdxTransaction): string | undefined {
+  const remediation = currentRemediation(tx);
+  const isCodeStep =
+    remediation === IDX_REMEDIATION.ENROLL_AUTHENTICATOR ||
+    remediation === IDX_REMEDIATION.CHALLENGE_AUTHENTICATOR;
+  return isCodeStep && currentAuthenticator(tx)?.key === IDX_AUTHENTICATOR.EMAIL
+    ? remediation
+    : undefined;
+}
+
+/**
+ * What auth-js `webauthn.buildCredentialCreationOptions(activationData,
+ * enrollments)` needs, when Okta is enrolling a passkey and sent its
+ * activation data (`contextualData.activationData`). Undefined otherwise.
+ */
+export function passkeyActivationData(
+  tx: IdxTransaction,
+): { activationData: ActivationData; enrollments: IdxAuthenticator[] } | undefined {
+  if (enrollingAuthenticatorKey(tx) !== IDX_AUTHENTICATOR.WEBAUTHN) return undefined;
+  const activationData: Partial<ActivationData> | undefined =
+    currentAuthenticator(tx)?.contextualData?.activationData;
+  if (
+    typeof activationData?.challenge !== "string" ||
+    !activationData.challenge ||
+    typeof activationData.user?.id !== "string" ||
+    !activationData.rp
+  ) {
+    return undefined;
+  }
+  const enrollments =
+    tx.nextStep?.authenticatorEnrollments ?? tx.context?.authenticatorEnrollments?.value ?? [];
+  return { activationData: activationData as ActivationData, enrollments };
+}
+
 // No error: the step itself. A recognised error: the step plus its inline
 // error. An error we do not recognise: failed (never a silent retry loop).
 function withError(
@@ -238,11 +371,15 @@ export function verificationData(tx: IdxTransaction): VerificationData | undefin
   return { authenticatorKey: authenticator?.key, methodTypes };
 }
 
-/** Authenticator keys offered by a select-authenticator remediation. */
-export function offeredAuthenticatorKeys(tx: IdxTransaction): string[] {
-  const remediation = tx.neededToProceed?.find(
-    ({ name }) => name === IDX_REMEDIATION.SELECT_AUTHENTICATOR,
-  );
+/**
+ * Authenticator keys offered by a select-authenticator remediation: the
+ * sign-in one by default, or `select-authenticator-enroll` when named.
+ */
+export function offeredAuthenticatorKeys(
+  tx: IdxTransaction,
+  remediationName: string = IDX_REMEDIATION.SELECT_AUTHENTICATOR,
+): string[] {
+  const remediation = tx.neededToProceed?.find(({ name }) => name === remediationName);
   const keys = (remediation?.value ?? [])
     .flatMap((field) => field.options ?? [])
     .map((option) => option.relatesTo?.key)

@@ -75,6 +75,11 @@ export async function postCancelSignin(): Promise<void> {
 export const postOktaStart = (email: string): Promise<OktaStartResponse> =>
   bffRequest(API_PATHS.signinOktaStart, { email }, OktaStartResponseSchema);
 
+// Activation (invitation link): no email is known yet, so the body is empty;
+// the activation token goes to auth-js only, never to the BFF.
+export const postOktaActivationStart = (): Promise<OktaStartResponse> =>
+  bffRequest(API_PATHS.signinOktaActivationStart, {}, OktaStartResponseSchema);
+
 // Interaction code + PKCE verifier only; the BFF redeems them, never the browser.
 export const postOktaComplete = (body: OktaCompleteRequest): Promise<SigninStepResponse> =>
   signinFetch(API_PATHS.signinOktaComplete, OktaCompleteRequestSchema.parse(body));

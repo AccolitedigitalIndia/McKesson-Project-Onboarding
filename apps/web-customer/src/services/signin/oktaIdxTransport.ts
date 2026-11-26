@@ -22,16 +22,26 @@ import {
   type ProceedOptions,
 } from "@okta/okta-auth-js";
 import { getOktaAuthClient } from "../../lib/signin/oktaAuthClient";
-import { postCancelSignin, postOktaComplete, postOktaStart } from "../signinApi";
+import {
+  postCancelSignin,
+  postOktaActivationStart,
+  postOktaComplete,
+  postOktaStart,
+} from "../signinApi";
 import {
   IDX_AUTHENTICATOR,
   IDX_METHOD,
   IDX_REMEDIATION,
   IDX_STATUS,
+  activationChoiceOffered,
   challengedAuthenticatorKey,
   currentRemediation,
+  emailCodeRemediation,
+  enrollingAuthenticatorKey,
+  mapActivationTransaction,
   mapIdxTransaction,
   offeredAuthenticatorKeys,
+  passkeyActivationData,
   passkeyFirst,
   passkeyRequestOptions,
   passkeyStep,
@@ -128,7 +138,13 @@ export const idxState = (): Promise<SigninStepResponse> =>
   guarded(async () => {
     const client = getOktaAuthClient();
     if (!client.idx.canProceed()) return { step: "email" };
-    return settle(client, await readSaved(client));
+    const tx = await readSaved(client);
+    // A transaction started from an invitation link (auth-js keeps the token
+    // in its own transaction meta) is read as an activation.
+    if (client.idx.getSavedTransactionMeta()?.activationToken) {
+      return settleActivation(client, tx);
+    }
+    return settle(client, tx);
   });
 
 export const idxIdentify = (email: string): Promise<SigninStepResponse> =>
@@ -188,6 +204,7 @@ export async function idxCancel(): Promise<void> {
   } catch {
     // auth-js not configured: nothing saved either.
   }
+  resetActivationChoice();
   await postCancelSignin().catch(() => undefined);
 }
 
@@ -282,4 +299,187 @@ export const idxSwitchMethod = (method: "password" | "passkey"): Promise<SigninS
       client,
       await proceed(client, { step: IDX_REMEDIATION.SELECT_AUTHENTICATOR, authenticator: key }),
     );
+  });
+
+// ---------------------------------------------------------------------------
+// Activation (invitation link): the BFF starts the attempt (no email is known
+// yet), auth-js starts Okta with the activation token, the screens set up a
+// sign-in method. Completion goes through the same BFF route as sign-in.
+// ---------------------------------------------------------------------------
+
+// "Choose a different method" is not an Okta step: Okta stays on the
+// enrolment it was on, with the method list still offered beside it. Whether
+// the user went back, and whether the passkey already failed in this attempt,
+// is kept here. Memory only: after a reload the enrolment Okta is on shows.
+const activationChoice = { back: false, passkeyFailed: false };
+
+function resetActivationChoice(): void {
+  activationChoice.back = false;
+  activationChoice.passkeyFailed = false;
+}
+
+function chooseMethod(): SigninStepResponse {
+  return activationChoice.passkeyFailed
+    ? { step: "choose_method", error: "passkey_failed" }
+    : { step: "choose_method" };
+}
+
+// Activation twin of settle(): completes a finished attempt at the BFF,
+// enrols the email for the user when it is the only thing Okta offers (Email
+// required before the method choice), maps the rest. Shares the bound on
+// automatic answers.
+async function settleActivation(client: OktaAuth, tx: IdxTransaction): Promise<SigninStepResponse> {
+  for (let autoSteps = 0; ; autoSteps++) {
+    if (tx.interactionCode && String(tx.status) === IDX_STATUS.SUCCESS) {
+      resetActivationChoice();
+      return complete(client, tx);
+    }
+    if (String(tx.status) !== IDX_STATUS.PENDING) {
+      // Ended (token rejected, locked, expired): nothing left to resume.
+      client.idx.clearTransactionMeta();
+      resetActivationChoice();
+      return mapActivationTransaction(tx);
+    }
+    if (
+      currentRemediation(tx) === IDX_REMEDIATION.SELECT_AUTHENTICATOR_ENROLL &&
+      !activationChoiceOffered(tx)
+    ) {
+      const offered = offeredAuthenticatorKeys(tx, IDX_REMEDIATION.SELECT_AUTHENTICATOR_ENROLL);
+      if (!offered.includes(IDX_AUTHENTICATOR.EMAIL) || autoSteps >= MAX_AUTO_STEPS) {
+        return failed();
+      }
+      tx = await proceed(client, {
+        step: IDX_REMEDIATION.SELECT_AUTHENTICATOR_ENROLL,
+        authenticator: IDX_AUTHENTICATOR.EMAIL,
+      });
+      continue;
+    }
+    const result = mapActivationTransaction(tx);
+    if (result.step === "invitation_expired" || result.step === "existing_account") {
+      // Not resumed as an activation: a new link, or sign in from /login.
+      client.idx.clearTransactionMeta();
+      resetActivationChoice();
+      return result;
+    }
+    const enrolling = result.step === "create_password" || result.step === "create_passkey";
+    if (
+      result.step === "choose_method" ||
+      (enrolling && activationChoice.back && activationChoiceOffered(tx))
+    ) {
+      return chooseMethod();
+    }
+    return result;
+  }
+}
+
+export const idxActivationStart = (token: string): Promise<SigninStepResponse> =>
+  guarded(async () => {
+    resetActivationChoice();
+    const start = await postOktaActivationStart();
+    if (start.step !== "idx" || !start.state) return failed();
+    const client = getOktaAuthClient();
+    // A transaction saved for an earlier link or another user must not be reused.
+    client.idx.clearTransactionMeta();
+    // The token goes to auth-js only (its /interact call); it is not kept here.
+    const tx = await client.idx.start({ activationToken: token, state: start.state, ...NO_TOKENS });
+    return settleActivation(client, tx);
+  });
+
+// The emailed code, when Okta asks for one before the method choice (to enrol
+// the email, or to answer an email it already has).
+export const idxActivationVerify = (code: string): Promise<SigninStepResponse> =>
+  guarded(async () => {
+    const client = getOktaAuthClient();
+    if (!client.idx.canProceed()) return failed();
+    const tx = await readSaved(client);
+    const step = emailCodeRemediation(tx);
+    // Not on an email code step: show where the attempt really is.
+    if (!step || String(tx.status) !== IDX_STATUS.PENDING) return settleActivation(client, tx);
+    return settleActivation(client, await proceed(client, { step, verificationCode: code }));
+  });
+
+export const idxActivationResend = (): Promise<SigninStepResponse> =>
+  guarded(async () => {
+    const client = getOktaAuthClient();
+    return settleActivation(client, await proceed(client, { resend: true }));
+  });
+
+// Base64url for the JSON options createPasskey (src/lib/webauthn.ts) takes.
+const toBase64Url = (buffer: BufferSource): string =>
+  oktaCrypto.base64ToBase64Url(oktaCrypto.bufferToBase64Url(buffer)) as string;
+
+// auth-js builds the browser creation options from Okta's activation data
+// (challenge, rp, user, algorithms, attestation, authenticator selection, and
+// excludeCredentials from the enrolled passkeys) as buffers; createPasskey
+// takes the same fields as base64url strings.
+function passkeyCreationOptions(
+  data: NonNullable<ReturnType<typeof passkeyActivationData>>,
+): Record<string, unknown> {
+  const { publicKey } = OktaAuth.webauthn.buildCredentialCreationOptions(
+    data.activationData,
+    data.enrollments,
+  );
+  if (!publicKey) throw new Error("no creation options");
+  return {
+    challenge: toBase64Url(publicKey.challenge),
+    rp: publicKey.rp,
+    user: {
+      id: toBase64Url(publicKey.user.id),
+      name: publicKey.user.name,
+      displayName: publicKey.user.displayName,
+    },
+    pubKeyCredParams: publicKey.pubKeyCredParams,
+    ...(publicKey.attestation && { attestation: publicKey.attestation }),
+    ...(publicKey.authenticatorSelection && {
+      authenticatorSelection: publicKey.authenticatorSelection,
+    }),
+    excludeCredentials: (publicKey.excludeCredentials ?? []).map((credential) => ({
+      type: credential.type,
+      id: toBase64Url(credential.id),
+    })),
+  };
+}
+
+// 2.6: enrol the chosen method. Already enrolling it (a refresh, or the passkey
+// screen asking again for options): shown again without selecting (auth-js
+// does not reselect the current authenticator). Not offered: failed.
+export const idxActivationMethod = (method: "passkey" | "password"): Promise<SigninStepResponse> =>
+  guarded(async () => {
+    const key = method === "passkey" ? IDX_AUTHENTICATOR.WEBAUTHN : IDX_AUTHENTICATOR.PASSWORD;
+    const client = getOktaAuthClient();
+    if (!client.idx.canProceed()) return failed();
+    activationChoice.back = false;
+    let tx = await readSaved(client);
+    if (String(tx.status) !== IDX_STATUS.PENDING) return settleActivation(client, tx);
+    if (enrollingAuthenticatorKey(tx) !== key) {
+      if (
+        !offeredAuthenticatorKeys(tx, IDX_REMEDIATION.SELECT_AUTHENTICATOR_ENROLL).includes(key)
+      ) {
+        return failed();
+      }
+      tx = await proceed(client, {
+        step: IDX_REMEDIATION.SELECT_AUTHENTICATOR_ENROLL,
+        authenticator: key,
+      });
+    }
+    const data = passkeyActivationData(tx);
+    const result = await settleActivation(client, tx);
+    if (result.step !== "create_passkey") return result;
+    // No activation data from Okta: no passkey screen without options.
+    return data ? { ...result, passkeyOptions: passkeyCreationOptions(data) } : failed();
+  });
+
+// 2.7/2.8 "Choose a different method" (and 2.10, the browser cannot create a
+// passkey): back to the choice, if Okta still offers it. Nothing is sent to
+// Okta; the next choice selects from the list it offers.
+export const idxActivationBack = (passkeyUnavailable: boolean): Promise<SigninStepResponse> =>
+  guarded(async () => {
+    const client = getOktaAuthClient();
+    if (!client.idx.canProceed()) return failed();
+    const tx = await readSaved(client);
+    if (String(tx.status) !== IDX_STATUS.PENDING) return settleActivation(client, tx);
+    if (!activationChoiceOffered(tx)) return failed();
+    activationChoice.back = true;
+    if (passkeyUnavailable) activationChoice.passkeyFailed = true;
+    return chooseMethod();
   });

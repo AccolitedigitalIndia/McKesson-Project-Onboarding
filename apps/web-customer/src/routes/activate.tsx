@@ -28,18 +28,20 @@ import { useStepAction } from "../hooks/signin/useStepAction";
 import { SIGNIN_LINKS } from "../lib/signinLinks";
 import { createPasskey, PasskeyError, passkeysSupported } from "../lib/webauthn";
 import {
-  postActivationBack,
-  postActivationMethod,
   postActivationMfa,
   postActivationMfaResend,
   postActivationPasskey,
   postActivationPassword,
-  postActivationResend,
-  postActivationStart,
-  postActivationVerify,
   postLockedResendInvitation,
   postRequestInvitation,
 } from "../services/signinApi";
+import {
+  postActivationBack,
+  postActivationMethod,
+  postActivationResend,
+  postActivationStart,
+  postActivationVerify,
+} from "../services/signinTransport";
 import { Route as rootRoute } from "./__root";
 import {
   Alert,

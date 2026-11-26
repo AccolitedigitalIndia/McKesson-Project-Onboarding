@@ -5,7 +5,10 @@ import {
   IDX_MESSAGE_KEYS,
   IDX_METHOD,
   IDX_REMEDIATION,
+  enrollingAuthenticatorKey,
+  mapActivationTransaction,
   mapIdxTransaction,
+  offeredAuthenticatorKeys,
   verificationData,
 } from "./idxStepMapper";
 
@@ -381,5 +384,187 @@ describe("verificationData", () => {
     expect(
       verificationData({ neededToProceed: [{ name: "identify" }] } as unknown as IdxTransaction),
     ).toBeUndefined();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Activation (invitation link). Synthetic values only. Shapes follow the
+// auth-js 8.x types: select-authenticator-enroll options carry the
+// authenticator on `relatesTo`; enroll-authenticator carries it on the
+// remediation's `relatesTo` (and `context.currentAuthenticator`).
+// ---------------------------------------------------------------------------
+
+const INVITEE = "invitee@example.com";
+
+function enrollChoice(keys: string[], messages: object[] = []): IdxTransaction {
+  return {
+    status: "PENDING",
+    neededToProceed: [
+      {
+        name: IDX_REMEDIATION.SELECT_AUTHENTICATOR_ENROLL,
+        value: [
+          {
+            name: "authenticator",
+            options: keys.map((key) => ({
+              label: key,
+              value: { form: { value: [{ name: "id", value: `aut-${key}` }] } },
+              relatesTo: { key, id: `aut-${key}` },
+            })),
+          },
+        ],
+      },
+    ],
+    messages,
+    context: { user: { type: "object", value: { identifier: INVITEE } } },
+    actions: {},
+  } as unknown as IdxTransaction;
+}
+
+function enrolling(authenticator: object, messages: object[] = []): IdxTransaction {
+  const relatesTo = { type: "object", value: authenticator };
+  return {
+    status: "PENDING",
+    neededToProceed: [{ name: IDX_REMEDIATION.ENROLL_AUTHENTICATOR, relatesTo }],
+    messages,
+    context: { user: { type: "object", value: { identifier: INVITEE } } },
+    actions: {},
+  } as unknown as IdxTransaction;
+}
+
+const errorMessage = (key: string) => ({ message: "server text", class: "ERROR", i18n: { key } });
+
+describe("mapActivationTransaction", () => {
+  it("enrol_choice_with_password_or_passkey_maps_to_choose_method", () => {
+    const both = [IDX_AUTHENTICATOR.PASSWORD, IDX_AUTHENTICATOR.WEBAUTHN];
+    expect(mapActivationTransaction(enrollChoice(both))).toEqual({ step: "choose_method" });
+    expect(mapActivationTransaction(enrollChoice([IDX_AUTHENTICATOR.PASSWORD]))).toEqual({
+      step: "choose_method",
+    });
+    // Only the email to enrol: not a method choice (the transport answers it).
+    expect(mapActivationTransaction(enrollChoice([IDX_AUTHENTICATOR.EMAIL]))).toEqual({
+      step: "failed",
+    });
+  });
+
+  it("used_activation_token_maps_to_invitation_expired", () => {
+    for (const key of IDX_MESSAGE_KEYS.ACTIVATION_TOKEN_INVALID) {
+      // Ended, or still pending with the error attached: both are the expired screen.
+      for (const status of ["TERMINAL", "PENDING"]) {
+        expect(
+          mapActivationTransaction({
+            status,
+            neededToProceed: [],
+            messages: [errorMessage(key)],
+            actions: {},
+          } as unknown as IdxTransaction),
+        ).toEqual({ step: "invitation_expired" });
+      }
+    }
+    // Okta ignored the token and asks who the user is: the link identified no one.
+    expect(mapActivationTransaction(tx({ step: IDX_REMEDIATION.IDENTIFY }))).toEqual({
+      step: "invitation_expired",
+    });
+  });
+
+  it("already_active_account_maps_to_existing_account", () => {
+    // Okta asks to sign in (choose or answer an existing authenticator)
+    // instead of to enrol: the account is already set up.
+    expect(
+      mapActivationTransaction(
+        tx({ step: IDX_REMEDIATION.CHALLENGE_AUTHENTICATOR, authenticator: PASSWORD }),
+      ),
+    ).toEqual({ step: "existing_account", maskedEmail: "a••••••@patelophthalmology.com" });
+    expect(
+      mapActivationTransaction(
+        tx({
+          step: IDX_REMEDIATION.CHALLENGE_AUTHENTICATOR,
+          authenticator: { key: IDX_AUTHENTICATOR.WEBAUTHN },
+        }),
+      ),
+    ).toMatchObject({ step: "existing_account" });
+    expect(mapActivationTransaction(tx({ step: IDX_REMEDIATION.SELECT_AUTHENTICATOR }))).toEqual({
+      step: "existing_account",
+      maskedEmail: "a••••••@patelophthalmology.com",
+    });
+  });
+
+  it("email_code_before_choice_maps_to_verify_email", () => {
+    const email = { key: IDX_AUTHENTICATOR.EMAIL, profile: { email: "i***e@example.com" } };
+    expect(mapActivationTransaction(enrolling(email))).toEqual({
+      step: "verify_email",
+      maskedEmail: "i***e@example.com",
+    });
+    // Okta may challenge (not enrol) an email it already has: same screen.
+    expect(
+      mapActivationTransaction(
+        tx({ step: IDX_REMEDIATION.CHALLENGE_AUTHENTICATOR, authenticator: EMAIL }),
+      ),
+    ).toEqual({ step: "verify_email", maskedEmail: "a***l@patelophthalmology.com" });
+    // No masked address on the profile: masked from the identifier.
+    expect(mapActivationTransaction(enrolling({ key: IDX_AUTHENTICATOR.EMAIL }))).toEqual({
+      step: "verify_email",
+      maskedEmail: "i••••••@example.com",
+    });
+  });
+
+  it("email_code_errors_map_to_verify_email_errors_or_verification_locked", () => {
+    const email = { key: IDX_AUTHENTICATOR.EMAIL };
+    expect(
+      mapActivationTransaction(enrolling(email, [errorMessage(IDX_MESSAGE_KEYS.INVALID_CODE[0])])),
+    ).toMatchObject({ step: "verify_email", error: "invalid_code" });
+    expect(
+      mapActivationTransaction(enrolling(email, [errorMessage(IDX_MESSAGE_KEYS.CODE_EXPIRED[0])])),
+    ).toMatchObject({ step: "verify_email", error: "code_expired" });
+    expect(
+      mapActivationTransaction({
+        status: "TERMINAL",
+        neededToProceed: [],
+        messages: [errorMessage(IDX_MESSAGE_KEYS.LOCKED[0])],
+        actions: {},
+      } as unknown as IdxTransaction),
+    ).toEqual({ step: "verification_locked" });
+    // An error we do not know: failed.
+    expect(mapActivationTransaction(enrolling(email, [errorMessage("x.unknown")]))).toEqual({
+      step: "failed",
+    });
+  });
+
+  it("enrolling_password_or_passkey_maps_to_create_steps", () => {
+    expect(mapActivationTransaction(enrolling({ key: IDX_AUTHENTICATOR.PASSWORD }))).toEqual({
+      step: "create_password",
+    });
+    // The pure map never carries passkey options (the transport adds them on
+    // the method choice only, so a state read never caches them).
+    expect(mapActivationTransaction(enrolling({ key: IDX_AUTHENTICATOR.WEBAUTHN }))).toEqual({
+      step: "create_passkey",
+    });
+  });
+
+  it("unrecognised_activation_state_fails_closed", () => {
+    expect(mapActivationTransaction(tx({ step: "enroll-profile" }))).toEqual({ step: "failed" });
+    expect(mapActivationTransaction(enrolling({ key: "phone_number" }))).toEqual({
+      step: "failed",
+    });
+    expect(
+      mapActivationTransaction(
+        enrollChoice([IDX_AUTHENTICATOR.PASSWORD], [errorMessage("x.unknown")]),
+      ),
+    ).toEqual({ step: "failed" });
+    expect(mapActivationTransaction(tx({ status: "TERMINAL" }))).toEqual({ step: "failed" });
+  });
+
+  it("enrolling_authenticator_key_and_enrol_options", () => {
+    expect(enrollingAuthenticatorKey(enrolling({ key: IDX_AUTHENTICATOR.WEBAUTHN }))).toBe(
+      IDX_AUTHENTICATOR.WEBAUTHN,
+    );
+    expect(enrollingAuthenticatorKey(enrollChoice([IDX_AUTHENTICATOR.PASSWORD]))).toBeUndefined();
+    expect(
+      offeredAuthenticatorKeys(
+        enrollChoice([IDX_AUTHENTICATOR.PASSWORD, IDX_AUTHENTICATOR.WEBAUTHN]),
+        IDX_REMEDIATION.SELECT_AUTHENTICATOR_ENROLL,
+      ),
+    ).toEqual([IDX_AUTHENTICATOR.PASSWORD, IDX_AUTHENTICATOR.WEBAUTHN]);
+    // The sign-in default still reads select-authenticator-authenticate only.
+    expect(offeredAuthenticatorKeys(enrollChoice([IDX_AUTHENTICATOR.PASSWORD]))).toEqual([]);
   });
 });
