@@ -1,0 +1,48 @@
+# One-off: pre-register the demo user for the hero customer, so signing in as demo@example.com lands on
+# Patel Ophthalmology. With a database set and DEMO_MODE off, a user who is not linked to a customer is
+# refused. Mock sign-in derives the user id from the email, so demo@example.com is the seeded demo user.
+# Run it AFTER the seed Job. Safe to re-run. Change --email to link another user.
+#   kubectl -n bounteous-mack-onboard-dev apply -f infra/devops/jobs/demo-link-user.yaml
+#   kubectl -n bounteous-mack-onboard-dev logs job/bff-customer-link-user
+#   kubectl -n bounteous-mack-onboard-dev delete job bff-customer-link-user
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: bff-customer-link-user
+  labels: { app.kubernetes.io/name: bff-customer-link-user, app.kubernetes.io/part-of: mckesson }
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 600
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: bff-customer-link-user }
+    spec:
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1001
+        runAsGroup: 1001
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: link-user
+          image: acrmckessononboarardingdev.azurecr.io/bff-customer:demo1
+          imagePullPolicy: IfNotPresent
+          workingDir: /app
+          command:
+            [
+              "python",
+              "scripts/link_user.py",
+              "--email",
+              "demo@example.com",
+              "--customer",
+              "cust-patel-ophthalmology",
+              "--role",
+              "owner",
+            ]
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef: { name: bff-customer-env, key: DATABASE_URL }
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: { drop: [ALL] }

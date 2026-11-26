@@ -1,0 +1,50 @@
+# READ-ONLY look at the demo database from inside the cluster (the server has no public access).
+# Runs a few SELECT queries with psql and prints the result to the Job's log. Changes nothing.
+# DATABASE_URL comes from the Secret `bff-customer-env`; the password never appears in the log.
+#   kubectl -n bounteous-mack-onboard-dev apply -f infra/devops/jobs/demo-psql-check.yaml
+#   kubectl -n bounteous-mack-onboard-dev wait --for=condition=complete job/psql-check --timeout=120s
+#   kubectl -n bounteous-mack-onboard-dev logs job/psql-check
+#   kubectl -n bounteous-mack-onboard-dev delete job psql-check        # before re-running
+# To ask something else, edit the queries below. Keep them SELECTs.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: psql-check
+  labels: { app.kubernetes.io/name: psql-check, app.kubernetes.io/part-of: mckesson }
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 300
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: psql-check }
+    spec:
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 70 # the postgres image's own user (psql needs a resolvable OS user)
+        runAsGroup: 70
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: psql
+          # Docker Hub image. If the cluster cannot pull it (ImagePullBackOff), import it into the
+          # registry first: az acr import -n acrmckessononboarardingdev --source docker.io/library/postgres:17-alpine
+          image: postgres:17-alpine
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef: { name: bff-customer-env, key: DATABASE_URL }
+          command:
+            - sh
+            - -c
+            - |
+              set -e
+              q() { echo; echo "== $1"; psql "$DATABASE_URL" -X -c "$2"; }
+              q "who am I / server" "SELECT current_user, current_database(), split_part(version(), ' ', 2) AS server_version"
+              q "migration version" "SELECT * FROM alembic_version"
+              q "tables" "SELECT table_schema, table_name FROM information_schema.tables WHERE table_schema NOT IN ('pg_catalog','information_schema') ORDER BY 1, 2"
+              q "customers (after seed)" "SELECT count(*) AS customers FROM customers"
+              q "customer links (after link-user)" "SELECT count(*) AS customer_users FROM customer_users"
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: { drop: [ALL] }
