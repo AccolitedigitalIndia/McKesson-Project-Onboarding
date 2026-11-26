@@ -9,7 +9,7 @@ import {
   postIdentify,
   postPassword,
   postResendCode,
-} from "../../services/signinApi";
+} from "../../services/signinTransport";
 
 export const SIGNIN_STATE_KEY = ["signin", "state"] as const;
 
