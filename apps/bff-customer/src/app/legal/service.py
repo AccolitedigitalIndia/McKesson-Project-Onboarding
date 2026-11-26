@@ -3,8 +3,11 @@
 Author: Mehzabeen Malik
 
 Each document is cached in this process for ``LEGAL_CACHE_SECONDS`` (default
-one hour). If a refresh fails, the last good copy is served and the failure
-logged; with no copy at all the caller gets `LegalContentUnavailable`.
+one hour). If a refresh fails, or the document's source has gone (a supplied
+file removed, a source no longer registered), the last good copy is served and
+a warning logged; with no copy at all the caller gets `LegalContentUnavailable`.
+After a failed refresh the source is not tried again for ``LEGAL_RETRY_SECONDS``
+(default one minute), so an outage does not make every request wait on it.
 """
 
 from __future__ import annotations
@@ -31,35 +34,66 @@ SOURCES: dict[str, LegalContentSource] = {
 }
 
 _cache: dict[LegalDocumentSlugEnum, tuple[float, LegalDocument]] = {}
+# After a failed refresh: when to try the source again (monotonic seconds).
+_retry_at: dict[LegalDocumentSlugEnum, float] = {}
 
 
 class LegalContentUnavailable(Exception):
     """The document has no source configured, or its source failed and nothing is cached."""
 
 
-def _ttl_seconds() -> float:
+def _seconds(name: str, default: float) -> float:
     try:
-        return max(0.0, float(os.getenv("LEGAL_CACHE_SECONDS", "3600")))
+        return max(0.0, float(os.getenv(name, str(default))))
     except ValueError:
-        return 3600.0
+        return default
+
+
+def _ttl_seconds() -> float:
+    return _seconds("LEGAL_CACHE_SECONDS", 3600.0)
+
+
+def _retry_seconds() -> float:
+    return _seconds("LEGAL_RETRY_SECONDS", 60.0)
 
 
 def clear_cache() -> None:
     _cache.clear()
+    _retry_at.clear()
+
+
+def _serve_stale(slug: LegalDocumentSlugEnum, document: LegalDocument) -> LegalDocument:
+    """The last good copy, without trying the source again for a while."""
+    _retry_at[slug] = time.monotonic() + _retry_seconds()
+    return document
 
 
 async def get_legal_document(slug: LegalDocumentSlugEnum) -> LegalDocument:
     cached = _cache.get(slug)
-    if cached and time.monotonic() - cached[0] < _ttl_seconds():
+    now = time.monotonic()
+    if cached and now - cached[0] < _ttl_seconds():
+        return cached[1]
+    if cached and now < _retry_at.get(slug, 0.0):
+        # A refresh failed moments ago: keep serving the last good copy.
         return cached[1]
 
     config = document_config(slug)
     if not config.available:
+        if cached:
+            log.warning("legal_document_source_missing", slug=slug.value, serving_stale=True)
+            return _serve_stale(slug, cached[1])
         log.info("legal_document_not_configured", slug=slug.value)
         raise LegalContentUnavailable(slug.value)
     source = SOURCES.get(config.source)
     if source is None:
-        log.error("legal_document_source_unknown", slug=slug.value, source=config.source)
+        log.error(
+            "legal_document_source_unknown",
+            slug=slug.value,
+            source=config.source,
+            serving_stale=cached is not None,
+        )
+        if cached:
+            return _serve_stale(slug, cached[1])
         raise LegalContentUnavailable(slug.value)
 
     started = time.perf_counter()
@@ -77,7 +111,7 @@ async def get_legal_document(slug: LegalDocumentSlugEnum) -> LegalDocument:
             serving_stale=cached is not None,
         )
         if cached:
-            return cached[1]
+            return _serve_stale(slug, cached[1])
         raise LegalContentUnavailable(slug.value) from e
 
     log.info(
@@ -89,4 +123,5 @@ async def get_legal_document(slug: LegalDocumentSlugEnum) -> LegalDocument:
         outcome="ok",
     )
     _cache[slug] = (time.monotonic(), document)
+    _retry_at.pop(slug, None)
     return document

@@ -9,9 +9,10 @@ import {
   Outlet,
   RouterProvider,
 } from "@tanstack/react-router";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { authProvider } from "../../lib/auth";
+import { legalDocumentQueryKey } from "../../hooks/legal/useLegalDocument";
 import { LegalDocumentPage } from "./LegalDocumentPage";
 
 beforeAll(() => {
@@ -44,7 +45,9 @@ function stubFetch(response: Response) {
   return fetchMock;
 }
 
-function renderPage() {
+function renderPage(
+  queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+) {
   const rootRoute = createRootRoute({ component: () => <Outlet /> });
   const routes = [
     createRoute({
@@ -64,7 +67,6 @@ function renderPage() {
     routeTree: rootRoute.addChildren(routes),
     history: createMemoryHistory({ initialEntries: ["/legal/terms-of-use"] }),
   });
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={queryClient}>
       <RouterProvider router={router} />
@@ -149,5 +151,29 @@ describe("LegalDocumentPage", () => {
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe(
       "Do Not Sell My Information",
     );
+  });
+
+  it("keeps the document it already has when a background refresh fails", async () => {
+    const fetchMock = stubFetch(
+      Response.json(
+        { error: { code: "content_unavailable", message: "x", reference: "ref-9" } },
+        { status: 503 },
+      ),
+    );
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    // A stale copy is cached, so opening the page refetches it, and that fails.
+    queryClient.setQueryData(legalDocumentQueryKey("terms-of-use"), TERMS, { updatedAt: 0 });
+    renderPage(queryClient);
+    await waitFor(() =>
+      expect(queryClient.getQueryState(legalDocumentQueryKey("terms-of-use"))?.status).toBe(
+        "error",
+      ),
+    );
+    expect(fetchMock).toHaveBeenCalled();
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe(
+      "McKesson Website Terms of Use",
+    );
+    expect(screen.getAllByRole("heading", { level: 2 })).toHaveLength(2);
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 });

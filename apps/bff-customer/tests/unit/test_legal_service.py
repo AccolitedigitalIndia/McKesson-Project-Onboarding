@@ -136,3 +136,44 @@ def test_finds_a_copy_dropped_in_the_supplied_folder(
     privacy = document_config(LegalDocumentSlugEnum.privacy_notice)
     assert privacy.file == tmp_path / "privacy-notice.html"
     assert privacy.available
+
+
+async def test_serves_the_last_good_copy_when_the_source_goes_missing(
+    fake: FakeSource, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("LEGAL_CACHE_SECONDS", "0")
+    good = await get_legal_document(TERMS)
+    # The document's source goes away (e.g. a supplied file is removed).
+    gone = LegalDocumentConfig(slug=TERMS, source="fake", url=None, file=None)
+    monkeypatch.setattr(service, "document_config", lambda slug: gone)
+    assert await get_legal_document(TERMS) is good
+    assert fake.calls == 1
+
+
+async def test_serves_the_last_good_copy_when_the_source_is_unknown(
+    fake: FakeSource, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("LEGAL_CACHE_SECONDS", "0")
+    good = await get_legal_document(TERMS)
+    monkeypatch.setenv("LEGAL_CONTENT_SOURCE", "no-longer-registered")
+    assert await get_legal_document(TERMS) is good
+
+
+async def test_waits_before_retrying_a_failed_source(
+    fake: FakeSource, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("LEGAL_CACHE_SECONDS", "0")
+    monkeypatch.setenv("LEGAL_RETRY_SECONDS", "60")
+    good = await get_legal_document(TERMS)
+    fake.fail = True
+    assert await get_legal_document(TERMS) is good
+    calls = fake.calls
+    # During the pause, the cached copy is served without calling the source.
+    for _ in range(3):
+        assert await get_legal_document(TERMS) is good
+    assert fake.calls == calls
+    # Once the pause is over, the source is tried again, and a success ends it.
+    monkeypatch.setitem(service._retry_at, TERMS, 0.0)
+    fake.fail = False
+    assert (await get_legal_document(TERMS)).title == f"Title {calls + 1}"
+    assert TERMS not in service._retry_at

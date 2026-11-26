@@ -210,7 +210,7 @@ def test_passkey_path_asks_for_the_one_code_after_the_passkey(client: TestClient
 
 def test_nothing_is_saved_to_the_account_before_the_code() -> None:
     a, _ = _make_client()
-    # A link holder creates a passkey, and another one a password, but never
+    # A link holder creates a passkey, and another one a password, but neither
     # enters the emailed code.
     activate_to_method(a)
     options = post(a, "/auth/activation/method", {"method": "passkey"})["passkeyOptions"]
@@ -220,10 +220,32 @@ def test_nothing_is_saved_to_the_account_before_the_code() -> None:
         {"credential": credential(options["challenge"], "webauthn.create", "held-cred")},
     )
     b = TestClient(a.app, follow_redirects=False)
-    activate_to_code(b)
-    # The account is still pending: no passkey or password was saved.
+    assert activate_to_code(b)["step"] == "enroll_mfa"  # held NEW_PASSWORD
     c = TestClient(a.app, follow_redirects=False)
     assert identify(c, PENDING)["step"] == "not_activated"
+
+    # The real owner activates in their own attempt, with their own passkey, so
+    # an abandoned password saved too early would still be on the account.
+    owner = TestClient(a.app, follow_redirects=False)
+    activate_to_method(owner)
+    options = post(owner, "/auth/activation/method", {"method": "passkey"})["passkeyOptions"]
+    post(
+        owner,
+        "/auth/activation/passkey",
+        {"credential": credential(options["challenge"], "webauthn.create", "owner-cred")},
+    )
+    assert post(owner, "/auth/activation/mfa", {"code": CODE})["step"] == "account_ready"
+    # A late code in an abandoned attempt changes nothing now.
+    assert post(b, "/auth/activation/mfa", {"code": CODE})["step"] != "account_ready"
+    assert post(a, "/auth/activation/mfa", {"code": CODE})["step"] != "account_ready"
+
+    # Neither abandoned credential reached the account.
+    d = TestClient(a.app, follow_redirects=False)
+    assert identify(d, PENDING)["step"] == "passkey"
+    allowed = post(d, "/auth/signin/passkey/options")["passkeyOptions"]["allowCredentials"]
+    assert allowed == [{"type": "public-key", "id": "owner-cred"}]  # not "held-cred"
+    assert post(d, "/auth/signin/method", {"method": "password"})["step"] == "password"
+    assert password(d, NEW_PASSWORD)["error"] == "invalid_password"
 
 
 def test_a_bad_passkey_falls_back_to_the_method_choice(client: TestClient) -> None:

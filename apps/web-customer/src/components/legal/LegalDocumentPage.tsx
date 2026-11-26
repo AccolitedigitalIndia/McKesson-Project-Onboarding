@@ -28,7 +28,9 @@ export function LegalDocumentPage({ slug }: { slug: LegalDocumentSlug }) {
     );
   }
 
-  if (error) {
+  // Only when there is nothing to show: a failed background refetch keeps the
+  // document already loaded (TanStack Query keeps `data` and sets `error`).
+  if (!data) {
     const reference = error instanceof LegalDocumentError ? error.reference : undefined;
     return (
       <LegalPageLayout title={LEGAL_PAGE.titles[slug]}>
