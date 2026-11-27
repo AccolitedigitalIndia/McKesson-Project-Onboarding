@@ -11,9 +11,9 @@ import {
 } from "@tanstack/react-router";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { authProvider } from "../../lib/auth";
-import { legalDocumentQueryKey } from "../../hooks/legal/useLegalDocument";
-import { LegalDocumentPage } from "./LegalDocumentPage";
+import { authProvider } from "../../../lib/auth";
+import { legalDocumentQueryKey } from "../../../hooks/legal/useLegalDocument";
+import { LegalDocumentPage } from "../LegalDocumentPage";
 
 beforeAll(() => {
   window.scrollTo = () => {};

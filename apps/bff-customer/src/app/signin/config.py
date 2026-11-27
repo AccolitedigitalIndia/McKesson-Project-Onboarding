@@ -1,6 +1,6 @@
 """Sign-in flow settings. Every TBC value is read from the environment.
 
-See apps/bff-customer/.env.example for the variables and their defaults.
+See apps/bff-customer/.env.local for the variables and their defaults.
 """
 
 from __future__ import annotations

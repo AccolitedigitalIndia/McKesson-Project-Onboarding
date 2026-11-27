@@ -88,7 +88,7 @@ Phase 3 (activation, passkeys, recovery), same IDX conversation style:
   docs/okta-email-templates/.
 
 Configuration it will need comes from the same OKTA_* variables as the
-hosted login (see apps/bff-customer/.env.example); nothing here may be
+hosted login (see apps/bff-customer/.env.local); nothing here may be
 hard-coded.
 """
 
