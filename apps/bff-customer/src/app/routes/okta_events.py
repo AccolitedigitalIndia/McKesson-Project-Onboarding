@@ -1,17 +1,16 @@
 """Okta event hook receiver: /webhooks/okta/events.
 
-Okta calls this route (server to server, no user session) when a subscribed event happens, for
-example `user.account.update_password`. Two requests matter:
+Okta calls this route (server to server, no user session) when a subscribed event happens. Two
+requests matter:
 
 * `GET`  - the one-time verification when the hook is registered. Okta sends the header
   `x-okta-verification-challenge`; we must answer `{"verification": "<that value>"}`.
 * `POST` - the events: `{"data": {"events": [{"eventType", "uuid", "outcome", "target", ...}]}}`.
 
-Every event is logged (ids and outcome, nothing personal) and acknowledged with 200. One event
-also changes data: a successful `user.account.update_password` means the person finished the
-invitation in Okta (they set their password), so the `invited` user holding that Okta id (the id
-comes from the event's `User` target; the invitation-service stored it on `user_addon_info`)
-becomes `active`. Unknown ids, users who are not `invited`, and repeated events change nothing.
+Every event is logged (ids and outcome, nothing personal) and acknowledged with 200. No event
+changes data: an invited person becomes `active` when their sign-up completes in this app
+(`activate_on_signup`, called from `/auth/signin/okta/complete`), not from an Okta event. The hook
+is no longer needed for sign-up; the route stays for audit logging of Okta events.
 
 Auth: Okta sends the secret you typed in the hook's "Authentication secret" field as the
 `Authorization` header (or, if you used a custom header field, as `X-Okta-Hook-Secret`). It must
@@ -25,14 +24,10 @@ import hmac
 import os
 from typing import Any
 
-from app.data import onboard_users
 from app.logging import get_logger
 from fastapi import APIRouter, Header, HTTPException, Request, status
 
 log = get_logger(__name__)
-
-# The event that means "the invitee completed the invitation in Okta" (they set their password).
-INVITATION_COMPLETED_EVENT = "user.account.update_password"
 
 router = APIRouter(prefix="/webhooks/okta", tags=["webhooks"])
 
@@ -81,10 +76,7 @@ async def receive_events(
     authorization: str | None = Header(default=None),
     x_okta_hook_secret: str | None = Header(default=None),
 ) -> dict[str, int]:
-    """Acknowledge a batch of Okta events and activate invitees who set their password.
-
-    Logs ids and outcomes only (no emails or names).
-    """
+    """Acknowledge a batch of Okta events. Logs ids and outcomes only (no emails or names)."""
     _check_secret(authorization, x_okta_hook_secret)
     try:
         body = await request.json()
@@ -99,7 +91,6 @@ async def receive_events(
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Body has no data.events list")
 
     received = 0
-    activated = 0
     for event in events:
         if not isinstance(event, dict):
             continue
@@ -114,11 +105,4 @@ async def receive_events(
             okta_user_id=okta_user_id,
         )
         received += 1
-        if (
-            event.get("eventType") == INVITATION_COMPLETED_EVENT
-            and result == "SUCCESS"
-            and okta_user_id
-            and await onboard_users.activate_by_okta_user_id(okta_user_id)
-        ):
-            activated += 1
-    return {"received": received, "activated": activated}
+    return {"received": received}

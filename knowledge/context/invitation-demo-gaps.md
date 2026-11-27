@@ -51,7 +51,7 @@ This page lists what is proven and every known gap, so the demo can be explained
 | The tenant-to-customer link is a naming convention, not a real reference. | A typo breaks it quietly. | A proper column or table, agreed with the schema owners. |
 | Roles are not modelled. Everyone is a `member`; the `onboard` group and permission tables are empty. | No owner or admin distinction. | Decide the role model. |
 | An invitation must carry a `tenant_uid` or a `tenant_code` (neither is a 422; there is no Unassigned default any more). | A staff member has to know a tenant id or code, and a wrong but valid code puts the person on the wrong customer. | A staff UI that picks the customer. |
-| `invited` becomes `active` only on the first sign-in to the customer app, and failures there are swallowed. | A person who creates an Okta account but never signs in stays `invited`. | Sync from Okta (event hook or periodic job; `onboard.user_addon_info` already has the fields) and alert on failures. |
+| `invited` becomes `active` when sign-up completes in the app (`/auth/signin/okta/complete`, activation attempt), not from an Okta event. | A person who sets a password in Okta outside our screens stays `invited`. | Optional Okta sync job for accounts activated elsewhere; alert on `okta_idx_failed` with `stage=activation_failed`. |
 | No UI to invite, resend or cancel. Re-sending is a repeat `POST`. | Not usable by non-technical staff. | Build the staff page after the staff-only endpoint. |
 
 ### Reliability and operations

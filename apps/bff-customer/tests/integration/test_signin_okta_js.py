@@ -686,6 +686,73 @@ def test_activation_complete_signs_in_with_activation_method(
     assert seen == ["okta_idx_activation"]
 
 
+def test_activation_complete_activates_the_user_before_the_session(
+    client: TestClient, okta: FakeOkta, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.data import onboard_users
+    from app.signin import okta_js_router
+
+    order: list[str] = []
+    asked: list[dict[str, str]] = []
+
+    async def activate(**kwargs: str) -> bool:
+        order.append("activate")
+        asked.append(kwargs)
+        return True
+
+    async def finish(*_args: Any) -> None:
+        order.append("session")
+
+    monkeypatch.setattr(onboard_users, "activate_on_signup", activate)
+    monkeypatch.setattr(okta_js_router, "finish_signin", finish)
+    state = activation_start(client)["state"]
+
+    assert complete(client, state).json()["step"] == "account_ready"
+    # The Okta id and email come from the verified ID token, never from the request.
+    assert asked == [{"okta_user_id": "00uPATEL", "email": USER}]
+    assert order == ["activate", "session"]
+
+
+def test_a_normal_signin_never_activates_anyone(
+    client: TestClient, okta: FakeOkta, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.data import onboard_users
+
+    async def activate(**_kwargs: str) -> bool:
+        raise AssertionError("a sign-in must not activate (ADR-0006)")
+
+    monkeypatch.setattr(onboard_users, "activate_on_signup", activate)
+    state = start(client)["state"]
+
+    assert complete(client, state).json()["step"] == "done"
+
+
+def test_activation_complete_database_error_returns_failed_with_reference_and_no_session(
+    client: TestClient,
+    okta: FakeOkta,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    from app.data import onboard_users
+    from sqlalchemy.exc import OperationalError
+
+    async def broken(**_kwargs: str) -> bool:
+        raise OperationalError("UPDATE", {}, Exception("db down"))
+
+    monkeypatch.setattr(onboard_users, "activate_on_signup", broken)
+    caplog.set_level("DEBUG")
+    state = activation_start(client)["state"]
+
+    body = complete(client, state).json()
+
+    assert body["step"] == "failed"
+    assert body["reference"].startswith("MCK-AUTH-")
+    assert COOKIE not in client.cookies
+    assert TXN_COOKIE not in client.cookies
+    assert "activation_failed" in caplog.text
+    assert USER not in caplog.text
+
+
 def test_activation_complete_rejects_staff_domain_token_email(
     client: TestClient, okta: FakeOkta, caplog: pytest.LogCaptureFixture
 ) -> None:

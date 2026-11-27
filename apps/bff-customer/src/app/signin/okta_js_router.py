@@ -11,7 +11,8 @@ only does the two things that must not happen in the browser:
   not a staff address), and create the session through the same `finish_signin`
   as every other sign-in, so there is one place sessions are issued. A session
   backend that refuses the user (session-core: not active yet) is the failed
-  screen with a support reference; a sign-in never activates anyone (ADR-0006).
+  screen with a support reference. A sign-in never activates anyone (ADR-0006); only the end of
+  an activation attempt (sign-up completed) does, just before the session is issued.
 
 Activation attempts (/activation/start, an invitee opening an email link) have no
 start address, so there is nothing to compare the token with: the verified ID
@@ -35,6 +36,7 @@ import secrets
 import time
 
 import httpx
+from app.data import onboard_users
 from app.limiter import limiter
 from app.logging import get_logger
 from app.signin.audit import audit, email_fingerprint
@@ -69,6 +71,7 @@ from shared_api.schemas import (
     SigninStep,
     SigninStepResponse,
 )
+from sqlalchemy.exc import SQLAlchemyError
 
 logger = get_logger(__name__)
 
@@ -294,6 +297,23 @@ async def complete(
         expires_in=tokens.expires_in,
     )
     method = "okta_idx_activation" if activation else "okta_idx"
+    if activation:
+        # Sign-up is complete (Okta only returns the code once the sign-in method and the email
+        # code are done): this attempt, state-bound and single use, is what turns the invited
+        # user active. A normal sign-in never gets here (ADR-0006).
+        try:
+            await onboard_users.activate_on_signup(okta_user_id=idp_user_id, email=token_email)
+        except SQLAlchemyError as e:
+            result = failed(response, settings, signin, txn_id, e, "activation_failed")
+            logger.error(
+                "okta_idx_failed",
+                reference=result.reference,
+                stage="activation_failed",
+                error_type=type(e).__name__,
+                idp_user_id=idp_user_id,
+                email_fingerprint=fingerprint,
+            )
+            return result
     try:
         await finish_signin(request, response, settings, store, signin, txn_id, identity, method)
     except SigninRefusedError as e:

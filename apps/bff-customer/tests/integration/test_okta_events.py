@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
+from app.data import onboard_users
 from app.main import app
 from fastapi.testclient import TestClient
 
@@ -72,20 +73,7 @@ def test_without_a_configured_secret_the_route_is_503(monkeypatch: pytest.Monkey
     assert response.status_code == 503
 
 
-@pytest.fixture
-def activations(monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    """Replace the database flip; records the Okta ids it was asked to activate."""
-    asked: list[str] = []
-
-    async def fake(okta_user_id: str) -> bool:
-        asked.append(okta_user_id)
-        return okta_user_id == "00uTARGET"
-
-    monkeypatch.setattr("app.data.onboard_users.activate_by_okta_user_id", fake)
-    return asked
-
-
-def test_events_are_acknowledged_and_counted(activations: list[str]) -> None:
+def test_events_are_acknowledged_and_counted() -> None:
     with TestClient(app) as client:
         response = client.post(
             URL,
@@ -93,27 +81,15 @@ def test_events_are_acknowledged_and_counted(activations: list[str]) -> None:
             headers={"Authorization": SECRET},
         )
     assert response.status_code == 200
-    assert response.json() == {"received": 2, "activated": 1}
+    assert response.json() == {"received": 2}
 
 
-def test_the_password_event_activates_the_user_with_that_okta_id(
-    activations: list[str],
-) -> None:
+def test_no_event_changes_user_data(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Sign-up activates the user in this app, not an Okta event: the hook only logs."""
+    assert not hasattr(onboard_users, "activate_by_okta_user_id")
     with TestClient(app) as client:
-        client.post(URL, json=_batch(PASSWORD_EVENT), headers={"Authorization": SECRET})
-    assert activations == ["00uTARGET"]
-
-
-def test_other_events_and_failed_outcomes_do_not_activate(activations: list[str]) -> None:
-    failed = {**PASSWORD_EVENT, "outcome": {"result": "FAILURE"}}
-    other = {**PASSWORD_EVENT, "eventType": "user.lifecycle.activate"}
-    no_user = {**PASSWORD_EVENT, "target": []}
-    with TestClient(app) as client:
-        response = client.post(
-            URL, json=_batch(failed, other, no_user), headers={"Authorization": SECRET}
-        )
-    assert response.json() == {"received": 3, "activated": 0}
-    assert activations == []
+        response = client.post(URL, json=_batch(PASSWORD_EVENT), headers={"Authorization": SECRET})
+    assert response.json() == {"received": 1}
 
 
 def test_the_log_has_ids_and_outcome_but_no_email(caplog: pytest.LogCaptureFixture) -> None:
