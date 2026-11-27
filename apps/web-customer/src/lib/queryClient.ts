@@ -1,7 +1,11 @@
-import { QueryClient } from "@tanstack/react-query";
+import { MutationCache, QueryCache, QueryClient } from "@tanstack/react-query";
 import { ApiError } from "../services/onboardingApi";
+import { handleApiError } from "./accessDenied";
 
 export const queryClient = new QueryClient({
+  // A 403 anywhere sends the user to the access-denied screen (lib/accessDenied.ts).
+  queryCache: new QueryCache({ onError: handleApiError }),
+  mutationCache: new MutationCache({ onError: handleApiError }),
   defaultOptions: {
     queries: {
       staleTime: 30_000,

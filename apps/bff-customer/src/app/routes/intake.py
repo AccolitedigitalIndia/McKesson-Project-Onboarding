@@ -6,6 +6,7 @@ import anthropic
 import httpx
 from app import debug_controls
 from app.auth import CurrentUser
+from app.authz import requires
 from app.limiter import limiter
 from app.llm.tools import extract_tool_calls
 from app.llm.workflow_tools import classify_archetype_tools
@@ -157,6 +158,7 @@ _CLASSIFY_RESPONSES: dict[int | str, dict[str, Any]] = {
     response_model=ClassifyResponse,
     responses=_CLASSIFY_RESPONSES,
 )
+@requires("wizard.access")
 @limiter.limit("20/minute")  # type: ignore[untyped-decorator]
 async def intake_classify(
     request: Request,

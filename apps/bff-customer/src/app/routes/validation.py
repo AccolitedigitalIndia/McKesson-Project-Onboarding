@@ -4,6 +4,7 @@ from typing import Annotated, Any
 
 from app.access import require_customer_access
 from app.auth import CurrentUser
+from app.authz import requires_any
 from app.data import customer_repo
 from app.limiter import limiter
 from app.workflows.engine import EngineResult, resolve_for_customer
@@ -108,6 +109,7 @@ def _derive_confidence(records: list[RegulatoryVerificationRecord]) -> float | N
     response_model=ValidationResponse,
     responses=_VALIDATION_RESPONSES,
 )
+@requires_any("wizard.access", "queue.view_own")
 @limiter.limit("60/minute")  # type: ignore[untyped-decorator]
 async def get_validation(
     request: Request,

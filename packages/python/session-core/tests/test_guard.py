@@ -27,12 +27,22 @@ from session_core.guard import (
     get_caller,
     public,
     requires,
+    trusted_service,
 )
 from session_core.policy import SessionPolicy
 from session_core.sessions import SessionView
 from session_core.tokens import KeySet, ServiceTokenIssuer, ServiceTokenVerifier
 
 AUDIENCE = "user-service"
+SERVICE_SECRET = "the-shared-service-secret"
+
+
+def service_secret_check(request: Request) -> None:
+    """A stand-in for a service's own credential check: raises to refuse."""
+    if request.headers.get("x-service-secret") != SERVICE_SECRET:
+        raise HTTPException(status_code=401, detail="service credential required")
+
+
 USER = uuid.uuid4()
 SESSION = uuid.uuid4()
 TENANT = uuid.uuid4()
@@ -112,6 +122,7 @@ class Rig:
             provide,
             self.policy,
             lookup_timeout=timeout,
+            trusted_service_check=service_secret_check,
         )
         self.guard = guard
         app = FastAPI(dependencies=[Depends(guard)])
@@ -141,6 +152,11 @@ class Rig:
         @requires("case.view", "case.admin")
         async def admin() -> dict[str, str]:
             return {"ok": "admin"}
+
+        @router.get("/internal")
+        @trusted_service
+        async def internal() -> dict[str, str]:
+            return {"ok": "internal"}
 
         @router.get("/forgotten")
         async def forgotten() -> dict[str, str]:
@@ -507,3 +523,75 @@ def test_the_built_in_docs_routes_are_refused_unless_allowed() -> None:
     with pytest.raises(GuardConfigError):
         assert_guarded(app)  # /docs and /openapi.json are not behind the guard
     assert_guarded(app, docs_ok=True)
+
+
+# --- trusted internal services ---------------------------------------------------------------------
+
+
+def _internal(rig: Rig, path: str = "/internal", **headers: str) -> int:
+    return rig.client.get(path, headers=headers).status_code
+
+
+def test_a_trusted_service_route_needs_the_service_credential_and_no_user(rig: Rig) -> None:
+    assert _internal(rig, **{"x-service-secret": SERVICE_SECRET}) == 200
+    assert rig.lookup.calls == 0  # no session, no permission lookup: there is no user
+
+
+def test_a_trusted_service_route_refuses_a_missing_or_wrong_credential(rig: Rig) -> None:
+    assert _internal(rig) == 401
+    assert _internal(rig, **{"x-service-secret": "wrong"}) == 401
+    assert _internal(rig, **{"x-service-secret": ""}) == 401
+
+
+def test_a_users_token_alone_does_not_open_a_trusted_service_route(rig: Rig) -> None:
+    assert rig.get("/internal", rig.token()) == 401
+
+
+def test_the_service_credential_alone_does_not_open_a_permission_route(rig: Rig) -> None:
+    """Holding the service secret is not a user's permission."""
+    assert _internal(rig, "/cases", **{"x-service-secret": SERVICE_SECRET}) == 401
+
+
+def test_a_guard_without_a_check_refuses_a_trusted_service_route(rig: Rig) -> None:
+    rig.guard.trusted_service_check = None
+    assert _internal(rig, **{"x-service-secret": SERVICE_SECRET}) == 403
+
+
+def test_a_guard_without_a_check_is_refused_at_startup_when_a_route_is_trusted(rig: Rig) -> None:
+    rig.guard.trusted_service_check = None
+    with pytest.raises(GuardConfigError):
+        assert_guarded(rig.app, docs_ok=True, allow_undeclared=True)
+
+
+def test_a_trusted_service_route_passes_the_startup_check_with_a_check(rig: Rig) -> None:
+    assert_guarded(rig.app, docs_ok=True, allow_undeclared=True)
+
+
+def test_a_check_that_crashes_does_not_let_the_call_through(rig: Rig) -> None:
+    def broken(request: Request) -> None:
+        raise RuntimeError("boom")
+
+    rig.guard.trusted_service_check = broken
+    assert _internal(rig, **{"x-service-secret": SERVICE_SECRET}) == 500
+
+
+def test_trusted_service_cannot_be_combined_with_the_other_declarations() -> None:
+    @trusted_service
+    def one() -> None: ...
+
+    with pytest.raises(ValueError):
+        requires("a")(one)
+    with pytest.raises(ValueError):
+        public(one)
+
+    @requires("a")
+    def two() -> None: ...
+
+    with pytest.raises(ValueError):
+        trusted_service(two)
+
+    @public
+    def three() -> None: ...
+
+    with pytest.raises(ValueError):
+        trusted_service(three)

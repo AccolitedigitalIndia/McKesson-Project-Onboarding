@@ -31,8 +31,9 @@ from urllib.parse import urlencode, urlparse
 
 import structlog
 from app import debug_controls
-from app.access import require_customer_access
+from app.access import require_customer_access, require_internal
 from app.auth import CurrentUser, is_demo_mode
+from app.authz import requires, requires_any
 from app.data import customer_repo
 from app.email.acs_client import AcsSendOutcome, send_invite_email
 from app.limiter import limiter
@@ -490,6 +491,7 @@ _ACTION_RESPONSES: dict[int | str, dict[str, Any]] = {
     response_model=SaveResponse,
     responses=_SAVE_RESPONSES,
 )
+@requires("wizard.access")
 @limiter.limit("30/minute")  # type: ignore[untyped-decorator]
 async def save_onboarding(
     request: Request,
@@ -806,6 +808,7 @@ def _map_message_to_resolution(
     response_model=SubmitResponse,
     responses=_SUBMIT_RESPONSES,
 )
+@requires("wizard.access")
 @limiter.limit("10/minute")  # type: ignore[untyped-decorator]
 async def submit_onboarding(
     request: Request,
@@ -915,6 +918,7 @@ async def submit_onboarding(
     response_model=OnboardingStatusResponse,
     responses=_STATUS_RESPONSES,
 )
+@requires_any("wizard.access", "queue.view_own")
 @limiter.limit("60/minute")  # type: ignore[untyped-decorator]
 async def onboarding_status(
     request: Request,
@@ -942,6 +946,7 @@ async def onboarding_status(
     response_model=OnboardingStatusResponse,
     responses=_ACTION_RESPONSES,
 )
+@requires_any("document.review", "signoff.business_unit", "validation.override")
 @limiter.limit("30/minute")  # type: ignore[untyped-decorator]
 async def post_internal_action(
     request: Request,
@@ -956,6 +961,9 @@ async def post_internal_action(
     a missing `note` (or `verification_id` for override) at the 422
     boundary, so the route can assume the payload is well-formed.
     """
+    # A reviewer action is for McKesson staff only. Without this a customer, who owns their own
+    # submission, passed the ownership check and could approve it themselves.
+    require_internal(user)
     try:
         # `actor_user_id` always carries the *real* signed-in user (for
         # the audit log entry); `csr_scope` toggles the ownership check

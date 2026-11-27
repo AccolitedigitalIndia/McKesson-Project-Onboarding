@@ -5,6 +5,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, Response
 from mckesson_db.constants import UserStatus, UserType
+from session_core.guard import trusted_service
 from sqlalchemy.exc import IntegrityError
 
 from app.deps import get_actor_uid, get_repository
@@ -31,6 +32,7 @@ def not_found() -> ApiError:
 
 
 @router.post("", status_code=201, response_model=UserOut)
+@trusted_service
 async def create_user(body: UserCreate, repo: Repo, actor: Actor, response: Response) -> object:
     try:
         user = await repo.create(body, actor)
@@ -57,6 +59,7 @@ async def record_invitation_bounce(
 
 
 @router.get("/{uid}", response_model=UserOut)
+@trusted_service
 async def get_user(uid: uuid.UUID, repo: Repo) -> object:
     user = await repo.get(uid)
     if user is None:
@@ -65,6 +68,7 @@ async def get_user(uid: uuid.UUID, repo: Repo) -> object:
 
 
 @router.get("", response_model=UserPage)
+@trusted_service
 async def list_users(
     repo: Repo,
     tenant_uid: uuid.UUID | None = None,
@@ -86,6 +90,7 @@ async def list_users(
 
 
 @router.patch("/{uid}", response_model=UserOut)
+@trusted_service
 async def update_user(uid: uuid.UUID, body: UserUpdate, repo: Repo, actor: Actor) -> object:
     changes = body.model_dump(exclude_unset=True)
     try:
@@ -98,6 +103,7 @@ async def update_user(uid: uuid.UUID, body: UserUpdate, repo: Repo, actor: Actor
 
 
 @router.patch("/{uid}/okta", response_model=UserOut)
+@trusted_service
 async def update_okta_details(
     uid: uuid.UUID, body: OktaDetailsUpdate, repo: Repo, actor: Actor
 ) -> object:
@@ -121,6 +127,7 @@ async def clear_invitation_bounce(uid: uuid.UUID, repo: Repo, actor: Actor) -> R
 
 
 @router.delete("/{uid}", status_code=204)
+@trusted_service
 async def disable_user(uid: uuid.UUID, repo: Repo, actor: Actor) -> Response:
     """Soft delete: the row stays (status 'disabled') and can be enabled again."""
     if await repo.set_status(uid, UserStatus.DISABLED, actor) is None:
@@ -129,6 +136,7 @@ async def disable_user(uid: uuid.UUID, repo: Repo, actor: Actor) -> Response:
 
 
 @router.post("/{uid}/enable", response_model=UserOut)
+@trusted_service
 async def enable_user(uid: uuid.UUID, repo: Repo, actor: Actor) -> object:
     user = await repo.set_status(uid, UserStatus.ACTIVE, actor)
     if user is None:
@@ -137,6 +145,7 @@ async def enable_user(uid: uuid.UUID, repo: Repo, actor: Actor) -> object:
 
 
 @router.post("/{uid}/tenants", response_model=UserOut)
+@trusted_service
 async def add_tenant(uid: uuid.UUID, body: TenantLinkCreate, repo: Repo, actor: Actor) -> object:
     """Make the user a member of one more tenant (409 `already_member` if they already are)."""
     try:
@@ -149,6 +158,7 @@ async def add_tenant(uid: uuid.UUID, body: TenantLinkCreate, repo: Repo, actor: 
 
 
 @router.delete("/{uid}/tenants/{tenant_uid}", status_code=204)
+@trusted_service
 async def remove_tenant(uid: uuid.UUID, tenant_uid: uuid.UUID, repo: Repo) -> Response:
     """Remove a membership. A user always keeps at least one tenant (409 `last_tenant`)."""
     try:

@@ -6,6 +6,7 @@ from typing import Any
 
 import jwt
 from app.auth import bearer_scheme, is_development_env, is_mock_mode, resolve_auth_context
+from app.authz import public
 from app.limiter import limiter
 from auth_core.routing import Audience, route_for_email, staff_domains_from_env
 from fastapi import APIRouter, Body, Depends, HTTPException, Request, Response
@@ -150,6 +151,7 @@ _MOCK_TOKEN_RESPONSES: dict[int | str, dict[str, Any]] = {
     # below: this dep does not enforce auth.
     dependencies=[Depends(bearer_scheme)],
 )
+@public
 async def whoami(request: Request) -> WhoAmIResponse:
     # Dev-only diagnostic endpoint. Env gate runs BEFORE auth resolution so
     # unauth and auth probes both get 404 in production — otherwise the
@@ -171,6 +173,7 @@ async def whoami(request: Request) -> WhoAmIResponse:
     response_model=MockTokenResponse,
     responses=_MOCK_TOKEN_RESPONSES,
 )
+@public
 @limiter.limit("20/minute")  # type: ignore[untyped-decorator]
 async def mock_token(
     request: Request,
@@ -215,6 +218,7 @@ async def mock_token(
         503: {"description": "Staff sign-in is not configured (STAFF_APP_URL)"},
     },
 )
+@public
 @limiter.limit("20/minute")  # type: ignore[untyped-decorator]
 async def route_sign_in(
     request: Request, response: Response, body: SignInRouteRequest

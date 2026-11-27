@@ -18,7 +18,9 @@ from datetime import UTC, datetime
 from typing import Any
 
 from app import debug_controls
+from app.access import require_customer_access
 from app.auth import CurrentUser
+from app.authz import requires
 from app.data.fixtures import load_customers
 from app.limiter import limiter
 from app.logging import get_logger
@@ -255,6 +257,7 @@ _DOCUMENT_UPLOAD_RESPONSES: dict[int | str, dict[str, Any]] = {
     description=_UPLOAD_DEMO_DESCRIPTION,
     responses=_DOCUMENT_UPLOAD_RESPONSES,
 )
+@requires("wizard.access")
 # 10/min cap below the global 100/min default. Each upload is a 10 MB
 # body and an in-memory record write — costlier than the average GET.
 @limiter.limit("10/minute")  # type: ignore[untyped-decorator]
@@ -279,8 +282,13 @@ async def upload_document(
     # and reflected in tests / OpenAPI examples); revisit when customers
     # come from a real store. H1 multi-tenancy will replace this with a
     # per-tenant ACL anyway.
-    if customer_id is not None and not _customer_exists(customer_id):
-        raise HTTPException(status_code=422, detail="Unknown customer_id")
+    if customer_id is not None:
+        # Whose customer is this? Another customer's id (or one that does not exist) is a 404 that
+        # does not say which, so the upload cannot be used to find out which customers exist or to
+        # attach a document to somebody else's case. Unscoped fixture mode keeps its 422 below.
+        await require_customer_access(customer_id, user)
+        if not _customer_exists(customer_id):
+            raise HTTPException(status_code=422, detail="Unknown customer_id")
 
     # Stream-count bytes so we reject oversized uploads without retaining
     # them in memory. `file.size` would be cheaper but isn't populated by
@@ -444,6 +452,7 @@ _DOCUMENT_STATUS_RESPONSES: dict[int | str, dict[str, Any]] = {
     description=_GET_DEMO_DESCRIPTION,
     responses=_DOCUMENT_STATUS_RESPONSES,
 )
+@requires("wizard.access")
 @limiter.limit("60/minute")  # type: ignore[untyped-decorator]
 async def get_document_status(
     request: Request,

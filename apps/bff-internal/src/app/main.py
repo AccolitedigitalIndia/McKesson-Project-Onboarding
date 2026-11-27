@@ -7,8 +7,10 @@ from contextlib import asynccontextmanager
 import httpx
 from app.db.engine import check_db_configuration, dispose_engine
 from app.mock_federation import build_mock_federation_router
+from app.route_audit import assert_routes_authorized
 from app.routes import admin, me
 from app.staff_access import access_for, require_role
+from auth_core.oidc import is_development_env
 from auth_core.session_login import (
     CurrentSession,
     SessionStore,
@@ -20,7 +22,13 @@ from auth_core.session_login import (
 )
 from auth_core.session_login.settings import absolute_url
 from fastapi import Depends, FastAPI
-from onboard_logging import CorrelationMiddleware, configure_logging, get_logger, init_telemetry
+from onboard_logging import (
+    CorrelationMiddleware,
+    configure_logging,
+    get_logger,
+    init_telemetry,
+    register_access_denied_handler,
+)
 
 configure_logging()
 log = get_logger(__name__)
@@ -40,8 +48,20 @@ def create_app(
         finally:
             await dispose_engine()
 
-    app = FastAPI(title="Internal API", version="0.1.0", lifespan=lifespan)
+    # /docs, /redoc and /openapi.json list every route and payload: development only.
+    is_dev = is_development_env()
+    app = FastAPI(
+        title="Internal API",
+        version="0.1.0",
+        lifespan=lifespan,
+        docs_url="/docs" if is_dev else None,
+        redoc_url="/redoc" if is_dev else None,
+        openapi_url="/openapi.json" if is_dev else None,
+    )
     app.add_middleware(CorrelationMiddleware)
+    # Every 403 gets the standard envelope (with the reference to quote) and one access_denied log;
+    # `detail` stays, the staff screens branch on it.
+    register_access_denied_handler(app)
     init_telemetry(app)  # no-op export unless OTEL_EXPORTER_OTLP_ENDPOINT is set
     # Staff login: the shared server-side Okta flow. required=True means it refuses
     # to boot outside local dev if the Okta settings are missing or wrong.
@@ -84,6 +104,8 @@ def create_app(
     async def health() -> dict[str, str]:
         return {"status": "ok", "version": "0.1.0"}
 
+    # Deny by default: the service does not start with a route that has no authorization.
+    assert_routes_authorized(app, docs_ok=is_dev)
     return app
 
 

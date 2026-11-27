@@ -35,7 +35,7 @@ Ending a session deletes its row. The reason goes to an `AuditSink` (ids and a s
 | internal  | the roles assigned in the portal (`user_group`, via `mckesson_db.access.load_staff_access`, internal tenant), read on every call | `user_tenant` (the internal tenant) |
 | external  | the matrix groups named `primary` / `secondary`, chosen by `user_addon_info.is_primary` | `user_tenant`: one or more active tenants |
 
-The matrix groups `primary` and `secondary` must exist (with their permissions) for external users to sign in; nothing in the migrations seeds them, so the data load that creates the matrix must. A sign-in of an external user whose role resolves to nothing is logged as `external_role_empty`.
+The matrix groups `primary` and `secondary` must exist (with their permissions) for external users to sign in; migration 0010 seeds them with the same permissions (`wizard.access`), because a customer's role does not change access. A sign-in of an external user whose role resolves to nothing is logged as `external_role_empty`.
 
 The tenants are read again for every token, so a membership change applies to the next one; a
 suspended tenant is not listed. A token may list at most `SERVICE_TOKEN_MAX_TENANTS` tenants: a user
@@ -158,6 +158,11 @@ async def list_cases(caller: Annotated[Caller, Depends(get_caller)]): ...
 async def health(): ...
 
 
+@router.get("/users")
+@trusted_service  # a trusted internal service, no user: the service's own check decides
+async def list_users(): ...
+
+
 assert_guarded(app)  # at start-up, after the last route is added
 ```
 
@@ -186,7 +191,9 @@ What the guard does **not** cover, and how to stay safe:
 The Okta login and callback routes and cookie and CSRF handling (`auth-core`), the Okta event-hook handler, and
 matching an Okta identity to a user row (`bff-customer`: `app/session_backend/user_lookup.py`). The BFF side of
 the wiring is `SessionCoreBackend` in `apps/bff-customer/src/app/session_backend/` (`SESSION_BACKEND=db`); the guard
-is wired into `user-service` on two temporary `/demo` routes only, until every route there declares `@requires`.
+is registered app-wide in `user-service` (every route declares `@public`, `@trusted_service` or `@requires`, and `assert_guarded`
+runs at start-up). `@trusted_service` needs the `trusted_service_check` the service passes to `ServiceGuard` (it raises to
+refuse): a guard without one refuses such a route, and `assert_guarded` refuses to start. The BFFs do not use `ServiceGuard` (their callers are browsers, not services): `bff-customer` has its own `app/authz.py` and `bff-internal` an `app/route_audit.py`.
 
 ## Tests
 

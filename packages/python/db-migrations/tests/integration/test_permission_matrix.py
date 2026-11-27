@@ -1,0 +1,82 @@
+"""Migration 0010 seeds the permission matrix; the database holds what the matrix module says."""
+
+from __future__ import annotations
+
+from mckesson_db.permission_matrix import ACTIONS, ROLES
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
+
+from tests.helpers import alembic, column, scalar
+
+_CODES_OF_ROLE = (
+    "SELECT p.code FROM onboard.auth_permission p "
+    "JOIN onboard.auth_group_permission gp ON gp.permission_uid = p.uid "
+    "JOIN onboard.auth_group g ON g.uid = gp.group_uid WHERE g.group_name = :g"
+)
+
+
+async def test_every_permission_of_the_matrix_exists_and_is_active(conn: AsyncConnection) -> None:
+    for code in ACTIONS:
+        assert await scalar(
+            conn, "SELECT is_active FROM onboard.auth_permission WHERE code = :c", c=code
+        ), code
+
+
+async def test_every_role_carries_what_the_matrix_says(conn: AsyncConnection) -> None:
+    for role, codes in ROLES.items():
+        held = set(await column(conn, _CODES_OF_ROLE, g=role))
+        # portal.admin also keeps what 0008 gave it, so it may hold more than the matrix adds.
+        assert codes <= held, f"{role} is missing {sorted(codes - held)}"
+        if role != "portal.admin":
+            assert held == codes, f"{role} holds more than the matrix says"
+
+
+async def test_portal_admin_keeps_what_migration_0008_gave_it(conn: AsyncConnection) -> None:
+    held = set(await column(conn, _CODES_OF_ROLE, g="portal.admin"))
+    assert {"onboarding.view", "onboarding.review", "rules.edit", "roles.manage"} <= held
+
+
+async def test_roles_left_out_of_the_document_do_not_exist_yet(conn: AsyncConnection) -> None:
+    """Regulatory and the MDM / GPO Team Leads are not in the grid: not invented, so absent."""
+    for role in ("regulatory.specialist", "regulatory.team_lead", "mdm.team_lead", "gpo.team_lead"):
+        assert (
+            await scalar(
+                conn, "SELECT count(*) FROM onboard.auth_group WHERE group_name = :g", g=role
+            )
+            == 0
+        ), role
+
+
+async def test_downgrading_0010_removes_what_it_added_and_keeps_0008s_roles(
+    engine: AsyncEngine,
+) -> None:
+    alembic("downgrade", "0009")
+    try:
+        async with engine.connect() as c:
+            for role in ROLES:
+                if role == "portal.admin":
+                    continue
+                assert (
+                    await scalar(
+                        c, "SELECT count(*) FROM onboard.auth_group WHERE group_name = :g", g=role
+                    )
+                    == 0
+                ), role
+            held = set(await column(c, _CODES_OF_ROLE, g="portal.admin"))
+            assert held == {"roles.manage", "onboarding.view", "onboarding.review", "rules.edit"}
+            assert (
+                await scalar(
+                    c, "SELECT count(*) FROM onboard.auth_permission WHERE code = 'queue.view_own'"
+                )
+                == 0
+            )
+    finally:
+        alembic("upgrade", "head")
+
+
+async def test_running_the_seed_twice_changes_nothing(engine: AsyncEngine) -> None:
+    async with engine.connect() as c:
+        before = await scalar(c, "SELECT count(*) FROM onboard.auth_group_permission")
+    alembic("downgrade", "0009")
+    alembic("upgrade", "head")
+    async with engine.connect() as c:
+        assert await scalar(c, "SELECT count(*) FROM onboard.auth_group_permission") == before

@@ -62,12 +62,25 @@ using the shared `mckesson_db` models. A BFF calls it; never a browser. It runs 
   `created_by` / `updated_by`; it is attribution, not identity.
 - **Logging:** no access log (email is a query parameter) and no personal data in logs.
 
+## Route guard (deny by default)
+
+The `session-core` guard runs before every route (`app/guard.py`). Each route declares who may call it:
+
+- `@public`: `/health` and `/ready` only.
+- `@trusted_service`: every `/users`, `/auth-*` and `/user-groups` route. The caller is an internal service
+  (`invitation-service`, or `bff-internal`'s `/admin/*`) holding the shared `X-Service-Token`; there is no user.
+- `@requires("...")`: a call made for a signed-in user with the signed token a BFF mints per call; the permission
+  is read from the database on that call. Only the demo routes below use it today.
+
+A route that declares nothing is refused (403) and the service does not start (`assert_guarded`). `/docs`,
+`/redoc` and `/openapi.json` sit outside the guard, so they are off unless `ENABLE_DOCS=true`.
+
 ## Guard demo (temporary)
 
-Two routes prove the `session-core` route guard end to end and are removed in a later PR, together with
+Two routes show a user's permission being enforced end to end and are removed in a later PR, together with
 the code that mounts them. They are off unless `ENABLE_GUARD_DEMO=true`, which also needs
 `SERVICE_TOKEN_PUBLIC_KEYS` (a JSON object, key id -> PEM, from `scripts/gen_service_keys.py`).
-The guard is a dependency of this router only: every other route is unguarded, as before.
+They are guarded by the same app-wide guard as every other route.
 
 | Method | Path                | Needs permission | Returns                                                       |
 | ------ | ------------------- | ---------------- | ------------------------------------------------------------- |

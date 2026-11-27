@@ -6,6 +6,12 @@ from contextlib import asynccontextmanager
 from typing import Any
 
 from app.auth import is_demo_mode, is_development_env, is_mock_mode
+from app.authz import (
+    RouteAuthorization,
+    assert_routes_declared,
+    mark_public,
+    permissions_are_enforced,
+)
 from app.db.engine import dispose_engine
 from app.limiter import limiter
 from app.logging import configure_logging, get_logger
@@ -28,16 +34,31 @@ from app.session_backend.select import build_session_backend, login_settings_pro
 from app.signin import install_signin
 from app.workflow.demo_seed import seed_if_enabled
 from auth_core.session_login import build_auth_router, init_session_login, install_session_login
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.openapi.utils import get_openapi
-from onboard_logging import CorrelationMiddleware, init_telemetry
+from onboard_logging import (
+    CorrelationMiddleware,
+    init_telemetry,
+    register_access_denied_handler,
+)
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from slowapi.middleware import SlowAPIMiddleware
 
 configure_logging()
 log = get_logger(__name__)
+
+
+# auth-core's session routes: each reads the session cookie itself.
+_SESSION_LOGIN_PATHS = (
+    "/auth/login",
+    "/auth/callback",
+    "/auth/logout",
+    "/auth/session",
+    "/auth/session/extend",
+    "/auth/me",
+)
 
 
 def _require_safe_prod_config() -> None:
@@ -66,6 +87,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         log.warning("DEBUG CONTROLS ENABLED — this build is NOT production-safe")
     if is_mock_mode():
         log.warning("MOCK AUTH ENABLED — this build does NOT verify tokens against Okta")
+    if not permissions_are_enforced():
+        # The permission matrix needs a user row, which only database sessions have.
+        log.warning(
+            "permissions_not_enforced",
+            reason="SESSION_BACKEND is not db",
+            effect="routes are declared and need a sign-in, but permission codes are not checked",
+        )
     seed_if_enabled()
     # Server-side Okta login (cookie session). A no-op when no OKTA_* variables are
     # set, so Bearer-only deployments (mock mode, the Supabase bridge) are unaffected.
@@ -91,6 +119,11 @@ def create_app() -> FastAPI:
         redoc_url="/redoc" if is_dev else None,
         openapi_url="/openapi.json" if is_dev else None,
     )
+    # Every 403 gets the standard envelope (with the reference to quote) and one access_denied log.
+    register_access_denied_handler(app)
+    # Deny by default (MPL-351): runs before every route and refuses one that declared nothing.
+    # Added before any route, because a router copies the app's dependencies when a route is added.
+    app.router.dependencies.append(Depends(RouteAuthorization()))
 
     cors_origins = [
         o.strip() for o in os.getenv("CORS_ORIGINS", "http://localhost:5173").split(",")
@@ -156,6 +189,16 @@ def create_app() -> FastAPI:
     # the boot-time prod-config refusal in _require_safe_prod_config.
     if is_demo_mode():
         app.include_router(debug_router)
+
+    # Routes that come from auth-core and the sign-in package cannot carry our decorator. They run
+    # before there is a session (or manage it themselves), so they are declared public here.
+    mark_public(
+        app,
+        paths=_SESSION_LOGIN_PATHS,
+        prefixes=("/auth/signin", "/auth/activation", "/auth/recovery"),
+    )
+    # The service does not start with a route the guard cannot cover.
+    assert_routes_declared(app, docs_ok=is_dev)
 
     _customize_openapi(app)
     return app

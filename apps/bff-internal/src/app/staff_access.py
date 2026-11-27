@@ -21,6 +21,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import StrEnum
 
+from app.route_audit import authorizing
 from auth_core.session_login import ConfigError, CurrentSession, Session
 from fastapi import Depends, HTTPException
 
@@ -91,7 +92,7 @@ def require_role(*allowed: str) -> Callable[[Session], Session]:
             raise HTTPException(status_code=403, detail="role_not_permitted")
         return session
 
-    return check
+    return authorizing(check)
 
 
 RequireStaff = Depends(require_role())

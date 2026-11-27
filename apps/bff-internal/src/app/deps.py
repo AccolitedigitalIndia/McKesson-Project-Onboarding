@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from typing import Annotated
 
 from app.db.engine import get_sessionmaker, is_db_enabled
+from app.route_audit import authorizing
 from auth_core.session_login import CurrentSession
 from fastapi import Depends, HTTPException
 from mckesson_db import INTERNAL_TENANT_UID
@@ -119,4 +120,4 @@ def require_permission(code: str) -> Callable[..., Awaitable[StaffContext]]:
             raise HTTPException(status_code=403, detail="Not allowed")
         return staff
 
-    return _check
+    return authorizing(_check)

@@ -2,9 +2,11 @@
 
 Two parts:
 
-* **Declaration.** A route says what it needs with ``@requires("user.view", ...)`` or says it is
-  open with ``@public``. The decorators only set an attribute on the function and return it
-  unchanged, so their order against ``@router.get(...)`` does not matter.
+* **Declaration.** A route says what it needs with ``@requires("user.view", ...)``, says it is
+  open with ``@public``, or says it is for a trusted internal service with ``@trusted_service``
+  (a caller that holds the service's own credential and acts for no user; the service supplies
+  the check). The decorators only set an attribute on the function and return it unchanged, so
+  their order against ``@router.get(...)`` does not matter.
 * **Enforcement.** ``ServiceGuard`` is registered once on the application
   (``FastAPI(dependencies=[Depends(guard)])``) and runs before every ``APIRoute``; call
   ``assert_guarded(app)`` at start-up to refuse anything it cannot cover. A route that declared
@@ -21,6 +23,10 @@ For a route that needs permissions the guard:
 4. for an external user, narrows the token's tenant list to the tenants the user belongs to **now**
    (active ones), so a removed or disabled tenant stops working at once too, not when the token
    expires. A tenant the token does not name is never added.
+
+A ``@trusted_service`` route runs the service's own check (it raises to refuse) and nothing else:
+there is no user, so no ``Caller``. A guard built without that check refuses such a route (403) and
+``assert_guarded`` refuses to start with one.
 
 Whatever else goes wrong (no database, a query error) is 503, never an allow. The guard only reads;
 it never writes or ends a session (the BFF owns that). It never calls the identity provider.
@@ -55,6 +61,7 @@ log = get_logger(__name__)
 
 REQUIRES_ATTR = "__requires_permissions__"
 PUBLIC_ATTR = "__public_route__"
+TRUSTED_ATTR = "__trusted_service_route__"
 CALLER_STATE = "caller"
 
 F = TypeVar("F", bound=Callable[..., Any])  # a decorator keeps the function's own signature
@@ -73,8 +80,8 @@ def requires(*codes: str) -> Callable[[F], F]:
         raise ValueError("requires() needs at least one non-empty permission code")
 
     def declare(fn: F) -> F:
-        if getattr(fn, PUBLIC_ATTR, False):
-            raise ValueError(f"{fn.__name__} is already @public")
+        if getattr(fn, PUBLIC_ATTR, False) or getattr(fn, TRUSTED_ATTR, False):
+            raise ValueError(f"{fn.__name__} is already declared")
         setattr(fn, REQUIRES_ATTR, tuple(codes))
         return fn
 
@@ -83,9 +90,17 @@ def requires(*codes: str) -> Callable[[F], F]:
 
 def public(fn: F) -> F:
     """Declare a route open to anyone (health checks). Nothing is verified for it."""
-    if getattr(fn, REQUIRES_ATTR, None):
-        raise ValueError(f"{fn.__name__} already has @requires")
+    if getattr(fn, REQUIRES_ATTR, None) or getattr(fn, TRUSTED_ATTR, False):
+        raise ValueError(f"{fn.__name__} is already declared")
     setattr(fn, PUBLIC_ATTR, True)
+    return fn
+
+
+def trusted_service(fn: F) -> F:
+    """Declare a route for a trusted internal service: no user, the service's own check decides."""
+    if getattr(fn, REQUIRES_ATTR, None) or getattr(fn, PUBLIC_ATTR, False):
+        raise ValueError(f"{fn.__name__} is already declared")
+    setattr(fn, TRUSTED_ATTR, True)
     return fn
 
 
@@ -172,10 +187,13 @@ class ServiceGuard:
         policy: SessionPolicy,
         clock: Callable[[], datetime] | None = None,
         lookup_timeout: float = DEFAULT_LOOKUP_TIMEOUT_SECONDS,
+        trusted_service_check: Callable[[Request], None] | None = None,
     ) -> None:
         if lookup_timeout <= 0:
             raise ValueError("lookup_timeout must be above zero")
         self._lookup_timeout = lookup_timeout
+        # Refuses by raising; returning means the caller holds the service credential.
+        self.trusted_service_check = trusted_service_check
         self._verifier = verifier
         self._lookup = lookup
         self._policy = policy
@@ -197,6 +215,14 @@ class ServiceGuard:
             # would show a guarded route exists.
             log.warning("route_unmatched", method=request.method)
             raise HTTPException(status_code=404, detail="Not Found")
+
+        if getattr(endpoint, TRUSTED_ATTR, False):
+            check = self.trusted_service_check
+            if check is None:
+                log.error("trusted_service_unconfigured", method=request.method, route=path)
+                raise _forbidden()
+            check(request)  # raises to refuse: nothing else is read, there is no user
+            return
 
         required: tuple[str, ...] | None = getattr(endpoint, REQUIRES_ATTR, None)
         if not required:
@@ -312,7 +338,8 @@ def assert_guarded(app: FastAPI, *, docs_ok: bool = False, allow_undeclared: boo
     and FastAPI's own ``/docs``, ``/redoc`` and ``/openapi.json`` (allowed with ``docs_ok=True``,
     which says they are meant to be public; or switch them off). Also refused: an app without the
     guard in its dependencies, a guard replaced through ``dependency_overrides``, and (unless
-    ``allow_undeclared``) a route with neither ``@requires`` nor ``@public``.
+    ``allow_undeclared``) a route with none of ``@requires``, ``@public`` and ``@trusted_service``,
+    and a ``@trusted_service`` route when the guard has no check for it.
     """
     guards = [
         d.dependency for d in app.router.dependencies if isinstance(d.dependency, ServiceGuard)
@@ -330,11 +357,20 @@ def assert_guarded(app: FastAPI, *, docs_ok: bool = False, allow_undeclared: boo
     for route in _flatten(app.routes):
         path = getattr(route, "path", "?")
         if isinstance(route, APIRoute):
-            declared = getattr(route.endpoint, PUBLIC_ATTR, False) or getattr(
-                route.endpoint, REQUIRES_ATTR, None
+            trusted = getattr(route.endpoint, TRUSTED_ATTR, False)
+            declared = (
+                getattr(route.endpoint, PUBLIC_ATTR, False)
+                or getattr(route.endpoint, REQUIRES_ATTR, None)
+                or trusted
             )
             if not declared and not allow_undeclared:
-                raise GuardConfigError(f"route {path} has no @requires or @public")
+                raise GuardConfigError(
+                    f"route {path} has no @requires, @public or @trusted_service"
+                )
+            if trusted and not any(g.trusted_service_check is not None for g in guards):
+                raise GuardConfigError(
+                    f"route {path} is @trusted_service but the guard has no check"
+                )
         elif path in docs:
             if not docs_ok:
                 raise GuardConfigError(f"{path} is open to everyone: disable it or pass docs_ok")

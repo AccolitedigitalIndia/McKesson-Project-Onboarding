@@ -21,6 +21,7 @@ from app.db.engine import is_db_enabled
 from app.logging import get_logger
 from auth_core.oidc import internal_groups, is_internal  # noqa: F401 (re-exported)
 from fastapi import HTTPException
+from onboard_logging import AccessDenied
 
 logger = get_logger(__name__)
 
@@ -117,10 +118,16 @@ async def require_customer_access(customer_id: str, user: AuthContext) -> None:
         return
     link = await resolve_link(user)
     if link is None or link.customer_code != customer_id:
+        # Ids only (the caller's idp_user_id is already on the log line): the customer asked for.
+        logger.warning(
+            "access_denied",
+            reason="other_customer" if link is not None else "no_customer_link",
+            customer_id=customer_id,
+        )
         raise HTTPException(status_code=404, detail="Customer not found")
 
 
 def require_internal(user: AuthContext) -> None:
     """403 unless the caller is McKesson staff."""
     if enforcement_enabled() and not is_internal(user):
-        raise HTTPException(status_code=403, detail="Forbidden")
+        raise AccessDenied(reason="not_staff")

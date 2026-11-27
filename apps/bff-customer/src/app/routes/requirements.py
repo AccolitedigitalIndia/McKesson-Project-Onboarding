@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 from app.auth import CurrentUser
+from app.authz import requires_any
 from app.data.fixtures import load_archetypes, load_requirements
 from fastapi import APIRouter
 from shared_api.schemas import ArchetypeEnum, RequirementsConfigItem
@@ -71,6 +72,7 @@ _REQUIREMENTS_RESPONSES: dict[int | str, dict[str, Any]] = {
     response_model=list[RequirementsConfigItem],
     responses=_REQUIREMENTS_RESPONSES,
 )
+@requires_any("wizard.access", "queue.view_own")
 async def get_requirements_config(
     archetype: ArchetypeEnum, user: CurrentUser
 ) -> list[RequirementsConfigItem]:

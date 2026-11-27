@@ -4,6 +4,7 @@ from typing import Annotated, Any
 
 from app.access import require_customer_access, require_internal
 from app.auth import CurrentUser
+from app.authz import requires, requires_any
 from app.data import customer_repo
 from app.workflow import activation, state_machine
 from fastapi import APIRouter, HTTPException, Path
@@ -176,6 +177,7 @@ def _project_current_submission(customer_id: str) -> CurrentSubmission | None:
     response_model=list[CustomerProfile],
     responses=_LIST_CUSTOMERS_RESPONSES,
 )
+@requires("case.view_cross_team")
 async def list_customers(user: CurrentUser) -> list[CustomerProfile]:
     require_internal(user)
     customers: list[CustomerProfile] = await customer_repo.list_all()
@@ -190,6 +192,7 @@ async def list_customers(user: CurrentUser) -> list[CustomerProfile]:
     response_model=CustomerProfile,
     responses=_CUSTOMER_RESPONSES,
 )
+@requires_any("wizard.access", "queue.view_own")
 async def get_customer(
     customer_id: Annotated[str, Path(min_length=1, max_length=64)],
     user: CurrentUser,

@@ -1,54 +1,32 @@
-"""TEMPORARY: two guarded demo routes that prove the service-side route guard end to end.
+"""TEMPORARY: two demo routes that show a user's permission being enforced end to end.
 
-Removed in a follow-up PR, together with the `enable_guard_demo` setting and the lines in
-`main.py` marked TEMPORARY. That PR registers `ServiceGuard` on the whole app, gives every route a
-real `@requires`/`@public`, and calls `assert_guarded(app)`. Until then the guard is a dependency of
-this router only, so every other route behaves exactly as before (and `assert_guarded`, which needs
-the guard app-wide, is not called).
+They are the only routes here that are called for a signed-in user (with the short-lived token a BFF
+mints per call) rather than by a trusted service, so the BFF's own demo calls them. They are guarded
+by the same app-wide guard as every other route (``app.guard``); they carry no guard of their own.
+
+Removed together with the BFF's demo route, the `enable_guard_demo` setting and the lines in
+`main.py` marked TEMPORARY, once a real route is called for a user.
 
 The routes return ids and permission codes only: never a token, an email or a name.
 """
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, FastAPI
-from session_core.guard import (
-    Caller,
-    DbLookup,
-    Lookup,
-    ServiceGuard,
-    get_caller,
-    requires,
-)
-from session_core.policy import SessionPolicy
-from session_core.tokens import ServiceTokenVerifier
+from session_core.guard import Caller, get_caller, requires
 
 from app.config import Settings
+from app.guard import SERVICE_TOKEN_AUDIENCE, SERVICE_TOKEN_ISSUER
 
-# Who may call this service, and who the token is for. The BFF mints tokens with the same values.
-SERVICE_TOKEN_ISSUER = "bff-customer"
-SERVICE_TOKEN_AUDIENCE = "user-service"
+__all__ = ["SERVICE_TOKEN_AUDIENCE", "SERVICE_TOKEN_ISSUER", "build_demo_router"]
 
 
 def build_demo_router(app: FastAPI, settings: Settings) -> APIRouter:
     if not settings.service_token_public_keys:
         raise RuntimeError("the guard demo needs service_token_public_keys")
-    verifier = ServiceTokenVerifier(
-        settings.service_token_public_keys, SERVICE_TOKEN_ISSUER, SERVICE_TOKEN_AUDIENCE
-    )
-
-    @asynccontextmanager
-    async def lookup() -> AsyncIterator[Lookup]:
-        # The session factory exists only once the app has started, so it is read per call.
-        async with app.state.session_factory() as db:
-            yield DbLookup(db)
-
-    guard = ServiceGuard(verifier, lookup, SessionPolicy.from_env())
-    router = APIRouter(prefix="/demo", tags=["demo (temporary)"], dependencies=[Depends(guard)])
+    router = APIRouter(prefix="/demo", tags=["demo (temporary)"])
 
     def describe(caller: Caller) -> dict[str, object]:
         return {

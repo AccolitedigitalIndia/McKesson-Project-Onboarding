@@ -27,6 +27,10 @@ __all__ = ["AuthContext", "is_development_env"]  # re-exported for existing impo
 
 logger = get_logger(__name__)
 
+# Where the route guard (app.authz) leaves the caller it already resolved, so the handler's
+# CurrentUser does not resolve (and read the session store) a second time.
+AUTH_CONTEXT_STATE = "auth_context"
+
 # Shared with auth_core so tests (and any other caller) clear one cache.
 _jwks_clients = jwks_clients
 
@@ -155,6 +159,14 @@ async def resolve_auth_context(request: Request) -> AuthContext:
         context, cookie_error = None, e
 
     if context is not None:
+        # Same as the Bearer path (get_auth_context): every log line of this request, a denial
+        # included, carries who it was (the IdP user id, never an email) and the customer asked
+        # for. Bound before the Origin check so a refused request is attributed too.
+        bind_user_context(
+            request.scope,
+            idp_user_id=context.link_key,
+            customer_id=request.path_params.get("customer_id"),
+        )
         # Cookies are sent automatically by browsers, so state-changing requests
         # need the Origin check (Bearer requests are not exposed to CSRF).
         require_same_origin(request, get_session_settings(request))
@@ -174,6 +186,9 @@ async def _authed_user(
     # The HTTPBearer dep's only job here is the OpenAPI signal; the Bearer branch
     # is still validated by get_auth_context reading request.headers directly, so
     # all JWKS caching, mock-mode handling, and error shapes stay centralized there.
+    cached: AuthContext | None = getattr(request.state, AUTH_CONTEXT_STATE, None)
+    if cached is not None:
+        return cached
     return await resolve_auth_context(request)
 
 

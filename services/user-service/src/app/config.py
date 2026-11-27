@@ -21,6 +21,8 @@ class Settings:
     # keys (key id -> PEM) that verify the service tokens the BFF signs.
     enable_guard_demo: bool = False
     service_token_public_keys: Mapping[str, str] | None = None
+    # Serve /docs, /redoc and /openapi.json. They sit outside the guard, so off unless asked for.
+    enable_docs: bool = False
 
 
 def get_settings() -> Settings:
@@ -53,10 +55,12 @@ def get_settings() -> Settings:
                 "key id -> PEM public key"
             )
         public_keys = {str(k): str(v).replace("\\n", "\n") for k, v in parsed.items()}
+    enable_docs = os.environ.get("ENABLE_DOCS", "false").strip().lower() == "true"
     return Settings(
         database_url=url,
         pool_size=pool_size,
         service_token=token,
         enable_guard_demo=demo,
         service_token_public_keys=public_keys,
+        enable_docs=enable_docs,
     )

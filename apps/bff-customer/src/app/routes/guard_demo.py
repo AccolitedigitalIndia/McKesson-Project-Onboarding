@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from app.authz import public
 from app.service_calls import USER_SERVICE_AUDIENCE, call_service, user_service_url
 from fastapi import APIRouter, HTTPException, Request, Response
 
@@ -34,10 +35,12 @@ async def _forward(request: Request, path: str) -> Response:
 
 
 @router.get("/whoami")
+@public
 async def whoami(request: Request) -> Response:
     return await _forward(request, "/demo/whoami")
 
 
 @router.get("/admin-only")
+@public
 async def admin_only(request: Request) -> Response:
     return await _forward(request, "/demo/admin-only")

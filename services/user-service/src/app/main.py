@@ -5,14 +5,15 @@ from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
+from session_core.guard import assert_guarded, public
 from sqlalchemy import text
 
 from app.config import Settings, get_settings
 from app.db import build_engine, build_session_factory
-from app.deps import require_service_token
 from app.errors import register_error_handlers
+from app.guard import build_guard
 from app.routes import access, users
-from app.routes._guard_demo import build_demo_router  # TEMPORARY: removed in the follow-up PR
+from app.routes._guard_demo import build_demo_router  # TEMPORARY: removed with the BFF demo
 
 VERSION = "0.1.0"
 
@@ -29,19 +30,30 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         finally:
             await engine.dispose()
 
-    app = FastAPI(title="User Service", version=VERSION, lifespan=lifespan)
+    # The built-in docs routes are open to anyone, so they are off unless asked for.
+    docs = resolved.enable_docs
+    app = FastAPI(
+        title="User Service",
+        version=VERSION,
+        lifespan=lifespan,
+        docs_url="/docs" if docs else None,
+        redoc_url="/redoc" if docs else None,
+        openapi_url="/openapi.json" if docs else None,
+    )
     app.state.service_token = resolved.service_token
 
     register_error_handlers(app)
-    guard = [Depends(require_service_token)]
-    app.include_router(users.router, dependencies=guard)
+    # The guard runs before every route and refuses one that declared nothing. It is added before
+    # any route, because a router copies the app's dependencies at the moment a route is added.
+    app.router.dependencies.append(Depends(build_guard(app, resolved)))
+    app.include_router(users.router)
     for router in access.routers:
-        app.include_router(router, dependencies=guard)
-    if resolved.enable_guard_demo:  # TEMPORARY: removed in the follow-up PR
-        # Its own guard (a per-call service token), not the shared secret above.
+        app.include_router(router)
+    if resolved.enable_guard_demo:  # TEMPORARY: removed with the BFF demo
         app.include_router(build_demo_router(app, resolved))
 
     @app.get("/ready")
+    @public
     async def ready(request: Request) -> JSONResponse:
         """Readiness: the database answers. /health stays a pure liveness check."""
         try:
@@ -54,7 +66,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return JSONResponse({"status": "ready"})
 
     @app.get("/health")
+    @public
     async def health() -> dict[str, str]:
         return {"status": "ok", "version": VERSION}
 
+    # Refuse to start with a route the guard cannot cover (an undeclared one, a mounted app...).
+    assert_guarded(app, docs_ok=resolved.enable_docs)
     return app

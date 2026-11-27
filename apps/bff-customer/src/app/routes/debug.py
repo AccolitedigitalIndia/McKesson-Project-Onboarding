@@ -25,6 +25,7 @@ from typing import Any
 
 from app import debug_controls
 from app.auth import CurrentUser, is_demo_mode
+from app.authz import public
 from app.data import customer_repo
 from app.limiter import limiter
 from app.logging import get_logger
@@ -213,6 +214,7 @@ def _require_demo_mode() -> None:
     responses=_DEBUG_GET_RESPONSES,
     summary="Read the demo facilitator switchboard",
 )
+@public
 @limiter.limit("60/minute")  # type: ignore[untyped-decorator]
 async def get_debug_controls(
     # response: Response looks unused inside the body but slowapi's
@@ -240,6 +242,7 @@ async def get_debug_controls(
     responses=_DEBUG_PUT_RESPONSES,
     summary="Replace the demo facilitator switchboard",
 )
+@public
 @limiter.limit("60/minute")  # type: ignore[untyped-decorator]
 async def put_debug_controls(
     request: Request,
@@ -280,6 +283,7 @@ async def put_debug_controls(
         "Clear the demo facilitator switchboard (overrides only — does not reset application state)"
     ),
 )
+@public
 @limiter.limit("60/minute")  # type: ignore[untyped-decorator]
 async def delete_debug_controls(
     request: Request, response: Response, user: CurrentUser
@@ -306,6 +310,7 @@ async def delete_debug_controls(
     responses=_DEBUG_RESEED_RESPONSES,
     summary="Reset in-memory data and re-apply the demo seed fixtures",
 )
+@public
 @limiter.limit("10/minute")  # type: ignore[untyped-decorator]
 async def post_debug_reseed(
     request: Request,
