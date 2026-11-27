@@ -32,6 +32,10 @@ import { Route as internalPipelineRoute } from "./routes/internal/pipeline";
 import { Route as internalCustomerDetailRoute } from "./routes/internal/customer/$customerId";
 import { Route as internalCustomerCommsRoute } from "./routes/internal/customer/$customerId.comms";
 import { Route as devShowcaseRoute } from "./routes/dev/showcase";
+import { Route as devDesignSystemRoute } from "./routes/dev/design-system";
+import { Route as devLegalPageRoute } from "./routes/dev/legal-page";
+import { Route as devStatusPageRoute } from "./routes/dev/status-page";
+import { Route as legalRoute } from "./routes/legal";
 
 const onboardingTree = onboardingLayoutRoute.addChildren([
   welcomeRoute,
@@ -61,6 +65,7 @@ const routeTree = rootRoute.addChildren([
   ...activationRoutes,
   ...recoveryRoutes,
   noAccessRoute,
+  legalRoute,
   onboardingTree,
   internalLayoutRoute.addChildren([
     internalIndexRoute,
@@ -70,6 +75,8 @@ const routeTree = rootRoute.addChildren([
     internalCustomerCommsRoute,
   ]),
   devShowcaseRoute,
+  // The design system gallery and its page examples exist in development builds only.
+  ...(import.meta.env.DEV ? [devDesignSystemRoute, devLegalPageRoute, devStatusPageRoute] : []),
 ]);
 
 export const router = createRouter({ routeTree });

@@ -233,7 +233,7 @@ def build_auth_router(login_event: str = "login") -> APIRouter:
     async def extend_session(
         request: Request, settings: SettingsDep, backend: BackendDep
     ) -> dict[str, int]:
-        """'Stay signed in': counts as activity, so the idle timer restarts."""
+        """'Stay logged in': counts as activity, so the idle timer restarts."""
         cookie = request.cookies.get(settings.cookie_name)
         if not cookie:
             raise HTTPException(status_code=401, detail="Not authenticated")

@@ -1,4 +1,4 @@
-import { getEnv } from "@lasso/api-types";
+import { getEnv, LEGAL_DOCUMENT_SLUGS, type LegalDocumentSlug } from "@lasso/api-types";
 
 // External destinations on the sign-in screens, from configuration. Links
 // still TBC render as plain text until set; the contact links default to
@@ -32,23 +32,42 @@ export const SIGNIN_LINKS = {
   },
 };
 
-// McKesson's legal pages (external; open in a new tab). Defaults are the
-// published McKesson URLs; each can be overridden per environment.
+// Where McKesson publishes each legal document, for any not shown in the portal.
+const PUBLISHED_LEGAL_URLS: Record<LegalDocumentSlug, string> = {
+  "terms-of-use": "https://www.mckesson.com/utility/terms-of-use/",
+  "privacy-notice": "https://www.mckesson.com/utility/privacy-notice/",
+  "do-not-sell":
+    "https://privacyportal.onetrust.com/webform/599133ba-bafa-4e24-8173-6e59b6c96dab/f081c4ff-0e3b-4d07-a79f-30effc0fc255",
+};
+
+// Legal documents still linked on McKesson's site instead of the portal's
+// /legal page: VITE_LEGAL_EXTERNAL_DOCUMENTS, comma-separated slugs or "none".
+// Default: the Privacy Notice, until bff-customer has McKesson's copy of it
+// (see app/legal/supplied/README.md there).
+export function externalLegalDocuments(): ReadonlySet<LegalDocumentSlug> {
+  const raw = getEnv("VITE_LEGAL_EXTERNAL_DOCUMENTS", "privacy-notice").trim().toLowerCase();
+  if (raw === "none") return new Set();
+  return new Set(
+    raw
+      .split(",")
+      .map((slug) => slug.trim())
+      .filter((slug): slug is LegalDocumentSlug =>
+        (LEGAL_DOCUMENT_SLUGS as readonly string[]).includes(slug),
+      ),
+  );
+}
+
+// Where a legal document's links go: the portal's page (`to`), or McKesson's
+// site in a new tab (`href`) while it is listed in VITE_LEGAL_EXTERNAL_DOCUMENTS.
+export function legalLink(
+  slug: LegalDocumentSlug,
+): { to: `/legal/${LegalDocumentSlug}`; href?: never } | { href: string; to?: never } {
+  return externalLegalDocuments().has(slug)
+    ? { href: PUBLISHED_LEGAL_URLS[slug] }
+    : { to: `/legal/${slug}` };
+}
+
+// A configured URL, else the default.
 function urlOr(key: string, fallback: string): string {
   return optionalUrl(key) ?? fallback;
 }
-
-export const LEGAL_LINKS = {
-  get privacyNotice() {
-    return urlOr("VITE_PRIVACY_NOTICE_URL", "https://www.mckesson.com/utility/privacy-notice/");
-  },
-  get termsOfUse() {
-    return urlOr("VITE_TERMS_OF_USE_URL", "https://www.mckesson.com/utility/terms-of-use/");
-  },
-  get doNotSell() {
-    return urlOr(
-      "VITE_DO_NOT_SELL_URL",
-      "https://privacyportal.onetrust.com/webform/599133ba-bafa-4e24-8173-6e59b6c96dab/f081c4ff-0e3b-4d07-a79f-30effc0fc255",
-    );
-  },
-};

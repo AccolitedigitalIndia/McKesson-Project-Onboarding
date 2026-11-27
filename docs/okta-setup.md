@@ -170,7 +170,7 @@ does not need to change.
 - While the user is active, the web app extends the session at most once a minute.
 - `SESSION_WARNING_SECONDS` (default 300) before the idle timeout, the 1.9a warning
   shows a countdown. Activity alone no longer extends the session; the user must choose
-  "Stay signed in".
+  "Stay logged in".
 - At zero the session is ended and the user lands on 1.9b "You've been signed out"
   (in the customer app, for both apps).
 
@@ -187,15 +187,18 @@ the mock gateway stands in. Requested Okta changes are in
    Okta then sends the **User Activation** email ([template](okta-email-templates/user-activation.html)),
    whose link opens `<customer app>/activate?token=…`.
 2. The app strips the token from the address bar and sends it once to
-   `POST /auth/activation/start`.
+   `POST /auth/activation/start`, which checks the link and sends nothing.
 3. The steps run in a fixed order, enforced by the server:
-   - Verify the email with a 6-digit code (3 attempts; after that the link is
-     disabled, 2.4).
+   - The Log In screen (0.1) with the invited email filled in and locked. Continue
+     (`POST /auth/activation/continue`) goes on to the method choice. The response
+     carries the full email for this one step only; every other step sends it masked.
    - Choose a method (2.6).
-   - **Passkey** path: create a passkey (2.7). A passkey is phishing-resistant MFA
-     on its own, so there is no extra email step.
-   - **Password** path: create a password (2.8), then enroll the Email authenticator
-     as the second step (2.9).
+   - **Passkey** path: create a passkey (2.7). **Password** path: create a password (2.8).
+   - Then one emailed 6-digit code (2.9), the only code in activation. It proves the
+     person with the link owns the invited inbox, so until it checks out the new
+     passkey or password is held, not saved, and the account stays pending. For the
+     password path it also enrolls the Email authenticator as the second step used at
+     every sign-in. Three wrong codes disable the link (2.4).
 4. Activation ends signed in (2.11).
 5. An expired or used link shows 2.5. An invitation for someone who already has a
    McKesson account shows 2.2b.
@@ -231,14 +234,40 @@ password policy for the customer org must match (TBC: history, age and lockout s
 
 ### 7.5 Legal links
 
-Privacy Notice, Terms of Use and Do Not Sell My Information link to McKesson's own
-pages and open in a new tab. They replace the in-app pages in wireframes 4.1 to 4.4.
-Each URL can be overridden per environment (`VITE_PRIVACY_NOTICE_URL`,
-`VITE_TERMS_OF_USE_URL`, `VITE_DO_NOT_SELL_URL`):
+Terms of Use, Privacy Notice and Do Not Sell My Information open the portal's own pages under
+`/legal/` (wireframes 4.1 to 4.4), on the legal page template (Figma 2535:4230). That holds for the
+footer before sign-in, the card's legal line and the footer after sign-in. Until McKesson supplies
+its copy of the Privacy Notice, that one link opens McKesson's page in a new tab (below). The pages are public; their back link reads "Back to sign
+in", or "Back to OnBoard" for someone signed in. Contact Us still opens McKesson's contact page in
+a new tab.
 
-- Privacy Notice: https://www.mckesson.com/utility/privacy-notice/
-- Terms of Use: https://www.mckesson.com/utility/terms-of-use/
-- Do Not Sell My Information: McKesson's OneTrust privacy request form
+The pages' text is not stored in the portal. `GET /legal/<slug>` on bff-customer reads it from a
+content source, keeps only simple markup (paragraphs, emphasis, lists, links), and caches it for
+`LEGAL_CACHE_SECONDS` (one hour). If a refresh fails it serves the last good copy; with none, the
+page shows "not available" and a reference. Each document's source and URL are set per
+environment (`LEGAL_<DOC>_URL`, `LEGAL_<DOC>_SOURCE`, `LEGAL_CONTENT_SOURCE`; see
+`apps/bff-customer/.env.local`). A CMS or database source is a new class in
+`apps/bff-customer/src/app/legal/sources.py`, registered in `service.py`.
+
+- Terms of Use: read from https://www.mckesson.com/utility/terms-of-use/.
+- Do Not Sell My Information: McKesson's OneTrust request form
+  (https://privacyportal.onetrust.com/webform/599133ba-bafa-4e24-8173-6e59b6c96dab/f081c4ff-0e3b-4d07-a79f-30effc0fc255),
+  shown in a frame on the template (the `embed` source). OneTrust renders the form and receives
+  the requests. The frame is 1800px tall (`--legal-embed-height`); the site's CSP allows
+  `frame-src https://privacyportal.onetrust.com` (`apps/web-customer/public/staticwebapp.config.json`),
+  so a form on another host needs that changed too.
+- Privacy Notice: from a copy McKesson supplies (the `supplied` source). McKesson.com's page has no
+  text in its HTML: OneTrust draws it in the browser for McKesson.com, and the portal may not load
+  it without McKesson's approval. Drop the copy into
+  `apps/bff-customer/src/app/legal/supplied/privacy-notice.html`, or point
+  `LEGAL_PRIVACY_NOTICE_URL` at where McKesson publishes it (see that folder's README). Any HTML
+  page or fragment works, tables included. Until the copy is in place, the Privacy Notice links
+  open McKesson's page in a new tab: `VITE_LEGAL_EXTERNAL_DOCUMENTS` in the customer app defaults
+  to `privacy-notice`. Once the copy is in, set it to `none` and they open `/legal/privacy-notice`.
+  TBC: McKesson to supply the copy.
+
+The staff app has no legal links: its pages (the access screens 1.6 to 1.8 and its errors) use the
+signed-in message page (Figma 2533:3995), which has no footer.
 
 ### 7.6 Abuse protections (Phase 3 review)
 
@@ -257,7 +286,7 @@ Each URL can be overridden per environment (`VITE_PRIVACY_NOTICE_URL`,
 
 ## 8. Configuration reference
 
-bff-customer (`apps/bff-customer/.env.example`):
+bff-customer (`apps/bff-customer/.env.local`):
 
 | Variable                                   | Default            | Notes                                                              |
 | ------------------------------------------ | ------------------ | ------------------------------------------------------------------ |
@@ -283,5 +312,5 @@ Phase 2 additions:
 | bff-internal | `SIGNIN_GATEWAY=mock`, `CUSTOMER_SIGNIN_URL`                            | LOCAL DEV ONLY mock McKesson sign-in                                   |
 | web-internal | `VITE_CUSTOMER_APP_URL`, `VITE_IT_SUPPORT_URL`, `VITE_REQUEST_ROLE_URL` | Links (TBC; contact links default to mckesson.com/contact-us)          |
 
-web-customer (`apps/web-customer/.env.example`): `VITE_AUTH_PROVIDER=bff` turns on
+web-customer (`apps/web-customer/.env.local`): `VITE_AUTH_PROVIDER=bff` turns on
 the screens. The `VITE_*_URL` link targets are TBC; unset links render as plain text.

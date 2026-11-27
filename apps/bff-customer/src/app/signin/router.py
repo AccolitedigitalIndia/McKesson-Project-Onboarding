@@ -144,10 +144,16 @@ def _current_step(txn: SigninTransaction | None) -> SigninStepResponse:
     extra: dict[str, object] = {}
     if txn.step in (Step.PASSWORD, Step.PASSKEY):
         extra["has_passkey"] = txn.has_passkey
+    if txn.step is Step.ENROLL_MFA and txn.method == "passkey":
+        # 2.9 after a new passkey: the screen says "finish setting up", not "second step".
+        extra["has_passkey"] = True
     if txn.customer_name:
         extra["customer_name"] = txn.customer_name
     if txn.step is Step.CHOOSE_METHOD and txn.passkey_failed:
         extra["error"] = SigninError.PASSKEY_FAILED
+    if txn.step is Step.ACTIVATION_SIGNIN:
+        # The invitation's Log In screen fills in the email it was sent to.
+        extra["email"] = txn.email
     return _step(SigninStep(txn.step.value), txn, **extra)
 
 

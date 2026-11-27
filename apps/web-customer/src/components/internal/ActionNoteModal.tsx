@@ -1,5 +1,6 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { InternalActionRequest, InternalActionType } from "@lasso/api-types";
+import { Modal } from "@lasso/ui";
 import { Banner, PrimaryButton, SecondaryButton } from "../common";
 import type { UsePostActionResult } from "../../hooks/onboarding";
 
@@ -50,7 +51,6 @@ export function ActionNoteModal({
 }: ActionNoteModalProps) {
   const [note, setNote] = useState("");
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
-  const titleId = useId();
 
   const noteRequired = actionType !== "approve";
   const trimmed = note.trim();
@@ -66,14 +66,8 @@ export function ActionNoteModal({
     if (isOpen) {
       setNote("");
       resetMutation();
-      // Autofocus after the dialog mounts. requestAnimationFrame avoids a
-      // race with the initial render — focus() before the textarea is in
-      // the DOM is a no-op.
-      requestAnimationFrame(() => textareaRef.current?.focus());
     }
   }, [isOpen, resetMutation]);
-
-  if (!isOpen) return null;
 
   const handleConfirm = () => {
     if (!canConfirm || overLimit || mutation.isPending) return;
@@ -93,60 +87,58 @@ export function ActionNoteModal({
 
   const errorMessage = mutation.error?.message ?? null;
 
+  // The design system's Modal: overlay, card, title and helper text. It
+  // focuses the note when it opens; Escape and a click on the overlay cancel
+  // unless the action is being submitted.
+  const cancel = () => {
+    if (!mutation.isPending) onClose();
+  };
+
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby={titleId}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 px-4 py-8"
-      onClick={(e) => {
-        if (e.target === e.currentTarget && !mutation.isPending) onClose();
-      }}
+    <Modal
+      open={isOpen}
+      onClose={cancel}
+      closeOnBackdropClick
+      align="start"
+      title={TITLE[actionType]}
+      description={HELPER[actionType]}
+      initialFocusRef={textareaRef}
     >
-      <div className="bg-surface rounded-card flex w-full max-w-md flex-col gap-4 p-6 shadow-xl">
-        <div className="flex flex-col gap-1">
-          <h2 id={titleId} className="text-text-primary text-lg font-semibold">
-            {TITLE[actionType]}
-          </h2>
-          <p className="text-text-secondary text-sm">{HELPER[actionType]}</p>
-        </div>
+      {errorMessage && <Banner variant="error" title="Action failed" message={errorMessage} />}
 
-        {errorMessage && <Banner variant="error" title="Action failed" message={errorMessage} />}
+      <label className="flex flex-col gap-1.5">
+        <span className="text-text-primary text-sm font-medium">
+          Note{noteRequired ? "" : " (optional)"}
+        </span>
+        <textarea
+          ref={textareaRef}
+          className="border-border rounded-inner bg-surface text-text-primary focus:border-primary focus:ring-primary min-h-[120px] resize-y border px-3 py-2 text-sm focus:outline-none focus:ring-1"
+          value={note}
+          onChange={(e) => setNote(e.target.value)}
+          disabled={mutation.isPending}
+          maxLength={NOTE_MAX}
+        />
+        <span
+          className={["self-end text-xs", overLimit ? "text-error" : "text-text-secondary"].join(
+            " ",
+          )}
+        >
+          {note.length}/{NOTE_MAX}
+        </span>
+      </label>
 
-        <label className="flex flex-col gap-1.5">
-          <span className="text-text-primary text-sm font-medium">
-            Note{noteRequired ? "" : " (optional)"}
-          </span>
-          <textarea
-            ref={textareaRef}
-            className="border-border rounded-inner bg-surface text-text-primary focus:border-primary focus:ring-primary min-h-[120px] resize-y border px-3 py-2 text-sm focus:outline-none focus:ring-1"
-            value={note}
-            onChange={(e) => setNote(e.target.value)}
-            disabled={mutation.isPending}
-            maxLength={NOTE_MAX}
-          />
-          <span
-            className={["self-end text-xs", overLimit ? "text-error" : "text-text-secondary"].join(
-              " ",
-            )}
-          >
-            {note.length}/{NOTE_MAX}
-          </span>
-        </label>
-
-        <div className="flex justify-end gap-3">
-          <SecondaryButton onClick={onClose} disabled={mutation.isPending}>
-            Cancel
-          </SecondaryButton>
-          <PrimaryButton
-            onClick={handleConfirm}
-            disabled={!canConfirm || overLimit || mutation.isPending}
-          >
-            {mutation.isPending ? "Submitting…" : CONFIRM_LABEL[actionType]}
-          </PrimaryButton>
-        </div>
+      <div className="flex justify-end gap-3">
+        <SecondaryButton onClick={onClose} disabled={mutation.isPending}>
+          Cancel
+        </SecondaryButton>
+        <PrimaryButton
+          onClick={handleConfirm}
+          disabled={!canConfirm || overLimit || mutation.isPending}
+        >
+          {mutation.isPending ? "Submitting…" : CONFIRM_LABEL[actionType]}
+        </PrimaryButton>
       </div>
-    </div>
+    </Modal>
   );
 }
 

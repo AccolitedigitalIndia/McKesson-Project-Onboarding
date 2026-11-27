@@ -1,9 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("../lib/auth", () => ({ authProvider: { getToken: async () => null } }));
+vi.mock("../../lib/auth", () => ({ authProvider: { getToken: async () => null } }));
 
-import { ApiError } from "./onboardingApi";
-import { fetchSigninState, postCode, postIdentify, postPassword } from "./signinApi";
+import { ApiError } from "../onboardingApi";
+import {
+  fetchSigninState,
+  postActivationContinue,
+  postActivationStart,
+  postCode,
+  postIdentify,
+  postPassword,
+} from "../signinApi";
 
 const fetchMock = vi.fn();
 
@@ -28,6 +35,27 @@ describe("signinApi", () => {
     expect(init.credentials).toBe("include");
     expect(JSON.stringify(init.headers ?? {})).not.toContain("Authorization");
     expect(JSON.parse(String(init.body))).toEqual({ email: "demo@example.com" });
+  });
+
+  it("opens an invitation on the Log In step, with the invited email", async () => {
+    respond({
+      step: "activation_signin",
+      email: "new@clinic.example",
+      maskedEmail: "n••@clinic.example",
+    });
+    const result = await postActivationStart("dev-invite-token");
+    expect(result.step).toBe("activation_signin");
+    expect(result.email).toBe("new@clinic.example");
+    expect((fetchMock.mock.calls[0] as [string])[0]).toBe("/auth/activation/start");
+  });
+
+  it("continues from the invitation's Log In step to the method choice", async () => {
+    respond({ step: "choose_method", maskedEmail: "n••@clinic.example" });
+    await expect(postActivationContinue()).resolves.toMatchObject({ step: "choose_method" });
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe("/auth/activation/continue");
+    expect(init.method).toBe("POST");
+    expect(init.credentials).toBe("include");
   });
 
   it("reads the current step with a GET", async () => {

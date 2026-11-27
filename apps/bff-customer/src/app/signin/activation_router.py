@@ -1,15 +1,18 @@
-"""Invitation and activation API (screens 2.2 to 2.11, 2.2b, 2.4, 2.5).
+"""Invitation and activation API (screens 2.4 to 2.11, 2.2b, 2.5).
 
 Order, enforced server-side like sign-in:
-  invitation link -> verify the email (6-digit code, 3 attempts, else 2.4)
+  invitation link -> Log In screen for the invited email (Continue)
   -> choose a sign-in method (2.6)
-     -> passkey (2.7)                        -> account ready (2.11)
-     -> password (2.8) -> emailed second step (2.9) -> account ready (2.11)
+     -> passkey (2.7)  -> emailed code (2.9) -> account ready (2.11)
+     -> password (2.8) -> emailed code (2.9) -> account ready (2.11)
 
-A passkey is phishing-resistant and counts as a strong second factor by
-itself, so the passkey path has no separate email step. Activation ends
-signed in (the identity provider returns tokens at the end), so 2.11 leads
-straight into onboarding.
+There is one emailed code, after the sign-in is created. It proves the person
+holding the link owns the invited inbox: until it checks out, the new passkey
+or password is held, not saved, so a forwarded link cannot leave a sign-in on
+the account. Three wrong codes disable the link (2.4). For the password path
+the code also sets up the email second step used at every sign-in. Activation
+ends signed in (the identity provider returns tokens at the end), so 2.11
+leads straight into onboarding.
 
 Same rules as the sign-in API: same-origin POSTs, per-client rate limits,
 audit events, no passwords/codes/tokens in logs or responses. The
@@ -21,7 +24,7 @@ from __future__ import annotations
 from typing import Literal
 
 from app.limiter import limiter
-from app.signin.audit import audit, email_fingerprint, new_reference
+from app.signin.audit import audit, email_fingerprint
 from app.signin.gateway import ActivationStatus, OtpResult, OtpStatus
 from app.signin.router import (
     _PROVIDER_ERRORS,
@@ -78,7 +81,8 @@ async def start(
     settings: SettingsDep,
     signin: SigninState = Depends(get_signin_state),
 ) -> SigninStepResponse:
-    """Open the invitation link: verify the email next, or 2.5 / 2.2b."""
+    """Open the invitation link: the Log In screen for the invited email next
+    (Continue sends the code), or 2.5 / 2.2b."""
     old_id = request.cookies.get(_txn_cookie(settings))
     signin.transactions.delete(old_id)
     _clear_txn_cookie(response, settings)
@@ -96,20 +100,36 @@ async def start(
 
     txn = SigninTransaction(
         email=result.email,
-        step=Step.VERIFY_EMAIL,
+        step=Step.ACTIVATION_SIGNIN,
         created_at=now(),
         gateway_state=result.state,
         customer_name=result.customer_name,
-        code_sent_at=now(),
     )
     txn_id = signin.transactions.create(txn)
     _set_txn_cookie(response, settings, txn_id, signin.config.transaction_ttl_seconds)
-    return _step(
-        SigninStep.VERIFY_EMAIL,
-        txn,
-        customer_name=result.customer_name or None,
-        max_attempts=signin.config.max_code_attempts,
-    )
+    return _current_step(txn)
+
+
+@router.post(
+    "/continue",
+    dependencies=csrf,
+    response_model=SigninStepResponse,
+    response_model_exclude_none=True,
+)
+@limiter.limit("10/minute")  # type: ignore[untyped-decorator]
+async def continue_to_method(
+    request: Request,
+    response: Response,
+    settings: SettingsDep,
+    signin: SigninState = Depends(get_signin_state),
+) -> SigninStepResponse:
+    """Continue on the invitation's Log In screen: on to the method choice (2.6)."""
+    _, txn = _txn(request, signin, settings)
+    if txn is None or txn.step is not Step.ACTIVATION_SIGNIN:
+        return _current_step(txn)
+    txn.step = Step.CHOOSE_METHOD
+    audit("activation_signin_continued", email_fp=email_fingerprint(txn.email))
+    return _current_step(txn)
 
 
 async def _check_code(
@@ -126,7 +146,7 @@ async def _check_code(
     str | None,
     OtpResult | Literal["exhausted"] | None,
 ]:
-    """Shared by 2.2 and 2.9: attempt cap reserved before the provider call."""
+    """2.9: attempt cap reserved before the provider call."""
     txn_id, txn = _txn(request, signin, settings)
     if txn is None or txn.step is not expected:
         return _current_step(txn), None, None, None
@@ -135,71 +155,10 @@ async def _check_code(
         return None, txn, txn_id, "exhausted"
     txn.code_attempts += 1
     try:
-        verify = (
-            signin.gateway.verify_activation_email
-            if expected is Step.VERIFY_EMAIL
-            else signin.gateway.verify_mfa_enrollment
-        )
-        result = await verify(txn.gateway_state, code)
+        result = await signin.gateway.verify_mfa_enrollment(txn.gateway_state, code)
     except _PROVIDER_ERRORS as e:
         return failed(response, settings, signin, txn_id, e, stage), None, None, None
     return None, txn, txn_id, result
-
-
-@router.post(
-    "/verify",
-    dependencies=csrf,
-    response_model=SigninStepResponse,
-    response_model_exclude_none=True,
-)
-@limiter.limit("10/minute")  # type: ignore[untyped-decorator]
-async def verify_email(
-    request: Request,
-    response: Response,
-    body: SigninCodeRequest,
-    settings: SettingsDep,
-    signin: SigninState = Depends(get_signin_state),
-) -> SigninStepResponse:
-    """2.2 / 2.3: the email code. Too many wrong codes disable the link (2.4)."""
-    early, txn, txn_id, result = await _check_code(
-        request, response, settings, signin, Step.VERIFY_EMAIL, body.code, "activation_verify"
-    )
-    if early is not None:
-        return early
-    assert txn is not None
-    fingerprint = email_fingerprint(txn.email)
-    max_attempts = signin.config.max_code_attempts
-    if isinstance(result, OtpResult) and result.status is OtpStatus.OK:
-        if signin.transactions.get(txn_id) is not txn:
-            return _current_step(None)
-        txn.gateway_state = result.state
-        txn.step = Step.CHOOSE_METHOD
-        txn.code_attempts = 0
-        audit("activation_email_verified", email_fp=fingerprint)
-        return _current_step(txn)
-    if isinstance(result, OtpResult):
-        txn.gateway_state = result.state
-    if result == "exhausted" or txn.code_attempts >= max_attempts:
-        # 2.4: the attempt is over; only a new invitation helps. Keep the
-        # transaction so "Request a new invitation" needs no typing.
-        audit("activation_verification_locked", email_fp=fingerprint)
-        txn.step = Step.VERIFICATION_LOCKED
-        try:
-            # Disable the link so reopening it cannot buy more guesses.
-            await signin.gateway.revoke_invitation(txn.gateway_state)
-        except _PROVIDER_ERRORS as e:
-            return failed(response, settings, signin, txn_id, e, "activation_revoke")
-        return _current_step(txn)
-    audit(
-        "activation_email_code", email_fp=fingerprint, result="invalid", attempt=txn.code_attempts
-    )
-    return _step(
-        SigninStep.VERIFY_EMAIL,
-        txn,
-        error=SigninError.INVALID_CODE,
-        attempt=txn.code_attempts,
-        max_attempts=max_attempts,
-    )
 
 
 async def _resend(
@@ -220,22 +179,6 @@ async def _resend(
     txn.code_sent_at = now()  # attempts are not reset
     audit("activation_code_resent", email_fp=email_fingerprint(txn.email), step=step.value)
     return _step(SigninStep(step.value), txn, max_attempts=signin.config.max_code_attempts)
-
-
-@router.post(
-    "/verify/resend",
-    dependencies=csrf,
-    response_model=SigninStepResponse,
-    response_model_exclude_none=True,
-)
-@limiter.limit("3/minute")  # type: ignore[untyped-decorator]
-async def resend_verify(
-    request: Request,
-    response: Response,
-    settings: SettingsDep,
-    signin: SigninState = Depends(get_signin_state),
-) -> SigninStepResponse:
-    return await _resend(request, response, settings, signin, Step.VERIFY_EMAIL)
 
 
 @router.post(
@@ -260,6 +203,7 @@ async def choose_method(
     allowed = (Step.CHOOSE_METHOD, Step.CREATE_PASSKEY, Step.CREATE_PASSWORD)
     if txn is None or txn.step not in allowed:
         return _current_step(txn)
+    txn.method = body.method
     if body.method == "password":
         txn.step = Step.CREATE_PASSWORD
         return _current_step(txn)
@@ -284,10 +228,9 @@ async def create_passkey(
     response: Response,
     body: SigninPasskeyRequest,
     settings: SettingsDep,
-    store: StoreDep,
     signin: SigninState = Depends(get_signin_state),
 ) -> SigninStepResponse:
-    """2.7: store the new passkey; activation is complete and the user signed in."""
+    """2.7: the new passkey is held and the code emailed; 2.9 saves it."""
     txn_id, txn = _txn(request, signin, settings)
     if txn is None or txn.step is not Step.CREATE_PASSKEY:
         return _current_step(txn)
@@ -295,23 +238,19 @@ async def create_passkey(
         result = await signin.gateway.register_passkey(txn.gateway_state, body.credential)
     except _PROVIDER_ERRORS as e:
         return failed(response, settings, signin, txn_id, e, "activation_passkey")
-    if result.status is OtpStatus.OK and result.identity is not None:
-        customer = txn.customer_name
-        await finish_signin(
-            request,
-            response,
-            settings,
-            store,
-            signin,
-            txn_id,
-            result.identity,
-            "activation+passkey",
-        )
-        audit("activation_complete", sub=result.identity.sub, method="passkey")
+    if result.status is OtpStatus.OK:
+        if signin.transactions.get(txn_id) is not txn or txn.step is not Step.CREATE_PASSKEY:
+            return _current_step(signin.transactions.get(txn_id))
+        txn.gateway_state = result.state
+        txn.step = Step.ENROLL_MFA
+        txn.code_attempts = 0
+        txn.code_sent_at = now()
+        audit("activation_passkey_created", email_fp=email_fingerprint(txn.email))
         return _step(
-            SigninStep.ACCOUNT_READY,
-            customer_name=customer or None,
-            redirect_to=settings.post_login_path,
+            SigninStep.ENROLL_MFA,
+            txn,
+            has_passkey=True,
+            max_attempts=signin.config.max_code_attempts,
         )
     audit("activation_passkey", email_fp=email_fingerprint(txn.email), result="failed")
     # 2.10: back to the method choice with the passkey marked unavailable.
@@ -359,7 +298,7 @@ async def create_password(
     settings: SettingsDep,
     signin: SigninState = Depends(get_signin_state),
 ) -> SigninStepResponse:
-    """2.8: set the password; the emailed second-step code goes out (2.9)."""
+    """2.8: the password is checked and held, and the code emailed; 2.9 saves it."""
     txn_id, txn = _txn(request, signin, settings)
     if txn is None or txn.step is not Step.CREATE_PASSWORD:
         return _current_step(txn)
@@ -380,7 +319,7 @@ async def create_password(
     txn.step = Step.ENROLL_MFA
     txn.code_attempts = 0
     txn.code_sent_at = now()
-    audit("activation_password_set", email_fp=email_fingerprint(txn.email))
+    audit("activation_password_created", email_fp=email_fingerprint(txn.email))
     return _step(SigninStep.ENROLL_MFA, txn, max_attempts=signin.config.max_code_attempts)
 
 
@@ -399,42 +338,55 @@ async def enroll_mfa(
     store: StoreDep,
     signin: SigninState = Depends(get_signin_state),
 ) -> SigninStepResponse:
-    """2.9: the emailed code finishes activation and signs the user in."""
+    """2.9: the emailed code proves the inbox, saves the new passkey or
+    password, finishes activation and signs the user in. Too many wrong codes
+    disable the link (2.4)."""
     early, txn, txn_id, result = await _check_code(
         request, response, settings, signin, Step.ENROLL_MFA, body.code, "activation_mfa"
     )
     if early is not None:
         return early
     assert txn is not None
+    fingerprint = email_fingerprint(txn.email)
     max_attempts = signin.config.max_code_attempts
     identity = result.identity if isinstance(result, OtpResult) else None
     if isinstance(result, OtpResult) and result.status is OtpStatus.OK and identity is not None:
         if signin.transactions.get(txn_id) is not txn:
             return _current_step(None)  # a concurrent request already finished it
         customer = txn.customer_name
+        method = "passkey" if txn.method == "passkey" else "password"
         await finish_signin(
-            request, response, settings, store, signin, txn_id, identity, "activation+password"
+            request, response, settings, store, signin, txn_id, identity, f"activation+{method}"
         )
-        audit("activation_complete", sub=identity.sub, method="password+email_code")
+        audit("activation_complete", sub=identity.sub, method=f"{method}+email_code")
         return _step(
             SigninStep.ACCOUNT_READY,
             customer_name=customer or None,
             redirect_to=settings.post_login_path,
         )
+    if isinstance(result, OtpResult):
+        txn.gateway_state = result.state
     if result == "exhausted" or txn.code_attempts >= max_attempts:
-        reference = new_reference(signin.config.reference_prefix)
-        audit(
-            "activation_mfa_exhausted", email_fp=email_fingerprint(txn.email), reference=reference
-        )
-        signin.transactions.delete(txn_id)
-        _clear_txn_cookie(response, settings)
-        return _step(SigninStep.FAILED, reference=reference)
+        # 2.4: the attempt is over and nothing was saved; only a new invitation
+        # helps. Keep the transaction so "Request a new invitation" needs no typing.
+        audit("activation_verification_locked", email_fp=fingerprint)
+        txn.step = Step.VERIFICATION_LOCKED
+        try:
+            # Disable the link so reopening it cannot buy more guesses.
+            await signin.gateway.revoke_invitation(txn.gateway_state)
+        except _PROVIDER_ERRORS as e:
+            return failed(response, settings, signin, txn_id, e, "activation_revoke")
+        return _current_step(txn)
+    audit(
+        "activation_email_code", email_fp=fingerprint, result="invalid", attempt=txn.code_attempts
+    )
     return _step(
         SigninStep.ENROLL_MFA,
         txn,
         error=SigninError.INVALID_CODE,
         attempt=txn.code_attempts,
         max_attempts=max_attempts,
+        has_passkey=txn.method == "passkey" or None,
     )
 
 
