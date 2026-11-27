@@ -1152,11 +1152,23 @@ describe("oktaIdxTransport activation", () => {
     await expect(idxActivationVerify("000000")).resolves.toMatchObject({
       step: "verify_email",
       error: "invalid_code",
+      attempt: 1,
+      maxAttempts: 3,
     });
     expect(proceedCalls().at(-1)).toEqual({
       step: IDX_REMEDIATION.ENROLL_AUTHENTICATOR,
       verificationCode: "000000",
       exchangeCodeForTokens: false,
+    });
+
+    // A second wrong code counts up.
+    client.idx.proceed
+      .mockResolvedValueOnce(enrollEmailTx())
+      .mockResolvedValueOnce(enrollEmailTx([errorOf(IDX_MESSAGE_KEYS.INVALID_CODE[0])]));
+    await expect(idxActivationVerify("111111")).resolves.toMatchObject({
+      error: "invalid_code",
+      attempt: 2,
+      maxAttempts: 3,
     });
 
     // Resend: same screen.
@@ -1561,6 +1573,8 @@ describe("oktaIdxTransport activation password path", () => {
       step: "enroll_mfa",
       maskedEmail: INVITEE_MASKED,
       error: "invalid_code",
+      attempt: 1,
+      maxAttempts: 3,
     });
     expect(client.idx.clearTransactionMeta).not.toHaveBeenCalled();
     expect(fetchMock).not.toHaveBeenCalled();
@@ -1605,17 +1619,17 @@ describe("oktaIdxTransport activation password path", () => {
     expect(client.idx.proceed).not.toHaveBeenCalled();
   });
 
-  it("too_many_wrong_codes_maps_to_verification_locked_or_failed", async () => {
-    // The second-step screen expects the failed screen (3.14) when the attempt
-    // ends, as with the gateway. Ended or still pending: both end there and
-    // the saved transaction is dropped.
+  it("too_many_wrong_codes_in_the_second_step_disables_the_invitation", async () => {
+    // A lockout in the second step is the same as in the first code: the link is
+    // disabled and the customer asks for a new invitation (the expired page).
+    // Ended or still pending: both end there and the saved transaction is dropped.
     for (const status of ["TERMINAL", "PENDING"]) {
       await passwordAccepted();
       client.idx.clearTransactionMeta.mockClear();
       client.idx.proceed
         .mockResolvedValueOnce(enrollEmailTx())
         .mockResolvedValueOnce(lockedTx(status));
-      await expect(idxActivationMfa("000000")).resolves.toEqual({ step: "failed" });
+      await expect(idxActivationMfa("000000")).resolves.toEqual({ step: "verification_locked" });
       expect(client.idx.clearTransactionMeta).toHaveBeenCalled();
       await idxCancel();
     }

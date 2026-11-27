@@ -326,13 +326,20 @@ const activationChoice = {
   passkeyFailed: false,
   passwordSet: false,
   passkeySet: false,
+  // Wrong emailed codes in this attempt, for "Attempt n of 3". Okta does not report a count,
+  // and its lockout policy (3 attempts) decides when the link is disabled; this only labels.
+  wrongCodes: 0,
 };
+
+// Matches Okta's lockout policy for the emailed code (configured there, not here).
+const MAX_CODE_ATTEMPTS = 3;
 
 function resetActivationChoice(): void {
   activationChoice.back = false;
   activationChoice.passkeyFailed = false;
   activationChoice.passwordSet = false;
   activationChoice.passkeySet = false;
+  activationChoice.wrongCodes = 0;
 }
 
 // The sign-in method (password or passkey) is saved in Okta in this attempt.
@@ -436,7 +443,8 @@ async function settleActivation(
   options: SettleOptions = {},
 ): Promise<SigninStepResponse> {
   const result = await settleActivationSteps(client, tx, options);
-  if (result.step === "failed") {
+  if (result.step === "failed" || result.step === "verification_locked") {
+    // Nothing to resume: a locked invitation needs a new link.
     client.idx.clearTransactionMeta();
     resetActivationChoice();
   }
@@ -547,7 +555,10 @@ const submitEmailCode = (code: string): Promise<SigninStepResponse> =>
     // Okta moved past the email code step: the code was accepted.
     const codeAccepted =
       String(next.status) === IDX_STATUS.PENDING && emailCodeRemediation(next) === undefined;
-    return settleActivation(client, next, { codeAccepted });
+    const result = await settleActivation(client, next, { codeAccepted });
+    if (result.error !== "invalid_code") return result;
+    activationChoice.wrongCodes += 1;
+    return { ...result, attempt: activationChoice.wrongCodes, maxAttempts: MAX_CODE_ATTEMPTS };
   });
 
 const resendEmailCode = (): Promise<SigninStepResponse> =>

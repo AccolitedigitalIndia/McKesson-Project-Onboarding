@@ -723,9 +723,8 @@ describe("mapActivationTransaction (password and email code)", () => {
     );
   });
 
-  it("too_many_wrong_codes_maps_to_verification_locked_or_failed", () => {
-    // The second-step screen ends a locked attempt on the failed screen (3.14),
-    // as the gateway does; "verification locked" is the invitation's screen.
+  it("too_many_wrong_codes_maps_to_verification_locked_in_the_second_step_too", () => {
+    // Locked in either code step: the invitation is disabled (the expired page).
     for (const status of ["TERMINAL", "PENDING"]) {
       expect(
         mapActivationTransaction(
@@ -737,7 +736,7 @@ describe("mapActivationTransaction (password and email code)", () => {
           } as unknown as IdxTransaction,
           { passwordSet: true },
         ),
-      ).toEqual({ step: "failed" });
+      ).toEqual({ step: "verification_locked" });
     }
   });
 

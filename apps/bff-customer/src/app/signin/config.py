@@ -6,7 +6,7 @@ See apps/bff-customer/.env.example for the variables and their defaults.
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 
 from auth_core.session_login import ConfigError
@@ -45,6 +45,10 @@ class SigninConfig:
     # "gateway": the BFF drives sign-in through an IdentityGateway (/auth/signin/identify...).
     # "okta_js": the browser drives Okta (okta-auth-js); the BFF only starts and completes it.
     transport: str = "gateway"
+    # Invitation service (services/invitation-service): "Request a new invitation" under okta_js.
+    # Server to server with a shared key; unset means the resend answers the failed screen.
+    invitation_service_url: str = ""
+    invitation_service_api_key: str = field(default="", repr=False)
 
     def is_staff_email(self, email: str) -> bool:
         domain = email.rpartition("@")[2].lower()
@@ -67,6 +71,11 @@ def _int(name: str, default: int, minimum: int = 1) -> int:
 def _staff_signin_url() -> str:
     value = os.getenv("STAFF_SIGNIN_URL", "").strip()
     return absolute_url("STAFF_SIGNIN_URL", value) if value else ""
+
+
+def _invitation_service_url() -> str:
+    value = os.getenv("INVITATION_SERVICE_URL", "").strip().rstrip("/")
+    return absolute_url("INVITATION_SERVICE_URL", value) if value else ""
 
 
 def load_signin_config() -> SigninConfig:
@@ -92,6 +101,8 @@ def load_signin_config() -> SigninConfig:
             if d.strip()
         ),
         staff_signin_url=_staff_signin_url(),
+        invitation_service_url=_invitation_service_url(),
+        invitation_service_api_key=os.getenv("INVITATION_SERVICE_API_KEY", "").strip(),
     )
 
 

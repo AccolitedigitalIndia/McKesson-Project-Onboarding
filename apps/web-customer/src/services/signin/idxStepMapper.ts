@@ -294,8 +294,8 @@ export function passkeyRequestOptions(tx: IdxTransaction): Record<string, unknow
  * - anything else -> failed
  *
  * Once the sign-in method is set (`passwordSet`): the emailed code is the
- * second step -> enroll_mfa (with its inline errors); a lockout or anything
- * else -> failed.
+ * second step -> enroll_mfa (with its inline errors); a lockout ->
+ * verification_locked (the expired-invitation page); anything else -> failed.
  */
 export type ActivationPhase = {
   /**
@@ -315,9 +315,9 @@ export function mapActivationTransaction(
     return { step: "invitation_expired" };
   }
   if (errorKeys.some((key) => includes(IDX_MESSAGE_KEYS.LOCKED, key))) {
-    // The second-step screen ends a locked attempt on the failed screen (as
-    // the gateway does); "verification locked" belongs to the invitation.
-    return passwordSet ? { ...FAILED } : { step: "verification_locked" };
+    // Too many wrong codes disable the invitation, whichever code it was (the first, or the
+    // second step after the method): the customer asks for a new one on the expired page.
+    return { step: "verification_locked" };
   }
   if (String(tx.status) !== IDX_STATUS.PENDING) return { ...FAILED };
   if (passwordSet) return secondStep(tx, errorKeys);
