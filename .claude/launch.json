@@ -1,0 +1,29 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "web-customer",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": ["--filter", "@lasso/web-customer", "dev"],
+      "port": 5173
+    },
+    {
+      "name": "bff-customer",
+      "runtimeExecutable": "powershell",
+      "runtimeArgs": ["-NoProfile", "-Command", "Set-Location apps/bff-customer; poetry run uvicorn app.main:app --app-dir src --port 8000 --env-file .env"],
+      "port": 8000
+    },
+    {
+      "name": "web-internal",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": ["--filter", "@lasso/web-internal", "dev"],
+      "port": 5174
+    },
+    {
+      "name": "bff-internal",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": ["--filter", "@mckesson/bff-internal", "dev"],
+      "port": 8001
+    }
+  ]
+}

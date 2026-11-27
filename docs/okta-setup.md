@@ -246,7 +246,7 @@ content source, keeps only simple markup (paragraphs, emphasis, lists, links), a
 `LEGAL_CACHE_SECONDS` (one hour). If a refresh fails it serves the last good copy; with none, the
 page shows "not available" and a reference. Each document's source and URL are set per
 environment (`LEGAL_<DOC>_URL`, `LEGAL_<DOC>_SOURCE`, `LEGAL_CONTENT_SOURCE`; see
-`apps/bff-customer/.env.example`). A CMS or database source is a new class in
+`apps/bff-customer/.env.local`). A CMS or database source is a new class in
 `apps/bff-customer/src/app/legal/sources.py`, registered in `service.py`.
 
 - Terms of Use: read from https://www.mckesson.com/utility/terms-of-use/.
@@ -286,7 +286,7 @@ signed-in message page (Figma 2533:3995), which has no footer.
 
 ## 8. Configuration reference
 
-bff-customer (`apps/bff-customer/.env.example`):
+bff-customer (`apps/bff-customer/.env.local`):
 
 | Variable                                   | Default            | Notes                                                              |
 | ------------------------------------------ | ------------------ | ------------------------------------------------------------------ |
@@ -312,5 +312,5 @@ Phase 2 additions:
 | bff-internal | `SIGNIN_GATEWAY=mock`, `CUSTOMER_SIGNIN_URL`                            | LOCAL DEV ONLY mock McKesson sign-in                                   |
 | web-internal | `VITE_CUSTOMER_APP_URL`, `VITE_IT_SUPPORT_URL`, `VITE_REQUEST_ROLE_URL` | Links (TBC; contact links default to mckesson.com/contact-us)          |
 
-web-customer (`apps/web-customer/.env.example`): `VITE_AUTH_PROVIDER=bff` turns on
+web-customer (`apps/web-customer/.env.local`): `VITE_AUTH_PROVIDER=bff` turns on
 the screens. The `VITE_*_URL` link targets are TBC; unset links render as plain text.

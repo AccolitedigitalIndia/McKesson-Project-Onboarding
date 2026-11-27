@@ -1,7 +1,7 @@
 // Author: Mehzabeen Malik
 
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { externalLegalDocuments, legalLink } from "./signinLinks";
+import { externalLegalDocuments, legalLink } from "../signinLinks";
 
 afterEach(() => {
   vi.unstubAllEnvs();

@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("../lib/auth", () => ({ authProvider: { getToken: async () => null } }));
+vi.mock("../../lib/auth", () => ({ authProvider: { getToken: async () => null } }));
 
-import { ApiError } from "./onboardingApi";
+import { ApiError } from "../onboardingApi";
 import {
   fetchSigninState,
   postActivationContinue,
@@ -10,7 +10,7 @@ import {
   postCode,
   postIdentify,
   postPassword,
-} from "./signinApi";
+} from "../signinApi";
 
 const fetchMock = vi.fn();
 

@@ -149,9 +149,9 @@ cmd_build() {
       (cd "$ROOT" && run docker build -f "${JOB_DOCKERFILE[$s]}" -t "$image" "${JOB_CONTEXT[$s]}")
     elif [[ ${KIND[$s]} == web ]]; then
       # Vite bakes VITE_* in at build time. Values come from the app's local .env
-      # (non-secret: Okta issuer + client ID), falling back to .env.example.
+      # (non-secret: Okta issuer + client ID), falling back to .env.local.
       envfile="$ROOT/${DIR[$s]}/.env"
-      [[ -f $envfile ]] || envfile="$ROOT/${DIR[$s]}/.env.example"
+      [[ -f $envfile ]] || envfile="$ROOT/${DIR[$s]}/.env.local"
       provider=$(env_get "$envfile" VITE_AUTH_PROVIDER)
       (cd "$ROOT" && run docker build -f infra/docker/web.Dockerfile \
         --build-arg "APP=$s" \
@@ -186,7 +186,7 @@ apply_secret() { # apply_secret <name> <kubectl create secret args...>  (values 
 cmd_secrets() {
   connect_cluster
   local envfile="$ROOT/apps/bff-customer/.env"
-  [[ -f $envfile ]] || die "apps/bff-customer/.env not found. Copy apps/bff-customer/.env.example to .env and fill it in first."
+  [[ -f $envfile ]] || die "apps/bff-customer/.env not found. Copy apps/bff-customer/.env.local to .env and fill it in first."
   run kubectl apply -f "$ROOT/infra/k8s/local/manifests/namespace.yaml"
 
   # .env may have Windows CRLF endings; strip them or values end up with a stray \r.

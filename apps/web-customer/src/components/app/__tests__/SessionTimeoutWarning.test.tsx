@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { SessionTimeoutWarning } from "./SessionTimeoutWarning";
+import { SessionTimeoutWarning } from "../SessionTimeoutWarning";
 
 describe("SessionTimeoutWarning (1.9a)", () => {
   it("shows the countdown and focuses Stay logged in", () => {

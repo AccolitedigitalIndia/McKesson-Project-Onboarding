@@ -164,8 +164,8 @@ Tests for `apps/bff-customer` are split into `apps/bff-customer/tests/unit/` and
 ### Environment variables
 
 ```bash
-cp apps/web-customer/.env.example apps/web-customer/.env
-cp apps/bff-customer/.env.example apps/bff-customer/.env
+cp apps/web-customer/.env.local apps/web-customer/.env   # or .env.dev
+cp apps/bff-customer/.env.local apps/bff-customer/.env   # or .env.dev
 cp apps/bff-internal/.env.local apps/bff-internal/.env   # or .env.dev
 # Edit .env files with your values (ANTHROPIC_API_KEY, mock Okta config, etc.)
 ```

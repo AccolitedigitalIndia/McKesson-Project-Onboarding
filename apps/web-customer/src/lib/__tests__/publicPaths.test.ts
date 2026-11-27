@@ -1,7 +1,7 @@
 // Author: Mehzabeen Malik
 
 import { describe, expect, it } from "vitest";
-import { isPublicPath, monitorsSession } from "./publicPaths";
+import { isPublicPath, monitorsSession } from "../publicPaths";
 
 describe("public paths and session monitoring", () => {
   it.each([
