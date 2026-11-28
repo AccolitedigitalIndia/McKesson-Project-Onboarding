@@ -9,7 +9,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 import pytest
-from mckesson_db.constants import INTERNAL_TENANT_UID
+from mckesson_db.constants import INTERNAL_TENANT_UID, SYSTEM_USER_UID
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncConnection, create_async_engine
@@ -19,6 +19,9 @@ MODULE_ROOT = Path(__file__).resolve().parents[1]  # packages/python/db-migratio
 # The reserved internal tenant (McKesson), seeded by migration 0003.
 INTERNAL_TENANT = str(INTERNAL_TENANT_UID)
 UNASSIGNED_TENANT = "00000000-0000-0000-0000-000000000002"  # seeded by 0004
+# The system user, seeded by migration 0003. Tests that empty the user table leave it alone.
+SYSTEM_USER = str(SYSTEM_USER_UID)
+DELETE_OTHER_USERS = f"DELETE FROM onboard.\"user\" WHERE uid <> '{SYSTEM_USER}'"
 
 # Every table in the onboard schema, in the order they are created.
 TABLES = [
