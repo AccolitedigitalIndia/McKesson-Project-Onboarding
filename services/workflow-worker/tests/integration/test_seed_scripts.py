@@ -21,7 +21,8 @@ from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from tests.sql_files import SCRIPTS_DIR, scripts, statements
 
-STEP_CODES = [f"S{n:02d}" for n in range(1, 21)]
+DECISION_PARAMS = {"kind": "contact_approval", "outcome_from": "status"}
+STEP_CODES = [f"S{n:02d}" for n in range(1, 22)]  # S21 Contact approval is shown second
 FREEZE_POINTS = {"S04", "S11", "S12", "S13", "S15"}
 SYSTEM_USER = "ffffffff-ffff-ffff-ffff-ffffffffffff"
 DEV_APPROVER = "00000000-0000-0000-0002-000000000001"
@@ -67,7 +68,7 @@ BRANCH_RULES = {  # the 12 rules of the Rules Editor POC branch
 }
 LISTS = {"documents_per_archetype", "state_address_groups"}
 RULES = STAGE_RULES | SAMPLE_RULES | BRANCH_RULES | LISTS
-FACTS_BY_SCOPE = {"onboarding": 34, "account": 40, "value": 2, "document": 4, "form": 4}
+FACTS_BY_SCOPE = {"onboarding": 35, "account": 40, "value": 2, "document": 4, "form": 4}
 CUSTOMER_TYPES = {"healthcare_network", "gpo", "independent_pharmacy", "ltc_facility", "other"}
 POC_KINDS = {"decision rule", "data requirement", "data validation", "list"}
 FIELD_TYPES = {"text", "numeric", "date", "boolean", "code", "identifier", "json"}
@@ -372,9 +373,9 @@ async def test_every_field_and_document_the_facts_name_exists(seeded: AsyncEngin
 
 
 # ---------------------------------------------------------------- facts
-async def test_there_are_84_facts_with_the_designed_scopes(seeded: AsyncEngine) -> None:
+async def test_there_are_85_facts_with_the_designed_scopes(seeded: AsyncEngine) -> None:
     facts = await _facts(seeded)
-    assert len(facts) == 84
+    assert len(facts) == 85
     by_scope: dict[str, int] = {}
     for _, scope, *_rest in facts:
         by_scope[scope] = by_scope.get(scope, 0) + 1
@@ -465,7 +466,7 @@ async def _steps(engine: AsyncEngine) -> list[tuple[str, str, str, list[str], An
     return [(c, k, s, list(w), parsed(d), by) for c, k, s, w, d, by in found]
 
 
-async def test_there_are_twenty_steps_s01_to_s20(seeded: AsyncEngine) -> None:
+async def test_there_are_21_steps_s01_to_s21(seeded: AsyncEngine) -> None:
     steps = await _steps(seeded)
     assert [s[0] for s in steps] == STEP_CODES
     assert {s[5] for s in steps} == {SYSTEM_USER}
@@ -593,7 +594,7 @@ async def test_every_action_has_the_target_its_type_needs_and_a_valid_condition(
         "LEFT JOIN config.notification_audience au ON au.uid = a.notification_audience_uid "
         "ORDER BY s.code, a.position",
     )
-    assert len(found) == 29
+    assert len(found) == 30
     errors: list[str] = []
     for code, position, _, kind, queue, operation, template, audience, params in found:
         where = f"{code}#{position}"
@@ -669,7 +670,7 @@ async def test_a_step_part_edited_by_hand_is_restored_by_running_again(
         "(SELECT count(*) FROM config.workflow_step_action), "
         "(SELECT count(*) FROM config.change_response), (SELECT count(*) FROM config.expiry_rule)",
     )
-    assert counts == [(20, 33, 34, 29, 11, 1)]
+    assert counts == [(21, 35, 36, 30, 12, 1)]
 
 
 # ------------------------------------------------------- events, calendar, parameters, reasons
@@ -687,13 +688,13 @@ def _event_keys(expression: Any) -> set[str]:
     return found
 
 
-async def test_there_are_31_events_and_the_ones_facts_name_exist(seeded: AsyncEngine) -> None:
+async def test_there_are_32_events_and_the_ones_facts_name_exist(seeded: AsyncEngine) -> None:
     found = await rows(
         seeded,
         "SELECT event_type, source_system, correlation_path, status_path, statuses "
         "FROM config.event_definition",
     )
-    assert len(found) == 31
+    assert len(found) == 32
     types = {r[0] for r in found}
     named_by_facts = {e for _, _, expr, _, _ in await _facts(seeded) for e in _event_keys(expr)}
     assert named_by_facts == {
@@ -708,26 +709,39 @@ async def test_there_are_31_events_and_the_ones_facts_name_exist(seeded: AsyncEn
         assert (status_path is None) == (statuses is None)
 
 
-async def test_one_approved_trigger_starts_an_onboarding_from_secure_voc(
+async def test_the_start_event_has_approved_prerequisite_actions_in_order(
     seeded: AsyncEngine,
 ) -> None:
     found = await rows(
         seeded,
-        "SELECT d.event_type, t.status, t.approved_by::text, t.created_by::text, t.enabled, "
-        "t.start_input_map FROM config.event_trigger t "
-        "JOIN config.event_definition d ON d.uid = t.event_definition_uid",
+        "SELECT d.event_type, a.position, a.action_type, a.params, a.enabled, a.status, "
+        "a.approved_by::text, a.created_by::text FROM config.event_prerequisite_action a "
+        "JOIN config.event_definition d ON d.uid = a.event_definition_uid "
+        "ORDER BY d.event_type, a.position",
     )
-    assert len(found) == 1
-    event_type, status, approver, author, enabled, start_map = found[0]
-    assert (event_type, status, approver, author, enabled) == (
-        "salesforce.opportunity.secure_voc",
-        "approved",
-        DEV_APPROVER,
-        SYSTEM_USER,
-        True,
-    )
-    assert set(parsed(start_map)) <= await _field_keys(seeded)
-    assert all(path.startswith("$.") for path in parsed(start_map).values())
+    start = "salesforce.opportunity.secure_voc"
+    assert [(r[0], r[1], r[2], parsed(r[3])) for r in found] == [
+        ("command_center.contact.decided", 1, "record_decision", DECISION_PARAMS),
+        (start, 1, "create_tenant", {}),
+        (start, 2, "create_onboarding", {}),
+        (start, 3, "record_values", {"source": "sales"}),
+        (start, 4, "add_external_ref", {}),
+        (start, 5, "create_user", {"is_primary": True}),
+    ]
+    assert {(r[4], r[5], r[6], r[7]) for r in found} == {
+        (True, "approved", DEV_APPROVER, SYSTEM_USER)
+    }
+
+
+async def test_every_configured_prerequisite_action_is_one_the_worker_can_run(
+    seeded: AsyncEngine,
+) -> None:
+    from app.runtime.prerequisites import ACTIONS
+
+    kinds = {
+        r[0] for r in await rows(seeded, "SELECT action_type FROM config.event_prerequisite_action")
+    }
+    assert kinds <= {k.value for k in ACTIONS}, "a row the worker would refuse"
 
 
 async def test_the_calendar_is_weekdays_with_holidays_and_every_queue_uses_it(
@@ -891,8 +905,10 @@ async def test_publishing_builds_the_snapshot_and_makes_the_version_current(
         finally:
             await trans.rollback()
     assert snap["workflow_key"] == "provider_solutions" and snap["version_no"] == 1
-    assert [s["code"] for s in snap["steps"]] == STEP_CODES
-    assert len(snap["facts"]) == 84 and len(snap["rule_versions"]) == 34
+    codes = [s["code"] for s in snap["steps"]]
+    assert codes[:3] == ["S01", "S21", "S02"], "S21 is shown second"
+    assert sorted(codes) == STEP_CODES
+    assert len(snap["facts"]) == 85 and len(snap["rule_versions"]) == 34
     assert {t["clock"] for t in snap["sla_targets"]} == {"credit_time", "onboarding_time"}
     s13 = next(s for s in snap["steps"] if s["code"] == "S13")
     assert [d["label"] for d in s13["dependencies"] if d["expiry"]] == [
@@ -912,3 +928,64 @@ async def test_publishing_builds_the_snapshot_and_makes_the_version_current(
         seeded, "SELECT status, definition_snapshot IS NULL FROM config.workflow_version"
     )
     assert after == [("draft", True)], "the transaction was rolled back"
+
+
+# ---------------------------------------------------------------- S21 Contact approval
+async def test_contact_approval_is_a_separate_step_shown_second(seeded: AsyncEngine) -> None:
+    found = await rows(
+        seeded,
+        "SELECT s.code, s.step_key, s.scope, s.who, s.done_when, s.position, s.group_label "
+        "FROM config.workflow_step s ORDER BY s.position",
+    )
+    assert [r[0] for r in found][:3] == ["S01", "S21", "S02"], "second, after S01"
+    code, key, scope, who, done, position, group = found[1]
+    assert (code, key, scope, list(who), position, group) == (
+        "S21",
+        "contact_approval",
+        "onboarding",
+        ["sales_ops"],
+        2,
+        "Start and intake",
+    )
+    assert parsed(done) == {"fact": "contact_approved"}
+
+
+async def test_contact_approval_starts_on_the_recorded_contact_and_creates_a_sales_ops_task(
+    seeded: AsyncEngine,
+) -> None:
+    deps = [d for d in await _dependencies(seeded) if d[0] == "S21"]
+    assert deps == [
+        ("S21", "The primary contact is recorded", {"fact": "primary_contact_email_known"}, True)
+    ]
+    action = await rows(
+        seeded,
+        "SELECT a.fires_when, a.action_type, q.queue_key FROM config.workflow_step_action a "
+        "JOIN config.workflow_step s ON s.uid = a.workflow_step_uid "
+        "JOIN config.queue q ON q.uid = a.queue_uid WHERE s.code = 'S21'",
+    )
+    assert [tuple(a) for a in action] == [("on_start", "create_task", "sales_ops")]
+
+
+async def test_the_invitation_waits_for_the_contact_to_be_approved(seeded: AsyncEngine) -> None:
+    deps = {
+        label: (cond, material)
+        for c, label, cond, material in await _dependencies(seeded)
+        if c == "S05"
+    }
+    assert deps["The primary contact is approved"] == ({"fact": "contact_approved"}, False)
+    assert "Primary contact email known" in deps and len(deps) == 3, "launch, email, approval"
+
+
+async def test_the_approval_is_a_decision_of_a_person_recorded_from_an_event(
+    seeded: AsyncEngine,
+) -> None:
+    fact = next(f for f in await _facts(seeded) if f[0] == "contact_approved")
+    assert fact[1] == "onboarding" and fact[2] == {
+        "decision_is": {"kind": "contact_approval", "outcomes": ["approved"]}
+    }
+    event = await rows(
+        seeded,
+        "SELECT source_system, statuses FROM config.event_definition "
+        "WHERE event_type = 'command_center.contact.decided'",
+    )
+    assert [(e[0], list(e[1])) for e in event] == [("command_center", ["approved", "rejected"])]

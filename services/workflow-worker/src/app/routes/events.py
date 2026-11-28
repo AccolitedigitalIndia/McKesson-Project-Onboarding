@@ -46,4 +46,5 @@ async def post_event(
         status="duplicate" if accepted.duplicate else "accepted",
         onboarding_case_uid=accepted.onboarding_case_uid,
         started=accepted.started,
+        tenant_uid=accepted.tenant_uid,
     )

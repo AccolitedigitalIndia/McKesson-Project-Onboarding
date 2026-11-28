@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import uuid
 from collections.abc import Iterator
 from decimal import Decimal
@@ -14,7 +15,8 @@ from pydantic import ValidationError
 from app.config import Settings, get_settings
 from app.main import create_app
 from app.repository.intake import coerce
-from app.schemas import EventIn, Subject
+from app.schemas import Contact, EventIn, Subject, TenantIn
+from app.tenant_code import tenant_code_for
 
 TOKEN = "t" * 24
 CASE = str(uuid.uuid4())
@@ -44,12 +46,18 @@ def test_a_full_start_event_is_accepted() -> None:
             occurred_at="2026-11-28T09:30:00Z",
             subject={"opportunity_id": "006-4411"},
             customer_type="independent_pharmacy",
+            tenant={"name": "Patel Ophthalmology"},
+            contact={"email": "dr.patel@example.invalid", "first_name": "Amit"},
+            actor="s.shah",
             values={"specialty": "ophthalmology", "location_count": 3},
             data={"anything": {"the": "source sent"}},
         )
     )
     assert event.subject.kind == "opportunity" and event.subject.system == "opportunity"
     assert event.occurred_at is not None and event.occurred_at.year == 2026
+    assert event.tenant == TenantIn(name="Patel Ophthalmology")
+    assert event.contact == Contact(email="dr.patel@example.invalid", first_name="Amit")
+    assert event.actor == "s.shah"
 
 
 def test_a_subject_names_exactly_one_onboarding() -> None:
@@ -78,6 +86,13 @@ def test_a_subject_names_exactly_one_onboarding() -> None:
         envelope(customer_type="Space Agency"),
         envelope(values={"Bad Key": 1}),
         envelope(values=[1]),
+        envelope(tenant={}),
+        envelope(tenant={"name": ""}),
+        envelope(tenant={"name": "x", "extra": 1}),
+        envelope(contact={}),
+        envelope(contact={"email": "not an address"}),
+        envelope(contact={"email": "a@b.invalid", "phone": "1"}),
+        envelope(actor=""),
         envelope(occurred_at="yesterday"),
         envelope(extra=1),
         {"event_type": "portal.customer.signed_in", "subject": {"onboarding_id": CASE}},
@@ -195,7 +210,43 @@ def test_the_input_format_is_published_in_the_openapi_document(client: TestClien
         "subject",
         "status",
         "customer_type",
+        "tenant",
+        "contact",
+        "actor",
         "values",
         "data",
     }
     assert set(schemas["EventIn"]["required"]) == {"event_type", "dedupe_key", "subject"}
+
+
+# ---------------------------------------------------------------- the code of a customer tenant
+VALID_CODE = re.compile(r"^[A-Z][A-Z0-9_]{1,24}$")
+
+
+@pytest.mark.parametrize(
+    "opportunity",
+    [
+        "006-4411",
+        "006_4411",
+        "x",
+        "!!!",
+        "a" * 200,
+        "  spaced out  ",
+        "ünïcode-ID",
+        "006-4411-" * 20,
+    ],
+)
+def test_a_tenant_code_always_fits_what_the_database_accepts(opportunity: str) -> None:
+    assert VALID_CODE.fullmatch(tenant_code_for(opportunity))
+
+
+def test_the_same_opportunity_gives_the_same_code_and_two_opportunities_two_codes() -> None:
+    assert tenant_code_for("006-4411") == tenant_code_for("006-4411")
+    assert tenant_code_for("006-4411") != tenant_code_for("006-4412")
+    assert tenant_code_for("006-4411") != tenant_code_for("006_4411"), "punctuation is not a clash"
+    assert tenant_code_for("a" * 200) != tenant_code_for("a" * 201)
+
+
+def test_a_tenant_code_starts_with_the_readable_part_of_the_opportunity() -> None:
+    assert tenant_code_for("006-4411").startswith("OPP_006_4411_")
+    assert len(tenant_code_for("006-4411-" * 20)) == 25

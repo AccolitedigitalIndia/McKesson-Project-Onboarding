@@ -234,7 +234,7 @@ CREATE TABLE config.event_definition (
 )
 """,
     r"""
-CREATE TABLE config.event_trigger (
+CREATE TABLE config.event_prerequisite_action (
   uid                            uuid NOT NULL DEFAULT gen_random_uuid(),
   created_at                     timestamptz NOT NULL DEFAULT now(),
   updated_at                     timestamptz NOT NULL DEFAULT now(),
@@ -242,24 +242,26 @@ CREATE TABLE config.event_trigger (
   updated_by                     uuid NOT NULL,
   retention_days                 integer,
   event_definition_uid           uuid NOT NULL,
-  filter                         jsonb,
-  case_key_path                  text NOT NULL,
-  customer_type_path             text NOT NULL,
-  start_input_map                jsonb NOT NULL,
+  position                       integer NOT NULL DEFAULT 1,
+  action_type                    text NOT NULL,
+  params                         jsonb NOT NULL DEFAULT '{}',
   enabled                        boolean NOT NULL DEFAULT true,
   status                         text NOT NULL DEFAULT 'draft',
   approved_by                    uuid,
   approved_at                    timestamptz,
-  CONSTRAINT event_trigger_pk PRIMARY KEY (uid),
-  CONSTRAINT event_trigger_created_by_fk FOREIGN KEY (created_by) REFERENCES onboard."user" (uid),
-  CONSTRAINT event_trigger_updated_by_fk FOREIGN KEY (updated_by) REFERENCES onboard."user" (uid),
-  CONSTRAINT event_trigger_event_definition_uid_uk UNIQUE (event_definition_uid),
-  CONSTRAINT event_trigger_event_definition_uid_fk FOREIGN KEY (event_definition_uid) REFERENCES config.event_definition (uid),
-  CONSTRAINT event_trigger_approved_by_fk FOREIGN KEY (approved_by) REFERENCES onboard."user" (uid),
-  CONSTRAINT event_trigger_status_ck CHECK (status IN ('draft', 'in_review', 'approved', 'published', 'retired')),
-  CONSTRAINT event_trigger_approved_by_ck CHECK (approved_by IS NULL OR approved_by <> created_by),
-  CONSTRAINT event_trigger_status_ck2 CHECK (status NOT IN ('approved', 'published') OR (approved_by IS NOT NULL AND approved_at IS NOT NULL)),
-  CONSTRAINT event_trigger_retention_days_ck CHECK (retention_days IS NULL OR retention_days > 0)
+  CONSTRAINT event_prerequisite_action_pk PRIMARY KEY (uid),
+  CONSTRAINT event_prerequisite_action_created_by_fk FOREIGN KEY (created_by) REFERENCES onboard."user" (uid),
+  CONSTRAINT event_prerequisite_action_updated_by_fk FOREIGN KEY (updated_by) REFERENCES onboard."user" (uid),
+  CONSTRAINT event_prerequisite_action_event_definition_uid_fk FOREIGN KEY (event_definition_uid) REFERENCES config.event_definition (uid),
+  CONSTRAINT event_prerequisite_action_approved_by_fk FOREIGN KEY (approved_by) REFERENCES onboard."user" (uid),
+  CONSTRAINT event_prerequisite_action_event_position_uk UNIQUE (event_definition_uid, position),
+  CONSTRAINT event_prerequisite_action_position_ck CHECK (position >= 1),
+  CONSTRAINT event_prerequisite_action_action_type_ck CHECK (action_type IN ('create_tenant', 'create_onboarding', 'create_user', 'create_account', 'record_values', 'record_decision', 'record_document', 'add_external_ref')),
+  CONSTRAINT event_prerequisite_action_params_ck CHECK (jsonb_typeof(params) = 'object'),
+  CONSTRAINT event_prerequisite_action_status_ck CHECK (status IN ('draft', 'in_review', 'approved', 'published', 'retired')),
+  CONSTRAINT event_prerequisite_action_approved_by_ck CHECK (approved_by IS NULL OR approved_by <> created_by),
+  CONSTRAINT event_prerequisite_action_status_ck2 CHECK (status NOT IN ('approved', 'published') OR (approved_by IS NOT NULL AND approved_at IS NOT NULL)),
+  CONSTRAINT event_prerequisite_action_retention_days_ck CHECK (retention_days IS NULL OR retention_days > 0)
 )
 """,
     r"""
@@ -944,6 +946,7 @@ CREATE TABLE runtime.onboarding_case (
   created_by                     uuid NOT NULL,
   updated_by                     uuid NOT NULL,
   retention_days                 integer,
+  tenant_uid                     uuid NOT NULL,
   opportunity_id                 text NOT NULL,
   customer_type_uid              uuid NOT NULL,
   status                         text NOT NULL DEFAULT 'active',
@@ -961,7 +964,9 @@ CREATE TABLE runtime.onboarding_case (
   CONSTRAINT onboarding_case_workflow_version_uid_fk FOREIGN KEY (workflow_version_uid) REFERENCES config.workflow_version (uid),
   CONSTRAINT onboarding_case_status_ck CHECK (status IN ('active', 'on_hold', 'postponed', 'cancelled', 'complete')),
   CONSTRAINT onboarding_case_uid_workflow_version_uk UNIQUE (uid, workflow_version_uid),
-  CONSTRAINT onboarding_case_retention_days_ck CHECK (retention_days IS NULL OR retention_days > 0)
+  CONSTRAINT onboarding_case_retention_days_ck CHECK (retention_days IS NULL OR retention_days > 0),
+  CONSTRAINT onboarding_case_tenant_uid_fk FOREIGN KEY (tenant_uid) REFERENCES onboard.tenant (uid),
+  CONSTRAINT onboarding_case_uid_tenant_uid_uk UNIQUE (uid, tenant_uid)
 )
 """,
     r"""
@@ -972,6 +977,7 @@ CREATE TABLE runtime.onboarding_case_account (
   created_by                     uuid NOT NULL,
   updated_by                     uuid NOT NULL,
   retention_days                 integer,
+  tenant_uid                     uuid NOT NULL,
   onboarding_case_uid            uuid NOT NULL,
   account_key                    text NOT NULL,
   name                           text NOT NULL,
@@ -986,7 +992,9 @@ CREATE TABLE runtime.onboarding_case_account (
   CONSTRAINT onboarding_case_account_parent_account_uid_ck CHECK (parent_account_uid <> uid),
   CONSTRAINT onboarding_case_account_onboarding_case_parent_account_fk FOREIGN KEY (onboarding_case_uid, parent_account_uid) REFERENCES runtime.onboarding_case_account (onboarding_case_uid, uid),
   CONSTRAINT onboarding_case_account_account_key_ck CHECK (account_key ~ '^[a-z0-9_]+$'),
-  CONSTRAINT onboarding_case_account_retention_days_ck CHECK (retention_days IS NULL OR retention_days > 0)
+  CONSTRAINT onboarding_case_account_retention_days_ck CHECK (retention_days IS NULL OR retention_days > 0),
+  CONSTRAINT onboarding_case_account_tenant_uid_fk FOREIGN KEY (tenant_uid) REFERENCES onboard.tenant (uid),
+  CONSTRAINT onboarding_case_account_case_tenant_fk FOREIGN KEY (onboarding_case_uid, tenant_uid) REFERENCES runtime.onboarding_case (uid, tenant_uid)
 )
 """,
     r"""
@@ -997,6 +1005,7 @@ CREATE TABLE runtime.external_ref (
   created_by                     uuid NOT NULL,
   updated_by                     uuid NOT NULL,
   retention_days                 integer,
+  tenant_uid                     uuid NOT NULL,
   onboarding_case_uid            uuid NOT NULL,
   onboarding_case_account_uid    uuid,
   system                         text NOT NULL,
@@ -1007,7 +1016,9 @@ CREATE TABLE runtime.external_ref (
   CONSTRAINT external_ref_onboarding_case_uid_fk FOREIGN KEY (onboarding_case_uid) REFERENCES runtime.onboarding_case (uid),
   CONSTRAINT external_ref_onboarding_case_account_uid_fk FOREIGN KEY (onboarding_case_account_uid) REFERENCES runtime.onboarding_case_account (uid),
   CONSTRAINT external_ref_system_external_id_uk UNIQUE (system, external_id),
-  CONSTRAINT external_ref_retention_days_ck CHECK (retention_days IS NULL OR retention_days > 0)
+  CONSTRAINT external_ref_retention_days_ck CHECK (retention_days IS NULL OR retention_days > 0),
+  CONSTRAINT external_ref_tenant_uid_fk FOREIGN KEY (tenant_uid) REFERENCES onboard.tenant (uid),
+  CONSTRAINT external_ref_case_tenant_fk FOREIGN KEY (onboarding_case_uid, tenant_uid) REFERENCES runtime.onboarding_case (uid, tenant_uid)
 )
 """,
     r"""
@@ -1018,6 +1029,7 @@ CREATE TABLE runtime.onboarding_case_document (
   created_by                     uuid NOT NULL,
   updated_by                     uuid NOT NULL,
   retention_days                 integer,
+  tenant_uid                     uuid NOT NULL,
   onboarding_case_uid            uuid NOT NULL,
   onboarding_case_account_uid    uuid,
   document_type_uid              uuid NOT NULL,
@@ -1045,7 +1057,9 @@ CREATE TABLE runtime.onboarding_case_document (
   CONSTRAINT onboarding_case_document_scan_status_ck CHECK (scan_status IN ('pending', 'clean', 'infected')),
   CONSTRAINT onboarding_case_document_validation_status_ck CHECK (validation_status IN ('pending', 'passed', 'discrepancy', 'resolved')),
   CONSTRAINT onboarding_case_document_document_key_ck CHECK (document_key ~ '^[a-z0-9_]+$'),
-  CONSTRAINT onboarding_case_document_retention_days_ck CHECK (retention_days IS NULL OR retention_days > 0)
+  CONSTRAINT onboarding_case_document_retention_days_ck CHECK (retention_days IS NULL OR retention_days > 0),
+  CONSTRAINT onboarding_case_document_tenant_uid_fk FOREIGN KEY (tenant_uid) REFERENCES onboard.tenant (uid),
+  CONSTRAINT onboarding_case_document_case_tenant_fk FOREIGN KEY (onboarding_case_uid, tenant_uid) REFERENCES runtime.onboarding_case (uid, tenant_uid)
 )
 """,
     r"""
@@ -1056,6 +1070,7 @@ CREATE TABLE runtime.onboarding_case_decision (
   created_by                     uuid NOT NULL,
   updated_by                     uuid NOT NULL,
   retention_days                 integer,
+  tenant_uid                     uuid NOT NULL,
   onboarding_case_uid            uuid NOT NULL,
   onboarding_case_account_uid    uuid,
   kind                           text NOT NULL,
@@ -1070,7 +1085,9 @@ CREATE TABLE runtime.onboarding_case_decision (
   CONSTRAINT onboarding_case_decision_updated_by_fk FOREIGN KEY (updated_by) REFERENCES onboard."user" (uid),
   CONSTRAINT onboarding_case_decision_onboarding_case_uid_fk FOREIGN KEY (onboarding_case_uid) REFERENCES runtime.onboarding_case (uid),
   CONSTRAINT onboarding_case_decision_onboarding_case_account_uid_fk FOREIGN KEY (onboarding_case_account_uid) REFERENCES runtime.onboarding_case_account (uid),
-  CONSTRAINT onboarding_case_decision_retention_days_ck CHECK (retention_days IS NULL OR retention_days > 0)
+  CONSTRAINT onboarding_case_decision_retention_days_ck CHECK (retention_days IS NULL OR retention_days > 0),
+  CONSTRAINT onboarding_case_decision_tenant_uid_fk FOREIGN KEY (tenant_uid) REFERENCES onboard.tenant (uid),
+  CONSTRAINT onboarding_case_decision_case_tenant_fk FOREIGN KEY (onboarding_case_uid, tenant_uid) REFERENCES runtime.onboarding_case (uid, tenant_uid)
 )
 """,
     r"""
@@ -1081,6 +1098,7 @@ CREATE TABLE runtime.workflow_step_instance (
   created_by                     uuid NOT NULL,
   updated_by                     uuid NOT NULL,
   retention_days                 integer,
+  tenant_uid                     uuid NOT NULL,
   onboarding_case_uid            uuid NOT NULL,
   workflow_version_uid           uuid NOT NULL,
   workflow_step_uid              uuid NOT NULL,
@@ -1108,7 +1126,10 @@ CREATE TABLE runtime.workflow_step_instance (
   CONSTRAINT workflow_step_instance_onboarding_case_workflow_version_fk FOREIGN KEY (onboarding_case_uid, workflow_version_uid) REFERENCES runtime.onboarding_case (uid, workflow_version_uid),
   CONSTRAINT workflow_step_instance_scope_ck2 CHECK ((scope = 'onboarding' AND onboarding_case_account_uid IS NULL AND scope_data_field_uid IS NULL AND scope_document_key IS NULL) OR (scope = 'account' AND onboarding_case_account_uid IS NOT NULL AND scope_data_field_uid IS NULL AND scope_document_key IS NULL) OR (scope = 'value' AND scope_data_field_uid IS NOT NULL AND scope_document_key IS NULL) OR (scope IN ('document', 'form') AND scope_document_key IS NOT NULL AND scope_data_field_uid IS NULL)),
   CONSTRAINT workflow_step_instance_scope_document_key_ck CHECK (scope_document_key ~ '^[a-z0-9_]+$'),
-  CONSTRAINT workflow_step_instance_retention_days_ck CHECK (retention_days IS NULL OR retention_days > 0)
+  CONSTRAINT workflow_step_instance_retention_days_ck CHECK (retention_days IS NULL OR retention_days > 0),
+  CONSTRAINT workflow_step_instance_tenant_uid_fk FOREIGN KEY (tenant_uid) REFERENCES onboard.tenant (uid),
+  CONSTRAINT workflow_step_instance_case_tenant_fk FOREIGN KEY (onboarding_case_uid, tenant_uid) REFERENCES runtime.onboarding_case (uid, tenant_uid),
+  CONSTRAINT workflow_step_instance_uid_tenant_uid_uk UNIQUE (uid, tenant_uid)
 )
 """,
     r"""
@@ -1119,6 +1140,7 @@ CREATE TABLE runtime.event_inbox (
   created_by                     uuid NOT NULL,
   updated_by                     uuid NOT NULL,
   retention_days                 integer,
+  tenant_uid                     uuid,
   dedupe_key                     text NOT NULL,
   event_type                     text NOT NULL,
   event_definition_uid           uuid,
@@ -1139,7 +1161,10 @@ CREATE TABLE runtime.event_inbox (
   CONSTRAINT event_inbox_event_definition_uid_fk FOREIGN KEY (event_definition_uid) REFERENCES config.event_definition (uid),
   CONSTRAINT event_inbox_onboarding_case_uid_fk FOREIGN KEY (onboarding_case_uid) REFERENCES runtime.onboarding_case (uid),
   CONSTRAINT event_inbox_status_ck CHECK (status IN ('new', 'processed', 'ignored', 'failed')),
-  CONSTRAINT event_inbox_retention_days_ck CHECK (retention_days IS NULL OR retention_days > 0)
+  CONSTRAINT event_inbox_retention_days_ck CHECK (retention_days IS NULL OR retention_days > 0),
+  CONSTRAINT event_inbox_tenant_uid_fk FOREIGN KEY (tenant_uid) REFERENCES onboard.tenant (uid),
+  CONSTRAINT event_inbox_case_tenant_fk FOREIGN KEY (onboarding_case_uid, tenant_uid) REFERENCES runtime.onboarding_case (uid, tenant_uid),
+  CONSTRAINT event_inbox_case_tenant_ck CHECK ((onboarding_case_uid IS NULL) = (tenant_uid IS NULL))
 )
 """,
     r"""
@@ -1150,6 +1175,7 @@ CREATE TABLE runtime.outbox_action (
   created_by                     uuid NOT NULL,
   updated_by                     uuid NOT NULL,
   retention_days                 integer,
+  tenant_uid                     uuid NOT NULL,
   onboarding_case_uid            uuid NOT NULL,
   workflow_step_instance_uid     uuid,
   action_type                    text NOT NULL,
@@ -1181,7 +1207,9 @@ CREATE TABLE runtime.outbox_action (
   CONSTRAINT outbox_action_action_type_ck2 CHECK (action_type <> 'call_adapter' OR adapter_operation_uid IS NOT NULL),
   CONSTRAINT outbox_action_action_type_ck3 CHECK (action_type <> 'create_task' OR queue_uid IS NOT NULL),
   CONSTRAINT outbox_action_action_type_ck4 CHECK (action_type <> 'send_notice' OR notification_template_uid IS NOT NULL),
-  CONSTRAINT outbox_action_retention_days_ck CHECK (retention_days IS NULL OR retention_days > 0)
+  CONSTRAINT outbox_action_retention_days_ck CHECK (retention_days IS NULL OR retention_days > 0),
+  CONSTRAINT outbox_action_tenant_uid_fk FOREIGN KEY (tenant_uid) REFERENCES onboard.tenant (uid),
+  CONSTRAINT outbox_action_case_tenant_fk FOREIGN KEY (onboarding_case_uid, tenant_uid) REFERENCES runtime.onboarding_case (uid, tenant_uid)
 )
 """,
     r"""
@@ -1190,6 +1218,7 @@ CREATE TABLE runtime.sla_clock_event (
   created_at                     timestamptz NOT NULL DEFAULT now(),
   created_by                     uuid NOT NULL,
   retention_days                 integer,
+  tenant_uid                     uuid NOT NULL,
   onboarding_case_uid            uuid NOT NULL,
   sla_milestone_uid              uuid NOT NULL,
   workflow_step_instance_uid     uuid,
@@ -1203,7 +1232,9 @@ CREATE TABLE runtime.sla_clock_event (
   CONSTRAINT sla_clock_event_workflow_step_instance_uid_fk FOREIGN KEY (workflow_step_instance_uid) REFERENCES runtime.workflow_step_instance (uid),
   CONSTRAINT sla_clock_event_idempotency_key_uk UNIQUE (idempotency_key),
   CONSTRAINT sla_clock_event_effect_ck CHECK (effect IN ('start', 'pause', 'stop')),
-  CONSTRAINT sla_clock_event_retention_days_ck CHECK (retention_days IS NULL OR retention_days > 0)
+  CONSTRAINT sla_clock_event_retention_days_ck CHECK (retention_days IS NULL OR retention_days > 0),
+  CONSTRAINT sla_clock_event_tenant_uid_fk FOREIGN KEY (tenant_uid) REFERENCES onboard.tenant (uid),
+  CONSTRAINT sla_clock_event_case_tenant_fk FOREIGN KEY (onboarding_case_uid, tenant_uid) REFERENCES runtime.onboarding_case (uid, tenant_uid)
 )
 """,
     r"""
@@ -1212,6 +1243,7 @@ CREATE TABLE runtime.evaluation_log (
   created_at                     timestamptz NOT NULL DEFAULT now(),
   created_by                     uuid NOT NULL,
   retention_days                 integer,
+  tenant_uid                     uuid NOT NULL,
   onboarding_case_uid            uuid NOT NULL,
   event_inbox_uid                uuid,
   trigger_kind                   text NOT NULL,
@@ -1228,7 +1260,9 @@ CREATE TABLE runtime.evaluation_log (
   CONSTRAINT evaluation_log_event_inbox_uid_fk FOREIGN KEY (event_inbox_uid) REFERENCES runtime.event_inbox (uid),
   CONSTRAINT evaluation_log_workflow_version_uid_fk FOREIGN KEY (workflow_version_uid) REFERENCES config.workflow_version (uid),
   CONSTRAINT evaluation_log_trigger_kind_ck CHECK (trigger_kind IN ('event', 'timer', 'sweep')),
-  CONSTRAINT evaluation_log_retention_days_ck CHECK (retention_days IS NULL OR retention_days > 0)
+  CONSTRAINT evaluation_log_retention_days_ck CHECK (retention_days IS NULL OR retention_days > 0),
+  CONSTRAINT evaluation_log_tenant_uid_fk FOREIGN KEY (tenant_uid) REFERENCES onboard.tenant (uid),
+  CONSTRAINT evaluation_log_case_tenant_fk FOREIGN KEY (onboarding_case_uid, tenant_uid) REFERENCES runtime.onboarding_case (uid, tenant_uid)
 )
 """,
     r"""
@@ -1239,6 +1273,7 @@ CREATE TABLE runtime.exception_instance (
   created_by                     uuid NOT NULL,
   updated_by                     uuid NOT NULL,
   retention_days                 integer,
+  tenant_uid                     uuid NOT NULL,
   onboarding_case_uid            uuid NOT NULL,
   workflow_step_instance_uid     uuid,
   exception_type_uid             uuid NOT NULL,
@@ -1259,7 +1294,9 @@ CREATE TABLE runtime.exception_instance (
   CONSTRAINT exception_instance_severity_ck CHECK (severity IN ('low', 'medium', 'high')),
   CONSTRAINT exception_instance_status_ck CHECK (status IN ('open', 'resolved')),
   CONSTRAINT exception_instance_status_ck2 CHECK ((status = 'resolved') = (resolved_at IS NOT NULL)),
-  CONSTRAINT exception_instance_retention_days_ck CHECK (retention_days IS NULL OR retention_days > 0)
+  CONSTRAINT exception_instance_retention_days_ck CHECK (retention_days IS NULL OR retention_days > 0),
+  CONSTRAINT exception_instance_tenant_uid_fk FOREIGN KEY (tenant_uid) REFERENCES onboard.tenant (uid),
+  CONSTRAINT exception_instance_case_tenant_fk FOREIGN KEY (onboarding_case_uid, tenant_uid) REFERENCES runtime.onboarding_case (uid, tenant_uid)
 )
 """,
     r"""
@@ -1268,6 +1305,7 @@ CREATE TABLE runtime.onboarding_status_history (
   created_at                     timestamptz NOT NULL DEFAULT now(),
   created_by                     uuid NOT NULL,
   retention_days                 integer,
+  tenant_uid                     uuid NOT NULL,
   onboarding_case_uid            uuid NOT NULL,
   from_status                    text,
   to_status                      text NOT NULL,
@@ -1281,7 +1319,9 @@ CREATE TABLE runtime.onboarding_status_history (
   CONSTRAINT onboarding_status_history_reason_code_uid_fk FOREIGN KEY (reason_code_uid) REFERENCES config.reason_code (uid),
   CONSTRAINT onboarding_status_history_from_status_ck CHECK (from_status IN ('active', 'on_hold', 'postponed', 'cancelled', 'complete')),
   CONSTRAINT onboarding_status_history_to_status_ck CHECK (to_status IN ('active', 'on_hold', 'postponed', 'cancelled', 'complete')),
-  CONSTRAINT onboarding_status_history_retention_days_ck CHECK (retention_days IS NULL OR retention_days > 0)
+  CONSTRAINT onboarding_status_history_retention_days_ck CHECK (retention_days IS NULL OR retention_days > 0),
+  CONSTRAINT onboarding_status_history_tenant_uid_fk FOREIGN KEY (tenant_uid) REFERENCES onboard.tenant (uid),
+  CONSTRAINT onboarding_status_history_case_tenant_fk FOREIGN KEY (onboarding_case_uid, tenant_uid) REFERENCES runtime.onboarding_case (uid, tenant_uid)
 )
 """,
     r"""
@@ -1292,6 +1332,7 @@ CREATE TABLE runtime.onboarding_case_value (
   created_by                     uuid NOT NULL,
   updated_by                     uuid NOT NULL,
   retention_days                 integer,
+  tenant_uid                     uuid NOT NULL,
   onboarding_case_uid            uuid NOT NULL,
   onboarding_case_account_uid    uuid,
   data_field_uid                 uuid NOT NULL,
@@ -1322,7 +1363,9 @@ CREATE TABLE runtime.onboarding_case_value (
   CONSTRAINT onboarding_case_value_validation_status_ck CHECK (validation_status IN ('pending', 'passed', 'discrepancy', 'resolved')),
   CONSTRAINT onboarding_case_value_value_text_ck CHECK (num_nonnulls(value_text, value_numeric, value_date, value_boolean, value_json) = 1),
   CONSTRAINT onboarding_case_value_confidence_ck CHECK (confidence IS NULL OR confidence BETWEEN 0 AND 1),
-  CONSTRAINT onboarding_case_value_retention_days_ck CHECK (retention_days IS NULL OR retention_days > 0)
+  CONSTRAINT onboarding_case_value_retention_days_ck CHECK (retention_days IS NULL OR retention_days > 0),
+  CONSTRAINT onboarding_case_value_tenant_uid_fk FOREIGN KEY (tenant_uid) REFERENCES onboard.tenant (uid),
+  CONSTRAINT onboarding_case_value_case_tenant_fk FOREIGN KEY (onboarding_case_uid, tenant_uid) REFERENCES runtime.onboarding_case (uid, tenant_uid)
 )
 """,
     r"""
@@ -1333,6 +1376,7 @@ CREATE TABLE runtime.workflow_step_input_record (
   created_by                     uuid NOT NULL,
   updated_by                     uuid NOT NULL,
   retention_days                 integer,
+  tenant_uid                     uuid NOT NULL,
   workflow_step_instance_uid     uuid NOT NULL,
   run_no                         integer NOT NULL DEFAULT 1,
   input_kind                     text NOT NULL,
@@ -1352,7 +1396,9 @@ CREATE TABLE runtime.workflow_step_input_record (
   CONSTRAINT workflow_step_input_record_input_kind_ck2 CHECK ((input_kind = 'value') = (onboarding_case_value_uid IS NOT NULL)),
   CONSTRAINT workflow_step_input_record_input_kind_ck3 CHECK ((input_kind = 'document') = (onboarding_case_document_uid IS NOT NULL)),
   CONSTRAINT workflow_step_input_record_input_kind_ck4 CHECK ((input_kind = 'decision') = (onboarding_case_decision_uid IS NOT NULL)),
-  CONSTRAINT workflow_step_input_record_retention_days_ck CHECK (retention_days IS NULL OR retention_days > 0)
+  CONSTRAINT workflow_step_input_record_retention_days_ck CHECK (retention_days IS NULL OR retention_days > 0),
+  CONSTRAINT workflow_step_input_record_tenant_uid_fk FOREIGN KEY (tenant_uid) REFERENCES onboard.tenant (uid),
+  CONSTRAINT workflow_step_input_record_instance_tenant_fk FOREIGN KEY (workflow_step_instance_uid, tenant_uid) REFERENCES runtime.workflow_step_instance (uid, tenant_uid)
 )
 """,
     r"""
@@ -1363,6 +1409,7 @@ CREATE TABLE runtime.change_request (
   created_by                     uuid NOT NULL,
   updated_by                     uuid NOT NULL,
   retention_days                 integer,
+  tenant_uid                     uuid NOT NULL,
   onboarding_case_uid            uuid NOT NULL,
   workflow_step_instance_uid     uuid NOT NULL,
   dependency_uid                 uuid,
@@ -1406,7 +1453,9 @@ CREATE TABLE runtime.change_request (
   CONSTRAINT change_request_old_value_uid_ck2 CHECK (old_value_uid IS NULL OR input_kind = 'value'),
   CONSTRAINT change_request_old_document_uid_ck CHECK (old_document_uid IS NULL OR input_kind = 'document'),
   CONSTRAINT change_request_old_decision_uid_ck CHECK (old_decision_uid IS NULL OR input_kind = 'decision'),
-  CONSTRAINT change_request_retention_days_ck CHECK (retention_days IS NULL OR retention_days > 0)
+  CONSTRAINT change_request_retention_days_ck CHECK (retention_days IS NULL OR retention_days > 0),
+  CONSTRAINT change_request_tenant_uid_fk FOREIGN KEY (tenant_uid) REFERENCES onboard.tenant (uid),
+  CONSTRAINT change_request_case_tenant_fk FOREIGN KEY (onboarding_case_uid, tenant_uid) REFERENCES runtime.onboarding_case (uid, tenant_uid)
 )
 """,
     r"""
@@ -1471,6 +1520,51 @@ CREATE UNIQUE INDEX onboarding_case_value_current ON runtime.onboarding_case_val
 """,
     r"""
 CREATE INDEX onboarding_case_value_field ON runtime.onboarding_case_value (data_field_uid)
+""",
+    r"""
+CREATE INDEX onboarding_case_tenant ON runtime.onboarding_case (tenant_uid)
+""",
+    r"""
+CREATE INDEX onboarding_case_account_tenant ON runtime.onboarding_case_account (tenant_uid)
+""",
+    r"""
+CREATE INDEX external_ref_tenant ON runtime.external_ref (tenant_uid)
+""",
+    r"""
+CREATE INDEX onboarding_case_document_tenant ON runtime.onboarding_case_document (tenant_uid)
+""",
+    r"""
+CREATE INDEX onboarding_case_decision_tenant ON runtime.onboarding_case_decision (tenant_uid)
+""",
+    r"""
+CREATE INDEX workflow_step_instance_tenant ON runtime.workflow_step_instance (tenant_uid)
+""",
+    r"""
+CREATE INDEX event_inbox_tenant ON runtime.event_inbox (tenant_uid)
+""",
+    r"""
+CREATE INDEX outbox_action_tenant ON runtime.outbox_action (tenant_uid)
+""",
+    r"""
+CREATE INDEX sla_clock_event_tenant ON runtime.sla_clock_event (tenant_uid)
+""",
+    r"""
+CREATE INDEX evaluation_log_tenant ON runtime.evaluation_log (tenant_uid)
+""",
+    r"""
+CREATE INDEX exception_instance_tenant ON runtime.exception_instance (tenant_uid)
+""",
+    r"""
+CREATE INDEX onboarding_status_history_tenant ON runtime.onboarding_status_history (tenant_uid)
+""",
+    r"""
+CREATE INDEX onboarding_case_value_tenant ON runtime.onboarding_case_value (tenant_uid)
+""",
+    r"""
+CREATE INDEX workflow_step_input_record_tenant ON runtime.workflow_step_input_record (tenant_uid)
+""",
+    r"""
+CREATE INDEX change_request_tenant ON runtime.change_request (tenant_uid)
 """,
     r"""
 CREATE INDEX workflow_step_input_record_instance ON runtime.workflow_step_input_record (workflow_step_instance_uid)
@@ -1630,7 +1724,7 @@ CREATE TRIGGER workflow_step_clock_event_set_updated_at BEFORE UPDATE ON config.
 CREATE TRIGGER event_definition_set_updated_at BEFORE UPDATE ON config.event_definition FOR EACH ROW EXECUTE FUNCTION onboard.set_updated_at()
 """,
     r"""
-CREATE TRIGGER event_trigger_set_updated_at BEFORE UPDATE ON config.event_trigger FOR EACH ROW EXECUTE FUNCTION onboard.set_updated_at()
+CREATE TRIGGER event_prerequisite_action_set_updated_at BEFORE UPDATE ON config.event_prerequisite_action FOR EACH ROW EXECUTE FUNCTION onboard.set_updated_at()
 """,
     r"""
 CREATE TRIGGER rule_set_updated_at BEFORE UPDATE ON config.rule FOR EACH ROW EXECUTE FUNCTION onboard.set_updated_at()

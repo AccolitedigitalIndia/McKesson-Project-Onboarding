@@ -8,6 +8,7 @@ version without the draft being published for the others.
 
 from __future__ import annotations
 
+import re
 import uuid
 from collections.abc import AsyncIterator
 from typing import Any
@@ -21,9 +22,11 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession, create_async_e
 from app.config import Settings
 from app.db import get_session
 from app.main import create_app
+from app.tenant_code import tenant_code_for
 from tests.sql_files import SCRIPTS_DIR, scripts, statements
 
 SYSTEM_USER = "ffffffff-ffff-ffff-ffff-ffffffffffff"
+DEV_APPROVER = "00000000-0000-0000-0002-000000000001"
 EMAIL = "dr.patel@example.invalid"
 START = "salesforce.opportunity.secure_voc"
 
@@ -40,6 +43,8 @@ def start_event(opportunity: str = "006-4411", **overrides: Any) -> dict[str, An
         "occurred_at": "2026-11-28T09:30:00Z",
         "subject": {"opportunity_id": opportunity},
         "customer_type": "independent_pharmacy",
+        "tenant": {"name": "Patel Ophthalmology"},
+        "contact": {"email": EMAIL, "first_name": "Amit", "last_name": "Patel"},
         "values": {
             "specialty": "ophthalmology",
             "est_drug_spend": 1250000,
@@ -344,8 +349,10 @@ async def test_an_event_finds_its_onboarding_by_an_external_ref(
 ) -> None:
     case = await started(client, "006-4414")
     await db.exec_driver_sql(
-        "INSERT INTO runtime.external_ref (created_by, updated_by, onboarding_case_uid, system, "
-        f"external_id) VALUES ('{SYSTEM_USER}', '{SYSTEM_USER}', '{case}', 'docusign', 'env-8812')"
+        "INSERT INTO runtime.external_ref (created_by, updated_by, tenant_uid, "
+        "onboarding_case_uid, system, external_id) "
+        f"SELECT '{SYSTEM_USER}', '{SYSTEM_USER}', tenant_uid, uid, 'docusign', "
+        f"'env-8812' FROM runtime.onboarding_case WHERE uid = '{case}'"
     )
     ref = {"external_ref": {"system": "docusign", "id": "env-8812"}}
     found = await post(client, event("docusign.envelope.completed", ref))
@@ -458,3 +465,427 @@ async def test_a_rejected_event_is_logged_as_a_warning_with_its_reason(
     rejected = next(e for e in logs if e["event"] == "event_rejected")
     assert rejected["log_level"] == "warning" and rejected["reason"] == "unknown_event_type"
     assert "do-not-log" not in str(logs)
+
+
+# ----------------------------------------------------- what happens first is configuration
+async def add_action(
+    db: AsyncConnection,
+    event_type: str,
+    position: int,
+    action_type: str,
+    params: str = "{}",
+    *,
+    enabled: bool = True,
+    status: str = "approved",
+) -> None:
+    """Edit config.event_prerequisite_action: the whole of "changing what happens for an event"."""
+    approver = f"'{DEV_APPROVER}', now()" if status in ("approved", "published") else "NULL, NULL"
+    await db.exec_driver_sql(
+        "INSERT INTO config.event_prerequisite_action (created_by, updated_by, "
+        "event_definition_uid, position, action_type, params, enabled, status, approved_by, "
+        f"approved_at) SELECT '{SYSTEM_USER}', '{SYSTEM_USER}', d.uid, {position}, "
+        f"'{action_type}', "
+        f"'{params}'::jsonb, {str(enabled).lower()}, '{status}', {approver} "
+        f"FROM config.event_definition d WHERE d.event_type = '{event_type}'"
+    )
+
+
+async def versions(
+    db: AsyncConnection, case: str, field: str
+) -> list[tuple[int, str | None, bool, str]]:
+    found = (
+        await db.exec_driver_sql(
+            "SELECT v.version_no, v.value_text, v.is_current, v.source "
+            "FROM runtime.onboarding_case_value v "
+            "JOIN config.data_field f ON f.uid = v.data_field_uid "
+            f"WHERE v.onboarding_case_uid = '{case}' AND f.field_key = '{field}' "
+            "ORDER BY v.version_no"
+        )
+    ).all()
+    return [tuple(r) for r in found]
+
+
+async def test_a_new_row_changes_what_happens_with_no_deployment(
+    client: httpx.AsyncClient, db: AsyncConnection
+) -> None:
+    """portal.value.changed has no actions, so a changed value is only stored. One INSERT into the
+    table and the next such event records the value as a new version: no code, no restart."""
+    case = await started(client, "006-5001")
+    changed = event(
+        "portal.value.changed",
+        {"onboarding_id": case},
+        values={"specialty": "retina"},
+    )
+    before = await post(client, changed)
+    assert before.status_code == 202
+    assert await versions(db, case, "specialty") == [(1, "ophthalmology", True, "sales")]
+
+    await add_action(db, "portal.value.changed", 1, "record_values", '{"source": "customer"}')
+    after = await post(
+        client,
+        event("portal.value.changed", {"onboarding_id": case}, values={"specialty": "retina"}),
+    )
+    assert after.status_code == 202
+    assert await versions(db, case, "specialty") == [
+        (1, "ophthalmology", False, "sales"),
+        (2, "retina", True, "customer"),
+    ]
+
+
+async def test_the_same_value_again_is_not_a_new_version(
+    client: httpx.AsyncClient, db: AsyncConnection
+) -> None:
+    case = await started(client, "006-5002")
+    await add_action(db, "portal.value.changed", 1, "record_values", '{"source": "customer"}')
+    for _ in range(2):
+        await post(
+            client,
+            event("portal.value.changed", {"onboarding_id": case}, values={"specialty": "retina"}),
+        )
+    versions_seen = await versions(db, case, "specialty")
+    assert [v[0] for v in versions_seen] == [1, 2], "retina twice is one new version, not two"
+
+
+async def test_an_action_that_needs_an_onboarding_refuses_an_event_for_none(
+    client: httpx.AsyncClient, db: AsyncConnection
+) -> None:
+    await add_action(db, "portal.value.changed", 1, "record_values", '{"source": "customer"}')
+    body = event(
+        "portal.value.changed", {"onboarding_id": str(uuid.uuid4())}, values={"specialty": "retina"}
+    )
+    response = await post(client, body)
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "onboarding_not_found"
+    dedupe = body["dedupe_key"]
+    assert (
+        await one(db, f"SELECT count(*) FROM runtime.event_inbox WHERE dedupe_key = '{dedupe}'")
+        == 0
+    )
+
+
+async def test_the_kill_switch_stops_the_actions_of_an_event_at_once(
+    client: httpx.AsyncClient, db: AsyncConnection
+) -> None:
+    await db.exec_driver_sql(
+        "UPDATE config.event_prerequisite_action SET enabled = false "
+        "WHERE event_definition_uid = (SELECT uid FROM config.event_definition "
+        "WHERE event_type = 'salesforce.opportunity.secure_voc')"
+    )
+    response = await post(client, start_event("006-5003"))
+    assert response.status_code == 202
+    assert response.json()["started"] is False and response.json()["onboarding_case_uid"] is None
+    sql = "SELECT count(*) FROM runtime.onboarding_case WHERE opportunity_id = '006-5003'"
+    assert await one(db, sql) == 0
+
+
+async def test_one_action_can_be_switched_off_on_its_own(
+    client: httpx.AsyncClient, db: AsyncConnection
+) -> None:
+    await db.exec_driver_sql(
+        "UPDATE config.event_prerequisite_action SET enabled = false "
+        "WHERE action_type = 'record_values'"
+    )
+    response = await post(client, start_event("006-5009"))
+    assert response.status_code == 202 and response.json()["started"] is True
+    count = await one(
+        db,
+        "SELECT count(*) FROM runtime.onboarding_case_value "
+        f"WHERE onboarding_case_uid = '{response.json()['onboarding_case_uid']}'",
+    )
+    assert count == 0, "the onboarding was made, its values were not recorded"
+
+
+async def test_a_draft_action_is_not_run(client: httpx.AsyncClient, db: AsyncConnection) -> None:
+    case = await started(client, "006-5004")
+    await add_action(
+        db, "portal.value.changed", 1, "record_values", '{"source": "customer"}', status="draft"
+    )
+    await post(
+        client,
+        event("portal.value.changed", {"onboarding_id": case}, values={"specialty": "retina"}),
+    )
+    assert await versions(db, case, "specialty") == [(1, "ophthalmology", True, "sales")]
+
+
+async def test_the_actions_of_one_event_run_in_their_position_order(
+    client: httpx.AsyncClient, db: AsyncConnection
+) -> None:
+    """With record_values moved before create_onboarding there is nothing to record into."""
+    start = (
+        "(SELECT uid FROM config.event_definition "
+        "WHERE event_type = 'salesforce.opportunity.secure_voc')"
+    )
+    await db.exec_driver_sql(
+        "UPDATE config.event_prerequisite_action SET position = position + 10 "
+        f"WHERE event_definition_uid = {start}"
+    )
+    for action, position in (("record_values", 1), ("create_tenant", 2), ("create_onboarding", 3)):
+        await db.exec_driver_sql(
+            f"UPDATE config.event_prerequisite_action SET position = {position} "
+            f"WHERE action_type = '{action}'"
+        )
+    response = await post(client, start_event("006-5005"))
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "onboarding_not_found"
+
+
+async def test_an_action_that_is_configured_but_not_written_is_refused_not_skipped(
+    client: httpx.AsyncClient, db: AsyncConnection
+) -> None:
+    await add_action(db, "portal.value.changed", 1, "create_account")
+    case = await started(client, "006-5006")
+    response = await post(client, event("portal.value.changed", {"onboarding_id": case}))
+    assert response.status_code == 500
+    assert response.json()["error"]["code"] == "action_not_implemented"
+
+
+async def test_an_action_with_bad_parameters_is_refused_naming_nothing_of_the_event(
+    client: httpx.AsyncClient, db: AsyncConnection
+) -> None:
+    case = await started(client, "006-5007")
+    for params in ("{}", '{"source": "nobody"}', '{"source": "sales", "extra": 1}'):
+        await db.exec_driver_sql(
+            "DELETE FROM config.event_prerequisite_action WHERE position = 1 "
+            "AND event_definition_uid = (SELECT uid FROM config.event_definition "
+            "WHERE event_type = 'portal.value.changed')"
+        )
+        await add_action(db, "portal.value.changed", 1, "record_values", params)
+        response = await post(
+            client,
+            event("portal.value.changed", {"onboarding_id": case}, values={"specialty": "x"}),
+        )
+        assert response.status_code == 500
+        assert response.json()["error"]["code"] == "definition_invalid"
+
+
+async def test_add_external_ref_takes_the_system_from_its_parameters(
+    client: httpx.AsyncClient, db: AsyncConnection
+) -> None:
+    case = await started(client, "006-5008")
+    await add_action(
+        db, "salesforce.account.number_returned", 1, "add_external_ref", '{"system": "sap"}'
+    )
+    await post(client, event("salesforce.account.number_returned", {"opportunity_id": "006-5008"}))
+    refs = (
+        await db.exec_driver_sql(
+            "SELECT system, external_id FROM runtime.external_ref "
+            f"WHERE onboarding_case_uid = '{case}' ORDER BY system"
+        )
+    ).all()
+    assert [tuple(r) for r in refs] == [("salesforce", "006-5008"), ("sap", "006-5008")]
+    by_case = await post(
+        client, event("salesforce.account.number_returned", {"onboarding_id": case})
+    )
+    assert by_case.status_code == 422 and by_case.json()["error"]["code"] == "subject_not_allowed"
+
+
+# ------------------------------------------------------- the tenant, the user and the decision
+def code_of(opportunity: str) -> str:
+    return tenant_code_for(opportunity)
+
+
+async def decisions(db: AsyncConnection, case: str) -> list[tuple[Any, ...]]:
+    found = (
+        await db.exec_driver_sql(
+            "SELECT version_no, outcome, is_current, decided_by "
+            "FROM runtime.onboarding_case_decision "
+            f"WHERE onboarding_case_uid = '{case}' AND kind = 'contact_approval' "
+            "ORDER BY version_no"
+        )
+    ).all()
+    return [tuple(r) for r in found]
+
+
+async def test_a_start_event_makes_a_tenant_of_its_own_and_every_row_carries_it(
+    client: httpx.AsyncClient, db: AsyncConnection
+) -> None:
+    body = (await post(client, start_event("006-6001"))).json()
+    tenant, case = body["tenant_uid"], body["onboarding_case_uid"]
+    row = (
+        await db.exec_driver_sql(
+            "SELECT tenant_code, tenant_type, name, status FROM onboard.tenant "
+            f"WHERE uid = '{tenant}'"
+        )
+    ).one()
+    assert tuple(row) == (code_of("006-6001"), "external", "Patel Ophthalmology", "active")
+    assert re.fullmatch(r"[A-Z][A-Z0-9_]{1,24}", row[0])
+    for table, column in (
+        ("onboarding_case", "uid"),
+        ("onboarding_status_history", "onboarding_case_uid"),
+        ("external_ref", "onboarding_case_uid"),
+        ("onboarding_case_value", "onboarding_case_uid"),
+        ("event_inbox", "onboarding_case_uid"),
+    ):
+        found = await db.exec_driver_sql(
+            f"SELECT DISTINCT tenant_uid::text FROM runtime.{table} WHERE {column} = '{case}'"
+        )
+        assert [r[0] for r in found] == [tenant], table
+
+
+async def test_each_onboarding_has_its_own_tenant(
+    client: httpx.AsyncClient, db: AsyncConnection
+) -> None:
+    first = (await post(client, start_event("006-6002"))).json()
+    second = (await post(client, start_event("006-6003"))).json()
+    assert first["tenant_uid"] != second["tenant_uid"]
+    assert code_of("006-6002") != code_of("006-6003")
+    assert code_of("006-4411") != code_of("006_4411"), "punctuation alone does not make a clash"
+
+
+async def test_the_contact_becomes_the_primary_user_of_the_tenant_not_yet_invited(
+    client: httpx.AsyncClient, db: AsyncConnection
+) -> None:
+    body = (await post(client, start_event("006-6004"))).json()
+    user = (
+        await db.exec_driver_sql(
+            "SELECT u.user_type, u.status, u.display_name, a.is_primary, a.okta_login, "
+            'a.sync_state, a.okta_user_id FROM onboard."user" u '
+            "JOIN onboard.user_addon_info a ON a.user_uid = u.uid "
+            f"WHERE lower(u.email) = lower('{EMAIL}')"
+        )
+    ).one()
+    assert tuple(user) == (
+        "external",
+        "pending_approval",
+        "Amit Patel",
+        True,
+        EMAIL,
+        "pending",
+        None,
+    ), "recorded, with no Okta account and no invitation"
+    members = (
+        await db.exec_driver_sql(
+            "SELECT t.uid::text FROM onboard.user_tenant ut JOIN onboard.tenant t "
+            'ON t.uid = ut.tenant_uid JOIN onboard."user" u ON u.uid = ut.user_uid '
+            f"WHERE lower(u.email) = lower('{EMAIL}')"
+        )
+    ).all()
+    assert [m[0] for m in members] == [body["tenant_uid"]]
+
+
+async def test_a_contact_without_a_name_is_shown_by_the_start_of_the_address(
+    client: httpx.AsyncClient, db: AsyncConnection
+) -> None:
+    body = start_event("006-6008", contact={"email": "front.desk@example.invalid"})
+    assert (await post(client, body)).status_code == 202
+    name = await one(
+        db,
+        'SELECT display_name FROM onboard."user" '
+        "WHERE lower(email) = 'front.desk@example.invalid'",
+    )
+    assert name == "front.desk"
+
+
+async def test_the_same_person_on_two_onboardings_is_one_user_in_two_tenants(
+    client: httpx.AsyncClient, db: AsyncConnection
+) -> None:
+    first = (await post(client, start_event("006-6009"))).json()
+    second = (await post(client, start_event("006-6010"))).json()
+    users = f"SELECT count(*) FROM onboard.\"user\" WHERE lower(email) = lower('{EMAIL}')"
+    assert await one(db, users) == 1
+    tenants = (
+        await db.exec_driver_sql(
+            "SELECT ut.tenant_uid::text FROM onboard.user_tenant ut "
+            'JOIN onboard."user" u ON u.uid = ut.user_uid '
+            f"WHERE lower(u.email) = lower('{EMAIL}')"
+        )
+    ).all()
+    assert {t[0] for t in tenants} == {first["tenant_uid"], second["tenant_uid"]}
+
+
+async def test_the_same_opportunity_sent_again_makes_no_second_tenant_or_user(
+    client: httpx.AsyncClient, db: AsyncConnection
+) -> None:
+    first = (await post(client, start_event("006-6011"))).json()
+    second = (await post(client, start_event("006-6011"))).json()
+    assert second["started"] is False and second["tenant_uid"] == first["tenant_uid"]
+    code = code_of("006-6011")
+    assert await one(db, f"SELECT count(*) FROM onboard.tenant WHERE tenant_code = '{code}'") == 1
+    users = f"SELECT count(*) FROM onboard.\"user\" WHERE lower(email) = lower('{EMAIL}')"
+    assert await one(db, users) == 1
+    members = f"SELECT count(*) FROM onboard.user_tenant WHERE tenant_uid = '{first['tenant_uid']}'"
+    assert await one(db, members) == 1
+
+
+async def test_a_start_event_needs_a_tenant_and_a_contact_and_keeps_nothing_without(
+    client: httpx.AsyncClient, db: AsyncConnection
+) -> None:
+    no_tenant = start_event("006-6005")
+    del no_tenant["tenant"]
+    refused = await post(client, no_tenant)
+    assert refused.status_code == 422 and refused.json()["error"]["code"] == "tenant_required"
+    no_contact = start_event("006-6006")
+    del no_contact["contact"]
+    refused = await post(client, no_contact)
+    assert refused.status_code == 422 and refused.json()["error"]["code"] == "contact_required"
+    for opportunity in ("006-6005", "006-6006"):
+        sql = f"SELECT count(*) FROM onboard.tenant WHERE tenant_code = '{code_of(opportunity)}'"
+        assert await one(db, sql) == 0, "the tenant made before the refusal was rolled back"
+    assert await one(db, "SELECT count(*) FROM runtime.onboarding_case") == 0
+
+
+async def test_create_onboarding_without_a_tenant_before_it_is_a_configuration_error(
+    client: httpx.AsyncClient, db: AsyncConnection
+) -> None:
+    await db.exec_driver_sql(
+        "DELETE FROM config.event_prerequisite_action WHERE action_type = 'create_tenant'"
+    )
+    response = await post(client, start_event("006-6012"))
+    assert response.status_code == 500
+    assert response.json()["error"]["code"] == "definition_invalid"
+    assert await one(db, "SELECT count(*) FROM runtime.onboarding_case") == 0
+
+
+async def test_the_contact_decision_is_a_version_and_a_repeat_changes_nothing(
+    client: httpx.AsyncClient, db: AsyncConnection
+) -> None:
+    case = await started(client, "006-6013")
+
+    def decided(status: str) -> dict[str, Any]:
+        return event(
+            "command_center.contact.decided", {"onboarding_id": case}, status=status, actor="s.shah"
+        )
+
+    assert (await post(client, decided("approved"))).status_code == 202
+    assert await decisions(db, case) == [(1, "approved", True, "s.shah")]
+    await post(client, decided("approved"))
+    assert await decisions(db, case) == [(1, "approved", True, "s.shah")], (
+        "same outcome, no version"
+    )
+    await post(client, decided("rejected"))
+    assert await decisions(db, case) == [
+        (1, "approved", False, "s.shah"),
+        (2, "rejected", True, "s.shah"),
+    ]
+
+
+async def test_a_decision_without_an_actor_is_recorded_as_from_its_source(
+    client: httpx.AsyncClient, db: AsyncConnection
+) -> None:
+    case = await started(client, "006-6014")
+    body = event("command_center.contact.decided", {"onboarding_id": case}, status="approved")
+    await post(client, body)
+    assert await decisions(db, case) == [(1, "approved", True, "command_center")]
+
+
+async def test_a_decision_event_needs_a_status_the_definition_allows(
+    client: httpx.AsyncClient,
+) -> None:
+    case = await started(client, "006-6015")
+    for extra in ({}, {"status": "maybe"}):
+        body = event("command_center.contact.decided", {"onboarding_id": case}, **extra)
+        response = await post(client, body)
+        assert response.status_code == 422
+        assert response.json()["error"]["code"] == "invalid_status"
+
+
+async def test_a_decision_for_an_onboarding_that_does_not_exist_is_refused(
+    client: httpx.AsyncClient, db: AsyncConnection
+) -> None:
+    body = event(
+        "command_center.contact.decided", {"onboarding_id": str(uuid.uuid4())}, status="approved"
+    )
+    response = await post(client, body)
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "onboarding_not_found"
+    assert await one(db, "SELECT count(*) FROM runtime.onboarding_case_decision") == 0

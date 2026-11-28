@@ -16,11 +16,13 @@ x AS (
   JOIN config.workflow_step s ON s.workflow_version_uid = v.uid
   JOIN (VALUES
     ('onboarding_started', 'Opportunity is at Secure VOC', '{"fact": "opportunity_at_secure_voc"}', false, 1),
+    ('contact_approval', 'The primary contact is recorded', '{"fact": "primary_contact_email_known"}', true, 1),
     ('external_data_augmentation', 'The onboarding exists', '{"fact": "onboarding_exists"}', false, 1),
     ('onboarding_launch', 'The three lookups are back and checked', '{"fact": "augmentation_complete"}', true, 1),
     ('account_number_request', 'Onboarding launched', '{"fact": "launch_confirmed"}', false, 1),
     ('customer_access', 'Onboarding launched', '{"fact": "launch_confirmed"}', false, 1),
     ('customer_access', 'Primary contact email known', '{"fact": "primary_contact_email_known"}', true, 2),
+    ('customer_access', 'The primary contact is approved', '{"fact": "contact_approved"}', false, 3),
     ('customer_intake', 'The customer has signed in', '{"fact": "customer_signed_in"}', false, 1),
     ('value_validation', 'A value needs checking', '{"fact": "value_needs_check"}', false, 1),
     ('document_validation', 'The document is scanned clean', '{"fact": "document_scanned_clean"}', false, 1),
@@ -77,11 +79,13 @@ l AS (
   JOIN config.dependency dep ON dep.workflow_step_uid = s.uid
   JOIN (VALUES
     ('onboarding_started', 'Opportunity is at Secure VOC', 'opportunity_at_secure_voc'),
+    ('contact_approval', 'The primary contact is recorded', 'primary_contact_email_known'),
     ('external_data_augmentation', 'The onboarding exists', 'onboarding_exists'),
     ('onboarding_launch', 'The three lookups are back and checked', 'augmentation_complete'),
     ('account_number_request', 'Onboarding launched', 'launch_confirmed'),
     ('customer_access', 'Onboarding launched', 'launch_confirmed'),
     ('customer_access', 'Primary contact email known', 'primary_contact_email_known'),
+    ('customer_access', 'The primary contact is approved', 'contact_approved'),
     ('customer_intake', 'The customer has signed in', 'customer_signed_in'),
     ('value_validation', 'A value needs checking', 'value_needs_check'),
     ('document_validation', 'The document is scanned clean', 'document_scanned_clean'),
@@ -128,11 +132,13 @@ WHERE df.dependency_uid = dep.uid AND dep.workflow_step_uid = s.uid
     SELECT 1
     FROM (VALUES
       ('onboarding_started', 'Opportunity is at Secure VOC', 'opportunity_at_secure_voc'),
+      ('contact_approval', 'The primary contact is recorded', 'primary_contact_email_known'),
       ('external_data_augmentation', 'The onboarding exists', 'onboarding_exists'),
       ('onboarding_launch', 'The three lookups are back and checked', 'augmentation_complete'),
       ('account_number_request', 'Onboarding launched', 'launch_confirmed'),
       ('customer_access', 'Onboarding launched', 'launch_confirmed'),
       ('customer_access', 'Primary contact email known', 'primary_contact_email_known'),
+      ('customer_access', 'The primary contact is approved', 'contact_approved'),
       ('customer_intake', 'The customer has signed in', 'customer_signed_in'),
       ('value_validation', 'A value needs checking', 'value_needs_check'),
       ('document_validation', 'The document is scanned clean', 'document_scanned_clean'),

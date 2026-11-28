@@ -1,11 +1,11 @@
--- The 31 events OnBoard receives (E01 to E31 of the End-to-end tab), and the trigger that starts an onboarding. Safe to run again.
+-- The 32 events OnBoard receives (E01 to E31 of the End-to-end tab, and command_center.contact.decided for S21), and what
+-- the worker does before it passes E01 on. Safe to run again.
 -- event_type is the key of the event: dot-separated, and the three that facts name (event_seen) are exactly
 -- salesforce.opportunity.secure_voc, portal.customer.signed_in and customer.first_order_placed.
 -- The worker's event listener (POST /events) takes ONE defined input format, not source messages (services/workflow-worker
--- README). It reads from a definition only event_type, source_system and statuses, and from a trigger only that one exists, is
--- enabled and approved. The rest describes the SOURCE message and is for the transformer between the integration layer and the
--- listener, which is not written: topic, correlation_path, status_path, and the trigger's case_key_path, customer_type_path and
--- start_input_map. They are PLACEHOLDERS: the design gives the events and their sources, not the message formats.
+-- README). From a definition it reads only event_type, source_system and statuses. The rest describes the SOURCE message and is
+-- for the transformer between the integration layer and the listener, which is not written: topic, correlation_path and
+-- status_path. They are PLACEHOLDERS: the design gives the events and their sources, not the message formats.
 -- Not here: E32 to E36 (reminder, SLA warning, signature expiry, recheck, daily sweep) are timers the controller sets, not
 -- events that arrive. Their gaps are in 047_config_parameters.sql. E27 (first order) is "not defined in the stage catalog".
 
@@ -73,7 +73,9 @@ VALUES
   ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'command_center.onboarding.cancelled', 'command_center', NULL, '$.onboarding_id', NULL, NULL::text[],
    'E30 Cancel. A person cancels the onboarding.'),
   ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'command_center.change_request.decided', 'command_center', NULL, '$.onboarding_id', '$.decision', ARRAY['accepted', 'rejected']::text[],
-   'E31 Staff accept or reject a change request. A person decides a change request that was raised for a frozen or committed value.')
+   'E31 Staff accept or reject a change request. A person decides a change request that was raised for a frozen or committed value.'),
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'command_center.contact.decided', 'command_center', NULL, '$.onboarding_id', '$.decision.outcome', ARRAY['approved', 'rejected']::text[],
+   'Sales Ops approved or rejected the primary contact of an onboarding (S21 Contact approval).')
 ON CONFLICT (event_type) DO UPDATE SET
   source_system = EXCLUDED.source_system,
   topic = EXCLUDED.topic,
@@ -83,13 +85,34 @@ ON CONFLICT (event_type) DO UPDATE SET
   description = EXCLUDED.description,
   updated_by = EXCLUDED.updated_by;
 
--- The only trigger: E01, the opportunity reaching Secure VOC, starts an onboarding (S01). Created once and approved (by the dev
--- approver, because an author cannot approve their own). start_input_map says which data field gets which part of the message.
-INSERT INTO config.event_trigger
-  (created_by, updated_by, event_definition_uid, case_key_path, customer_type_path, start_input_map, enabled, status,
-   approved_by, approved_at)
-SELECT 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', d.uid, '$.opportunity.id', '$.opportunity.customer_type',
-       '{"specialty": "$.opportunity.specialty", "est_drug_spend": "$.opportunity.estimated_annual_drug_spend", "services": "$.opportunity.services", "location_count": "$.opportunity.location_count", "primary_contact_email": "$.opportunity.primary_contact.email", "existing_customer": "$.opportunity.existing_customer", "existing_parent_account": "$.opportunity.parent_account", "designations": "$.opportunity.designations", "gpo_type": "$.opportunity.gpo_type", "distribution_type": "$.opportunity.distribution_type", "sap_account_type": "$.opportunity.sap_account_type"}'::jsonb, true, 'approved', '00000000-0000-0000-0002-000000000001', now()
-FROM config.event_definition d
-WHERE d.event_type = 'salesforce.opportunity.secure_voc'
-ON CONFLICT (event_definition_uid) DO NOTHING;
+-- What the worker does before it passes an event on: config.event_prerequisite_action, in order, in the transaction that
+-- stores the event. DATA, NOT CODE: change a row and the next event follows it, with no deployment and no restart. enabled is
+-- the kill switch. A row counts only when it is approved (here by the dev approver, because an author cannot approve their own).
+-- The kinds of action are a closed list in the worker (create_tenant, create_onboarding, create_user, create_account,
+-- record_values, record_decision, record_document, add_external_ref); all but create_account and record_document are written, and
+-- a row for one of those is refused. Every runtime row carries the tenant of its onboarding.
+-- E01, the opportunity reaching Secure VOC (the event carries tenant.name and contact.email):
+--   1 create_tenant       the customer's new tenant, external, its code made from the opportunity id (one tenant for each onboarding)
+--   2 create_onboarding   the onboarding for the opportunity, in that tenant, on the published workflow of the customer type
+--   3 record_values       the envelope's values, as version 1 of the onboarding's values, from Sales
+--   4 add_external_ref    the opportunity id against the onboarding, so later events from Salesforce find it
+--   5 create_user         the contact as the primary user of the tenant, in the status pending_approval: recorded, not invited
+-- command_center.contact.decided (E37, S21 Contact approval): Sales Ops approves or rejects the contact.
+--   1 record_decision     a decision of kind contact_approval, its outcome the event's status (approved or rejected)
+-- The same value or decision sent again changes nothing, and a different one becomes the next version.
+INSERT INTO config.event_prerequisite_action
+  (created_by, updated_by, event_definition_uid, position, action_type, params, enabled, status, approved_by, approved_at)
+SELECT 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', d.uid, a.position, a.action_type, a.params::jsonb, true, 'approved', '00000000-0000-0000-0002-000000000001', now()
+FROM (VALUES
+  ('salesforce.opportunity.secure_voc', 1, 'create_tenant', '{}'),
+  ('salesforce.opportunity.secure_voc', 2, 'create_onboarding', '{}'),
+  ('salesforce.opportunity.secure_voc', 3, 'record_values', '{"source": "sales"}'),
+  ('salesforce.opportunity.secure_voc', 4, 'add_external_ref', '{}'),
+  ('salesforce.opportunity.secure_voc', 5, 'create_user', '{"is_primary": true}'),
+  ('command_center.contact.decided', 1, 'record_decision', '{"kind": "contact_approval", "outcome_from": "status"}')
+) AS a(event_type, position, action_type, params)
+JOIN config.event_definition d ON d.event_type = a.event_type
+ON CONFLICT (event_definition_uid, position) DO UPDATE SET
+  action_type = EXCLUDED.action_type,
+  params = EXCLUDED.params,
+  updated_by = EXCLUDED.updated_by;

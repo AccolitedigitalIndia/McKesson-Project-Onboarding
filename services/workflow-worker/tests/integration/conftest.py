@@ -32,6 +32,7 @@ class World:
     sessions: async_sessionmaker[AsyncSession]
     customer_type: uuid.UUID
     version: uuid.UUID
+    tenant: uuid.UUID  # every onboarding of the world is in this customer tenant
     created: list[uuid.UUID]
 
     async def case(self, *, wake: str | None = None, status: str = "active") -> uuid.UUID:
@@ -40,10 +41,10 @@ class World:
         wake_sql = f"now() + interval '{wake}'" if wake else "NULL"
         async with self.engine.begin() as conn:
             await conn.exec_driver_sql(
-                "INSERT INTO runtime.onboarding_case (uid, created_by, updated_by, opportunity_id, "
-                "customer_type_uid, workflow_version_uid, status, next_wake_up) "
-                f"VALUES ('{uid}', '{SYSTEM}', '{SYSTEM}', 'claim-{uid}', '{self.customer_type}', "
-                f"'{self.version}', '{status}', {wake_sql})"
+                "INSERT INTO runtime.onboarding_case (uid, created_by, updated_by, tenant_uid, "
+                "opportunity_id, customer_type_uid, workflow_version_uid, status, next_wake_up) "
+                f"VALUES ('{uid}', '{SYSTEM}', '{SYSTEM}', '{self.tenant}', 'claim-{uid}', "
+                f"'{self.customer_type}', '{self.version}', '{status}', {wake_sql})"
             )
         self.created.append(uid)
         return uid
@@ -60,9 +61,10 @@ class World:
         uid = uuid.uuid4()
         async with self.engine.begin() as conn:
             await conn.exec_driver_sql(
-                "INSERT INTO runtime.event_inbox (uid, created_by, updated_by, dedupe_key, "
-                "event_type, source, status, onboarding_case_uid, received_at, payload) "
-                f"VALUES ('{uid}', '{SYSTEM}', '{SYSTEM}', 'claim:{uid}', "
+                "INSERT INTO runtime.event_inbox (uid, created_by, updated_by, tenant_uid, "
+                "dedupe_key, event_type, source, status, onboarding_case_uid, received_at, "
+                "payload) "
+                f"VALUES ('{uid}', '{SYSTEM}', '{SYSTEM}', '{self.tenant}', 'claim:{uid}', "
                 "'portal.customer.signed_in', "
                 f"'portal', '{status}', '{case}', now() - interval '{received}', "
                 "'{\"subject\": {}}'::jsonb)"
@@ -97,11 +99,26 @@ async def world(database_url: str) -> AsyncIterator[World]:
         version = (
             await conn.exec_driver_sql("SELECT uid FROM config.workflow_version")
         ).scalar_one()
+    async with engine.begin() as conn:
+        tenant = (
+            await conn.exec_driver_sql(
+                "INSERT INTO onboard.tenant (tenant_code, tenant_type, name) "
+                "VALUES ('WORLD_TEST', 'external', 'World test') "
+                "ON CONFLICT (tenant_code) DO UPDATE SET name = EXCLUDED.name RETURNING uid"
+            )
+        ).scalar_one()
     w = World(
-        engine, async_sessionmaker(engine, expire_on_commit=False), customer_type, version, []
+        engine,
+        async_sessionmaker(engine, expire_on_commit=False),
+        customer_type,
+        version,
+        tenant,
+        [],
     )
     yield w
     await w.forget()
+    async with engine.begin() as conn:
+        await conn.exec_driver_sql("DELETE FROM onboard.tenant WHERE tenant_code = 'WORLD_TEST'")
     await engine.dispose()
 
 

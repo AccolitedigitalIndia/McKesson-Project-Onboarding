@@ -13,6 +13,9 @@ the listener only checks it and stores it. So nothing here depends on how a sour
       "subject": {"opportunity_id": "006-4411"},           # which onboarding: exactly one of three
       "status": "approved",                                # only if the event type has statuses
       "customer_type": "independent_pharmacy",             # start events only
+      "tenant": {"name": "Patel Ophthalmology"},           # start events: the customer's new tenant
+      "contact": {"email": "..."},                         # start events: the primary user
+      "actor": "s.shah",                                   # who did it at the source (a decision)
       "values": {"specialty": "ophthalmology"},            # data field key -> value
       "data": {}                                           # anything else the source sent
     }
@@ -72,6 +75,24 @@ class Subject(BaseModel):
         return str(self.opportunity_id or self.onboarding_id)
 
 
+class TenantIn(BaseModel):
+    """The customer's tenant, which a start event creates. Its code comes from the opportunity."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=200)
+
+
+class Contact(BaseModel):
+    """The person on the onboarding request. Becomes the primary user of the customer's tenant."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    email: str = Field(pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$", max_length=254)
+    first_name: str | None = Field(default=None, min_length=1, max_length=100)
+    last_name: str | None = Field(default=None, min_length=1, max_length=100)
+
+
 class EventIn(BaseModel):
     """An event, in the canonical format."""
 
@@ -83,6 +104,10 @@ class EventIn(BaseModel):
     subject: Subject
     status: str | None = Field(default=None, pattern=KEY, max_length=60)
     customer_type: str | None = Field(default=None, pattern=KEY, max_length=60)
+    tenant: TenantIn | None = None
+    contact: Contact | None = None
+    # Who did it at the source (a staff member's user key), for an event that records a decision.
+    actor: str | None = Field(default=None, min_length=1, max_length=200)
     # data field key -> value. A start event writes them as version 1 of the onboarding's values.
     values: dict[str, Any] = Field(default_factory=dict)
     # Anything else the source sent. Stored as it is, never read by the listener.
@@ -105,3 +130,5 @@ class EventAccepted(BaseModel):
     onboarding_case_uid: uuid.UUID | None
     # True when this event created the onboarding.
     started: bool
+    # The tenant of the onboarding (None while the event is not tied to one).
+    tenant_uid: uuid.UUID | None = None

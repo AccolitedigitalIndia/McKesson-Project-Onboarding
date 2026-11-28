@@ -25,6 +25,7 @@ x AS (
     ('external_data_augmentation', 2, 'on_start', 'call_adapter', NULL, 'hibcc', 'lookup', NULL, NULL, '{}'),
     ('external_data_augmentation', 3, 'on_start', 'call_adapter', NULL, 'npi', 'lookup', NULL, NULL, '{}'),
     ('onboarding_launch', 1, 'on_start', 'create_task', 'sales_ops', NULL, NULL, NULL, NULL, '{}'),
+    ('contact_approval', 1, 'on_start', 'create_task', 'sales_ops', NULL, NULL, NULL, NULL, '{}'),
     ('account_number_request', 1, 'on_start', 'call_adapter', NULL, 'salesforce', 'request_account_number', NULL, NULL, '{}'),
     ('account_number_request', 2, 'on_start', 'create_task', 'master_data', NULL, NULL, NULL, NULL, '{}'),
     ('customer_access', 1, 'on_start', 'call_adapter', NULL, 'okta', 'create_user_and_invite', NULL, NULL, '{}'),

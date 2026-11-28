@@ -148,10 +148,10 @@ async def test_a_plain_for_update_would_have_made_the_listener_wait(world: World
             await conn.exec_driver_sql("SET LOCAL lock_timeout = '300ms'")
             with pytest.raises(DBAPIError, match="lock timeout"):
                 await conn.exec_driver_sql(
-                    "INSERT INTO runtime.event_inbox (created_by, updated_by, dedupe_key, "
-                    "event_type, source, status, onboarding_case_uid) "
-                    f"VALUES ('{SYSTEM}', '{SYSTEM}', 'claim:{uuid.uuid4()}', 'x.y', 'portal', "
-                    f"'new', '{case}')"
+                    "INSERT INTO runtime.event_inbox (created_by, updated_by, tenant_uid, "
+                    "dedupe_key, event_type, source, status, onboarding_case_uid) "
+                    f"VALUES ('{SYSTEM}', '{SYSTEM}', '{world.tenant}', 'claim:{uuid.uuid4()}', "
+                    f"'x.y', 'portal', 'new', '{case}')"
                 )
 
 

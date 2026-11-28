@@ -1,7 +1,7 @@
 # int-test/db: insert scripts for the Provider Solutions workflow
 
-SQL that puts the Provider Solutions definitions into the database: a workflow, its **20 steps** with
-their dependencies, change responses and actions, **34 rules and lists** with their markup, **84 facts**,
+SQL that puts the Provider Solutions definitions into the database: a workflow, its **21 steps** with
+their dependencies, change responses and actions, **34 rules and lists** with their markup, **85 facts**,
 the **88 data fields** they read and write, the customer types and documents they name, and the queues,
 adapters and notification templates the steps use. The scripts are for **integration tests and local development**.
 Production definitions are created in the Configurator, by an author and approved by a second person.
@@ -50,12 +50,12 @@ for f in services/workflow-worker/int-test/db/*.sql; do psql "$DATABASE_URL" -v 
 | `050_queues.sql` | the **8 queues** the step tasks go to, on the business calendar |
 | `052_adapters.sql` | the **8 adapters** (outside systems) and their **9 operations** |
 | `054_notifications.sql` | the **9 notification templates** and **5 audiences** |
-| `056_events.sql` | the **31 events** (E01-E31) and the **one trigger** that starts an onboarding |
-| `058_facts_for_steps.sql` | the **1 fact** the steps need that the catalog lacks (`declaration_form_signed`) |
-| `060_steps.sql` | the **20 steps** S01 to S20, with `done_when` |
-| `062_dependencies.sql` | the **33 dependencies** (and their 34 `dependency_fact` links) |
-| `064_change_responses_and_expiry.sql` | the **11 change responses** (5 freeze points) and the **S13 expiry rule** |
-| `066_actions.sql` | the **29 actions** (task, adapter call, notice) |
+| `056_events.sql` | the **32 events** (E01-E31 and `command_center.contact.decided`) and the **6 prerequisite actions** of E01 and of the contact decision (what the worker does before it passes them on) |
+| `058_facts_for_steps.sql` | the **2 facts** the steps need that the catalog lacks (`declaration_form_signed`, `contact_approved`) |
+| `060_steps.sql` | the **21 steps**: S01 to S20 and **S21 Contact approval**, with `done_when` |
+| `062_dependencies.sql` | the **35 dependencies** (and their 36 `dependency_fact` links) |
+| `064_change_responses_and_expiry.sql` | the **12 change responses** (5 freeze points) and the **S13 expiry rule** |
+| `066_actions.sql` | the **30 actions** (task, adapter call, notice) |
 | `068_sla.sql` | **2 clocks**, **4 milestones**, **2 targets** (draft), and the **4 step clock events** |
 | `070_pins_and_assignment.sql` | the pins (34 rule versions, 2 SLA targets) and the workflow's assignment to provider scope |
 | `publish/090_publish.sql` | **not part of the normal run**: approve, build the snapshot, publish, make current |
@@ -129,6 +129,15 @@ If the POC is to change to fit, these are the points:
 
 ## The steps
 
+**S21 Contact approval** is not on the design page. It was added when the onboarding request's contact became a user of
+the customer's tenant who must be approved by a person before the invitation goes out. It starts when the primary contact
+is recorded (`primary_contact_email_known`), creates a task in the `sales_ops` queue, and is done when the fact
+`contact_approved` is true: a decision of kind `contact_approval` with outcome `approved`, recorded from the event
+`command_center.contact.decided` (statuses `approved`, `rejected`). **S05 Customer access (the invitation) now waits for it**
+too. It is shown second, after S01, and keeps the code S21 so S02 to S20 are not renumbered. The contact is recorded as a
+user of the onboarding's new tenant, status `pending_approval`, by E01; `record_decision` records the approval. **Not
+written yet:** the invitation-service accepting a `pending_approval` user.
+
 From the Model design tab (name, scope, who, what starts and finishes it, material inputs, what happens on a
 change), the stage catalog facts (which fact starts or finishes which step) and the End-to-end tab (the
 actions of each step). All in version 1, the draft.
@@ -177,8 +186,10 @@ actions of each step). All in version 1, the draft.
   that key. **Topic and correlation path are placeholders**: the design gives the events and sources, not the message
   formats. E32 to E36 (reminder, SLA warning, signature expiry, recheck, daily sweep) are timers the controller sets,
   not events that arrive, so they have no definition; their gaps are in `047_config_parameters.sql`.
-- **One trigger**: E01 starts an onboarding. Its `start_input_map` says which data field gets which part of the
-  Salesforce message (the paths are placeholders). It is created once and approved by the dev approver.
+- **Prerequisite actions** (`config.event_prerequisite_action`): E01 has `create_tenant`, `create_onboarding`,
+  `record_values` (from `sales`), `add_external_ref` and `create_user`; `command_center.contact.decided` has
+  `record_decision`. All approved by the dev approver. They are **data, not code**: edit a row and the next
+  event follows it, with no deployment. The kinds of action are a closed list in the worker (see its README).
 - **Calendar and parameters** are fixed test values; the real hours, holidays and gaps are McKesson's to confirm.
 - **Exception types** are the ones the walkthrough raises (lookup mismatch, failed checks, declined form, bounced
   invitation, failed outside call, master data rejection, HIBCC unavailable). The list is not confirmed.

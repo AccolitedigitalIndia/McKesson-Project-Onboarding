@@ -1,4 +1,4 @@
-"""The SQL of the event listener: definitions and triggers (config), the inbox, the case (runtime).
+"""The SQL of the event listener: definitions and prerequisite actions, the inbox, the case.
 
 Every runtime row is written by the system user (created_by is NOT NULL). No function here logs a
 value: the callers log ids and counts only.
@@ -28,6 +28,23 @@ class Definition:
     event_type: str
     source_system: str
     statuses: list[str] | None
+
+
+@dataclass(frozen=True)
+class PrerequisiteAction:
+    """One row of config.event_prerequisite_action: what to do before the event is passed on."""
+
+    position: int
+    action_type: str
+    params: dict[str, Any]
+
+
+@dataclass(frozen=True)
+class CaseRef:
+    """An onboarding and the tenant it belongs to. Every runtime row carries both."""
+
+    uid: uuid.UUID
+    tenant_uid: uuid.UUID
 
 
 @dataclass(frozen=True)
@@ -97,16 +114,21 @@ class IntakeRepository:
             return None
         return Definition(row[0], row[1], row[2], list(row[3]) if row[3] else None)
 
-    async def starts_onboarding(self, definition_uid: uuid.UUID) -> bool:
-        """True if an enabled, approved trigger makes this event type start an onboarding."""
-        found = await self.session.execute(
+    async def prerequisite_actions(self, definition_uid: uuid.UUID) -> list[PrerequisiteAction]:
+        """What to do before passing this event on, in order. Only enabled, approved rows count:
+        ``enabled`` is the kill switch, and a draft is not run."""
+        rows = await self.session.execute(
             text(
-                "SELECT EXISTS (SELECT 1 FROM config.event_trigger WHERE "
-                "event_definition_uid = :d AND enabled AND status IN ('approved', 'published'))"
+                "SELECT position, action_type, params FROM config.event_prerequisite_action "
+                "WHERE event_definition_uid = :d AND enabled "
+                "AND status IN ('approved', 'published') ORDER BY position"
             ),
             {"d": definition_uid},
         )
-        return bool(found.scalar_one())
+        return [
+            PrerequisiteAction(r[0], r[1], r[2] if isinstance(r[2], dict) else json.loads(r[2]))
+            for r in rows
+        ]
 
     async def customer_type_uid(self, key: str) -> uuid.UUID | None:
         return (
@@ -179,24 +201,28 @@ class IntakeRepository:
             )
         ).scalar_one_or_none()
 
-    async def existing_inbox(self, dedupe_key: str) -> tuple[uuid.UUID, uuid.UUID | None]:
+    async def existing_inbox(
+        self, dedupe_key: str
+    ) -> tuple[uuid.UUID, uuid.UUID | None, uuid.UUID | None]:
         row = (
             await self.session.execute(
                 text(
-                    "SELECT uid, onboarding_case_uid FROM runtime.event_inbox WHERE dedupe_key = :d"
+                    "SELECT uid, onboarding_case_uid, tenant_uid FROM runtime.event_inbox "
+                    "WHERE dedupe_key = :d"
                 ),
                 {"d": dedupe_key},
             )
         ).one()
-        return row[0], row[1]
+        return row[0], row[1], row[2]
 
-    async def attach_case(self, inbox_uid: uuid.UUID, case_uid: uuid.UUID) -> None:
+    async def attach_case(self, inbox_uid: uuid.UUID, case: CaseRef) -> None:
+        """Tie the event to its onboarding and tenant (the database wants both or neither)."""
         await self.session.execute(
             text(
-                "UPDATE runtime.event_inbox SET onboarding_case_uid = :c, updated_by = :sys "
-                "WHERE uid = :i"
+                "UPDATE runtime.event_inbox SET onboarding_case_uid = :c, tenant_uid = :t, "
+                "updated_by = :sys WHERE uid = :i"
             ),
-            {"c": case_uid, "i": inbox_uid, "sys": SYSTEM},
+            {"c": case.uid, "t": case.tenant_uid, "i": inbox_uid, "sys": SYSTEM},
         )
 
     async def notify(self, inbox_uid: uuid.UUID) -> None:
@@ -205,49 +231,148 @@ class IntakeRepository:
             text("SELECT pg_notify(:c, :u)"), {"c": INBOX_CHANNEL, "u": str(inbox_uid)}
         )
 
-    # ------------------------------------------------------------------ the onboarding
-    async def case_by_opportunity(self, opportunity_id: str) -> uuid.UUID | None:
-        return (
-            await self.session.execute(
-                text("SELECT uid FROM runtime.onboarding_case WHERE opportunity_id = :o"),
-                {"o": opportunity_id},
-            )
-        ).scalar_one_or_none()
+    # ------------------------------------------------------------------ the tenant and the contact
+    async def create_tenant(self, code: str, name: str) -> tuple[uuid.UUID, bool]:
+        """The customer tenant with this code, and whether this call created it.
 
-    async def case_by_uid(self, case_uid: uuid.UUID) -> uuid.UUID | None:
-        return (
-            await self.session.execute(
-                text("SELECT uid FROM runtime.onboarding_case WHERE uid = :u"), {"u": case_uid}
-            )
-        ).scalar_one_or_none()
-
-    async def case_by_external_ref(self, system: str, external_id: str) -> uuid.UUID | None:
-        return (
+        A customer tenant is always external. The code comes from the opportunity, so the same
+        event sent again finds the tenant it made.
+        """
+        created = (
             await self.session.execute(
                 text(
-                    "SELECT onboarding_case_uid FROM runtime.external_ref "
+                    "INSERT INTO onboard.tenant (tenant_code, tenant_type, name, created_by, "
+                    "updated_by) VALUES (:code, 'external', :name, :sys, :sys) "
+                    "ON CONFLICT (tenant_code) DO NOTHING RETURNING uid"
+                ),
+                {"code": code, "name": name, "sys": SYSTEM},
+            )
+        ).scalar_one_or_none()
+        if created is not None:
+            return created, True
+        existing = (
+            await self.session.execute(
+                text(
+                    "SELECT uid FROM onboard.tenant "
+                    "WHERE tenant_code = :code AND tenant_type = 'external'"
+                ),
+                {"code": code},
+            )
+        ).scalar_one_or_none()
+        assert (
+            existing is not None
+        )  # the conflict proves it exists, and customer codes are external
+        return existing, False
+
+    async def create_user(
+        self,
+        tenant_uid: uuid.UUID,
+        email: str,
+        display_name: str,
+        is_primary: bool,
+        status: str,
+    ) -> tuple[uuid.UUID, bool]:
+        """The external user for this email in the tenant, and whether this call created the user.
+
+        There is one external user per email (a database rule), so a person who is already a user,
+        for another customer, is not made again: they are added to this tenant. A new user gets the
+        given status, with no invitation sent: the invitation is the workflow's step.
+        """
+        existing = (
+            await self.session.execute(
+                text(
+                    'SELECT uid FROM onboard."user" '
+                    "WHERE user_type = 'external' AND lower(email) = lower(:e)"
+                ),
+                {"e": email},
+            )
+        ).scalar_one_or_none()
+        created = existing is None
+        user_uid = existing
+        if user_uid is None:
+            user_uid = (
+                await self.session.execute(
+                    text(
+                        'INSERT INTO onboard."user" (user_type, email, display_name, status, '
+                        "created_by, updated_by) VALUES ('external', :e, :n, :s, :sys, :sys) "
+                        "RETURNING uid"
+                    ),
+                    {"e": email, "n": display_name, "s": status, "sys": SYSTEM},
+                )
+            ).scalar_one()
+            await self.session.execute(
+                text(
+                    "INSERT INTO onboard.user_addon_info (user_uid, user_type, okta_login, "
+                    "is_primary, created_by, updated_by) "
+                    "VALUES (:u, 'external', :e, :p, :sys, :sys)"
+                ),
+                {"u": user_uid, "e": email, "p": is_primary, "sys": SYSTEM},
+            )
+        await self.session.execute(
+            text(
+                "INSERT INTO onboard.user_tenant (user_uid, tenant_uid, created_by, updated_by) "
+                "VALUES (:u, :t, :sys, :sys) ON CONFLICT (user_uid, tenant_uid) DO NOTHING"
+            ),
+            {"u": user_uid, "t": tenant_uid, "sys": SYSTEM},
+        )
+        return user_uid, created
+
+    # ------------------------------------------------------------------ the onboarding
+    async def case_by_opportunity(self, opportunity_id: str) -> CaseRef | None:
+        row = (
+            await self.session.execute(
+                text(
+                    "SELECT uid, tenant_uid FROM runtime.onboarding_case WHERE opportunity_id = :o"
+                ),
+                {"o": opportunity_id},
+            )
+        ).first()
+        return CaseRef(row[0], row[1]) if row else None
+
+    async def case_by_uid(self, case_uid: uuid.UUID) -> CaseRef | None:
+        row = (
+            await self.session.execute(
+                text("SELECT uid, tenant_uid FROM runtime.onboarding_case WHERE uid = :u"),
+                {"u": case_uid},
+            )
+        ).first()
+        return CaseRef(row[0], row[1]) if row else None
+
+    async def case_by_external_ref(self, system: str, external_id: str) -> CaseRef | None:
+        row = (
+            await self.session.execute(
+                text(
+                    "SELECT onboarding_case_uid, tenant_uid FROM runtime.external_ref "
                     "WHERE system = :s AND external_id = :e"
                 ),
                 {"s": system, "e": external_id},
             )
-        ).scalar_one_or_none()
+        ).first()
+        return CaseRef(row[0], row[1]) if row else None
 
     async def create_case(
         self,
+        tenant_uid: uuid.UUID,
         opportunity_id: str,
         customer_type_uid: uuid.UUID,
         version_uid: uuid.UUID,
-        source_system: str,
-    ) -> tuple[uuid.UUID, bool]:
+    ) -> tuple[CaseRef, bool]:
         """The onboarding for this opportunity, and whether this call created it."""
         created = (
             await self.session.execute(
                 text(
-                    "INSERT INTO runtime.onboarding_case (created_by, updated_by, opportunity_id, "
-                    "customer_type_uid, workflow_version_uid) VALUES (:sys, :sys, :o, :ct, :v) "
+                    "INSERT INTO runtime.onboarding_case (created_by, updated_by, tenant_uid, "
+                    "opportunity_id, customer_type_uid, workflow_version_uid) "
+                    "VALUES (:sys, :sys, :t, :o, :ct, :v) "
                     "ON CONFLICT (opportunity_id) DO NOTHING RETURNING uid"
                 ),
-                {"sys": SYSTEM, "o": opportunity_id, "ct": customer_type_uid, "v": version_uid},
+                {
+                    "sys": SYSTEM,
+                    "t": tenant_uid,
+                    "o": opportunity_id,
+                    "ct": customer_type_uid,
+                    "v": version_uid,
+                },
             )
         ).scalar_one_or_none()
         if created is None:
@@ -256,37 +381,123 @@ class IntakeRepository:
             return existing, False
         await self.session.execute(
             text(
-                "INSERT INTO runtime.external_ref (created_by, updated_by, onboarding_case_uid, "
-                "system, external_id) VALUES (:sys, :sys, :c, :s, :e) "
-                "ON CONFLICT (system, external_id) DO NOTHING"
+                "INSERT INTO runtime.onboarding_status_history "
+                "(created_by, tenant_uid, onboarding_case_uid, from_status, to_status, changed_by) "
+                "VALUES (:sys, :t, :c, NULL, 'active', 'system')"
             ),
-            {"sys": SYSTEM, "c": created, "s": source_system, "e": opportunity_id},
+            {"sys": SYSTEM, "t": tenant_uid, "c": created},
         )
+        return CaseRef(created, tenant_uid), True
+
+    async def add_external_ref(self, case: CaseRef, system: str, external_id: str) -> None:
+        """Record an id of another system against the onboarding, so later events can find it."""
         await self.session.execute(
             text(
-                "INSERT INTO runtime.onboarding_status_history "
-                "(created_by, onboarding_case_uid, from_status, to_status, changed_by) "
-                "VALUES (:sys, :c, NULL, 'active', 'system')"
+                "INSERT INTO runtime.external_ref (created_by, updated_by, tenant_uid, "
+                "onboarding_case_uid, system, external_id) VALUES (:sys, :sys, :t, :c, :s, :e) "
+                "ON CONFLICT (system, external_id) DO NOTHING"
             ),
-            {"sys": SYSTEM, "c": created},
+            {"sys": SYSTEM, "t": case.tenant_uid, "c": case.uid, "s": system, "e": external_id},
         )
-        return created, True
 
-    async def add_value(
+    async def record_value(
         self,
-        case_uid: uuid.UUID,
+        case: CaseRef,
         field: DataField,
         column: str,
         value: Any,
+        source: str,
         source_system: str,
-    ) -> None:
-        """Version 1 of a value that came with the start event, from Sales, not yet validated."""
+    ) -> bool:
+        """Record a value of the onboarding as a new version. False if it is the current value.
+
+        A version is never changed: the new row supersedes the current one, which stops being
+        current. The same value again changes nothing, so a repeated event is harmless.
+        """
         cast = "CAST(:v AS jsonb)" if column == "value_json" else ":v"
+        current = (
+            await self.session.execute(
+                text(
+                    f"SELECT uid, version_no, ({column} IS NOT DISTINCT FROM {cast}) "
+                    "FROM runtime.onboarding_case_value WHERE onboarding_case_uid = :c "
+                    "AND data_field_uid = :f AND onboarding_case_account_uid IS NULL AND is_current"
+                ),
+                {"c": case.uid, "f": field.uid, "v": value},
+            )
+        ).first()
+        if current is not None and current[2]:
+            return False
+        if current is not None:
+            await self.session.execute(
+                text(
+                    "UPDATE runtime.onboarding_case_value SET is_current = false, "
+                    "updated_by = :sys WHERE uid = :u"
+                ),
+                {"u": current[0], "sys": SYSTEM},
+            )
         await self.session.execute(
             text(
-                f"INSERT INTO runtime.onboarding_case_value (created_by, updated_by, "
+                f"INSERT INTO runtime.onboarding_case_value (created_by, updated_by, tenant_uid, "
                 f"onboarding_case_uid, data_field_uid, version_no, {column}, source, "
-                f"source_system) VALUES (:sys, :sys, :c, :f, 1, {cast}, 'sales', :s)"
+                f"source_system, supersedes_uid) "
+                f"VALUES (:sys, :sys, :t, :c, :f, :n, {cast}, :src, :s, :sup)"
             ),
-            {"sys": SYSTEM, "c": case_uid, "f": field.uid, "v": value, "s": source_system},
+            {
+                "sys": SYSTEM,
+                "t": case.tenant_uid,
+                "c": case.uid,
+                "f": field.uid,
+                "n": (current[1] + 1) if current is not None else 1,
+                "v": value,
+                "src": source,
+                "s": source_system,
+                "sup": current[0] if current is not None else None,
+            },
         )
+        return True
+
+    async def record_decision(
+        self, case: CaseRef, kind: str, outcome: str, decided_by: str
+    ) -> bool:
+        """Record a decision about the onboarding as a new version. False if it is the current one.
+
+        A decision is never changed: a different outcome becomes the next version and the old one
+        stops being current. The same outcome again changes nothing.
+        """
+        current = (
+            await self.session.execute(
+                text(
+                    "SELECT uid, version_no, outcome FROM runtime.onboarding_case_decision "
+                    "WHERE onboarding_case_uid = :c AND kind = :k "
+                    "AND onboarding_case_account_uid IS NULL AND is_current"
+                ),
+                {"c": case.uid, "k": kind},
+            )
+        ).first()
+        if current is not None and current[2] == outcome:
+            return False
+        if current is not None:
+            await self.session.execute(
+                text(
+                    "UPDATE runtime.onboarding_case_decision SET is_current = false, "
+                    "updated_by = :sys WHERE uid = :u"
+                ),
+                {"u": current[0], "sys": SYSTEM},
+            )
+        await self.session.execute(
+            text(
+                "INSERT INTO runtime.onboarding_case_decision (created_by, updated_by, tenant_uid, "
+                "onboarding_case_uid, kind, version_no, outcome, decided_by) "
+                "VALUES (:sys, :sys, :t, :c, :k, :n, :o, :by)"
+            ),
+            {
+                "sys": SYSTEM,
+                "t": case.tenant_uid,
+                "c": case.uid,
+                "k": kind,
+                "n": (current[1] + 1) if current is not None else 1,
+                "o": outcome,
+                "by": decided_by,
+            },
+        )
+        return True

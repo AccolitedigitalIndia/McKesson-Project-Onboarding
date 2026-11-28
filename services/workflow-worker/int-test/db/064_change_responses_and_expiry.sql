@@ -1,4 +1,4 @@
--- What a step does when an input changes, for the 11 steps that have material inputs or are a freeze point,
+-- What a step does when an input changes, for the 12 steps that have material inputs or are a freeze point,
 -- and the expiry rule of S13. Safe to run again (existing rows are updated).
 -- The three responses are the defaults (rerun while automated, flag a person while one works on it, raise a change once committed).
 -- freezes_inputs is true at the five freeze points of the stage catalog: S04, S11, S12, S13 and S15.
@@ -27,7 +27,8 @@ JOIN (VALUES
   ('manufacturer_declarations', true, 'Answers on the signed form cannot be corrected.'),
   ('account_setup_completion', true, 'Once sent, a change becomes a change request to master data, raised to a person. It is not a resend.'),
   ('customer_center_setup', false, NULL),
-  ('technology_services_setup', false, NULL)
+  ('technology_services_setup', false, NULL),
+  ('contact_approval', false, NULL)
 ) AS c(step_key, freezes_inputs, freeze_note) ON c.step_key = s.step_key
 ON CONFLICT (workflow_step_uid) DO UPDATE SET
   freezes_inputs = EXCLUDED.freezes_inputs,

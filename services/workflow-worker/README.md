@@ -19,6 +19,7 @@ The library holds the decisions; this service holds everything around them:
 | `schemas.py` | the **input format** of the listener (`EventIn`) |
 | `runtime/inbox_signal.py`, `runtime/inbox.py` | **the signal and the scan**: receive the API's signal and scan the inbox table (below) |
 | `runtime/claim.py` | **the lock**: claims an onboarding with a row lock, so one evaluation runs at a time (below) |
+| `runtime/prerequisites.py` | **the prerequisite actions** an event type is configured with (below) |
 | `runtime/intake.py` | accepting an event: find the definition, check the status, store it, start the onboarding or tie the event to one |
 | `routes/health.py` | `/health` and `/ready` |
 
@@ -55,6 +56,9 @@ The format is also in the OpenAPI document (`/openapi.json`, schema `EventIn`).
 | `occurred_at` | optional | when it happened at the source (ISO 8601) |
 | `status` | by event type | required and one of the definition's `statuses` if the event type has statuses (for example `approved` or `denied` on `command_center.credit.decided`); refused if it has none |
 | `customer_type` | start events | the key of a customer type (`independent_pharmacy`) |
+| `tenant` | start events | `{"name"}`: the customer's **new tenant**. Its code is made from the opportunity id (`OPP_006_4411_1F3A9C2B`), so one tenant for each onboarding, and the same one if the event is sent again |
+| `contact` | start events | `{"email", "first_name"?, "last_name"?}`: the person on the request. Becomes the **primary user** of the tenant, recorded and **not invited** |
+| `actor` | optional | who did it at the source (a staff member's key). Recorded as who made a decision; the source system if absent |
 | `values` | optional | data field key to value. A start event writes them as version 1 of the onboarding's values (source `sales`, not yet validated). Every key must be a data field and every value of its type (number, flag, date as `YYYY-MM-DD`, text, JSON); nothing is converted. One bad key or value refuses the whole event |
 | `data` | optional | anything else the source sent. Stored as it is, never read |
 
@@ -66,15 +70,16 @@ What happens, in one transaction:
    (**422** `invalid_status` or `status_not_allowed`).
 2. The event goes into `runtime.event_inbox` (`status = new`) once, as the whole envelope. A repeated
    `dedupe_key` changes nothing.
-3. If the definition has an **enabled, approved trigger** (E01, the opportunity reaching Secure VOC) the
-   **onboarding is created**: `subject` must be an `opportunity_id` (**422** `subject_not_allowed`) and
-   `customer_type` is needed (**422** `customer_type_required`, `unknown_customer_type`). It is pinned to the
-   current published version of the workflow assigned to the customer type (**409** `no_workflow` if there is
-   none), with a status history row and an external ref. `values` are checked (**422** `invalid_values`, naming
-   the keys but never the values). An opportunity that already has an onboarding does not start a second one.
-4. Any other event is tied to the onboarding its `subject` names. **No match is not an error**: the event may
-   have arrived before its start event, so it is stored with `onboarding_case_uid: null` for the consumer to
-   try again.
+3. The event type's **prerequisite actions** run, in order (next section). For E01 they create the onboarding
+   (`subject` must be an `opportunity_id`, **422** `subject_not_allowed`; `customer_type` is needed, **422**
+   `customer_type_required`, `unknown_customer_type`; pinned to the current published workflow version of the
+   customer type, **409** `no_workflow` if none), record `values` (**422** `invalid_values`, naming keys but never
+   values) and record the opportunity id as an external ref. An opportunity that already has an onboarding does not
+   start a second one.
+4. An event type with **no** actions just has its onboarding looked up from the `subject`. **No match is not an
+   error**: the event may have arrived before its start event, so it is stored with `onboarding_case_uid: null`
+   for the consumer to try again. (An event whose actions need an onboarding that is not there is refused with
+   **409** `onboarding_not_found` instead, so the sender tries again.)
 5. `pg_notify('workflow_inbox', <inbox uid>)` wakes the consumer when the transaction commits.
 
 Responses: **202** accepted (`inbox_uid`, `status`, `onboarding_case_uid`, `started`), **200** duplicate,
@@ -102,14 +107,52 @@ controller sets. They never arrive here.
 DATABASE_URL=... WORKFLOW_WORKER_TOKEN=... poetry run uvicorn app.main:create_app --factory --port 8004
 ```
 
+### What happens first is configuration: `config.event_prerequisite_action`
+
+Which actions the worker takes before it passes an event on, in what order and with which parameters, is **rows of
+`config.event_prerequisite_action`** (one per event type and position). **Changing it needs no deployment and no
+restart**: the worker reads the rows for each event, so the next event follows the change. A row has `enabled` (the
+kill switch, effective at once) and counts only when `status` is `approved` or `published`; a draft is not run. The
+author and the approver differ, as for the other configuration.
+
+What an action *can* do is code, a closed list (`EventActionType`, in `runtime/prerequisites.py`). They are generic, so
+a new event rarely needs a new one; a new **kind** of action is the one thing that needs a release.
+
+| `action_type` | Does | `params` | |
+|---|---|---|---|
+| `create_tenant` | the customer's new **external tenant** (`onboard.tenant`), its code made from the opportunity id. Needs `tenant.name` | none | written |
+| `create_onboarding` | the onboarding for the subject's opportunity, **in that tenant**, on the published workflow of the customer type. Needs `create_tenant` before it, or an onboarding that exists | none | written |
+| `record_values` | the envelope's `values`, each a new **version** of the value (the old one stops being current). The same value again changes nothing | `{"source": "sales"}`: who it came from (`customer`, `sales`, `system`, `employee`, `lookup`, `document_ai`) | written |
+| `add_external_ref` | the subject's id against the onboarding, so later events find it | `{"system": "docusign"}`, optional: defaults to the event's source system | written |
+| `create_user` | the `contact` as an **external user** of the tenant (`onboard.user`, its `user_addon_info` with `is_primary`, and its `user_tenant` membership), status **`pending_approval`**: no Okta account, no invitation. One external user per email: a person already known is added to this tenant, not made again | `{"is_primary": true}` | written |
+| `record_decision` | a decision about the onboarding as a new **version**; the same outcome again changes nothing. Needs an onboarding | `{"kind": "contact_approval", "outcome_from": "status"}`, or a fixed `"outcome"` instead | written |
+| `create_account`, `record_document` | | | **planned**. A row for one is refused (**500** `action_not_implemented`), never skipped |
+
+- **All or nothing.** They run in the transaction that stores the event, so if one fails (bad values, no workflow, no
+  onboarding) the event is refused and nothing is kept.
+- **Only facts about the world.** An action writes that an onboarding exists, a value changed. The step state, the
+  status and the outbox are the controller's: it is the only writer of those. So hold, resume and cancel are not
+  actions (B20).
+- **Checked before anything is written.** An unknown type or bad `params` is a configuration error: **500**
+  `definition_invalid`, logged with the event type and position, never with the event.
+- **Seeded:** E01 (`create_tenant`, `create_onboarding`, `record_values` from `sales`, `add_external_ref`,
+  `create_user`) and `command_center.contact.decided` (`record_decision` of kind `contact_approval`, its outcome the
+  status). Others (E06 values, E19 and E20 decisions, E07 and E09 documents) come with their action types.
+- **Every runtime row carries the tenant of its onboarding** (`tenant_uid`, in the 15 `runtime` tables). The database
+  refuses a child row whose tenant differs from its onboarding's, and an inbox event is matched to an onboarding and
+  a tenant together or to neither. An event with no onboarding yet has no tenant.
+- **The primary user and the invitation.** `create_user` only records the contact. The step S21 (a Sales Ops task)
+  approves it, and S05 then calls the invitation-service. **The invitation-service does not take a user in the status
+  `pending_approval` yet**: it answers 409 for a person who already exists. It has to move such a user to `invited`.
+
 ### What the transformer will do (not written)
 
 For each source message it will build this envelope: choose the `event_type`, make the `dedupe_key`, put the
 onboarding id in `subject`, the status in `status`, and the data fields in `values`. The columns of the config
 tables that describe a source message are for it, not for the listener, and the listener does not read them:
-`event_definition.correlation_path`, `status_path`, `topic`, and `event_trigger.case_key_path`,
-`customer_type_path`, `start_input_map`. The listener uses from the definition only `event_type`,
-`source_system` and `statuses`, and from the trigger only that one exists, is enabled and is approved.
+`event_definition.correlation_path`, `status_path` and `topic`. The listener uses from the definition only
+`event_type`, `source_system` and `statuses`. (The trigger table and its start map are gone: the envelope's `values`
+are already keyed by data field, and what happens for an event is the prerequisite actions.)
 
 ### Open points
 
@@ -118,11 +161,13 @@ tables that describe a source message are for it, not for the listener, and the 
   attempts after a failure, not the wait for a start event).
 - **Who may send.** One shared token for every caller. Per-source credentials (a DocuSign webhook signature)
   belong to the transformer's edge, not here.
-- **Values after the start.** Only a start event writes `values`. For any other event they are stored in the
-  inbox, and applying them (a new version of a value, validation status) is the consumer's job.
+- **Values after the start.** An event type records its `values` only if it has a `record_values` row (E01 does).
+  For the others they are stored in the inbox only. Validation status of a recorded value is the controller's.
 - **Which workflow a start event uses** comes from `customer_type`, through `workflow_for_customer_type`.
-  The trigger itself names no workflow.
+  `create_onboarding` names no workflow.
 - **The unused columns** above could be dropped from the migration once the transformer's needs are known.
+- **The account** (the site) is not created yet: `create_account` is planned, and needs the start event to say what
+  the site is.
 
 ## How the API triggers the controller: signal, then scan
 

@@ -14,6 +14,7 @@ MODULES = [
     "app.deps",
     "app.errors",
     "app.schemas",
+    "app.tenant_code",
     "app.repository",
     "app.repository.intake",
     "app.repository.snapshots",

@@ -27,13 +27,26 @@ class ConfigScope(StrEnum):
 
 
 class VersionStatus(StrEnum):
-    """Used by workflow_version.status, workflow_for_customer_type.status, event_trigger.status, rule_version.status."""
+    """Used by workflow_version.status, workflow_for_customer_type.status, event_prerequisite_action.status, rule_version.status."""
 
     DRAFT = "draft"
     IN_REVIEW = "in_review"
     APPROVED = "approved"
     PUBLISHED = "published"
     RETIRED = "retired"
+
+
+class EventActionType(StrEnum):
+    """Used by event_prerequisite_action.action_type: what the worker does before it passes an event on."""
+
+    CREATE_TENANT = "create_tenant"
+    CREATE_ONBOARDING = "create_onboarding"
+    CREATE_USER = "create_user"
+    CREATE_ACCOUNT = "create_account"
+    RECORD_VALUES = "record_values"
+    RECORD_DECISION = "record_decision"
+    RECORD_DOCUMENT = "record_document"
+    ADD_EXTERNAL_REF = "add_external_ref"
 
 
 class Severity(StrEnum):
@@ -331,7 +344,13 @@ ENUM_COLUMNS: tuple[tuple[str, str, type[StrEnum], str], ...] = (
         ClockEffect,
         "workflow_step_clock_event_effect_ck",
     ),
-    ("config.event_trigger", "status", VersionStatus, "event_trigger_status_ck"),
+    ("config.event_prerequisite_action", "status", VersionStatus, "event_prerequisite_action_status_ck"),
+    (
+        "config.event_prerequisite_action",
+        "action_type",
+        EventActionType,
+        "event_prerequisite_action_action_type_ck",
+    ),
     ("config.rule", "kind", RuleKind, "rule_kind_ck"),
     ("config.rule_version", "status", VersionStatus, "rule_version_status_ck"),
     ("config.notification_template", "channel", ChannelType, "notification_template_channel_ck"),
