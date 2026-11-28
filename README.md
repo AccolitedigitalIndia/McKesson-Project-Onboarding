@@ -125,7 +125,8 @@ mckesson/
 │   ├── bff-customer/           #   FastAPI + Python 3.11+ (customer onboarding)
 │   └── bff-internal/           #   FastAPI + Python 3.11+ (internal experience; scaffold)
 ├── services/                   # Internal-only backends behind a BFF (see services/README.md)
-│   └── example-service/        #   Reference scaffold only — not wired up
+│   ├── user-service/           #   Users, tenants, roles and permissions
+│   └── invitation-service/     #   Invites a user via user-service + Okta
 ├── packages/                   # Shared packages
 │   ├── js/
 │   │   ├── api-types/          #   Zod schemas, API types, auth helpers
@@ -151,7 +152,7 @@ pnpm test                       # Run all tests (Vitest + pytest)
 pnpm check:changed              # Fast incremental validation (changed files only)
 ```
 
-`pnpm install` alone only installs JS/TS dependencies; `pnpm winit` additionally runs `poetry install` for every Python project (`apps/bff-customer`, `apps/bff-internal`, `packages/python/schemas`, `packages/python/db-migrations`, `services/example-service`) and applies the database migrations when `DATABASE_URL` is set. See `packages/python/db-migrations/README.md`.
+`pnpm install` alone only installs JS/TS dependencies; `pnpm winit` additionally runs `poetry install` for every Python project (`apps/bff-customer`, `apps/bff-internal`, `packages/python/schemas`, `packages/python/db-migrations`) and applies the database migrations when `DATABASE_URL` is set. See `packages/python/db-migrations/README.md`.
 
 ### Testing
 
@@ -172,7 +173,7 @@ cp apps/bff-internal/.env.local apps/bff-internal/.env   # or .env.dev
 
 ### Running on local Kubernetes (multi-node)
 
-All five workloads (2 web apps, 2 BFFs, `example-service`) can run as separate Deployments (with PostgreSQL) on a local 3-node kind cluster, on the same ports as `pnpm dev`. Needs only Docker Desktop. See [infra/k8s/local/README.md](infra/k8s/local/README.md); quick start: `./infra/k8s/local/kind-local up` (macOS/Linux) or `infra\k8s\local\kind-local up` (Windows).
+All four workloads (2 web apps, 2 BFFs) can run as separate Deployments (with PostgreSQL) on a local 3-node kind cluster, on the same ports as `pnpm dev`. Needs only Docker Desktop. See [infra/k8s/local/README.md](infra/k8s/local/README.md); quick start: `./infra/k8s/local/kind-local up` (macOS/Linux) or `infra\k8s\local\kind-local up` (Windows).
 
 ### Running the frontend against a remote backend
 

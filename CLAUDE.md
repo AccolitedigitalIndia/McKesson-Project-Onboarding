@@ -100,38 +100,54 @@ These were PoC non-goals; now that this is production, treat them as open backlo
 
 ## Monorepo Structure
 
+Full map with per-area detail: `PROJECT_STRUCTURE.md`.
+
 ```
 apps/
-  web-customer/   -- React 19 + Vite frontend (customer onboarding)
+  web-customer/   -- React 19 + Vite frontend (sign-in, onboarding, chat, execution hub, /internal views, /dev previews)
   web-internal/   -- React 19 + Vite frontend (internal experience; scaffold, no pages yet)
-  bff-customer/   -- FastAPI backend (customer onboarding)
-  bff-internal/   -- FastAPI backend (internal experience; scaffold, health route only)
+  bff-customer/   -- FastAPI backend (onboarding, Okta IDX sign-in/activation/recovery, Okta event hook, legal, LLM tool loop, workflow engine in `workflows/`)
+  bff-internal/   -- FastAPI backend (internal experience; admin and `me` routes, staff access, health)
 services/
-  example-service/ -- Reference scaffold for an internal-only backend behind a BFF (not wired up; see services/README.md)
+  user-service/       -- Internal service: users, tenants, roles/permissions in the `onboard` schema (port 8003; runs no migrations)
+  invitation-service/ -- Internal service: invites a user via user-service and Okta (no database of its own)
 packages/
   js/
     api-types/    -- Shared TypeScript schemas, auth, env, API paths
-    workflows/    -- Temporal adapter interfaces (in-memory for PoC)
+    auth/         -- Frontend auth helpers
+    design-tokens/ -- Design system tokens
+    ui/           -- Shared React components (Button, TextField, CodeInput, Modal, LegalPage, StatusPage, ...)
+    workflows/    -- Temporal adapter interfaces (in-memory stubs)
   python/
     schemas/      -- Shared Python Pydantic models
     db-migrations/ -- The database: SQLAlchemy models (`mckesson_db`) + Alembic migrations (belongs to no service)
     logging/      -- Shared structlog config, correlation middleware, error envelope, PII masking (ADR-0005)
     session-core/ -- Server-side sessions (Postgres), service tokens, Okta token reader, session purge (ADR-0006)
+    auth-core/    -- OIDC/JWKS verification, routing, in-process `session_login` (memory backend, DPoP, cookies)
+    okta-client/  -- Okta Users API client: retry/back-off, redaction, exchange archive
 infra/
-  pulumi/         -- Azure infrastructure (Pulumi TypeScript)
+  docker/         -- Web Dockerfile + nginx SPA config (BFF/service Dockerfiles sit beside each app)
+  k8s/local/      -- kind cluster, kustomize manifests, db-migrate and seed jobs, local-cluster script
 scripts/
   codegen/      -- Contract drift checker
   winit-validate.js  -- Import validation
   winit-python.js    -- Python package installer
+  build-python.js    -- Poetry lock check + wheel build
+  db-migrate.js      -- Migration runner
+  preflight.sh       -- Preflight checks
   mypy-per-package.py -- Per-package mypy runner
+docs/             -- Okta setup, change requests, email templates, audit, traceability, CI notes
+knowledge/        -- ADRs, context notes, ER diagram
 ```
 
 ## Key Files
 
-- `knowledge/context/poc-scope.md` -- PoC scope and constraints
-- `knowledge/implementation-plans/poc-task-breakdown.md` -- Full task breakdown
-- `knowledge/architecture-decisions/0001-auth-provider-okta.md` -- Auth provider decision
+- `PROJECT_STRUCTURE.md` -- Map of the repo, services and packages
 - `knowledge/architecture-decisions/0005-application-logging.md` -- Logging, errors and telemetry standard
+- `knowledge/architecture-decisions/0006-server-side-sessions.md` -- Server-side sessions
+- `knowledge/context/invitation-demo-gaps.md` -- Invitation demo gaps
+- `docs/okta-setup.md` and `docs/change-requests/` -- Okta configuration and change requests
+- ADR-0001 (auth provider), ADR-0004 (Supabase bridge), `poc-scope.md` and `poc-task-breakdown.md` are referenced in this file but are not in this branch's `knowledge/` folder
 
 ## Commands
 
@@ -139,7 +155,7 @@ scripts/
 pnpm dev          # Apply migrations (when DATABASE_URL is set), then start all dev servers
 pnpm build        # Build everything: JS, Python packages (wheel + lock check), then migrations when DATABASE_URL is set
 pnpm lint         # Lint TypeScript
-pnpm lint:python  # Lint Python with ruff
+pnpm lint:python  # Lint Python with ruff (covers the BFFs and shared packages, not services/* or okta-client)
 pnpm typecheck    # TypeScript typecheck
 pnpm test         # Run all tests
 pnpm check        # Lint + typecheck + test

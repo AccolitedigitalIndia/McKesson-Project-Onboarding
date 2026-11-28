@@ -35,7 +35,6 @@ Then open http://localhost:5173 and http://localhost:5174.
 | `web-internal`    | `apps/web-internal`        | 8080     | http://localhost:5174          |
 | `bff-customer`    | `apps/bff-customer`        | 8000     | http://127.0.0.1:8000/docs     |
 | `bff-internal`    | `apps/bff-internal`        | 8001     | http://127.0.0.1:8001/docs     |
-| `example-service` | `services/example-service` | 8002     | http://127.0.0.1:8002/docs     |
 | `postgres`        | `postgres:16-alpine`       | 5432     | `127.0.0.1:5433` (user/db `mckesson`) |
 
 Each app Deployment currently runs **1 replica** (`replicas:` in
@@ -45,7 +44,7 @@ single pod (see [Known limitations](#known-limitations)).
 
 ```
 browser ──localhost:5173──▶ kind node (hostPort) ──▶ NodePort 30173 ──▶ Service web-customer ──▶ pod(s)
-         (5174→30174, 8000→30800, 8001→30801, 8002→30802, 5433→30543 follow the same pattern)
+         (5174→30174, 8000→30800, 8001→30801, 5433→30543 follow the same pattern)
 
 kind cluster "mckesson":  control-plane  |  worker-1  |  worker-2
 bff-customer ──▶ postgres.mckesson.svc.cluster.local:5432   (in-cluster, PersistentVolume)
@@ -115,7 +114,7 @@ Two naming notes:
    Web apps: `apps/web-*/.env` (copy from `.env.local` if missing) supplies the
    Okta issuer/client ID baked into the images at build time. The example files
    already contain the (non-secret) values.
-4. **Free host ports** 5173, 5174, 8000, 8001, 8002, 5433. **Stop `pnpm dev` and
+4. **Free host ports** 5173, 5174, 8000, 8001, 5433. **Stop `pnpm dev` and
    any local uvicorn first**, or cluster creation fails with "port is already
    allocated". (Your local Postgres on 5432 is fine; the cluster uses 5433.)
 
@@ -156,7 +155,7 @@ and open the web apps.
 | `kind-local down [--yes]`       | **Delete** the cluster and its Postgres data (back up first)            |
 | `kind-local help`               | List commands                                                           |
 
-`svc` is one of `web-customer web-internal bff-customer bff-internal example-service`.
+`svc` is one of `web-customer web-internal bff-customer bff-internal`.
 
 ## Verify
 
@@ -166,7 +165,7 @@ kind-local kubectl get nodes                        # 3 Ready
 kind-local kubectl -n mckesson get deploy,sts,pvc   # all READY, PVC Bound
 kind-local kubectl -n mckesson get job db-migrate bff-customer-seed   # COMPLETIONS 1/1 each
 kind-local psql                                     # then:  \dt   (customers, customer_users, ...)
-curl http://127.0.0.1:8000/health            # {"status":"ok",...}   (also :8001, :8002)
+curl http://127.0.0.1:8000/health            # {"status":"ok",...}   (also :8001)
 ```
 
 Then open the web URLs and sign in with Okta.
@@ -383,8 +382,8 @@ kubectl -n mckesson exec -i postgres-0 -- sh -c 'psql -U "$POSTGRES_USER" -d "$P
 
 ## Adding a new service
 
-1. Create the service with a `Dockerfile` (copy `services/example-service/Dockerfile`).
-2. Copy `infra/k8s/local/manifests/example-service.yaml`; change names, image, ports, and pick
+1. Create the service with a `Dockerfile` (copy `apps/bff-internal/Dockerfile`).
+2. Copy `infra/k8s/local/manifests/bff-internal.yaml`; change names, image, ports, and pick
    a free NodePort (30000-32767).
 3. Add it to `infra/k8s/local/manifests/kustomization.yaml`.
 4. If your machine needs to reach it, add a mapping in `infra/k8s/local/kind-config.yaml`
@@ -406,7 +405,7 @@ kubectl -n mckesson exec -i postgres-0 -- sh -c 'psql -U "$POSTGRES_USER" -d "$P
 | Toolbox build fails downloading kind/kubectl       | Network/proxy blocks `kind.sigs.k8s.io` or `dl.k8s.io`. Retry on another network or ask IT.   |
 | Socket/permission error on `/var/run/docker.sock`  | Docker Desktop must allow the default socket; managed machines may block it (ask IT).         |
 | `kubectl` says `localhost:8080 ... connection refused` | You ran your own kubectl. Use `kind-local kubectl ...`, or run `kind-local kubeconfig` and set `KUBECONFIG` (see "Using your own kubectl"). |
-| `kind create` fails: "port is already allocated"   | Something uses 5173/5174/8000-8002/5433. Stop `pnpm dev` / uvicorn / the other process.        |
+| `kind create` fails: "port is already allocated"   | Something uses 5173/5174/8000/8001/5433. Stop `pnpm dev` / uvicorn / the other process.        |
 | Pod `ErrImagePull` / `ImagePullBackOff`            | Image not loaded into kind: `kind-local load` (tag `:local` is never pulled).                        |
 | Pod `CreateContainerConfigError` (bff-customer)    | Secret missing: `kind-local secrets` (needs `apps/bff-customer/.env`).                               |
 | Migrate Job fails / `postgres` pod `Pending`        | `kubectl -n mckesson describe pod postgres-0`; `kubectl -n mckesson logs job/db-migrate --all-containers`. |
@@ -453,8 +452,7 @@ docker build -f infra/docker/web.Dockerfile -t mckesson/web-customer:local \
 docker build -f apps/bff-customer/Dockerfile -t mckesson/bff-customer:local .
 docker build -t mckesson/db-migrate:local packages/python/db-migrations   # Alembic + migrations + models only
 docker build -t mckesson/bff-internal:local    apps/bff-internal
-docker build -t mckesson/example-service:local services/example-service
-for i in web-customer web-internal bff-customer bff-internal example-service db-migrate; do
+for i in web-customer web-internal bff-customer bff-internal db-migrate; do
   kind load docker-image mckesson/$i:local --name mckesson; done
 
 kubectl apply -f infra/k8s/local/manifests/namespace.yaml
