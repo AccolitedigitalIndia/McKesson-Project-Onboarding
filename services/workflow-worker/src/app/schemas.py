@@ -1,0 +1,107 @@
+"""The input format of the event listener: one canonical envelope for every event.
+
+The listener does not read source messages. Whatever sends an event (Salesforce, the portal,
+DocuSign, Command Center, an adapter) is first turned into this shape by the integration layer;
+the listener only checks it and stores it. So nothing here depends on how a source names things.
+
+::
+
+    {
+      "event_type": "salesforce.opportunity.secure_voc",   # a config.event_definition
+      "dedupe_key": "salesforce:evt-90611",                # the sender's id: accepted once
+      "occurred_at": "2026-11-28T09:30:00Z",               # optional: when, at the source
+      "subject": {"opportunity_id": "006-4411"},           # which onboarding: exactly one of three
+      "status": "approved",                                # only if the event type has statuses
+      "customer_type": "independent_pharmacy",             # start events only
+      "values": {"specialty": "ophthalmology"},            # data field key -> value
+      "data": {}                                           # anything else the source sent
+    }
+"""
+
+from __future__ import annotations
+
+import uuid
+from datetime import datetime
+from typing import Any, Literal, Self
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+KEY = r"^[a-z0-9_]+$"
+
+
+class ExternalRef(BaseModel):
+    """An id in another system that was recorded against the onboarding (a DocuSign envelope)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    system: str = Field(pattern=KEY, max_length=60)
+    id: str = Field(min_length=1, max_length=200)
+
+
+class Subject(BaseModel):
+    """Which onboarding the event is about: exactly one of the three, nothing to guess."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    opportunity_id: str | None = Field(default=None, min_length=1, max_length=200)
+    onboarding_id: uuid.UUID | None = None
+    external_ref: ExternalRef | None = None
+
+    @model_validator(mode="after")
+    def _exactly_one(self) -> Self:
+        given = [x for x in (self.opportunity_id, self.onboarding_id, self.external_ref) if x]
+        if len(given) != 1:
+            raise ValueError("give exactly one of opportunity_id, onboarding_id, external_ref")
+        return self
+
+    @property
+    def kind(self) -> Literal["opportunity", "onboarding", "external_ref"]:
+        if self.opportunity_id:
+            return "opportunity"
+        return "onboarding" if self.onboarding_id else "external_ref"
+
+    @property
+    def system(self) -> str:
+        """The system the id belongs to, as stored on the inbox row."""
+        return self.external_ref.system if self.external_ref else self.kind
+
+    @property
+    def ident(self) -> str:
+        if self.external_ref:
+            return self.external_ref.id
+        return str(self.opportunity_id or self.onboarding_id)
+
+
+class EventIn(BaseModel):
+    """An event, in the canonical format."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    event_type: str = Field(pattern=r"^[a-z0-9_]+(\.[a-z0-9_]+){1,3}$", max_length=120)
+    dedupe_key: str = Field(min_length=1, max_length=200)
+    occurred_at: datetime | None = None
+    subject: Subject
+    status: str | None = Field(default=None, pattern=KEY, max_length=60)
+    customer_type: str | None = Field(default=None, pattern=KEY, max_length=60)
+    # data field key -> value. A start event writes them as version 1 of the onboarding's values.
+    values: dict[str, Any] = Field(default_factory=dict)
+    # Anything else the source sent. Stored as it is, never read by the listener.
+    data: dict[str, Any] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def _value_keys(self) -> Self:
+        import re
+
+        bad = sorted(k for k in self.values if not re.fullmatch(KEY, k))
+        if bad:
+            raise ValueError(f"values keys must be data field keys: {', '.join(bad)}")
+        return self
+
+
+class EventAccepted(BaseModel):
+    inbox_uid: uuid.UUID
+    status: Literal["accepted", "duplicate"]
+    # None until the event can be tied to an onboarding (it may arrive before its start event).
+    onboarding_case_uid: uuid.UUID | None
+    # True when this event created the onboarding.
+    started: bool

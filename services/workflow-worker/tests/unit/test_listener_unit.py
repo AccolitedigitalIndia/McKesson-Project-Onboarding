@@ -1,0 +1,201 @@
+"""The listener without a database: the input format, coercion, settings, the token and the body."""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import Iterator
+from decimal import Decimal
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+from pydantic import ValidationError
+
+from app.config import Settings, get_settings
+from app.main import create_app
+from app.repository.intake import coerce
+from app.schemas import EventIn, Subject
+
+TOKEN = "t" * 24
+CASE = str(uuid.uuid4())
+
+
+def envelope(**overrides: Any) -> dict[str, Any]:
+    body: dict[str, Any] = {
+        "event_type": "portal.customer.signed_in",
+        "dedupe_key": "k1",
+        "subject": {"onboarding_id": CASE},
+    }
+    body.update(overrides)
+    return body
+
+
+# ---------------------------------------------------------------- the input format
+def test_the_smallest_event_has_a_type_a_key_and_a_subject() -> None:
+    event = EventIn.model_validate(envelope())
+    assert event.values == {} and event.data == {} and event.status is None
+    assert event.subject.kind == "onboarding" and event.subject.ident == CASE
+
+
+def test_a_full_start_event_is_accepted() -> None:
+    event = EventIn.model_validate(
+        envelope(
+            event_type="salesforce.opportunity.secure_voc",
+            occurred_at="2026-11-28T09:30:00Z",
+            subject={"opportunity_id": "006-4411"},
+            customer_type="independent_pharmacy",
+            values={"specialty": "ophthalmology", "location_count": 3},
+            data={"anything": {"the": "source sent"}},
+        )
+    )
+    assert event.subject.kind == "opportunity" and event.subject.system == "opportunity"
+    assert event.occurred_at is not None and event.occurred_at.year == 2026
+
+
+def test_a_subject_names_exactly_one_onboarding() -> None:
+    assert Subject(opportunity_id="006-1").ident == "006-1"
+    ref = Subject.model_validate({"external_ref": {"system": "docusign", "id": "env-1"}})
+    assert (ref.kind, ref.system, ref.ident) == ("external_ref", "docusign", "env-1")
+    for bad in (
+        {},
+        {"opportunity_id": "006-1", "onboarding_id": CASE},
+        {"onboarding_id": CASE, "external_ref": {"system": "docusign", "id": "e"}},
+    ):
+        with pytest.raises(ValidationError):
+            Subject.model_validate(bad)
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        envelope(event_type="Not A Type"),
+        envelope(event_type="nodots"),
+        envelope(dedupe_key=""),
+        envelope(subject={}),
+        envelope(subject={"onboarding_id": "not-a-uuid"}),
+        envelope(subject={"external_ref": {"system": "Dock Usign", "id": "e"}}),
+        envelope(status="Not A Status"),
+        envelope(customer_type="Space Agency"),
+        envelope(values={"Bad Key": 1}),
+        envelope(values=[1]),
+        envelope(occurred_at="yesterday"),
+        envelope(extra=1),
+        {"event_type": "portal.customer.signed_in", "subject": {"onboarding_id": CASE}},
+    ],
+)
+def test_a_malformed_envelope_is_refused(bad: dict[str, Any]) -> None:
+    with pytest.raises(ValidationError):
+        EventIn.model_validate(bad)
+
+
+# ---------------------------------------------------------------- values of a start event
+def test_a_value_is_stored_in_the_column_of_its_type() -> None:
+    assert coerce("text", "x") == ("value_text", "x")
+    assert coerce("code", "x") == ("value_text", "x")
+    assert coerce("identifier", 42) == ("value_text", "42")
+    assert coerce("numeric", 1250000) == ("value_numeric", Decimal("1250000"))
+    assert coerce("numeric", 1.5) == ("value_numeric", Decimal("1.5"))
+    assert coerce("boolean", False) == ("value_boolean", False)
+    assert coerce("json", ["technology"]) == ("value_json", '["technology"]')
+    column, value = coerce("date", "2026-11-28") or ("", None)
+    assert column == "value_date" and str(value) == "2026-11-28"
+
+
+@pytest.mark.parametrize(
+    ("data_type", "value"),
+    [
+        ("numeric", "12"),  # a number sent as text is not guessed at
+        ("numeric", True),
+        ("boolean", 1),
+        ("boolean", "true"),
+        ("text", True),
+        ("text", ["a"]),
+        ("date", "28/11/2026"),
+        ("date", 20261128),
+        ("text", None),
+        ("unknown_type", "x"),
+    ],
+)
+def test_a_value_that_does_not_fit_its_type_is_not_accepted(data_type: str, value: object) -> None:
+    assert coerce(data_type, value) is None
+
+
+# ---------------------------------------------------------------- settings
+def test_settings_need_a_database_and_a_token(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.setenv("WORKFLOW_WORKER_TOKEN", TOKEN)
+    with pytest.raises(RuntimeError, match="DATABASE_URL"):
+        get_settings()
+    monkeypatch.setenv("DATABASE_URL", "postgresql://x@localhost/db")
+    monkeypatch.setenv("WORKFLOW_WORKER_TOKEN", "short")
+    with pytest.raises(RuntimeError, match="WORKFLOW_WORKER_TOKEN"):
+        get_settings()
+    monkeypatch.setenv("WORKFLOW_WORKER_TOKEN", TOKEN)
+    monkeypatch.setenv("DB_POOL_SIZE", "x")
+    with pytest.raises(RuntimeError, match="DB_POOL_SIZE"):
+        get_settings()
+    monkeypatch.setenv("DB_POOL_SIZE", "3")
+    settings = get_settings()
+    assert (settings.pool_size, settings.service_token) == (3, TOKEN)
+
+
+# ---------------------------------------------------------------- the HTTP surface, no database
+@pytest.fixture
+def client() -> Iterator[TestClient]:
+    app = create_app(Settings(database_url="postgresql://x@localhost:1/none", service_token=TOKEN))
+    with TestClient(app) as test_client:  # runs the lifespan: the engine is built, not connected
+        yield test_client
+
+
+def test_events_need_the_service_token(client: TestClient) -> None:
+    missing = client.post("/events", json=envelope())
+    wrong = client.post("/events", json=envelope(), headers={"X-Service-Token": "w" * 24})
+    for response in (missing, wrong):
+        assert response.status_code == 401
+        error = response.json()["error"]
+        assert error["code"] == "unauthorized"
+        assert error["reference"] == response.headers["x-request-id"]
+
+
+def test_health_needs_no_token(client: TestClient) -> None:
+    response = client.get("/health")
+    assert response.status_code == 200 and response.json() == {"status": "ok"}
+
+
+def test_a_malformed_envelope_is_a_422_that_names_fields_not_values(client: TestClient) -> None:
+    response = client.post(
+        "/events",
+        json=envelope(event_type="Not A Type", subject={}),
+        headers={"X-Service-Token": TOKEN},
+    )
+    assert response.status_code == 422
+    error = response.json()["error"]
+    assert error["code"] == "validation_error"
+    assert "event_type" in error["message"] and "Not A Type" not in error["message"]
+    assert error["reference"] == response.headers["x-request-id"]
+
+
+def test_an_event_over_the_limit_is_refused() -> None:
+    settings = Settings(
+        database_url="postgresql://x@localhost:1/none", service_token=None, max_payload_bytes=50
+    )
+    with TestClient(create_app(settings)) as test_client:
+        response = test_client.post("/events", json=envelope(data={"blob": "x" * 200}))
+    assert response.status_code == 413
+    assert response.json()["error"]["code"] == "payload_too_large"
+
+
+def test_the_input_format_is_published_in_the_openapi_document(client: TestClient) -> None:
+    schemas = client.get("/openapi.json").json()["components"]["schemas"]
+    assert {"EventIn", "Subject", "ExternalRef", "EventAccepted"} <= set(schemas)
+    assert set(schemas["EventIn"]["properties"]) == {
+        "event_type",
+        "dedupe_key",
+        "occurred_at",
+        "subject",
+        "status",
+        "customer_type",
+        "values",
+        "data",
+    }
+    assert set(schemas["EventIn"]["required"]) == {"event_type", "dedupe_key", "subject"}

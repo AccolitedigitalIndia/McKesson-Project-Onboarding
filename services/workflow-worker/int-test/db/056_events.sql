@@ -1,8 +1,11 @@
 -- The 31 events OnBoard receives (E01 to E31 of the End-to-end tab), and the trigger that starts an onboarding. Safe to run again.
 -- event_type is the key of the event: dot-separated, and the three that facts name (event_seen) are exactly
 -- salesforce.opportunity.secure_voc, portal.customer.signed_in and customer.first_order_placed.
--- PLACEHOLDERS: the design gives the events and their sources, not the message formats. The topic and the correlation path
--- (where in the message the onboarding, or the id that leads to it, is) are guesses to be replaced when the messages are known.
+-- The worker's event listener (POST /events) takes ONE defined input format, not source messages (services/workflow-worker
+-- README). It reads from a definition only event_type, source_system and statuses, and from a trigger only that one exists, is
+-- enabled and approved. The rest describes the SOURCE message and is for the transformer between the integration layer and the
+-- listener, which is not written: topic, correlation_path, status_path, and the trigger's case_key_path, customer_type_path and
+-- start_input_map. They are PLACEHOLDERS: the design gives the events and their sources, not the message formats.
 -- Not here: E32 to E36 (reminder, SLA warning, signature expiry, recheck, daily sweep) are timers the controller sets, not
 -- events that arrive. Their gaps are in 047_config_parameters.sql. E27 (first order) is "not defined in the stage catalog".
 

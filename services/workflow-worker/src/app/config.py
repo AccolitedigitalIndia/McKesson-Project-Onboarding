@@ -1,1 +1,78 @@
-"""Settings from the environment: database URL, worker counts, poll intervals, back-off."""
+"""Settings from the environment: database URL, service token, pool size, payload limit, consumer.
+
+The service refuses to start without a database or without a token: it has no sign-in of its own
+and is internal-only, so the shared secret is the only thing between it and the network.
+"""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+
+MIN_TOKEN_LENGTH = 24
+DEFAULT_MAX_PAYLOAD_BYTES = 1_000_000
+DEFAULT_FALLBACK_SCAN_SECONDS = 30.0
+
+
+@dataclass(frozen=True)
+class Settings:
+    database_url: str
+    pool_size: int = 5
+    # Shared secret the caller sends in X-Service-Token. get_settings() always sets it; only code
+    # that builds Settings by hand (tests) can leave it None, which turns the check off.
+    service_token: str | None = None
+    max_payload_bytes: int = DEFAULT_MAX_PAYLOAD_BYTES
+    # The controller side. Off by default: the evaluation it would run is not written yet, and a
+    # consumer without it would count every event as a failure.
+    consumer_enabled: bool = False
+    # How often the inbox is scanned when no signal comes. The signal is only a hint and can be
+    # lost (a restart, a dropped connection), so this is what guarantees an event is found.
+    fallback_scan_seconds: float = DEFAULT_FALLBACK_SCAN_SECONDS
+
+    @property
+    def listen_dsn(self) -> str:
+        """The URL in the form asyncpg takes for the connection that listens for signals."""
+        return self.database_url.replace("postgresql+asyncpg://", "postgresql://", 1)
+
+
+def _whole_number(name: str, default: str) -> int:
+    raw = os.environ.get(name, default).strip()
+    try:
+        value = int(raw)
+    except ValueError:
+        raise RuntimeError(f"{name} must be a whole number") from None
+    if value < 1:
+        raise RuntimeError(f"{name} must be at least 1")
+    return value
+
+
+def _seconds(name: str, default: float) -> float:
+    raw = os.environ.get(name, str(default)).strip()
+    try:
+        value = float(raw)
+    except ValueError:
+        raise RuntimeError(f"{name} must be a number of seconds") from None
+    if value <= 0:
+        raise RuntimeError(f"{name} must be more than 0")
+    return value
+
+
+def get_settings() -> Settings:
+    url = os.environ.get("DATABASE_URL", "").strip()
+    if not url:
+        raise RuntimeError("DATABASE_URL is required")
+    token = os.environ.get("WORKFLOW_WORKER_TOKEN", "").strip()
+    if len(token) < MIN_TOKEN_LENGTH:
+        raise RuntimeError(
+            f"WORKFLOW_WORKER_TOKEN is required (at least {MIN_TOKEN_LENGTH} characters): "
+            "the service has no sign-in of its own and refuses to start unprotected"
+        )
+    return Settings(
+        database_url=url,
+        pool_size=_whole_number("DB_POOL_SIZE", "5"),
+        service_token=token,
+        max_payload_bytes=_whole_number("MAX_PAYLOAD_BYTES", str(DEFAULT_MAX_PAYLOAD_BYTES)),
+        consumer_enabled=os.environ.get("WORKER_CONSUMER_ENABLED", "false").strip().lower()
+        == "true",
+        fallback_scan_seconds=_seconds("SCAN_FALLBACK_SECONDS", DEFAULT_FALLBACK_SCAN_SECONDS),
+    )

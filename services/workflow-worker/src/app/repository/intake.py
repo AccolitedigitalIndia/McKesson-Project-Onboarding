@@ -1,0 +1,292 @@
+"""The SQL of the event listener: definitions and triggers (config), the inbox, the case (runtime).
+
+Every runtime row is written by the system user (created_by is NOT NULL). No function here logs a
+value: the callers log ids and counts only.
+"""
+
+from __future__ import annotations
+
+import json
+import uuid
+from dataclasses import dataclass
+from datetime import date
+from decimal import Decimal
+from typing import Any
+
+from mckesson_db.constants import SYSTEM_USER_UID
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.channels import INBOX_CHANNEL
+
+SYSTEM = str(SYSTEM_USER_UID)
+
+
+@dataclass(frozen=True)
+class Definition:
+    uid: uuid.UUID
+    event_type: str
+    source_system: str
+    statuses: list[str] | None
+
+
+@dataclass(frozen=True)
+class DataField:
+    uid: uuid.UUID
+    data_type: str
+
+
+# data_type of a field -> the column of onboarding_case_value that holds it
+VALUE_COLUMN = {
+    "text": "value_text",
+    "code": "value_text",
+    "identifier": "value_text",
+    "numeric": "value_numeric",
+    "date": "value_date",
+    "boolean": "value_boolean",
+    "json": "value_json",
+}
+
+
+def coerce(data_type: str, value: Any) -> tuple[str, Any] | None:
+    """The (column, value) to store for a value of a field, or None if it does not fit its type.
+
+    Strict on purpose: a number sent as text, or a flag sent as a number, is not guessed at.
+    """
+    if value is None:
+        return None
+    column = VALUE_COLUMN.get(data_type)
+    if column is None:
+        return None
+    if column == "value_text":
+        if isinstance(value, bool) or not isinstance(value, str | int):
+            return None
+        return column, str(value)
+    if column == "value_numeric":
+        if isinstance(value, bool) or not isinstance(value, int | float | Decimal):
+            return None
+        return column, Decimal(str(value))
+    if column == "value_boolean":
+        return (column, value) if isinstance(value, bool) else None
+    if column == "value_date":
+        if not isinstance(value, str):
+            return None
+        try:
+            return column, date.fromisoformat(value)
+        except ValueError:
+            return None
+    return column, json.dumps(value)  # json: anything that came from JSON
+
+
+class IntakeRepository:
+    def __init__(self, session: AsyncSession) -> None:
+        self.session = session
+
+    # ------------------------------------------------------------------ config
+    async def definition(self, event_type: str) -> Definition | None:
+        row = (
+            await self.session.execute(
+                text(
+                    "SELECT uid, event_type, source_system, statuses "
+                    "FROM config.event_definition WHERE event_type = :t"
+                ),
+                {"t": event_type},
+            )
+        ).first()
+        if row is None:
+            return None
+        return Definition(row[0], row[1], row[2], list(row[3]) if row[3] else None)
+
+    async def starts_onboarding(self, definition_uid: uuid.UUID) -> bool:
+        """True if an enabled, approved trigger makes this event type start an onboarding."""
+        found = await self.session.execute(
+            text(
+                "SELECT EXISTS (SELECT 1 FROM config.event_trigger WHERE "
+                "event_definition_uid = :d AND enabled AND status IN ('approved', 'published'))"
+            ),
+            {"d": definition_uid},
+        )
+        return bool(found.scalar_one())
+
+    async def customer_type_uid(self, key: str) -> uuid.UUID | None:
+        return (
+            await self.session.execute(
+                text("SELECT uid FROM config.customer_type WHERE customer_type_key = :k"),
+                {"k": key},
+            )
+        ).scalar_one_or_none()
+
+    async def current_version_uid(self, customer_type_uid: uuid.UUID) -> uuid.UUID | None:
+        """The published version a new onboarding of this customer type starts on.
+
+        The assignment for the type itself wins over the default (no customer type); only an
+        approved or published assignment that is valid now counts, and only a published version.
+        """
+        return (
+            await self.session.execute(
+                text(
+                    "SELECT cv.workflow_version_uid FROM config.workflow_for_customer_type a "
+                    "JOIN config.workflow_current_version cv ON cv.workflow_uid = a.workflow_uid "
+                    "JOIN config.workflow_version v ON v.uid = cv.workflow_version_uid "
+                    "WHERE a.status IN ('approved', 'published') AND v.status = 'published' "
+                    "AND (a.customer_type_uid = :ct OR a.customer_type_uid IS NULL) "
+                    "AND a.valid_from <= now() AND (a.valid_to IS NULL OR a.valid_to > now()) "
+                    "ORDER BY (a.customer_type_uid IS NULL), a.valid_from DESC LIMIT 1"
+                ),
+                {"ct": customer_type_uid},
+            )
+        ).scalar_one_or_none()
+
+    async def data_fields(self, keys: list[str]) -> dict[str, DataField]:
+        if not keys:
+            return {}
+        found = await self.session.execute(
+            text(
+                "SELECT field_key, uid, data_type FROM config.data_field WHERE field_key = ANY(:k)"
+            ),
+            {"k": keys},
+        )
+        return {r[0]: DataField(r[1], r[2]) for r in found}
+
+    # ------------------------------------------------------------------ inbox
+    async def insert_inbox(
+        self,
+        definition: Definition,
+        dedupe_key: str,
+        external_system: str,
+        external_id: str,
+        envelope: dict[str, Any],
+    ) -> uuid.UUID | None:
+        """Add the event, or None if this dedupe key was already accepted."""
+        return (
+            await self.session.execute(
+                text(
+                    "INSERT INTO runtime.event_inbox (created_by, updated_by, dedupe_key, "
+                    "event_type, event_definition_uid, source, external_system, external_id, "
+                    "status, payload) VALUES (:sys, :sys, :dk, :et, :def, :src, :xs, :xi, "
+                    "'new', CAST(:p AS jsonb)) ON CONFLICT (dedupe_key) DO NOTHING RETURNING uid"
+                ),
+                {
+                    "sys": SYSTEM,
+                    "dk": dedupe_key,
+                    "et": definition.event_type,
+                    "def": definition.uid,
+                    "src": definition.source_system,
+                    "xs": external_system,
+                    "xi": external_id,
+                    "p": json.dumps(envelope, default=str),
+                },
+            )
+        ).scalar_one_or_none()
+
+    async def existing_inbox(self, dedupe_key: str) -> tuple[uuid.UUID, uuid.UUID | None]:
+        row = (
+            await self.session.execute(
+                text(
+                    "SELECT uid, onboarding_case_uid FROM runtime.event_inbox WHERE dedupe_key = :d"
+                ),
+                {"d": dedupe_key},
+            )
+        ).one()
+        return row[0], row[1]
+
+    async def attach_case(self, inbox_uid: uuid.UUID, case_uid: uuid.UUID) -> None:
+        await self.session.execute(
+            text(
+                "UPDATE runtime.event_inbox SET onboarding_case_uid = :c, updated_by = :sys "
+                "WHERE uid = :i"
+            ),
+            {"c": case_uid, "i": inbox_uid, "sys": SYSTEM},
+        )
+
+    async def notify(self, inbox_uid: uuid.UUID) -> None:
+        """Wake the consumer. Delivered at commit, so never for an event that was rolled back."""
+        await self.session.execute(
+            text("SELECT pg_notify(:c, :u)"), {"c": INBOX_CHANNEL, "u": str(inbox_uid)}
+        )
+
+    # ------------------------------------------------------------------ the onboarding
+    async def case_by_opportunity(self, opportunity_id: str) -> uuid.UUID | None:
+        return (
+            await self.session.execute(
+                text("SELECT uid FROM runtime.onboarding_case WHERE opportunity_id = :o"),
+                {"o": opportunity_id},
+            )
+        ).scalar_one_or_none()
+
+    async def case_by_uid(self, case_uid: uuid.UUID) -> uuid.UUID | None:
+        return (
+            await self.session.execute(
+                text("SELECT uid FROM runtime.onboarding_case WHERE uid = :u"), {"u": case_uid}
+            )
+        ).scalar_one_or_none()
+
+    async def case_by_external_ref(self, system: str, external_id: str) -> uuid.UUID | None:
+        return (
+            await self.session.execute(
+                text(
+                    "SELECT onboarding_case_uid FROM runtime.external_ref "
+                    "WHERE system = :s AND external_id = :e"
+                ),
+                {"s": system, "e": external_id},
+            )
+        ).scalar_one_or_none()
+
+    async def create_case(
+        self,
+        opportunity_id: str,
+        customer_type_uid: uuid.UUID,
+        version_uid: uuid.UUID,
+        source_system: str,
+    ) -> tuple[uuid.UUID, bool]:
+        """The onboarding for this opportunity, and whether this call created it."""
+        created = (
+            await self.session.execute(
+                text(
+                    "INSERT INTO runtime.onboarding_case (created_by, updated_by, opportunity_id, "
+                    "customer_type_uid, workflow_version_uid) VALUES (:sys, :sys, :o, :ct, :v) "
+                    "ON CONFLICT (opportunity_id) DO NOTHING RETURNING uid"
+                ),
+                {"sys": SYSTEM, "o": opportunity_id, "ct": customer_type_uid, "v": version_uid},
+            )
+        ).scalar_one_or_none()
+        if created is None:
+            existing = await self.case_by_opportunity(opportunity_id)
+            assert existing is not None  # the conflict proves it exists
+            return existing, False
+        await self.session.execute(
+            text(
+                "INSERT INTO runtime.external_ref (created_by, updated_by, onboarding_case_uid, "
+                "system, external_id) VALUES (:sys, :sys, :c, :s, :e) "
+                "ON CONFLICT (system, external_id) DO NOTHING"
+            ),
+            {"sys": SYSTEM, "c": created, "s": source_system, "e": opportunity_id},
+        )
+        await self.session.execute(
+            text(
+                "INSERT INTO runtime.onboarding_status_history "
+                "(created_by, onboarding_case_uid, from_status, to_status, changed_by) "
+                "VALUES (:sys, :c, NULL, 'active', 'system')"
+            ),
+            {"sys": SYSTEM, "c": created},
+        )
+        return created, True
+
+    async def add_value(
+        self,
+        case_uid: uuid.UUID,
+        field: DataField,
+        column: str,
+        value: Any,
+        source_system: str,
+    ) -> None:
+        """Version 1 of a value that came with the start event, from Sales, not yet validated."""
+        cast = "CAST(:v AS jsonb)" if column == "value_json" else ":v"
+        await self.session.execute(
+            text(
+                f"INSERT INTO runtime.onboarding_case_value (created_by, updated_by, "
+                f"onboarding_case_uid, data_field_uid, version_no, {column}, source, "
+                f"source_system) VALUES (:sys, :sys, :c, :f, 1, {cast}, 'sales', :s)"
+            ),
+            {"sys": SYSTEM, "c": case_uid, "f": field.uid, "v": value, "s": source_system},
+        )
