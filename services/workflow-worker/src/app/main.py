@@ -26,6 +26,7 @@ from app.deps import require_service_token
 from app.errors import register_error_handlers
 from app.routes import events, health
 from app.runtime.actions import ActionFactory, default_factory
+from app.runtime.evaluation import evaluate_onboarding
 from app.runtime.inbox import Handler, run_consumer
 from app.runtime.inbox_signal import InboxSignal
 from app.testui import routes as testui_routes
@@ -41,17 +42,13 @@ def create_app(
     handler: Handler | None = None,
     action_factory: ActionFactory | None = None,
 ) -> FastAPI:
-    """The app. ``handler`` is the evaluation the consumer runs for each onboarding.
-
-    It is not written yet, so the consumer cannot be switched on without one: a consumer with no
-    evaluation would count every event as a failure and give up on it. ``action_factory`` builds the
-    prerequisite actions of an event; the default has every action that is written.
+    """The app. ``handler`` is the evaluation the consumer runs for each onboarding; the default is
+    ``evaluate_onboarding`` (first version: it derives the step states and marks the events
+    processed). ``action_factory`` builds the prerequisite actions of an event; the default has
+    every action that is written.
     """
     resolved = settings or get_settings()
-    if resolved.consumer_enabled and handler is None:
-        raise RuntimeError(
-            "WORKER_CONSUMER_ENABLED=true needs an evaluation handler, and none is written yet"
-        )
+    handler = handler or evaluate_onboarding
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -61,7 +58,7 @@ def create_app(
         signal: InboxSignal | None = None
         stop = asyncio.Event()
         consumer: asyncio.Task[None] | None = None
-        if resolved.consumer_enabled and handler is not None:
+        if resolved.consumer_enabled:
             signal = InboxSignal(resolved.listen_dsn)
             await signal.start()
             consumer = asyncio.create_task(

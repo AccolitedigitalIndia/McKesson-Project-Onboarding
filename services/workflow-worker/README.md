@@ -255,7 +255,7 @@ Logged (ADR-0005): `onboarding_evaluated` (events, whether the timer woke it, `d
 
 | Variable | |
 |---|---|
-| `WORKER_CONSUMER_ENABLED` | default `false`. `true` needs a handler |
+| `WORKER_CONSUMER_ENABLED` | default `false`. `true` starts the Postgres listener and the inbox consumer in this process. The evaluation it runs (`runtime/evaluation.py`) is a first version: it derives the step states, logs them and marks the events `processed`. It does not yet write step instances, set timers or queue actions |
 | `WORKER_TEST_UI` | default `false`. `true` serves the development test screen (see below) |
 | `SCAN_FALLBACK_SECONDS` | default 30 |
 

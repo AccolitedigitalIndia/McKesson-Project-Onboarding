@@ -431,10 +431,8 @@ async def test_an_event_posted_to_the_api_makes_the_controller_scan(
 
 
 # ---------------------------------------------------------------- switching it on
-def test_the_consumer_is_off_by_default_and_cannot_be_on_without_an_evaluation() -> None:
+def test_the_consumer_is_off_by_default() -> None:
     assert Settings(database_url="postgresql://x@localhost/db").consumer_enabled is False
-    with pytest.raises(RuntimeError, match="evaluation handler"):
-        create_app(Settings(database_url="postgresql://x@localhost/db", consumer_enabled=True))
 
 
 # ------------------------------------------------------ the attempt limit is a config parameter
