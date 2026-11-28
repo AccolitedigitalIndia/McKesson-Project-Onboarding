@@ -22,9 +22,9 @@ INSERT INTO config.adapter_operation
   (created_by, updated_by, adapter_uid, operation_key, param_schema, idempotent, default_timeout)
 SELECT 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', a.uid, o.operation_key, o.param_schema::jsonb, o.idempotent, o.default_timeout::interval
 FROM (VALUES
-  ('lexisnexis', 'lookup', '{"type": "object", "properties": {}, "additionalProperties": false}', true, '30 seconds'),
-  ('hibcc', 'lookup', '{"type": "object", "properties": {}, "additionalProperties": false}', true, '30 seconds'),
-  ('npi', 'lookup', '{"type": "object", "properties": {}, "additionalProperties": false}', true, '30 seconds'),
+  ('lexisnexis', 'lookup', '{"type": "object", "properties": {"legal_name": {"type": "string"}, "address": {"type": "object"}}, "additionalProperties": false, "required": ["address", "legal_name"]}', true, '30 seconds'),
+  ('hibcc', 'lookup', '{"type": "object", "properties": {"legal_name": {"type": "string"}, "address": {"type": "object"}}, "additionalProperties": false, "required": ["address", "legal_name"]}', true, '30 seconds'),
+  ('npi', 'lookup', '{"type": "object", "properties": {"npi": {"type": "string"}}, "additionalProperties": false, "required": ["npi"]}', true, '30 seconds'),
   ('salesforce', 'request_account_number', '{"type": "object", "properties": {}, "additionalProperties": false}', false, '60 seconds'),
   ('okta', 'create_user_and_invite', '{"type": "object", "properties": {}, "additionalProperties": false}', false, '60 seconds'),
   ('value_sources', 'check_value', '{"type": "object", "properties": {}, "additionalProperties": false}', true, '30 seconds'),

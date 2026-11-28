@@ -1,5 +1,5 @@
--- The data dictionary: the 88 fields the rules and facts read and write. Safe to run again (an existing field is updated).
---   * 50 are named by the stage-catalog facts and by the 11 HTML sample rules (inputs, and outcomes written by the rule engine).
+-- The data dictionary: the 91 fields the rules and facts read and write. Safe to run again (an existing field is updated).
+--   * 53 are named by the stage-catalog facts and by the 11 HTML sample rules (inputs, and outcomes written by the rule engine).
 --   * 38 come from the data catalog of the Rules Editor POC branch (catalog/facts.yaml: 27, outcomes.yaml: 11).
 --     A field in both is defined by the catalog (existing_customer).
 -- In the POC, inputs are called "facts". In this schema a fact is a true or false statement, and an input is a data field.
@@ -17,6 +17,9 @@ VALUES
   ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'npi_result', 'NPI lookup result', 'json', 'integration', 'internal', false),
   ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'sap_account_number', 'SAP account number', 'identifier', 'integration', 'internal', false),
   ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'primary_contact_email', 'Primary contact email', 'text', 'customer', 'confidential', true),
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'legal_name', 'Legal name', 'text', 'customer', 'confidential', false),
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'address', 'Business address', 'json', 'customer', 'confidential', true),
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'npi', 'NPI number', 'text', 'customer', 'confidential', true),
   ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'ship_to_confirmed', 'Ship-to address confirmed', 'boolean', 'employee', 'internal', false),
   ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'hin_lookup', 'HIN found by lookup', 'identifier', 'integration', 'internal', false),
   ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'hin_declared_none', 'The customer says they have no HIN', 'boolean', 'customer', 'internal', false),

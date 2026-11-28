@@ -35,7 +35,8 @@ src/wf_engine/
   controller.py        evaluate(snapshot, state, now, rules) -> Decision
   facts.py             evaluate_facts
   condition_eval.py    evaluate_condition
-  steps.py             check_start, check_done, step_transition
+  steps.py             derive_steps: where each step stands (done, in progress, waiting) and what it waits for
+  actions.py           action payloads: the params mapping (field, case, value sources), its checks, plan_actions
   staleness.py         detect_stale, choose_response
   expiry.py            check_expiry
   actions.py           plan_actions

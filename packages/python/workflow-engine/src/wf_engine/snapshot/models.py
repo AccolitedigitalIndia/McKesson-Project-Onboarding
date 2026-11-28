@@ -43,6 +43,8 @@ class Action(_Model):
     template: str | None = None
     audience: str | None = None
     params: dict[str, Any]
+    # The JSON schema of the adapter operation (call_adapter only): inputs are checked against it.
+    param_schema: dict[str, Any] | None = None
 
 
 class ChangeResponse(_Model):

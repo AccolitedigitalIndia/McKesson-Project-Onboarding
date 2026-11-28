@@ -2,7 +2,7 @@
 
 SQL that puts the Provider Solutions definitions into the database: a workflow, its **21 steps** with
 their dependencies, change responses and actions, **34 rules and lists** with their markup, **85 facts**,
-the **88 data fields** they read and write, the customer types and documents they name, and the queues,
+the **91 data fields** they read and write, the customer types and documents they name, and the queues,
 adapters and notification templates the steps use. The scripts are for **integration tests and local development**.
 Production definitions are created in the Configurator, by an author and approved by a second person.
 These scripts write a **draft** version, and approved rule versions.
@@ -42,7 +42,7 @@ for f in services/workflow-worker/int-test/db/*.sql; do psql "$DATABASE_URL" -v 
 | `030_facts.sql` | the **39 facts** of the stage catalog (start and done conditions of the 20 steps) |
 | `035_facts_from_sample_rules.sql` | the **22 facts** that follow from the outcomes of the 11 sample rules |
 | `036_facts_from_poc_rules.sql` | the **22 facts** that follow from the outcomes of the 12 Rules Editor rules |
-| `040_data_fields.sql` | the **88 data fields**: inputs and outcomes |
+| `040_data_fields.sql` | the **91 data fields**: inputs and outcomes (including `legal_name`, `address` and `npi`, which the S02 lookups send) |
 | `045_document_types.sql` | the **14 document types** the facts and rules name |
 | `046_calendars.sql` | the business calendar `mckesson_business` (Mon-Fri 08:00-17:00, Eastern, 8 holidays) |
 | `047_config_parameters.sql` | the **8 settings** the timers read (reminder gaps 14 and 21 days, SLA warning at 80 percent, ...) |
@@ -55,7 +55,7 @@ for f in services/workflow-worker/int-test/db/*.sql; do psql "$DATABASE_URL" -v 
 | `060_steps.sql` | the **21 steps**: S01 to S20 and **S21 Contact approval**, with `done_when` |
 | `062_dependencies.sql` | the **35 dependencies** (and their 36 `dependency_fact` links) |
 | `064_change_responses_and_expiry.sql` | the **12 change responses** (5 freeze points) and the **S13 expiry rule** |
-| `066_actions.sql` | the **30 actions** (task, adapter call, notice) |
+| `066_actions.sql` | the **30 actions** (task, adapter call, notice). S02 and S21 have `params` that fill their payload (see `wf_engine/actions.py`): the lookups take `inputs` from data fields, the S21 task a title and a context of contact email, tenant, opportunity and customer type |
 | `068_sla.sql` | **2 clocks**, **4 milestones**, **2 targets** (draft), and the **4 step clock events** |
 | `070_pins_and_assignment.sql` | the pins (34 rule versions, 2 SLA targets) and the workflow's assignment to provider scope |
 | `publish/090_publish.sql` | **not part of the normal run**: approve, build the snapshot, publish, make current |

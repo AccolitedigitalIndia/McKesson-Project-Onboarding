@@ -35,3 +35,5 @@ class OnboardingState:
     events_seen: frozenset[str] = frozenset()
     documents: Mapping[str, DocumentState] = field(default_factory=dict)
     exists: bool = True  # the onboarding record exists
+    # Facts about the onboarding itself that an action payload may use (actions.CASE_ATTRIBUTES).
+    attributes: Mapping[str, Any] = field(default_factory=dict)

@@ -21,11 +21,11 @@ x AS (
   FROM v
   JOIN config.workflow_step s ON s.workflow_version_uid = v.uid
   JOIN (VALUES
-    ('external_data_augmentation', 1, 'on_start', 'call_adapter', NULL, 'lexisnexis', 'lookup', NULL, NULL, '{}'),
-    ('external_data_augmentation', 2, 'on_start', 'call_adapter', NULL, 'hibcc', 'lookup', NULL, NULL, '{}'),
-    ('external_data_augmentation', 3, 'on_start', 'call_adapter', NULL, 'npi', 'lookup', NULL, NULL, '{}'),
+    ('external_data_augmentation', 1, 'on_start', 'call_adapter', NULL, 'lexisnexis', 'lookup', NULL, NULL, '{"inputs": {"legal_name": {"field": "legal_name"}, "address": {"field": "address"}}}'),
+    ('external_data_augmentation', 2, 'on_start', 'call_adapter', NULL, 'hibcc', 'lookup', NULL, NULL, '{"inputs": {"legal_name": {"field": "legal_name"}, "address": {"field": "address"}}}'),
+    ('external_data_augmentation', 3, 'on_start', 'call_adapter', NULL, 'npi', 'lookup', NULL, NULL, '{"inputs": {"npi": {"field": "npi"}}}'),
     ('onboarding_launch', 1, 'on_start', 'create_task', 'sales_ops', NULL, NULL, NULL, NULL, '{}'),
-    ('contact_approval', 1, 'on_start', 'create_task', 'sales_ops', NULL, NULL, NULL, NULL, '{}'),
+    ('contact_approval', 1, 'on_start', 'create_task', 'sales_ops', NULL, NULL, NULL, NULL, '{"title": "Approve the primary contact", "context": {"Contact email": {"field": "primary_contact_email"}, "Tenant": {"case": "tenant_name"}, "Opportunity": {"case": "opportunity_id"}, "Customer type": {"case": "customer_type"}}}'),
     ('account_number_request', 1, 'on_start', 'call_adapter', NULL, 'salesforce', 'request_account_number', NULL, NULL, '{}'),
     ('account_number_request', 2, 'on_start', 'create_task', 'master_data', NULL, NULL, NULL, NULL, '{}'),
     ('customer_access', 1, 'on_start', 'call_adapter', NULL, 'okta', 'create_user_and_invite', NULL, NULL, '{}'),

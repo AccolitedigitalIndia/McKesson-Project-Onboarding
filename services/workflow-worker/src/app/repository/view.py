@@ -208,8 +208,20 @@ class ViewRepository:
                 {"c": case_uid},
             )
         ]
+        case = await self.workflow(case_uid)
+        attributes = (
+            {
+                "onboarding_id": str(case_uid),
+                "opportunity_id": case.opportunity_id,
+                "tenant_name": case.tenant_name,
+                "customer_type": case.customer_type,
+            }
+            if case
+            else {}
+        )
         state = OnboardingState(
             values={v.field_key: v.value for v in values},
+            attributes=attributes,
             value_statuses={v.field_key: v.validation_status for v in values},
             decisions={d.kind: d.outcome for d in decisions},
             events_seen=frozenset(events),

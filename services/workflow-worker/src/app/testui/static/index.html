@@ -201,7 +201,9 @@ function stateCard(d) {
 let startEvent = null;
 function defaultValues() {
   return JSON.stringify({ specialty: "ophthalmology", est_drug_spend: 1250000, services: ["technology"],
-    location_count: 3, existing_customer: false, primary_contact_email: $("stEmail").value }, null, 2);
+    location_count: 3, existing_customer: false, primary_contact_email: $("stEmail").value,
+    legal_name: $("stTenant").value, address: { line1: "100 Main St", city: "Austin", state: "TX", zip: "78701" },
+    npi: "1234567893" }, null, 2);
 }
 async function loadStartOptions() {
   $("stOpp").value = "006-" + Math.floor(1000 + Math.random() * 9000);

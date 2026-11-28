@@ -356,16 +356,16 @@ async def test_the_customer_types_are_the_five_archetypes(seeded: AsyncEngine) -
     assert CUSTOMER_TYPES <= found
 
 
-async def test_the_data_dictionary_has_88_fields_of_valid_types(seeded: AsyncEngine) -> None:
+async def test_the_data_dictionary_has_91_fields_of_valid_types(seeded: AsyncEngine) -> None:
     found = await rows(
         seeded, "SELECT field_key, data_type, writer_role, is_pii FROM config.data_field"
     )
-    assert len(found) >= 88
+    assert len(found) >= 91
     assert {t for _, t, _, _ in found} <= FIELD_TYPES
     outcomes = {k for k, _, w, _ in found if w == "rule_engine"}
     assert len(outcomes) == 27
     assert {"enhanced_docs_required", "priority", "credit_application", "path"} <= outcomes
-    assert {k for k, *_, pii in found if pii} == {"primary_contact_email"}
+    assert {k for k, *_, pii in found if pii} == {"primary_contact_email", "address", "npi"}
 
 
 async def test_every_field_and_document_the_facts_name_exists(seeded: AsyncEngine) -> None:

@@ -45,6 +45,8 @@ def _cycles(snapshot: Snapshot) -> list[str]:
 
 
 def validate(snapshot: Snapshot) -> list[str]:
+    from wf_engine.actions import params_problems  # here: actions imports this package
+
     problems: list[str] = []
     fact_keys = [f.fact_key for f in snapshot.facts]
     codes = [s.code for s in snapshot.steps]
@@ -63,6 +65,14 @@ def validate(snapshot: Snapshot) -> list[str]:
         expressions += [
             (f"{step.code} dependency {d.label!r}", d.condition) for d in step.dependencies
         ]
+    field_keys = {d.field_key for d in snapshot.data_fields}
+    for step in snapshot.steps:
+        for action in step.actions:
+            where = f"{step.code} action {action.position}"
+            problems += [f"{where}: {p}" for p in params_problems(action, field_keys)]
+            only_if = action.params.get("only_if")
+            if isinstance(only_if, dict):
+                expressions.append((f"{where} only_if", only_if))
     for where, expr in expressions:
         shape = shape_problems(expr)
         problems += [f"{where}: {p}" for p in shape]
