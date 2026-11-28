@@ -26,6 +26,15 @@ The internal tenant (McKesson) has a fixed, reserved uid. Nothing else can be
 internal, it cannot be deleted, renumbered or disabled, and an internal user
 can only belong to it (composite foreign keys, no extra CHECK needed).
 
+The system user is seeded right after it, also with a reserved uid: the maximum UUID
+(RFC 9562 "Max UUID"), which ``gen_random_uuid()`` can never produce and which stands
+apart from the reserved tenant uids. Work no person did (the workflow engine's controller,
+timers, executor and integration layer) is recorded against it, because the workflow
+tables make ``created_by`` and ``updated_by`` NOT NULL. It is internal and ``disabled``: it
+can never sign in and is never offered as an assignee, and the foreign keys do not look at
+the status. It belongs to the internal tenant (migration 0005 turns ``user.tenant_uid`` into
+a ``user_tenant`` row for every user). Its ``created_by`` is empty, like the seed tenant.
+
 Each statement is executed on its own: asyncpg does not accept several commands
 in one call.
 
@@ -41,6 +50,8 @@ branch_labels = None
 depends_on = None
 
 _INTERNAL_TENANT_UID = "00000000-0000-0000-0000-000000000001"
+# The maximum UUID. A frozen copy of constants.SYSTEM_USER_UID: migrations never import the app code.
+_SYSTEM_USER_UID = "ffffffff-ffff-ffff-ffff-ffffffffffff"
 
 # Created in this order (tables first, then the audit foreign keys and triggers).
 _TABLES = [
@@ -253,6 +264,14 @@ _UPGRADE.append(
     "VALUES ('@INTERNAL@', 'MCKESSON', 'internal', 'McKesson')"
 )
 
+# The system user: who the system itself acts as. Internal, so it belongs to the internal tenant;
+# disabled, so it can never sign in. ``.invalid`` never resolves (RFC 2606).
+_UPGRADE.append(
+    'INSERT INTO onboard."user" (uid, user_type, tenant_uid, email, display_name, status) '
+    "VALUES ('@SYSTEM_USER@', 'internal', '@INTERNAL@', 'workflow-engine@system.invalid', "
+    "'Workflow engine', 'disabled')"
+)
+
 # Reverse order. The tenant <-> user audit foreign keys go first so either table can be dropped.
 _DOWNGRADE = [
     "DROP TABLE onboard.user_permission",
@@ -271,8 +290,10 @@ _DOWNGRADE = [
 
 
 def _sql(statement: str) -> str:
-    return statement.replace("@COMMON@", _COMMON_COLUMNS).replace(
-        "@INTERNAL@", _INTERNAL_TENANT_UID
+    return (
+        statement.replace("@COMMON@", _COMMON_COLUMNS)
+        .replace("@INTERNAL@", _INTERNAL_TENANT_UID)
+        .replace("@SYSTEM_USER@", _SYSTEM_USER_UID)
     )
 
 

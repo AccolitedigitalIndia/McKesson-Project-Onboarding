@@ -32,8 +32,8 @@ EXCEPTION WHEN OTHERS THEN
   END IF;
 END $$;
 
--- users: the system user, an author, an approver
-WITH x AS (INSERT INTO onboard."user" (user_type, email, display_name) VALUES ('internal', 'wf-engine@system.invalid', 'Workflow engine') RETURNING uid) INSERT INTO t.ids SELECT 'sys', uid FROM x;
+-- users: the system user (seeded by migration 0003), an author and an approver
+INSERT INTO t.ids VALUES ('sys', 'ffffffff-ffff-ffff-ffff-ffffffffffff');
 WITH x AS (INSERT INTO onboard."user" (user_type, email, display_name) VALUES ('internal', 'alice@example.invalid', 'Alice') RETURNING uid) INSERT INTO t.ids SELECT 'alice', uid FROM x;
 WITH x AS (INSERT INTO onboard."user" (user_type, email, display_name) VALUES ('internal', 'bob@example.invalid', 'Bob') RETURNING uid) INSERT INTO t.ids SELECT 'bob', uid FROM x;
 
@@ -91,7 +91,9 @@ SELECT t.ok('C05 step S02 account', $$ INSERT INTO config.workflow_step (created
 SELECT t.ok('C06 step S03 document', $$ INSERT INTO config.workflow_step (created_by, updated_by, workflow_version_uid, step_key, code, name, scope, who, done_when) VALUES (t.id('alice'), t.id('alice'), t.id('v1'), 'document_validation', 'S03', 'Document validation', 'document', '{system}', '{}') RETURNING uid $$, 's3');
 SELECT t.ok('C07 step S04 value', $$ INSERT INTO config.workflow_step (created_by, updated_by, workflow_version_uid, step_key, code, name, scope, who, done_when) VALUES (t.id('alice'), t.id('alice'), t.id('v1'), 'value_validation', 'S04', 'Value validation', 'value', '{system}', '{}') RETURNING uid $$, 's4');
 SELECT t.bad('C08 step key format', $$ INSERT INTO config.workflow_step (created_by, updated_by, workflow_version_uid, step_key, code, name, scope, who, done_when) VALUES (t.s(), t.s(), t.id('v1'), 'Bad-Key', 'S09', 'x', 'onboarding', '{}', '{}') $$, 'check');
-SELECT t.ok('C09 fact', $$ INSERT INTO config.fact_definition (created_by, updated_by, workflow_version_uid, fact_key, label, expression) VALUES (t.id('alice'), t.id('alice'), t.id('v1'), 'onboarding_exists', 'Onboarding exists', '{}') RETURNING uid $$, 'f1');
+SELECT t.ok('C09 fact', $$ INSERT INTO config.fact_definition (created_by, updated_by, workflow_version_uid, fact_key, label, scope, expression) VALUES (t.id('alice'), t.id('alice'), t.id('v1'), 'onboarding_exists', 'Onboarding exists', 'onboarding', '{}') RETURNING uid $$, 'f1');
+SELECT t.bad('C09b a fact needs a scope', $$ INSERT INTO config.fact_definition (created_by, updated_by, workflow_version_uid, fact_key, label, expression) VALUES (t.s(), t.s(), t.id('v1'), 'no_scope', 'No scope', '{}') $$, 'null value');
+SELECT t.bad('C09c a fact scope must be one of the five', $$ INSERT INTO config.fact_definition (created_by, updated_by, workflow_version_uid, fact_key, label, scope, expression) VALUES (t.s(), t.s(), t.id('v1'), 'bad_scope', 'Bad scope', 'planet', '{}') $$, 'check');
 SELECT t.ok('C10 dependency', $$ INSERT INTO config.dependency (created_by, updated_by, workflow_step_uid, label, condition) VALUES (t.id('alice'), t.id('alice'), t.id('s2'), 'Onboarding exists', '{}') RETURNING uid $$, 'd1');
 SELECT t.ok('C11 dependency_fact', $$ INSERT INTO config.dependency_fact (created_by, updated_by, dependency_uid, fact_definition_uid) VALUES (t.id('alice'), t.id('alice'), t.id('d1'), t.id('f1')) RETURNING uid $$);
 SELECT t.ok('C12 change_response', $$ INSERT INTO config.change_response (created_by, updated_by, workflow_step_uid, freezes_inputs) VALUES (t.id('alice'), t.id('alice'), t.id('s2'), true) RETURNING uid $$);

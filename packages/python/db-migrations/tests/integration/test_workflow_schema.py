@@ -21,7 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, create_async_en
 from tests.helpers import alembic, async_url, scalar, wipe_database
 
 SCRIPT = Path(__file__).with_name("workflow_schema_checks.sql")
-LABELS = re.findall(r"t\.(?:ok|bad)\('([A-Z]\d+ [^']+)'", SCRIPT.read_text(encoding="utf-8"))
+LABELS = re.findall(r"t\.(?:ok|bad)\('([A-Z]\d+[a-z]? [^']+)'", SCRIPT.read_text(encoding="utf-8"))
 
 
 def statements(script: str) -> list[str]:
@@ -69,6 +69,11 @@ def check_results(migrated_database: None) -> dict[str, tuple[bool, str]]:
 def test_the_script_has_the_checks_it_should() -> None:
     assert len(LABELS) == len(set(LABELS)), "a label is used twice"
     assert len(LABELS) >= 175
+
+
+def test_every_check_the_script_ran_is_a_test(check_results: dict[str, tuple[bool, str]]) -> None:
+    """A check whose label does not match the pattern above would run but never be asserted."""
+    assert set(check_results) == set(LABELS)
 
 
 @pytest.mark.parametrize("label", LABELS)

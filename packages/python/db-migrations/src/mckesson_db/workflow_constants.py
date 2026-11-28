@@ -69,7 +69,7 @@ class ReasonScope(StrEnum):
 
 
 class ScopeKind(StrEnum):
-    """Used by workflow_step.scope, workflow_step_instance.scope."""
+    """Used by workflow_step.scope, fact_definition.scope, workflow_step_instance.scope."""
 
     ONBOARDING = "onboarding"
     ACCOUNT = "account"
@@ -299,6 +299,7 @@ ENUM_COLUMNS: tuple[tuple[str, str, type[StrEnum], str], ...] = (
         ActionType,
         "workflow_step_action_action_type_ck",
     ),
+    ("config.fact_definition", "scope", ScopeKind, "fact_definition_scope_ck"),
     (
         "config.change_response",
         "response_automated",

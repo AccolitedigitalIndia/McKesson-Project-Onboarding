@@ -14,7 +14,7 @@ and retention_days. Two differences, both decided on purpose:
 * ``created_by`` and ``updated_by`` are NOT NULL here (they may be null in ``onboard``). The
   columns point at ``onboard."user"``, and so does ``approved_by``. Work the system does itself
   (the workflow controller, timers, the executor, the integration layer) is recorded against a
-  system user, a row of ``onboard."user"`` that a later migration creates.
+  system user, a row of ``onboard."user"`` that migration 0003 seeds next to the internal tenant.
 * the four append-only tables (``runtime.evaluation_log``, ``runtime.sla_clock_event``,
   ``runtime.onboarding_status_history``, ``config.config_change_log``) have no updated_at or
   updated_by, and a trigger rejects an UPDATE. Rows leave them only through the retention job.
@@ -787,6 +787,7 @@ CREATE TABLE config.fact_definition (
   workflow_version_uid           uuid NOT NULL,
   fact_key                       text NOT NULL,
   label                          text NOT NULL,
+  scope                          text NOT NULL,
   expression                     jsonb NOT NULL,
   expression_language            smallint NOT NULL DEFAULT 1,
   rule_uid                       uuid,
@@ -796,6 +797,7 @@ CREATE TABLE config.fact_definition (
   CONSTRAINT fact_definition_updated_by_fk FOREIGN KEY (updated_by) REFERENCES onboard."user" (uid),
   CONSTRAINT fact_definition_workflow_version_uid_fk FOREIGN KEY (workflow_version_uid) REFERENCES config.workflow_version (uid),
   CONSTRAINT fact_definition_rule_uid_fk FOREIGN KEY (rule_uid) REFERENCES config.rule (uid),
+  CONSTRAINT fact_definition_scope_ck CHECK (scope IN ('onboarding', 'account', 'document', 'value', 'form')),
   CONSTRAINT fact_definition_workflow_version_fact_key_uk UNIQUE (workflow_version_uid, fact_key),
   CONSTRAINT fact_definition_fact_key_ck CHECK (fact_key ~ '^[a-z0-9_]+$'),
   CONSTRAINT fact_definition_retention_days_ck CHECK (retention_days IS NULL OR retention_days > 0)
