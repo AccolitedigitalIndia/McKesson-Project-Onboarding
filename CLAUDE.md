@@ -111,6 +111,7 @@ apps/
 services/
   user-service/       -- Internal service: users, tenants, roles/permissions in the `onboard` schema (port 8003; runs no migrations)
   invitation-service/ -- Internal service: invites a user via user-service and Okta (no database of its own)
+  workflow-worker/    -- Internal service: runs the workflow controller for each onboarding and sends the actions it decides on (structure only so far)
 packages/
   js/
     api-types/    -- Shared TypeScript schemas, auth, env, API paths
@@ -125,6 +126,7 @@ packages/
     session-core/ -- Server-side sessions (Postgres), service tokens, Okta token reader, session purge (ADR-0006)
     auth-core/    -- OIDC/JWKS verification, routing, in-process `session_login` (memory backend, DPoP, cookies)
     okta-client/  -- Okta Users API client: retry/back-off, redaction, exchange archive
+    workflow-engine/ -- `wf_engine`: the workflow controller as a pure library (no I/O): snapshot in, state in, Decision out (structure only so far)
 infra/
   docker/         -- Web Dockerfile + nginx SPA config (BFF/service Dockerfiles sit beside each app)
   k8s/local/      -- kind cluster, kustomize manifests, db-migrate and seed jobs, local-cluster script

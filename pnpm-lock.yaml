@@ -247,6 +247,8 @@ importers:
 
   services/user-service: {}
 
+  services/workflow-worker: {}
+
 packages:
 
   '@asamuzakjp/css-color@3.2.0':
