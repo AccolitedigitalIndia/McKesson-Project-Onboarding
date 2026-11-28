@@ -54,6 +54,17 @@ class DecisionRow:
 
 
 @dataclass(frozen=True)
+class StepInstanceRow:
+    code: str
+    name: str
+    status: str
+    run_no: int
+    waiting_on: list[str]
+    started_at: datetime | None
+    done_at: datetime | None
+
+
+@dataclass(frozen=True)
 class LoadedState:
     state: OnboardingState
     values: list[ValueRow]
@@ -204,6 +215,19 @@ class ViewRepository:
             events_seen=frozenset(events),
         )
         return LoadedState(state, values, decisions, events)
+
+    async def step_instances(self, case_uid: uuid.UUID) -> list[StepInstanceRow]:
+        """The steps the controller has started: saved rows, not a calculation."""
+        rows = await self.session.execute(
+            text(
+                "SELECT s.code, s.name, i.status, i.run_no, i.waiting_on, i.started_at, i.done_at "
+                "FROM runtime.workflow_step_instance i "
+                "JOIN config.workflow_step s ON s.uid = i.workflow_step_uid "
+                "WHERE i.onboarding_case_uid = :c ORDER BY s.code, i.run_no"
+            ),
+            {"c": case_uid},
+        )
+        return [StepInstanceRow(r[0], r[1], r[2], r[3], list(r[4] or []), r[5], r[6]) for r in rows]
 
     async def inbox(self, case_uid: uuid.UUID | None, limit: int = 100) -> list[InboxRow]:
         where = "WHERE i.onboarding_case_uid = :c " if case_uid else ""

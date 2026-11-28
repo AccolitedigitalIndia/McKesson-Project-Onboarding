@@ -42,6 +42,18 @@ class StepOut(BaseModel):
     blockers: list[BlockerOut]
 
 
+class StepInstanceOut(BaseModel):
+    """A step the controller has started (a saved row)."""
+
+    code: str
+    name: str
+    status: str
+    run_no: int
+    waiting_on: list[str]
+    started_at: datetime | None
+    done_at: datetime | None
+
+
 class ValueOut(BaseModel):
     field_key: str
     label: str
@@ -84,6 +96,8 @@ class WorkflowDetail(BaseModel):
     version_no: int
     snapshot_sha256: str
     snapshot_ok: bool
+    # Saved step instances. ``steps`` below is a calculation (what could run), not saved state.
+    step_instances: list[StepInstanceOut]
     steps: list[StepOut]
     facts: dict[str, bool]
     values: list[ValueOut]

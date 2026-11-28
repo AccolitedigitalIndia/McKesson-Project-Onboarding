@@ -312,7 +312,7 @@ address). The APIs need the same `X-Service-Token` as `POST /events`.
 
 | Tab | What it shows |
 | --- | --- |
-| Workflows | A dropdown of the **active** onboardings. For the one chosen: each step (done, in progress, waiting) and what it waits for; **the events that would move it on**, each with a **Fire** button; the decisions and values recorded (personal-data fields are hidden); the events seen |
+| Workflows | A dropdown of the **active** onboardings. For the one chosen: the **steps the controller has started** (saved rows; none until the controller writes them), a **Fire an event** form (any event type except a start event, with its status and values), the decisions and values recorded (personal-data fields are hidden), and the events seen |
 | (top of Workflows) | **Start a new onboarding**: a form (opportunity id, customer type, tenant name, contact email, values) that fires the start event, E01, and selects the new onboarding |
 | Inbox | The latest events received, for the chosen onboarding or all |
 | Event types | Every event type, its statuses and the actions it runs before it is stored |
@@ -325,16 +325,12 @@ address). The APIs need the same `X-Service-Token` as `POST /events`.
 | `GET /test-ui/api/start-options` | the start event type and the customer types |
 | `GET /test-ui/api/inbox?onboarding_id=` | the inbox |
 
-How it works: the onboarding's pinned snapshot is read (and its hash checked against the stored one), the recorded
-values, decisions and events are read into a `wf_engine` state, and `derive_steps` says where each step stands. A step
-that is **in progress** has a done condition, and what is missing from it is a *need* (an event, a decision, a value).
-The worker matches each need to the event types whose prerequisite actions can supply it (`record_decision` of that
-kind and outcome, `record_values` that may write that field, or the event itself), so the list follows the
-configuration. A **waiting** step is not listed: its dependencies come first. **Fire** is a plain `POST /events`
-(subject = the onboarding, a fresh `dedupe_key`, actor `test-ui`), so it goes through the same door as every event.
-It is read-only otherwise. **Not here yet:** rules are not evaluated (no rule counts as satisfied), tasks are not
-tracked, and the controller does not run (the screen shows what an event *recorded*; moving a step needs the
-evaluation).
+The page shows only what is saved. The API also returns `steps`, `facts`, `expected_events` and `unservable`: a
+**calculation** of which steps could run and which events would meet what they wait for (`wf_engine`'s
+`derive_steps` over the pinned snapshot and the recorded state, with each need matched to the event types whose
+prerequisite actions can supply it). It is not saved state, so the page does not show it; it is there for the
+controller work. **Fire** is a plain `POST /events` (subject = the onboarding, a fresh `dedupe_key`, actor
+`test-ui`), so it goes through the same door as every event. Otherwise the screen is read-only.
 
 ## Layout
 

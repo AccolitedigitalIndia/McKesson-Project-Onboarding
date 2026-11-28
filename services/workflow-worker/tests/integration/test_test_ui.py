@@ -88,6 +88,7 @@ async def test_after_the_start_event_the_state_is_shown_step_by_step(
     assert body["status"] == "active"
     steps = states(body)
     assert steps["S01"] == "done"
+    assert body["step_instances"] == [], "no step is saved until the controller starts one"
     assert steps["S21"] == "in_progress", "the contact has to be approved"
     assert steps["S05"] == "waiting", "it waits for the contact approval and the launch"
     assert body["facts"]["contact_approved"] is False

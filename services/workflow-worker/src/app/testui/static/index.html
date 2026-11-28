@@ -138,7 +138,7 @@ async function loadDetail() {
   try {
     const { body: d } = await call("/test-ui/api/workflows/" + id);
     $("msg").textContent = "";
-    box.replaceChildren(summary(d), stepsCard(d), expectedCard(d), stateCard(d));
+    box.replaceChildren(summary(d), stepsCard(d), await fireCard(d), stateCard(d));
   } catch (e) { box.replaceChildren(); $("msg").textContent = e.message; }
 }
 function summary(d) {
@@ -147,47 +147,47 @@ function summary(d) {
     el("div", { class: "mute" }, "snapshot sha256 ", d.snapshot_sha256.slice(0, 16), "... ",
       d.snapshot_ok ? "(matches)" : el("b", { class: "bad" }, "(DOES NOT MATCH the stored snapshot)")));
 }
-function needText(n) { return n.kind + ": " + n.key + (n.outcomes.length ? " = " + n.outcomes.join(" / ") : ""); }
+function when(x) { return x ? new Date(x).toLocaleString() : ""; }
 function stepsCard(d) {
-  const counts = { done: 0, in_progress: 0, waiting: 0 };
-  d.steps.forEach((s) => counts[s.state]++);
-  return el("div", { class: "card" },
-    el("h2", {}, "Current state: ", counts.done, " done, ", counts.in_progress, " in progress, ", counts.waiting, " waiting"),
-    table(["Step", "Name", "Who", "State", "Waiting for"], d.steps.map((s) => [
-      s.code, s.name, s.who.join(", "), el("span", { class: "pill " + s.state }, s.state.replace("_", " ")),
-      s.state === "done" ? "" : s.blockers.map((b) => el("div", {},
-        el("b", {}, b.label), b.needs.length ? ": " : "", b.needs.map(needText).join("; "))),
-    ])));
-}
-function expectedCard(d) {
-  const card = el("div", { class: "card" }, el("h2", {}, "Events it is waiting for"));
-  if (!d.expected_events.length) card.append(el("div", { class: "mute" }, "No event can move it on right now."));
-  for (const ev of d.expected_events) card.append(fireRow(d, ev));
-  if (d.unservable.length) card.append(el("div", { class: "mute" }, "Needs that no configured event supplies: ",
-    d.unservable.map((u) => el("span", { class: "tag" }, u.step + " " + u.need))));
+  const card = el("div", { class: "card" }, el("h2", {}, "Steps started"));
+  if (!d.step_instances.length) { card.append(el("div", { class: "mute" }, "No step has been started.")); return card; }
+  card.append(table(["Step", "Name", "Status", "Run", "Started", "Done"], d.step_instances.map((s) => [
+    s.code, s.name, s.status.replace("_", " "), s.run_no, when(s.started_at), when(s.done_at)])));
   return card;
 }
-function fireRow(d, ev) {
-  const values = ev.sends_values ? el("textarea", { value: "{}", placeholder: 'values to send, e.g. {"specialty": "ophthalmology"}' }) : null;
+let eventTypes = [];
+async function fireCard(d) {
+  if (!eventTypes.length) { try { eventTypes = (await call("/test-ui/api/event-types")).body; } catch { /* shown elsewhere */ } }
+  const usable = eventTypes.filter((t) => !t.actions.includes("create_onboarding"));
+  const pickType = el("select", { style: "min-width:340px" }, usable.map((t) => el("option", { value: t.event_type }, t.event_type)));
+  const pickStatus = el("select", { style: "min-width:140px" });
+  const values = el("textarea", { value: "{}", placeholder: 'values to send, e.g. {"npi_result": {"ok": true}}', style: "width:100%;height:60px;font:12px monospace" });
   const out = el("div", { class: "result", hidden: true });
+  const info = el("div", { class: "mute" });
+  const current = () => usable.find((t) => t.event_type === pickType.value);
+  function sync() {
+    const t = current(); if (!t) return;
+    pickStatus.replaceChildren(...(t.statuses || ["(none)"]).map((s) => el("option", { value: t.statuses ? s : "" }, s)));
+    pickStatus.disabled = !t.statuses;
+    values.hidden = !t.actions.includes("record_values");
+    info.textContent = (t.description || "") + (t.actions.length ? "  Runs: " + t.actions.join(", ") : "");
+  }
+  pickType.addEventListener("change", sync); sync();
   const btn = el("button", { class: "go", on: { click: async () => {
     let vals = {};
-    if (values) { try { vals = JSON.parse(values.value || "{}"); } catch { out.hidden = false; out.textContent = "The values are not valid JSON."; return; } }
-    const env = { event_type: ev.event_type, dedupe_key: "test-ui:" + crypto.randomUUID(), subject: { onboarding_id: d.onboarding_id },
-      actor: "test-ui", values: vals };
-    if (ev.status) env.status = ev.status;
+    if (!values.hidden) { try { vals = JSON.parse(values.value || "{}"); } catch { out.hidden = false; out.textContent = "The values are not valid JSON."; return; } }
+    const env = { event_type: pickType.value, dedupe_key: "test-ui:" + crypto.randomUUID(), subject: { onboarding_id: d.onboarding_id }, actor: "test-ui", values: vals };
+    if (pickStatus.value) env.status = pickStatus.value;
     btn.disabled = true; out.hidden = false;
     try {
       const r = await call("/events", { method: "POST", body: JSON.stringify(env) });
       out.textContent = "HTTP " + r.status + " " + r.body.status + " (inbox " + r.body.inbox_uid + ")";
-      setTimeout(loadDetail, 400);
+      setTimeout(loadDetail, 600);
     } catch (e) { out.textContent = "HTTP " + e.status + " " + e.message; }
     btn.disabled = false;
   } } }, "Fire");
-  return el("div", { class: "fire" },
-    el("div", {}, el("b", {}, ev.event_type), ev.status ? el("span", { class: "tag" }, "status: " + ev.status) : "",
-      el("div", { class: "mute" }, ev.description || ""), el("div", {}, "for ", tags(ev.for_steps), " ", tags(ev.for_needs))),
-    btn, values, out);
+  return el("div", { class: "card" }, el("h2", {}, "Fire an event at this onboarding"),
+    el("div", { class: "row" }, pickType, pickStatus, btn), info, values, out);
 }
 function stateCard(d) {
   return el("div", { class: "card" }, el("h2", {}, "What has been recorded"),

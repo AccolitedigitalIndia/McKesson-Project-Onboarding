@@ -22,6 +22,7 @@ from app.testui.schemas import (
     InboxItem,
     NeedOut,
     StartOptions,
+    StepInstanceOut,
     StepOut,
     UnservableNeed,
     ValueOut,
@@ -101,6 +102,7 @@ async def workflow_detail(repo: ViewRepository, case_uid: uuid.UUID) -> Workflow
         )
         for s in evaluation.steps
     ]
+    instances = [StepInstanceOut(**vars(i)) for i in await repo.step_instances(case_uid)]
     values = [
         ValueOut(
             field_key=v.field_key,
@@ -129,6 +131,7 @@ async def workflow_detail(repo: ViewRepository, case_uid: uuid.UUID) -> Workflow
         version_no=row.version_no,
         snapshot_sha256=pinned[0],
         snapshot_ok=pinned[1],
+        step_instances=instances,
         steps=steps,
         facts=evaluation.facts,
         values=values,
