@@ -37,6 +37,14 @@
   .fire textarea { grid-column:1 / 3; width:100%; height:64px; font:12px monospace; }
   .result { font:12px monospace; white-space:pre-wrap; padding:6px 8px; background:#f0f3f7; border-radius:4px; margin-top:8px; }
   .row { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+  .modal { position:fixed; inset:0; background:rgba(20,24,32,.55); display:flex; align-items:center; justify-content:center; z-index:50; }
+  .dialog { background:#fff; border-radius:10px; width:min(1000px,94vw); height:min(780px,90vh); display:flex; flex-direction:column; box-shadow:0 12px 40px rgba(0,0,0,.35); }
+  .dhead { background:var(--acc); color:#fff; padding:10px 14px; border-radius:10px 10px 0 0; display:flex; justify-content:space-between; align-items:center; gap:12px; }
+  .dhead b { font-size:14px; } .dhead span { font-size:12px; opacity:.85; }
+  .dialog textarea { flex:1; margin:10px 14px 0; font:13px/1.45 ui-monospace, Consolas, monospace; tab-size:2; border:1px solid var(--line); border-radius:6px; padding:8px; resize:none; white-space:pre; overflow:auto; }
+  .dbar { display:flex; gap:8px; align-items:center; padding:10px 14px 4px; flex-wrap:wrap; }
+  .dbar .msg { flex:1; font-size:12px; min-width:220px; }
+  .dres { margin:0 14px 12px; max-height:90px; overflow:auto; }
 </style>
 </head>
 <body>
@@ -47,26 +55,11 @@
 <div class="warn">For development and testing only. It sends real events to this worker.</div>
 <nav id="tabs">
   <button data-tab="wf" class="on">Workflows</button>
+  <button data-tab="start">Start an onboarding</button>
   <button data-tab="inbox">Inbox</button>
-  <button data-tab="types">Event types</button>
 </nav>
 <main>
   <section id="wf" class="on">
-    <details class="card" id="startBox">
-      <summary><b>Start a new onboarding</b> (fires the start event)</summary>
-      <div class="row" style="margin-top:10px">
-        <label>Opportunity id <input id="stOpp" size="18"></label>
-        <label>Customer type <select id="stType" style="min-width:200px"></select></label>
-        <label>Tenant name <input id="stTenant" size="24" value="Patel Ophthalmology"></label>
-        <label>Contact email <input id="stEmail" size="28" value="dr.patel@example.invalid"></label>
-      </div>
-      <div class="row" style="margin-top:8px">
-        <label style="flex:1">Values (JSON)<br><textarea id="stValues" style="width:100%;height:70px;font:12px monospace"></textarea></label>
-      </div>
-      <div class="row" style="margin-top:8px"><button class="go" id="stGo">Fire start event</button>
-        <span id="stEvent" class="mute"></span></div>
-      <div class="result" id="stOut" hidden></div>
-    </details>
     <div class="row">
       <label for="pick">Active workflow</label>
       <select id="pick"><option value="">(loading)</option></select>
@@ -75,10 +68,31 @@
     <div id="msg" class="bad"></div>
     <div id="detail"></div>
   </section>
+  <section id="start">
+    <div class="card" id="startBox">
+      <h2>Start a new onboarding</h2>
+      <div class="mute">Fires the start event (E01). The tenant code is made from the opportunity id as you type it; change it to use your own.</div>
+      <div class="row" style="margin-top:10px">
+        <label>Opportunity id <input id="stOpp" size="18"></label>
+        <span id="stCode" class="mute" style="align-self:center"></span>
+        <label>Customer type <select id="stType" style="min-width:200px"></select></label>
+        <label>Tenant name <input id="stTenant" size="24" value="Patel Ophthalmology"></label>
+        <label>Tenant code <input id="stTenantCode" size="26" placeholder="made from the opportunity id" title="Filled in as you type the opportunity id. Change it to use your own."></label>
+        <label>Contact email <input id="stEmail" size="28" value="dr.patel@example.invalid"></label>
+        <label>Organization NPI (optional) <input id="stNpi" size="14" value="1234567893" maxlength="20"></label>
+      </div>
+      <div class="row" style="margin-top:8px">
+        <label style="flex:1">Values (JSON): only the <code>values</code> part. <i>Show full payload...</i> opens the whole event.<br><textarea id="stValues" style="width:100%;height:70px;font:12px monospace"></textarea></label>
+      </div>
+      <div class="row" style="margin-top:8px"><button class="go" id="stGo">Fire start event</button>
+        <button class="plain" id="stShow" title="See and edit the whole event before it is sent">Show full payload...</button>
+        <span id="stEvent" class="mute"></span></div>
+      <div class="result" id="stOut" hidden></div>
+    </div>
+  </section>
   <section id="inbox"><div class="row"><button class="plain" id="reloadInbox">Refresh</button>
     <label><input type="checkbox" id="onlyThis" checked> only the selected workflow</label></div>
     <div id="inboxBody"></div></section>
-  <section id="types"><div id="typesBody"></div></section>
 </main>
 <script>
 "use strict";
@@ -112,11 +126,13 @@ function table(head, rows) {
 const tags = (xs) => (xs && xs.length ? xs.map((x) => el("span", { class: "tag" }, x)) : el("span", { class: "mute" }, "-"));
 
 // ---- tabs
-for (const b of document.querySelectorAll("#tabs button")) b.addEventListener("click", () => {
+function showTab(name) {
   for (const x of document.querySelectorAll("#tabs button, main section")) x.classList.remove("on");
-  b.classList.add("on"); $(b.dataset.tab).classList.add("on");
-  if (b.dataset.tab === "inbox") loadInbox(); if (b.dataset.tab === "types") loadTypes();
-});
+  document.querySelector('#tabs button[data-tab="' + name + '"]').classList.add("on");
+  $(name).classList.add("on");
+  if (name === "inbox") loadInbox();
+}
+for (const b of document.querySelectorAll("#tabs button")) b.addEventListener("click", () => showTab(b.dataset.tab));
 
 // ---- workflows
 async function loadList() {
@@ -138,12 +154,13 @@ async function loadDetail() {
   try {
     const { body: d } = await call("/test-ui/api/workflows/" + id);
     $("msg").textContent = "";
-    box.replaceChildren(summary(d), stepsCard(d), await fireCard(d), stateCard(d));
+    box.replaceChildren(summary(d), stepsCard(d), actionsCard(d), await tasksCard(d), fireTable(d), stateCard(d));
   } catch (e) { box.replaceChildren(); $("msg").textContent = e.message; }
 }
 function summary(d) {
   return el("div", { class: "card" }, el("h2", {}, "Onboarding " + d.opportunity_id),
     el("div", {}, "Status ", el("b", {}, d.status), " | ", d.customer_type, " | workflow ", d.workflow, " v", d.version_no),
+    el("div", {}, "Tenant code ", el("b", {}, d.tenant_code)),
     el("div", { class: "mute" }, "snapshot sha256 ", d.snapshot_sha256.slice(0, 16), "... ",
       d.snapshot_ok ? "(matches)" : el("b", { class: "bad" }, "(DOES NOT MATCH the stored snapshot)")));
 }
@@ -155,39 +172,83 @@ function stepsCard(d) {
     s.code, s.name, s.status.replace("_", " "), s.run_no, when(s.started_at), when(s.done_at)])));
   return card;
 }
-let eventTypes = [];
-async function fireCard(d) {
-  if (!eventTypes.length) { try { eventTypes = (await call("/test-ui/api/event-types")).body; } catch { /* shown elsewhere */ } }
-  const usable = eventTypes.filter((t) => !t.actions.includes("create_onboarding"));
-  const pickType = el("select", { style: "min-width:340px" }, usable.map((t) => el("option", { value: t.event_type }, t.event_type)));
-  const pickStatus = el("select", { style: "min-width:140px" });
-  const values = el("textarea", { value: "{}", placeholder: 'values to send, e.g. {"npi_result": {"ok": true}}', style: "width:100%;height:60px;font:12px monospace" });
-  const out = el("div", { class: "result", hidden: true });
-  const info = el("div", { class: "mute" });
-  const current = () => usable.find((t) => t.event_type === pickType.value);
-  function sync() {
-    const t = current(); if (!t) return;
-    pickStatus.replaceChildren(...(t.statuses || ["(none)"]).map((s) => el("option", { value: t.statuses ? s : "" }, s)));
-    pickStatus.disabled = !t.statuses;
-    values.hidden = !t.actions.includes("record_values");
-    info.textContent = (t.description || "") + (t.actions.length ? "  Runs: " + t.actions.join(", ") : "");
+function actionsCard(d) {
+  const card = el("div", { class: "card" }, el("h2", {}, "Actions queued"));
+  if (!d.actions_queued.length) { card.append(el("div", { class: "mute" }, "No action has been queued.")); return card; }
+  card.append(table(["Step", "Type", "Action", "Goes to", "Status", "Queued"], d.actions_queued.map((a) => [
+    a.step || "", a.action_type, el("b", {}, a.what || ""), a.goes_to || "", a.status, when(a.created_at)])));
+  return card;
+}
+async function tasksCard(d) {
+  const card = el("div", { class: "card" }, el("h2", {}, "Open tasks"));
+  let tasks = [];
+  try { tasks = (await call("/tasks?onboarding_id=" + d.onboarding_id)).body; } catch (e) { card.append(el("div", { class: "bad" }, e.message)); return card; }
+  if (!tasks.length) { card.append(el("div", { class: "mute" }, "No open task.")); return card; }
+  for (const k of tasks) {
+    const out = el("div", { class: "result", hidden: true });
+    const btn = el("button", { class: "go", on: { click: async () => {
+      btn.disabled = true; out.hidden = false;
+      try {
+        const r = await call("/tasks/" + k.task_id + "/approve", { method: "POST", body: JSON.stringify({ actor: "test-ui" }) });
+        out.textContent = "Approved." + (r.body.event ? " Event " + k.completion_event_type + " (" + r.body.event.status + ")" : "");
+        setTimeout(loadDetail, 600);
+      } catch (e) { out.textContent = "HTTP " + e.status + " " + e.message; btn.disabled = false; }
+    } } }, "Approve");
+    card.append(el("div", { class: "fire" },
+      el("div", {}, el("b", {}, k.title), el("span", { class: "tag" }, "queue: " + k.queue), k.step ? el("span", { class: "tag" }, k.step) : "",
+        el("div", { class: "mute" }, Object.entries(k.context).map(([a, b]) => a + ": " + (typeof b === "object" ? JSON.stringify(b) : b)).join(" | ")),
+        el("div", { class: "mute" }, k.completion_event_type ? "Approving raises " + k.completion_event_type + " (approved)" : "Approving raises no event")),
+      btn, out));
   }
-  pickType.addEventListener("change", sync); sync();
+  return card;
+}
+function fireTable(d) {
+  const card = el("div", { class: "card" }, el("h2", {}, "Fire an event at this onboarding"),
+    el("div", { class: "mute" }, "Only events that fit where it stands: what its started steps are waiting for."));
+  if (!d.expected_events.length) {
+    card.append(el("div", { class: "mute", style: "margin-top:8px" }, "No event can move this onboarding on right now."));
+  } else {
+    card.append(table(["Event", "Status", "For", "Send", ""], d.expected_events.map((ev) => fireRow(d, ev))));
+  }
+  if (d.unservable.length) card.append(el("div", { class: "mute", style: "margin-top:8px" },
+    "Also waiting for something no event supplies: ", d.unservable.map((u) => el("span", { class: "tag" }, u.step + " " + u.need))));
+  return card;
+}
+function fireRow(d, ev) {
+  const box = (value, label) => el("textarea", { value: JSON.stringify(value, null, 1), title: label, style: "width:100%;min-width:230px;height:54px;font:12px monospace" });
+  const values = ev.sends_values ? box(ev.values_template, "values to send") : null;
+  const idents = ev.sends_identifiers ? box(ev.identifiers_template, "identifiers to send") : null;
+  const out = el("div", { class: "result", hidden: true });
+  const buildEnv = () => {
+    let vals = {}, ids = {};
+    try { if (values) vals = JSON.parse(values.value || "{}"); if (idents) ids = JSON.parse(idents.value || "{}"); }
+    catch { throw new Error("What to send is not valid JSON."); }
+    const env = { event_type: ev.event_type, dedupe_key: "test-ui:" + crypto.randomUUID(), subject: { onboarding_id: d.onboarding_id },
+      actor: "test-ui", values: vals, identifiers: ids };
+    if (ev.status) env.status = ev.status;
+    return env;
+  };
   const btn = el("button", { class: "go", on: { click: async () => {
-    let vals = {};
-    if (!values.hidden) { try { vals = JSON.parse(values.value || "{}"); } catch { out.hidden = false; out.textContent = "The values are not valid JSON."; return; } }
-    const env = { event_type: pickType.value, dedupe_key: "test-ui:" + crypto.randomUUID(), subject: { onboarding_id: d.onboarding_id }, actor: "test-ui", values: vals };
-    if (pickStatus.value) env.status = pickStatus.value;
+    let env;
+    try { env = buildEnv(); } catch (e) { out.hidden = false; out.textContent = e.message; return; }
     btn.disabled = true; out.hidden = false;
     try {
       const r = await call("/events", { method: "POST", body: JSON.stringify(env) });
-      out.textContent = "HTTP " + r.status + " " + r.body.status + " (inbox " + r.body.inbox_uid + ")";
-      setTimeout(loadDetail, 600);
-    } catch (e) { out.textContent = "HTTP " + e.status + " " + e.message; }
-    btn.disabled = false;
+      out.textContent = "HTTP " + r.status + " " + r.body.status;
+      setTimeout(loadDetail, 700);
+    } catch (e) { out.textContent = "HTTP " + e.status + " " + e.message; btn.disabled = false; }
   } } }, "Fire");
-  return el("div", { class: "card" }, el("h2", {}, "Fire an event at this onboarding"),
-    el("div", { class: "row" }, pickType, pickStatus, btn), info, values, out);
+  const show = el("button", { class: "plain", title: "See and edit the whole event before it is sent", on: { click: () => {
+    try { payloadEditor({ title: ev.event_type + (ev.status ? " (" + ev.status + ")" : "") + ": the full event", payload: buildEnv(), onSent: () => setTimeout(loadDetail, 700) }); }
+    catch (e) { out.hidden = false; out.textContent = e.message; }
+  } } }, "Payload...");
+  return [
+    el("div", {}, el("b", {}, ev.event_type), el("div", { class: "mute" }, ev.description || "")),
+    ev.status ? el("span", { class: "tag" }, ev.status) : el("span", { class: "mute" }, "-"),
+    el("div", {}, tags(ev.for_steps), el("div", { class: "mute" }, ev.for_needs.join("; "))),
+    el("div", {}, values || "", idents || "", !values && !idents ? el("span", { class: "mute" }, "nothing") : ""),
+    el("div", {}, el("div", { class: "row" }, btn, show), out),
+  ];
 }
 function stateCard(d) {
   return el("div", { class: "card" }, el("h2", {}, "What has been recorded"),
@@ -195,18 +256,99 @@ function stateCard(d) {
     d.decisions.length ? table(["Kind", "Outcome", "Version", "By"], d.decisions.map((x) => [x.kind, x.outcome, x.version_no, x.decided_by])) : el("div", { class: "mute" }, "none"),
     el("div", {}, el("b", {}, "Values (personal data is hidden)")),
     d.values.length ? table(["Field", "Value", "Version", "Source", "Status"], d.values.map((x) => [x.label, typeof x.value === "object" ? JSON.stringify(x.value) : x.value, x.version_no, x.source, x.validation_status])) : el("div", { class: "mute" }, "none"),
+    el("div", {}, el("b", {}, "Identifiers of the customer")),
+    d.identifiers.length ? table(["Type", "Value", "Source", "Status"], d.identifiers.map((x) => [x.id_type, x.id_value, x.source, x.status])) : el("div", { class: "mute" }, "none"),
     el("div", {}, el("b", {}, "Events seen")), tags(d.events_seen));
 }
+// ---- the payload editor: the whole event, exactly as it is sent to POST /events
+function payloadEditor(opts) {
+  const original = JSON.stringify(opts.payload, null, 2);
+  const ta = el("textarea", { value: original, spellcheck: false });
+  const msg = el("div", { class: "msg mute" });
+  const res = el("div", { class: "result dres", hidden: true });
+  const fire = el("button", { class: "go" }, "Fire this payload");
+  const onKey = (e) => { if (e.key === "Escape") close(); };
+  const close = () => { overlay.remove(); document.removeEventListener("keydown", onKey); };
+  const parse = () => { try { return { ok: true, value: JSON.parse(ta.value) }; } catch (e) { return { ok: false, error: e.message }; } };
+  const check = () => {
+    const p = parse();
+    fire.disabled = !p.ok;
+    msg.className = "msg " + (p.ok ? "mute" : "bad");
+    msg.textContent = p.ok
+      ? "Valid JSON, " + new Blob([ta.value]).size + " bytes, " + ta.value.split("\n").length + " lines. This is exactly what is sent."
+      : "Not valid JSON: " + p.error;
+  };
+  ta.addEventListener("input", check);
+  ta.addEventListener("keydown", (e) => {
+    if (e.key === "Tab") { e.preventDefault(); ta.setRangeText("  ", ta.selectionStart, ta.selectionEnd, "end"); check(); }
+  });
+  fire.addEventListener("click", async () => {
+    const p = parse(); if (!p.ok) return;
+    fire.disabled = true; res.hidden = false; res.textContent = "Sending...";
+    try {
+      const r = await call("/events", { method: "POST", body: JSON.stringify(p.value) });
+      res.textContent = "HTTP " + r.status + " " + r.body.status + (r.body.started ? ": onboarding created" : "") + "  (inbox " + r.body.inbox_uid + ")";
+      if (p.value && typeof p.value.dedupe_key === "string") {  // a second click is a new event, not a duplicate
+        p.value.dedupe_key = "test-ui:" + crypto.randomUUID();
+        ta.value = JSON.stringify(p.value, null, 2);
+      }
+      if (opts.onSent) opts.onSent(r);
+    } catch (e) { res.textContent = "HTTP " + e.status + " " + e.message; }
+    check();
+  });
+  const button = (label, fn) => el("button", { class: "plain", on: { click: fn } }, label);
+  const overlay = el("div", { class: "modal" }, el("div", { class: "dialog", role: "dialog", "aria-modal": "true" },
+    el("div", { class: "dhead" }, el("div", {}, el("b", {}, opts.title), el("div", { }, el("span", {}, "POST /events  |  edit anything, then fire it"))), button("Close", close)),
+    ta,
+    el("div", { class: "dbar" },
+      button("Format", () => { const p = parse(); if (p.ok) { ta.value = JSON.stringify(p.value, null, 2); } check(); }),
+      button("Reset", () => { ta.value = original; check(); }),
+      button("Copy", async () => { try { await navigator.clipboard.writeText(ta.value); msg.textContent = "Copied."; } catch { ta.select(); msg.textContent = "Select-all done: press Ctrl+C."; } }),
+      fire, msg),
+    res));
+  document.body.append(overlay);
+  document.addEventListener("keydown", onKey);
+  check(); ta.focus(); ta.setSelectionRange(0, 0);
+}
+
 // ---- start a new onboarding
 let startEvent = null;
 function defaultValues() {
   return JSON.stringify({ specialty: "ophthalmology", est_drug_spend: 1250000, services: ["technology"],
     location_count: 3, existing_customer: false, primary_contact_email: $("stEmail").value,
-    legal_name: $("stTenant").value, address: { line1: "100 Main St", city: "Austin", state: "TX", zip: "78701" },
-    npi: "1234567893" }, null, 2);
+    legal_name: $("stTenant").value, address: { line1: "100 Main St", city: "Austin", state: "TX", zip: "78701" }
+  }, null, 2);
 }
+// The tenant code is made from the opportunity id as soon as it is typed. The box follows the opportunity id
+// until the person writes their own code in it; emptying it, or typing the made one back, makes it follow again.
+let codeAuto = true, autoCode = "", codeSeq = 0, codeTimer = null;
+async function showTenantCode() {
+  const seq = ++codeSeq;
+  const opp = $("stOpp").value.trim(), box = $("stTenantCode"), out = $("stCode");
+  out.className = "mute";
+  if (!opp) { out.textContent = ""; if (codeAuto) { box.value = ""; autoCode = ""; } return; }
+  try {
+    const made = (await call("/test-ui/api/tenant-code?opportunity_id=" + encodeURIComponent(opp))).body;
+    if (seq !== codeSeq) return;  // a newer keystroke is already being answered
+    if (codeAuto) { box.value = made.tenant_code; autoCode = made.tenant_code; }
+    const typed = box.value.trim();
+    let shown = made;
+    if (typed && typed !== made.tenant_code)
+      shown = (await call("/test-ui/api/tenant-code?opportunity_id=" + encodeURIComponent(opp) + "&code=" + encodeURIComponent(typed))).body;
+    if (seq !== codeSeq) return;
+    out.textContent = (shown.tenant_code === made.tenant_code ? "tenant code made from the opportunity id" : "your own tenant code") +
+      "  |  simulated HIBCC: " + (shown.simulated_hibcc_finds_a_hin ? "finds a HIN (odd ending)" : "finds no HIN (even or letter ending)");
+  } catch (e) { if (seq === codeSeq) out.textContent = ""; }
+}
+$("stOpp").addEventListener("input", () => { clearTimeout(codeTimer); codeTimer = setTimeout(showTenantCode, 120); });
+$("stTenantCode").addEventListener("input", () => {
+  const v = $("stTenantCode").value.trim();
+  codeAuto = v === "" || v === autoCode;
+  clearTimeout(codeTimer); codeTimer = setTimeout(showTenantCode, 120);
+});
 async function loadStartOptions() {
   $("stOpp").value = "006-" + Math.floor(1000 + Math.random() * 9000);
+  showTenantCode();
   $("stValues").value = defaultValues();
   try {
     const { body } = await call("/test-ui/api/start-options");
@@ -220,22 +362,38 @@ async function loadStartOptions() {
   }
 }
 $("stEmail").addEventListener("change", () => { $("stValues").value = defaultValues(); });
+function buildStartEnvelope() {
+  let vals;
+  try { vals = JSON.parse($("stValues").value || "{}"); } catch { throw new Error("The values are not valid JSON."); }
+  if (!startEvent) throw new Error("No start event type is configured.");
+  const code = $("stTenantCode").value.trim();
+  return { event_type: startEvent, dedupe_key: "test-ui:" + crypto.randomUUID(),
+    subject: { opportunity_id: $("stOpp").value.trim() }, customer_type: $("stType").value,
+    tenant: { name: $("stTenant").value.trim(), ...(code ? { code } : {}) }, contact: { email: $("stEmail").value.trim() }, values: vals,
+    identifiers: $("stNpi").value.trim() ? { npi: $("stNpi").value.trim() } : {} };  // optional: kept unverified
+}
+async function afterStart(r) {
+  const out = $("stOut"); out.hidden = false;
+  out.textContent = "HTTP " + r.status + " " + r.body.status + (r.body.started ? ": onboarding created" : ": nothing new (same opportunity)");
+  $("pick").dataset.want = r.body.onboarding_case_uid || "";
+  codeAuto = true; $("stTenantCode").value = ""; autoCode = "";
+  $("stOpp").value = "006-" + Math.floor(1000 + Math.random() * 9000);
+  showTenantCode();
+  await loadList();
+  showTab("wf");
+}
+$("stShow").addEventListener("click", () => {
+  const out = $("stOut");
+  try { payloadEditor({ title: "Start a new onboarding: the full event", payload: buildStartEnvelope(), onSent: afterStart }); }
+  catch (e) { out.hidden = false; out.textContent = e.message; }
+});
 $("stGo").addEventListener("click", async () => {
   const out = $("stOut"); out.hidden = false;
-  let vals;
-  try { vals = JSON.parse($("stValues").value || "{}"); } catch { out.textContent = "The values are not valid JSON."; return; }
-  if (!startEvent) { out.textContent = "No start event type is configured."; return; }
-  const env = { event_type: startEvent, dedupe_key: "test-ui:" + crypto.randomUUID(),
-    subject: { opportunity_id: $("stOpp").value.trim() }, customer_type: $("stType").value,
-    tenant: { name: $("stTenant").value.trim() }, contact: { email: $("stEmail").value.trim() }, values: vals };
+  let env;
+  try { env = buildStartEnvelope(); } catch (e) { out.textContent = e.message; return; }
   $("stGo").disabled = true;
-  try {
-    const r = await call("/events", { method: "POST", body: JSON.stringify(env) });
-    out.textContent = "HTTP " + r.status + " " + r.body.status + (r.body.started ? ": onboarding created" : ": nothing new (same opportunity)");
-    $("pick").dataset.want = r.body.onboarding_case_uid || "";
-    $("stOpp").value = "006-" + Math.floor(1000 + Math.random() * 9000);
-    await loadList();
-  } catch (e) { out.textContent = "HTTP " + e.status + " " + e.message; }
+  try { await afterStart(await call("/events", { method: "POST", body: JSON.stringify(env) })); }
+  catch (e) { out.textContent = "HTTP " + e.status + " " + e.message; }
   $("stGo").disabled = false;
 });
 
@@ -252,15 +410,6 @@ async function loadInbox() {
   } catch (e) { $("inboxBody").replaceChildren(el("div", { class: "bad" }, e.message)); }
 }
 $("reloadInbox").addEventListener("click", loadInbox);
-
-// ---- event types
-async function loadTypes() {
-  try {
-    const { body } = await call("/test-ui/api/event-types");
-    $("typesBody").replaceChildren(table(["Event type", "Source", "Statuses", "Runs before it is stored", "Description"],
-      body.map((t) => [t.event_type, t.source_system, tags(t.statuses), tags(t.actions), t.description || ""])));
-  } catch (e) { $("typesBody").replaceChildren(el("div", { class: "bad" }, e.message)); }
-}
 
 loadList();
 loadStartOptions();

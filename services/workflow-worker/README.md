@@ -145,7 +145,7 @@ stub `create_account` is refused by the default app and runs in one built with i
 
 | `action_type` | Does | `params` | |
 |---|---|---|---|
-| `create_tenant` | the customer's new **external tenant** (`onboard.tenant`), its code made from the opportunity id. Needs `tenant.name` | none | written |
+| `create_tenant` | the customer's new **external tenant** (`onboard.tenant`), its code made from the opportunity id, or the optional `tenant.code` the event names, used as it is (no format check in the worker). Needs `tenant.name`. A code that already belongs to another tenant is refused (**409** `tenant_code_taken`), so a chosen code can never put two onboardings in one tenant | none | written |
 | `create_onboarding` | the onboarding for the subject's opportunity, **in that tenant**, on the published workflow of the customer type. Needs `create_tenant` before it, or an onboarding that exists | none | written |
 | `record_values` | the envelope's `values`, each a new **version** of the value (the old one stops being current). The same value again changes nothing | `{"source": "sales"}`: who it came from (`customer`, `sales`, `system`, `employee`, `lookup`, `document_ai`). Optional `"fields": [...]`: the only data fields the event type may set; any other refuses the event (**422** `values_not_allowed`) | written |
 | `add_external_ref` | the subject's id against the onboarding, so later events find it | `{"system": "docusign"}`, optional: defaults to the event's source system | written |
@@ -166,7 +166,7 @@ stub `create_account` is refused by the default app and runs in one built with i
   `credit_decision`, `customer_center_activation`, `tech_setup`, `test_order`), and `record_values` for E04
   (`pricing_approved`) and E11 (the three lookup results), each limited to its `fields`. Others (E06 values, E07 and
   E09 documents) come with their action types.
-- **Every runtime row carries the tenant of its onboarding** (`tenant_uid`, in the 15 `runtime` tables). The database
+- **Every runtime row carries the tenant of its onboarding** (`tenant_uid`, in the 16 `runtime` tables). The database
   refuses a child row whose tenant differs from its onboarding's, and an inbox event is matched to an onboarding and
   a tenant together or to neither. An event with no onboarding yet has no tenant.
 - **The primary user and the invitation.** `create_user` only records the contact. The step S21 (a Sales Ops task)
@@ -233,9 +233,8 @@ run_consumer (waits on the flag, or on a timer) --> scan_inbox --> claim_next (r
 
 ### The handler (the evaluation) and what the scanner checks
 
-The evaluation is not written yet (it needs the snapshot models of `wf_engine`), so the consumer takes it as a
-parameter: `create_app(settings, handler=...)`. **The consumer cannot be switched on without one**, because a
-consumer with no evaluation would count every event as a failure and give up on it.
+The evaluation is `runtime/evaluation.py::evaluate_onboarding`, the default of `create_app(settings, handler=...)`
+(a test can pass its own). It is described under "The controller slice" below.
 
 The handler gets `(session holding the lock, onboarding uid, its new events oldest first)` and must:
 - work in that session and **not commit** (the scanner commits);
@@ -255,7 +254,9 @@ Logged (ADR-0005): `onboarding_evaluated` (events, whether the timer woke it, `d
 
 | Variable | |
 |---|---|
-| `WORKER_CONSUMER_ENABLED` | default `false`. `true` starts the Postgres listener and the inbox consumer in this process. The evaluation it runs (`runtime/evaluation.py`) is a first version: it derives the step states, logs them and marks the events `processed`. It does not yet write step instances, set timers or queue actions |
+| `WORKER_ADAPTERS` | `off` (default) or `simulated`: which adapters the executor can call (see "The adapters") |
+| `WORKER_EXECUTOR_ENABLED` | default `false`. `true` starts the action executor in this process (see "The action executor"). Also `EXECUTOR_FALLBACK_SECONDS` (30) and `EXECUTOR_CLAIM_TIMEOUT_SECONDS` (300) |
+| `WORKER_CONSUMER_ENABLED` | default `false`. `true` starts the Postgres listener and the inbox consumer in this process; each claimed onboarding is evaluated (see "The controller slice") |
 | `WORKER_TEST_UI` | default `false`. `true` serves the development test screen (see below) |
 | `SCAN_FALLBACK_SECONDS` | default 30 |
 
@@ -303,6 +304,206 @@ The event listener is written and tested. The rest is structure only: the module
 configuration service as a module of it (B17), the lock type and the poller design (B01, B02), and
 who serves the step-state read model (B18). There is no Dockerfile or Kubernetes manifest yet.
 
+## The controller slice
+
+For each onboarding the consumer claims (row lock), `evaluate_onboarding` does this in the one transaction:
+
+1. loads the pinned snapshot (cached by its hash; refused if it does not match the stored hash) and the saved state
+   (values, decisions, events seen, the saved step instances, the onboarding's own facts);
+2. calls `wf_engine.evaluate` for the **Decision**: which steps to start, finish or flag, and which actions to queue;
+3. **saves it** (`repository/writes.py`): `workflow_step_instance` rows, `outbox_action` rows (`pending`, with the
+   queue, adapter operation, template and audience looked up by key; the idempotency key starts with the
+   onboarding id, and an action queued before is not queued again) and one `evaluation_log` row (facts, where every
+   step stood, which actions were queued or held; never a payload);
+4. marks the events it was given `processed`.
+
+A step is **started** when every dependency is true, **done** when its done condition is true as well (a step cannot
+finish before it could have started), and left alone once done. A step whose action input has no value yet is
+`needs_attention` (`waiting_on` names the inputs) and that action is held until the value arrives. An onboarding that
+is not `active` records its events and starts nothing. The evaluation never sends an action: it signals the
+executor, which sends them (see "The action executor").
+
+**Not yet:** timers and `next_wake_up`, the onboarding status, steps of the account, document, value and form scopes,
+the rule engine (`NoRules`: a step that depends on a rule stays waiting), and the adapter and notice senders.
+
+## The action executor
+
+The controller only *decides*: it saves the actions as `outbox_action` rows (`pending`). The **executor** sends them.
+It is triggered the way the controller is:
+
+1. **Signal.** When an evaluation queued actions, the controller sends `pg_notify('workflow_outbox')` in the same
+   transaction (`notify_outbox`), so it is delivered when that transaction commits.
+2. **Scan.** `run_executor` wakes on the signal, or on a timer if none came (`EXECUTOR_FALLBACK_SECONDS`, 30). The
+   signal is only a hint and can be lost; the timer guarantees a row is found, and it is what finds a *failed* row
+   whose backoff has passed (time passing is not an event).
+3. **Claim and send.** `scan_outbox` claims one due row at a time (`FOR UPDATE SKIP LOCKED`, in its own short
+   transaction: the row becomes `processing` with `claimed_at` and `claimed_by`, and the lock is released), sends it
+   with the sender of its type, and repeats until nothing is due. Several executors are safe. A row left
+   `processing` by an executor that died is claimed again after `EXECUTOR_CLAIM_TIMEOUT_SECONDS` (300).
+
+**Factory of senders** (`executor/`): the same pattern as the prerequisite actions. A sender is a class that declares
+its `action_type` and the `payload_model` its payload must fit, and does its work in `send`; the `SenderFactory` picks
+the class by the row's type, checks the payload, and builds it. A new kind of action is a class plus one
+`register` call. The executor owns what is the same for every kind (claiming, marking done, counting a failure, backing
+off, giving up), so a sender only sends.
+
+| Action type | Sender | State |
+| --- | --- | --- |
+| `create_task` | `CreateTaskSender`: makes the task in the queue, links the step instance (`task_ref`), and the row is marked `done` **in the same transaction**, so there is never a task with a pending row, or a done row without its task | written |
+| `call_adapter` | `CallAdapterSender`: asks the outside system through the adapter factory (see "The adapters"), and raises the answer as an event | written; the operations are the S02 lookups, simulated |
+| `send_notice` | sends the notice | not written |
+
+A row whose type has no sender is **not claimed at all**: it stays `pending`, uses no attempt, and is found when its
+sender is registered. A `call_adapter` row is claimed only if its **operation** has an adapter (Okta, DocuSign and
+Salesforce have none yet, so their rows wait).
+
+**Failures.** If `send` raises, its transaction is rolled back (nothing it wrote is kept), then in a new transaction
+the attempt is counted (`retry_count`, `last_error` = the exception type, never its message) and `next_attempt_at` is
+set with an exponential backoff: `outbox_retry_base_seconds` (30), doubling each time, at most an hour. After
+`outbox_max_attempts` (5) attempts, or at once if the sender raises `PermanentFailure` (a payload that does not fit, a
+queue that does not exist), the row is `dead_letter` and an **`executor.call.failed`** event is put in the inbox
+(and signalled), so the controller sees it. Both numbers are in `config.config_parameter`, read when a row fails.
+
+Logged (ADR-0005): `action_sent`, `action_send_failed` (with the outcome), `outbox_scanned`; ids, counts and the
+exception type only.
+
+**Not yet:** the `send_notice` sender, `flag_change`, and a `failed` event that does more than
+tell the controller (it just records it).
+
+## Tenant identifiers (the HIN)
+
+A **HIN** (Health Industry Number) belongs to the **customer**, not to one onboarding, so it is kept in
+`runtime.tenant_id`, one row per identifier: the tenant, a **type** (`id_type`), a **value** (`id_value`), a **status**
+(`verified` or `unverified`, below), the **source** (the event's source system) and the onboarding that learned it.
+The types are a Python enum, `TenantIdType`
+(`mckesson_db.workflow_constants`; `hin` and `npi`), with a CHECK in the table. A tenant may have several of a type, the
+same value is kept once, and deleting the onboarding clears only the link (the customer keeps its HIN).
+
+- **The canonical envelope** has an optional `identifiers` (`{"hin": "HIN0001"}`, type to value). A type that is not in the
+  enum, or an empty or over-long value, is refused (422).
+- **`record_identifier`** (a prerequisite action, `{"types": ["hin"]}`) records the event's identifiers for the tenant of
+  the onboarding. An event type records them only if it has this row: `hibcc.hin.issued` and `adapters.lookup.responded`
+  do. It needs the onboarding (an unknown one is a 409).
+- **The status** (`TenantIdStatus`, a Python enum with a CHECK) says whether the party that issues the number has
+  confirmed it. `record_identifier` takes it as a parameter (`{"types": ["hin"], "status": "verified"}`) and
+  **defaults to `unverified`**. The seed sets `verified` on HIBCC's own event (`hibcc.hin.issued`) and on its lookup
+  answer, because HIBCC is the issuer. A number from anyone else (a customer, Sales; not built) would be recorded
+  `unverified`. Recording the same value again with `verified` upgrades an unverified row; a verified row is never
+  made unverified again. **Only a verified identifier counts for the facts**: an unverified one is recorded and
+  shown on the test screen, but the controller does not read it (so an unverified HIN does not stop S09).
+- **The facts** read it with the condition `identifier_present` (`hin_lookup_found`: the customer has a HIN;
+  `hin_issued`: HIBCC issued it; `hin_present`: either).
+
+**The NPI of the organization** is a tenant identifier too (`npi`). McKesson (Sales) provides it with E01, in the optional
+`identifiers` of the start event (`{"npi": "1234567893"}`), and E01's `record_identifier` row (`{"types": ["npi"], "status":
+"unverified"}`) records it for the tenant **unverified**. Without it nothing is recorded, and the NPI lookup is held. S02's NPI
+lookup takes it from there (`{"identifier": "npi"}` is a payload source: the verified number, else the unverified one) and
+asks the registry; when the registry knows it, the answer carries the same number as an identifier and it becomes
+**verified**. When the registry does not, it stays unverified. The test screen's start panel has an optional *Organization NPI*
+box that sends it this way. (The data field `npi` is no longer used.)
+
+**The HIN flow that is built (an assumption, open question B22 of the design page):**
+
+1. S02 asks HIBCC (`hibcc.lookup`). **Found:** the answer carries the HIN, which is recorded for the customer, and S09
+   never starts.
+2. **Not found:** once HIBCC has answered, S09 starts (it now runs once for the onboarding, and the ship-to confirmation
+   is no longer a condition). Its first action is **`hibcc.request_hin`** (a `call_adapter` row); the specialist task and
+   the customer notice stay.
+3. S09 then **waits**. HIBCC issues the HIN on its side and sends `hibcc.hin.issued` with the HIN as an identifier, which
+   records it, and S09 is done.
+
+A step that has started is not held back by a start condition that turns false afterwards (S09 starts because there is no
+HIN, and finishes because there is one).
+
+**Simulated HIBCC:** `hibcc.lookup` finds a HIN when the **tenant code ends in an odd digit** (1, 3, 5, 7, 9), and finds none
+for any other ending (an even digit or a letter). `hibcc.request_hin` is always accepted; the HIN is not returned. To
+finish S09 in development, fire `hibcc.hin.issued` from the test screen (its form has a field for identifiers).
+
+**Not built:** verifying an unverified number (asking HIBCC to confirm it), the customer declaring it has none (`hin_declared_none` is not recorded by any event), a HIN the customer
+already knows, a mismatch with what Sales entered, HIBCC refusing or never answering, reminders, and matching HIBCC's
+request id to the onboarding (the event needs `onboarding_id` for now).
+
+## The adapters
+
+An **adapter** is an outside system; an **operation** is one thing we ask it, named `<adapter>.<operation>` exactly as
+the snapshot names it (`hibcc.lookup`). The same factory pattern as the senders and the prerequisite actions
+(`app/adapters/`):
+
+- **`AdapterOperation`** (a class): declares its `key`, the `inputs_model` its inputs must fit, and what its answer
+  becomes: **`response_event`** (the event the answer is raised as) and **`result_field`** (the data field it is
+  recorded in). It does its work in `call`, through a **client**, and returns an `AdapterResult` (`found`,
+  `not_found` or `error`, and the data).
+- **`AdapterFactory`**: `register(OperationClass, client)` and `create(key, inputs)`. A new operation is a class and
+  one `register`; a real system is the same operation registered with another client, so nothing else changes.
+- **The client** knows how to reach the system. Today the only one is `SimulatedLookupClient`.
+
+**How it plugs into the executor.** `CallAdapterSender` (an ordinary sender) asks the adapter factory for the row's
+operation and calls it. `AdapterError` (the system cannot answer now) is an ordinary failure, so the executor retries it
+with a backoff. A missing operation or inputs that do not fit are a `PermanentFailure` (dead letter). Then it raises the
+answer through `accept_event` with the operation's `response_event`, the outcome as the `status`, and the answer as the
+value of `result_field`: the same door every event uses, so the answer is recorded, stored in the inbox and signalled,
+and the controller reads it like any other event. The event is accepted **in the executor's transaction**
+(`accept_event(..., commit=False)`) and the row is marked `done` in it, so the answer and the row are saved together.
+The call itself cannot be part of a database transaction: a retry after a crash calls the system again, and the
+event's `dedupe_key` (`adapter:{row id}:response`) makes the answer count once.
+
+| Operation | Inputs | Records in | Event |
+| --- | --- | --- | --- |
+| `lexisnexis.lookup` | `legal_name`, `address` | `lexisnexis_result` | `adapters.lookup.responded` |
+| `hibcc.lookup` | `legal_name`, `address` | `hibcc_result`, and the HIN as an identifier | `adapters.lookup.responded` |
+| `hibcc.request_hin` | `legal_name`, `address` | nothing: HIBCC answers later | none (`hibcc.hin.issued` arrives on its own) |
+| `npi.lookup` | `npi` | `npi_result` | `adapters.lookup.responded` |
+
+A lookup records its answer with a `found` flag. A subject the system does not know is `not_found` with
+`{"found": false}`, which is still a result, so step S02 can be done with it. A failure to reach the system is not an
+answer: it is retried.
+
+**`WORKER_ADAPTERS`**: `off` (the default: no adapter, so every `call_adapter` row waits) or `simulated` (the three
+lookups and the HIN request, answered by a simulation; `dev-start.ps1` sets it). No real system is called in either. The simulation marks
+every answer `"simulated": true`, copies nothing from the query, and lets a legal name choose the outcome: containing
+`[not-found]` (or an NPI of `0000000000`) is not found, containing `[outage]` (or `9999999999`) cannot answer, so it is
+retried.
+
+**Not yet, marked `TODO(adapter)` in the code (`grep -rn "TODO(adapter)" src`):** the real clients (the contract of
+LexisNexis, HIBCC and NPI is not known), comparing an answer with what Sales
+entered (`lookup_mismatch`), a field for a HIN the customer already has, what `not_found` and `error` do, the
+operation's timeout and idempotency, a guard against `simulated` in a deployed environment, and the Okta, DocuSign,
+Salesforce, document AI and value-check operations. A row for any of them waits.
+
+## Tasks
+
+A **task** is a work item a person does, in `runtime.task`. The `create_task` actions of a step are queued as outbox
+rows; **the executor** (`CreateTaskSender`) turns each into a task, so a task appears moments after the
+controller queued it.
+
+| Column | Meaning |
+| --- | --- |
+| `tenant_uid`, `onboarding_case_uid`, `workflow_step_instance_uid` | whose task it is (the database refuses a tenant that differs from the onboarding's) |
+| `outbox_action_uid` | the outbox row it came from; unique, so a retry makes no second task |
+| `queue_uid`, `priority`, `due_at` | the work list it is in, its weight (the queue's), when it is due |
+| `title`, `context` | what the person sees (the context holds personal data and is never logged) |
+| `completion_event_type` | the event raised when the task is approved (the `on_complete` of the action) |
+| `status` | `open`, `in_progress`, `done`, `cancelled` |
+| `assigned_to`, `assigned_at` | who took it |
+| `escalation_level`, `escalated_at` | for the escalation rules (not used yet) |
+| `outcome`, `completed_by`, `completed_at`, `completion_note` | a done task has all three of the first; a task that is not done has none |
+| `cancelled_at` | set exactly when the task is `cancelled` |
+
+| API | What it does |
+| --- | --- |
+| `GET /tasks?onboarding_id=&status=` | tasks, highest priority first; `status` is `open` (open or in progress, the default), `in_progress`, `done` or `cancelled` |
+| `POST /tasks/{task_id}/approve` | body `{"actor": "...", "note": "..."}` (note optional). Completes the task with the outcome `approved`; if the task names a completion event, raises it through the same door as every event (`accept_event`): that event type, `status = approved`, the onboarding as subject, the person as `actor`, `dedupe_key = task:{id}:approved`. The task and the event are saved together or not at all |
+
+Errors: **404** `task_not_found`; **409** `task_not_open` (it is already done or cancelled, so a second approval raises
+no second event); **422** if the completion event refuses `approved` (the event type has no such status), in which case
+nothing is kept. Both routes need the service token. The test screen shows an onboarding's open tasks with an
+**Approve** button.
+
+For the contact-approval step (S21) the seed gives its `create_task` action `"on_complete": {"event":
+"command_center.contact.decided"}`, so approving that task is what Command Center would send: the decision
+`contact_approval = approved` is recorded and the controller finishes S21 on its next evaluation. Rejecting, claiming
+and cancelling a task have no API yet.
+
 ## The test screen (development only)
 
 `WORKER_TEST_UI=true` (default `false`) serves a page at `GET /test-ui` and its read APIs under `/test-ui/api`.
@@ -312,10 +513,9 @@ address). The APIs need the same `X-Service-Token` as `POST /events`.
 
 | Tab | What it shows |
 | --- | --- |
-| Workflows | A dropdown of the **active** onboardings. For the one chosen: the **steps the controller has started** (saved rows; none until the controller writes them), a **Fire an event** form (any event type except a start event, with its status and values), the decisions and values recorded (personal-data fields are hidden), and the events seen |
-| (top of Workflows) | **Start a new onboarding**: a form (opportunity id, customer type, tenant name, contact email, values) that fires the start event, E01, and selects the new onboarding |
+| Workflows | A dropdown of the **active** onboardings. For the one chosen: the **steps the controller has started** and the **actions it has queued**, each with what it is (a task's title, the lookup's operation, the notice's template) and where it goes (saved rows; empty until the consumer has evaluated the onboarding), the **open tasks** with an Approve button, a **table of events that fit where the onboarding stands**, each with a Fire button, the values or identifiers it carries (a sample to edit) and a **Payload...** button that opens a popup editor with the whole event, the decisions and values recorded (personal-data fields are hidden), and the events seen |
+| Start an onboarding | **Start a new onboarding**: a form (opportunity id, customer type, tenant name, a tenant code that is filled in from the opportunity id as you type it (change it to use your own), contact email, an optional organization NPI, values); a line beside the opportunity id shows the tenant code and whether the simulated HIBCC will find a HIN for it that fires the start event, E01, and, when it succeeds, switches to the Workflows tab with the new onboarding selected (an error stays on this tab). **Show full payload...** opens the same popup editor with the complete event (the exact JSON sent to `POST /events`): it checks the JSON as you type, and can format, reset, copy and fire it (Esc closes it) |
 | Inbox | The latest events received, for the chosen onboarding or all |
-| Event types | Every event type, its statuses and the actions it runs before it is stored |
 
 | API | Returns |
 | --- | --- |
@@ -325,7 +525,7 @@ address). The APIs need the same `X-Service-Token` as `POST /events`.
 | `GET /test-ui/api/start-options` | the start event type and the customer types |
 | `GET /test-ui/api/inbox?onboarding_id=` | the inbox |
 
-The page shows only what is saved. The API also returns `steps`, `facts`, `expected_events` and `unservable`: a
+The page shows only what is saved. The events it offers are those that meet what the steps the controller has **actually started** are waiting for (an event for a step that has not started is not offered), matched to the event types whose actions can supply it: a decision, a value, an identifier, or the event itself. The API also returns `steps`, `facts`, `expected_events` and `unservable`: a
 **calculation** of which steps could run and which events would meet what they wait for (`wf_engine`'s
 `derive_steps` over the pinned snapshot and the recorded state, with each need matched to the event types whose
 prerequisite actions can supply it). It is not saved state, so the page does not show it; it is there for the
@@ -338,16 +538,36 @@ controller work. **Fire** is a plain `POST /events` (subject = the onboarding, a
 src/app/
   main.py            create_app: the HTTP side (the loops will start here too)
   config.py db.py deps.py errors.py schemas.py
-  repository/        intake.py, view.py (written), snapshots.py, state.py, writes.py
+  repository/        intake.py, view.py (state and reads), snapshots.py (cached loader), writes.py (the Decision
+                     writer), tasks.py
   runtime/           intake.py, prerequisites.py, actions/ (the factory and the actions), claim.py, inbox.py,
-                     inbox_signal.py (written); evaluation.py, timers.py, sweep.py (not yet)
-  executor/          outbox.py, dispatch.py
-  routes/            events.py, health.py
+                     inbox_signal.py, evaluation.py (written); timers.py, sweep.py (not yet)
+  executor/          base.py, factory.py, services.py, senders/ (task.py, adapter.py), outbox.py: the executor
+  adapters/          base.py, factory.py, lookups.py, simulated.py: the adapter operations
+  routes/            events.py, tasks.py, health.py
+  (scripts/          dev-start.ps1, dev-stop.ps1)
   testui/            the development test screen: routes, service, expected, schemas, static/index.html
 tests/
   unit/
   integration/       need TEST_DATABASE_URL
 ```
+
+## Start and stop it for development (Windows)
+
+Always the same port, **8004**, so there is never more than one instance and the old one is easy to stop:
+
+```powershell
+cd services/workflow-worker
+.\scripts\dev-stop.ps1                      # stops every process of the worker; checks that 8004 is free
+$env:DATABASE_URL = 'postgresql://<user>:<password>@localhost:5432/<database>'   # never kept in the repo
+.\scripts\dev-start.ps1                     # background, waits for /ready, prints the test page link
+```
+
+`dev-start.ps1` turns on the test screen and the consumer (`-NoConsumer` leaves the consumer off) and uses a local
+development token unless `WORKFLOW_WORKER_TOKEN` is set. It refuses to start while 8004 is in use. Output goes to
+`logs/worker-dev.log` (git-ignored). Run `dev-stop.ps1` before every start, because an instance that is still
+running keeps its old code and its consumer keeps claiming events from the same database. One server is several
+`python.exe` processes; the stop script ends all of them and leaves other Python programs alone.
 
 ## Develop
 

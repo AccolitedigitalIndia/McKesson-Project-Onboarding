@@ -25,6 +25,7 @@ from app.runtime.actions import (
     CreateUser,
     NoParams,
     RecordDecision,
+    RecordIdentifier,
     RecordValues,
     default_factory,
 )
@@ -37,6 +38,7 @@ WRITTEN = {
     EventActionType.CREATE_USER,
     EventActionType.RECORD_VALUES,
     EventActionType.RECORD_DECISION,
+    EventActionType.RECORD_IDENTIFIER,
     EventActionType.ADD_EXTERNAL_REF,
 }
 PLANNED = set(EventActionType) - WRITTEN
@@ -59,6 +61,7 @@ def test_each_class_is_registered_under_the_type_it_declares() -> None:
         EventActionType.CREATE_USER: CreateUser,
         EventActionType.RECORD_VALUES: RecordValues,
         EventActionType.RECORD_DECISION: RecordDecision,
+        EventActionType.RECORD_IDENTIFIER: RecordIdentifier,
         EventActionType.ADD_EXTERNAL_REF: AddExternalRef,
     }
     factory = default_factory()
@@ -74,6 +77,7 @@ _VALID: dict[EventActionType, dict[str, Any]] = {
     EventActionType.CREATE_USER: {"is_primary": False},
     EventActionType.RECORD_VALUES: {"source": "sales"},
     EventActionType.RECORD_DECISION: {"kind": "contact_approval", "outcome_from": "status"},
+    EventActionType.RECORD_IDENTIFIER: {"types": ["hin"]},
     EventActionType.ADD_EXTERNAL_REF: {"system": "docusign"},
 }
 

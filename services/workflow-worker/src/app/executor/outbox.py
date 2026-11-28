@@ -1,1 +1,331 @@
-"""Takes due outbox rows, claims each one, sends it, and marks it done, failed or dead-letter."""
+"""The action executor: sends the outbox rows the controller queued.
+
+Triggered the way the controller is (see ``runtime/inbox.py``):
+
+1. After an evaluation that queued actions, the controller sends a signal (``notify_outbox``:
+   ``pg_notify`` on ``OUTBOX_CHANNEL``, delivered at its commit).
+2. ``run_executor`` wakes on it, or on a timer if no signal came. The signal is a hint and can be
+   lost; the timer guarantees a row is found, and is also what finds a *failed* row whose backoff
+   has passed (time passing is not an event).
+3. ``scan_outbox`` **scans the table**: it claims one due row at a time, sends it with the sender of
+   its type, and commits. It repeats until nothing is due.
+
+**Claiming** is ``FOR UPDATE SKIP LOCKED`` in its own short transaction: the row becomes
+``processing`` (``claimed_at``, ``claimed_by``) and the lock is released, so a slow send holds no
+lock and several executors never take the same row. A row left ``processing`` by an executor that
+died is claimed again after ``claim_timeout_seconds``.
+
+**Sending** runs in a second transaction with the sender's own database work, and the row is marked
+``done`` (``sent_at``) in that same transaction. An outside call cannot be part of a database
+transaction, so a sender that makes one must be safe to repeat (the idempotency key is in the row).
+
+**A failure** (an exception from ``send``) rolls the sending transaction back, then, in a new one,
+counts the attempt (``retry_count``, ``last_error`` = the exception type, never its message) and
+sets ``next_attempt_at`` with an exponential backoff. After ``outbox_max_attempts`` attempts, or at
+once for a ``PermanentFailure``, the row is ``dead_letter`` and an ``executor.call.failed`` event is
+put in the inbox so the controller sees it. Both numbers are in ``config.config_parameter``
+(``outbox_max_attempts``, ``outbox_retry_base_seconds``), read when a row fails.
+
+A row whose kind has no sender registered is not claimed at all (see ``factory.py``), and a
+``call_adapter`` row is claimed only for an operation that has an adapter
+(``adapters/factory.py``). Nothing here logs a payload or a value: ids, counts and exception
+types only (ADR-0005).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import socket
+import time
+import uuid
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+
+from onboard_logging import get_logger
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from app.channels import INBOX_CHANNEL, OUTBOX_CHANNEL
+from app.executor.base import OutboxItem, PermanentFailure, SendContext
+from app.executor.factory import SenderFactory
+from app.executor.services import ExecutorServices
+from app.repository.intake import SYSTEM
+from app.repository.parameters import whole_number
+from app.runtime.inbox_signal import InboxSignal
+
+log = get_logger(__name__)
+
+Sessions = async_sessionmaker[AsyncSession]
+
+DEFAULT_MAX_ATTEMPTS = 5  # used only if config.config_parameter has no usable outbox_max_attempts
+DEFAULT_RETRY_BASE_SECONDS = 30
+MAX_BACKOFF_SECONDS = 3600
+DEFAULT_CLAIM_TIMEOUT_SECONDS = 300
+FAILED_EVENT_TYPE = "executor.call.failed"
+
+
+def worker_name() -> str:
+    return f"{socket.gethostname()}:{os.getpid()}"
+
+
+async def notify_outbox(session: AsyncSession) -> None:
+    """Wake an executor. Call it in the transaction that queued the actions: delivered at commit."""
+    await session.execute(text("SELECT pg_notify(:ch, 'outbox')"), {"ch": OUTBOX_CHANNEL})
+
+
+@dataclass
+class ScanResult:
+    sent: int = 0
+    retried: int = 0
+    dead: int = 0
+    uids: list[uuid.UUID] = field(default_factory=list)
+
+
+async def claim_next(
+    session: AsyncSession,
+    types: Sequence[str],
+    worker: str,
+    claim_timeout_seconds: int,
+    exclude: Sequence[uuid.UUID] = (),
+    adapter_operations: Sequence[str] = (),
+) -> OutboxItem | None:
+    """Take the longest-waiting due row of a kind that can be sent, or None. Commits nothing."""
+    row = (
+        await session.execute(
+            text(
+                "SELECT uid, tenant_uid, onboarding_case_uid, workflow_step_instance_uid, "
+                "action_type, payload, retry_count, idempotency_key FROM runtime.outbox_action "
+                "WHERE action_type = ANY(:types) AND uid <> ALL(:exclude) "
+                "AND (action_type <> 'call_adapter' OR payload->>'operation' = ANY(:ops)) AND ("
+                "(status IN ('pending', 'failed') AND next_attempt_at <= now()) "
+                "OR (status = 'processing' "
+                "AND claimed_at < now() - make_interval(secs => :stale))) "
+                "ORDER BY next_attempt_at, created_at, uid FOR UPDATE SKIP LOCKED LIMIT 1"
+            ),
+            {
+                "types": list(types),
+                "exclude": list(exclude),
+                "ops": list(adapter_operations),
+                "stale": claim_timeout_seconds,
+            },
+        )
+    ).first()
+    if row is None:
+        return None
+    await session.execute(
+        text(
+            "UPDATE runtime.outbox_action SET status = 'processing', claimed_at = now(), "
+            "claimed_by = :w, updated_by = :sys WHERE uid = :u"
+        ),
+        {"w": worker, "sys": SYSTEM, "u": row[0]},
+    )
+    payload = json.loads(row[5]) if isinstance(row[5], str) else row[5]
+    return OutboxItem(row[0], row[1], row[2], row[3], row[4], payload, row[6], row[7])
+
+
+async def _mark_done(session: AsyncSession, uid: uuid.UUID) -> None:
+    await session.execute(
+        text(
+            "UPDATE runtime.outbox_action SET status = 'done', sent_at = now(), last_error = NULL, "
+            "claimed_at = NULL, claimed_by = NULL, updated_by = :sys WHERE uid = :u"
+        ),
+        {"sys": SYSTEM, "u": uid},
+    )
+
+
+async def _record_failure(
+    sessions: Sessions, item: OutboxItem, error_type: str, permanent: bool
+) -> str:
+    """Count the failed attempt in a new transaction. Returns ``failed`` or ``dead_letter``."""
+    async with sessions() as session:
+        attempts = item.retry_count + 1
+        max_attempts = await whole_number(
+            session, "outbox_max_attempts", item.onboarding_case_uid, DEFAULT_MAX_ATTEMPTS
+        )
+        base = await whole_number(
+            session,
+            "outbox_retry_base_seconds",
+            item.onboarding_case_uid,
+            DEFAULT_RETRY_BASE_SECONDS,
+        )
+        dead = permanent or attempts >= max_attempts
+        delay = min(base * 2 ** (attempts - 1), MAX_BACKOFF_SECONDS)
+        await session.execute(
+            text(
+                "UPDATE runtime.outbox_action SET status = :status, retry_count = :n, "
+                "last_error = :e, claimed_at = NULL, claimed_by = NULL, "
+                "next_attempt_at = CASE WHEN :dead THEN next_attempt_at "
+                "ELSE now() + make_interval(secs => :delay) END, updated_by = :sys "
+                "WHERE uid = :u"
+            ),
+            {
+                "status": "dead_letter" if dead else "failed",
+                "n": attempts,
+                "e": error_type,
+                "dead": dead,
+                "delay": delay,
+                "sys": SYSTEM,
+                "u": item.uid,
+            },
+        )
+        if dead:
+            await _tell_the_controller(session, item, error_type)
+        await session.commit()
+        return "dead_letter" if dead else "failed"
+
+
+async def _tell_the_controller(session: AsyncSession, item: OutboxItem, error_type: str) -> None:
+    """An ``executor.call.failed`` event in the inbox, so the controller sees a dead letter."""
+    definition = (
+        await session.execute(
+            text("SELECT uid, source_system FROM config.event_definition WHERE event_type = :t"),
+            {"t": FAILED_EVENT_TYPE},
+        )
+    ).first()
+    envelope = {
+        "subject": {"onboarding_id": str(item.onboarding_case_uid)},
+        "data": {
+            "outbox_action_uid": str(item.uid),
+            "action_type": item.action_type,
+            "error_type": error_type,
+        },
+    }
+    inbox = await session.execute(
+        text(
+            "INSERT INTO runtime.event_inbox (created_by, updated_by, tenant_uid, dedupe_key, "
+            "event_type, event_definition_uid, source, external_system, external_id, "
+            "onboarding_case_uid, status, payload) VALUES (:sys, :sys, :t, :dk, :et, :def, :src, "
+            "'onboarding', :xi, :c, 'new', CAST(:p AS jsonb)) "
+            "ON CONFLICT (dedupe_key) DO NOTHING RETURNING uid"
+        ),
+        {
+            "sys": SYSTEM,
+            "t": item.tenant_uid,
+            "dk": f"executor:{item.uid}:dead_letter",
+            "et": FAILED_EVENT_TYPE,
+            "def": definition[0] if definition else None,
+            "src": definition[1] if definition else "executor",
+            "xi": str(item.onboarding_case_uid),
+            "c": item.onboarding_case_uid,
+            "p": json.dumps(envelope),
+        },
+    )
+    inbox_uid = inbox.scalar_one_or_none()
+    if inbox_uid is not None:
+        await session.execute(
+            text("SELECT pg_notify(:ch, :m)"), {"ch": INBOX_CHANNEL, "m": str(inbox_uid)}
+        )
+
+
+async def execute_one(
+    sessions: Sessions, item: OutboxItem, factory: SenderFactory, services: ExecutorServices
+) -> str:
+    """Send one claimed row. Returns ``done``, ``failed`` or ``dead_letter``."""
+    began = time.monotonic()
+    permanent = False
+    async with sessions() as session:
+        try:
+            sender = factory.create(item.action_type, item.payload)
+            await sender.send(SendContext(session, item, services))
+            await _mark_done(session, item.uid)
+            await session.commit()
+        except Exception as exc:
+            await session.rollback()
+            permanent = isinstance(exc, PermanentFailure)
+            error_type = type(exc).__name__
+            outcome = await _record_failure(sessions, item, error_type, permanent)
+            (log.error if outcome == "dead_letter" else log.warning)(
+                "action_send_failed",
+                outbox_action_uid=str(item.uid),
+                onboarding_case_uid=str(item.onboarding_case_uid),
+                action_type=item.action_type,
+                error_type=error_type,
+                attempts=item.retry_count + 1,
+                outcome=outcome,
+                exc_info=not permanent,
+            )
+            return outcome
+    log.info(
+        "action_sent",
+        outbox_action_uid=str(item.uid),
+        onboarding_case_uid=str(item.onboarding_case_uid),
+        action_type=item.action_type,
+        attempts=item.retry_count + 1,
+        duration_ms=round((time.monotonic() - began) * 1000, 2),
+    )
+    return "done"
+
+
+async def scan_outbox(
+    sessions: Sessions,
+    factory: SenderFactory,
+    services: ExecutorServices | None = None,
+    *,
+    worker: str | None = None,
+    claim_timeout_seconds: int = DEFAULT_CLAIM_TIMEOUT_SECONDS,
+    limit: int | None = None,
+) -> ScanResult:
+    """Send every due row once, then return. ``limit`` stops after that many rows."""
+    result = ScanResult()
+    name = worker or worker_name()
+    services = services or ExecutorServices()
+    operations = sorted(services.adapters.operations)
+    types = [t.value for t in factory.types]
+    tried: list[uuid.UUID] = []
+    while limit is None or len(tried) < limit:
+        async with sessions() as session:
+            item = await claim_next(session, types, name, claim_timeout_seconds, tried, operations)
+            await session.commit()
+        if item is None:
+            return result
+        tried.append(item.uid)
+        outcome = await execute_one(sessions, item, factory, services)
+        result.uids.append(item.uid)
+        if outcome == "done":
+            result.sent += 1
+        elif outcome == "failed":
+            result.retried += 1
+        else:
+            result.dead += 1
+    return result
+
+
+async def run_executor(
+    signal: InboxSignal,
+    sessions: Sessions,
+    factory: SenderFactory,
+    services: ExecutorServices | None = None,
+    *,
+    fallback_seconds: float,
+    claim_timeout_seconds: int = DEFAULT_CLAIM_TIMEOUT_SECONDS,
+    stop: asyncio.Event,
+) -> None:
+    """Scan, then wait for a signal (or the fallback timer), until ``stop`` is set.
+
+    The first scan runs at once, so rows queued while the service was down are found.
+    """
+    log.info("action_executor_started", fallback_seconds=fallback_seconds)
+    reason = "start"
+    while not stop.is_set():
+        began = time.monotonic()
+        try:
+            result = await scan_outbox(
+                sessions, factory, services, claim_timeout_seconds=claim_timeout_seconds
+            )
+        except Exception:
+            # the scan itself (not one send) failed: the database is unreachable, most likely
+            log.exception("outbox_scan_failed")
+        else:
+            (log.info if result.uids else log.debug)(
+                "outbox_scanned",
+                reason=reason,
+                sent=result.sent,
+                retried=result.retried,
+                dead=result.dead,
+                duration_ms=round((time.monotonic() - began) * 1000, 2),
+            )
+        signalled = await signal.wait(fallback_seconds)
+        reason = "signal" if signalled else "timer"
+    log.info("action_executor_stopped")

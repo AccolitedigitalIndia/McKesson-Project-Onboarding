@@ -9,7 +9,7 @@ from wf_engine.condition_eval import EvalContext, evaluate_condition
 from wf_engine.expectations import Need, unmet
 from wf_engine.rules import NoRules
 from wf_engine.snapshot.parse import parse_snapshot
-from wf_engine.state.models import DocumentState, OnboardingState
+from wf_engine.state.models import DocumentState, OnboardingState, StepInstance
 from wf_engine.steps import StepState, derive_steps
 
 SNAPSHOT = parse_snapshot(mini())
@@ -201,3 +201,47 @@ def test_unmet_names_each_kind_of_need() -> None:
     ]
     for expr, need in cases:
         assert unmet(expr, c).needs == [need], expr
+
+
+def test_a_step_whose_done_condition_is_true_but_whose_dependency_is_not_is_waiting() -> None:
+    # S03 is done when the launch is confirmed, and depends on s01_done and the email. With the
+    # decision but no email, it must not finish: it could not have started.
+    state = OnboardingState(events_seen=frozenset({"e.start"}), decisions={"launch": "confirmed"})
+    s03 = derive_steps(SNAPSHOT, state, NoRules()).step("S03")
+    assert s03.state is StepState.WAITING
+    assert [b.label for b in s03.blockers] == ["The email is known"]
+
+
+def test_identifier_present_reads_the_identifiers_of_the_customer() -> None:
+    state = OnboardingState(identifiers={"hin": ("HIN0001",), "other": ()})
+    c = ctx(state)
+    assert evaluate_condition({"identifier_present": "hin"}, c)
+    assert not evaluate_condition({"identifier_present": "other"}, c), "none of that type"
+    assert not evaluate_condition({"identifier_present": "nope"}, c)
+    assert unmet({"identifier_present": "nope"}, c).needs == [Need("identifier", "nope")]
+
+
+def test_a_step_that_has_started_is_not_held_back_by_a_dependency_that_turned_false() -> None:
+    # S03 depends on the launch AND the email. It started; the launch decision is then taken back
+    # (a dependency false again). Having started, it is still in progress, and it finishes on its
+    # done condition, not on what it needed to start.
+    state = OnboardingState(
+        values={"email": "a@b.test"},
+        events_seen=frozenset({"e.start"}),
+        step_instances={"S03": StepInstance("started")},
+    )
+    s03 = derive_steps(SNAPSHOT, state, NoRules()).step("S03")
+    assert s03.state is StepState.IN_PROGRESS
+    assert [b.label for b in s03.blockers] == ["Done when"]
+    finished = OnboardingState(
+        values={"email": "a@b.test"},
+        decisions={"launch": "confirmed"},
+        events_seen=frozenset({"e.start"}),
+        step_instances={"S03": StepInstance("started")},
+    )
+    assert derive_steps(SNAPSHOT, finished, NoRules()).step("S03").state is StepState.DONE
+
+
+def test_a_step_that_has_not_started_still_waits_for_its_dependencies() -> None:
+    state = OnboardingState(decisions={"launch": "confirmed"}, events_seen=frozenset({"e.start"}))
+    assert derive_steps(SNAPSHOT, state, NoRules()).step("S03").state is StepState.WAITING

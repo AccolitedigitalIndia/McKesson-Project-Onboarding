@@ -30,9 +30,9 @@ src/wf_engine/
     canonical.py         canonical JSON and the SHA-256
     rows.py              the plain row objects the builder reads (they mirror the config tables)
   state/models.py      the state of one onboarding, as the controller sees it
-  decision/models.py   the Decision the controller returns
+  decision/models.py   the Decision the controller returns: step changes, actions to queue, actions held
   rules.py             RuleEvaluator: how the controller asks the rule engine
-  controller.py        evaluate(snapshot, state, now, rules) -> Decision
+  controller.py        evaluate(snapshot, state, now, rules) -> Decision (steps of the onboarding scope so far)
   facts.py             evaluate_facts
   condition_eval.py    evaluate_condition
   steps.py             derive_steps: where each step stands (done, in progress, waiting) and what it waits for

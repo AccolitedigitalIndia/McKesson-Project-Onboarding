@@ -68,7 +68,7 @@ def check_results(migrated_database: None) -> dict[str, tuple[bool, str]]:
 
 def test_the_script_has_the_checks_it_should() -> None:
     assert len(LABELS) == len(set(LABELS)), "a label is used twice"
-    assert len(LABELS) >= 175
+    assert len(LABELS) >= 208
 
 
 def test_every_check_the_script_ran_is_a_test(check_results: dict[str, tuple[bool, str]]) -> None:
@@ -92,7 +92,7 @@ async def test_both_schemas_have_the_designed_tables(engine: AsyncEngine) -> Non
             )
             for schema in ("config", "runtime")
         }
-        assert counts == {"config": 38, "runtime": 15}
+        assert counts == {"config": 38, "runtime": 17}
         # every table carries created_by and updated_by as NOT NULL uuid, except the append-only ones, which have no updated_by
         rows = await c.exec_driver_sql(
             "SELECT table_schema || '.' || table_name FROM information_schema.tables t WHERE table_schema IN ('config', 'runtime') AND table_type = 'BASE TABLE' "

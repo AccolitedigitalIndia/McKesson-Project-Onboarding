@@ -15,9 +15,11 @@ from typing import Any
 
 from mckesson_db.constants import SYSTEM_USER_UID
 from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.channels import INBOX_CHANNEL
+from app.errors import ApiError
 
 SYSTEM = str(SYSTEM_USER_UID)
 
@@ -241,16 +243,28 @@ class IntakeRepository:
         A customer tenant is always external. The code comes from the opportunity, so the same
         event sent again finds the tenant it made.
         """
-        created = (
-            await self.session.execute(
-                text(
-                    "INSERT INTO onboard.tenant (tenant_code, tenant_type, name, created_by, "
-                    "updated_by) VALUES (:code, 'external', :name, :sys, :sys) "
-                    "ON CONFLICT (tenant_code) DO NOTHING RETURNING uid"
-                ),
-                {"code": code, "name": name, "sys": SYSTEM},
-            )
-        ).scalar_one_or_none()
+        try:
+            created = (
+                await self.session.execute(
+                    text(
+                        "INSERT INTO onboard.tenant (tenant_code, tenant_type, name, created_by, "
+                        "updated_by) VALUES (:code, 'external', :name, :sys, :sys) "
+                        "ON CONFLICT (tenant_code) DO NOTHING RETURNING uid"
+                    ),
+                    {"code": code, "name": name, "sys": SYSTEM},
+                )
+            ).scalar_one_or_none()
+        except DBAPIError as exc:
+            # The worker does not check a tenant code, but the table does (its format and its
+            # length). Say so, instead of a 500 that tells the person nothing.
+            if "tenant_code_format_ck" in str(exc.orig) or "value too long" in str(exc.orig):
+                raise ApiError(
+                    422,
+                    "tenant_code_rejected",
+                    "The database does not accept this tenant code: it takes capital letters, "
+                    "digits and _, starting with a letter, up to 25 characters",
+                ) from None
+            raise
         if created is not None:
             return created, True
         existing = (
@@ -262,10 +276,21 @@ class IntakeRepository:
                 {"code": code},
             )
         ).scalar_one_or_none()
-        assert (
-            existing is not None
-        )  # the conflict proves it exists, and customer codes are external
+        if existing is None:
+            # the code is an internal tenant's: never a customer's
+            raise ApiError(
+                409, "tenant_code_taken", "This tenant code already belongs to another tenant"
+            )
         return existing, False
+
+    async def case_opportunities(self, tenant_uid: uuid.UUID) -> list[str]:
+        """The opportunities of the onboardings that are in this tenant (none for a tenant that is
+        not a customer's onboarding)."""
+        rows = await self.session.execute(
+            text("SELECT opportunity_id FROM runtime.onboarding_case WHERE tenant_uid = :t"),
+            {"t": tenant_uid},
+        )
+        return [r[0] for r in rows]
 
     async def create_user(
         self,

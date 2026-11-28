@@ -86,6 +86,8 @@ def evaluate_condition(expr: dict[str, Any], ctx: EvalContext) -> bool:
             return state.exists
         case "value_present":
             return state.values.get(arg) is not None
+        case "identifier_present":
+            return bool(state.identifiers.get(arg))
         case "value_equals":
             return arg["field"] in state.values and state.values[arg["field"]] == arg["value"]
         case "value_includes":

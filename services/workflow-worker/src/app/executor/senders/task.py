@@ -1,0 +1,60 @@
+"""``create_task``: a work item in a queue, for a person to do.
+
+The payload the controller built (``wf_engine.actions``): the queue, the title, the context, and
+``on_complete``, the event that approving the task raises. The task is created in the executor's
+transaction, linked to its step instance (``task_ref``), and the outbox row is then marked done in
+that same transaction, so there is never a task whose row is still pending, or a done row without
+its task. A retry (a row claimed again after a crash) finds the task it made and does nothing.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from mckesson_db.workflow_constants import ActionType
+from pydantic import BaseModel, ConfigDict, Field
+
+from app.executor.base import ActionSender, PermanentFailure, SendContext
+from app.repository.tasks import TaskRepository
+
+
+class OnComplete(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    event: str = Field(min_length=1)
+
+
+class CreateTaskPayload(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    queue: str = Field(min_length=1)
+    title: str = Field(min_length=1)
+    context: dict[str, Any] = Field(default_factory=dict)
+    on_complete: OnComplete | None = None
+
+
+class CreateTaskSender(ActionSender):
+    action_type = ActionType.CREATE_TASK
+    payload_model = CreateTaskPayload
+    payload: CreateTaskPayload
+
+    async def send(self, ctx: SendContext) -> None:
+        repo = TaskRepository(ctx.session)
+        if await repo.for_outbox(ctx.item.uid) is not None:
+            return  # a retry: the task is there already
+        try:
+            task_uid = await repo.create(
+                ctx.item.onboarding_case_uid,
+                self.payload.queue,
+                self.payload.title,
+                context=self.payload.context,
+                step_instance_uid=ctx.item.workflow_step_instance_uid,
+                outbox_action_uid=ctx.item.uid,
+                completion_event_type=self.payload.on_complete.event
+                if self.payload.on_complete
+                else None,
+            )
+        except LookupError:
+            raise PermanentFailure("the queue or the onboarding does not exist") from None
+        if ctx.item.workflow_step_instance_uid is not None:
+            await repo.link_to_step(ctx.item.workflow_step_instance_uid, task_uid)

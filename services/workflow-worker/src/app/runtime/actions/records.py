@@ -1,13 +1,19 @@
-"""``record_values``, ``record_decision``: what happened, as versions that are never changed."""
+"""``record_values``, ``record_decision``, ``record_identifier``: what happened, kept as facts."""
 
 from __future__ import annotations
 
 from typing import Literal, Self
 
-from mckesson_db.workflow_constants import EventActionType, ValueSource
+from mckesson_db.workflow_constants import (
+    EventActionType,
+    TenantIdStatus,
+    TenantIdType,
+    ValueSource,
+)
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.errors import ApiError
+from app.repository.identifiers import TenantIdRepository
 from app.repository.intake import coerce
 from app.runtime.actions.base import ActionExecutor, Context
 from app.schemas import KEY
@@ -105,3 +111,49 @@ class RecordDecision(ActionExecutor):
         await ctx.repo.record_decision(
             case, self.params.kind, outcome, ctx.event.actor or ctx.definition.source_system
         )
+
+
+class RecordIdentifierParams(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    # The identifier types this event type may record. Left out: any type. One outside the list
+    # refuses the event.
+    types: list[TenantIdType] | None = Field(default=None, min_length=1)
+    # Whether what this event type reports is already confirmed by the party that issues it:
+    # HIBCC's own event, or its lookup answer, is ``verified``. A number given by anyone else
+    # (a customer, Sales) would be ``unverified`` until HIBCC confirms it. The default is the
+    # careful one.
+    status: TenantIdStatus = TenantIdStatus.UNVERIFIED
+
+
+class RecordIdentifier(ActionExecutor):
+    """The event's ``identifiers`` as numbers of the customer: a row of ``runtime.tenant_id`` for
+    the tenant of the onboarding, kept after the onboarding ends. The same value again changes
+    nothing, unless it was unverified and this event verifies it (a verified one is never made
+    unverified). The source is the event's source system (HIBCC, for a HIN it issued)."""
+
+    action_type = EventActionType.RECORD_IDENTIFIER
+    params_model = RecordIdentifierParams
+    params: RecordIdentifierParams
+
+    async def execute(self, ctx: Context) -> None:
+        case = ctx.require_onboarding()
+        allowed = {t.value for t in self.params.types} if self.params.types else None
+        if allowed is not None and (outside := sorted(set(ctx.event.identifiers) - allowed)):
+            raise ApiError(
+                422,
+                "identifier_not_allowed",
+                f"This event type may only record: {', '.join(sorted(allowed))}. "
+                f"Not allowed: {', '.join(outside)}",
+            )
+        repo = TenantIdRepository(ctx.repo.session)
+        for id_type, value in ctx.event.identifiers.items():
+            if await repo.record(
+                case.tenant_uid,
+                case.uid,
+                id_type,
+                value,
+                ctx.definition.source_system,
+                self.params.status.value,
+            ):
+                ctx.identifiers_recorded += 1

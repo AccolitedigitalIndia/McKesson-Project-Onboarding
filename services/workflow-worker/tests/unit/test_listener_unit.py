@@ -190,6 +190,38 @@ def test_a_malformed_envelope_is_a_422_that_names_fields_not_values(client: Test
     assert error["reference"] == response.headers["x-request-id"]
 
 
+def message_for(client: TestClient, body: dict[str, Any]) -> str:
+    response = client.post("/events", json=body, headers={"X-Service-Token": TOKEN})
+    assert response.status_code == 422
+    return str(response.json()["error"]["message"])
+
+
+def test_a_422_names_the_rule_that_was_broken_never_the_value(client: TestClient) -> None:
+    message = message_for(client, envelope(event_type="Not-A-Type"))
+    assert "event_type" in message and "must match ^[a-z0-9_]+" in message
+    assert "Not-A-Type" not in message, "the value that was sent is not echoed"
+
+
+def test_a_422_for_a_missing_extra_or_too_long_field_says_so(client: TestClient) -> None:
+    missing = message_for(client, {"event_type": "a.b", "subject": {"onboarding_id": CASE}})
+    assert "dedupe_key (is required)" in missing
+    extra = message_for(client, envelope(surprise="do-not-echo-me"))
+    assert "surprise (is not allowed)" in extra and "do-not-echo-me" not in extra
+    long = message_for(client, envelope(tenant={"name": "x" * 201}))
+    assert "tenant.name (at most 200 characters)" in long
+    short = message_for(client, envelope(tenant={"name": ""}))
+    assert "tenant.name (at least 1 characters)" in short
+
+
+def test_a_422_from_our_own_validators_says_what_they_say(client: TestClient) -> None:
+    assert "give exactly one of opportunity_id, onboarding_id, external_ref" in message_for(
+        client, envelope(subject={})
+    )
+    assert "identifiers must be of a known type: duns" in message_for(
+        client, envelope(identifiers={"duns": "123456789"})
+    )
+
+
 def test_an_event_over_the_limit_is_refused() -> None:
     settings = Settings(
         database_url="postgresql://x@localhost:1/none", service_token=None, max_payload_bytes=50
@@ -214,6 +246,7 @@ def test_the_input_format_is_published_in_the_openapi_document(client: TestClien
         "contact",
         "actor",
         "values",
+        "identifiers",
         "data",
     }
     assert set(schemas["EventIn"]["required"]) == {"event_type", "dedupe_key", "subject"}

@@ -47,6 +47,21 @@ class EventActionType(StrEnum):
     RECORD_DECISION = "record_decision"
     RECORD_DOCUMENT = "record_document"
     ADD_EXTERNAL_REF = "add_external_ref"
+    RECORD_IDENTIFIER = "record_identifier"
+
+
+class TenantIdType(StrEnum):
+    """Used by tenant_id.id_type: a number the customer is known by in the outside world."""
+
+    HIN = "hin"  # Health Industry Number, issued by HIBCC
+    NPI = "npi"  # National Provider Identifier of the organization, issued by NPPES
+
+
+class TenantIdStatus(StrEnum):
+    """Used by tenant_id.status: whether the number has been confirmed by the party that issues it."""
+
+    UNVERIFIED = "unverified"
+    VERIFIED = "verified"
 
 
 class Severity(StrEnum):
@@ -190,6 +205,15 @@ class InboxStatus(StrEnum):
     PROCESSED = "processed"
     IGNORED = "ignored"
     FAILED = "failed"
+
+
+class TaskStatus(StrEnum):
+    """Used by task.status."""
+
+    OPEN = "open"
+    IN_PROGRESS = "in_progress"
+    DONE = "done"
+    CANCELLED = "cancelled"
 
 
 class OutboxStatus(StrEnum):
@@ -398,6 +422,9 @@ ENUM_COLUMNS: tuple[tuple[str, str, type[StrEnum], str], ...] = (
     ("runtime.event_inbox", "status", InboxStatus, "event_inbox_status_ck"),
     ("runtime.outbox_action", "action_type", ActionType, "outbox_action_action_type_ck"),
     ("runtime.outbox_action", "status", OutboxStatus, "outbox_action_status_ck"),
+    ("runtime.task", "status", TaskStatus, "task_status_ck"),
+    ("runtime.tenant_id", "id_type", TenantIdType, "tenant_id_id_type_ck"),
+    ("runtime.tenant_id", "status", TenantIdStatus, "tenant_id_status_ck"),
     ("runtime.sla_clock_event", "effect", ClockEffect, "sla_clock_event_effect_ck"),
     ("runtime.change_request", "input_kind", InputKind, "change_request_input_kind_ck"),
     ("runtime.change_request", "reason", ChangeReason, "change_request_reason_ck"),

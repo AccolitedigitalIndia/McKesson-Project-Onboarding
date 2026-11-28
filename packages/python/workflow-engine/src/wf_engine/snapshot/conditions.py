@@ -10,6 +10,7 @@ inside a fact
 ``{"event_seen": "key"}``                   an event of this type was recorded for the onboarding
 ``{"case_exists": true}``                   the onboarding record exists
 ``{"value_present": "field"}``              the field has a current value
+``{"identifier_present": "hin"}``         the customer (tenant) has an identifier of this type
 ``{"value_equals": {"field", "value"}}``    the current value equals this
 ``{"value_includes": {"field", "value"}}``  a list-valued field contains this
 ``{"value_status": {"any_of": [...]}}``     a current value has one of these validation statuses
@@ -35,6 +36,7 @@ PRIMITIVES = (
     "event_seen",
     "case_exists",
     "value_present",
+    "identifier_present",
     "value_equals",
     "value_includes",
     "value_status",
@@ -64,6 +66,7 @@ _ARGS: dict[str, Callable[[Any], bool]] = {
     "event_seen": _is_str,
     "case_exists": lambda a: a is True,
     "value_present": _is_str,
+    "identifier_present": _is_str,
     "value_equals": lambda a: _keys(a, {"field", "value"}) and _is_str(a["field"]),
     "value_includes": lambda a: _keys(a, {"field", "value"}) and _is_str(a["field"]),
     "value_status": lambda a: _keys(a, {"any_of"}, frozenset({"field"})) and _strings(a["any_of"]),

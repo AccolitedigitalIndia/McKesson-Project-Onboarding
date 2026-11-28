@@ -54,6 +54,26 @@ class StepInstanceOut(BaseModel):
     done_at: datetime | None
 
 
+class ActionQueuedOut(BaseModel):
+    """An action the controller has queued for sending (a saved outbox row)."""
+
+    step: str | None
+    action_type: str
+    what: str | None  # the task's title, the adapter operation, the notice template
+    goes_to: str | None  # the queue, the adapter, the audience
+    status: str
+    created_at: datetime
+
+
+class IdentifierOut(BaseModel):
+    """A number the customer is known by (a HIN), kept for the tenant."""
+
+    id_type: str
+    id_value: str
+    source: str
+    status: str
+
+
 class ValueOut(BaseModel):
     field_key: str
     label: str
@@ -78,8 +98,12 @@ class ExpectedEvent(BaseModel):
     status: str | None
     description: str | None
     sends_values: bool
+    sends_identifiers: bool
     for_steps: list[str]
     for_needs: list[str]
+    # What to send, filled with a sample for each field or identifier the event has to carry.
+    values_template: dict[str, Any]
+    identifiers_template: dict[str, str]
 
 
 class UnservableNeed(BaseModel):
@@ -87,9 +111,18 @@ class UnservableNeed(BaseModel):
     need: str
 
 
+class TenantCodePreview(BaseModel):
+    """The tenant code an opportunity id gets, and what the simulated HIBCC would say about it."""
+
+    opportunity_id: str
+    tenant_code: str
+    simulated_hibcc_finds_a_hin: bool
+
+
 class WorkflowDetail(BaseModel):
     onboarding_id: uuid.UUID
     opportunity_id: str
+    tenant_code: str
     status: str
     customer_type: str
     workflow: str
@@ -98,9 +131,11 @@ class WorkflowDetail(BaseModel):
     snapshot_ok: bool
     # Saved step instances. ``steps`` below is a calculation (what could run), not saved state.
     step_instances: list[StepInstanceOut]
+    actions_queued: list[ActionQueuedOut]
     steps: list[StepOut]
     facts: dict[str, bool]
     values: list[ValueOut]
+    identifiers: list[IdentifierOut]
     decisions: list[DecisionOut]
     events_seen: list[str]
     expected_events: list[ExpectedEvent]

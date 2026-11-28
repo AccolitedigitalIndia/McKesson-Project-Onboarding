@@ -10,6 +10,7 @@ is a class here, and ``ActionFactory`` builds the right one for a configured row
 ``record_values``      the event's values as new versions, ``{"source": "sales"}``
 ``record_decision``    a decision about the onboarding, ``{"kind": ..., "outcome_from": "status"}``
 ``add_external_ref``   the subject's id against the onboarding, ``{"system": "docusign"}``
+``record_identifier``  the event's identifiers as numbers of the customer, ``{"types": ["hin"]}``
 =====================  =========================================================================
 
 ``create_account`` and ``record_document`` are in ``EventActionType`` and the table accepts them,
@@ -25,7 +26,7 @@ from __future__ import annotations
 from app.runtime.actions.base import ActionExecutor, Context, NoParams
 from app.runtime.actions.factory import ActionFactory
 from app.runtime.actions.onboarding import AddExternalRef, CreateOnboarding
-from app.runtime.actions.records import RecordDecision, RecordValues
+from app.runtime.actions.records import RecordDecision, RecordIdentifier, RecordValues
 from app.runtime.actions.tenant import CreateTenant, CreateUser
 
 __all__ = [
@@ -38,6 +39,7 @@ __all__ = [
     "CreateUser",
     "NoParams",
     "RecordDecision",
+    "RecordIdentifier",
     "RecordValues",
     "default_factory",
 ]
@@ -46,5 +48,13 @@ __all__ = [
 def default_factory() -> ActionFactory:
     """A factory with every action that is written."""
     return ActionFactory(
-        [CreateTenant, CreateOnboarding, CreateUser, RecordValues, RecordDecision, AddExternalRef]
+        [
+            CreateTenant,
+            CreateOnboarding,
+            CreateUser,
+            RecordValues,
+            RecordDecision,
+            RecordIdentifier,
+            AddExternalRef,
+        ]
     )

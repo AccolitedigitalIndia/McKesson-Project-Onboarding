@@ -21,6 +21,14 @@ class DocumentState:
 
 
 @dataclass(frozen=True)
+class StepInstance:
+    """A step instance that is saved (the latest run of a step of the onboarding scope)."""
+
+    status: str  # not_started | started | waiting | done | needs_attention
+    run_no: int = 1
+
+
+@dataclass(frozen=True)
 class OnboardingState:
     """What is true of the onboarding now.
 
@@ -37,3 +45,11 @@ class OnboardingState:
     exists: bool = True  # the onboarding record exists
     # Facts about the onboarding itself that an action payload may use (actions.CASE_ATTRIBUTES).
     attributes: Mapping[str, Any] = field(default_factory=dict)
+    # The numbers the customer (the tenant) is known by, by type: ``{"hin": ("HIN0001",)}``.
+    identifiers: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
+    # The ones not verified yet. They do not count for a condition (``identifier_present``), but an
+    # action may send one (``{"identifier": "npi"}``): it is what we know, and asking the registry
+    # is how it gets verified.
+    unverified_identifiers: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
+    # The saved step instances by step code: what the controller has already started or finished.
+    step_instances: Mapping[str, StepInstance] = field(default_factory=dict)

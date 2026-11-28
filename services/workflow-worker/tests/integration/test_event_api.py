@@ -366,7 +366,7 @@ async def test_an_event_finds_its_onboarding_by_an_external_ref(
     found = await post(client, event("docusign.envelope.completed", ref))
     assert found.json()["onboarding_case_uid"] == case
     other = {"external_ref": {"system": "hibcc", "id": "env-8812"}}
-    elsewhere = await post(client, event("hibcc.hin.issued", other))
+    elsewhere = await post(client, event("okta.invitation.bounced", other))
     assert elsewhere.json()["onboarding_case_uid"] is None, "the ref belongs to the docusign system"
 
 

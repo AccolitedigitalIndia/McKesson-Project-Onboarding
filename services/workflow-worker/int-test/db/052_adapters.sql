@@ -24,6 +24,7 @@ SELECT 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffff
 FROM (VALUES
   ('lexisnexis', 'lookup', '{"type": "object", "properties": {"legal_name": {"type": "string"}, "address": {"type": "object"}}, "additionalProperties": false, "required": ["address", "legal_name"]}', true, '30 seconds'),
   ('hibcc', 'lookup', '{"type": "object", "properties": {"legal_name": {"type": "string"}, "address": {"type": "object"}}, "additionalProperties": false, "required": ["address", "legal_name"]}', true, '30 seconds'),
+  ('hibcc', 'request_hin', '{"type": "object", "properties": {"legal_name": {"type": "string"}, "address": {"type": "object"}}, "additionalProperties": false, "required": ["address", "legal_name"]}', false, '60 seconds'),
   ('npi', 'lookup', '{"type": "object", "properties": {"npi": {"type": "string"}}, "additionalProperties": false, "required": ["npi"]}', true, '30 seconds'),
   ('salesforce', 'request_account_number', '{"type": "object", "properties": {}, "additionalProperties": false}', false, '60 seconds'),
   ('okta', 'create_user_and_invite', '{"type": "object", "properties": {}, "additionalProperties": false}', false, '60 seconds'),

@@ -7,7 +7,7 @@
 --   expression  a condition over facts and the primitives below. Primitives appear only inside a fact.
 --   rule key    the rule the fact depends on; it is linked to the rule row from 020_rules.sql.
 --
--- Primitives:  event_seen, case_exists, value_present, value_equals, value_includes, value_status,
+-- Primitives:  event_seen, case_exists, value_present, identifier_present, value_equals, value_includes, value_status,
 --              document_present, document_signed, document_status, decision_is, step_done, rule_satisfied.
 -- Combinators: all, any, not, and {"fact": key} to use another fact.
 --
@@ -111,35 +111,35 @@ CROSS JOIN (VALUES
   -- [value] used by S09 start
   ('ship_to_confirmed',
    'The ship-to address is confirmed',
-   'account',
+   'onboarding',
    '{"value_present": "ship_to_confirmed"}',
    NULL,
    'The value ship_to_confirmed is present.'),
   -- [value] used by S09 start
   ('hin_lookup_found',
-   'A matching HIN was found by lookup',
-   'account',
-   '{"value_present": "hin_lookup"}',
+   'A HIN was found for the customer',
+   'onboarding',
+   '{"identifier_present": "hin"}',
    NULL,
-   'The value hin_lookup is present.'),
+   'The customer has a HIN on record: found by the HIBCC lookup (S02), a row of tenant_id.'),
   -- [value] used by S09 start
   ('customer_has_no_hin',
    'The customer says they have no HIN',
-   'account',
+   'onboarding',
    '{"value_equals": {"field": "hin_declared_none", "value": true}}',
    NULL,
    'The value hin_declared_none is true.'),
   -- [value] used by S09 done
   ('hin_issued',
    'HIBCC issued the HIN',
-   'account',
-   '{"value_present": "hin_issued"}',
+   'onboarding',
+   '{"all": [{"event_seen": "hibcc.hin.issued"}, {"identifier_present": "hin"}]}',
    NULL,
-   'The value hin_issued is present.'),
+   'HIBCC sent the event hibcc.hin.issued and the HIN is recorded for the customer.'),
   -- [value] used by S13 start, S15 start
   ('hin_present',
    'A HIN exists, found or issued',
-   'account',
+   'onboarding',
    '{"any": [{"fact": "hin_lookup_found"}, {"fact": "hin_issued"}]}',
    NULL,
    'hin_lookup_found or hin_issued.'),

@@ -32,6 +32,16 @@ class Settings:
     # onboardings and lets a person fire events. Off by default; never switch it on where real
     # customers are.
     test_ui_enabled: bool = False
+    # The action executor: sends the outbox rows the controller queued. Off by default, like the
+    # consumer. Its timer finds failed rows whose backoff has passed, so it is shorter than a day.
+    executor_enabled: bool = False
+    executor_fallback_scan_seconds: float = DEFAULT_FALLBACK_SCAN_SECONDS
+    # A row an executor claimed and never finished (it died) is claimed again after this long.
+    executor_claim_timeout_seconds: int = 300
+    # Which adapters the executor can call. ``off``: none, so every call_adapter row waits.
+    # ``simulated``: the lookups, answered by a simulation (development only: no real system is
+    # called). Real adapters are new modes, as they are written.
+    adapters_mode: str = "off"
 
     @property
     def listen_dsn(self) -> str:
@@ -47,6 +57,13 @@ def _whole_number(name: str, default: str) -> int:
         raise RuntimeError(f"{name} must be a whole number") from None
     if value < 1:
         raise RuntimeError(f"{name} must be at least 1")
+    return value
+
+
+def _choice(name: str, default: str, allowed: tuple[str, ...]) -> str:
+    value = os.environ.get(name, default).strip().lower()
+    if value not in allowed:
+        raise RuntimeError(f"{name} must be one of: {', '.join(allowed)}")
     return value
 
 
@@ -80,4 +97,11 @@ def get_settings() -> Settings:
         == "true",
         fallback_scan_seconds=_seconds("SCAN_FALLBACK_SECONDS", DEFAULT_FALLBACK_SCAN_SECONDS),
         test_ui_enabled=os.environ.get("WORKER_TEST_UI", "false").strip().lower() == "true",
+        executor_enabled=os.environ.get("WORKER_EXECUTOR_ENABLED", "false").strip().lower()
+        == "true",
+        executor_fallback_scan_seconds=_seconds(
+            "EXECUTOR_FALLBACK_SECONDS", DEFAULT_FALLBACK_SCAN_SECONDS
+        ),
+        executor_claim_timeout_seconds=_whole_number("EXECUTOR_CLAIM_TIMEOUT_SECONDS", "300"),
+        adapters_mode=_choice("WORKER_ADAPTERS", "off", ("off", "simulated")),
     )

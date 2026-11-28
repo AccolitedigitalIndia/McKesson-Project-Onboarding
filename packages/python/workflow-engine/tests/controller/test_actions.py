@@ -111,6 +111,30 @@ def test_a_task_gets_a_title_and_context_from_fields_the_case_and_fixed_values()
     }
 
 
+def test_a_task_can_name_the_event_that_completing_it_raises() -> None:
+    params = {"on_complete": {"event": "command_center.contact.decided"}}
+    (planned,) = plan(snapshot_with(action("create_task", 1, params, queue="q")))
+    assert planned.payload["on_complete"] == {"event": "command_center.contact.decided"}
+    (plain,) = plan(snapshot_with(action("create_task", 1, {}, queue="q")))
+    assert "on_complete" not in plain.payload
+
+
+def test_on_complete_is_only_for_a_task_and_must_name_an_event() -> None:
+    bad: list[dict[str, Any]] = [
+        {"on_complete": {"event": ""}},
+        {"on_complete": {"x": "a.b"}},
+        {"on_complete": "a.b"},
+    ]
+    for params in bad:
+        raw = snapshot_with(action("create_task", 1, params, queue="q"))
+        with pytest.raises(SnapshotError) as caught:
+            parse_snapshot(raw)
+        assert any("on_complete" in p for p in caught.value.problems), params
+    notice = action("send_notice", 1, {"on_complete": {"event": "a.b"}}, template="t", audience="c")
+    with pytest.raises(SnapshotError):
+        parse_snapshot(snapshot_with(notice))
+
+
 def test_a_task_with_no_title_is_named_after_its_step() -> None:
     (planned,) = plan(snapshot_with(action("create_task", 1, {}, queue="q")))
     assert planned.payload["title"] == "Lookups"
@@ -217,3 +241,30 @@ def test_a_task_or_notice_without_params_is_fine() -> None:
         action("send_notice", 2, {}, template="t", audience="customer"),
     )
     assert len(plan(raw)) == 2
+
+
+def test_an_identifier_source_sends_a_verified_number_else_an_unverified_one() -> None:
+    action_ = action(
+        "call_adapter",
+        1,
+        {"inputs": {"npi": {"identifier": "npi"}}},
+        adapter_operation="npi.lookup",
+    )
+    raw = snapshot_with(action_)
+    both = OnboardingState(
+        identifiers={"npi": ("VERIFIED",)}, unverified_identifiers={"npi": ("UNVERIFIED",)}
+    )
+    assert plan(raw, both)[0].payload["inputs"] == {"npi": "VERIFIED"}
+    only_unverified = OnboardingState(unverified_identifiers={"npi": ("U-1", "U-2")})
+    assert plan(raw, only_unverified)[0].payload["inputs"] == {"npi": "U-1"}
+    nothing = plan(raw, OnboardingState())[0]
+    assert nothing.missing == ("npi",) and nothing.payload["inputs"] == {}
+
+
+def test_an_identifier_source_must_name_a_type() -> None:
+    bad = action(
+        "call_adapter", 1, {"inputs": {"npi": {"identifier": ""}}}, adapter_operation="x.y"
+    )
+    with pytest.raises(SnapshotError) as caught:
+        parse_snapshot(snapshot_with(bad))
+    assert any("identifier source names a type" in p for p in caught.value.problems)

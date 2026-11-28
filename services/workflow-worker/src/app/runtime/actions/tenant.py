@@ -12,10 +12,12 @@ from app.tenant_code import tenant_code_for
 
 
 class CreateTenant(ActionExecutor):
-    """The customer's new external tenant, its code made from the opportunity id.
+    """The customer's new external tenant, its code made from the opportunity id (or the one the
+    event names).
 
-    One tenant for each onboarding. The same event sent again finds the tenant it made.
-    """
+    One tenant for each onboarding. The same event sent again finds the tenant it made. A code that
+    already belongs to a tenant that is not this opportunity's is refused (409
+    ``tenant_code_taken``), so a sender-chosen code can never put two onboardings in one tenant."""
 
     action_type = EventActionType.CREATE_TENANT
     params_model = NoParams
@@ -26,9 +28,14 @@ class CreateTenant(ActionExecutor):
             raise ApiError(422, "subject_not_allowed", "A start event needs subject.opportunity_id")
         if event.tenant is None:
             raise ApiError(422, "tenant_required", "A start event needs tenant.name")
-        ctx.tenant_uid, ctx.tenant_created = await ctx.repo.create_tenant(
-            tenant_code_for(event.subject.ident), event.tenant.name
-        )
+        code = event.tenant.code or tenant_code_for(event.subject.ident)
+        ctx.tenant_uid, ctx.tenant_created = await ctx.repo.create_tenant(code, event.tenant.name)
+        if not ctx.tenant_created:
+            # the code was already there: fine only if it is this opportunity's own tenant
+            if event.subject.ident not in await ctx.repo.case_opportunities(ctx.tenant_uid):
+                raise ApiError(
+                    409, "tenant_code_taken", "This tenant code already belongs to another tenant"
+                )
 
 
 class CreateUserParams(BaseModel):

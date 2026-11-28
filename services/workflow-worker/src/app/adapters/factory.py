@@ -1,0 +1,74 @@
+"""The factory that builds an adapter operation from the name in an action and its inputs.
+
+The same shape as the prerequisite actions and the senders: a class registered for the operation's
+``key``, the inputs checked against that class's ``inputs_model``, an instance holding the checked
+inputs and the client for that system. The factory is an object: the app owns one, tests build their
+own, and a new operation is a class plus one ``register`` call; a real system replaces the simulated
+client by registering with another.
+
+``operations`` is what the executor may send: a ``call_adapter`` row for an operation that is not
+registered (Okta, DocuSign, Salesforce ... are not written) is **left pending**, untouched, and uses
+no attempt. Nothing is refused or lost; it waits for its operation.
+"""
+
+from __future__ import annotations
+
+from typing import Any, TypeVar
+
+from pydantic import ValidationError
+
+from app.adapters.base import AdapterOperation
+from app.executor.base import PermanentFailure
+
+Op = TypeVar("Op", bound=AdapterOperation)
+
+
+class AdapterFactory:
+    def __init__(self) -> None:
+        self._registry: dict[str, tuple[type[AdapterOperation], Any]] = {}
+
+    def register(self, operation: type[Op], client: Any) -> type[Op]:
+        """Make this class the one that runs for its ``key``, reaching its system through
+        ``client``. An operation has one class: registering a second is a mistake."""
+        if operation.key in self._registry:
+            existing = self._registry[operation.key][0].__name__
+            raise ValueError(f"{operation.key} already has an operation: {existing}")
+        self._registry[operation.key] = (operation, client)
+        return operation
+
+    @property
+    def operations(self) -> frozenset[str]:
+        """The operations that can be called."""
+        return frozenset(self._registry)
+
+    def create(self, key: str, inputs: dict[str, Any]) -> AdapterOperation:
+        """The operation for an action, ready to ``call``. ``PermanentFailure`` if there is none or
+        the inputs do not fit (the message names the fields, never their values)."""
+        found = self._registry.get(key)
+        if found is None:
+            raise PermanentFailure(f"no adapter operation {key}")
+        operation, client = found
+        try:
+            checked = operation.inputs_model.model_validate(inputs)
+        except ValidationError as exc:
+            fields = sorted({".".join(str(p) for p in e["loc"]) or "inputs" for e in exc.errors()})
+            raise PermanentFailure(f"inputs not valid: {', '.join(fields)}") from None
+        return operation(checked, client)
+
+
+def default_adapters(mode: str) -> AdapterFactory:
+    """The adapters for a mode. ``off``: none, so every ``call_adapter`` row waits. ``simulated``:
+    the lookups, answered by a simulation (for development: no real system is called)."""
+    # TODO(adapter): a ``live`` mode with the real clients (LexisNexis, HIBCC, NPI), and the other
+    # operations the snapshot names that have no class at all: salesforce.request_account_number,
+    # okta.create_user_and_invite, value_sources.check_value, document_ai.validate_document,
+    # docusign.send_prefilled_form and docusign.send_declarations. Their rows wait, ``pending``.
+    factory = AdapterFactory()
+    if mode == "simulated":
+        from app.adapters.lookups import HibccLookup, HibccRequestHin, LexisNexisLookup, NpiLookup
+        from app.adapters.simulated import SimulatedLookupClient
+
+        client = SimulatedLookupClient()
+        for operation in (LexisNexisLookup, HibccLookup, HibccRequestHin, NpiLookup):
+            factory.register(operation, client)
+    return factory

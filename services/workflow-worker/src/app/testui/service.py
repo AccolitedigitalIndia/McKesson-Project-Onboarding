@@ -12,13 +12,16 @@ from wf_engine.snapshot import SnapshotError, parse_snapshot
 from wf_engine.steps import StepState, derive_steps
 
 from app.errors import ApiError
+from app.repository.identifiers import TenantIdRepository
 from app.repository.view import ViewRepository
 from app.testui import expected
 from app.testui.schemas import (
+    ActionQueuedOut,
     BlockerOut,
     DecisionOut,
     EventType,
     ExpectedEvent,
+    IdentifierOut,
     InboxItem,
     NeedOut,
     StartOptions,
@@ -33,6 +36,8 @@ from app.testui.schemas import (
 log = get_logger(__name__)
 
 HIDDEN = "(hidden)"
+# a step the controller has started and not finished
+STARTED = ("started", "needs_attention")
 
 
 async def list_workflows(repo: ViewRepository) -> list[WorkflowItem]:
@@ -75,9 +80,12 @@ async def workflow_detail(repo: ViewRepository, case_uid: uuid.UUID) -> Workflow
         for e in catalog
         if any(a["action_type"] == "create_onboarding" for a in e.actions)
     }
+    # Only the steps the controller has really started: what a step that has not started waits
+    # for is not asked of anyone yet, and a calculation of what could run is not shown.
     needs_by_step: dict[str, list[Need]] = {}
     for step in evaluation.steps:
-        if step.state is StepState.IN_PROGRESS:  # what a waiting step needs comes later
+        saved = loaded.state.step_instances.get(step.code)
+        if step.state is StepState.IN_PROGRESS and saved and saved.status in STARTED:
             needs_by_step[step.code] = [n for b in step.blockers for n in b.needs]
     offers, unservable = expected.collect(needs_by_step, catalog, starters)
 
@@ -103,6 +111,17 @@ async def workflow_detail(repo: ViewRepository, case_uid: uuid.UUID) -> Workflow
         for s in evaluation.steps
     ]
     instances = [StepInstanceOut(**vars(i)) for i in await repo.step_instances(case_uid)]
+    queued = [
+        ActionQueuedOut(
+            step=o.step_code,
+            action_type=o.action_type,
+            what=o.what,
+            goes_to=o.goes_to,
+            status=o.status,
+            created_at=o.created_at,
+        )
+        for o in await repo.outbox(case_uid)
+    ]
     values = [
         ValueOut(
             field_key=v.field_key,
@@ -125,6 +144,7 @@ async def workflow_detail(repo: ViewRepository, case_uid: uuid.UUID) -> Workflow
     return WorkflowDetail(
         onboarding_id=row.uid,
         opportunity_id=row.opportunity_id,
+        tenant_code=row.tenant_code,
         status=row.status,
         customer_type=row.customer_type,
         workflow=row.workflow_key,
@@ -132,6 +152,11 @@ async def workflow_detail(repo: ViewRepository, case_uid: uuid.UUID) -> Workflow
         snapshot_sha256=pinned[0],
         snapshot_ok=pinned[1],
         step_instances=instances,
+        actions_queued=queued,
+        identifiers=[
+            IdentifierOut(id_type=i.id_type, id_value=i.id_value, source=i.source, status=i.status)
+            for i in await TenantIdRepository(repo.session).for_tenant(row.tenant_uid)
+        ],
         steps=steps,
         facts=evaluation.facts,
         values=values,
@@ -142,9 +167,39 @@ async def workflow_detail(repo: ViewRepository, case_uid: uuid.UUID) -> Workflow
             for d in loaded.decisions
         ],
         events_seen=loaded.events,
-        expected_events=[ExpectedEvent(**vars(o)) for o in offers],
+        expected_events=[
+            ExpectedEvent(
+                event_type=o.event_type,
+                status=o.status,
+                description=o.description,
+                sends_values=o.sends_values,
+                sends_identifiers=o.sends_identifiers,
+                for_steps=o.for_steps,
+                for_needs=o.for_needs,
+                values_template={f: _sample(snapshot.field_type(f)) for f in o.value_fields},
+                identifiers_template={t: _sample_identifier(t) for t in o.identifier_types},
+            )
+            for o in offers
+        ],
         unservable=[UnservableNeed(step=s, need=f"{n.kind}: {n.key}") for s, n in unservable],
     )
+
+
+def _sample(data_type: str | None) -> object:
+    """A value of the field's type to start from in the test screen: the person edits it."""
+    return {
+        "text": "text",
+        "numeric": 0,
+        "boolean": True,
+        "json": {},
+        "identifier": "ID-0001",
+        "code": "code",
+        "date": "2026-01-01",
+    }.get(data_type or "", "")
+
+
+def _sample_identifier(id_type: str) -> str:
+    return "HIN-TEST-0001" if id_type == "hin" else "ID-0001"
 
 
 def _plain(value: object) -> object:

@@ -109,6 +109,7 @@ FROM (VALUES
   ('salesforce.opportunity.secure_voc', 3, 'record_values', '{"source": "sales"}'),
   ('salesforce.opportunity.secure_voc', 4, 'add_external_ref', '{}'),
   ('salesforce.opportunity.secure_voc', 5, 'create_user', '{"is_primary": true}'),
+  ('salesforce.opportunity.secure_voc', 6, 'record_identifier', '{"types": ["npi"], "status": "unverified"}'),
   ('command_center.contact.decided', 1, 'record_decision', '{"kind": "contact_approval", "outcome_from": "status"}'),
   ('command_center.launch.confirmed', 1, 'record_decision', '{"kind": "launch", "outcome": "confirmed"}'),
   ('command_center.credit.decided', 1, 'record_decision', '{"kind": "credit_decision", "outcome_from": "status"}'),
@@ -117,7 +118,9 @@ FROM (VALUES
   ('command_center.tech_setup.done', 1, 'record_decision', '{"kind": "tech_setup", "outcome": "done"}'),
   ('command_center.test_order.placed', 1, 'record_decision', '{"kind": "test_order", "outcome": "done"}'),
   ('salesforce.pricing.approved', 1, 'record_values', '{"source": "sales", "fields": ["pricing_approved"]}'),
-  ('adapters.lookup.responded', 1, 'record_values', '{"source": "lookup", "fields": ["lexisnexis_result", "hibcc_result", "npi_result"]}')
+  ('hibcc.hin.issued', 1, 'record_identifier', '{"types": ["hin"], "status": "verified"}'),
+  ('adapters.lookup.responded', 1, 'record_values', '{"source": "lookup", "fields": ["lexisnexis_result", "hibcc_result", "npi_result"]}'),
+  ('adapters.lookup.responded', 2, 'record_identifier', '{"types": ["hin", "npi"], "status": "verified"}')
 ) AS a(event_type, position, action_type, params)
 JOIN config.event_definition d ON d.event_type = a.event_type
 ON CONFLICT (event_definition_uid, position) DO UPDATE SET

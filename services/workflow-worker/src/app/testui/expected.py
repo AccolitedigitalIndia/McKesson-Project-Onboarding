@@ -1,8 +1,8 @@
 """Which events can supply what an onboarding is waiting for.
 
-``wf_engine`` says what a step still needs (an event, a decision, a value ...). Which *event* gives
-it is configuration: what each event type records is in ``config.event_prerequisite_action``. This
-matches the two. Pure: no database, no logging.
+``wf_engine`` says what a step still needs (an event, a decision, a value, an identifier ...). Which
+*event* gives it is configuration: what each event type records is in
+``config.event_prerequisite_action``. This matches the two. Pure: no database, no logging.
 """
 
 from __future__ import annotations
@@ -21,9 +21,20 @@ class Offer:
     event_type: str
     status: str | None
     description: str | None
-    sends_values: bool
     for_steps: list[str] = field(default_factory=list)
     for_needs: list[str] = field(default_factory=list)
+    # What the event has to carry for the need: the data fields it must set, and the types of
+    # identifier it must give. Empty: it carries nothing.
+    value_fields: list[str] = field(default_factory=list)
+    identifier_types: list[str] = field(default_factory=list)
+
+    @property
+    def sends_values(self) -> bool:
+        return bool(self.value_fields)
+
+    @property
+    def sends_identifiers(self) -> bool:
+        return bool(self.identifier_types)
 
 
 def _label(need: Need) -> str:
@@ -40,19 +51,20 @@ def _statuses(event: EventRow) -> list[str | None]:
     return list(event.statuses) if event.statuses else [None]
 
 
-def _may_write(action: dict[str, object], field_key: str) -> bool:
+def _allows(action: dict[str, object], param: str, key: str) -> bool:
+    """Whether an action's list parameter (``fields``, ``types``) allows the key. Left out: any."""
     params = action["params"]
     assert isinstance(params, dict)
-    fields = params.get("fields")
-    return fields is None or field_key in fields
+    allowed = params.get(param)
+    return allowed is None or key in allowed
 
 
-def offers_for(need: Need, catalog: list[EventRow]) -> list[tuple[EventRow, str | None, bool]]:
-    """(event, status, sends_values) for each way an event could meet this need."""
-    found: list[tuple[EventRow, str | None, bool]] = []
+def offers_for(need: Need, catalog: list[EventRow]) -> list[tuple[EventRow, str | None]]:
+    """(event, status) for each way an event could meet this need."""
+    found: list[tuple[EventRow, str | None]] = []
     for event in catalog:
         if need.kind == "event" and event.event_type == need.key:
-            found += [(event, s, False) for s in _statuses(event)]
+            found += [(event, s) for s in _statuses(event)]
         elif need.kind == "decision":
             for action in _actions(event, "record_decision"):
                 params = action["params"]
@@ -61,15 +73,18 @@ def offers_for(need: Need, catalog: list[EventRow]) -> list[tuple[EventRow, str 
                     continue
                 if params.get("outcome") is not None:
                     if not need.outcomes or params["outcome"] in need.outcomes:
-                        found.append((event, None, False))
+                        found.append((event, None))
                 else:  # the outcome is the event's status
                     for status in event.statuses or []:
                         if not need.outcomes or status in need.outcomes:
-                            found.append((event, status, False))
+                            found.append((event, status))
         elif need.kind == "value" and not _actions(event, "create_onboarding"):
             # (a start event cannot be sent again) any record_values row that may write the field
-            if any(_may_write(a, need.key) for a in _actions(event, "record_values")):
-                found += [(event, s, True) for s in _statuses(event)]
+            if any(_allows(a, "fields", need.key) for a in _actions(event, "record_values")):
+                found += [(event, s) for s in _statuses(event)]
+        elif need.kind == "identifier" and not _actions(event, "create_onboarding"):
+            if any(_allows(a, "types", need.key) for a in _actions(event, "record_identifier")):
+                found += [(event, s) for s in _statuses(event)]
     return found
 
 
@@ -87,13 +102,16 @@ def collect(
             hits = [h for h in offers_for(need, catalog) if h[0].event_type not in exclude]
             if not hits and need.kind not in ("step", "task", "rule"):
                 unservable.append((step, need))
-            for event, status, sends_values in hits:
+            for event, status in hits:
                 offer = offers.setdefault(
-                    (event.event_type, status),
-                    Offer(event.event_type, status, event.description, sends_values),
+                    (event.event_type, status), Offer(event.event_type, status, event.description)
                 )
                 if step not in offer.for_steps:
                     offer.for_steps.append(step)
                 if _label(need) not in offer.for_needs:
                     offer.for_needs.append(_label(need))
+                if need.kind == "value" and need.key not in offer.value_fields:
+                    offer.value_fields.append(need.key)
+                if need.kind == "identifier" and need.key not in offer.identifier_types:
+                    offer.identifier_types.append(need.key)
     return sorted(offers.values(), key=lambda o: (o.event_type, o.status or "")), unservable

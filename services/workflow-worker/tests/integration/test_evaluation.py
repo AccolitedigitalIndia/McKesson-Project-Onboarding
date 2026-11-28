@@ -9,6 +9,7 @@ from __future__ import annotations
 from typing import Any
 
 import httpx
+import pytest
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
 from wf_engine.actions import PlannedAction, plan_actions
 from wf_engine.condition_eval import EvalContext
@@ -100,8 +101,8 @@ def contact_start(opportunity: str) -> dict[str, Any]:
             "primary_contact_email": EMAIL,
             "legal_name": "Patel Ophthalmology",
             "address": {"city": "Austin", "state": "TX"},
-            "npi": "1234567893",
         },
+        identifiers={"npi": "1234567893"},
     )
 
 
@@ -146,3 +147,238 @@ async def test_a_start_event_without_those_values_leaves_the_lookup_inputs_missi
     by_target = {p.target: p for p in await planned(db, case, "S02")}
     assert by_target["npi.lookup"].missing == ("npi",)
     assert set(by_target["lexisnexis.lookup"].missing) == {"legal_name", "address"}
+
+
+# ------------------------------------------------------------ the controller writes its decision
+async def rows(db: AsyncConnection, sql: str) -> list[tuple[Any, ...]]:  # noqa: F811
+    return [tuple(r) for r in (await db.exec_driver_sql(sql)).all()]
+
+
+async def step_status(db: AsyncConnection, case: str) -> dict[str, str]:  # noqa: F811
+    found = await rows(
+        db,
+        "SELECT s.code, i.status FROM runtime.workflow_step_instance i "
+        "JOIN config.workflow_step s ON s.uid = i.workflow_step_uid "
+        f"WHERE i.onboarding_case_uid = '{case}'",
+    )
+    return {code: status for code, status in found}
+
+
+async def outbox(db: AsyncConnection, case: str) -> list[tuple[Any, ...]]:  # noqa: F811
+    return await rows(
+        db,
+        "SELECT s.code, o.action_type, coalesce(o.payload->>'queue', o.payload->>'operation'), "
+        "o.status FROM runtime.outbox_action o "
+        "JOIN runtime.workflow_step_instance i ON i.uid = o.workflow_step_instance_uid "
+        "JOIN config.workflow_step s ON s.uid = i.workflow_step_uid "
+        f"WHERE o.onboarding_case_uid = '{case}' ORDER BY s.code, o.payload->>'operation'",
+    )
+
+
+async def begin(client: httpx.AsyncClient, opportunity: str) -> str:  # noqa: F811
+    response = await post(client, contact_start(opportunity))
+    assert response.status_code == 202, response.text
+    return str(response.json()["onboarding_case_uid"])
+
+
+async def test_the_first_evaluation_saves_the_steps_and_queues_their_actions(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+) -> None:
+    case = await begin(client, "006-ctl-1")
+    await evaluate(db, case)
+    assert await step_status(db, case) == {
+        "S01": "done",
+        "S02": "started",
+        "S14": "started",
+        "S21": "started",
+    }
+    assert await outbox(db, case) == [
+        ("S02", "call_adapter", "hibcc.lookup", "pending"),
+        ("S02", "call_adapter", "lexisnexis.lookup", "pending"),
+        ("S02", "call_adapter", "npi.lookup", "pending"),
+        ("S21", "create_task", "sales_ops", "pending"),
+    ]
+    times = await rows(
+        db,
+        "SELECT s.code, i.started_at IS NOT NULL, i.done_at IS NOT NULL "
+        "FROM runtime.workflow_step_instance i JOIN config.workflow_step s "
+        f"ON s.uid = i.workflow_step_uid WHERE i.onboarding_case_uid = '{case}' ORDER BY s.code",
+    )
+    assert times == [
+        ("S01", True, True),
+        ("S02", True, False),
+        ("S14", True, False),
+        ("S21", True, False),
+    ]
+
+
+async def test_the_queued_task_carries_its_payload_and_a_key_of_its_own(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+) -> None:
+    case = await begin(client, "006-ctl-2")
+    await evaluate(db, case)
+    payload, key, queue = (
+        await rows(
+            db,
+            "SELECT o.payload, o.idempotency_key, q.queue_key FROM runtime.outbox_action o "
+            "JOIN config.queue q ON q.uid = o.queue_uid "
+            f"WHERE o.onboarding_case_uid = '{case}' AND o.action_type = 'create_task'",
+        )
+    )[0]
+    assert queue == "sales_ops"
+    assert payload["title"] == "Approve the primary contact"
+    assert payload["context"]["Opportunity"] == "006-ctl-2"
+    assert payload["context"]["Tenant"] == "Patel Ophthalmology"
+    assert payload["onboarding_id"] == case
+    assert key.startswith(f"{case}:S21:1:on_start:1:")
+
+
+async def test_a_second_evaluation_of_the_same_state_writes_no_step_and_queues_nothing(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+) -> None:
+    case = await begin(client, "006-ctl-3")
+    await evaluate(db, case)
+    before = (await step_status(db, case), await outbox(db, case))
+    unrelated = event("portal.users.changed", {"onboarding_id": case})  # no step reads it
+    assert (await post(client, unrelated)).status_code == 202
+    assert await evaluate(db, case) == 1
+    assert (await step_status(db, case), await outbox(db, case)) == before
+    logs = await rows(
+        db,
+        "SELECT trigger_kind, jsonb_array_length(actions) FROM runtime.evaluation_log "
+        f"WHERE onboarding_case_uid = '{case}'",
+    )
+    # (the two rows share a transaction, hence a timestamp: compare without relying on order)
+    assert sorted(logs, key=lambda r: r[1]) == [("event", 0), ("event", 4)], (
+        "one log per evaluation"
+    )
+
+
+async def test_the_evaluation_log_says_which_facts_were_true_and_where_each_step_stood(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+) -> None:
+    case = await begin(client, "006-ctl-4")
+    await evaluate(db, case)
+    facts, steps, version_ok = (
+        await rows(
+            db,
+            "SELECT facts, step_results, workflow_version_uid IS NOT NULL "
+            f"FROM runtime.evaluation_log WHERE onboarding_case_uid = '{case}'",
+        )
+    )[0]
+    assert facts["contact_approved"] is False and version_ok
+    by_step = {s["step"]: (s["state"], s["saved"]) for s in steps}
+    assert by_step["S01"] == ("done", "done")
+    assert by_step["S21"] == ("in_progress", "started")
+    assert by_step["S05"] == ("waiting", None)
+
+
+async def test_the_controller_signals_the_executor_only_when_it_queued_actions(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    signals: list[int] = []
+
+    async def recorder(session: AsyncSession) -> None:
+        signals.append(1)
+
+    monkeypatch.setattr("app.runtime.evaluation.notify_outbox", recorder)
+    case = await begin(client, "006-ctl-sig")
+    await evaluate(db, case)
+    assert signals == [1], "four actions were queued"
+    unrelated = event("portal.users.changed", {"onboarding_id": case})  # no step reads it
+    assert (await post(client, unrelated)).status_code == 202
+    await evaluate(db, case)
+    assert signals == [1], "nothing was queued the second time, so no signal"
+
+
+async def test_the_sign_in_event_starts_the_customer_intake_step(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+) -> None:
+    case = await begin(client, "006-ctl-10")
+    await evaluate(db, case)
+    assert "S06" not in await step_status(db, case)
+    assert (
+        await post(client, event("portal.customer.signed_in", {"onboarding_id": case}))
+    ).status_code == 202
+    await evaluate(db, case)
+    status = await step_status(db, case)
+    assert status["S06"] == "started"
+    assert "S05" not in status, "signing in does not finish customer access: it was never started"
+    assert ("S06", "send_notice", None, "pending") in await outbox(db, case)
+
+
+async def test_the_contact_approval_finishes_s21_and_keeps_s05_waiting_for_the_launch(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+) -> None:
+    case = await begin(client, "006-ctl-5")
+    await evaluate(db, case)
+    approved = event(
+        "command_center.contact.decided", {"onboarding_id": case}, status="approved", actor="a.b"
+    )
+    assert (await post(client, approved)).status_code == 202
+    await evaluate(db, case)
+    status = await step_status(db, case)
+    assert status["S21"] == "done"
+    assert "S05" not in status, "customer access also needs the launch"
+    assert len(await outbox(db, case)) == 4, "S21 has no on_done action"
+
+
+async def test_a_step_whose_action_inputs_are_missing_needs_attention_and_its_action_is_held(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+) -> None:
+    case = await started(client, "006-ctl-6")  # no legal name, address or npi
+    await evaluate(db, case)
+    status = await step_status(db, case)
+    assert status["S02"] == "needs_attention" and status["S21"] == "started"
+    assert [(o[0], o[1]) for o in await outbox(db, case)] == [("S21", "create_task")]
+    waiting_on = (
+        await rows(
+            db,
+            "SELECT i.waiting_on FROM runtime.workflow_step_instance i "
+            "JOIN config.workflow_step s ON s.uid = i.workflow_step_uid "
+            f"WHERE i.onboarding_case_uid = '{case}' AND s.code = 'S02'",
+        )
+    )[0][0]
+    assert set(waiting_on) == {"address", "legal_name", "npi"}
+    held = await one(
+        db,
+        "SELECT count(*) FROM runtime.evaluation_log l, jsonb_array_elements(l.actions) a "
+        f"WHERE l.onboarding_case_uid = '{case}' AND (a->>'held')::boolean",
+    )
+    assert held == 3
+
+
+async def test_an_onboarding_that_is_not_active_starts_nothing_but_its_events_are_processed(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+) -> None:
+    case = await begin(client, "006-ctl-7")
+    await db.exec_driver_sql(
+        f"UPDATE runtime.onboarding_case SET status = 'on_hold' WHERE uid = '{case}'"
+    )
+    assert await evaluate(db, case) == 1
+    assert await step_status(db, case) == {}
+    assert await outbox(db, case) == []
+    status = await one(
+        db, f"SELECT status FROM runtime.event_inbox WHERE onboarding_case_uid = '{case}'"
+    )
+    assert status == "processed"
+
+
+async def test_two_onboardings_with_the_same_inputs_each_get_their_own_actions(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+) -> None:
+    first, second = await begin(client, "006-ctl-8"), await begin(client, "006-ctl-9")
+    await evaluate(db, first)
+    await evaluate(db, second)
+    assert len(await outbox(db, first)) == 4 and len(await outbox(db, second)) == 4

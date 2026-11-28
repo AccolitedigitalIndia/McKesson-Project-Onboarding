@@ -15,13 +15,16 @@ from fastapi import APIRouter, Depends, Query
 from fastapi.responses import FileResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.adapters.simulated import has_a_hin
 from app.db import get_session
 from app.repository.view import ViewRepository
+from app.tenant_code import tenant_code_for
 from app.testui import service
 from app.testui.schemas import (
     EventType,
     InboxItem,
     StartOptions,
+    TenantCodePreview,
     WorkflowDetail,
     WorkflowItem,
 )
@@ -61,6 +64,22 @@ async def event_types(session: Session) -> list[EventType]:
 async def start_options(session: Session) -> StartOptions:
     """What the page needs to start an onboarding: the start event type and the customer types."""
     return await service.start_options(ViewRepository(session))
+
+
+@api.get("/tenant-code", response_model=TenantCodePreview)
+async def tenant_code(
+    opportunity_id: Annotated[str, Query(min_length=1, max_length=200)],
+    code: Annotated[str | None, Query()] = None,
+) -> TenantCodePreview:
+    """The tenant code an opportunity id will get, and whether the simulated HIBCC finds a HIN
+    for it (an odd last digit). For the start panel: the outcome before the event is fired. A code
+    the person typed is used as it is; without one, the code the opportunity id gets."""
+    code = code or tenant_code_for(opportunity_id.strip())
+    return TenantCodePreview(
+        opportunity_id=opportunity_id.strip(),
+        tenant_code=code,
+        simulated_hibcc_finds_a_hin=has_a_hin(code),
+    )
 
 
 @api.get("/inbox", response_model=list[InboxItem])

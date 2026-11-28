@@ -20,11 +20,17 @@ from fastapi import Depends, FastAPI
 from onboard_logging import CorrelationMiddleware, configure_logging, get_logger, init_telemetry
 
 from app import __version__
+from app.adapters.factory import AdapterFactory, default_adapters
+from app.channels import OUTBOX_CHANNEL
 from app.config import Settings, get_settings
 from app.db import build_engine, build_session_factory
 from app.deps import require_service_token
 from app.errors import register_error_handlers
-from app.routes import events, health
+from app.executor.factory import SenderFactory
+from app.executor.factory import default_factory as default_senders
+from app.executor.outbox import run_executor
+from app.executor.services import ExecutorServices
+from app.routes import events, health, tasks
 from app.runtime.actions import ActionFactory, default_factory
 from app.runtime.evaluation import evaluate_onboarding
 from app.runtime.inbox import Handler, run_consumer
@@ -41,11 +47,15 @@ def create_app(
     settings: Settings | None = None,
     handler: Handler | None = None,
     action_factory: ActionFactory | None = None,
+    sender_factory: SenderFactory | None = None,
+    adapter_factory: AdapterFactory | None = None,
 ) -> FastAPI:
     """The app. ``handler`` is the evaluation the consumer runs for each onboarding; the default is
     ``evaluate_onboarding`` (first version: it derives the step states and marks the events
     processed). ``action_factory`` builds the prerequisite actions of an event; the default has
-    every action that is written.
+    every action that is written. ``sender_factory`` builds the senders of the action executor
+    (``WORKER_EXECUTOR_ENABLED``); the default has every sender that is written. ``adapter_factory``
+    has the operations a ``call_adapter`` action can call; the default follows ``WORKER_ADAPTERS``.
     """
     resolved = settings or get_settings()
     handler = handler or evaluate_onboarding
@@ -71,13 +81,52 @@ def create_app(
                 ),
                 name="inbox-consumer",
             )
-        log.info("worker_started", version=__version__, consumer=consumer is not None)
+        out_signal: InboxSignal | None = None
+        executor: asyncio.Task[None] | None = None
+        senders = sender_factory or default_senders()
+        services = ExecutorServices(
+            adapters=adapter_factory or default_adapters(resolved.adapters_mode),
+            event_actions=app.state.action_factory,
+        )
+        if resolved.executor_enabled:
+            out_signal = InboxSignal(resolved.listen_dsn, channel=OUTBOX_CHANNEL)
+            await out_signal.start()
+            executor = asyncio.create_task(
+                run_executor(
+                    out_signal,
+                    sessions,
+                    senders,
+                    services,
+                    fallback_seconds=resolved.executor_fallback_scan_seconds,
+                    claim_timeout_seconds=resolved.executor_claim_timeout_seconds,
+                    stop=stop,
+                ),
+                name="action-executor",
+            )
+        log.info(
+            "worker_started",
+            version=__version__,
+            consumer=consumer is not None,
+            executor=executor is not None,
+        )
         try:
             yield
         finally:
             stop.set()
             if signal is not None:
                 signal.wake()  # the consumer is waiting on it: let it see the stop flag
+            if out_signal is not None:
+                out_signal.wake()
+            if executor is not None:
+                try:
+                    await asyncio.wait_for(executor, CONSUMER_STOP_TIMEOUT)
+                except TimeoutError:
+                    log.warning("action_executor_stop_timeout")
+                    executor.cancel()
+                    with contextlib.suppress(asyncio.CancelledError):
+                        await executor
+            if out_signal is not None:
+                await out_signal.close()
             if consumer is not None:
                 try:
                     await asyncio.wait_for(consumer, CONSUMER_STOP_TIMEOUT)
@@ -99,6 +148,7 @@ def create_app(
     init_telemetry(app)  # no-op export unless OTEL_EXPORTER_OTLP_ENDPOINT is set
     register_error_handlers(app)
     app.include_router(events.router, dependencies=[Depends(require_service_token)])
+    app.include_router(tasks.router, dependencies=[Depends(require_service_token)])
     app.include_router(health.router)
     if resolved.test_ui_enabled:
         app.include_router(testui_routes.page)

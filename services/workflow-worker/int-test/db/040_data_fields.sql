@@ -19,7 +19,7 @@ VALUES
   ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'primary_contact_email', 'Primary contact email', 'text', 'customer', 'confidential', true),
   ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'legal_name', 'Legal name', 'text', 'customer', 'confidential', false),
   ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'address', 'Business address', 'json', 'customer', 'confidential', true),
-  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'npi', 'NPI number', 'text', 'customer', 'confidential', true),
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'npi', 'Organization NPI', 'text', 'sales', 'confidential', true),
   ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'ship_to_confirmed', 'Ship-to address confirmed', 'boolean', 'employee', 'internal', false),
   ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'hin_lookup', 'HIN found by lookup', 'identifier', 'integration', 'internal', false),
   ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'hin_declared_none', 'The customer says they have no HIN', 'boolean', 'customer', 'internal', false),

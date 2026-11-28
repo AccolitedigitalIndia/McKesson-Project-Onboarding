@@ -1,52 +1,43 @@
 """One evaluation of one onboarding: what the consumer runs for each onboarding it claims.
 
-First version. It reads the onboarding's pinned snapshot and its recorded state, works out where
-every step stands with ``wf_engine`` (``derive_steps``), logs the result and marks the events it was
-given as processed. It **does not write step instances yet, set timers or queue actions**: those
-need the controller's Decision and the writer, which are not written. What an event records (a
-value, a decision) was already written when the listener accepted it.
+Read the pinned snapshot and the saved state, call ``wf_engine.evaluate`` for the Decision, save it
+(step instances, outbox rows, evaluation log) and mark the events it was given as processed.
 
 It follows the contract of ``runtime/inbox.py``: it works in the session it is given (which holds
-the onboarding's lock), it does not commit, and it leaves no event ``new``.
+the onboarding's lock), it does not commit, and it leaves no event ``new``. If it raises, nothing it
+wrote is kept and the events are tried again.
 
-No rule engine yet (``NoRules``), so a step that depends on a rule stays waiting. Nothing here logs
-an event or a value: ids and counts only (ADR-0005).
+If it queued actions it signals the action executor (``notify_outbox``), the way the listener
+signals this consumer.
+
+Not yet: timers and the next wake-up, the onboarding status, steps of the other scopes, a rule
+engine (``NoRules``: a step that depends on a rule stays waiting). Nothing here logs an event, a
+value or a payload: ids and counts only (ADR-0005).
 """
 
 from __future__ import annotations
 
 import time
 import uuid
-from collections import Counter
+from datetime import UTC, datetime
 
 from onboard_logging import get_logger
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
+from wf_engine.controller import evaluate
 from wf_engine.rules import NoRules
-from wf_engine.snapshot import parse_snapshot
-from wf_engine.steps import derive_steps
 
+from app.executor.outbox import notify_outbox
 from app.repository.intake import SYSTEM
+from app.repository.snapshots import load_snapshot
 from app.repository.view import ViewRepository
+from app.repository.writes import DecisionWriter
 from app.runtime.claim import PendingEvent
 
 log = get_logger(__name__)
 
 
-async def evaluate_onboarding(
-    session: AsyncSession, case_uid: uuid.UUID, events: list[PendingEvent]
-) -> None:
-    started = time.perf_counter()
-    repo = ViewRepository(session)
-    if await repo.snapshot_hash(case_uid) is None:
-        # a version that was never published has no snapshot: a configuration error, so fail (and
-        # retry) rather than mark the events processed
-        raise LookupError("the onboarding's workflow version has no snapshot")
-    snapshot = parse_snapshot(await repo.snapshot_json(case_uid))
-    loaded = await repo.state(case_uid)
-    evaluation = derive_steps(snapshot, loaded.state, NoRules())
-    counts = Counter(s.state.value for s in evaluation.steps)
-
+async def _mark_processed(session: AsyncSession, events: list[PendingEvent]) -> None:
     if events:
         await session.execute(
             text(
@@ -55,12 +46,46 @@ async def evaluate_onboarding(
             ),
             {"sys": SYSTEM, "u": [e.inbox_uid for e in events]},
         )
+
+
+async def evaluate_onboarding(
+    session: AsyncSession, case_uid: uuid.UUID, events: list[PendingEvent]
+) -> None:
+    started = time.perf_counter()
+    repo = ViewRepository(session)
+    case = await repo.workflow(case_uid)
+    if case is None:
+        raise LookupError("the onboarding does not exist")
+    if case.status != "active":
+        # held, postponed, cancelled or complete: the events are recorded, nothing starts
+        await _mark_processed(session, events)
+        log.info(
+            "onboarding_evaluation_skipped",
+            onboarding_case_uid=str(case_uid),
+            status=case.status,
+            events=len(events),
+        )
+        return
+    snapshot = await load_snapshot(repo, case_uid)
+    loaded = await repo.state(case_uid)
+    decision = evaluate(snapshot, loaded.state, datetime.now(UTC), NoRules())
+    duration_ms = round((time.perf_counter() - started) * 1000)
+    saved = await DecisionWriter(session).save(
+        case_uid,
+        decision,
+        "event" if events else "timer",
+        events[-1].inbox_uid if events else None,
+        duration_ms,
+    )
+    await _mark_processed(session, events)
+    if saved.actions_queued:
+        await notify_outbox(session)  # the executor wakes when this transaction commits
     log.info(
-        "onboarding_steps_derived",
+        "onboarding_decided",
         onboarding_case_uid=str(case_uid),
         events=len(events),
-        done=counts["done"],
-        in_progress=counts["in_progress"],
-        waiting=counts["waiting"],
-        duration_ms=round((time.perf_counter() - started) * 1000, 2),
+        steps_changed=saved.steps,
+        actions_queued=saved.actions_queued,
+        actions_held=saved.actions_held,
+        duration_ms=duration_ms,
     )

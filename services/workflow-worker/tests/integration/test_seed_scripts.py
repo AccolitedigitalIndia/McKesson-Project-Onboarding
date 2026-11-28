@@ -22,6 +22,9 @@ from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 from tests.sql_files import SCRIPTS_DIR, scripts, statements
 
 DECISION_PARAMS = {"kind": "contact_approval", "outcome_from": "status"}
+HIN_ISSUED_PARAMS = {"types": ["hin"], "status": "verified"}
+LOOKUP_IDENTIFIER_PARAMS = {"types": ["hin", "npi"], "status": "verified"}
+NPI_PARAMS = {"types": ["npi"], "status": "unverified"}
 PRICING_PARAMS = {"source": "sales", "fields": ["pricing_approved"]}
 LOOKUP_PARAMS = {
     "source": "lookup",
@@ -76,7 +79,7 @@ BRANCH_RULES = {  # the 12 rules of the Rules Editor POC branch
 }
 LISTS = {"documents_per_archetype", "state_address_groups"}
 RULES = STAGE_RULES | SAMPLE_RULES | BRANCH_RULES | LISTS
-FACTS_BY_SCOPE = {"onboarding": 35, "account": 40, "value": 2, "document": 4, "form": 4}
+FACTS_BY_SCOPE = {"onboarding": 41, "account": 35, "value": 2, "document": 4, "form": 4}
 CUSTOMER_TYPES = {"healthcare_network", "gpo", "independent_pharmacy", "ltc_facility", "other"}
 POC_KINDS = {"decision rule", "data requirement", "data validation", "list"}
 FIELD_TYPES = {"text", "numeric", "date", "boolean", "code", "identifier", "json"}
@@ -108,6 +111,7 @@ PRIMITIVES = {
     "event_seen": _is_str,
     "case_exists": lambda a: a is True,
     "value_present": _is_str,
+    "identifier_present": _is_str,
     "value_equals": lambda a: _only(a, {"field", "value"}) and _is_str(a["field"]),
     "value_includes": lambda a: _only(a, {"field", "value"}) and _is_str(a["field"]),
     "value_status": lambda a: _only(a, {"any_of"}, {"field"}) and _strings(a["any_of"]),
@@ -383,7 +387,7 @@ async def test_every_field_and_document_the_facts_name_exists(seeded: AsyncEngin
 # ---------------------------------------------------------------- facts
 async def test_there_are_85_facts_with_the_designed_scopes(seeded: AsyncEngine) -> None:
     facts = await _facts(seeded)
-    assert len(facts) == 85
+    assert len(facts) == 86
     by_scope: dict[str, int] = {}
     for _, scope, *_rest in facts:
         by_scope[scope] = by_scope.get(scope, 0) + 1
@@ -602,7 +606,7 @@ async def test_every_action_has_the_target_its_type_needs_and_a_valid_condition(
         "LEFT JOIN config.notification_audience au ON au.uid = a.notification_audience_uid "
         "ORDER BY s.code, a.position",
     )
-    assert len(found) == 30
+    assert len(found) == 31
     errors: list[str] = []
     for code, position, _, kind, queue, operation, template, audience, params in found:
         where = f"{code}#{position}"
@@ -646,7 +650,7 @@ async def test_the_reference_data_for_the_actions_exists(seeded: AsyncEngine) ->
         "(SELECT count(*) FROM config.notification_template), "
         "(SELECT count(*) FROM config.notification_audience)",
     )
-    assert counts == [(8, 8, 9, 9, 5)]
+    assert counts == [(8, 8, 10, 9, 5)]
 
 
 async def test_a_step_part_edited_by_hand_is_restored_by_running_again(
@@ -678,7 +682,7 @@ async def test_a_step_part_edited_by_hand_is_restored_by_running_again(
         "(SELECT count(*) FROM config.workflow_step_action), "
         "(SELECT count(*) FROM config.change_response), (SELECT count(*) FROM config.expiry_rule)",
     )
-    assert counts == [(21, 35, 36, 30, 12, 1)]
+    assert counts == [(21, 34, 36, 31, 12, 1)]
 
 
 # ------------------------------------------------------- events, calendar, parameters, reasons
@@ -709,6 +713,7 @@ async def test_there_are_32_events_and_the_ones_facts_name_exist(seeded: AsyncEn
         "salesforce.opportunity.secure_voc",
         "portal.customer.signed_in",
         "customer.first_order_placed",
+        "hibcc.hin.issued",
     }
     assert named_by_facts <= types
     assert all(re.fullmatch(r"[a-z_]+(\.[a-z_]+){1,2}", t) for t in types)
@@ -748,12 +753,15 @@ async def test_the_start_event_has_approved_prerequisite_actions_in_order(
             {"kind": "test_order", "outcome": "done"},
         ),
         ("salesforce.pricing.approved", 1, "record_values", PRICING_PARAMS),
+        ("hibcc.hin.issued", 1, "record_identifier", HIN_ISSUED_PARAMS),
+        ("adapters.lookup.responded", 2, "record_identifier", LOOKUP_IDENTIFIER_PARAMS),
         ("adapters.lookup.responded", 1, "record_values", LOOKUP_PARAMS),
         (start, 1, "create_tenant", {}),
         (start, 2, "create_onboarding", {}),
         (start, 3, "record_values", {"source": "sales"}),
         (start, 4, "add_external_ref", {}),
         (start, 5, "create_user", {"is_primary": True}),
+        (start, 6, "record_identifier", NPI_PARAMS),
     ]
     got = [(r[0], r[1], r[2], parsed(r[3])) for r in found]
     assert sorted(got, key=lambda r: (r[0], r[1])) == sorted(expected, key=lambda r: (r[0], r[1]))
@@ -806,7 +814,9 @@ async def test_the_parameters_the_timers_need_exist(seeded: AsyncEngine) -> None
     assert found["reminder_first_gap"] == ("14", "days")
     assert found["reminder_second_gap"] == ("21", "days")
     assert found["sla_warning_percent"] == ("80", "percent")
-    assert len(found) == 8
+    assert found["outbox_max_attempts"] == ("5", "attempts")
+    assert found["outbox_retry_base_seconds"] == ("30", "seconds")
+    assert len(found) == 10
 
 
 async def test_reason_codes_and_exception_types_exist(seeded: AsyncEngine) -> None:
@@ -937,7 +947,7 @@ async def test_publishing_builds_the_snapshot_and_makes_the_version_current(
     codes = [s["code"] for s in snap["steps"]]
     assert codes[:3] == ["S01", "S21", "S02"], "S21 is shown second"
     assert sorted(codes) == STEP_CODES
-    assert len(snap["facts"]) == 85 and len(snap["rule_versions"]) == 34
+    assert len(snap["facts"]) == 86 and len(snap["rule_versions"]) == 34
     assert {t["clock"] for t in snap["sla_targets"]} == {"credit_time", "onboarding_time"}
     s13 = next(s for s in snap["steps"] if s["code"] == "S13")
     assert [d["label"] for d in s13["dependencies"] if d["expiry"]] == [

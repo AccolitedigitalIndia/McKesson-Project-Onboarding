@@ -45,7 +45,7 @@ for f in services/workflow-worker/int-test/db/*.sql; do psql "$DATABASE_URL" -v 
 | `040_data_fields.sql` | the **91 data fields**: inputs and outcomes (including `legal_name`, `address` and `npi`, which the S02 lookups send) |
 | `045_document_types.sql` | the **14 document types** the facts and rules name |
 | `046_calendars.sql` | the business calendar `mckesson_business` (Mon-Fri 08:00-17:00, Eastern, 8 holidays) |
-| `047_config_parameters.sql` | the **8 settings** the timers read (reminder gaps 14 and 21 days, SLA warning at 80 percent, ...) |
+| `047_config_parameters.sql` | the **10 settings** the timers, the controller and the executor read (reminder gaps 14 and 21 days, SLA warning at 80 percent, inbox and outbox attempt limits, ...) |
 | `048_reasons_and_exceptions.sql` | the **8 reason codes** (hold, cancel) and **8 exception types** |
 | `050_queues.sql` | the **8 queues** the step tasks go to, on the business calendar |
 | `052_adapters.sql` | the **8 adapters** (outside systems) and their **9 operations** |

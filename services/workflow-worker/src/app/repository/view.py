@@ -16,7 +16,9 @@ from typing import Any
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
-from wf_engine.state.models import OnboardingState
+from wf_engine.state.models import OnboardingState, StepInstance
+
+from app.repository.identifiers import TenantIdRepository
 
 
 @dataclass(frozen=True)
@@ -31,6 +33,7 @@ class WorkflowRow:
     workflow_key: str
     version_no: int
     version_status: str
+    tenant_uid: uuid.UUID
 
 
 @dataclass(frozen=True)
@@ -65,6 +68,16 @@ class StepInstanceRow:
 
 
 @dataclass(frozen=True)
+class OutboxRow:
+    step_code: str | None
+    action_type: str
+    what: str | None  # the task's title, the adapter operation, or the notice template
+    goes_to: str | None  # the queue, the adapter, or the audience
+    status: str
+    created_at: datetime
+
+
+@dataclass(frozen=True)
 class LoadedState:
     state: OnboardingState
     values: list[ValueRow]
@@ -96,7 +109,7 @@ class EventRow:
 
 _WORKFLOW = (
     "SELECT c.uid, c.opportunity_id, c.status, c.started_at, t.name, t.tenant_code, "
-    "ct.customer_type_key, w.workflow_key, v.version_no, v.status "
+    "ct.customer_type_key, w.workflow_key, v.version_no, v.status, c.tenant_uid "
     "FROM runtime.onboarding_case c "
     "JOIN onboard.tenant t ON t.uid = c.tenant_uid "
     "JOIN config.customer_type ct ON ct.uid = c.customer_type_uid "
@@ -208,7 +221,28 @@ class ViewRepository:
                 {"c": case_uid},
             )
         ]
+        instance_rows = await self.session.execute(
+            text(
+                "SELECT DISTINCT ON (s.code) s.code, i.status, i.run_no "
+                "FROM runtime.workflow_step_instance i "
+                "JOIN config.workflow_step s ON s.uid = i.workflow_step_uid "
+                "WHERE i.onboarding_case_uid = :c AND i.scope = 'onboarding' "
+                "ORDER BY s.code, i.run_no DESC"
+            ),
+            {"c": case_uid},
+        )
+        step_instances = {r[0]: StepInstance(r[1], r[2]) for r in instance_rows}
         case = await self.workflow(case_uid)
+        tenant_ids = (
+            await TenantIdRepository(self.session).for_tenant(case.tenant_uid) if case else []
+        )
+        # only a verified identifier counts for a condition; an unverified one is not trusted, but
+        # an action may still send it (it is how the registry is asked to verify it)
+        identifiers: dict[str, tuple[str, ...]] = {}
+        unverified: dict[str, tuple[str, ...]] = {}
+        for found in tenant_ids:
+            kept = identifiers if found.status == "verified" else unverified
+            kept[found.id_type] = (*kept.get(found.id_type, ()), found.id_value)
         attributes = (
             {
                 "onboarding_id": str(case_uid),
@@ -222,6 +256,9 @@ class ViewRepository:
         state = OnboardingState(
             values={v.field_key: v.value for v in values},
             attributes=attributes,
+            step_instances=step_instances,
+            identifiers=identifiers,
+            unverified_identifiers=unverified,
             value_statuses={v.field_key: v.validation_status for v in values},
             decisions={d.kind: d.outcome for d in decisions},
             events_seen=frozenset(events),
@@ -240,6 +277,28 @@ class ViewRepository:
             {"c": case_uid},
         )
         return [StepInstanceRow(r[0], r[1], r[2], r[3], list(r[4] or []), r[5], r[6]) for r in rows]
+
+    async def outbox(self, case_uid: uuid.UUID) -> list[OutboxRow]:
+        """The actions the controller has queued, and what each one is.
+
+        Only the parts of the payload that name the action are read: a task's title, an operation,
+        a template, and where it goes. Its context and inputs hold personal data and are not.
+        """
+        rows = await self.session.execute(
+            text(
+                "SELECT s.code, o.action_type, "
+                "coalesce(o.payload->>'title', o.payload->>'operation', o.payload->>'template'), "
+                "coalesce(o.payload->>'queue', split_part(o.payload->>'operation', '.', 1), "
+                "o.payload->>'audience'), "
+                "o.status, o.created_at FROM runtime.outbox_action o "
+                "LEFT JOIN runtime.workflow_step_instance i "
+                "ON i.uid = o.workflow_step_instance_uid "
+                "LEFT JOIN config.workflow_step s ON s.uid = i.workflow_step_uid "
+                "WHERE o.onboarding_case_uid = :c ORDER BY o.created_at, s.code, o.uid"
+            ),
+            {"c": case_uid},
+        )
+        return [OutboxRow(*r) for r in rows]
 
     async def inbox(self, case_uid: uuid.UUID | None, limit: int = 100) -> list[InboxRow]:
         where = "WHERE i.onboarding_case_uid = :c " if case_uid else ""

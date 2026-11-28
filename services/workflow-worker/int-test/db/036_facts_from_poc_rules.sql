@@ -11,7 +11,7 @@
 --   expression  a condition over facts and the primitives below. Primitives appear only inside a fact.
 --   rule key    the rule the fact depends on; it is linked to the rule row from 020_rules.sql.
 --
--- Primitives:  event_seen, case_exists, value_present, value_equals, value_includes, value_status,
+-- Primitives:  event_seen, case_exists, value_present, identifier_present, value_equals, value_includes, value_status,
 --              document_present, document_signed, document_status, decision_is, step_done, rule_satisfied.
 -- Combinators: all, any, not, and {"fact": key} to use another fact.
 

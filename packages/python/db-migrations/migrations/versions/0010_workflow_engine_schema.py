@@ -256,7 +256,7 @@ CREATE TABLE config.event_prerequisite_action (
   CONSTRAINT event_prerequisite_action_approved_by_fk FOREIGN KEY (approved_by) REFERENCES onboard."user" (uid),
   CONSTRAINT event_prerequisite_action_event_position_uk UNIQUE (event_definition_uid, position),
   CONSTRAINT event_prerequisite_action_position_ck CHECK (position >= 1),
-  CONSTRAINT event_prerequisite_action_action_type_ck CHECK (action_type IN ('create_tenant', 'create_onboarding', 'create_user', 'create_account', 'record_values', 'record_decision', 'record_document', 'add_external_ref')),
+  CONSTRAINT event_prerequisite_action_action_type_ck CHECK (action_type IN ('create_tenant', 'create_onboarding', 'create_user', 'create_account', 'record_values', 'record_decision', 'record_document', 'add_external_ref', 'record_identifier')),
   CONSTRAINT event_prerequisite_action_params_ck CHECK (jsonb_typeof(params) = 'object'),
   CONSTRAINT event_prerequisite_action_status_ck CHECK (status IN ('draft', 'in_review', 'approved', 'published', 'retired')),
   CONSTRAINT event_prerequisite_action_approved_by_ck CHECK (approved_by IS NULL OR approved_by <> created_by),
@@ -1213,6 +1213,86 @@ CREATE TABLE runtime.outbox_action (
 )
 """,
     r"""
+CREATE TABLE runtime.task (
+  uid                            uuid NOT NULL DEFAULT gen_random_uuid(),
+  created_at                     timestamptz NOT NULL DEFAULT now(),
+  updated_at                     timestamptz NOT NULL DEFAULT now(),
+  created_by                     uuid NOT NULL,
+  updated_by                     uuid NOT NULL,
+  retention_days                 integer,
+  tenant_uid                     uuid NOT NULL,
+  onboarding_case_uid            uuid NOT NULL,
+  workflow_step_instance_uid     uuid,
+  outbox_action_uid              uuid,
+  queue_uid                      uuid NOT NULL,
+  title                          text NOT NULL,
+  context                        jsonb NOT NULL DEFAULT '{}',
+  completion_event_type          text,
+  status                         text NOT NULL DEFAULT 'open',
+  priority                       integer NOT NULL DEFAULT 1,
+  assigned_to                    uuid,
+  assigned_at                    timestamptz,
+  due_at                         timestamptz,
+  escalation_level               integer NOT NULL DEFAULT 0,
+  escalated_at                   timestamptz,
+  outcome                        text,
+  completed_by                   text,
+  completed_at                   timestamptz,
+  completion_note                text,
+  cancelled_at                   timestamptz,
+  CONSTRAINT task_pk PRIMARY KEY (uid),
+  CONSTRAINT task_created_by_fk FOREIGN KEY (created_by) REFERENCES onboard."user" (uid),
+  CONSTRAINT task_updated_by_fk FOREIGN KEY (updated_by) REFERENCES onboard."user" (uid),
+  CONSTRAINT task_onboarding_case_uid_fk FOREIGN KEY (onboarding_case_uid) REFERENCES runtime.onboarding_case (uid),
+  CONSTRAINT task_workflow_step_instance_uid_fk FOREIGN KEY (workflow_step_instance_uid) REFERENCES runtime.workflow_step_instance (uid),
+  CONSTRAINT task_outbox_action_uid_fk FOREIGN KEY (outbox_action_uid) REFERENCES runtime.outbox_action (uid),
+  CONSTRAINT task_queue_uid_fk FOREIGN KEY (queue_uid) REFERENCES config.queue (uid),
+  CONSTRAINT task_assigned_to_fk FOREIGN KEY (assigned_to) REFERENCES onboard."user" (uid),
+  CONSTRAINT task_outbox_action_uid_uk UNIQUE (outbox_action_uid),
+  CONSTRAINT task_status_ck CHECK (status IN ('open', 'in_progress', 'done', 'cancelled')),
+  CONSTRAINT task_title_ck CHECK (length(btrim(title)) > 0),
+  CONSTRAINT task_priority_ck CHECK (priority >= 1),
+  CONSTRAINT task_escalation_level_ck CHECK (escalation_level >= 0),
+  CONSTRAINT task_outcome_ck CHECK (outcome IS NULL OR outcome ~ '^[a-z0-9_]+$'),
+  CONSTRAINT task_completion_event_type_ck CHECK (completion_event_type IS NULL OR completion_event_type ~ '^[a-z0-9_]+(\.[a-z0-9_]+){1,3}$'),
+  CONSTRAINT task_done_ck CHECK ((status = 'done' AND completed_at IS NOT NULL AND completed_by IS NOT NULL AND outcome IS NOT NULL) OR (status <> 'done' AND completed_at IS NULL AND completed_by IS NULL AND outcome IS NULL)),
+  CONSTRAINT task_cancelled_ck CHECK ((status = 'cancelled') = (cancelled_at IS NOT NULL)),
+  CONSTRAINT task_assigned_ck CHECK (assigned_at IS NULL OR assigned_to IS NOT NULL),
+  CONSTRAINT task_retention_days_ck CHECK (retention_days IS NULL OR retention_days > 0),
+  CONSTRAINT task_tenant_uid_fk FOREIGN KEY (tenant_uid) REFERENCES onboard.tenant (uid),
+  CONSTRAINT task_case_tenant_fk FOREIGN KEY (onboarding_case_uid, tenant_uid) REFERENCES runtime.onboarding_case (uid, tenant_uid),
+  CONSTRAINT task_step_instance_tenant_fk FOREIGN KEY (workflow_step_instance_uid, tenant_uid) REFERENCES runtime.workflow_step_instance (uid, tenant_uid)
+)
+""",
+    r"""
+CREATE TABLE runtime.tenant_id (
+  uid                            uuid NOT NULL DEFAULT gen_random_uuid(),
+  created_at                     timestamptz NOT NULL DEFAULT now(),
+  updated_at                     timestamptz NOT NULL DEFAULT now(),
+  created_by                     uuid NOT NULL,
+  updated_by                     uuid NOT NULL,
+  retention_days                 integer,
+  tenant_uid                     uuid NOT NULL,
+  id_type                        text NOT NULL,
+  id_value                       text NOT NULL,
+  source                         text NOT NULL,
+  status                         text NOT NULL DEFAULT 'unverified',
+  onboarding_case_uid            uuid,
+  CONSTRAINT tenant_id_pk PRIMARY KEY (uid),
+  CONSTRAINT tenant_id_created_by_fk FOREIGN KEY (created_by) REFERENCES onboard."user" (uid),
+  CONSTRAINT tenant_id_updated_by_fk FOREIGN KEY (updated_by) REFERENCES onboard."user" (uid),
+  CONSTRAINT tenant_id_tenant_uid_fk FOREIGN KEY (tenant_uid) REFERENCES onboard.tenant (uid),
+  -- the customer keeps its identifier when the onboarding that learned it is deleted: only the link is cleared
+  CONSTRAINT tenant_id_case_tenant_fk FOREIGN KEY (onboarding_case_uid, tenant_uid) REFERENCES runtime.onboarding_case (uid, tenant_uid) ON DELETE SET NULL (onboarding_case_uid),
+  CONSTRAINT tenant_id_value_uk UNIQUE (tenant_uid, id_type, id_value),
+  CONSTRAINT tenant_id_id_type_ck CHECK (id_type IN ('hin', 'npi')),
+  CONSTRAINT tenant_id_id_value_ck CHECK (length(btrim(id_value)) > 0),
+  CONSTRAINT tenant_id_source_ck CHECK (source ~ '^[a-z0-9_]+$'),
+  CONSTRAINT tenant_id_status_ck CHECK (status IN ('unverified', 'verified')),
+  CONSTRAINT tenant_id_retention_days_ck CHECK (retention_days IS NULL OR retention_days > 0)
+)
+""",
+    r"""
 CREATE TABLE runtime.sla_clock_event (
   uid                            uuid NOT NULL DEFAULT gen_random_uuid(),
   created_at                     timestamptz NOT NULL DEFAULT now(),
@@ -1546,6 +1626,18 @@ CREATE INDEX event_inbox_tenant ON runtime.event_inbox (tenant_uid)
 CREATE INDEX outbox_action_tenant ON runtime.outbox_action (tenant_uid)
 """,
     r"""
+CREATE INDEX task_tenant ON runtime.task (tenant_uid)
+""",
+    r"""
+CREATE INDEX task_case ON runtime.task (onboarding_case_uid)
+""",
+    r"""
+CREATE INDEX task_queue_open ON runtime.task (queue_uid, priority DESC, due_at) WHERE status IN ('open', 'in_progress')
+""",
+    r"""
+CREATE INDEX task_assigned ON runtime.task (assigned_to) WHERE assigned_to IS NOT NULL AND status IN ('open', 'in_progress')
+""",
+    r"""
 CREATE INDEX sla_clock_event_tenant ON runtime.sla_clock_event (tenant_uid)
 """,
     r"""
@@ -1815,6 +1907,12 @@ CREATE TRIGGER event_inbox_set_updated_at BEFORE UPDATE ON runtime.event_inbox F
 """,
     r"""
 CREATE TRIGGER outbox_action_set_updated_at BEFORE UPDATE ON runtime.outbox_action FOR EACH ROW EXECUTE FUNCTION onboard.set_updated_at()
+""",
+    r"""
+CREATE TRIGGER task_set_updated_at BEFORE UPDATE ON runtime.task FOR EACH ROW EXECUTE FUNCTION onboard.set_updated_at()
+""",
+    r"""
+CREATE TRIGGER tenant_id_set_updated_at BEFORE UPDATE ON runtime.tenant_id FOR EACH ROW EXECUTE FUNCTION onboard.set_updated_at()
 """,
     r"""
 CREATE TRIGGER sla_clock_event_no_update BEFORE UPDATE ON runtime.sla_clock_event FOR EACH ROW EXECUTE FUNCTION config.reject_update()

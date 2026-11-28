@@ -18,6 +18,10 @@ VALUES
   ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'third_party_recheck_gap', 'provider', '3', 'days'),
   -- The daily sweep (E36) looks at every open onboarding at this time, in the calendar time zone.
   ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'daily_sweep_time', 'provider', '02:00', 'time'),
+  -- The action executor marks an outbox action dead letter after this many failed sends, and tells the controller. Read when a send fails, so a change applies without a restart.
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'outbox_max_attempts', 'provider', '5', 'attempts'),
+  -- A failed send is tried again after this long, doubling with each failure (30, 60, 120 ... up to an hour).
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'outbox_retry_base_seconds', 'provider', '30', 'seconds'),
   -- The worker marks an inbox event failed after this many failed evaluations. Read by the consumer when an event fails, so a change applies without a restart.
   ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'inbox_max_attempts', 'provider', '5', 'attempts')
 ON CONFLICT (param_key, config_scope) DO UPDATE SET

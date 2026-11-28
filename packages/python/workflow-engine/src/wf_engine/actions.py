@@ -6,6 +6,7 @@ of **sources**. A source is exactly one of:
 
 ``{"field": "legal_name"}``   the current value of that data field
 ``{"case": "tenant_name"}``   a fact about the onboarding itself (``CASE_ATTRIBUTES``)
+``{"identifier": "npi"}``      the customer's identifier of this type (verified, else unverified)
 ``{"value": "text"}``         a fixed value
 
 ========================  ===========================================  ==========================
@@ -13,7 +14,8 @@ action type               params                                       payload
 ========================  ===========================================  ==========================
 ``call_adapter``          ``inputs``: name -> source                   ``operation``, ``inputs``
 ``create_task``           ``title`` (text), ``context``: label -> src  ``queue``, ``title``,
-                                                                       ``context``, ``step``
+                          ``on_complete`` ({"event": type})            ``context``, ``step``,
+                                                                       ``on_complete``
 ``send_notice``           ``variables``: name -> source                ``template``, ``audience``,
                                                                        ``variables``
 ========================  ===========================================  ==========================
@@ -47,19 +49,21 @@ CASE_ATTRIBUTES = ("onboarding_id", "opportunity_id", "tenant_name", "customer_t
 _MAPPING_KEY = {"call_adapter": "inputs", "create_task": "context", "send_notice": "variables"}
 _ALLOWED = {
     "call_adapter": {"inputs", "only_if"},
-    "create_task": {"title", "context", "only_if"},
+    "create_task": {"title", "context", "on_complete", "only_if"},
     "send_notice": {"variables", "only_if"},
 }
 
 
 def _source_problems(src: Any, field_keys: set[str]) -> list[str]:
     if not isinstance(src, dict) or len(src) != 1:
-        return ["a source is an object with exactly one of field, case, value"]
+        return ["a source is an object with exactly one of field, case, identifier, value"]
     ((kind, arg),) = src.items()
     if kind == "field":
         return [] if arg in field_keys else [f"no data field {arg!r}"]
     if kind == "case":
         return [] if arg in CASE_ATTRIBUTES else [f"no case attribute {arg!r}"]
+    if kind == "identifier":
+        return [] if isinstance(arg, str) and arg else ["an identifier source names a type"]
     if kind == "value":
         return []
     return [f"unknown source {kind!r}"]
@@ -74,6 +78,15 @@ def params_problems(action: Action, field_keys: set[str]) -> list[str]:
     only_if = action.params.get("only_if")
     if only_if is not None:
         problems += [f"only_if: {p}" for p in shape_problems(only_if)]
+    on_complete = action.params.get("on_complete")
+    if on_complete is not None and not (
+        action.action_type == "create_task"
+        and isinstance(on_complete, dict)
+        and set(on_complete) == {"event"}
+        and isinstance(on_complete["event"], str)
+        and on_complete["event"]
+    ):
+        problems.append('on_complete is {"event": an event type}, for a task')
     title = action.params.get("title")
     if title is not None and (not isinstance(title, str) or not title.strip()):
         problems.append("title must be text")
@@ -128,6 +141,9 @@ def _resolve(src: Mapping[str, Any], ctx: EvalContext) -> Any:
         return ctx.state.values.get(arg)
     if kind == "case":
         return ctx.state.attributes.get(arg)
+    if kind == "identifier":
+        found = ctx.state.identifiers.get(arg) or ctx.state.unverified_identifiers.get(arg)
+        return found[0] if found else None
     return arg
 
 
@@ -173,6 +189,8 @@ def plan_actions(step: Step, ctx: EvalContext, run_no: int, fires_when: str) -> 
                 "context": filled,
                 "step": step.code,
             }
+            if action.params.get("on_complete"):
+                payload["on_complete"] = action.params["on_complete"]
         else:  # send_notice
             target = str(action.template)
             payload = {

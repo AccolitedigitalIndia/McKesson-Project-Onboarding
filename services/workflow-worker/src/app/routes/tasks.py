@@ -1,0 +1,145 @@
+"""Tasks: list them, and approve one.
+
+``POST /tasks/{uid}/approve`` completes the task with the outcome ``approved`` and, if the task
+names a completion event (``on_complete`` of its ``create_task`` action), raises that event through
+the same door as every event (``accept_event``): the event type with ``status = approved``, the
+onboarding as its subject, the person as its ``actor``. So approving the contact-approval task is
+what ``command_center.contact.decided`` is, and the existing decision path does the rest. The task
+and the event are saved together or not at all.
+"""
+
+from __future__ import annotations
+
+import uuid
+from datetime import datetime
+from typing import Annotated, Any
+
+from fastapi import APIRouter, Depends, Query, Request
+from onboard_logging import get_logger
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.db import get_session
+from app.errors import ApiError
+from app.repository.intake import IntakeRepository
+from app.repository.tasks import OPEN_STATUSES, TaskRepository, TaskRow
+from app.runtime.actions import ActionFactory
+from app.runtime.intake import accept_event
+from app.schemas import EventAccepted, EventIn, Subject
+
+log = get_logger(__name__)
+router = APIRouter(tags=["tasks"])
+
+OUTCOME_APPROVED = "approved"
+Session = Annotated[AsyncSession, Depends(get_session)]
+
+
+class TaskOut(BaseModel):
+    task_id: uuid.UUID
+    onboarding_id: uuid.UUID
+    opportunity_id: str
+    step: str | None
+    queue: str
+    title: str
+    context: dict[str, Any]
+    status: str
+    priority: int
+    due_at: datetime | None
+    completion_event_type: str | None
+    outcome: str | None
+    completed_by: str | None
+    completed_at: datetime | None
+    created_at: datetime
+
+
+class ApproveIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    actor: str = Field(min_length=1, max_length=200)  # who approves, as the source names them
+    note: str | None = Field(default=None, min_length=1, max_length=1000)
+
+
+class Approved(BaseModel):
+    task: TaskOut
+    event: EventAccepted | None  # the completion event, if the task names one
+
+
+def _out(t: TaskRow) -> TaskOut:
+    return TaskOut(
+        task_id=t.uid,
+        onboarding_id=t.onboarding_case_uid,
+        opportunity_id=t.opportunity_id,
+        step=t.step_code,
+        queue=t.queue_key,
+        title=t.title,
+        context=t.context,
+        status=t.status,
+        priority=t.priority,
+        due_at=t.due_at,
+        completion_event_type=t.completion_event_type,
+        outcome=t.outcome,
+        completed_by=t.completed_by,
+        completed_at=t.completed_at,
+        created_at=t.created_at,
+    )
+
+
+@router.get("/tasks", response_model=list[TaskOut])
+async def list_tasks(
+    session: Session,
+    onboarding_id: Annotated[uuid.UUID | None, Query()] = None,
+    status: Annotated[str | None, Query(pattern="^(open|in_progress|done|cancelled)$")] = "open",
+) -> list[TaskOut]:
+    """Tasks, highest priority first. ``status`` is ``open`` (open or in progress) by default."""
+    return [_out(t) for t in await TaskRepository(session).find(onboarding_id, status)]
+
+
+@router.post("/tasks/{task_id}/approve", response_model=Approved)
+async def approve_task(
+    task_id: uuid.UUID, body: ApproveIn, request: Request, session: Session
+) -> Approved:
+    """Approve a task. 404: no such task. 409: it is already done or cancelled. Anything the
+    completion event is refused for (an event type that does not take ``approved``) refuses the
+    approval too, and nothing is kept."""
+    repo = TaskRepository(session)
+    task = await repo.get(task_id, lock=True)
+    if task is None:
+        raise ApiError(404, "task_not_found", "No such task")
+    if task.status not in OPEN_STATUSES:
+        raise ApiError(409, "task_not_open", f"The task is already {task.status}")
+    await repo.complete(task_id, OUTCOME_APPROVED, body.actor, body.note)
+
+    event: EventAccepted | None = None
+    if task.completion_event_type:
+        factory: ActionFactory = request.app.state.action_factory
+        accepted = await accept_event(
+            IntakeRepository(session),
+            EventIn(
+                event_type=task.completion_event_type,
+                dedupe_key=f"task:{task_id}:{OUTCOME_APPROVED}",
+                subject=Subject(onboarding_id=task.onboarding_case_uid),
+                status=OUTCOME_APPROVED,
+                actor=body.actor,
+            ),
+            factory,
+        )
+        event = EventAccepted(
+            inbox_uid=accepted.inbox_uid,
+            status="duplicate" if accepted.duplicate else "accepted",
+            onboarding_case_uid=accepted.onboarding_case_uid,
+            started=accepted.started,
+            tenant_uid=accepted.tenant_uid,
+        )
+    await session.commit()  # accept_event commits its own write; this covers a task with no event
+    log.info(
+        "task_approved",
+        task_uid=str(task_id),
+        onboarding_case_uid=str(task.onboarding_case_uid),
+        queue=task.queue_key,
+        step=task.step_code,
+        event_type=task.completion_event_type,
+        event_inbox_uid=str(event.inbox_uid) if event else None,
+    )
+    done = await repo.get(task_id)
+    assert done is not None
+    return Approved(task=_out(done), event=event)

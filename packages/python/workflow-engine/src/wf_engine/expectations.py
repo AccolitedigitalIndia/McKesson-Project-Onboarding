@@ -7,6 +7,7 @@ thing is missing and which one:
 ``event``       an event of this type has not been seen (``key`` is the event type)
 ``decision``    no decision of this kind has one of these outcomes (``key`` the kind)
 ``value``       the field has no value, or not this value (``key`` the field)
+``identifier``  the customer has no identifier of this type (``key`` the type)
 ``document``    the document is missing, or not signed
 ``step``        another step is not done (``key`` the step code)
 ``rule``        a rule is not satisfied (``key`` the rule)
@@ -55,6 +56,8 @@ def _primitive_need(op: str, arg: Any) -> Need | None:
             return Need("event", arg)
         case "value_present":
             return Need("value", arg)
+        case "identifier_present":
+            return Need("identifier", arg)
         case "value_equals" | "value_includes":
             return Need("value", arg["field"], (str(arg["value"]),))
         case "value_status":

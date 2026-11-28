@@ -65,7 +65,9 @@ def _envelope(event: EventIn) -> dict[str, Any]:
     return event.model_dump(mode="json", exclude={"event_type", "dedupe_key"}, exclude_none=True)
 
 
-async def accept_event(repo: IntakeRepository, event: EventIn, factory: ActionFactory) -> Accepted:
+async def accept_event(
+    repo: IntakeRepository, event: EventIn, factory: ActionFactory, *, commit: bool = True
+) -> Accepted:
     began = time.monotonic()
     definition = await repo.definition(event.event_type)
     if definition is None:
@@ -98,7 +100,8 @@ async def accept_event(repo: IntakeRepository, event: EventIn, factory: ActionFa
     if ctx.case is not None:
         await repo.attach_case(inbox_uid, ctx.case)
     await repo.notify(inbox_uid)
-    await repo.session.commit()
+    if commit:
+        await repo.session.commit()  # a caller that passes commit=False saves it with its own work
 
     if ctx.created:
         log.info(
@@ -118,6 +121,7 @@ async def accept_event(repo: IntakeRepository, event: EventIn, factory: ActionFa
         tenant_uid=str(ctx.tenant_uid) if ctx.tenant_uid else None,
         started=ctx.created,
         values_recorded=ctx.values_recorded,
+        identifiers_recorded=ctx.identifiers_recorded,
         unresolved=ctx.case_uid is None,
         duration_ms=round((time.monotonic() - began) * 1000, 2),
     )

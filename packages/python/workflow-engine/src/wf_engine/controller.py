@@ -1,1 +1,84 @@
-"""evaluate(snapshot, state, now, rules) -> Decision: the one entry point of the library."""
+"""evaluate(snapshot, state, now, rules) -> Decision: the one entry point of the library.
+
+For every enabled step of the onboarding scope, from where it stands (``derive_steps``) and what
+is already saved (``state.step_instances``):
+
+* **can run, no instance yet**: start it, and plan its ``on_start`` actions;
+* **done, not yet saved as done**: finish it (starting it first if it never started), and plan its
+  ``on_done`` actions;
+* **can run, an action input has no value**: the instance is ``needs_attention`` and the actions
+  that lack an input are held; when the value arrives, a later evaluation starts the step and plans
+  them (an action already queued has the same key and is not queued twice);
+* **waiting**: nothing is written;
+* **already done**: left alone.
+
+Steps of the other scopes (account, document, value, form) have an instance per account, document
+or field; they are not handled yet. Timers, rules that change, staleness and the onboarding status
+are not either: ``now`` is only recorded. Pure: no I/O, no clock.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+
+from wf_engine.actions import PlannedAction, plan_actions
+from wf_engine.decision.models import Decision, StepChange, StepResult, StepStatusName
+from wf_engine.rules import RuleEvaluator
+from wf_engine.snapshot.models import Snapshot
+from wf_engine.state.models import OnboardingState
+from wf_engine.steps import StepState, derive_steps
+
+HANDLED_SCOPE = "onboarding"
+
+
+def evaluate(
+    snapshot: Snapshot, state: OnboardingState, now: datetime, rules: RuleEvaluator
+) -> Decision:
+    evaluation = derive_steps(snapshot, state, rules)
+    ctx = evaluation.ctx
+    changes: list[StepChange] = []
+    actions: list[PlannedAction] = []
+    held: list[PlannedAction] = []
+    results: list[StepResult] = []
+
+    for step, status in zip(snapshot.steps, evaluation.steps, strict=True):
+        saved = state.step_instances.get(step.code)
+        saved_status = saved.status if saved else None
+        result_status = saved_status
+        if step.scope == HANDLED_SCOPE and step.enabled and saved_status != "done":
+            run_no = saved.run_no if saved else 1
+            if status.state is not StepState.WAITING:
+                first_start = saved_status in (None, "not_started", "waiting")
+                retry = saved_status == "needs_attention"
+                start = plan_actions(step, ctx, run_no, "on_start") if first_start or retry else []
+                missing = sorted({m for p in start for m in p.missing})
+                done = status.state is StepState.DONE
+                new: StepStatusName = (
+                    "done" if done else "needs_attention" if missing else "started"
+                )
+                if new != saved_status:
+                    changes.append(
+                        StepChange(
+                            step.code,
+                            step.step_key,
+                            run_no,
+                            new,
+                            saved_status,
+                            tuple(missing) if new == "needs_attention" else (),
+                        )
+                    )
+                    result_status = new
+                actions += [p for p in start if not p.missing]
+                held += [p for p in start if p.missing]
+                if done:
+                    actions += plan_actions(step, ctx, run_no, "on_done")
+        results.append(StepResult(step.code, status.state.value, result_status))
+
+    return Decision(
+        evaluated_at=now,
+        facts=evaluation.facts,
+        step_results=tuple(results),
+        changes=tuple(changes),
+        actions=tuple(actions),
+        held=tuple(held),
+    )

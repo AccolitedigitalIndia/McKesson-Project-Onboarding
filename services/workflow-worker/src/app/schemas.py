@@ -17,6 +17,7 @@ the listener only checks it and stores it. So nothing here depends on how a sour
       "contact": {"email": "..."},                         # start events: the primary user
       "actor": "s.shah",                                   # who did it at the source (a decision)
       "values": {"specialty": "ophthalmology"},            # data field key -> value
+      "identifiers": {"hin": "HIN0001"},                   # the customer numbers: type -> value
       "data": {}                                           # anything else the source sent
     }
 """
@@ -27,6 +28,7 @@ import uuid
 from datetime import datetime
 from typing import Any, Literal, Self
 
+from mckesson_db.workflow_constants import TenantIdType
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 KEY = r"^[a-z0-9_]+$"
@@ -76,11 +78,16 @@ class Subject(BaseModel):
 
 
 class TenantIn(BaseModel):
-    """The customer's tenant, which a start event creates. Its code comes from the opportunity."""
+    """The customer's tenant, which a start event creates.
+
+    Its code comes from the opportunity (``app.tenant_code``) unless the sender names one, which is
+    used as it is: this layer does not check its format. A code that belongs to another tenant is
+    refused (409), so two onboardings never share a tenant."""
 
     model_config = ConfigDict(extra="forbid")
 
     name: str = Field(min_length=1, max_length=200)
+    code: str | None = None
 
 
 class Contact(BaseModel):
@@ -110,6 +117,9 @@ class EventIn(BaseModel):
     actor: str | None = Field(default=None, min_length=1, max_length=200)
     # data field key -> value. A start event writes them as version 1 of the onboarding's values.
     values: dict[str, Any] = Field(default_factory=dict)
+    # The numbers the customer is known by (a HIN), type -> value. The type is a TenantIdType.
+    # An event type records them only if it has a ``record_identifier`` action.
+    identifiers: dict[str, str] = Field(default_factory=dict)
     # Anything else the source sent. Stored as it is, never read by the listener.
     data: dict[str, Any] = Field(default_factory=dict)
 
@@ -120,6 +130,12 @@ class EventIn(BaseModel):
         bad = sorted(k for k in self.values if not re.fullmatch(KEY, k))
         if bad:
             raise ValueError(f"values keys must be data field keys: {', '.join(bad)}")
+        kinds = {t.value for t in TenantIdType}
+        unknown = sorted(k for k in self.identifiers if k not in kinds)
+        if unknown:
+            raise ValueError(f"identifiers must be of a known type: {', '.join(unknown)}")
+        if any(not v.strip() or len(v) > 100 for v in self.identifiers.values()):
+            raise ValueError("an identifier is between 1 and 100 characters")
         return self
 
 

@@ -76,10 +76,23 @@ class World:
     async def forget(self) -> None:
         async with self.engine.begin() as conn:
             ids = ", ".join(f"'{u}'" for u in self.created) or "NULL"
-            await conn.exec_driver_sql(
-                f"DELETE FROM runtime.event_inbox WHERE onboarding_case_uid IN ({ids})"
-            )
+            for table in (
+                "task",
+                "outbox_action",
+                "workflow_step_instance",
+                "onboarding_case_value",
+                "onboarding_case_decision",
+                "external_ref",
+                "evaluation_log",
+                "event_inbox",
+            ):
+                await conn.exec_driver_sql(
+                    f"DELETE FROM runtime.{table} WHERE onboarding_case_uid IN ({ids})"
+                )
             await conn.exec_driver_sql(f"DELETE FROM runtime.onboarding_case WHERE uid IN ({ids})")
+            await conn.exec_driver_sql(
+                f"DELETE FROM runtime.tenant_id WHERE tenant_uid = '{self.tenant}'"
+            )
         self.created.clear()
 
 
