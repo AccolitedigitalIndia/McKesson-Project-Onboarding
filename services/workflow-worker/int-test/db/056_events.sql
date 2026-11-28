@@ -1,0 +1,92 @@
+-- The 31 events OnBoard receives (E01 to E31 of the End-to-end tab), and the trigger that starts an onboarding. Safe to run again.
+-- event_type is the key of the event: dot-separated, and the three that facts name (event_seen) are exactly
+-- salesforce.opportunity.secure_voc, portal.customer.signed_in and customer.first_order_placed.
+-- PLACEHOLDERS: the design gives the events and their sources, not the message formats. The topic and the correlation path
+-- (where in the message the onboarding, or the id that leads to it, is) are guesses to be replaced when the messages are known.
+-- Not here: E32 to E36 (reminder, SLA warning, signature expiry, recheck, daily sweep) are timers the controller sets, not
+-- events that arrive. Their gaps are in 047_config_parameters.sql. E27 (first order) is "not defined in the stage catalog".
+
+INSERT INTO config.event_definition
+  (created_by, updated_by, event_type, source_system, topic, correlation_path, status_path, statuses, description)
+VALUES
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'salesforce.opportunity.secure_voc', 'salesforce', 'salesforce.opportunity', '$.opportunity.id', NULL, NULL::text[],
+   'E01 Opportunity moves to Secure VOC. Sales moves the opportunity to the secure vendor of choice status. This starts an onboarding.'),
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'salesforce.opportunity.edited', 'salesforce', 'salesforce.opportunity', '$.opportunity.id', NULL, NULL::text[],
+   'E02 Opportunity edited. Sales changes what was captured on the opportunity.'),
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'salesforce.account.number_returned', 'salesforce', 'salesforce.account', '$.opportunity.id', NULL, NULL::text[],
+   'E03 SAP account number returned. The SAP customer account number comes back to OnBoard through Salesforce. The account is created blocked for ordering.'),
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'salesforce.pricing.approved', 'salesforce', 'salesforce.pricing', '$.opportunity.id', NULL, NULL::text[],
+   'E04 Approved pricing arrives. The pricing team finishes outside OnBoard and the approved pricing reaches Salesforce and SAP, where OnBoard reads it.'),
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'portal.customer.signed_in', 'portal', NULL, '$.onboarding_id', NULL, NULL::text[],
+   'E05 Customer signs in. The primary contact signs in after the invitation.'),
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'portal.value.changed', 'portal', NULL, '$.onboarding_id', NULL, NULL::text[],
+   'E06 Customer enters or changes a value. The customer enters or changes an answer, such as an address, a license or whether they have a HIN.'),
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'portal.document.uploaded', 'portal', NULL, '$.onboarding_id', NULL, NULL::text[],
+   'E07 Customer uploads a document. The customer uploads a document, as a PDF or a photo.'),
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'portal.users.changed', 'portal', NULL, '$.onboarding_id', NULL, NULL::text[],
+   'E08 Customer adds or changes users. The primary contact adds users or delegates to them.'),
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'docusign.envelope.completed', 'docusign', NULL, '$.envelope_id', NULL, NULL::text[],
+   'E09 Form signed. A DocuSign envelope for the credit application, the GPO enrollment or a manufacturer declaration is completed.'),
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'docusign.envelope.declined_or_voided', 'docusign', NULL, '$.envelope_id', '$.status', ARRAY['declined', 'voided']::text[],
+   'E10 Form declined or voided. A DocuSign envelope is declined or voided, so the form is not signed.'),
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'adapters.lookup.responded', 'adapters', NULL, '$.onboarding_id', '$.result', ARRAY['found', 'not_found', 'error']::text[],
+   'E11 LexisNexis, HIBCC and NPI respond. The data enrichment sources answer the lookups the step asked for.'),
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'hibcc.hin.issued', 'hibcc', NULL, '$.request_id', NULL, NULL::text[],
+   'E12 HIBCC issues the HIN. HIBCC issues a HIN for a ship-to site. It takes two to three weeks, and HIBCC phones the physician.'),
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'document_ai.document.checked', 'document_ai', NULL, '$.document_id', '$.result', ARRAY['clean', 'infected', 'passed', 'failed']::text[],
+   'E13 Document AI or the malware scan finishes. The scan and the AI check of an uploaded document are finished.'),
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'manufacturer.declaration.responded', 'manufacturer', NULL, '$.declaration_id', '$.response', ARRAY['accepted', 'rejected']::text[],
+   'E14 Manufacturer responds. A manufacturer answers a declaration.'),
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'okta.invitation.bounced', 'okta', NULL, '$.onboarding_id', NULL, NULL::text[],
+   'E15 Invitation bounces. The invitation to the primary contact is not delivered.'),
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'executor.call.failed', 'executor', NULL, '$.onboarding_id', NULL, NULL::text[],
+   'E16 An outside call fails after retries. A call to an outside system has failed and run out of retries.'),
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'salesforce.account.unblocked', 'salesforce', 'salesforce.account', '$.opportunity.id', NULL, NULL::text[],
+   'E17 Master data lifts the ordering block. Master data confirms the account record is complete and lifts the block.'),
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'salesforce.account.setup_rejected', 'salesforce', 'salesforce.account', '$.opportunity.id', NULL, NULL::text[],
+   'E18 Master data rejects the setup. Master data sends the account setup back, with a reason.'),
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'command_center.launch.confirmed', 'command_center', NULL, '$.onboarding_id', NULL, NULL::text[],
+   'E19 Sales Ops confirms the launch. Sales Ops has reviewed the augmented record and confirmed the requirements. This triggers the invitation.'),
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'command_center.credit.decided', 'command_center', NULL, '$.onboarding_id', '$.decision.outcome', ARRAY['approved', 'denied']::text[],
+   'E20 Credit team enters the decision. The credit team enters approved or denied, with limit, terms and payment method.'),
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'command_center.exception.resolved', 'command_center', NULL, '$.onboarding_id', NULL, NULL::text[],
+   'E21 Team resolves a discrepancy or failed check. The team settles a value that did not match, or a document that failed its check.'),
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'command_center.gpo_enrollment.returned', 'command_center', NULL, '$.onboarding_id', NULL, NULL::text[],
+   'E22 GPO team returns the enrollment status. The GPO enrollment team has entered the enrollment in SAP PRD and returns its status.'),
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'command_center.declaration.sent', 'command_center', NULL, '$.onboarding_id', NULL, NULL::text[],
+   'E23 GPO team sends a declaration out. The GPO team emails a signed declaration to the manufacturer.'),
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'command_center.customer_center.activated', 'command_center', NULL, '$.onboarding_id', NULL, NULL::text[],
+   'E24 Customer Success activates Customer Center. Customer Success has activated the Customer Center accounts and run the training.'),
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'command_center.tech_setup.done', 'command_center', NULL, '$.onboarding_id', NULL, NULL::text[],
+   'E25 Technology team finishes a setup. A technology team, such as Lynx, Retina OS or IKM, has set the customer up.'),
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'command_center.test_order.placed', 'command_center', NULL, '$.onboarding_id', NULL, NULL::text[],
+   'E26 Specialist places the test order. The specialist places a $0.01 test order, cancels it, and tells the account manager.'),
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'customer.first_order_placed', 'order_system', NULL, '$.account_number', NULL, NULL::text[],
+   'E27 Customer places the first order. The practice places its first order.'),
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'command_center.onboarding.held', 'command_center', NULL, '$.onboarding_id', NULL, NULL::text[],
+   'E28 Hold. A person puts the onboarding on hold.'),
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'command_center.onboarding.resumed', 'command_center', NULL, '$.onboarding_id', NULL, NULL::text[],
+   'E29 Resume. A person resumes a held onboarding.'),
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'command_center.onboarding.cancelled', 'command_center', NULL, '$.onboarding_id', NULL, NULL::text[],
+   'E30 Cancel. A person cancels the onboarding.'),
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'command_center.change_request.decided', 'command_center', NULL, '$.onboarding_id', '$.decision', ARRAY['accepted', 'rejected']::text[],
+   'E31 Staff accept or reject a change request. A person decides a change request that was raised for a frozen or committed value.')
+ON CONFLICT (event_type) DO UPDATE SET
+  source_system = EXCLUDED.source_system,
+  topic = EXCLUDED.topic,
+  correlation_path = EXCLUDED.correlation_path,
+  status_path = EXCLUDED.status_path,
+  statuses = EXCLUDED.statuses,
+  description = EXCLUDED.description,
+  updated_by = EXCLUDED.updated_by;
+
+-- The only trigger: E01, the opportunity reaching Secure VOC, starts an onboarding (S01). Created once and approved (by the dev
+-- approver, because an author cannot approve their own). start_input_map says which data field gets which part of the message.
+INSERT INTO config.event_trigger
+  (created_by, updated_by, event_definition_uid, case_key_path, customer_type_path, start_input_map, enabled, status,
+   approved_by, approved_at)
+SELECT 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', d.uid, '$.opportunity.id', '$.opportunity.customer_type',
+       '{"specialty": "$.opportunity.specialty", "est_drug_spend": "$.opportunity.estimated_annual_drug_spend", "services": "$.opportunity.services", "location_count": "$.opportunity.location_count", "primary_contact_email": "$.opportunity.primary_contact.email", "existing_customer": "$.opportunity.existing_customer", "existing_parent_account": "$.opportunity.parent_account", "designations": "$.opportunity.designations", "gpo_type": "$.opportunity.gpo_type", "distribution_type": "$.opportunity.distribution_type", "sap_account_type": "$.opportunity.sap_account_type"}'::jsonb, true, 'approved', '00000000-0000-0000-0002-000000000001', now()
+FROM config.event_definition d
+WHERE d.event_type = 'salesforce.opportunity.secure_voc'
+ON CONFLICT (event_definition_uid) DO NOTHING;
