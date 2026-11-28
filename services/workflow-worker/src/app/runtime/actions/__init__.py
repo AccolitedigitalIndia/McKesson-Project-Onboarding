@@ -1,0 +1,50 @@
+"""The prerequisite actions, and the factory that builds them.
+
+Which actions an event type runs is data (``config.event_prerequisite_action``). What each one does
+is a class here, and ``ActionFactory`` builds the right one for a configured row.
+
+=====================  =========================================================================
+``create_tenant``      the customer's new tenant, for the opportunity (no params)
+``create_onboarding``  the onboarding for the opportunity, in that tenant (no params)
+``create_user``        the contact as a user of the tenant, ``pending_approval``
+``record_values``      the event's values as new versions, ``{"source": "sales"}``
+``record_decision``    a decision about the onboarding, ``{"kind": ..., "outcome_from": "status"}``
+``add_external_ref``   the subject's id against the onboarding, ``{"system": "docusign"}``
+=====================  =========================================================================
+
+``create_account`` and ``record_document`` are in ``EventActionType`` and the table accepts them,
+but no class is written: a configured row for one is refused, never skipped.
+
+To add a kind of action: add it to ``EventActionType`` (and the table's CHECK), write a class that
+sets ``action_type`` and ``params_model`` and implements ``execute``, and list it in
+``default_factory``.
+"""
+
+from __future__ import annotations
+
+from app.runtime.actions.base import ActionExecutor, Context, NoParams
+from app.runtime.actions.factory import ActionFactory
+from app.runtime.actions.onboarding import AddExternalRef, CreateOnboarding
+from app.runtime.actions.records import RecordDecision, RecordValues
+from app.runtime.actions.tenant import CreateTenant, CreateUser
+
+__all__ = [
+    "ActionExecutor",
+    "ActionFactory",
+    "AddExternalRef",
+    "Context",
+    "CreateOnboarding",
+    "CreateTenant",
+    "CreateUser",
+    "NoParams",
+    "RecordDecision",
+    "RecordValues",
+    "default_factory",
+]
+
+
+def default_factory() -> ActionFactory:
+    """A factory with every action that is written."""
+    return ActionFactory(
+        [CreateTenant, CreateOnboarding, CreateUser, RecordValues, RecordDecision, AddExternalRef]
+    )

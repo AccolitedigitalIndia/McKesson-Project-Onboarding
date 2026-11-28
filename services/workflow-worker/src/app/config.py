@@ -28,6 +28,10 @@ class Settings:
     # How often the inbox is scanned when no signal comes. The signal is only a hint and can be
     # lost (a restart, a dropped connection), so this is what guarantees an event is found.
     fallback_scan_seconds: float = DEFAULT_FALLBACK_SCAN_SECONDS
+    # The test screen (/test-ui) and its read APIs. For local development and testing only: it shows
+    # onboardings and lets a person fire events. Off by default; never switch it on where real
+    # customers are.
+    test_ui_enabled: bool = False
 
     @property
     def listen_dsn(self) -> str:
@@ -75,4 +79,5 @@ def get_settings() -> Settings:
         consumer_enabled=os.environ.get("WORKER_CONSUMER_ENABLED", "false").strip().lower()
         == "true",
         fallback_scan_seconds=_seconds("SCAN_FALLBACK_SECONDS", DEFAULT_FALLBACK_SCAN_SECONDS),
+        test_ui_enabled=os.environ.get("WORKER_TEST_UI", "false").strip().lower() == "true",
     )

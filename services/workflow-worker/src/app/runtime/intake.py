@@ -7,7 +7,8 @@ layer. An event is accepted in one transaction:
 2. its ``status`` is checked against the definition: required and allowed if the definition has
    statuses, refused if it has none;
 3. the event goes into the inbox once (the dedupe key), as the whole envelope;
-4. the **prerequisite actions** of the event type run, in order (``prerequisites.py``): create the
+4. the **prerequisite actions** of the event type run, in order (``prerequisites.py``, built by the
+   ``ActionFactory`` of ``actions/``): create the
    tenant, the onboarding and the contact's user, record values or a decision, add an external ref.
    They are rows of
    ``config.event_prerequisite_action``, so what happens for an event is configuration, changed
@@ -32,6 +33,7 @@ from onboard_logging import get_logger
 
 from app.errors import ApiError
 from app.repository.intake import Definition, IntakeRepository
+from app.runtime.actions import ActionFactory
 from app.runtime.prerequisites import run_prerequisites
 from app.schemas import EventIn
 
@@ -63,7 +65,7 @@ def _envelope(event: EventIn) -> dict[str, Any]:
     return event.model_dump(mode="json", exclude={"event_type", "dedupe_key"}, exclude_none=True)
 
 
-async def accept_event(repo: IntakeRepository, event: EventIn) -> Accepted:
+async def accept_event(repo: IntakeRepository, event: EventIn, factory: ActionFactory) -> Accepted:
     began = time.monotonic()
     definition = await repo.definition(event.event_type)
     if definition is None:
@@ -89,7 +91,7 @@ async def accept_event(repo: IntakeRepository, event: EventIn) -> Accepted:
         return Accepted(existing, True, known_case, False, known_tenant)
 
     try:
-        ctx = await run_prerequisites(repo, definition, event)
+        ctx = await run_prerequisites(repo, definition, event, factory)
     except ApiError as exc:
         log.warning("event_rejected", reason=exc.code, event_type=event.event_type)
         raise

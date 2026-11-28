@@ -17,11 +17,14 @@ import httpx
 import pytest_asyncio
 import structlog
 from mckesson_db import normalize_url
+from mckesson_db.workflow_constants import EventActionType
+from pydantic import BaseModel, ConfigDict
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession, create_async_engine
 
 from app.config import Settings
 from app.db import get_session
 from app.main import create_app
+from app.runtime.actions import ActionExecutor, ActionFactory, Context, default_factory
 from app.tenant_code import tenant_code_for
 from tests.sql_files import SCRIPTS_DIR, scripts, statements
 
@@ -84,8 +87,13 @@ async def db(published: AsyncConnection) -> AsyncIterator[AsyncConnection]:
         await savepoint.rollback()
 
 
-def build_client(db: AsyncConnection, **settings: Any) -> httpx.AsyncClient:
-    app = create_app(Settings(database_url="postgresql://unused@localhost/none", **settings))
+def build_client(
+    db: AsyncConnection, action_factory: ActionFactory | None = None, **settings: Any
+) -> httpx.AsyncClient:
+    app = create_app(
+        Settings(database_url="postgresql://unused@localhost/none", **settings),
+        action_factory=action_factory,
+    )
 
     async def session() -> AsyncIterator[AsyncSession]:
         async with AsyncSession(bind=db, join_transaction_mode="create_savepoint") as s:
@@ -889,3 +897,41 @@ async def test_a_decision_for_an_onboarding_that_does_not_exist_is_refused(
     assert response.status_code == 409
     assert response.json()["error"]["code"] == "onboarding_not_found"
     assert await one(db, "SELECT count(*) FROM runtime.onboarding_case_decision") == 0
+
+
+# ------------------------------------------------- a new kind of action: a class, one registration
+async def test_a_new_kind_of_action_is_a_class_and_one_registration(db: AsyncConnection) -> None:
+    """create_account has no class, so a configured row for it is refused. Register one in the
+    factory the app is built with, and the same row runs: nothing else is touched."""
+
+    class StubParams(BaseModel):
+        model_config = ConfigDict(extra="forbid")
+
+        label: str
+
+    class Stub(ActionExecutor):
+        action_type = EventActionType.CREATE_ACCOUNT
+        params_model = StubParams
+        params: StubParams
+
+        async def execute(self, ctx: Context) -> None:
+            case = ctx.require_onboarding()
+            await ctx.repo.add_external_ref(case, "stub", f"{self.params.label}-{case.uid}")
+
+    factory = default_factory()
+    factory.register(Stub)
+    async with build_client(db) as plain, build_client(db, action_factory=factory) as custom:
+        case = await started(plain, "006-8001")
+        await add_action(db, "portal.value.changed", 1, "create_account", '{"label": "site"}')
+        body = event("portal.value.changed", {"onboarding_id": case})
+        refused = await post(plain, body)
+        assert refused.status_code == 500
+        assert refused.json()["error"]["code"] == "action_not_implemented"
+        accepted = await post(custom, event("portal.value.changed", {"onboarding_id": case}))
+        assert accepted.status_code == 202
+    ref = await one(
+        db,
+        f"SELECT external_id FROM runtime.external_ref WHERE system = 'stub' "
+        f"AND onboarding_case_uid = '{case}'",
+    )
+    assert ref == f"site-{case}"

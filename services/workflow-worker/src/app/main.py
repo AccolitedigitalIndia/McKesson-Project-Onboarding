@@ -25,8 +25,10 @@ from app.db import build_engine, build_session_factory
 from app.deps import require_service_token
 from app.errors import register_error_handlers
 from app.routes import events, health
+from app.runtime.actions import ActionFactory, default_factory
 from app.runtime.inbox import Handler, run_consumer
 from app.runtime.inbox_signal import InboxSignal
+from app.testui import routes as testui_routes
 
 configure_logging()
 log = get_logger(__name__)
@@ -34,11 +36,16 @@ log = get_logger(__name__)
 CONSUMER_STOP_TIMEOUT = 30.0
 
 
-def create_app(settings: Settings | None = None, handler: Handler | None = None) -> FastAPI:
+def create_app(
+    settings: Settings | None = None,
+    handler: Handler | None = None,
+    action_factory: ActionFactory | None = None,
+) -> FastAPI:
     """The app. ``handler`` is the evaluation the consumer runs for each onboarding.
 
     It is not written yet, so the consumer cannot be switched on without one: a consumer with no
-    evaluation would count every event as a failure and give up on it.
+    evaluation would count every event as a failure and give up on it. ``action_factory`` builds the
+    prerequisite actions of an event; the default has every action that is written.
     """
     resolved = settings or get_settings()
     if resolved.consumer_enabled and handler is None:
@@ -90,9 +97,14 @@ def create_app(settings: Settings | None = None, handler: Handler | None = None)
     app = FastAPI(title="Workflow Worker", version=__version__, lifespan=lifespan)
     app.state.service_token = resolved.service_token
     app.state.max_payload_bytes = resolved.max_payload_bytes
+    app.state.action_factory = action_factory or default_factory()
     app.add_middleware(CorrelationMiddleware)
     init_telemetry(app)  # no-op export unless OTEL_EXPORTER_OTLP_ENDPOINT is set
     register_error_handlers(app)
     app.include_router(events.router, dependencies=[Depends(require_service_token)])
     app.include_router(health.router)
+    if resolved.test_ui_enabled:
+        app.include_router(testui_routes.page)
+        app.include_router(testui_routes.api, dependencies=[Depends(require_service_token)])
+        log.warning("test_ui_enabled")  # development only: never where real customers are
     return app

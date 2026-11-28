@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db import get_session
 from app.errors import ApiError
 from app.repository.intake import IntakeRepository
+from app.runtime.actions import ActionFactory
 from app.runtime.intake import accept_event
 from app.schemas import EventAccepted, EventIn
 
@@ -38,7 +39,8 @@ async def post_event(
     limit: int = request.app.state.max_payload_bytes
     if len(body.model_dump_json()) > limit:
         raise ApiError(413, "payload_too_large", f"The event is larger than {limit} bytes")
-    accepted = await accept_event(IntakeRepository(session), body)
+    factory: ActionFactory = request.app.state.action_factory
+    accepted = await accept_event(IntakeRepository(session), body, factory)
     if accepted.duplicate:
         response.status_code = 200
     return EventAccepted(

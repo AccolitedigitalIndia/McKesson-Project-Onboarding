@@ -19,7 +19,8 @@ The library holds the decisions; this service holds everything around them:
 | `schemas.py` | the **input format** of the listener (`EventIn`) |
 | `runtime/inbox_signal.py`, `runtime/inbox.py` | **the signal and the scan**: receive the API's signal and scan the inbox table (below) |
 | `runtime/claim.py` | **the lock**: claims an onboarding with a row lock, so one evaluation runs at a time (below) |
-| `runtime/prerequisites.py` | **the prerequisite actions** an event type is configured with (below) |
+| `runtime/actions/` | **the prerequisite actions**: one class for each kind, and the **`ActionFactory`** that builds one from a configured row (below) |
+| `runtime/prerequisites.py` | the runner: reads an event type's rows, has the factory build every action, runs them in order |
 | `runtime/intake.py` | accepting an event: find the definition, check the status, store it, start the onboarding or tie the event to one |
 | `routes/health.py` | `/health` and `/ready` |
 
@@ -115,14 +116,38 @@ restart**: the worker reads the rows for each event, so the next event follows t
 kill switch, effective at once) and counts only when `status` is `approved` or `published`; a draft is not run. The
 author and the approver differ, as for the other configuration.
 
-What an action *can* do is code, a closed list (`EventActionType`, in `runtime/prerequisites.py`). They are generic, so
-a new event rarely needs a new one; a new **kind** of action is the one thing that needs a release.
+What an action *can* do is code, a closed list (`EventActionType`). They are generic, so a new event rarely needs a new
+one; a new **kind** of action is the one thing that needs a release.
+
+**How an action is built (factory pattern)**, in `runtime/actions/`:
+
+- **`ActionExecutor`** (`base.py`) is the interface. A subclass sets `action_type` (which `EventActionType` it is) and
+  `params_model` (a pydantic model its parameters must fit) and implements `async execute(ctx)`.
+- **`Context`** is what the actions of one event share: the event, the definition, and what the actions before found or
+  made (`tenant_uid`, `case_uid`, and the counts the listener logs). `ctx.require_tenant()` and
+  `ctx.require_onboarding()` give an action the tenant or onboarding it needs, or refuse.
+- **`ActionFactory`** (`factory.py`) holds the registry, class by `action_type`. `factory.create(action_type, params, ...)`
+  picks the class (none: **500** `action_not_implemented`), checks the row's `params` against its `params_model` (bad:
+  **500** `definition_invalid`) and returns an instance holding the checked parameters. An action never sees raw
+  configuration and never looks itself up.
+- **`default_factory()`** (`__init__.py`) lists the classes that are written. The app owns one factory
+  (`create_app(..., action_factory=...)`, default `default_factory()`), so a test can build its own.
+- **The runner** (`prerequisites.py`) asks the factory for **every** row first, so one bad row refuses the event
+  before the first action writes anything, then runs them in position order.
+
+Files: `tenant.py` (`CreateTenant`, `CreateUser`), `onboarding.py` (`CreateOnboarding`, `AddExternalRef`), `records.py`
+(`RecordValues`, `RecordDecision`).
+
+**To add a kind of action:** (1) add it to `EventActionType` and to the table's CHECK (migration 0010);
+(2) write a class that sets `action_type` and `params_model` and implements `execute`; (3) list it in
+`default_factory`. Nothing else changes: the runner, the listener and the table are untouched. A test shows it: a
+stub `create_account` is refused by the default app and runs in one built with it registered.
 
 | `action_type` | Does | `params` | |
 |---|---|---|---|
 | `create_tenant` | the customer's new **external tenant** (`onboard.tenant`), its code made from the opportunity id. Needs `tenant.name` | none | written |
 | `create_onboarding` | the onboarding for the subject's opportunity, **in that tenant**, on the published workflow of the customer type. Needs `create_tenant` before it, or an onboarding that exists | none | written |
-| `record_values` | the envelope's `values`, each a new **version** of the value (the old one stops being current). The same value again changes nothing | `{"source": "sales"}`: who it came from (`customer`, `sales`, `system`, `employee`, `lookup`, `document_ai`) | written |
+| `record_values` | the envelope's `values`, each a new **version** of the value (the old one stops being current). The same value again changes nothing | `{"source": "sales"}`: who it came from (`customer`, `sales`, `system`, `employee`, `lookup`, `document_ai`). Optional `"fields": [...]`: the only data fields the event type may set; any other refuses the event (**422** `values_not_allowed`) | written |
 | `add_external_ref` | the subject's id against the onboarding, so later events find it | `{"system": "docusign"}`, optional: defaults to the event's source system | written |
 | `create_user` | the `contact` as an **external user** of the tenant (`onboard.user`, its `user_addon_info` with `is_primary`, and its `user_tenant` membership), status **`pending_approval`**: no Okta account, no invitation. One external user per email: a person already known is added to this tenant, not made again | `{"is_primary": true}` | written |
 | `record_decision` | a decision about the onboarding as a new **version**; the same outcome again changes nothing. Needs an onboarding | `{"kind": "contact_approval", "outcome_from": "status"}`, or a fixed `"outcome"` instead | written |
@@ -137,7 +162,10 @@ a new event rarely needs a new one; a new **kind** of action is the one thing th
   `definition_invalid`, logged with the event type and position, never with the event.
 - **Seeded:** E01 (`create_tenant`, `create_onboarding`, `record_values` from `sales`, `add_external_ref`,
   `create_user`) and `command_center.contact.decided` (`record_decision` of kind `contact_approval`, its outcome the
-  status). Others (E06 values, E19 and E20 decisions, E07 and E09 documents) come with their action types.
+  status). Also `record_decision` for E17, E19, E20, E24, E25 and E26 (`master_data_unblock`, `launch`,
+  `credit_decision`, `customer_center_activation`, `tech_setup`, `test_order`), and `record_values` for E04
+  (`pricing_approved`) and E11 (the three lookup results), each limited to its `fields`. Others (E06 values, E07 and
+  E09 documents) come with their action types.
 - **Every runtime row carries the tenant of its onboarding** (`tenant_uid`, in the 15 `runtime` tables). The database
   refuses a child row whose tenant differs from its onboarding's, and an inbox event is matched to an onboarding and
   a tenant together or to neither. An event with no onboarding yet has no tenant.
@@ -161,7 +189,8 @@ are already keyed by data field, and what happens for an event is the prerequisi
   attempts after a failure, not the wait for a start event).
 - **Who may send.** One shared token for every caller. Per-source credentials (a DocuSign webhook signature)
   belong to the transformer's edge, not here.
-- **Values after the start.** An event type records its `values` only if it has a `record_values` row (E01 does).
+- **Values after the start.** An event type records its `values` only if it has a `record_values` row (E01, E04
+  and E11 do).
   For the others they are stored in the inbox only. Validation status of a recorded value is the controller's.
 - **Which workflow a start event uses** comes from `customer_type`, through `workflow_for_customer_type`.
   `create_onboarding` names no workflow.
@@ -227,6 +256,7 @@ Logged (ADR-0005): `onboarding_evaluated` (events, whether the timer woke it, `d
 | Variable | |
 |---|---|
 | `WORKER_CONSUMER_ENABLED` | default `false`. `true` needs a handler |
+| `WORKER_TEST_UI` | default `false`. `true` serves the development test screen (see below) |
 | `SCAN_FALLBACK_SECONDS` | default 30 |
 
 **The attempt limit is a config parameter, not an environment variable.** `inbox_max_attempts` in
@@ -273,16 +303,51 @@ The event listener is written and tested. The rest is structure only: the module
 configuration service as a module of it (B17), the lock type and the poller design (B01, B02), and
 who serves the step-state read model (B18). There is no Dockerfile or Kubernetes manifest yet.
 
+## The test screen (development only)
+
+`WORKER_TEST_UI=true` (default `false`) serves a page at `GET /test-ui` and its read APIs under `/test-ui/api`.
+Never switch it on where real customers are: it shows onboardings and sends real events. The page holds no secret:
+paste the service token into it (or open `/test-ui#token=...`, which stays in the browser and is removed from the
+address). The APIs need the same `X-Service-Token` as `POST /events`.
+
+| Tab | What it shows |
+| --- | --- |
+| Workflows | A dropdown of the **active** onboardings. For the one chosen: each step (done, in progress, waiting) and what it waits for; **the events that would move it on**, each with a **Fire** button; the decisions and values recorded (personal-data fields are hidden); the events seen |
+| (top of Workflows) | **Start a new onboarding**: a form (opportunity id, customer type, tenant name, contact email, values) that fires the start event, E01, and selects the new onboarding |
+| Inbox | The latest events received, for the chosen onboarding or all |
+| Event types | Every event type, its statuses and the actions it runs before it is stored |
+
+| API | Returns |
+| --- | --- |
+| `GET /test-ui/api/workflows` | the active onboardings, newest first |
+| `GET /test-ui/api/workflows/{id}` | steps, facts, values, decisions, events seen, **expected events**, needs no event supplies |
+| `GET /test-ui/api/event-types` | the event catalog |
+| `GET /test-ui/api/start-options` | the start event type and the customer types |
+| `GET /test-ui/api/inbox?onboarding_id=` | the inbox |
+
+How it works: the onboarding's pinned snapshot is read (and its hash checked against the stored one), the recorded
+values, decisions and events are read into a `wf_engine` state, and `derive_steps` says where each step stands. A step
+that is **in progress** has a done condition, and what is missing from it is a *need* (an event, a decision, a value).
+The worker matches each need to the event types whose prerequisite actions can supply it (`record_decision` of that
+kind and outcome, `record_values` that may write that field, or the event itself), so the list follows the
+configuration. A **waiting** step is not listed: its dependencies come first. **Fire** is a plain `POST /events`
+(subject = the onboarding, a fresh `dedupe_key`, actor `test-ui`), so it goes through the same door as every event.
+It is read-only otherwise. **Not here yet:** rules are not evaluated (no rule counts as satisfied), tasks are not
+tracked, and the controller does not run (the screen shows what an event *recorded*; moving a step needs the
+evaluation).
+
 ## Layout
 
 ```
 src/app/
   main.py            create_app: the HTTP side (the loops will start here too)
   config.py db.py deps.py errors.py schemas.py
-  repository/        intake.py (written), snapshots.py, state.py, writes.py
-  runtime/           intake.py (written), inbox.py, evaluation.py, timers.py, sweep.py
+  repository/        intake.py, view.py (written), snapshots.py, state.py, writes.py
+  runtime/           intake.py, prerequisites.py, actions/ (the factory and the actions), claim.py, inbox.py,
+                     inbox_signal.py (written); evaluation.py, timers.py, sweep.py (not yet)
   executor/          outbox.py, dispatch.py
   routes/            events.py, health.py
+  testui/            the development test screen: routes, service, expected, schemas, static/index.html
 tests/
   unit/
   integration/       need TEST_DATABASE_URL

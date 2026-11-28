@@ -22,6 +22,14 @@ from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 from tests.sql_files import SCRIPTS_DIR, scripts, statements
 
 DECISION_PARAMS = {"kind": "contact_approval", "outcome_from": "status"}
+PRICING_PARAMS = {"source": "sales", "fields": ["pricing_approved"]}
+LOOKUP_PARAMS = {
+    "source": "lookup",
+    "fields": ["lexisnexis_result", "hibcc_result", "npi_result"],
+}
+CREDIT_PARAMS = {"kind": "credit_decision", "outcome_from": "status"}
+UNBLOCK_PARAMS = {"kind": "master_data_unblock", "outcome": "unblocked"}
+ACTIVATED_PARAMS = {"kind": "customer_center_activation", "outcome": "activated"}
 STEP_CODES = [f"S{n:02d}" for n in range(1, 22)]  # S21 Contact approval is shown second
 FREEZE_POINTS = {"S04", "S11", "S12", "S13", "S15"}
 SYSTEM_USER = "ffffffff-ffff-ffff-ffff-ffffffffffff"
@@ -720,14 +728,35 @@ async def test_the_start_event_has_approved_prerequisite_actions_in_order(
         "ORDER BY d.event_type, a.position",
     )
     start = "salesforce.opportunity.secure_voc"
-    assert [(r[0], r[1], r[2], parsed(r[3])) for r in found] == [
-        ("command_center.contact.decided", 1, "record_decision", DECISION_PARAMS),
+    cc = "command_center"
+    expected = [
+        (f"{cc}.contact.decided", 1, "record_decision", DECISION_PARAMS),
+        (
+            f"{cc}.launch.confirmed",
+            1,
+            "record_decision",
+            {"kind": "launch", "outcome": "confirmed"},
+        ),
+        (f"{cc}.credit.decided", 1, "record_decision", CREDIT_PARAMS),
+        ("salesforce.account.unblocked", 1, "record_decision", UNBLOCK_PARAMS),
+        (f"{cc}.customer_center.activated", 1, "record_decision", ACTIVATED_PARAMS),
+        (f"{cc}.tech_setup.done", 1, "record_decision", {"kind": "tech_setup", "outcome": "done"}),
+        (
+            f"{cc}.test_order.placed",
+            1,
+            "record_decision",
+            {"kind": "test_order", "outcome": "done"},
+        ),
+        ("salesforce.pricing.approved", 1, "record_values", PRICING_PARAMS),
+        ("adapters.lookup.responded", 1, "record_values", LOOKUP_PARAMS),
         (start, 1, "create_tenant", {}),
         (start, 2, "create_onboarding", {}),
         (start, 3, "record_values", {"source": "sales"}),
         (start, 4, "add_external_ref", {}),
         (start, 5, "create_user", {"is_primary": True}),
     ]
+    got = [(r[0], r[1], r[2], parsed(r[3])) for r in found]
+    assert sorted(got, key=lambda r: (r[0], r[1])) == sorted(expected, key=lambda r: (r[0], r[1]))
     assert {(r[4], r[5], r[6], r[7]) for r in found} == {
         (True, "approved", DEV_APPROVER, SYSTEM_USER)
     }
@@ -736,12 +765,12 @@ async def test_the_start_event_has_approved_prerequisite_actions_in_order(
 async def test_every_configured_prerequisite_action_is_one_the_worker_can_run(
     seeded: AsyncEngine,
 ) -> None:
-    from app.runtime.prerequisites import ACTIONS
+    from app.runtime.actions import default_factory
 
     kinds = {
         r[0] for r in await rows(seeded, "SELECT action_type FROM config.event_prerequisite_action")
     }
-    assert kinds <= {k.value for k in ACTIONS}, "a row the worker would refuse"
+    assert kinds <= {k.value for k in default_factory().types}, "a row the worker would refuse"
 
 
 async def test_the_calendar_is_weekdays_with_holidays_and_every_queue_uses_it(

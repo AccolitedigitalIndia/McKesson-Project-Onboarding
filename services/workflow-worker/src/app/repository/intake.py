@@ -31,8 +31,11 @@ class Definition:
 
 
 @dataclass(frozen=True)
-class PrerequisiteAction:
-    """One row of config.event_prerequisite_action: what to do before the event is passed on."""
+class ConfiguredAction:
+    """One row of config.event_prerequisite_action: what to do before the event is passed on.
+
+    Only the row. The class that does the work is built from it by the ActionFactory.
+    """
 
     position: int
     action_type: str
@@ -114,7 +117,7 @@ class IntakeRepository:
             return None
         return Definition(row[0], row[1], row[2], list(row[3]) if row[3] else None)
 
-    async def prerequisite_actions(self, definition_uid: uuid.UUID) -> list[PrerequisiteAction]:
+    async def prerequisite_actions(self, definition_uid: uuid.UUID) -> list[ConfiguredAction]:
         """What to do before passing this event on, in order. Only enabled, approved rows count:
         ``enabled`` is the kill switch, and a draft is not run."""
         rows = await self.session.execute(
@@ -126,7 +129,7 @@ class IntakeRepository:
             {"d": definition_uid},
         )
         return [
-            PrerequisiteAction(r[0], r[1], r[2] if isinstance(r[2], dict) else json.loads(r[2]))
+            ConfiguredAction(r[0], r[1], r[2] if isinstance(r[2], dict) else json.loads(r[2]))
             for r in rows
         ]
 

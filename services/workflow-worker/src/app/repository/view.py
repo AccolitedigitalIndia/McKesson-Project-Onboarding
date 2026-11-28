@@ -1,0 +1,250 @@
+"""Read-only queries for the test screen: onboardings, snapshot, state, inbox and event catalog.
+
+Nothing here writes. The state is read into ``wf_engine``'s ``OnboardingState`` so the library can
+say where each step stands, and into display rows for the screen. Values of fields that are personal
+data are marked, so the service can hide them. No function logs a value.
+"""
+
+from __future__ import annotations
+
+import json
+import uuid
+from dataclasses import dataclass
+from datetime import date, datetime
+from decimal import Decimal
+from typing import Any
+
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession
+from wf_engine.state.models import OnboardingState
+
+
+@dataclass(frozen=True)
+class WorkflowRow:
+    uid: uuid.UUID
+    opportunity_id: str
+    status: str
+    started_at: datetime
+    tenant_name: str
+    tenant_code: str
+    customer_type: str
+    workflow_key: str
+    version_no: int
+    version_status: str
+
+
+@dataclass(frozen=True)
+class ValueRow:
+    field_key: str
+    label: str
+    data_type: str
+    is_pii: bool
+    value: Any
+    version_no: int
+    source: str
+    validation_status: str
+
+
+@dataclass(frozen=True)
+class DecisionRow:
+    kind: str
+    outcome: str
+    version_no: int
+    decided_by: str
+
+
+@dataclass(frozen=True)
+class LoadedState:
+    state: OnboardingState
+    values: list[ValueRow]
+    decisions: list[DecisionRow]
+    events: list[str]
+
+
+@dataclass(frozen=True)
+class InboxRow:
+    uid: uuid.UUID
+    event_type: str
+    status: str
+    attempts: int
+    last_error: str | None
+    received_at: datetime
+    onboarding_case_uid: uuid.UUID | None
+    opportunity_id: str | None
+
+
+@dataclass(frozen=True)
+class EventRow:
+    uid: uuid.UUID
+    event_type: str
+    source_system: str
+    description: str | None
+    statuses: list[str] | None
+    actions: list[dict[str, Any]]
+
+
+_WORKFLOW = (
+    "SELECT c.uid, c.opportunity_id, c.status, c.started_at, t.name, t.tenant_code, "
+    "ct.customer_type_key, w.workflow_key, v.version_no, v.status "
+    "FROM runtime.onboarding_case c "
+    "JOIN onboard.tenant t ON t.uid = c.tenant_uid "
+    "JOIN config.customer_type ct ON ct.uid = c.customer_type_uid "
+    "JOIN config.workflow_version v ON v.uid = c.workflow_version_uid "
+    "JOIN config.workflow w ON w.uid = v.workflow_uid "
+)
+
+
+def _json(value: Any) -> Any:
+    return json.loads(value) if isinstance(value, str) else value
+
+
+def _typed(row: Any) -> Any:
+    """The value of a runtime value row, from whichever typed column holds it."""
+    text_v, numeric_v, date_v, bool_v, json_v = row
+    if text_v is not None:
+        return text_v
+    if numeric_v is not None:
+        return Decimal(numeric_v)
+    if date_v is not None:
+        return date_v if isinstance(date_v, date) else date.fromisoformat(str(date_v))
+    if bool_v is not None:
+        return bool_v
+    return _json(json_v)
+
+
+class ViewRepository:
+    def __init__(self, session: AsyncSession) -> None:
+        self.session = session
+
+    async def active_workflows(self, limit: int = 200) -> list[WorkflowRow]:
+        rows = await self.session.execute(
+            text(_WORKFLOW + "WHERE c.status = 'active' ORDER BY c.started_at DESC LIMIT :n"),
+            {"n": limit},
+        )
+        return [WorkflowRow(*r) for r in rows]
+
+    async def workflow(self, case_uid: uuid.UUID) -> WorkflowRow | None:
+        row = (
+            await self.session.execute(text(_WORKFLOW + "WHERE c.uid = :u"), {"u": case_uid})
+        ).first()
+        return WorkflowRow(*row) if row else None
+
+    async def snapshot_hash(self, case_uid: uuid.UUID) -> tuple[str, bool] | None:
+        """The hash of the pinned snapshot, and whether it still matches the snapshot. None if the
+        version has no snapshot (it was never published)."""
+        row = (
+            await self.session.execute(
+                text(
+                    "SELECT encode(v.snapshot_sha256, 'hex'), "
+                    "v.snapshot_sha256 = sha256(convert_to(v.definition_snapshot::text, 'UTF8')) "
+                    "FROM runtime.onboarding_case c "
+                    "JOIN config.workflow_version v ON v.uid = c.workflow_version_uid "
+                    "WHERE c.uid = :u AND v.definition_snapshot IS NOT NULL"
+                ),
+                {"u": case_uid},
+            )
+        ).first()
+        return (row[0], bool(row[1])) if row else None
+
+    async def snapshot_json(self, case_uid: uuid.UUID) -> dict[str, Any]:
+        raw = (
+            await self.session.execute(
+                text(
+                    "SELECT v.definition_snapshot FROM runtime.onboarding_case c "
+                    "JOIN config.workflow_version v ON v.uid = c.workflow_version_uid "
+                    "WHERE c.uid = :u"
+                ),
+                {"u": case_uid},
+            )
+        ).scalar_one()
+        parsed = _json(raw)
+        assert isinstance(parsed, dict)
+        return parsed
+
+    async def state(self, case_uid: uuid.UUID) -> LoadedState:
+        value_rows = await self.session.execute(
+            text(
+                "SELECT f.field_key, f.label, f.data_type, f.is_pii, v.value_text, "
+                "v.value_numeric, v.value_date, v.value_boolean, v.value_json, v.version_no, "
+                "v.source, "
+                "v.validation_status FROM runtime.onboarding_case_value v "
+                "JOIN config.data_field f ON f.uid = v.data_field_uid "
+                "WHERE v.onboarding_case_uid = :c AND v.is_current "
+                "AND v.onboarding_case_account_uid IS NULL ORDER BY f.field_key"
+            ),
+            {"c": case_uid},
+        )
+        values = [
+            ValueRow(r[0], r[1], r[2], r[3], _typed(r[4:9]), r[9], r[10], r[11]) for r in value_rows
+        ]
+        decision_rows = await self.session.execute(
+            text(
+                "SELECT kind, outcome, version_no, decided_by "
+                "FROM runtime.onboarding_case_decision "
+                "WHERE onboarding_case_uid = :c AND is_current "
+                "AND onboarding_case_account_uid IS NULL ORDER BY kind"
+            ),
+            {"c": case_uid},
+        )
+        decisions = [DecisionRow(*r) for r in decision_rows]
+        events = [
+            r[0]
+            for r in await self.session.execute(
+                text(
+                    "SELECT DISTINCT event_type FROM runtime.event_inbox "
+                    "WHERE onboarding_case_uid = :c ORDER BY 1"
+                ),
+                {"c": case_uid},
+            )
+        ]
+        state = OnboardingState(
+            values={v.field_key: v.value for v in values},
+            value_statuses={v.field_key: v.validation_status for v in values},
+            decisions={d.kind: d.outcome for d in decisions},
+            events_seen=frozenset(events),
+        )
+        return LoadedState(state, values, decisions, events)
+
+    async def inbox(self, case_uid: uuid.UUID | None, limit: int = 100) -> list[InboxRow]:
+        where = "WHERE i.onboarding_case_uid = :c " if case_uid else ""
+        rows = await self.session.execute(
+            text(
+                "SELECT i.uid, i.event_type, i.status, i.attempts, i.last_error, i.received_at, "
+                "i.onboarding_case_uid, c.opportunity_id FROM runtime.event_inbox i "
+                "LEFT JOIN runtime.onboarding_case c ON c.uid = i.onboarding_case_uid "
+                f"{where}ORDER BY i.received_at DESC LIMIT :n"
+            ),
+            {"c": case_uid, "n": limit} if case_uid else {"n": limit},
+        )
+        return [InboxRow(*r) for r in rows]
+
+    async def event_catalog(self) -> list[EventRow]:
+        """Every event type, with the prerequisite actions that are configured for it."""
+        definitions = await self.session.execute(
+            text(
+                "SELECT uid, event_type, source_system, description, statuses "
+                "FROM config.event_definition ORDER BY event_type"
+            )
+        )
+        actions = await self.session.execute(
+            text(
+                "SELECT event_definition_uid, position, action_type, params "
+                "FROM config.event_prerequisite_action WHERE enabled "
+                "AND status IN ('approved', 'published') ORDER BY event_definition_uid, position"
+            )
+        )
+        by_event: dict[uuid.UUID, list[dict[str, Any]]] = {}
+        for uid, position, action_type, params in actions:
+            by_event.setdefault(uid, []).append(
+                {"position": position, "action_type": action_type, "params": _json(params)}
+            )
+        return [
+            EventRow(r[0], r[1], r[2], r[3], list(r[4]) if r[4] else None, by_event.get(r[0], []))
+            for r in definitions
+        ]
+
+    async def customer_type_keys(self) -> list[str]:
+        rows = await self.session.execute(
+            text("SELECT customer_type_key FROM config.customer_type ORDER BY 1")
+        )
+        return [r[0] for r in rows]

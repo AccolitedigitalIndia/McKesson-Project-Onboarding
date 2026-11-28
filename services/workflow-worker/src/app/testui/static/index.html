@@ -1,0 +1,267 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Workflow worker - test screen</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { --ink:#1b2430; --mute:#5f6b7a; --line:#d8dee6; --bg:#f5f7fa; --acc:#3b2f8f;
+          --done:#1e7b46; --prog:#9a6a00; --wait:#6b7280; --bad:#b3261e; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.45 system-ui, sans-serif; color:var(--ink); background:var(--bg); }
+  header { background:var(--acc); color:#fff; padding:10px 18px; display:flex; gap:16px; align-items:center; flex-wrap:wrap; }
+  header h1 { font-size:16px; margin:0; }
+  header label { font-size:12px; opacity:.9; }
+  header input { width:220px; padding:4px 6px; border-radius:4px; border:0; }
+  .warn { background:#fff3cd; color:#664d03; padding:6px 18px; font-size:12px; }
+  nav { display:flex; gap:2px; padding:10px 18px 0; border-bottom:1px solid var(--line); background:#fff; }
+  nav button { border:1px solid var(--line); border-bottom:0; background:#eef1f5; padding:7px 14px; border-radius:6px 6px 0 0; cursor:pointer; }
+  nav button.on { background:var(--bg); font-weight:600; position:relative; top:1px; }
+  main { padding:16px 18px; max-width:1200px; }
+  section { display:none; } section.on { display:block; }
+  select, input, textarea, button { font:inherit; }
+  select { min-width:420px; padding:5px; }
+  button.go { background:var(--acc); color:#fff; border:0; padding:5px 12px; border-radius:4px; cursor:pointer; }
+  button.go:disabled { opacity:.5; cursor:default; }
+  button.plain { padding:4px 10px; cursor:pointer; }
+  .card { background:#fff; border:1px solid var(--line); border-radius:8px; padding:12px 14px; margin:12px 0; }
+  .card h2 { font-size:14px; margin:0 0 8px; }
+  table { border-collapse:collapse; width:100%; }
+  th, td { text-align:left; padding:5px 8px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { font-size:12px; color:var(--mute); font-weight:600; }
+  .pill { display:inline-block; padding:1px 8px; border-radius:10px; font-size:12px; color:#fff; }
+  .done { background:var(--done); } .in_progress { background:var(--prog); } .waiting { background:var(--wait); }
+  .mute { color:var(--mute); } .bad { color:var(--bad); }
+  .tag { display:inline-block; background:#e8e6f7; color:var(--acc); border-radius:4px; padding:0 6px; margin:0 3px 2px 0; font-size:12px; }
+  .fire { display:grid; grid-template-columns: 1fr auto; gap:6px 12px; align-items:start; padding:8px 0; border-bottom:1px solid var(--line); }
+  .fire textarea { grid-column:1 / 3; width:100%; height:64px; font:12px monospace; }
+  .result { font:12px monospace; white-space:pre-wrap; padding:6px 8px; background:#f0f3f7; border-radius:4px; margin-top:8px; }
+  .row { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Workflow worker - test screen</h1>
+  <label>Service token <input id="token" type="password" autocomplete="off" placeholder="X-Service-Token"></label>
+</header>
+<div class="warn">For development and testing only. It sends real events to this worker.</div>
+<nav id="tabs">
+  <button data-tab="wf" class="on">Workflows</button>
+  <button data-tab="inbox">Inbox</button>
+  <button data-tab="types">Event types</button>
+</nav>
+<main>
+  <section id="wf" class="on">
+    <details class="card" id="startBox">
+      <summary><b>Start a new onboarding</b> (fires the start event)</summary>
+      <div class="row" style="margin-top:10px">
+        <label>Opportunity id <input id="stOpp" size="18"></label>
+        <label>Customer type <select id="stType" style="min-width:200px"></select></label>
+        <label>Tenant name <input id="stTenant" size="24" value="Patel Ophthalmology"></label>
+        <label>Contact email <input id="stEmail" size="28" value="dr.patel@example.invalid"></label>
+      </div>
+      <div class="row" style="margin-top:8px">
+        <label style="flex:1">Values (JSON)<br><textarea id="stValues" style="width:100%;height:70px;font:12px monospace"></textarea></label>
+      </div>
+      <div class="row" style="margin-top:8px"><button class="go" id="stGo">Fire start event</button>
+        <span id="stEvent" class="mute"></span></div>
+      <div class="result" id="stOut" hidden></div>
+    </details>
+    <div class="row">
+      <label for="pick">Active workflow</label>
+      <select id="pick"><option value="">(loading)</option></select>
+      <button class="plain" id="reload">Refresh</button>
+    </div>
+    <div id="msg" class="bad"></div>
+    <div id="detail"></div>
+  </section>
+  <section id="inbox"><div class="row"><button class="plain" id="reloadInbox">Refresh</button>
+    <label><input type="checkbox" id="onlyThis" checked> only the selected workflow</label></div>
+    <div id="inboxBody"></div></section>
+  <section id="types"><div id="typesBody"></div></section>
+</main>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const tokenBox = $("token");
+const fromLink = new URLSearchParams(location.hash.slice(1)).get("token"); // #token=... stays in the browser
+if (fromLink) { sessionStorage.setItem("wt", fromLink); history.replaceState(null, "", location.pathname); }
+tokenBox.value = sessionStorage.getItem("wt") || "";
+tokenBox.addEventListener("change", () => { sessionStorage.setItem("wt", tokenBox.value); loadList(); loadStartOptions(); });
+
+function el(tag, props, ...kids) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) {
+    if (k === "class") n.className = v; else if (k === "on") for (const [e, f] of Object.entries(v)) n.addEventListener(e, f);
+    else n[k] = v;
+  }
+  for (const k of kids.flat()) n.append(k instanceof Node ? k : document.createTextNode(String(k ?? "")));
+  return n;
+}
+async function call(path, opts = {}) {
+  const headers = { "X-Service-Token": tokenBox.value, ...(opts.body ? { "Content-Type": "application/json" } : {}) };
+  const r = await fetch(path, { ...opts, headers });
+  const body = await r.json().catch(() => null);
+  if (!r.ok) throw Object.assign(new Error((body && body.error && body.error.message) || r.statusText), { status: r.status, body });
+  return { status: r.status, body };
+}
+function table(head, rows) {
+  return el("table", {}, el("thead", {}, el("tr", {}, head.map((h) => el("th", {}, h)))),
+    el("tbody", {}, rows.map((r) => el("tr", {}, r.map((c) => el("td", {}, c))))));
+}
+const tags = (xs) => (xs && xs.length ? xs.map((x) => el("span", { class: "tag" }, x)) : el("span", { class: "mute" }, "-"));
+
+// ---- tabs
+for (const b of document.querySelectorAll("#tabs button")) b.addEventListener("click", () => {
+  for (const x of document.querySelectorAll("#tabs button, main section")) x.classList.remove("on");
+  b.classList.add("on"); $(b.dataset.tab).classList.add("on");
+  if (b.dataset.tab === "inbox") loadInbox(); if (b.dataset.tab === "types") loadTypes();
+});
+
+// ---- workflows
+async function loadList() {
+  $("msg").textContent = "";
+  const pick = $("pick"); let keep = pick.value;
+  try {
+    const { body } = await call("/test-ui/api/workflows");
+    pick.replaceChildren(el("option", { value: "" }, body.length ? "- choose a workflow -" : "(no active workflows)"),
+      ...body.map((w) => el("option", { value: w.onboarding_id }, w.label)));
+    const want = pick.dataset.want; pick.dataset.want = "";
+    if (want && body.some((w) => w.onboarding_id === want)) keep = want;
+    pick.value = keep && body.some((w) => w.onboarding_id === keep) ? keep : (body[0] ? body[0].onboarding_id : "");
+  } catch (e) { $("msg").textContent = e.message + (e.status === 401 ? " - enter the service token above" : ""); }
+  loadDetail();
+}
+async function loadDetail() {
+  const id = $("pick").value, box = $("detail");
+  if (!id) { box.replaceChildren(); return; }
+  try {
+    const { body: d } = await call("/test-ui/api/workflows/" + id);
+    $("msg").textContent = "";
+    box.replaceChildren(summary(d), stepsCard(d), expectedCard(d), stateCard(d));
+  } catch (e) { box.replaceChildren(); $("msg").textContent = e.message; }
+}
+function summary(d) {
+  return el("div", { class: "card" }, el("h2", {}, "Onboarding " + d.opportunity_id),
+    el("div", {}, "Status ", el("b", {}, d.status), " | ", d.customer_type, " | workflow ", d.workflow, " v", d.version_no),
+    el("div", { class: "mute" }, "snapshot sha256 ", d.snapshot_sha256.slice(0, 16), "... ",
+      d.snapshot_ok ? "(matches)" : el("b", { class: "bad" }, "(DOES NOT MATCH the stored snapshot)")));
+}
+function needText(n) { return n.kind + ": " + n.key + (n.outcomes.length ? " = " + n.outcomes.join(" / ") : ""); }
+function stepsCard(d) {
+  const counts = { done: 0, in_progress: 0, waiting: 0 };
+  d.steps.forEach((s) => counts[s.state]++);
+  return el("div", { class: "card" },
+    el("h2", {}, "Current state: ", counts.done, " done, ", counts.in_progress, " in progress, ", counts.waiting, " waiting"),
+    table(["Step", "Name", "Who", "State", "Waiting for"], d.steps.map((s) => [
+      s.code, s.name, s.who.join(", "), el("span", { class: "pill " + s.state }, s.state.replace("_", " ")),
+      s.state === "done" ? "" : s.blockers.map((b) => el("div", {},
+        el("b", {}, b.label), b.needs.length ? ": " : "", b.needs.map(needText).join("; "))),
+    ])));
+}
+function expectedCard(d) {
+  const card = el("div", { class: "card" }, el("h2", {}, "Events it is waiting for"));
+  if (!d.expected_events.length) card.append(el("div", { class: "mute" }, "No event can move it on right now."));
+  for (const ev of d.expected_events) card.append(fireRow(d, ev));
+  if (d.unservable.length) card.append(el("div", { class: "mute" }, "Needs that no configured event supplies: ",
+    d.unservable.map((u) => el("span", { class: "tag" }, u.step + " " + u.need))));
+  return card;
+}
+function fireRow(d, ev) {
+  const values = ev.sends_values ? el("textarea", { value: "{}", placeholder: 'values to send, e.g. {"specialty": "ophthalmology"}' }) : null;
+  const out = el("div", { class: "result", hidden: true });
+  const btn = el("button", { class: "go", on: { click: async () => {
+    let vals = {};
+    if (values) { try { vals = JSON.parse(values.value || "{}"); } catch { out.hidden = false; out.textContent = "The values are not valid JSON."; return; } }
+    const env = { event_type: ev.event_type, dedupe_key: "test-ui:" + crypto.randomUUID(), subject: { onboarding_id: d.onboarding_id },
+      actor: "test-ui", values: vals };
+    if (ev.status) env.status = ev.status;
+    btn.disabled = true; out.hidden = false;
+    try {
+      const r = await call("/events", { method: "POST", body: JSON.stringify(env) });
+      out.textContent = "HTTP " + r.status + " " + r.body.status + " (inbox " + r.body.inbox_uid + ")";
+      setTimeout(loadDetail, 400);
+    } catch (e) { out.textContent = "HTTP " + e.status + " " + e.message; }
+    btn.disabled = false;
+  } } }, "Fire");
+  return el("div", { class: "fire" },
+    el("div", {}, el("b", {}, ev.event_type), ev.status ? el("span", { class: "tag" }, "status: " + ev.status) : "",
+      el("div", { class: "mute" }, ev.description || ""), el("div", {}, "for ", tags(ev.for_steps), " ", tags(ev.for_needs))),
+    btn, values, out);
+}
+function stateCard(d) {
+  return el("div", { class: "card" }, el("h2", {}, "What has been recorded"),
+    el("div", {}, el("b", {}, "Decisions")),
+    d.decisions.length ? table(["Kind", "Outcome", "Version", "By"], d.decisions.map((x) => [x.kind, x.outcome, x.version_no, x.decided_by])) : el("div", { class: "mute" }, "none"),
+    el("div", {}, el("b", {}, "Values (personal data is hidden)")),
+    d.values.length ? table(["Field", "Value", "Version", "Source", "Status"], d.values.map((x) => [x.label, typeof x.value === "object" ? JSON.stringify(x.value) : x.value, x.version_no, x.source, x.validation_status])) : el("div", { class: "mute" }, "none"),
+    el("div", {}, el("b", {}, "Events seen")), tags(d.events_seen));
+}
+// ---- start a new onboarding
+let startEvent = null;
+function defaultValues() {
+  return JSON.stringify({ specialty: "ophthalmology", est_drug_spend: 1250000, services: ["technology"],
+    location_count: 3, existing_customer: false, primary_contact_email: $("stEmail").value }, null, 2);
+}
+async function loadStartOptions() {
+  $("stOpp").value = "006-" + Math.floor(1000 + Math.random() * 9000);
+  $("stValues").value = defaultValues();
+  try {
+    const { body } = await call("/test-ui/api/start-options");
+    startEvent = body.event_type;
+    $("stEvent").textContent = startEvent ? "event: " + startEvent : "no start event is configured";
+    $("stType").replaceChildren(...body.customer_types.map((c) => el("option", { value: c }, c)));
+    if (body.customer_types.includes("independent_pharmacy")) $("stType").value = "independent_pharmacy";
+  } catch (e) {
+    $("stType").replaceChildren(el("option", { value: "" }, "(not loaded)"));
+    $("stEvent").textContent = "could not load: " + e.message + (e.status === 401 ? " - enter the service token above" : " - is the worker up to date?");
+  }
+}
+$("stEmail").addEventListener("change", () => { $("stValues").value = defaultValues(); });
+$("stGo").addEventListener("click", async () => {
+  const out = $("stOut"); out.hidden = false;
+  let vals;
+  try { vals = JSON.parse($("stValues").value || "{}"); } catch { out.textContent = "The values are not valid JSON."; return; }
+  if (!startEvent) { out.textContent = "No start event type is configured."; return; }
+  const env = { event_type: startEvent, dedupe_key: "test-ui:" + crypto.randomUUID(),
+    subject: { opportunity_id: $("stOpp").value.trim() }, customer_type: $("stType").value,
+    tenant: { name: $("stTenant").value.trim() }, contact: { email: $("stEmail").value.trim() }, values: vals };
+  $("stGo").disabled = true;
+  try {
+    const r = await call("/events", { method: "POST", body: JSON.stringify(env) });
+    out.textContent = "HTTP " + r.status + " " + r.body.status + (r.body.started ? ": onboarding created" : ": nothing new (same opportunity)");
+    $("pick").dataset.want = r.body.onboarding_case_uid || "";
+    $("stOpp").value = "006-" + Math.floor(1000 + Math.random() * 9000);
+    await loadList();
+  } catch (e) { out.textContent = "HTTP " + e.status + " " + e.message; }
+  $("stGo").disabled = false;
+});
+
+$("pick").addEventListener("change", loadDetail);
+$("reload").addEventListener("click", loadList);
+
+// ---- inbox
+async function loadInbox() {
+  const id = $("onlyThis").checked ? $("pick").value : "";
+  try {
+    const { body } = await call("/test-ui/api/inbox" + (id ? "?onboarding_id=" + id : ""));
+    $("inboxBody").replaceChildren(table(["Received", "Event", "Status", "Attempts", "Onboarding", "Error"],
+      body.map((i) => [new Date(i.received_at).toLocaleString(), i.event_type, i.status, i.attempts, i.opportunity_id || "", i.last_error || ""])));
+  } catch (e) { $("inboxBody").replaceChildren(el("div", { class: "bad" }, e.message)); }
+}
+$("reloadInbox").addEventListener("click", loadInbox);
+
+// ---- event types
+async function loadTypes() {
+  try {
+    const { body } = await call("/test-ui/api/event-types");
+    $("typesBody").replaceChildren(table(["Event type", "Source", "Statuses", "Runs before it is stored", "Description"],
+      body.map((t) => [t.event_type, t.source_system, tags(t.statuses), tags(t.actions), t.description || ""])));
+  } catch (e) { $("typesBody").replaceChildren(el("div", { class: "bad" }, e.message)); }
+}
+
+loadList();
+loadStartOptions();
+</script>
+</body>
+</html>
