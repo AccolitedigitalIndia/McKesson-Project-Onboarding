@@ -80,6 +80,21 @@ class OutboxRow:
 
 
 @dataclass(frozen=True)
+class OutboxListRow:
+    uid: uuid.UUID
+    opportunity_id: str
+    step_code: str | None
+    action_type: str
+    what: str | None
+    goes_to: str | None
+    status: str
+    attempts: int
+    error: str | None  # the exception type of the last failure
+    created_at: datetime
+    sent_at: datetime | None
+
+
+@dataclass(frozen=True)
 class LoadedState:
     state: OnboardingState
     values: list[ValueRow]
@@ -303,6 +318,31 @@ class ViewRepository:
             {"c": case_uid},
         )
         return [OutboxRow(*r) for r in rows]
+
+    async def outbox_list(
+        self, case_uid: uuid.UUID | None, limit: int = 100
+    ) -> list[OutboxListRow]:
+        """The latest outbox rows, all or for one onboarding. Like ``outbox``, only the parts of
+        the payload that name the action are read (never a context or an input)."""
+        where = "WHERE o.onboarding_case_uid = :c " if case_uid else ""
+        rows = await self.session.execute(
+            text(
+                "SELECT o.uid, c.opportunity_id, s.code, o.action_type, "
+                "coalesce(o.payload->>'title', o.payload->>'operation', "
+                "o.payload->>'template', o.payload->>'what'), "
+                "coalesce(o.payload->>'queue', split_part(o.payload->>'operation', '.', 1), "
+                "o.payload->>'audience', o.payload->>'goes_to'), "
+                "o.status, o.retry_count, o.last_error, o.created_at, o.sent_at "
+                "FROM runtime.outbox_action o "
+                "JOIN runtime.onboarding_case c ON c.uid = o.onboarding_case_uid "
+                "LEFT JOIN runtime.workflow_step_instance i "
+                "ON i.uid = o.workflow_step_instance_uid "
+                "LEFT JOIN config.workflow_step s ON s.uid = i.workflow_step_uid "
+                f"{where}ORDER BY o.created_at DESC, o.uid LIMIT :n"
+            ),
+            {"c": case_uid, "n": limit} if case_uid else {"n": limit},
+        )
+        return [OutboxListRow(*r) for r in rows]
 
     async def inbox(self, case_uid: uuid.UUID | None, limit: int = 100) -> list[InboxRow]:
         where = "WHERE i.onboarding_case_uid = :c " if case_uid else ""

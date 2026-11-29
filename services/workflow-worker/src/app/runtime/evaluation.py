@@ -68,6 +68,8 @@ async def evaluate_onboarding(
         return
     snapshot = await load_snapshot(repo, case_uid)
     loaded = await repo.state(case_uid)
+    # TODO(rules-engine): NoRules is a stub that answers False for every rule. Pass the real rules
+    # engine here (see wf_engine/rules.py).
     decision = evaluate(snapshot, loaded.state, datetime.now(UTC), NoRules())
     duration_ms = round((time.perf_counter() - started) * 1000)
     saved = await DecisionWriter(session).save(

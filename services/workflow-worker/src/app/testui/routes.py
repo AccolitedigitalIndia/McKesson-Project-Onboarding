@@ -23,6 +23,7 @@ from app.testui import service
 from app.testui.schemas import (
     EventType,
     InboxItem,
+    OutboxItem,
     StartOptions,
     TenantCodePreview,
     WorkflowDetail,
@@ -80,6 +81,14 @@ async def tenant_code(
         tenant_code=code,
         simulated_hibcc_finds_a_hin=has_a_hin(code),
     )
+
+
+@api.get("/outbox", response_model=list[OutboxItem])
+async def outbox(
+    session: Session, onboarding_id: Annotated[uuid.UUID | None, Query()] = None
+) -> list[OutboxItem]:
+    """The latest actions the controller queued, all or for one onboarding."""
+    return await service.list_outbox(ViewRepository(session), onboarding_id)
 
 
 @api.get("/inbox", response_model=list[InboxItem])

@@ -6,7 +6,7 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class WorkflowItem(BaseModel):
@@ -58,6 +58,7 @@ class ActionQueuedOut(BaseModel):
     """An action the controller has queued for sending (a saved outbox row)."""
 
     action_id: uuid.UUID
+    description: str = ""
     error: str | None = None
     step: str | None
     action_type: str
@@ -159,6 +160,21 @@ class StartOptions(BaseModel):
     customer_types: list[str]
 
 
+class OutboxItem(BaseModel):
+    action_id: uuid.UUID
+    description: str
+    opportunity_id: str
+    step: str | None
+    action_type: str
+    what: str | None
+    goes_to: str | None
+    status: str
+    attempts: int
+    error: str | None
+    created_at: datetime
+    sent_at: datetime | None
+
+
 class InboxItem(BaseModel):
     inbox_uid: uuid.UUID
     event_type: str
@@ -168,3 +184,4 @@ class InboxItem(BaseModel):
     received_at: datetime
     opportunity_id: str | None
     description: str | None = None
+    actions: list[str] = Field(default_factory=list)

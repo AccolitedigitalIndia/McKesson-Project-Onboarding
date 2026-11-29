@@ -24,6 +24,7 @@ from app.testui.schemas import (
     IdentifierOut,
     InboxItem,
     NeedOut,
+    OutboxItem,
     StartOptions,
     StepInstanceOut,
     StepOut,
@@ -72,6 +73,7 @@ async def workflow_detail(repo: ViewRepository, case_uid: uuid.UUID) -> Workflow
         )
         raise ApiError(409, "snapshot_invalid", "The pinned snapshot is not valid") from exc
     loaded = await repo.state(case_uid)
+    # TODO(rules-engine): the same stub the controller uses (see wf_engine/rules.py).
     evaluation = derive_steps(snapshot, loaded.state, NoRules())
     catalog = await repo.event_catalog()
 
@@ -117,6 +119,7 @@ async def workflow_detail(repo: ViewRepository, case_uid: uuid.UUID) -> Workflow
     queued = [
         ActionQueuedOut(
             action_id=o.uid,
+            description=describe_action(o.action_type, o.what, o.goes_to),
             error=o.error,
             step=o.step_code,
             action_type=o.action_type,
@@ -240,7 +243,67 @@ async def start_options(repo: ViewRepository) -> StartOptions:
     )
 
 
+_SYSTEMS = {"lexisnexis": "LexisNexis", "hibcc": "HIBCC", "npi": "NPI registry"}
+
+
+def describe_action(action_type: str, what: str | None, goes_to: str | None) -> str:
+    """What an outbox row does, in a sentence. Only the parts of the payload that name the action
+    (never a context or an input, which hold personal data)."""
+    if action_type == "create_task":
+        return f"Create the task '{what}' in the {goes_to} queue"
+    if action_type == "call_adapter":
+        system, _, operation = (what or "").partition(".")
+        return f"Ask {_SYSTEMS.get(system, system)} to {operation.replace('_', ' ')}"
+    if action_type == "send_notice":
+        return f"Send the notice {what} to the {(goes_to or '').replace('_', ' ')}"
+    if action_type == "invite_user":
+        return "Invite the primary contact to sign in"
+    return f"{action_type}: {what}" if what else action_type
+
+
+async def list_outbox(repo: ViewRepository, case_uid: uuid.UUID | None) -> list[OutboxItem]:
+    return [
+        OutboxItem(
+            action_id=o.uid,
+            description=describe_action(o.action_type, o.what, o.goes_to),
+            opportunity_id=o.opportunity_id,
+            step=o.step_code,
+            action_type=o.action_type,
+            what=o.what,
+            goes_to=o.goes_to,
+            status=o.status,
+            attempts=o.attempts,
+            error=o.error,
+            created_at=o.created_at,
+            sent_at=o.sent_at,
+        )
+        for o in await repo.outbox_list(case_uid)
+    ]
+
+
+def describe_prerequisite(action: dict[str, object]) -> str:
+    """One prerequisite action of an event type, in words (only what the configuration names)."""
+    kind = str(action["action_type"])
+    params = action["params"]
+    assert isinstance(params, dict)
+    name = kind.replace("_", " ")
+    if kind == "record_decision":
+        outcome = params.get("outcome") or f"({params.get('outcome_from', 'status')})"
+        return f"{name}: {params.get('kind')} = {outcome}"
+    if kind in ("record_values", "record_identifier"):
+        keys = params.get("fields") or params.get("types")
+        detail = ", ".join(keys) if keys else "any"
+        extra = f" as {params['status']}" if params.get("status") else ""
+        return f"{name}: {detail}{extra}"
+    return name
+
+
 async def list_inbox(repo: ViewRepository, case_uid: uuid.UUID | None) -> list[InboxItem]:
+    # what each event type does when it arrives is configuration (config.event_prerequisite_action)
+    by_type = {
+        e.event_type: [describe_prerequisite(a) for a in e.actions]
+        for e in await repo.event_catalog()
+    }
     return [
         InboxItem(
             inbox_uid=i.uid,
@@ -251,6 +314,7 @@ async def list_inbox(repo: ViewRepository, case_uid: uuid.UUID | None) -> list[I
             received_at=i.received_at,
             opportunity_id=i.opportunity_id,
             description=i.description,
+            actions=by_type.get(i.event_type, []),
         )
         for i in await repo.inbox(case_uid)
     ]

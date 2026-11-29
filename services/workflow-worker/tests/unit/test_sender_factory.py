@@ -67,5 +67,10 @@ def test_a_payload_that_does_not_fit_names_the_fields_and_never_the_values() -> 
 
 def test_the_default_factory_has_the_senders_that_are_written() -> None:
     assert default_factory().types == frozenset(
-        {ActionType.CREATE_TASK, ActionType.CALL_ADAPTER, ActionType.INVITE_USER}
+        {
+            ActionType.CREATE_TASK,
+            ActionType.CALL_ADAPTER,
+            ActionType.INVITE_USER,
+            ActionType.SEND_NOTICE,
+        }
     )

@@ -351,7 +351,7 @@ off, giving up), so a sender only sends.
 | --- | --- | --- |
 | `create_task` | `CreateTaskSender`: makes the task in the queue, links the step instance (`task_ref`), and the row is marked `done` **in the same transaction**, so there is never a task with a pending row, or a done row without its task | written |
 | `call_adapter` | `CallAdapterSender`: asks the outside system through the adapter factory (see "The adapters"), and raises the answer as an event | written; the operations are the S02 lookups, simulated |
-| `send_notice` | sends the notice | not written |
+| `send_notice` | `SendNoticeSender`: meant to render the template and send it to the audience | **mock** (`TODO(notice)`): sends nothing, answers `NOTICE_SENT`, the row is marked `done` |
 | `invite_user` | `InviteUserSender`: meant to ask the invitation service to invite the primary contact | **mock** (`TODO(invitation)`): sends nothing, answers `INVITATION_SENT`, the row is marked `done` |
 
 A row whose type has no sender is **not claimed at all**: it stays `pending`, uses no attempt, and is found when its
@@ -368,7 +368,7 @@ queue that does not exist), the row is `dead_letter` and an **`executor.call.fai
 Logged (ADR-0005): `action_sent`, `action_send_failed` (with the outcome), `outbox_scanned`; ids, counts and the
 exception type only.
 
-**Not yet:** the `send_notice` sender, `flag_change`, and a `failed` event that does more than
+**Not yet:** a real `send_notice` (it is a mock), `flag_change`, and a `failed` event that does more than
 tell the controller (it just records it).
 
 ## Tenant identifiers (the HIN)

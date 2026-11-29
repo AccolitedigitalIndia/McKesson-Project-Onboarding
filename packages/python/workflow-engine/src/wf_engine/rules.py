@@ -19,7 +19,20 @@ class RuleEvaluator(Protocol):
 
 
 class NoRules:
-    """The stand-in for the rule engine: no rule is satisfied."""
+    """The stand-in for the rule engine: no rule is satisfied.
+
+    TODO(rules-engine): INTEGRATE THE RULES ENGINE. This is a stub: it reads no rule and calls
+    nothing, it just answers False. About 52 facts (32 distinct rules, for example
+    credit_requirements, intake_requirements, queue_priority, sla_due_date) are always false
+    because of it, so every step that waits on one of them never starts. To integrate: write a
+    ``RuleEvaluator`` that loads the rule version pinned in the snapshot (markdown, numbered rules,
+    examples), evaluates it against ``state`` (the onboarding's values, identifiers, decisions and
+    documents), and returns the real answer. Then pass it in place of ``NoRules`` where the
+    controller is called (``app/runtime/evaluation.py``) and where the test screen derives the
+    steps (``app/testui/service.py``). Also decide whether to record which rules were asked and
+    what they answered in ``runtime.evaluation_log`` (it keeps only the final facts today).
+    """
 
     def satisfied(self, rule_key: str, state: OnboardingState) -> bool:
+        # TODO(rules-engine): replace this stub with a call to the rules engine.
         return False

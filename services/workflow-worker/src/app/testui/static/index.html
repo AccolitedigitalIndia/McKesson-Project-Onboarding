@@ -13,7 +13,7 @@
   header h1 { font-size:16px; margin:0; }
   header label { font-size:12px; opacity:.9; }
   header input { width:220px; padding:4px 6px; border-radius:4px; border:0; }
-  .warn { background:#fff3cd; color:#664d03; padding:6px 18px; font-size:12px; }
+  .devwarn { background:#fff; color:#c00000; font-weight:600; font-size:12px; padding:4px 10px; border-radius:4px; }
   nav { display:flex; gap:2px; padding:10px 18px 0; border-bottom:1px solid var(--line); background:#fff; }
   nav button { border:1px solid var(--line); border-bottom:0; background:#eef1f5; padding:7px 14px; border-radius:6px 6px 0 0; cursor:pointer; }
   nav button.on { background:var(--bg); font-weight:600; position:relative; top:1px; }
@@ -51,12 +51,13 @@
 <header>
   <h1>Workflow worker - test screen</h1>
   <label>Service token <input id="token" type="password" autocomplete="off" placeholder="X-Service-Token"></label>
+  <span class="devwarn">For development and testing only. It sends real events to this worker.</span>
 </header>
-<div class="warn">For development and testing only. It sends real events to this worker.</div>
 <nav id="tabs">
   <button data-tab="wf" class="on">Workflows</button>
   <button data-tab="start">Start an onboarding</button>
   <button data-tab="inbox">Inbox</button>
+  <button data-tab="outbox">Outbox</button>
 </nav>
 <main>
   <section id="wf" class="on">
@@ -93,6 +94,9 @@
   <section id="inbox"><div class="row"><button class="plain" id="reloadInbox">Refresh</button>
     <label><input type="checkbox" id="onlyThis" checked> only the selected workflow</label></div>
     <div id="inboxBody"></div></section>
+  <section id="outbox"><div class="row"><button class="plain" id="reloadOutbox">Refresh</button>
+    <label><input type="checkbox" id="onlyThisOut" checked> only the selected workflow</label></div>
+    <div id="outboxBody"></div></section>
 </main>
 <script>
 "use strict";
@@ -131,6 +135,7 @@ function showTab(name) {
   document.querySelector('#tabs button[data-tab="' + name + '"]').classList.add("on");
   $(name).classList.add("on");
   if (name === "inbox") loadInbox();
+  if (name === "outbox") loadOutbox();
 }
 for (const b of document.querySelectorAll("#tabs button")) b.addEventListener("click", () => showTab(b.dataset.tab));
 
@@ -185,8 +190,8 @@ function actionsCard(d) {
     } } }, "Retry");
     return el("span", {}, btn, out);
   };
-  card.append(table(["Step", "Type", "Action", "Goes to", "Status", "Queued", ""], d.actions_queued.map((a) => [
-    a.step || "", a.action_type, el("b", {}, a.what || ""), a.goes_to || "",
+  card.append(table(["Step", "Type", "Action", "Description", "Goes to", "Status", "Queued", ""], d.actions_queued.map((a) => [
+    a.step || "", a.action_type, el("b", {}, a.what || ""), a.description || "", a.goes_to || "",
     a.status + (a.status === "dead_letter" && a.error ? " (" + a.error + ")" : ""), when(a.created_at), retry(a)])));
   return card;
 }
@@ -420,11 +425,33 @@ async function loadInbox() {
   const id = $("onlyThis").checked ? $("pick").value : "";
   try {
     const { body } = await call("/test-ui/api/inbox" + (id ? "?onboarding_id=" + id : ""));
-    $("inboxBody").replaceChildren(table(["Received", "Event", "Description", "Status", "Attempts", "Onboarding", "Error"],
-      body.map((i) => [new Date(i.received_at).toLocaleString(), i.event_type, i.description || "", i.status, i.attempts, i.opportunity_id || "", i.last_error || ""])));
+    $("inboxBody").replaceChildren(table(["Received", "Event", "Action", "Status", "Attempts", "Onboarding", "Error"],
+      body.map((i) => [new Date(i.received_at).toLocaleString(), i.event_type, i.actions.length ? el("div", {}, ...i.actions.map((x) => el("div", {}, x))) : el("span", { class: "mute" }, "none (recorded only)"), i.status, i.attempts, i.opportunity_id || "", i.last_error || ""])));
   } catch (e) { $("inboxBody").replaceChildren(el("div", { class: "bad" }, e.message)); }
 }
 $("reloadInbox").addEventListener("click", loadInbox);
+
+// ---- outbox
+async function loadOutbox() {
+  const id = $("onlyThisOut").checked ? $("pick").value : "";
+  try {
+    const { body } = await call("/test-ui/api/outbox" + (id ? "?onboarding_id=" + id : ""));
+    const retry = (a) => {
+      if (a.status !== "dead_letter") return "";
+      const out = el("span", { class: "mute" });
+      const btn = el("button", { class: "plain", on: { click: async () => {
+        btn.disabled = true;
+        try { await call("/outbox/" + a.action_id + "/retry", { method: "POST" }); out.textContent = " queued again"; setTimeout(loadOutbox, 1500); }
+        catch (e) { out.textContent = " HTTP " + e.status + " " + e.message; btn.disabled = false; }
+      } } }, "Retry");
+      return el("span", {}, btn, out);
+    };
+    $("outboxBody").replaceChildren(table(["Queued", "Onboarding", "Step", "Type", "Action", "Goes to", "Status", "Attempts", "Error", "Sent", ""],
+      body.map((a) => [new Date(a.created_at).toLocaleString(), a.opportunity_id, a.step || "", a.action_type, el("b", {}, a.what || ""),
+        a.goes_to || "", a.status, a.attempts, a.error || "", a.sent_at ? new Date(a.sent_at).toLocaleString() : "", retry(a)])));
+  } catch (e) { $("outboxBody").replaceChildren(el("div", { class: "bad" }, e.message)); }
+}
+$("reloadOutbox").addEventListener("click", loadOutbox);
 
 loadList();
 loadStartOptions();
