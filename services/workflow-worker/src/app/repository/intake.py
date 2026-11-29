@@ -30,6 +30,7 @@ class Definition:
     event_type: str
     source_system: str
     statuses: list[str] | None
+    description: str | None = None
 
 
 @dataclass(frozen=True)
@@ -109,7 +110,7 @@ class IntakeRepository:
         row = (
             await self.session.execute(
                 text(
-                    "SELECT uid, event_type, source_system, statuses "
+                    "SELECT uid, event_type, source_system, statuses, description "
                     "FROM config.event_definition WHERE event_type = :t"
                 ),
                 {"t": event_type},
@@ -117,7 +118,7 @@ class IntakeRepository:
         ).first()
         if row is None:
             return None
-        return Definition(row[0], row[1], row[2], list(row[3]) if row[3] else None)
+        return Definition(row[0], row[1], row[2], list(row[3]) if row[3] else None, row[4])
 
     async def prerequisite_actions(self, definition_uid: uuid.UUID) -> list[ConfiguredAction]:
         """What to do before passing this event on, in order. Only enabled, approved rows count:
@@ -183,6 +184,7 @@ class IntakeRepository:
         external_system: str,
         external_id: str,
         envelope: dict[str, Any],
+        description: str | None = None,
     ) -> uuid.UUID | None:
         """Add the event, or None if this dedupe key was already accepted."""
         return (
@@ -190,8 +192,9 @@ class IntakeRepository:
                 text(
                     "INSERT INTO runtime.event_inbox (created_by, updated_by, dedupe_key, "
                     "event_type, event_definition_uid, source, external_system, external_id, "
-                    "status, payload) VALUES (:sys, :sys, :dk, :et, :def, :src, :xs, :xi, "
-                    "'new', CAST(:p AS jsonb)) ON CONFLICT (dedupe_key) DO NOTHING RETURNING uid"
+                    "status, payload, description) VALUES (:sys, :sys, :dk, :et, :def, :src, "
+                    ":xs, :xi, 'new', CAST(:p AS jsonb), :desc) "
+                    "ON CONFLICT (dedupe_key) DO NOTHING RETURNING uid"
                 ),
                 {
                     "sys": SYSTEM,
@@ -202,6 +205,7 @@ class IntakeRepository:
                     "xs": external_system,
                     "xi": external_id,
                     "p": json.dumps(envelope, default=str),
+                    "desc": description or definition.description,
                 },
             )
         ).scalar_one_or_none()

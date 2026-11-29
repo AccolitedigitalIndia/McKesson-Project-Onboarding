@@ -39,6 +39,18 @@ from app.schemas import EventIn, Subject
 log = get_logger(__name__)
 
 
+_SYSTEMS = {"lexisnexis": "LexisNexis", "hibcc": "HIBCC", "npi": "NPI registry"}
+_OUTCOMES = {"found": "found", "not_found": "not found", "error": "failed"}
+
+
+def _answer_text(operation_key: str, outcome: str) -> str:
+    """What the inbox says about an answer: which system, which call, and what it said
+    (``HIBCC lookup answered: not found``). The event type is the same for every lookup."""
+    system, _, operation = operation_key.partition(".")
+    name = _SYSTEMS.get(system, system)
+    return f"{name} {operation.replace('_', ' ')} answered: {_OUTCOMES.get(outcome, outcome)}"
+
+
 class CallAdapterPayload(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
@@ -89,6 +101,7 @@ class CallAdapterSender(ActionSender):
                 ),
                 ctx.services.event_actions,
                 commit=False,
+                description=_answer_text(operation.key, result.outcome),
             )
         except ApiError as exc:
             # the answer is refused (a status the event does not take, a field it may not write):

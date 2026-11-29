@@ -66,7 +66,12 @@ def _envelope(event: EventIn) -> dict[str, Any]:
 
 
 async def accept_event(
-    repo: IntakeRepository, event: EventIn, factory: ActionFactory, *, commit: bool = True
+    repo: IntakeRepository,
+    event: EventIn,
+    factory: ActionFactory,
+    *,
+    commit: bool = True,
+    description: str | None = None,
 ) -> Accepted:
     began = time.monotonic()
     definition = await repo.definition(event.event_type)
@@ -80,7 +85,12 @@ async def accept_event(
         raise
 
     inbox_uid = await repo.insert_inbox(
-        definition, event.dedupe_key, event.subject.system, event.subject.ident, _envelope(event)
+        definition,
+        event.dedupe_key,
+        event.subject.system,
+        event.subject.ident,
+        _envelope(event),
+        description,
     )
     if inbox_uid is None:
         existing, known_case, known_tenant = await repo.existing_inbox(event.dedupe_key)

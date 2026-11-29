@@ -175,8 +175,19 @@ function stepsCard(d) {
 function actionsCard(d) {
   const card = el("div", { class: "card" }, el("h2", {}, "Actions queued"));
   if (!d.actions_queued.length) { card.append(el("div", { class: "mute" }, "No action has been queued.")); return card; }
-  card.append(table(["Step", "Type", "Action", "Goes to", "Status", "Queued"], d.actions_queued.map((a) => [
-    a.step || "", a.action_type, el("b", {}, a.what || ""), a.goes_to || "", a.status, when(a.created_at)])));
+  const retry = (a) => {
+    if (a.status !== "dead_letter") return "";
+    const out = el("span", { class: "mute" });
+    const btn = el("button", { class: "plain", on: { click: async () => {
+      btn.disabled = true;
+      try { await call("/outbox/" + a.action_id + "/retry", { method: "POST" }); out.textContent = " queued again"; setTimeout(loadDetail, 1500); }
+      catch (e) { out.textContent = " HTTP " + e.status + " " + e.message; btn.disabled = false; }
+    } } }, "Retry");
+    return el("span", {}, btn, out);
+  };
+  card.append(table(["Step", "Type", "Action", "Goes to", "Status", "Queued", ""], d.actions_queued.map((a) => [
+    a.step || "", a.action_type, el("b", {}, a.what || ""), a.goes_to || "",
+    a.status + (a.status === "dead_letter" && a.error ? " (" + a.error + ")" : ""), when(a.created_at), retry(a)])));
   return card;
 }
 async function tasksCard(d) {
@@ -186,19 +197,23 @@ async function tasksCard(d) {
   if (!tasks.length) { card.append(el("div", { class: "mute" }, "No open task.")); return card; }
   for (const k of tasks) {
     const out = el("div", { class: "result", hidden: true });
+    // identifiers the completion event records (the HIN HIBCC issued): typed in by the person
+    const asked = (k.asks_identifiers || []).map((t) => [t, el("input", { type: "text", placeholder: t.toUpperCase() + " number", style: "width:180px" })]);
     const btn = el("button", { class: "go", on: { click: async () => {
+      const ids = {};
+      for (const [t, box] of asked) { if (!box.value.trim()) { out.hidden = false; out.textContent = "Enter the " + t.toUpperCase() + " first."; return; } ids[t] = box.value.trim(); }
       btn.disabled = true; out.hidden = false;
       try {
-        const r = await call("/tasks/" + k.task_id + "/approve", { method: "POST", body: JSON.stringify({ actor: "test-ui" }) });
-        out.textContent = "Approved." + (r.body.event ? " Event " + k.completion_event_type + " (" + r.body.event.status + ")" : "");
+        const r = await call("/tasks/" + k.task_id + "/approve", { method: "POST", body: JSON.stringify({ actor: "test-ui", identifiers: ids }) });
+        out.textContent = "Approved." + (r.body.event ? " Event " + k.completion_event_type + " " + r.body.event.status : "");
         setTimeout(loadDetail, 600);
       } catch (e) { out.textContent = "HTTP " + e.status + " " + e.message; btn.disabled = false; }
     } } }, "Approve");
     card.append(el("div", { class: "fire" },
       el("div", {}, el("b", {}, k.title), el("span", { class: "tag" }, "queue: " + k.queue), k.step ? el("span", { class: "tag" }, k.step) : "",
         el("div", { class: "mute" }, Object.entries(k.context).map(([a, b]) => a + ": " + (typeof b === "object" ? JSON.stringify(b) : b)).join(" | ")),
-        el("div", { class: "mute" }, k.completion_event_type ? "Approving raises " + k.completion_event_type + " (approved)" : "Approving raises no event")),
-      btn, out));
+        el("div", { class: "mute" }, k.completion_event_type ? "Approving raises " + k.completion_event_type : "Approving raises no event")),
+      el("div", {}, ...asked.map(([, box]) => box), btn, out)));
   }
   return card;
 }
@@ -405,8 +420,8 @@ async function loadInbox() {
   const id = $("onlyThis").checked ? $("pick").value : "";
   try {
     const { body } = await call("/test-ui/api/inbox" + (id ? "?onboarding_id=" + id : ""));
-    $("inboxBody").replaceChildren(table(["Received", "Event", "Status", "Attempts", "Onboarding", "Error"],
-      body.map((i) => [new Date(i.received_at).toLocaleString(), i.event_type, i.status, i.attempts, i.opportunity_id || "", i.last_error || ""])));
+    $("inboxBody").replaceChildren(table(["Received", "Event", "Description", "Status", "Attempts", "Onboarding", "Error"],
+      body.map((i) => [new Date(i.received_at).toLocaleString(), i.event_type, i.description || "", i.status, i.attempts, i.opportunity_id || "", i.last_error || ""])));
   } catch (e) { $("inboxBody").replaceChildren(el("div", { class: "bad" }, e.message)); }
 }
 $("reloadInbox").addEventListener("click", loadInbox);

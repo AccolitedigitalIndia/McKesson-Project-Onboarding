@@ -75,7 +75,9 @@ VALUES
   ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'command_center.change_request.decided', 'command_center', NULL, '$.onboarding_id', '$.decision', ARRAY['accepted', 'rejected']::text[],
    'E31 Staff accept or reject a change request. A person decides a change request that was raised for a frozen or committed value.'),
   ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'command_center.contact.decided', 'command_center', NULL, '$.onboarding_id', '$.decision.outcome', ARRAY['approved', 'rejected']::text[],
-   'Sales Ops approved or rejected the primary contact of an onboarding (S21 Contact approval).')
+   'Sales Ops approved or rejected the primary contact of an onboarding (S21 Contact approval).'),
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'executor.replay.succeeded', 'executor', NULL, '$.onboarding_id', NULL, NULL::text[],
+   'A dead-lettered action was replayed and succeeded. The counterpart of executor.call.failed (E16).')
 ON CONFLICT (event_type) DO UPDATE SET
   source_system = EXCLUDED.source_system,
   topic = EXCLUDED.topic,

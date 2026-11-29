@@ -352,6 +352,7 @@ off, giving up), so a sender only sends.
 | `create_task` | `CreateTaskSender`: makes the task in the queue, links the step instance (`task_ref`), and the row is marked `done` **in the same transaction**, so there is never a task with a pending row, or a done row without its task | written |
 | `call_adapter` | `CallAdapterSender`: asks the outside system through the adapter factory (see "The adapters"), and raises the answer as an event | written; the operations are the S02 lookups, simulated |
 | `send_notice` | sends the notice | not written |
+| `invite_user` | `InviteUserSender`: meant to ask the invitation service to invite the primary contact | **mock** (`TODO(invitation)`): sends nothing, answers `INVITATION_SENT`, the row is marked `done` |
 
 A row whose type has no sender is **not claimed at all**: it stays `pending`, uses no attempt, and is found when its
 sender is registered. A `call_adapter` row is claimed only if its **operation** has an adapter (Okta, DocuSign and

@@ -18,6 +18,7 @@ action type               params                                       payload
                                                                        ``on_complete``
 ``send_notice``           ``variables``: name -> source                ``template``, ``audience``,
                                                                        ``variables``
+``invite_user``           (none)                                       ``what``, ``goes_to``
 ========================  ===========================================  ==========================
 
 Any action may also have ``only_if``: a condition over facts. The action is planned only if it is
@@ -51,6 +52,7 @@ _ALLOWED = {
     "call_adapter": {"inputs", "only_if"},
     "create_task": {"title", "context", "on_complete", "only_if"},
     "send_notice": {"variables", "only_if"},
+    "invite_user": {"only_if"},
 }
 
 
@@ -90,7 +92,7 @@ def params_problems(action: Action, field_keys: set[str]) -> list[str]:
     title = action.params.get("title")
     if title is not None and (not isinstance(title, str) or not title.strip()):
         problems.append("title must be text")
-    key = _MAPPING_KEY[action.action_type]
+    key = _MAPPING_KEY.get(action.action_type, "inputs")
     mapping = action.params.get(key, {})
     if not isinstance(mapping, dict):
         return [*problems, f"{key} must map a name to a source"]
@@ -191,6 +193,11 @@ def plan_actions(step: Step, ctx: EvalContext, run_no: int, fires_when: str) -> 
             }
             if action.params.get("on_complete"):
                 payload["on_complete"] = action.params["on_complete"]
+        elif action.action_type == "invite_user":
+            # the person is the onboarding's primary contact: the sender finds them, so the
+            # payload holds no email
+            target = "primary_contact"
+            payload = {"what": "Invite the primary contact", "goes_to": "primary contact"}
         else:  # send_notice
             target = str(action.template)
             payload = {

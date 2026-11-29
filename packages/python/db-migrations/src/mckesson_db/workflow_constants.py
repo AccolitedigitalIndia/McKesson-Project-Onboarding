@@ -150,6 +150,7 @@ class ActionType(StrEnum):
     CREATE_TASK = "create_task"
     CALL_ADAPTER = "call_adapter"
     SEND_NOTICE = "send_notice"
+    INVITE_USER = "invite_user"
     FLAG_CHANGE = "flag_change"
 
 

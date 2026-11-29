@@ -46,6 +46,7 @@ class TaskOut(BaseModel):
     priority: int
     due_at: datetime | None
     completion_event_type: str | None
+    asks_identifiers: list[str] = Field(default_factory=list)  # identifier types to type in
     outcome: str | None
     completed_by: str | None
     completed_at: datetime | None
@@ -57,6 +58,8 @@ class ApproveIn(BaseModel):
 
     actor: str = Field(min_length=1, max_length=200)  # who approves, as the source names them
     note: str | None = Field(default=None, min_length=1, max_length=1000)
+    # what the completion event carries, when it records identifiers (the HIN HIBCC issued)
+    identifiers: dict[str, str] = Field(default_factory=dict)
 
 
 class Approved(BaseModel):
@@ -64,8 +67,24 @@ class Approved(BaseModel):
     event: EventAccepted | None  # the completion event, if the task names one
 
 
-def _out(t: TaskRow) -> TaskOut:
+async def _asks(session: AsyncSession, event_type: str | None) -> list[str]:
+    """The identifier types the task's completion event records, for the person to type in."""
+    if not event_type:
+        return []
+    repo = IntakeRepository(session)
+    definition = await repo.definition(event_type)
+    if definition is None:
+        return []
+    asks: list[str] = []
+    for action in await repo.prerequisite_actions(definition.uid):
+        if action.action_type == "record_identifier":
+            asks += [str(t) for t in action.params.get("types") or []]
+    return asks
+
+
+def _out(t: TaskRow, asks: list[str] | None = None) -> TaskOut:
     return TaskOut(
+        asks_identifiers=asks or [],
         task_id=t.uid,
         onboarding_id=t.onboarding_case_uid,
         opportunity_id=t.opportunity_id,
@@ -91,7 +110,10 @@ async def list_tasks(
     status: Annotated[str | None, Query(pattern="^(open|in_progress|done|cancelled)$")] = "open",
 ) -> list[TaskOut]:
     """Tasks, highest priority first. ``status`` is ``open`` (open or in progress) by default."""
-    return [_out(t) for t in await TaskRepository(session).find(onboarding_id, status)]
+    return [
+        _out(t, await _asks(session, t.completion_event_type))
+        for t in await TaskRepository(session).find(onboarding_id, status)
+    ]
 
 
 @router.post("/tasks/{task_id}/approve", response_model=Approved)
@@ -112,14 +134,18 @@ async def approve_task(
     event: EventAccepted | None = None
     if task.completion_event_type:
         factory: ActionFactory = request.app.state.action_factory
+        definition = await IntakeRepository(session).definition(task.completion_event_type)
+        # a status only for an event type that takes one (the launch event takes none)
+        takes_status = bool(definition and definition.statuses)
         accepted = await accept_event(
             IntakeRepository(session),
             EventIn(
                 event_type=task.completion_event_type,
                 dedupe_key=f"task:{task_id}:{OUTCOME_APPROVED}",
                 subject=Subject(onboarding_id=task.onboarding_case_uid),
-                status=OUTCOME_APPROVED,
+                status=OUTCOME_APPROVED if takes_status else None,
                 actor=body.actor,
+                identifiers=body.identifiers,
             ),
             factory,
         )
@@ -142,4 +168,4 @@ async def approve_task(
     )
     done = await repo.get(task_id)
     assert done is not None
-    return Approved(task=_out(done), event=event)
+    return Approved(task=_out(done, await _asks(session, done.completion_event_type)), event=event)

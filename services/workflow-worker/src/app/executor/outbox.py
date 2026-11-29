@@ -23,7 +23,9 @@ transaction, so a sender that makes one must be safe to repeat (the idempotency 
 counts the attempt (``retry_count``, ``last_error`` = the exception type, never its message) and
 sets ``next_attempt_at`` with an exponential backoff. After ``outbox_max_attempts`` attempts, or at
 once for a ``PermanentFailure``, the row is ``dead_letter`` and an ``executor.call.failed`` event is
-put in the inbox so the controller sees it. Both numbers are in ``config.config_parameter``
+put in the inbox so the controller sees it. If the row is later replayed
+(``POST /outbox/{id}/retry``) and succeeds, an **``executor.replay.succeeded``** event is put in
+the inbox, in the transaction that marks it done. Both numbers are in ``config.config_parameter``
 (``outbox_max_attempts``, ``outbox_retry_base_seconds``), read when a row fails.
 
 A row whose kind has no sender registered is not claimed at all (see ``factory.py``), and a
@@ -64,6 +66,7 @@ DEFAULT_RETRY_BASE_SECONDS = 30
 MAX_BACKOFF_SECONDS = 3600
 DEFAULT_CLAIM_TIMEOUT_SECONDS = 300
 FAILED_EVENT_TYPE = "executor.call.failed"
+REPLAY_SUCCEEDED_EVENT_TYPE = "executor.replay.succeeded"
 
 
 def worker_name() -> str:
@@ -176,40 +179,99 @@ async def _record_failure(
         return "dead_letter" if dead else "failed"
 
 
+_ACTION_NAMES = {
+    "invite_user": "User invitation",
+    "create_task": "Task",
+    "call_adapter": "Outside call",
+    "send_notice": "Notice",
+}
+
+
+def _action_name(item: OutboxItem) -> str:
+    """What the action is, in words, for the inbox: ``User invitation``, ``Task 'Launch the
+    onboarding'``, ``Outside call hibcc.lookup``. The payload parts used here name the action and
+    hold no personal data (a task's context and an adapter's inputs, which do, are not read)."""
+    name = _ACTION_NAMES.get(item.action_type, item.action_type)
+    detail = item.payload.get("operation") or item.payload.get("template")
+    if item.action_type == "create_task" and item.payload.get("title"):
+        detail = f"'{item.payload['title']}'"
+    return f"{name} {detail}" if detail else name
+
+
 async def _tell_the_controller(session: AsyncSession, item: OutboxItem, error_type: str) -> None:
     """An ``executor.call.failed`` event in the inbox, so the controller sees a dead letter."""
+    attempts = item.retry_count + 1
+    await _raise_event(
+        session,
+        item,
+        FAILED_EVENT_TYPE,
+        f"executor:{item.uid}:dead_letter",
+        f"{_action_name(item)} failed after {attempts} attempt{'s' if attempts != 1 else ''}"
+        f" ({error_type}); it can be replayed",
+        {"error_type": error_type, "attempts": str(attempts)},
+    )
+
+
+async def _tell_replay_succeeded(session: AsyncSession, item: OutboxItem) -> None:
+    """An ``executor.replay.succeeded`` event, if this row had been dead-lettered before: it is a
+    replay that worked. A row that failed and then succeeded on a retry never reached dead letter,
+    raised no failure event, and so raises no success event."""
+    was_dead = (
+        await session.execute(
+            text("SELECT 1 FROM runtime.event_inbox WHERE dedupe_key = :k"),
+            {"k": f"executor:{item.uid}:dead_letter"},
+        )
+    ).first()
+    if was_dead is None:
+        return
+    await _raise_event(
+        session,
+        item,
+        REPLAY_SUCCEEDED_EVENT_TYPE,
+        f"executor:{item.uid}:replay_succeeded",
+        f"{_action_name(item)} was replayed and succeeded",
+        {"attempts": str(item.retry_count + 1)},
+    )
+
+
+async def _raise_event(
+    session: AsyncSession,
+    item: OutboxItem,
+    event_type: str,
+    dedupe_key: str,
+    description: str,
+    data: dict[str, str],
+) -> None:
+    """Put an executor event about this row in the inbox and signal the controller."""
     definition = (
         await session.execute(
             text("SELECT uid, source_system FROM config.event_definition WHERE event_type = :t"),
-            {"t": FAILED_EVENT_TYPE},
+            {"t": event_type},
         )
     ).first()
     envelope = {
         "subject": {"onboarding_id": str(item.onboarding_case_uid)},
-        "data": {
-            "outbox_action_uid": str(item.uid),
-            "action_type": item.action_type,
-            "error_type": error_type,
-        },
+        "data": {"outbox_action_uid": str(item.uid), "action_type": item.action_type, **data},
     }
     inbox = await session.execute(
         text(
             "INSERT INTO runtime.event_inbox (created_by, updated_by, tenant_uid, dedupe_key, "
             "event_type, event_definition_uid, source, external_system, external_id, "
-            "onboarding_case_uid, status, payload) VALUES (:sys, :sys, :t, :dk, :et, :def, :src, "
-            "'onboarding', :xi, :c, 'new', CAST(:p AS jsonb)) "
+            "onboarding_case_uid, status, payload, description) VALUES (:sys, :sys, :t, :dk, "
+            ":et, :def, :src, 'onboarding', :xi, :c, 'new', CAST(:p AS jsonb), :desc) "
             "ON CONFLICT (dedupe_key) DO NOTHING RETURNING uid"
         ),
         {
             "sys": SYSTEM,
             "t": item.tenant_uid,
-            "dk": f"executor:{item.uid}:dead_letter",
-            "et": FAILED_EVENT_TYPE,
+            "dk": dedupe_key,
+            "et": event_type,
             "def": definition[0] if definition else None,
             "src": definition[1] if definition else "executor",
             "xi": str(item.onboarding_case_uid),
             "c": item.onboarding_case_uid,
             "p": json.dumps(envelope),
+            "desc": description,
         },
     )
     inbox_uid = inbox.scalar_one_or_none()
@@ -230,6 +292,7 @@ async def execute_one(
             sender = factory.create(item.action_type, item.payload)
             await sender.send(SendContext(session, item, services))
             await _mark_done(session, item.uid)
+            await _tell_replay_succeeded(session, item)
             await session.commit()
         except Exception as exc:
             await session.rollback()

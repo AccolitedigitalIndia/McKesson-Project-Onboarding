@@ -57,6 +57,8 @@ class StepInstanceOut(BaseModel):
 class ActionQueuedOut(BaseModel):
     """An action the controller has queued for sending (a saved outbox row)."""
 
+    action_id: uuid.UUID
+    error: str | None = None
     step: str | None
     action_type: str
     what: str | None  # the task's title, the adapter operation, the notice template
@@ -165,3 +167,4 @@ class InboxItem(BaseModel):
     last_error: str | None
     received_at: datetime
     opportunity_id: str | None
+    description: str | None = None

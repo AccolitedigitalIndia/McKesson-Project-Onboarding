@@ -88,6 +88,9 @@ async def workflow_detail(repo: ViewRepository, case_uid: uuid.UUID) -> Workflow
         if step.state is StepState.IN_PROGRESS and saved and saved.status in STARTED:
             needs_by_step[step.code] = [n for b in step.blockers for n in b.needs]
     offers, unservable = expected.collect(needs_by_step, catalog, starters)
+    # An event this onboarding already received is not offered again.
+    fired = await repo.fired_events(case_uid)
+    offers = [o for o in offers if (o.event_type, o.status) not in fired]
 
     steps = [
         StepOut(
@@ -113,6 +116,8 @@ async def workflow_detail(repo: ViewRepository, case_uid: uuid.UUID) -> Workflow
     instances = [StepInstanceOut(**vars(i)) for i in await repo.step_instances(case_uid)]
     queued = [
         ActionQueuedOut(
+            action_id=o.uid,
+            error=o.error,
             step=o.step_code,
             action_type=o.action_type,
             what=o.what,
@@ -245,6 +250,7 @@ async def list_inbox(repo: ViewRepository, case_uid: uuid.UUID | None) -> list[I
             last_error=(i.last_error or "")[:300] or None,
             received_at=i.received_at,
             opportunity_id=i.opportunity_id,
+            description=i.description,
         )
         for i in await repo.inbox(case_uid)
     ]

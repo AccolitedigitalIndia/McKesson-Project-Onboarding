@@ -69,12 +69,14 @@ class StepInstanceRow:
 
 @dataclass(frozen=True)
 class OutboxRow:
+    uid: uuid.UUID
     step_code: str | None
     action_type: str
     what: str | None  # the task's title, the adapter operation, or the notice template
     goes_to: str | None  # the queue, the adapter, or the audience
     status: str
     created_at: datetime
+    error: str | None  # the exception type of the last failure
 
 
 @dataclass(frozen=True)
@@ -95,6 +97,7 @@ class InboxRow:
     received_at: datetime
     onboarding_case_uid: uuid.UUID | None
     opportunity_id: str | None
+    description: str | None
 
 
 @dataclass(frozen=True)
@@ -286,11 +289,12 @@ class ViewRepository:
         """
         rows = await self.session.execute(
             text(
-                "SELECT s.code, o.action_type, "
-                "coalesce(o.payload->>'title', o.payload->>'operation', o.payload->>'template'), "
+                "SELECT o.uid, s.code, o.action_type, "
+                "coalesce(o.payload->>'title', o.payload->>'operation', "
+                "o.payload->>'template', o.payload->>'what'), "
                 "coalesce(o.payload->>'queue', split_part(o.payload->>'operation', '.', 1), "
-                "o.payload->>'audience'), "
-                "o.status, o.created_at FROM runtime.outbox_action o "
+                "o.payload->>'audience', o.payload->>'goes_to'), "
+                "o.status, o.created_at, o.last_error FROM runtime.outbox_action o "
                 "LEFT JOIN runtime.workflow_step_instance i "
                 "ON i.uid = o.workflow_step_instance_uid "
                 "LEFT JOIN config.workflow_step s ON s.uid = i.workflow_step_uid "
@@ -305,13 +309,26 @@ class ViewRepository:
         rows = await self.session.execute(
             text(
                 "SELECT i.uid, i.event_type, i.status, i.attempts, i.last_error, i.received_at, "
-                "i.onboarding_case_uid, c.opportunity_id FROM runtime.event_inbox i "
+                "i.onboarding_case_uid, c.opportunity_id, COALESCE(i.description, d.description) "
+                "FROM runtime.event_inbox i "
                 "LEFT JOIN runtime.onboarding_case c ON c.uid = i.onboarding_case_uid "
+                "LEFT JOIN config.event_definition d ON d.uid = i.event_definition_uid "
                 f"{where}ORDER BY i.received_at DESC LIMIT :n"
             ),
             {"c": case_uid, "n": limit} if case_uid else {"n": limit},
         )
         return [InboxRow(*r) for r in rows]
+
+    async def fired_events(self, case_uid: uuid.UUID) -> set[tuple[str, str | None]]:
+        """(event type, status) of the events this onboarding has already received."""
+        rows = await self.session.execute(
+            text(
+                "SELECT DISTINCT event_type, payload->>'status' FROM runtime.event_inbox "
+                "WHERE onboarding_case_uid = :c AND status IN ('new', 'processed')"
+            ),
+            {"c": case_uid},
+        )
+        return {(r[0], r[1]) for r in rows}
 
     async def event_catalog(self) -> list[EventRow]:
         """Every event type, with the prerequisite actions that are configured for it."""
