@@ -12,7 +12,7 @@ from app.authz import (
     mark_public,
     permissions_are_enforced,
 )
-from app.db.engine import dispose_engine
+from app.db.engine import dispose_engine, get_sessionmaker
 from app.limiter import limiter
 from app.logging import configure_logging, get_logger
 from app.routes.auth import router as auth_router
@@ -30,7 +30,6 @@ from app.routes.okta_events import router as okta_events_router
 from app.routes.onboarding import router as onboarding_router
 from app.routes.requirements import router as requirements_router
 from app.routes.validation import router as validation_router
-from app.session_backend.select import build_session_backend, login_settings_provider
 from app.signin import install_signin
 from app.workflow.demo_seed import seed_if_enabled
 from auth_core.session_login import build_auth_router, init_session_login, install_session_login
@@ -42,12 +41,16 @@ from onboard_logging import (
     init_telemetry,
     register_access_denied_handler,
 )
+from session_login.select import build_session_backend, login_settings_provider
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from slowapi.middleware import SlowAPIMiddleware
 
 configure_logging()
 log = get_logger(__name__)
+
+# The issuer name this BFF puts in the service tokens it mints. Services check it.
+SERVICE_TOKEN_ISSUER = "bff-customer"
 
 
 # auth-core's session routes: each reads the session cookie itself.
@@ -159,7 +162,11 @@ def create_app() -> FastAPI:
         app,
         default_cookie_name="bff_customer_session",
         required=False,
-        backend=build_session_backend(login_settings_provider(app)),
+        backend=build_session_backend(
+            login_settings_provider(app),
+            issuer_name=SERVICE_TOKEN_ISSUER,
+            get_sessionmaker=get_sessionmaker,
+        ),
     )
 
     app.include_router(health_router)

@@ -22,20 +22,13 @@ from datetime import UTC, datetime
 from typing import Any
 
 import httpx
-from app.logging import get_logger
-from app.session_backend.user_lookup import (
-    UserIdentity,
-    find_login_user,
-    identity_for,
-    is_linked,
-    record_login,
-)
 from auth_core.oidc import AuthContext
 from auth_core.session_login import LoginRefused, TokenSet, revoke_token
 from auth_core.session_login.dpop import DPoPKey
 from auth_core.session_login.settings import Settings
 from fastapi import HTTPException
 from mckesson_db.constants import UserType
+from onboard_logging import get_logger
 from session_core.errors import (
     AuthConfigError,
     InvalidOktaToken,
@@ -58,6 +51,14 @@ from session_core.sessions import (
 )
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from session_login.user_lookup import (
+    UserIdentity,
+    find_login_user,
+    identity_for,
+    is_linked,
+    record_login,
+)
 
 log = get_logger(__name__)
 

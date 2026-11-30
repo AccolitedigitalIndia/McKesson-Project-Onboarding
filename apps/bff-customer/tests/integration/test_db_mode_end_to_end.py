@@ -3,7 +3,7 @@ BFF mints a service token -> the service's ServiceGuard -> routes.
 
 Real PostgreSQL, a fake Okta (authorization-code exchange with a signed ID token, refresh, revoke),
 the real `/auth/*` routes with `SessionCoreBackend`, and a small in-process FastAPI app that stands
-in for the guarded service. Skipped unless TEST_DATABASE_URL is set (see test_db_backend.py).
+in for the guarded service. Skipped unless TEST_DATABASE_URL is set (see db_fixtures.py).
 """
 
 from __future__ import annotations
@@ -37,7 +37,7 @@ from session_core.policy import SessionPolicy
 from session_core.tokens import ServiceTokenVerifier
 from sqlalchemy import text
 
-from tests.integration.test_db_backend import (  # noqa: F401  (fixtures used by this module)
+from tests.integration.db_fixtures import (  # noqa: F401  (fixtures used by this module)
     ISSUER,
     FakeOkta,
     _settings,

@@ -11,17 +11,16 @@ import os
 import uuid
 
 import pytest
-from app.db.engine import get_engine, get_sessionmaker
-from app.session_backend.user_lookup import (
+from session_core.sessions import UserRef
+from sqlalchemy import text
+
+from session_login.user_lookup import (
     UserIdentity,
     find_login_user,
     identity_for,
     record_login,
 )
-from session_core.sessions import UserRef
-from sqlalchemy import text
-
-from tests.integration.test_first_signin_activation import pg  # noqa: F401
+from tests.engine import get_engine, get_sessionmaker
 
 pytestmark = pytest.mark.skipif(
     not os.getenv("TEST_DATABASE_URL"), reason="TEST_DATABASE_URL not set"
@@ -91,7 +90,7 @@ async def _row(uid: str) -> tuple[str, bool]:
 
 
 async def test_an_external_user_is_found_by_their_okta_id_without_stamping_a_login(
-    pg: None,  # noqa: F811
+    pg: None,
 ) -> None:
     uid = await _user("a@clinic.test", okta_user_id="00u1")
     user = await _find("00u1", None)
@@ -100,7 +99,7 @@ async def test_an_external_user_is_found_by_their_okta_id_without_stamping_a_log
     assert (await _row(uid))[1] is False
 
 
-async def test_record_login_stamps_the_last_sign_in(pg: None) -> None:  # noqa: F811
+async def test_record_login_stamps_the_last_sign_in(pg: None) -> None:
     uid = await _user("a@clinic.test", okta_user_id="00u1")
     async with get_sessionmaker().begin() as db:
         await record_login(db, uuid.UUID(uid))
@@ -108,7 +107,7 @@ async def test_record_login_stamps_the_last_sign_in(pg: None) -> None:  # noqa: 
 
 
 async def test_an_invited_user_is_found_but_a_sign_in_never_activates_them(
-    pg: None,  # noqa: F811
+    pg: None,
 ) -> None:
     uid = await _user("a@clinic.test", status="invited", okta_user_id="00u1")
     user = await _find("00u1", "a@clinic.test")
@@ -117,20 +116,20 @@ async def test_an_invited_user_is_found_but_a_sign_in_never_activates_them(
 
 
 async def test_an_invited_user_is_not_matched_by_email_nor_given_an_okta_id(
-    pg: None,  # noqa: F811
+    pg: None,
 ) -> None:
     uid = await _user("a@clinic.test", status="invited")  # no Okta id recorded yet
     assert await _find("00u9", "a@clinic.test") is None
     assert await _okta_id(uid) is None
 
 
-async def test_a_disabled_user_is_returned_with_its_status(pg: None) -> None:  # noqa: F811
+async def test_a_disabled_user_is_returned_with_its_status(pg: None) -> None:
     await _user("a@clinic.test", status="disabled", okta_user_id="00u1")
     user = await _find("00u1", None)
     assert user is not None and user.status == "disabled"  # the caller refuses, not the lookup
 
 
-async def test_first_sign_in_by_email_records_the_okta_id(pg: None) -> None:  # noqa: F811
+async def test_first_sign_in_by_email_records_the_okta_id(pg: None) -> None:
     uid = await _user("Dr@Clinic.test")  # active, no Okta id yet
     user = await _find("00u9", "dr@clinic.test")  # case-insensitive
     assert user is not None and str(user.uid) == uid and user.status == "active"
@@ -140,7 +139,7 @@ async def test_first_sign_in_by_email_records_the_okta_id(pg: None) -> None:  # 
 
 
 async def test_a_staff_member_is_matched_by_their_email_and_nothing_is_recorded(
-    pg: None,  # noqa: F811
+    pg: None,
 ) -> None:
     uid = await _user("staff@mck.test", user_type="internal")
     user = await _find("00u7", "STAFF@mck.test")
@@ -151,7 +150,7 @@ async def test_a_staff_member_is_matched_by_their_email_and_nothing_is_recorded(
 
 
 async def test_a_customer_whose_okta_id_cannot_be_recorded_is_not_matched(
-    pg: None,  # noqa: F811
+    pg: None,
 ) -> None:
     uid = await _user("dr@clinic.test")
     async with get_engine().begin() as conn:  # no add-on row: there is nowhere to record the id
@@ -162,13 +161,13 @@ async def test_a_customer_whose_okta_id_cannot_be_recorded_is_not_matched(
     assert await _find("00u9", "dr@clinic.test") is None  # never a session for an unrecorded link
 
 
-async def test_unknown_identity_returns_none(pg: None) -> None:  # noqa: F811
+async def test_unknown_identity_returns_none(pg: None) -> None:
     assert await _find("00u404", "nobody@clinic.test") is None
     assert await _find("00u404", None) is None
 
 
 async def test_an_address_shared_by_a_customer_and_a_staff_member_is_never_guessed(
-    pg: None,  # noqa: F811
+    pg: None,
 ) -> None:
     # The schema forbids two external users with one address; an external and an internal one
     # can share it, and a sign-in must not pick between them.
@@ -180,14 +179,14 @@ async def test_an_address_shared_by_a_customer_and_a_staff_member_is_never_guess
 
 
 async def test_an_address_already_linked_to_another_okta_id_is_not_taken(
-    pg: None,  # noqa: F811
+    pg: None,
 ) -> None:
     uid = await _user("a@clinic.test", okta_user_id="00u1")
     assert await _find("00u2", "a@clinic.test") is None
     assert await _okta_id(uid) == "00u1"
 
 
-async def test_identity_for_returns_the_okta_id_email_and_name(pg: None) -> None:  # noqa: F811
+async def test_identity_for_returns_the_okta_id_email_and_name(pg: None) -> None:
     uid = await _user("a@clinic.test", okta_user_id="00u1")
     staff = await _user("staff@mck.test", user_type="internal")
     async with get_sessionmaker()() as session:

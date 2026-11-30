@@ -1,7 +1,7 @@
 """The permission matrix against a real PostgreSQL: roles in the database become permissions, and
 the route guard enforces them on every call (Epic E5, MPL-351).
 
-Skipped unless TEST_DATABASE_URL is set (see test_db_backend.py, whose database fixtures it reuses).
+Skipped unless TEST_DATABASE_URL is set (see db_fixtures.py, whose database fixtures it reuses).
 """
 
 from __future__ import annotations
@@ -18,7 +18,7 @@ from fastapi import Depends, FastAPI
 from mckesson_db.permission_matrix import ACTIONS, ROLES
 from sqlalchemy import text
 
-from tests.integration.test_db_backend import (  # noqa: F401  (fixtures used by this module)
+from tests.integration.db_fixtures import (  # noqa: F401  (fixtures used by this module)
     _user,
     db,
     migrated,

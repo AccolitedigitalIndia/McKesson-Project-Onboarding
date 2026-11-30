@@ -13,26 +13,23 @@ from collections.abc import Callable, Mapping
 from typing import Any
 
 import httpx
-from app.db.engine import get_sessionmaker
-from app.logging import get_logger
-from app.session_backend.db_backend import SessionCoreBackend
 from auth_core.session_login import SessionBackend
 from auth_core.session_login.settings import Settings
 from fastapi import HTTPException
+from onboard_logging import get_logger
 from session_core.okta import OktaSettings, OktaTokenReader
 from session_core.permissions import DbPermissionStore, DbTenantDirectory
 from session_core.policy import SessionPolicy
 from session_core.sessions import DbSessionStore, SessionService, TokenVault
 from session_core.tokens import KeySet, ServiceTokenIssuer
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from session_login.backend import SessionCoreBackend
 
 log = get_logger(__name__)
 
 SESSION_BACKEND_ENV = "SESSION_BACKEND"
 BACKENDS = ("memory", "db")
-
-# The issuer name this BFF puts in the service tokens it mints. Services check it.
-SERVICE_TOKEN_ISSUER = "bff-customer"
 
 _REQUIRED_FOR_DB = {
     "DATABASE_URL": "sessions are kept in the database",
@@ -117,8 +114,14 @@ def _default_client_factory() -> httpx.AsyncClient:
 def build_session_backend(
     settings_provider: Callable[[], Settings],
     client_factory: Callable[[], httpx.AsyncClient] | None = None,
+    *,
+    issuer_name: str,
+    get_sessionmaker: Callable[[], async_sessionmaker[AsyncSession]],
 ) -> SessionBackend | None:
-    """The backend for `install_session_login(..., backend=...)`; None keeps the in-memory one."""
+    """The backend for `install_session_login(..., backend=...)`; None keeps the in-memory one.
+
+    `issuer_name` is the name this BFF puts in the service tokens it mints (services check it);
+    `get_sessionmaker` is the BFF's own database session factory."""
     name = selected_backend()
     log.info("session_backend_selected", backend=name)
     if name == "memory":
@@ -130,7 +133,7 @@ def build_session_backend(
         os.environ["SERVICE_TOKEN_PRIVATE_KEY_PEM"].replace("\\n", "\n"),
         os.environ["SERVICE_TOKEN_KID"],
     )
-    issuer = ServiceTokenIssuer(keys, SERVICE_TOKEN_ISSUER, policy)
+    issuer = ServiceTokenIssuer(keys, issuer_name, policy)
     vault = TokenVault.from_env()
 
     def service(db: AsyncSession) -> SessionService:

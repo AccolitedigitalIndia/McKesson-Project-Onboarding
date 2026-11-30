@@ -226,7 +226,7 @@ class RouteAuthorization:
 def permissions_are_enforced() -> bool:
     """True when sessions live in the database (``SESSION_BACKEND=db``): only then is there a user
     row to read permissions for."""
-    from app.session_backend.select import selected_backend
+    from session_login.select import selected_backend
 
     return selected_backend() == "db"
 

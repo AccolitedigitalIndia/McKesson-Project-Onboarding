@@ -18,7 +18,7 @@ So the lookup is:
 A sign-in never activates anyone: an `invited` user is found by id, and `session-core` refuses them
 (`NotActive`) until sign-up completion (`/auth/signin/okta/complete`) activates them. The email is a
 lookup key only and is never logged. Plain SQL on the shared `onboard` schema, like
-`app.data.onboard_users`, so this service does not import the ORM models.
+the BFFs' own `onboard_users` data modules, so this does not import the ORM models.
 """
 
 from __future__ import annotations
@@ -26,7 +26,7 @@ from __future__ import annotations
 import uuid
 from dataclasses import dataclass
 
-from app.logging import get_logger
+from onboard_logging import get_logger
 from session_core.sessions import UserRef
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
