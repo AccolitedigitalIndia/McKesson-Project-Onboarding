@@ -26,6 +26,8 @@ The library holds the decisions; this service holds everything around them:
 
 The database belongs to `packages/python/db-migrations`. This service runs no migrations.
 
+**To start it on a machine** (install, migrate, seed, start, stop, reset), read [`START_RUNNER.md`](START_RUNNER.md): it is written so that Claude can follow it step by step.
+
 ## The event listener: `POST /events`
 
 One generic door for events, in **one defined input format**. The listener does not read source
