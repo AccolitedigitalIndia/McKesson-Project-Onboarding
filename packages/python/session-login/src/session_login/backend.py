@@ -91,7 +91,10 @@ class SessionCoreBackend:
         client_factory: Callable[[], httpx.AsyncClient],
         policy: SessionPolicy,
         warning_seconds: int | None = None,
+        only_user_type: str | None = None,
     ) -> None:
+        # Only this kind of user may sign in here (the staff BFF: `internal`); None: any.
+        self._only_user_type = only_user_type
         # None: whatever the sign-in settings say (tests); the app passes the derived value.
         self._warning_seconds = warning_seconds
         self._sessionmaker = sessionmaker
@@ -131,7 +134,12 @@ class SessionCoreBackend:
         issued_secret: str | None = None
         try:
             async with self._sessionmaker.begin() as db:
-                user = await find_login_user(db, okta_user_id=okta.idp_user_id, email=email)
+                user = await find_login_user(
+                    db,
+                    okta_user_id=okta.idp_user_id,
+                    email=email,
+                    only_user_type=self._only_user_type,
+                )
                 if user is None:
                     refusal = "no_user"
                 else:

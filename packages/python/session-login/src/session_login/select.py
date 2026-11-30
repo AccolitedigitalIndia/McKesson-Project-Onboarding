@@ -129,11 +129,13 @@ def build_session_backend(
     *,
     issuer_name: str,
     get_sessionmaker: Callable[[], async_sessionmaker[AsyncSession]],
+    only_user_type: str | None = None,
 ) -> SessionBackend | None:
     """The backend for `install_session_login(..., backend=...)`; None keeps the in-memory one.
 
     `issuer_name` is the name this BFF puts in the service tokens it mints (services check it);
-    `get_sessionmaker` is the BFF's own database session factory."""
+    `get_sessionmaker` is the BFF's own database session factory; `only_user_type` limits who may
+    sign in (the staff BFF passes `internal`: a customer matches no row there)."""
     name = selected_backend()
     log.info("session_backend_selected", backend=name)
     if name == "memory":
@@ -169,6 +171,7 @@ def build_session_backend(
         warning_seconds=effective_warning_seconds(
             os.environ, idle=int(policy.idle_timeout.total_seconds())
         ),
+        only_user_type=only_user_type,
     )
 
 

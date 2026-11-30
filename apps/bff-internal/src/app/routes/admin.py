@@ -21,8 +21,8 @@ from collections.abc import AsyncIterator
 from typing import Annotated
 
 import httpx
-from app.deps import StaffContext, require_permission
 from auth_core.session_login import require_same_origin
+from authz_core import Caller, get_caller, requires
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from onboard_logging import get_logger
 
@@ -57,7 +57,7 @@ async def get_user_service_client() -> AsyncIterator[httpx.AsyncClient]:
         yield client
 
 
-Admin = Annotated[StaffContext, Depends(require_permission(ADMIN_PERMISSION))]
+Admin = Annotated[Caller, Depends(get_caller)]
 Client = Annotated[httpx.AsyncClient, Depends(get_user_service_client)]
 
 
@@ -82,6 +82,7 @@ def _allowed(path: str) -> bool:
 
 
 @router.api_route("/{path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"])
+@requires(ADMIN_PERMISSION)
 async def forward(path: str, request: Request, admin: Admin, client: Client) -> Response:
     if not _allowed(path):
         raise HTTPException(status_code=404, detail="Not found")

@@ -1,74 +1,65 @@
 """A direct API call, with no web app involved, meets the same checks (Epic E5, MPL-351: AC5).
 
 Every route of the real app that is not public is called the way a script would call it: with no
-session, an unknown session cookie, an idle session and a session that has outlived its lifetime.
-A staff member who is signed in but holds no role, or the wrong one, is refused by the routes that
-need a role. The routes are read from the app, so a route added tomorrow is covered without
+session, an unknown session cookie, an idle session and a session that has outlived its lifetime
+(in-process sessions here; the same four on database sessions at the end). A staff member who is
+signed in but holds no role, or the wrong one, or has no row at all, is refused by the routes that
+need a permission. The routes are read from the app, so a route added tomorrow is covered without
 anyone remembering to write its test.
 """
 
 from __future__ import annotations
 
 import re
-import time
-from typing import Any
 
+import httpx
 import pytest
 from app.main import create_app
-from app.route_audit import AUTHENTICATED_ONLY_PATHS, PUBLIC_PATHS, _flatten
-from auth_core.session_login import InMemorySessionStore, Session
-from fastapi.routing import APIRoute
+from auth_core.session_login import InMemorySessionStore
+from authz_core import declaration_of
+from authz_core.audit import _entries
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from session_login.backend import SessionCoreBackend
+from sqlalchemy.ext.asyncio import AsyncEngine
+from structlog.testing import capture_logs
 
-from tests.test_staff_access import COOKIE, ORIGIN, settings
-
-
-@pytest.fixture(autouse=True)
-def _staff_config(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("STAFF_ACCESS_GROUPS", "OnBoard-Users")
-    monkeypatch.setenv("STAFF_ROLE_GROUPS", "OnBoard-Admins:admin,OnBoard-Specialists:specialist")
-    monkeypatch.delenv("SIGNIN_GATEWAY", raising=False)
+from tests.db_fixtures import (
+    EMAIL,
+    FakeOkta,
+    _exec,
+    _user,
+    client_for,
+    load_matrix,
+    sign_in_staff,
+)
+from tests.support import COOKIE, ORIGIN, memory_session, settings
 
 
 def _routes() -> list[tuple[str, str]]:
     app = create_app(settings=settings(), store=InMemorySessionStore())
     found: list[tuple[str, str]] = []
-    for route in _flatten(app.routes):
-        if not isinstance(route, APIRoute) or route.path in PUBLIC_PATHS:
+    for entry in _entries(app.routes):
+        if entry.api is None:
             continue
-        path = re.sub(r"\{[^}]+\}", "x", route.path)
-        found.extend((method, path) for method in sorted(route.methods))
+        declaration = declaration_of(entry.api.endpoint)
+        if declaration is None or declaration.kind == "public":
+            continue
+        path = re.sub(r"\{[^}]+\}", "x", entry.path)
+        found.extend((method, path) for method in sorted(entry.api.methods))
     return sorted(found)
 
 
 ROUTES = _routes()
 
 
-def _client(
-    *, groups: list[str] | None = None, age_seconds: float = 0, **overrides: Any
-) -> TestClient:
-    """A client with a session (when `groups` is given) that was created and last used
+def _client(*, email: str | None = None, age_seconds: float = 0) -> TestClient:
+    """A client with a (mock federation) session when `email` is given, created and last used
     `age_seconds` ago."""
     store = InMemorySessionStore()
-    client = TestClient(
-        create_app(settings=settings(**overrides), store=store), follow_redirects=False
-    )
-    if groups is not None:
-        then = time.time() - age_seconds
-        session_id = store.create(
-            Session(
-                sub="00u-staff",
-                email="staff@mckesson.example",
-                groups=groups,
-                access_token="at",
-                refresh_token=None,
-                access_expires_at=time.time() + 3600,
-                created_at=then,
-                last_seen_at=then,
-                name="Staff Person",
-            )
-        )
-        client.cookies.set(COOKIE, session_id)
+    client = TestClient(create_app(settings=settings(), store=store), follow_redirects=False)
+    if email is not None:
+        client.cookies.set(COOKIE, memory_session(store, email, age_seconds=age_seconds))
     return client
 
 
@@ -88,7 +79,7 @@ def test_a_script_with_no_origin_and_no_session_is_refused_and_never_succeeds(
     method: str, path: str
 ) -> None:
     """A browser always sends Origin; a script need not. Writes without one meet the same-origin
-    check (403) before the sign-in check (401): either way the call is refused."""
+    check (403) or the sign-in check (401): either way the call is refused."""
     status = _client().request(method, path).status_code
     assert status in (401, 403)
     if method in ("GET", "HEAD"):
@@ -105,53 +96,116 @@ def test_an_unknown_session_cookie_is_401(method: str, path: str) -> None:
 @pytest.mark.parametrize(("method", "path"), ROUTES)
 def test_an_idle_session_is_401(method: str, path: str) -> None:
     """Idle for longer than the idle timeout (1800 s in these settings)."""
-    client = _client(groups=["OnBoard-Users", "OnBoard-Admins"], age_seconds=3600)
+    client = _client(email=EMAIL, age_seconds=3600)
     assert client.request(method, path, headers=ORIGIN).status_code == 401
 
 
 @pytest.mark.parametrize(("method", "path"), ROUTES)
 def test_a_session_past_its_absolute_lifetime_is_401(method: str, path: str) -> None:
-    client = _client(groups=["OnBoard-Users", "OnBoard-Admins"], age_seconds=40_000)
+    client = _client(email=EMAIL, age_seconds=40_000)
     assert client.request(method, path, headers=ORIGIN).status_code == 401
 
 
-def test_a_session_inside_its_limits_is_not_refused_at_the_door() -> None:
-    """The same session, fresh, gets in (so the 401s above mean something)."""
-    client = _client(groups=["OnBoard-Users", "OnBoard-Admins"])
-    assert client.get("/api/access").status_code == 200
+def test_the_only_routes_that_need_no_permission_are_the_listed_ones() -> None:
+    app = create_app(settings=settings(), store=InMemorySessionStore())
+    kinds = {
+        (e.path, declaration_of(e.api.endpoint).kind)  # type: ignore[union-attr]
+        for e in _entries(app.routes)
+        if e.api is not None and e.path not in ("/health",) and not e.path.startswith("/auth/")
+    }
+    open_to_any_session = sorted(p for p, kind in kinds if kind == "authenticated")
+    assert open_to_any_session == ["/api/access", "/me/access"]
+    assert sum(kind in ("all", "any") for _, kind in kinds) >= 2
 
 
-# ── signed in, but the wrong person ───────────────────────────────────────────────────────────
+# ── signed in, but the wrong person (a database, and a pre-provisioned row) ──────────────────
 
-ROLE_ROUTES = [(m, p) for m, p in ROUTES if p not in AUTHENTICATED_ONLY_PATHS]
+
+async def test_a_session_inside_its_limits_is_not_refused_at_the_door(engine: AsyncEngine) -> None:
+    """The same session, fresh, for a person with a row and a role, gets in (so the 401s above
+    mean something)."""
+    await load_matrix(engine)
+    await _user(email=EMAIL, role="portal.admin")
+    store = InMemorySessionStore()
+    app = create_app(settings=settings(), store=store)
+    async with client_for(app, memory_session(store, EMAIL)) as client:
+        assert (await client.get("/api/access")).status_code == 200
 
 
 @pytest.mark.parametrize(
-    ("groups", "detail"),
+    ("scenario", "reason"),
     [
-        (["OnBoard-Users"], "role_pending"),  # signed in, no role yet
-        (["OnBoard-Users", "OnBoard-Specialists"], "role_not_permitted"),  # a role, not this one
-        (["OnBoard-Admins"], "no_app_access"),  # a role group alone is not app access
-        ([], "no_app_access"),
+        ("role_pending", "missing_permission"),  # a row, no role yet
+        ("other_role", "missing_permission"),  # a role, not one that may manage roles
+        ("no_row", "no_user_row"),  # signed in at the identity provider, never provisioned
     ],
 )
-def test_the_role_routes_refuse_the_wrong_staff_member(groups: list[str], detail: str) -> None:
-    """The routes that need the admin role (by role), not the ones that need a stored permission
-    (those need a database; test_staff_roles.py covers them)."""
-    client = _client(groups=groups)
-    assert client.get("/api/admin/settings").status_code == 403
-    assert client.get("/api/admin/settings").json()["detail"] == detail
+async def test_the_permission_routes_refuse_the_wrong_staff_member(
+    engine: AsyncEngine, scenario: str, reason: str
+) -> None:
+    await load_matrix(engine)
+    if scenario == "role_pending":
+        await _user(email=EMAIL, role=None)
+    elif scenario == "other_role":
+        await _user(email=EMAIL, role="credit.specialist")
+    store = InMemorySessionStore()
+    app = create_app(settings=settings(), store=store)
+    async with client_for(app, memory_session(store, EMAIL)) as client:
+        for method, path in ROUTES:
+            if (method, path) == ("GET", "/api/access") or path == "/me/access":
+                continue
+            with capture_logs() as logs:
+                response = await client.request(method, path, json={} if method != "GET" else None)
+            assert response.status_code == 403, (method, path)
+            assert [e["reason"] for e in logs if e["event"] == "access_denied"] == [reason]
 
 
-def test_a_refusal_carries_the_envelope_a_script_can_quote() -> None:
-    response = _client(groups=["OnBoard-Users"]).get("/api/admin/settings")
+async def test_a_refusal_carries_the_envelope_a_script_can_quote(engine: AsyncEngine) -> None:
+    await load_matrix(engine)
+    await _user(email=EMAIL, role=None)
+    store = InMemorySessionStore()
+    app = create_app(settings=settings(), store=store)
+    async with client_for(app, memory_session(store, EMAIL)) as client:
+        response = await client.get("/api/admin/settings")
     assert response.status_code == 403
     error = response.json()["error"]
     assert error["code"] == "access_denied"
     assert error["reference"] == response.headers["x-request-id"]
 
 
-def test_the_only_routes_that_need_no_role_are_the_listed_ones() -> None:
-    open_to_any_session = sorted(p for _, p in ROUTES if p in AUTHENTICATED_ONLY_PATHS)
-    assert open_to_any_session == sorted(AUTHENTICATED_ONLY_PATHS)
-    assert len(ROLE_ROUTES) >= 2
+# ── the same four bad credentials on database sessions ───────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    "credential", ["none", "unknown_cookie", "idle_session", "expired_session"]
+)
+async def test_direct_calls_bad_credentials_all_401(
+    db_app: FastAPI,
+    staff_backend: SessionCoreBackend,
+    okta: FakeOkta,
+    engine: AsyncEngine,
+    credential: str,
+) -> None:
+    await load_matrix(engine)
+    await _user(email=EMAIL, role="portal.admin")
+    cookie: str | None = None
+    if credential == "unknown_cookie":
+        cookie = "a-session-id-nobody-issued"
+    elif credential in ("idle_session", "expired_session"):
+        cookie = await sign_in_staff(staff_backend, okta, EMAIL)
+        if credential == "idle_session":
+            await _exec("UPDATE onboard.user_session SET last_seen_at = now() - interval '1 day'")
+        else:
+            await _exec(
+                "UPDATE onboard.user_session SET created_at = now() - interval '2 days', "
+                "expires_at = now() - interval '1 day'"
+            )
+    async with client_for(db_app, cookie) as client:
+        for method, path in ROUTES:
+            kwargs = {"json": {}} if method in ("POST", "PUT", "PATCH") else {}
+            response: httpx.Response = await client.request(method, path, **kwargs)  # type: ignore[arg-type]
+            assert response.status_code == 401, (credential, method, path)
+    # The same session, signed in fresh, is let in: the 401s above are about the credential.
+    fresh = await sign_in_staff(staff_backend, okta, EMAIL)
+    async with client_for(db_app, fresh) as client:
+        assert (await client.get("/api/access")).status_code == 200

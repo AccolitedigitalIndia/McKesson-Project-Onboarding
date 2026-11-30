@@ -1,25 +1,17 @@
 {
-  "_comment": "LOCAL DEV ONLY test staff for SIGNIN_GATEWAY=mock (mock_federation.py). Not real people. Groups match the example STAFF_ACCESS_GROUPS / STAFF_ROLE_GROUPS in apps/bff-internal/.env.example. Put your own entries in the git-ignored mock_staff.local.json next to this file.",
+  "_comment": "LOCAL DEV ONLY test staff for SIGNIN_GATEWAY=mock (mock_federation.py). Not real people. The mock only says who signed in: what they may do comes from the database, where each of these needs an existing internal onboard.user row with this email and (to get past the 'role being set up' screen) a role from an administrator. See apps/bff-internal/README.md. Put your own entries in the git-ignored mock_staff.local.json next to this file.",
   "users": [
     {
       "email": "admin@mckesson.example",
-      "name": "Alex Admin",
-      "groups": ["OnBoard-Users", "OnBoard-Admins"]
+      "name": "Alex Admin"
     },
     {
       "email": "specialist@mckesson.example",
-      "name": "Sam Specialist",
-      "groups": ["OnBoard-Users", "OnBoard-Specialists"]
+      "name": "Sam Specialist"
     },
     {
       "email": "pending.role@mckesson.example",
-      "name": "Pat Pending",
-      "groups": ["OnBoard-Users"]
-    },
-    {
-      "email": "no.access@mckesson.example",
-      "name": "Noa NoAccess",
-      "groups": []
+      "name": "Pat Pending"
     }
   ]
 }

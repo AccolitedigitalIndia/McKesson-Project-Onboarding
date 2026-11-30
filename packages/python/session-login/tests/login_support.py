@@ -402,12 +402,16 @@ def signing() -> tuple[str, str]:
     return private_pem, public_pem
 
 
-@pytest.fixture
-def backend(
-    okta: FakeOkta, rsa_key: rsa.RSAPrivateKey, signing: tuple[str, str]
+def make_backend(
+    okta: FakeOkta,
+    rsa_key: rsa.RSAPrivateKey,
+    signing: tuple[str, str],
+    *,
+    issuer_name: str = "bff-customer",
+    only_user_type: str | None = None,
 ) -> SessionCoreBackend:
     policy = SessionPolicy.from_env({})
-    issuer = ServiceTokenIssuer(KeySet.from_pem(signing[0], "k1"), "bff-customer", policy)
+    issuer = ServiceTokenIssuer(KeySet.from_pem(signing[0], "k1"), issuer_name, policy)
     vault = TokenVault([Fernet.generate_key().decode()])
     reader = OktaTokenReader(
         OktaSettings(jwks_url=f"{ISSUER}/v1/keys", issuer=ISSUER, audience=AUDIENCE),
@@ -432,7 +436,15 @@ def backend(
         _settings,
         lambda: httpx.AsyncClient(transport=httpx.MockTransport(okta.handler)),
         policy,
+        only_user_type=only_user_type,
     )
+
+
+@pytest.fixture
+def backend(
+    okta: FakeOkta, rsa_key: rsa.RSAPrivateKey, signing: tuple[str, str]
+) -> SessionCoreBackend:
+    return make_backend(okta, rsa_key, signing)
 
 
 def _tokens(okta: FakeOkta, **kw: Any) -> TokenSet:

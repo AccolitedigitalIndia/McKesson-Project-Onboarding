@@ -7,6 +7,11 @@ them, then lands on the staff app. Unknown emails get the 1.10 failure screen.
 No Okta or identity-provider call is made. Refused outside local/development
 (load_mock_settings already refuses to start there).
 
+The mock identity proves WHO signed in only. What they may do is read from the database on every
+call, as in production: the interceptor matches the email to an existing, pre-provisioned internal
+`onboard.user` row (never created; no row is a 403) and the roles an administrator gave that row
+decide the rest. So a mock staff member needs a row (see README.md).
+
 Real staff sign-in is the Okta redirect in auth_core (login_hint is forwarded
 so Okta's IdP routing rules can send staff straight to McKesson's sign-in).
 """
@@ -70,7 +75,7 @@ def build_mock_federation_router(customer_signin_url: str) -> APIRouter:
             Session(
                 sub=sub,
                 email=email,
-                groups=[str(g) for g in user.get("groups", [])],
+                groups=[],  # roles come from the database, never from the sign-in
                 access_token=f"mock-{secrets.token_urlsafe(24)}",
                 refresh_token=None,
                 access_expires_at=t + settings.session_absolute_seconds,
@@ -81,9 +86,7 @@ def build_mock_federation_router(customer_signin_url: str) -> APIRouter:
         )
         # Same event as the real Okta login (auth_core), with the identity id
         # only (ADR-0005: no email).
-        log.info(
-            "staff_login", idp_user_id=sub, gateway="mock", group_count=len(user.get("groups", []))
-        )
+        log.info("staff_login", idp_user_id=sub, gateway="mock")
         response = RedirectResponse(settings.post_login_url, status_code=302)
         set_session_cookie(response, settings, session_id)
         return response

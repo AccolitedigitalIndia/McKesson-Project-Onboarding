@@ -194,3 +194,37 @@ async def test_identity_for_returns_the_okta_id_email_and_name(pg: None) -> None
         member = await identity_for(session, uuid.UUID(staff))
     assert customer == UserIdentity("00u1", "a@clinic.test", "Test User")
     assert member == UserIdentity("", "staff@mck.test", "Test User")  # staff: no Okta id
+
+
+async def _find_only(okta_user_id: str, email: str | None, only: str) -> UserRef | None:
+    async with get_sessionmaker()() as session, session.begin():
+        return await find_login_user(
+            session, okta_user_id=okta_user_id, email=email, only_user_type=only
+        )
+
+
+async def test_only_internal_finds_the_staff_member_among_two_rows_sharing_an_address(
+    pg: None,
+) -> None:
+    """The address is shared with a customer: unrestricted it is ambiguous, restricted it is the
+    staff row, and the customer's row is left alone (no Okta id recorded on it)."""
+    staff = await _user("shared@mck.test", user_type="internal")
+    customer = await _user("shared@mck.test")
+    assert await _find("00u9", "shared@mck.test") is None
+    user = await _find_only("00u9", "shared@mck.test", "internal")
+    assert user is not None and str(user.uid) == staff
+    assert await _okta_id(customer) is None
+
+
+async def test_only_internal_never_matches_a_customer_and_records_nothing_on_them(
+    pg: None,
+) -> None:
+    uid = await _user("a@clinic.test")
+    assert await _find_only("00u1", "a@clinic.test", "internal") is None
+    assert await _okta_id(uid) is None  # the first-sign-in link was not made
+
+
+async def test_only_internal_does_not_match_a_customer_by_their_okta_id(pg: None) -> None:
+    await _user("a@clinic.test", okta_user_id="00u1")
+    assert await _find_only("00u1", None, "internal") is None
+    assert await _find("00u1", None) is not None  # unrestricted, they are found

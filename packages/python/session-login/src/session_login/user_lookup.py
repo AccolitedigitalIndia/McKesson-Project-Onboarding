@@ -80,17 +80,32 @@ async def is_linked(db: AsyncSession, okta_user_id: str) -> bool:
 
 
 async def find_login_user(
-    db: AsyncSession, *, okta_user_id: str, email: str | None
+    db: AsyncSession,
+    *,
+    okta_user_id: str,
+    email: str | None,
+    only_user_type: str | None = None,
 ) -> UserRef | None:
-    """The user this sign-in is for, or None when no single row fits."""
+    """The user this sign-in is for, or None when no single row fits.
+
+    `only_user_type` limits the match to one kind of user (the staff BFF passes `internal`): a row
+    of the other type is not a candidate, so a customer signing in there matches nothing and
+    nothing is recorded on their row. Never creates a row."""
     row = (await db.execute(_BY_OKTA_ID, {"okta_user_id": okta_user_id})).first()
     if row is not None:
+        if only_user_type is not None and row.user_type != only_user_type:
+            log.info("login_user_not_found", matched_by="okta_id", reason="wrong_user_type")
+            return None
         return UserRef(uid=row.uid, user_type=row.user_type, status=row.status)
 
     if not email:
         log.info("login_user_not_found", matched_by="okta_id", has_email=False)
         return None
-    candidates = (await db.execute(_BY_EMAIL, {"email": email})).all()
+    candidates = [
+        c
+        for c in (await db.execute(_BY_EMAIL, {"email": email})).all()
+        if only_user_type is None or c.user_type == only_user_type
+    ]
     if len(candidates) != 1:
         # None, or several people share the address: never guess which one this sign-in is.
         log.info("login_user_not_found", matched_by="email", candidates=len(candidates))

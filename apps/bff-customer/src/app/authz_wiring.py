@@ -21,95 +21,56 @@ tests, Swagger, the Supabase bridge). On top of it, for each request:
 ``Caller.tenant_uids`` is always empty on this BFF: handlers must not read it. Which customer a
 caller belongs to is decided by ``app.access`` (``require_customer_access``), not by the Caller.
 
-Logging follows ADR-0005: ids and a reason, never the email, a token or a cookie.
+Logging follows ADR-0005 (the row lookup logs in ``session_login.identity_rows``): ids and a
+reason, never the email, a token or a cookie.
 """
 
 from __future__ import annotations
 
-import asyncio
-import dataclasses
-import time
 import uuid
-from collections.abc import Sequence
 from typing import Any
 
 from app.auth import AUTH_CONTEXT_STATE, get_auth_context
 from app.db.engine import get_sessionmaker
-from app.logging import get_logger
 from auth_core.oidc import AuthContext
 from auth_core.session_login import require_same_origin
-from authz_core import Caller, DbPermissionSource, Interceptor
+from authz_core import Caller, Interceptor
 from fastapi import HTTPException, Request
 from onboard_logging import AccessDenied, bind_user_context
+from session_login import identity_rows
 from session_login.resolvers import SessionCookieResolver
-from sqlalchemy import text
-
-log = get_logger(__name__)
+from session_login.wiring import AppPermissionSource as _AppPermissionSource
+from session_login.wiring import CookieSeen, route_of, session_state
 
 LOOKUP_TIMEOUT_SECONDS = 3.0
 # The cookie name when cookie login is off (no settings loaded): no cookie is a session then.
 _FALLBACK_COOKIE_NAME = "bff_customer_session"
 
-# The caller's own row: an active user of the caller's type with this email. Email is unique among
-# staff but not across the two types, and a customer address may (in principle) appear twice: only
-# exactly one row is a match, never a guess.
-_USER_BY_EMAIL = text(
-    """
-    SELECT u.uid
-      FROM onboard."user" u
-     WHERE lower(u.email) = lower(:email)
-       AND u.user_type = :user_type
-       AND u.status = 'active'
-     LIMIT 2
-    """
-)
-
 
 async def user_uids_by_email(email: str, user_type: str) -> list[uuid.UUID]:
-    """The active ``onboard.user`` rows of this type with this email (at most two are read).
-
-    Reads only; a database error (or no database configured) propagates and is answered 503."""
-    async with get_sessionmaker()() as db:
-        rows = await db.execute(_USER_BY_EMAIL, {"email": email, "user_type": user_type})
-        found: Sequence[Any] = rows.scalars().all()
-    return [uuid.UUID(str(uid)) for uid in found]
+    """The active ``onboard.user`` rows of this type with this email (at most two are read), on
+    this app's engine. Reads only; a database error (or no database configured) propagates and is
+    answered 503. The rules are shared with the staff BFF (``session_login.identity_rows``)."""
+    return await identity_rows.user_uids_by_email(get_sessionmaker(), email, user_type)
 
 
-class AppPermissionSource:
-    """``authz_core.DbPermissionSource`` on the app's engine, taken at each call: the engine is
-    created on first use (``DATABASE_URL`` is read then) and replaced after ``dispose_engine``.
-    With no database configured the lookup fails, and the interceptor answers 503."""
+class AppPermissionSource(_AppPermissionSource):
+    """The shared ``session_login.wiring.AppPermissionSource`` on this app's engine, taken at each
+    call: the engine is created on first use (``DATABASE_URL`` is read then) and replaced after
+    ``dispose_engine``. With no database configured the lookup fails, and the interceptor answers
+    503."""
 
-    async def codes_for(self, caller: Caller) -> frozenset[str] | None:
-        return await DbPermissionSource(get_sessionmaker()).codes_for(caller)
-
-
-def _ms(started: float) -> float:
-    return round((time.monotonic() - started) * 1000, 2)
+    def __init__(self) -> None:
+        super().__init__(get_sessionmaker)
 
 
-def _route(request: Request) -> tuple[str, str]:
-    path = getattr(request.scope.get("route"), "path_format", None) or "unmatched"
-    return path, request.method
-
-
-class _Seen:
-    """For one request: the app's session backend, recording what it (or the Bearer check)
-    returned, so the resolver's answer can be handed to the handler without a second lookup."""
+class _Seen(CookieSeen):
+    """The shared cookie recording, plus the Bearer check's answer: the resolver's answer can be
+    handed to the handler without a second lookup."""
 
     def __init__(self, backend: Any) -> None:
-        self._backend = backend
-        self.cookie_context: AuthContext | None = None
+        super().__init__(backend)
         self.bearer_context: AuthContext | None = None
-
-    async def authenticate(self, cookie: str) -> AuthContext:
-        if self._backend is None:
-            # Cookie login is off (no settings): a cookie names no session. A Bearer token sent
-            # with it is still tried, as before.
-            raise HTTPException(status_code=401, detail="Not authenticated")
-        context: AuthContext = await self._backend.authenticate(cookie)
-        self.cookie_context = context
-        return context
 
     def bearer(self, request: Request) -> AuthContext:
         # get_auth_context verifies the token (mock mode: decodes it) and binds the log context.
@@ -127,14 +88,8 @@ class CustomerCallerResolver:
         self._lookup_timeout = lookup_timeout
 
     async def resolve(self, request: Request, *, trusted_only: bool) -> Caller:
-        state = getattr(request.app.state, "session_login", None)
-        settings = getattr(state, "settings", None)
-        seen = _Seen(state.backend if state is not None and settings is not None else None)
-        cookie_name = (
-            settings.cookie_name
-            if settings is not None
-            else getattr(state, "default_cookie_name", None) or _FALLBACK_COOKIE_NAME
-        )
+        settings, backend, cookie_name = session_state(request, _FALLBACK_COOKIE_NAME)
+        seen = _Seen(backend)
         resolver = SessionCookieResolver(
             cookie_name,
             seen,
@@ -180,40 +135,22 @@ class CustomerCallerResolver:
     async def _with_user_row(
         self, request: Request, caller: Caller, context: AuthContext
     ) -> Caller:
-        """The caller with its ``onboard.user`` row, matched by the verified email and type."""
-        path, method = _route(request)
-        email = (context.email or "").strip()
-        uids: list[uuid.UUID] = []
-        if email and caller.user_type:
-            started = time.monotonic()
-            try:
-                async with asyncio.timeout(self._lookup_timeout):
-                    uids = await user_uids_by_email(email, caller.user_type)
-            except Exception as exc:  # fail closed on anything, a timeout included
-                # Type only: the message of a database error can carry SQL parameters.
-                log.error(
-                    "user_lookup_failed",
-                    error=type(exc).__name__,
-                    duration_ms=_ms(started),
-                    route=path,
-                    method=method,
-                )
-                log.warning("access_denied", reason="user_lookup_failed", route=path, method=method)
-                raise HTTPException(status_code=503, detail="Service unavailable") from exc
-            log.debug(
-                "user_row_lookup_completed", rows=len(uids), duration_ms=_ms(started), route=path
-            )
-        if len(uids) != 1:
-            log.warning(
-                "access_denied",
-                reason="no_user_row" if not uids else "user_ambiguous",
-                user_type=caller.user_type,
-                idp_user_id=caller.idp_user_id,
-                route=path,
-                method=method,
-            )
-            raise AccessDenied(logged=True)
-        return dataclasses.replace(caller, user_uid=uids[0])
+        """The caller with its ``onboard.user`` row, matched by the verified email and type
+        (the shared rules: ``session_login.identity_rows.caller_with_user_row``)."""
+        path, method = route_of(request)
+
+        async def lookup(email: str, user_type: str) -> list[uuid.UUID]:
+            # Looked up on the module at call time: this is the app's one lookup seam.
+            return await user_uids_by_email(email, user_type)
+
+        return await identity_rows.caller_with_user_row(
+            caller,
+            email=context.email,
+            lookup=lookup,
+            route=path,
+            method=method,
+            timeout=self._lookup_timeout,
+        )
 
 
 def build_interceptor() -> Interceptor:
