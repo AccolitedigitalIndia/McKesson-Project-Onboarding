@@ -28,7 +28,7 @@ from pydantic import BaseModel
 
 # TODO(adapter): ``error`` is allowed (the event takes it) but nothing returns it yet. Decide when
 # a system's answer is an ``error`` rather than a failed call to retry, and what it does.
-Outcome = Literal["found", "not_found", "error"]
+Outcome = Literal["found", "not_found", "error", "passed", "failed"]
 
 
 class AdapterError(Exception):
@@ -83,6 +83,10 @@ class AdapterOperation(ABC):
     def __init__(self, inputs: BaseModel, client: Any) -> None:
         self.inputs = inputs
         self.client = client
+
+    def event_data(self) -> dict[str, str]:
+        """What the answer event carries besides the status and the result (a document type)."""
+        return {}
 
     @abstractmethod
     async def call(self, ctx: AdapterContext) -> AdapterResult:

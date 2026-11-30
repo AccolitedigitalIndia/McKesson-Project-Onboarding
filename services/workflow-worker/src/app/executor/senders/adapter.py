@@ -39,8 +39,19 @@ from app.schemas import EventIn, Subject
 log = get_logger(__name__)
 
 
-_SYSTEMS = {"lexisnexis": "LexisNexis", "hibcc": "HIBCC", "npi": "NPI registry"}
-_OUTCOMES = {"found": "found", "not_found": "not found", "error": "failed"}
+_SYSTEMS = {
+    "lexisnexis": "LexisNexis",
+    "hibcc": "HIBCC",
+    "npi": "NPI registry",
+    "document_ai": "Document AI",
+}
+_OUTCOMES = {
+    "found": "found",
+    "not_found": "not found",
+    "error": "failed",
+    "passed": "passed",
+    "failed": "failed",
+}
 
 
 def _answer_text(operation_key: str, outcome: str) -> str:
@@ -97,6 +108,7 @@ class CallAdapterSender(ActionSender):
                     subject=Subject(onboarding_id=ctx.item.onboarding_case_uid),
                     status=result.outcome,
                     values=values,
+                    data=operation.event_data(),
                     identifiers=result.identifiers,
                 ),
                 ctx.services.event_actions,

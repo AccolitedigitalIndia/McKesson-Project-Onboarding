@@ -12,7 +12,9 @@ FROM (VALUES
   ('gpo_enrollment_team', 'GPO enrollment team', ARRAY['gpo_enrollment_team']),
   ('gpo_team', 'GPO team', ARRAY['gpo_team']),
   ('customer_center_team', 'Customer Center team', ARRAY['customer_center_team']),
-  ('technology_services_team', 'Technology services team', ARRAY['technology_services_team'])
+  ('technology_services_team', 'Technology services team', ARRAY['technology_services_team']),
+  ('customer_documents', 'Customer documents', ARRAY['customer_documents']),
+  ('document_review', 'Document review', ARRAY['document_review'])
 ) AS v(queue_key, name, roles)
 CROSS JOIN config.calendar c
 WHERE c.calendar_key = 'mckesson_business'

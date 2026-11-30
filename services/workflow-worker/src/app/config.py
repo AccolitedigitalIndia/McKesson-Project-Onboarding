@@ -28,7 +28,7 @@ class Settings:
     # How often the inbox is scanned when no signal comes. The signal is only a hint and can be
     # lost (a restart, a dropped connection), so this is what guarantees an event is found.
     fallback_scan_seconds: float = DEFAULT_FALLBACK_SCAN_SECONDS
-    # The test screen (/test-ui) and its read APIs. For local development and testing only: it shows
+    # The Workflow Runner (/test-ui) and its read APIs. For local development and testing only: it shows
     # onboardings and lets a person fire events. Off by default; never switch it on where real
     # customers are.
     test_ui_enabled: bool = False
@@ -42,6 +42,9 @@ class Settings:
     # ``simulated``: the lookups, answered by a simulation (development only: no real system is
     # called). Real adapters are new modes, as they are written.
     adapters_mode: str = "off"
+    # Which rules the controller can answer. ``off``: none (every fact that names a rule is false).
+    # ``mock``: the required_documents rule, from a table (development only; TODO(rules-engine)).
+    rules_mode: str = "off"
 
     @property
     def listen_dsn(self) -> str:
@@ -104,4 +107,5 @@ def get_settings() -> Settings:
         ),
         executor_claim_timeout_seconds=_whole_number("EXECUTOR_CLAIM_TIMEOUT_SECONDS", "300"),
         adapters_mode=_choice("WORKER_ADAPTERS", "off", ("off", "simulated")),
+        rules_mode=_choice("WORKER_RULES", "off", ("off", "mock")),
     )

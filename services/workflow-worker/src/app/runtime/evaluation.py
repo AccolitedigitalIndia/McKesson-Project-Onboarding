@@ -25,7 +25,7 @@ from onboard_logging import get_logger
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 from wf_engine.controller import evaluate
-from wf_engine.rules import NoRules
+from wf_engine.rules import NoRules, RuleEvaluator
 
 from app.executor.outbox import notify_outbox
 from app.repository.intake import SYSTEM
@@ -49,7 +49,10 @@ async def _mark_processed(session: AsyncSession, events: list[PendingEvent]) -> 
 
 
 async def evaluate_onboarding(
-    session: AsyncSession, case_uid: uuid.UUID, events: list[PendingEvent]
+    session: AsyncSession,
+    case_uid: uuid.UUID,
+    events: list[PendingEvent],
+    rules: RuleEvaluator | None = None,
 ) -> None:
     started = time.perf_counter()
     repo = ViewRepository(session)
@@ -68,9 +71,9 @@ async def evaluate_onboarding(
         return
     snapshot = await load_snapshot(repo, case_uid)
     loaded = await repo.state(case_uid)
-    # TODO(rules-engine): NoRules is a stub that answers False for every rule. Pass the real rules
-    # engine here (see wf_engine/rules.py).
-    decision = evaluate(snapshot, loaded.state, datetime.now(UTC), NoRules())
+    # TODO(rules-engine): NoRules is a stub that answers False for every rule, and WORKER_RULES=mock
+    # a mock of one rule. Pass the real rules engine here (see wf_engine/rules.py).
+    decision = evaluate(snapshot, loaded.state, datetime.now(UTC), rules or NoRules())
     duration_ms = round((time.perf_counter() - started) * 1000)
     saved = await DecisionWriter(session).save(
         case_uid,

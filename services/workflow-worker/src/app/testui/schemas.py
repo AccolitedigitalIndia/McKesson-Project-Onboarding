@@ -1,4 +1,4 @@
-"""Response models of the test screen's read APIs."""
+"""Response models of the Workflow Runner's read APIs."""
 
 from __future__ import annotations
 
@@ -122,6 +122,13 @@ class TenantCodePreview(BaseModel):
     simulated_hibcc_finds_a_hin: bool
 
 
+class RequiredDocumentOut(BaseModel):
+    key: str
+    name: str
+    status: str  # missing, scanning, infected, checking, failed or verified
+    needed_by: list[str] = Field(default_factory=list)
+
+
 class WorkflowDetail(BaseModel):
     onboarding_id: uuid.UUID
     opportunity_id: str
@@ -143,6 +150,7 @@ class WorkflowDetail(BaseModel):
     events_seen: list[str]
     expected_events: list[ExpectedEvent]
     unservable: list[UnservableNeed]
+    required_documents: list[RequiredDocumentOut] = Field(default_factory=list)
 
 
 class EventType(BaseModel):

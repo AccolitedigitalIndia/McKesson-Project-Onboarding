@@ -87,7 +87,13 @@ def test_inputs_that_do_not_fit_name_the_fields_and_never_the_values() -> None:
 def test_the_modes() -> None:
     assert default_adapters("off").operations == frozenset()
     assert default_adapters("simulated").operations == frozenset(
-        {"lexisnexis.lookup", "hibcc.lookup", "hibcc.request_hin", "npi.lookup"}
+        {
+            "lexisnexis.lookup",
+            "hibcc.lookup",
+            "hibcc.request_hin",
+            "npi.lookup",
+            "document_ai.validate_document",
+        }
     )
 
 

@@ -66,6 +66,18 @@ def validate(snapshot: Snapshot) -> list[str]:
             (f"{step.code} dependency {d.label!r}", d.condition) for d in step.dependencies
         ]
     field_keys = {d.field_key for d in snapshot.data_fields}
+    types = set(snapshot.document_types)
+    for step in snapshot.steps:
+        for need in step.documents:
+            where = f"{step.code} documents"
+            if (need.type is None) == (need.from_rule is None):
+                problems.append(
+                    f"{where}: each entry names a type or a rule, not both, not neither"
+                )
+            elif need.type is not None and need.type not in types:
+                problems.append(f"{where}: no document type {need.type}")
+            elif need.from_rule is not None and need.from_rule not in rules:
+                problems.append(f"{where}: no rule {need.from_rule}")
     for step in snapshot.steps:
         for action in step.actions:
             where = f"{step.code} action {action.position}"

@@ -160,12 +160,32 @@ async def test_a_task_with_no_completion_event_is_just_done(
     assert body["task"]["status"] == "done" and body["event"] is None
 
 
-async def test_an_event_that_does_not_take_approved_refuses_the_approval_and_keeps_nothing(
+async def test_an_event_that_takes_no_status_is_raised_without_one(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+) -> None:
+    case = await begin(client, "006-task-8a")
+    task = await make_task(db, case, event_type="portal.customer.signed_in")  # takes no status
+    response = await client.post(f"/tasks/{task}/approve", json=approve_body())
+    assert response.status_code == 200, response.text
+    assert await one(db, f"SELECT status FROM runtime.task WHERE uid = '{task}'") == "done"
+    assert (
+        await one(
+            db,
+            "SELECT count(*) FROM runtime.event_inbox "
+            f"WHERE onboarding_case_uid = '{case}' AND event_type = 'portal.customer.signed_in' "
+            "AND payload->>'status' IS NULL",
+        )
+        == 1
+    )
+
+
+async def test_an_event_that_takes_statuses_but_not_approved_refuses_the_approval_and_keeps_nothing(
     client: httpx.AsyncClient,  # noqa: F811
     db: AsyncConnection,  # noqa: F811
 ) -> None:
     case = await begin(client, "006-task-8")
-    task = await make_task(db, case, event_type="portal.customer.signed_in")  # takes no status
+    task = await make_task(db, case, event_type="document_ai.document.checked")
     response = await client.post(f"/tasks/{task}/approve", json=approve_body())
     assert response.status_code == 422
     assert await one(db, f"SELECT status FROM runtime.task WHERE uid = '{task}'") == "open"
@@ -173,7 +193,7 @@ async def test_an_event_that_does_not_take_approved_refuses_the_approval_and_kee
         await one(
             db,
             "SELECT count(*) FROM runtime.event_inbox "
-            f"WHERE onboarding_case_uid = '{case}' AND event_type = 'portal.customer.signed_in'",
+            f"WHERE onboarding_case_uid = '{case}' AND event_type = 'document_ai.document.checked'",
         )
         == 0
     )

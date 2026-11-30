@@ -150,6 +150,7 @@ CREATE TABLE config.workflow_step (
   position                       integer NOT NULL DEFAULT 1,
   enabled                        boolean NOT NULL DEFAULT true,
   description                    text,
+  documents                      jsonb NOT NULL DEFAULT '[]',
   CONSTRAINT workflow_step_pk PRIMARY KEY (uid),
   CONSTRAINT workflow_step_created_by_fk FOREIGN KEY (created_by) REFERENCES onboard."user" (uid),
   CONSTRAINT workflow_step_updated_by_fk FOREIGN KEY (updated_by) REFERENCES onboard."user" (uid),
@@ -159,6 +160,7 @@ CREATE TABLE config.workflow_step (
   CONSTRAINT workflow_step_workflow_version_code_uk UNIQUE (workflow_version_uid, code),
   CONSTRAINT workflow_step_workflow_version_uid_scope_uk UNIQUE (workflow_version_uid, uid, scope),
   CONSTRAINT workflow_step_step_key_ck CHECK (step_key ~ '^[a-z0-9_]+$'),
+  CONSTRAINT workflow_step_documents_ck CHECK (jsonb_typeof(documents) = 'array'),
   CONSTRAINT workflow_step_retention_days_ck CHECK (retention_days IS NULL OR retention_days > 0)
 )
 """,
@@ -1229,6 +1231,8 @@ CREATE TABLE runtime.task (
   title                          text NOT NULL,
   context                        jsonb NOT NULL DEFAULT '{}',
   completion_event_type          text,
+  completion_event_status        text,
+  completion_event_data          jsonb NOT NULL DEFAULT '{}',
   status                         text NOT NULL DEFAULT 'open',
   priority                       integer NOT NULL DEFAULT 1,
   assigned_to                    uuid,
@@ -1255,6 +1259,8 @@ CREATE TABLE runtime.task (
   CONSTRAINT task_priority_ck CHECK (priority >= 1),
   CONSTRAINT task_escalation_level_ck CHECK (escalation_level >= 0),
   CONSTRAINT task_outcome_ck CHECK (outcome IS NULL OR outcome ~ '^[a-z0-9_]+$'),
+  CONSTRAINT task_completion_event_status_ck CHECK (completion_event_status IS NULL OR completion_event_status ~ '^[a-z0-9_]+$'),
+  CONSTRAINT task_completion_event_data_ck CHECK (jsonb_typeof(completion_event_data) = 'object'),
   CONSTRAINT task_completion_event_type_ck CHECK (completion_event_type IS NULL OR completion_event_type ~ '^[a-z0-9_]+(\.[a-z0-9_]+){1,3}$'),
   CONSTRAINT task_done_ck CHECK ((status = 'done' AND completed_at IS NOT NULL AND completed_by IS NOT NULL AND outcome IS NOT NULL) OR (status <> 'done' AND completed_at IS NULL AND completed_by IS NULL AND outcome IS NULL)),
   CONSTRAINT task_cancelled_ck CHECK ((status = 'cancelled') = (cancelled_at IS NOT NULL)),

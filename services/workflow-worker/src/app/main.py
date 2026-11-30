@@ -15,6 +15,7 @@ import asyncio
 import contextlib
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from functools import partial
 
 from fastapi import Depends, FastAPI
 from onboard_logging import CorrelationMiddleware, configure_logging, get_logger, init_telemetry
@@ -30,7 +31,8 @@ from app.executor.factory import SenderFactory
 from app.executor.factory import default_factory as default_senders
 from app.executor.outbox import run_executor
 from app.executor.services import ExecutorServices
-from app.routes import events, health, outbox, tasks
+from app.routes import configurator, documents, events, health, outbox, tasks
+from app.rules import default_rules
 from app.runtime.actions import ActionFactory, default_factory
 from app.runtime.evaluation import evaluate_onboarding
 from app.runtime.inbox import Handler, run_consumer
@@ -58,7 +60,8 @@ def create_app(
     has the operations a ``call_adapter`` action can call; the default follows ``WORKER_ADAPTERS``.
     """
     resolved = settings or get_settings()
-    handler = handler or evaluate_onboarding
+    rules = default_rules(resolved.rules_mode)
+    handler = handler or partial(evaluate_onboarding, rules=rules)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -144,12 +147,15 @@ def create_app(
     app.state.service_token = resolved.service_token
     app.state.max_payload_bytes = resolved.max_payload_bytes
     app.state.action_factory = action_factory or default_factory()
+    app.state.rules = rules
     app.add_middleware(CorrelationMiddleware)
     init_telemetry(app)  # no-op export unless OTEL_EXPORTER_OTLP_ENDPOINT is set
     register_error_handlers(app)
     app.include_router(events.router, dependencies=[Depends(require_service_token)])
     app.include_router(tasks.router, dependencies=[Depends(require_service_token)])
     app.include_router(outbox.router, dependencies=[Depends(require_service_token)])
+    app.include_router(documents.router, dependencies=[Depends(require_service_token)])
+    app.include_router(configurator.router, dependencies=[Depends(require_service_token)])
     app.include_router(health.router)
     if resolved.test_ui_enabled:
         app.include_router(testui_routes.page)

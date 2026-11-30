@@ -39,12 +39,15 @@ class TaskRow:
     completed_by: str | None
     completed_at: datetime | None
     created_at: datetime
+    completion_event_status: str | None = None
+    completion_event_data: dict[str, Any] | None = None
 
 
 _SELECT = (
     "SELECT t.uid, t.tenant_uid, t.onboarding_case_uid, c.opportunity_id, s.code, q.queue_key, "
     "t.title, t.context, t.status, t.priority, t.due_at, t.completion_event_type, t.outcome, "
-    "t.completed_by, t.completed_at, t.created_at FROM runtime.task t "
+    "t.completed_by, t.completed_at, t.created_at, t.completion_event_status, "
+    "t.completion_event_data FROM runtime.task t "
     "JOIN runtime.onboarding_case c ON c.uid = t.onboarding_case_uid "
     "JOIN config.queue q ON q.uid = t.queue_uid "
     "LEFT JOIN runtime.workflow_step_instance i ON i.uid = t.workflow_step_instance_uid "
@@ -71,6 +74,8 @@ def _row(r: Any) -> TaskRow:
         completed_by=r[13],
         completed_at=r[14],
         created_at=r[15],
+        completion_event_status=r[16],
+        completion_event_data=json.loads(r[17]) if isinstance(r[17], str) else r[17],
     )
 
 
@@ -88,6 +93,8 @@ class TaskRepository:
         step_instance_uid: uuid.UUID | None = None,
         outbox_action_uid: uuid.UUID | None = None,
         completion_event_type: str | None = None,
+        completion_event_status: str | None = None,
+        completion_event_data: dict[str, Any] | None = None,
         due_at: datetime | None = None,
     ) -> uuid.UUID:
         """A task in a queue, for an onboarding. The tenant and the priority are taken from the
@@ -107,9 +114,11 @@ class TaskRepository:
             text(
                 "INSERT INTO runtime.task (created_by, updated_by, tenant_uid, "
                 "onboarding_case_uid, workflow_step_instance_uid, outbox_action_uid, queue_uid, "
-                "title, context, completion_event_type, priority, due_at) "
+                "title, context, completion_event_type, completion_event_status, "
+                "completion_event_data, priority, due_at) "
                 "VALUES (:sys, :sys, :t, :c, :i, :o, :q, "
-                ":title, CAST(:ctx AS jsonb), :ev, :p, :due) RETURNING uid"
+                ":title, CAST(:ctx AS jsonb), :ev, :evs, CAST(:evd AS jsonb), :p, :due) "
+                "RETURNING uid"
             ),
             {
                 "sys": SYSTEM,
@@ -121,6 +130,8 @@ class TaskRepository:
                 "title": title,
                 "ctx": json.dumps(context or {}, default=str),
                 "ev": completion_event_type,
+                "evs": completion_event_status,
+                "evd": json.dumps(completion_event_data or {}),
                 "p": max(int(row[2]), 1),
                 "due": due_at,
             },
@@ -173,6 +184,23 @@ class TaskRepository:
             params,
         )
         return [_row(r) for r in rows]
+
+    async def complete_document_requests(
+        self, case_uid: uuid.UUID, document_type: str, actor: str
+    ) -> int:
+        """The open "upload this document" tasks of the onboarding, done: the document came."""
+        result = await self.session.execute(
+            text(
+                "UPDATE runtime.task SET status = 'done', outcome = 'uploaded', "
+                "completed_by = :a, completed_at = now(), updated_by = :sys "
+                "WHERE onboarding_case_uid = :c AND status IN ('open', 'in_progress') "
+                "AND queue_uid = (SELECT uid FROM config.queue "
+                "WHERE queue_key = 'customer_documents') "
+                "AND context->>'Document type' = :d"
+            ),
+            {"a": actor, "sys": SYSTEM, "c": case_uid, "d": document_type},
+        )
+        return int(result.rowcount)  # type: ignore[attr-defined]
 
     async def complete(
         self, task_uid: uuid.UUID, outcome: str, actor: str, note: str | None

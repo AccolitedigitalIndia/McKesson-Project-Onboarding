@@ -255,9 +255,10 @@ Logged (ADR-0005): `onboarding_evaluated` (events, whether the timer woke it, `d
 | Variable | |
 |---|---|
 | `WORKER_ADAPTERS` | `off` (default) or `simulated`: which adapters the executor can call (see "The adapters") |
+| `WORKER_RULES` | `off` (default: every fact that names a rule is false) or `mock`: the `required_documents` rule answers from a table by customer type (development only; `TODO(rules-engine)`) |
 | `WORKER_EXECUTOR_ENABLED` | default `false`. `true` starts the action executor in this process (see "The action executor"). Also `EXECUTOR_FALLBACK_SECONDS` (30) and `EXECUTOR_CLAIM_TIMEOUT_SECONDS` (300) |
 | `WORKER_CONSUMER_ENABLED` | default `false`. `true` starts the Postgres listener and the inbox consumer in this process; each claimed onboarding is evaluated (see "The controller slice") |
-| `WORKER_TEST_UI` | default `false`. `true` serves the development test screen (see below) |
+| `WORKER_TEST_UI` | default `false`. `true` serves the development Workflow Runner (see below) |
 | `SCAN_FALLBACK_SECONDS` | default 30 |
 
 **The attempt limit is a config parameter, not an environment variable.** `inbox_max_attempts` in
@@ -391,7 +392,7 @@ same value is kept once, and deleting the onboarding clears only the link (the c
   answer, because HIBCC is the issuer. A number from anyone else (a customer, Sales; not built) would be recorded
   `unverified`. Recording the same value again with `verified` upgrades an unverified row; a verified row is never
   made unverified again. **Only a verified identifier counts for the facts**: an unverified one is recorded and
-  shown on the test screen, but the controller does not read it (so an unverified HIN does not stop S09).
+  shown on the Workflow Runner, but the controller does not read it (so an unverified HIN does not stop S09).
 - **The facts** read it with the condition `identifier_present` (`hin_lookup_found`: the customer has a HIN;
   `hin_issued`: HIBCC issued it; `hin_present`: either).
 
@@ -400,7 +401,7 @@ same value is kept once, and deleting the onboarding clears only the link (the c
 "unverified"}`) records it for the tenant **unverified**. Without it nothing is recorded, and the NPI lookup is held. S02's NPI
 lookup takes it from there (`{"identifier": "npi"}` is a payload source: the verified number, else the unverified one) and
 asks the registry; when the registry knows it, the answer carries the same number as an identifier and it becomes
-**verified**. When the registry does not, it stays unverified. The test screen's start panel has an optional *Organization NPI*
+**verified**. When the registry does not, it stays unverified. The Workflow Runner's start panel has an optional *Organization NPI*
 box that sends it this way. (The data field `npi` is no longer used.)
 
 **The HIN flow that is built (an assumption, open question B22 of the design page):**
@@ -418,7 +419,7 @@ HIN, and finishes because there is one).
 
 **Simulated HIBCC:** `hibcc.lookup` finds a HIN when the **tenant code ends in an odd digit** (1, 3, 5, 7, 9), and finds none
 for any other ending (an even digit or a letter). `hibcc.request_hin` is always accepted; the HIN is not returned. To
-finish S09 in development, fire `hibcc.hin.issued` from the test screen (its form has a field for identifiers).
+finish S09 in development, fire `hibcc.hin.issued` from the Workflow Runner (its form has a field for identifiers).
 
 **Not built:** verifying an unverified number (asking HIBCC to confirm it), the customer declaring it has none (`hin_declared_none` is not recorded by any event), a HIN the customer
 already knows, a mismatch with what Sales entered, HIBCC refusing or never answering, reminders, and matching HIBCC's
@@ -497,7 +498,7 @@ controller queued it.
 
 Errors: **404** `task_not_found`; **409** `task_not_open` (it is already done or cancelled, so a second approval raises
 no second event); **422** if the completion event refuses `approved` (the event type has no such status), in which case
-nothing is kept. Both routes need the service token. The test screen shows an onboarding's open tasks with an
+nothing is kept. Both routes need the service token. The Workflow Runner shows an onboarding's open tasks with an
 **Approve** button.
 
 For the contact-approval step (S21) the seed gives its `create_task` action `"on_complete": {"event":
@@ -505,7 +506,7 @@ For the contact-approval step (S21) the seed gives its `create_task` action `"on
 `contact_approval = approved` is recorded and the controller finishes S21 on its next evaluation. Rejecting, claiming
 and cancelling a task have no API yet.
 
-## The test screen (development only)
+## The Workflow Runner (development only)
 
 `WORKER_TEST_UI=true` (default `false`) serves a page at `GET /test-ui` and its read APIs under `/test-ui/api`.
 Never switch it on where real customers are: it shows onboardings and sends real events. The page holds no secret:
@@ -547,7 +548,7 @@ src/app/
   adapters/          base.py, factory.py, lookups.py, simulated.py: the adapter operations
   routes/            events.py, tasks.py, health.py
   (scripts/          dev-start.ps1, dev-stop.ps1)
-  testui/            the development test screen: routes, service, expected, schemas, static/index.html
+  testui/            the development Workflow Runner: routes, service, expected, schemas, static/index.html
 tests/
   unit/
   integration/       need TEST_DATABASE_URL
@@ -564,7 +565,7 @@ $env:DATABASE_URL = 'postgresql://<user>:<password>@localhost:5432/<database>'  
 .\scripts\dev-start.ps1                     # background, waits for /ready, prints the test page link
 ```
 
-`dev-start.ps1` turns on the test screen and the consumer (`-NoConsumer` leaves the consumer off) and uses a local
+`dev-start.ps1` turns on the Workflow Runner and the consumer (`-NoConsumer` leaves the consumer off) and uses a local
 development token unless `WORKFLOW_WORKER_TOKEN` is set. It refuses to start while 8004 is in use. Output goes to
 `logs/worker-dev.log` (git-ignored). Run `dev-stop.ps1` before every start, because an instance that is still
 running keeps its old code and its consumer keeps claiming events from the same database. One server is several
@@ -577,3 +578,23 @@ cd services/workflow-worker
 poetry install
 poetry run pytest
 ```
+
+## Documents a step needs
+
+A step may list the documents it needs before it is done (`config.workflow_step.documents`: `[{"type": "w_9"}]`, or
+`[{"from_rule": "required_documents"}]` for the types a rule gives). For every document a **started** step needs, the
+controller (`wf_engine/documents.py`) plans, once for each document type and version:
+
+| Where the document stands | What is planned |
+|---|---|
+| none, or the last file was infected | a task in the `customer_documents` queue, "Upload <document>", with an upload link |
+| uploaded, the scan not back | nothing |
+| scanned clean | the check: `document_ai.validate_document` (adapter) |
+| the check failed | a task in the `document_review` queue; approving it raises `document_ai.document.checked` with the status `resolved` |
+| passed, or resolved | nothing: verified |
+
+The events record it (`record_document`): `portal.document.uploaded` keeps a new version (scan and check pending);
+`document_ai.document.checked` sets the scan (`clean`, `infected`) or the check (`passed`, `failed`, `resolved`) of the
+current version. `POST /documents/upload` is a **mock** of the customer upload and the virus scan (TODO(upload)): the file
+is only a name, and a name containing `virus` fails the scan. The check is simulated: a name containing `bad`, `fail` or
+`blurry` fails (TODO(adapter)). Today S06 needs the documents of `required_documents` and S10 the credit application.

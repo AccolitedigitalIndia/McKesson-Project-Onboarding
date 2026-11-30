@@ -137,13 +137,15 @@ async def approve_task(
         definition = await IntakeRepository(session).definition(task.completion_event_type)
         # a status only for an event type that takes one (the launch event takes none)
         takes_status = bool(definition and definition.statuses)
+        status = task.completion_event_status or (OUTCOME_APPROVED if takes_status else None)
         accepted = await accept_event(
             IntakeRepository(session),
             EventIn(
                 event_type=task.completion_event_type,
                 dedupe_key=f"task:{task_id}:{OUTCOME_APPROVED}",
                 subject=Subject(onboarding_id=task.onboarding_case_uid),
-                status=OUTCOME_APPROVED if takes_status else None,
+                status=status,
+                data=task.completion_event_data or {},
                 actor=body.actor,
                 identifiers=body.identifiers,
             ),

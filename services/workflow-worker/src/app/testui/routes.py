@@ -1,4 +1,4 @@
-"""The test screen: the page, and the read APIs behind it.
+"""The Workflow Runner: the page, and the read APIs behind it.
 
 For local development and testing only (``WORKER_TEST_UI=true``). The page is a static file and
 holds no secret: it asks for the service token and sends it with each call. Firing an event is
@@ -11,7 +11,7 @@ import uuid
 from pathlib import Path
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import FileResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -50,9 +50,11 @@ async def workflows(session: Session) -> list[WorkflowItem]:
 
 
 @api.get("/workflows/{onboarding_id}", response_model=WorkflowDetail)
-async def workflow(onboarding_id: uuid.UUID, session: Session) -> WorkflowDetail:
+async def workflow(onboarding_id: uuid.UUID, session: Session, request: Request) -> WorkflowDetail:
     """Where the onboarding stands (each step) and which events it is waiting for."""
-    return await service.workflow_detail(ViewRepository(session), onboarding_id)
+    return await service.workflow_detail(
+        ViewRepository(session), onboarding_id, request.app.state.rules
+    )
 
 
 @api.get("/event-types", response_model=list[EventType])

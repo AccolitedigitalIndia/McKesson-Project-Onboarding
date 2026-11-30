@@ -54,7 +54,7 @@ snap AS (
     'steps', (
       SELECT coalesce(jsonb_agg(jsonb_build_object(
         'code', s.code, 'step_key', s.step_key, 'name', s.name, 'scope', s.scope, 'who', to_jsonb(s.who),
-        'enabled', s.enabled, 'done_when', s.done_when,
+        'enabled', s.enabled, 'done_when', s.done_when, 'documents', s.documents,
         'dependencies', (
           SELECT coalesce(jsonb_agg(jsonb_build_object(
             'label', d.label, 'condition', d.condition, 'is_material', d.is_material,
@@ -100,6 +100,8 @@ snap AS (
       FROM config.data_field d),
     'document_types', (
       SELECT coalesce(jsonb_agg(dt.type_key ORDER BY dt.type_key), '[]'::jsonb) FROM config.document_type dt),
+    'document_names', (
+      SELECT coalesce(jsonb_object_agg(dt.type_key, dt.name), '{}'::jsonb) FROM config.document_type dt),
     'calendars', (
       SELECT coalesce(jsonb_agg(jsonb_build_object(
         'calendar', cal.calendar_key, 'time_zone', cal.time_zone,

@@ -13,8 +13,10 @@ is a class here, and ``ActionFactory`` builds the right one for a configured row
 ``record_identifier``  the event's identifiers as numbers of the customer, ``{"types": ["hin"]}``
 =====================  =========================================================================
 
-``create_account`` and ``record_document`` are in ``EventActionType`` and the table accepts them,
-but no class is written: a configured row for one is refused, never skipped.
+``record_document``    a document uploaded, or its scan or check, ``{"mode": "uploaded"|"checked"}``
+
+``create_account`` is in ``EventActionType`` and the table accepts it, but no class is written: a
+configured row for it is refused, never skipped.
 
 To add a kind of action: add it to ``EventActionType`` (and the table's CHECK), write a class that
 sets ``action_type`` and ``params_model`` and implements ``execute``, and list it in
@@ -26,7 +28,12 @@ from __future__ import annotations
 from app.runtime.actions.base import ActionExecutor, Context, NoParams
 from app.runtime.actions.factory import ActionFactory
 from app.runtime.actions.onboarding import AddExternalRef, CreateOnboarding
-from app.runtime.actions.records import RecordDecision, RecordIdentifier, RecordValues
+from app.runtime.actions.records import (
+    RecordDecision,
+    RecordDocument,
+    RecordIdentifier,
+    RecordValues,
+)
 from app.runtime.actions.tenant import CreateTenant, CreateUser
 
 __all__ = [
@@ -39,6 +46,7 @@ __all__ = [
     "CreateUser",
     "NoParams",
     "RecordDecision",
+    "RecordDocument",
     "RecordIdentifier",
     "RecordValues",
     "default_factory",
@@ -55,6 +63,7 @@ def default_factory() -> ActionFactory:
             RecordValues,
             RecordDecision,
             RecordIdentifier,
+            RecordDocument,
             AddExternalRef,
         ]
     )

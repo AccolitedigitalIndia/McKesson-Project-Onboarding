@@ -25,6 +25,7 @@ from app.runtime.actions import (
     CreateUser,
     NoParams,
     RecordDecision,
+    RecordDocument,
     RecordIdentifier,
     RecordValues,
     default_factory,
@@ -39,6 +40,7 @@ WRITTEN = {
     EventActionType.RECORD_VALUES,
     EventActionType.RECORD_DECISION,
     EventActionType.RECORD_IDENTIFIER,
+    EventActionType.RECORD_DOCUMENT,
     EventActionType.ADD_EXTERNAL_REF,
 }
 PLANNED = set(EventActionType) - WRITTEN
@@ -51,7 +53,7 @@ def create(factory: ActionFactory, kind: str, params: dict[str, Any]) -> ActionE
 # ---------------------------------------------------------------- the default factory
 def test_the_default_factory_has_every_action_that_is_written_and_no_other() -> None:
     assert default_factory().types == WRITTEN
-    assert PLANNED == {EventActionType.CREATE_ACCOUNT, EventActionType.RECORD_DOCUMENT}
+    assert PLANNED == {EventActionType.CREATE_ACCOUNT}
 
 
 def test_each_class_is_registered_under_the_type_it_declares() -> None:
@@ -62,6 +64,7 @@ def test_each_class_is_registered_under_the_type_it_declares() -> None:
         EventActionType.RECORD_VALUES: RecordValues,
         EventActionType.RECORD_DECISION: RecordDecision,
         EventActionType.RECORD_IDENTIFIER: RecordIdentifier,
+        EventActionType.RECORD_DOCUMENT: RecordDocument,
         EventActionType.ADD_EXTERNAL_REF: AddExternalRef,
     }
     factory = default_factory()
@@ -78,6 +81,7 @@ _VALID: dict[EventActionType, dict[str, Any]] = {
     EventActionType.RECORD_VALUES: {"source": "sales"},
     EventActionType.RECORD_DECISION: {"kind": "contact_approval", "outcome_from": "status"},
     EventActionType.RECORD_IDENTIFIER: {"types": ["hin"]},
+    EventActionType.RECORD_DOCUMENT: {"mode": "uploaded"},
     EventActionType.ADD_EXTERNAL_REF: {"system": "docusign"},
 }
 

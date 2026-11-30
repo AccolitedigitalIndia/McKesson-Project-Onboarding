@@ -13,6 +13,7 @@ from mckesson_db.workflow_constants import (
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.errors import ApiError
+from app.repository.documents import DocumentRepository
 from app.repository.identifiers import TenantIdRepository
 from app.repository.intake import coerce
 from app.runtime.actions.base import ActionExecutor, Context
@@ -24,7 +25,7 @@ class RecordValuesParams(BaseModel):
 
     source: ValueSource
     # The data fields this event type may write. Left out: any field. A field outside the list
-    # refuses the event, and the test screen offers the event only for these fields.
+    # refuses the event, and the Workflow Runner offers the event only for these fields.
     fields: list[str] | None = Field(default=None, min_length=1)
 
 
@@ -157,3 +158,65 @@ class RecordIdentifier(ActionExecutor):
                 self.params.status.value,
             ):
                 ctx.identifiers_recorded += 1
+
+
+# what each status of the check event sets on the current version of the document
+_CHECK_STATUS: dict[str, tuple[str | None, str | None]] = {
+    "clean": ("clean", None),
+    "infected": ("infected", None),
+    "passed": (None, "passed"),
+    "failed": (None, "discrepancy"),
+    "resolved": (None, "resolved"),
+}
+
+
+class RecordDocumentParams(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    # uploaded: the event's data names a document type and a file: a new version, scan and check
+    # pending. checked: the event's status is the scan or the check of the current version.
+    mode: Literal["uploaded", "checked"]
+
+
+class RecordDocument(ActionExecutor):
+    """A document of the onboarding: its upload, and later its scan and its check.
+
+    The event's ``data`` names the ``document_type`` (and, for an upload, the ``file_name``). A
+    check refers to the current version, so an answer for a document that was never uploaded
+    refuses the event. The reviewer of a ``resolved`` check is the event's actor.
+
+    TODO(upload): the file is not stored (see ``repository/documents.py``).
+    """
+
+    action_type = EventActionType.RECORD_DOCUMENT
+    params_model = RecordDocumentParams
+    params: RecordDocumentParams
+
+    async def execute(self, ctx: Context) -> None:
+        case = ctx.require_onboarding()
+        key = ctx.event.data.get("document_type")
+        if not isinstance(key, str) or not key:
+            raise ApiError(422, "document_type_required", "data.document_type is required")
+        repo = DocumentRepository(ctx.repo.session)
+        if self.params.mode == "uploaded":
+            file_name = ctx.event.data.get("file_name")
+            type_uid = await repo.type_uid(key)
+            if type_uid is None:
+                raise ApiError(422, "unknown_document_type", "No document type has this key")
+            if not isinstance(file_name, str) or not file_name:
+                raise ApiError(422, "file_name_required", "data.file_name is required")
+            await repo.add_version(
+                case, key, type_uid, file_name, ctx.event.actor or ctx.definition.source_system
+            )
+            return
+        status = ctx.event.status or ""
+        if status not in _CHECK_STATUS:
+            raise ApiError(422, "invalid_status", "This event type records the check as its status")
+        scan, validation = _CHECK_STATUS[status]
+        reviewer = (
+            (ctx.event.actor or ctx.definition.source_system) if status == "resolved" else None
+        )
+        if not await repo.set_status(
+            case, key, scan=scan, validation=validation, reviewed_by=reviewer
+        ):
+            raise ApiError(409, "document_not_found", "That document has not been uploaded")

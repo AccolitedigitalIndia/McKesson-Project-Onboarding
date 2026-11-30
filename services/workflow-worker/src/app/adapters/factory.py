@@ -61,14 +61,16 @@ def default_adapters(mode: str) -> AdapterFactory:
     the lookups, answered by a simulation (for development: no real system is called)."""
     # TODO(adapter): a ``live`` mode with the real clients (LexisNexis, HIBCC, NPI), and the other
     # operations the snapshot names that have no class at all: salesforce.request_account_number,
-    # okta.create_user_and_invite, value_sources.check_value, document_ai.validate_document,
+    # okta.create_user_and_invite, value_sources.check_value,
     # docusign.send_prefilled_form and docusign.send_declarations. Their rows wait, ``pending``.
     factory = AdapterFactory()
     if mode == "simulated":
+        from app.adapters.documents import DocumentCheck, SimulatedDocumentClient
         from app.adapters.lookups import HibccLookup, HibccRequestHin, LexisNexisLookup, NpiLookup
         from app.adapters.simulated import SimulatedLookupClient
 
         client = SimulatedLookupClient()
         for operation in (LexisNexisLookup, HibccLookup, HibccRequestHin, NpiLookup):
             factory.register(operation, client)
+        factory.register(DocumentCheck, SimulatedDocumentClient())
     return factory

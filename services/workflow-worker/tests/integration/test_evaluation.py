@@ -328,7 +328,9 @@ async def test_the_contact_approval_finishes_s21_and_keeps_s05_waiting_for_the_l
     status = await step_status(db, case)
     assert status["S21"] == "done"
     assert "S05" not in status, "customer access also needs the launch"
-    assert len(await outbox(db, case)) == 4, "S21 has no on_done action"
+    queued = await outbox(db, case)
+    assert len(queued) == 5, "S21 queued the invitation when it was done"
+    assert ("S21", "invite_user", None, "pending") in queued
 
 
 async def test_a_step_whose_action_inputs_are_missing_needs_attention_and_its_action_is_held(

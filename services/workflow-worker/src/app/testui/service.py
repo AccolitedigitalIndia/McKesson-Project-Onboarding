@@ -1,4 +1,4 @@
-"""Builds the test screen's views from the database and ``wf_engine``. Read-only."""
+"""Builds the Workflow Runner's views from the database and ``wf_engine``. Read-only."""
 
 from __future__ import annotations
 
@@ -6,8 +6,9 @@ import time
 import uuid
 
 from onboard_logging import get_logger
+from wf_engine import documents as wf_documents
 from wf_engine.expectations import Need
-from wf_engine.rules import NoRules
+from wf_engine.rules import NoRules, RuleEvaluator
 from wf_engine.snapshot import SnapshotError, parse_snapshot
 from wf_engine.steps import StepState, derive_steps
 
@@ -25,6 +26,7 @@ from app.testui.schemas import (
     InboxItem,
     NeedOut,
     OutboxItem,
+    RequiredDocumentOut,
     StartOptions,
     StepInstanceOut,
     StepOut,
@@ -57,7 +59,9 @@ async def list_workflows(repo: ViewRepository) -> list[WorkflowItem]:
     ]
 
 
-async def workflow_detail(repo: ViewRepository, case_uid: uuid.UUID) -> WorkflowDetail:
+async def workflow_detail(
+    repo: ViewRepository, case_uid: uuid.UUID, rules: RuleEvaluator | None = None
+) -> WorkflowDetail:
     started = time.perf_counter()
     row = await repo.workflow(case_uid)
     if row is None:
@@ -73,8 +77,9 @@ async def workflow_detail(repo: ViewRepository, case_uid: uuid.UUID) -> Workflow
         )
         raise ApiError(409, "snapshot_invalid", "The pinned snapshot is not valid") from exc
     loaded = await repo.state(case_uid)
-    # TODO(rules-engine): the same stub the controller uses (see wf_engine/rules.py).
-    evaluation = derive_steps(snapshot, loaded.state, NoRules())
+    # TODO(rules-engine): the same stand-in the controller uses (see wf_engine/rules.py).
+    rules = rules or NoRules()
+    evaluation = derive_steps(snapshot, loaded.state, rules)
     catalog = await repo.event_catalog()
 
     starters = {
@@ -190,11 +195,25 @@ async def workflow_detail(repo: ViewRepository, case_uid: uuid.UUID) -> Workflow
             for o in offers
         ],
         unservable=[UnservableNeed(step=s, need=f"{n.kind}: {n.key}") for s, n in unservable],
+        required_documents=[
+            RequiredDocumentOut(
+                key=k,
+                name=snapshot.document_names.get(k, k),
+                status=where,
+                needed_by=steps,
+            )
+            for k, (where, steps) in wf_documents.stages(
+                snapshot,
+                loaded.state,
+                rules,
+                [c for c, i in loaded.state.step_instances.items() if i.status in STARTED],
+            ).items()
+        ],
     )
 
 
 def _sample(data_type: str | None) -> object:
-    """A value of the field's type to start from in the test screen: the person edits it."""
+    """A value of the field's type to start from in the Workflow Runner: the person edits it."""
     return {
         "text": "text",
         "numeric": 0,

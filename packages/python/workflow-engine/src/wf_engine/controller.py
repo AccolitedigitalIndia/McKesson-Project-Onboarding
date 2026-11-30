@@ -21,6 +21,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
+from wf_engine import documents
 from wf_engine.actions import PlannedAction, plan_actions
 from wf_engine.decision.models import Decision, StepChange, StepResult, StepStatusName
 from wf_engine.rules import RuleEvaluator
@@ -73,6 +74,10 @@ def evaluate(
                 if done:
                     actions += plan_actions(step, ctx, run_no, "on_done")
         results.append(StepResult(step.code, status.state.value, result_status))
+
+    # The documents the started steps need: ask once, check, review a failure (see documents.py).
+    started = [r.code for r in results if r.saved_status in ("started", "needs_attention")]
+    actions += documents.plan(snapshot, state, rules, started)
 
     return Decision(
         evaluated_at=now,

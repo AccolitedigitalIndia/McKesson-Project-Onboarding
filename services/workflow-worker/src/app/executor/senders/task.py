@@ -22,6 +22,8 @@ class OnComplete(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     event: str = Field(min_length=1)
+    status: str | None = None  # the status the event is raised with (it may take none)
+    data: dict[str, str] = Field(default_factory=dict)  # what the event carries
 
 
 class CreateTaskPayload(BaseModel):
@@ -51,6 +53,12 @@ class CreateTaskSender(ActionSender):
                 step_instance_uid=ctx.item.workflow_step_instance_uid,
                 outbox_action_uid=ctx.item.uid,
                 completion_event_type=self.payload.on_complete.event
+                if self.payload.on_complete
+                else None,
+                completion_event_status=self.payload.on_complete.status
+                if self.payload.on_complete
+                else None,
+                completion_event_data=self.payload.on_complete.data
                 if self.payload.on_complete
                 else None,
             )

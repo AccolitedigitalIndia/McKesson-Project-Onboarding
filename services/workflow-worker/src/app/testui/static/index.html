@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Workflow worker - test screen</title>
+<title>Workflow Runner</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <style>
   :root { --ink:#1b2430; --mute:#5f6b7a; --line:#d8dee6; --bg:#f5f7fa; --acc:#3b2f8f;
@@ -45,21 +45,132 @@
   .dbar { display:flex; gap:8px; align-items:center; padding:10px 14px 4px; flex-wrap:wrap; }
   .dbar .msg { flex:1; font-size:12px; min-width:220px; }
   .dres { margin:0 14px 12px; max-height:90px; overflow:auto; }
+  .readme { max-width:980px; }
+  .readme h2 { font-size:15px; margin:18px 0 6px; }
+  .readme p { margin:6px 0; }
+  .readme ol, .readme ul { margin:6px 0 6px 20px; padding:0; }
+  .readme li { margin:3px 0; }
+  .readme td:first-child { white-space:nowrap; font-weight:600; }
+  .readme code { background:#eef1f5; border-radius:3px; padding:0 4px; font-size:12.5px; }
 </style>
 </head>
 <body>
 <header>
-  <h1>Workflow worker - test screen</h1>
+  <h1>Workflow Runner</h1>
   <label>Service token <input id="token" type="password" autocomplete="off" placeholder="X-Service-Token"></label>
   <span class="devwarn">For development and testing only. It sends real events to this worker.</span>
 </header>
 <nav id="tabs">
+  <button data-tab="readme">Read me</button>
   <button data-tab="wf" class="on">Workflows</button>
   <button data-tab="start">Start an onboarding</button>
   <button data-tab="inbox">Inbox</button>
   <button data-tab="outbox">Outbox</button>
+  <button data-tab="cfg">Configurator Engine</button>
 </nav>
 <main>
+  <section id="readme">
+    <div class="readme">
+      <div class="card">
+        <h2 style="margin-top:0">What this is</h2>
+        <p>The Workflow Runner is a <b>development screen for the workflow worker</b>. The worker holds one workflow controller: for each
+        onboarding it reads the current state, works out which facts are true, starts the steps they allow, and queues the actions
+        (a task, a call, a notice). This screen starts onboardings, shows where each one stands, and fires events at them.</p>
+        <p class="bad"><b>It sends real events to this worker and shows real onboardings.</b> Use it for development and testing only,
+        never where real customers are. It is served only when <code>WORKER_TEST_UI=true</code>.</p>
+      </div>
+
+      <div class="card">
+        <h2 style="margin-top:0">A heads-up for the team</h2>
+        <p><b>What it is.</b> The workflow runner runs a customer's onboarding as a series of steps. Events come in, such as "opportunity
+        at Secure VOC" or "contact approved". The runner decides which steps start or finish, creates tasks for people, asks outside
+        systems questions, and asks the customer for documents. You can watch all of it on this screen. Several parts are still
+        simulated: the lookups, the document scan and check, the invitation and the notices, and most business rules.</p>
+        <table>
+          <tr><th>Team</th><th>How to use it</th></tr>
+          <tr><td>Product</td><td>
+            <ul>
+              <li>Walk through a real onboarding from start to finish and see what each step needs, who does it, and what blocks it.</li>
+              <li>Check the flow against the design: the tasks and approvals, the document requests, and what happens when a check fails.</li>
+              <li>See what is still open. The design page lists it as questions: the rule texts, the notices, how customers are invited.</li>
+            </ul></td></tr>
+          <tr><td>Dev</td><td>
+            <ul>
+              <li>Run it locally with one script, against a throwaway database.</li>
+              <li>Everything is data. Steps, conditions and actions are edited in a draft workflow (the Configurator tab), validated, approved and published, with no code change.</li>
+              <li>Fire any event by hand, retry a failed action, and read the Inbox and Outbox tabs to see why something did or did not happen.</li>
+              <li>Real systems plug in later: Okta, the document checker, email and the rules engine are marked TODO in the code.</li>
+            </ul></td></tr>
+          <tr><td>QA</td><td>
+            <ul>
+              <li>Start an onboarding here and drive it with the events and approvals a real one would see.</li>
+              <li>Try the edge cases on purpose. A file name containing <code>virus</code> fails the scan, and one containing <code>bad</code>,
+                  <code>fail</code> or <code>blurry</code> fails the document check. A HIN is found or not found depending on the last digit
+                  of the tenant code (odd: found). A failed action can be replayed from the Outbox tab.</li>
+              <li>Every action, event and task is in the database and on this screen, so a result is easy to verify.</li>
+            </ul></td></tr>
+        </table>
+        <p class="bad"><b>Development and testing only.</b> This screen sends real events to the worker. Do not use it in a shared or
+        customer-facing environment.</p>
+      </div>
+
+      <div class="card">
+        <h2 style="margin-top:0">Try it</h2>
+        <ol>
+          <li><b>Token.</b> Paste the service token into the box at the top, or open <code>/test-ui#token=...</code>. The page keeps no secret. Every call needs the same <code>X-Service-Token</code> as <code>POST /events</code>.</li>
+          <li><b>Start an onboarding.</b> Open <i>Start an onboarding</i>, check the opportunity id, customer type and contact, and press <i>Fire start event</i>. This is event E01 on the design page.</li>
+          <li><b>Look at it.</b> The <i>Workflows</i> tab opens on the new onboarding: the steps the controller has started, the actions it has queued, the tasks, the documents the started steps need, and what has been recorded.</li>
+          <li><b>Fire the next event.</b> The table <i>Fire an event at this onboarding</i> lists only events that fit where it stands: what its started steps are waiting for. Press <i>Fire</i>, or <i>Show full payload</i> to edit the whole event first. The page reloads a moment later.</li>
+          <li><b>Follow it.</b> <i>Inbox</i> shows the events received. <i>Outbox</i> shows the actions the controller decided on and whether each was sent. Press <i>Refresh</i> on either.</li>
+        </ol>
+        <p class="mute">Repeat from step 4 to walk the onboarding forward. An event for a step that has not started is not offered, so you go in the order the steps allow.</p>
+      </div>
+
+      <div class="card">
+        <h2 style="margin-top:0">The tabs</h2>
+        <table>
+          <tr><th>Tab</th><th>What it shows</th></tr>
+          <tr><td>Read me</td><td>This page.</td></tr>
+          <tr><td>Workflows</td><td>A dropdown of the active onboardings. For the one chosen: steps started, actions queued, tasks, documents needed, the events that fit, and what has been recorded (decisions, values, identifiers, events seen).</td></tr>
+          <tr><td>Start an onboarding</td><td>A form that fires the start event for a new onboarding. The tenant code is filled in from the opportunity id as you type it. Change it to use your own.</td></tr>
+          <tr><td>Inbox</td><td>The latest events received, for the chosen onboarding or for all.</td></tr>
+          <tr><td>Outbox</td><td>The actions the controller decided on, with their status. A failed one can be retried.</td></tr>
+          <tr><td>Configurator Engine</td><td>The workflow versions: open a draft, edit its steps and facts, validate, approve (a second person) and publish. Nothing is live until publish, and a published version never changes.</td></tr>
+        </table>
+      </div>
+
+      <div class="card">
+        <h2 style="margin-top:0">Words used here</h2>
+        <table>
+          <tr><th>Term</th><th>Meaning</th></tr>
+          <tr><td>Onboarding</td><td>One customer's onboarding. It uses the published version of the workflow that was current when it started, and keeps it.</td></tr>
+          <tr><td>Step</td><td>One piece of work, such as S04 Account number request. A step starts when its start facts are true and is done when its done fact is true.</td></tr>
+          <tr><td>Fact</td><td>A true or false statement about an onboarding, such as "the SAP account number has come back". Some are answered by a rule.</td></tr>
+          <tr><td>Event</td><td>Something that happened. An event does not carry the answer. It makes the controller look at the onboarding again.</td></tr>
+          <tr><td>Workflow controller</td><td>The function that decides what each step should do next, and writes the result in one transaction.</td></tr>
+          <tr><td>Inbox, outbox</td><td>The inbox holds events waiting to be looked at. The outbox holds actions waiting to be sent.</td></tr>
+        </table>
+      </div>
+
+      <div class="card">
+        <h2 style="margin-top:0">What is simulated, and what is not here</h2>
+        <ul>
+          <li>The upload, the virus scan and the document check are <b>simulated</b>, and which documents a step needs is a <b>mock</b> of <code>required_documents</code>. The Workflows tab says so where it shows them.</li>
+          <li>Some adapter operations, such as the lookups, are simulated.</li>
+          <li>The poller and the daily sweep are not in the worker yet, so <b>timer events</b> (no activity, recheck, signature expiry, SLA warning, daily sweep) cannot be tried here.</li>
+          <li>Apart from <i>Fire</i> and <i>Start</i>, this screen only reads. It never changes the database directly.</li>
+        </ul>
+      </div>
+
+      <div class="card">
+        <h2 style="margin-top:0">Where to read more</h2>
+        <ul>
+          <li>The design page <code>designdocs/wf/Event_Driven_Workflow_Model.html</code> draws each event, box by box, and lists what is still undecided. The event types here match its events by name, for example <code>salesforce.opportunity.secure_voc</code> is E01 and <code>command_center.launch.confirmed</code> is E19. The match has not been checked event by event.</li>
+          <li>The worker's <code>README.md</code>, section "The Workflow Runner (development only)", lists the screen's APIs and how to start and stop it on port 8004.</li>
+        </ul>
+      </div>
+    </div>
+  </section>
   <section id="wf" class="on">
     <div class="row">
       <label for="pick">Active workflow</label>
@@ -97,6 +208,19 @@
   <section id="outbox"><div class="row"><button class="plain" id="reloadOutbox">Refresh</button>
     <label><input type="checkbox" id="onlyThisOut" checked> only the selected workflow</label></div>
     <div id="outboxBody"></div></section>
+  <section id="cfg">
+    <div class="row">
+      <label>Workflow version <select id="cfgVersion"></select></label>
+      <button class="plain" id="cfgReload">Refresh</button>
+      <button class="plain" id="cfgDraft">Create / open draft</button>
+      <button class="plain" id="cfgValidate">Validate</button>
+      <button class="go" id="cfgApprove">Approve</button>
+      <button class="go" id="cfgPublish">Publish</button>
+      <span id="cfgMsg" class="mute"></span>
+    </div>
+    <div class="mute" style="margin-top:6px">A published version never changes. Make a draft, edit it, validate, approve (a second person) and publish. Nothing is live until publish.</div>
+    <div id="cfgBody"></div>
+  </section>
 </main>
 <script>
 "use strict";
@@ -136,6 +260,7 @@ function showTab(name) {
   $(name).classList.add("on");
   if (name === "inbox") loadInbox();
   if (name === "outbox") loadOutbox();
+  if (name === "cfg") cfgLoadList($("cfgVersion").value);
 }
 for (const b of document.querySelectorAll("#tabs button")) b.addEventListener("click", () => showTab(b.dataset.tab));
 
@@ -159,7 +284,7 @@ async function loadDetail() {
   try {
     const { body: d } = await call("/test-ui/api/workflows/" + id);
     $("msg").textContent = "";
-    box.replaceChildren(summary(d), stepsCard(d), actionsCard(d), await tasksCard(d), fireTable(d), stateCard(d));
+    box.replaceChildren(summary(d), stepsCard(d), actionsCard(d), await tasksCard(d), docsCard(d), fireTable(d), stateCard(d));
   } catch (e) { box.replaceChildren(); $("msg").textContent = e.message; }
 }
 function summary(d) {
@@ -195,6 +320,14 @@ function actionsCard(d) {
     a.status + (a.status === "dead_letter" && a.error ? " (" + a.error + ")" : ""), when(a.created_at), retry(a)])));
   return card;
 }
+function docsCard(d) {
+  if (!d.required_documents || !d.required_documents.length) return "";
+  const words = { missing: "missing: an upload task was asked for", scanning: "uploaded, waiting for the scan", infected: "failed the virus scan: upload again",
+    checking: "scanned clean, being checked", failed: "the check failed: a person reviews it", verified: "verified" };
+  return el("div", { class: "card" }, el("h2", {}, "Documents the started steps need"),
+    el("div", { class: "mute" }, "Which documents come from the step (a type, or a rule: here a MOCK of required_documents). The upload, the scan and the check are SIMULATED."),
+    table(["Document", "Needed by", "Where it stands"], d.required_documents.map((x) => [el("b", {}, x.name), x.needed_by.join(", "), words[x.status] || x.status])));
+}
 async function tasksCard(d) {
   const card = el("div", { class: "card" }, el("h2", {}, "Open tasks"));
   let tasks = [];
@@ -204,6 +337,17 @@ async function tasksCard(d) {
     const out = el("div", { class: "result", hidden: true });
     // identifiers the completion event records (the HIN HIBCC issued): typed in by the person
     const asked = (k.asks_identifiers || []).map((t) => [t, el("input", { type: "text", placeholder: t.toUpperCase() + " number", style: "width:180px" })]);
+    const isUpload = k.queue === "customer_documents" && k.context["Document type"];
+    const fileName = el("input", { type: "text", placeholder: "file name, e.g. w9.pdf", style: "width:180px" });
+    const upload = el("button", { class: "go", on: { click: async () => {
+      if (!fileName.value.trim()) { out.hidden = false; out.textContent = "Type a file name first (a name with 'bad' fails the check, 'virus' fails the scan)."; return; }
+      upload.disabled = true; out.hidden = false;
+      try {
+        const r = await call("/documents/upload", { method: "POST", body: JSON.stringify({ onboarding_id: d.onboarding_id, document_type: k.context["Document type"], file_name: fileName.value.trim(), actor: "test-ui" }) });
+        out.textContent = "Uploaded version " + r.body.version_no + ", scan " + r.body.scan + ".";
+        setTimeout(loadDetail, 1200);
+      } catch (e) { out.textContent = "HTTP " + e.status + " " + e.message; upload.disabled = false; }
+    } } }, "Upload");
     const btn = el("button", { class: "go", on: { click: async () => {
       const ids = {};
       for (const [t, box] of asked) { if (!box.value.trim()) { out.hidden = false; out.textContent = "Enter the " + t.toUpperCase() + " first."; return; } ids[t] = box.value.trim(); }
@@ -217,8 +361,8 @@ async function tasksCard(d) {
     card.append(el("div", { class: "fire" },
       el("div", {}, el("b", {}, k.title), el("span", { class: "tag" }, "queue: " + k.queue), k.step ? el("span", { class: "tag" }, k.step) : "",
         el("div", { class: "mute" }, Object.entries(k.context).map(([a, b]) => a + ": " + (typeof b === "object" ? JSON.stringify(b) : b)).join(" | ")),
-        el("div", { class: "mute" }, k.completion_event_type ? "Approving raises " + k.completion_event_type : "Approving raises no event")),
-      el("div", {}, ...asked.map(([, box]) => box), btn, out)));
+        el("div", { class: "mute" }, isUpload ? "Uploading completes this task" : k.completion_event_type ? "Approving raises " + k.completion_event_type : "Approving raises no event")),
+      isUpload ? el("div", {}, fileName, upload, out) : el("div", {}, ...asked.map(([, box]) => box), btn, out)));
   }
   return card;
 }
@@ -452,6 +596,140 @@ async function loadOutbox() {
   } catch (e) { $("outboxBody").replaceChildren(el("div", { class: "bad" }, e.message)); }
 }
 $("reloadOutbox").addEventListener("click", loadOutbox);
+
+// ---- configurator engine: edit the workflow definition (draft -> validate -> approve -> publish)
+const cfg = { workflows: [], version: null, view: "steps", stepId: null, factId: null };
+const cfgSay = (text, bad) => { const m = $("cfgMsg"); m.textContent = text || ""; m.className = bad ? "bad" : "mute"; };
+const jsonBox = (value, ro, rows) => el("textarea", { value: JSON.stringify(value, null, 1), readOnly: ro, spellcheck: false,
+  style: "width:100%;font:12px monospace;height:" + (rows || 90) + "px" });
+const field = (label, input) => el("label", { style: "display:block;margin:8px 0" }, el("div", { class: "mute" }, label), input);
+async function cfgLoadList(selectId) {
+  try {
+    cfg.workflows = (await call("/configurator/workflows")).body;
+    const sel = $("cfgVersion");
+    sel.replaceChildren(...cfg.workflows.flatMap((w) => w.versions.map((v) =>
+      el("option", { value: v.version_id }, w.workflow_key + " v" + v.version_no + " (" + v.status + (v.is_current ? ", current" : "") + ")"))));
+    if (selectId) sel.value = selectId;
+    if (sel.value) await cfgLoadVersion(sel.value);
+  } catch (e) { cfgSay(e.message, true); }
+}
+async function cfgLoadVersion(id) {
+  try { cfg.version = (await call("/configurator/versions/" + id)).body; cfgRender(); cfgSay(""); }
+  catch (e) { cfgSay(e.message, true); }
+}
+function cfgButtons() {
+  const v = cfg.version, st = v ? v.status : "";
+  $("cfgApprove").disabled = st !== "draft"; $("cfgPublish").disabled = st !== "approved"; $("cfgValidate").disabled = !v;
+}
+function cfgRender() {
+  const v = cfg.version; cfgButtons();
+  const tabs = el("div", { class: "row", style: "margin:8px 0" },
+    ...["steps", "facts"].map((n) => el("button", { class: cfg.view === n ? "go" : "plain", on: { click: () => { cfg.view = n; cfgRender(); } } }, n === "steps" ? "Steps (" + v.steps.length + ")" : "Facts (" + v.facts.length + ")")));
+  const head = el("div", { class: "card" }, el("b", {}, v.workflow_key + " version " + v.version_no), " is ", el("b", {}, v.status),
+    v.editable ? " - you can edit it." : el("span", { class: "mute" }, " - read only. Use \"Create / open draft\" to change the workflow."));
+  $("cfgBody").replaceChildren(head, tabs, cfg.view === "steps" ? cfgSteps() : cfgFacts());
+}
+async function cfgSave(path, body, out) {
+  try { await call(path, { method: "PATCH", body: JSON.stringify(body) }); out.textContent = "Saved."; out.className = "mute"; await cfgLoadVersion(cfg.version.version_id); }
+  catch (e) { out.textContent = "HTTP " + e.status + " " + e.message; out.className = "bad"; }
+}
+function cfgSteps() {
+  const v = cfg.version, ro = !v.editable;
+  const list = el("div", { style: "max-height:70vh;overflow:auto" }, table(["Code", "Step", "Scope"], v.steps.map((s) => [
+    el("a", { href: "#", style: "font-weight:" + (s.id === cfg.stepId ? 700 : 400), on: { click: (e) => { e.preventDefault(); cfg.stepId = s.id; cfgRender(); } } }, s.code), s.name, s.scope])));
+  const s = v.steps.find((x) => x.id === cfg.stepId);
+  const right = el("div", {});
+  if (!s) right.append(el("div", { class: "mute" }, "Pick a step on the left."));
+  else {
+    const name = el("input", { value: s.name, disabled: ro, style: "width:100%" });
+    const who = el("input", { value: s.who.join(", "), disabled: ro, style: "width:100%" });
+    const pos = el("input", { type: "number", value: s.position, disabled: ro, style: "width:90px" });
+    const en = el("input", { type: "checkbox", checked: s.enabled, disabled: ro });
+    const desc = el("textarea", { value: s.description || "", readOnly: ro, style: "width:100%;height:70px" });
+    const done = jsonBox(s.done_when, ro);
+    const docs = jsonBox(s.documents || [], ro, 70);
+    const out = el("span", { class: "mute" });
+    right.append(el("div", { class: "card" }, el("h2", {}, s.code + " " + s.name + "  (" + s.scope + ")"),
+      field("Name", name), field("Who does the work (comma separated)", who), field("Position", pos),
+      el("label", {}, en, " Enabled"), field("Done when (condition)", done), field("Documents it needs before it is done: [{\"type\": \"w_9\"} or {\"from_rule\": \"required_documents\"}]", docs), field("Description", desc),
+      el("button", { class: "go", disabled: ro, on: { click: () => {
+        let d, dc; try { d = JSON.parse(done.value); dc = JSON.parse(docs.value); } catch { out.textContent = "Done when or Documents is not valid JSON."; out.className = "bad"; return; }
+        cfgSave("/configurator/steps/" + s.id, { name: name.value.trim(), who: who.value.split(",").map((x) => x.trim()).filter(Boolean),
+          position: Number(pos.value), enabled: en.checked, done_when: d, documents: dc, description: desc.value }, out);
+      } } }, "Save step"), " ", out));
+    right.append(el("div", { class: "card" }, el("h2", {}, "Dependencies (" + s.dependencies.length + ")"),
+      ...s.dependencies.map((d) => {
+        const label = el("input", { value: d.label, disabled: ro, style: "width:100%" });
+        const mat = el("input", { type: "checkbox", checked: d.is_material, disabled: ro });
+        const cond = jsonBox(d.condition, ro, 70); const o2 = el("span", { class: "mute" });
+        return el("div", { style: "border-top:1px solid var(--line);padding:6px 0" }, field("Label", label), el("label", {}, mat, " Material (a change makes the started step stale)"),
+          field("Condition", cond), el("button", { class: "plain", disabled: ro, on: { click: () => {
+            let c; try { c = JSON.parse(cond.value); } catch { o2.textContent = "Not valid JSON."; o2.className = "bad"; return; }
+            cfgSave("/configurator/dependencies/" + d.id, { label: label.value.trim(), is_material: mat.checked, condition: c }, o2);
+          } } }, "Save dependency"), " ", o2);
+      })));
+    right.append(el("div", { class: "card" }, el("h2", {}, "Actions (" + s.actions.length + ")"),
+      ...s.actions.map((a) => {
+        const fires = el("select", { disabled: ro }, ...["on_start", "on_done"].map((x) => el("option", { value: x, selected: x === a.fires_when }, x)));
+        const apos = el("input", { type: "number", value: a.position, disabled: ro, style: "width:90px" });
+        const params = jsonBox(a.params, ro, 100); const o3 = el("span", { class: "mute" });
+        const target = a.queue ? "queue " + a.queue : a.adapter_operation ? "adapter " + a.adapter_operation : a.template ? "template " + a.template + " to " + a.audience : "";
+        return el("div", { style: "border-top:1px solid var(--line);padding:6px 0" }, el("b", {}, a.action_type), " ", el("span", { class: "tag" }, target || "no target"),
+          el("div", { class: "row" }, field("Fires when", fires), field("Position", apos)), field("Parameters", params),
+          el("button", { class: "plain", disabled: ro, on: { click: () => {
+            let p; try { p = JSON.parse(params.value); } catch { o3.textContent = "Not valid JSON."; o3.className = "bad"; return; }
+            cfgSave("/configurator/actions/" + a.id, { fires_when: fires.value, position: Number(apos.value), params: p }, o3);
+          } } }, "Save action"), " ", o3);
+      })));
+  }
+  return el("div", { style: "display:grid;grid-template-columns:minmax(260px,1fr) 2fr;gap:14px;align-items:start" }, list, right);
+}
+function cfgFacts() {
+  const v = cfg.version, ro = !v.editable;
+  const filter = el("input", { placeholder: "filter facts...", style: "width:100%;margin-bottom:6px", value: cfg.factFilter || "" });
+  const listBox = el("div", { style: "max-height:70vh;overflow:auto" });
+  const draw = () => { cfg.factFilter = filter.value; const q = filter.value.toLowerCase();
+    listBox.replaceChildren(table(["Fact", "Rule"], v.facts.filter((f) => !q || f.fact_key.includes(q) || f.label.toLowerCase().includes(q)).map((f) => [
+      el("a", { href: "#", style: "font-weight:" + (f.id === cfg.factId ? 700 : 400), on: { click: (e) => { e.preventDefault(); cfg.factId = f.id; cfgRender(); } } }, f.fact_key), f.rule || ""]))); };
+  filter.addEventListener("input", draw); draw();
+  const f = v.facts.find((x) => x.id === cfg.factId);
+  const right = el("div", {});
+  if (!f) right.append(el("div", { class: "mute" }, "Pick a fact on the left."));
+  else {
+    const label = el("input", { value: f.label, disabled: ro, style: "width:100%" });
+    const desc = el("textarea", { value: f.description || "", readOnly: ro, style: "width:100%;height:70px" });
+    const expr = jsonBox(f.expression, ro, 140); const out = el("span", { class: "mute" });
+    right.append(el("div", { class: "card" }, el("h2", {}, f.fact_key + "  (" + f.scope + ")"), f.rule ? el("div", { class: "mute" }, "Depends on the rule " + f.rule + " (the rules engine is not integrated: it is always false).") : "",
+      field("Label", label), field("Expression", expr), field("Description", desc),
+      el("button", { class: "go", disabled: ro, on: { click: () => {
+        let x; try { x = JSON.parse(expr.value); } catch { out.textContent = "Expression is not valid JSON."; out.className = "bad"; return; }
+        cfgSave("/configurator/facts/" + f.id, { label: label.value.trim(), expression: x, description: desc.value }, out);
+      } } }, "Save fact"), " ", out));
+  }
+  return el("div", { style: "display:grid;grid-template-columns:minmax(260px,1fr) 2fr;gap:14px;align-items:start" }, el("div", {}, filter, listBox), right);
+}
+$("cfgVersion").addEventListener("change", () => cfgLoadVersion($("cfgVersion").value));
+$("cfgReload").addEventListener("click", () => cfgLoadList($("cfgVersion").value));
+$("cfgDraft").addEventListener("click", async () => {
+  const w = cfg.workflows.find((x) => x.versions.some((v) => v.version_id === $("cfgVersion").value)) || cfg.workflows[0];
+  if (!w) return;
+  try { const r = (await call("/configurator/workflows/" + w.workflow_key + "/draft", { method: "POST" })).body;
+    cfgSay(r.created ? "Draft v" + r.version_no + " created from the newest version." : "Draft v" + r.version_no + " is already open.");
+    await cfgLoadList(r.version_id); } catch (e) { cfgSay(e.message, true); }
+});
+$("cfgValidate").addEventListener("click", async () => {
+  try { const r = (await call("/configurator/versions/" + cfg.version.version_id + "/validate", { method: "POST" })).body;
+    cfgSay(r.valid ? "Valid: the controller can read this version." : r.problems.slice(0, 5).join(" | "), !r.valid); } catch (e) { cfgSay(e.message, true); }
+});
+$("cfgApprove").addEventListener("click", async () => {
+  try { await call("/configurator/versions/" + cfg.version.version_id + "/approve", { method: "POST" }); cfgSay("Approved (by the dev approver)."); await cfgLoadList(cfg.version.version_id); }
+  catch (e) { cfgSay(e.message, true); }
+});
+$("cfgPublish").addEventListener("click", async () => {
+  if (!confirm("Publish this version? New onboardings will start on it. A published version cannot be changed.")) return;
+  try { await call("/configurator/versions/" + cfg.version.version_id + "/publish", { method: "POST" }); cfgSay("Published and current."); await cfgLoadList(cfg.version.version_id); }
+  catch (e) { cfgSay(e.message, true); }
+});
 
 loadList();
 loadStartOptions();

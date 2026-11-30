@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class _Model(BaseModel):
@@ -62,6 +62,13 @@ class ClockEvent(_Model):
     effect: str
 
 
+class DocumentRequirement(_Model):
+    """A document a step needs before it is done: one type, or the types a rule says."""
+
+    type: str | None = None
+    from_rule: str | None = None
+
+
 class Step(_Model):
     code: str
     step_key: str
@@ -74,6 +81,7 @@ class Step(_Model):
     actions: list[Action]
     change_response: ChangeResponse | None = None
     clock_events: list[ClockEvent]
+    documents: list[DocumentRequirement] = Field(default_factory=list)
 
 
 class Fact(_Model):
@@ -141,6 +149,7 @@ class Snapshot(_Model):
     parameters: dict[str, Parameter]
     data_fields: list[DataFieldDef]
     document_types: list[str]
+    document_names: dict[str, str] = Field(default_factory=dict)
     calendars: list[Calendar]
 
     def fact(self, key: str) -> Fact:

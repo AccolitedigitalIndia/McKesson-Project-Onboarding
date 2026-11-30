@@ -1,4 +1,4 @@
-"""The test screen's APIs against the Provider Solutions workflow, published.
+"""The Workflow Runner's APIs against the Provider Solutions workflow, published.
 
 Uses the fixtures of ``test_event_api``: the seed and publish scripts run once in a transaction that
 is never committed, and each test works inside a savepoint that is rolled back.
@@ -184,7 +184,7 @@ async def test_the_inbox_shows_the_events_of_one_onboarding_or_all(
 
 async def test_the_event_types_list_the_actions_each_one_runs(screen: httpx.AsyncClient) -> None:
     types = {t["event_type"]: t for t in (await screen.get("/test-ui/api/event-types")).json()}
-    assert len(types) == 32
+    assert len(types) == 33
     assert types[CONTACT_DECIDED]["statuses"] == ["approved", "rejected"]
     assert types[CONTACT_DECIDED]["actions"] == ["record_decision"]
     assert types["salesforce.opportunity.secure_voc"]["actions"][:2] == [
@@ -383,8 +383,8 @@ async def test_two_tasks_for_the_same_queue_are_told_apart_by_what_they_are(
         (a["step"], a["what"], a["goes_to"]) for a in queued if a["action_type"] == "create_task"
     ]
     assert sorted(tasks) == [
-        ("S03", "Onboarding launch", "sales_ops"),
-        ("S09", "HIN", "onboarding_specialist"),
+        ("S03", "Launch the onboarding", "sales_ops"),
+        ("S09", "Record the HIN HIBCC issued", "onboarding_specialist"),
         ("S21", "Approve the primary contact", "sales_ops"),
     ], "the two Sales Ops tasks are no longer the same row"
 

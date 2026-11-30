@@ -610,7 +610,12 @@ async def test_every_action_has_the_target_its_type_needs_and_a_valid_condition(
     errors: list[str] = []
     for code, position, _, kind, queue, operation, template, audience, params in found:
         where = f"{code}#{position}"
-        target = {"create_task": queue, "call_adapter": operation, "send_notice": template}[kind]
+        target = {
+            "create_task": queue,
+            "call_adapter": operation,
+            "send_notice": template,
+            "invite_user": "the primary contact",  # it names nobody: the sender finds them
+        }[kind]
         if not target:
             errors.append(f"{where}: a {kind} without its target")
         if kind == "send_notice" and not audience:
@@ -620,7 +625,7 @@ async def test_every_action_has_the_target_its_type_needs_and_a_valid_condition(
             errors += problems(only_if, f"{where}.only_if")
             errors += [f"{where}: {f}" for f in sorted(named(only_if)["facts"] - facts)]
     assert errors == []
-    assert {c for c, *_ in found} == set(STEP_CODES) - {"S01", "S14", "S16", "S20"}
+    assert {c for c, *_ in found} == set(STEP_CODES) - {"S01", "S05", "S14", "S16", "S20"}
 
 
 async def test_s11_sends_the_approval_to_the_customer_and_the_denial_to_sales(
@@ -650,7 +655,7 @@ async def test_the_reference_data_for_the_actions_exists(seeded: AsyncEngine) ->
         "(SELECT count(*) FROM config.notification_template), "
         "(SELECT count(*) FROM config.notification_audience)",
     )
-    assert counts == [(8, 8, 10, 9, 5)]
+    assert counts == [(10, 8, 10, 9, 5)]
 
 
 async def test_a_step_part_edited_by_hand_is_restored_by_running_again(
@@ -700,13 +705,13 @@ def _event_keys(expression: Any) -> set[str]:
     return found
 
 
-async def test_there_are_32_events_and_the_ones_facts_name_exist(seeded: AsyncEngine) -> None:
+async def test_there_are_33_events_and_the_ones_facts_name_exist(seeded: AsyncEngine) -> None:
     found = await rows(
         seeded,
         "SELECT event_type, source_system, correlation_path, status_path, statuses "
         "FROM config.event_definition",
     )
-    assert len(found) == 32
+    assert len(found) == 33
     types = {r[0] for r in found}
     named_by_facts = {e for _, _, expr, _, _ in await _facts(seeded) for e in _event_keys(expr)}
     assert named_by_facts == {
@@ -754,6 +759,8 @@ async def test_the_start_event_has_approved_prerequisite_actions_in_order(
         ),
         ("salesforce.pricing.approved", 1, "record_values", PRICING_PARAMS),
         ("hibcc.hin.issued", 1, "record_identifier", HIN_ISSUED_PARAMS),
+        ("portal.document.uploaded", 1, "record_document", {"mode": "uploaded"}),
+        ("document_ai.document.checked", 1, "record_document", {"mode": "checked"}),
         ("adapters.lookup.responded", 2, "record_identifier", LOOKUP_IDENTIFIER_PARAMS),
         ("adapters.lookup.responded", 1, "record_values", LOOKUP_PARAMS),
         (start, 1, "create_tenant", {}),

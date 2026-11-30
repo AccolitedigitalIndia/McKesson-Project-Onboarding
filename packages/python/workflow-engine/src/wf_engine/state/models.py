@@ -18,6 +18,8 @@ class DocumentState:
     signed: bool = False
     scan_status: str | None = None
     validation_status: str | None = None
+    version_no: int = 0
+    file_name: str | None = None
 
 
 @dataclass(frozen=True)

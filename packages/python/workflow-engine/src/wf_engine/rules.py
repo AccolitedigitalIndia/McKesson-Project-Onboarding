@@ -17,6 +17,10 @@ from wf_engine.state.models import OnboardingState
 class RuleEvaluator(Protocol):
     def satisfied(self, rule_key: str, state: OnboardingState) -> bool: ...
 
+    def documents(self, rule_key: str, state: OnboardingState) -> tuple[str, ...]:
+        """The document types a rule asks for (``required_documents``). Empty: none."""
+        ...
+
 
 class NoRules:
     """The stand-in for the rule engine: no rule is satisfied.
@@ -28,7 +32,7 @@ class NoRules:
     ``RuleEvaluator`` that loads the rule version pinned in the snapshot (markdown, numbered rules,
     examples), evaluates it against ``state`` (the onboarding's values, identifiers, decisions and
     documents), and returns the real answer. Then pass it in place of ``NoRules`` where the
-    controller is called (``app/runtime/evaluation.py``) and where the test screen derives the
+    controller is called (``app/runtime/evaluation.py``) and where the Workflow Runner derives the
     steps (``app/testui/service.py``). Also decide whether to record which rules were asked and
     what they answered in ``runtime.evaluation_log`` (it keeps only the final facts today).
     """
@@ -36,3 +40,7 @@ class NoRules:
     def satisfied(self, rule_key: str, state: OnboardingState) -> bool:
         # TODO(rules-engine): replace this stub with a call to the rules engine.
         return False
+
+    def documents(self, rule_key: str, state: OnboardingState) -> tuple[str, ...]:
+        # TODO(rules-engine): the documents a rule asks for. The stub asks for none.
+        return ()

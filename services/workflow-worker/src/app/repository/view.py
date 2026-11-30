@@ -1,4 +1,4 @@
-"""Read-only queries for the test screen: onboardings, snapshot, state, inbox and event catalog.
+"""Read-only queries for the Workflow Runner: onboardings, snapshot, state, inbox and event catalog.
 
 Nothing here writes. The state is read into ``wf_engine``'s ``OnboardingState`` so the library can
 say where each step stands, and into display rows for the screen. Values of fields that are personal
@@ -16,8 +16,9 @@ from typing import Any
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
-from wf_engine.state.models import OnboardingState, StepInstance
+from wf_engine.state.models import DocumentState, OnboardingState, StepInstance
 
+from app.repository.documents import DocumentRepository
 from app.repository.identifiers import TenantIdRepository
 
 
@@ -261,6 +262,16 @@ class ViewRepository:
         for found in tenant_ids:
             kept = identifiers if found.status == "verified" else unverified
             kept[found.id_type] = (*kept.get(found.id_type, ()), found.id_value)
+        documents = {
+            d.key: DocumentState(
+                signed=d.signed,
+                scan_status=d.scan_status,
+                validation_status=d.validation_status,
+                version_no=d.version_no,
+                file_name=d.file_name,
+            )
+            for d in await DocumentRepository(self.session).current(case_uid)
+        }
         attributes = (
             {
                 "onboarding_id": str(case_uid),
@@ -277,6 +288,7 @@ class ViewRepository:
             step_instances=step_instances,
             identifiers=identifiers,
             unverified_identifiers=unverified,
+            documents=documents,
             value_statuses={v.field_key: v.validation_status for v in values},
             decisions={d.kind: d.outcome for d in decisions},
             events_seen=frozenset(events),
@@ -358,6 +370,13 @@ class ViewRepository:
             {"c": case_uid, "n": limit} if case_uid else {"n": limit},
         )
         return [InboxRow(*r) for r in rows]
+
+    async def document_type_names(self, keys: list[str]) -> dict[str, str]:
+        rows = await self.session.execute(
+            text("SELECT type_key, name FROM config.document_type WHERE type_key = ANY(:k)"),
+            {"k": keys},
+        )
+        return {r[0]: r[1] for r in rows}
 
     async def fired_events(self, case_uid: uuid.UUID) -> set[tuple[str, str | None]]:
         """(event type, status) of the events this onboarding has already received."""
