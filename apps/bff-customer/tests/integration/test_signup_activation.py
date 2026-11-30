@@ -152,3 +152,21 @@ async def test_it_works_without_an_issuer_configured(
     await _invite(EMAIL)
     assert await _activate()
     assert await _row() == ("active", OKTA_ID, False, "ACTIVE", "synced")
+
+
+# ── has_active_account: the sign-in email check ─────────────────────────────────────────────────
+
+
+async def test_an_active_user_has_an_account_whatever_the_case(pg: None) -> None:
+    await _invite(EMAIL, status="active")
+    assert await onboard_users.has_active_account("A@Example.COM") is True
+
+
+@pytest.mark.parametrize("status", ["invited", "disabled"])
+async def test_a_user_who_is_not_active_has_no_account(pg: None, status: str) -> None:
+    await _invite(EMAIL, status=status)
+    assert await onboard_users.has_active_account(EMAIL) is False
+
+
+async def test_an_unknown_email_has_no_account(pg: None) -> None:
+    assert await onboard_users.has_active_account("nobody@example.com") is False

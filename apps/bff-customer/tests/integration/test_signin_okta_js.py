@@ -20,7 +20,7 @@ import pytest
 from app.limiter import limiter
 from app.main import create_app
 from app.signin import install_signin
-from app.signin.config import SigninConfig
+from app.signin.config import EnumerationMode, SigninConfig
 from app.signin.okta_idx_gateway import OktaIdxGateway
 from auth_core.oidc import jwks_clients
 from auth_core.session_login import (
@@ -123,7 +123,9 @@ def okta(monkeypatch: pytest.MonkeyPatch) -> Iterator[FakeOkta]:
     jwks_clients.clear()
 
 
-def _make_client(okta: FakeOkta) -> tuple[TestClient, InMemorySessionStore]:
+def _make_client(
+    okta: FakeOkta, enumeration_mode: EnumerationMode = EnumerationMode.EXPLICIT
+) -> tuple[TestClient, InMemorySessionStore]:
     app = create_app()
     store = InMemorySessionStore()
     install_session_login(
@@ -138,6 +140,7 @@ def _make_client(okta: FakeOkta) -> tuple[TestClient, InMemorySessionStore]:
         app,
         config=SigninConfig(
             transport="okta_js",
+            enumeration_mode=enumeration_mode,
             staff_email_domains=frozenset({"mckesson.example"}),
             staff_signin_url=STAFF_URL,
         ),
@@ -193,6 +196,69 @@ def test_start_customer_sets_txn_cookie_and_returns_state(client: TestClient) ->
     ).headers["set-cookie"]
     assert "HttpOnly" in set_cookie
     assert body["state"] != start(client)["state"]  # fresh per attempt
+
+
+def _account_lookup(monkeypatch: pytest.MonkeyPatch, answer: bool | None) -> list[str]:
+    from app.data import onboard_users
+
+    asked: list[str] = []
+
+    async def lookup(email: str) -> bool | None:
+        asked.append(email)
+        return answer
+
+    monkeypatch.setattr(onboard_users, "has_active_account", lookup)
+    return asked
+
+
+def test_start_without_active_account_returns_not_found(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    asked = _account_lookup(monkeypatch, False)
+    caplog.set_level("DEBUG")
+
+    body = start(client, "Nobody@Clinic.Example")
+
+    assert body == {"step": "not_found"}
+    assert asked == ["nobody@clinic.example"]
+    assert TXN_COOKIE not in client.cookies  # no attempt to continue
+    assert "nobody@clinic.example" not in caplog.text.lower()
+
+
+def test_start_with_active_account_returns_state(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked = _account_lookup(monkeypatch, True)
+
+    assert start(client)["step"] == "idx"
+    assert asked == [USER]
+
+
+def test_start_goes_on_when_the_lookup_cannot_tell(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _account_lookup(monkeypatch, None)  # no database, or a database error
+
+    assert start(client)["step"] == "idx"
+
+
+def test_start_staff_email_skips_the_lookup(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked = _account_lookup(monkeypatch, False)
+
+    assert start(client, STAFF)["step"] == "staff"
+    assert asked == []
+
+
+def test_start_generic_mode_never_reveals_missing_account(
+    okta: FakeOkta, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked = _account_lookup(monkeypatch, False)
+    client = _make_client(okta, EnumerationMode.GENERIC)[0]
+
+    assert start(client)["step"] == "idx"
+    assert asked == []
 
 
 def test_start_cross_origin_is_rejected(client: TestClient) -> None:

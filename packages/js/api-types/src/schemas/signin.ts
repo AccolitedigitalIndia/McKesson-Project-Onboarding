@@ -82,7 +82,7 @@ export const OktaStartRequestSchema = z.object({
 export type OktaStartRequest = z.infer<typeof OktaStartRequestSchema>;
 
 export const OktaStartResponseSchema = z.object({
-  step: z.enum(["staff", "idx"]),
+  step: z.enum(["staff", "idx", "not_found"]),
   redirectTo: z.string().nullish(),
   state: z.string().nullish(),
 });

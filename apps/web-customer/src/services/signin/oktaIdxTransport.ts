@@ -156,6 +156,7 @@ export const idxIdentify = (email: string): Promise<SigninStepResponse> =>
   guarded(async () => {
     const start = await postOktaStart(email);
     if (start.step === "staff") return { step: "staff", redirectTo: start.redirectTo };
+    if (start.step === "not_found") return { step: "not_found" };
     if (!start.state) return failed();
     const client = getOktaAuthClient();
     // A transaction saved for an earlier (or another) user must not be reused,

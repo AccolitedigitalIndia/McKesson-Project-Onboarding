@@ -200,7 +200,10 @@ function mapChallenge(tx: IdxTransaction, errorKeys: string[]): SigninStepRespon
       maskedEmail: maskEmail(identifier(tx)),
       hasPasskey: offeredAuthenticatorKeys(tx).includes(IDX_AUTHENTICATOR.WEBAUTHN),
     };
-    return withError(base, errorKeys, [["invalid_password", IDX_MESSAGE_KEYS.INVALID_PASSWORD]]);
+    // Okta asking for the password again with an error means it rejected the
+    // password, whatever key it uses (`incorrectPassword` is not in the auth-js
+    // SDK, and orgs differ). A locked account was answered above.
+    return errorKeys.length ? { ...base, error: "invalid_password" } : base;
   }
   if (authenticator?.key === IDX_AUTHENTICATOR.EMAIL) {
     const profileEmail = authenticator.profile?.email;

@@ -173,6 +173,44 @@ async def activate_on_signup(*, okta_user_id: str, email: str) -> bool:
     return True
 
 
+# ── Can this email sign in? Only an active external user can. ──────────────────────────────────
+
+_ACTIVE_BY_EMAIL = text(
+    """
+    SELECT 1 FROM onboard."user"
+     WHERE user_type = 'external' AND status = 'active' AND lower(email) = lower(:email)
+     LIMIT 1
+    """
+)
+
+
+async def has_active_account(email: str) -> bool | None:
+    """True if an active external user has this email, False if none does.
+
+    None when it cannot tell (no database, or a database error): the caller lets the sign-in go on,
+    and the session backend still refuses anyone who is not active.
+    """
+    if not is_db_enabled() or not email:
+        return None
+    started = time.perf_counter()
+    try:
+        async with get_sessionmaker()() as session:
+            found = (await session.execute(_ACTIVE_BY_EMAIL, {"email": email})).first() is not None
+    except Exception as e:  # best effort; see module docstring
+        logger.warning(
+            "onboard_user_lookup_failed",
+            error=type(e).__name__,
+            duration_ms=round((time.perf_counter() - started) * 1000),
+        )
+        return None
+    logger.info(
+        "onboard_user_looked_up",
+        outcome="active" if found else "not_found",
+        duration_ms=round((time.perf_counter() - started) * 1000),
+    )
+    return found
+
+
 # ── Which customer is this person? Answered from `onboard.user` and its tenant. ─────────────────
 #
 # An active external user belongs to one or more tenants (`onboard.user_tenant`). A customer's

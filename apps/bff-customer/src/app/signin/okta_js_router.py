@@ -40,7 +40,7 @@ from app.data import onboard_users
 from app.limiter import limiter
 from app.logging import get_logger
 from app.signin.audit import audit, email_fingerprint
-from app.signin.config import SigninConfig
+from app.signin.config import EnumerationMode, SigninConfig
 from app.signin.gateway import SignedInIdentity
 from app.signin.router import (
     SigninRefusedError,
@@ -119,6 +119,13 @@ async def start(
         return OktaStartResponse(step="staff", redirect_to=staff_redirect_target(config, email))
 
     signin = get_signin_state(request)
+    # Explicit mode: only an active account goes on to the password step; anyone else gets the
+    # 0.2 "We couldn't find your account" screen. Unknown (no database, database error) goes on.
+    if config.enumeration_mode is EnumerationMode.EXPLICIT:
+        if await onboard_users.has_active_account(email) is False:
+            audit("signin_identify", email_fp=fingerprint, result="unknown")
+            logger.info("okta_idx_started", outcome="not_found", email_fingerprint=fingerprint)
+            return OktaStartResponse(step="not_found")
     state = secrets.token_urlsafe(32)
     txn = SigninTransaction(
         email=email,

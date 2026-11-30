@@ -870,11 +870,14 @@ class OktaStartRequest(BaseModel):
 
 
 class OktaStartResponse(BaseModel):
-    """`staff`: go to redirect_to. `idx`: drive Okta in the browser, echo `state` to complete."""
+    """`staff`: go to redirect_to. `idx`: drive Okta in the browser, echo `state` to complete.
+
+    `not_found`: no active account has this email (explicit enumeration mode only).
+    """
 
     model_config = _CAMEL
 
-    step: Literal["staff", "idx"]
+    step: Literal["staff", "idx", "not_found"]
     redirect_to: str | None = None
     state: str | None = None
 

@@ -126,6 +126,30 @@ describe("mapIdxTransaction", () => {
     expect(result).toMatchObject({ step: "password", error: "invalid_password" });
   });
 
+  it("any_error_on_the_password_challenge_maps_to_invalid_password", () => {
+    for (const key of ["errors.E0000004", "authfactor.challenge.verify_failed", ""]) {
+      const result = mapIdxTransaction(
+        tx({
+          step: IDX_REMEDIATION.CHALLENGE_AUTHENTICATOR,
+          authenticator: PASSWORD,
+          messages: [{ key }],
+        }),
+      );
+      expect(result).toMatchObject({ step: "password", error: "invalid_password" });
+    }
+  });
+
+  it("locked_on_the_password_challenge_is_still_locked", () => {
+    const result = mapIdxTransaction(
+      tx({
+        step: IDX_REMEDIATION.CHALLENGE_AUTHENTICATOR,
+        authenticator: PASSWORD,
+        messages: [{ key: IDX_MESSAGE_KEYS.LOCKED[0]! }],
+      }),
+    );
+    expect(result).toEqual({ step: "locked" });
+  });
+
   it("wrong_code_maps_to_invalid_code", () => {
     const result = mapIdxTransaction(
       tx({
@@ -160,7 +184,8 @@ describe("mapIdxTransaction", () => {
   it("unknown_remediation_maps_to_failed", () => {
     expect(mapIdxTransaction(tx({ step: "enroll-profile" }))).toEqual({ step: "failed" });
     // An unknown authenticator on a known remediation, an unknown error on a
-    // known step, and statuses the mapper does not own all fail closed.
+    // known step (not the password: any error there is a wrong password), and
+    // statuses the mapper does not own all fail closed.
     expect(
       mapIdxTransaction(
         tx({
@@ -173,7 +198,7 @@ describe("mapIdxTransaction", () => {
       mapIdxTransaction(
         tx({
           step: IDX_REMEDIATION.CHALLENGE_AUTHENTICATOR,
-          authenticator: PASSWORD,
+          authenticator: EMAIL,
           messages: [{ key: "some.new.okta.error" }],
         }),
       ),

@@ -183,6 +183,16 @@ describe("oktaIdxTransport", () => {
     expect(client.idx.start).not.toHaveBeenCalled();
   });
 
+  it("unknown_email_returns_not_found_without_calling_auth_js", async () => {
+    fetchMock.mockResolvedValueOnce(json({ step: "not_found" }));
+
+    const result = await idxIdentify("nobody@clinic.example");
+
+    expect(result).toEqual({ step: "not_found" });
+    expect(getOktaAuthClient).not.toHaveBeenCalled();
+    expect(client.idx.start).not.toHaveBeenCalled();
+  });
+
   it("clears_saved_transaction_before_identify", async () => {
     fetchMock.mockResolvedValueOnce(json({ step: "idx", state: STATE }));
     client.idx.start.mockResolvedValueOnce(identifyTx());
