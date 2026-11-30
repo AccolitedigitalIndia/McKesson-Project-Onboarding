@@ -7,7 +7,9 @@ shared interceptor leaves them to the resolver.
 from __future__ import annotations
 
 import asyncio
+import gc
 import uuid
+import warnings
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import replace
@@ -163,6 +165,13 @@ async def test_missing_or_malformed_authorization_is_401(rig: Rig) -> None:
     assert await rig.status(None, authorization="Bearer ") == 401
     assert await rig.status("not.a.jwt") == 401
     assert rig.lookup.calls == 0
+
+
+async def test_the_scheme_is_case_insensitive_and_extra_spaces_are_tolerated(rig: Rig) -> None:
+    token = rig.token()
+    assert (await rig.resolve(None, authorization=f"bearer {token}")).user_uid == USER
+    assert (await rig.resolve(None, authorization=f"Bearer   {token}")).user_uid == USER
+    assert await rig.status(None, authorization=f"Token {token}") == 401
 
 
 async def test_expired_or_tampered_token_is_401(rig: Rig) -> None:
@@ -324,6 +333,24 @@ async def test_a_trusted_check_that_crashes_is_logged_and_not_allowed() -> None:
         await rig.resolve(trusted_only=True, **{"x-service-secret": SERVICE_SECRET})
     assert denials(logs) == ["trusted_check_failed"]
     assert [e["error"] for e in logs if e["event"] == "access_denied"] == ["RuntimeError"]
+
+
+async def test_async_trusted_check_is_refused() -> None:
+    """An ``async def`` check returns a coroutine that never raises: it must not read as an allow."""
+    rig = Rig()
+    awaited: list[bool] = []
+
+    async def lenient(request: Request) -> None:  # would "pass" if its result were ignored
+        awaited.append(True)
+
+    rig.resolver._trusted_check = lenient  # type: ignore[assignment]
+    with capture_logs() as logs, warnings.catch_warnings():
+        warnings.simplefilter("error")  # a coroutine left un-awaited would warn: it is closed
+        assert await rig.status(trusted_only=True, **{"x-service-secret": SERVICE_SECRET}) == 403
+        gc.collect()
+    assert denials(logs) == ["trusted_check_failed"]
+    assert [e["error"] for e in logs if e["event"] == "access_denied"] == ["AsyncTrustedCheck"]
+    assert awaited == []  # the coroutine was closed, never run
 
 
 async def test_each_refusal_writes_exactly_one_access_denied_line(rig: Rig) -> None:

@@ -1,7 +1,7 @@
-"""TEMPORARY demo routes behind the session-core ServiceGuard (removed with them).
+"""TEMPORARY demo routes behind the shared interceptor (removed with them).
 
 A real database, a real ES256 key pair and real service tokens: the token a BFF would send, the
-session row and the permission rows the guard reads on every call.
+session row and the permission rows the interceptor reads on every call.
 """
 
 from __future__ import annotations
@@ -20,9 +20,9 @@ from session_core.tokens import KeySet, ServiceTokenIssuer
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 
-from app.config import Settings
 from app.main import create_app
 from app.routes._guard_demo import SERVICE_TOKEN_AUDIENCE, SERVICE_TOKEN_ISSUER
+from tests.helpers import make_settings
 
 INTERNAL_TENANT = "00000000-0000-0000-0000-000000000001"  # the reserved internal tenant
 
@@ -31,6 +31,7 @@ INTERNAL_TENANT = "00000000-0000-0000-0000-000000000001"  # the reserved interna
 class Demo:
     client: httpx.AsyncClient
     sign_in: Callable[..., Awaitable[str]]  # (permissions=..., expired=...) -> a service token
+    remove_roles: Callable[[], Awaitable[None]]  # an admin takes every role from every user
 
 
 @pytest_asyncio.fixture
@@ -129,9 +130,13 @@ async def demo(database_url: str) -> AsyncIterator[Demo]:
             ).scalar_one()
         return issuer.mint(user_uid, session_uid, SERVICE_TOKEN_AUDIENCE, [])
 
+    async def remove_roles() -> None:
+        async with engine.begin() as conn:
+            await conn.execute(text("DELETE FROM onboard.user_group"))
+
     app = create_app(
-        Settings(
-            database_url=database_url,
+        make_settings(
+            database_url,
             enable_guard_demo=True,
             service_token_public_keys={"k1": public_pem},
         )
@@ -139,7 +144,7 @@ async def demo(database_url: str) -> AsyncIterator[Demo]:
     async with app.router.lifespan_context(app):
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-            yield Demo(client=client, sign_in=sign_in)
+            yield Demo(client=client, sign_in=sign_in, remove_roles=remove_roles)
     await clean()
     await engine.dispose()
 
@@ -179,10 +184,22 @@ async def test_a_missing_or_garbage_token_is_401(demo: Demo) -> None:
     assert (await demo.client.get("/demo/whoami", headers=_auth("not-a-token"))).status_code == 401
 
 
-async def test_the_existing_routes_stay_unguarded_while_the_demo_is_on(demo: Demo) -> None:
-    # The guard is a dependency of the /demo router only (this is what the follow-up PR changes).
+async def test_demo_route_role_removed_between_calls_is_refused_at_once(demo: Demo) -> None:
+    token = await demo.sign_in(permissions=("case.view",))
+    assert (await demo.client.get("/demo/whoami", headers=_auth(token))).status_code == 200
+
+    await demo.remove_roles()  # an admin removes the role in the portal; the token is still valid
+
+    # The very next call, same session and same token: the permission is read again, not cached.
+    assert (await demo.client.get("/demo/whoami", headers=_auth(token))).status_code == 403
+
+
+async def test_health_stays_open_and_a_user_route_needs_a_token_while_the_demo_is_on(
+    demo: Demo,
+) -> None:
+    # The interceptor is app-wide: health is open, a user route needs a user's token.
     assert (await demo.client.get("/health")).status_code == 200
-    assert (await demo.client.get("/users")).status_code == 200
+    assert (await demo.client.get("/demo/whoami")).status_code == 401
 
 
 async def test_the_demo_routes_do_not_exist_when_the_flag_is_off(

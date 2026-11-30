@@ -9,8 +9,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.authz import public
 from app.service_calls import USER_SERVICE_AUDIENCE, call_service, user_service_url
+from authz_core import public
 from fastapi import APIRouter, HTTPException, Request, Response
 
 router = APIRouter(prefix="/demo", tags=["demo (temporary)"])

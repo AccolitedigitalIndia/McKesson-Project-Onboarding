@@ -4,9 +4,9 @@ from typing import Annotated, Any
 
 from app.access import require_customer_access, require_internal
 from app.auth import CurrentUser
-from app.authz import requires, requires_any
 from app.data import customer_repo
 from app.workflow import activation, state_machine
+from authz_core import requires, requires_any
 from fastapi import APIRouter, HTTPException, Path
 from shared_api.schemas import CurrentSubmission, CustomerProfile
 

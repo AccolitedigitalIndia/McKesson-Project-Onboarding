@@ -20,10 +20,10 @@ from typing import Any
 from app import debug_controls
 from app.access import require_customer_access
 from app.auth import CurrentUser
-from app.authz import requires
 from app.data.fixtures import load_customers
 from app.limiter import limiter
 from app.logging import get_logger
+from authz_core import requires
 from fastapi import APIRouter, File, Form, HTTPException, Path, Request, Response, UploadFile
 from shared_api.schemas import DocumentUploadResponse, DocumentUploadStatusEnum
 

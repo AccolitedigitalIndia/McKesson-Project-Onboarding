@@ -25,6 +25,7 @@ resolver only reads; it never writes or ends a session. Logs carry ids and a rea
 from __future__ import annotations
 
 import asyncio
+import inspect
 import time
 import uuid
 from collections.abc import AsyncIterator, Callable
@@ -48,7 +49,9 @@ log = get_logger(__name__)
 
 DEFAULT_LOOKUP_TIMEOUT_SECONDS = 3.0
 
-TrustedCheck = Callable[[Request], None]
+# Refuses by raising, and must be a plain function: an ``async def`` is refused (its un-awaited
+# coroutine would never raise, so it would read as an allow).
+TrustedCheck = Callable[[Request], object]
 
 
 class SessionLookup(Protocol):
@@ -113,6 +116,10 @@ def _ms(started: float) -> float:
 
 def _route(request: Request) -> str:
     return getattr(request.scope.get("route"), "path_format", None) or "unmatched"
+
+
+class _AsyncTrustedCheckError(Exception):
+    """The configured trusted check is a coroutine function (a configuration mistake)."""
 
 
 TRUSTED_CALLER = Caller(
@@ -235,7 +242,22 @@ class ServiceTokenResolver:
             )
             raise _forbidden()
         try:
-            check(request)
+            returned = check(request)
+            if inspect.isawaitable(returned):
+                # An ``async def`` check: nothing ran and nothing was refused. Never an allow.
+                if inspect.iscoroutine(returned):
+                    returned.close()
+                raise _AsyncTrustedCheckError("the trusted check must not be async")
+        except _AsyncTrustedCheckError:
+            log.error("trusted_check_async", route=path, method=method)
+            log.warning(
+                "access_denied",
+                reason="trusted_check_failed",
+                error="AsyncTrustedCheck",
+                route=path,
+                method=method,
+            )
+            raise _forbidden() from None
         except Exception as exc:  # a refusal (HTTPException) or a crash: neither is an allow
             log.warning(
                 "access_denied",

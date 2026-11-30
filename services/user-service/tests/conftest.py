@@ -17,8 +17,8 @@ from mckesson_db import normalize_url
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 
-from app.config import Settings
 from app.main import create_app
+from tests.helpers import SERVICE_HEADERS, make_settings
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 MIGRATIONS = REPO_ROOT / "packages" / "python" / "db-migrations"
@@ -72,10 +72,12 @@ async def client(database_url: str) -> AsyncIterator[httpx.AsyncClient]:
         await conn.execute(text('DELETE FROM onboard."user"'))
     await engine.dispose()
 
-    app = create_app(Settings(database_url=database_url))
+    app = create_app(make_settings(database_url))
     async with app.router.lifespan_context(app):
         transport = httpx.ASGITransport(app=app)
-        async with httpx.AsyncClient(transport=transport, base_url="http://test") as c:
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://test", headers=SERVICE_HEADERS
+        ) as c:
             yield c
 
 

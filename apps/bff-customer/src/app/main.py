@@ -6,12 +6,7 @@ from contextlib import asynccontextmanager
 from typing import Any
 
 from app.auth import is_demo_mode, is_development_env, is_mock_mode
-from app.authz import (
-    RouteAuthorization,
-    assert_routes_declared,
-    mark_public,
-    permissions_are_enforced,
-)
+from app.authz_wiring import build_interceptor
 from app.db.engine import dispose_engine, get_sessionmaker
 from app.limiter import limiter
 from app.logging import configure_logging, get_logger
@@ -33,6 +28,7 @@ from app.routes.validation import router as validation_router
 from app.signin import install_signin
 from app.workflow.demo_seed import seed_if_enabled
 from auth_core.session_login import build_auth_router, init_session_login, install_session_login
+from authz_core import assert_routes_declared, mark_public
 from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.openapi.utils import get_openapi
@@ -90,13 +86,6 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         log.warning("DEBUG CONTROLS ENABLED — this build is NOT production-safe")
     if is_mock_mode():
         log.warning("MOCK AUTH ENABLED — this build does NOT verify tokens against Okta")
-    if not permissions_are_enforced():
-        # The permission matrix needs a user row, which only database sessions have.
-        log.warning(
-            "permissions_not_enforced",
-            reason="SESSION_BACKEND is not db",
-            effect="routes are declared and need a sign-in, but permission codes are not checked",
-        )
     seed_if_enabled()
     # Server-side Okta login (cookie session). A no-op when no OKTA_* variables are
     # set, so Bearer-only deployments (mock mode, the Supabase bridge) are unaffected.
@@ -124,9 +113,10 @@ def create_app() -> FastAPI:
     )
     # Every 403 gets the standard envelope (with the reference to quote) and one access_denied log.
     register_access_denied_handler(app)
-    # Deny by default (MPL-351): runs before every route and refuses one that declared nothing.
+    # Deny by default (MPL-351): the shared interceptor runs before every route, refuses one that
+    # declared nothing and reads the caller's permissions from the database on every call.
     # Added before any route, because a router copies the app's dependencies when a route is added.
-    app.router.dependencies.append(Depends(RouteAuthorization()))
+    app.router.dependencies.append(Depends(build_interceptor()))
 
     cors_origins = [
         o.strip() for o in os.getenv("CORS_ORIGINS", "http://localhost:5173").split(",")
@@ -156,8 +146,9 @@ def create_app() -> FastAPI:
     # ADR-0005: added last so the OTel span is active when CorrelationMiddleware runs.
     init_telemetry(app, service_name=os.getenv("SERVICE_NAME", "bff-customer"), sqlalchemy=True)
 
-    # SESSION_BACKEND=db keeps sessions in the database through session-core; the default keeps the
-    # in-process login. A half-configured db mode stops the boot here.
+    # SESSION_BACKEND=db (the default) keeps sessions in the database through session-core; memory
+    # keeps the in-process login and is refused outside local development. A half-configured db
+    # mode stops the boot here.
     install_session_login(
         app,
         default_cookie_name="bff_customer_session",
@@ -204,7 +195,7 @@ def create_app() -> FastAPI:
         paths=_SESSION_LOGIN_PATHS,
         prefixes=("/auth/signin", "/auth/activation", "/auth/recovery"),
     )
-    # The service does not start with a route the guard cannot cover.
+    # The service does not start with a route the interceptor cannot cover.
     assert_routes_declared(app, docs_ok=is_dev)
 
     _customize_openapi(app)

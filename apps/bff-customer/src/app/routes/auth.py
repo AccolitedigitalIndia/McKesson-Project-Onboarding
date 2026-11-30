@@ -6,9 +6,9 @@ from typing import Any
 
 import jwt
 from app.auth import bearer_scheme, is_development_env, is_mock_mode, resolve_auth_context
-from app.authz import public
 from app.limiter import limiter
 from auth_core.routing import Audience, route_for_email, staff_domains_from_env
+from authz_core import public
 from fastapi import APIRouter, Body, Depends, HTTPException, Request, Response
 from fastapi.openapi.models import Example
 from pydantic import BaseModel, EmailStr

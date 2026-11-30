@@ -20,9 +20,9 @@ from typing import Any
 import jwt
 import pytest
 from app import auth
-from app.authz import PUBLIC_ATTR, _flatten
 from app.limiter import limiter
 from app.main import app
+from authz_core import declaration_of
 from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
@@ -93,11 +93,16 @@ def _tampered(token: str) -> str:
     return f"{header}.{payload}.{signature[:middle]}{flipped}{signature[middle + 1 :]}"
 
 
+def _is_public(route: APIRoute) -> bool:
+    declaration = declaration_of(route.endpoint)
+    return declaration is not None and declaration.kind == "public"
+
+
 def _protected_routes() -> list[tuple[str, str]]:
     """(method, path with the parameters filled in) for every route that is not public."""
     found: list[tuple[str, str]] = []
-    for route in _flatten(app.routes):
-        if not isinstance(route, APIRoute) or getattr(route.endpoint, PUBLIC_ATTR, False):
+    for route in app.routes:
+        if not isinstance(route, APIRoute) or _is_public(route):
             continue
         path = re.sub(r"\{[^}]+\}", "x", route.path)
         found.extend((method, path) for method in sorted(route.methods))
@@ -180,9 +185,7 @@ def test_a_valid_token_is_not_refused_at_the_door(rsa_key: rsa.RSAPrivateKey) ->
 
 def test_the_public_routes_are_exactly_the_expected_ones() -> None:
     public = sorted(
-        route.path
-        for route in _flatten(app.routes)
-        if isinstance(route, APIRoute) and getattr(route.endpoint, PUBLIC_ATTR, False)
+        route.path for route in app.routes if isinstance(route, APIRoute) and _is_public(route)
     )
     assert not any(
         p.startswith(

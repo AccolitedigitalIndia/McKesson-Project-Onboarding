@@ -3,9 +3,9 @@ from __future__ import annotations
 import uuid
 from typing import Annotated
 
+from authz_core import trusted_service
 from fastapi import APIRouter, Depends, Query, Response
 from mckesson_db.constants import UserStatus, UserType
-from session_core.guard import trusted_service
 from sqlalchemy.exc import IntegrityError
 
 from app.deps import get_actor_uid, get_repository

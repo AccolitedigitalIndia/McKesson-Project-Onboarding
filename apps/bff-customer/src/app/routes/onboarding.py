@@ -33,7 +33,6 @@ import structlog
 from app import debug_controls
 from app.access import require_customer_access, require_internal
 from app.auth import CurrentUser, is_demo_mode
-from app.authz import requires, requires_any
 from app.data import customer_repo
 from app.email.acs_client import AcsSendOutcome, send_invite_email
 from app.limiter import limiter
@@ -50,6 +49,7 @@ from app.workflow.state_machine import (
 from app.workflows.engine import EngineResult, resolve_for_fields, sanitize_fields_for_llm
 from app.workflows.registry import load_workflow
 from app.workflows.runtime import WorkflowContext, evaluate_exception_via_loop
+from authz_core import requires, requires_any
 from fastapi import APIRouter, Body, HTTPException, Path, Request, Response
 from fastapi.openapi.models import Example
 from shared_api.schemas import (

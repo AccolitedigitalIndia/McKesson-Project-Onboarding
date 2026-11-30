@@ -4,10 +4,10 @@ from typing import Annotated, Any
 
 from app.access import require_customer_access
 from app.auth import CurrentUser
-from app.authz import requires_any
 from app.data import customer_repo
 from app.limiter import limiter
 from app.workflows.engine import EngineResult, resolve_for_customer
+from authz_core import requires_any
 from fastapi import APIRouter, HTTPException, Path, Request, Response
 from shared_api.schemas import (
     ArchetypeEnum,

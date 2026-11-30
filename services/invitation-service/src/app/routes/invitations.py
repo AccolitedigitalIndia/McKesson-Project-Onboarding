@@ -23,24 +23,25 @@ then fails, the user stays `invited` and the answer is 502; sending the same req
 it finds the `invited` user and the Okta user the failed attempt created (STAGED: activate it;
 PROVISIONED: re-send the email). An address that already has an account answers 409.
 
-Auth: when INTERNAL_API_KEY is set the caller must send it as `X-API-Key`.
+Auth: a trusted internal caller only (`@trusted_service`): the shared interceptor needs
+`X-API-Key` to equal INTERNAL_API_KEY; with no key configured every call is refused, except when
+ENVIRONMENT is `local` (see app/authz.py).
 """
 
 from __future__ import annotations
 
 import asyncio
-import hmac
 import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
-from typing import Annotated, Any
+from typing import Any
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
+from authz_core import trusted_service
+from fastapi import APIRouter, HTTPException, Request, status
 from okta_client import OktaError, OktaUserExistsError, OktaUsersApiClient
 from onboard_logging import get_logger
 
-from app.config import Settings
 from app.schemas.invitation import InvitationCreate, InvitationRead, InvitationResend
 from app.user_service import (
     InvalidTenantError,
@@ -56,20 +57,7 @@ INVITED = "invited"
 ALREADY_ACTIVE = "already_active"
 
 
-async def require_api_key(
-    request: Request, x_api_key: Annotated[str | None, Header()] = None
-) -> None:
-    settings: Settings = request.app.state.settings
-    if settings.internal_api_key is None:
-        return
-    expected = settings.internal_api_key.get_secret_value().encode()
-    if x_api_key is None or not hmac.compare_digest(x_api_key.encode(), expected):
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid or missing API key")
-
-
-router = APIRouter(
-    prefix="/invitationService", tags=["invitations"], dependencies=[Depends(require_api_key)]
-)
+router = APIRouter(prefix="/invitationService", tags=["invitations"])
 
 # One request per address at a time inside this process, so two simultaneous requests do not both
 # create the Okta user and both send the email. (With several replicas the user-service's unique
@@ -240,6 +228,7 @@ async def _record_invited(
         502: {"description": "Okta or the user service failed; retry the same request"},
     },
 )
+@trusted_service
 async def create_invitation(body: InvitationCreate, request: Request) -> UserRecord:
     okta = _okta(request)
     users = _user_service(request)
@@ -281,6 +270,7 @@ async def create_invitation(body: InvitationCreate, request: Request) -> UserRec
         502: {"description": "Okta or the user service failed; retry the same request"},
     },
 )
+@trusted_service
 async def resend_invitation(body: InvitationResend, request: Request) -> UserRecord:
     """Send a pending person a new invitation email (an expired or locked link).
 

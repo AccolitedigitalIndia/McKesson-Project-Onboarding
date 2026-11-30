@@ -8,10 +8,10 @@ from __future__ import annotations
 
 from app.access import _email_from_userinfo, is_internal, resolve_link
 from app.auth import AuthContext, CurrentUser
-from app.authz import authenticated
 from app.data import onboard_users
 from app.data.customer_repo import DatabaseNotConfigured
 from app.db.engine import is_db_enabled
+from authz_core import authenticated
 from fastapi import APIRouter, HTTPException
 from shared_api.schemas import MeResponse
 

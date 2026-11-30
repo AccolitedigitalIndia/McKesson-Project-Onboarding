@@ -13,11 +13,20 @@ imports remain safe even though this fixture runs after module import.
 
 from __future__ import annotations
 
+import os
 import time
+import uuid
 from collections.abc import Iterator
 
 import jwt
 import pytest
+
+# `app.main` builds the app when it is imported (at collection, before any fixture runs), and
+# SESSION_BACKEND defaults to db, which needs a database and keys. The suite runs on the in-process
+# login, which is allowed only in local development. Set before tests/evals/conftest.py loads a
+# developer's .env (it never overrides a variable that is already set).
+os.environ["ENVIRONMENT"] = "development"
+os.environ["SESSION_BACKEND"] = "memory"
 
 # Single source of truth for the test JWT secret. Tests that mint their
 # own tokens consume this via the `mock_jwt_secret` fixture below —
@@ -59,9 +68,8 @@ def _mock_auth_env(monkeypatch: pytest.MonkeyPatch, mock_jwt_secret: str) -> Non
         "STAFF_SIGNIN_URL",
         "LOGIN_FAILURE_URL",
         "SESSION_WARNING_SECONDS",
-        # ADR-0006 sessions: a developer's SESSION_BACKEND=db (and the keys it needs) must not
-        # switch the whole suite to database sessions. Tests that want them set them themselves.
-        "SESSION_BACKEND",
+        # ADR-0006 sessions: a developer's SESSION_BACKEND=db keys must not reach the suite (it
+        # runs on the in-process login, set below). Tests that want them set them themselves.
         "SESSION_REFRESH_TOKEN_KEYS",
         "SERVICE_TOKEN_PRIVATE_KEY_PEM",
         "SERVICE_TOKEN_KID",
@@ -71,6 +79,43 @@ def _mock_auth_env(monkeypatch: pytest.MonkeyPatch, mock_jwt_secret: str) -> Non
         "USER_SERVICE_URL",
     ):
         monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("SESSION_BACKEND", "memory")
+
+
+# The id namespace of the stand-in user rows below (any fixed uuid).
+_MOCK_USER_NAMESPACE = uuid.UUID("6f1c2a52-6b0e-4c39-9d4f-6a8c1f3e2b71")
+
+
+@pytest.fixture(autouse=True)
+def _mock_users_without_a_database(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Without a database (most of this suite), what the interceptor reads from it is stood in for.
+
+    The interceptor (authz-core) runs on every request of every test and is never replaced: the
+    declarations, the sign-in, the deny-by-default and the 401/403/503 paths are all real. Only its
+    two database reads are stood in for while ``DATABASE_URL`` is unset: a signed-in caller has a
+    user row (a fixed id per email and type), and that user holds every permission code of the
+    matrix, so these suites keep testing the handlers and the customer isolation in ``app.access``
+    as before. A test that sets ``DATABASE_URL`` gets the real reads: the permission matrix itself
+    is tested against PostgreSQL in tests/integration/test_role_matrix_routes.py.
+    """
+    from app import authz_wiring
+    from mckesson_db.permission_matrix import ACTIONS
+
+    real_lookup = authz_wiring.user_uids_by_email
+    real_codes = authz_wiring.AppPermissionSource.codes_for
+
+    async def lookup(email: str, user_type: str) -> list[uuid.UUID]:
+        if os.getenv("DATABASE_URL"):
+            return await real_lookup(email, user_type)
+        return [uuid.uuid5(_MOCK_USER_NAMESPACE, f"{user_type}:{email.lower()}")]
+
+    async def codes(self: object, caller: object) -> frozenset[str] | None:
+        if os.getenv("DATABASE_URL"):
+            return await real_codes(self, caller)  # type: ignore[arg-type]
+        return frozenset(ACTIONS)
+
+    monkeypatch.setattr(authz_wiring, "user_uids_by_email", lookup)
+    monkeypatch.setattr(authz_wiring.AppPermissionSource, "codes_for", codes)
 
 
 @pytest.fixture(autouse=True)

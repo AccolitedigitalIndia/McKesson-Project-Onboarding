@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import pytest
 import structlog
+from app import main as main_module
 from app.main import _require_safe_prod_config, create_app, lifespan
 from fastapi.testclient import TestClient
 
@@ -91,6 +92,11 @@ def _safe_prod_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("ENVIRONMENT", "production")
     monkeypatch.delenv("MOCK_AUTH", raising=False)
     monkeypatch.delenv("DEMO_MODE", raising=False)
+    # Production keeps sessions in the database (SESSION_BACKEND=db, which needs a database and
+    # keys: see the session-backend tests below). These tests are about other things, so the
+    # database backend is stood in for by the in-process one.
+    monkeypatch.delenv("SESSION_BACKEND", raising=False)
+    monkeypatch.setattr(main_module, "build_session_backend", lambda *_a, **_k: None)
 
 
 def test_docs_routes_available_in_development(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -107,6 +113,39 @@ def test_docs_routes_404_in_production(monkeypatch: pytest.MonkeyPatch) -> None:
     assert client.get("/docs").status_code == 404
     assert client.get("/redoc").status_code == 404
     assert client.get("/openapi.json").status_code == 404
+
+
+# --- Where sessions live (ADR-0006, MPL-351) --------------------------------
+
+
+def test_the_default_session_backend_is_the_database(monkeypatch: pytest.MonkeyPatch) -> None:
+    # No SESSION_BACKEND: db, which refuses to boot without its database and keys.
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    monkeypatch.delenv("MOCK_AUTH", raising=False)
+    monkeypatch.delenv("SESSION_BACKEND", raising=False)
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    with pytest.raises(RuntimeError, match="SESSION_BACKEND=db needs"):
+        create_app()
+
+
+@pytest.mark.parametrize("environment", ["production", "staging", ""])
+def test_in_memory_sessions_refuse_to_boot_outside_local_development(
+    monkeypatch: pytest.MonkeyPatch, environment: str
+) -> None:
+    monkeypatch.setenv("ENVIRONMENT", environment)
+    monkeypatch.delenv("MOCK_AUTH", raising=False)
+    monkeypatch.setenv("SESSION_BACKEND", "memory")
+    with pytest.raises(RuntimeError, match="SESSION_BACKEND=memory is only allowed"):
+        create_app()
+
+
+@pytest.mark.parametrize("environment", ["local", "development", "dev"])
+def test_in_memory_sessions_are_allowed_in_local_development(
+    monkeypatch: pytest.MonkeyPatch, environment: str
+) -> None:
+    monkeypatch.setenv("ENVIRONMENT", environment)
+    monkeypatch.setenv("SESSION_BACKEND", "memory")
+    create_app()  # should not raise
 
 
 # --- /auth/mock-token security behaviors ------------------------------------
@@ -187,3 +226,16 @@ async def test_startup_no_warn_when_flags_off(monkeypatch: pytest.MonkeyPatch) -
     for c in warns:
         assert "DEBUG CONTROLS ENABLED" not in c["event"]
         assert "MOCK AUTH ENABLED" not in c["event"]
+
+
+@pytest.mark.asyncio
+async def test_startup_never_says_permissions_are_not_enforced(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The permission check is always on (MPL-351): even the in-memory login in mock mode reads
+    # the permissions from the database, so there is no gap left to warn about.
+    monkeypatch.setenv("ENVIRONMENT", "development")
+    monkeypatch.setenv("MOCK_AUTH", "true")
+    monkeypatch.setenv("SESSION_BACKEND", "memory")
+    captured = await _drain_lifespan()
+    assert all(c["event"] != "permissions_not_enforced" for c in captured)

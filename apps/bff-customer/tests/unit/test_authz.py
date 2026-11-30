@@ -1,365 +1,135 @@
-"""Deny by default: every route declares who may call it, and the permission matrix is enforced.
+"""The customer BFF's wiring of the shared interceptor (authz-core, MPL-351), without a database.
 
-The guard is tested on a small app (declarations, fail-closed behaviour, logging) and on the real
-app (every route declared; each role of the matrix reaches exactly the routes it should).
+The interceptor's own rules (declarations, decision order, fail closed) are tested in
+packages/python/authz-core. Here: the real app is wired with it, every route declares something,
+the declarations match the permission matrix, and what this BFF adds around the resolver (one
+authentication per request, the CSRF check and the log context on the cookie path, the
+``onboard.user`` row of a mock / Bearer caller, the 403 envelope) holds. The database reads are
+stood in for by tests/conftest.py (``_mock_users_without_a_database``) unless a test says otherwise;
+the same rules against PostgreSQL are in tests/integration/test_role_matrix_routes.py.
 """
 
 from __future__ import annotations
 
 import time
+import uuid
+from collections.abc import Iterator
 
 import jwt
 import pytest
-from app.auth import AuthContext
-from app.authz import (
-    AuthzConfigError,
-    RouteAuthorization,
-    assert_routes_declared,
-    authenticated,
-    mark_public,
-    public,
-    requires,
-    requires_any,
-)
+from app import authz_wiring
+from app.auth import AUTH_CONTEXT_STATE, CurrentUser
+from app.authz_wiring import AppPermissionSource, CustomerCallerResolver
 from app.main import create_app
-from fastapi import APIRouter, Depends, FastAPI
+from auth_core.oidc import AuthContext
+from auth_core.session_login import TokenSet
+from auth_core.session_login.settings import Settings
+from authz_core import (
+    AuthzConfigError,
+    Caller,
+    Interceptor,
+    assert_routes_declared,
+    declaration_of,
+    get_caller,
+    requires,
+)
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.routing import APIRoute
-from fastapi.staticfiles import StaticFiles
 from fastapi.testclient import TestClient
 from mckesson_db.permission_matrix import ACTIONS, ROLES
+from structlog.testing import capture_logs
+
+COOKIE = "bff_customer_session"
+ISSUER = "https://idp.test/oauth2/default"
+ORIGIN = "http://localhost"
 
 # ── helpers ──────────────────────────────────────────────────────────────────────────────────
 
 
-def bearer(secret: str, user: str = "alice", email: str = "alice@example.test") -> dict[str, str]:
+def bearer(
+    secret: str, *, email: str = "alice@example.test", groups: list[str] | None = None
+) -> dict[str, str]:
     now = int(time.time())
     claims = {
         "iss": "https://mock.okta.example/oauth2/default",
-        "sub": user,
+        "sub": f"user-{email.split('@')[0]}",
         "aud": "api://default",
         "exp": now + 3600,
         "iat": now,
-        "groups": [],
+        "groups": groups if groups is not None else ["onboarding:user"],
         "email": email,
         "org_id": "org-1",
     }
     return {"Authorization": f"Bearer {jwt.encode(claims, secret, algorithm='HS256')}"}
 
 
-class FakeSource:
-    """Permission codes by user id; a missing user has no row; `boom` makes the store fail."""
-
-    def __init__(self) -> None:
-        self.codes: dict[str, frozenset[str]] = {}
-        self.boom = False
-
-    async def codes_for(self, auth: AuthContext) -> frozenset[str] | None:
-        if self.boom:
-            raise RuntimeError("password=hunter2 is in this message")
-        return self.codes.get(auth.user_id)
+def _api_routes(app: FastAPI) -> list[APIRoute]:
+    return [r for r in app.routes if isinstance(r, APIRoute)]
 
 
-def make_app(source: FakeSource, enforce: bool = True) -> FastAPI:
-    app = FastAPI()
-    app.router.dependencies.append(
-        Depends(RouteAuthorization(source=source, enforce_permissions=lambda: enforce))
-    )
-    router = APIRouter()
-
-    @router.get("/open")
-    @public
-    async def open_route() -> dict[str, str]:
-        return {"ok": "open"}
-
-    @router.get("/me")
-    @authenticated
-    async def me() -> dict[str, str]:
-        return {"ok": "me"}
-
-    @router.get("/view")
-    @requires("case.view")
-    async def view() -> dict[str, str]:
-        return {"ok": "view"}
-
-    @router.get("/both")
-    @requires("case.view", "case.edit")
-    async def both() -> dict[str, str]:
-        return {"ok": "both"}
-
-    @router.get("/either")
-    @requires_any("case.view", "case.edit")
-    async def either() -> dict[str, str]:
-        return {"ok": "either"}
-
-    @router.get("/forgotten")
-    async def forgotten() -> dict[str, str]:
-        return {"ok": "should never be reached"}
-
-    app.include_router(router)
-    return app
-
-
-class RecordingLog:
-    """Stands in for the module's logger: one dict per event, whatever logging is set up."""
-
-    def __init__(self) -> None:
-        self.events: list[dict[str, object]] = []
-
-    def _record(self, level: str, event: str, **fields: object) -> None:
-        self.events.append({"level": level, "event": event, **fields})
-
-    def error(self, event: str, **fields: object) -> None:
-        self._record("error", event, **fields)
-
-    def warning(self, event: str, **fields: object) -> None:
-        self._record("warning", event, **fields)
-
-    def info(self, event: str, **fields: object) -> None:
-        self._record("info", event, **fields)
-
-
-@pytest.fixture
-def logs(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, object]]:
-    from app import authz
-
-    recording = RecordingLog()
-    monkeypatch.setattr(authz, "log", recording)
-    return recording.events
-
-
-@pytest.fixture
-def source() -> FakeSource:
-    return FakeSource()
-
-
-@pytest.fixture
-def client(source: FakeSource) -> TestClient:
-    return TestClient(make_app(source), raise_server_exceptions=False)
-
-
-@pytest.fixture
-def auth(mock_jwt_secret: str) -> dict[str, str]:
-    return bearer(mock_jwt_secret)
-
-
-# ── the declarations ─────────────────────────────────────────────────────────────────────────
-
-
-def test_a_route_without_a_declaration_is_refused_even_with_a_sign_in(
-    client: TestClient, auth: dict[str, str]
-) -> None:
-    assert client.get("/forgotten", headers=auth).status_code == 403
-    assert client.get("/forgotten").status_code == 403
-
-
-def test_a_forgotten_route_is_logged_as_an_error(
-    client: TestClient, logs: list[dict[str, object]]
-) -> None:
-    client.get("/forgotten")
-    assert any(e["event"] == "route_undeclared" and e["route"] == "/forgotten" for e in logs)
-
-
-def test_a_public_route_needs_nothing(client: TestClient) -> None:
-    assert client.get("/open").status_code == 200
-
-
-def test_a_route_that_needs_a_sign_in_is_401_without_one(client: TestClient) -> None:
-    for path in ("/me", "/view", "/both", "/either"):
-        assert client.get(path).status_code == 401, path
-
-
-def test_an_authenticated_route_needs_no_permission(
-    client: TestClient, source: FakeSource, auth: dict[str, str]
-) -> None:
-    source.codes["alice"] = frozenset()  # a user with no role yet still reaches it
-    assert client.get("/me", headers=auth).status_code == 200
-
-
-def test_the_permission_is_needed(
-    client: TestClient, source: FakeSource, auth: dict[str, str]
-) -> None:
-    source.codes["alice"] = frozenset({"case.view"})
-    assert client.get("/view", headers=auth).status_code == 200
-    source.codes["alice"] = frozenset({"case.edit"})
-    assert client.get("/view", headers=auth).status_code == 403
-
-
-def test_every_listed_code_is_needed_for_requires(
-    client: TestClient, source: FakeSource, auth: dict[str, str]
-) -> None:
-    source.codes["alice"] = frozenset({"case.view"})
-    assert client.get("/both", headers=auth).status_code == 403
-    source.codes["alice"] = frozenset({"case.view", "case.edit"})
-    assert client.get("/both", headers=auth).status_code == 200
-
-
-def test_one_listed_code_is_enough_for_requires_any(
-    client: TestClient, source: FakeSource, auth: dict[str, str]
-) -> None:
-    source.codes["alice"] = frozenset({"case.edit"})
-    assert client.get("/either", headers=auth).status_code == 200
-    source.codes["alice"] = frozenset({"other"})
-    assert client.get("/either", headers=auth).status_code == 403
-    source.codes["alice"] = frozenset()
-    assert client.get("/either", headers=auth).status_code == 403
-
-
-def test_a_user_with_no_row_is_refused_not_allowed_on_a_guess(
-    client: TestClient, auth: dict[str, str], logs: list[dict[str, object]]
-) -> None:
-    assert client.get("/view", headers=auth).status_code == 403
-    assert any(e["event"] == "access_denied" and e["reason"] == "no_user_row" for e in logs)
-
-
-def test_a_store_failure_is_503_and_never_an_allow(
-    client: TestClient, source: FakeSource, auth: dict[str, str], logs: list[dict[str, object]]
-) -> None:
-    source.boom = True
-    response = client.get("/view", headers=auth)
-    assert response.status_code == 503
-    failed = [e for e in logs if e["event"] == "permission_lookup_failed"]
-    assert failed
-    assert failed[0]["error"] == "RuntimeError"
-    assert "hunter2" not in repr(logs)  # the exception message can hold secrets: type only
-
-
-def test_a_denial_logs_a_reason_and_ids_but_never_the_token_or_the_email(
-    client: TestClient,
-    source: FakeSource,
-    mock_jwt_secret: str,
-    logs: list[dict[str, object]],
-) -> None:
-    headers = bearer(mock_jwt_secret, email="private.person@example.test")
-    source.codes["alice"] = frozenset()
-    assert client.get("/view", headers=headers).status_code == 403
-    denied = [e for e in logs if e["event"] == "access_denied"]
-    assert denied
-    assert denied[0]["reason"] == "missing_permission"
-    assert denied[0]["required"] == ["case.view"]
-    dump = repr(logs)
-    assert "private.person" not in dump
-    assert headers["Authorization"].split()[1] not in dump
-
-
-def test_without_database_sessions_the_permission_codes_are_not_evaluated(
-    source: FakeSource, auth: dict[str, str]
-) -> None:
-    """The documented gap: the declaration and the sign-in are still required, the codes are not."""
-    client = TestClient(make_app(source, enforce=False), raise_server_exceptions=False)
-    assert client.get("/view", headers=auth).status_code == 200
-    assert client.get("/view").status_code == 401  # still needs a sign-in
-    assert client.get("/forgotten", headers=auth).status_code == 403  # still deny by default
-
-
-def test_declaring_nothing_or_twice_is_a_programming_error() -> None:
-    with pytest.raises(ValueError):
-        requires()
-    with pytest.raises(ValueError):
-        requires("")
-    with pytest.raises(ValueError):
-        requires_any()
-
-    @public
-    def one() -> None: ...
-
-    with pytest.raises(ValueError):
-        requires("a")(one)
-    with pytest.raises(ValueError):
-        authenticated(one)
-
-    @requires("a")
-    def two() -> None: ...
-
-    with pytest.raises(ValueError):
-        public(two)
-    with pytest.raises(ValueError):
-        requires_any("b")(two)
-
-
-def test_the_order_of_the_decorators_does_not_matter(
-    source: FakeSource, auth: dict[str, str]
-) -> None:
-    app = FastAPI()
-    app.router.dependencies.append(
-        Depends(RouteAuthorization(source=source, enforce_permissions=lambda: True))
+def _interceptor(app: FastAPI) -> Interceptor:
+    return next(
+        d.dependency for d in app.router.dependencies if isinstance(d.dependency, Interceptor)
     )
 
-    @requires("case.view")  # above the route decorator
-    @app.get("/ordered")
-    async def ordered() -> dict[str, str]:
-        return {}
 
-    assert (
-        TestClient(app).get("/ordered", headers=auth).status_code == 403
-    )  # declared: not 403-by-default
-    source.codes["alice"] = frozenset({"case.view"})
-    assert TestClient(app).get("/ordered", headers=auth).status_code == 200
-
-
-# ── the start-up check ───────────────────────────────────────────────────────────────────────
-
-
-def test_a_clean_app_passes_the_startup_check(source: FakeSource) -> None:
-    app = make_app(source)
-    app.router.routes[:] = [r for r in app.routes if getattr(r, "path", "") != "/forgotten"]
-    assert_routes_declared(app, docs_ok=True)
+def _settings() -> Settings:
+    return Settings(
+        issuer=ISSUER,
+        client_id="0oa",
+        client_secret="s",
+        redirect_uri=f"{ORIGIN}/auth/callback",
+        web_origin=ORIGIN,
+        authorize_url=f"{ISSUER}/v1/authorize",
+        token_url=f"{ISSUER}/v1/token",
+        revoke_url=f"{ISSUER}/v1/revoke",
+        jwks_url=f"{ISSUER}/v1/keys",
+        cookie_name=COOKIE,
+        cookie_secure=False,
+        session_idle_seconds=1800,
+        session_absolute_seconds=28800,
+    )
 
 
-def test_an_undeclared_route_stops_the_start(source: FakeSource) -> None:
-    with pytest.raises(AuthzConfigError, match="/forgotten"):
-        assert_routes_declared(make_app(source), docs_ok=True)
+class CountingBackend:
+    """A session backend that knows one cookie, ``good``, and counts every authentication."""
+
+    def __init__(self, context: AuthContext) -> None:
+        self.context = context
+        self.calls = 0
+
+    def cookie_max_age(self) -> int:
+        return 60
+
+    async def login(
+        self, claims: dict[str, object], tokens: TokenSet, *, dpop_key: object = None
+    ) -> str:
+        return "good"
+
+    async def authenticate(self, cookie: str) -> AuthContext:
+        self.calls += 1
+        if cookie != "good":
+            raise HTTPException(status_code=401, detail="Not authenticated")
+        return self.context
+
+    async def logout(self, cookie: str) -> None:
+        return None
 
 
-def test_an_app_without_the_guard_stops_the_start() -> None:
-    app = FastAPI()
-
-    @app.get("/x")
-    @public
-    async def x() -> dict[str, str]:
-        return {}
-
-    with pytest.raises(AuthzConfigError):
-        assert_routes_declared(app, docs_ok=True)
+DB_USER = uuid.UUID("00000000-0000-0000-0000-00000000c001")
 
 
-def test_a_mounted_app_stops_the_start(source: FakeSource, tmp_path: object) -> None:
-    app = make_app(source)
-    app.router.routes[:] = [r for r in app.routes if getattr(r, "path", "") != "/forgotten"]
-    app.mount("/static", StaticFiles(directory=str(tmp_path)))
-    with pytest.raises(AuthzConfigError):
-        assert_routes_declared(app, docs_ok=True)
-
-
-def test_the_docs_routes_stop_the_start_unless_allowed(source: FakeSource) -> None:
-    app = make_app(source)
-    app.router.routes[:] = [
-        r for r in app.routes if isinstance(r, APIRoute) and r.path != "/forgotten"
-    ]
-    app.router.routes.append(FastAPI().routes[0])  # /openapi.json: a plain Route
-    with pytest.raises(AuthzConfigError):
-        assert_routes_declared(app)
-
-
-def test_a_replaced_guard_stops_the_start(source: FakeSource) -> None:
-    app = make_app(source)
-    app.router.routes[:] = [r for r in app.routes if getattr(r, "path", "") != "/forgotten"]
-    guard = next(d.dependency for d in app.router.dependencies)
-    app.dependency_overrides[guard] = lambda: None
-    with pytest.raises(AuthzConfigError):
-        assert_routes_declared(app, docs_ok=True)
-
-
-def test_mark_public_declares_only_what_has_no_declaration(source: FakeSource) -> None:
-    app = make_app(source)
-    mark_public(app, paths=["/forgotten", "/view"], prefixes=["/nothing"])
-    ro = {r.path: r for r in app.routes if isinstance(r, APIRoute)}
-    from app.authz import PUBLIC_ATTR
-
-    assert getattr(ro["/forgotten"].endpoint, PUBLIC_ATTR, False)
-    assert not getattr(ro["/view"].endpoint, PUBLIC_ATTR, False)  # it had @requires: left alone
-
-
-# ── the real app ─────────────────────────────────────────────────────────────────────────────
+def _db_customer() -> AuthContext:
+    """What SessionCoreBackend returns for a customer: the user row's id, no groups."""
+    return AuthContext(
+        user_id="00u-patel",
+        idp_user_id="00u-patel",
+        org_id="",
+        email="private.patel@example.test",
+        groups=[],
+        is_internal=False,
+        user_uid=DB_USER,
+    )
 
 
 @pytest.fixture
@@ -367,12 +137,63 @@ def real_app() -> FastAPI:
     return create_app()
 
 
-def _api_routes(app: FastAPI) -> list[APIRoute]:
-    return [r for r in app.routes if isinstance(r, APIRoute)]
+def _with_cookie_login(app: FastAPI, backend: CountingBackend) -> TestClient:
+    state = app.state.session_login
+    state.settings = _settings()
+    state.backend = backend
+    client = TestClient(app, base_url=ORIGIN, raise_server_exceptions=False)
+    client.cookies.set(COOKIE, "good")
+    return client
 
 
-def test_the_real_app_starts_only_if_every_route_is_declared(real_app: FastAPI) -> None:
-    assert_routes_declared(real_app, docs_ok=True)
+# ── every route declares something; the declarations match the matrix ────────────────────────
+
+
+def test_every_route_in_the_app_has_a_declaration(real_app: FastAPI) -> None:
+    routes = _api_routes(real_app)
+    assert len(routes) >= 40  # the real routes, not an empty list
+    undeclared = [r.path for r in routes if declaration_of(r.endpoint) is None]
+    assert undeclared == []
+    assert_routes_declared(real_app, docs_ok=True)  # and the start-up audit agrees
+
+
+def test_the_real_app_runs_the_shared_interceptor(real_app: FastAPI) -> None:
+    assert isinstance(_interceptor(real_app), Interceptor)
+    assert not hasattr(authz_wiring, "permissions_are_enforced")
+
+
+def test_an_undeclared_route_stops_the_start(real_app: FastAPI) -> None:
+    @real_app.get("/forgotten")
+    async def forgotten() -> dict[str, str]:
+        return {}
+
+    with pytest.raises(AuthzConfigError, match="/forgotten"):
+        assert_routes_declared(real_app, docs_ok=True)
+
+
+def test_a_forgotten_decorator_is_a_403_with_one_route_undeclared_line(
+    real_app: FastAPI, mock_jwt_secret: str
+) -> None:
+    @real_app.get("/forgotten")
+    async def forgotten() -> dict[str, str]:
+        return {"ok": "should never be reached"}
+
+    client = TestClient(real_app, raise_server_exceptions=False)
+    with capture_logs() as logs:
+        signed_in = client.get("/forgotten", headers=bearer(mock_jwt_secret))
+        anonymous = client.get("/forgotten")
+    assert signed_in.status_code == anonymous.status_code == 403
+    assert [e["event"] for e in logs if e["event"] in ("route_undeclared", "access_denied")] == [
+        "route_undeclared",
+        "route_undeclared",
+    ]
+
+
+def test_mark_public_declares_the_sign_in_routes_and_nothing_else(real_app: FastAPI) -> None:
+    public = {r.path for r in _api_routes(real_app) if _kind(r) == "public"}
+    for path in ("/auth/login", "/auth/callback", "/auth/logout", "/auth/session", "/auth/me"):
+        assert path in public, path
+    assert any(p.startswith("/auth/signin") for p in public)
 
 
 PROTECTED_PREFIXES = (
@@ -388,26 +209,27 @@ PROTECTED_PREFIXES = (
 )
 
 
-def test_no_data_route_is_public(real_app: FastAPI) -> None:
-    from app.authz import PUBLIC_ATTR
+def _kind(route: APIRoute) -> str | None:
+    declaration = declaration_of(route.endpoint)
+    return declaration.kind if declaration else None
 
-    assert len(_api_routes(real_app)) >= 40  # the real routes, not an empty list
+
+def test_no_data_route_is_public(real_app: FastAPI) -> None:
     for route in _api_routes(real_app):
         if route.path.startswith(PROTECTED_PREFIXES):
-            assert not getattr(route.endpoint, PUBLIC_ATTR, False), route.path
+            assert _kind(route) != "public", route.path
+
+
+def test_no_route_of_this_bff_is_for_trusted_services(real_app: FastAPI) -> None:
+    # A BFF holds no service credential: such a route could never be called.
+    assert all(_kind(r) != "trusted_service" for r in _api_routes(real_app))
 
 
 def test_every_permission_code_a_route_names_is_in_the_matrix(real_app: FastAPI) -> None:
-    from app.authz import REQUIRES_ANY_ATTR, REQUIRES_ATTR
-
     for route in _api_routes(real_app):
-        for attr in (REQUIRES_ATTR, REQUIRES_ANY_ATTR):
-            for code in getattr(route.endpoint, attr, ()) or ():
-                assert code in ACTIONS, f"{route.path} names unknown permission {code}"
-
-
-def _route(app: FastAPI, path: str, method: str) -> APIRoute:
-    return next(r for r in _api_routes(app) if r.path == path and method in r.methods)
+        declaration = declaration_of(route.endpoint)
+        for code in declaration.codes if declaration else ():
+            assert code in ACTIONS, f"{route.path} names unknown permission {code}"
 
 
 # What each role may reach, worked out from the matrix by hand (not from the decorators).
@@ -436,51 +258,46 @@ EXPECTED: dict[tuple[str, str], set[str]] = {
 @pytest.mark.parametrize("role", sorted(ROLES))
 @pytest.mark.parametrize(("method", "path"), sorted(EXPECTED))
 def test_each_role_of_the_matrix_reaches_exactly_the_routes_it_should(
-    real_app: FastAPI, mock_jwt_secret: str, role: str, method: str, path: str
+    real_app: FastAPI,
+    mock_jwt_secret: str,
+    monkeypatch: pytest.MonkeyPatch,
+    role: str,
+    method: str,
+    path: str,
 ) -> None:
-    guard = next(
-        d.dependency
-        for d in real_app.router.dependencies
-        if isinstance(d.dependency, RouteAuthorization)
-    )
-    source = FakeSource()
-    source.codes[role] = ROLES[role]
-    guard._source = source
-    guard._enforce = lambda: True
+    async def role_codes(self: object, caller: Caller) -> frozenset[str]:
+        return ROLES[role]
+
+    monkeypatch.setattr(AppPermissionSource, "codes_for", role_codes)
     client = TestClient(real_app, raise_server_exceptions=False)
-    response = client.request(method, path, headers=bearer(mock_jwt_secret, user=role))
+    response = client.request(method, path, headers=bearer(mock_jwt_secret))
     if role in EXPECTED[(method, path)]:
         assert response.status_code not in (401, 403), f"{role} should reach {method} {path}"
     else:
         assert response.status_code == 403, f"{role} must be refused {method} {path}"
 
 
-def test_a_user_with_no_role_reaches_only_me(real_app: FastAPI, mock_jwt_secret: str) -> None:
-    guard = next(
-        d.dependency
-        for d in real_app.router.dependencies
-        if isinstance(d.dependency, RouteAuthorization)
-    )
-    source = FakeSource()
-    source.codes["norole"] = frozenset()
-    guard._source = source
-    guard._enforce = lambda: True
+def test_a_user_with_no_role_reaches_only_me(
+    real_app: FastAPI, mock_jwt_secret: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def nothing(self: object, caller: Caller) -> frozenset[str]:
+        return frozenset()
+
+    monkeypatch.setattr(AppPermissionSource, "codes_for", nothing)
     client = TestClient(real_app, raise_server_exceptions=False)
-    headers = bearer(mock_jwt_secret, user="norole")
+    headers = bearer(mock_jwt_secret)
     for method, path in sorted(EXPECTED):
         assert client.request(method, path, headers=headers).status_code == 403, path
-    assert client.get("/me", headers=headers).status_code != 403
+    assert client.get("/me", headers=headers).status_code not in (401, 403)
 
 
 def test_every_declared_data_route_is_in_the_matrix_table(real_app: FastAPI) -> None:
     """A new data route must be added to EXPECTED, so its role access is decided on purpose."""
-    from app.authz import PUBLIC_ATTR
-
     covered = {
         (m, r.path)
         for r in _api_routes(real_app)
         for m in r.methods
-        if not getattr(r.endpoint, PUBLIC_ATTR, False) and r.path != "/me"
+        if _kind(r) not in ("public", "authenticated")
     }
     templated = {
         (
@@ -497,39 +314,287 @@ def test_every_declared_data_route_is_in_the_matrix_table(real_app: FastAPI) -> 
     assert covered == templated, covered ^ templated
 
 
-# ── a denial on the cookie path says who it was (logging standard: idp_user_id) ───────────────
+# ── a mock / Bearer caller is matched to its user row (no row: 403, never an allow) ──────────
 
 
-@pytest.mark.asyncio
-async def test_the_cookie_path_puts_the_user_id_on_the_log_context(
-    monkeypatch: pytest.MonkeyPatch,
+def test_a_bearer_caller_without_a_user_row_is_403_and_logged_once(
+    real_app: FastAPI, mock_jwt_secret: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from app import auth as auth_module
-    from starlette.requests import Request
+    async def no_row(email: str, user_type: str) -> list[uuid.UUID]:
+        return []
 
-    context = AuthContext(
-        user_id="user-x", org_id="", email="private@example.test", groups=[], idp_user_id="00uabc"
+    monkeypatch.setattr(authz_wiring, "user_uids_by_email", no_row)
+    client = TestClient(real_app, raise_server_exceptions=False)
+    headers = bearer(mock_jwt_secret, email="private.person@example.test")
+    with capture_logs() as logs:
+        responses = [
+            client.get("/requirements/config", headers=headers),  # @requires_any
+            client.get("/me", headers=headers),  # @authenticated: a row is still needed
+        ]
+    assert [r.status_code for r in responses] == [403, 403]
+    denied = [e for e in logs if e["event"] == "access_denied"]
+    assert [e["reason"] for e in denied] == ["no_user_row", "no_user_row"]
+    # The email is the lookup key, never logged. (A mock token's `sub` is made from its local part.)
+    assert "private.person@example.test" not in repr(logs)
+    assert headers["Authorization"].split()[1] not in repr(logs)
+
+
+def test_two_rows_with_one_email_are_refused_not_guessed(
+    real_app: FastAPI, mock_jwt_secret: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def two_rows(email: str, user_type: str) -> list[uuid.UUID]:
+        return [uuid.uuid4(), uuid.uuid4()]
+
+    monkeypatch.setattr(authz_wiring, "user_uids_by_email", two_rows)
+    client = TestClient(real_app, raise_server_exceptions=False)
+    with capture_logs() as logs:
+        response = client.get("/requirements/config", headers=bearer(mock_jwt_secret))
+    assert response.status_code == 403
+    assert [e["reason"] for e in logs if e["event"] == "access_denied"] == ["user_ambiguous"]
+
+
+def test_the_row_is_looked_up_by_email_and_by_the_callers_type(
+    real_app: FastAPI, mock_jwt_secret: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked: list[tuple[str, str]] = []
+    found = uuid.uuid4()
+    seen: list[Caller] = []
+
+    async def lookup(email: str, user_type: str) -> list[uuid.UUID]:
+        asked.append((email, user_type))
+        return [found]
+
+    async def codes(self: object, caller: Caller) -> frozenset[str]:
+        seen.append(caller)
+        return frozenset(ACTIONS)
+
+    monkeypatch.setattr(authz_wiring, "user_uids_by_email", lookup)
+    monkeypatch.setattr(AppPermissionSource, "codes_for", codes)
+    client = TestClient(real_app, raise_server_exceptions=False)
+    client.get("/requirements/config", headers=bearer(mock_jwt_secret, email="c@clinic.test"))
+    staff = bearer(mock_jwt_secret, email="s@mck.test", groups=["onboarding:admin"])
+    client.get("/requirements/config", headers=staff)
+    assert asked == [("c@clinic.test", "external"), ("s@mck.test", "internal")]
+    assert [c.user_uid for c in seen] == [found, found]
+
+
+def test_a_user_lookup_failure_is_503_never_an_allow(
+    real_app: FastAPI, mock_jwt_secret: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def broken(email: str, user_type: str) -> list[uuid.UUID]:
+        raise RuntimeError("password=hunter2 is in this message")
+
+    monkeypatch.setattr(authz_wiring, "user_uids_by_email", broken)
+    client = TestClient(real_app, raise_server_exceptions=False)
+    with capture_logs() as logs:
+        response = client.get("/me", headers=bearer(mock_jwt_secret))
+    assert response.status_code == 503
+    assert [e["error"] for e in logs if e["event"] == "user_lookup_failed"] == ["RuntimeError"]
+    assert "hunter2" not in repr(logs)
+
+
+def test_without_a_database_the_permission_check_fails_closed(
+    real_app: FastAPI, mock_jwt_secret: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No stand-in: the real reads, with DATABASE_URL unset, are a 503 (never a skipped check)."""
+    from app.db.engine import get_sessionmaker
+
+    async def real_lookup(email: str, user_type: str) -> list[uuid.UUID]:
+        async with get_sessionmaker()() as db:  # raises: DATABASE_URL is not set
+            raise AssertionError(f"unreachable {db}")
+
+    async def real_codes(self: object, caller: Caller) -> frozenset[str] | None:
+        from authz_core import DbPermissionSource
+
+        return await DbPermissionSource(get_sessionmaker()).codes_for(caller)
+
+    monkeypatch.setattr(authz_wiring, "user_uids_by_email", real_lookup)
+    client = TestClient(real_app, raise_server_exceptions=False)
+    assert client.get("/requirements/config", headers=bearer(mock_jwt_secret)).status_code == 503
+
+    async def a_row(email: str, user_type: str) -> list[uuid.UUID]:
+        return [uuid.uuid4()]
+
+    monkeypatch.setattr(authz_wiring, "user_uids_by_email", a_row)
+    monkeypatch.setattr(AppPermissionSource, "codes_for", real_codes)
+    assert client.get("/requirements/config", headers=bearer(mock_jwt_secret)).status_code == 503
+
+
+# ── carry-over invariants of the cookie path ─────────────────────────────────────────────────
+
+
+def test_one_authenticate_per_request(real_app: FastAPI) -> None:
+    """The resolver authenticates the cookie once; the handler's CurrentUser reuses that answer."""
+    backend = CountingBackend(_db_customer())
+    client = _with_cookie_login(real_app, backend)
+    me = client.get("/me")  # @authenticated, the handler takes CurrentUser
+    # Past the interceptor: the handler answers (no customer directory in this test).
+    assert me.json() == {"detail": "Customer directory is not configured"}
+    assert backend.calls == 1
+    # @requires_any, the handler takes CurrentUser
+    assert client.get("/requirements/config?archetype=gpo").status_code == 200
+    assert backend.calls == 2
+
+
+def test_the_handler_gets_the_context_the_resolver_authenticated() -> None:
+    backend = CountingBackend(_db_customer())
+    app = create_app()
+
+    @app.get("/probe")
+    @requires("wizard.access")
+    async def probe(request: Request, user: CurrentUser) -> dict[str, object]:
+        caller = get_caller(request)
+        return {
+            "same": user is getattr(request.state, AUTH_CONTEXT_STATE),
+            "user_uid": str(caller.user_uid),
+            "tenants": sorted(str(t) for t in caller.tenant_uids),
+        }
+
+    body = _with_cookie_login(app, backend).get("/probe").json()
+    assert body == {"same": True, "user_uid": str(DB_USER), "tenants": []}
+    assert backend.calls == 1
+
+
+def test_a_cookie_callers_caller_never_carries_tenants(real_app: FastAPI) -> None:
+    """The cookie path names no tenant (``tenant_uids`` is empty): which customer a caller may see
+    is decided by app.access from the user's link, never from the Caller. A handler that read
+    ``tenant_uids`` would see no customer at all."""
+    seen: list[Caller] = []
+
+    async def codes(self: object, caller: Caller) -> frozenset[str]:
+        seen.append(caller)
+        return frozenset(ACTIONS)
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(AppPermissionSource, "codes_for", codes)
+        _with_cookie_login(real_app, CountingBackend(_db_customer())).get("/requirements/config")
+    assert seen and all(c.tenant_uids == frozenset() for c in seen)
+    assert seen[0].user_uid == DB_USER and seen[0].user_type == "external"
+
+
+def test_a_cookie_call_without_the_right_origin_is_refused(real_app: FastAPI) -> None:
+    """The same-origin (CSRF) check still runs for every state-changing cookie call."""
+    backend = CountingBackend(_db_customer())
+    client = _with_cookie_login(real_app, backend)
+    with capture_logs() as logs:
+        cross_site = client.post("/onboarding/save", json={}, headers={"Origin": "https://evil"})
+        no_origin = client.post("/onboarding/save", json={})
+    assert cross_site.status_code == no_origin.status_code == 403
+    assert cross_site.json()["detail"] == "Origin not allowed"
+    assert len([e for e in logs if e["event"] == "access_denied"]) == 2  # one line each
+    # With the app's own origin it gets past the check (and fails on the empty body instead).
+    same_site = client.post("/onboarding/save", json={}, headers={"Origin": ORIGIN})
+    assert same_site.status_code == 422
+
+
+def test_a_bearer_call_needs_no_origin(real_app: FastAPI, mock_jwt_secret: str) -> None:
+    client = TestClient(real_app, raise_server_exceptions=False)
+    response = client.post("/onboarding/save", json={}, headers=bearer(mock_jwt_secret))
+    assert response.status_code == 422  # past the interceptor; refused only for the empty body
+
+
+def test_the_cookie_path_binds_the_caller_to_the_log_context(real_app: FastAPI) -> None:
+    client = _with_cookie_login(real_app, CountingBackend(_db_customer()))
+    with capture_logs() as logs:
+        client.post("/onboarding/save", json={}, headers={"Origin": "https://evil"})
+    denied = [e for e in logs if e["event"] == "access_denied"]
+    assert denied and denied[0].get("idp_user_id") == "00u-patel"
+    assert "private.patel@example.test" not in repr(logs)
+
+
+# ── every refusal: the envelope, the reference, one line ─────────────────────────────────────
+
+
+@pytest.fixture
+def no_codes(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    async def nothing(self: object, caller: Caller) -> frozenset[str]:
+        return frozenset()
+
+    monkeypatch.setattr(AppPermissionSource, "codes_for", nothing)
+    yield
+
+
+def test_403_envelope_reference_matches_request_id(
+    real_app: FastAPI, mock_jwt_secret: str, monkeypatch: pytest.MonkeyPatch, no_codes: None
+) -> None:
+    @real_app.get("/forgotten")
+    async def forgotten() -> dict[str, str]:
+        return {}
+
+    client = TestClient(real_app, raise_server_exceptions=False)
+    headers = bearer(mock_jwt_secret)
+    cookie_client = _with_cookie_login(real_app, CountingBackend(_db_customer()))
+
+    def refusals() -> list[tuple[str, object]]:
+        return [
+            ("missing_permission", client.get("/requirements/config", headers=headers)),
+            ("route_undeclared", client.get("/forgotten", headers=headers)),
+            ("origin", cookie_client.post("/onboarding/save", json={})),
+        ]
+
+    with capture_logs() as logs:
+        found = refusals()
+
+        async def no_row(email: str, user_type: str) -> list[uuid.UUID]:
+            return []
+
+        monkeypatch.setattr(authz_wiring, "user_uids_by_email", no_row)
+        found.append(("no_user_row", client.get("/me", headers=headers)))
+
+    for name, response in found:
+        assert response.status_code == 403, name  # type: ignore[attr-defined]
+        body = response.json()  # type: ignore[attr-defined]
+        assert body["error"]["code"] == "access_denied", name
+        assert body["error"]["reference"] == response.headers["x-request-id"], name  # type: ignore[attr-defined]
+    lines = [e["event"] for e in logs if e["event"] in ("access_denied", "route_undeclared")]
+    # One line per refusal: the undeclared route writes route_undeclared, the others access_denied.
+    assert lines == ["access_denied", "route_undeclared", "access_denied", "access_denied"]
+
+
+def test_an_anonymous_call_is_401_with_one_line(real_app: FastAPI) -> None:
+    with capture_logs() as logs:
+        response = TestClient(real_app, raise_server_exceptions=False).get("/requirements/config")
+    assert response.status_code == 401
+    assert [e["reason"] for e in logs if e["event"] == "access_denied"] == ["no_credentials"]
+
+
+# ── a staff member who lost every role ───────────────────────────────────────────────────────
+
+
+def test_a_staff_member_with_no_role_left_is_not_treated_as_having_permissions(
+    real_app: FastAPI,
+) -> None:
+    """SessionCoreBackend answers ``is_internal=False`` for a staff row that holds no permission:
+    the Caller is then no staff member, and the database gives them nothing, so every @requires
+    route refuses them (``/me`` still answers)."""
+    staff_without_roles = AuthContext(
+        user_id="staff",
+        org_id="",
+        email="",
+        groups=[],
+        is_internal=False,
+        user_uid=uuid.UUID("00000000-0000-0000-0000-00000000c0de"),
     )
+    asked: list[Caller] = []
 
-    async def cookie_session(_request: object) -> AuthContext:
-        return context
+    async def codes(self: object, caller: Caller) -> frozenset[str]:
+        asked.append(caller)
+        return frozenset()  # what load_permission_codes reads for them (tested on PostgreSQL)
 
-    seen: list[object] = []
-    monkeypatch.setattr(auth_module, "optional_auth_context", cookie_session)
-    monkeypatch.setattr(auth_module, "get_session_settings", lambda _r: None)
-    monkeypatch.setattr(auth_module, "require_same_origin", lambda _r, _s: seen.append("checked"))
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(AppPermissionSource, "codes_for", codes)
+        client = _with_cookie_login(real_app, CountingBackend(staff_without_roles))
+        assert client.get("/customers").status_code == 403
+        assert client.get("/requirements/config").status_code == 403
+    assert asked and asked[0].user_type == "external"
 
-    scope = {
-        "type": "http",
-        "method": "GET",
-        "path": "/customer/cust-1",
-        "headers": [],
-        "path_params": {"customer_id": "cust-1"},
-        "state": {"log_context": {}},
-    }
-    assert await auth_module.resolve_auth_context(Request(scope)) is context
-    bound = scope["state"]["log_context"]  # type: ignore[index]
-    assert bound["idp_user_id"] == "00uabc"
-    assert bound["customer_id"] == "cust-1"
-    assert "private@example.test" not in repr(bound)  # the id, never the email
-    assert seen == ["checked"]
+
+def test_the_resolver_refuses_a_zero_timeout() -> None:
+    with pytest.raises(ValueError):
+        CustomerCallerResolver(lookup_timeout=0)
+
+
+def test_an_interceptor_replaced_in_dependency_overrides_stops_the_start(real_app: FastAPI) -> None:
+    real_app.dependency_overrides[_interceptor(real_app)] = lambda: None
+    with pytest.raises(AuthzConfigError):
+        assert_routes_declared(real_app, docs_ok=True)

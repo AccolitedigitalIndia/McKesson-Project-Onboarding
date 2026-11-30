@@ -24,13 +24,14 @@ from pathlib import Path
 # a copied-in container path like /app/src/app/__init__.py — fails the
 # search cheaply and no-ops rather than raising IndexError on parents[N].
 _here = Path(__file__).resolve()
-# `lasso-schemas`, `auth-core`, `session-core` (ADR-0006), `session-login`, `mckesson_db`
-# (db-migrations) and `onboard-logging` (ADR-0005) are sibling packages: each is found by
-# walking up to the repo root and put on sys.path.
+# `lasso-schemas`, `auth-core`, `session-core` (ADR-0006), `authz-core` (MPL-351), `session-login`,
+# `mckesson_db` (db-migrations) and `onboard-logging` (ADR-0005) are sibling packages: each is
+# found by walking up to the repo root and put on sys.path.
 for _package in (
     "schemas",
     "auth-core",
     "session-core",
+    "authz-core",
     "session-login",
     "db-migrations",
     "logging",

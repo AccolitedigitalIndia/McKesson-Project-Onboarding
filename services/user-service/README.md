@@ -64,7 +64,7 @@ using the shared `mckesson_db` models. A BFF calls it; never a browser. It runs 
 
 ## Route guard (deny by default)
 
-The `session-core` guard runs before every route (`app/guard.py`). Each route declares who may call it:
+The shared `authz-core` interceptor runs before every route (`app/guard.py`; `session-core`'s `ServiceTokenResolver` says who is calling). Each route declares who may call it:
 
 - `@public`: `/health` and `/ready` only.
 - `@trusted_service`: every `/users`, `/auth-*` and `/user-groups` route. The caller is an internal service
@@ -72,7 +72,7 @@ The `session-core` guard runs before every route (`app/guard.py`). Each route de
 - `@requires("...")`: a call made for a signed-in user with the signed token a BFF mints per call; the permission
   is read from the database on that call. Only the demo routes below use it today.
 
-A route that declares nothing is refused (403) and the service does not start (`assert_guarded`). `/docs`,
+A route that declares nothing is refused (403) and the service does not start (`assert_routes_declared`). `/docs`,
 `/redoc` and `/openapi.json` sit outside the guard, so they are off unless `ENABLE_DOCS=true`.
 
 ## Guard demo (temporary)

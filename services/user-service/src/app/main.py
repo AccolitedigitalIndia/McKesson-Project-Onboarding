@@ -3,15 +3,15 @@ from __future__ import annotations
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
+from authz_core import assert_routes_declared, public
 from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
-from session_core.guard import assert_guarded, public
 from sqlalchemy import text
 
 from app.config import Settings, get_settings
 from app.db import build_engine, build_session_factory
 from app.errors import register_error_handlers
-from app.guard import build_guard
+from app.guard import build_interceptor
 from app.routes import access, users
 from app.routes._guard_demo import build_demo_router  # TEMPORARY: removed with the BFF demo
 
@@ -43,9 +43,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.service_token = resolved.service_token
 
     register_error_handlers(app)
-    # The guard runs before every route and refuses one that declared nothing. It is added before
-    # any route, because a router copies the app's dependencies at the moment a route is added.
-    app.router.dependencies.append(Depends(build_guard(app, resolved)))
+    # The interceptor runs before every route and refuses one that declared nothing. It is added
+    # before any route, because a router copies the app's dependencies when a route is added.
+    app.router.dependencies.append(Depends(build_interceptor(app, resolved)))
     app.include_router(users.router)
     for router in access.routers:
         app.include_router(router)
@@ -70,6 +70,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def health() -> dict[str, str]:
         return {"status": "ok", "version": VERSION}
 
-    # Refuse to start with a route the guard cannot cover (an undeclared one, a mounted app...).
-    assert_guarded(app, docs_ok=resolved.enable_docs)
+    # Refuse to start with a route the interceptor cannot cover (undeclared, a mounted app...).
+    assert_routes_declared(app, docs_ok=resolved.enable_docs)
     return app

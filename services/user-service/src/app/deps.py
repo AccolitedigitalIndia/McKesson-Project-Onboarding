@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hmac
+import logging
 import uuid
 from typing import Annotated
 
@@ -10,6 +11,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db import get_session
 from app.errors import ApiError
 from app.repository import UserRepository
+
+logger = logging.getLogger("user_service")
 
 
 def get_actor_uid(x_actor_uid: Annotated[uuid.UUID | None, Header()] = None) -> uuid.UUID | None:
@@ -34,8 +37,11 @@ def require_service_token(
     constant-time. Not applied to /health and /ready.
     """
     expected: str | None = request.app.state.service_token
-    if expected is None:  # Settings built by hand without a token (tests)
-        return
+    if not expected:
+        # Never an allow: with no secret configured nothing can prove it, so every call is refused.
+        route = getattr(request.scope.get("route"), "path_format", None) or "unmatched"
+        logger.error("service_token_unconfigured route=%s", route)  # the setting, never a value
+        raise ApiError(401, "unauthorized", "A valid service token is required")
     if x_service_token is None or not hmac.compare_digest(
         x_service_token.encode(), expected.encode()
     ):

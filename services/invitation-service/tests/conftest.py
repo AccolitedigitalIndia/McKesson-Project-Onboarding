@@ -51,6 +51,7 @@ def make_settings() -> SettingsFactory:
             "okta_api_token": "test-token",
             "user_service_url": "http://user-service.test",
             "log_format": "pretty",
+            "environment": "local",  # the default is production; a laptop sets local explicitly
         }
         values.update(overrides)
         return Settings(_env_file=None, **values)  # type: ignore[arg-type]

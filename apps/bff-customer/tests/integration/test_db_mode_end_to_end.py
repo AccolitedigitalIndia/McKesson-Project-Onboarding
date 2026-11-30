@@ -1,5 +1,5 @@
 """The whole chain, in process: Okta login -> auth-core callback -> session in the database ->
-BFF mints a service token -> the service's ServiceGuard -> routes.
+BFF mints a service token -> the service's shared interceptor -> routes.
 
 Real PostgreSQL, a fake Okta (authorization-code exchange with a signed ID token, refresh, revoke),
 the real `/auth/*` routes with `SessionCoreBackend`, and a small in-process FastAPI app that stands
@@ -21,19 +21,21 @@ from app.routes import guard_demo
 from app.routes.guard_demo import router as demo_router
 from auth_core.oidc import jwks_clients
 from auth_core.session_login import build_auth_router, install_session_login
-from cryptography.hazmat.primitives.asymmetric import rsa
-from fastapi import Depends, FastAPI
-from jwt import PyJWKClient
-from jwt.algorithms import RSAAlgorithm
-from session_core.guard import (
+from authz_core import (
     Caller,
-    ServiceGuard,
-    db_lookup_provider,
+    DbPermissionSource,
+    Interceptor,
+    assert_routes_declared,
     get_caller,
     public,
     requires,
 )
+from cryptography.hazmat.primitives.asymmetric import rsa
+from fastapi import Depends, FastAPI
+from jwt import PyJWKClient
+from jwt.algorithms import RSAAlgorithm
 from session_core.policy import SessionPolicy
+from session_core.resolvers import ServiceTokenResolver, db_session_lookup
 from session_core.tokens import ServiceTokenVerifier
 from sqlalchemy import text
 
@@ -56,13 +58,17 @@ COOKIE = "bff_customer_session"
 
 
 def _guarded_service(public_pem: str) -> FastAPI:
-    """What a service looks like with the guard registered app-wide and `assert_guarded` passing."""
-    guard = ServiceGuard(
+    """What a service looks like with the interceptor registered app-wide and the audit passing."""
+    sessionmaker = get_sessionmaker()
+    resolver = ServiceTokenResolver(
         ServiceTokenVerifier({"k1": public_pem}, "bff-customer", "user-service"),
-        db_lookup_provider(get_sessionmaker()),
+        db_session_lookup(sessionmaker),
         SessionPolicy.from_env({}),
     )
-    app = FastAPI(dependencies=[Depends(guard)], docs_url=None, redoc_url=None, openapi_url=None)
+    interceptor = Interceptor(resolver, DbPermissionSource(sessionmaker))
+    app = FastAPI(
+        dependencies=[Depends(interceptor)], docs_url=None, redoc_url=None, openapi_url=None
+    )
 
     def describe(caller: Caller) -> dict[str, object]:
         return {"permissions": sorted(caller.permissions), "user_type": caller.user_type}
@@ -82,9 +88,7 @@ def _guarded_service(public_pem: str) -> FastAPI:
     async def health() -> dict[str, str]:
         return {"status": "ok"}
 
-    from session_core.guard import assert_guarded
-
-    assert_guarded(app, docs_ok=False)  # the wiring leaves no route open
+    assert_routes_declared(app, docs_ok=False)  # the wiring leaves no route open
     return app
 
 

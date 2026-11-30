@@ -43,3 +43,14 @@ def test_bad_pool_size_names_the_variable(monkeypatch: pytest.MonkeyPatch) -> No
     monkeypatch.setenv("DB_POOL_SIZE", "lots")
     with pytest.raises(RuntimeError, match="DB_POOL_SIZE"):
         get_settings()
+
+
+def test_settings_cannot_be_built_without_a_service_token() -> None:
+    """A hand-built Settings must not leave the service unprotected (no token: no Settings)."""
+    from app.config import Settings
+
+    with pytest.raises(TypeError, match="service_token"):
+        Settings(database_url="postgresql://u:p@h:5432/d")  # type: ignore[call-arg]
+    for bad in ("", "short", None):
+        with pytest.raises(RuntimeError, match="USER_SERVICE_TOKEN"):
+            Settings(database_url="postgresql://u:p@h:5432/d", service_token=bad)  # type: ignore[arg-type]

@@ -1,11 +1,11 @@
 from fastapi.testclient import TestClient
 
-from app.config import Settings
 from app.main import create_app
+from tests.helpers import make_settings
 
 
 def test_health() -> None:
-    app = create_app(Settings(database_url="postgresql://u:p@localhost:1/none"))
+    app = create_app(make_settings())
     with TestClient(app) as client:  # the engine is lazy: no connection is made
         response = client.get("/health")
     assert response.status_code == 200
@@ -13,7 +13,7 @@ def test_health() -> None:
 
 
 def test_ready_is_503_when_the_database_is_unreachable() -> None:
-    app = create_app(Settings(database_url="postgresql://u:p@localhost:1/none"))
+    app = create_app(make_settings())
     with TestClient(app) as client:
         response = client.get("/ready")
     assert response.status_code == 503

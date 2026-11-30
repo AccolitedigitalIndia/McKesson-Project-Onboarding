@@ -134,66 +134,43 @@ The `Db*` classes work on one `AsyncSession` and never commit: the caller owns t
   endpoint with `SessionService.refresh_token(...)` before ending the session if that matters.
 - Authenticate any Okta event-hook call before it reaches `end_user_sessions`.
 
-## The route guard (service side)
+## Who is calling a service (service side)
 
-`session_core.guard` is the deny-by-default check a service runs before every route:
+`session_core.resolvers.ServiceTokenResolver` is the `authz_core.CallerResolver` of a service called with
+a service token. It turns a request into an `authz_core.Caller` and nothing else: the shared interceptor
+(`authz-core`) decides what the caller may do and reads the permissions, on every call, from the database.
 
 ```python
-guard = ServiceGuard(
+resolver = ServiceTokenResolver(
     ServiceTokenVerifier({"k1": public_pem}, "bff-internal", "user-service"),
-    db_lookup_provider(session_factory),  # a short read-only session per request
+    db_session_lookup(session_factory),  # a short read-only session per request
     SessionPolicy.from_env(),
-    lookup_timeout=3.0,  # seconds for the session + permission reads
+    lookup_timeout=3.0,  # seconds for the session + tenant reads
+    trusted_check=my_shared_secret_check,  # raises to refuse; a plain function, never async def
 )
-app = FastAPI(dependencies=[Depends(guard)], docs_url=None, redoc_url=None, openapi_url=None)
-
-
-@router.get("/cases")
-@requires("case.view")  # all listed codes are needed
-async def list_cases(caller: Annotated[Caller, Depends(get_caller)]): ...
-
-
-@app.get("/health")
-@public  # nothing is checked
-async def health(): ...
-
-
-@router.get("/users")
-@trusted_service  # a trusted internal service, no user: the service's own check decides
-async def list_users(): ...
-
-
-assert_guarded(app)  # at start-up, after the last route is added
+app = FastAPI(
+    dependencies=[Depends(Interceptor(resolver, DbPermissionSource(session_factory)))],
+)
+# ... routes declare @public, @trusted_service, @authenticated, @requires or @requires_any ...
+assert_routes_declared(app)  # at start-up, after the last route is added
 ```
 
-A route with neither decorator is refused (403) and logged `route_undeclared`. For the rest: no or bad
-token or audience -> 401; the session is unknown, expired, idle, the user is not `active` or is not
-the token's user -> 401; an external user whose token lists no tenant, or a missing permission -> 403;
-the database failing or slower than `lookup_timeout` -> 503. Permissions are read on every call and
-never taken from the token, and the guard never writes.
-
-What the guard does **not** cover, and how to stay safe:
-
-- An app-level dependency only runs for the app's own `APIRoute`s. A mounted app, `StaticFiles`, a
-  plain Starlette route, a WebSocket route and FastAPI's `/docs`, `/redoc` and `/openapi.json` are
-  **open**. `assert_guarded(app)` refuses all of them at start-up (pass `docs_ok=True` to keep the docs
-  public on purpose), and refuses a missing guard, a guard replaced in `dependency_overrides` and a route
-  with no declaration (`allow_undeclared=True` to skip that one). Call it once, after the last route.
-- `Caller.tenant_uids` comes from the signed token, so it is as old as the token (60 s by default);
-  permissions are live. A handler that isolates tenants relies on the tenant list at token age.
-- The guard decides once, before the handler. A sign-out or a removed permission during a long handler
-  is not seen; re-check inside the handler for a high-risk write.
-- It does not enforce the role-refresh interval: only the BFF mints tokens, after `authenticate`.
-- Errors are FastAPI `HTTPException`s (`{"detail": ...}`), not the ADR-0005 envelope yet.
+For a user route: no or bad token or audience -> 401; the session is unknown, expired, idle, the user is
+not `active` or is not the token's user -> 401; an external user left with no tenant -> 403; the database
+failing or slower than `lookup_timeout` -> 503. The token's tenants are narrowed to the tenants the user
+holds now, never widened. For a `@trusted_service` route only `trusted_check` counts (a user's token never
+opens it, the service credential never opens a user route); without a check, or with an `async def`
+check, such a route is refused (403). The resolver only reads. Permissions never come from the token.
+`user-service` is wired this way (`services/user-service/src/app/guard.py`).
 
 ## Not in this package
 
 The Okta login and callback routes and cookie and CSRF handling (`auth-core`), the Okta event-hook handler, and
 matching an Okta identity to a user row (`bff-customer`: `app/session_backend/user_lookup.py`). The BFF side of
-the wiring is `SessionCoreBackend` in `apps/bff-customer/src/app/session_backend/` (`SESSION_BACKEND=db`); the guard
-is registered app-wide in `user-service` (every route declares `@public`, `@trusted_service` or `@requires`, and `assert_guarded`
-runs at start-up). `@trusted_service` needs the `trusted_service_check` the service passes to `ServiceGuard` (it raises to
-refuse): a guard without one refuses such a route, and `assert_guarded` refuses to start. The BFFs do not use `ServiceGuard` (their callers are browsers, not services): `bff-customer` has its own `app/authz.py` and `bff-internal` an `app/route_audit.py`.
+the wiring is `SessionCoreBackend` in `apps/bff-customer/src/app/session_backend/` (`SESSION_BACKEND=db`); the shared
+interceptor is registered app-wide in `user-service` (every route declares `@public`, `@trusted_service` or `@requires`, and
+`assert_routes_declared` runs at start-up). The BFFs authenticate browsers, not services, so they use their own resolvers
+with the same `authz-core` interceptor.
 
 ## Tests
 

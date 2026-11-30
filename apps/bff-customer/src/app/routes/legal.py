@@ -10,6 +10,7 @@ a document at another source.
 from __future__ import annotations
 
 from app.legal import LegalContentUnavailable, get_legal_document
+from authz_core import public
 from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 from onboard_logging import CONTENT_UNAVAILABLE, error_envelope
@@ -23,6 +24,7 @@ router = APIRouter()
     response_model=LegalDocument,
     responses={404: {"description": "No such document"}, 503: {"model": ErrorEnvelope}},
 )
+@public
 async def legal_document(
     slug: str, request: Request, response: Response
 ) -> LegalDocument | JSONResponse:

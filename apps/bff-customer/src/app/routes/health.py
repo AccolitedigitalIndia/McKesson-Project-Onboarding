@@ -1,7 +1,7 @@
 from typing import Any
 
-from app.authz import public
 from app.limiter import limiter
+from authz_core import public
 from fastapi import APIRouter
 
 router = APIRouter()

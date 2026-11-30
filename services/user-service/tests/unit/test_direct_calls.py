@@ -12,9 +12,9 @@ import re
 from typing import Any
 
 import pytest
-from fastapi.routing import APIRoute
+from authz_core import declaration_of
+from authz_core.audit import _entries
 from fastapi.testclient import TestClient
-from session_core.guard import PUBLIC_ATTR, _flatten
 
 from app.config import Settings
 from app.main import create_app
@@ -31,10 +31,14 @@ def _app() -> Any:
 
 def _routes() -> list[tuple[str, str]]:
     found: list[tuple[str, str]] = []
-    for route in _flatten(_app().routes):
-        if not isinstance(route, APIRoute) or getattr(route.endpoint, PUBLIC_ATTR, False):
+    for entry in _entries(_app().routes):
+        route = entry.api
+        if route is None:
             continue
-        path = re.sub(r"\{[^}]+\}", UID, route.path)
+        declared = declaration_of(route.endpoint)
+        if declared is not None and declared.kind == "public":
+            continue
+        path = re.sub(r"\{[^}]+\}", UID, entry.path)
         found.extend((method, path) for method in sorted(route.methods))
     return sorted(found)
 

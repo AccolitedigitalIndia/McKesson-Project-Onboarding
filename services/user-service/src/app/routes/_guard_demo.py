@@ -14,8 +14,8 @@ from __future__ import annotations
 
 from typing import Annotated
 
+from authz_core import Caller, get_caller, requires
 from fastapi import APIRouter, Depends, FastAPI
-from session_core.guard import Caller, get_caller, requires
 
 from app.config import Settings
 from app.guard import SERVICE_TOKEN_AUDIENCE, SERVICE_TOKEN_ISSUER

@@ -12,11 +12,11 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from app.config import Settings
 from app.deps import get_repository
 from app.main import create_app
 from app.repository import LastTenantError
 from app.schemas import UserCreate
+from tests.helpers import SERVICE_HEADERS, make_settings
 
 NOW = datetime(2026, 1, 1, tzinfo=UTC)
 
@@ -133,9 +133,9 @@ def repo() -> FakeRepository:
 
 @pytest.fixture
 def client(repo: FakeRepository) -> Iterator[TestClient]:
-    app = create_app(Settings(database_url="postgresql://u:p@localhost:1/none"))
+    app = create_app(make_settings())
     app.dependency_overrides[get_repository] = lambda: repo
-    yield TestClient(app)
+    yield TestClient(app, headers=SERVICE_HEADERS)
 
 
 BODY = {"user_type": "internal", "email": "a@mckesson.com", "display_name": "A"}

@@ -11,9 +11,9 @@ from __future__ import annotations
 import uuid
 from typing import Annotated
 
+from authz_core import trusted_service
 from fastapi import APIRouter, Depends, Query, Response
 from mckesson_db import INTERNAL_TENANT_UID
-from session_core.guard import trusted_service
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 

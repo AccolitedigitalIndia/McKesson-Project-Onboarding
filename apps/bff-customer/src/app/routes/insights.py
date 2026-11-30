@@ -14,8 +14,8 @@ from typing import Any
 
 from app.access import require_customer_access
 from app.auth import CurrentUser
-from app.authz import requires_any
 from app.data import customer_repo
+from authz_core import requires_any
 from fastapi import APIRouter, HTTPException
 from shared_api.schemas import AIInsightItem
 

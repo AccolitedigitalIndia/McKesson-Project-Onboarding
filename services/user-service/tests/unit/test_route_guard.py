@@ -2,17 +2,15 @@
 
 from __future__ import annotations
 
+import uuid
+from typing import Any
+
 import pytest
+from authz_core import AuthzConfigError, Caller, Interceptor, assert_routes_declared, declaration_of
+from authz_core.audit import _entries
+from fastapi import Request
 from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
-from session_core.guard import (
-    PUBLIC_ATTR,
-    REQUIRES_ATTR,
-    TRUSTED_ATTR,
-    GuardConfigError,
-    _flatten,
-    assert_guarded,
-)
 
 from app.config import Settings
 from app.main import create_app
@@ -33,28 +31,31 @@ def _app(**overrides: object):  # type: ignore[no-untyped-def]
 
 def _routes(app) -> list[APIRoute]:  # type: ignore[no-untyped-def]
     # Newer FastAPI keeps an included router as one entry: look inside it.
-    return [r for r in _flatten(app.routes) if isinstance(r, APIRoute)]
+    return [e.api for e in _entries(app.routes) if e.api is not None]
 
 
 def test_every_route_declares_who_may_call_it() -> None:
     routes = _routes(_app())
     assert len(routes) >= 25  # the real routes, not just /health and /ready
     for route in routes:
-        declared = (
-            getattr(route.endpoint, PUBLIC_ATTR, False)
-            or getattr(route.endpoint, REQUIRES_ATTR, None)
-            or getattr(route.endpoint, TRUSTED_ATTR, False)
+        assert declaration_of(route.endpoint) is not None, (
+            f"{route.methods} {route.path} declares nothing"
         )
-        assert declared, f"{route.methods} {route.path} declares nothing"
 
 
 def test_only_health_and_ready_are_public() -> None:
-    public = {r.path for r in _routes(_app()) if getattr(r.endpoint, PUBLIC_ATTR, False)}
+    public = {
+        r.path
+        for r in _routes(_app())
+        if (d := declaration_of(r.endpoint)) is not None and d.kind == "public"
+    }
     assert public == {"/health", "/ready"}
 
 
 def test_the_service_starts_only_if_the_guard_covers_every_route() -> None:
-    assert_guarded(_app())  # create_app already did this; here it must also hold a second time
+    assert_routes_declared(
+        _app()
+    )  # create_app already did this; here it must also hold a second time
 
 
 def test_a_route_added_without_a_declaration_is_refused_at_startup() -> None:
@@ -64,8 +65,8 @@ def test_a_route_added_without_a_declaration_is_refused_at_startup() -> None:
         return {"ok": "should never be reached"}
 
     app.add_api_route("/forgotten", forgotten, methods=["GET"])
-    with pytest.raises(GuardConfigError):
-        assert_guarded(app)
+    with pytest.raises(AuthzConfigError):
+        assert_routes_declared(app)
 
 
 def test_a_route_added_without_a_declaration_is_403_even_with_the_service_secret() -> None:
@@ -109,3 +110,116 @@ def test_a_refused_service_call_is_logged_without_the_credential(
         )
     assert "access_denied reason=service_token_rejected route=/users" in caplog.text
     assert "wrong-secret-value" not in caplog.text
+
+
+def test_every_real_route_is_declared_trusted_service_or_public() -> None:
+    """Without the temporary demo, no real route is for a user: each is a trusted service's or
+    open (health, readiness). A route added tomorrow must make the same choice, on purpose."""
+    routes = _routes(_app())
+    assert len(routes) >= 25
+    for route in routes:
+        declared = declaration_of(route.endpoint)
+        assert declared is not None, f"{route.methods} {route.path} declares nothing"
+        assert declared.kind in {"trusted_service", "public"}, (
+            f"{route.methods} {route.path} is declared {declared.kind}"
+        )
+
+
+class _StubResolver:
+    """Answers whatever caller it was given, to prove the interceptor's rules on the real routes."""
+
+    def __init__(self, caller: Caller) -> None:
+        self._caller = caller
+
+    async def resolve(self, request: Request, *, trusted_only: bool) -> Caller:
+        return self._caller
+
+
+def _with_resolver(app: Any, caller: Caller) -> TestClient:
+    (interceptor,) = [
+        d.dependency for d in app.router.dependencies if isinstance(d.dependency, Interceptor)
+    ]
+    interceptor._resolver = _StubResolver(caller)
+    return TestClient(app, raise_server_exceptions=False)
+
+
+def test_a_trusted_service_route_refuses_a_user_caller() -> None:
+    user = Caller(
+        user_uid=uuid.uuid4(),
+        user_type="internal",
+        tenant_uids=frozenset(),
+        session_uid=uuid.uuid4(),
+        idp_user_id=None,
+        trusted_service=False,
+    )
+    client = _with_resolver(_app(), user)
+    # A signed-in user, however it got through the resolver, is not a trusted service.
+    assert client.get("/users", headers=SECRET).status_code == 403
+
+
+def test_a_user_route_refuses_a_trusted_service_caller() -> None:
+    trusted = Caller(
+        user_uid=None,
+        user_type=None,
+        tenant_uids=frozenset(),
+        session_uid=None,
+        idp_user_id=None,
+        trusted_service=True,
+    )
+    app = _app(enable_guard_demo=True, service_token_public_keys={"k1": "unused"})
+    client = _with_resolver(app, trusted)
+    # The shared secret is no user's permission: the demo route is for a signed-in user.
+    assert client.get("/demo/whoami", headers=SECRET).status_code == 403
+
+
+def test_an_unknown_path_is_404_even_with_the_service_secret() -> None:
+    """The interceptor runs for matched routes only: an unknown path never reaches the store."""
+    client = TestClient(_app(), raise_server_exceptions=False)
+    assert client.get("/no-such-route", headers=SECRET).status_code == 404
+
+
+TRUSTED_ROUTES = [
+    ("GET", "/users"),
+    ("POST", "/users"),
+    ("GET", "/auth-groups"),
+    ("GET", "/auth-permissions"),
+    ("GET", "/user-groups"),
+    ("POST", "/user-groups"),
+]
+
+
+@pytest.mark.parametrize(("method", "path"), TRUSTED_ROUTES)
+@pytest.mark.parametrize("unset", [None, ""])
+@pytest.mark.parametrize(
+    "headers", [{}, SECRET, {"x-service-token": ""}], ids=["none", "secret", "empty"]
+)
+def test_trusted_route_with_no_service_token_configured_is_refused(
+    method: str,
+    path: str,
+    unset: str | None,
+    headers: dict[str, str],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A service whose token is unset must refuse every trusted call, never open it."""
+    app = _app()
+    app.state.service_token = unset  # what a hand-built, unprotected configuration would leave
+    client = TestClient(app, raise_server_exceptions=False)
+    with caplog.at_level("WARNING", logger="user_service"):
+        response = client.request(
+            method, path, headers=headers, json={} if method == "POST" else None
+        )
+    assert response.status_code == 401
+    assert response.json() == {
+        "code": "unauthorized",
+        "message": "A valid service token is required",
+    }
+    assert "access_denied reason=service_token_unconfigured" in caplog.text
+    assert TOKEN not in caplog.text
+
+
+def test_health_and_ready_stay_open_with_no_service_token_configured() -> None:
+    app = _app()
+    app.state.service_token = None
+    with TestClient(app) as client:
+        assert client.get("/health").status_code == 200
+        assert client.get("/ready").status_code in (200, 503)

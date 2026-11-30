@@ -6,7 +6,6 @@ import anthropic
 import httpx
 from app import debug_controls
 from app.auth import CurrentUser
-from app.authz import requires
 from app.limiter import limiter
 from app.llm.tools import extract_tool_calls
 from app.llm.workflow_tools import classify_archetype_tools
@@ -14,6 +13,7 @@ from app.logging import get_logger
 from app.rules.archetype_classifier import classify
 from app.workflows.registry import load_workflow
 from app.workflows.runtime import WorkflowContext, evaluate_exception
+from authz_core import requires
 from fastapi import APIRouter, Body, Request, Response
 from fastapi.openapi.models import Example
 from shared_api.schemas import (

@@ -13,16 +13,23 @@ MIN_TOKEN_LENGTH = 24
 @dataclass(frozen=True)
 class Settings:
     database_url: str
+    # Shared secret the BFF sends in X-Service-Token. Required (at least MIN_TOKEN_LENGTH
+    # characters): Settings cannot be built without one, so the service never runs unprotected.
+    service_token: str
     pool_size: int = 5
-    # Shared secret the BFF sends in X-Service-Token. get_settings() always sets it; only code that
-    # builds Settings by hand (tests) can leave it None, which turns the check off.
-    service_token: str | None = None
     # TEMPORARY (guard demo, removed with it): mount the two guarded /demo routes, and the public
     # keys (key id -> PEM) that verify the service tokens the BFF signs.
     enable_guard_demo: bool = False
     service_token_public_keys: Mapping[str, str] | None = None
     # Serve /docs, /redoc and /openapi.json. They sit outside the guard, so off unless asked for.
     enable_docs: bool = False
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.service_token, str) or len(self.service_token) < MIN_TOKEN_LENGTH:
+            raise RuntimeError(
+                f"USER_SERVICE_TOKEN is required (at least {MIN_TOKEN_LENGTH} characters): "
+                "the service has no sign-in of its own and refuses to start unprotected"
+            )
 
 
 def get_settings() -> Settings:

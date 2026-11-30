@@ -1,9 +1,10 @@
-"""Choose where sessions live: `SESSION_BACKEND=memory` (default) or `db`.
+"""Choose where sessions live: `SESSION_BACKEND=db` (default) or `memory`.
 
-`memory` is `auth-core`'s in-process login, unchanged. `db` keeps sessions in
-`onboard.user_session` through `session-core` and refuses to boot when anything it depends on is
-missing: a half-configured `db` mode must not quietly serve a login that cannot work (or, worse,
-one that falls back to something weaker).
+`db` keeps sessions in `onboard.user_session` through `session-core` and refuses to boot when
+anything it depends on is missing: a half-configured `db` mode must not quietly serve a login that
+cannot work (or, worse, one that falls back to something weaker). `memory` is `auth-core`'s
+in-process login, unchanged, for local development and tests only: it is refused unless
+`ENVIRONMENT` is `local`, `development` or `dev`.
 """
 
 from __future__ import annotations
@@ -30,6 +31,9 @@ log = get_logger(__name__)
 
 SESSION_BACKEND_ENV = "SESSION_BACKEND"
 BACKENDS = ("memory", "db")
+DEFAULT_BACKEND = "db"
+# Where the in-memory login may run (the same list as auth-core's is_development_env).
+_DEV_ENVIRONMENTS = ("local", "development", "dev")
 
 _REQUIRED_FOR_DB = {
     "DATABASE_URL": "sessions are kept in the database",
@@ -41,9 +45,17 @@ _REQUIRED_FOR_DB = {
 
 def selected_backend(environ: Mapping[str, str] | None = None) -> str:
     env = os.environ if environ is None else environ
-    value = (env.get(SESSION_BACKEND_ENV) or "memory").strip().lower()
+    value = (env.get(SESSION_BACKEND_ENV) or "").strip().lower() or DEFAULT_BACKEND
     if value not in BACKENDS:
         raise RuntimeError(f"{SESSION_BACKEND_ENV} must be one of {', '.join(BACKENDS)}")
+    environment = (env.get("ENVIRONMENT") or "production").strip().lower()
+    if value == "memory" and environment not in _DEV_ENVIRONMENTS:
+        # In-process sessions do not survive a restart and are not shared between replicas: a
+        # deployed environment must keep them in the database.
+        raise RuntimeError(
+            f"{SESSION_BACKEND_ENV}=memory is only allowed with ENVIRONMENT="
+            f"{'|'.join(_DEV_ENVIRONMENTS)}: use {SESSION_BACKEND_ENV}=db"
+        )
     return value
 
 

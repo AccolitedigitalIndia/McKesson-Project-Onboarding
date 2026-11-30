@@ -27,8 +27,8 @@ __all__ = ["AuthContext", "is_development_env"]  # re-exported for existing impo
 
 logger = get_logger(__name__)
 
-# Where the route guard (app.authz) leaves the caller it already resolved, so the handler's
-# CurrentUser does not resolve (and read the session store) a second time.
+# Where the interceptor's resolver (app.authz_wiring) leaves the caller it already resolved, so the
+# handler's CurrentUser does not resolve (and read the session store) a second time.
 AUTH_CONTEXT_STATE = "auth_context"
 
 # Shared with auth_core so tests (and any other caller) clear one cache.
