@@ -335,6 +335,23 @@ async def test_a_trusted_check_that_crashes_is_logged_and_not_allowed() -> None:
     assert [e["error"] for e in logs if e["event"] == "access_denied"] == ["RuntimeError"]
 
 
+async def test_a_trusted_check_refusal_may_name_its_own_reason() -> None:
+    """The check's exception can carry a ``reason``: that is the one ``access_denied`` line."""
+    rig = Rig()
+
+    class Refused(Exception):
+        reason = "service_token_rejected"
+
+    def refuse(request: Request) -> None:
+        raise Refused("no")
+
+    rig.resolver._trusted_check = refuse
+    with capture_logs() as logs, pytest.raises(Refused):
+        await rig.resolve(trusted_only=True, **{"x-service-secret": SERVICE_SECRET})
+    assert denials(logs) == ["service_token_rejected"]  # exactly one line
+    assert [e["error"] for e in logs if e["event"] == "access_denied"] == ["Refused"]
+
+
 async def test_async_trusted_check_is_refused() -> None:
     """An ``async def`` check returns a coroutine that never raises: it must not read as an allow."""
     rig = Rig()

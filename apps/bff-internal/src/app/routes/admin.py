@@ -21,7 +21,6 @@ from collections.abc import AsyncIterator
 from typing import Annotated
 
 import httpx
-from auth_core.session_login import require_same_origin
 from authz_core import Caller, get_caller, requires
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from onboard_logging import get_logger
@@ -37,11 +36,8 @@ _UUID = re.compile(r"[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
 _QUERY_PARAMS = {"q", "is_active", "limit", "offset", "user_uid", "group_uid", "tenant_uid"}
 _FORWARDED_RESPONSE_HEADERS = ("content-type", "location")
 
-router = APIRouter(
-    prefix="/admin",
-    tags=["admin"],
-    dependencies=[Depends(require_same_origin)],
-)
+# CSRF (Origin on unsafe methods) is checked for every non-public route by the staff resolver.
+router = APIRouter(prefix="/admin", tags=["admin"])
 
 
 def user_service_token() -> str | None:

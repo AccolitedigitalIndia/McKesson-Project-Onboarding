@@ -17,7 +17,6 @@ A route that declares nothing is refused (403) and the service does not start
 
 from __future__ import annotations
 
-import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -31,27 +30,35 @@ from app.config import Settings
 from app.deps import require_service_token
 from app.errors import ApiError
 
-logger = logging.getLogger("user_service")
-
 # Who may call this service, and who the token is for. The BFF mints tokens with the same values.
 SERVICE_TOKEN_ISSUER = "bff-customer"
 SERVICE_TOKEN_AUDIENCE = "user-service"
 
 
+class _ServiceTokenRefused(ApiError):
+    """The shared-secret refusal: the same 401 and body as ``ApiError``, plus the ``reason`` the
+    resolver writes as the ONE ``access_denied`` line of this refusal."""
+
+    def __init__(self, error: ApiError, reason: str) -> None:
+        super().__init__(error.status_code, error.code, error.message)
+        self.reason = reason
+
+
 def _shared_secret_check(request: Request) -> None:
-    """Refuses (401) unless the caller sent the shared secret; the same check every route had."""
+    """Refuses (401) unless the caller sent the shared secret; the same check every route had.
+
+    It writes no log line of its own: the resolver logs the refusal once, with this reason (never
+    the credential that was sent).
+    """
     try:
         require_service_token(request, request.headers.get("x-service-token"))
-    except ApiError:
-        route = getattr(request.scope.get("route"), "path_format", None) or "unmatched"
-        # The reason, route and method only: never the credential that was sent.
+    except ApiError as exc:
         reason = (
             "service_token_rejected"
             if request.app.state.service_token
             else "service_token_unconfigured"
         )
-        logger.warning("access_denied reason=%s route=%s method=%s", reason, route, request.method)
-        raise
+        raise _ServiceTokenRefused(exc, reason) from None
 
 
 class _AppPermissions:

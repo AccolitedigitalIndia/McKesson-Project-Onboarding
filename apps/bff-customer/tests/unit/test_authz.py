@@ -11,6 +11,7 @@ the same rules against PostgreSQL are in tests/integration/test_role_matrix_rout
 
 from __future__ import annotations
 
+import importlib
 import time
 import uuid
 from collections.abc import Iterator
@@ -37,6 +38,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 from mckesson_db.permission_matrix import ACTIONS, ROLES
+from onboard_logging import get_logger
 from structlog.testing import capture_logs
 
 COOKIE = "bff_customer_session"
@@ -61,6 +63,26 @@ def bearer(
         "org_id": "org-1",
     }
     return {"Authorization": f"Bearer {jwt.encode(claims, secret, algorithm='HS256')}"}
+
+
+_LOGGING_MODULES = (
+    "authz_core.interceptor",
+    "session_login.resolvers",
+    "session_login.identity_rows",
+    "session_login.backend",
+    "session_login.user_lookup",
+    "session_core.resolvers",
+)
+
+
+@pytest.fixture(autouse=True)
+def _fresh_session_login_loggers(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``capture_logs`` only sees loggers not yet used: structlog caches the processor chain of a
+    logger on its first use (``cache_logger_on_first_use``), and in a full run the integration
+    tests have already used these. A fresh logger per test keeps the capture order-proof."""
+    for name in _LOGGING_MODULES:
+        module = importlib.import_module(name)
+        monkeypatch.setattr(module, "log", get_logger(name))
 
 
 def _api_routes(app: FastAPI) -> list[APIRoute]:
@@ -183,7 +205,7 @@ def test_a_forgotten_decorator_is_a_403_with_one_route_undeclared_line(
         signed_in = client.get("/forgotten", headers=bearer(mock_jwt_secret))
         anonymous = client.get("/forgotten")
     assert signed_in.status_code == anonymous.status_code == 403
-    assert [e["event"] for e in logs if e["event"] in ("route_undeclared", "access_denied")] == [
+    assert [e["reason"] for e in logs if e["event"] == "access_denied"] == [
         "route_undeclared",
         "route_undeclared",
     ]
@@ -546,9 +568,11 @@ def test_403_envelope_reference_matches_request_id(
         body = response.json()  # type: ignore[attr-defined]
         assert body["error"]["code"] == "access_denied", name
         assert body["error"]["reference"] == response.headers["x-request-id"], name  # type: ignore[attr-defined]
-    lines = [e["event"] for e in logs if e["event"] in ("access_denied", "route_undeclared")]
-    # One line per refusal: the undeclared route writes route_undeclared, the others access_denied.
-    assert lines == ["access_denied", "route_undeclared", "access_denied", "access_denied"]
+    reasons = [e["reason"] for e in logs if e["event"] == "access_denied"]
+    # One access_denied line per refusal, each with its reason (the undeclared route included).
+    assert len(found) == len(reasons) == 4
+    assert reasons[:2] == ["missing_permission", "route_undeclared"]
+    assert reasons[3] == "no_user_row"
 
 
 def test_an_anonymous_call_is_401_with_one_line(real_app: FastAPI) -> None:

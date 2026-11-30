@@ -6,7 +6,8 @@ is added): ``FastAPI(dependencies=[Depends(Interceptor(resolver, permissions))])
 
 The decision, in this order:
 
-1. a route with no declaration: 403, logged ``route_undeclared`` (a forgotten decorator denies);
+1. a route with no declaration: 403, ``access_denied`` with reason ``route_undeclared`` (a
+   forgotten decorator denies); a declaration of an unknown kind is refused the same way;
 2. ``@public``: allowed, nothing is read;
 3. the resolver turns the credentials into a ``Caller`` (its 401 / 503 propagate), so an anonymous
    caller learns nothing about the permission store;
@@ -17,6 +18,8 @@ The decision, in this order:
 6. ``@authenticated``: allowed;
 7. the user's permission codes are read on this call, under a timeout. Any failure is 503, never an
    allow; no user row is 403; a missing code is 403.
+
+Every refusal writes exactly one ``access_denied`` line with a ``reason``.
 
 The verified caller (with the codes read) is on ``request.state.caller``; handlers use
 ``get_caller``. Logging follows ADR-0005: ids, a reason and the route template; never a token, a
@@ -85,7 +88,7 @@ class Interceptor:
         declaration = declaration_of(getattr(route, "endpoint", None))
 
         if declaration is None:
-            log.error("route_undeclared", method=method, route=path)
+            log.error("access_denied", reason="route_undeclared", method=method, route=path)
             raise _forbidden()
         if declaration.kind == "public":
             return
@@ -114,7 +117,8 @@ class Interceptor:
         except Exception as exc:  # fail closed on anything, a timeout included
             # Type only: the message can carry SQL parameters.
             log.error(
-                "permission_lookup_failed",
+                "access_denied",
+                reason="store_unavailable",
                 error=type(exc).__name__,
                 duration_ms=_ms(started),
                 user_id=_user_id(caller),
@@ -127,10 +131,20 @@ class Interceptor:
             self._deny("no_user_row", caller, path, method)
 
         needed = declaration.codes
-        if declaration.kind == "all":
+        if declaration.kind == "all" and needed:
             allowed = all(code in granted for code in needed)
-        else:
+        elif declaration.kind == "any" and needed:
             allowed = any(code in granted for code in needed)
+        else:  # an unknown kind or a forged declaration with no codes: never an allow
+            log.error(
+                "access_denied",
+                reason="invalid_declaration",
+                kind=str(declaration.kind),
+                user_id=_user_id(caller),
+                route=path,
+                method=method,
+            )
+            raise _forbidden()
         if not allowed:
             log.warning(
                 "access_denied",

@@ -217,7 +217,7 @@ async def test_0007_moves_recorded_idp_ids_to_okta_user_id_and_drops_the_columns
             )
     alembic("upgrade", "head")
     async with engine.connect() as c:
-        rows = dict(
+        rows: dict[str, str | None] = dict(
             (
                 await c.execute(
                     text(

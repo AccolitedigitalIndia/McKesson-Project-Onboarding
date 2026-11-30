@@ -166,11 +166,12 @@ check, such a route is refused (403). The resolver only reads. Permissions never
 ## Not in this package
 
 The Okta login and callback routes and cookie and CSRF handling (`auth-core`), the Okta event-hook handler, and
-matching an Okta identity to a user row (`bff-customer`: `app/session_backend/user_lookup.py`). The BFF side of
-the wiring is `SessionCoreBackend` in `apps/bff-customer/src/app/session_backend/` (`SESSION_BACKEND=db`); the shared
-interceptor is registered app-wide in `user-service` (every route declares `@public`, `@trusted_service` or `@requires`, and
-`assert_routes_declared` runs at start-up). The BFFs authenticate browsers, not services, so they use their own resolvers
-with the same `authz-core` interceptor.
+matching an Okta identity to a user row and the database sign-in backend both BFFs share (`SessionCoreBackend`,
+`only_user_type`, `SessionCookieResolver`, in `packages/python/session-login`). The shared `authz-core`
+interceptor is registered app-wide in all four services (`bff-customer`, `bff-internal`, `user-service` and
+`invitation-service`): every route declares `@public`, `@authenticated`, `@trusted_service` or `@requires`, and
+`assert_routes_declared` runs at start-up. The BFFs authenticate browsers, not services, so they use the
+resolvers of `packages/python/session-login`; `user-service` uses this package's `ServiceTokenResolver`.
 
 ## Tests
 

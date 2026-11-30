@@ -46,3 +46,21 @@ def test_declaration_of_reads_each_kind() -> None:
     assert declaration_of(trusted_service(e)) == Declaration("trusted_service")
     assert declaration_of(f) is None
     assert declaration_of(None) is None
+
+
+def test_a_bad_declaration_cannot_be_built() -> None:
+    bad: list[tuple[str, tuple[str, ...]]] = [
+        ("bogus", ()),
+        ("all", ()),
+        ("any", ()),
+        ("all", ("",)),
+        ("any", ("a.b", "  ")),
+        ("public", ("a.b",)),
+        ("authenticated", ("a.b",)),
+        ("trusted_service", ("a.b",)),
+    ]
+    for kind, codes in bad:
+        with pytest.raises(ValueError):
+            Declaration(kind, codes)  # type: ignore[arg-type]
+    with pytest.raises(ValueError):
+        Declaration("all", (1,))  # type: ignore[arg-type]

@@ -203,6 +203,32 @@ def test_a_route_added_without_a_declaration_is_refused(make_settings: SettingsF
     assert client.get("/forgotten", headers={"X-API-Key": KEY}).status_code == 403
 
 
+def test_a_403_has_the_envelope_and_its_reference_is_the_request_id(
+    make_settings: SettingsFactory,
+) -> None:
+    app = _app(make_settings, internal_api_key=KEY)
+
+    async def forgotten() -> dict[str, str]:
+        return {"ok": "never"}
+
+    app.add_api_route("/forgotten", forgotten, methods=["GET"])
+    client = TestClient(app, raise_server_exceptions=False)
+    response = client.get("/forgotten", headers={"X-API-Key": KEY, "x-request-id": "req-abc-123"})
+    assert response.status_code == 403
+    body = response.json()
+    assert body["detail"] == "Forbidden"  # as before
+    assert body["error"]["code"] == "access_denied"
+    assert body["error"]["reference"] == response.headers["x-request-id"] == "req-abc-123"
+
+
+def test_a_401_carries_a_request_id_and_keeps_its_body(make_settings: SettingsFactory) -> None:
+    with TestClient(_app(make_settings, internal_api_key=KEY)) as client:
+        response = client.post("/invitationService", json=BODY, headers={"X-API-Key": "no"})
+    assert response.status_code == 401
+    assert response.json() == {"detail": "Invalid or missing API key"}  # no envelope on a 401
+    assert response.headers["x-request-id"]
+
+
 def test_the_docs_routes_are_off_by_default(make_settings: SettingsFactory) -> None:
     with TestClient(_app(make_settings, internal_api_key=KEY)) as client:
         assert client.get("/docs").status_code == 404

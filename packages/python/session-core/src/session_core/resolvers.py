@@ -259,9 +259,11 @@ class ServiceTokenResolver:
             )
             raise _forbidden() from None
         except Exception as exc:  # a refusal (HTTPException) or a crash: neither is an allow
+            # The one line of this refusal: a check's exception may carry its own ``reason``.
+            reason = getattr(exc, "reason", None)
             log.warning(
                 "access_denied",
-                reason="trusted_check_failed",
+                reason=reason if isinstance(reason, str) and reason else "trusted_check_failed",
                 error=type(exc).__name__,
                 route=path,
                 method=method,

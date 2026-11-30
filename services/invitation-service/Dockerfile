@@ -39,7 +39,9 @@ COPY packages/python/authz-core/src ./src
 WORKDIR /srv/services/invitation-service
 COPY services/invitation-service/pyproject.toml services/invitation-service/poetry.lock ./
 RUN poetry install --only main --no-root --no-ansi
-RUN .venv/bin/python -c "import okta_client, authz_core, mckesson_db"
+# authz_core imports onboard_logging, which is put on the path (not installed): the check needs it.
+COPY packages/python/logging/src /srv/packages/python/logging/src
+RUN PYTHONPATH=/srv/packages/python/logging/src .venv/bin/python -c "import okta_client, authz_core, mckesson_db"
 
 
 FROM ${PYTHON_IMAGE} AS runtime

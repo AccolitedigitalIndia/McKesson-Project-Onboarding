@@ -49,15 +49,17 @@ from app.workflow.state_machine import (
 from app.workflows.engine import EngineResult, resolve_for_fields, sanitize_fields_for_llm
 from app.workflows.registry import load_workflow
 from app.workflows.runtime import WorkflowContext, evaluate_exception_via_loop
-from authz_core import requires, requires_any
+from authz_core import get_caller, requires, requires_any
 from fastapi import APIRouter, Body, HTTPException, Path, Request, Response
 from fastapi.openapi.models import Example
+from onboard_logging import AccessDenied
 from shared_api.schemas import (
     ActivationOverride,
     ClassificationConfidence,
     DemoFailureMode,
     ExceptionResolution,
     InternalActionRequest,
+    InternalActionType,
     OnboardingStatusResponse,
     RequestClarificationResolution,
     SaveRequest,
@@ -941,12 +943,46 @@ async def onboarding_status(
     return _render_status(record, submission_id)
 
 
+# The permission each reviewer action needs. PROPOSAL pending product confirmation: change a value
+# here (and nothing else) when product decides otherwise.
+ACTION_PERMISSION: dict[InternalActionType, str] = {
+    InternalActionType.approve: "signoff.business_unit",
+    InternalActionType.request_info: "document.review",
+    InternalActionType.place_hold: "document.review",
+    InternalActionType.override_warning: "validation.override",
+}
+
+
+def _require_action_permission(request: Request, action_type: InternalActionType) -> None:
+    """403 unless the caller holds the permission of the submitted action.
+
+    The interceptor admits anyone holding at least one of the codes and puts the codes it read on
+    this very call on the caller: no second permission read. Runs after the body is validated (an
+    unknown action_type is a 422) and before any state change.
+    """
+    caller = get_caller(request)
+    required = ACTION_PERMISSION[action_type]
+    if required in caller.permissions:
+        return
+    route = request.scope.get("route")
+    log.warning(
+        "access_denied",
+        reason="missing_permission",
+        needs="action",
+        required=[required],
+        user_id=str(caller.user_uid) if caller.user_uid is not None else None,
+        route=getattr(route, "path_format", None) or "unmatched",
+        method=request.method,
+    )
+    raise AccessDenied(reason="missing_permission", logged=True)
+
+
 @router.post(
     "/onboarding/{submission_id}/action",
     response_model=OnboardingStatusResponse,
     responses=_ACTION_RESPONSES,
 )
-@requires_any("document.review", "signoff.business_unit", "validation.override")
+@requires_any(*sorted(set(ACTION_PERMISSION.values())))
 @limiter.limit("30/minute")  # type: ignore[untyped-decorator]
 async def post_internal_action(
     request: Request,
@@ -964,6 +1000,7 @@ async def post_internal_action(
     # A reviewer action is for McKesson staff only. Without this a customer, who owns their own
     # submission, passed the ownership check and could approve it themselves.
     require_internal(user)
+    _require_action_permission(request, body.action_type)
     try:
         # `actor_user_id` always carries the *real* signed-in user (for
         # the audit log entry); `csr_scope` toggles the ownership check

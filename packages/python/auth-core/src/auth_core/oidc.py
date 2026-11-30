@@ -62,7 +62,8 @@ class AuthContext:
 def is_development_env() -> bool:
     # SECURITY: default to "production" so a missing ENVIRONMENT var cannot
     # silently activate dev-only behavior. Devs must set ENVIRONMENT explicitly.
-    return os.getenv("ENVIRONMENT", "production").lower() in ("local", "development", "dev")
+    environment = os.getenv("ENVIRONMENT", "production").strip().lower()
+    return environment in ("local", "development", "dev")
 
 
 def verify_oidc_token(

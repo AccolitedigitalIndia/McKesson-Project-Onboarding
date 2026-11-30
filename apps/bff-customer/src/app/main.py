@@ -7,6 +7,7 @@ from typing import Any
 
 from app.auth import is_demo_mode, is_development_env, is_mock_mode
 from app.authz_wiring import build_interceptor
+from app.boot_checks import assert_customer_isolation_configured
 from app.db.engine import dispose_engine, get_sessionmaker
 from app.limiter import limiter
 from app.logging import configure_logging, get_logger
@@ -97,6 +98,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
 def create_app() -> FastAPI:
     _require_safe_prod_config()
+    assert_customer_isolation_configured()
 
     # /docs, /redoc, /openapi.json are attack surface in prod — they
     # enumerate every route and payload shape. Gate them behind

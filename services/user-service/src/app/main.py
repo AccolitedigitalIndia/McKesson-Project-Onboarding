@@ -1,11 +1,17 @@
 from __future__ import annotations
 
+import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from authz_core import assert_routes_declared, public
 from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
+from onboard_logging import (
+    CorrelationMiddleware,
+    configure_logging,
+    register_access_denied_handler,
+)
 from sqlalchemy import text
 
 from app.config import Settings, get_settings
@@ -16,6 +22,12 @@ from app.routes import access, users
 from app.routes._guard_demo import build_demo_router  # TEMPORARY: removed with the BFF demo
 
 VERSION = "0.1.0"
+
+# ADR-0005: structured, masked logs with the request's correlation id (the shared module reads
+# these from the environment).
+os.environ.setdefault("SERVICE_NAME", "user-service")
+os.environ.setdefault("APP_VERSION", VERSION)
+configure_logging()
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -43,6 +55,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.service_token = resolved.service_token
 
     register_error_handlers(app)
+    # Every response carries x-request-id; a 403 gets the standard envelope with that reference
+    # (the 401 body stays this service's own ApiError body).
+    app.add_middleware(CorrelationMiddleware, quiet_paths=("/health", "/healthz", "/ready"))
+    register_access_denied_handler(app)
     # The interceptor runs before every route and refuses one that declared nothing. It is added
     # before any route, because a router copies the app's dependencies when a route is added.
     app.router.dependencies.append(Depends(build_interceptor(app, resolved)))

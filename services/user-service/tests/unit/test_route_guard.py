@@ -11,6 +11,7 @@ from authz_core.audit import _entries
 from fastapi import Request
 from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
+from structlog.testing import capture_logs
 
 from app.config import Settings
 from app.main import create_app
@@ -99,17 +100,43 @@ def test_the_built_in_docs_can_be_switched_on() -> None:
     assert client.get("/openapi.json").status_code == 200
 
 
-def test_a_refused_service_call_is_logged_without_the_credential(
-    caplog: pytest.LogCaptureFixture,
-) -> None:
+def test_a_refused_service_call_is_logged_once_without_the_credential() -> None:
     client = TestClient(_app())
-    with caplog.at_level("WARNING", logger="user_service"):
-        assert (
-            client.get("/users", headers={"x-service-token": "wrong-secret-value"}).status_code
-            == 401
-        )
-    assert "access_denied reason=service_token_rejected route=/users" in caplog.text
-    assert "wrong-secret-value" not in caplog.text
+    with capture_logs() as logs:
+        response = client.get("/users", headers={"x-service-token": "wrong-secret-value"})
+    assert response.status_code == 401
+    # ONE structured line per refusal (not a second, text one next to it), with its own reason.
+    [denied] = [e for e in logs if e["event"] == "access_denied"]
+    assert denied["reason"] == "service_token_rejected"
+    assert denied["route"] == "/users" and denied["method"] == "GET"
+    assert "wrong-secret-value" not in repr(logs)
+
+
+def test_a_refused_service_call_carries_a_request_id_and_the_old_body() -> None:
+    client = TestClient(_app())
+    response = client.get("/users", headers={"x-service-token": "wrong-secret-value"})
+    assert response.status_code == 401
+    assert response.json() == {  # the 401 body is the service's own and is unchanged
+        "code": "unauthorized",
+        "message": "A valid service token is required",
+    }
+    assert response.headers["x-request-id"]
+
+
+def test_a_403_has_the_envelope_and_its_reference_is_the_request_id() -> None:
+    client = TestClient(_app(), raise_server_exceptions=False)
+
+    async def forgotten() -> dict[str, str]:
+        return {}
+
+    app = client.app
+    app.add_api_route("/forgotten", forgotten, methods=["GET"])  # type: ignore[attr-defined]
+    response = client.get("/forgotten", headers={**SECRET, "x-request-id": "req-abc-123"})
+    assert response.status_code == 403
+    body = response.json()
+    assert body["detail"] == "Forbidden"
+    assert body["error"]["code"] == "access_denied"
+    assert body["error"]["reference"] == response.headers["x-request-id"] == "req-abc-123"
 
 
 def test_every_real_route_is_declared_trusted_service_or_public() -> None:
@@ -204,7 +231,7 @@ def test_trusted_route_with_no_service_token_configured_is_refused(
     app = _app()
     app.state.service_token = unset  # what a hand-built, unprotected configuration would leave
     client = TestClient(app, raise_server_exceptions=False)
-    with caplog.at_level("WARNING", logger="user_service"):
+    with caplog.at_level("WARNING", logger="user_service"), capture_logs() as logs:
         response = client.request(
             method, path, headers=headers, json={} if method == "POST" else None
         )
@@ -213,8 +240,11 @@ def test_trusted_route_with_no_service_token_configured_is_refused(
         "code": "unauthorized",
         "message": "A valid service token is required",
     }
-    assert "access_denied reason=service_token_unconfigured" in caplog.text
-    assert TOKEN not in caplog.text
+    # The misconfiguration itself is one error line (deps.py); the refusal is ONE structured line.
+    assert "service_token_unconfigured route=" in caplog.text
+    [denied] = [e for e in logs if e["event"] == "access_denied"]
+    assert denied["reason"] == "service_token_unconfigured"
+    assert TOKEN not in caplog.text and TOKEN not in repr(logs)
 
 
 def test_health_and_ready_stay_open_with_no_service_token_configured() -> None:

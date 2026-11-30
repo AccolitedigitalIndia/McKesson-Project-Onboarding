@@ -20,8 +20,9 @@ opentelemetry-sdk = ">=1.27"
 mckesson-db = { path = "../db-migrations", develop = true }
 # The sessions themselves. session-core is not changed by, and does not know of, this package.
 mckesson-session-core = { path = "../session-core", develop = true }
-# authz_core (the Caller type and CallerResolver, for SessionCookieResolver) comes through
-# session-core, which depends on it.
+# authz_core: the Caller type and CallerResolver that SessionCookieResolver implements, and the
+# DbPermissionSource wiring. Declared here, not left to arrive through session-core.
+mckesson-authz-core = { path = "../authz-core", develop = true }
 # auth_core (packages/python/auth-core) is not installed either (package-mode = false): the host app
 # puts it on sys.path. Its dependencies (pyjwt, httpx, fastapi) are declared here so tests run.
 httpx = ">=0.28"

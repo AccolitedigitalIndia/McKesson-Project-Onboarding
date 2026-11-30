@@ -80,7 +80,10 @@ async def test_external_primary_and_secondary_get_wizard_access(
     conn: AsyncConnection, session: AsyncSession
 ) -> None:
     tenant = await new_tenant(conn)
-    for email, is_primary in (("p@example.com", True), ("s@example.com", False)):
+    for email, is_primary, role in (
+        ("p@example.com", True, "primary"),
+        ("s@example.com", False, "secondary"),
+    ):
         uid = await new_user(conn, "external", tenant, email)
         await conn.execute(
             text(
@@ -89,11 +92,21 @@ async def test_external_primary_and_secondary_get_wizard_access(
             ),
             {"u": uid, "e": email, "p": is_primary},
         )
-        assert await codes(session, uid, "external") == frozenset({"wizard.access"})
-    inactive = await scalar(
-        conn, "SELECT count(*) FROM onboard.auth_group WHERE group_name = 'primary' AND is_active"
-    )
-    assert inactive == 1
+        assert await codes(session, uid, "external") == ROLES[role]
+    for role in ("primary", "secondary"):
+        active_groups = await scalar(
+            conn,
+            f"SELECT count(*) FROM onboard.auth_group WHERE group_name = '{role}' AND is_active",
+        )
+        assert active_groups == 1
+
+
+async def test_an_external_user_with_no_addon_info_has_no_permission(
+    conn: AsyncConnection, session: AsyncSession
+) -> None:
+    tenant = await new_tenant(conn)
+    uid = await new_user(conn, "external", tenant, "n@example.com")  # no user_addon_info row
+    assert await codes(session, uid, "external") == frozenset()
 
 
 async def test_unknown_user_returns_empty(session: AsyncSession) -> None:

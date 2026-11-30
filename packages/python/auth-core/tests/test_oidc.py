@@ -1,7 +1,13 @@
 from __future__ import annotations
 
 import pytest
-from auth_core.oidc import AuthContext, auth_context_from_claims, internal_groups, is_internal
+from auth_core.oidc import (
+    AuthContext,
+    auth_context_from_claims,
+    internal_groups,
+    is_development_env,
+    is_internal,
+)
 from onboard_logging import scrub
 
 
@@ -120,3 +126,14 @@ def test_small_clock_skew_is_tolerated_but_a_large_one_is_not(
     with pytest.raises(jwt.ExpiredSignatureError):
         verify({"exp": now - CLOCK_SKEW_LEEWAY_SECONDS - 120})
     jwks_clients.clear()
+
+
+def test_is_development_env_trims_and_ignores_case(monkeypatch: pytest.MonkeyPatch) -> None:
+    for value in (" dev", "DEV ", "Local", " development "):
+        monkeypatch.setenv("ENVIRONMENT", value)
+        assert is_development_env(), value
+    for value in ("production", "staging", "dev-prod", ""):
+        monkeypatch.setenv("ENVIRONMENT", value)
+        assert not is_development_env(), value
+    monkeypatch.delenv("ENVIRONMENT")
+    assert not is_development_env()  # unset is production

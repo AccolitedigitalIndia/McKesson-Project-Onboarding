@@ -15,13 +15,12 @@ import pytest
 import pytest_asyncio
 from app.main import app
 from app.routes.admin import ADMIN_PERMISSION, get_user_service_client
-from auth_core.session_login import require_same_origin
 from httpx import AsyncClient
 from login_support import _user
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from tests.support import COOKIE, memory_session, settings
+from tests.support import COOKIE, ORIGIN, WEB_ORIGIN, memory_session, settings
 
 INTERNAL_TENANT = "00000000-0000-0000-0000-000000000001"
 EMAIL = "specialist@mckesson.com"
@@ -183,10 +182,8 @@ async def upstream(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[list[httpx.
     monkeypatch.setenv("USER_SERVICE_URL", "http://user-service.test")
     monkeypatch.setenv("USER_SERVICE_TOKEN", "s" * 24)
     app.dependency_overrides[get_user_service_client] = _client
-    app.dependency_overrides[require_same_origin] = lambda: None
     yield seen
     app.dependency_overrides.pop(get_user_service_client, None)
-    app.dependency_overrides.pop(require_same_origin, None)
 
 
 async def _make_admin(engine: AsyncEngine) -> None:
@@ -231,7 +228,7 @@ async def test_an_admin_is_passed_through_with_their_uid_as_actor(
     r = await client.post(
         "/admin/auth-groups?q=1",
         json={"group_name": "g"},
-        headers={"x-actor-uid": "11111111-1111-1111-1111-111111111111"},  # never forwarded
+        headers={**ORIGIN, "x-actor-uid": "11111111-1111-1111-1111-111111111111"},  # not forwarded
     )
     assert r.status_code == 201 and r.json() == {"ok": True}
     assert r.headers["location"] == "/admin/auth-groups/abc"
@@ -305,7 +302,7 @@ async def test_the_pass_through_cannot_climb_out_of_the_role_resources(
         f"/admin/users/{uid}/access/extra",
         "/admin/users/not-a-uuid/access",
     ):
-        r = await client.delete(path)
+        r = await client.delete(path, headers=ORIGIN)
         assert r.status_code == 404, path
     assert upstream == []  # none of them reached the service
 
@@ -321,3 +318,32 @@ async def test_unknown_query_parameters_are_refused(
     await _make_admin(engine)
     assert (await client.get("/admin/auth-groups?evil=1")).status_code == 422
     assert (await client.get("/admin/auth-groups?q=a&limit=5")).status_code == 201
+
+
+async def test_a_cookie_call_without_the_right_origin_is_refused(
+    client: AsyncClient,
+    engine: AsyncEngine,
+    sign_in: Callable[..., None],
+    upstream: list[httpx.Request],
+) -> None:
+    """CSRF is on for every route that is not public: the resolver checks Origin on unsafe methods
+    (as the customer BFF does), whatever the route's router declares."""
+    await provision(engine)
+    await _make_admin(engine)
+    sign_in()
+    body = {"group_name": "g"}
+
+    for headers in ({}, {"origin": "https://evil.test"}):
+        r = await client.post("/admin/auth-groups", json=body, headers=headers)
+        assert r.status_code == 403, headers
+        assert r.json()["detail"] == "Origin not allowed"
+        assert r.json()["error"]["code"] == "access_denied"
+        assert r.json()["error"]["reference"] == r.headers["x-request-id"]
+    assert upstream == []  # nothing reached the service
+
+    assert (await client.post("/admin/auth-groups", json=body, headers=ORIGIN)).status_code == 201
+    assert (await client.get("/admin/auth-groups")).status_code == 201  # a GET needs no Origin
+    assert (await client.get("/me/access")).status_code == 200
+    assert (await client.get("/health")).status_code == 200  # a public route needs no session
+    assert len(upstream) == 2
+    assert WEB_ORIGIN == ORIGIN["origin"]

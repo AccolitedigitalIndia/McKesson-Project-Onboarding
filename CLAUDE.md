@@ -19,7 +19,9 @@ It demonstrates AI-assisted onboarding workflows for pharmaceutical distribution
 
 Deployed: **Supabase Auth** (email OTP) as a bridge to Okta at H1 — see ADR-0004. Local dev and tests: mock JWT (`/auth/mock-token`) gated on `ENVIRONMENT=local|development|dev` AND `MOCK_AUTH=true`. `DEMO_MODE` is a separate flag that (a) registers `/debug/controls` and (b) relaxes per-user ownership on the onboarding lane — `/save` and `/submit` coerce the ownership key to `user-demo`, while `/{id}/status` and `/{id}/action` skip the ownership check directly (same outcome, different mechanisms). Without DEMO_MODE, those routes 404 a request against a seeded session unless the caller's `sub` is `user-demo` (the mock-token route derives `sub` from the email's local-part, so `demo@example.com` maps to `user-demo` — the user that owns every seeded session in `apps/bff-customer/src/app/data/seed_sessions.json`). Backend verification is vendor-neutral JWKS (`OIDC_JWKS_URL`/`OIDC_ISSUER`/`OIDC_AUDIENCE`) in `apps/bff-customer/src/app/auth.py`. Claim reader prefers `app_metadata.{groups,org_id}` (Supabase shape) with top-level fallback (Okta/Auth0/WorkOS shape).
 
-Sessions (ADR-0006): `packages/python/session-core` keeps server-side sessions in `onboard.user_session` for internal and external users (the browser holds only a cookie; only a hash of its secret is stored), mints short-lived signed service tokens that carry the user, the session and the user's tenants, and reads permissions on every call. A sign-in never activates an account. Delete dead sessions on a schedule with `python -m session_core.purge`. `bff-customer` uses it when `SESSION_BACKEND=db` (default `memory` keeps `auth-core`'s in-process login; `bff-internal` still uses that); `auth-core`'s `SessionBackend` is the seam, `SessionCoreBackend` in `apps/bff-customer/src/app/session_backend/` the database implementation, and `ServiceGuard` the service-side route guard (app-wide in `user-service`: every route declares `@public`, `@trusted_service` or `@requires`, and the service refuses to start otherwise). Authorization is deny-by-default in every backend (MPL-351): `bff-customer` routes declare `@public`, `@authenticated`, `@requires` or `@requires_any` (`app/authz.py`; permission codes are checked against the database on every call when `SESSION_BACKEND=db`, otherwise only the declaration and the sign-in are enforced), and `bff-internal` refuses to start with a route that has no `require_permission`/`require_role` (`app/route_audit.py`). The permission matrix (proposed, pending sign-off) is `mckesson_db.permission_matrix`, seeded by migration 0010.
+Sessions (ADR-0006): `packages/python/session-core` keeps server-side sessions in `onboard.user_session` for internal and external users (the browser holds only a cookie; only a hash of its secret is stored), mints short-lived signed service tokens that carry the user, the session and the user's tenants, and reads permissions on every call. A sign-in never activates an account. Delete dead sessions on a schedule with `python -m session_core.purge`. `bff-customer` and `bff-internal` both sign in through the database backend in `packages/python/session-login` (`SessionCoreBackend`, the implementation of `auth-core`'s `SessionBackend` seam). `bff-customer` defaults to `SESSION_BACKEND=db`; `memory` (`auth-core`'s in-process login) is allowed only with `ENVIRONMENT=local|development|dev`. Staff are pre-provisioned in the database: `bff-internal` never creates a staff row at sign-in, and a staff member with no role gets no session and is sent to `STAFF_PENDING_URL`.
+
+Authorization (ADR-0007, MPL-351) is deny-by-default and mandatory in every service and environment, through one interceptor in `packages/python/authz-core`: every route declares `@public`, `@authenticated`, `@requires`, `@requires_any` or `@trusted_service`, `assert_routes_declared` refuses to start an app with an undeclared route (a forgotten one at run time is a 403), a service caller is refused on user routes, and permission codes are read from the database on every call (`mckesson_db.access.load_permission_codes`), never from a token; a store error is a 503, never an allow. `bff-customer` (`app/authz.py`), `bff-internal`, `user-service` and `invitation-service` all use it. `user-service` and `invitation-service` refuse trusted calls when `USER_SERVICE_TOKEN` / `INTERNAL_API_KEY` is not set, and an unset `ENVIRONMENT` counts as production. `POST /onboarding/{id}/action` needs the permission of the submitted action type (`ACTION_PERMISSION` in code; pairings pending product confirmation). The customer API refuses to boot in production without `DATABASE_URL` or with `DEMO_MODE`. Mock/Bearer callers must match an existing `onboard.user` row by email (`scripts/link_user.py`). The permission matrix (proposed, pending sign-off) is `mckesson_db.permission_matrix`, seeded by migration 0010.
 
 ## Archetypes
 
@@ -117,6 +119,8 @@ packages/
     db-migrations/ -- The database: SQLAlchemy models (`mckesson_db`) + Alembic migrations (belongs to no service)
     logging/      -- Shared structlog config, correlation middleware, error envelope, PII masking (ADR-0005)
     session-core/ -- Server-side sessions (Postgres), service tokens, Okta token reader, session purge (ADR-0006)
+    session-login/ -- Database sign-in backend and cookie resolver shared by both BFFs (ADR-0007)
+    authz-core/   -- The shared authorization interceptor: route declarations, start-up audit, DB permission source (ADR-0007)
 infra/
   pulumi/         -- Azure infrastructure (Pulumi TypeScript)
 scripts/
@@ -132,6 +136,7 @@ scripts/
 - `knowledge/implementation-plans/poc-task-breakdown.md` -- Full task breakdown
 - `knowledge/architecture-decisions/0001-auth-provider-okta.md` -- Auth provider decision
 - `knowledge/architecture-decisions/0005-application-logging.md` -- Logging, errors and telemetry standard
+- `knowledge/architecture-decisions/0007-shared-authorization-interceptor.md` -- Authorization, deny by default
 
 ## Commands
 
@@ -147,6 +152,8 @@ pnpm verify       # The full gate: lint, typecheck, tests, migration tests, JS +
 pnpm format       # Format with prettier
 pnpm winit        # Full workspace init (install + validate + build + python + migrations when DATABASE_URL is set)
 pnpm db:migrate   # Apply the database migrations (needs DATABASE_URL, env or apps/bff-customer/.env)
+pnpm typecheck:authz / typecheck:login   # mypy for authz-core / session-login
+pnpm test:authz / test:login             # pytest for authz-core / session-login
 pnpm db:test      # Model + migration tests (integration ones need TEST_DATABASE_URL, a throwaway database)
 pnpm build:python # Check poetry locks and build the Python packages
 ```

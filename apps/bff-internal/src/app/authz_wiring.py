@@ -28,6 +28,7 @@ import uuid
 from dataclasses import dataclass
 
 from app.db.engine import get_sessionmaker
+from auth_core.session_login import require_same_origin
 from authz_core import Caller, Interceptor
 from fastapi import HTTPException, Request
 from mckesson_db.constants import UserStatus, UserType
@@ -93,17 +94,30 @@ class StaffCallerResolver:
         self._lookup_timeout = lookup_timeout
 
     async def resolve(self, request: Request, *, trusted_only: bool) -> Caller:
-        _settings, backend, cookie_name = session_state(request, COOKIE_NAME)
+        settings, backend, cookie_name = session_state(request, COOKIE_NAME)
         seen = CookieSeen(backend)
         resolver = SessionCookieResolver(cookie_name, seen, lookup_timeout=self._lookup_timeout)
         # Raises 401 (no or dead session), 403 (trusted-service route) or 503, each already logged.
-        caller = await resolver.resolve(request, trusted_only=trusted_only)
+        try:
+            caller = await resolver.resolve(request, trusted_only=trusted_only)
+        except HTTPException as e:
+            if e.status_code == 403 and not isinstance(e, AccessDenied):
+                # The resolver has written this refusal's access_denied line: say so, so the
+                # access-denied handler adds the envelope but not a second line.
+                headers = dict(e.headers) if e.headers else None
+                raise AccessDenied(str(e.detail), logged=True, headers=headers) from e
+            raise
 
         context = seen.cookie_context
         if context is None:  # the resolver returned without a session: never let that through
             raise HTTPException(status_code=401, detail="Not authenticated")
         # Every log line of this request, a denial included, says who it was (never an email).
         bind_user_context(request.scope, idp_user_id=context.link_key)
+        # Browsers send cookies on their own, so a state-changing request needs the Origin check,
+        # on every route that is not public (as the customer BFF does). Before any database read.
+        if settings is None:  # never: a cookie is only authenticated when settings exist
+            raise HTTPException(status_code=503, detail="Authentication is not configured")
+        require_same_origin(request, settings)
 
         # This BFF serves staff only: whatever the session says, the row decides (below).
         caller = dataclasses.replace(caller, user_type=UserType.INTERNAL.value)

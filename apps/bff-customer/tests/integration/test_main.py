@@ -17,6 +17,15 @@ from app import main as main_module
 from app.main import _require_safe_prod_config, create_app, lifespan
 from fastapi.testclient import TestClient
 
+
+@pytest.fixture(autouse=True)
+def _database_configured(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Outside local development the app refuses to start without DATABASE_URL (the customer
+    isolation boot check, tests/integration/test_isolation_boot_check.py). These tests are about
+    other start-up rules and only build the app, so a DSN is set; nothing connects to it."""
+    monkeypatch.setenv("DATABASE_URL", "postgresql+asyncpg://user:pw@127.0.0.1:1/none")
+
+
 # --- Boot guard -------------------------------------------------------------
 
 
@@ -123,7 +132,7 @@ def test_the_default_session_backend_is_the_database(monkeypatch: pytest.MonkeyP
     monkeypatch.setenv("ENVIRONMENT", "production")
     monkeypatch.delenv("MOCK_AUTH", raising=False)
     monkeypatch.delenv("SESSION_BACKEND", raising=False)
-    monkeypatch.delenv("DATABASE_URL", raising=False)
+    # DATABASE_URL stays set (the autouse fixture): the keys it still lacks stop the boot here.
     with pytest.raises(RuntimeError, match="SESSION_BACKEND=db needs"):
         create_app()
 

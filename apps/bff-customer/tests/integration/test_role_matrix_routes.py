@@ -314,8 +314,10 @@ async def test_a_staff_member_who_lost_every_role_has_no_permission_left(
     async with _client(app_with_db_sessions, cookie) as client:
         for method, path in (STAFF_ROUTE, REVIEWER_ROUTE, ("GET", "/requirements/config")):
             outcome = await _call(client, method, path)
-            assert outcome.status in (401, 403), (method, path, outcome)
-            assert outcome.status == 401 or outcome.refused_by_the_interceptor
+            # The session is still live and the person still has a row, so they resolve as an
+            # external caller with no permission: the interceptor refuses (403 missing_permission).
+            assert outcome.status == 403, (method, path, outcome)
+            assert outcome.reasons == ("missing_permission",), (method, path, outcome)
 
 
 async def _add_role(user_uid: str, role: str) -> None:

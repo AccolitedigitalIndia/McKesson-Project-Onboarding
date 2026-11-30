@@ -26,6 +26,8 @@ Inviting an address that is already `invited` sends the email again and keeps th
 
 `GET /health` (readiness: 200 only while the user-service answers its `/ready`) and `GET /livez`.
 
+`ENABLE_DOCS=true` exposes `/docs` and `/openapi.json` without authentication: it must not be set outside local development.
+
 ## Flow
 
 1. user-service `GET /users?email=…&user_type=external` — is this address already a user?

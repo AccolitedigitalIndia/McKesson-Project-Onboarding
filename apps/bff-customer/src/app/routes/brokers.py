@@ -514,7 +514,6 @@ async def broker_credit(
         )
         log.info(
             "broker_credit_lookup",
-            tax_id=tax_id,
             status=result.status.value,
             path="override",
             user_id=user.user_id,
@@ -546,7 +545,6 @@ async def broker_credit(
 
     log.info(
         "broker_credit_lookup",
-        tax_id=tax_id,
         status=result.status.value,
         path=path,
         user_id=user.user_id,

@@ -9,7 +9,9 @@ from fastapi import APIRouter, Depends, Request
 from structlog.testing import capture_logs
 
 from authz_core.declarations import (
+    Declaration,
     authenticated,
+    declaration_of,
     public,
     requires,
     requires_any,
@@ -38,7 +40,8 @@ async def test_forgotten_route_answers_403_and_logs_route_undeclared() -> None:
     with capture_logs() as logs:
         response = await client(app).get("/forgotten/1", headers=AS_USER)
     assert response.status_code == 403
-    [entry] = events(logs, "route_undeclared")
+    [entry] = events(logs, "access_denied")
+    assert entry["reason"] == "route_undeclared"
     assert entry["log_level"] == "error"
     assert entry["route"] == "/forgotten/{item}"
     assert entry["method"] == "GET"
@@ -154,7 +157,8 @@ async def test_store_error_is_503_never_allow() -> None:
         response = await client(app).get("/cases", headers=AS_USER)
     assert response.status_code == 503
     assert response.json() == {"detail": "Service unavailable"}
-    [entry] = events(logs, "permission_lookup_failed")
+    [entry] = events(logs, "access_denied")  # exactly one line per refusal
+    assert entry["reason"] == "store_unavailable"
     assert entry["log_level"] == "error"
     assert entry["error"] == "RuntimeError"
     assert "secret" not in repr(logs)  # the type only, never the message
@@ -173,7 +177,8 @@ async def test_lookup_timeout_is_503() -> None:
     with capture_logs() as logs:
         response = await client(app).get("/cases", headers=AS_USER)
     assert response.status_code == 503
-    [entry] = events(logs, "permission_lookup_failed")
+    [entry] = events(logs, "access_denied")
+    assert entry["reason"] == "store_unavailable"
     assert entry["error"] == "TimeoutError"
 
 
@@ -325,3 +330,44 @@ async def test_authenticated_route_refuses_a_trusted_service_caller() -> None:
     ok = await http.get("/me", headers=AS_USER)  # a signed-in user still gets through
     assert ok.status_code == 200 and ok.json() == {"user": str(USER)}
     assert source.reads == 0
+
+
+async def test_a_hand_built_bad_declaration_is_refused_never_allowed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A declaration that bypassed ``__post_init__`` (forged kind, or ``all`` with no codes)."""
+    for kind, codes in (("bogus", ()), ("all", ()), ("any", ())):
+        forged = object.__new__(Declaration)
+        object.__setattr__(forged, "kind", kind)
+        object.__setattr__(forged, "codes", codes)
+        source = FakeSource(codes={USER: frozenset({"case.view"})})
+        app, _ = new_app(FakeResolver(), source)
+
+        @app.get("/cases")
+        async def cases() -> dict[str, str]:
+            return {"ok": "cases"}
+
+        monkeypatch.setattr("authz_core.interceptor.declaration_of", lambda _e, f=forged: f)
+        with capture_logs() as logs:
+            response = await client(app).get("/cases", headers=AS_USER)
+        assert response.status_code == 403, kind
+        [entry] = events(logs, "access_denied")
+        assert entry["reason"] == "invalid_declaration"
+
+
+def test_the_order_of_decorators_and_router_does_not_matter() -> None:
+    router = APIRouter()
+
+    @router.get("/above")
+    @requires("case.view")
+    async def above() -> dict[str, str]:
+        return {}
+
+    @requires("case.view")
+    @router.get("/below")
+    async def below() -> dict[str, str]:
+        return {}
+
+    by_path = {route.path: route for route in router.routes}  # type: ignore[attr-defined]
+    for path in ("/above", "/below"):
+        assert declaration_of(by_path[path].endpoint) == Declaration("all", ("case.view",))

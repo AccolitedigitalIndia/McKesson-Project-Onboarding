@@ -36,8 +36,10 @@ COPY packages/python/session-core/src ./src
 WORKDIR /srv/services/user-service
 COPY services/user-service/pyproject.toml services/user-service/poetry.lock ./
 RUN poetry install --only main --no-root --no-ansi
+# authz_core imports onboard_logging, which is put on the path (not installed): the check needs it.
+COPY packages/python/logging/src /srv/packages/python/logging/src
 # Fail the build, not the container start, if the editable install of mckesson_db drifts.
-RUN .venv/bin/python -c "import mckesson_db, session_core, authz_core"
+RUN PYTHONPATH=/srv/packages/python/logging/src .venv/bin/python -c "import mckesson_db, session_core, authz_core"
 
 
 FROM python:3.11-slim AS runtime

@@ -29,6 +29,17 @@ class Declaration:
     kind: Kind
     codes: tuple[str, ...] = ()
 
+    def __post_init__(self) -> None:
+        # A declaration that cannot be built open: ``all`` with no codes would pass everyone.
+        if self.kind in ("all", "any"):
+            if not self.codes or not all(isinstance(c, str) and c.strip() for c in self.codes):
+                raise ValueError(f"{self.kind!r} needs at least one non-empty permission code")
+        elif self.kind in ("public", "authenticated", "trusted_service"):
+            if self.codes:
+                raise ValueError(f"{self.kind!r} takes no permission codes")
+        else:
+            raise ValueError(f"unknown declaration kind {self.kind!r}")
+
 
 def declaration_of(endpoint: Any) -> Declaration | None:
     """The declaration of a route's endpoint, or None when it declared nothing."""

@@ -24,7 +24,13 @@ import httpx
 from authz_core import assert_routes_declared
 from fastapi import Depends, FastAPI
 from okta_client import ExchangeSink, OktaUsersApiClient, RetryPolicy
-from onboard_logging import CorrelationMiddleware, configure_logging, get_logger, init_telemetry
+from onboard_logging import (
+    CorrelationMiddleware,
+    configure_logging,
+    get_logger,
+    init_telemetry,
+    register_access_denied_handler,
+)
 
 from app import __version__, demo_print
 from app.authz import build_interceptor
@@ -128,6 +134,9 @@ def create_app(
     # Request id / traceparent, one `request_completed` line per request, and the standard
     # error envelope for unhandled errors all come from the shared middleware.
     app.add_middleware(CorrelationMiddleware, quiet_paths=_QUIET_PATHS)
+    # A 403 gets the standard envelope with the reference to quote; `detail` stays. A 401 keeps
+    # its own body (`Invalid or missing API key`).
+    register_access_denied_handler(app)
     init_telemetry(app)  # no-op export unless OTEL_EXPORTER_OTLP_ENDPOINT is set
 
     # Deny by default: the interceptor runs before every route and refuses one that declared
