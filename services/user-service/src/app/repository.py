@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import uuid
+from datetime import UTC, datetime, timedelta
 
 from mckesson_db.constants import SyncState, UserStatus, UserType
 from mckesson_db.models import Tenant, User, UserAddonInfo, UserTenant
@@ -208,6 +209,38 @@ class UserRepository:
             .offset(offset)
         )
         return list(rows), total or 0
+
+    async def list_inactive(
+        self, *, days: int, user_type: UserType | None, limit: int, offset: int
+    ) -> tuple[list[tuple[User, datetime]], int]:
+        """Active users with no sign-in for ``days`` days, longest-inactive first.
+
+        The reference moment is ``last_login_at``, or ``created_at`` for a user who never signed in
+        (otherwise a new account would be listed on day one). Only ``active`` users are listed:
+        disabled ones are already deactivated, invited ones have not started. Returns each user
+        with that reference moment.
+        """
+        reference = func.coalesce(User.last_login_at, User.created_at)
+        conditions: list[ColumnElement[bool]] = [
+            User.status == UserStatus.ACTIVE,
+            reference < datetime.now(UTC) - timedelta(days=days),
+        ]
+        if user_type is not None:
+            conditions.append(User.user_type == user_type)
+        total = await self._session.scalar(
+            select(func.count()).select_from(User).where(*conditions)
+        )
+        rows = await self._session.execute(
+            self._select()
+            .add_columns(reference.label("inactive_since"))
+            .where(*conditions)
+            .order_by(reference, User.uid)
+            .limit(limit)
+            .offset(offset)
+        )
+        found = [(user, since) for user, since in rows.all()]
+        log.info("inactive_users_listed days=%s total=%s returned=%s", days, total or 0, len(found))
+        return found, total or 0
 
     @staticmethod
     def _select() -> Select[User]:

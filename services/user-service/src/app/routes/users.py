@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import uuid
+from datetime import UTC, datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, Response
@@ -11,6 +12,7 @@ from app.deps import get_actor_uid, get_repository
 from app.errors import ApiError, map_integrity_error
 from app.repository import LastTenantError, UserRepository
 from app.schemas import (
+    InactiveUserPage,
     OktaDetailsUpdate,
     TenantLinkCreate,
     UserCreate,
@@ -37,6 +39,44 @@ async def create_user(body: UserCreate, repo: Repo, actor: Actor, response: Resp
         raise map_integrity_error(exc) from exc
     response.headers["Location"] = f"/users/{user.uid}"
     return user
+
+
+@router.get("/inactive", response_model=InactiveUserPage)
+async def list_inactive_users(
+    repo: Repo,
+    days: Annotated[int, Query(ge=1, le=3650)] = 90,
+    user_type: UserType | None = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> object:
+    """Active users with no sign-in for ``days`` days (default 90), for deactivation review.
+
+    Read-only: nothing is deactivated here. Meant for a reporting or notification service to call.
+    Declared before ``/{uid}`` so "inactive" is not parsed as a uid.
+    """
+    rows, total = await repo.list_inactive(
+        days=days, user_type=user_type, limit=limit, offset=offset
+    )
+    now = datetime.now(UTC)
+    items = [
+        {
+            "uid": user.uid,
+            "user_type": user.user_type,
+            "email": user.email,
+            "display_name": user.display_name,
+            "status": user.status,
+            "last_login_at": user.last_login_at,
+            "created_at": user.created_at,
+            "inactive_since": since,
+            "days_inactive": (now - since).days,
+            "tenant_uids": [
+                link.tenant_uid
+                for link in sorted(user.tenant_links, key=lambda x: (x.created_at, x.tenant_uid))
+            ],
+        }
+        for user, since in rows
+    ]
+    return {"days": days, "items": items, "total": total, "limit": limit, "offset": offset}
 
 
 @router.get("/{uid}", response_model=UserOut)

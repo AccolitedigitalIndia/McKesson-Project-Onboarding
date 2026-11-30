@@ -164,3 +164,27 @@ class UserPage(BaseModel):
     total: int
     limit: int
     offset: int
+
+
+class InactiveUserOut(BaseModel):
+    """One row of the inactivity report. ``inactive_since`` is the last sign-in, or the account's
+    creation for a user who never signed in."""
+
+    uid: uuid.UUID
+    user_type: str
+    email: str
+    display_name: str
+    status: str
+    last_login_at: datetime | None
+    created_at: datetime
+    inactive_since: datetime
+    days_inactive: int
+    tenant_uids: list[uuid.UUID]
+
+
+class InactiveUserPage(BaseModel):
+    days: int
+    items: list[InactiveUserOut]
+    total: int
+    limit: int
+    offset: int
