@@ -6,8 +6,8 @@ The staff (internal) BFF: the sign-in for McKesson staff and the routes the staf
 
 - **Sessions** live in the database (`onboard.user_session`) through `session-core`, selected by
   `SESSION_BACKEND=db` (the default). `SESSION_BACKEND=memory` keeps auth-core's in-process login
-  for local development with the mock federation, and is refused unless `ENVIRONMENT` is `local`,
-  `development` or `dev`. db mode needs `DATABASE_URL`, `SESSION_REFRESH_TOKEN_KEYS`,
+  for local development with the mock federation, and is refused unless `ENVIRONMENT` is `local`
+  (`dev` is a deployed environment and uses the database). db mode needs `DATABASE_URL`, `SESSION_REFRESH_TOKEN_KEYS`,
   `SERVICE_TOKEN_PRIVATE_KEY_PEM`, `SERVICE_TOKEN_KID` and `OIDC_ISSUER` / `OIDC_JWKS_URL` /
   `OIDC_AUDIENCE` (the access token is verified at sign-in); the BFF refuses to start without them.
 - **Staff are pre-provisioned.** An administrator creates the person (an internal `onboard.user`

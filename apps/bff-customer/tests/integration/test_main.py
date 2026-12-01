@@ -109,7 +109,7 @@ def _safe_prod_env(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_docs_routes_available_in_development(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("ENVIRONMENT", "development")
+    monkeypatch.setenv("ENVIRONMENT", "local")
     client = TestClient(create_app())
     assert client.get("/docs").status_code == 200
     assert client.get("/redoc").status_code == 200
@@ -148,13 +148,21 @@ def test_in_memory_sessions_refuse_to_boot_outside_local_development(
         create_app()
 
 
-@pytest.mark.parametrize("environment", ["local", "development", "dev"])
-def test_in_memory_sessions_are_allowed_in_local_development(
-    monkeypatch: pytest.MonkeyPatch, environment: str
-) -> None:
-    monkeypatch.setenv("ENVIRONMENT", environment)
+def test_in_memory_sessions_are_allowed_in_local(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ENVIRONMENT", "local")
     monkeypatch.setenv("SESSION_BACKEND", "memory")
     create_app()  # should not raise
+
+
+@pytest.mark.parametrize("environment", ["development", "dev"])
+def test_in_memory_sessions_are_refused_in_deployed_dev(
+    monkeypatch: pytest.MonkeyPatch, environment: str
+) -> None:
+    # "dev" is a deployed environment: sessions stay in the database there.
+    monkeypatch.setenv("ENVIRONMENT", environment)
+    monkeypatch.setenv("SESSION_BACKEND", "memory")
+    with pytest.raises(RuntimeError, match="only allowed with ENVIRONMENT=local"):
+        create_app()
 
 
 # --- /auth/mock-token security behaviors ------------------------------------
@@ -173,7 +181,7 @@ def test_mock_token_fails_closed_when_jwt_secret_unset(
 ) -> None:
     # Mock mode enabled but JWT_SECRET missing must NOT fall back to a
     # hardcoded default — return 500 instead.
-    monkeypatch.setenv("ENVIRONMENT", "development")
+    monkeypatch.setenv("ENVIRONMENT", "local")
     monkeypatch.setenv("MOCK_AUTH", "true")
     monkeypatch.delenv("JWT_SECRET", raising=False)
     client = TestClient(create_app())

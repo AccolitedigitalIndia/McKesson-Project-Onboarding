@@ -8,7 +8,7 @@ os.environ.setdefault("LOG_TO_FILE", "false")
 # login (the local mock federation), allowed only in local development; the db-mode tests put the
 # database session backend on the app themselves. Assigned, not defaulted: a developer's own
 # SESSION_BACKEND=db must not reach the suite.
-os.environ["ENVIRONMENT"] = "development"
+os.environ["ENVIRONMENT"] = "local"
 os.environ["SESSION_BACKEND"] = "memory"
 for _name in (
     "SESSION_REFRESH_TOKEN_KEYS",

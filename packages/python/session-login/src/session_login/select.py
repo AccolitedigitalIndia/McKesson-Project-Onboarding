@@ -32,8 +32,9 @@ log = get_logger(__name__)
 SESSION_BACKEND_ENV = "SESSION_BACKEND"
 BACKENDS = ("memory", "db")
 DEFAULT_BACKEND = "db"
-# Where the in-memory login may run (the same list as auth-core's is_development_env).
-_DEV_ENVIRONMENTS = ("local", "development", "dev")
+# The only environment where the in-memory login may run: a laptop. "dev" and "development" are
+# deployed environments, so they keep their sessions in the database like production.
+_MEMORY_ENVIRONMENTS = ("local",)
 
 _REQUIRED_FOR_DB = {
     "DATABASE_URL": "sessions are kept in the database",
@@ -49,12 +50,12 @@ def selected_backend(environ: Mapping[str, str] | None = None) -> str:
     if value not in BACKENDS:
         raise RuntimeError(f"{SESSION_BACKEND_ENV} must be one of {', '.join(BACKENDS)}")
     environment = (env.get("ENVIRONMENT") or "production").strip().lower()
-    if value == "memory" and environment not in _DEV_ENVIRONMENTS:
+    if value == "memory" and environment not in _MEMORY_ENVIRONMENTS:
         # In-process sessions do not survive a restart and are not shared between replicas: a
         # deployed environment must keep them in the database.
         raise RuntimeError(
             f"{SESSION_BACKEND_ENV}=memory is only allowed with ENVIRONMENT="
-            f"{'|'.join(_DEV_ENVIRONMENTS)}: use {SESSION_BACKEND_ENV}=db"
+            f"{'|'.join(_MEMORY_ENVIRONMENTS)}: use {SESSION_BACKEND_ENV}=db"
         )
     return value
 

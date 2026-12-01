@@ -48,13 +48,21 @@ def test_memory_is_refused_outside_local_development(
         create_app(settings=settings())
 
 
-@pytest.mark.parametrize("environment", ["local", "development", "dev"])
-def test_memory_starts_in_local_development(
+def test_memory_starts_in_local(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("SESSION_BACKEND", "memory")
+    monkeypatch.setenv("ENVIRONMENT", "local")
+    create_app(settings=settings())
+
+
+@pytest.mark.parametrize("environment", ["development", "dev"])
+def test_memory_is_refused_in_deployed_dev(
     monkeypatch: pytest.MonkeyPatch, environment: str
 ) -> None:
+    # "dev" is a deployed environment: staff sessions stay in the database there.
     monkeypatch.setenv("SESSION_BACKEND", "memory")
     monkeypatch.setenv("ENVIRONMENT", environment)
-    create_app(settings=settings())
+    with pytest.raises(RuntimeError, match="only allowed with ENVIRONMENT=local"):
+        create_app(settings=settings())
 
 
 def test_db_is_the_default_and_a_half_configured_db_mode_stops_the_boot(
@@ -76,7 +84,7 @@ def test_each_db_setting_is_required(monkeypatch: pytest.MonkeyPatch, missing: s
 
 
 def test_db_mode_does_not_support_the_mock_gateway(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("ENVIRONMENT", "development")
+    monkeypatch.setenv("ENVIRONMENT", "local")
     for name, value in DB_ENV.items():
         monkeypatch.setenv(name, value)
     monkeypatch.setenv("SIGNIN_GATEWAY", "mock")

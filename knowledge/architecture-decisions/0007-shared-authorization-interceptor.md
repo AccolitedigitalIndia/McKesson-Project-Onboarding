@@ -78,7 +78,7 @@ redacted in logs.
 - **`ENVIRONMENT` unset means production.** In production the trusted-service credentials must be set,
   the mock sign-in is off and the customer API needs `DATABASE_URL`.
 - **`bff-customer` `SESSION_BACKEND` defaults to `db`.** `memory` is allowed only with
-  `ENVIRONMENT=local|development|dev`.
+  `ENVIRONMENT=local` (`dev` is a deployed environment).
 - **Mock and Bearer callers match an existing `onboard.user` row by email.** Local development needs
   `scripts/link_user.py` (or the seed) for every mock account; a mock call never creates a row.
 - **Staff must be provisioned and given a role before they sign in.** No role, no session.

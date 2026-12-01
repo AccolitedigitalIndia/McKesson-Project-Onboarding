@@ -38,13 +38,15 @@ def test_the_default_is_db() -> None:
     assert selected_backend({"SESSION_BACKEND": " ", "ENVIRONMENT": "local"}) == "db"
 
 
-@pytest.mark.parametrize("environment", ["local", "development", "dev", "DEV"])
-def test_memory_is_allowed_in_local_development(environment: str) -> None:
+@pytest.mark.parametrize("environment", ["local", "LOCAL", " local "])
+def test_memory_is_allowed_only_in_local(environment: str) -> None:
     assert selected_backend({"SESSION_BACKEND": "memory", "ENVIRONMENT": environment}) == "memory"
 
 
-@pytest.mark.parametrize("environment", [None, "", "production", "staging", "test", "devel"])
-def test_memory_refuses_to_boot_outside_local_development(environment: str | None) -> None:
+@pytest.mark.parametrize(
+    "environment", [None, "", "production", "staging", "test", "devel", "dev", "DEV", "development"]
+)
+def test_memory_refuses_to_boot_outside_local(environment: str | None) -> None:
     env = {"SESSION_BACKEND": "memory"}
     if environment is not None:
         env["ENVIRONMENT"] = environment
@@ -54,7 +56,7 @@ def test_memory_refuses_to_boot_outside_local_development(environment: str | Non
 
 def test_memory_needs_no_database(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("SESSION_BACKEND", "memory")
-    monkeypatch.setenv("ENVIRONMENT", "development")
+    monkeypatch.setenv("ENVIRONMENT", "local")
     monkeypatch.delenv("DATABASE_URL", raising=False)
     assert selected_backend() == "memory"
     assert (

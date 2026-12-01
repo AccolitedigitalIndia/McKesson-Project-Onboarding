@@ -149,7 +149,7 @@ def create_app() -> FastAPI:
     init_telemetry(app, service_name=os.getenv("SERVICE_NAME", "bff-customer"), sqlalchemy=True)
 
     # SESSION_BACKEND=db (the default) keeps sessions in the database through session-core; memory
-    # keeps the in-process login and is refused outside local development. A half-configured db
+    # keeps the in-process login and is refused unless ENVIRONMENT=local. A half-configured db
     # mode stops the boot here.
     install_session_login(
         app,

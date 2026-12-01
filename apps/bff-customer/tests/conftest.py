@@ -25,7 +25,7 @@ import pytest
 # SESSION_BACKEND defaults to db, which needs a database and keys. The suite runs on the in-process
 # login, which is allowed only in local development. Set before tests/evals/conftest.py loads a
 # developer's .env (it never overrides a variable that is already set).
-os.environ["ENVIRONMENT"] = "development"
+os.environ["ENVIRONMENT"] = "local"
 os.environ["SESSION_BACKEND"] = "memory"
 
 # Single source of truth for the test JWT secret. Tests that mint their
@@ -48,7 +48,7 @@ def mock_jwt_secret() -> str:
 
 @pytest.fixture(autouse=True)
 def _mock_auth_env(monkeypatch: pytest.MonkeyPatch, mock_jwt_secret: str) -> None:
-    monkeypatch.setenv("ENVIRONMENT", "development")
+    monkeypatch.setenv("ENVIRONMENT", "local")
     monkeypatch.setenv("MOCK_AUTH", "true")
     monkeypatch.setenv("JWT_SECRET", mock_jwt_secret)
     monkeypatch.delenv("DEMO_MODE", raising=False)
