@@ -7,10 +7,13 @@ requests matter:
   `x-okta-verification-challenge`; we must answer `{"verification": "<that value>"}`.
 * `POST` - the events: `{"data": {"events": [{"eventType", "uuid", "outcome", "target", ...}]}}`.
 
-Every event is logged (ids and outcome, nothing personal) and acknowledged with 200. No event
-changes data: an invited person becomes `active` when their sign-up completes in this app
-(`activate_on_signup`, called from `/auth/signin/okta/complete`), not from an Okta event. The hook
-is no longer needed for sign-up; the route stays for audit logging of Okta events.
+Every event is logged (ids and outcome, nothing personal) and acknowledged with 200. An invited
+person becomes `active` when their sign-up completes in this app (`activate_on_signup`, called from
+`/auth/signin/okta/complete`), not from an Okta event.
+
+One event is acted on: a bounced email (`system.email.delivery`, FAILURE, reason `bounce`) goes to
+`app.email_bounces.handle_email_bounce`, which records it through the user-service in a background
+task, after Okta has its answer. Subscribe the hook to Okta's "Email delivery" event for it.
 
 Auth: Okta sends the secret you typed in the hook's "Authentication secret" field as the
 `Authorization` header (or, if you used a custom header field, as `X-Okta-Hook-Secret`). It must
@@ -24,8 +27,9 @@ import hmac
 import os
 from typing import Any
 
+from app.email_bounces import EMAIL_DELIVERY_EVENT, email_bounce_from_event, handle_email_bounce
 from app.logging import get_logger
-from fastapi import APIRouter, Header, HTTPException, Request, status
+from fastapi import APIRouter, BackgroundTasks, Header, HTTPException, Request, status
 
 log = get_logger(__name__)
 
@@ -73,6 +77,7 @@ def _target_user_id(event: dict[str, Any]) -> str | None:
 @router.post("/events")
 async def receive_events(
     request: Request,
+    background_tasks: BackgroundTasks,
     authorization: str | None = Header(default=None),
     x_okta_hook_secret: str | None = Header(default=None),
 ) -> dict[str, int]:
@@ -104,5 +109,11 @@ async def receive_events(
             result=result,
             okta_user_id=okta_user_id,
         )
+        if event.get("eventType") == EMAIL_DELIVERY_EVENT:
+            bounce = email_bounce_from_event(event)
+            if bounce is not None:
+                # After the response: Okta gives up after about 3 seconds, however many bounces
+                # the batch holds.
+                background_tasks.add_task(handle_email_bounce, bounce)
         received += 1
     return {"received": received}

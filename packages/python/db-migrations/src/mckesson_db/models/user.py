@@ -126,6 +126,9 @@ class UserAddonInfo(StandardColumns, Base):
     sync_state: Mapped[str] = mapped_column(Text, server_default=text("'pending'"))
     sync_error: Mapped[str | None] = mapped_column(Text)
     is_primary: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
+    # The latest bounced invitation email Okta reported (migration 0010); null = none reported.
+    invitation_bounced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    invitation_bounce_event_id: Mapped[str | None] = mapped_column(Text)  # Okta's event uuid
 
     user: Mapped[User] = relationship(
         back_populates="addon_info",

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import uuid
+from datetime import datetime
 
 from mckesson_db.constants import SyncState, UserStatus, UserType
 from mckesson_db.models import Tenant, User, UserAddonInfo, UserTenant
@@ -106,6 +107,47 @@ class UserRepository:
         if actor is not None:
             addon.updated_by = actor
         await self._session.flush()
+        return await self._commit_and_load(user.uid)
+
+    async def mark_invitation_bounced(
+        self,
+        email: str,
+        okta_event_id: str,
+        occurred_at: datetime | None,
+        actor: uuid.UUID | None,
+    ) -> User | None:
+        """Record a bounced invitation email on the external user still `invited` at ``email``.
+
+        ``None`` when there is no such user (an active or disabled account, a staff address, or an
+        unknown one). Only the status is checked, not which kind of Okta email bounced.
+
+        Only the latest bounce is kept, by when it happened: a bounce older than the stored one (an
+        Okta retry arriving late) changes nothing. Without ``occurred_at`` the time of the call is
+        used. A repeated delivery of the same event is written again, which changes nothing.
+        """
+        user = await self._session.scalar(
+            self._select().where(
+                User.user_type == UserType.EXTERNAL,
+                User.status == UserStatus.INVITED,
+                func.lower(User.email) == email.strip().lower(),  # user_external_email_idx
+            )
+        )
+        if user is None:
+            return None
+        addon = user.addon_info
+        if addon is None:  # every external user gets one at create; an older row may not have it
+            log.warning("invitation_bounce_not_recorded user_uid=%s reason=no_addon_info", user.uid)
+            return None
+        stored = addon.invitation_bounced_at
+        if stored is not None and occurred_at is not None and occurred_at < stored:
+            log.info("invitation_bounce_older_ignored user_uid=%s", user.uid)
+            return user
+        addon.invitation_bounced_at = occurred_at if occurred_at is not None else func.now()
+        addon.invitation_bounce_event_id = okta_event_id
+        if actor is not None:
+            addon.updated_by = actor
+        await self._session.flush()
+        log.info("invitation_bounce_recorded user_uid=%s", user.uid)
         return await self._commit_and_load(user.uid)
 
     async def set_status(
