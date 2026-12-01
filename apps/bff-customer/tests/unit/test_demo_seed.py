@@ -8,7 +8,7 @@ tests/integration/test_demo_seed.py).
 from __future__ import annotations
 
 import pytest
-from app.workflow.demo_seed import (
+from app.devtools.demo_seed import (
     _build_action,
     _load_seed_sessions,
     _SeedAction,

@@ -10,8 +10,9 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from app.devtools import demo_seed
 from app.main import create_app
-from app.workflow import demo_seed, state_machine
+from app.workflow import state_machine
 from fastapi.testclient import TestClient
 
 

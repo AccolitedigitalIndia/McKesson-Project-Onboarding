@@ -134,14 +134,14 @@ def _no_database(monkeypatch: pytest.MonkeyPatch) -> None:
 def _disable_demo_seed(monkeypatch: pytest.MonkeyPatch) -> None:
     """Disable the demo-session seeder for the test session.
 
-    `app.workflow.demo_seed.ENABLED` defaults True so a fresh `uvicorn`
+    `app.devtools.demo_seed.ENABLED` defaults True so a fresh `uvicorn`
     boot seeds the state machine without extra config. Tests need a
     clean store, so we flip the flag off here. Tests that *want* the
     seed (e.g. `test_demo_seed.py`) flip it back to True via their own
     `monkeypatch.setattr` — the autouse runs first, so per-test
     monkeypatch wins.
     """
-    from app.workflow import demo_seed
+    from app.devtools import demo_seed
 
     monkeypatch.setattr(demo_seed, "ENABLED", False)
 

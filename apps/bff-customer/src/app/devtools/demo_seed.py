@@ -58,7 +58,7 @@ log = get_logger(__name__)
 # need the seed flip it back via monkeypatch.setattr).
 ENABLED: bool = True
 
-# `__file__` is `app/workflow/demo_seed.py`; .parent.parent → `app/`.
+# `__file__` is `app/devtools/demo_seed.py`; .parent.parent → `app/`.
 _SEED_PATH = Path(__file__).resolve().parent.parent / "data" / "seed_sessions.json"
 
 

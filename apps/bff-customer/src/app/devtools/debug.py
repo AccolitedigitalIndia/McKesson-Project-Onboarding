@@ -26,10 +26,11 @@ from typing import Any
 from app import debug_controls
 from app.auth import CurrentUser, is_demo_mode
 from app.data import customer_repo
+from app.devtools import demo_seed
 from app.limiter import limiter
 from app.logging import get_logger
 from app.routes import documents as documents_module
-from app.workflow import demo_seed, state_machine
+from app.workflow import state_machine
 from authz_core import public
 from fastapi import APIRouter, Body, HTTPException, Request, Response
 from fastapi.openapi.models import Example

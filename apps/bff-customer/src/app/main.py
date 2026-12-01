@@ -15,7 +15,6 @@ from app.routes.auth import router as auth_router
 from app.routes.brokers import router as brokers_router
 from app.routes.current_user import router as current_user_router
 from app.routes.customer import router as customer_router
-from app.routes.debug import router as debug_router
 from app.routes.documents import router as documents_router
 from app.routes.guard_demo import router as guard_demo_router  # TEMPORARY: removed with the demo
 from app.routes.health import router as health_router
@@ -27,7 +26,6 @@ from app.routes.onboarding import router as onboarding_router
 from app.routes.requirements import router as requirements_router
 from app.routes.validation import router as validation_router
 from app.signin import install_signin
-from app.workflow.demo_seed import seed_if_enabled
 from auth_core.session_login import build_auth_router, init_session_login, install_session_login
 from authz_core import assert_routes_declared, mark_public
 from fastapi import Depends, FastAPI
@@ -87,7 +85,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         log.warning("DEBUG CONTROLS ENABLED — this build is NOT production-safe")
     if is_mock_mode():
         log.warning("MOCK AUTH ENABLED — this build does NOT verify tokens against Okta")
-    seed_if_enabled()
+    if is_development_env():
+        from app.devtools import seed_if_enabled
+
+        seed_if_enabled()
     # Server-side Okta login (cookie session). A no-op when no OKTA_* variables are
     # set, so Bearer-only deployments (mock mode, the Supabase bridge) are unaffected.
     await init_session_login(app)
@@ -183,12 +184,12 @@ def create_app() -> FastAPI:
         os.getenv("ENABLE_GUARD_DEMO", "false").lower() == "true"
     ):  # TEMPORARY: removed with the demo
         app.include_router(guard_demo_router)
-    # ADR-0003: /debug/* is registered conditionally so the routes do not
-    # exist in the ASGI app at all when DEMO_MODE is off. Eliminates the
-    # surface by construction, on top of the per-handler 404 gate and
-    # the boot-time prod-config refusal in _require_safe_prod_config.
-    if is_demo_mode():
-        app.include_router(debug_router)
+    # Local-development stand-ins (mock token, debug controls): the package is not even imported
+    # outside a development environment (ADR-0003).
+    if is_dev:
+        from app.devtools import install_devtools
+
+        install_devtools(app)
 
     # Routes that come from auth-core and the sign-in package cannot carry our decorator. They run
     # before there is a session (or manage it themselves), so they are declared public here.

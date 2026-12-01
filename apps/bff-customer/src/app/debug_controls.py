@@ -10,7 +10,7 @@ Read helpers are the integration point for downstream consumers
 to "no override" (None / False) when DEMO_MODE is off, so a route that
 forgets its own gate still degrades safely.
 
-The route layer (routes/debug.py) is responsible for the user-facing
+The route layer (devtools/debug.py) is responsible for the user-facing
 gate (404 outside DEMO_MODE) and rate limiting; this module is HTTP-
 agnostic.
 

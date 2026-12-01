@@ -140,7 +140,7 @@ class _SessionRecord:
     # Demo-seed fixtures set this so `_evict_expired` skips them. The dashboard
     # read path (`get_session_for_customer`) doesn't refresh `updated_at`, so
     # without pinning every seeded session would expire together at 24h of
-    # container uptime — see `apply_seeded_sessions` in workflow/demo_seed.py.
+    # container uptime — see `apply_seeded_sessions` in devtools/demo_seed.py.
     pinned: bool = False
 
 

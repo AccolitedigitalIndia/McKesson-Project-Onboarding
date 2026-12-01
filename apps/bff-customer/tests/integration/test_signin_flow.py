@@ -13,12 +13,12 @@ from typing import Any
 
 import httpx
 import pytest
+from app.devtools.mock_gateway import MockGateway
 from app.limiter import limiter
 from app.main import create_app
 from app.signin import install_signin
 from app.signin.config import EnumerationMode, SigninConfig
 from app.signin.gateway import GatewayError, OtpResult, OtpStatus
-from app.signin.mock_gateway import MockGateway
 from app.signin.okta_idx_gateway import OktaIdxGateway
 from app.signin.router import SigninState
 from app.signin.transactions import InMemoryTransactionStore

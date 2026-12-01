@@ -13,10 +13,11 @@ from datetime import UTC, datetime
 
 import pytest
 from app.data import customers_store
+from app.devtools import demo_seed
 from app.limiter import limiter
 from app.main import create_app
 from app.routes import documents as documents_module
-from app.workflow import demo_seed, state_machine
+from app.workflow import state_machine
 from fastapi.testclient import TestClient
 
 
@@ -169,7 +170,7 @@ def test_reseed_emits_loud_warning_with_actor_and_counts(
     # reseed invocation alongside the boot-time warnings.
     import logging
 
-    caplog.set_level(logging.WARNING, logger="app.routes.debug")
+    caplog.set_level(logging.WARNING, logger="app.devtools.debug")
     with TestClient(create_app()) as client:
         r = client.post("/debug/reseed", headers=mock_jwt_headers)
     assert r.status_code == 200

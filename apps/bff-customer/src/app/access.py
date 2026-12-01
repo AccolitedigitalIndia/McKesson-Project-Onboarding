@@ -75,7 +75,7 @@ async def resolve_link(user: AuthContext) -> CustomerLink | None:
     except customer_repo.DatabaseNotConfigured:
         # LOCAL DEV ONLY: with the mock sign-in gateway and no database, link
         # from the mock identity's customerId so post-sign-in routing works.
-        from app.signin.mock_gateway import mock_links_enabled
+        from app.devtools.mock_gateway import mock_links_enabled
 
         # Only sessions minted by the mock gateway (their opaque token starts
         # with "mock-"); the old Bearer dev login keeps its 503 -> demo picker.
@@ -101,7 +101,7 @@ async def resolve_link(user: AuthContext) -> CustomerLink | None:
 
 def _mock_link(user: AuthContext) -> CustomerLink | None:
     from app.data import customers_store
-    from app.signin.mock_gateway import mock_customer_code
+    from app.devtools.mock_gateway import mock_customer_code
 
     code = mock_customer_code(user.email) if user.email else None
     customer = customers_store.get(code) if code else None

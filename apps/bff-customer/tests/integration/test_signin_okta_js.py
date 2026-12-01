@@ -580,7 +580,7 @@ def test_staff_signin_unchanged_when_transport_is_okta_js(
 
 
 def test_gateway_transport_still_default(okta: FakeOkta, monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.signin.mock_gateway import MockGateway
+    from app.devtools.mock_gateway import MockGateway
 
     monkeypatch.delenv("SIGNIN_TRANSPORT", raising=False)
     assert SigninConfig().transport == "gateway"
@@ -658,7 +658,7 @@ def test_okta_js_without_dpop_boots() -> None:
 
 
 def test_gateway_transport_with_dpop_is_unaffected() -> None:
-    from app.signin.mock_gateway import MockGateway
+    from app.devtools.mock_gateway import MockGateway
 
     app = _app_with_settings(dpop=True)
     install_signin(
@@ -1058,7 +1058,7 @@ def test_load_signin_config_rejects_invalid_activation_ttl(
 
 
 def test_activation_start_is_404_under_gateway_transport(okta: FakeOkta) -> None:
-    from app.signin.mock_gateway import MockGateway
+    from app.devtools.mock_gateway import MockGateway
 
     app = create_app()
     install_session_login(
