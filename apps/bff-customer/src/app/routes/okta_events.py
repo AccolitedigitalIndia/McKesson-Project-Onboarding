@@ -10,8 +10,8 @@ requests matter:
 Every event is logged (ids and outcome, nothing personal) and acknowledged with 200. Each event is
 handed to the processor registered for its type (`app.okta_events`); a type with no processor is
 logged and ignored. To support a new event, add a processor there; this route does not change.
-Today one processor changes data: a successful `user.account.update_password` means the person
-finished the invitation in Okta, so the `invited` user holding that Okta id becomes `active`.
+No processor changes data today: an invited person becomes `active` when their sign-up completes
+in this app (`activate_on_signup`, called from `/auth/signin/okta/complete`), not from an Okta event.
 
 Auth: Okta sends the secret you typed in the hook's "Authentication secret" field as the
 `Authorization` header (or, if you used a custom header field, as `X-Okta-Hook-Secret`). It must
@@ -25,7 +25,7 @@ import hmac
 import os
 
 from app.logging import get_logger
-from app.okta_events import EventResult, OktaEvent, dispatch
+from app.okta_events import OktaEvent, dispatch
 from fastapi import APIRouter, Header, HTTPException, Request, status
 
 log = get_logger(__name__)
@@ -68,8 +68,7 @@ async def receive_events(
 ) -> dict[str, int]:
     """Acknowledge a batch of Okta events, handing each to the processor for its type.
 
-    Logs ids and outcomes only (no emails or names). `activated` counts the events whose
-    processor changed data.
+    Logs ids and outcomes only (no emails or names).
     """
     _check_secret(authorization, x_okta_hook_secret)
     try:
@@ -97,6 +96,5 @@ async def receive_events(
             okta_user_id=parsed.okta_user_id,
         )
         received += 1
-        if await dispatch(parsed) is EventResult.APPLIED:
-            activated += 1
-    return {"received": received, "activated": activated}
+        await dispatch(parsed)
+    return {"received": received}
