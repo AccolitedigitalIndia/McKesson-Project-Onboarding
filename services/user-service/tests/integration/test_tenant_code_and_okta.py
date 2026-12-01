@@ -201,3 +201,28 @@ async def test_an_older_bounce_arriving_late_does_not_replace_a_newer_one(
     addon = (await client.get(f"/users/{uid}")).json()["addon_info"]
     assert addon["invitation_bounce_event_id"] == "evt-new"
     assert addon["invitation_bounced_at"].startswith("2026-11-30T15:00:00")
+
+
+async def test_a_cleared_bounce_is_gone_and_clearing_again_is_harmless(
+    client: httpx.AsyncClient, new_tenant: NewTenant
+) -> None:
+    uid = await _invited_user(client, await new_tenant(), "invitee@acme.com")
+    await client.post(
+        "/users/invitation-bounces", json={"email": "invitee@acme.com", "okta_event_id": "evt-1"}
+    )
+
+    assert (await client.delete(f"/users/{uid}/invitation-bounce")).status_code == 204
+    assert (await client.delete(f"/users/{uid}/invitation-bounce")).status_code == 204
+
+    addon = (await client.get(f"/users/{uid}")).json()["addon_info"]
+    assert addon["invitation_bounced_at"] is None
+    assert addon["invitation_bounce_event_id"] is None
+
+
+async def test_clearing_the_bounce_of_an_internal_user_is_404(client: httpx.AsyncClient) -> None:
+    created = await client.post(
+        "/users", json={"user_type": "internal", "email": "staff@mckesson.com", "display_name": "S"}
+    )
+    assert (
+        await client.delete(f"/users/{created.json()['uid']}/invitation-bounce")
+    ).status_code == 404

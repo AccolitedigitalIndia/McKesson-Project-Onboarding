@@ -112,6 +112,14 @@ async def update_okta_details(
     return user
 
 
+@router.delete("/{uid}/invitation-bounce", status_code=204)
+async def clear_invitation_bounce(uid: uuid.UUID, repo: Repo, actor: Actor) -> Response:
+    """Forget the recorded bounce (the invitation-service sent a new invitation email)."""
+    if await repo.clear_invitation_bounce(uid, actor) is None:
+        raise ApiError(404, "not_found", "No external user with that uid")
+    return Response(status_code=204)
+
+
 @router.delete("/{uid}", status_code=204)
 async def disable_user(uid: uuid.UUID, repo: Repo, actor: Actor) -> Response:
     """Soft delete: the row stays (status 'disabled') and can be enabled again."""

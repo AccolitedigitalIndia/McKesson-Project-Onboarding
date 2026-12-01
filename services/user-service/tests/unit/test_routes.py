@@ -102,6 +102,17 @@ class FakeRepository:
                 return user
         return None
 
+    async def clear_invitation_bounce(
+        self, uid: uuid.UUID, actor: uuid.UUID | None
+    ) -> FakeUser | None:
+        self.last_actor = actor
+        user = self.users.get(uid)
+        if user is None or user.addon_info is None:
+            return None
+        user.addon_info.invitation_bounced_at = None
+        user.addon_info.invitation_bounce_event_id = None
+        return user
+
     async def remove_tenant(self, uid: uuid.UUID, tenant_uid: uuid.UUID) -> bool:
         user = self.users.get(uid)
         if user is None:
@@ -308,3 +319,24 @@ def test_invitation_bounce_passes_the_actor(client: TestClient, repo: FakeReposi
     actor = uuid.uuid4()
     client.post("/users/invitation-bounces", json=BOUNCE, headers={"X-Actor-Uid": str(actor)})
     assert repo.last_actor == actor
+
+
+def test_clearing_a_recorded_bounce_is_204(client: TestClient, repo: FakeRepository) -> None:
+    user = _invited(repo)
+    client.post("/users/invitation-bounces", json=BOUNCE)
+    actor = uuid.uuid4()
+
+    response = client.delete(
+        f"/users/{user.uid}/invitation-bounce", headers={"X-Actor-Uid": str(actor)}
+    )
+
+    assert response.status_code == 204
+    assert user.addon_info.invitation_bounced_at is None
+    assert user.addon_info.invitation_bounce_event_id is None
+    assert repo.last_actor == actor
+
+
+def test_clearing_the_bounce_of_an_unknown_user_is_404(client: TestClient) -> None:
+    response = client.delete(f"/users/{uuid.uuid4()}/invitation-bounce")
+    assert response.status_code == 404
+    assert response.json()["code"] == "not_found"

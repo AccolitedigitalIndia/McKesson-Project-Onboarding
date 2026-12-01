@@ -11,6 +11,8 @@ Sequence for one email address:
   4. Okta: POST /api/v1/users/{id}/lifecycle/activate?sendEmail=true
        -> Okta emails the invitee (status PROVISIONED)
   4b. user-service: PATCH /users/{uid}/okta -> okta_status PROVISIONED (a failure is only logged)
+  4c. user-service: DELETE /users/{uid}/invitation-bounce, only when Okta had reported the previous
+      invitation email as bounced (MPL-348; a failure is only logged)
 
 The user row turns `active` later, on the person's first sign-in to the customer app
 (bff-customer, GET /me).
@@ -390,4 +392,25 @@ async def _deliver_invitation(
     )
     if not resend:  # a re-send leaves the status as it was (PROVISIONED)
         await _record_okta_details(users, user, fatal=False, okta_status="PROVISIONED")
+    if user.has_bounced_invitation:
+        await _clear_invitation_bounce(users, user)
     return okta_user_id, resend
+
+
+async def _clear_invitation_bounce(users: UserServiceClient, user: UserRecord) -> None:
+    """A new email is on its way: the earlier bounce no longer describes this invitation.
+
+    A failure is only logged: Okta has already sent the email, so the invitation must not fail.
+    The case then shows the old bounce until the next send.
+    """
+    try:
+        await users.clear_invitation_bounce(user.uid)
+    except UserServiceError as exc:
+        log.warning(
+            "invitation_bounce_clear_failed",
+            user_uid=str(user.uid),
+            status_code=exc.status_code,
+            code=exc.code,
+        )
+        return
+    log.info("invitation_bounce_cleared", user_uid=str(user.uid))

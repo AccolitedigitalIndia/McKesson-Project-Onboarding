@@ -150,6 +150,25 @@ class UserRepository:
         log.info("invitation_bounce_recorded user_uid=%s", user.uid)
         return await self._commit_and_load(user.uid)
 
+    async def clear_invitation_bounce(self, uid: uuid.UUID, actor: uuid.UUID | None) -> User | None:
+        """Forget the recorded bounce: a new invitation email has gone out.
+
+        ``None`` if there is no such external user. Clearing a user without a bounce writes nothing.
+        """
+        user = await self.get(uid)
+        if user is None or user.addon_info is None:  # unknown, or an internal user
+            return None
+        addon = user.addon_info
+        if addon.invitation_bounced_at is None and addon.invitation_bounce_event_id is None:
+            return user
+        addon.invitation_bounced_at = None
+        addon.invitation_bounce_event_id = None
+        if actor is not None:
+            addon.updated_by = actor
+        await self._session.flush()
+        log.info("invitation_bounce_cleared user_uid=%s", uid)
+        return await self._commit_and_load(uid)
+
     async def set_status(
         self, uid: uuid.UUID, status: UserStatus, actor: uuid.UUID | None
     ) -> User | None:
