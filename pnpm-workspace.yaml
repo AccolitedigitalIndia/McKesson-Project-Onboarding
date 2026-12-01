@@ -3,3 +3,4 @@ packages:
   - "services/*"
   - "packages/js/*"
   - "scripts/*"
+  - "test_automation"
