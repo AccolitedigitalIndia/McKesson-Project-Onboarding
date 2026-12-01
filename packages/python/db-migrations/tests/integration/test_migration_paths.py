@@ -12,7 +12,16 @@ import time
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from tests.helpers import MODULE_ROOT, alembic, link_tenant, scalar, sync_url, wipe_database
+from tests.helpers import (
+    DELETE_OTHER_USERS,
+    MODULE_ROOT,
+    SYSTEM_USER,
+    alembic,
+    link_tenant,
+    scalar,
+    sync_url,
+    wipe_database,
+)
 
 
 async def test_downgrade_removes_the_schema_and_upgrade_restores_it(engine: AsyncEngine) -> None:
@@ -166,10 +175,15 @@ async def test_downgrading_0004_refuses_while_users_are_invited(engine: AsyncEng
         assert "Cannot downgrade 0004" in result.stdout + result.stderr
         async with engine.connect() as c:  # nothing was deleted, and the schema is still at head
             assert await scalar(c, "SELECT version_num FROM alembic_version") == "0010"
-            assert await scalar(c, 'SELECT count(*) FROM onboard."user"') == 1
+            assert (
+                await scalar(
+                    c, f"SELECT count(*) FROM onboard.\"user\" WHERE uid <> '{SYSTEM_USER}'"
+                )
+                == 1
+            )
     finally:
         async with engine.begin() as c:
-            await c.execute(text('DELETE FROM onboard."user"'))
+            await c.execute(text(DELETE_OTHER_USERS))
 
 
 async def test_0007_moves_recorded_idp_ids_to_okta_user_id_and_drops_the_columns(
@@ -227,7 +241,7 @@ async def test_0007_moves_recorded_idp_ids_to_okta_user_id_and_drops_the_columns
         )
         assert gone == 0
     async with engine.begin() as c:
-        await c.execute(text('DELETE FROM onboard."user"'))
+        await c.execute(text(DELETE_OTHER_USERS))
 
 
 async def _user_at_0004(engine: AsyncEngine, email: str, tenant_uid: str) -> str:
@@ -266,7 +280,10 @@ async def test_0005_gives_every_existing_user_a_membership_and_drops_the_column(
     async with engine.connect() as c:
         rows = (
             await c.execute(
-                text("SELECT user_uid::text, tenant_uid::text FROM onboard.user_tenant")
+                text(
+                    "SELECT user_uid::text, tenant_uid::text FROM onboard.user_tenant "
+                    f"WHERE user_uid <> '{SYSTEM_USER}'"
+                )
             )
         ).all()
         assert sorted(rows) == sorted([(one, internal), (two, internal)])
@@ -279,7 +296,7 @@ async def test_0005_gives_every_existing_user_a_membership_and_drops_the_column(
             == 0
         )
     async with engine.begin() as c:
-        await c.execute(text('DELETE FROM onboard."user"'))
+        await c.execute(text(DELETE_OTHER_USERS))
 
 
 async def test_downgrading_0005_puts_the_tenant_back_on_the_user(engine: AsyncEngine) -> None:
@@ -298,9 +315,14 @@ async def test_downgrading_0005_puts_the_tenant_back_on_the_user(engine: AsyncEn
         assert await scalar(c, "SELECT version_num FROM alembic_version") == "0004"
     alembic("upgrade", "head")  # and forward again: the round trip loses nothing
     async with engine.connect() as c:
-        assert await scalar(c, "SELECT count(*) FROM onboard.user_tenant") == 1
+        assert (
+            await scalar(
+                c, f"SELECT count(*) FROM onboard.user_tenant WHERE user_uid <> '{SYSTEM_USER}'"
+            )
+            == 1
+        )
     async with engine.begin() as c:
-        await c.execute(text('DELETE FROM onboard."user"'))
+        await c.execute(text(DELETE_OTHER_USERS))
 
 
 async def test_downgrading_0005_refuses_when_a_user_has_no_tenant_or_several(
@@ -352,7 +374,7 @@ async def test_downgrading_0005_refuses_when_a_user_has_no_tenant_or_several(
                 assert await scalar(c, "SELECT version_num FROM alembic_version") == "0010"
     finally:
         async with engine.begin() as c:
-            await c.execute(text('DELETE FROM onboard."user"'))
+            await c.execute(text(DELETE_OTHER_USERS))
             await c.execute(text("DELETE FROM onboard.tenant WHERE tenant_code = 'MULTI'"))
 
 
@@ -413,4 +435,4 @@ async def test_a_database_that_applied_the_okta_and_idp_changes_under_their_old_
             == 0
         )
     async with engine.begin() as c:
-        await c.execute(text('DELETE FROM onboard."user"'))
+        await c.execute(text(DELETE_OTHER_USERS))

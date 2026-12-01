@@ -26,7 +26,7 @@ WEB_ORIGIN = "http://localhost:5173"
 COOKIE = "bff_customer_session"
 
 
-def _settings() -> Settings:
+def _settings(**overrides: int) -> Settings:
     return Settings(
         issuer=ISSUER,
         client_id="0oa-customer",
@@ -34,13 +34,14 @@ def _settings() -> Settings:
         redirect_uri=f"{WEB_ORIGIN}/auth/callback",
         web_origin=WEB_ORIGIN,
         cookie_secure=False,
-        session_idle_seconds=1800,
+        session_idle_seconds=overrides.get("session_idle_seconds", 1800),
         session_absolute_seconds=28800,
         authorize_url=f"{ISSUER}/v1/authorize",
         token_url=f"{ISSUER}/v1/token",
         revoke_url=f"{ISSUER}/v1/revoke",
         jwks_url=f"{ISSUER}/v1/keys",
         cookie_name=COOKIE,
+        session_warning_seconds=overrides.get("session_warning_seconds", 300),
     )
 
 
@@ -197,3 +198,71 @@ def test_cookie_login_is_off_without_okta_settings(mock_jwt_headers: dict[str, s
     assert off.get("/auth/me").status_code == 503
     # Bearer auth is unaffected.
     assert off.get("/auth/whoami", headers=mock_jwt_headers).status_code == 200
+
+
+# --- Idle timeout: warning window, "Stay signed in", expiry (60s idle, 30s warning) ---
+
+
+@pytest.fixture
+def short_client(store: InMemorySessionStore) -> TestClient:
+    app = create_app()
+    install_session_login(
+        app,
+        default_cookie_name=COOKIE,
+        required=False,
+        settings=_settings(session_idle_seconds=60, session_warning_seconds=30),
+        store=store,
+    )
+    return TestClient(app, follow_redirects=False)
+
+
+def test_session_status_reports_time_left_and_warning_window_without_extending(
+    short_client: TestClient, store: InMemorySessionStore
+) -> None:
+    idle_for = 40
+    session_id = _sign_in(short_client, store, last_seen_at=time.time() - idle_for)
+    before = store.get(session_id).last_seen_at  # type: ignore[union-attr]
+
+    body = short_client.get("/auth/session").json()
+
+    assert body["warningSeconds"] == 30
+    assert 18 <= body["expiresIn"] <= 20  # 60s idle limit minus 40s idle: inside the warning
+    assert body["expiresIn"] <= body["warningSeconds"]
+    assert store.get(session_id).last_seen_at == before  # type: ignore[union-attr]  # reading is not activity
+
+
+def test_stay_signed_in_restarts_the_idle_timer(
+    short_client: TestClient, store: InMemorySessionStore
+) -> None:
+    session_id = _sign_in(short_client, store, last_seen_at=time.time() - 40)
+
+    resp = short_client.post("/auth/session/extend", headers={"Origin": WEB_ORIGIN})
+
+    assert resp.status_code == 200
+    assert resp.json()["expiresIn"] >= 58  # back to (nearly) the full 60 seconds
+    assert store.get(session_id).last_seen_at > time.time() - 5  # type: ignore[union-attr]
+    # and the status the warning polls no longer sits inside the warning window
+    assert short_client.get("/auth/session").json()["expiresIn"] > 30
+
+
+def test_stay_signed_in_needs_a_matching_origin(
+    short_client: TestClient, store: InMemorySessionStore
+) -> None:
+    session_id = _sign_in(short_client, store, last_seen_at=time.time() - 40)
+    before = store.get(session_id).last_seen_at  # type: ignore[union-attr]
+
+    assert short_client.post("/auth/session/extend").status_code == 403
+    wrong = short_client.post("/auth/session/extend", headers={"Origin": "https://evil.test"})
+    assert wrong.status_code == 403
+    assert store.get(session_id).last_seen_at == before  # type: ignore[union-attr]
+
+
+def test_session_ends_at_idle_expiry_and_cannot_be_extended(
+    short_client: TestClient, store: InMemorySessionStore
+) -> None:
+    _sign_in(short_client, store, last_seen_at=time.time() - 61)  # past the 60s idle limit
+
+    assert short_client.get("/auth/session").status_code == 401
+    extend = short_client.post("/auth/session/extend", headers={"Origin": WEB_ORIGIN})
+    assert extend.status_code == 401
+    assert short_client.get("/auth/me").status_code == 401  # the session is gone, not just hidden

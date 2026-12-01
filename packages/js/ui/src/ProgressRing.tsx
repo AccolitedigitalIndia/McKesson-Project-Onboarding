@@ -4,7 +4,7 @@
 // Create Account").
 
 import type { ReactNode } from "react";
-import { CapsulesIcon } from "./icons";
+import { PillIcon } from "./icons";
 
 /**
  * Indeterminate progress ring (1:1650 at 48px, 1:2103 at 104px): a Blue · 10
@@ -55,7 +55,7 @@ export function ProgressRing({ size = 48, children }: { size?: number; children?
 
 /**
  * "Setting up your workspace…" (1:2102): the card on a grey backdrop, with the
- * ring around a capsules icon. For the moment after sign-in while the app
+ * ring around a pill icon (Material Symbols "pill"). For the moment after sign-in while the app
  * works out where the user goes.
  */
 export function WorkspaceLoading({ title, body }: { title: string; body: string }) {
@@ -64,7 +64,7 @@ export function WorkspaceLoading({ title, body }: { title: string; body: string 
       <div className="rounded-(--unauth-panel-radius) bg-surface-default flex w-full max-w-[608px] flex-col items-center gap-8 px-6 py-12 text-center sm:px-14">
         <ProgressRing size={104}>
           <span className="bg-(--ring-track) text-(--ring-arc) flex size-16 items-center justify-center rounded-full">
-            <CapsulesIcon />
+            <PillIcon size={24} />
           </span>
         </ProgressRing>
         <div className="flex flex-col gap-2">

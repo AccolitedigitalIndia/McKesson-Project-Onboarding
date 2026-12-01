@@ -171,18 +171,16 @@ class IdentityGateway(Protocol):
     # --- invitation and activation (2.x) --------------------------------------
 
     async def start_activation(self, token: str) -> ActivationStart:
-        """Check the invitation link; on VALID, email the verification code."""
+        """Check the invitation link. Sends nothing: the code goes out on Continue."""
         ...
 
-    async def resend_activation_code(self, state: dict[str, Any]) -> dict[str, Any]: ...
+    async def resend_activation_code(self, state: dict[str, Any]) -> dict[str, Any]:
+        """2.9 "Resend code": email the code again. Returns the updated state."""
+        ...
 
     async def revoke_invitation(self, state: dict[str, Any]) -> None:
         """2.4: disable the invitation link after too many wrong codes, so
         reopening it cannot buy more guesses. Only a new invitation helps."""
-        ...
-
-    async def verify_activation_email(self, state: dict[str, Any], code: str) -> OtpResult:
-        """2.2: OK means the email is verified (no identity yet)."""
         ...
 
     async def passkey_registration_options(self, state: dict[str, Any]) -> PasskeyOptions:
@@ -192,7 +190,9 @@ class IdentityGateway(Protocol):
     async def register_passkey(
         self, state: dict[str, Any], credential: dict[str, Any]
     ) -> OtpResult:
-        """2.7: store the passkey. OK finishes activation and signs the user in.
+        """2.7: check the new passkey and hold it (in the returned state), then
+        email the code. OK means "held", with no identity: nothing is saved to
+        the account until verify_mfa_enrollment accepts the code.
 
         Activation calls (register_passkey, set_initial_password,
         verify_mfa_enrollment) must refuse an account that is no longer
@@ -200,11 +200,14 @@ class IdentityGateway(Protocol):
         ...
 
     async def set_initial_password(self, state: dict[str, Any], password: str) -> PasswordSetResult:
-        """2.8: on ok the email second-step code is sent (2.9)."""
+        """2.8: check the password against the policy and hold it, then email
+        the code (2.9). Nothing is saved until verify_mfa_enrollment."""
         ...
 
     async def verify_mfa_enrollment(self, state: dict[str, Any], code: str) -> OtpResult:
-        """2.9: OK finishes activation and signs the user in."""
+        """2.9: the emailed code proves the invited inbox. OK saves the held
+        passkey or password (and, for a password, the email second step),
+        finishes activation and signs the user in."""
         ...
 
     # --- password recovery (3.6 to 3.10) --------------------------------------

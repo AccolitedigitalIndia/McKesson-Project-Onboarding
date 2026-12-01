@@ -1,0 +1,224 @@
+// Author: Mehzabeen Malik
+//
+// The header of signed-in pages (Figma "UI - Sign In and Create Account",
+// 2535:4111): the logo, then the notifications button and the account. With
+// `accountMenu`, the account opens a small menu (e.g. "Sign out"); the menu
+// is not in Figma and uses the design system's card style.
+
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from "react";
+import { NotificationsIcon } from "./icons";
+
+/** Who is signed in, as the header shows it. */
+export interface AccountSummary {
+  /** Initials for the avatar, e.g. "DT". */
+  initials: string;
+  /** e.g. "Dr. Patel". */
+  name: string;
+  /** The second line, e.g. the practice ("Patel Ophthalmology") or the email. */
+  detail?: string;
+}
+
+/** The header's notifications button. */
+export interface HeaderNotifications {
+  /** The button's name for screen readers, e.g. "Notifications". */
+  label: string;
+  onClick?: () => void;
+}
+
+/** One choice in the account menu, e.g. "Sign out". */
+export interface AccountMenuItem {
+  label: string;
+  onSelect: () => void;
+}
+
+export interface AppHeaderProps {
+  logo: { src: string; alt: string };
+  account?: AccountSummary;
+  notifications?: HeaderNotifications;
+  /** Choices under the account; the account becomes a button that opens them. */
+  accountMenu?: AccountMenuItem[];
+  /** Screen-reader text before the account's name. */
+  accountLabel?: string;
+}
+
+const FOCUS_RING =
+  "focus-visible:outline-(length:--focus-ring-width) focus-visible:outline-offset-(--focus-ring-offset) focus-visible:outline-(--link-focus-ring)";
+
+/**
+ * 72px, white, the 160px logo 80px from the left on desktop, and on the right
+ * the notifications button (a 44px light-blue circle with a Link Blue bell)
+ * and the account (avatar, name and detail; only the avatar shows on small
+ * screens, the words stay for screen readers), 12px apart.
+ */
+export function AppHeader({
+  logo,
+  account,
+  notifications,
+  accountMenu,
+  accountLabel = "Signed in as",
+}: AppHeaderProps) {
+  return (
+    <header className="bg-(--app-header-bg) relative z-10 flex h-[72px] shrink-0 items-center justify-between gap-4 px-6 lg:px-20">
+      <img src={logo.src} alt={logo.alt} width={160} height={22} className="h-[22px] w-[160px]" />
+      <div className="flex min-w-0 items-center gap-3">
+        {notifications && (
+          <button
+            type="button"
+            aria-label={notifications.label}
+            onClick={notifications.onClick}
+            className={`bg-(--app-header-bell-bg) text-(--app-header-bell-fg) flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-full ${FOCUS_RING}`}
+          >
+            <NotificationsIcon />
+          </button>
+        )}
+        {account &&
+          (accountMenu && accountMenu.length > 0 ? (
+            <AccountMenu account={account} items={accountMenu} accountLabel={accountLabel} />
+          ) : (
+            <div className="flex min-w-0 items-center gap-3">
+              <AccountContent account={account} accountLabel={accountLabel} />
+            </div>
+          ))}
+      </div>
+    </header>
+  );
+}
+
+function AccountContent({
+  account,
+  accountLabel,
+}: {
+  account: AccountSummary;
+  accountLabel: string;
+}) {
+  return (
+    <>
+      <span
+        aria-hidden="true"
+        className="bg-(--avatar-bg) text-(--avatar-fg) flex size-11 shrink-0 items-center justify-center rounded-full text-base/[21px] font-semibold"
+      >
+        {account.initials}
+      </span>
+      <span className="flex min-w-0 flex-col text-left text-sm/[21px] max-sm:sr-only">
+        <span className="sr-only">{accountLabel} </span>
+        <span className="text-(--account-name-fg) truncate font-semibold">{account.name}</span>
+        {account.detail && (
+          <span className="text-(--account-detail-fg) truncate">{account.detail}</span>
+        )}
+      </span>
+    </>
+  );
+}
+
+// A menu button (WAI-ARIA APG "Menu Button"): opening it moves focus to the
+// first item; arrows, Home and End move between items; Escape closes it and
+// returns focus to the button; Tab closes it and moves on from the button; a
+// click outside closes it.
+function AccountMenu({
+  account,
+  items,
+  accountLabel,
+}: {
+  account: AccountSummary;
+  items: AccountMenuItem[];
+  accountLabel: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const menuId = useId();
+  const containerRef = useRef<HTMLDivElement>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const itemRefs = useRef<(HTMLButtonElement | null)[]>([]);
+
+  useEffect(() => {
+    if (!open) return;
+    itemRefs.current[0]?.focus();
+    function onPointerDown(event: PointerEvent) {
+      if (!containerRef.current?.contains(event.target as Node)) setOpen(false);
+    }
+    document.addEventListener("pointerdown", onPointerDown);
+    return () => document.removeEventListener("pointerdown", onPointerDown);
+  }, [open]);
+
+  function close(returnFocus: boolean) {
+    setOpen(false);
+    if (returnFocus) buttonRef.current?.focus();
+  }
+
+  function onMenuKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
+    const current = itemRefs.current.indexOf(document.activeElement as HTMLButtonElement);
+    const last = items.length - 1;
+    const move = (index: number) => {
+      event.preventDefault();
+      itemRefs.current[index]?.focus();
+    };
+    if (event.key === "ArrowDown") move(current >= last ? 0 : current + 1);
+    else if (event.key === "ArrowUp") move(current <= 0 ? last : current - 1);
+    else if (event.key === "Home") move(0);
+    else if (event.key === "End") move(last);
+    else if (event.key === "Escape") {
+      event.preventDefault();
+      close(true);
+    } else if (event.key === "Tab") {
+      // Put focus back on the account first, then let the browser's own Tab
+      // (or Shift+Tab) move on from there, instead of losing focus to the page
+      // when the focused item unmounts.
+      close(true);
+    }
+  }
+
+  return (
+    <div ref={containerRef} className="relative min-w-0">
+      <button
+        ref={buttonRef}
+        type="button"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-controls={open ? menuId : undefined}
+        onClick={() => setOpen((o) => !o)}
+        onKeyDown={(event) => {
+          if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+            event.preventDefault();
+            setOpen(true);
+          }
+        }}
+        className={`rounded-(--app-menu-trigger-radius) flex min-w-0 cursor-pointer items-center gap-3 ${FOCUS_RING}`}
+      >
+        <AccountContent account={account} accountLabel={accountLabel} />
+      </button>
+      {open && (
+        <div
+          id={menuId}
+          role="menu"
+          aria-label={account.name}
+          onKeyDown={onMenuKeyDown}
+          className="bg-(--app-menu-bg) rounded-(--app-menu-radius) shadow-(--app-menu-shadow) min-w-(--app-menu-min-width) absolute right-0 top-[calc(100%+8px)] py-2"
+        >
+          {items.map((item, index) => (
+            <button
+              key={item.label}
+              ref={(el) => {
+                itemRefs.current[index] = el;
+              }}
+              type="button"
+              role="menuitem"
+              tabIndex={-1}
+              onClick={() => {
+                close(true);
+                item.onSelect();
+              }}
+              className="type-body-m text-(--app-menu-item-fg) hover:bg-(--app-menu-item-hover-bg) focus-visible:bg-(--app-menu-item-hover-bg) block w-full cursor-pointer px-4 py-2 text-left outline-none"
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}

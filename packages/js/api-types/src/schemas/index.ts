@@ -181,3 +181,13 @@ export {
   type ErrorDetail,
   type ErrorEnvelope,
 } from "./errors.js";
+
+export {
+  LEGAL_DOCUMENT_SLUGS,
+  LegalDocumentSchema,
+  LegalDocumentSlugEnum,
+  LegalSectionSchema,
+  type LegalDocument,
+  type LegalDocumentSlug,
+  type LegalSection,
+} from "./legal.js";

@@ -10,16 +10,18 @@ import {
 import { useEffect } from "react";
 import { authProvider } from "./auth";
 import { SessionTimeoutWarning } from "./components/app/SessionTimeoutWarning";
-import { StaffCard, StaffPageShell } from "./components/app/StaffPageShell";
-import { WorkspaceLoading } from "@lasso/ui";
-import { Button, ButtonLink, TextButton, TextLink } from "./components/app/ui";
+import { StaffStatusPage } from "./components/app/StaffStatusPage";
+import { Button, ButtonAnchor, TextAnchor, TextButton, WorkspaceLoading } from "@lasso/ui";
 import { DashboardHero } from "./components/DashboardHero";
 import { InternalTopNav } from "./components/InternalTopNav";
 import {
   ACCESS_DENIED,
   ADMIN_SETTINGS,
   APP_ERROR,
+  LINK_UNAVAILABLE,
+  NEW_TAB,
   NO_APP_ACCESS,
+  NOT_FOUND,
   ROLE_PENDING,
   ROLE_RESOLUTION,
 } from "./content/staffCopy";
@@ -84,7 +86,7 @@ const rootRoute = createRootRoute({
       <SessionTimeout />
     </>
   ),
-  notFoundComponent: () => <p>Page not found.</p>,
+  notFoundComponent: () => <NotFoundScreen />,
 });
 
 // 1.4 Role Resolution: shown while /api/access decides which screen applies.
@@ -111,32 +113,50 @@ function DashboardPage() {
   );
 }
 
-// 1.6 No Application Access.
+// 1.6 No Application Access (Figma 2533:3995).
 function NoAppAccessScreen() {
   return (
-    <StaffPageShell>
-      <StaffCard title={NO_APP_ACCESS.title}>
-        <p className="text-slate-80 text-sm leading-6">{NO_APP_ACCESS.body}</p>
-        <ButtonLink href={STAFF_LINKS.itSupport}>{NO_APP_ACCESS.contactItSupport}</ButtonLink>
-        <TextButton onClick={() => authProvider.signOut()}>{NO_APP_ACCESS.signOut}</TextButton>
-      </StaffCard>
-    </StaffPageShell>
+    <StaffStatusPage title={NO_APP_ACCESS.title} description={NO_APP_ACCESS.body}>
+      <ButtonAnchor
+        fullWidth
+        href={STAFF_LINKS.itSupport}
+        newTabLabel={NEW_TAB}
+        unavailableHint={LINK_UNAVAILABLE}
+      >
+        {NO_APP_ACCESS.contactItSupport}
+      </ButtonAnchor>
+      <TextButton chevron="right" onClick={() => void authProvider.signOut()}>
+        {NO_APP_ACCESS.signOut}
+      </TextButton>
+    </StaffStatusPage>
   );
 }
 
 // 1.7 Role Pending.
 function RolePendingScreen() {
   return (
-    <StaffPageShell>
-      <StaffCard title={ROLE_PENDING.title}>
-        <p className="text-slate-80 text-sm leading-6">{ROLE_PENDING.body}</p>
-        <ButtonLink href={STAFF_LINKS.requestRole}>{ROLE_PENDING.requestRole}</ButtonLink>
-        <ButtonLink href={STAFF_LINKS.itSupport} variant="secondary">
-          {ROLE_PENDING.contactItSupport}
-        </ButtonLink>
-        <TextButton onClick={() => authProvider.signOut()}>{ROLE_PENDING.signOut}</TextButton>
-      </StaffCard>
-    </StaffPageShell>
+    <StaffStatusPage title={ROLE_PENDING.title} description={ROLE_PENDING.body}>
+      <ButtonAnchor
+        fullWidth
+        href={STAFF_LINKS.requestRole}
+        newTabLabel={NEW_TAB}
+        unavailableHint={LINK_UNAVAILABLE}
+      >
+        {ROLE_PENDING.requestRole}
+      </ButtonAnchor>
+      <ButtonAnchor
+        fullWidth
+        variant="secondary"
+        href={STAFF_LINKS.itSupport}
+        newTabLabel={NEW_TAB}
+        unavailableHint={LINK_UNAVAILABLE}
+      >
+        {ROLE_PENDING.contactItSupport}
+      </ButtonAnchor>
+      <TextButton chevron="right" onClick={() => void authProvider.signOut()}>
+        {ROLE_PENDING.signOut}
+      </TextButton>
+    </StaffStatusPage>
   );
 }
 
@@ -144,18 +164,17 @@ function RolePendingScreen() {
 function AccessDeniedScreen() {
   const navigate = useNavigate();
   return (
-    <StaffPageShell>
-      <StaffCard title={ACCESS_DENIED.title}>
-        <p className="text-slate-80 text-sm leading-6">{ACCESS_DENIED.body}</p>
-        <Button onClick={() => void navigate({ to: "/internal/dashboard" })}>
-          {ACCESS_DENIED.back}
-        </Button>
-        <p className="flex flex-wrap items-center justify-center gap-x-1.5 text-sm">
-          <span>{ACCESS_DENIED.mistakePrefix}</span>
-          <TextLink href={STAFF_LINKS.itSupport}>{ACCESS_DENIED.contactItSupport}</TextLink>
-        </p>
-      </StaffCard>
-    </StaffPageShell>
+    <StaffStatusPage title={ACCESS_DENIED.title} description={ACCESS_DENIED.body}>
+      <Button fullWidth onClick={() => void navigate({ to: "/internal/dashboard" })}>
+        {ACCESS_DENIED.back}
+      </Button>
+      <p className="type-body-m text-(--status-card-body)">
+        {ACCESS_DENIED.mistakePrefix}{" "}
+        <TextAnchor variant="inline" href={STAFF_LINKS.itSupport} newTabLabel={NEW_TAB}>
+          {ACCESS_DENIED.contactItSupport}
+        </TextAnchor>
+      </p>
+    </StaffStatusPage>
   );
 }
 
@@ -201,12 +220,22 @@ function AdminSettingsPage() {
 // Unexpected failures (e.g. the access check cannot reach the server).
 function ErrorScreen({ reset }: { reset: () => void }) {
   return (
-    <StaffPageShell>
-      <StaffCard title={APP_ERROR.title}>
-        <p className="text-slate-80 text-sm leading-6">{APP_ERROR.body}</p>
-        <Button onClick={reset}>{APP_ERROR.retry}</Button>
-      </StaffCard>
-    </StaffPageShell>
+    <StaffStatusPage title={APP_ERROR.title} description={APP_ERROR.body}>
+      <Button fullWidth onClick={reset}>
+        {APP_ERROR.retry}
+      </Button>
+    </StaffStatusPage>
+  );
+}
+
+function NotFoundScreen() {
+  const navigate = useNavigate();
+  return (
+    <StaffStatusPage title={NOT_FOUND.title} description={NOT_FOUND.body}>
+      <Button fullWidth onClick={() => void navigate({ to: "/internal/dashboard" })}>
+        {NOT_FOUND.back}
+      </Button>
+    </StaffStatusPage>
   );
 }
 

@@ -27,6 +27,9 @@ apps/web-customer/.env
 apps/web-internal/.env
 apps/bff-customer/.env
 apps/bff-internal/.env
+!apps/bff-customer/.env.local
+!apps/web-customer/.env.local
+!apps/web-internal/.env.local
 !apps/bff-internal/.env.local
 services/example-service/.env
 # Personal mock sign-in identities (local dev only)
