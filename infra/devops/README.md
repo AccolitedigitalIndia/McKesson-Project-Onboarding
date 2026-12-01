@@ -1,8 +1,7 @@
 # infra/devops
 
 Delivery assets for AKS: the Helm chart and per-environment values. The pipeline that uses them is
-`bitbucket-pipelines.yml` at the repo root (Bitbucket only reads it there); each template is documented in
-[docs/pipeline-templates.md](docs/pipeline-templates.md).
+`bitbucket-pipelines.yml` at the repo root (Bitbucket only reads it there).
 
 ```
 infra/devops/
