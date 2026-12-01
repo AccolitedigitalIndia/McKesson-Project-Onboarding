@@ -18,8 +18,8 @@ from app.schemas import (
     OktaDetailsUpdate,
     TenantLinkCreate,
     UserCreate,
+    UserList,
     UserOut,
-    UserPage,
     UserUpdate,
 )
 
@@ -99,7 +99,7 @@ async def get_user(uid: uuid.UUID, repo: Repo) -> object:
     return user
 
 
-@router.get("", response_model=UserPage)
+@router.get("", response_model=UserList)
 async def list_users(
     repo: Repo,
     tenant_uid: uuid.UUID | None = None,

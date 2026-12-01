@@ -159,7 +159,7 @@ class UserOut(BaseModel):
         return [link.tenant_uid for link in links]
 
 
-class UserPage(BaseModel):
+class UserList(BaseModel):
     items: list[UserOut]
     total: int
     limit: int
