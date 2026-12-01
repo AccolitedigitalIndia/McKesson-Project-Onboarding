@@ -6,7 +6,7 @@ import {
   IDX_METHOD,
   IDX_PASSWORD_RULE_KEYS,
   IDX_REMEDIATION,
-} from "./idxStepMapper";
+} from "../idxStepMapper";
 
 // auth-js is replaced by a fake client; fetch is stubbed. Nothing reaches Okta
 // or the BFF.
@@ -23,7 +23,7 @@ const client = vi.hoisted(() => ({
   tokenManager: { setTokens: vi.fn(), add: vi.fn() },
 }));
 const getOktaAuthClient = vi.hoisted(() => vi.fn(() => client));
-vi.mock("../../lib/signin/oktaAuthClient", () => ({ getOktaAuthClient }));
+vi.mock("../../../lib/signin/oktaAuthClient", () => ({ getOktaAuthClient }));
 
 import {
   idxActivationBack,
@@ -44,7 +44,7 @@ import {
   idxResendCode,
   idxState,
   idxSwitchMethod,
-} from "./oktaIdxTransport";
+} from "../oktaIdxTransport";
 
 const EMAIL_ADDRESS = "amit.patel@patelophthalmology.com";
 const STATE = "attempt-state-1";

@@ -15,7 +15,7 @@ import {
   passkeyActivationData,
   passwordEnrolled,
   verificationData,
-} from "./idxStepMapper";
+} from "../idxStepMapper";
 
 // Fixtures follow the auth-js 8.x step-mode transaction shape: `status`,
 // `nextStep` (name + authenticator), `messages` and `context`. The remediation

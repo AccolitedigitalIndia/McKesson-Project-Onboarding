@@ -14,7 +14,7 @@ vi.mock("@lasso/api-types", async (importOriginal) => {
     },
   };
 });
-vi.mock("./signinApi", () => ({
+vi.mock("../signinApi", () => ({
   fetchSigninState: vi.fn(),
   postIdentify: vi.fn().mockResolvedValue({ step: "gateway" }),
   postPassword: vi.fn(),
@@ -34,7 +34,7 @@ vi.mock("./signinApi", () => ({
   postActivationMfaResend: vi.fn().mockResolvedValue({ step: "gateway" }),
   postActivationPasskey: vi.fn().mockResolvedValue({ step: "gateway" }),
 }));
-vi.mock("./signin/oktaIdxTransport", () => ({
+vi.mock("../signin/oktaIdxTransport", () => ({
   idxActivationStart: vi.fn().mockResolvedValue({ step: "okta_js" }),
   idxActivationMethod: vi.fn().mockResolvedValue({ step: "okta_js" }),
   idxActivationBack: vi.fn().mockResolvedValue({ step: "okta_js" }),
@@ -55,10 +55,10 @@ vi.mock("./signin/oktaIdxTransport", () => ({
   idxSwitchMethod: vi.fn(),
 }));
 
-import * as idx from "./signin/oktaIdxTransport";
-import * as gateway from "./signinApi";
-import * as transport from "./signinTransport";
-import { postIdentify, postSwitchMethod } from "./signinTransport";
+import * as idx from "../signin/oktaIdxTransport";
+import * as gateway from "../signinApi";
+import * as transport from "../signinTransport";
+import { postIdentify, postSwitchMethod } from "../signinTransport";
 
 afterEach(() => {
   vi.clearAllMocks();
