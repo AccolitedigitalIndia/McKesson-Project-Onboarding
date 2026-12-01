@@ -1,40 +1,76 @@
-# QA (non-secret). SKELETON: every REPLACE-ME must be filled in before this can be deployed;
-# the chart refuses to render while any remain. Registry and image tag come from the pipeline.
+# QA (non-secret): the customer app with real Okta sign-in on aks-mckesson-onboarding-qa (South India),
+# namespace bounteous-mack-onboard-qa. Built by infra/terraform (envs/qa); values below are its outputs.
+# Same shape as values-customer-okta-dev.yaml: ONE hostname for web and API, HTTPS with a self-signed
+# certificate (Kubernetes TLS Secret onboarding-tls), sessions in memory (one API replica), Azure PostgreSQL.
+# Differences from dev: secrets come from Key Vault (workload identity), and the ingress uses QA's static IP
+# through its own controller (infra/devops/cluster/qa-ingress-static-ip.yaml).
+#
+# Registry and image tag come from --set (tag = short commit SHA), never from here:
+#   helm upgrade --install onboarding infra/devops/charts/onboarding -n bounteous-mack-onboard-qa \
+#     -f infra/devops/values/values-qa.yaml \
+#     --set global.registry=acrmckessononboardingqa.azurecr.io --set global.imageTag=<short SHA>
+#
+# The hostname appears in several places and they must all match:
+#   - ingress.singleHost below, and the TLS certificate's name
+#   - CORS_ORIGINS / WEB_APP_URL / WEB_ORIGIN / OKTA_REDIRECT_URI below
+#   - Okta: the app's sign-in redirect URI and a Trusted Origin (CORS + Redirect)
+# Okta: the same Okta org and app as dev, because the web image has dev's Okta issuer and client ID built in
+# (VITE_OKTA_ISSUER, VITE_OKTA_CLIENT_ID). A separate QA Okta app would need its own web image build.
 global:
   environment: qa
 
 bffCustomer:
-  replicas: 1 # sessions are held in memory; do not raise until they move to Redis/Postgres
+  replicas: 1 # sign-in attempts and sessions are held in memory: do not raise
   config:
-    DEMO_MODE: "false" # must stay false: the chart and the app both refuse otherwise
+    DEMO_MODE: "false"
     MOCK_AUTH: "false"
     LOG_FORMAT: json
     SERVICE_NAME: bff-customer
-    TRUSTED_PROXY_COUNT: "1" # confirm with the dev team for the QA ingress
-    CORS_ORIGINS: https://app.REPLACE-ME
-    WEB_APP_URL: https://app.REPLACE-ME
-    # TODO once the auth provider is decided: OIDC_ISSUER, OIDC_JWKS_URL, OIDC_AUDIENCE
-    # TODO: ACS_SENDER_ADDRESS, INTERNAL_GROUPS
+    TRUSTED_PROXY_COUNT: "1" # one proxy (the ingress) in front of the API
+    CORS_ORIGINS: https://onboard.20.219.108.195.nip.io
+    WEB_APP_URL: https://onboard.20.219.108.195.nip.io
+    # Customer sign-in: the browser drives Okta (okta-auth-js), the API finishes it with the client secret.
+    SIGNIN_GATEWAY: okta
+    SIGNIN_TRANSPORT: okta_js
+    WEB_ORIGIN: https://onboard.20.219.108.195.nip.io
+    COOKIE_SECURE: "true"
+    OKTA_ISSUER: https://integrator-7901579.okta.com/oauth2/default
+    OKTA_CLIENT_ID: 0oa1abqwahrC8sDde698 # Okta app "Mckesson" in integrator-7901579 (same as dev)
+    OKTA_REDIRECT_URI: https://onboard.20.219.108.195.nip.io/auth/callback
+    # Bearer-token verification (same Okta authorization server).
+    OIDC_ISSUER: https://integrator-7901579.okta.com/oauth2/default
+    OIDC_JWKS_URL: https://integrator-7901579.okta.com/oauth2/default/v1/keys
+    OIDC_AUDIENCE: api://default
+    # Invite emails through QA's Azure Communication Services (Azure-managed domain, Terraform output).
+    ACS_SENDER_ADDRESS: DoNotReply@44a9f698-a520-4663-9de4-20bb5f2e8584.azurecomm.net
+    # STAFF_EMAIL_DOMAINS / STAFF_SIGNIN_URL deliberately unset: no staff hand-off (bff-internal is not deployed).
+    # SESSION_BACKEND unset = memory.
 
 ingress:
   name: onboarding
-  hosts:
-    web: app.REPLACE-ME
-    api: api.REPLACE-ME
+  # QA's own controller on the static IP (infra/devops/cluster/qa-ingress-static-ip.yaml).
+  className: onboarding-static
+  singleHost: onboard.20.219.108.195.nip.io
   tls:
     enabled: true
-    secretName: onboarding-tls
+    secretName: onboarding-tls # self-signed for now; browsers show a warning
 
-# Secrets come from Key Vault (names only here, values are never in git).
+# Secrets from kv-mckesson-onboard-qa, read by bff-customer's workload identity (id-bff-customer-qa) and
+# synced into the Kubernetes Secret bff-customer-env. Names only here; the values are put in the vault by hand.
 keyVault:
   enabled: true
-  name: REPLACE-ME # e.g. kv-mckesson-onb-qa
-  tenantId: REPLACE-ME
-  workloadIdentityClientId: REPLACE-ME # identity with "Key Vault Secrets User" on the vault
+  name: kv-mckesson-onboard-qa
+  tenantId: 9d343c00-4814-47eb-abcd-e3a0761d628b
+  workloadIdentityClientId: 017d424a-e301-410b-86cd-d709a118f5d0 # id-bff-customer-qa
+  syncedSecretName: bff-customer-env
   secrets:
     - { objectName: qa-database-url, envName: DATABASE_URL }
-    - { objectName: qa-anthropic-api-key, envName: ANTHROPIC_API_KEY }
+    - { objectName: qa-jwt-secret, envName: JWT_SECRET }
+    - { objectName: qa-okta-client-secret, envName: OKTA_CLIENT_SECRET }
+    - { objectName: qa-signin-audit-hmac-key, envName: SIGNIN_AUDIT_HMAC_KEY }
     - { objectName: qa-acs-connection-string, envName: ACS_CONNECTION_STRING }
 
+# OFF, as in dev: migrations run as a one-off Job from the db-migrate image (infra/devops/jobs/db-migrate.yaml),
+# once the API pod is up (its Key Vault mount creates bff-customer-env, which the Job reads).
 migration:
-  enabled: true
+  enabled: false
