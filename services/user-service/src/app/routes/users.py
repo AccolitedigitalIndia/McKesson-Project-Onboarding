@@ -1,16 +1,13 @@
 from __future__ import annotations
 
-import logging
-import time
 import uuid
-from datetime import UTC, datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, Response
 from mckesson_db.constants import UserStatus, UserType
 from sqlalchemy.exc import IntegrityError
 
-from app.deps import get_actor_uid, get_repository
+from app.deps import get_actor_uid, get_repository, get_user_service
 from app.errors import ApiError, map_integrity_error
 from app.repository import LastTenantError, UserRepository
 from app.schemas import (
@@ -22,12 +19,12 @@ from app.schemas import (
     UserOut,
     UserUpdate,
 )
-
-log = logging.getLogger("user_service")
+from app.service import UserService
 
 router = APIRouter(prefix="/users", tags=["users"])
 
 Repo = Annotated[UserRepository, Depends(get_repository)]
+Service = Annotated[UserService, Depends(get_user_service)]
 Actor = Annotated[uuid.UUID | None, Depends(get_actor_uid)]
 
 
@@ -47,7 +44,7 @@ async def create_user(body: UserCreate, repo: Repo, actor: Actor, response: Resp
 
 @router.get("/inactive", response_model=InactiveUserReport)
 async def list_inactive_users(
-    repo: Repo,
+    service: Service,
     days: Annotated[int, Query(ge=1, le=3650)] = 90,
     user_type: UserType | None = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
@@ -58,37 +55,7 @@ async def list_inactive_users(
     Read-only: nothing is deactivated here. Meant for a reporting or notification service to call.
     Declared before ``/{uid}`` so "inactive" is not parsed as a uid.
     """
-    started = time.perf_counter()
-    rows, total = await repo.list_inactive(
-        days=days, user_type=user_type, limit=limit, offset=offset
-    )
-    log.info(
-        "inactive_users_listed days=%s total=%s returned=%s duration_ms=%s",
-        days,
-        total,
-        len(rows),
-        round((time.perf_counter() - started) * 1000),
-    )
-    now = datetime.now(UTC)
-    items = [
-        {
-            "uid": user.uid,
-            "user_type": user.user_type,
-            "email": user.email,
-            "display_name": user.display_name,
-            "status": user.status,
-            "last_login_at": user.last_login_at,
-            "created_at": user.created_at,
-            "inactive_since": since,
-            "days_inactive": (now - since).days,
-            "tenant_uids": [
-                link.tenant_uid
-                for link in sorted(user.tenant_links, key=lambda x: (x.created_at, x.tenant_uid))
-            ],
-        }
-        for user, since in rows
-    ]
-    return {"days": days, "items": items, "total": total, "limit": limit, "offset": offset}
+    return await service.list_inactive(days=days, user_type=user_type, limit=limit, offset=offset)
 
 
 @router.get("/{uid}", response_model=UserOut)

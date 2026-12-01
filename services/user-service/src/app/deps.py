@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db import get_session
 from app.errors import ApiError
 from app.repository import UserRepository
+from app.service import UserService
 
 
 def get_actor_uid(x_actor_uid: Annotated[uuid.UUID | None, Header()] = None) -> uuid.UUID | None:
@@ -23,6 +24,10 @@ def get_actor_uid(x_actor_uid: Annotated[uuid.UUID | None, Header()] = None) -> 
 
 def get_repository(session: Annotated[AsyncSession, Depends(get_session)]) -> UserRepository:
     return UserRepository(session)
+
+
+def get_user_service(repo: Annotated[UserRepository, Depends(get_repository)]) -> UserService:
+    return UserService(repo)
 
 
 def require_service_token(
