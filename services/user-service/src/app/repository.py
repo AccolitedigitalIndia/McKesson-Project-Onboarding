@@ -239,7 +239,6 @@ class UserRepository:
             .offset(offset)
         )
         found = [(user, since) for user, since in rows.all()]
-        log.info("inactive_users_listed days=%s total=%s returned=%s", days, total or 0, len(found))
         return found, total or 0
 
     @staticmethod

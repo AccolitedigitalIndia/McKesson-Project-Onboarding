@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import logging
+import time
 import uuid
 from datetime import UTC, datetime
 from typing import Annotated
@@ -12,7 +14,7 @@ from app.deps import get_actor_uid, get_repository
 from app.errors import ApiError, map_integrity_error
 from app.repository import LastTenantError, UserRepository
 from app.schemas import (
-    InactiveUserPage,
+    InactiveUserReport,
     OktaDetailsUpdate,
     TenantLinkCreate,
     UserCreate,
@@ -20,6 +22,8 @@ from app.schemas import (
     UserPage,
     UserUpdate,
 )
+
+log = logging.getLogger("user_service")
 
 router = APIRouter(prefix="/users", tags=["users"])
 
@@ -41,7 +45,7 @@ async def create_user(body: UserCreate, repo: Repo, actor: Actor, response: Resp
     return user
 
 
-@router.get("/inactive", response_model=InactiveUserPage)
+@router.get("/inactive", response_model=InactiveUserReport)
 async def list_inactive_users(
     repo: Repo,
     days: Annotated[int, Query(ge=1, le=3650)] = 90,
@@ -54,8 +58,16 @@ async def list_inactive_users(
     Read-only: nothing is deactivated here. Meant for a reporting or notification service to call.
     Declared before ``/{uid}`` so "inactive" is not parsed as a uid.
     """
+    started = time.perf_counter()
     rows, total = await repo.list_inactive(
         days=days, user_type=user_type, limit=limit, offset=offset
+    )
+    log.info(
+        "inactive_users_listed days=%s total=%s returned=%s duration_ms=%s",
+        days,
+        total,
+        len(rows),
+        round((time.perf_counter() - started) * 1000),
     )
     now = datetime.now(UTC)
     items = [
