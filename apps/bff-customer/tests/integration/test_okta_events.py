@@ -22,8 +22,8 @@ def _batch(*events: dict[str, Any]) -> dict[str, Any]:
     return {"eventType": "com.okta.event_hook", "data": {"events": list(events)}}
 
 
-PASSWORD_EVENT = {
-    "eventType": "user.account.update_password",
+SAMPLE_EVENT = {
+    "eventType": "user.lifecycle.suspend",
     "uuid": "evt-1",
     "outcome": {"result": "SUCCESS"},
     "actor": {"id": "00u1", "alternateId": "person@example.com"},
@@ -59,7 +59,7 @@ def test_a_wrong_or_missing_secret_is_401_and_nothing_is_processed(
     headers: dict[str, str],
 ) -> None:
     with TestClient(app) as client:
-        assert client.post(URL, json=_batch(PASSWORD_EVENT), headers=headers).status_code == 401
+        assert client.post(URL, json=_batch(SAMPLE_EVENT), headers=headers).status_code == 401
         assert (
             client.get(URL, headers={**headers, "x-okta-verification-challenge": "c"}).status_code
             == 401
@@ -69,7 +69,7 @@ def test_a_wrong_or_missing_secret_is_401_and_nothing_is_processed(
 def test_without_a_configured_secret_the_route_is_503(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("OKTA_EVENT_HOOK_SECRET")
     with TestClient(app) as client:
-        response = client.post(URL, json=_batch(PASSWORD_EVENT), headers={"Authorization": ""})
+        response = client.post(URL, json=_batch(SAMPLE_EVENT), headers={"Authorization": ""})
     assert response.status_code == 503
 
 
@@ -77,7 +77,7 @@ def test_events_are_acknowledged_and_counted() -> None:
     with TestClient(app) as client:
         response = client.post(
             URL,
-            json=_batch(PASSWORD_EVENT, {"eventType": "user.session.start", "uuid": "evt-2"}),
+            json=_batch(SAMPLE_EVENT, {"eventType": "user.session.start", "uuid": "evt-2"}),
             headers={"Authorization": SECRET},
         )
     assert response.status_code == 200
@@ -88,17 +88,17 @@ def test_no_event_changes_user_data(monkeypatch: pytest.MonkeyPatch) -> None:
     """Sign-up activates the user in this app, not an Okta event: the hook only logs."""
     assert not hasattr(onboard_users, "activate_by_okta_user_id")
     with TestClient(app) as client:
-        response = client.post(URL, json=_batch(PASSWORD_EVENT), headers={"Authorization": SECRET})
+        response = client.post(URL, json=_batch(SAMPLE_EVENT), headers={"Authorization": SECRET})
     assert response.json() == {"received": 1}
 
 
 def test_the_log_has_ids_and_outcome_but_no_email(caplog: pytest.LogCaptureFixture) -> None:
     caplog.set_level("INFO")
     with TestClient(app) as client:
-        client.post(URL, json=_batch(PASSWORD_EVENT), headers={"Authorization": SECRET})
+        client.post(URL, json=_batch(SAMPLE_EVENT), headers={"Authorization": SECRET})
     out = caplog.text
     assert "okta_event_received" in out
-    assert "user.account.update_password" in out
+    assert "user.lifecycle.suspend" in out
     assert "00uTARGET" in out
     assert "person@example.com" not in out
     assert SECRET not in out

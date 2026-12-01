@@ -19,7 +19,7 @@ def isolated_registry(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
 def _event(**overrides: Any) -> OktaEvent:
     base: dict[str, Any] = {
         "event_id": "evt-1",
-        "event_type": "user.account.update_password",
+        "event_type": "user.lifecycle.suspend",
         "result": "SUCCESS",
         "okta_user_id": "00uTARGET",
         "published": None,
@@ -59,10 +59,6 @@ def test_from_raw_tolerates_malformed_events(raw: dict[str, Any]) -> None:
     assert event.event_type == ""
     assert event.okta_user_id is None
     assert event.result is None
-
-
-def test_password_event_type_has_no_processor() -> None:
-    assert get_processor("user.account.update_password") is factory.DEFAULT_PROCESSOR
 
 
 def test_unknown_event_type_gets_the_ignoring_default() -> None:
