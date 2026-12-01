@@ -219,6 +219,59 @@ async def test_a_cleared_bounce_is_gone_and_clearing_again_is_harmless(
     assert addon["invitation_bounce_event_id"] is None
 
 
+async def test_a_bounce_from_before_the_clear_arriving_late_is_ignored(
+    client: httpx.AsyncClient, new_tenant: NewTenant
+) -> None:
+    uid = await _invited_user(client, await new_tenant(), "invitee@acme.com")
+    old_bounce = {
+        "email": "invitee@acme.com",
+        "okta_event_id": "evt-old",
+        "occurred_at": "2026-01-01T00:00:00Z",  # before the clear below
+    }
+    await client.post("/users/invitation-bounces", json=old_bounce)
+    assert (await client.delete(f"/users/{uid}/invitation-bounce")).status_code == 204
+
+    # Okta redelivers the bounce of the earlier email after the new one went out.
+    assert (await client.post("/users/invitation-bounces", json=old_bounce)).status_code == 200
+
+    addon = (await client.get(f"/users/{uid}")).json()["addon_info"]
+    assert addon["invitation_bounced_at"] is None
+    assert addon["invitation_bounce_event_id"] is None
+
+
+async def test_a_clear_with_no_bounce_still_ignores_an_earlier_bounce_arriving_after_it(
+    client: httpx.AsyncClient, new_tenant: NewTenant
+) -> None:
+    uid = await _invited_user(client, await new_tenant(), "invitee@acme.com")
+    assert (await client.delete(f"/users/{uid}/invitation-bounce")).status_code == 204
+
+    response = await client.post(
+        "/users/invitation-bounces",
+        json={
+            "email": "invitee@acme.com",
+            "okta_event_id": "evt-old",
+            "occurred_at": "2026-01-01T00:00:00Z",
+        },
+    )
+
+    assert response.status_code == 200
+    assert (await client.get(f"/users/{uid}")).json()["addon_info"]["invitation_bounced_at"] is None
+
+
+async def test_a_bounce_after_the_clear_is_recorded(
+    client: httpx.AsyncClient, new_tenant: NewTenant
+) -> None:
+    uid = await _invited_user(client, await new_tenant(), "invitee@acme.com")
+    assert (await client.delete(f"/users/{uid}/invitation-bounce")).status_code == 204
+
+    await client.post(  # no occurred_at: the time of the call, after the clear
+        "/users/invitation-bounces", json={"email": "invitee@acme.com", "okta_event_id": "evt-new"}
+    )
+
+    addon = (await client.get(f"/users/{uid}")).json()["addon_info"]
+    assert addon["invitation_bounce_event_id"] == "evt-new"
+
+
 async def test_clearing_the_bounce_of_an_internal_user_is_404(client: httpx.AsyncClient) -> None:
     created = await client.post(
         "/users", json={"user_type": "internal", "email": "staff@mckesson.com", "display_name": "S"}

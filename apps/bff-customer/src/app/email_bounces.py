@@ -119,6 +119,10 @@ async def handle_email_bounce(bounce: EmailBounce) -> None:
     left to answer). A failure is logged as `email_bounce_not_recorded` (ERROR) with the Okta event
     id, so the bounce can be found in Okta's System Log. A process that stops before the task runs
     loses the bounce the same way: the event is still in the System Log.
+
+    TODO: let the workflow engine drive this instead of a BFF background task. Recording the
+    bounce here bypasses the engine (no durable retry, and the invitation workflow does not see
+    the bounce); route it through the engine like every other Okta event.
     """
     occurred_at = bounce.occurred_at.isoformat() if bounce.occurred_at is not None else None
     log.info("email_bounce_received", event_id=bounce.okta_event_id, occurred_at=occurred_at)

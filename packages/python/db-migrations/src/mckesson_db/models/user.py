@@ -129,6 +129,8 @@ class UserAddonInfo(StandardColumns, Base):
     # The latest bounced invitation email Okta reported (migration 0010); null = none reported.
     invitation_bounced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     invitation_bounce_event_id: Mapped[str | None] = mapped_column(Text)  # Okta's event uuid
+    # When a new invitation email last cleared the bounce; bounces before it are ignored (0010).
+    invitation_bounce_cleared_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     user: Mapped[User] = relationship(
         back_populates="addon_info",

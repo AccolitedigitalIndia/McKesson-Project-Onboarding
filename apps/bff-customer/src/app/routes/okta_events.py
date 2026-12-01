@@ -109,6 +109,11 @@ async def receive_events(
             result=result,
             okta_user_id=okta_user_id,
         )
+        # TODO: drive every Okta event through the workflow engine instead of acting on it here.
+        # Handling events in the BFF bypasses the engine, so retries, ordering and state
+        # transitions are not owned by the workflow and can drift from it. Once the engine
+        # (Temporal, `packages/js/workflows` is only stubs today) exists, this route should only
+        # verify, log and hand each event to it.
         if event.get("eventType") == EMAIL_DELIVERY_EVENT:
             bounce = email_bounce_from_event(event)
             if bounce is not None:
