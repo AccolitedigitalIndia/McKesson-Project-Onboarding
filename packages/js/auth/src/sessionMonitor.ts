@@ -5,7 +5,7 @@
 // left WITHOUT counting as activity; POST <extendPath> counts as activity.
 // While the user is active (mouse, keys, touch, scroll) the monitor quietly
 // extends at most once per `keepAliveMs`. Inside the warning window activity
-// no longer extends on its own: the user must choose "Stay signed in".
+// no longer extends on its own: the user must choose "Stay logged in".
 //
 // The local clock never ends a session on its own: before reporting
 // "expired" the monitor asks the server, so another tab (or API calls) that
@@ -41,7 +41,7 @@ export interface SessionMonitorConfig {
 export interface SessionMonitor {
   start(): void;
   stop(): void;
-  // "Stay signed in": extend now, whatever the phase. False if it failed.
+  // "Stay logged in": extend now, whatever the phase. False if it failed.
   stayActive(): Promise<boolean>;
   // Re-read the status from the server (e.g. when the tab becomes visible).
   refresh(): Promise<void>;

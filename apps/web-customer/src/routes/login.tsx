@@ -5,10 +5,10 @@ import { useState, type ReactNode } from "react";
 import { EMAIL_SCREEN, NOT_FOUND_SCREEN, RATE_LIMITED } from "../content/signinCopy";
 import { useGoToStep, useIdentify } from "../hooks/signin/useSignin";
 import { authProvider } from "../lib/auth";
-import { SIGNIN_LINKS } from "../lib/signinLinks";
 import { ApiError } from "../services/onboardingApi";
 import { Route as rootRoute } from "./__root";
-import { Alert, Button, Divider, Heading, Intro, TextAnchor, TextField, TextLink } from "@lasso/ui";
+import { Alert, Button, Divider, Heading, Intro, TextField, TextLink } from "@lasso/ui";
+import { SignInHelp } from "../components/signin/SignInHelp";
 import { LegalLine, SignInLayout } from "../components/signin/SignInLayout";
 
 export const Route = createRoute({
@@ -60,7 +60,7 @@ function EmailScreen() {
   });
 
   return (
-    <SignInLayout footer="notice" glow={false}>
+    <SignInLayout glow={false}>
       {/* Order and spacing from Figma 1:2059 (0.1) and 1:1689 (0.2). */}
       <div className="flex flex-col gap-6">
         <form
@@ -142,16 +142,7 @@ function EmailScreen() {
 
         <Divider />
 
-        <div className="text-mck-navy-80 type-body-m flex flex-col gap-[5px]">
-          <p className="font-bold">{EMAIL_SCREEN.helpTitle}</p>
-          <p>{EMAIL_SCREEN.helpCustomers}</p>
-          <p>
-            {EMAIL_SCREEN.helpStaffPrefix}
-            <TextAnchor variant="inline" href={SIGNIN_LINKS.itSupport}>
-              {EMAIL_SCREEN.itSupport}
-            </TextAnchor>
-          </p>
-        </div>
+        <SignInHelp />
 
         <LegalLine />
       </div>

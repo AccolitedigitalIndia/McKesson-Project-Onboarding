@@ -10,7 +10,7 @@ function urlCheckContext() {
 }
 
 // The customer app hosts the shared email screen (0.1), the sign-in failure
-// screen (1.10), the signed-out screen (1.9b) and the legal pages.
+// screen (1.10) and the signed-out screen (1.9b).
 function customerAppUrl(): string {
   const context = urlCheckContext();
   // Required in production builds: a localhost default would send staff nowhere.
@@ -64,22 +64,7 @@ export const STAFF_LINKS = {
   get signedOut() {
     return `${customerAppUrl()}/login/signed-out`;
   },
-  // McKesson's legal pages (external; open in a new tab).
-  get privacyNotice() {
-    return (
-      optionalUrl("VITE_PRIVACY_NOTICE_URL") ?? "https://www.mckesson.com/utility/privacy-notice/"
-    );
-  },
-  get termsOfUse() {
-    return optionalUrl("VITE_TERMS_OF_USE_URL") ?? "https://www.mckesson.com/utility/terms-of-use/";
-  },
-  get help() {
-    return optionalUrl("VITE_HELP_CENTRE_URL");
-  },
-  // "Contact Us" and "Contact IT Support": McKesson's contact page by default.
-  get contactUs() {
-    return optionalUrl("VITE_CONTACT_MCKESSON_URL") ?? "https://www.mckesson.com/contact-us/";
-  },
+  // "Contact IT Support": McKesson's contact page by default.
   get itSupport() {
     return optionalUrl("VITE_IT_SUPPORT_URL") ?? "https://www.mckesson.com/contact-us/";
   },

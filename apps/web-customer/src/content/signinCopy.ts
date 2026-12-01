@@ -135,17 +135,37 @@ export const LEGAL = {
   privacyNotice: "Privacy Notice",
   termsOfUse: "Terms of Use",
   doNotSell: "Do Not Sell My Information",
-  // Sign-in footer notice (Figma 1:2101)
-  doNotSellPrefix: "You can ask us not to sell your information with a separate ",
-  doNotSellSuffix: " request.",
+  // Legal page template (Figma 2535:4230)
+  lastUpdated: "Last updated:",
+  backToSignIn: "Back to sign in",
+  // Not in Figma (added): the same link for someone already signed in.
+  backToHome: "Back to OnBoard",
+} as const;
+
+// The portal's legal pages (/legal/<slug>). The text itself comes from the
+// BFF (GET /legal/:slug); these are the titles shown while it loads or if it
+// can't be loaded, and the messages around it. Not in Figma (added).
+export const LEGAL_PAGE = {
+  titles: {
+    "terms-of-use": LEGAL.termsOfUse,
+    "privacy-notice": LEGAL.privacyNotice,
+    "do-not-sell": LEGAL.doNotSell,
+  },
+  loading: "Loading…",
+  unavailable: "This page isn't available right now. Please try again later.",
+  notFoundTitle: "Page not found",
+  notFound: "We couldn't find that page.",
+  retry: "Try again",
+  reference: (ref: string) => `Reference: ${ref}`,
 } as const;
 
 // --- After sign-in (wireframes 0.5, 3.13, 1.9a) ---
 
 export const APP_SHELL = {
-  product: "OnBoard",
-  needHelp: "Need help?",
-  contactMcKesson: "Contact McKesson",
+  // The signed-in header's notifications button (Figma 2535:4111).
+  notifications: "Notifications",
+  // The account menu under the avatar (not in Figma).
+  signOut: "Sign out",
   contactUs: "Contact Us",
 } as const;
 
@@ -164,6 +184,18 @@ export const HOME_SCREEN = {
   continue: "Continue onboarding",
 } as const;
 
+// Full-page errors (StatusPage, Figma 2533:3995). Not in Figma (added).
+export const ERROR_PAGE = {
+  title: "Something went wrong",
+  retry: "Try again",
+} as const;
+
+export const NOT_FOUND_PAGE = {
+  title: "Page not found",
+  body: "The page you're looking for doesn't exist or has moved.",
+  home: "Go to the home page",
+} as const;
+
 export const NO_ACCESS_SCREEN = {
   // Signed in, but the account is not linked to a customer yet.
   title: "No customer account linked",
@@ -174,14 +206,14 @@ export const NO_ACCESS_SCREEN = {
 } as const;
 
 export const SESSION_WARNING = {
-  // 1.9a
+  // 1.9a, Figma 2399:4878
   title: "Your session is about to expire",
   body: "For your security, you'll be signed out due to inactivity.",
-  remaining: "remaining",
+  remaining: "Remaining",
   unsaved: "Any unsaved changes may be lost.",
-  stay: "Stay signed in",
-  signOut: "Sign out now",
-  // Not in the wireframes (added): "Stay signed in" could not reach the server.
+  stay: "Stay logged in",
+  signOut: "Sign out",
+  // Not in Figma (added): "Stay logged in" could not reach the server.
   failed: "We couldn't keep you signed in. Check your connection and try again.",
 } as const;
 
@@ -238,20 +270,12 @@ export const DEV_LINK = {
 
 // --- Invitation and activation (2.x) -------------------------------------------
 
-export const VERIFY_EMAIL_SCREEN = {
-  // 2.2 / 2.3
-  title: "Verify it's you",
-  sentTo: (masked: string) =>
-    `We sent you a 6-digit code to ${masked}. Enter it below to continue.`,
-  submit: "Verify",
-  submitting: "Verifying…",
-} as const;
-
 export const CHOOSE_METHOD_SCREEN = {
   // 2.6 / 2.10
   title: "Choose how you'll sign in",
+  // Changed from the wireframes: the email is confirmed after this choice now.
   body: (customer: string) =>
-    `You're verified. Choose how you'll sign in to your ${customer || "McKesson OnBoard"} account. You'll also set up a second step to keep your account secure.`,
+    `Choose how you'll sign in to your ${customer || "McKesson OnBoard"} account. Then we'll email you a code to confirm it's you.`,
   legend: "Sign-in method",
   passkey: "Passkey",
   recommended: "Recommended",
@@ -304,10 +328,14 @@ export const CREATE_PASSWORD_SCREEN = {
 } as const;
 
 export const ENROLL_MFA_SCREEN = {
-  // 2.9
+  // 2.9, the one emailed code. After a password it also sets up the second step:
   title: "Set up a second step",
   sentTo: (masked: string) =>
     `We emailed a 6-digit code to ${masked}. Enter it below to finish setting up your second step. We’ll email a new code each time you sign in.`,
+  // After a passkey it only proves the email (not in the wireframes, added):
+  passkeyTitle: "Verify it's you",
+  passkeySentTo: (masked: string) =>
+    `We sent you a 6-digit code to ${masked}. Enter it below to finish setting up your account.`,
   submit: "Verify and finish",
 } as const;
 

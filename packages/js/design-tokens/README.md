@@ -144,18 +144,49 @@ The values from the Figma component sets, as `--button-*` and `--link-*` custom 
 - **Link**: link-blue text; Primary uses L Medium (16/24), Secondary M Medium (14/24). Underline on
   hover and active, navy-20 when disabled, and a 1px link-blue focus ring with a 4px radius, 6px out.
 
+## Form components and alerts
+
+From the Input Form Field, Radio Button and Alerts pages, as plain custom properties used by
+`@lasso/ui`'s TextField, CodeInput, RadioCard and Alert:
+
+- `--field-*`: the outlined 44px field (8px radius). Border gray-60, gray-100 on hover, 1.5px
+  McKesson Blue while typing, 1.5px red-100 for errors, navy-20 when disabled. Label and
+  supporting text navy-80 (navy-100 while typing); valid check navy-80, success check teal-60.
+- `--requirement-*`: checklists under a field: Navy · 100 title and bullet, Navy · 80 text, and a teal
+  check (the field's success check, not in Figma) for a met item.
+- `--field-mask-*`: a hidden password's bullets (Medium 24/32, 4px apart).
+- `--field-focus-ring*`: the Focus variants' ring: 2px navy-100, 2px out (radio cards).
+- `--code-box-*`: the 56x72 digit boxes (navy-100 digits, gray-40 border when disabled).
+- `--radio-card-*`, `--radio-*`, `--tag-*`: the choice card (12px radius; gray-60 border, 2px on
+  hover with an off-blue fill, 2px link blue when selected), its 16px radio with a 10px link-blue
+  dot, and the gray-10 "Recommended" tag.
+- `--alert-*`: the four alert types, each a 10-step panel with a 100-step icon: info (blue-10,
+  McKesson Blue icon), warning (orange-10, orange-100), error (red-10, red-100) and success
+  (teal-10, teal-60).
+- `--overlay-bg`: the modal overlay, solid gray-40 behind every modal and the workspace-loading
+  card (Figma **UI - Sign In and Create Account**, session expiry warning 2399:4878).
+- `--modal-*`: the modal card (white, 608px, 32px corners, 48/64 padding, 24px between groups,
+  Navy · 100 title, Navy · 80 text).
+
 ## Sign-in components
 
-From the sign-in file (Figma **CR - UI Sign In - Create Account**), as plain custom properties used
-by `@lasso/ui`'s sign-in components:
+From the sign-in file (Figma **CR - UI Sign In - Create Account**), used by `@lasso/ui`'s sign-in
+components:
 
-- `--field-*`: the outlined 44px field (8px radius, label navy-80, focus link blue, error red-100).
-  The default border `#59595a` is that file's "Gray · 80" and has no swatch in this palette.
-- `--code-box-*`: the 56x72 digit boxes.
-- `--alert-*`: the error banner (red-10 panel, 12px radius).
 - `--ring-*`: the progress ring (blue-10 track, link-blue arc).
 - `--unauth-*`: the unauthenticated layout (blue-10 page, 32px card, 160px photo corner, navy-20
-  divider, gray-80 legal text) and `--overlay-bg` (gray-40, behind the workspace-loading card).
+  divider, gray-80 legal text, blue-10 logo header). The card and the footer share one 577px column
+  (`--unauth-column-width`: Figma's 8-column nested grid beside the photo, inset 120px each side),
+  and the card has 68/72px padding.
+- `--app-*`, `--avatar-*`, `--account-*`: signed-in pages (2533:3995): blue-10 page, white header,
+  Navy · 100 avatar with off-blue initials, Navy · 100 name and a 75% Gray · 80 second line, and the
+  notifications button (`--app-header-bell-*`: white with 16% light blue, Link Blue bell).
+  The account menu (`--app-menu-*`, not in Figma): a white card with an 8px radius and a soft shadow,
+  Navy · 100 items on off-blue when hovered or focused.
+- `--status-card-*`: the message card on those pages, the same values as `--modal-*`.
+- `--legal-*`: the legal page template (2535:4230): white page, 607px text column, Navy · 100 text
+  and links, 5px between paragraphs, 24px between sections, an 1800px frame for an embedded form
+  (`--legal-embed-height`), and Navy · 20 rules for tables (`--legal-table-border`).
 
 ## Open questions for design
 
@@ -167,3 +198,10 @@ by `@lasso/ui`'s sign-in components:
 - No tablet grid. The grid and headings switch to desktop at 1024px.
 - No success or warning colors yet.
 - The 1px focus ring is thinner than the 2px WCAG 2.2 suggests for focus appearance (2.4.13, AAA).
+- Fields have two focus variants, "Focus" (a navy ring) and "Active-Focus" (a McKesson Blue
+  border). Browsers treat every focused text box as keyboard focus, so the fields and code boxes
+  use Active-Focus only; the radio cards use the ring.
+- Inline Fields shows a check in its Filled and Focus states without saying when it should appear.
+  Here it appears only when the app sets `status="valid"`; `status="success"` gives the teal one.
+- The radio's outline is 0.5px in Figma. It is kept, but browsers draw it as at least one device
+  pixel.

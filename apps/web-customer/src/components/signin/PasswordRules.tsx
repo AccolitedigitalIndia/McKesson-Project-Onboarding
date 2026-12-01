@@ -1,9 +1,12 @@
 import { PASSWORD_RULES, type PasswordRuleId } from "@lasso/api-types";
+import { RequirementList } from "@lasso/ui";
 import { CREATE_PASSWORD_SCREEN, PASSWORD_RULE_LABELS } from "../../content/signinCopy";
 
-// 2.8 / 3.8 "Password must include" (Figma 1:1066): the rules as a bulleted
-// list. Screen readers also hear whether each rule is met as the user types.
-// The identity provider still enforces the real policy on submit.
+// 2.8 / 3.8 "Password must include" (Figma 2526:3253), checked as the user
+// types: each rule shows a check once the password meets it, and goes back to
+// a bullet when it no longer does. Screen readers hear "met" or "not met" after
+// each rule. A rule the identity provider rejected on submit stays unmet until
+// the password changes. The identity provider still enforces the real policy.
 export function PasswordRules({
   password,
   serverFailed = [],
@@ -14,28 +17,17 @@ export function PasswordRules({
   id: string;
 }) {
   return (
-    <div id={id} className="flex flex-col gap-2">
-      <p className="text-content-brand type-body-m font-medium">
-        {CREATE_PASSWORD_SCREEN.rulesTitle}
-      </p>
-      <ul className="flex flex-col gap-0.5">
-        {PASSWORD_RULES.map((rule) => {
-          const met = rule.test(password) && !serverFailed.includes(rule.id);
-          return (
-            <li key={rule.id} className="text-mck-navy-80 type-body-m flex items-center gap-1">
-              <span aria-hidden="true" className="bg-mck-navy-100 size-1 shrink-0 rounded-full" />
-              <span>
-                {PASSWORD_RULE_LABELS[rule.id as PasswordRuleId]}
-                <span className="sr-only">
-                  {", "}
-                  {met ? CREATE_PASSWORD_SCREEN.met : CREATE_PASSWORD_SCREEN.notMet}
-                </span>
-              </span>
-            </li>
-          );
-        })}
-      </ul>
-    </div>
+    <RequirementList
+      id={id}
+      title={CREATE_PASSWORD_SCREEN.rulesTitle}
+      metLabel={CREATE_PASSWORD_SCREEN.met}
+      notMetLabel={CREATE_PASSWORD_SCREEN.notMet}
+      items={PASSWORD_RULES.map((rule) => ({
+        id: rule.id,
+        label: PASSWORD_RULE_LABELS[rule.id as PasswordRuleId],
+        met: rule.test(password) && !serverFailed.includes(rule.id),
+      }))}
+    />
   );
 }
 

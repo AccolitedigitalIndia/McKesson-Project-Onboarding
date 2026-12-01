@@ -95,9 +95,8 @@ export const postResendInvitation = () => signinFetch(API_PATHS.signinResendInvi
 
 export const postActivationStart = (token: string) =>
   signinFetch(API_PATHS.activationStart, { token });
-export const postActivationVerify = (code: string) =>
-  signinFetch(API_PATHS.activationVerify, { code });
-export const postActivationResend = () => signinFetch(API_PATHS.activationResend, {});
+// The invitation's Log In screen: Continue goes on to the method choice (2.6).
+export const postActivationContinue = () => signinFetch(API_PATHS.activationContinue, {});
 export const postActivationMethod = (method: "passkey" | "password") =>
   signinFetch(API_PATHS.activationMethod, { method });
 export const postActivationBack = (passkeyUnavailable = false) =>

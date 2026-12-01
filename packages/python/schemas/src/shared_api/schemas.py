@@ -750,11 +750,11 @@ class SigninStep(StrEnum):
     DONE = "done"  # signed in; go to redirect_to
     INVITATION_SENT = "invitation_sent"  # 3.16 / 2.4 / 2.5: a new invitation is on its way
     # Invitation and activation (2.x)
-    VERIFY_EMAIL = "verify_email"  # 2.2 / 2.3
+    ACTIVATION_SIGNIN = "activation_signin"  # 0.1 Log In for the invited email
     CHOOSE_METHOD = "choose_method"  # 2.6 / 2.10
     CREATE_PASSKEY = "create_passkey"  # 2.7 (passkey_options set)
     CREATE_PASSWORD = "create_password"  # 2.8
-    ENROLL_MFA = "enroll_mfa"  # 2.9
+    ENROLL_MFA = "enroll_mfa"  # 2.9: the one emailed code, after the passkey or password
     ACCOUNT_READY = "account_ready"  # 2.11: activated and signed in
     INVITATION_EXPIRED = "invitation_expired"  # 2.5
     EXISTING_ACCOUNT = "existing_account"  # 2.2b
@@ -903,6 +903,9 @@ class SigninStepResponse(BaseModel):
 
     step: SigninStep
     masked_email: str | None = None
+    # The full email, only with activation_signin: the invitation's login screen
+    # shows it in the email field. Every other step sends masked_email only.
+    email: str | None = None
     error: SigninError | None = None
     # Wrong-code attempts used so far and allowed in total ("Attempt 2 of 3").
     attempt: int | None = None
@@ -936,3 +939,41 @@ class ErrorDetail(BaseModel):
 
 class ErrorEnvelope(BaseModel):
     error: ErrorDetail
+
+
+class LegalDocumentSlugEnum(StrEnum):
+    """The legal documents the portal shows on its own pages (/legal/<slug>)."""
+
+    terms_of_use = "terms-of-use"
+    privacy_notice = "privacy-notice"
+    do_not_sell = "do-not-sell"
+
+
+class LegalSection(BaseModel):
+    """One section of a legal document: an optional heading over sanitised HTML.
+
+    `html` holds only p, br, strong, b, em, i, u, a (href), ul, ol, li and tables.
+    """
+
+    model_config = _CAMEL
+
+    heading: str | None = None
+    html: str
+
+
+class LegalDocument(BaseModel):
+    """GET /legal/{slug}: a legal document's text, from the configured content source.
+
+    Mirrors `LegalDocumentSchema` in @lasso/api-types. `last_updated` is the date as
+    published ("May 12, 2023"), or null when the source has none. `embed_url` is set
+    when the document is a page to embed (e.g. OneTrust's Do Not Sell request form)
+    rather than text; `sections` is then usually empty.
+    """
+
+    model_config = _CAMEL
+
+    slug: LegalDocumentSlugEnum
+    title: str
+    last_updated: str | None = None
+    sections: list[LegalSection]
+    embed_url: str | None = None

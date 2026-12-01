@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { SESSION_WARNING } from "../../content/signinCopy";
-import { Button, TextButton } from "@lasso/ui";
+import { Alert, Button, Modal, TextButton } from "@lasso/ui";
 
 interface Props {
   secondsLeft: number;
@@ -9,9 +9,10 @@ interface Props {
   onSignOut: () => void;
 }
 
-function mmss(total: number): string {
+// Figma writes the countdown as m:ss ("4:47").
+function mss(total: number): string {
   const s = Math.max(0, Math.floor(total));
-  return `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
 
 // What screen readers hear: rounded, and only updated at a few points so the
@@ -22,29 +23,13 @@ function spokenTime(seconds: number): string {
   return "less than 15 seconds remaining";
 }
 
-// 1.9a: a native modal <dialog> over the current page. showModal() makes the
-// rest of the page inert (no clicks, no screen-reader browsing behind it),
-// keeps focus inside, and restores focus when it closes. Escape = stay.
+// 1.9a (Figma 2399:4878): the design system's Modal over the current page.
+// Modal makes the rest of the page inert, keeps focus inside and restores it
+// when it closes. Escape = stay.
 export function SessionTimeoutWarning({ secondsLeft, onStay, onSignOut }: Props) {
-  const dialogRef = useRef<HTMLDialogElement>(null);
   const stayRef = useRef<HTMLButtonElement>(null);
   const [failed, setFailed] = useState(false);
   const [spoken, setSpoken] = useState(() => spokenTime(secondsLeft));
-
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (dialog && !dialog.open) {
-      // Fallback for environments without showModal(): open it non-modally.
-      if (typeof dialog.showModal === "function") dialog.showModal();
-      else dialog.setAttribute("open", "");
-    }
-    stayRef.current?.focus();
-    return () => {
-      if (!dialog?.open) return;
-      if (typeof dialog.close === "function") dialog.close();
-      else dialog.removeAttribute("open");
-    };
-  }, []);
 
   // Re-announce at a coarse schedule: every 30 seconds, and at 10 seconds.
   useEffect(() => {
@@ -57,48 +42,38 @@ export function SessionTimeoutWarning({ secondsLeft, onStay, onSignOut }: Props)
   }
 
   return (
-    <dialog
-      ref={dialogRef}
-      aria-labelledby="session-warning-title"
-      aria-describedby="session-warning-body"
-      onCancel={(e) => {
-        e.preventDefault(); // Escape keeps the session, it does not just hide the warning
-        void stay();
-      }}
-      className="text-slate m-auto w-[calc(100%-2rem)] max-w-[440px] rounded-[40px] bg-white px-6 py-11 text-center backdrop:bg-black/30 sm:px-11"
+    <Modal
+      open
+      // Escape keeps the session, it does not just hide the warning.
+      onClose={() => void stay()}
+      title={SESSION_WARNING.title}
+      description={`${SESSION_WARNING.body} ${SESSION_WARNING.unsaved}`}
+      initialFocusRef={stayRef}
     >
-      <div className="flex flex-col items-center gap-5">
-        <h2 id="session-warning-title" className="text-2xl font-medium leading-8">
-          {SESSION_WARNING.title}
-        </h2>
-        <p id="session-warning-body" className="text-slate-80 text-sm leading-6">
-          {SESSION_WARNING.body}
+      <div className="flex flex-col items-center gap-2">
+        <p aria-hidden="true" className="type-h1 text-(--modal-title) tabular-nums">
+          {mss(secondsLeft)}
         </p>
-        <div className="flex flex-col items-center gap-1">
-          <p aria-hidden="true" className="text-[40px] font-semibold tabular-nums leading-[44px]">
-            {mmss(secondsLeft)}
-          </p>
-          <p aria-hidden="true" className="text-text-legal text-xs">
-            {SESSION_WARNING.remaining}
-          </p>
-          <p role="status" className="sr-only">
-            {spoken}
-          </p>
+        <p aria-hidden="true" className="type-body-xl">
+          {SESSION_WARNING.remaining}
+        </p>
+        <p role="status" className="sr-only">
+          {spoken}
+        </p>
+      </div>
+      {failed && (
+        <div className="w-full text-left">
+          <Alert>{SESSION_WARNING.failed}</Alert>
         </div>
-        <p className="text-text-legal text-sm">{SESSION_WARNING.unsaved}</p>
-        {failed && (
-          <p
-            role="alert"
-            className="bg-error-bg text-error-text w-full rounded-lg px-3 py-2 text-sm"
-          >
-            {SESSION_WARNING.failed}
-          </p>
-        )}
+      )}
+      <div className="flex w-full flex-col items-center gap-4">
         <Button fullWidth ref={stayRef} onClick={() => void stay()}>
           {SESSION_WARNING.stay}
         </Button>
-        <TextButton onClick={onSignOut}>{SESSION_WARNING.signOut}</TextButton>
+        <TextButton chevron="right" onClick={onSignOut}>
+          {SESSION_WARNING.signOut}
+        </TextButton>
       </div>
-    </dialog>
+    </Modal>
   );
 }

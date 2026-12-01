@@ -23,7 +23,12 @@ authenticators, policies and email templates.
    is required. Relying-party ID is the customer app domain (TBC per environment).
 2. **App sign-in policy** (adds to OKTA-CR-001). Allow **WebAuthn** as a complete
    sign-in, in addition to Password + Email.
-3. **Enrollment policy.** At activation, require either WebAuthn, or Password + Email.
+3. **Enrollment policy.** At activation, require either WebAuthn + Email, or Password +
+   Email. The app asks for the emailed code once, after the passkey or password is
+   created, and that code is the only proof the person owns the invited inbox. So the
+   passkey or password must not be committed (and the user must stay pending) until the
+   Email code is verified: enroll and verify the Email authenticator in the same IDX
+   transaction before activation completes (TBC with the Okta team: how IDX orders it).
 4. **Password policy.** At least 10 characters, one uppercase letter, one number and
    one special character. History, age and lockout settings are TBC.
 5. **Self-service password recovery.** Enable it with the **Email** authenticator

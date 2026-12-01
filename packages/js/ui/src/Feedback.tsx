@@ -1,38 +1,71 @@
 // Author: Mehzabeen Malik
 //
-// Messages and separators from the sign-in designs (Figma "CR - UI Sign In -
-// Create Account").
+// Messages and separators: the design system's Alerts, and the status line
+// and divider from the sign-in designs (Figma "CR - UI Sign In - Create Account").
 
-import type { ReactNode } from "react";
-import { CircleExclamationIcon } from "./icons";
+import type { ComponentType, ReactNode } from "react";
+import { ErrorIcon, InfoIcon, VerifiedIcon, WarningIcon, type IconProps } from "./icons";
+
+export type AlertType = "info" | "warning" | "error" | "success";
+
+const ALERT_TYPES: Record<
+  AlertType,
+  { panel: string; icon: string; Icon: ComponentType<IconProps>; role: "alert" | "status" }
+> = {
+  info: {
+    panel: "bg-(--alert-info-bg)",
+    icon: "text-(--alert-info-icon)",
+    Icon: InfoIcon,
+    role: "status",
+  },
+  warning: {
+    panel: "bg-(--alert-warning-bg)",
+    icon: "text-(--alert-warning-icon)",
+    Icon: WarningIcon,
+    role: "alert",
+  },
+  error: {
+    panel: "bg-(--alert-error-bg)",
+    icon: "text-(--alert-error-icon)",
+    Icon: ErrorIcon,
+    role: "alert",
+  },
+  success: {
+    panel: "bg-(--alert-success-bg)",
+    icon: "text-(--alert-success-icon)",
+    Icon: VerifiedIcon,
+    role: "status",
+  },
+};
 
 /**
- * Error banner (1:982 "alert"): Error Red · 10 panel, circle-exclamation icon,
- * an optional 12/16 semibold title, then 12/16 text. Announced as an alert.
+ * Alert banner (design system "Alerts", 7418:2804): a 12px-radius panel,
+ * a 16px Material Symbols icon (info, warning, error, verified), an optional
+ * 12/16 semibold title, then 12/16 text. Error and warning alerts are
+ * announced at once (role="alert"); info and success politely (role="status").
  * Without a title the text sits next to the icon.
  */
 export function Alert({
   id,
+  type = "error",
   title,
   children,
 }: {
   id?: string;
+  /** Figma "Type". Defaults to error. */
+  type?: AlertType;
   title?: string;
   children: ReactNode;
 }) {
-  const icon = (
-    <span
-      aria-hidden="true"
-      className="text-(--alert-error-icon) flex size-4 shrink-0 items-center justify-center"
-    >
-      <CircleExclamationIcon className="size-[11.33px]" />
-    </span>
-  );
+  const { panel, icon: iconColor, Icon, role } = ALERT_TYPES[type];
+  // 16px, the height of one 12/16 line.
+  const icon = <Icon size={16} className={`${iconColor} shrink-0`} />;
   return (
     <div
       id={id}
-      role="alert"
-      className="type-body-s rounded-(--alert-radius) bg-(--alert-error-bg) text-(--alert-fg) flex flex-col gap-3 px-5 py-4"
+      role={role}
+      data-type={type}
+      className={`type-body-s rounded-(--alert-radius) text-(--alert-fg) flex flex-col gap-3 px-5 py-4 ${panel}`}
     >
       {title ? (
         <>

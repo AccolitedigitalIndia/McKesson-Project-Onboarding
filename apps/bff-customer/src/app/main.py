@@ -19,6 +19,7 @@ from app.routes.guard_demo import router as guard_demo_router  # TEMPORARY: remo
 from app.routes.health import router as health_router
 from app.routes.insights import router as insights_router
 from app.routes.intake import router as intake_router
+from app.routes.legal import router as legal_router
 from app.routes.okta_events import router as okta_events_router
 from app.routes.onboarding import router as onboarding_router
 from app.routes.requirements import router as requirements_router
@@ -129,6 +130,8 @@ def create_app() -> FastAPI:
     )
 
     app.include_router(health_router)
+    # Legal pages (terms, privacy): public, before sign-in.
+    app.include_router(legal_router)
     app.include_router(auth_router)
     app.include_router(build_auth_router(login_event="customer_login"))
     # The app's own sign-in screens (email -> password -> email code).

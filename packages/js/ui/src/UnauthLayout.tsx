@@ -7,7 +7,7 @@
 // app as props, so the package holds no app text.
 
 import type { ReactNode } from "react";
-import { TextAnchor } from "./TextLink";
+import { TextAnchor, TextLink } from "./TextLink";
 
 export interface UnauthLayoutProps {
   /** The header logo (Figma 1:2061: 160px wide, 80px from the left on desktop). */
@@ -22,7 +22,7 @@ export interface UnauthLayoutProps {
   eyebrow?: string;
   /** Content at the bottom of the card, e.g. the legal line. */
   cardFooter?: ReactNode;
-  /** The page footer, usually an <UnauthFooter>. */
+  /** The page footer: an <UnauthFooter>, the same on every screen. */
   footer: ReactNode;
   children: ReactNode;
 }
@@ -49,9 +49,7 @@ export function UnauthLayout({
           className="pointer-events-none absolute left-[calc(16.67%-285px)] top-[340px] hidden max-w-none lg:block"
         />
       )}
-      <header className="relative flex h-[72px] shrink-0 items-center px-6 lg:px-20">
-        <img src={logo.src} alt={logo.alt} width={160} height={22} className="h-[22px] w-[160px]" />
-      </header>
+      <UnauthHeader logo={logo} />
 
       <div className="relative flex flex-1">
         <aside className="rounded-tr-(--unauth-hero-radius) relative hidden w-[42%] max-w-[583px] shrink-0 overflow-hidden lg:block">
@@ -64,9 +62,11 @@ export function UnauthLayout({
         </aside>
 
         <div className="flex min-w-0 flex-1 flex-col px-4 lg:px-10">
-          {/* The card takes the free space and sits centred in it... */}
+          {/* Beside the photo, the card and the footer share one column (Figma's nested
+              grid, 2496:2245), centred across the space. The card sits centred in the
+              free height... */}
           <main className="flex flex-1 items-center justify-center py-10 lg:py-16">
-            <div className="rounded-(--unauth-panel-radius) bg-surface-default w-full max-w-[526px] px-6 py-10 sm:px-16 sm:py-12">
+            <div className="rounded-(--unauth-panel-radius) bg-surface-default max-w-(--unauth-column-width) sm:px-(--unauth-card-padding-x) sm:py-(--unauth-card-padding-y) w-full px-6 py-10">
               {eyebrow && (
                 <p className="type-eyebrow-s text-content-muted mb-4 lg:hidden">{eyebrow}</p>
               )}
@@ -82,52 +82,61 @@ export function UnauthLayout({
   );
 }
 
-export interface FooterLink {
-  href: string | undefined;
-  label: string;
+/**
+ * The 72px logo header of every page before sign-in (Figma 1:2061): the
+ * 160px logo, 80px from the left on desktop, on blue-10.
+ */
+export function UnauthHeader({ logo }: { logo: { src: string; alt: string } }) {
+  return (
+    <header className="bg-(--unauth-header-bg) relative flex h-[72px] shrink-0 items-center px-6 lg:px-20">
+      <img src={logo.src} alt={logo.alt} width={160} height={22} className="h-[22px] w-[160px]" />
+    </header>
+  );
 }
 
 /**
- * Footer for screens before sign-in. With a `notice` (sign-in, 1:2096/1:2101):
- * the notice, then the copyright with the links on the right. Without one
- * (1:1739): the copyright, then the links spread across the width.
+ * A footer link: `to` for a page in the app (router navigation, same tab),
+ * `href` for an external URL (opens a new tab; unset shows plain text).
+ */
+export type FooterLink = { label: string } & (
+  | { to: string; href?: never }
+  | { href: string | undefined; to?: never }
+);
+
+/**
+ * The footer of every screen before sign-in (Figma 1:1739): the copyright,
+ * then the links spread across the card's 577px column, underlined in link blue.
+ * The app passes the copy and links, so every unauthenticated page shows
+ * the same footer.
  */
 export function UnauthFooter({
   copyright,
   links,
-  notice,
   navLabel = "Help and legal",
 }: {
   copyright: string;
   links: FooterLink[];
-  notice?: ReactNode;
   navLabel?: string;
 }) {
-  const linkItems = links.map((link) => (
-    <li key={link.label}>
-      <TextAnchor variant="secondary" underline href={link.href}>
-        {link.label}
-      </TextAnchor>
-    </li>
-  ));
-  if (notice) {
-    return (
-      <footer className="mx-auto flex w-full max-w-[657px] flex-col gap-4 pb-9">
-        <p className="type-body-m text-(--unauth-legal-fg)">{notice}</p>
-        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
-          <p className="type-body-l text-content-brand">{copyright}</p>
-          <nav aria-label={navLabel}>
-            <ul className="flex flex-wrap gap-x-6 gap-y-1">{linkItems}</ul>
-          </nav>
-        </div>
-      </footer>
-    );
-  }
   return (
-    <footer className="mx-auto flex w-full max-w-[657px] flex-col gap-2 pb-7">
+    <footer className="max-w-(--unauth-column-width) mx-auto flex w-full flex-col gap-2 pb-7">
       <p className="type-body-l text-content-brand">{copyright}</p>
       <nav aria-label={navLabel}>
-        <ul className="flex flex-wrap justify-between gap-x-4 gap-y-1">{linkItems}</ul>
+        <ul className="flex flex-wrap justify-between gap-x-4 gap-y-1">
+          {links.map((link) => (
+            <li key={link.label}>
+              {link.to !== undefined ? (
+                <TextLink variant="secondary" underline to={link.to}>
+                  {link.label}
+                </TextLink>
+              ) : (
+                <TextAnchor variant="secondary" underline href={link.href}>
+                  {link.label}
+                </TextAnchor>
+              )}
+            </li>
+          ))}
+        </ul>
       </nav>
     </footer>
   );

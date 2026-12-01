@@ -12,16 +12,19 @@ interface CodeInputProps {
   describedBy?: string;
   // While submitting: boxes go read-only (not disabled) so focus is kept.
   busy?: boolean;
+  disabled?: boolean;
   // Change this value to move focus back to the first box (e.g. after an error).
   focusToken?: number;
 }
 
 const LENGTH = 6;
 
-// Six single-digit boxes (Figma "CR - UI Sign In - Create Account" 1:943: 56x72, 12px apart, outlined like
-// "Forms / Inline Fields"; red outline in the error state, 1:982). Typing
-// moves forward, Backspace moves back, and pasting (or the OS one-time-code
-// autofill) fills every box at once.
+// Six single-digit boxes (design system "One Time Password", 7407:2274: 56x72,
+// 12px apart, 24/32 Medium digits). Borders as in Figma: gray-60, gray-100 on
+// hover, 2px McKesson Blue while typing ("Active"), 1.5px red in the error
+// state, gray-40 with navy-20 digits when disabled. Typing moves forward,
+// Backspace moves back, and pasting (or the OS one-time-code autofill) fills
+// every box at once.
 export function CodeInput({
   value,
   onChange,
@@ -30,6 +33,7 @@ export function CodeInput({
   invalid = false,
   describedBy,
   busy = false,
+  disabled = false,
   focusToken = 0,
 }: CodeInputProps) {
   const refs = useRef<(HTMLInputElement | null)[]>([]);
@@ -84,7 +88,7 @@ export function CodeInput({
   }
 
   return (
-    <fieldset aria-describedby={describedBy} aria-busy={busy || undefined}>
+    <fieldset aria-describedby={describedBy} aria-busy={busy || undefined} disabled={disabled}>
       <legend className="sr-only">{label}</legend>
       <div className="flex justify-between gap-2 sm:gap-3">
         {digits.map((digit, i) => (
@@ -99,7 +103,7 @@ export function CodeInput({
             onKeyDown={(e) => onKeyDown(i, e)}
             onPaste={(e) => onPaste(i, e)}
             onFocus={(e) => e.target.select()}
-            autoFocus={i === 0}
+            autoFocus={i === 0 && !disabled}
             inputMode="numeric"
             autoComplete={i === 0 ? "one-time-code" : "off"}
             // Allow a whole code to land in box 1 (autofill); setFrom spreads it.
@@ -107,11 +111,13 @@ export function CodeInput({
             aria-label={digitLabel(i + 1)}
             aria-invalid={invalid || undefined}
             className={cx(
-              "type-h4 h-(--code-box-height) max-w-(--code-box-width) rounded-(--field-radius) bg-(--field-bg) text-(--code-box-fg) w-full min-w-0 text-center outline-none",
-              // A 2px focus border would shift the digit, so focus adds an inset ring instead.
+              "text-heading-4 h-(--code-box-height) max-w-(--code-box-width) rounded-(--field-radius) bg-(--field-bg) w-full min-w-0 border text-center font-medium outline-none",
+              // Thicker states add an inset ring to the 1px border, so the digit never shifts.
               invalid
-                ? "border-(--field-border-error) border"
-                : "border-(--field-border) focus:border-(--field-border-focus) focus:inset-ring focus:inset-ring-(--field-border-focus) border",
+                ? "border-(--field-border-error) inset-ring-[0.5px] inset-ring-(--field-border-error) text-(--code-box-fg)"
+                : disabled
+                  ? "border-(--code-box-border-disabled) text-(--field-fg-disabled) cursor-not-allowed"
+                  : "border-(--field-border) text-(--code-box-fg) hover:border-(--field-border-hover) focus:border-(--field-border-focus) focus:hover:border-(--field-border-focus) focus:inset-ring focus:inset-ring-(--field-border-focus)",
             )}
           />
         ))}

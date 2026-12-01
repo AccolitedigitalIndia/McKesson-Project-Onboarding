@@ -344,33 +344,101 @@
   --link-focus-radius: 0.25rem; /* 4 */
 
   /*
-   * Sign-in components (Figma "CR - UI Sign In - Create Account",
-   * cgBTyj0zycQwQSsZpIni1D), used by @lasso/ui's fields, alert, ring and the
-   * unauthenticated layout.
+   * Form components and alerts (design system file, pages Input Form Field,
+   * Radio Button and Alerts), used by @lasso/ui's TextField, CodeInput,
+   * RadioCard and Alert.
    */
 
-  /* Field — "Forms / Inline Fields" (1:49): 44px, outlined, floating label */
+  /* Field focus ring (the "Focus" variants): 2px navy line, 2px out, 12px corners */
+  --field-focus-ring: var(--color-mck-navy-100);
+  --field-focus-ring-width: 2px;
+  --field-focus-ring-offset: 2px;
+
+  /* Field — "Forms / Inline Fields" (7298:2838): 44px, outlined, floating label */
   --field-height: 2.75rem; /* 44 */
   --field-radius: 0.5rem; /* 8 */
   --field-bg: var(--color-mck-white);
   --field-fg: var(--color-mck-navy-100);
-  --field-label: var(--color-mck-navy-80);
-  --field-border: #59595a; /* "Gray · 80" in the sign-in file; not a palette swatch */
-  --field-border-focus: var(--color-mck-blue-100);
-  --field-border-error: var(--color-mck-red-100);
+  --field-fg-disabled: var(--color-mck-navy-20);
+  --field-label: var(--color-mck-navy-80); /* resting and floated label, supporting text */
+  --field-label-focus: var(--color-mck-navy-100); /* while typing ("Active-Focus") */
+  --field-border: var(--color-mck-gray-60);
+  --field-border-hover: var(--color-mck-gray-100);
+  --field-border-focus: var(--color-mck-mckesson-blue-100); /* 1.5px while typing */
+  --field-border-error: var(--color-mck-red-100); /* 1.5px */
+  --field-border-disabled: var(--color-mck-navy-20);
   --field-error-fg: var(--color-mck-red-100);
   --field-icon: var(--color-mck-blue-100); /* eye toggle */
+  --field-check: var(--color-mck-navy-80); /* valid entry; navy-100 while typing */
+  --field-check-success: var(--color-mck-teal-60);
+  /* A hidden password (2526:3353): "•" bullets in Libre Franklin Medium 24/32, 4px apart. */
+  --field-mask-size: 1.5rem; /* 24 */
+  --field-mask-line-height: 2rem; /* 32 */
+  --field-mask-tracking: 0.25rem; /* 4 */
+  /* Checklists under a field ("Password must include", 2526:3253): Navy · 100 title and
+     bullet, Navy · 80 text; a met item's teal check is not in Figma (the field's success check). */
+  --requirement-title: var(--color-mck-navy-100);
+  --requirement-fg: var(--color-mck-navy-80);
+  --requirement-bullet: var(--color-mck-navy-100);
+  --requirement-met: var(--field-check-success);
 
-  /* Code boxes (1:943): six 56x72 outlined digits */
+  /* Code boxes — "One Time Password" (7407:2274): six 56x72 outlined digits, 12px apart */
   --code-box-width: 3.5rem; /* 56 */
   --code-box-height: 4.5rem; /* 72 */
-  --code-box-fg: var(--color-mck-navy-80);
+  --code-box-fg: var(--color-mck-navy-100);
+  --code-box-border-disabled: var(--color-mck-gray-40);
 
-  /* Alert — error banner (1:982) */
-  --alert-error-bg: var(--color-mck-red-10);
-  --alert-error-icon: var(--color-mck-red-100);
+  /* Radio card — "Radio Box Selection" (7422:2897) */
+  --radio-card-radius: 0.75rem; /* 12 */
+  --radio-card-bg: var(--color-mck-white);
+  --radio-card-bg-hover: var(--color-mck-off-blue);
+  --radio-card-border: var(--color-mck-gray-60); /* 1px; 2px on hover */
+  --radio-card-border-selected: var(--color-mck-blue-100); /* 2px */
+  --radio-card-border-error: var(--color-mck-red-100); /* 1.5px */
+  --radio-card-border-disabled: var(--color-mck-navy-20);
+  --radio-card-title: var(--color-mck-navy-100);
+  --radio-card-body: var(--color-mck-navy-80);
+  --radio-card-fg-disabled: var(--color-mck-navy-20);
+  --radio-size: 1rem; /* 16 */
+  --radio-border: var(--color-mck-gray-60);
+  --radio-dot: var(--color-mck-blue-100); /* 10px */
+  --tag-bg: var(--color-mck-gray-10);
+  --tag-fg: var(--color-mck-navy-100);
+  --tag-radius: 0.375rem; /* 6 */
+
+  /* Alert — "Alerts" (7418:2804): 12px panel, 16px icon, 12/16 text */
   --alert-fg: var(--color-mck-navy-100);
   --alert-radius: 0.75rem; /* 12 */
+  --alert-info-bg: var(--color-mck-blue-10);
+  --alert-info-icon: var(--color-mck-mckesson-blue-100);
+  --alert-warning-bg: var(--color-mck-orange-10);
+  --alert-warning-icon: var(--color-mck-orange-100);
+  --alert-error-bg: var(--color-mck-red-10);
+  --alert-error-icon: var(--color-mck-red-100);
+  --alert-success-bg: var(--color-mck-teal-10);
+  --alert-success-icon: var(--color-mck-teal-60);
+
+  /* Modal overlay: the solid Gray · 40 backdrop behind every modal (session
+     expiry warning, 2399:4878 in "UI - Sign In and Create Account") and the
+     workspace-loading card (1:2102) */
+  --overlay-bg: var(--color-mck-gray-40);
+
+  /* Modal — session expiry warning (2399:4878): a white card on the overlay,
+     608px wide, 32px corners, 48/64 padding, no shadow; H4 title and
+     M Regular body in Navy · 80; 24px between groups */
+  --modal-bg: var(--color-mck-white);
+  --modal-width: 38rem; /* 608 */
+  --modal-radius: 2rem; /* 32 */
+  --modal-padding-x: 4rem; /* 64; 24 on small screens */
+  --modal-padding-y: 3rem; /* 48; 40 on small screens */
+  --modal-gap: 1.5rem; /* 24, between groups */
+  --modal-title: var(--color-mck-navy-100);
+  --modal-body: var(--color-mck-navy-80);
+
+  /*
+   * Sign-in only (Figma "CR - UI Sign In - Create Account",
+   * cgBTyj0zycQwQSsZpIni1D): the progress ring and unauthenticated layout.
+   */
 
   /* Progress ring (1:1650, 1:2103) */
   --ring-track: var(--color-mck-blue-10);
@@ -382,5 +450,54 @@
   --unauth-hero-radius: 10rem; /* 160, the photo panel's top-right corner */
   --unauth-divider: var(--color-mck-navy-20);
   --unauth-legal-fg: var(--color-mck-gray-80);
-  --overlay-bg: var(--color-mck-gray-40); /* behind the workspace-loading card (1:2102) */
+  /* The card and footer column (UI - Sign In and Create Account, 2496:2245): right of the
+     photo is an 8-column nested grid inset 120px each side, so at 1400px the card and the
+     footer share one 577px column centred in the space beside the photo. */
+  --unauth-column-width: 577px;
+  --unauth-card-padding-x: 4.5rem; /* 72 */
+  --unauth-card-padding-y: 4.25rem; /* 68 */
+  --unauth-header-bg: var(--color-mck-blue-10); /* the 72px logo header */
+
+  /* Signed-in pages (UI - Sign In and Create Account, 2533:3995): the white header with the
+     account, on the blue-10 page. */
+  --app-page-bg: var(--color-mck-blue-10);
+  --app-header-bg: var(--color-mck-white);
+  /* The notifications button (2535:4111): a 44px circle, white with 16% light blue, Link Blue bell. */
+  --app-header-bell-bg: color-mix(in srgb, var(--color-mck-blue-40) 16%, var(--color-mck-white));
+  --app-header-bell-fg: var(--color-mck-blue-100);
+  /* The account menu under the avatar (not in Figma): a white card, Navy · 100 items,
+     off-blue on hover and keyboard focus. */
+  --app-menu-bg: var(--color-mck-white);
+  --app-menu-radius: var(--field-radius);
+  --app-menu-shadow: 0 4px 16px rgb(20 51 89 / 0.16);
+  --app-menu-min-width: 12rem;
+  --app-menu-item-fg: var(--color-mck-navy-100);
+  --app-menu-item-hover-bg: var(--color-mck-off-blue);
+  --app-menu-trigger-radius: 1.375rem; /* the avatar's 22px round, for the focus ring */
+  --avatar-bg: var(--color-mck-navy-100);
+  --avatar-fg: var(--color-mck-off-blue);
+  --account-name-fg: var(--color-mck-navy-100);
+  --account-detail-fg: color-mix(in srgb, var(--color-mck-gray-80) 75%, transparent);
+  /* The status card on those pages (errors such as "no permission"): the same card as the
+     modal (608px, 48/64 padding, 32px corners, Navy · 100 title, Navy · 80 text), in the page. */
+  --status-card-bg: var(--modal-bg);
+  --status-card-width: var(--modal-width);
+  --status-card-radius: var(--modal-radius);
+  --status-card-padding-x: var(--modal-padding-x);
+  --status-card-padding-y: var(--modal-padding-y);
+  --status-card-title: var(--modal-title);
+  --status-card-body: var(--modal-body);
+
+  /* Legal page template (UI - Sign In and Create Account, 2535:4230): terms,
+     privacy and other legal text on white under the blue-10 logo header. */
+  --legal-page-bg: var(--color-mck-white);
+  --legal-content-width: 607px; /* the centred text column */
+  --legal-fg: var(--color-mck-navy-100); /* title, date, headings and body */
+  --legal-link-fg: var(--color-mck-navy-100); /* links in the text: underlined, text colour */
+  --legal-paragraph-gap: 5px; /* Figma's paragraph spacing */
+  --legal-section-gap: 1.5rem; /* 24 */
+  --legal-table-border: var(--color-mck-navy-20); /* tables in the text (not in Figma) */
+  /* An embedded page (OneTrust's request form): a frame can't size itself to a page
+     on another site, so it is as tall as the form at the column width (~1770px). */
+  --legal-embed-height: 1800px;
 }

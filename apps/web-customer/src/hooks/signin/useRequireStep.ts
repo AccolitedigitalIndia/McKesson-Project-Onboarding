@@ -25,6 +25,8 @@ export function useRequireStep(expected: SigninStep) {
   return {
     ready: data?.step === expected,
     maskedEmail: data?.maskedEmail ?? "",
+    // The full email: only the invitation's Log In screen (activation_signin) gets it.
+    email: data?.email ?? "",
     hasPasskey: data?.hasPasskey ?? false,
     customerName: data?.customerName ?? "",
     maxAttempts: data?.maxAttempts ?? 3,

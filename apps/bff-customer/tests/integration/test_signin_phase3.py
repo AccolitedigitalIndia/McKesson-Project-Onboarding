@@ -64,19 +64,56 @@ def credential(
 
 
 def activate_to_method(client: TestClient, token: str = "dev-invite-pending") -> dict[str, Any]:
+    """Open the link (the Log In screen), then Continue: the method choice (2.6)."""
     started = post(client, "/auth/activation/start", {"token": token})
-    assert started["step"] == "verify_email"
-    return post(client, "/auth/activation/verify", {"code": CODE})
+    assert started["step"] == "activation_signin"
+    chosen = post(client, "/auth/activation/continue")
+    assert chosen["step"] == "choose_method"
+    return chosen
+
+
+def activate_to_code(client: TestClient) -> dict[str, Any]:
+    """Through the password path to the one emailed code (2.9)."""
+    activate_to_method(client)
+    post(client, "/auth/activation/method", {"method": "password"})
+    return post(client, "/auth/activation/password", {"password": NEW_PASSWORD})
 
 
 # --- invitation and activation -------------------------------------------------
 
 
-def test_invitation_opens_email_verification(client: TestClient) -> None:
+def test_invitation_opens_the_log_in_screen_for_the_invited_email(client: TestClient) -> None:
     result = post(client, "/auth/activation/start", {"token": "dev-invite-pending"})
-    assert result["step"] == "verify_email"
-    assert result["maskedEmail"] == "p••••••@example.com"
+    assert result["step"] == "activation_signin"
+    assert result["email"] == PENDING
     assert result["customerName"] == "Riverside Care Center, Inc."
+    # A refresh shows the same screen.
+    state = client.get("/auth/signin/state").json()
+    assert (state["step"], state["email"]) == ("activation_signin", PENDING)
+
+
+def test_continue_goes_straight_to_the_method_choice(client: TestClient) -> None:
+    post(client, "/auth/activation/start", {"token": "dev-invite-pending"})
+    result = post(client, "/auth/activation/continue")
+    assert result["step"] == "choose_method"
+    assert result["maskedEmail"] == "p••••••@example.com"
+    assert "email" not in result
+    # No code before the sign-in is created: the old email check is gone.
+    assert (
+        client.post("/auth/activation/verify", json={"code": CODE}, headers=ORIGIN).status_code
+        == 404
+    )
+    # Continuing again does nothing new.
+    assert post(client, "/auth/activation/continue")["step"] == "choose_method"
+
+
+def test_only_the_activation_signin_step_has_the_full_email(client: TestClient) -> None:
+    activate_to_method(client)
+    assert "email" not in client.get("/auth/signin/state").json()
+
+
+def test_continue_needs_an_open_invitation(client: TestClient) -> None:
+    assert post(client, "/auth/activation/continue")["step"] == "email"
 
 
 def test_expired_and_unknown_invitations_show_2_5(client: TestClient) -> None:
@@ -94,7 +131,7 @@ def test_invitation_for_an_existing_account_shows_2_2b(client: TestClient) -> No
     assert result["maskedEmail"].endswith("@patelophthalmology.example")
 
 
-def test_password_path_requires_policy_then_email_second_step(client: TestClient) -> None:
+def test_password_path_asks_for_the_one_code_after_the_password(client: TestClient) -> None:
     assert activate_to_method(client)["step"] == "choose_method"
     assert post(client, "/auth/activation/method", {"method": "password"})["step"] == (
         "create_password"
@@ -102,9 +139,12 @@ def test_password_path_requires_policy_then_email_second_step(client: TestClient
     weak = post(client, "/auth/activation/password", {"password": "short"})
     assert weak["error"] == "password_policy"
     assert set(weak["failedRules"]) == {"min_length", "uppercase", "number", "special"}
-    assert post(client, "/auth/activation/password", {"password": NEW_PASSWORD})["step"] == (
-        "enroll_mfa"
-    )
+    code_step = post(client, "/auth/activation/password", {"password": NEW_PASSWORD})
+    assert code_step["step"] == "enroll_mfa"
+    assert code_step["maxAttempts"] == 3
+    assert "hasPasskey" not in code_step
+    # The code was just sent, so an immediate resend waits out the cooldown.
+    assert post(client, "/auth/activation/mfa/resend")["error"] == "resend_too_soon"
     ready = post(client, "/auth/activation/mfa", {"code": CODE})
     assert ready["step"] == "account_ready"
     assert ready["redirectTo"] == "/"
@@ -118,43 +158,94 @@ def test_password_path_requires_policy_then_email_second_step(client: TestClient
 
 def test_activation_steps_cannot_be_skipped(client: TestClient) -> None:
     post(client, "/auth/activation/start", {"token": "dev-invite-pending"})
-    # No method choice, password or MFA before the email is verified.
-    assert post(client, "/auth/activation/method", {"method": "password"})["step"] == "verify_email"
+    # Nothing before Continue on the Log In screen.
+    for path, body in (
+        ("/auth/activation/method", {"method": "password"}),
+        ("/auth/activation/password", {"password": NEW_PASSWORD}),
+        ("/auth/activation/mfa", {"code": CODE}),
+    ):
+        assert post(client, path, body)["step"] == "activation_signin"
+    post(client, "/auth/activation/continue")
+    # No password or code before the method is chosen.
     assert post(client, "/auth/activation/password", {"password": NEW_PASSWORD})["step"] == (
-        "verify_email"
+        "choose_method"
     )
-    assert post(client, "/auth/activation/mfa", {"code": CODE})["step"] == "verify_email"
+    assert post(client, "/auth/activation/mfa", {"code": CODE})["step"] == "choose_method"
 
 
 def test_wrong_email_codes_lock_the_invitation(client: TestClient) -> None:
-    post(client, "/auth/activation/start", {"token": "dev-invite-pending"})
-    first = post(client, "/auth/activation/verify", {"code": "000000"})
+    activate_to_code(client)
+    first = post(client, "/auth/activation/mfa", {"code": "000000"})
     assert (first["error"], first["attempt"], first["maxAttempts"]) == ("invalid_code", 1, 3)
-    post(client, "/auth/activation/verify", {"code": "000001"})
-    assert post(client, "/auth/activation/verify", {"code": "000002"})["step"] == (
+    post(client, "/auth/activation/mfa", {"code": "000001"})
+    assert post(client, "/auth/activation/mfa", {"code": "000002"})["step"] == (
         "verification_locked"
     )
     # Even the right code is refused now; only a new invitation helps.
-    assert post(client, "/auth/activation/verify", {"code": CODE})["step"] == "verification_locked"
+    assert post(client, "/auth/activation/mfa", {"code": CODE})["step"] == "verification_locked"
     sent = post(client, "/auth/activation/resend-invitation")
     assert sent["step"] == "invitation_sent"
     assert sent["devLink"].startswith(f"{WEB_ORIGIN}/activate?token=dev-invite-")
 
 
-def test_passkey_path_finishes_activation_and_signs_in(client: TestClient) -> None:
+def test_passkey_path_asks_for_the_one_code_after_the_passkey(client: TestClient) -> None:
     activate_to_method(client)
     chosen = post(client, "/auth/activation/method", {"method": "passkey"})
     assert chosen["step"] == "create_passkey"
     options = chosen["passkeyOptions"]
     assert options["rp"]["id"] == "localhost"
     assert options["authenticatorSelection"]["userVerification"] == "required"
-    ready = post(
+    code_step = post(
         client,
         "/auth/activation/passkey",
         {"credential": credential(options["challenge"], "webauthn.create")},
     )
+    assert (code_step["step"], code_step["hasPasskey"]) == ("enroll_mfa", True)
+    assert client.get("/auth/me").status_code == 401  # not signed in before the code
+    assert client.get("/auth/signin/state").json()["hasPasskey"] is True
+    ready = post(client, "/auth/activation/mfa", {"code": CODE})
     assert ready["step"] == "account_ready"
     assert client.get("/auth/me").status_code == 200
+
+
+def test_nothing_is_saved_to_the_account_before_the_code() -> None:
+    a, _ = _make_client()
+    # A link holder creates a passkey, and another one a password, but neither
+    # enters the emailed code.
+    activate_to_method(a)
+    options = post(a, "/auth/activation/method", {"method": "passkey"})["passkeyOptions"]
+    post(
+        a,
+        "/auth/activation/passkey",
+        {"credential": credential(options["challenge"], "webauthn.create", "held-cred")},
+    )
+    b = TestClient(a.app, follow_redirects=False)
+    assert activate_to_code(b)["step"] == "enroll_mfa"  # held NEW_PASSWORD
+    c = TestClient(a.app, follow_redirects=False)
+    assert identify(c, PENDING)["step"] == "not_activated"
+
+    # The real owner activates in their own attempt, with their own passkey, so
+    # an abandoned password saved too early would still be on the account.
+    owner = TestClient(a.app, follow_redirects=False)
+    activate_to_method(owner)
+    options = post(owner, "/auth/activation/method", {"method": "passkey"})["passkeyOptions"]
+    post(
+        owner,
+        "/auth/activation/passkey",
+        {"credential": credential(options["challenge"], "webauthn.create", "owner-cred")},
+    )
+    assert post(owner, "/auth/activation/mfa", {"code": CODE})["step"] == "account_ready"
+    # A late code in an abandoned attempt changes nothing now.
+    assert post(b, "/auth/activation/mfa", {"code": CODE})["step"] != "account_ready"
+    assert post(a, "/auth/activation/mfa", {"code": CODE})["step"] != "account_ready"
+
+    # Neither abandoned credential reached the account.
+    d = TestClient(a.app, follow_redirects=False)
+    assert identify(d, PENDING)["step"] == "passkey"
+    allowed = post(d, "/auth/signin/passkey/options")["passkeyOptions"]["allowCredentials"]
+    assert allowed == [{"type": "public-key", "id": "owner-cred"}]  # not "held-cred"
+    assert post(d, "/auth/signin/method", {"method": "password"})["step"] == "password"
+    assert password(d, NEW_PASSWORD)["error"] == "invalid_password"
 
 
 def test_a_bad_passkey_falls_back_to_the_method_choice(client: TestClient) -> None:
@@ -197,6 +288,7 @@ def _activate_with_passkey(client: TestClient, cred_id: str = "cred-xyz") -> Non
         "/auth/activation/passkey",
         {"credential": credential(options["challenge"], "webauthn.create", cred_id)},
     )
+    assert post(client, "/auth/activation/mfa", {"code": CODE})["step"] == "account_ready"
     client.post("/auth/logout", headers=ORIGIN)
 
 
@@ -314,6 +406,7 @@ def test_recovery_posts_need_same_origin(client: TestClient) -> None:
     assert client.post(
         "/auth/activation/start", json={"token": "dev-invite-pending"}
     ).status_code == (403)
+    assert client.post("/auth/activation/continue").status_code == 403
 
 
 def test_tokens_and_passwords_never_reach_the_logs(
@@ -339,9 +432,9 @@ def test_dev_links_are_never_returned_outside_dev(
 
 
 def test_locking_verification_disables_the_invitation_link(client: TestClient) -> None:
-    post(client, "/auth/activation/start", {"token": "dev-invite-pending"})
+    activate_to_code(client)
     for wrong in ("000000", "000001", "000002"):
-        post(client, "/auth/activation/verify", {"code": wrong})
+        post(client, "/auth/activation/mfa", {"code": wrong})
     # Reopening the same link cannot buy three more guesses.
     assert post(client, "/auth/activation/start", {"token": "dev-invite-pending"})["step"] == (
         "invitation_expired"
@@ -351,7 +444,7 @@ def test_locking_verification_disables_the_invitation_link(client: TestClient) -
 def test_a_stale_activation_attempt_cannot_change_an_active_account() -> None:
     a, _ = _make_client()
     b = TestClient(a.app, follow_redirects=False)
-    # Both browsers verify the same invitation.
+    # Both browsers open the same invitation.
     activate_to_method(a)
     activate_to_method(b)
     # B finishes with a password.

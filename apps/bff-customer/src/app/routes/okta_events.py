@@ -7,10 +7,11 @@ requests matter:
   `x-okta-verification-challenge`; we must answer `{"verification": "<that value>"}`.
 * `POST` - the events: `{"data": {"events": [{"eventType", "uuid", "outcome", "target", ...}]}}`.
 
-Every event is logged (ids and outcome, nothing personal) and acknowledged with 200. No event
-changes data: an invited person becomes `active` when their sign-up completes in this app
-(`activate_on_signup`, called from `/auth/signin/okta/complete`), not from an Okta event. The hook
-is no longer needed for sign-up; the route stays for audit logging of Okta events.
+Every event is logged (ids and outcome, nothing personal) and acknowledged with 200. Each event is
+handed to the processor registered for its type (`app.okta_events`); a type with no processor is
+logged and ignored. To support a new event, add a processor there; this route does not change.
+Today one processor changes data: a successful `user.account.update_password` means the person
+finished the invitation in Okta, so the `invited` user holding that Okta id becomes `active`.
 
 Auth: Okta sends the secret you typed in the hook's "Authentication secret" field as the
 `Authorization` header (or, if you used a custom header field, as `X-Okta-Hook-Secret`). It must
@@ -22,9 +23,9 @@ from __future__ import annotations
 
 import hmac
 import os
-from typing import Any
 
 from app.logging import get_logger
+from app.okta_events import EventResult, OktaEvent, dispatch
 from fastapi import APIRouter, Header, HTTPException, Request, status
 
 log = get_logger(__name__)
@@ -59,24 +60,17 @@ async def verify_event_hook(
     return {"verification": x_okta_verification_challenge}
 
 
-def _target_user_id(event: dict[str, Any]) -> str | None:
-    """The Okta id of the user the event is about (the `User` target), if there is one."""
-    targets = event.get("target")
-    if isinstance(targets, list):
-        for target in targets:
-            if isinstance(target, dict) and target.get("type") == "User":
-                value = target.get("id")
-                return value if isinstance(value, str) else None
-    return None
-
-
 @router.post("/events")
 async def receive_events(
     request: Request,
     authorization: str | None = Header(default=None),
     x_okta_hook_secret: str | None = Header(default=None),
 ) -> dict[str, int]:
-    """Acknowledge a batch of Okta events. Logs ids and outcomes only (no emails or names)."""
+    """Acknowledge a batch of Okta events, handing each to the processor for its type.
+
+    Logs ids and outcomes only (no emails or names). `activated` counts the events whose
+    processor changed data.
+    """
     _check_secret(authorization, x_okta_hook_secret)
     try:
         body = await request.json()
@@ -94,15 +88,15 @@ async def receive_events(
     for event in events:
         if not isinstance(event, dict):
             continue
-        outcome = event.get("outcome")
-        result = outcome.get("result") if isinstance(outcome, dict) else None
-        okta_user_id = _target_user_id(event)
+        parsed = OktaEvent.from_raw(event)
         log.info(
             "okta_event_received",
-            event_type=event.get("eventType"),
-            event_id=event.get("uuid"),
-            result=result,
-            okta_user_id=okta_user_id,
+            event_type=parsed.event_type,
+            event_id=parsed.event_id,
+            result=parsed.result,
+            okta_user_id=parsed.okta_user_id,
         )
         received += 1
-    return {"received": received}
+        if await dispatch(parsed) is EventResult.APPLIED:
+            activated += 1
+    return {"received": received, "activated": activated}

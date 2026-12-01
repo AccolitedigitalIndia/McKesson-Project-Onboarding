@@ -13,7 +13,7 @@ import {
 } from "@tanstack/react-router";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { beforeAll, describe, expect, it } from "vitest";
-import { ButtonLink, TextLink } from "../src";
+import { ButtonLink, TextLink, UnauthFooter } from "../src";
 
 beforeAll(() => {
   // The router restores scroll on navigation; jsdom has no scrolling.
@@ -82,5 +82,28 @@ describe("TextLink", () => {
     const link = await screen.findByRole("link", { name: "Onboarding" });
     expect(link.getAttribute("href")).toBe("/onboarding");
     expect(link.className).toContain("type-body-m");
+  });
+});
+
+describe("UnauthFooter", () => {
+  it("navigates in the app for `to` links and opens `href` links in a new tab", async () => {
+    const router = renderWithRouter(() => (
+      <UnauthFooter
+        copyright="©2026"
+        links={[
+          { to: "/onboarding", label: "Terms of Use" },
+          { href: "https://example.com/contact", label: "Contact Us" },
+        ]}
+      />
+    ));
+    const terms = await screen.findByRole("link", { name: "Terms of Use" });
+    expect(terms.getAttribute("href")).toBe("/onboarding");
+    expect(terms.hasAttribute("target")).toBe(false);
+    expect(screen.getByRole("link", { name: /Contact Us/ }).getAttribute("target")).toBe("_blank");
+
+    await act(async () => {
+      fireEvent.click(terms);
+    });
+    expect(router.state.location.pathname).toBe("/onboarding");
   });
 });
