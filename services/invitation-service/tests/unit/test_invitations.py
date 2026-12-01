@@ -309,7 +309,65 @@ def test_an_okta_that_stays_rate_limited_answers_502_after_the_retries(env: Env)
 
 def test_an_address_owned_by_an_active_okta_user_is_a_conflict(env: Env) -> None:
     env.okta["fn"] = okta_user_exists("ACTIVE")
-    assert env.invite().status_code == 409
+    response = env.invite()
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "already_active"
+    assert response.json()["detail"]["login"] is True
+    assert not any(c.url.path.endswith("/lifecycle/activate") for c in env.okta_calls)
+
+
+def test_an_active_account_conflict_tells_the_caller_to_sign_in(env: Env) -> None:
+    env.users.existing = user_json(status="active")
+    response = env.invite()
+    assert response.status_code == 409
+    assert response.json()["detail"] == {
+        "code": "already_active",
+        "message": "This email already has an account",
+        "login": True,
+    }
+
+
+def resend(env: Env, email: str = "a@example.com") -> httpx.Response:
+    return env.client.post("/invitationService/resend", json={"email": email})
+
+
+def test_resend_needs_only_the_email_and_sends_a_new_invitation(env: Env) -> None:
+    env.users.existing = user_json(status="invited")
+    env.okta["fn"] = okta_user_exists("PROVISIONED")
+
+    assert resend(env).status_code == 200
+
+    assert env.users.creates() == []
+    assert any(c.url.path.endswith("/lifecycle/reactivate") for c in env.okta_calls)
+
+
+def test_resend_activates_a_staged_okta_user(env: Env) -> None:
+    env.users.existing = user_json(status="invited")
+    env.okta["fn"] = okta_user_exists("STAGED")
+
+    assert resend(env).status_code == 200
+    assert any(c.url.path.endswith("/lifecycle/activate") for c in env.okta_calls)
+
+
+def test_resend_for_an_unknown_address_is_404_and_sends_nothing(env: Env) -> None:
+    assert resend(env).status_code == 404
+    assert env.okta_calls == []
+
+
+def test_resend_for_an_active_account_says_to_sign_in(env: Env) -> None:
+    env.users.existing = user_json(status="active")
+    response = resend(env)
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "already_active"
+    assert env.okta_calls == []
+
+
+def test_resend_when_okta_user_is_already_active_says_to_sign_in(env: Env) -> None:
+    env.users.existing = user_json(status="invited")
+    env.okta["fn"] = okta_user_exists("ACTIVE")
+    response = resend(env)
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "already_active"
 
 
 def test_a_user_service_failure_answers_502_and_nothing_reaches_okta(env: Env) -> None:

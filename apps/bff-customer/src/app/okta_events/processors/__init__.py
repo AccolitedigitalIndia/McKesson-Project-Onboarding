@@ -1,5 +1,7 @@
-"""Importing a processor module registers it. List every processor module here."""
+"""Importing a processor module registers it. List every processor module here.
 
-from app.okta_events.processors import password_set
+No processor is registered today: an invited person becomes `active` when their sign-up completes
+in this app (`activate_on_signup`), not from an Okta event.
+"""
 
-__all__ = ["password_set"]
+__all__: list[str] = []

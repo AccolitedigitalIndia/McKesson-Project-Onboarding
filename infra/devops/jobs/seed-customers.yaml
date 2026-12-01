@@ -1,0 +1,40 @@
+# One-off seed of the customers (Patel Ophthalmology and the others in customers.json).
+# Idempotent: it upserts the fixtures and never touches customer_users. Run it AFTER db-migrate.
+# Runs from the bff-customer image, which contains scripts/seed_customers.py.
+# __TAG__ is the image tag (short commit SHA), filled in at apply time. PowerShell:
+#   $tag = git rev-parse --short HEAD
+#   (Get-Content infra/devops/jobs/seed-customers.yaml -Raw) -replace '__TAG__', $tag | kubectl -n bounteous-mack-onboard-dev apply -f -
+#   kubectl -n bounteous-mack-onboard-dev wait --for=condition=complete job/bff-customer-seed --timeout=300s
+#   kubectl -n bounteous-mack-onboard-dev logs job/bff-customer-seed
+#   kubectl -n bounteous-mack-onboard-dev delete job bff-customer-seed
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: bff-customer-seed
+  labels: { app.kubernetes.io/name: bff-customer-seed, app.kubernetes.io/part-of: mckesson }
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 600
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: bff-customer-seed }
+    spec:
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1001
+        runAsGroup: 1001
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: seed
+          image: acrmckessononboarardingdev.azurecr.io/bff-customer:__TAG__
+          imagePullPolicy: IfNotPresent
+          workingDir: /app
+          command: ["python", "scripts/seed_customers.py"]
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef: { name: bff-customer-env, key: DATABASE_URL }
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: { drop: [ALL] }

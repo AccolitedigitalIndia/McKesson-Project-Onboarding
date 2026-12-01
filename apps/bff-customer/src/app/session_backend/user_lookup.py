@@ -16,7 +16,7 @@ So the lookup is:
    email is not unique across the two types, and a sign-in must never guess who it is.
 
 A sign-in never activates anyone: an `invited` user is found by id, and `session-core` refuses them
-(`NotActive`) until the Okta event hook (`/webhooks/okta/events`) activates them. The email is a
+(`NotActive`) until sign-up completion (`/auth/signin/okta/complete`) activates them. The email is a
 lookup key only and is never logged. Plain SQL on the shared `onboard` schema, like
 `app.data.onboard_users`, so this service does not import the ORM models.
 """

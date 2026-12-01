@@ -26,6 +26,7 @@ import { SIGNIN_STATE_KEY } from "../hooks/signin/useSignin";
 import { useStepAction } from "../hooks/signin/useStepAction";
 import { SIGNIN_LINKS } from "../lib/signinLinks";
 import { createPasskey, PasskeyError, passkeysSupported } from "../lib/webauthn";
+import { postLockedResendInvitation, postRequestInvitation } from "../services/signinApi";
 import {
   postActivationBack,
   postActivationMethod,
@@ -35,9 +36,8 @@ import {
   postActivationPassword,
   postActivationContinue,
   postActivationStart,
-  postLockedResendInvitation,
-  postRequestInvitation,
-} from "../services/signinApi";
+  postActivationVerify,
+} from "../services/signinTransport";
 import { Route as rootRoute } from "./__root";
 import {
   Alert,
@@ -479,7 +479,7 @@ export const ExpiredRoute = createRoute({
 });
 
 function ExpiredInvitationScreen() {
-  const { run, pending } = useStepAction();
+  const { run, pending, goToStep } = useStepAction();
   const [email, setEmail] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [sent, setSent] = useState<{ devLink?: string | null } | null>(null);
@@ -491,7 +491,11 @@ function ExpiredInvitationScreen() {
     }
     const outcome = await run(() => postRequestInvitation(email.trim()));
     if (outcome?.kind === "rate_limited") return setError(RATE_LIMITED);
-    if (outcome?.kind === "result") setSent({ devLink: outcome.result.devLink });
+    if (outcome?.kind !== "result") return;
+    // Only an "invitation sent" answer is a send. A failed answer (the reference
+    // screen) must not read as sent.
+    if (outcome.result.step === "invitation_sent") setSent({ devLink: outcome.result.devLink });
+    else await goToStep(outcome.result);
   }
 
   return (
