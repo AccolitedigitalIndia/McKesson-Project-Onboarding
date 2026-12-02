@@ -43,6 +43,7 @@ async def create_user(body: UserCreate, repo: Repo, actor: Actor, response: Resp
 
 
 @router.post("/invitation-bounces", response_model=UserOut)
+@trusted_service
 async def record_invitation_bounce(
     body: InvitationBounceCreate, repo: Repo, actor: Actor
 ) -> object:
@@ -119,6 +120,7 @@ async def update_okta_details(
 
 
 @router.delete("/{uid}/invitation-bounce", status_code=204)
+@trusted_service
 async def clear_invitation_bounce(uid: uuid.UUID, repo: Repo, actor: Actor) -> Response:
     """Forget the recorded bounce (the invitation-service sent a new invitation email)."""
     if await repo.clear_invitation_bounce(uid, actor) is None:

@@ -21,7 +21,7 @@ import jwt
 import pytest
 from app import auth
 from app.limiter import limiter
-from app.main import app
+from app.main import app, create_app
 from authz_core import declaration_of
 from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi.routing import APIRoute
@@ -228,10 +228,15 @@ EXPECTED_PUBLIC = {
 }
 
 
-def test_the_public_routes_are_exactly_the_expected_ones() -> None:
+def test_the_public_routes_are_exactly_the_expected_ones(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Built here under a controlled environment, not the module-level `app`, which reflects whatever
+    # a developer's .env set at collection (the TEMPORARY guard demo routes, for one).
+    monkeypatch.setenv("ENVIRONMENT", "local")
+    monkeypatch.delenv("ENABLE_GUARD_DEMO", raising=False)
+    monkeypatch.delenv("DEMO_MODE", raising=False)
     public = {
         (method, route.path)
-        for route in app.routes
+        for route in create_app().routes
         if isinstance(route, APIRoute)
         and _is_public(route)
         # The local-development stand-ins (app.devtools) are mounted only in a development
