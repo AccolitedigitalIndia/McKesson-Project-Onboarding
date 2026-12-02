@@ -27,11 +27,14 @@ async function bffRequest<T>(
   path: string,
   body: unknown,
   schema: { parse: (data: unknown) => T },
+  { keepalive = false }: { keepalive?: boolean } = {},
 ): Promise<T> {
   // No body: a read (GET /state). With a body: a step (POST, CSRF-checked by Origin).
   const response = await fetch(path, {
     method: body === undefined ? "GET" : "POST",
     credentials: "include",
+    // Lets the request finish even if the page closes right after sending it.
+    ...(keepalive ? { keepalive: true } : {}),
     headers: body === undefined ? undefined : { "Content-Type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
@@ -89,8 +92,11 @@ export const postOktaComplete = (body: OktaCompleteRequest): Promise<SigninStepR
 export const postOktaRecoveryStart = (email: string): Promise<OktaStartResponse> =>
   bffRequest(API_PATHS.recoveryOktaStart, { email }, OktaStartResponseSchema);
 
+// Keepalive: this call ends the user's old sessions and runs right after Okta accepts the new
+// password, so it must survive a tab that closes at that moment. Not retried: the server deletes
+// the attempt on first use, so a second call would look like a failure after a success.
 export const postOktaRecoveryFinish = (): Promise<SigninStepResponse> =>
-  signinFetch(API_PATHS.recoveryOktaFinish, {});
+  bffRequest(API_PATHS.recoveryOktaFinish, {}, SigninStepResponseSchema, { keepalive: true });
 
 // --- Phase 3 -----------------------------------------------------------------
 
