@@ -945,8 +945,12 @@ export const idxRecoveryResend = (): Promise<SigninStepResponse> =>
 export const idxRecoveryPassword = (password: string): Promise<SigninStepResponse> =>
   guarded(async () => {
     const client = getOktaAuthClient();
-    return settleRecovery(
-      client,
-      await proceed(client, { step: IDX_REMEDIATION.RESET_AUTHENTICATOR, password }),
-    );
+    const tx = await proceed(client, { step: IDX_REMEDIATION.RESET_AUTHENTICATOR, password });
+    // Okta took the password (no error message): the reset is done, whatever it asks next. Close
+    // it at the BFF now; /finish re-checks Okta, and the transaction is never resumed or redeemed.
+    if (!hasIdxError(tx) && String(tx.status) !== IDX_STATUS.TERMINAL) {
+      client.idx.clearTransactionMeta();
+      return postOktaRecoveryFinish();
+    }
+    return settleRecovery(client, tx);
   });

@@ -41,5 +41,16 @@ Also record:
 - [ ] After "Password updated", the first sign-in asked for the emailed code (criterion 1, MFA).
 - [ ] Every cell above ends `ACTIVE`, or the exception is written next to it (criterion 2).
 
-The BFF logs `recovery_account_state_unexpected` (with `okta_status`) when a finished reset
-leaves the account non-`ACTIVE`. It detects a frozen account; it cannot prevent one.
+- [ ] The first sign-in after the reset asks for the emailed code even if the browser still holds an
+      Okta session from the reset (the app sign-on policy must re-authenticate on every sign-in).
+      If it does not, the app must end the Okta session after a reset (`closeSession()`).
+
+The BFF logs `recovery_account_state_unexpected` (with `okta_status`) and shows the failed screen
+when a **finished** reset leaves the account non-`ACTIVE` (for example `LOCKED_OUT`); the user's
+sessions still end. It cannot prevent a frozen account, and it cannot see an **abandoned** reset
+(tab closed after the code, before the new password): that case is only covered by the
+"Tab closed mid-way" column above, so fill it in.
+
+Known gap: with `SESSION_BACKEND=db` the BFF's `/finish` cannot end sessions (the store it holds is
+not the database one); the older link flow has the same limit. Use the in-memory backend, or add an
+"end sessions for this user" method to the session backend, before relying on it.
