@@ -2,7 +2,7 @@ import { createRoute, useNavigate } from "@tanstack/react-router";
 import { FAILURE_SCREEN, STAFF_FAILURE_SCREEN, LINK_UNAVAILABLE } from "../../content/signinCopy";
 import { SIGNIN_LINKS } from "../../lib/signinLinks";
 import { Route as rootRoute } from "../__root";
-import { Button, ButtonAnchor, Heading, Intro } from "@lasso/ui";
+import { Button, ButtonAnchor, Heading, Intro } from "@onboard/ui";
 import { SignInLayout } from "../../components/signin/SignInLayout";
 
 // Only a well-formed reference is shown, so the URL cannot inject text.

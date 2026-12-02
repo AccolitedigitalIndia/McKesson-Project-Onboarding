@@ -48,12 +48,12 @@ importers:
       '@lasso/auth':
         specifier: workspace:*
         version: link:../../packages/js/auth
-      '@lasso/ui':
-        specifier: workspace:*
-        version: link:../../packages/js/ui
       '@okta/okta-auth-js':
         specifier: ^8.0.1
         version: 8.0.1
+      '@onboard/ui':
+        specifier: workspace:*
+        version: link:../../packages/js/ui
       '@tanstack/react-form':
         specifier: ^1.0.0
         version: 1.29.0(react-dom@19.2.5(react@19.2.5))(react@19.2.5)
@@ -109,7 +109,7 @@ importers:
       '@lasso/auth':
         specifier: workspace:*
         version: link:../../packages/js/auth
-      '@lasso/ui':
+      '@onboard/ui':
         specifier: workspace:*
         version: link:../../packages/js/ui
       '@tanstack/react-query':

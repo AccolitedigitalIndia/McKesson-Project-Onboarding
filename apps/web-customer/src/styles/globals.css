@@ -105,7 +105,7 @@
 
   /*
    * Older sign-in aliases still used by app screens. The sign-in components
-   * themselves live in @lasso/ui and use @lasso/design-tokens directly.
+   * themselves live in @onboard/ui and use @lasso/design-tokens directly.
    */
   --color-signin-bg: var(--color-mck-blue-10); /* #e8f4fa */
   --color-signin-input: var(--color-mck-gray-10); /* #eff2f4 */
