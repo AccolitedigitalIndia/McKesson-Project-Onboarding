@@ -56,6 +56,16 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | quote }}
 {{- if and .Values.keyVault.enabled (or (not .Values.keyVault.name) (not .Values.keyVault.tenantId) (not .Values.keyVault.workloadIdentityClientId)) -}}
 {{- fail "keyVault.enabled requires keyVault.name, keyVault.tenantId and keyVault.workloadIdentityClientId" -}}
 {{- end -}}
+{{- range $name, $svc := .Values.services -}}
+{{- if $svc.enabled -}}
+{{- if not $.Values.keyVault.enabled -}}
+{{- fail (printf "services.%s needs keyVault.enabled (its secrets come from Key Vault)" $name) -}}
+{{- end -}}
+{{- if hasKey (default dict $svc.config) "ENVIRONMENT" -}}
+{{- fail (printf "services.%s.config.ENVIRONMENT must not be set; it comes from global.environment" $name) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
 {{- if and .Values.migration.enabled (not (include "onboarding.bffSecretName" .)) -}}
 {{- fail "migration.enabled requires a secret that provides DATABASE_URL (keyVault.enabled or bffCustomer.existingSecret)" -}}
 {{- end -}}

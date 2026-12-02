@@ -14,6 +14,9 @@
 #   - ingress.singleHost below, and the TLS certificate's name
 #   - CORS_ORIGINS / WEB_APP_URL / WEB_ORIGIN / OKTA_REDIRECT_URI below
 #   - Okta: the app's sign-in redirect URI and a Trusted Origin (CORS + Redirect)
+# Services from the git branch dev (images built from feature/dev-docker-fix: dev plus the Dockerfile fix):
+# web-customer, bff-customer, user-service, invitation-service. The staff apps (web-internal, bff-internal) are
+# not deployed yet: they need their own Okta app.
 # Okta: the same Okta org and app as dev, because the web image has dev's Okta issuer and client ID built in
 # (VITE_OKTA_ISSUER, VITE_OKTA_CLIENT_ID). A separate QA Okta app would need its own web image build.
 global:
@@ -43,6 +46,10 @@ bffCustomer:
     OIDC_AUDIENCE: api://default
     # Invite emails through QA's Azure Communication Services (Azure-managed domain, Terraform output).
     ACS_SENDER_ADDRESS: DoNotReply@44a9f698-a520-4663-9de4-20bb5f2e8584.azurecomm.net
+    # Bounced invitation emails are recorded through user-service (X-Service-Token = qa-user-service-token).
+    USER_SERVICE_URL: http://user-service:8003
+    # INVITATION_SERVICE_URL unset: the API accepts only an https URL, and invitation-service is cluster-internal
+    # (plain http). Until then "request a new invitation" shows the failure screen.
     # STAFF_EMAIL_DOMAINS / STAFF_SIGNIN_URL deliberately unset: no staff hand-off (bff-internal is not deployed).
     # SESSION_BACKEND unset = memory.
 
@@ -69,6 +76,31 @@ keyVault:
     - { objectName: qa-okta-client-secret, envName: OKTA_CLIENT_SECRET }
     - { objectName: qa-signin-audit-hmac-key, envName: SIGNIN_AUDIT_HMAC_KEY }
     - { objectName: qa-acs-connection-string, envName: ACS_CONNECTION_STRING }
+    - { objectName: qa-user-service-token, envName: USER_SERVICE_TOKEN }
+
+# Internal-only backends (templates/internal-services.yaml). Each has its own workload identity
+# (infra/terraform envs/qa/workloads.tfvars; client IDs from the 30-cluster output workload_identity_client_ids).
+services:
+  user-service:
+    enabled: true
+    workloadIdentityClientId: fe441a88-26e6-4d84-b3c0-c510b16a031c # id-user-service-qa
+    secrets:
+      - { objectName: qa-database-url, envName: DATABASE_URL }
+      - { objectName: qa-user-service-token, envName: USER_SERVICE_TOKEN }
+  invitation-service:
+    enabled: true
+    workloadIdentityClientId: c2254b24-ab32-45fa-9602-121bf46fc9d0 # id-invitation-service-qa
+    config:
+      LOG_FORMAT: json
+      SERVICE_NAME: invitation-service
+      USER_SERVICE_URL: http://user-service:8003
+      # Its Okta Management API credentials: read at startup from this vault, secrets BFF-EXT-OKTA-API-URL and
+      # BFF-EXT-OKTA-API-TOKEN (names fixed in the code), with its workload identity.
+      KEY_VAULT_URL: https://kv-mckesson-onboard-qa.vault.azure.net/
+      OKTA_ARCHIVE_ENABLED: "false"
+    secrets:
+      - { objectName: qa-invitation-api-key, envName: INTERNAL_API_KEY }
+      - { objectName: qa-user-service-token, envName: USER_SERVICE_TOKEN }
 
 # OFF, as in dev: migrations run as a one-off Job from the db-migrate image (infra/devops/jobs/db-migrate.yaml),
 # once the API pod is up (its Key Vault mount creates bff-customer-env, which the Job reads).

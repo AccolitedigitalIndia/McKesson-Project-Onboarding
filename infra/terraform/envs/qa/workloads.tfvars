@@ -10,4 +10,17 @@ workloads = {
     service_account = "bff-customer"
     key_vault       = "secrets_user"
   }
+
+  user-service = {
+    namespace       = "bounteous-mack-onboard-qa"
+    service_account = "user-service"
+    key_vault       = "secrets_user"
+  }
+
+  # Reads its Okta Management API credentials from the vault itself, as well as its synced secrets.
+  invitation-service = {
+    namespace       = "bounteous-mack-onboard-qa"
+    service_account = "invitation-service"
+    key_vault       = "secrets_user"
+  }
 }
