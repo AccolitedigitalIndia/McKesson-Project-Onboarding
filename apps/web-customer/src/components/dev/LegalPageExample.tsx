@@ -3,7 +3,7 @@
 // /dev/legal-page: the legal page template filled with sample text, to see
 // the whole page as it ships. Development builds only, like the gallery.
 
-import { LegalSection, TextLink } from "@lasso/ui";
+import { LegalSection, TextLink } from "@onboard/ui";
 import { LegalPageLayout } from "../legal/LegalPageLayout";
 
 export function LegalPageExample() {

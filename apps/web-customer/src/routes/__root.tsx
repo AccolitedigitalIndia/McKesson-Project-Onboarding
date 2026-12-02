@@ -4,7 +4,7 @@ import { SessionTimeoutWarning } from "../components/app/SessionTimeoutWarning";
 import { SignedInStatusPage } from "../components/app/SignedInStatusPage";
 import { toUserMessage } from "../components/common/ErrorFallback";
 import { ERROR_PAGE, NOT_FOUND_PAGE } from "../content/signinCopy";
-import { Button, ButtonLink } from "@lasso/ui";
+import { Button, ButtonLink } from "@onboard/ui";
 import { useSessionTimeout } from "../hooks/session/useSessionTimeout";
 import { authProvider } from "../lib/auth";
 import { isPublicPath, monitorsSession } from "../lib/publicPaths";

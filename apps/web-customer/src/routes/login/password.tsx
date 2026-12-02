@@ -15,7 +15,7 @@ import {
   PasswordField,
   TextButton,
   TextLink,
-} from "@lasso/ui";
+} from "@onboard/ui";
 import { SignInLayout } from "../../components/signin/SignInLayout";
 
 export const Route = createRoute({

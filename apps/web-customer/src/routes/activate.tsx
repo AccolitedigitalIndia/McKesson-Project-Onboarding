@@ -51,7 +51,7 @@ import {
   TextAnchor,
   TextButton,
   TextField,
-} from "@lasso/ui";
+} from "@onboard/ui";
 import { SignInHelp } from "../components/signin/SignInHelp";
 import { LegalLine, SignInLayout } from "../components/signin/SignInLayout";
 

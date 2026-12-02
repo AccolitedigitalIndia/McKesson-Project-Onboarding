@@ -7,7 +7,7 @@ import { useGoToStep, useIdentify } from "../hooks/signin/useSignin";
 import { authProvider } from "../lib/auth";
 import { ApiError } from "../services/onboardingApi";
 import { Route as rootRoute } from "./__root";
-import { Alert, Button, Divider, Heading, Intro, TextField, TextLink } from "@lasso/ui";
+import { Alert, Button, Divider, Heading, Intro, TextField, TextLink } from "@onboard/ui";
 import { SignInHelp } from "../components/signin/SignInHelp";
 import { LegalLine, SignInLayout } from "../components/signin/SignInLayout";
 
