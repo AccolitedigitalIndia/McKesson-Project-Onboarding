@@ -39,6 +39,16 @@ test.describe("login: email step", () => {
     await expect(page.getByRole("button", { name: "Continue" })).toBeVisible();
   });
 
+  test("continue with an empty email shows a validation error", async ({ page }) => {
+    await page.goto("/login");
+    await page.getByRole("button", { name: "Continue" }).click();
+
+    await expect(page.getByText("Enter a valid email address.")).toBeVisible();
+    // No sign-in step starts: the customer stays on the email screen.
+    await expect(page).toHaveURL(/\/login$/);
+    await expect(page.getByLabel("Email address")).toHaveValue("");
+  });
+
   test("unknown email shows the account-not-found screen", async ({ page }) => {
     await page.goto("/login");
     await enterEmail(page, authData.users.unknown.email);
