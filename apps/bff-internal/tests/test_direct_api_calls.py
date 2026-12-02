@@ -54,7 +54,7 @@ ROUTES = _routes()
 
 
 def _client(*, email: str | None = None, age_seconds: float = 0) -> TestClient:
-    """A client with a (mock federation) session when `email` is given, created and last used
+    """A client with an in-memory session when `email` is given, created and last used
     `age_seconds` ago."""
     store = InMemorySessionStore()
     client = TestClient(create_app(settings=settings(), store=store), follow_redirects=False)

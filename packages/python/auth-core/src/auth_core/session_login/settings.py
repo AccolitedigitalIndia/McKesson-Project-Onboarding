@@ -47,9 +47,6 @@ class Settings:
     # Sender-constrain tokens with DPoP (RFC 9449). The Okta app must allow it
     # ("Require DPoP header in token requests"); off keeps plain bearer tokens.
     dpop_enabled: bool = False
-    # "okta": real Okta org. "mock": local-dev identity gateway with no Okta
-    # calls at all (SIGNIN_GATEWAY=mock; refused outside local).
-    gateway: str = "okta"
     # Where a failed login lands (the sign-in failure screen), absolute URL.
     # Empty means <web_origin>/login/error. A `ref` support reference is added.
     login_failure_url: str = ""
@@ -77,23 +74,17 @@ class Settings:
     def pending_url(self) -> str:
         return self.staff_pending_url or f"{self.web_origin}/role-pending"
 
-    @property
-    def is_mock(self) -> bool:
-        return self.gateway == GATEWAY_MOCK
-
 
 _REQUIRED = ("OKTA_ISSUER", "OKTA_CLIENT_ID", "OKTA_CLIENT_SECRET", "OKTA_REDIRECT_URI")
 
-GATEWAY_OKTA = "okta"
-GATEWAY_MOCK = "mock"
 
-
-def signin_gateway() -> str:
-    """Which identity gateway this process uses (SIGNIN_GATEWAY, default okta)."""
-    value = os.getenv("SIGNIN_GATEWAY", GATEWAY_OKTA).strip().lower()
-    if value not in (GATEWAY_OKTA, GATEWAY_MOCK):
-        raise ConfigError(f"SIGNIN_GATEWAY must be '{GATEWAY_OKTA}' or '{GATEWAY_MOCK}'")
-    return value
+def refuse_removed_mock_gateway() -> None:
+    """SIGNIN_GATEWAY=mock no longer exists. Say so, instead of quietly signing in through Okta."""
+    if os.getenv("SIGNIN_GATEWAY", "").strip().lower() == "mock":
+        raise ConfigError(
+            "SIGNIN_GATEWAY=mock was removed: sign in through Okta "
+            "(for API calls in local, /auth/mock-token still works)"
+        )
 
 
 def okta_env_present() -> bool:
@@ -134,43 +125,8 @@ def absolute_url(name: str, value: str) -> str:
     return value
 
 
-def load_mock_settings(default_cookie_name: str = "session") -> Settings:
-    """Session settings for the mock gateway: cookies and timeouts, no Okta.
-
-    Only allowed in local, like MOCK_AUTH. The Okta fields stay
-    empty, so nothing can accidentally call a real tenant.
-    """
-    if not is_development_env():
-        raise ConfigError("SIGNIN_GATEWAY=mock is only allowed in ENVIRONMENT=local")
-    web_origin = os.getenv("WEB_ORIGIN", "").rstrip("/")
-    if not web_origin:
-        raise ConfigError("WEB_ORIGIN is required when SIGNIN_GATEWAY=mock")
-    # The mock signs people in with no real check, so it must only ever serve a
-    # developer's own machine, even if a shared deploy sets ENVIRONMENT=dev.
-    if not is_local_origin(web_origin):
-        raise ConfigError("SIGNIN_GATEWAY=mock is only allowed with a localhost WEB_ORIGIN")
-    return Settings(
-        issuer="",
-        client_id="",
-        client_secret="",
-        redirect_uri="",
-        web_origin=web_origin,
-        cookie_secure=os.getenv("COOKIE_SECURE", "false").lower() == "true",
-        session_idle_seconds=int(os.getenv("SESSION_IDLE_SECONDS", "1800")),
-        session_absolute_seconds=int(os.getenv("SESSION_ABSOLUTE_SECONDS", "28800")),
-        cookie_name=os.getenv("SESSION_COOKIE_NAME") or default_cookie_name,
-        post_login_path=os.getenv("POST_LOGIN_PATH") or "/",
-        gateway=GATEWAY_MOCK,
-        login_failure_url=_optional_url("LOGIN_FAILURE_URL"),
-        staff_pending_url=_optional_url("STAFF_PENDING_URL"),
-        session_warning_seconds=int(os.getenv("SESSION_WARNING_SECONDS", "300")),
-        session_cookie_persistent=_persistent_cookie(),
-    )
-
-
 def load_settings(default_cookie_name: str = "session") -> Settings:
-    if signin_gateway() == GATEWAY_MOCK:
-        return load_mock_settings(default_cookie_name)
+    refuse_removed_mock_gateway()
     missing = [name for name in _REQUIRED if not os.getenv(name)]
     if missing:
         raise ConfigError(f"Missing required environment variables: {', '.join(missing)}")
@@ -240,8 +196,6 @@ async def resolve_endpoints(client: httpx.AsyncClient, settings: Settings) -> Se
     <issuer>/v1/... layout with a warning; anywhere else refuse to start, since
     guessing endpoints in a real environment hides a misconfiguration.
     """
-    if settings.is_mock:
-        return settings  # no Okta to discover
     missing = [f for f in _DISCOVERY_KEYS.values() if not getattr(settings, f)]
     if not missing:
         return settings

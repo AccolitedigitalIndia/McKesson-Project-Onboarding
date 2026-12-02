@@ -130,13 +130,6 @@ def test_db_mode_refuses_dpop() -> None:
         check_db_mode_config({**_FULL_DB_ENV, "OKTA_DPOP_ENABLED": "true"})
 
 
-def test_db_mode_refuses_the_mock_sign_in_gateway() -> None:
-    # Mock identities have no Okta access token a database session could be built from.
-    with pytest.raises(RuntimeError, match="SIGNIN_GATEWAY=mock"):
-        check_db_mode_config({**_FULL_DB_ENV, "SIGNIN_GATEWAY": "mock"})
-    check_db_mode_config({**_FULL_DB_ENV, "SIGNIN_GATEWAY": "okta"})
-
-
 def _settings() -> Settings:
     return Settings(
         issuer=ISSUER,

@@ -6,7 +6,7 @@ The staff (internal) BFF: the sign-in for McKesson staff and the routes the staf
 
 - **Sessions** live in the database (`onboard.user_session`) through `session-core`, selected by
   `SESSION_BACKEND=db` (the default). `SESSION_BACKEND=memory` keeps auth-core's in-process login
-  for local development with the mock federation, and is refused unless `ENVIRONMENT` is `local`
+  (local development only), and is refused unless `ENVIRONMENT` is `local`
   (`dev` is a deployed environment and uses the database). db mode needs `DATABASE_URL`, `SESSION_REFRESH_TOKEN_KEYS`,
   `SERVICE_TOKEN_PRIVATE_KEY_PEM`, `SERVICE_TOKEN_KID` and `OIDC_ISSUER` / `OIDC_JWKS_URL` /
   `OIDC_AUDIENCE` (the access token is verified at sign-in); the BFF refuses to start without them.
@@ -20,13 +20,13 @@ The staff (internal) BFF: the sign-in for McKesson staff and the routes the staf
   a route that declares nothing. Okta groups decide nothing (`STAFF_ACCESS_GROUPS` and
   `STAFF_ROLE_GROUPS` no longer exist).
 
-## Local development with the mock sign-in
+## Local development
 
-`SIGNIN_GATEWAY=mock` (with `SESSION_BACKEND=memory` and `ENVIRONMENT=local`) signs in the test
-staff of `src/app/mock_staff.json` (and your own in the git-ignored `src/app/mock_staff.local.json`)
-without Okta. The mock only says who signed in: the interceptor still matches the email to an
-**existing** internal user and reads their roles from the database, so a mock staff member needs a
-row first. There is no tracked seed script that creates users; add the row yourself, for example:
+Staff sign in through Okta (the server-side flow in `auth-core`); there is no local stand-in for it.
+Set the `OKTA_*` values in your untracked `.env` (see `.env.local`). Signing in does not create
+anyone: the interceptor matches the email to an **existing** internal user and reads their roles
+from the database, so the person needs a row first. There is no tracked seed script that creates
+users; add the row yourself, for example:
 
 ```sql
 -- an internal user (staff belong to the reserved internal tenant) ...
@@ -43,7 +43,8 @@ SELECT u.uid, g.uid, '00000000-0000-0000-0000-000000000001'
 ```
 
 A person with a row and no role sees the "role being set up" screen; one with no row is refused
-(403) and never created.
+(403) and never created. The tests need no Okta: they create sessions directly (in memory, or in the
+database through a fake Okta), see `tests/support.py` and `tests/db_fixtures.py`.
 
 ## Tests
 

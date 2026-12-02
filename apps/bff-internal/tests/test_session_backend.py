@@ -1,8 +1,8 @@
 """SESSION_BACKEND selection for the staff BFF (no database needed).
 
 `db` is the default and keeps sessions in the database through session-core; `memory` (auth-core's
-in-process login, used with the local mock federation) is refused unless ENVIRONMENT is `local`,
-`development` or `dev` (an unset ENVIRONMENT counts as production). A half-configured db mode
+in-process login, local only) is refused unless ENVIRONMENT is `local` (an unset ENVIRONMENT
+counts as production). A half-configured db mode
 stops the boot with a message that names what is missing.
 """
 
@@ -80,15 +80,6 @@ def test_each_db_setting_is_required(monkeypatch: pytest.MonkeyPatch, missing: s
         if name != missing:
             monkeypatch.setenv(name, value)
     with pytest.raises(RuntimeError, match=missing):
-        create_app(settings=settings())
-
-
-def test_db_mode_does_not_support_the_mock_gateway(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("ENVIRONMENT", "local")
-    for name, value in DB_ENV.items():
-        monkeypatch.setenv(name, value)
-    monkeypatch.setenv("SIGNIN_GATEWAY", "mock")
-    with pytest.raises(RuntimeError, match="does not support SIGNIN_GATEWAY=mock"):
         create_app(settings=settings())
 
 

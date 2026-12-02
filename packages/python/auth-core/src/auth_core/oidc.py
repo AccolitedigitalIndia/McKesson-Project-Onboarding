@@ -62,7 +62,7 @@ class AuthContext:
 def is_development_env() -> bool:
     """True only on a developer's machine (``ENVIRONMENT=local``).
 
-    Mock sign-in, the mock token route, demo mode and /docs hang off this. ``dev`` and
+    The mock token route, demo mode and /docs hang off this. ``dev`` and
     ``development`` are deployed environments, so they get none of it.
     """
     # SECURITY: default to "production" so a missing ENVIRONMENT var cannot

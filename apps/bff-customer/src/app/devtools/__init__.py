@@ -1,7 +1,6 @@
 """LOCAL DEV ONLY: everything that stands in for a real system, kept out of the production code.
 
 * ``mock_token``: POST /auth/mock-token, a signed Bearer JWT for any email (stands in for Okta).
-* ``mock_gateway``: the test identity provider behind the app's own sign-in screens.
 * ``debug``: the demo facilitator's /debug/* controls; ``demo_seed``: the demo's seeded sessions.
 
 ``main.py`` calls `install_devtools` only in a development environment, and imports this package

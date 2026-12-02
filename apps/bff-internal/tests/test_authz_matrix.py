@@ -291,7 +291,7 @@ async def test_no_second_authenticate_per_request(
 # ── every refusal: the envelope and exactly one log line ─────────────────────────────────────
 
 
-@pytest.mark.parametrize("scenario", ["lost_role", "customer_session", "unknown_mock_staff"])
+@pytest.mark.parametrize("scenario", ["lost_role", "customer_session", "unknown_memory_staff"])
 async def test_access_denied_envelope_and_single_log_line(
     db_app: FastAPI,
     staff_backend: SessionCoreBackend,
@@ -319,10 +319,10 @@ async def test_access_denied_envelope_and_single_log_line(
         )
         client, reason = client_for(db_app, cookie), "not_staff"
     else:
-        # A mock-federation (in-memory) session whose email matches no row.
+        # An in-memory session whose email matches no row.
         store = InMemorySessionStore()
-        mock_app = create_app(settings=settings(), store=store)
-        client = client_for(mock_app, memory_session(store, "nobody@mckesson.example"))
+        memory_app = create_app(settings=settings(), store=store)
+        client = client_for(memory_app, memory_session(store, "nobody@mckesson.example"))
         reason = "no_user_row"
     async with client:
         with capture_logs() as logs:
@@ -357,7 +357,7 @@ async def test_disabled_staff_member_with_a_live_session_is_refused(
         assert (await client.get(ADMIN_ROUTE[1])).status_code == 401
 
 
-async def test_disabled_mock_staff_member_is_refused(engine: AsyncEngine) -> None:
+async def test_disabled_in_memory_staff_member_is_refused(engine: AsyncEngine) -> None:
     await load_matrix(engine)
     uid = await _user(email=EMAIL, role="portal.admin")
     store = InMemorySessionStore()
@@ -371,7 +371,7 @@ async def test_disabled_mock_staff_member_is_refused(engine: AsyncEngine) -> Non
     assert [e["reason"] for e in logs if e["event"] == "access_denied"] == ["no_user_row"]
 
 
-# ── the mock federation (in-memory sessions): an existing row, never a created one ───────────
+# ── the in-memory login (local only): an existing row, never a created one ───────────
 
 
 async def _user_count(engine: AsyncEngine) -> int:
@@ -379,7 +379,7 @@ async def _user_count(engine: AsyncEngine) -> int:
         return int((await conn.execute(text('SELECT count(*) FROM onboard."user"'))).scalar_one())
 
 
-async def test_mock_staff_resolve_to_their_existing_row_and_nothing_is_created(
+async def test_in_memory_staff_resolve_to_their_existing_row_and_nothing_is_created(
     engine: AsyncEngine,
 ) -> None:
     await load_matrix(engine)

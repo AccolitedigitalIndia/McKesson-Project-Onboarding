@@ -13,17 +13,14 @@ from app.signin.okta_js_router import build_okta_js_router
 from app.signin.recovery_router import build_recovery_router
 from app.signin.router import SigninState, build_signin_router
 from app.signin.transactions import InMemoryTransactionStore
-from auth_core.session_login import signin_gateway
+from auth_core.session_login import refuse_removed_mock_gateway
 from fastapi import FastAPI
 
 logger = get_logger(__name__)
 
 
 def _gateway_from_env(cfg: SigninConfig) -> IdentityGateway | None:
-    if signin_gateway() == "mock":
-        from app.devtools.mock_gateway import MockGateway  # local development only
-
-        return MockGateway.from_env()
+    refuse_removed_mock_gateway()  # a leftover SIGNIN_GATEWAY=mock must fail, not fall through
     if cfg.transport == "okta_js":
         # The browser drives Okta (okta-auth-js); the gateway is only a stand-in so the
         # attempt state exists. The gateway-driven routes fail into the 3.14 screen.

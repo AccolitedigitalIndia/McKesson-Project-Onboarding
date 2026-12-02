@@ -921,8 +921,6 @@ class SigninStepResponse(BaseModel):
     customer_name: str | None = None
     # Password policy rules that failed (2.8, 3.8).
     failed_rules: list[str] | None = None
-    # LOCAL DEV ONLY (mock gateway): the link an email would have carried.
-    dev_link: str | None = None
 
 
 class ErrorDetail(BaseModel):

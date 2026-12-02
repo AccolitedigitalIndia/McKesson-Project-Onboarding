@@ -1,4 +1,4 @@
-"""Helpers shared by the staff BFF tests: the login settings and in-memory (mock) sessions."""
+"""Helpers shared by the staff BFF tests: the login settings and in-memory sessions."""
 
 from __future__ import annotations
 
@@ -41,7 +41,7 @@ def memory_session(
     name: str = "Staff Person",
     groups: list[str] | None = None,
 ) -> str:
-    """An in-process (mock federation) session for `email`, created and last used `age_seconds`
+    """An in-process session for `email`, created and last used `age_seconds`
     ago. `groups` are what the identity provider said: they decide nothing (what the person may do
     is read from the database)."""
     then = time.time() - age_seconds

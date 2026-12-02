@@ -1,7 +1,7 @@
 """Match a caller the session does not name a user row for to its existing `onboard.user` row.
 
-A session in the database knows its user row. A mock sign-in (the in-memory login of local
-development) or a Bearer token (the customer BFF) carries only a verified email, so the BFF matches
+A session in the database knows its user row. The in-memory login of local development or a
+Bearer token (the customer BFF) carries only a verified email, so the BFF matches
 it to its own row by that email and the user type (staff or customer). Both BFFs share this module:
 the rules are the same and the same security property holds in both.
 

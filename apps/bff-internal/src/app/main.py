@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import os
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 
@@ -8,7 +7,6 @@ import httpx
 from app.authz_wiring import COOKIE_NAME, build_interceptor
 from app.db.engine import check_db_configuration, dispose_engine, get_sessionmaker
 from app.deps import Staff
-from app.mock_federation import build_mock_federation_router
 from app.routes import admin, me
 from auth_core.oidc import is_development_env
 from auth_core.session_login import (
@@ -17,9 +15,7 @@ from auth_core.session_login import (
     build_auth_router,
     init_session_login,
     install_session_login,
-    signin_gateway,
 )
-from auth_core.session_login.settings import absolute_url
 from authz_core import assert_routes_declared, authenticated, mark_public, public, requires
 from fastapi import Depends, FastAPI
 from mckesson_db.constants import UserType
@@ -38,7 +34,7 @@ log = get_logger(__name__)
 # The issuer name this BFF puts in the service tokens it mints. Services check it.
 SERVICE_TOKEN_ISSUER = "bff-internal"
 
-# auth-core's session routes (and the mock federation's /auth/login): each reads the session cookie
+# auth-core's session routes: each reads the session cookie
 # itself or starts one, so they are declared public for the interceptor.
 _SESSION_LOGIN_PATHS = (
     "/auth/login",
@@ -90,7 +86,7 @@ def create_app(
     # Staff login: the shared server-side Okta flow. required=True means it refuses to boot
     # outside local dev if the Okta settings are missing or wrong. SESSION_BACKEND=db (the default)
     # keeps sessions in the database through session-core and lets only internal users sign in;
-    # memory keeps the in-process login (the local mock federation) and is refused outside local
+    # memory keeps the in-process login (local only) and is refused outside local
     # development. A half-configured db mode stops the boot here.
     install_session_login(
         app,
@@ -107,13 +103,6 @@ def create_app(
             only_user_type=UserType.INTERNAL.value,
         ),
     )
-    if signin_gateway() == "mock":
-        # LOCAL DEV ONLY: mock McKesson federation. Registered first so its
-        # /auth/login wins over the Okta redirect.
-        customer_signin = absolute_url(
-            "CUSTOMER_SIGNIN_URL", os.getenv("CUSTOMER_SIGNIN_URL", "http://localhost:5173/login")
-        )
-        app.include_router(build_mock_federation_router(customer_signin))
     # A sign-in refused for want of a role lands on the staff app's "role being set up" page.
     app.include_router(build_auth_router(login_event="staff_login", role_pending_redirect=True))
     app.include_router(me.router)
@@ -148,7 +137,7 @@ def create_app(
     async def health() -> dict[str, str]:
         return {"status": "ok", "version": "0.1.0"}
 
-    # Routes that come from auth-core and the mock federation cannot carry our decorator.
+    # Routes that come from auth-core cannot carry our decorator.
     mark_public(app, paths=_SESSION_LOGIN_PATHS)
     # The service does not start with a route the interceptor cannot cover.
     assert_routes_declared(app, docs_ok=is_dev)

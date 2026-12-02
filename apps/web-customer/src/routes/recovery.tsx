@@ -1,8 +1,6 @@
-import { SigninIdentifyRequestSchema, type SigninStepResponse } from "@lasso/api-types";
-import { useQueryClient } from "@tanstack/react-query";
+import { SigninIdentifyRequestSchema } from "@lasso/api-types";
 import { createRoute, useNavigate } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
-import { DevLinkNote } from "../components/signin/DevLinkNote";
 import { NewPasswordForm } from "../components/signin/NewPasswordForm";
 import {
   EMAIL_SCREEN,
@@ -15,7 +13,6 @@ import {
   SET_NEW_PASSWORD_SCREEN,
 } from "../content/signinCopy";
 import { useRequireStep } from "../hooks/signin/useRequireStep";
-import { SIGNIN_STATE_KEY } from "../hooks/signin/useSignin";
 import { useStepAction } from "../hooks/signin/useStepAction";
 import {
   postRecoveryPassword,
@@ -117,11 +114,10 @@ export const ResetSentRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/forgot-password/sent",
   component: function ResetSentScreen() {
-    const { ready, devLink } = useResetSentState();
+    const { ready } = useResetSentState();
     const { run, pending } = useStepAction();
     const navigate = useNavigate();
     const [status, setStatus] = useState<string | null>(null);
-    const [link, setLink] = useState<string | null | undefined>(null);
 
     async function resend() {
       setStatus(null);
@@ -132,7 +128,6 @@ export const ResetSentRoute = createRoute({
       if (r.error === "resend_too_soon") {
         return setStatus(RESET_SENT_SCREEN.tooSoon(r.retryAfterSeconds ?? 30));
       }
-      setLink(r.devLink);
       setStatus(RESET_SENT_SCREEN.resent);
     }
 
@@ -143,7 +138,6 @@ export const ResetSentRoute = createRoute({
         <div className="flex flex-col gap-5">
           <Heading>{RESET_SENT_SCREEN.title}</Heading>
           <Intro>{RESET_SENT_SCREEN.body}</Intro>
-          <DevLinkNote href={link ?? devLink} />
           <p className="text-slate flex flex-wrap items-center gap-x-1.5 text-sm leading-6">
             <span>{RESET_SENT_SCREEN.resendPrefix}</span>
             <TextButton onClick={() => void resend()} aria-disabled={pending}>
@@ -160,15 +154,9 @@ export const ResetSentRoute = createRoute({
   },
 });
 
-// LOCAL DEV ONLY: the dev link arrives with the first answer only; read it
-// once, before useRequireStep refreshes the state from the server.
 function useResetSentState() {
-  const queryClient = useQueryClient();
-  const [devLink] = useState(
-    () => queryClient.getQueryData<SigninStepResponse>(SIGNIN_STATE_KEY)?.devLink,
-  );
   const { ready } = useRequireStep("reset_sent");
-  return { ready, devLink };
+  return { ready };
 }
 
 // Entry: /reset-password?token=... (the reset email's link)

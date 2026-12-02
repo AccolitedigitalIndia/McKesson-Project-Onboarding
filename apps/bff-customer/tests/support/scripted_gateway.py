@@ -1,17 +1,12 @@
-"""Local-dev IdentityGateway: test identities from a fixture, no network calls.
+"""A scripted IdentityGateway for the sign-in router tests: no network, no environment.
 
-Behaves like the Okta policy we are asking for (password first, then an email
-code; passkeys as an alternative) so the screens and the order rules can be
-built and tested before the Interaction Code grant is enabled. Refused outside
-local.
+A test double only: it lives under tests/, so the app cannot import it, and nothing reads a setting
+or a file for it. It behaves like the policy the real gateway enforces (password first, then an
+emailed code; passkeys as an alternative) so the router's order rules, lockout, cooldown and
+attempt limits can be tested. The "sent" code is the one the test passes in.
 
-No email is sent: the "sent" code is MOCK_SIGNIN_CODE, and links that an email
-would carry (invitation, password reset) come back as a DevLink for the screen
-to show. Codes, passwords and links are never logged.
-
-Passkeys: real browser WebAuthn ceremonies, but the mock only checks the
-challenge, origin and type in clientDataJSON and the credential id. It does
-NOT verify signatures or attestation; Okta does that for real.
+Passkeys: the browser ceremony is not run; this only checks the challenge, origin and type in
+clientDataJSON and the credential id. Signatures and attestation are not verified.
 """
 
 from __future__ import annotations
@@ -19,19 +14,15 @@ from __future__ import annotations
 import base64
 import hmac
 import json
-import os
 import secrets
 import time
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Any
-from urllib.parse import urlencode, urlparse
+from urllib.parse import urlparse
 
-from app.auth import is_development_env
 from app.signin.gateway import (
     ActivationStart,
     ActivationStatus,
-    DevLink,
     IdentifyResult,
     IdentifyStatus,
     OtpResult,
@@ -45,19 +36,47 @@ from app.signin.gateway import (
     SignedInIdentity,
 )
 from app.signin.password_policy import failed_rules
-from auth_core.session_login import ConfigError
 
-_FIXTURE = Path(__file__).with_name("mock_identities.json")
-# Optional, git-ignored: a developer's own test identities (e.g. their work
-# email), so personal addresses never land in the shared fixture or history.
-# Same shape as mock_identities.json; entries are added to it.
-_LOCAL_FIXTURE = Path(__file__).with_name("mock_identities.local.json")
+# The identities the tests sign in as. `sub` follows /auth/mock-token's rule (user-<local part>),
+# so demo@example.com owns the seeded onboarding sessions.
+IDENTITIES: list[dict[str, Any]] = [
+    {
+        "email": "demo@example.com",
+        "name": "Demo User",
+        "status": "ACTIVE",
+        "customerId": "cust-midwest-health-alliance",
+    },
+    {
+        "email": "amit.patel@patelophthalmology.example",
+        "name": "Dr. Amit Patel",
+        "status": "ACTIVE",
+        "customerId": "cust-patel-ophthalmology",
+        "inviteToken": "dev-invite-existing",
+    },
+    {"email": "unlinked.user@example.com", "name": "Unlinked Test User", "status": "ACTIVE"},
+    {"email": "locked.user@example.com", "name": "Locked Test User", "status": "LOCKED_OUT"},
+    {
+        "email": "pending.invite@example.com",
+        "name": "Jane Doe",
+        "status": "PENDING",
+        "customerId": "cust-riverside-care",
+        "inviteToken": "dev-invite-pending",
+    },
+    {
+        "email": "expired.invite@example.com",
+        "name": "Eli Expired",
+        "status": "PENDING",
+        "customerId": "cust-horizon-medical-supply",
+        "inviteToken": "dev-invite-expired",
+        "inviteExpired": True,
+    },
+]
 
 RESET_TOKEN_TTL_SECONDS = 3600
 
 
 @dataclass
-class _MockUser:
+class _User:
     email: str
     name: str
     locked: bool
@@ -65,7 +84,7 @@ class _MockUser:
     customer_name: str = ""
     invite_token: str = ""
     invite_expired: bool = False
-    password: str | None = None  # None: the shared MOCK_SIGNIN_PASSWORD
+    password: str | None = None  # None: the gateway-wide password
     passkeys: set[str] = field(default_factory=set)  # credential ids
     failed_passwords: int = 0
 
@@ -87,35 +106,6 @@ def _b64url_decode(value: str) -> bytes:
     return base64.urlsafe_b64decode(value + "=" * (-len(value) % 4))
 
 
-def _load_entries(
-    fixture: Path = _FIXTURE, local_fixture: Path | None = _LOCAL_FIXTURE
-) -> list[Any]:
-    entries = list(json.loads(fixture.read_text(encoding="utf-8"))["users"])
-    if local_fixture is not None and local_fixture.is_file():
-        entries += json.loads(local_fixture.read_text(encoding="utf-8")).get("users", [])
-    return entries
-
-
-def mock_links_enabled() -> bool:
-    """LOCAL DEV ONLY: mock identities stand in for customer links (no database)."""
-    return is_development_env() and os.getenv("SIGNIN_GATEWAY", "").lower() == "mock"
-
-
-def mock_customer_code(email: str) -> str | None:
-    """LOCAL DEV ONLY: the fixture customer a mock identity belongs to.
-
-    Lets /me link a mock-signed-in customer without a database. Returns None
-    unless SIGNIN_GATEWAY=mock in local.
-    """
-    if not mock_links_enabled():
-        return None
-    for entry in _load_entries():
-        if str(entry.get("email", "")).lower() == email.lower():
-            code = entry.get("customerId")
-            return str(code) if code else None
-    return None
-
-
 def _customer_name(code: str | None) -> str:
     if not code:
         return ""
@@ -125,7 +115,7 @@ def _customer_name(code: str | None) -> str:
     return customer.business_info.legal_name if customer else ""
 
 
-class MockGateway:
+class ScriptedGateway:
     name = "mock"
 
     def __init__(
@@ -136,20 +126,17 @@ class MockGateway:
         lockout_threshold: int = 5,
         web_origin: str = "http://localhost:5173",
         rp_id: str | None = None,
-        fixture: Path = _FIXTURE,
-        local_fixture: Path | None = _LOCAL_FIXTURE,
+        identities: list[dict[str, Any]] | None = None,
     ) -> None:
-        if not password or not code:
-            raise ConfigError("MOCK_SIGNIN_PASSWORD and MOCK_SIGNIN_CODE are required")
         self._password = password
         self._code = code
         self._lockout_threshold = max(1, lockout_threshold)
         self._web_origin = web_origin.rstrip("/")
         self._rp_id = rp_id or (urlparse(self._web_origin).hostname or "localhost")
-        self._users: dict[str, _MockUser] = {}
-        for u in _load_entries(fixture, local_fixture):
+        self._users: dict[str, _User] = {}
+        for u in IDENTITIES if identities is None else identities:
             email = str(u["email"]).lower()
-            self._users[email] = _MockUser(
+            self._users[email] = _User(
                 email=email,
                 name=u.get("name", ""),
                 locked=u.get("status") == "LOCKED_OUT",
@@ -160,31 +147,16 @@ class MockGateway:
             )
         # reset token -> (email, expires_at)
         self._reset_tokens: dict[str, tuple[str, float]] = {}
-
-    @classmethod
-    def from_env(cls) -> MockGateway:
-        if not is_development_env():
-            raise ConfigError("The mock sign-in gateway is only allowed in local")
-        from auth_core.session_login.settings import is_local_origin
-
-        origin = os.getenv("WEB_ORIGIN", "http://localhost:5173")
-        if not is_local_origin(origin):
-            # The mock signs people in with no real check: a developer's machine only.
-            raise ConfigError("The mock sign-in gateway needs a localhost WEB_ORIGIN")
-        return cls(
-            password=os.getenv("MOCK_SIGNIN_PASSWORD", ""),
-            code=os.getenv("MOCK_SIGNIN_CODE", ""),
-            lockout_threshold=int(os.getenv("MOCK_SIGNIN_LOCKOUT_THRESHOLD", "5")),
-            web_origin=os.getenv("WEB_ORIGIN", "http://localhost:5173"),
-            rp_id=os.getenv("WEBAUTHN_RP_ID") or None,
-        )
+        # The "emails" this gateway sent: (kind, token), kind "activate" or "reset". Tests read
+        # the link a person would have clicked from here.
+        self.outbox: list[tuple[str, str]] = []
 
     # --- helpers ---------------------------------------------------------------
 
-    def _user(self, state: dict[str, Any]) -> _MockUser | None:
+    def _user(self, state: dict[str, Any]) -> _User | None:
         return self._users.get(str(state.get("email", "")))
 
-    def _identity(self, user: _MockUser) -> SignedInIdentity:
+    def _identity(self, user: _User) -> SignedInIdentity:
         return SignedInIdentity(
             sub=user.sub,
             email=user.email,
@@ -195,14 +167,11 @@ class MockGateway:
             refresh_token=None,
             # Long enough that the session's own idle/absolute limits apply
             # first; there is no refresh token to renew a mock session.
-            expires_in=int(os.getenv("SESSION_ABSOLUTE_SECONDS", "28800")),
+            expires_in=28800,
         )
 
-    def _dev_link(self, path: str, token: str) -> DevLink:
-        return DevLink(f"{self._web_origin}{path}?{urlencode({'token': token})}")
-
     def _check_client_data(self, credential: dict[str, Any], challenge: str, kind: str) -> bool:
-        """Mock-level WebAuthn check: challenge, origin and ceremony type only."""
+        """WebAuthn check: challenge, origin and ceremony type only."""
         try:
             response = credential["response"]
             data = json.loads(_b64url_decode(str(response["clientDataJSON"])))
@@ -294,17 +263,17 @@ class MockGateway:
         user.failed_passwords = 0
         return OtpResult(OtpStatus.OK, identity=self._identity(user), state=spent)
 
-    async def resend_invitation(self, state: dict[str, Any]) -> DevLink | None:
+    async def resend_invitation(self, state: dict[str, Any]) -> None:
         user = self._user(state)
         if user is None or not user.pending:
             return None  # nothing to resend; the response looks the same
         user.invite_token = f"dev-invite-{secrets.token_urlsafe(12)}"
         user.invite_expired = False
-        return self._dev_link("/activate", user.invite_token)
+        self.outbox.append(("activate", user.invite_token))
 
     # --- activation ------------------------------------------------------------
 
-    def _by_invite(self, token: str) -> _MockUser | None:
+    def _by_invite(self, token: str) -> _User | None:
         for user in self._users.values():
             if user.invite_token and _equal(user.invite_token, token):
                 return user
@@ -419,7 +388,7 @@ class MockGateway:
 
     # --- recovery --------------------------------------------------------------
 
-    async def start_recovery(self, email: str) -> DevLink | None:
+    async def start_recovery(self, email: str) -> None:
         now = time.time()
         for token in [t for t, (_, exp) in self._reset_tokens.items() if exp < now]:
             del self._reset_tokens[token]
@@ -432,7 +401,7 @@ class MockGateway:
             del self._reset_tokens[old]
         token = secrets.token_urlsafe(24)
         self._reset_tokens[token] = (user.email, now + RESET_TOKEN_TTL_SECONDS)
-        return self._dev_link("/reset-password", token)
+        self.outbox.append(("reset", token))
 
     async def check_recovery_token(self, token: str) -> RecoveryCheck:
         entry = self._reset_tokens.get(token)

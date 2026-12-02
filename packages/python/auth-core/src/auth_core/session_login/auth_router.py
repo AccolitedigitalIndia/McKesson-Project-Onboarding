@@ -99,10 +99,6 @@ def build_auth_router(
     async def login(
         settings: SettingsDep, store: StoreDep, login_hint: str | None = None
     ) -> RedirectResponse:
-        if settings.is_mock:
-            # The mock gateway has no hosted login page; the app's own sign-in
-            # screens are the only way in.
-            raise HTTPException(status_code=404, detail="Not Found")
         state = secrets.token_urlsafe(32)
         nonce = secrets.token_urlsafe(32)
         verifier, challenge = new_pkce_pair()
@@ -130,8 +126,6 @@ def build_auth_router(
         state: str | None = None,
         error: str | None = None,
     ) -> RedirectResponse:
-        if settings.is_mock:
-            raise HTTPException(status_code=404, detail="Not Found")
         # The binding cookie is single use: every callback answer clears it.
         response = await _complete_callback(
             request, settings, store, backend, client_factory, code=code, state=state, error=error

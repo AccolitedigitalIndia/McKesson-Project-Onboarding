@@ -8,8 +8,8 @@ permission codes are read from the database on every call, in every environment 
 **Who is calling** (``StaffCallerResolver``) is ``session_login``'s ``SessionCookieResolver``: the
 staff session cookie, one ``backend.authenticate`` per request. On top of it:
 
-* a caller the session does not name a user row for (the in-memory login with the local mock
-  McKesson federation) is matched to its existing internal ``onboard.user`` row by the email
+* a caller the session does not name a user row for (the in-memory login, local only)
+  is matched to its existing internal ``onboard.user`` row by the email
   (``session_login.identity_rows``, the same rules as the customer BFF). **No row is a 403 and a
   row is never created**: staff are pre-provisioned by an administrator (D5);
 * the row must be an active **internal** user. A customer (or a disabled or unknown row) never
@@ -122,7 +122,7 @@ class StaffCallerResolver:
         # This BFF serves staff only: whatever the session says, the row decides (below).
         caller = dataclasses.replace(caller, user_type=UserType.INTERNAL.value)
         if caller.user_uid is None:
-            # The in-memory login (local mock federation): match by the email, never create.
+            # The in-memory login (local only): match by the email, never create.
             path, method = route_of(request)
 
             async def lookup(email: str, user_type: str) -> list[uuid.UUID]:

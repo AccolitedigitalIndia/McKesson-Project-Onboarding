@@ -1,9 +1,8 @@
 """The mock and demo code lives in `app.devtools` and nothing in production imports it eagerly.
 
-`main.py` imports `app.devtools` only inside a development-environment branch, and the two other
-callers (`signin`, `access`) import it inside a function that only runs for the mock gateway. A
-module-level import anywhere else would load the mock token route and the fake identity provider
-into a production process, so this test fails on one.
+`main.py` imports `app.devtools` only inside a development-environment branch. A module-level
+import anywhere else would load the mock token route, the debug controls and the demo seed into a
+production process, so this test fails on one.
 """
 
 from __future__ import annotations

@@ -1,7 +1,7 @@
 """Staff access comes from the portal's own tables, not Okta groups (needs the test database).
 
 Staff are pre-provisioned (D5): a row an administrator created, matched by email. Signing in never
-creates one. These tests sign in through the in-process (mock federation) session, whose identity
+creates one. These tests sign in through the in-process session, whose identity
 is only an email; the database session backend has its own tests (test_login_db.py,
 test_authz_matrix.py).
 """

@@ -146,83 +146,31 @@ def test_init_is_a_no_op_for_an_app_without_login() -> None:
     asyncio.run(init_session_login(FastAPI()))  # must not raise
 
 
-# --- mock gateway (local dev without Okta) ----------------------------------
+# --- the removed mock gateway ------------------------------------------------
 
 
-def test_mock_gateway_settings_need_no_okta(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("value", ["mock", "MOCK", " mock "])
+def test_signin_gateway_mock_is_refused_with_a_clear_message(
+    monkeypatch: pytest.MonkeyPatch, value: str
+) -> None:
     monkeypatch.setenv("ENVIRONMENT", "local")
-    monkeypatch.setenv("SIGNIN_GATEWAY", "mock")
-    monkeypatch.setenv("WEB_ORIGIN", "http://localhost:5173/")
-    settings = load_settings("bff_customer_session")
-    assert settings.is_mock
-    assert settings.issuer == "" and settings.token_url == ""
-    assert settings.web_origin == "http://localhost:5173"
-    assert settings.cookie_name == "bff_customer_session"
-
-
-def test_mock_gateway_is_refused_outside_dev(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("ENVIRONMENT", "staging")
-    monkeypatch.setenv("SIGNIN_GATEWAY", "mock")
-    monkeypatch.setenv("WEB_ORIGIN", "https://onboard.example.com")
-    with pytest.raises(ConfigError, match="only allowed"):
+    monkeypatch.setenv("SIGNIN_GATEWAY", value)
+    with pytest.raises(ConfigError, match="was removed"):
         load_settings()
 
 
-def test_mock_gateway_needs_a_web_origin(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("ENVIRONMENT", "local")
-    monkeypatch.setenv("SIGNIN_GATEWAY", "mock")
-    with pytest.raises(ConfigError, match="WEB_ORIGIN"):
-        load_settings()
-
-
-def test_unknown_gateway_is_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("SIGNIN_GATEWAY", "auth0")
-    with pytest.raises(ConfigError, match="SIGNIN_GATEWAY"):
-        load_settings()
-
-
-def test_mock_settings_skip_okta_discovery(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("ENVIRONMENT", "local")
-    monkeypatch.setenv("SIGNIN_GATEWAY", "mock")
-    monkeypatch.setenv("WEB_ORIGIN", "http://localhost:5173")
-    app = FastAPI()
-
-    def no_network() -> object:
-        raise AssertionError("the mock gateway must not call Okta")
-
-    install_session_login(
-        app,
-        default_cookie_name="c",
-        required=False,
-        http_client_factory=no_network,  # type: ignore[arg-type]
-    )
-    asyncio.run(init_session_login(app))
-    assert app.state.session_login.settings.is_mock
+@pytest.mark.parametrize("value", ["", "okta"])
+def test_signin_gateway_okta_or_unset_is_fine(monkeypatch: pytest.MonkeyPatch, value: str) -> None:
+    monkeypatch.setenv("SIGNIN_GATEWAY", value)
+    monkeypatch.setenv("OKTA_ISSUER", "https://example.okta.com/oauth2/default")
+    monkeypatch.setenv("OKTA_CLIENT_ID", "client")
+    monkeypatch.setenv("OKTA_CLIENT_SECRET", "secret")
+    monkeypatch.setenv("OKTA_REDIRECT_URI", "https://app.example.com/auth/callback")
+    monkeypatch.setenv("WEB_ORIGIN", "https://app.example.com")
+    assert load_settings().issuer == "https://example.okta.com/oauth2/default"
 
 
 # --- Phase 2 review follow-ups ------------------------------------------------
-
-
-def test_mock_gateway_refuses_a_non_localhost_origin_even_in_local(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    # A shared deploy that somehow runs with ENVIRONMENT=local must not serve the mock sign-in.
-    monkeypatch.setenv("ENVIRONMENT", "local")
-    monkeypatch.setenv("SIGNIN_GATEWAY", "mock")
-    monkeypatch.setenv("WEB_ORIGIN", "https://onboard-dev.example.com")
-    with pytest.raises(ConfigError, match="localhost"):
-        load_settings()
-
-
-@pytest.mark.parametrize("environment", ["dev", "development"])
-def test_mock_gateway_is_refused_in_a_deployed_dev(
-    monkeypatch: pytest.MonkeyPatch, environment: str
-) -> None:
-    monkeypatch.setenv("ENVIRONMENT", environment)
-    monkeypatch.setenv("SIGNIN_GATEWAY", "mock")
-    monkeypatch.setenv("WEB_ORIGIN", "http://localhost:5173")
-    with pytest.raises(ConfigError, match="only allowed in ENVIRONMENT=local"):
-        load_settings()
 
 
 @pytest.mark.parametrize(

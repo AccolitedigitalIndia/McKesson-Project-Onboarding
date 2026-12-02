@@ -76,7 +76,7 @@ redacted in logs.
   `OIDC_*` and `STAFF_PENDING_URL`; `user-service` `USER_SERVICE_TOKEN`; `invitation-service`
   `INTERNAL_API_KEY`. All of them need `ENVIRONMENT`.
 - **`ENVIRONMENT` unset means production.** In production the trusted-service credentials must be set,
-  the mock sign-in is off and the customer API needs `DATABASE_URL`.
+  mock auth is off and the customer API needs `DATABASE_URL`.
 - **`bff-customer` `SESSION_BACKEND` defaults to `db`.** `memory` is allowed only with
   `ENVIRONMENT=local` (`dev` is a deployed environment).
 - **Mock and Bearer callers match an existing `onboard.user` row by email.** Local development needs
@@ -116,7 +116,10 @@ These are not solved by this change.
 - **(i) A staff member who loses every role mid-session** resolves as an external caller until their
   session ends. They are refused on every permission route and can still reach `@authenticated`
   routes. It fails closed, and the session ends on its own timeouts or on sign-out.
-- **(j) `MOCK_AUTH`, `DEMO_MODE`, the mock sign-in and `/docs` work only with `ENVIRONMENT=local`.**
+- **(j) `MOCK_AUTH`, `DEMO_MODE` and `/docs` work only with `ENVIRONMENT=local`.** The mock sign-in
+  (`SIGNIN_GATEWAY=mock`, the staff mock federation, the dev links) was removed: sign-in goes through
+  Okta, the sign-in router tests use a scripted gateway under `tests/support`, and a leftover
+  `SIGNIN_GATEWAY=mock` setting refuses to boot with a message saying so.
   `dev` is a deployed environment, so it gets none of them and the app refuses to boot with the flags
   on. This matters because mock mode maps a claimed email to a real row with its real permissions while
   the JWT signature is not verified (a design that predates this change, ADR-0003): it must never be

@@ -97,9 +97,6 @@ def check_db_mode_config(environ: Mapping[str, str] | None = None) -> None:
     ]
     if missing:
         raise RuntimeError(f"{SESSION_BACKEND_ENV}=db needs: " + "; ".join(missing))
-    if env.get("SIGNIN_GATEWAY", "okta").strip().lower() == "mock":
-        # Mock identities carry no verifiable Okta token, which a database session needs.
-        raise RuntimeError(f"{SESSION_BACKEND_ENV}=db does not support SIGNIN_GATEWAY=mock")
     for ignored, use in _IGNORED_IN_DB_MODE.items():
         if env.get(ignored, "").strip():
             raise RuntimeError(
