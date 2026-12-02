@@ -4,7 +4,7 @@ import { PASSWORD_EXTRA, PASSWORD_SCREEN, RATE_LIMITED } from "../../content/sig
 import { useRequireStep } from "../../hooks/signin/useRequireStep";
 import { useCancelSignin, useGoToStep, useSubmitPassword } from "../../hooks/signin/useSignin";
 import { ApiError } from "../../services/onboardingApi";
-import { postSwitchMethod } from "../../services/signinApi";
+import { postSwitchMethod } from "../../services/signinTransport";
 import { Route as rootRoute } from "../__root";
 import {
   Alert,

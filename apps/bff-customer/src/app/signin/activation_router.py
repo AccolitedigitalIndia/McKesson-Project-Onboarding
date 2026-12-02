@@ -26,6 +26,7 @@ from typing import Literal
 from app.limiter import limiter
 from app.signin.audit import audit, email_fingerprint
 from app.signin.gateway import ActivationStatus, OtpResult, OtpStatus
+from app.signin.invitation_client import request_new_invitation
 from app.signin.router import (
     _PROVIDER_ERRORS,
     SigninState,
@@ -455,8 +456,13 @@ async def request_invitation(
     link = None
     if signin.may_email(email):
         try:
-            identified = await signin.gateway.identify(email)
-            link = await signin.gateway.resend_invitation(identified.state)
+            if signin.config.transport == "okta_js":
+                # Okta's own screens cannot reissue a link: the invitation service does.
+                # Every outcome (sent, nothing pending, already active) answers the same.
+                await request_new_invitation(signin.config, email)
+            else:
+                identified = await signin.gateway.identify(email)
+                link = await signin.gateway.resend_invitation(identified.state)
         except _PROVIDER_ERRORS as e:
             return failed(response, settings, signin, None, e, "activation_request_invitation")
     audit("activation_invitation_requested", email_fp=email_fingerprint(email))

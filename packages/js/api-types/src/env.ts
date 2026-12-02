@@ -21,4 +21,16 @@ export const WEB_ENV = {
     const value = getEnv("VITE_AUTH_PROVIDER", "mock");
     return value === "okta" || value === "bff" ? "bff" : "mock";
   },
+  // Customer sign-in transport: "gateway" (BFF sign-in routes) or "okta_js"
+  // (okta-auth-js in the browser). Anything else falls back to "gateway".
+  get signinTransport(): "gateway" | "okta_js" {
+    return getEnv("VITE_SIGNIN_TRANSPORT", "gateway") === "okta_js" ? "okta_js" : "gateway";
+  },
+  // Public Okta values for the okta_js transport (never a secret).
+  get oktaIssuer() {
+    return getEnv("VITE_OKTA_ISSUER", "");
+  },
+  get oktaClientId() {
+    return getEnv("VITE_OKTA_CLIENT_ID", "");
+  },
 };

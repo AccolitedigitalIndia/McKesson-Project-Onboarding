@@ -861,6 +861,37 @@ class RecoveryTokenRequest(BaseModel):
     token: str = Field(min_length=8, max_length=512, repr=False)
 
 
+class OktaStartRequest(BaseModel):
+    """okta_js transport: the email the browser is about to sign in with."""
+
+    model_config = _CAMEL
+
+    email: EmailStr = Field(max_length=254)
+
+
+class OktaStartResponse(BaseModel):
+    """`staff`: go to redirect_to. `idx`: drive Okta in the browser, echo `state` to complete.
+
+    `not_found`: no active account has this email (explicit enumeration mode only).
+    """
+
+    model_config = _CAMEL
+
+    step: Literal["staff", "idx", "not_found"]
+    redirect_to: str | None = None
+    state: str | None = None
+
+
+class OktaCompleteRequest(BaseModel):
+    """okta_js transport: the interaction code and PKCE verifier from the browser."""
+
+    model_config = _CAMEL
+
+    state: str = Field(min_length=1, max_length=256)
+    interaction_code: str = Field(min_length=1, max_length=2048, repr=False)
+    code_verifier: str = Field(min_length=43, max_length=128, repr=False)
+
+
 class SigninStepResponse(BaseModel):
     """Every /auth/signin/* call answers with the next step.
 

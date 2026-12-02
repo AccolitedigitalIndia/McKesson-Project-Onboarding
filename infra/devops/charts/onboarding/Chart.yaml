@@ -1,0 +1,7 @@
+apiVersion: v2
+name: onboarding
+description: McKesson customer onboarding platform (bff-customer API and web-customer SPA)
+type: application
+version: 0.1.0
+# appVersion is informational; the deployed image tag comes from global.imageTag (set by the pipeline).
+appVersion: "0.0.0"

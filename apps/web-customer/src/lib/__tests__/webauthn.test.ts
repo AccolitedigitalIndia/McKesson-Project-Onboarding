@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createPasskey, getPasskey, PasskeyError } from "./webauthn";
+import { createPasskey, getPasskey, PasskeyError } from "../webauthn";
 
 const b64url = (s: string) => btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 const buf = (s: string) => new TextEncoder().encode(s).buffer;

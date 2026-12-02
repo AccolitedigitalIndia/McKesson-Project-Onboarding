@@ -5,7 +5,11 @@ import { useRequireStep } from "../../hooks/signin/useRequireStep";
 import { useCancelSignin } from "../../hooks/signin/useSignin";
 import { useStepAction } from "../../hooks/signin/useStepAction";
 import { getPasskey, PasskeyError } from "../../lib/webauthn";
-import { postPasskeyOptions, postPasskeySignin, postSwitchMethod } from "../../services/signinApi";
+import {
+  postPasskeyOptions,
+  postPasskeySignin,
+  postSwitchMethod,
+} from "../../services/signinTransport";
 import { Route as rootRoute } from "../__root";
 import { Alert, Button, Heading, Intro, ProgressRing, TextButton } from "@lasso/ui";
 import { SignInLayout } from "../../components/signin/SignInLayout";

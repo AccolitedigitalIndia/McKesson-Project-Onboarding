@@ -11,6 +11,7 @@ from app.deps import get_actor_uid, get_repository
 from app.errors import ApiError, map_integrity_error
 from app.repository import LastTenantError, UserRepository
 from app.schemas import (
+    InvitationBounceCreate,
     OktaDetailsUpdate,
     TenantLinkCreate,
     UserCreate,
@@ -36,6 +37,22 @@ async def create_user(body: UserCreate, repo: Repo, actor: Actor, response: Resp
     except IntegrityError as exc:
         raise map_integrity_error(exc) from exc
     response.headers["Location"] = f"/users/{user.uid}"
+    return user
+
+
+@router.post("/invitation-bounces", response_model=UserOut)
+async def record_invitation_bounce(
+    body: InvitationBounceCreate, repo: Repo, actor: Actor
+) -> object:
+    """Mark the invitation of the external user still `invited` at this email as bounced.
+
+    404 `no_invitation` when no such user exists: the caller logs it and moves on.
+    """
+    user = await repo.mark_invitation_bounced(
+        str(body.email), body.okta_event_id, body.occurred_at, actor
+    )
+    if user is None:
+        raise ApiError(404, "no_invitation", "No pending invitation for that email")
     return user
 
 
@@ -93,6 +110,14 @@ async def update_okta_details(
     if user is None:
         raise ApiError(404, "not_found", "No external user with that uid")
     return user
+
+
+@router.delete("/{uid}/invitation-bounce", status_code=204)
+async def clear_invitation_bounce(uid: uuid.UUID, repo: Repo, actor: Actor) -> Response:
+    """Forget the recorded bounce (the invitation-service sent a new invitation email)."""
+    if await repo.clear_invitation_bounce(uid, actor) is None:
+        raise ApiError(404, "not_found", "No external user with that uid")
+    return Response(status_code=204)
 
 
 @router.delete("/{uid}", status_code=204)
