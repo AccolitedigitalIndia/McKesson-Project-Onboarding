@@ -178,6 +178,43 @@ describe("okta_js password recovery transport", () => {
     expect((await idxRecoveryCode("123456")).step).toBe("set_new_password");
   });
 
+  // Live run (2026-12-03): the sixth wrong code in a reset gets HTTP 429, key oie.tooManyRequests.
+  // The screens show "Too many attempts" for an ApiError 429, so both ways auth-js can surface
+  // it (an answer carrying the key, or a thrown error with the status) become that.
+  it("okta_too_many_requests_in_an_answer_becomes_an_api_429", async () => {
+    client.idx.proceed.mockResolvedValueOnce({
+      status: "PENDING",
+      neededToProceed: [{ name: "challenge-authenticator" }],
+      messages: [{ class: "ERROR", i18n: { key: "oie.tooManyRequests" } }],
+      actions: {},
+    } as unknown as IdxTransaction);
+
+    await expect(idxRecoveryCode("123456")).rejects.toMatchObject({
+      name: "ApiError",
+      status: 429,
+    });
+  });
+
+  it.each([{ status: 429 }, { xhr: { status: 429 } }, { resp: { status: 429 } }])(
+    "a_thrown_auth_js_429_%o_becomes_an_api_429",
+    async (shape) => {
+      client.idx.proceed.mockRejectedValueOnce(
+        Object.assign(new Error("Too many requests"), shape),
+      );
+
+      await expect(idxRecoveryCode("123456")).rejects.toMatchObject({
+        name: "ApiError",
+        status: 429,
+      });
+    },
+  );
+
+  it("a_thrown_error_without_429_still_resolves_to_failed", async () => {
+    client.idx.proceed.mockRejectedValueOnce(Object.assign(new Error("boom"), { status: 500 }));
+
+    await expect(idxRecoveryCode("123456")).resolves.toEqual({ step: "failed" });
+  });
+
   it("an_expired_code_maps_to_reset_expired", async () => {
     client.idx.proceed.mockResolvedValueOnce({
       status: "TERMINAL",
