@@ -226,6 +226,14 @@ the mock gateway stands in. Requested Okta changes are in
 - A successful reset unlocks the account (3.5 "Reset your password" leads here).
 - Accounts that are not activated cannot reset (3.16 says so).
 
+With `SIGNIN_TRANSPORT=okta_js` the browser runs Okta's recovery itself: Okta emails a
+**code** (not a link), the customer enters it on 3.7, then sets the password on 3.8. The reset
+does not sign the user in, so MFA (Password + emailed code) applies at the next sign-in. The
+BFF opens the attempt (`POST /auth/recovery/okta/start`) and closes it
+(`POST /auth/recovery/okta/finish`), which ends the user's sessions. What Okta actually sends
+and what status the account ends in is **not verified yet**: see
+[recovery-verification.md](recovery-verification.md).
+
 ### 7.4 Password policy
 
 The screens show, and the mock enforces, the rules from the wireframes: **at least 10
