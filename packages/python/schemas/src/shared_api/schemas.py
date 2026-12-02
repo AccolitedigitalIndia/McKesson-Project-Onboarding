@@ -702,6 +702,7 @@ class SigninError(StrEnum):
     RESEND_TOO_SOON = "resend_too_soon"
     PASSKEY_FAILED = "passkey_failed"  # the passkey could not be used or created
     PASSWORD_POLICY = "password_policy"  # see failed_rules
+    PASSWORD_REUSED = "password_reused"  # the new password is the current one
 
 
 class SigninIdentifyRequest(BaseModel):

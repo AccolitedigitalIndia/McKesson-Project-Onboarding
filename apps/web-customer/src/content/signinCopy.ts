@@ -335,6 +335,7 @@ export const CREATE_PASSWORD_SCREEN = {
   // Not in the wireframes (added):
   mismatch: "The passwords don't match.",
   policy: "Your password doesn't meet all the requirements below.",
+  reused: "Choose a password that is different from your current one.",
   met: "met",
   notMet: "not met",
 } as const;
