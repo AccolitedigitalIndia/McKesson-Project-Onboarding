@@ -26,7 +26,8 @@ MIGRATIONS = REPO_ROOT / "packages" / "python" / "db-migrations"
 
 def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
     if os.environ.get("REQUIRE_INTEGRATION") and not os.environ.get("TEST_DATABASE_URL"):
-        # CI sets REQUIRE_INTEGRATION: a missing database URL must fail the build, not skip.
+        # A job that provides a database sets REQUIRE_INTEGRATION (none does yet): a missing
+        # URL must fail the build, not skip.
         pytest.exit("REQUIRE_INTEGRATION is set but TEST_DATABASE_URL is not", returncode=2)
     skip = pytest.mark.skip(reason="TEST_DATABASE_URL is not set")
     for item in items:

@@ -210,6 +210,32 @@ async def test_role_removed_between_calls_is_refused_at_once(
         assert (await _call(client, *ADMIN_ROUTE)).status == 200
 
 
+async def test_a_failing_staff_access_read_is_a_503_not_a_500_and_not_an_allow(
+    db_app: FastAPI,
+    staff_backend: SessionCoreBackend,
+    okta: FakeOkta,
+    engine: AsyncEngine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`/api/access` reads the roles after the interceptor: that read fails closed like the rest."""
+    from app import deps
+
+    await load_matrix(engine)
+    await _user(email=EMAIL, role="portal.admin")
+    cookie = await sign_in_staff(staff_backend, okta, EMAIL)
+
+    async def broken(*_args: object, **_kwargs: object) -> object:
+        raise ConnectionError("the database went away")
+
+    monkeypatch.setattr(deps, "load_staff_access", broken)
+    async with client_for(db_app, cookie) as client:
+        with capture_logs() as logs:
+            response = await client.get("/api/access")
+    assert response.status_code == 503, response.text
+    assert [e for e in logs if e["event"] == "staff_access_lookup_failed"], logs
+    assert "permissions" not in response.text
+
+
 async def test_a_staff_member_who_lost_every_role_is_not_treated_as_having_permissions(
     db_app: FastAPI,
     staff_backend: SessionCoreBackend,

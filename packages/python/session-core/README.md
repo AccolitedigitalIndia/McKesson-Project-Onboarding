@@ -181,5 +181,5 @@ TEST_DATABASE_URL=postgresql://user:pass@localhost:5432/some_test_db poetry run 
 ```
 
 The database tests wipe `TEST_DATABASE_URL` (its name must contain `test`) and rebuild it with the
-migrations of `packages/python/db-migrations`. CI sets `REQUIRE_INTEGRATION=1`, so a missing URL fails
-the build instead of skipping them.
+migrations of `packages/python/db-migrations`. A CI job that provides a database should set `REQUIRE_INTEGRATION=1`, so a missing
+URL fails the build instead of skipping them (no such job exists yet).

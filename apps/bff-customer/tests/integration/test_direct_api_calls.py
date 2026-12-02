@@ -183,23 +183,63 @@ def test_a_valid_token_is_not_refused_at_the_door(rsa_key: rsa.RSAPrivateKey) ->
     assert status != 401  # 503 here: no customer directory in the test; the point is "not 401"
 
 
+# Every public route of the production API, spelled out. A route added anywhere else (even one that
+# was meant to be protected) changes this set and fails the test until someone reads it and edits
+# the list: a new public route is a decision, not an accident.
+EXPECTED_PUBLIC = {
+    ("GET", "/health"),
+    ("GET", "/legal/{slug}"),
+    ("GET", "/webhooks/okta/events"),  # Okta's one-time ownership check, secret-checked
+    ("POST", "/webhooks/okta/events"),  # the event hook, secret-checked
+    ("POST", "/auth/route"),
+    ("GET", "/auth/whoami"),  # 404 outside development
+    # auth-core's session routes: each reads the session cookie itself or starts one
+    ("GET", "/auth/login"),
+    ("GET", "/auth/callback"),
+    ("POST", "/auth/logout"),
+    ("GET", "/auth/session"),
+    ("POST", "/auth/session/extend"),
+    ("GET", "/auth/me"),
+    # the app's own sign-in, activation and recovery screens (before there is a session)
+    ("POST", "/auth/signin/identify"),
+    ("POST", "/auth/signin/method"),
+    ("POST", "/auth/signin/password"),
+    ("POST", "/auth/signin/passkey"),
+    ("POST", "/auth/signin/passkey/options"),
+    ("POST", "/auth/signin/code"),
+    ("POST", "/auth/signin/code/resend"),
+    ("POST", "/auth/signin/cancel"),
+    ("POST", "/auth/signin/resend-invitation"),
+    ("GET", "/auth/signin/state"),
+    ("POST", "/auth/activation/start"),
+    ("POST", "/auth/activation/continue"),
+    ("POST", "/auth/activation/method"),
+    ("POST", "/auth/activation/password"),
+    ("POST", "/auth/activation/passkey"),
+    ("POST", "/auth/activation/mfa"),
+    ("POST", "/auth/activation/mfa/resend"),
+    ("POST", "/auth/activation/back"),
+    ("POST", "/auth/activation/request-invitation"),
+    ("POST", "/auth/activation/resend-invitation"),
+    ("POST", "/auth/recovery/start"),
+    ("POST", "/auth/recovery/token"),
+    ("POST", "/auth/recovery/password"),
+    ("POST", "/auth/recovery/resend"),
+}
+
+
 def test_the_public_routes_are_exactly_the_expected_ones() -> None:
-    public = sorted(
-        route.path for route in app.routes if isinstance(route, APIRoute) and _is_public(route)
-    )
-    assert not any(
-        p.startswith(
-            (
-                "/customer",
-                "/onboarding",
-                "/documents",
-                "/brokers",
-                "/insights",
-                "/validation",
-                "/requirements",
-                "/intake",
-                "/me",
-            )
-        )
-        for p in public
-    ), public
+    public = {
+        (method, route.path)
+        for route in app.routes
+        if isinstance(route, APIRoute)
+        and _is_public(route)
+        # The local-development stand-ins (app.devtools) are mounted only in a development
+        # environment; the production app has none of them.
+        and not route.endpoint.__module__.startswith("app.devtools")
+        for method in route.methods
+    }
+    assert public == EXPECTED_PUBLIC, {
+        "unexpected": sorted(public - EXPECTED_PUBLIC),
+        "missing": sorted(EXPECTED_PUBLIC - public),
+    }

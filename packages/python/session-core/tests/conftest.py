@@ -24,7 +24,8 @@ from session_core.sessions import NewSession, SessionView, UserRef
 def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
     """Tests that need a database are marked ``integration``; they skip without one.
 
-    CI sets REQUIRE_INTEGRATION so a missing TEST_DATABASE_URL fails the build instead of skipping.
+    A job that provides a database should set REQUIRE_INTEGRATION, so a missing TEST_DATABASE_URL
+    fails the build instead of skipping. No such job exists yet: without one these tests skip.
     """
     has_database = bool(os.environ.get("TEST_DATABASE_URL"))
     if os.environ.get("REQUIRE_INTEGRATION") and not has_database:

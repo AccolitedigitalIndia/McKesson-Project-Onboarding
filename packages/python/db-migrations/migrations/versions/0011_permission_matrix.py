@@ -21,7 +21,8 @@ The readable source is the permission_matrix module of the models package; this 
 never import application code) and a test keeps the two identical.
 
 Downgrade removes what this adds: the mappings, the new permissions, and the new roles unless a
-person still holds one (a held role is kept, deactivate it instead).
+person still holds one. A held role's row is kept (deleting it would fail), but its permissions
+are removed with the mappings, so its holders lose that access until an administrator reassigns them.
 
 Revision ID: 0011
 Revises: 0010
@@ -160,7 +161,8 @@ def downgrade() -> None:
                 {"n": name, "c": code},
             )
     for name in _NEW_ROLES:
-        # A role somebody still holds is kept: removing it would fail, and would drop their access.
+        # A role somebody still holds keeps its row (deleting it would fail), but the loop above has
+        # already removed its permissions, so its holders lose that access.
         bind.execute(
             sa.text(
                 "DELETE FROM onboard.auth_group WHERE group_name = :n AND NOT EXISTS "

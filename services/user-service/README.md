@@ -113,8 +113,9 @@ TEST_DATABASE_URL=postgresql://user:pass@localhost:5432/some_test_db poetry run 
 ```
 
 Integration tests migrate the database to head and delete users between tests. The database name
-must contain `test` and differ from `DATABASE_URL`. CI sets `REQUIRE_INTEGRATION=1`, so a missing
-`TEST_DATABASE_URL` fails the build instead of skipping the tests.
+must contain `test` and differ from `DATABASE_URL`. A CI job that provides a database should set
+`REQUIRE_INTEGRATION=1`, so a missing `TEST_DATABASE_URL` fails the build instead of skipping the
+tests (no such job exists yet).
 
 This package has no `lint` or `typecheck` scripts: the pipeline runs `ruff` and `mypy` on it directly.
 

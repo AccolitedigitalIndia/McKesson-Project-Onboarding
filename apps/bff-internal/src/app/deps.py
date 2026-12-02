@@ -7,13 +7,14 @@ from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from typing import Annotated
 
-from app.authz_wiring import STAFF_ROW_STATE, StaffRow
+from app.authz_wiring import LOOKUP_TIMEOUT_SECONDS, STAFF_ROW_STATE, StaffRow
 from app.db.engine import get_sessionmaker, is_db_enabled
 from authz_core import Caller, get_caller
 from fastapi import Depends, HTTPException, Request
 from mckesson_db import INTERNAL_TENANT_UID
 from mckesson_db.access import load_staff_access
 from onboard_logging import get_logger
+from session_login.wiring import route_of, run_lookup
 from sqlalchemy.ext.asyncio import AsyncSession
 
 log = get_logger(__name__)
@@ -56,7 +57,18 @@ async def current_staff(
         # Never: the interceptor sets both. Fail closed rather than guess who this is.
         log.error("staff_context_missing")
         raise HTTPException(status_code=401, detail="Not authenticated")
-    access = await load_staff_access(db, caller.user_uid, INTERNAL_TENANT_UID)
+    user_uid = caller.user_uid
+    path, method = route_of(request)
+    # Like every permission read, bounded and fail-closed: a store failure is a 503, never a 500
+    # and never an allow.
+    access = await run_lookup(
+        lambda: load_staff_access(db, user_uid, INTERNAL_TENANT_UID),
+        timeout=LOOKUP_TIMEOUT_SECONDS,
+        error_event="staff_access_lookup_failed",
+        reason="staff_access_lookup_failed",
+        route=path,
+        method=method,
+    )
     return StaffContext(
         user_uid=caller.user_uid,
         email=row.email,
