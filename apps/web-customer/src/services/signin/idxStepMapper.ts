@@ -113,6 +113,9 @@ export const IDX_MESSAGE_KEYS = {
   // current password") and password.inHistory ("Password has been used too
   // recently", an older password within the policy's history).
   PASSWORD_REUSED: ["password.current", "password.inHistory"],
+  // Too many wrong codes. CONFIRMED live (2026-12-03): the sixth wrong code in one reset got
+  // HTTP 429 with this key. Okta's limit is about 5 tries, and it does not say so in its answers.
+  TOO_MANY_REQUESTS: ["oie.tooManyRequests"],
   // A rejected NEW passkey (enroll-authenticator for webauthn answered again
   // with an error) deliberately has no key list: the keys are not in the
   // auth-js SDK and no passkey has been enrolled live yet (Okta's RP ID is its
@@ -594,6 +597,13 @@ export function offeredAuthenticatorKeys(
 /** Okta's reply carries at least one error message. */
 export function hasIdxError(tx: IdxTransaction): boolean {
   return errorMessageKeys(tx.messages).length > 0;
+}
+
+/** Okta refused for too many attempts (live run, 2026-12-03: HTTP 429, oie.tooManyRequests). */
+export function isTooManyRequests(tx: IdxTransaction): boolean {
+  return errorMessageKeys(tx.messages).some((key) =>
+    includes(IDX_MESSAGE_KEYS.TOO_MANY_REQUESTS, key),
+  );
 }
 
 // Longest Okta text we show on a screen.

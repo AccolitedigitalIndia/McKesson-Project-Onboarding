@@ -22,6 +22,7 @@ import {
   type ProceedOptions,
 } from "@okta/okta-auth-js";
 import { getOktaAuthClient } from "../../lib/signin/oktaAuthClient";
+import { ApiError } from "../onboardingApi";
 import {
   postCancelSignin,
   postOktaActivationStart,
@@ -43,6 +44,7 @@ import {
   activationEmail,
   hasIdxError,
   isActivationTokenRejection,
+  isTooManyRequests,
   mapActivationTransaction,
   mapIdxTransaction,
   mapRecoveryTransaction,
@@ -74,13 +76,32 @@ const failed = (): SigninStepResponse => ({ step: "failed" });
 async function guarded(run: () => Promise<SigninStepResponse>): Promise<SigninStepResponse> {
   try {
     return await run();
-  } catch {
+  } catch (err) {
+    // Too many attempts is not a failure: the screens show "Too many attempts" for it
+    // (useStepAction and the login screens read an ApiError 429). Everything else: failed.
+    if (err instanceof ApiError && err.status === 429) throw err;
     return failed();
   }
 }
 
-function proceed(client: OktaAuth, options: ProceedOptions): Promise<IdxTransaction> {
-  return client.idx.proceed({ ...options, ...NO_TOKENS });
+// Okta limits wrong codes (live run, 2026-12-03: the sixth wrong code in one reset got HTTP 429,
+// key oie.tooManyRequests). auth-js has no 429 handling of its own, so it can reach us as a thrown
+// error carrying the status, or as an answer carrying the key: both become an ApiError 429.
+function thrownStatus(err: unknown): number | undefined {
+  const e = err as { status?: number; xhr?: { status?: number }; resp?: { status?: number } };
+  return e?.status ?? e?.xhr?.status ?? e?.resp?.status;
+}
+
+async function proceed(client: OktaAuth, options: ProceedOptions): Promise<IdxTransaction> {
+  let tx: IdxTransaction;
+  try {
+    tx = await client.idx.proceed({ ...options, ...NO_TOKENS });
+  } catch (err) {
+    if (thrownStatus(err) === 429) throw new ApiError(429);
+    throw err;
+  }
+  if (isTooManyRequests(tx)) throw new ApiError(429);
+  return tx;
 }
 
 // Turns an IDX transaction into the next screen: completes a finished attempt
