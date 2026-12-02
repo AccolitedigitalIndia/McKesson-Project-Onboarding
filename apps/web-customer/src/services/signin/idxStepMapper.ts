@@ -403,10 +403,9 @@ function passwordRejected(
   step: "create_password" | "set_new_password" = "create_password",
 ): SigninStepResponse {
   const errorKeys = errorMessageKeys(tx.messages);
-  if (
-    errorKeys.length > 0 &&
-    errorKeys.every((key) => includes(IDX_MESSAGE_KEYS.PASSWORD_REUSED, key))
-  ) {
+  // "Used too recently" is the message the user needs, so it wins over any
+  // other error Okta sends next to it.
+  if (errorKeys.some((key) => includes(IDX_MESSAGE_KEYS.PASSWORD_REUSED, key))) {
     return { step, error: "password_reused" };
   }
   const isRuleKey = (key: string) => Object.hasOwn(IDX_PASSWORD_RULE_KEYS, key);
