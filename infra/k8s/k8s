@@ -1,8 +1,0 @@
-#!/bin/sh
-# Wrapper for the local Kubernetes toolbox (macOS / Linux). Needs only Docker Desktop.
-# Works from any directory:
-#   ./infra/k8s/k8s up | status | redeploy bff-customer | db-backup | down | help
-# If "permission denied": run `chmod +x infra/k8s/k8s` once, or use `sh infra/k8s/k8s up`.
-tty=""
-[ -t 0 ] || tty="-T"   # piped/non-interactive input: don't allocate a TTY
-exec docker compose -f "$(dirname "$0")/compose.yaml" run --rm $tty k8s "$@"

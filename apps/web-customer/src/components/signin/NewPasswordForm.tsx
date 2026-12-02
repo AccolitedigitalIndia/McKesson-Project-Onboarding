@@ -3,7 +3,7 @@ import { useRef, useState } from "react";
 import { CREATE_PASSWORD_SCREEN, RATE_LIMITED } from "../../content/signinCopy";
 import { useStepAction } from "../../hooks/signin/useStepAction";
 import { meetsAllRules, PasswordRules } from "./PasswordRules";
-import { Alert, Button, PasswordField } from "@lasso/ui";
+import { Alert, Button, PasswordField } from "@onboard/ui";
 
 interface NewPasswordFormProps {
   labels: {

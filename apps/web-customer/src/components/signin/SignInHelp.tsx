@@ -1,4 +1,4 @@
-import { TextAnchor } from "@lasso/ui";
+import { TextAnchor } from "@onboard/ui";
 import { EMAIL_SCREEN } from "../../content/signinCopy";
 import { SIGNIN_LINKS } from "../../lib/signinLinks";
 

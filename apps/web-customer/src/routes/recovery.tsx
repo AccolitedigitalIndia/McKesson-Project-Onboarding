@@ -33,7 +33,7 @@ import {
   StatusMessage,
   TextButton,
   TextField,
-} from "@lasso/ui";
+} from "@onboard/ui";
 import { SignInLayout } from "../components/signin/SignInLayout";
 
 // Shared by 3.6 and 3.9: one email field that asks for a reset link.

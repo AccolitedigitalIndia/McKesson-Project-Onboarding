@@ -1,6 +1,6 @@
 // Author: Mehzabeen Malik
 //
-// The app's logo, back link and footer wired into @lasso/ui's LegalPage
+// The app's logo, back link and footer wired into @onboard/ui's LegalPage
 // template (Figma "UI - Sign In and Create Account", 2535:4230). Any legal
 // text the app shows itself (terms, privacy, consent) uses it:
 //
@@ -11,7 +11,7 @@
 //   </LegalPageLayout>
 
 import type { ReactNode } from "react";
-import { LegalPage, TextLink } from "@lasso/ui";
+import { LegalPage, TextLink } from "@onboard/ui";
 import { LEGAL } from "../../content/signinCopy";
 import { authProvider } from "../../lib/auth";
 import { SignInFooter } from "../signin/SignInLayout";
