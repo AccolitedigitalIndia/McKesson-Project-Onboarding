@@ -243,7 +243,7 @@ def seed_if_enabled() -> None:
     the flag via `monkeypatch.setattr` between `create_app()` and
     `with TestClient(app)` is honored on the resulting lifespan.
 
-    Refuses to seed outside the local/dev environment as defense in
+    Refuses to seed outside the local environment as defense in
     depth — even if a deploy lands with `ENABLED` left at its True
     default, fake state-machine data won't reach a non-dev environment.
     Mirrors `_require_safe_prod_config`'s posture in `app.main`.

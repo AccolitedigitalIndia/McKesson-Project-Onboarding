@@ -217,21 +217,34 @@ def test_demo_mode_alone_does_not_activate_mock_mode(monkeypatch: pytest.MonkeyP
     # Regression: DEMO_MODE used to be OR'd with MOCK_AUTH, so a deployed
     # stack that shipped demoMode=true in Pulumi config silently enabled
     # /auth/mock-token even after Supabase was active. Keep the gates split.
-    monkeypatch.setenv("ENVIRONMENT", "development")
+    monkeypatch.setenv("ENVIRONMENT", "local")
     monkeypatch.delenv("MOCK_AUTH", raising=False)
     monkeypatch.setenv("DEMO_MODE", "true")
     assert auth.is_mock_mode() is False
 
 
-def test_mock_auth_activates_mock_mode_in_dev(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("ENVIRONMENT", "development")
+@pytest.mark.parametrize("environment", ["dev", "development", "staging", "production"])
+def test_mock_auth_and_demo_mode_stay_off_in_a_deployed_environment(
+    monkeypatch: pytest.MonkeyPatch, environment: str
+) -> None:
+    # `dev` is a deployed environment: the flags cannot switch the mock path on there.
+    monkeypatch.setenv("ENVIRONMENT", environment)
+    monkeypatch.setenv("MOCK_AUTH", "true")
+    monkeypatch.setenv("DEMO_MODE", "true")
+    assert auth.is_mock_mode() is False
+    assert auth.is_demo_mode() is False
+    assert auth.is_development_env() is False
+
+
+def test_mock_auth_activates_mock_mode_in_local(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ENVIRONMENT", "local")
     monkeypatch.setenv("MOCK_AUTH", "true")
     monkeypatch.delenv("DEMO_MODE", raising=False)
     assert auth.is_mock_mode() is True
 
 
 def test_is_demo_mode_controlled_by_demo_mode_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("ENVIRONMENT", "development")
+    monkeypatch.setenv("ENVIRONMENT", "local")
     monkeypatch.setenv("DEMO_MODE", "true")
     monkeypatch.delenv("MOCK_AUTH", raising=False)
     assert auth.is_demo_mode() is True
@@ -287,7 +300,7 @@ def test_whoami_returns_200_in_dev_with_valid_token(
 ) -> None:
     # Override the autouse prod fixture so the dev-gate passes; auth then
     # resolves normally against the JWKS mock.
-    monkeypatch.setenv("ENVIRONMENT", "development")
+    monkeypatch.setenv("ENVIRONMENT", "local")
     from app.main import app
     from fastapi.testclient import TestClient
 

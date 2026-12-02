@@ -116,10 +116,12 @@ These are not solved by this change.
 - **(i) A staff member who loses every role mid-session** resolves as an external caller until their
   session ends. They are refused on every permission route and can still reach `@authenticated`
   routes. It fails closed, and the session ends on its own timeouts or on sign-out.
-- **(j) `MOCK_AUTH` is gated only by `ENVIRONMENT` in `local|development|dev`**, and it now maps a
-  claimed email to a real row with its real permissions (the JWT signature is not verified in that mode,
-  a design that predates this change, ADR-0003). Never enable it on a deployed `dev`. Requiring
-  `ENVIRONMENT=local` for it is worth considering later.
+- **(j) `MOCK_AUTH`, `DEMO_MODE`, the mock sign-in and `/docs` work only with `ENVIRONMENT=local`.**
+  `dev` is a deployed environment, so it gets none of them and the app refuses to boot with the flags
+  on. This matters because mock mode maps a claimed email to a real row with its real permissions while
+  the JWT signature is not verified (a design that predates this change, ADR-0003): it must never be
+  reachable on a deployed environment. Making mock tokens signed, or removing the mock path from
+  production code altogether, is still worth doing later.
 - **(k) How to run the `bff-customer` database tests.** They need a freshly rebuilt schema each run:
   one module (`test_customer_repo_postgres.py`) ends with `metadata.drop_all` while `alembic_version`
   stays at head, so the next run on the same database finds the migration done and misses the

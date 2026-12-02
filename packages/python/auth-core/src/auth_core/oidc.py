@@ -60,10 +60,15 @@ class AuthContext:
 
 
 def is_development_env() -> bool:
+    """True only on a developer's machine (``ENVIRONMENT=local``).
+
+    Mock sign-in, the mock token route, demo mode and /docs hang off this. ``dev`` and
+    ``development`` are deployed environments, so they get none of it.
+    """
     # SECURITY: default to "production" so a missing ENVIRONMENT var cannot
     # silently activate dev-only behavior. Devs must set ENVIRONMENT explicitly.
     environment = os.getenv("ENVIRONMENT", "production").strip().lower()
-    return environment in ("local", "development", "dev")
+    return environment == "local"
 
 
 def verify_oidc_token(

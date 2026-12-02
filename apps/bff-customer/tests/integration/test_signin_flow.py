@@ -470,7 +470,7 @@ def test_mock_gateway_refuses_to_start_outside_dev(monkeypatch: pytest.MonkeyPat
     monkeypatch.setenv("ENVIRONMENT", "production")
     monkeypatch.setenv("MOCK_SIGNIN_PASSWORD", PASSWORD)
     monkeypatch.setenv("MOCK_SIGNIN_CODE", CODE)
-    with pytest.raises(ConfigError, match="local/development"):
+    with pytest.raises(ConfigError, match="only allowed in local"):
         MockGateway.from_env()
 
 

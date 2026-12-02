@@ -8,7 +8,7 @@ request, so a flip applied while the UI is polling /status takes effect
 on the next poll without re-issuing the original submit.
 
 Gating: every handler short-circuits to 404 when DEMO_MODE is off (or
-ENVIRONMENT is not local/dev/development — see app.auth.is_demo_mode).
+ENVIRONMENT is not local — see app.auth.is_demo_mode).
 404 (not 403) so the route is invisible to a probing user in prod.
 /openapi.json + /docs are already gated to dev in main.py, so this
 endpoint never appears in production schema either.

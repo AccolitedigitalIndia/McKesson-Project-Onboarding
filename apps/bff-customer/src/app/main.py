@@ -70,7 +70,7 @@ def _require_safe_prod_config() -> None:
     mock_auth = os.getenv("MOCK_AUTH", "false").lower() == "true"
     if (demo_mode or mock_auth) and not is_development_env():
         raise RuntimeError(
-            "DEMO_MODE/MOCK_AUTH must not be enabled outside ENVIRONMENT=local|development|dev. "
+            "DEMO_MODE/MOCK_AUTH must not be enabled outside ENVIRONMENT=local. "
             "These flags bypass JWT signature verification and are dev-only."
         )
 

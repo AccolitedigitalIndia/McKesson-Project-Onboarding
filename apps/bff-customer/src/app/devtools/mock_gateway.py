@@ -3,7 +3,7 @@
 Behaves like the Okta policy we are asking for (password first, then an email
 code; passkeys as an alternative) so the screens and the order rules can be
 built and tested before the Interaction Code grant is enabled. Refused outside
-local/development.
+local.
 
 No email is sent: the "sent" code is MOCK_SIGNIN_CODE, and links that an email
 would carry (invitation, password reset) come back as a DevLink for the screen
@@ -105,7 +105,7 @@ def mock_customer_code(email: str) -> str | None:
     """LOCAL DEV ONLY: the fixture customer a mock identity belongs to.
 
     Lets /me link a mock-signed-in customer without a database. Returns None
-    unless SIGNIN_GATEWAY=mock in local/development.
+    unless SIGNIN_GATEWAY=mock in local.
     """
     if not mock_links_enabled():
         return None
@@ -164,7 +164,7 @@ class MockGateway:
     @classmethod
     def from_env(cls) -> MockGateway:
         if not is_development_env():
-            raise ConfigError("The mock sign-in gateway is only allowed in local/development")
+            raise ConfigError("The mock sign-in gateway is only allowed in local")
         from auth_core.session_login.settings import is_local_origin
 
         origin = os.getenv("WEB_ORIGIN", "http://localhost:5173")

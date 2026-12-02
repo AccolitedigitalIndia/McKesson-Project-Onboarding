@@ -129,10 +129,11 @@ def test_small_clock_skew_is_tolerated_but_a_large_one_is_not(
 
 
 def test_is_development_env_trims_and_ignores_case(monkeypatch: pytest.MonkeyPatch) -> None:
-    for value in (" dev", "DEV ", "Local", " development "):
+    for value in ("local", " LOCAL ", "Local"):
         monkeypatch.setenv("ENVIRONMENT", value)
         assert is_development_env(), value
-    for value in ("production", "staging", "dev-prod", ""):
+    # `dev` and `development` are deployed environments, not a developer's machine.
+    for value in (" dev", "DEV ", " development ", "production", "staging", "dev-prod", ""):
         monkeypatch.setenv("ENVIRONMENT", value)
         assert not is_development_env(), value
     monkeypatch.delenv("ENVIRONMENT")

@@ -4,7 +4,7 @@ With SIGNIN_GATEWAY=mock, GET /auth/login?login_hint=<email> signs in a test
 staff identity from mock_staff.json (plus an optional, git-ignored
 mock_staff.local.json) as if McKesson's identity provider had authenticated
 them, then lands on the staff app. Unknown emails get the 1.10 failure screen.
-No Okta or identity-provider call is made. Refused outside local/development
+No Okta or identity-provider call is made. Refused outside local
 (load_mock_settings already refuses to start there).
 
 The mock identity proves WHO signed in only. What they may do is read from the database on every

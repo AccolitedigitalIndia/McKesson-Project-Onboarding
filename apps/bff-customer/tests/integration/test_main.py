@@ -58,14 +58,27 @@ def test_boot_guard_passes_in_production_when_flags_are_false(
     _require_safe_prod_config()  # should not raise
 
 
-def test_boot_guard_passes_in_development_even_with_flags_on(
+def test_boot_guard_passes_in_local_even_with_flags_on(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # DEMO_MODE / MOCK_AUTH are fine in dev — that's what they're for.
-    monkeypatch.setenv("ENVIRONMENT", "development")
+    # DEMO_MODE / MOCK_AUTH are fine on a developer's machine — that's what they're for.
+    monkeypatch.setenv("ENVIRONMENT", "local")
     monkeypatch.setenv("DEMO_MODE", "true")
     monkeypatch.setenv("MOCK_AUTH", "true")
     _require_safe_prod_config()  # should not raise
+
+
+@pytest.mark.parametrize("environment", ["dev", "development"])
+@pytest.mark.parametrize("flag", ["DEMO_MODE", "MOCK_AUTH"])
+def test_boot_guard_refuses_the_flags_in_a_deployed_dev(
+    monkeypatch: pytest.MonkeyPatch, environment: str, flag: str
+) -> None:
+    monkeypatch.setenv("ENVIRONMENT", environment)
+    monkeypatch.delenv("DEMO_MODE", raising=False)
+    monkeypatch.delenv("MOCK_AUTH", raising=False)
+    monkeypatch.setenv(flag, "true")
+    with pytest.raises(RuntimeError, match="outside ENVIRONMENT=local"):
+        _require_safe_prod_config()
 
 
 def test_boot_guard_raises_in_staging_with_demo_mode(
@@ -160,6 +173,11 @@ def test_in_memory_sessions_are_refused_in_deployed_dev(
 ) -> None:
     # "dev" is a deployed environment: sessions stay in the database there.
     monkeypatch.setenv("ENVIRONMENT", environment)
+    monkeypatch.setenv("DATABASE_URL", "postgresql://user:pass@localhost:5432/db")
+    monkeypatch.delenv(
+        "MOCK_AUTH", raising=False
+    )  # the suite turns it on; a deployed env has it off
+    monkeypatch.delenv("DEMO_MODE", raising=False)
     monkeypatch.setenv("SESSION_BACKEND", "memory")
     with pytest.raises(RuntimeError, match="only allowed with ENVIRONMENT=local"):
         create_app()
@@ -211,7 +229,7 @@ async def _drain_lifespan() -> list[dict[str, object]]:
 async def test_startup_warns_when_demo_mode_enabled(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setenv("ENVIRONMENT", "development")
+    monkeypatch.setenv("ENVIRONMENT", "local")
     monkeypatch.setenv("DEMO_MODE", "true")
     monkeypatch.delenv("MOCK_AUTH", raising=False)
     captured = await _drain_lifespan()
@@ -223,7 +241,7 @@ async def test_startup_warns_when_demo_mode_enabled(
 async def test_startup_warns_when_mock_auth_enabled(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setenv("ENVIRONMENT", "development")
+    monkeypatch.setenv("ENVIRONMENT", "local")
     monkeypatch.setenv("MOCK_AUTH", "true")
     monkeypatch.delenv("DEMO_MODE", raising=False)
     captured = await _drain_lifespan()
@@ -251,7 +269,7 @@ async def test_startup_never_says_permissions_are_not_enforced(
 ) -> None:
     # The permission check is always on (MPL-351): even the in-memory login in mock mode reads
     # the permissions from the database, so there is no gap left to warn about.
-    monkeypatch.setenv("ENVIRONMENT", "development")
+    monkeypatch.setenv("ENVIRONMENT", "local")
     monkeypatch.setenv("MOCK_AUTH", "true")
     monkeypatch.setenv("SESSION_BACKEND", "memory")
     captured = await _drain_lifespan()

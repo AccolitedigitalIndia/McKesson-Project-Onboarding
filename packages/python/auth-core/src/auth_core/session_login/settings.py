@@ -48,7 +48,7 @@ class Settings:
     # ("Require DPoP header in token requests"); off keeps plain bearer tokens.
     dpop_enabled: bool = False
     # "okta": real Okta org. "mock": local-dev identity gateway with no Okta
-    # calls at all (SIGNIN_GATEWAY=mock; refused outside local/development).
+    # calls at all (SIGNIN_GATEWAY=mock; refused outside local).
     gateway: str = "okta"
     # Where a failed login lands (the sign-in failure screen), absolute URL.
     # Empty means <web_origin>/login/error. A `ref` support reference is added.
@@ -122,7 +122,7 @@ def is_local_origin(origin: str) -> bool:
 def absolute_url(name: str, value: str) -> str:
     """Validate a redirect target from config: absolute http(s), no fragment.
 
-    Outside local/development it must be https.
+    Outside local it must be https.
     """
     parsed = urlparse(value)
     if parsed.scheme not in ("http", "https") or not parsed.netloc:
@@ -130,20 +130,18 @@ def absolute_url(name: str, value: str) -> str:
     if parsed.fragment:
         raise ConfigError(f"{name} must not contain a #fragment")
     if not is_development_env() and parsed.scheme != "https":
-        raise ConfigError(f"{name} must use https outside local/development")
+        raise ConfigError(f"{name} must use https outside local")
     return value
 
 
 def load_mock_settings(default_cookie_name: str = "session") -> Settings:
     """Session settings for the mock gateway: cookies and timeouts, no Okta.
 
-    Only allowed in local/development, like MOCK_AUTH. The Okta fields stay
+    Only allowed in local, like MOCK_AUTH. The Okta fields stay
     empty, so nothing can accidentally call a real tenant.
     """
     if not is_development_env():
-        raise ConfigError(
-            "SIGNIN_GATEWAY=mock is only allowed in ENVIRONMENT=local|development|dev"
-        )
+        raise ConfigError("SIGNIN_GATEWAY=mock is only allowed in ENVIRONMENT=local")
     web_origin = os.getenv("WEB_ORIGIN", "").rstrip("/")
     if not web_origin:
         raise ConfigError("WEB_ORIGIN is required when SIGNIN_GATEWAY=mock")
@@ -188,7 +186,7 @@ def load_settings(default_cookie_name: str = "session") -> Settings:
     dev = is_development_env()
     cookie_secure = os.getenv("COOKIE_SECURE", "false" if dev else "true").lower() == "true"
     if not dev and not cookie_secure:
-        raise ConfigError("COOKIE_SECURE must be true outside local/development")
+        raise ConfigError("COOKIE_SECURE must be true outside local")
 
     return Settings(
         issuer=issuer,
@@ -238,7 +236,7 @@ def _legacy_endpoints(issuer: str) -> dict[str, Any]:
 async def resolve_endpoints(client: httpx.AsyncClient, settings: Settings) -> Settings:
     """Fill any endpoint not set by env from Okta's discovery document.
 
-    Env overrides always win. If discovery fails: in local/dev fall back to the
+    Env overrides always win. If discovery fails: in local fall back to the
     <issuer>/v1/... layout with a warning; anywhere else refuse to start, since
     guessing endpoints in a real environment hides a misconfiguration.
     """

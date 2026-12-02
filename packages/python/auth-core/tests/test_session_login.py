@@ -203,14 +203,25 @@ def test_mock_settings_skip_okta_discovery(monkeypatch: pytest.MonkeyPatch) -> N
 # --- Phase 2 review follow-ups ------------------------------------------------
 
 
-def test_mock_gateway_refuses_a_non_localhost_origin_even_in_dev(
+def test_mock_gateway_refuses_a_non_localhost_origin_even_in_local(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # A shared deploy with ENVIRONMENT=dev must not serve the mock sign-in.
-    monkeypatch.setenv("ENVIRONMENT", "dev")
+    # A shared deploy that somehow runs with ENVIRONMENT=local must not serve the mock sign-in.
+    monkeypatch.setenv("ENVIRONMENT", "local")
     monkeypatch.setenv("SIGNIN_GATEWAY", "mock")
     monkeypatch.setenv("WEB_ORIGIN", "https://onboard-dev.example.com")
     with pytest.raises(ConfigError, match="localhost"):
+        load_settings()
+
+
+@pytest.mark.parametrize("environment", ["dev", "development"])
+def test_mock_gateway_is_refused_in_a_deployed_dev(
+    monkeypatch: pytest.MonkeyPatch, environment: str
+) -> None:
+    monkeypatch.setenv("ENVIRONMENT", environment)
+    monkeypatch.setenv("SIGNIN_GATEWAY", "mock")
+    monkeypatch.setenv("WEB_ORIGIN", "http://localhost:5173")
+    with pytest.raises(ConfigError, match="only allowed in ENVIRONMENT=local"):
         load_settings()
 
 

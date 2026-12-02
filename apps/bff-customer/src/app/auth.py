@@ -132,7 +132,7 @@ bearer_scheme = HTTPBearer(
     bearerFormat="JWT",
     auto_error=False,
     description=(
-        "Bearer JWT. When mock auth is enabled (ENVIRONMENT=local|development|dev "
+        "Bearer JWT. When mock auth is enabled (ENVIRONMENT=local "
         "AND MOCK_AUTH=true), mint one via POST /auth/mock-token. Otherwise pass an "
         "IdP-issued OIDC token that the server validates against OIDC_JWKS_URL."
     ),

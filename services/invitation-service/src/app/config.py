@@ -15,7 +15,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from app.keyvault import load_okta_secrets
 
-_OPEN_ENVIRONMENTS = frozenset({"local", "development", "dev"})
+_OPEN_ENVIRONMENTS = frozenset({"local"})
 # The only environment where a request without an API key configured is let through (a laptop).
 # "dev" / "development" may be a deployed environment, so there the missing key refuses every call.
 KEYLESS_ENVIRONMENTS = frozenset({"local"})
@@ -68,7 +68,7 @@ class Settings(BaseSettings):
     okta_archive_blob_tier: Literal["Hot", "Cool", "Cold"] = "Cold"
     okta_archive_queue_size: int = Field(default=1000, gt=0)
     # DEMO ONLY: print a redacted copy of Okta's create-user response to the terminal (see
-    # app/demo_print.py). Ignored unless ENVIRONMENT is local/development/dev.
+    # app/demo_print.py). Ignored unless ENVIRONMENT is local.
     demo_print_okta_response: bool = False
 
     # Shared secret the calling BFF sends as `X-API-Key`. Optional only when ENVIRONMENT is

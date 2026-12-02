@@ -23,7 +23,7 @@ def _mock_auth_env(monkeypatch: pytest.MonkeyPatch, mock_jwt_secret: str) -> Non
     # the handler body. If auth.py ever switches to reading those at
     # module scope, this fixture will need to move to conftest.py (or be
     # replaced with os.environ[...] set before the app.main import).
-    monkeypatch.setenv("ENVIRONMENT", "development")
+    monkeypatch.setenv("ENVIRONMENT", "local")
     monkeypatch.setenv("MOCK_AUTH", "true")
     monkeypatch.setenv("JWT_SECRET", mock_jwt_secret)
 
