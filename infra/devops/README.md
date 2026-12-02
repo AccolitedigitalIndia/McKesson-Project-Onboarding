@@ -14,7 +14,8 @@ infra/devops/
                          (see below)
   jobs/                  one-off Jobs run with kubectl: db-migrate, seed-customers, link-user, psql-check
                          (image tag __TAG__ and email __EMAIL__ filled in at apply time; see each file)
-  docs/                  pipeline template reference
+  docs/                  pipeline template reference; tls-certificate-dev.md (issue and renew the dev
+                         HTTPS certificate for mck.dev-bounteous.com)
 ```
 
 ## What the chart does
