@@ -38,6 +38,7 @@ export const SigninErrorEnum = z.enum([
   "resend_too_soon",
   "passkey_failed",
   "password_policy",
+  "password_reused",
 ]);
 export type SigninError = z.infer<typeof SigninErrorEnum>;
 

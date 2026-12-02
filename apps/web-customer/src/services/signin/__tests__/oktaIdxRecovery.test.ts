@@ -201,6 +201,21 @@ describe("okta_js password recovery transport", () => {
     expect(result).toMatchObject({ step: "set_new_password", error: "password_policy" });
   });
 
+  it("reusing_the_current_password_stays_on_set_new_password_with_password_reused", async () => {
+    // Live capture (2026-12-03): HTTP 401 on /idp/idx/challenge/answer, key
+    // password.current, "Password cannot be your current password".
+    client.idx.proceed.mockResolvedValueOnce(
+      resetTx({
+        messages: [{ class: "ERROR", i18n: { key: IDX_MESSAGE_KEYS.PASSWORD_REUSED[0] } }],
+      }),
+    );
+
+    const result = await idxRecoveryPassword("Str0ng!Passw0rd");
+
+    expect(result).toEqual({ step: "set_new_password", error: "password_reused" });
+    expect(calls("/auth/recovery/okta/finish")).toHaveLength(0);
+  });
+
   it("a_successful_reset_closes_at_the_bff_and_never_redeems_the_interaction_code", async () => {
     client.idx.proceed.mockResolvedValueOnce(successTx());
     fetchMock.mockResolvedValueOnce(json({ step: "password_updated" }));
