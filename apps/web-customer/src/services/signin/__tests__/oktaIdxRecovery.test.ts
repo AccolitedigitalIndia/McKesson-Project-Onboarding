@@ -216,6 +216,29 @@ describe("okta_js password recovery transport", () => {
     },
   );
 
+  it("an_unknown_password_rejection_shows_oktas_text_on_set_new_password", async () => {
+    client.idx.proceed.mockResolvedValueOnce(
+      resetTx({
+        messages: [
+          {
+            class: "ERROR",
+            message: "Password cannot contain your username",
+            i18n: { key: "password.username" },
+          },
+        ],
+      }),
+    );
+
+    const result = await idxRecoveryPassword("Str0ng!Passw0rd");
+
+    expect(result).toEqual({
+      step: "set_new_password",
+      error: "password_rejected",
+      errorMessage: "Password cannot contain your username",
+    });
+    expect(calls("/auth/recovery/okta/finish")).toHaveLength(0);
+  });
+
   it("a_successful_reset_closes_at_the_bff_and_never_redeems_the_interaction_code", async () => {
     client.idx.proceed.mockResolvedValueOnce(successTx());
     fetchMock.mockResolvedValueOnce(json({ step: "password_updated" }));

@@ -52,6 +52,11 @@ export function NewPasswordForm({ labels, submit, showLabel, hideLabel }: NewPas
       fieldRef.current?.focus();
       return;
     }
+    if (r.error === "password_rejected") {
+      setError(r.errorMessage || CREATE_PASSWORD_SCREEN.rejected);
+      fieldRef.current?.focus();
+      return;
+    }
     // Do not keep the new password in memory once it is set.
     setPassword("");
     setConfirm("");

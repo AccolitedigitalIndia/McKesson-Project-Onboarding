@@ -1613,11 +1613,15 @@ describe("oktaIdxTransport activation password, passkey, code", () => {
       failedRules: [],
     });
 
-    // An error we do not know: failed.
+    // An error we do not know: Okta's own text on the same screen.
     client.idx.proceed
       .mockResolvedValueOnce(enrollPasswordTx())
       .mockResolvedValueOnce(passwordRejectedTx(["x.unknown"]));
-    await expect(idxActivationPassword(NEW_PASSWORD)).resolves.toEqual({ step: "failed" });
+    await expect(idxActivationPassword(NEW_PASSWORD)).resolves.toEqual({
+      step: "create_password",
+      error: "password_rejected",
+      errorMessage: "x",
+    });
   });
 
   it("correct_email_code_completes_and_returns_account_ready", async () => {

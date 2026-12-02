@@ -703,6 +703,7 @@ class SigninError(StrEnum):
     PASSKEY_FAILED = "passkey_failed"  # the passkey could not be used or created
     PASSWORD_POLICY = "password_policy"  # see failed_rules
     PASSWORD_REUSED = "password_reused"  # the new password is the current one
+    PASSWORD_REJECTED = "password_rejected"  # a rejection with no copy of ours; see error_message
 
 
 class SigninIdentifyRequest(BaseModel):
@@ -840,6 +841,8 @@ class SigninStepResponse(BaseModel):
     customer_name: str | None = None
     # Password policy rules that failed (2.8, 3.8).
     failed_rules: list[str] | None = None
+    # With password_rejected: the identity provider's own text for the rejection.
+    error_message: str | None = Field(default=None, max_length=200)
 
 
 class ErrorDetail(BaseModel):
