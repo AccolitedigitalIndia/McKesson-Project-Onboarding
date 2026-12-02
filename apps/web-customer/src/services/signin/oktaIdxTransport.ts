@@ -814,6 +814,8 @@ export const idxActivationPasskey = (
 // password and the emailed code (MFA).
 
 const RECOVERY_FLOW = "recoverPassword";
+// Okta's action on the current-password challenge that starts the reset (live run, 2026-12-02).
+const RECOVER_ACTION = "currentAuthenticatorEnrollment-recover";
 
 async function settleRecovery(client: OktaAuth, tx: IdxTransaction): Promise<SigninStepResponse> {
   for (let autoSteps = 0; ; autoSteps++) {
@@ -868,8 +870,20 @@ export const idxRecoveryStart = (email: string): Promise<SigninStepResponse> =>
     client.idx.clearTransactionMeta();
     resetActivationChoice();
     let tx = await client.idx.start({ flow: RECOVERY_FLOW, state: start.state, ...NO_TOKENS });
-    if (currentRemediation(tx) === IDX_REMEDIATION.IDENTIFY_RECOVERY) {
-      tx = await proceed(client, { step: IDX_REMEDIATION.IDENTIFY_RECOVERY, username: email });
+    // Live run (2026-12-02): the recovery flow opens on `identify` (older orgs: `identify-recovery`).
+    const first = currentRemediation(tx);
+    if (first === IDX_REMEDIATION.IDENTIFY || first === IDX_REMEDIATION.IDENTIFY_RECOVERY) {
+      tx = await proceed(client, { step: first, username: email });
+    }
+    // Then Okta asks for the CURRENT password and offers the "forgot it" action: take it. That
+    // moves Okta on to the email (confirm the method, then the code).
+    if (
+      currentRemediation(tx) === IDX_REMEDIATION.CHALLENGE_AUTHENTICATOR &&
+      tx.actions?.[RECOVER_ACTION]
+    ) {
+      // Through proceed, not by calling the action: that way the answer is a transaction and the
+      // saved one moves on too (calling it directly leaves the saved transaction one step behind).
+      tx = await proceed(client, { actions: [RECOVER_ACTION] });
     }
     return settleRecovery(client, tx);
   });
