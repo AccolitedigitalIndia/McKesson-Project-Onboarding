@@ -343,7 +343,7 @@ export function mapActivationTransaction(
     case IDX_REMEDIATION.ENROLL_AUTHENTICATOR:
       if (key === IDX_AUTHENTICATOR.EMAIL) return verifyEmailStep(tx, errorKeys);
       if (key === IDX_AUTHENTICATOR.PASSWORD && errorKeys.length) {
-        return passwordRejected(errorKeys);
+        return passwordRejected(tx);
       }
       if (key === IDX_AUTHENTICATOR.WEBAUTHN && errorKeys.length) return passkeyRejected(tx);
       if (errorKeys.length) return { ...FAILED };
@@ -395,12 +395,14 @@ function secondStep(tx: IdxTransaction, errorKeys: string[]): SigninStepResponse
 }
 
 // Okta's password policy said no: stay on the password screen with the rules
-// Okta named (in the screen's order), none when it named none. Any error key
-// that is not a policy key (alone or next to one): failed.
+// Okta named (in the screen's order), none when it named none. An error key we
+// do not know (alone or next to a known one): stay on the screen and show
+// Okta's own text for it; only when Okta sent no text is it failed.
 function passwordRejected(
-  errorKeys: string[],
+  tx: IdxTransaction,
   step: "create_password" | "set_new_password" = "create_password",
 ): SigninStepResponse {
+  const errorKeys = errorMessageKeys(tx.messages);
   if (
     errorKeys.length > 0 &&
     errorKeys.every((key) => includes(IDX_MESSAGE_KEYS.PASSWORD_REUSED, key))
@@ -410,7 +412,14 @@ function passwordRejected(
   const isRuleKey = (key: string) => Object.hasOwn(IDX_PASSWORD_RULE_KEYS, key);
   const isPolicy = (key: string) =>
     includes(IDX_MESSAGE_KEYS.PASSWORD_POLICY, key) || isRuleKey(key);
-  if (!errorKeys.every(isPolicy)) return { ...FAILED };
+  const isKnown = (key: string) => isPolicy(key) || includes(IDX_MESSAGE_KEYS.PASSWORD_REUSED, key);
+  if (!errorKeys.every(isPolicy)) {
+    // Okta's text for the first error we do not know. Shown as plain text.
+    const unknownText = errorTexts(tx.messages, (key) => !isKnown(key))[0];
+    return unknownText
+      ? { step, error: "password_rejected", errorMessage: unknownText }
+      : { ...FAILED };
+  }
   const named = new Set(errorKeys.filter(isRuleKey).map((key) => IDX_PASSWORD_RULE_KEYS[key]));
   return {
     step,
@@ -595,6 +604,18 @@ export function hasIdxError(tx: IdxTransaction): boolean {
   return errorMessageKeys(tx.messages).length > 0;
 }
 
+// Longest Okta text we show on a screen.
+const MAX_ERROR_TEXT = 200;
+
+/** Okta's readable text for the error messages whose key passes `pick`; blank ones skipped. */
+function errorTexts(messages: IdxMessage[] | undefined, pick: (key: string) => boolean): string[] {
+  return (messages ?? [])
+    .filter((message) => message.class === IDX_ERROR_CLASS && pick(message.i18n?.key ?? ""))
+    .map((message) => (typeof message.message === "string" ? message.message.trim() : ""))
+    .filter((text) => text.length > 0)
+    .map((text) => text.slice(0, MAX_ERROR_TEXT));
+}
+
 function errorMessageKeys(messages: IdxMessage[] | undefined): string[] {
   return (messages ?? [])
     .filter((message) => message.class === IDX_ERROR_CLASS)
@@ -653,7 +674,7 @@ export function mapRecoveryTransaction(tx: IdxTransaction): SigninStepResponse {
     }
     case IDX_REMEDIATION.RESET_AUTHENTICATOR:
       return errorKeys.length
-        ? passwordRejected(errorKeys, "set_new_password")
+        ? passwordRejected(tx, "set_new_password")
         : { step: "set_new_password" };
     default:
       return { ...FAILED };

@@ -39,6 +39,7 @@ export const SigninErrorEnum = z.enum([
   "passkey_failed",
   "password_policy",
   "password_reused",
+  "password_rejected",
 ]);
 export type SigninError = z.infer<typeof SigninErrorEnum>;
 
@@ -72,6 +73,8 @@ export const SigninStepResponseSchema = z.object({
   passkeyOptions: z.record(z.unknown()).nullish(),
   customerName: z.string().nullish(),
   failedRules: z.array(z.string()).nullish(),
+  // With password_rejected: the identity provider's own text for a rejection we have no copy for.
+  errorMessage: z.string().max(200).nullish(),
   // LOCAL DEV ONLY (mock gateway): the link an email would have carried.
   devLink: z.string().nullish(),
 });
