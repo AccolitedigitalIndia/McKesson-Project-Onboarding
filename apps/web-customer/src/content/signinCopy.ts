@@ -405,6 +405,16 @@ export const RESET_SENT_SCREEN = {
   back: "Back to sign in",
 } as const;
 
+// 3.7 under okta_js: Okta emails a code instead of a link (not in the wireframes).
+export const RESET_CODE_SCREEN = {
+  title: "Check your email",
+  sentTo: (masked: string) =>
+    masked
+      ? `If an account matches, we sent a 6-digit code to ${masked}. Enter it to reset your password.`
+      : "If an account matches, we sent a 6-digit code to your email. Enter it to reset your password.",
+  submit: "Continue",
+} as const;
+
 export const SET_NEW_PASSWORD_SCREEN = {
   // 3.8
   title: "Set a new password",

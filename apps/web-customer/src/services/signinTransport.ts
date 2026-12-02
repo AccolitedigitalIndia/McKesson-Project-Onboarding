@@ -121,3 +121,22 @@ export const postActivationMfa = (code: string): Promise<SigninStepResponse> =>
 
 export const postActivationMfaResend = (): Promise<SigninStepResponse> =>
   useOktaJs() ? idx.idxActivationMfaResend() : gateway.postActivationMfaResend();
+
+// Password recovery (3.6 to 3.10). Under okta_js Okta emails a code and the browser runs the
+// reset; under the gateway transport the BFF emails a link (token exchange stays on the BFF).
+
+export const postRecoveryStart = (email: string): Promise<SigninStepResponse> =>
+  useOktaJs() ? idx.idxRecoveryStart(email) : gateway.postRecoveryStart(email);
+
+export const postRecoveryResend = (): Promise<SigninStepResponse> =>
+  useOktaJs() ? idx.idxRecoveryResend() : gateway.postRecoveryResend();
+
+export const postRecoveryPassword = (password: string): Promise<SigninStepResponse> =>
+  useOktaJs() ? idx.idxRecoveryPassword(password) : gateway.postRecoveryPassword(password);
+
+// The emailed code exists only under okta_js: the gateway flow has no code to enter.
+export const postRecoveryCode = (code: string): Promise<SigninStepResponse> =>
+  useOktaJs() ? idx.idxRecoveryCode(code) : Promise.resolve({ step: "failed" });
+
+export const postRecoveryToken = (token: string): Promise<SigninStepResponse> =>
+  gateway.postRecoveryToken(token);

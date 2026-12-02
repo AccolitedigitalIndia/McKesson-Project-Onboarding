@@ -26,6 +26,8 @@ import {
   postCancelSignin,
   postOktaActivationStart,
   postOktaComplete,
+  postOktaRecoveryFinish,
+  postOktaRecoveryStart,
   postOktaStart,
 } from "../signinApi";
 import {
@@ -43,6 +45,7 @@ import {
   isActivationTokenRejection,
   mapActivationTransaction,
   mapIdxTransaction,
+  mapRecoveryTransaction,
   offeredAuthenticatorKeys,
   onEnrolment,
   passkeyActivationData,
@@ -148,8 +151,11 @@ export const idxState = (): Promise<SigninStepResponse> =>
     // in its own transaction meta) is read as an activation. Checked before
     // the read: auth-js clears the saved meta itself after a terminal success
     // or a cancel.
-    const isActivation = !!client.idx.getSavedTransactionMeta()?.activationToken;
+    const meta = client.idx.getSavedTransactionMeta();
+    const isActivation = !!meta?.activationToken;
+    const isRecovery = meta?.flow === RECOVERY_FLOW;
     const tx = await readSaved(client);
+    if (isRecovery) return settleRecovery(client, tx);
     // No passkey options on a state read (they hold the user's name): the passkey
     // screen asks for them itself.
     return isActivation
@@ -848,4 +854,99 @@ export const idxActivationPasskey = (
       activationChoice.passkeyFailed = false;
     }
     return settleActivation(client, tx, { skipWhenEmailEnrolled: true });
+  });
+
+// --- Password recovery (3.6 to 3.10) -----------------------------------------------------------
+//
+// Okta emails a code; the customer enters it, then sets the new password. The reset never signs
+// the user in: the interaction code is NOT redeemed, the transaction is dropped, and the BFF is
+// told (finish), which ends the user's sessions. The next sign-in therefore asks for the
+// password and the emailed code (MFA).
+
+const RECOVERY_FLOW = "recoverPassword";
+
+async function settleRecovery(client: OktaAuth, tx: IdxTransaction): Promise<SigninStepResponse> {
+  for (let autoSteps = 0; ; autoSteps++) {
+    if (String(tx.status) === IDX_STATUS.SUCCESS) {
+      // Reset done. Never resume from, or redeem, this transaction.
+      client.idx.clearTransactionMeta();
+      return postOktaRecoveryFinish();
+    }
+    if (String(tx.status) !== IDX_STATUS.PENDING) {
+      client.idx.clearTransactionMeta();
+      return mapRecoveryTransaction(tx);
+    }
+    const remediation = currentRemediation(tx);
+    if (remediation === IDX_REMEDIATION.VERIFICATION_DATA) {
+      const data = verificationData(tx);
+      const isEmail =
+        data?.authenticatorKey === IDX_AUTHENTICATOR.EMAIL &&
+        data.methodTypes.includes(IDX_METHOD.EMAIL);
+      if (!isEmail || autoSteps >= MAX_AUTO_STEPS) return failed();
+      tx = await proceed(client, {
+        step: IDX_REMEDIATION.VERIFICATION_DATA,
+        methodType: IDX_METHOD.EMAIL,
+      });
+      continue;
+    }
+    if (remediation === IDX_REMEDIATION.SELECT_AUTHENTICATOR) {
+      // Recovery goes through the email; any other offer is not answered for the user.
+      if (
+        !offeredAuthenticatorKeys(tx).includes(IDX_AUTHENTICATOR.EMAIL) ||
+        autoSteps >= MAX_AUTO_STEPS
+      ) {
+        return failed();
+      }
+      tx = await proceed(client, {
+        step: IDX_REMEDIATION.SELECT_AUTHENTICATOR,
+        authenticator: IDX_AUTHENTICATOR.EMAIL,
+      });
+      continue;
+    }
+    return mapRecoveryTransaction(tx);
+  }
+}
+
+export const idxRecoveryStart = (email: string): Promise<SigninStepResponse> =>
+  guarded(async () => {
+    const start = await postOktaRecoveryStart(email);
+    if (start.step === "staff") return { step: "staff", redirectTo: start.redirectTo };
+    if (start.step === "not_found") return { step: "not_found" };
+    if (!start.state) return failed();
+    const client = getOktaAuthClient();
+    // A transaction saved for an earlier (or another) user must not be reused.
+    client.idx.clearTransactionMeta();
+    resetActivationChoice();
+    let tx = await client.idx.start({ flow: RECOVERY_FLOW, state: start.state, ...NO_TOKENS });
+    if (currentRemediation(tx) === IDX_REMEDIATION.IDENTIFY_RECOVERY) {
+      tx = await proceed(client, { step: IDX_REMEDIATION.IDENTIFY_RECOVERY, username: email });
+    }
+    return settleRecovery(client, tx);
+  });
+
+export const idxRecoveryCode = (code: string): Promise<SigninStepResponse> =>
+  guarded(async () => {
+    const client = getOktaAuthClient();
+    return settleRecovery(
+      client,
+      await proceed(client, {
+        step: IDX_REMEDIATION.CHALLENGE_AUTHENTICATOR,
+        verificationCode: code,
+      }),
+    );
+  });
+
+export const idxRecoveryResend = (): Promise<SigninStepResponse> =>
+  guarded(async () => {
+    const client = getOktaAuthClient();
+    return settleRecovery(client, await proceed(client, { resend: true }));
+  });
+
+export const idxRecoveryPassword = (password: string): Promise<SigninStepResponse> =>
+  guarded(async () => {
+    const client = getOktaAuthClient();
+    return settleRecovery(
+      client,
+      await proceed(client, { step: IDX_REMEDIATION.RESET_AUTHENTICATOR, password }),
+    );
   });
