@@ -1,12 +1,15 @@
-"""The eight tools, as plain async methods. No MCP SDK here: server.py registers them.
+"""The tools, as plain async methods. No MCP SDK here: server.py registers them.
 
-Constrained on purpose: Claude can read rules, draft and edit, check, and submit. It cannot
-approve, reject, delete or touch approved versions. Those stay with human reviewers.
+Claude can read rules, draft and edit, check, and submit. Approving and sending back are
+for reviewers only: the tool refuses any caller whose role is not `reviewer`, and the rule
+service enforces the same rule and blocks reviewers from approving their own submissions.
+Deleting and changing approved versions directly are not available.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable
+from datetime import date
 from typing import Any
 
 from .clients import Backend
@@ -145,3 +148,36 @@ class OnboardTools:
                                 actor=self._need_actor(), body={"reason": reason})
         return {"rule": self._summary(rule),
                 "message": "Submitted. A reviewer will approve it or send it back with a reason."}
+
+    # ---------- review (reviewers only) ----------
+
+    def _need_reviewer(self) -> Actor:
+        actor = self._need_actor()
+        if actor.role != "reviewer":
+            raise ToolFailure("Only a reviewer can approve or send back a change. "
+                              "Ask a reviewer to do it.")
+        return actor
+
+    async def approve_change(self, rule_id: str, effective_date: str, comment: str = ""
+                             ) -> dict[str, Any]:
+        self._need(rule_id, "rule_id")
+        self._need(effective_date, "effective_date")
+        actor = self._need_reviewer()
+        try:
+            date.fromisoformat(effective_date)
+        except ValueError:
+            raise ToolFailure("effective_date must be a date in the form YYYY-MM-DD.") from None
+        rule = await self._call(self.rules, "POST", f"/rules/{rule_id}/approve", actor=actor,
+                                body={"effective_date": effective_date, "comment": comment})
+        return {"rule": self._summary(rule),
+                "message": f"Approved as version {rule.get('current_version')}, effective "
+                           f"{effective_date}."}
+
+    async def reject_change(self, rule_id: str, reason: str) -> dict[str, Any]:
+        self._need(rule_id, "rule_id")
+        self._need(reason, "reason")
+        actor = self._need_reviewer()
+        rule = await self._call(self.rules, "POST", f"/rules/{rule_id}/reject", actor=actor,
+                                body={"reason": reason})
+        return {"rule": self._summary(rule),
+                "message": "Sent back to the author with your reason."}

@@ -16,7 +16,8 @@ Tools for reading and drafting OnBoard onboarding rules. A rule is one markdown 
 header (id, name, kind, owner, uses, produces), then What It Does, Rule, Examples and Notes.
 Before writing a rule, read a similar one with get_rule and check the facts you want with
 get_fact_catalog: a rule may only use facts and outcomes in the catalog. Always validate_rule
-before submit_for_approval. You cannot approve or reject: a human reviewer does that.
+before submit_for_approval. Approve or reject only for a reviewer, and only after they confirm
+the rule and the effective date. A reviewer cannot approve their own submission.
 """
 
 
@@ -89,5 +90,19 @@ def build_mcp(tools: OnboardTools, settings: Settings) -> FastMCP:
     async def get_pending_approvals(page: int = 1, page_size: int = 20) -> dict[str, Any]:
         """The review queue: rules submitted and waiting for a reviewer."""
         return await tools.get_pending_approvals(page, page_size)
+
+    @mcp.tool()
+    async def approve_change(rule_id: str, effective_date: str, comment: str = "") -> dict[str, Any]:
+        """Approve a submitted rule, making it the rule's new version. Reviewers only. Needs the
+        effective date as YYYY-MM-DD and an optional comment. Only call this after the reviewer
+        has confirmed the rule, its examples and the date in this chat. Refused for the
+        person who submitted the change, and for any caller who is not a reviewer."""
+        return await tools.approve_change(rule_id, effective_date, comment)
+
+    @mcp.tool()
+    async def reject_change(rule_id: str, reason: str) -> dict[str, Any]:
+        """Send a submitted rule back to its author with a reason. Reviewers only. The reason
+        is required and is shown to the author. Only call this after the reviewer confirms."""
+        return await tools.reject_change(rule_id, reason)
 
     return mcp

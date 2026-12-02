@@ -165,6 +165,49 @@ def test_pending_approvals_asks_for_submitted_only() -> None:
     assert rules.calls[0]["params"]["status"] == "submitted"
 
 
+REVIEWER = Actor("riley", "reviewer")
+APPROVED = {"id": "r1", "status": "approved", "current_version": 2, "has_draft": False}
+
+
+def test_approve_sends_date_comment_and_reviewer_identity() -> None:
+    t, rules = tools({("POST", "/rules/r1/approve"): APPROVED}, actor=REVIEWER)
+    out = run(t.approve_change("r1", "2027-01-01", comment="ok"))
+    call = rules.calls[0]
+    assert call["body"] == {"effective_date": "2027-01-01", "comment": "ok"}
+    assert call["actor"] == REVIEWER
+    assert out["rule"]["current_version"] == 2 and "version 2" in out["message"]
+
+
+def test_approve_refused_for_authors_before_any_request() -> None:
+    t, rules = tools({}, actor=ALEX)
+    assert "Only a reviewer" in fails(t.approve_change("r1", "2027-01-01"))
+    assert "Only a reviewer" in fails(t.reject_change("r1", "unclear"))
+    assert rules.calls == []
+
+
+def test_approve_needs_a_real_date() -> None:
+    t, rules = tools({}, actor=REVIEWER)
+    assert "effective_date" in fails(t.approve_change("r1", ""))
+    assert "YYYY-MM-DD" in fails(t.approve_change("r1", "next tuesday"))
+    assert rules.calls == []
+
+
+def test_reject_needs_reason_and_sends_it() -> None:
+    t, rules = tools({("POST", "/rules/r1/reject"): {"id": "r1", "status": "rejected"}},
+                     actor=REVIEWER)
+    assert "'reason' is required" in fails(t.reject_change("r1", ""))
+    out = run(t.reject_change("r1", "threshold unclear"))
+    assert rules.calls[0]["body"] == {"reason": "threshold unclear"}
+    assert "Sent back" in out["message"]
+
+
+def test_self_approval_refusal_from_service_is_explained() -> None:
+    refused = BackendError(403, "forbidden",
+                           "You cannot review your own change. Another reviewer must do it.")
+    t, _ = tools({("POST", "/rules/r1/approve"): refused}, actor=REVIEWER)
+    assert "cannot review your own change" in fails(t.approve_change("r1", "2027-01-01"))
+
+
 def test_unreachable_service_is_a_plain_message() -> None:
     t, _ = tools({("GET", "/rules"): BackendUnavailable("The rule service is not reachable.")})
     assert "not reachable" in fails(t.list_rules())

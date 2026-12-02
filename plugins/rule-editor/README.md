@@ -42,9 +42,10 @@ Open question (the RE-1 spike): whether Cowork's sandbox can reach `localhost:80
 | `/continue-change` | Pick up where I left off |
 | `/submit-change` | Send to a reviewer |
 | `/review-queue` | Reviewer: what is waiting |
+| `/approve-change` | Reviewer: approve a change (with an effective date) or send it back with a reason |
 
 You can also just describe what you want: "Lower the monitored path threshold to $15M".
 
 ## What changed from the first version
 
-Gone, because the new tools do not have them: Word documents with tracked changes, follow-ups and pending entries, change-request ids (the rule is now the unit of work), the agent's saved review notes, the `/rule-history` command, and approving or sending back from chat. Claude now shows changes as a plain-English before/after.
+Gone, because the new tools do not have them: Word documents with tracked changes, follow-ups and pending entries, change-request ids (the rule is now the unit of work), the agent's saved review notes, the `/rule-history` command. Approving and sending back are back in chat, for reviewers only (`/approve-change`). Claude now shows changes as a plain-English before/after.

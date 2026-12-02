@@ -5,6 +5,7 @@ Needs fastapi + mcp installed (run `poetry install` first).
 
 import pytest
 from fastapi.testclient import TestClient
+
 from onboard_mcp.config import Settings
 from onboard_mcp.main import create_app
 from onboard_mcp.tools import OnboardTools
@@ -13,7 +14,8 @@ from .test_tools import ALEX, Fake
 
 HEADERS = {"Accept": "application/json, text/event-stream", "Content-Type": "application/json"}
 TOOLS = {"list_rules", "get_rule", "get_fact_catalog", "create_rule_draft", "update_rule_draft",
-         "validate_rule", "submit_for_approval", "get_pending_approvals"}
+         "validate_rule", "submit_for_approval", "get_pending_approvals", "approve_change",
+         "reject_change"}
 SETTINGS = Settings("http://127.0.0.1:1", "http://127.0.0.1:1", 1.0, "", "author", ())
 
 
@@ -43,11 +45,11 @@ def test_initialize(client) -> None:
     assert "get_rule" in result["instructions"]
 
 
-def test_tools_list_has_exactly_the_eight_tools(client) -> None:
+def test_tools_list_has_exactly_the_expected_tools(client) -> None:
     r = rpc(client, "tools/list")
     names = {t["name"] for t in r.json()["result"]["tools"]}
     assert names == TOOLS
-    assert not names & {"approve_change", "reject", "delete_rule"}
+    assert not names & {"delete_rule", "update_approved_version"}
 
 
 def test_tools_call_runs_a_tool(client) -> None:
