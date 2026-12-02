@@ -84,6 +84,14 @@ export const postOktaActivationStart = (): Promise<OktaStartResponse> =>
 export const postOktaComplete = (body: OktaCompleteRequest): Promise<SigninStepResponse> =>
   signinFetch(API_PATHS.signinOktaComplete, OktaCompleteRequestSchema.parse(body));
 
+// Password recovery under okta_js: the BFF opens the attempt, and closes it after Okta has reset
+// the password (it ends the user's sessions). Okta's own steps run in the browser.
+export const postOktaRecoveryStart = (email: string): Promise<OktaStartResponse> =>
+  bffRequest(API_PATHS.recoveryOktaStart, { email }, OktaStartResponseSchema);
+
+export const postOktaRecoveryFinish = (): Promise<SigninStepResponse> =>
+  signinFetch(API_PATHS.recoveryOktaFinish, {});
+
 // --- Phase 3 -----------------------------------------------------------------
 
 export const postSwitchMethod = (method: "password" | "passkey") =>

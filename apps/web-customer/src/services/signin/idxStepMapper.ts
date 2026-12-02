@@ -51,6 +51,10 @@ export const IDX_REMEDIATION = {
   // whether it offers an optional authenticator with a skip afterwards.
   ENROLLMENT_DATA: "authenticator-enrollment-data",
   SKIP: "skip",
+  // Password recovery (auth-js PasswordRecoveryFlow): the address, then the email code, then the
+  // new password. NOT yet seen live: see docs/recovery-verification.md.
+  IDENTIFY_RECOVERY: "identify-recovery",
+  RESET_AUTHENTICATOR: "reset-authenticator",
 } as const;
 
 /** `methodType` values for authenticator-verification-data. */
@@ -388,14 +392,17 @@ function secondStep(tx: IdxTransaction, errorKeys: string[]): SigninStepResponse
 // Okta's password policy said no: stay on the password screen with the rules
 // Okta named (in the screen's order), none when it named none. Any error key
 // that is not a policy key (alone or next to one): failed.
-function passwordRejected(errorKeys: string[]): SigninStepResponse {
+function passwordRejected(
+  errorKeys: string[],
+  step: "create_password" | "set_new_password" = "create_password",
+): SigninStepResponse {
   const isRuleKey = (key: string) => Object.hasOwn(IDX_PASSWORD_RULE_KEYS, key);
   const isPolicy = (key: string) =>
     includes(IDX_MESSAGE_KEYS.PASSWORD_POLICY, key) || isRuleKey(key);
   if (!errorKeys.every(isPolicy)) return { ...FAILED };
   const named = new Set(errorKeys.filter(isRuleKey).map((key) => IDX_PASSWORD_RULE_KEYS[key]));
   return {
-    step: "create_password",
+    step,
     error: "password_policy",
     failedRules: PASSWORD_RULES.map((rule) => rule.id).filter((id) => named.has(id)),
   };
@@ -606,4 +613,38 @@ function maskEmail(email: string | undefined): string | undefined {
 
 function includes(list: readonly string[], key: string): boolean {
   return list.includes(key);
+}
+
+/**
+ * The screen for a password-recovery transaction: the emailed code (3.7), the new password (3.8),
+ * or the expired screen (3.9). Anything else, or an error this does not know, fails closed.
+ */
+export function mapRecoveryTransaction(tx: IdxTransaction): SigninStepResponse {
+  const errorKeys = errorMessageKeys(tx.messages);
+  if (String(tx.status) !== IDX_STATUS.PENDING) {
+    // Ended: an expired code or attempt (or a lockout, which has its own screen at sign-in).
+    return errorKeys.some((key) => includes(IDX_MESSAGE_KEYS.CODE_EXPIRED, key))
+      ? { step: "reset_expired" }
+      : { ...FAILED };
+  }
+  switch (currentRemediation(tx)) {
+    case IDX_REMEDIATION.CHALLENGE_AUTHENTICATOR: {
+      if (currentAuthenticator(tx)?.key !== IDX_AUTHENTICATOR.EMAIL) return { ...FAILED };
+      const profileEmail = currentAuthenticator(tx)?.profile?.email;
+      const base: SigninStepResponse = {
+        step: "reset_sent",
+        maskedEmail: typeof profileEmail === "string" ? profileEmail : maskEmail(identifier(tx)),
+      };
+      return withError(base, errorKeys, [
+        ["code_expired", IDX_MESSAGE_KEYS.CODE_EXPIRED],
+        ["invalid_code", IDX_MESSAGE_KEYS.INVALID_CODE],
+      ]);
+    }
+    case IDX_REMEDIATION.RESET_AUTHENTICATOR:
+      return errorKeys.length
+        ? passwordRejected(errorKeys, "set_new_password")
+        : { step: "set_new_password" };
+    default:
+      return { ...FAILED };
+  }
 }

@@ -1,7 +1,8 @@
-import { SigninIdentifyRequestSchema, type SigninStepResponse } from "@lasso/api-types";
+import { SigninIdentifyRequestSchema, WEB_ENV, type SigninStepResponse } from "@lasso/api-types";
 import { useQueryClient } from "@tanstack/react-query";
 import { createRoute, useNavigate } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
+import { CodeStep } from "../components/signin/CodeStep";
 import { DevLinkNote } from "../components/signin/DevLinkNote";
 import { NewPasswordForm } from "../components/signin/NewPasswordForm";
 import {
@@ -10,6 +11,7 @@ import {
   PASSWORD_SCREEN,
   PASSWORD_UPDATED_SCREEN,
   RATE_LIMITED,
+  RESET_CODE_SCREEN,
   RESET_EXPIRED_SCREEN,
   RESET_SENT_SCREEN,
   SET_NEW_PASSWORD_SCREEN,
@@ -18,11 +20,12 @@ import { useRequireStep } from "../hooks/signin/useRequireStep";
 import { SIGNIN_STATE_KEY } from "../hooks/signin/useSignin";
 import { useStepAction } from "../hooks/signin/useStepAction";
 import {
+  postRecoveryCode,
   postRecoveryPassword,
   postRecoveryResend,
   postRecoveryStart,
   postRecoveryToken,
-} from "../services/signinApi";
+} from "../services/signinTransport";
 import { Route as rootRoute } from "./__root";
 import {
   Alert,
@@ -116,49 +119,65 @@ export const ForgotPasswordRoute = createRoute({
 export const ResetSentRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/forgot-password/sent",
-  component: function ResetSentScreen() {
-    const { ready, devLink } = useResetSentState();
-    const { run, pending } = useStepAction();
-    const navigate = useNavigate();
-    const [status, setStatus] = useState<string | null>(null);
-    const [link, setLink] = useState<string | null | undefined>(null);
-
-    async function resend() {
-      setStatus(null);
-      const outcome = await run(postRecoveryResend);
-      if (outcome?.kind === "rate_limited") return setStatus(RATE_LIMITED);
-      if (outcome?.kind !== "result") return;
-      const r = outcome.result;
-      if (r.error === "resend_too_soon") {
-        return setStatus(RESET_SENT_SCREEN.tooSoon(r.retryAfterSeconds ?? 30));
-      }
-      setLink(r.devLink);
-      setStatus(RESET_SENT_SCREEN.resent);
-    }
-
-    if (!ready) return <SignInLayout>{null}</SignInLayout>;
-
-    return (
-      <SignInLayout>
-        <div className="flex flex-col gap-5">
-          <Heading>{RESET_SENT_SCREEN.title}</Heading>
-          <Intro>{RESET_SENT_SCREEN.body}</Intro>
-          <DevLinkNote href={link ?? devLink} />
-          <p className="text-slate flex flex-wrap items-center gap-x-1.5 text-sm leading-6">
-            <span>{RESET_SENT_SCREEN.resendPrefix}</span>
-            <TextButton onClick={() => void resend()} aria-disabled={pending}>
-              {RESET_SENT_SCREEN.resend}
-            </TextButton>
-          </p>
-          {status && <StatusMessage>{status}</StatusMessage>}
-          <Button fullWidth onClick={() => void navigate({ to: "/login" })}>
-            {RESET_SENT_SCREEN.back}
-          </Button>
-        </div>
-      </SignInLayout>
+  component: function ResetSentRoutePicker() {
+    // Okta emails a code under okta_js (entered here); the gateway transport emails a link.
+    return WEB_ENV.signinTransport === "okta_js" ? (
+      <CodeStep
+        step="reset_sent"
+        title={RESET_CODE_SCREEN.title}
+        intro={RESET_CODE_SCREEN.sentTo}
+        submitLabel={RESET_CODE_SCREEN.submit}
+        submit={postRecoveryCode}
+        resend={postRecoveryResend}
+      />
+    ) : (
+      <ResetSentScreen />
     );
   },
 });
+
+function ResetSentScreen() {
+  const { ready, devLink } = useResetSentState();
+  const { run, pending } = useStepAction();
+  const navigate = useNavigate();
+  const [status, setStatus] = useState<string | null>(null);
+  const [link, setLink] = useState<string | null | undefined>(null);
+
+  async function resend() {
+    setStatus(null);
+    const outcome = await run(postRecoveryResend);
+    if (outcome?.kind === "rate_limited") return setStatus(RATE_LIMITED);
+    if (outcome?.kind !== "result") return;
+    const r = outcome.result;
+    if (r.error === "resend_too_soon") {
+      return setStatus(RESET_SENT_SCREEN.tooSoon(r.retryAfterSeconds ?? 30));
+    }
+    setLink(r.devLink);
+    setStatus(RESET_SENT_SCREEN.resent);
+  }
+
+  if (!ready) return <SignInLayout>{null}</SignInLayout>;
+
+  return (
+    <SignInLayout>
+      <div className="flex flex-col gap-5">
+        <Heading>{RESET_SENT_SCREEN.title}</Heading>
+        <Intro>{RESET_SENT_SCREEN.body}</Intro>
+        <DevLinkNote href={link ?? devLink} />
+        <p className="text-slate flex flex-wrap items-center gap-x-1.5 text-sm leading-6">
+          <span>{RESET_SENT_SCREEN.resendPrefix}</span>
+          <TextButton onClick={() => void resend()} aria-disabled={pending}>
+            {RESET_SENT_SCREEN.resend}
+          </TextButton>
+        </p>
+        {status && <StatusMessage>{status}</StatusMessage>}
+        <Button fullWidth onClick={() => void navigate({ to: "/login" })}>
+          {RESET_SENT_SCREEN.back}
+        </Button>
+      </div>
+    </SignInLayout>
+  );
+}
 
 // LOCAL DEV ONLY: the dev link arrives with the first answer only; read it
 // once, before useRequireStep refreshes the state from the server.

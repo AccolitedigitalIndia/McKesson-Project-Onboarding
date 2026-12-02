@@ -1,0 +1,183 @@
+import type { IdxTransaction } from "@okta/okta-auth-js";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { IDX_AUTHENTICATOR, IDX_MESSAGE_KEYS, IDX_REMEDIATION } from "../idxStepMapper";
+
+// auth-js is replaced by a fake client; fetch is stubbed. Nothing reaches Okta or the BFF.
+const client = vi.hoisted(() => ({
+  idx: {
+    start: vi.fn(),
+    proceed: vi.fn(),
+    cancel: vi.fn(),
+    canProceed: vi.fn(),
+    clearTransactionMeta: vi.fn(),
+    getSavedTransactionMeta: vi.fn(),
+  },
+  token: { exchangeCodeForTokens: vi.fn() },
+}));
+const getOktaAuthClient = vi.hoisted(() => vi.fn(() => client));
+vi.mock("../../../lib/signin/oktaAuthClient", () => ({ getOktaAuthClient }));
+
+import {
+  idxRecoveryCode,
+  idxRecoveryPassword,
+  idxRecoveryResend,
+  idxRecoveryStart,
+} from "../oktaIdxTransport";
+
+const EMAIL = "amit.patel@patelophthalmology.com";
+const STATE = "recovery-state-1";
+
+function pending(name: string, authenticatorKey?: string, extra: object = {}): IdxTransaction {
+  return {
+    status: "PENDING",
+    nextStep: { name, ...(authenticatorKey && { authenticator: { key: authenticatorKey } }) },
+    neededToProceed: [{ name }],
+    context: { user: { type: "object", value: { identifier: EMAIL } } },
+    actions: {},
+    ...extra,
+  } as unknown as IdxTransaction;
+}
+
+const identifyRecoveryTx = () => pending("identify-recovery");
+const emailCodeTx = (extra: object = {}) =>
+  pending(IDX_REMEDIATION.CHALLENGE_AUTHENTICATOR, IDX_AUTHENTICATOR.EMAIL, extra);
+const resetTx = (extra: object = {}) => pending("reset-authenticator", undefined, extra);
+const successTx = () =>
+  ({
+    status: "SUCCESS",
+    interactionCode: "never-redeemed",
+    meta: { state: STATE, codeVerifier: "v".repeat(43) },
+    neededToProceed: [],
+    actions: {},
+  }) as unknown as IdxTransaction;
+const selectEmailTx = () =>
+  pending(IDX_REMEDIATION.SELECT_AUTHENTICATOR, undefined, {
+    neededToProceed: [
+      {
+        name: IDX_REMEDIATION.SELECT_AUTHENTICATOR,
+        value: [
+          {
+            name: "authenticator",
+            options: [{ label: "Email", value: {}, relatesTo: { key: IDX_AUTHENTICATOR.EMAIL } }],
+          },
+        ],
+      },
+    ],
+  });
+
+const fetchMock = vi.fn();
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+const calls = (path: string) =>
+  (fetchMock.mock.calls as [string, RequestInit][]).filter(([url]) => url === path);
+
+beforeEach(() => {
+  vi.stubGlobal("fetch", fetchMock);
+  client.idx.canProceed.mockReturnValue(true);
+});
+
+afterEach(() => {
+  vi.clearAllMocks();
+  client.idx.proceed.mockReset();
+  fetchMock.mockReset();
+  vi.unstubAllGlobals();
+});
+
+describe("okta_js password recovery transport", () => {
+  it("start_opens_the_bff_attempt_then_runs_okta_recovery_and_returns_reset_sent", async () => {
+    fetchMock.mockResolvedValueOnce(json({ step: "idx", state: STATE }));
+    client.idx.start.mockResolvedValueOnce(identifyRecoveryTx());
+    client.idx.proceed
+      .mockResolvedValueOnce(selectEmailTx()) // identify-recovery answered
+      .mockResolvedValueOnce(emailCodeTx()); // email authenticator chosen
+
+    const result = await idxRecoveryStart(EMAIL);
+
+    expect(calls("/auth/recovery/okta/start")).toHaveLength(1);
+    expect(client.idx.start).toHaveBeenCalledWith(
+      expect.objectContaining({ flow: "recoverPassword", state: STATE }),
+    );
+    expect(result.step).toBe("reset_sent");
+  });
+
+  it("start_hands_a_staff_address_to_the_staff_app_without_calling_okta", async () => {
+    fetchMock.mockResolvedValueOnce(
+      json({ step: "staff", redirectTo: "https://staff.example.com/login?login_hint=x" }),
+    );
+
+    const result = await idxRecoveryStart("someone@mckesson.com");
+
+    expect(result).toEqual({
+      step: "staff",
+      redirectTo: "https://staff.example.com/login?login_hint=x",
+    });
+    expect(client.idx.start).not.toHaveBeenCalled();
+  });
+
+  it("a_wrong_code_stays_on_reset_sent_with_invalid_code", async () => {
+    client.idx.proceed.mockResolvedValueOnce(
+      emailCodeTx({
+        messages: [{ class: "ERROR", i18n: { key: IDX_MESSAGE_KEYS.INVALID_CODE[0] } }],
+      }),
+    );
+
+    const result = await idxRecoveryCode("123456");
+
+    expect(result).toMatchObject({ step: "reset_sent", error: "invalid_code" });
+  });
+
+  it("a_correct_code_goes_to_set_new_password", async () => {
+    client.idx.proceed.mockResolvedValueOnce(resetTx());
+
+    expect((await idxRecoveryCode("123456")).step).toBe("set_new_password");
+  });
+
+  it("an_expired_code_maps_to_reset_expired", async () => {
+    client.idx.proceed.mockResolvedValueOnce({
+      status: "TERMINAL",
+      neededToProceed: [],
+      messages: [{ class: "ERROR", i18n: { key: IDX_MESSAGE_KEYS.CODE_EXPIRED[0] } }],
+      actions: {},
+    } as unknown as IdxTransaction);
+
+    expect((await idxRecoveryCode("123456")).step).toBe("reset_expired");
+  });
+
+  it("a_rejected_password_stays_on_set_new_password_with_password_policy", async () => {
+    client.idx.proceed.mockResolvedValueOnce(
+      resetTx({
+        messages: [{ class: "ERROR", i18n: { key: IDX_MESSAGE_KEYS.PASSWORD_POLICY[0] } }],
+      }),
+    );
+
+    const result = await idxRecoveryPassword("short");
+
+    expect(result).toMatchObject({ step: "set_new_password", error: "password_policy" });
+  });
+
+  it("a_successful_reset_closes_at_the_bff_and_never_redeems_the_interaction_code", async () => {
+    client.idx.proceed.mockResolvedValueOnce(successTx());
+    fetchMock.mockResolvedValueOnce(json({ step: "password_updated" }));
+
+    const result = await idxRecoveryPassword("Str0ng!Passw0rd");
+
+    expect(result).toEqual({ step: "password_updated" });
+    expect(calls("/auth/recovery/okta/finish")).toHaveLength(1);
+    expect(calls("/auth/signin/okta/complete")).toHaveLength(0); // no sign-in: MFA at next sign-in
+    expect(client.idx.clearTransactionMeta).toHaveBeenCalled();
+  });
+
+  it("resend_asks_okta_to_send_the_code_again", async () => {
+    client.idx.proceed.mockResolvedValueOnce(emailCodeTx());
+
+    const result = await idxRecoveryResend();
+
+    expect(client.idx.proceed).toHaveBeenCalledWith(expect.objectContaining({ resend: true }));
+    expect(result.step).toBe("reset_sent");
+  });
+
+  it("an_auth_js_error_resolves_to_failed", async () => {
+    client.idx.proceed.mockRejectedValueOnce(new Error("network down"));
+
+    expect(await idxRecoveryCode("123456")).toEqual({ step: "failed" });
+  });
+});
