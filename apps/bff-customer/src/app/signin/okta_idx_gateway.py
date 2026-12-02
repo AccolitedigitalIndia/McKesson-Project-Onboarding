@@ -79,6 +79,9 @@ Phase 3 (activation, passkeys, recovery), same IDX conversation style:
     (needs an API token with user-management scope; server side only).
 
   start_recovery / check_recovery_token / reset_password
+    NOT USED under SIGNIN_TRANSPORT=okta_js: there the browser runs Okta's recovery and
+    the BFF only opens and closes the attempt (okta_js_recovery_router.py). Only the
+    SIGNIN_TRANSPORT=gateway (link) flow would call these.
     IDX "recover" remediation (or POST /api/v1/authn/recovery/password with
     factorType EMAIL), introspect with the recovery token, then
     "reset-authenticator" with the new password. Always answer 3.7 whether
