@@ -300,6 +300,19 @@ class OktaUsersApiClient:
         body = await self._request("GET", f"/api/v1/users/{quote(login, safe='')}")
         return {"id": str(body["id"]), "status": str(body.get("status", ""))}
 
+    async def get_user_state(self, login: str) -> dict[str, Any]:
+        """GET /api/v1/users/{login} -> id, status and when the password last changed.
+
+        ``password_changed`` is Okta's ``passwordChanged`` timestamp (ISO 8601), or None.
+        """
+        body = await self._request("GET", f"/api/v1/users/{quote(login, safe='')}")
+        changed = body.get("passwordChanged")
+        return {
+            "id": str(body["id"]),
+            "status": str(body.get("status", "")),
+            "password_changed": str(changed) if changed else None,
+        }
+
     async def activate_and_send_email(self, user_id: str) -> None:
         """POST /api/v1/users/{id}/lifecycle/activate?sendEmail=true."""
         await self._request(

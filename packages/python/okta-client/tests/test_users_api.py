@@ -67,3 +67,29 @@ async def test_existing_login_maps_to_user_exists() -> None:
         await make_client(httpx.MockTransport(handle)).create_staged_user(
             email="a@b.com", first_name="A", last_name="B"
         )
+
+
+async def test_get_user_state_returns_status_and_password_changed() -> None:
+    def handle(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/api/v1/users/a@b.com"
+        return httpx.Response(
+            200,
+            json={"id": "00u1", "status": "ACTIVE", "passwordChanged": "2026-12-02T10:00:00.000Z"},
+        )
+
+    state = await make_client(httpx.MockTransport(handle)).get_user_state("a@b.com")
+
+    assert state == {
+        "id": "00u1",
+        "status": "ACTIVE",
+        "password_changed": "2026-12-02T10:00:00.000Z",
+    }
+
+
+async def test_get_user_state_password_changed_is_none_when_okta_sends_null() -> None:
+    def handle(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"id": "00u1", "status": "STAGED", "passwordChanged": None})
+
+    state = await make_client(httpx.MockTransport(handle)).get_user_state("a@b.com")
+
+    assert state["password_changed"] is None

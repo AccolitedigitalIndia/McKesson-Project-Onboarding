@@ -41,7 +41,13 @@ from okta_client import OktaError, OktaUserExistsError, OktaUsersApiClient
 from onboard_logging import get_logger
 
 from app.config import Settings
-from app.schemas.invitation import InvitationCreate, InvitationRead, InvitationResend
+from app.schemas.invitation import (
+    InvitationCreate,
+    InvitationRead,
+    InvitationResend,
+    RecoveryState,
+    RecoveryStateRequest,
+)
 from app.user_service import (
     InvalidTenantError,
     UserExistsError,
@@ -314,6 +320,40 @@ async def resend_invitation(body: InvitationResend, request: Request) -> UserRec
         duration_ms=round((time.monotonic() - started) * 1000, 1),
     )
     return user
+
+
+@router.post(
+    "/recovery-state",
+    response_model=RecoveryState,
+    responses={
+        404: {"description": "Okta has no user for this address"},
+        502: {"description": "Okta failed; retry the same request"},
+    },
+)
+async def recovery_state(body: RecoveryStateRequest, request: Request) -> RecoveryState:
+    """Okta's view of an account, for the BFF to close a password reset.
+
+    Read only. The BFF uses `password_changed` to tell a finished reset from someone who only
+    asked for one, and `status` to notice an account a reset left frozen. `sub` is the Okta user id.
+    """
+    okta = _okta(request)
+    started = time.monotonic()
+    try:
+        state = await okta.get_user_state(str(body.email))
+    except OktaError as exc:
+        if exc.status_code == status.HTTP_404_NOT_FOUND:
+            log.info("recovery_state_checked", outcome="not_found")
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "No such user") from exc
+        raise _okta_failed("recovery_state_failed", exc) from exc
+    log.info(
+        "recovery_state_checked",
+        outcome="found",
+        okta_status=state["status"],
+        duration_ms=round((time.monotonic() - started) * 1000, 1),
+    )
+    return RecoveryState(
+        status=state["status"], password_changed=state["password_changed"], sub=state["id"]
+    )
 
 
 async def _deliver_invitation(

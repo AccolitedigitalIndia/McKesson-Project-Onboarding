@@ -54,3 +54,19 @@ class InvitationRead(BaseModel):
     tenant_uids: list[uuid.UUID]
     status: Literal["invited", "active", "disabled"]
     created_at: datetime
+
+
+class RecoveryStateRequest(BaseModel):
+    """Body of POST /invitationService/recovery-state: the address that asked for a reset."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    email: EmailStr
+
+
+class RecoveryState(BaseModel):
+    """What Okta says about the account: used to finish a password reset safely."""
+
+    status: str
+    password_changed: str | None
+    sub: str
