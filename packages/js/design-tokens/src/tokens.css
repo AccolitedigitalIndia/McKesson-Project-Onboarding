@@ -1,0 +1,503 @@
+/*
+ * McKesson.com Design System 2026 — design tokens
+ * Author: Mehzabeen Malik
+ *
+ * Source: Figma "Client-McKesson.com-Design-System-2026" (KftP7ec9fzT1wx4P0B12Vh)
+ *   Colors      page 7103:65464, frame 7263:4811 — local paint styles
+ *   Typography  page 7103:65091, frame 7260:3781 — local text styles
+ *   Grid        page 7104:75962, frame 7104:77463 — layout grids on "Desktop Grid" / "Mobile Grid"
+ *   Spacing     variable collection "Spacing" (see README; Tailwind's default scale covers it)
+ *   Buttons     page 7103:68044, component set "Button" (7132:10526)
+ *   Links       page 7280:460,   component set "Link"   (7280:461)
+ *
+ * Import after Tailwind, before any app stylesheet:
+ *   @import "tailwindcss";
+ *   @import "@lasso/design-tokens/tokens.css";
+ *
+ * Layers
+ *   1. Primitives  (@theme static)  --color-mck-<family>-<step>. The full Figma palette.
+ *      Prefixed "mck-" so they never collide with Tailwind's default palette
+ *      (Figma's "Gray · 100" is #333333; Tailwind's gray-100 is a near-white).
+ *   2. Semantic    (@theme)         content-*, surface-*, border-*, status-*. What UI code uses.
+ *   3. Type        (@theme)         --text-<style> sizes + `type-*` utilities (responsive headings).
+ *   4. Layout      (@theme, :root)  content width, grid columns/gutter/margin, pill radius.
+ *   5. Components  (:root)          --button-*, --link-*. Values only; the components come later.
+ */
+
+/* ─── 1. Primitives ─────────────────────────────────────────────────────────
+ * `static` emits every primitive as a CSS variable even when no utility uses
+ * it, because the semantic and component layers reference them with var().
+ * Steps follow Figma: 100 (darkest) → 10 (lightest). * = Figma "core" swatch.
+ */
+@theme static {
+  /* Navy */
+  --color-mck-navy-100: #143359; /* Navy · 100* — Primary core */
+  --color-mck-navy-80: #365d7d;
+  --color-mck-navy-60: #68859d;
+  --color-mck-navy-40: #829aae;
+  --color-mck-navy-20: #cdd6de;
+  --color-mck-navy-10: #e6ebef;
+
+  /* McKesson Blue (logo blue) */
+  --color-mck-mckesson-blue-100: #005a8c; /* McKesson Blue · 100* — Logo blue */
+  --color-mck-mckesson-blue-80: #337ba3;
+  --color-mck-mckesson-blue-60: #669cba;
+  --color-mck-mckesson-blue-40: #99bdd1;
+  --color-mck-mckesson-blue-20: #ccdee8;
+  --color-mck-mckesson-blue-10: #e5eff3;
+  --color-mck-off-blue: #ecf5f8; /* Off-Blue · 10* — Secondary core */
+
+  /* Blue (interactive) */
+  --color-mck-blue-100: #007bc7; /* Link Blue · 100* — Primary core, interactive elements */
+  --color-mck-blue-80: #3395d2;
+  --color-mck-blue-60: #5bafe1;
+  --color-mck-blue-40: #b6e2fa; /* Light Blue · 40* — Primary core */
+  --color-mck-blue-20: #cfebfa;
+  --color-mck-blue-10: #e8f4fa;
+
+  /* Teal (100/80/60 are the "step gradient" core swatches) */
+  --color-mck-teal-100: #106e74; /* Dark Teal* */
+  --color-mck-teal-80: #007a6c; /* Teal · 80* */
+  --color-mck-teal-60: #00997b; /* Teal · 60* */
+  --color-mck-teal-40: #6ac3ab;
+  --color-mck-teal-20: #d4edda;
+  --color-mck-teal-10: #f1f9f3;
+
+  /* Orange */
+  --color-mck-orange-100: #ef8200; /* Orange · 100* — Secondary core, logo accent */
+  --color-mck-orange-80: #f29b33;
+  --color-mck-orange-60: #f5b466;
+  --color-mck-orange-40: #ffd5a4; /* Light Orange · 40* — Primary core */
+  --color-mck-orange-20: #fce6cc;
+  --color-mck-orange-10: #fdf3e5;
+
+  /* Red */
+  --color-mck-red-100: #da291c; /* Error Red · 100 */
+  --color-mck-red-80: #e15449;
+  --color-mck-red-60: #e97f77;
+  --color-mck-red-40: #f0a9a4;
+  --color-mck-red-20: #f8d4d2;
+  --color-mck-red-10: #fbeae8;
+
+  /* Gray */
+  --color-mck-gray-100: #333333; /* Gray · 100* — Primary core */
+  --color-mck-gray-80: #4e4e4e; /* Light Gray · 80* — Secondary core */
+  --color-mck-gray-60: #7e7f80;
+  --color-mck-gray-40: #a4a6a7;
+  --color-mck-gray-20: #c9cccd;
+  --color-mck-gray-10: #eff2f4; /* Off-white · 10* — Secondary core */
+
+  /* Neutral */
+  --color-mck-neutral-100: #dedbd1; /* Tan · 100* — Secondary core */
+  --color-mck-neutral-80: #e5e2da; /* Beige 80 */
+  --color-mck-neutral-60: #ebe9e2; /* Beige 60 */
+  --color-mck-neutral-40: #f2f0ec; /* Beige 40 */
+  --color-mck-neutral-20: #f5f4f1; /* Bone · 20* — Secondary core */
+  --color-mck-neutral-10: #f8f8f5; /* Beige 10 */
+
+  /* Base */
+  --color-mck-white: #ffffff; /* White* */
+  --color-mck-black: #1e1e1e; /* Black* */
+}
+
+/* ─── 2. Semantic colors ────────────────────────────────────────────────────
+ * Roles taken from Figma's own usage notes and the Button/Link components.
+ * Names avoid the app's older globals.css tokens (primary, surface, border,
+ * text-*), so both can coexist while screens move over.
+ */
+@theme {
+  /* Content (text and icons) */
+  --color-content-default: var(--color-mck-gray-100); /* body copy */
+  --color-content-muted: var(--color-mck-gray-80); /* supporting copy */
+  --color-content-brand: var(--color-mck-navy-100); /* navy text, e.g. button labels */
+  --color-content-link: var(--color-mck-blue-100);
+  --color-content-disabled: var(--color-mck-navy-20);
+  --color-content-inverse: var(--color-mck-white);
+  --color-content-error: var(--color-mck-red-100);
+
+  /* Surfaces */
+  --color-surface-default: var(--color-mck-white);
+  --color-surface-subtle: var(--color-mck-off-blue);
+  --color-surface-brand: var(--color-mck-mckesson-blue-100); /* logo-blue bands */
+  --color-surface-inverse: var(--color-mck-navy-100);
+  --color-surface-disabled: var(--color-mck-navy-20);
+
+  /* Borders */
+  --color-border-default: var(--color-mck-navy-20);
+  --color-border-interactive: var(--color-mck-blue-100);
+  --color-border-error: var(--color-mck-red-100);
+
+  /* Status (the Figma palette defines error only; success and warning are not designed yet) */
+  --color-status-error: var(--color-mck-red-100);
+  --color-status-error-subtle: var(--color-mck-red-10);
+}
+
+/* ─── 3. Typography ─────────────────────────────────────────────────────────
+ * One --text-* token per Figma text style; Tailwind turns each into a
+ * text-<name> utility carrying size, line height, weight and tracking.
+ * Prefer the `type-*` utilities below: they switch the headings from the
+ * mobile to the desktop ramp at the `lg` breakpoint.
+ * Tailwind's own text-xs … text-4xl are left untouched.
+ */
+@theme {
+  --font-sans: "Libre Franklin", ui-sans-serif, system-ui, sans-serif;
+
+  /* Desktop/H1–H5 — Medium */
+  --text-heading-1: 3.5rem; /* 56 */
+  --text-heading-1--line-height: 4rem; /* 64 */
+  --text-heading-1--font-weight: 500;
+  --text-heading-2: 2.75rem; /* 44 */
+  --text-heading-2--line-height: 3.5rem; /* 56 */
+  --text-heading-2--font-weight: 500;
+  --text-heading-3: 2rem; /* 32 */
+  --text-heading-3--line-height: 2.75rem; /* 44 */
+  --text-heading-3--font-weight: 500;
+  --text-heading-4: 1.5rem; /* 24 */
+  --text-heading-4--line-height: 2rem; /* 32 */
+  --text-heading-4--font-weight: 500;
+  --text-heading-5: 1.25rem; /* 20 */
+  --text-heading-5--line-height: 1.75rem; /* 28 */
+  --text-heading-5--font-weight: 500;
+
+  /* Mobile/H1–H5 — Medium */
+  --text-heading-1-mobile: 2.5rem; /* 40 */
+  --text-heading-1-mobile--line-height: 3rem; /* 48 */
+  --text-heading-1-mobile--font-weight: 500;
+  --text-heading-2-mobile: 2rem; /* 32 */
+  --text-heading-2-mobile--line-height: 2.75rem; /* 44 */
+  --text-heading-2-mobile--font-weight: 500;
+  --text-heading-3-mobile: 1.75rem; /* 28 */
+  --text-heading-3-mobile--line-height: 2.25rem; /* 36 */
+  --text-heading-3-mobile--font-weight: 500;
+  --text-heading-4-mobile: 1.375rem; /* 22 */
+  --text-heading-4-mobile--line-height: 2rem; /* 32 */
+  --text-heading-4-mobile--font-weight: 500;
+  --text-heading-5-mobile: 1.25rem; /* 20 */
+  --text-heading-5-mobile--line-height: 1.75rem; /* 28 */
+  --text-heading-5-mobile--font-weight: 500;
+
+  /* Shared Styles/XL, L, M, S — Regular by default; add font-medium or font-semibold */
+  --text-body-xl: 1.125rem; /* 18 */
+  --text-body-xl--line-height: 1.5rem; /* 24 */
+  --text-body-l: 1rem; /* 16 */
+  --text-body-l--line-height: 1.5rem; /* 24 */
+  --text-body-m: 0.875rem; /* 14 */
+  --text-body-m--line-height: 1.5rem; /* 24 */
+  --text-body-s: 0.75rem; /* 12 */
+  --text-body-s--line-height: 1rem; /* 16 */
+
+  /* Shared Styles/Eyebrow — Medium, uppercase (the type-eyebrow-* utilities add the case) */
+  --text-eyebrow-m: 0.875rem; /* 14 */
+  --text-eyebrow-m--line-height: 1.5rem; /* 24 */
+  --text-eyebrow-m--font-weight: 500;
+  --text-eyebrow-m--letter-spacing: 0.15rem; /* 2.4px */
+  --text-eyebrow-s: 0.75rem; /* 12 */
+  --text-eyebrow-s--line-height: 1rem; /* 16 */
+  --text-eyebrow-s--font-weight: 500;
+  --text-eyebrow-s--letter-spacing: 0.09375rem; /* 1.5px */
+}
+
+@utility type-h1 {
+  @apply text-heading-1-mobile lg:text-heading-1;
+}
+@utility type-h2 {
+  @apply text-heading-2-mobile lg:text-heading-2;
+}
+@utility type-h3 {
+  @apply text-heading-3-mobile lg:text-heading-3;
+}
+@utility type-h4 {
+  @apply text-heading-4-mobile lg:text-heading-4;
+}
+@utility type-h5 {
+  @apply text-heading-5-mobile lg:text-heading-5;
+}
+@utility type-body-xl {
+  @apply text-body-xl;
+}
+@utility type-body-l {
+  @apply text-body-l;
+}
+@utility type-body-m {
+  @apply text-body-m;
+}
+@utility type-body-s {
+  @apply text-body-s;
+}
+@utility type-eyebrow-m {
+  @apply text-eyebrow-m uppercase;
+}
+@utility type-eyebrow-s {
+  @apply text-eyebrow-s uppercase;
+}
+
+/* ─── 4. Layout: grid, content width, radius ────────────────────────────────
+ * Desktop Grid (1400 frame): 12 columns × 80px, 24px gutters, centered → 1224px content.
+ * Mobile Grid (375 frame):   4 stretch columns, 24px gutters, 25px margins.
+ * Figma defines no tablet grid; the switch to 12 columns happens at `lg` (1024px).
+ */
+@theme {
+  --container-content: 76.5rem; /* 1224px → max-w-content */
+  --radius-pill: 9999px; /* buttons and their focus ring (Figma uses 46/80px on 44px-high shapes) */
+}
+
+:root {
+  --grid-columns-mobile: 4;
+  --grid-columns-desktop: 12;
+  --grid-gutter: 1.5rem; /* 24px */
+  --grid-margin: 25px; /* Mobile Grid offset, as drawn in Figma */
+}
+
+/* Centered page column: full width with side margins, capped at the 1224px content width. */
+@utility page-container {
+  width: 100%;
+  max-width: calc(var(--container-content) + 2 * var(--grid-margin));
+  margin-inline: auto;
+  padding-inline: var(--grid-margin);
+}
+
+/* 4-column grid on mobile, 12-column from lg up. */
+@utility page-grid {
+  display: grid;
+  grid-template-columns: repeat(var(--grid-columns-mobile), minmax(0, 1fr));
+  column-gap: var(--grid-gutter);
+
+  @variant lg {
+    grid-template-columns: repeat(var(--grid-columns-desktop), minmax(0, 1fr));
+  }
+}
+
+/* Gradients/Navy Gradient* and Gradients/Tan Gradient* (left → right).
+   Their stop colors are not palette swatches, so they live only here. */
+:root {
+  --gradient-navy: linear-gradient(90deg, #005c90 0%, #04345c 100%);
+  --gradient-tan: linear-gradient(90deg, #f6f6f6 0%, #dfdbd0 100%);
+}
+
+@utility bg-gradient-navy {
+  background-image: var(--gradient-navy);
+}
+@utility bg-gradient-tan {
+  background-image: var(--gradient-tan);
+}
+
+/* ─── 5. Component tokens ───────────────────────────────────────────────────
+ * Values read from the Figma Button and Link component sets. Plain custom
+ * properties (not @theme) so they do not generate utilities; the Button and
+ * Link components will consume them.
+ */
+:root {
+  /* Focus ring: 1px line, 6px out from the control (Figma "focus stroke" frame, 6px padding). */
+  --focus-ring-width: 1px;
+  --focus-ring-offset: 5px; /* 6px gap minus the 1px line drawn inside the frame */
+
+  /* Button — all types: Shared Styles/M • Medium, pill, 4px icon gap */
+  --button-font-size: var(--text-body-m);
+  --button-line-height: var(--text-body-m--line-height);
+  --button-font-weight: 500;
+  --button-radius: var(--radius-pill);
+  --button-gap: 0.25rem; /* 4 */
+  --button-icon-size: 1rem; /* 16 */
+  --button-border-width: 1px;
+
+  /* Button sizes — Primary and Secondary are 44px high, Tertiary 32px */
+  --button-md-height: 2.75rem; /* 44 */
+  --button-md-padding-y: 0.5rem; /* 8 */
+  --button-md-padding-x: 1rem; /* 16 */
+  --button-sm-height: 2rem; /* 32 */
+  --button-sm-padding-y: 0.25rem; /* 4 */
+  --button-sm-padding-x: 0.75rem; /* 12 */
+
+  /* Primary (md) and Tertiary (sm) share these colors */
+  --button-primary-bg: var(--color-mck-blue-40);
+  --button-primary-fg: var(--color-mck-navy-100);
+  --button-primary-bg-hover: var(--color-mck-navy-100); /* hover and active */
+  --button-primary-fg-hover: var(--color-mck-white);
+  --button-primary-bg-disabled: var(--color-mck-navy-20);
+  --button-primary-fg-disabled: var(--color-mck-white);
+  --button-primary-focus-ring: var(--color-mck-navy-100);
+
+  /* Secondary (md): outlined */
+  --button-secondary-bg: var(--color-mck-white);
+  --button-secondary-fg: var(--color-mck-blue-100);
+  --button-secondary-border: var(--color-mck-blue-100);
+  --button-secondary-bg-hover: var(--color-mck-navy-100);
+  --button-secondary-fg-hover: var(--color-mck-white);
+  --button-secondary-border-hover: var(--color-mck-navy-100);
+  --button-secondary-bg-disabled: var(--color-mck-white);
+  --button-secondary-fg-disabled: var(--color-mck-navy-20);
+  --button-secondary-border-disabled: var(--color-mck-navy-20);
+  --button-secondary-focus-ring: var(--color-mck-blue-100);
+
+  /* Link — Primary: Shared Styles/L • Medium; Secondary: Shared Styles/M • Medium */
+  --link-fg: var(--color-mck-blue-100);
+  --link-fg-disabled: var(--color-mck-navy-20);
+  --link-font-weight: 500;
+  --link-primary-font-size: var(--text-body-l);
+  --link-primary-line-height: var(--text-body-l--line-height);
+  --link-secondary-font-size: var(--text-body-m);
+  --link-secondary-line-height: var(--text-body-m--line-height);
+  --link-gap: 0.25rem; /* 4 */
+  --link-icon-size: 1rem; /* 16 */
+  --link-decoration-hover: underline; /* hover and active */
+  --link-focus-ring: var(--color-mck-blue-100);
+  --link-focus-radius: 0.25rem; /* 4 */
+
+  /*
+   * Form components and alerts (design system file, pages Input Form Field,
+   * Radio Button and Alerts), used by @lasso/ui's TextField, CodeInput,
+   * RadioCard and Alert.
+   */
+
+  /* Field focus ring (the "Focus" variants): 2px navy line, 2px out, 12px corners */
+  --field-focus-ring: var(--color-mck-navy-100);
+  --field-focus-ring-width: 2px;
+  --field-focus-ring-offset: 2px;
+
+  /* Field — "Forms / Inline Fields" (7298:2838): 44px, outlined, floating label */
+  --field-height: 2.75rem; /* 44 */
+  --field-radius: 0.5rem; /* 8 */
+  --field-bg: var(--color-mck-white);
+  --field-fg: var(--color-mck-navy-100);
+  --field-fg-disabled: var(--color-mck-navy-20);
+  --field-label: var(--color-mck-navy-80); /* resting and floated label, supporting text */
+  --field-label-focus: var(--color-mck-navy-100); /* while typing ("Active-Focus") */
+  --field-border: var(--color-mck-gray-60);
+  --field-border-hover: var(--color-mck-gray-100);
+  --field-border-focus: var(--color-mck-mckesson-blue-100); /* 1.5px while typing */
+  --field-border-error: var(--color-mck-red-100); /* 1.5px */
+  --field-border-disabled: var(--color-mck-navy-20);
+  --field-error-fg: var(--color-mck-red-100);
+  --field-icon: var(--color-mck-blue-100); /* eye toggle */
+  --field-check: var(--color-mck-navy-80); /* valid entry; navy-100 while typing */
+  --field-check-success: var(--color-mck-teal-60);
+  /* A hidden password (2526:3353): "•" bullets in Libre Franklin Medium 24/32, 4px apart. */
+  --field-mask-size: 1.5rem; /* 24 */
+  --field-mask-line-height: 2rem; /* 32 */
+  --field-mask-tracking: 0.25rem; /* 4 */
+  /* Checklists under a field ("Password must include", 2526:3253): Navy · 100 title and
+     bullet, Navy · 80 text; a met item's teal check is not in Figma (the field's success check). */
+  --requirement-title: var(--color-mck-navy-100);
+  --requirement-fg: var(--color-mck-navy-80);
+  --requirement-bullet: var(--color-mck-navy-100);
+  --requirement-met: var(--field-check-success);
+
+  /* Code boxes — "One Time Password" (7407:2274): six 56x72 outlined digits, 12px apart */
+  --code-box-width: 3.5rem; /* 56 */
+  --code-box-height: 4.5rem; /* 72 */
+  --code-box-fg: var(--color-mck-navy-100);
+  --code-box-border-disabled: var(--color-mck-gray-40);
+
+  /* Radio card — "Radio Box Selection" (7422:2897) */
+  --radio-card-radius: 0.75rem; /* 12 */
+  --radio-card-bg: var(--color-mck-white);
+  --radio-card-bg-hover: var(--color-mck-off-blue);
+  --radio-card-border: var(--color-mck-gray-60); /* 1px; 2px on hover */
+  --radio-card-border-selected: var(--color-mck-blue-100); /* 2px */
+  --radio-card-border-error: var(--color-mck-red-100); /* 1.5px */
+  --radio-card-border-disabled: var(--color-mck-navy-20);
+  --radio-card-title: var(--color-mck-navy-100);
+  --radio-card-body: var(--color-mck-navy-80);
+  --radio-card-fg-disabled: var(--color-mck-navy-20);
+  --radio-size: 1rem; /* 16 */
+  --radio-border: var(--color-mck-gray-60);
+  --radio-dot: var(--color-mck-blue-100); /* 10px */
+  --tag-bg: var(--color-mck-gray-10);
+  --tag-fg: var(--color-mck-navy-100);
+  --tag-radius: 0.375rem; /* 6 */
+
+  /* Alert — "Alerts" (7418:2804): 12px panel, 16px icon, 12/16 text */
+  --alert-fg: var(--color-mck-navy-100);
+  --alert-radius: 0.75rem; /* 12 */
+  --alert-info-bg: var(--color-mck-blue-10);
+  --alert-info-icon: var(--color-mck-mckesson-blue-100);
+  --alert-warning-bg: var(--color-mck-orange-10);
+  --alert-warning-icon: var(--color-mck-orange-100);
+  --alert-error-bg: var(--color-mck-red-10);
+  --alert-error-icon: var(--color-mck-red-100);
+  --alert-success-bg: var(--color-mck-teal-10);
+  --alert-success-icon: var(--color-mck-teal-60);
+
+  /* Modal overlay: the solid Gray · 40 backdrop behind every modal (session
+     expiry warning, 2399:4878 in "UI - Sign In and Create Account") and the
+     workspace-loading card (1:2102) */
+  --overlay-bg: var(--color-mck-gray-40);
+
+  /* Modal — session expiry warning (2399:4878): a white card on the overlay,
+     608px wide, 32px corners, 48/64 padding, no shadow; H4 title and
+     M Regular body in Navy · 80; 24px between groups */
+  --modal-bg: var(--color-mck-white);
+  --modal-width: 38rem; /* 608 */
+  --modal-radius: 2rem; /* 32 */
+  --modal-padding-x: 4rem; /* 64; 24 on small screens */
+  --modal-padding-y: 3rem; /* 48; 40 on small screens */
+  --modal-gap: 1.5rem; /* 24, between groups */
+  --modal-title: var(--color-mck-navy-100);
+  --modal-body: var(--color-mck-navy-80);
+
+  /*
+   * Sign-in only (Figma "CR - UI Sign In - Create Account",
+   * cgBTyj0zycQwQSsZpIni1D): the progress ring and unauthenticated layout.
+   */
+
+  /* Progress ring (1:1650, 1:2103) */
+  --ring-track: var(--color-mck-blue-10);
+  --ring-arc: var(--color-mck-blue-100);
+
+  /* Unauthenticated layout (1:2059) */
+  --unauth-page-bg: var(--color-mck-blue-10);
+  --unauth-panel-radius: 2rem; /* 32, the white card */
+  --unauth-hero-radius: 10rem; /* 160, the photo panel's top-right corner */
+  --unauth-divider: var(--color-mck-navy-20);
+  --unauth-legal-fg: var(--color-mck-gray-80);
+  /* The card and footer column (UI - Sign In and Create Account, 2496:2245): right of the
+     photo is an 8-column nested grid inset 120px each side, so at 1400px the card and the
+     footer share one 577px column centred in the space beside the photo. */
+  --unauth-column-width: 577px;
+  --unauth-card-padding-x: 4.5rem; /* 72 */
+  --unauth-card-padding-y: 4.25rem; /* 68 */
+  --unauth-header-bg: var(--color-mck-blue-10); /* the 72px logo header */
+
+  /* Signed-in pages (UI - Sign In and Create Account, 2533:3995): the white header with the
+     account, on the blue-10 page. */
+  --app-page-bg: var(--color-mck-blue-10);
+  --app-header-bg: var(--color-mck-white);
+  /* The notifications button (2535:4111): a 44px circle, white with 16% light blue, Link Blue bell. */
+  --app-header-bell-bg: color-mix(in srgb, var(--color-mck-blue-40) 16%, var(--color-mck-white));
+  --app-header-bell-fg: var(--color-mck-blue-100);
+  /* The account menu under the avatar (not in Figma): a white card, Navy · 100 items,
+     off-blue on hover and keyboard focus. */
+  --app-menu-bg: var(--color-mck-white);
+  --app-menu-radius: var(--field-radius);
+  --app-menu-shadow: 0 4px 16px rgb(20 51 89 / 0.16);
+  --app-menu-min-width: 12rem;
+  --app-menu-item-fg: var(--color-mck-navy-100);
+  --app-menu-item-hover-bg: var(--color-mck-off-blue);
+  --app-menu-trigger-radius: 1.375rem; /* the avatar's 22px round, for the focus ring */
+  --avatar-bg: var(--color-mck-navy-100);
+  --avatar-fg: var(--color-mck-off-blue);
+  --account-name-fg: var(--color-mck-navy-100);
+  --account-detail-fg: color-mix(in srgb, var(--color-mck-gray-80) 75%, transparent);
+  /* The status card on those pages (errors such as "no permission"): the same card as the
+     modal (608px, 48/64 padding, 32px corners, Navy · 100 title, Navy · 80 text), in the page. */
+  --status-card-bg: var(--modal-bg);
+  --status-card-width: var(--modal-width);
+  --status-card-radius: var(--modal-radius);
+  --status-card-padding-x: var(--modal-padding-x);
+  --status-card-padding-y: var(--modal-padding-y);
+  --status-card-title: var(--modal-title);
+  --status-card-body: var(--modal-body);
+
+  /* Legal page template (UI - Sign In and Create Account, 2535:4230): terms,
+     privacy and other legal text on white under the blue-10 logo header. */
+  --legal-page-bg: var(--color-mck-white);
+  --legal-content-width: 607px; /* the centred text column */
+  --legal-fg: var(--color-mck-navy-100); /* title, date, headings and body */
+  --legal-link-fg: var(--color-mck-navy-100); /* links in the text: underlined, text colour */
+  --legal-paragraph-gap: 5px; /* Figma's paragraph spacing */
+  --legal-section-gap: 1.5rem; /* 24 */
+  --legal-table-border: var(--color-mck-navy-20); /* tables in the text (not in Figma) */
+  /* An embedded page (OneTrust's request form): a frame can't size itself to a page
+     on another site, so it is as tall as the form at the column width (~1770px). */
+  --legal-embed-height: 1800px;
+}

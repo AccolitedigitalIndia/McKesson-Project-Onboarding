@@ -1,0 +1,20 @@
+"""What the senders may use besides the database: the adapters, and the event door.
+
+Built once by the app and handed to the executor, so a sender never reaches for a global and a test
+can give it a factory of its own.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+from app.adapters.factory import AdapterFactory
+from app.runtime.actions import ActionFactory, default_factory
+
+
+@dataclass
+class ExecutorServices:
+    # The operations a ``call_adapter`` row can name. Empty: every such row waits.
+    adapters: AdapterFactory = field(default_factory=AdapterFactory)
+    # The prerequisite actions an event raised by a sender runs (``accept_event``).
+    event_actions: ActionFactory = field(default_factory=default_factory)

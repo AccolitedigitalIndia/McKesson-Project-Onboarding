@@ -1,0 +1,270 @@
+"""Action payloads: the params mapping, its checks, and the payloads built from it."""
+
+from __future__ import annotations
+
+from decimal import Decimal
+from typing import Any
+
+import pytest
+
+from tests.mini import mini
+from wf_engine.actions import plan_actions
+from wf_engine.condition_eval import EvalContext
+from wf_engine.rules import NoRules
+from wf_engine.snapshot.parse import SnapshotError, parse_snapshot
+from wf_engine.state.models import OnboardingState
+
+LOOKUP_SCHEMA = {
+    "type": "object",
+    "properties": {"legal_name": {"type": "string"}, "address": {"type": "object"}},
+    "required": ["legal_name"],
+    "additionalProperties": False,
+}
+
+
+def action(kind: str, position: int, params: dict[str, Any], **target: Any) -> dict[str, Any]:
+    base: dict[str, Any] = {
+        "position": position,
+        "fires_when": "on_start",
+        "action_type": kind,
+        "queue": None,
+        "adapter_operation": None,
+        "template": None,
+        "audience": None,
+        "params": params,
+        "param_schema": None,
+    }
+    return {**base, **target}
+
+
+def snapshot_with(*actions: dict[str, Any]) -> dict[str, Any]:
+    raw = mini()
+    raw["data_fields"] += [
+        {"field_key": "legal_name", "data_type": "text", "writer_role": "customer"},
+        {"field_key": "address", "data_type": "json", "writer_role": "customer"},
+    ]
+    raw["steps"][1]["actions"] = list(actions)  # S02
+    return raw
+
+
+STATE = OnboardingState(
+    values={
+        "legal_name": "Patel Ophthalmology",
+        "address": {"city": "Austin"},
+        "email": "a@b.test",
+    },
+    attributes={"tenant_name": "Patel", "opportunity_id": "006-1", "customer_type": "gpo"},
+    events_seen=frozenset({"e.start"}),
+)
+
+
+def plan(raw: dict[str, Any], state: OnboardingState = STATE, when: str = "on_start") -> Any:
+    snapshot = parse_snapshot(raw)
+    ctx = EvalContext(snapshot, state, NoRules())
+    return plan_actions(snapshot.step("S02"), ctx, run_no=1, fires_when=when)
+
+
+def lookup(**kw: Any) -> dict[str, Any]:
+    params = {"inputs": {"legal_name": {"field": "legal_name"}, "address": {"field": "address"}}}
+    return action(
+        "call_adapter",
+        1,
+        params,
+        adapter_operation="lexisnexis.lookup",
+        param_schema=LOOKUP_SCHEMA,
+        **kw,
+    )
+
+
+def test_an_adapter_call_takes_its_inputs_from_the_data_fields() -> None:
+    (planned,) = plan(snapshot_with(lookup()))
+    assert planned.action_type == "call_adapter" and planned.target == "lexisnexis.lookup"
+    assert planned.payload == {
+        "operation": "lexisnexis.lookup",
+        "inputs": {"legal_name": "Patel Ophthalmology", "address": {"city": "Austin"}},
+    }
+    assert planned.missing == ()
+
+
+def test_a_task_gets_a_title_and_context_from_fields_the_case_and_fixed_values() -> None:
+    params = {
+        "title": "Approve primary contact",
+        "context": {
+            "Contact email": {"field": "email"},
+            "Tenant": {"case": "tenant_name"},
+            "Opportunity": {"case": "opportunity_id"},
+            "Reason": {"value": "new customer"},
+        },
+    }
+    (planned,) = plan(snapshot_with(action("create_task", 1, params, queue="sales_ops")))
+    assert planned.target == "sales_ops"
+    assert planned.payload == {
+        "queue": "sales_ops",
+        "title": "Approve primary contact",
+        "context": {
+            "Contact email": "a@b.test",
+            "Tenant": "Patel",
+            "Opportunity": "006-1",
+            "Reason": "new customer",
+        },
+        "step": "S02",
+    }
+
+
+def test_a_task_can_name_the_event_that_completing_it_raises() -> None:
+    params = {"on_complete": {"event": "command_center.contact.decided"}}
+    (planned,) = plan(snapshot_with(action("create_task", 1, params, queue="q")))
+    assert planned.payload["on_complete"] == {"event": "command_center.contact.decided"}
+    (plain,) = plan(snapshot_with(action("create_task", 1, {}, queue="q")))
+    assert "on_complete" not in plain.payload
+
+
+def test_on_complete_is_only_for_a_task_and_must_name_an_event() -> None:
+    bad: list[dict[str, Any]] = [
+        {"on_complete": {"event": ""}},
+        {"on_complete": {"x": "a.b"}},
+        {"on_complete": "a.b"},
+    ]
+    for params in bad:
+        raw = snapshot_with(action("create_task", 1, params, queue="q"))
+        with pytest.raises(SnapshotError) as caught:
+            parse_snapshot(raw)
+        assert any("on_complete" in p for p in caught.value.problems), params
+    notice = action("send_notice", 1, {"on_complete": {"event": "a.b"}}, template="t", audience="c")
+    with pytest.raises(SnapshotError):
+        parse_snapshot(snapshot_with(notice))
+
+
+def test_a_task_with_no_title_is_named_after_its_step() -> None:
+    (planned,) = plan(snapshot_with(action("create_task", 1, {}, queue="q")))
+    assert planned.payload["title"] == "Lookups"
+
+
+def test_a_notice_names_its_template_audience_and_variables() -> None:
+    params = {"variables": {"onboarding_ref": {"case": "opportunity_id"}}}
+    (planned,) = plan(
+        snapshot_with(action("send_notice", 1, params, template="t1", audience="customer"))
+    )
+    assert planned.payload == {
+        "template": "t1",
+        "audience": "customer",
+        "variables": {"onboarding_ref": "006-1"},
+    }
+
+
+def test_an_input_without_a_value_is_listed_as_missing_and_left_out() -> None:
+    state = OnboardingState(values={"legal_name": "Patel"}, events_seen=STATE.events_seen)
+    (planned,) = plan(snapshot_with(lookup()), state)
+    assert planned.missing == ("address",)
+    assert planned.payload["inputs"] == {"legal_name": "Patel"}
+
+
+def test_only_the_actions_that_fire_now_are_planned() -> None:
+    done = action("create_task", 2, {}, queue="q")
+    done["fires_when"] = "on_done"
+    raw = snapshot_with(lookup(), done)
+    assert [p.position for p in plan(raw, when="on_start")] == [1]
+    assert [p.position for p in plan(raw, when="on_done")] == [2]
+
+
+def test_only_if_decides_whether_a_notice_is_planned() -> None:
+    notice = action(
+        "send_notice", 1, {"only_if": {"fact": "started"}}, template="t", audience="customer"
+    )
+    assert len(plan(snapshot_with(notice))) == 1
+    assert plan(snapshot_with(notice), OnboardingState()) == []
+
+
+def test_the_same_inputs_give_the_same_key_and_different_inputs_another() -> None:
+    first = plan(snapshot_with(lookup()))[0]
+    again = plan(snapshot_with(lookup()))[0]
+    other = plan(
+        snapshot_with(lookup()),
+        OnboardingState(
+            values={"legal_name": "Other", "address": {}}, events_seen=STATE.events_seen
+        ),
+    )[0]
+    assert first.idempotency_key == again.idempotency_key
+    assert first.idempotency_key != other.idempotency_key
+    assert first.idempotency_key.startswith("S02:1:on_start:1:")
+
+
+def test_numbers_and_dates_become_json_values() -> None:
+    state = OnboardingState(values={"legal_name": Decimal("1.50"), "address": {}})
+    (planned,) = plan(snapshot_with(lookup()), state)
+    assert planned.payload["inputs"]["legal_name"] == "1.50"
+
+
+@pytest.mark.parametrize(
+    ("params", "message"),
+    [
+        ({"inputs": {"legal_name": {"field": "nope"}}}, "no data field 'nope'"),
+        ({"inputs": {"legal_name": {"case": "nope"}}}, "no case attribute 'nope'"),
+        ({"inputs": {"legal_name": {"field": "a", "case": "b"}}}, "exactly one of"),
+        ({"inputs": {"legal_name": {"what": 1}}}, "unknown source"),
+        ({"inputs": ["legal_name"]}, "must map a name to a source"),
+        ({"inputs": {"legal_name": {"field": "legal_name"}}, "color": 1}, "unknown param 'color'"),
+        ({"inputs": {}}, "input 'legal_name' is required by the operation"),
+        (
+            {"inputs": {"legal_name": {"field": "legal_name"}, "zip": {"value": "1"}}},
+            "input 'zip' is not one the operation takes",
+        ),
+        (
+            {"inputs": {"legal_name": {"field": "legal_name"}}, "only_if": {"fact": 3}},
+            "only_if",
+        ),
+    ],
+)
+def test_a_mistake_in_the_params_is_found_when_the_snapshot_is_read(
+    params: dict[str, Any], message: str
+) -> None:
+    raw = snapshot_with(
+        action("call_adapter", 1, params, adapter_operation="x.y", param_schema=LOOKUP_SCHEMA)
+    )
+    with pytest.raises(SnapshotError) as caught:
+        parse_snapshot(raw)
+    assert any(message in p for p in caught.value.problems), caught.value.problems
+
+
+def test_only_if_that_names_a_fact_that_does_not_exist_is_refused() -> None:
+    notice = action(
+        "send_notice", 1, {"only_if": {"fact": "nope"}}, template="t", audience="customer"
+    )
+    with pytest.raises(SnapshotError) as caught:
+        parse_snapshot(snapshot_with(notice))
+    assert any("no fact nope" in p for p in caught.value.problems)
+
+
+def test_a_task_or_notice_without_params_is_fine() -> None:
+    raw = snapshot_with(
+        action("create_task", 1, {}, queue="q"),
+        action("send_notice", 2, {}, template="t", audience="customer"),
+    )
+    assert len(plan(raw)) == 2
+
+
+def test_an_identifier_source_sends_a_verified_number_else_an_unverified_one() -> None:
+    action_ = action(
+        "call_adapter",
+        1,
+        {"inputs": {"npi": {"identifier": "npi"}}},
+        adapter_operation="npi.lookup",
+    )
+    raw = snapshot_with(action_)
+    both = OnboardingState(
+        identifiers={"npi": ("VERIFIED",)}, unverified_identifiers={"npi": ("UNVERIFIED",)}
+    )
+    assert plan(raw, both)[0].payload["inputs"] == {"npi": "VERIFIED"}
+    only_unverified = OnboardingState(unverified_identifiers={"npi": ("U-1", "U-2")})
+    assert plan(raw, only_unverified)[0].payload["inputs"] == {"npi": "U-1"}
+    nothing = plan(raw, OnboardingState())[0]
+    assert nothing.missing == ("npi",) and nothing.payload["inputs"] == {}
+
+
+def test_an_identifier_source_must_name_a_type() -> None:
+    bad = action(
+        "call_adapter", 1, {"inputs": {"npi": {"identifier": ""}}}, adapter_operation="x.y"
+    )
+    with pytest.raises(SnapshotError) as caught:
+        parse_snapshot(snapshot_with(bad))
+    assert any("identifier source names a type" in p for p in caught.value.problems)

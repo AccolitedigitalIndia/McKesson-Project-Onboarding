@@ -1,0 +1,661 @@
+"""Customer sign-in API behind the custom screens: email -> password -> email code.
+
+The order is enforced here, server-side, on top of the identity provider's own
+authentication policy: a code is only accepted after the password has been
+verified in the same attempt, and the password only after the email. A request
+for a later step without the earlier ones simply returns the step the attempt
+is actually on.
+
+Every POST requires a same-origin request (CSRF), is rate-limited per client,
+and is recorded as an audit event. Passwords, codes and tokens are never
+logged or returned.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Literal
+from urllib.parse import urlencode
+
+import httpx
+from app.auth import is_development_env
+from app.limiter import limiter
+from app.logging import get_logger
+from app.signin.audit import audit, email_fingerprint, mask_email, new_reference
+from app.signin.config import EnumerationMode, SigninConfig
+from app.signin.gateway import (
+    DevLink,
+    GatewayError,
+    IdentifyStatus,
+    IdentityGateway,
+    OtpStatus,
+    PasswordResult,
+    PasswordStatus,
+    SignedInIdentity,
+)
+from app.signin.transactions import InMemoryTransactionStore, SigninTransaction, Step, now
+from auth_core.session_login import (
+    LoginRefused,
+    SessionStore,
+    Settings,
+    TokenSet,
+    require_same_origin,
+    set_session_cookie,
+)
+from auth_core.session_login.deps import SettingsDep, StoreDep
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from pydantic import BaseModel
+from shared_api.schemas import (
+    SigninCodeRequest,
+    SigninError,
+    SigninIdentifyRequest,
+    SigninPasskeyRequest,
+    SigninPasswordRequest,
+    SigninStep,
+    SigninStepResponse,
+)
+
+logger = get_logger(__name__)
+
+# Failures of the identity provider (outage, timeout, bad config, the unbuilt
+# Okta placeholder). These become the 3.14 screen; anything else is a bug and
+# surfaces as a normal 500.
+_PROVIDER_ERRORS = (GatewayError, NotImplementedError, httpx.HTTPError, TimeoutError, OSError)
+
+_TXN_COOKIE_SUFFIX = "_signin"
+# Covers /auth/signin, /auth/activation and /auth/recovery (one attempt at a time).
+_TXN_COOKIE_PATH = "/auth"
+
+
+@dataclass
+class SigninState:
+    """Kept on app.state.signin by install_signin."""
+
+    config: SigninConfig
+    gateway: IdentityGateway
+    transactions: InMemoryTransactionStore
+    # Per-recipient cooldown for emails we trigger (invitations, reset links):
+    # email fingerprint -> last send time. Stops a distributed caller from
+    # flooding one inbox; skipped silently so answers stay generic.
+    recent_sends: dict[str, float] = field(default_factory=dict)
+
+    def may_email(self, email: str, cooldown: int = 60) -> bool:
+        t = now()
+        for key in [k for k, v in self.recent_sends.items() if t - v > cooldown]:
+            del self.recent_sends[key]
+        key = email_fingerprint(email)
+        if key in self.recent_sends:
+            return False
+        self.recent_sends[key] = t
+        return True
+
+
+def get_signin_state(request: Request) -> SigninState:
+    state: SigninState | None = getattr(request.app.state, "signin", None)
+    if state is None:
+        raise HTTPException(status_code=503, detail="Sign-in is not configured")
+    return state
+
+
+def get_signin_config(request: Request) -> SigninConfig:
+    """Sign-in configuration, available even when the customer gateway is not."""
+    state: SigninState | None = getattr(request.app.state, "signin", None)
+    if state is not None:
+        return state.config
+    config: SigninConfig | None = getattr(request.app.state, "signin_config", None)
+    if config is None:
+        raise HTTPException(status_code=503, detail="Sign-in is not configured")
+    return config
+
+
+def _txn_cookie(settings: Settings) -> str:
+    return f"{settings.cookie_name}{_TXN_COOKIE_SUFFIX}"
+
+
+def _set_txn_cookie(response: Response, settings: Settings, txn_id: str, ttl: int) -> None:
+    response.set_cookie(
+        _txn_cookie(settings),
+        txn_id,
+        max_age=ttl,
+        httponly=True,
+        secure=settings.cookie_secure,
+        samesite="strict",
+        path=_TXN_COOKIE_PATH,
+    )
+
+
+def _clear_txn_cookie(response: Response, settings: Settings) -> None:
+    response.delete_cookie(_txn_cookie(settings), path=_TXN_COOKIE_PATH)
+    # Earlier builds scoped the cookie to /auth/signin; clear that one too.
+    response.delete_cookie(_txn_cookie(settings), path="/auth/signin")
+
+
+def _step(
+    step: SigninStep, txn: SigninTransaction | None = None, **extra: object
+) -> SigninStepResponse:
+    masked = mask_email(txn.email) if txn is not None else None
+    return SigninStepResponse(step=step, masked_email=masked, **extra)  # type: ignore[arg-type]
+
+
+def _current_step(txn: SigninTransaction | None) -> SigninStepResponse:
+    if txn is None:
+        return _step(SigninStep.EMAIL)
+    # Transaction steps share their names with the screen steps.
+    extra: dict[str, object] = {}
+    if txn.step in (Step.PASSWORD, Step.PASSKEY):
+        extra["has_passkey"] = txn.has_passkey
+    if txn.step is Step.ENROLL_MFA and txn.method == "passkey":
+        # 2.9 after a new passkey: the screen says "finish setting up", not "second step".
+        extra["has_passkey"] = True
+    if txn.customer_name:
+        extra["customer_name"] = txn.customer_name
+    if txn.step is Step.CHOOSE_METHOD and txn.passkey_failed:
+        extra["error"] = SigninError.PASSKEY_FAILED
+    if txn.step is Step.ACTIVATION_SIGNIN:
+        # The invitation's Log In screen fills in the email it was sent to.
+        extra["email"] = txn.email
+    return _step(SigninStep(txn.step.value), txn, **extra)
+
+
+def dev_link_value(link: DevLink | None, signin: SigninState) -> str | None:
+    """LOCAL DEV ONLY: links are returned only from the mock gateway, in dev."""
+    if link is None or signin.gateway.name != "mock" or not is_development_env():
+        return None
+    return link.url
+
+
+async def finish_signin(
+    request: Request,
+    response: Response,
+    settings: Settings,
+    store: SessionStore,
+    signin: SigninState,
+    txn_id: str | None,
+    identity: SignedInIdentity,
+    method: str,
+) -> None:
+    """End the attempt, issue a fresh session id (no fixation), set the cookie."""
+    signin.transactions.delete(txn_id)
+    _clear_txn_cookie(response, settings)
+    old_session = request.cookies.get(settings.cookie_name)
+    if old_session:
+        # In-memory sessions only: a session kept in the database ends at its own timeouts.
+        store.delete(old_session)
+    # The session lives wherever the session backend keeps it (memory by default).
+    backend = request.app.state.session_login.backend
+    try:
+        session_id = await backend.login(*_claims_and_tokens(identity))
+    except LoginRefused as e:
+        logger.warning("signin_refused", reason=str(e))
+        raise HTTPException(status_code=403, detail="Forbidden") from e
+    set_session_cookie(response, settings, session_id, max_age=backend.cookie_max_age())
+    audit("customer_login", sub=identity.sub, method=method, gateway=signin.gateway.name)
+
+
+# Module level on purpose: slowapi registers a limit each time a handler is
+# decorated, so building this per app would multiply the limits.
+router = APIRouter(prefix="/auth/signin", tags=["auth"])
+csrf = [Depends(require_same_origin)]
+
+
+def failed(
+    response: Response,
+    settings: Settings,
+    signin: SigninState,
+    txn_id: str | None,
+    error: Exception,
+    stage: str,
+) -> SigninStepResponse:
+    """3.14: something the user cannot fix. Log it against a support reference."""
+    reference = new_reference(signin.config.reference_prefix)
+    logger.error(
+        "signin_gateway_error",
+        reference=reference,
+        stage=stage,
+        gateway=signin.gateway.name,
+        error_type=type(error).__name__,
+        # Only our own GatewayError text is logged: provider exceptions can carry
+        # URLs, response bodies or state handles.
+        detail=str(error) if isinstance(error, GatewayError) else None,
+    )
+    audit("signin_failed", reference=reference, stage=stage)
+    signin.transactions.delete(txn_id)
+    _clear_txn_cookie(response, settings)
+    return _step(SigninStep.FAILED, reference=reference)
+
+
+@router.get("/state", response_model=SigninStepResponse, response_model_exclude_none=True)
+async def state(
+    request: Request,
+    settings: SettingsDep,
+    signin: SigninState = Depends(get_signin_state),
+) -> SigninStepResponse:
+    """Which step the current attempt is on (lets the screens survive a refresh)."""
+    txn = signin.transactions.get(request.cookies.get(_txn_cookie(settings)))
+    return _current_step(txn)
+
+
+@router.post(
+    "/identify",
+    response_model=SigninStepResponse,
+    response_model_exclude_none=True,
+    dependencies=csrf,
+)
+@limiter.limit("10/minute")  # type: ignore[untyped-decorator]
+async def identify(
+    request: Request,
+    response: Response,
+    body: SigninIdentifyRequest,
+    settings: SettingsDep,
+    config: SigninConfig = Depends(get_signin_config),
+) -> SigninStepResponse:
+    # A new email always starts a new attempt.
+    existing: SigninState | None = getattr(request.app.state, "signin", None)
+    if existing is not None:
+        existing.transactions.delete(request.cookies.get(_txn_cookie(settings)))
+    _clear_txn_cookie(response, settings)
+
+    email = str(body.email).strip().lower()
+    fingerprint = email_fingerprint(email)
+    if config.is_staff_email(email):
+        # Staff never use these screens: hand off to the staff app, which signs
+        # them in through McKesson's identity provider (separate Okta org).
+        # This works even when the customer gateway is unavailable.
+        audit("signin_staff_redirect", email_fp=fingerprint)
+        sep = "&" if "?" in config.staff_signin_url else "?"
+        target = f"{config.staff_signin_url}{sep}{urlencode({'login_hint': email})}"
+        return _step(SigninStep.STAFF, redirect_to=target)
+    # Customer steps need the identity provider (503 until it is configured).
+    signin = get_signin_state(request)
+    try:
+        result = await signin.gateway.identify(email)
+    except _PROVIDER_ERRORS as e:
+        return failed(response, settings, signin, None, e, "identify")
+
+    explicit = signin.config.enumeration_mode is EnumerationMode.EXPLICIT
+    audit("signin_identify", email_fp=fingerprint, result=result.status.value)
+
+    if result.status is IdentifyStatus.UNKNOWN and explicit:
+        return _step(SigninStep.NOT_FOUND)
+    if result.status is IdentifyStatus.LOCKED and explicit:
+        return _step(SigninStep.LOCKED)
+    if result.status is IdentifyStatus.NOT_ACTIVATED and explicit:
+        # 3.16: keep the attempt so "Resend my invitation" needs no re-typing.
+        txn = SigninTransaction(
+            email=email, step=Step.NOT_ACTIVATED, created_at=now(), gateway_state=result.state
+        )
+        txn_id = signin.transactions.create(txn)
+        _set_txn_cookie(response, settings, txn_id, signin.config.transaction_ttl_seconds)
+        return _step(SigninStep.NOT_ACTIVATED, txn)
+
+    # Known account, or generic mode (unknown/locked look identical to known
+    # until the password step).
+    # Known account, or generic mode (unknown, locked and not-yet-activated
+    # accounts look identical to known ones until the password step).
+    generic = not explicit
+    txn = SigninTransaction(
+        email=email,
+        # Explicit mode: accounts with a passkey start on 3.3, others on 3.1.
+        # Generic mode: everyone starts on 3.1 and is offered a passkey, so
+        # the step never reveals whether (or how) an account exists.
+        step=Step.PASSKEY if result.has_passkey and not generic else Step.PASSWORD,
+        created_at=now(),
+        gateway_state=result.state,
+        unknown_account=result.status in (IdentifyStatus.UNKNOWN, IdentifyStatus.NOT_ACTIVATED),
+        has_passkey=result.has_passkey or generic,
+    )
+    txn_id = signin.transactions.create(txn)
+    _set_txn_cookie(response, settings, txn_id, signin.config.transaction_ttl_seconds)
+    return _current_step(txn)
+
+
+@router.post(
+    "/password",
+    response_model=SigninStepResponse,
+    response_model_exclude_none=True,
+    dependencies=csrf,
+)
+@limiter.limit("10/minute")  # type: ignore[untyped-decorator]
+async def password(
+    request: Request,
+    response: Response,
+    body: SigninPasswordRequest,
+    settings: SettingsDep,
+    signin: SigninState = Depends(get_signin_state),
+) -> SigninStepResponse:
+    txn_id = request.cookies.get(_txn_cookie(settings))
+    txn = signin.transactions.get(txn_id)
+    if txn is None or txn.step is not Step.PASSWORD:
+        # No attempt, or the password is already done: report where we are.
+        return _current_step(txn)
+
+    fingerprint = email_fingerprint(txn.email)
+    generic = signin.config.enumeration_mode is EnumerationMode.GENERIC
+    try:
+        # Unknown accounts (generic mode only) still go through the gateway so
+        # both paths do comparable work; the gateway rejects them.
+        result = await signin.gateway.verify_password(txn.gateway_state, body.password)
+    except _PROVIDER_ERRORS as e:
+        return failed(response, settings, signin, txn_id, e, "password")
+    if txn.unknown_account and result.status is PasswordStatus.OK:
+        # Defence in depth: an unknown account can never pass.
+        result = PasswordResult(PasswordStatus.INVALID, result.state)
+
+    audit("signin_password", email_fp=fingerprint, result=result.status.value)
+    if result.status is PasswordStatus.LOCKED and generic:
+        # Generic mode must not reveal that the account exists, so a lock looks
+        # like a wrong password. Okta's own lockout still protects the account.
+        audit("signin_locked", email_fp=fingerprint, shown_as="invalid_password")
+        return _step(
+            SigninStep.PASSWORD,
+            txn,
+            error=SigninError.INVALID_PASSWORD,
+            has_passkey=txn.has_passkey,
+        )
+    if result.status is PasswordStatus.LOCKED:
+        audit("signin_locked", email_fp=fingerprint)
+        signin.transactions.delete(txn_id)
+        _clear_txn_cookie(response, settings)
+        return _step(SigninStep.LOCKED)
+    if result.status is PasswordStatus.INVALID:
+        txn.gateway_state = result.state
+        return _step(
+            SigninStep.PASSWORD,
+            txn,
+            error=SigninError.INVALID_PASSWORD,
+            has_passkey=txn.has_passkey,
+        )
+
+    txn.gateway_state = result.state
+    txn.step = Step.CODE
+    txn.code_attempts = 0
+    txn.code_sent_at = now()
+    audit("signin_code_sent", email_fp=fingerprint)
+    return _step(SigninStep.CODE, txn, max_attempts=signin.config.max_code_attempts)
+
+
+@router.post(
+    "/code",
+    response_model=SigninStepResponse,
+    response_model_exclude_none=True,
+    dependencies=csrf,
+)
+@limiter.limit("10/minute")  # type: ignore[untyped-decorator]
+async def code(
+    request: Request,
+    response: Response,
+    body: SigninCodeRequest,
+    settings: SettingsDep,
+    store: StoreDep,
+    signin: SigninState = Depends(get_signin_state),
+) -> SigninStepResponse:
+    txn_id = request.cookies.get(_txn_cookie(settings))
+    txn = signin.transactions.get(txn_id)
+    if txn is None or txn.step is not Step.CODE:
+        # Enforces the order: no code without a verified password first.
+        if txn is not None:
+            audit("signin_order_violation", email_fp=email_fingerprint(txn.email))
+        return _current_step(txn)
+
+    fingerprint = email_fingerprint(txn.email)
+    max_attempts = signin.config.max_code_attempts
+    if txn.code_attempts >= max_attempts:
+        return _end_attempt(response, settings, signin, txn_id, fingerprint)
+    # Reserve the attempt BEFORE awaiting the provider, so concurrent requests
+    # on one attempt cannot each get a free guess past the cap.
+    txn.code_attempts += 1
+    attempt = txn.code_attempts
+    try:
+        result = await signin.gateway.verify_code(txn.gateway_state, body.code)
+    except _PROVIDER_ERRORS as e:
+        return failed(response, settings, signin, txn_id, e, "code")
+
+    if result.status is OtpStatus.OK and result.identity is not None:
+        if signin.transactions.get(txn_id) is not txn:
+            # A concurrent request already finished (or ended) this attempt:
+            # one attempt mints at most one session.
+            return _current_step(None)
+        await finish_signin(
+            request,
+            response,
+            settings,
+            store,
+            signin,
+            txn_id,
+            result.identity,
+            "password+email_code",
+        )
+        return _step(SigninStep.DONE, redirect_to=settings.post_login_path)
+
+    txn.gateway_state = result.state
+    if result.status is OtpStatus.EXPIRED:
+        # Not the user's guess that was wrong: give the attempt back and ask
+        # them to resend.
+        txn.code_attempts = max(0, txn.code_attempts - 1)
+        audit("signin_code", email_fp=fingerprint, result="expired")
+        return _step(
+            SigninStep.CODE, txn, error=SigninError.CODE_EXPIRED, max_attempts=max_attempts
+        )
+
+    audit("signin_code", email_fp=fingerprint, result="invalid", attempt=attempt)
+    if attempt >= max_attempts:
+        return _end_attempt(response, settings, signin, txn_id, fingerprint)
+    return _step(
+        SigninStep.CODE,
+        txn,
+        error=SigninError.INVALID_CODE,
+        attempt=attempt,
+        max_attempts=max_attempts,
+    )
+
+
+def _end_attempt(
+    response: Response,
+    settings: Settings,
+    signin: SigninState,
+    txn_id: str | None,
+    fingerprint: str,
+) -> SigninStepResponse:
+    """Too many wrong codes: end the attempt (3.14 with a reference)."""
+    reference = new_reference(signin.config.reference_prefix)
+    audit("signin_code_attempts_exhausted", email_fp=fingerprint, reference=reference)
+    signin.transactions.delete(txn_id)
+    _clear_txn_cookie(response, settings)
+    return _step(SigninStep.FAILED, reference=reference)
+
+
+@router.post(
+    "/code/resend",
+    response_model=SigninStepResponse,
+    response_model_exclude_none=True,
+    dependencies=csrf,
+)
+@limiter.limit("3/minute")  # type: ignore[untyped-decorator]
+async def resend(
+    request: Request,
+    response: Response,
+    settings: SettingsDep,
+    signin: SigninState = Depends(get_signin_state),
+) -> SigninStepResponse:
+    txn_id = request.cookies.get(_txn_cookie(settings))
+    txn = signin.transactions.get(txn_id)
+    if txn is None or txn.step is not Step.CODE:
+        return _current_step(txn)
+
+    wait = signin.config.resend_cooldown_seconds - int(now() - txn.code_sent_at)
+    if wait > 0:
+        return _step(
+            SigninStep.CODE, txn, error=SigninError.RESEND_TOO_SOON, retry_after_seconds=wait
+        )
+    try:
+        txn.gateway_state = await signin.gateway.resend_code(txn.gateway_state)
+    except _PROVIDER_ERRORS as e:
+        return failed(response, settings, signin, txn_id, e, "resend")
+    # Attempts are NOT reset by a resend, so resending cannot extend guessing.
+    txn.code_sent_at = now()
+    audit("signin_code_resent", email_fp=email_fingerprint(txn.email))
+    return _step(SigninStep.CODE, txn, max_attempts=signin.config.max_code_attempts)
+
+
+@router.post("/cancel", status_code=204, dependencies=csrf)
+@limiter.limit("10/minute")  # type: ignore[untyped-decorator]
+async def cancel(
+    request: Request,
+    settings: SettingsDep,
+    signin: SigninState = Depends(get_signin_state),
+) -> Response:
+    """'Use a different email': drop the attempt."""
+    signin.transactions.delete(request.cookies.get(_txn_cookie(settings)))
+    response = Response(status_code=204)
+    _clear_txn_cookie(response, settings)
+    return response
+
+
+class _MethodRequest(BaseModel):
+    method: Literal["password", "passkey"]
+
+
+@router.post(
+    "/method",
+    response_model=SigninStepResponse,
+    response_model_exclude_none=True,
+    dependencies=csrf,
+)
+@limiter.limit("20/minute")  # type: ignore[untyped-decorator]
+async def switch_method(
+    request: Request,
+    response: Response,
+    body: _MethodRequest,
+    settings: SettingsDep,
+    signin: SigninState = Depends(get_signin_state),
+) -> SigninStepResponse:
+    """3.1 "Use a passkey instead" / 3.3 "Use my password instead"."""
+    txn = signin.transactions.get(request.cookies.get(_txn_cookie(settings)))
+    if txn is None or txn.step not in (Step.PASSWORD, Step.PASSKEY):
+        return _current_step(txn)
+    if body.method == "passkey" and not txn.has_passkey:
+        return _current_step(txn)  # no passkey on this account: stay on the password
+    txn.step = Step.PASSKEY if body.method == "passkey" else Step.PASSWORD
+    return _current_step(txn)
+
+
+@router.post(
+    "/passkey/options",
+    response_model=SigninStepResponse,
+    response_model_exclude_none=True,
+    dependencies=csrf,
+)
+@limiter.limit("10/minute")  # type: ignore[untyped-decorator]
+async def passkey_options(
+    request: Request,
+    response: Response,
+    settings: SettingsDep,
+    signin: SigninState = Depends(get_signin_state),
+) -> SigninStepResponse:
+    """3.3: WebAuthn request options (a fresh challenge) for this attempt."""
+    txn_id = request.cookies.get(_txn_cookie(settings))
+    txn = signin.transactions.get(txn_id)
+    if txn is None or txn.step is not Step.PASSKEY:
+        return _current_step(txn)
+    try:
+        result = await signin.gateway.passkey_signin_options(txn.gateway_state)
+    except _PROVIDER_ERRORS as e:
+        return failed(response, settings, signin, txn_id, e, "passkey_options")
+    txn.gateway_state = result.state
+    return _step(SigninStep.PASSKEY, txn, passkey_options=result.options, has_passkey=True)
+
+
+@router.post(
+    "/passkey",
+    response_model=SigninStepResponse,
+    response_model_exclude_none=True,
+    dependencies=csrf,
+)
+@limiter.limit("10/minute")  # type: ignore[untyped-decorator]
+async def passkey_signin(
+    request: Request,
+    response: Response,
+    body: SigninPasskeyRequest,
+    settings: SettingsDep,
+    store: StoreDep,
+    signin: SigninState = Depends(get_signin_state),
+) -> SigninStepResponse:
+    """3.3: check the passkey assertion. A passkey replaces password + code."""
+    txn_id = request.cookies.get(_txn_cookie(settings))
+    txn = signin.transactions.get(txn_id)
+    if txn is None or txn.step is not Step.PASSKEY:
+        return _current_step(txn)
+    fingerprint = email_fingerprint(txn.email)
+    max_attempts = signin.config.max_code_attempts
+    if txn.code_attempts >= max_attempts:
+        return _end_attempt(response, settings, signin, txn_id, fingerprint)
+    txn.code_attempts += 1  # reserved before the provider call
+    try:
+        result = await signin.gateway.verify_passkey_signin(txn.gateway_state, body.credential)
+    except _PROVIDER_ERRORS as e:
+        return failed(response, settings, signin, txn_id, e, "passkey")
+    txn.gateway_state = result.state  # the challenge is spent either way
+    if result.status is OtpStatus.OK and result.identity is not None:
+        if signin.transactions.get(txn_id) is not txn:
+            return _current_step(None)
+        await finish_signin(
+            request, response, settings, store, signin, txn_id, result.identity, "passkey"
+        )
+        return _step(SigninStep.DONE, redirect_to=settings.post_login_path)
+    audit("signin_passkey", email_fp=fingerprint, result="failed", attempt=txn.code_attempts)
+    if txn.code_attempts >= max_attempts:
+        return _end_attempt(response, settings, signin, txn_id, fingerprint)
+    return _step(SigninStep.PASSKEY, txn, error=SigninError.PASSKEY_FAILED, has_passkey=True)
+
+
+@router.post(
+    "/resend-invitation",
+    response_model=SigninStepResponse,
+    response_model_exclude_none=True,
+    dependencies=csrf,
+)
+@limiter.limit("3/minute")  # type: ignore[untyped-decorator]
+async def resend_invitation(
+    request: Request,
+    response: Response,
+    settings: SettingsDep,
+    signin: SigninState = Depends(get_signin_state),
+) -> SigninStepResponse:
+    """3.16 "Resend my invitation"."""
+    txn_id = request.cookies.get(_txn_cookie(settings))
+    txn = signin.transactions.get(txn_id)
+    if txn is None or txn.step is not Step.NOT_ACTIVATED:
+        return _current_step(txn)
+    link = None
+    if signin.may_email(txn.email):
+        try:
+            link = await signin.gateway.resend_invitation(txn.gateway_state)
+        except _PROVIDER_ERRORS as e:
+            return failed(response, settings, signin, txn_id, e, "resend_invitation")
+    audit("signin_invitation_resent", email_fp=email_fingerprint(txn.email))
+    signin.transactions.delete(txn_id)
+    _clear_txn_cookie(response, settings)
+    return _step(SigninStep.INVITATION_SENT, dev_link=dev_link_value(link, signin))
+
+
+def build_signin_router() -> APIRouter:
+    return router
+
+
+def _claims_and_tokens(identity: SignedInIdentity) -> tuple[dict[str, object], TokenSet]:
+    """What a hosted Okta login hands the session backend, rebuilt from a signed-in identity."""
+    claims: dict[str, object] = {
+        "sub": identity.sub,
+        "uid": identity.idp_user_id,
+        "email": identity.email,
+        "name": identity.name,
+        "groups": list(identity.groups),
+        "org_id": identity.org_id,
+    }
+    tokens = TokenSet(
+        access_token=identity.access_token,
+        id_token="",
+        refresh_token=identity.refresh_token,
+        expires_in=identity.expires_in,
+    )
+    return claims, tokens

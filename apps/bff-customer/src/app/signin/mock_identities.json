@@ -1,0 +1,43 @@
+{
+  "_comment": "Local-dev test identities for SIGNIN_GATEWAY=mock. Not real people. The shared test password and email code come from MOCK_SIGNIN_PASSWORD and MOCK_SIGNIN_CODE (see apps/bff-customer/.env.local). sub follows the /auth/mock-token rule (user-<local part>), so demo@example.com owns the seeded onboarding sessions. customerId (optional, local dev without a database) links the identity to a fixture customer in src/app/data/customers.json so post-sign-in routing works; leave it out to test the no-access screen. Put your own test identities in the git-ignored mock_identities.local.json next to this file (same shape). Activation (LOCAL DEV ONLY): PENDING users have an inviteToken; open http://localhost:5173/activate?token=<inviteToken>. inviteExpired marks a token as expired. An inviteToken on an ACTIVE user shows 2.2b (existing account).",
+  "users": [
+    {
+      "email": "demo@example.com",
+      "name": "Demo User",
+      "status": "ACTIVE",
+      "customerId": "cust-midwest-health-alliance"
+    },
+    {
+      "email": "amit.patel@patelophthalmology.example",
+      "name": "Dr. Amit Patel",
+      "status": "ACTIVE",
+      "customerId": "cust-patel-ophthalmology",
+      "inviteToken": "dev-invite-existing"
+    },
+    {
+      "email": "unlinked.user@example.com",
+      "name": "Unlinked Test User",
+      "status": "ACTIVE"
+    },
+    {
+      "email": "locked.user@example.com",
+      "name": "Locked Test User",
+      "status": "LOCKED_OUT"
+    },
+    {
+      "email": "pending.invite@example.com",
+      "name": "Jane Doe",
+      "status": "PENDING",
+      "customerId": "cust-riverside-care",
+      "inviteToken": "dev-invite-pending"
+    },
+    {
+      "email": "expired.invite@example.com",
+      "name": "Eli Expired",
+      "status": "PENDING",
+      "customerId": "cust-horizon-medical-supply",
+      "inviteToken": "dev-invite-expired",
+      "inviteExpired": true
+    }
+  ]
+}

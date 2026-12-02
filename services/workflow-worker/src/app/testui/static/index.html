@@ -1,0 +1,755 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Workflow Runner</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { --ink:#1b2430; --mute:#5f6b7a; --line:#d8dee6; --bg:#f5f7fa; --acc:#3b2f8f;
+          --done:#1e7b46; --prog:#9a6a00; --wait:#6b7280; --bad:#b3261e; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.45 system-ui, sans-serif; color:var(--ink); background:var(--bg); }
+  header { background:var(--acc); color:#fff; padding:10px 18px; display:flex; gap:16px; align-items:center; flex-wrap:wrap; }
+  header h1 { font-size:16px; margin:0; }
+  header label { font-size:12px; opacity:.9; }
+  header input { width:220px; padding:4px 6px; border-radius:4px; border:0; }
+  .devwarn { background:#fff; color:#c00000; font-weight:600; font-size:12px; padding:4px 10px; border-radius:4px; }
+  nav { display:flex; gap:2px; padding:10px 18px 0; border-bottom:1px solid var(--line); background:#fff; }
+  nav button { border:1px solid var(--line); border-bottom:0; background:#eef1f5; padding:7px 14px; border-radius:6px 6px 0 0; cursor:pointer; }
+  nav button.on { background:var(--bg); font-weight:600; position:relative; top:1px; }
+  main { padding:16px 18px; max-width:1200px; }
+  section { display:none; } section.on { display:block; }
+  select, input, textarea, button { font:inherit; }
+  select { min-width:420px; padding:5px; }
+  button.go { background:var(--acc); color:#fff; border:0; padding:5px 12px; border-radius:4px; cursor:pointer; }
+  button.go:disabled { opacity:.5; cursor:default; }
+  button.plain { padding:4px 10px; cursor:pointer; }
+  .card { background:#fff; border:1px solid var(--line); border-radius:8px; padding:12px 14px; margin:12px 0; }
+  .card h2 { font-size:14px; margin:0 0 8px; }
+  table { border-collapse:collapse; width:100%; }
+  th, td { text-align:left; padding:5px 8px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { font-size:12px; color:var(--mute); font-weight:600; }
+  .pill { display:inline-block; padding:1px 8px; border-radius:10px; font-size:12px; color:#fff; }
+  .done { background:var(--done); } .in_progress { background:var(--prog); } .waiting { background:var(--wait); }
+  .mute { color:var(--mute); } .bad { color:var(--bad); }
+  .tag { display:inline-block; background:#e8e6f7; color:var(--acc); border-radius:4px; padding:0 6px; margin:0 3px 2px 0; font-size:12px; }
+  .fire { display:grid; grid-template-columns: 1fr auto; gap:6px 12px; align-items:start; padding:8px 0; border-bottom:1px solid var(--line); }
+  .fire textarea { grid-column:1 / 3; width:100%; height:64px; font:12px monospace; }
+  .result { font:12px monospace; white-space:pre-wrap; padding:6px 8px; background:#f0f3f7; border-radius:4px; margin-top:8px; }
+  .row { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+  .modal { position:fixed; inset:0; background:rgba(20,24,32,.55); display:flex; align-items:center; justify-content:center; z-index:50; }
+  .dialog { background:#fff; border-radius:10px; width:min(1000px,94vw); height:min(780px,90vh); display:flex; flex-direction:column; box-shadow:0 12px 40px rgba(0,0,0,.35); }
+  .dhead { background:var(--acc); color:#fff; padding:10px 14px; border-radius:10px 10px 0 0; display:flex; justify-content:space-between; align-items:center; gap:12px; }
+  .dhead b { font-size:14px; } .dhead span { font-size:12px; opacity:.85; }
+  .dialog textarea { flex:1; margin:10px 14px 0; font:13px/1.45 ui-monospace, Consolas, monospace; tab-size:2; border:1px solid var(--line); border-radius:6px; padding:8px; resize:none; white-space:pre; overflow:auto; }
+  .dbar { display:flex; gap:8px; align-items:center; padding:10px 14px 4px; flex-wrap:wrap; }
+  .dbar .msg { flex:1; font-size:12px; min-width:220px; }
+  .dres { margin:0 14px 12px; max-height:90px; overflow:auto; }
+  .readme { max-width:980px; }
+  .readme h2 { font-size:15px; margin:18px 0 6px; }
+  .readme p { margin:6px 0; }
+  .readme ol, .readme ul { margin:6px 0 6px 20px; padding:0; }
+  .readme li { margin:3px 0; }
+  .readme td:first-child { white-space:nowrap; font-weight:600; }
+  .readme code { background:#eef1f5; border-radius:3px; padding:0 4px; font-size:12.5px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Workflow Runner</h1>
+  <label>Service token <input id="token" type="password" autocomplete="off" placeholder="X-Service-Token"></label>
+  <span class="devwarn">For development and testing only. It sends real events to this worker.</span>
+</header>
+<nav id="tabs">
+  <button data-tab="readme">Read me</button>
+  <button data-tab="wf" class="on">Workflows</button>
+  <button data-tab="start">Start an onboarding</button>
+  <button data-tab="inbox">Inbox</button>
+  <button data-tab="outbox">Outbox</button>
+  <button data-tab="cfg">Configurator Engine</button>
+</nav>
+<main>
+  <section id="readme">
+    <div class="readme">
+      <div class="card">
+        <h2 style="margin-top:0">What this is</h2>
+        <p>The Workflow Runner is a <b>development screen for the workflow worker</b>. The worker holds one workflow controller: for each
+        onboarding it reads the current state, works out which facts are true, starts the steps they allow, and queues the actions
+        (a task, a call, a notice). This screen starts onboardings, shows where each one stands, and fires events at them.</p>
+        <p class="bad"><b>It sends real events to this worker and shows real onboardings.</b> Use it for development and testing only,
+        never where real customers are. It is served only when <code>WORKER_TEST_UI=true</code>.</p>
+      </div>
+
+      <div class="card">
+        <h2 style="margin-top:0">A heads-up for the team</h2>
+        <p><b>What it is.</b> The workflow runner runs a customer's onboarding as a series of steps. Events come in, such as "opportunity
+        at Secure VOC" or "contact approved". The runner decides which steps start or finish, creates tasks for people, asks outside
+        systems questions, and asks the customer for documents. You can watch all of it on this screen. Several parts are still
+        simulated: the lookups, the document scan and check, the invitation and the notices, and most business rules.</p>
+        <table>
+          <tr><th>Team</th><th>How to use it</th></tr>
+          <tr><td>Product</td><td>
+            <ul>
+              <li>Walk through a real onboarding from start to finish and see what each step needs, who does it, and what blocks it.</li>
+              <li>Check the flow against the design: the tasks and approvals, the document requests, and what happens when a check fails.</li>
+              <li>See what is still open. The design page lists it as questions: the rule texts, the notices, how customers are invited.</li>
+            </ul></td></tr>
+          <tr><td>Dev</td><td>
+            <ul>
+              <li>Run it locally with one script, against a throwaway database.</li>
+              <li>Everything is data. Steps, conditions and actions are edited in a draft workflow (the Configurator tab), validated, approved and published, with no code change.</li>
+              <li>Fire any event by hand, retry a failed action, and read the Inbox and Outbox tabs to see why something did or did not happen.</li>
+              <li>Real systems plug in later: Okta, the document checker, email and the rules engine are marked TODO in the code.</li>
+            </ul></td></tr>
+          <tr><td>QA</td><td>
+            <ul>
+              <li>Start an onboarding here and drive it with the events and approvals a real one would see.</li>
+              <li>Try the edge cases on purpose. A file name containing <code>virus</code> fails the scan, and one containing <code>bad</code>,
+                  <code>fail</code> or <code>blurry</code> fails the document check. A HIN is found or not found depending on the last digit
+                  of the tenant code (odd: found). A failed action can be replayed from the Outbox tab.</li>
+              <li>Every action, event and task is in the database and on this screen, so a result is easy to verify.</li>
+            </ul></td></tr>
+        </table>
+        <p class="bad"><b>Development and testing only.</b> This screen sends real events to the worker. Do not use it in a shared or
+        customer-facing environment.</p>
+      </div>
+
+      <div class="card">
+        <h2 style="margin-top:0">Try it</h2>
+        <ol>
+          <li><b>Token.</b> Paste the service token into the box at the top, or open <code>/test-ui#token=...</code>. The page keeps no secret. Every call needs the same <code>X-Service-Token</code> as <code>POST /events</code>.</li>
+          <li><b>Start an onboarding.</b> Open <i>Start an onboarding</i>, check the opportunity id, customer type and contact, and press <i>Fire start event</i>. This is event E01 on the design page.</li>
+          <li><b>Look at it.</b> The <i>Workflows</i> tab opens on the new onboarding: the steps the controller has started, the actions it has queued, the tasks, the documents the started steps need, and what has been recorded.</li>
+          <li><b>Fire the next event.</b> The table <i>Fire an event at this onboarding</i> lists only events that fit where it stands: what its started steps are waiting for. Press <i>Fire</i>, or <i>Show full payload</i> to edit the whole event first. The page reloads a moment later.</li>
+          <li><b>Follow it.</b> <i>Inbox</i> shows the events received. <i>Outbox</i> shows the actions the controller decided on and whether each was sent. Press <i>Refresh</i> on either.</li>
+        </ol>
+        <p class="mute">Repeat from step 4 to walk the onboarding forward. An event for a step that has not started is not offered, so you go in the order the steps allow.</p>
+      </div>
+
+      <div class="card">
+        <h2 style="margin-top:0">The tabs</h2>
+        <table>
+          <tr><th>Tab</th><th>What it shows</th></tr>
+          <tr><td>Read me</td><td>This page.</td></tr>
+          <tr><td>Workflows</td><td>A dropdown of the active onboardings. For the one chosen: steps started, actions queued, tasks, documents needed, the events that fit, and what has been recorded (decisions, values, identifiers, events seen).</td></tr>
+          <tr><td>Start an onboarding</td><td>A form that fires the start event for a new onboarding. The tenant code is filled in from the opportunity id as you type it. Change it to use your own.</td></tr>
+          <tr><td>Inbox</td><td>The latest events received, for the chosen onboarding or for all.</td></tr>
+          <tr><td>Outbox</td><td>The actions the controller decided on, with their status. A failed one can be retried.</td></tr>
+          <tr><td>Configurator Engine</td><td>The workflow versions: open a draft, edit its steps and facts, validate, approve (a second person) and publish. Nothing is live until publish, and a published version never changes.</td></tr>
+        </table>
+      </div>
+
+      <div class="card">
+        <h2 style="margin-top:0">Words used here</h2>
+        <table>
+          <tr><th>Term</th><th>Meaning</th></tr>
+          <tr><td>Onboarding</td><td>One customer's onboarding. It uses the published version of the workflow that was current when it started, and keeps it.</td></tr>
+          <tr><td>Step</td><td>One piece of work, such as S04 Account number request. A step starts when its start facts are true and is done when its done fact is true.</td></tr>
+          <tr><td>Fact</td><td>A true or false statement about an onboarding, such as "the SAP account number has come back". Some are answered by a rule.</td></tr>
+          <tr><td>Event</td><td>Something that happened. An event does not carry the answer. It makes the controller look at the onboarding again.</td></tr>
+          <tr><td>Workflow controller</td><td>The function that decides what each step should do next, and writes the result in one transaction.</td></tr>
+          <tr><td>Inbox, outbox</td><td>The inbox holds events waiting to be looked at. The outbox holds actions waiting to be sent.</td></tr>
+        </table>
+      </div>
+
+      <div class="card">
+        <h2 style="margin-top:0">What is simulated, and what is not here</h2>
+        <ul>
+          <li>The upload, the virus scan and the document check are <b>simulated</b>, and which documents a step needs is a <b>mock</b> of <code>required_documents</code>. The Workflows tab says so where it shows them.</li>
+          <li>Some adapter operations, such as the lookups, are simulated.</li>
+          <li>The poller and the daily sweep are not in the worker yet, so <b>timer events</b> (no activity, recheck, signature expiry, SLA warning, daily sweep) cannot be tried here.</li>
+          <li>Apart from <i>Fire</i> and <i>Start</i>, this screen only reads. It never changes the database directly.</li>
+        </ul>
+      </div>
+
+      <div class="card">
+        <h2 style="margin-top:0">Where to read more</h2>
+        <ul>
+          <li>The design page <code>designdocs/wf/Event_Driven_Workflow_Model.html</code> draws each event, box by box, and lists what is still undecided. The event types here match its events by name, for example <code>salesforce.opportunity.secure_voc</code> is E01 and <code>command_center.launch.confirmed</code> is E19. The match has not been checked event by event.</li>
+          <li>The worker's <code>README.md</code>, section "The Workflow Runner (development only)", lists the screen's APIs and how to start and stop it on port 8004.</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+  <section id="wf" class="on">
+    <div class="row">
+      <label for="pick">Active workflow</label>
+      <select id="pick"><option value="">(loading)</option></select>
+      <button class="plain" id="reload">Refresh</button>
+    </div>
+    <div id="msg" class="bad"></div>
+    <div id="detail"></div>
+  </section>
+  <section id="start">
+    <div class="card" id="startBox">
+      <h2>Start a new onboarding</h2>
+      <div class="mute">Fires the start event (E01). The tenant code is made from the opportunity id as you type it; change it to use your own.</div>
+      <div class="row" style="margin-top:10px">
+        <label>Opportunity id <input id="stOpp" size="18"></label>
+        <span id="stCode" class="mute" style="align-self:center"></span>
+        <label>Customer type <select id="stType" style="min-width:200px"></select></label>
+        <label>Tenant name <input id="stTenant" size="24" value="Patel Ophthalmology"></label>
+        <label>Tenant code <input id="stTenantCode" size="26" placeholder="made from the opportunity id" title="Filled in as you type the opportunity id. Change it to use your own."></label>
+        <label>Contact email <input id="stEmail" size="28" value="dr.patel@example.invalid"></label>
+        <label>Salesforce Contact id (optional) <input id="stContactSf" size="20"></label>
+        <label>Organization NPI (optional) <input id="stNpi" size="14" value="1234567893" maxlength="20"></label>
+        <label>Salesforce Account id (optional) <input id="stSf" size="18" placeholder="001..." title="The customer's Account in Salesforce. The same id again is the same customer (tenant), with another onboarding."></label>
+      </div>
+      <div class="row" style="margin-top:8px">
+        <label style="flex:1">Child sites (optional, one name for each line). The tenant name is the parent account; each line is a child site of it.<br><textarea id="stSites" style="width:100%;height:46px;font:12px monospace" placeholder="Patel Ophthalmology - North&#10;Patel Ophthalmology - South"></textarea></label>
+      </div>
+      <div class="row" style="margin-top:8px">
+        <label style="flex:1">Values (JSON): only the <code>values</code> part. <i>Show full payload...</i> opens the whole event.<br><textarea id="stValues" style="width:100%;height:70px;font:12px monospace"></textarea></label>
+      </div>
+      <div class="row" style="margin-top:8px"><button class="go" id="stGo">Fire start event</button>
+        <button class="plain" id="stShow" title="See and edit the whole event before it is sent">Show full payload...</button>
+        <span id="stEvent" class="mute"></span></div>
+      <div class="result" id="stOut" hidden></div>
+    </div>
+  </section>
+  <section id="inbox"><div class="row"><button class="plain" id="reloadInbox">Refresh</button>
+    <label><input type="checkbox" id="onlyThis" checked> only the selected workflow</label></div>
+    <div id="inboxBody"></div></section>
+  <section id="outbox"><div class="row"><button class="plain" id="reloadOutbox">Refresh</button>
+    <label><input type="checkbox" id="onlyThisOut" checked> only the selected workflow</label></div>
+    <div id="outboxBody"></div></section>
+  <section id="cfg">
+    <div class="row">
+      <label>Workflow version <select id="cfgVersion"></select></label>
+      <button class="plain" id="cfgReload">Refresh</button>
+      <button class="plain" id="cfgDraft">Create / open draft</button>
+      <button class="plain" id="cfgValidate">Validate</button>
+      <button class="go" id="cfgApprove">Approve</button>
+      <button class="go" id="cfgPublish">Publish</button>
+      <span id="cfgMsg" class="mute"></span>
+    </div>
+    <div class="mute" style="margin-top:6px">A published version never changes. Make a draft, edit it, validate, approve (a second person) and publish. Nothing is live until publish.</div>
+    <div id="cfgBody"></div>
+  </section>
+</main>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const tokenBox = $("token");
+const fromLink = new URLSearchParams(location.hash.slice(1)).get("token"); // #token=... stays in the browser
+if (fromLink) { sessionStorage.setItem("wt", fromLink); history.replaceState(null, "", location.pathname); }
+tokenBox.value = sessionStorage.getItem("wt") || "";
+tokenBox.addEventListener("change", () => { sessionStorage.setItem("wt", tokenBox.value); loadList(); loadStartOptions(); });
+
+function el(tag, props, ...kids) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) {
+    if (k === "class") n.className = v; else if (k === "on") for (const [e, f] of Object.entries(v)) n.addEventListener(e, f);
+    else n[k] = v;
+  }
+  for (const k of kids.flat()) n.append(k instanceof Node ? k : document.createTextNode(String(k ?? "")));
+  return n;
+}
+async function call(path, opts = {}) {
+  const headers = { "X-Service-Token": tokenBox.value, ...(opts.body ? { "Content-Type": "application/json" } : {}) };
+  const r = await fetch(path, { ...opts, headers });
+  const body = await r.json().catch(() => null);
+  if (!r.ok) throw Object.assign(new Error((body && body.error && body.error.message) || r.statusText), { status: r.status, body });
+  return { status: r.status, body };
+}
+function table(head, rows) {
+  return el("table", {}, el("thead", {}, el("tr", {}, head.map((h) => el("th", {}, h)))),
+    el("tbody", {}, rows.map((r) => el("tr", {}, r.map((c) => el("td", {}, c))))));
+}
+const tags = (xs) => (xs && xs.length ? xs.map((x) => el("span", { class: "tag" }, x)) : el("span", { class: "mute" }, "-"));
+
+// ---- tabs
+function showTab(name) {
+  for (const x of document.querySelectorAll("#tabs button, main section")) x.classList.remove("on");
+  document.querySelector('#tabs button[data-tab="' + name + '"]').classList.add("on");
+  $(name).classList.add("on");
+  if (name === "inbox") loadInbox();
+  if (name === "outbox") loadOutbox();
+  if (name === "cfg") cfgLoadList($("cfgVersion").value);
+}
+for (const b of document.querySelectorAll("#tabs button")) b.addEventListener("click", () => showTab(b.dataset.tab));
+
+// ---- workflows
+async function loadList() {
+  $("msg").textContent = "";
+  const pick = $("pick"); let keep = pick.value;
+  try {
+    const { body } = await call("/test-ui/api/workflows");
+    pick.replaceChildren(el("option", { value: "" }, body.length ? "- choose a workflow -" : "(no active workflows)"),
+      ...body.map((w) => el("option", { value: w.onboarding_id }, w.label)));
+    const want = pick.dataset.want; pick.dataset.want = "";
+    if (want && body.some((w) => w.onboarding_id === want)) keep = want;
+    pick.value = keep && body.some((w) => w.onboarding_id === keep) ? keep : (body[0] ? body[0].onboarding_id : "");
+  } catch (e) { $("msg").textContent = e.message + (e.status === 401 ? " - enter the service token above" : ""); }
+  loadDetail();
+}
+async function loadDetail() {
+  const id = $("pick").value, box = $("detail");
+  if (!id) { box.replaceChildren(); return; }
+  try {
+    const { body: d } = await call("/test-ui/api/workflows/" + id);
+    $("msg").textContent = "";
+    box.replaceChildren(summary(d), stepsCard(d), actionsCard(d), await tasksCard(d), docsCard(d), fireTable(d), stateCard(d));
+  } catch (e) { box.replaceChildren(); $("msg").textContent = e.message; }
+}
+function summary(d) {
+  return el("div", { class: "card" }, el("h2", {}, "Onboarding " + d.opportunity_id),
+    el("div", {}, "Status ", el("b", {}, d.status), " | ", d.customer_type, " | workflow ", d.workflow, " v", d.version_no),
+    el("div", {}, "Tenant code ", el("b", {}, d.tenant_code)),
+    el("div", { class: "mute" }, "snapshot sha256 ", d.snapshot_sha256.slice(0, 16), "... ",
+      d.snapshot_ok ? "(matches)" : el("b", { class: "bad" }, "(DOES NOT MATCH the stored snapshot)")));
+}
+function when(x) { return x ? new Date(x).toLocaleString() : ""; }
+function stepsCard(d) {
+  const card = el("div", { class: "card" }, el("h2", {}, "Steps started"));
+  if (!d.step_instances.length) { card.append(el("div", { class: "mute" }, "No step has been started.")); return card; }
+  card.append(table(["Step", "Name", "Status", "Run", "Started", "Done"], d.step_instances.map((s) => [
+    s.code, s.name, s.status.replace("_", " "), s.run_no, when(s.started_at), when(s.done_at)])));
+  return card;
+}
+function actionsCard(d) {
+  const card = el("div", { class: "card" }, el("h2", {}, "Actions queued"));
+  if (!d.actions_queued.length) { card.append(el("div", { class: "mute" }, "No action has been queued.")); return card; }
+  const retry = (a) => {
+    if (a.status !== "dead_letter") return "";
+    const out = el("span", { class: "mute" });
+    const btn = el("button", { class: "plain", on: { click: async () => {
+      btn.disabled = true;
+      try { await call("/outbox/" + a.action_id + "/retry", { method: "POST" }); out.textContent = " queued again"; setTimeout(loadDetail, 1500); }
+      catch (e) { out.textContent = " HTTP " + e.status + " " + e.message; btn.disabled = false; }
+    } } }, "Retry");
+    return el("span", {}, btn, out);
+  };
+  card.append(table(["Step", "Type", "Action", "Description", "Goes to", "Status", "Queued", ""], d.actions_queued.map((a) => [
+    a.step || "", a.action_type, el("b", {}, a.what || ""), a.description || "", a.goes_to || "",
+    a.status + (a.status === "dead_letter" && a.error ? " (" + a.error + ")" : ""), when(a.created_at), retry(a)])));
+  return card;
+}
+function docsCard(d) {
+  if (!d.required_documents || !d.required_documents.length) return "";
+  const words = { missing: "missing: an upload task was asked for", scanning: "uploaded, waiting for the scan", infected: "failed the virus scan: upload again",
+    checking: "scanned clean, being checked", failed: "the check failed: a person reviews it", verified: "verified" };
+  return el("div", { class: "card" }, el("h2", {}, "Documents the started steps need"),
+    el("div", { class: "mute" }, "Which documents come from the step (a type, or a rule: here a MOCK of required_documents). The upload, the scan and the check are SIMULATED."),
+    table(["Document", "Needed by", "Where it stands"], d.required_documents.map((x) => [el("b", {}, x.name), x.needed_by.join(", "), words[x.status] || x.status])));
+}
+async function tasksCard(d) {
+  const card = el("div", { class: "card" }, el("h2", {}, "Open tasks"));
+  let tasks = [];
+  try { tasks = (await call("/tasks?onboarding_id=" + d.onboarding_id)).body; } catch (e) { card.append(el("div", { class: "bad" }, e.message)); return card; }
+  if (!tasks.length) { card.append(el("div", { class: "mute" }, "No open task.")); return card; }
+  for (const k of tasks) {
+    const out = el("div", { class: "result", hidden: true });
+    // identifiers the completion event records (the HIN HIBCC issued): typed in by the person
+    const asked = (k.asks_identifiers || []).map((t) => [t, el("input", { type: "text", placeholder: t.toUpperCase() + " number", style: "width:180px" })]);
+    const askedValues = (k.asks_values || []).map((f) => [f, el("input", { type: "text", placeholder: f.replace(/_/g, " "), style: "width:180px" })]);
+    const isUpload = k.queue === "customer_documents" && k.context["Document type"];
+    const fileName = el("input", { type: "text", placeholder: "file name, e.g. w9.pdf", style: "width:180px" });
+    const upload = el("button", { class: "go", on: { click: async () => {
+      if (!fileName.value.trim()) { out.hidden = false; out.textContent = "Type a file name first (a name with 'bad' fails the check, 'virus' fails the scan)."; return; }
+      upload.disabled = true; out.hidden = false;
+      try {
+        const r = await call("/documents/upload", { method: "POST", body: JSON.stringify({ onboarding_id: d.onboarding_id, document_type: k.context["Document type"], file_name: fileName.value.trim(), actor: "test-ui" }) });
+        out.textContent = "Uploaded version " + r.body.version_no + ", scan " + r.body.scan + ".";
+        setTimeout(loadDetail, 1200);
+      } catch (e) { out.textContent = "HTTP " + e.status + " " + e.message; upload.disabled = false; }
+    } } }, "Upload");
+    const btn = el("button", { class: "go", on: { click: async () => {
+      const ids = {};
+      for (const [t, box] of asked) { if (!box.value.trim()) { out.hidden = false; out.textContent = "Enter the " + t.toUpperCase() + " first."; return; } ids[t] = box.value.trim(); }
+      const vals = {};
+      for (const [f, box] of askedValues) { if (!box.value.trim()) { out.hidden = false; out.textContent = "Enter the " + f.replace(/_/g, " ") + " first."; return; } vals[f] = box.value.trim(); }
+      btn.disabled = true; out.hidden = false;
+      try {
+        const r = await call("/tasks/" + k.task_id + "/approve", { method: "POST", body: JSON.stringify({ actor: "test-ui", identifiers: ids, values: vals }) });
+        out.textContent = "Approved." + (r.body.event ? " Event " + k.completion_event_type + " " + r.body.event.status : "");
+        setTimeout(loadDetail, 600);
+      } catch (e) { out.textContent = "HTTP " + e.status + " " + e.message; btn.disabled = false; }
+    } } }, "Approve");
+    card.append(el("div", { class: "fire" },
+      el("div", {}, el("b", {}, k.title), el("span", { class: "tag" }, "queue: " + k.queue), k.step ? el("span", { class: "tag" }, k.step) : "",
+        el("div", { class: "mute" }, Object.entries(k.context).map(([a, b]) => a + ": " + (typeof b === "object" ? JSON.stringify(b) : b)).join(" | ")),
+        el("div", { class: "mute" }, isUpload ? "Uploading completes this task" : k.completion_event_type ? "Approving raises " + k.completion_event_type : "Approving raises no event")),
+      isUpload ? el("div", {}, fileName, upload, out) : el("div", {}, ...asked.map(([, box]) => box), ...askedValues.map(([, box]) => box), btn, out)));
+  }
+  return card;
+}
+function fireTable(d) {
+  const card = el("div", { class: "card" }, el("h2", {}, "Fire an event at this onboarding"),
+    el("div", { class: "mute" }, "Only events that fit where it stands: what its started steps are waiting for."));
+  if (!d.expected_events.length) {
+    card.append(el("div", { class: "mute", style: "margin-top:8px" }, "No event can move this onboarding on right now."));
+  } else {
+    card.append(table(["Event", "Status", "For", "Send", ""], d.expected_events.map((ev) => fireRow(d, ev))));
+  }
+  if (d.unservable.length) card.append(el("div", { class: "mute", style: "margin-top:8px" },
+    "Also waiting for something no event supplies: ", d.unservable.map((u) => el("span", { class: "tag" }, u.step + " " + u.need))));
+  return card;
+}
+function fireRow(d, ev) {
+  const box = (value, label) => el("textarea", { value: JSON.stringify(value, null, 1), title: label, style: "width:100%;min-width:230px;height:54px;font:12px monospace" });
+  const values = ev.sends_values ? box(ev.values_template, "values to send") : null;
+  const idents = ev.sends_identifiers ? box(ev.identifiers_template, "identifiers to send") : null;
+  const out = el("div", { class: "result", hidden: true });
+  const buildEnv = () => {
+    let vals = {}, ids = {};
+    try { if (values) vals = JSON.parse(values.value || "{}"); if (idents) ids = JSON.parse(idents.value || "{}"); }
+    catch { throw new Error("What to send is not valid JSON."); }
+    const env = { event_type: ev.event_type, dedupe_key: "test-ui:" + crypto.randomUUID(), subject: { onboarding_id: d.onboarding_id },
+      actor: "test-ui", values: vals, identifiers: ids };
+    if (ev.status) env.status = ev.status;
+    return env;
+  };
+  const btn = el("button", { class: "go", on: { click: async () => {
+    let env;
+    try { env = buildEnv(); } catch (e) { out.hidden = false; out.textContent = e.message; return; }
+    btn.disabled = true; out.hidden = false;
+    try {
+      const r = await call("/events", { method: "POST", body: JSON.stringify(env) });
+      out.textContent = "HTTP " + r.status + " " + r.body.status;
+      setTimeout(loadDetail, 700);
+    } catch (e) { out.textContent = "HTTP " + e.status + " " + e.message; btn.disabled = false; }
+  } } }, "Fire");
+  const show = el("button", { class: "plain", title: "See and edit the whole event before it is sent", on: { click: () => {
+    try { payloadEditor({ title: ev.event_type + (ev.status ? " (" + ev.status + ")" : "") + ": the full event", payload: buildEnv(), onSent: () => setTimeout(loadDetail, 700) }); }
+    catch (e) { out.hidden = false; out.textContent = e.message; }
+  } } }, "Payload...");
+  return [
+    el("div", {}, el("b", {}, ev.event_type), el("div", { class: "mute" }, ev.description || "")),
+    ev.status ? el("span", { class: "tag" }, ev.status) : el("span", { class: "mute" }, "-"),
+    el("div", {}, tags(ev.for_steps), el("div", { class: "mute" }, ev.for_needs.join("; "))),
+    el("div", {}, values || "", idents || "", !values && !idents ? el("span", { class: "mute" }, "nothing") : ""),
+    el("div", {}, el("div", { class: "row" }, btn, show), out),
+  ];
+}
+function stateCard(d) {
+  return el("div", { class: "card" }, el("h2", {}, "What has been recorded"),
+    el("div", {}, el("b", {}, "Decisions")),
+    d.decisions.length ? table(["Kind", "Outcome", "Version", "By"], d.decisions.map((x) => [x.kind, x.outcome, x.version_no, x.decided_by])) : el("div", { class: "mute" }, "none"),
+    el("div", {}, el("b", {}, "Values (personal data is hidden)")),
+    d.values.length ? table(["Field", "Value", "Version", "Source", "Status"], d.values.map((x) => [x.label, typeof x.value === "object" ? JSON.stringify(x.value) : x.value, x.version_no, x.source, x.validation_status])) : el("div", { class: "mute" }, "none"),
+    el("div", {}, el("b", {}, "Identifiers of the customer")),
+    d.identifiers.length ? table(["Type", "Value", "Applies to", "Source", "Status"], d.identifiers.map((x) => [x.id_type, x.id_value, x.applies_to, x.source, x.status])) : el("div", { class: "mute" }, "none"),
+    el("div", {}, el("b", {}, "Accounts (the customer and its child sites)")),
+    d.accounts.length ? table(["Key", "Name", "Child of", "Salesforce id"], d.accounts.map((x) => [x.account_key, x.name, x.parent_key || "(the customer)", x.salesforce_id || ""])) : el("div", { class: "mute" }, "none"),
+    el("div", {}, el("b", {}, "Events seen")), tags(d.events_seen));
+}
+// ---- the payload editor: the whole event, exactly as it is sent to POST /events
+function payloadEditor(opts) {
+  const original = JSON.stringify(opts.payload, null, 2);
+  const ta = el("textarea", { value: original, spellcheck: false });
+  const msg = el("div", { class: "msg mute" });
+  const res = el("div", { class: "result dres", hidden: true });
+  const fire = el("button", { class: "go" }, "Fire this payload");
+  const onKey = (e) => { if (e.key === "Escape") close(); };
+  const close = () => { overlay.remove(); document.removeEventListener("keydown", onKey); };
+  const parse = () => { try { return { ok: true, value: JSON.parse(ta.value) }; } catch (e) { return { ok: false, error: e.message }; } };
+  const check = () => {
+    const p = parse();
+    fire.disabled = !p.ok;
+    msg.className = "msg " + (p.ok ? "mute" : "bad");
+    msg.textContent = p.ok
+      ? "Valid JSON, " + new Blob([ta.value]).size + " bytes, " + ta.value.split("\n").length + " lines. This is exactly what is sent."
+      : "Not valid JSON: " + p.error;
+  };
+  ta.addEventListener("input", check);
+  ta.addEventListener("keydown", (e) => {
+    if (e.key === "Tab") { e.preventDefault(); ta.setRangeText("  ", ta.selectionStart, ta.selectionEnd, "end"); check(); }
+  });
+  fire.addEventListener("click", async () => {
+    const p = parse(); if (!p.ok) return;
+    fire.disabled = true; res.hidden = false; res.textContent = "Sending...";
+    try {
+      const r = await call("/events", { method: "POST", body: JSON.stringify(p.value) });
+      res.textContent = "HTTP " + r.status + " " + r.body.status + (r.body.started ? ": onboarding created" : "") + "  (inbox " + r.body.inbox_uid + ")";
+      if (p.value && typeof p.value.dedupe_key === "string") {  // a second click is a new event, not a duplicate
+        p.value.dedupe_key = "test-ui:" + crypto.randomUUID();
+        ta.value = JSON.stringify(p.value, null, 2);
+      }
+      if (opts.onSent) opts.onSent(r);
+    } catch (e) { res.textContent = "HTTP " + e.status + " " + e.message; }
+    check();
+  });
+  const button = (label, fn) => el("button", { class: "plain", on: { click: fn } }, label);
+  const overlay = el("div", { class: "modal" }, el("div", { class: "dialog", role: "dialog", "aria-modal": "true" },
+    el("div", { class: "dhead" }, el("div", {}, el("b", {}, opts.title), el("div", { }, el("span", {}, "POST /events  |  edit anything, then fire it"))), button("Close", close)),
+    ta,
+    el("div", { class: "dbar" },
+      button("Format", () => { const p = parse(); if (p.ok) { ta.value = JSON.stringify(p.value, null, 2); } check(); }),
+      button("Reset", () => { ta.value = original; check(); }),
+      button("Copy", async () => { try { await navigator.clipboard.writeText(ta.value); msg.textContent = "Copied."; } catch { ta.select(); msg.textContent = "Select-all done: press Ctrl+C."; } }),
+      fire, msg),
+    res));
+  document.body.append(overlay);
+  document.addEventListener("keydown", onKey);
+  check(); ta.focus(); ta.setSelectionRange(0, 0);
+}
+
+// ---- start a new onboarding
+let startEvent = null;
+function defaultValues() {
+  return JSON.stringify({ specialty: "ophthalmology", est_drug_spend: 1250000, services: ["technology"],
+    location_count: 3, existing_customer: false, primary_contact_email: $("stEmail").value,
+    legal_name: $("stTenant").value, address: { line1: "100 Main St", city: "Austin", state: "TX", zip: "78701" }
+  }, null, 2);
+}
+// The tenant code is made from the opportunity id as soon as it is typed. The box follows the opportunity id
+// until the person writes their own code in it; emptying it, or typing the made one back, makes it follow again.
+let codeAuto = true, autoCode = "", codeSeq = 0, codeTimer = null;
+async function showTenantCode() {
+  const seq = ++codeSeq;
+  const opp = $("stOpp").value.trim(), box = $("stTenantCode"), out = $("stCode");
+  out.className = "mute";
+  if (!opp) { out.textContent = ""; if (codeAuto) { box.value = ""; autoCode = ""; } return; }
+  try {
+    const made = (await call("/test-ui/api/tenant-code?opportunity_id=" + encodeURIComponent(opp))).body;
+    if (seq !== codeSeq) return;  // a newer keystroke is already being answered
+    if (codeAuto) { box.value = made.tenant_code; autoCode = made.tenant_code; }
+    const typed = box.value.trim();
+    let shown = made;
+    if (typed && typed !== made.tenant_code)
+      shown = (await call("/test-ui/api/tenant-code?opportunity_id=" + encodeURIComponent(opp) + "&code=" + encodeURIComponent(typed))).body;
+    if (seq !== codeSeq) return;
+    out.textContent = (shown.tenant_code === made.tenant_code ? "tenant code made from the opportunity id" : "your own tenant code") +
+      "  |  simulated HIBCC: " + (shown.simulated_hibcc_finds_a_hin ? "finds a HIN (odd ending)" : "finds no HIN (even or letter ending)");
+  } catch (e) { if (seq === codeSeq) out.textContent = ""; }
+}
+$("stOpp").addEventListener("input", () => { clearTimeout(codeTimer); codeTimer = setTimeout(showTenantCode, 120); });
+$("stTenantCode").addEventListener("input", () => {
+  const v = $("stTenantCode").value.trim();
+  codeAuto = v === "" || v === autoCode;
+  clearTimeout(codeTimer); codeTimer = setTimeout(showTenantCode, 120);
+});
+async function loadStartOptions() {
+  $("stOpp").value = "006-" + Math.floor(1000 + Math.random() * 9000);
+  showTenantCode();
+  $("stValues").value = defaultValues();
+  try {
+    const { body } = await call("/test-ui/api/start-options");
+    startEvent = body.event_type;
+    $("stEvent").textContent = startEvent ? "event: " + startEvent : "no start event is configured";
+    $("stType").replaceChildren(...body.customer_types.map((c) => el("option", { value: c }, c)));
+    if (body.customer_types.includes("independent_pharmacy")) $("stType").value = "independent_pharmacy";
+  } catch (e) {
+    $("stType").replaceChildren(el("option", { value: "" }, "(not loaded)"));
+    $("stEvent").textContent = "could not load: " + e.message + (e.status === 401 ? " - enter the service token above" : " - is the worker up to date?");
+  }
+}
+$("stEmail").addEventListener("change", () => { $("stValues").value = defaultValues(); });
+function startAccounts() {
+  const sites = $("stSites").value.split("\n").map((x) => x.trim()).filter(Boolean);
+  if (!sites.length) return [];
+  return [{ key: "parent", name: $("stTenant").value.trim() },
+    ...sites.map((name, i) => ({ key: "site_" + (i + 1), name, parent: "parent" }))];
+}
+function buildStartEnvelope() {
+  let vals;
+  try { vals = JSON.parse($("stValues").value || "{}"); } catch { throw new Error("The values are not valid JSON."); }
+  if (!startEvent) throw new Error("No start event type is configured.");
+  const code = $("stTenantCode").value.trim();
+  return { event_type: startEvent, dedupe_key: "test-ui:" + crypto.randomUUID(),
+    subject: { opportunity_id: $("stOpp").value.trim() }, customer_type: $("stType").value,
+    tenant: { name: $("stTenant").value.trim(), ...(code ? { code } : {}), ...($("stSf").value.trim() ? { salesforce_account_id: $("stSf").value.trim() } : {}) },
+    contact: { email: $("stEmail").value.trim(), ...($("stContactSf").value.trim() ? { salesforce_contact_id: $("stContactSf").value.trim() } : {}) }, values: vals, accounts: startAccounts(),
+    identifiers: $("stNpi").value.trim() ? { npi: $("stNpi").value.trim() } : {} };  // optional: kept unverified
+}
+async function afterStart(r) {
+  const out = $("stOut"); out.hidden = false;
+  out.textContent = "HTTP " + r.status + " " + r.body.status + (r.body.started ? ": onboarding created" : ": nothing new (same opportunity)");
+  $("pick").dataset.want = r.body.onboarding_case_uid || "";
+  codeAuto = true; $("stTenantCode").value = ""; autoCode = "";
+  $("stOpp").value = "006-" + Math.floor(1000 + Math.random() * 9000);
+  showTenantCode();
+  await loadList();
+  showTab("wf");
+}
+$("stShow").addEventListener("click", () => {
+  const out = $("stOut");
+  try { payloadEditor({ title: "Start a new onboarding: the full event", payload: buildStartEnvelope(), onSent: afterStart }); }
+  catch (e) { out.hidden = false; out.textContent = e.message; }
+});
+$("stGo").addEventListener("click", async () => {
+  const out = $("stOut"); out.hidden = false;
+  let env;
+  try { env = buildStartEnvelope(); } catch (e) { out.textContent = e.message; return; }
+  $("stGo").disabled = true;
+  try { await afterStart(await call("/events", { method: "POST", body: JSON.stringify(env) })); }
+  catch (e) { out.textContent = "HTTP " + e.status + " " + e.message; }
+  $("stGo").disabled = false;
+});
+
+$("pick").addEventListener("change", loadDetail);
+$("reload").addEventListener("click", loadList);
+
+// ---- inbox
+async function loadInbox() {
+  const id = $("onlyThis").checked ? $("pick").value : "";
+  try {
+    const { body } = await call("/test-ui/api/inbox" + (id ? "?onboarding_id=" + id : ""));
+    $("inboxBody").replaceChildren(table(["Received", "Event", "Action", "Status", "Attempts", "Onboarding", "Error"],
+      body.map((i) => [new Date(i.received_at).toLocaleString(), i.event_type, i.actions.length ? el("div", {}, ...i.actions.map((x) => el("div", {}, x))) : el("span", { class: "mute" }, "none (recorded only)"), i.status, i.attempts, i.opportunity_id || "", i.last_error || ""])));
+  } catch (e) { $("inboxBody").replaceChildren(el("div", { class: "bad" }, e.message)); }
+}
+$("reloadInbox").addEventListener("click", loadInbox);
+
+// ---- outbox
+async function loadOutbox() {
+  const id = $("onlyThisOut").checked ? $("pick").value : "";
+  try {
+    const { body } = await call("/test-ui/api/outbox" + (id ? "?onboarding_id=" + id : ""));
+    const retry = (a) => {
+      if (a.status !== "dead_letter") return "";
+      const out = el("span", { class: "mute" });
+      const btn = el("button", { class: "plain", on: { click: async () => {
+        btn.disabled = true;
+        try { await call("/outbox/" + a.action_id + "/retry", { method: "POST" }); out.textContent = " queued again"; setTimeout(loadOutbox, 1500); }
+        catch (e) { out.textContent = " HTTP " + e.status + " " + e.message; btn.disabled = false; }
+      } } }, "Retry");
+      return el("span", {}, btn, out);
+    };
+    $("outboxBody").replaceChildren(table(["Queued", "Onboarding", "Step", "Type", "Action", "Goes to", "Status", "Attempts", "Error", "Sent", ""],
+      body.map((a) => [new Date(a.created_at).toLocaleString(), a.opportunity_id, a.step || "", a.action_type, el("b", {}, a.what || ""),
+        a.goes_to || "", a.status, a.attempts, a.error || "", a.sent_at ? new Date(a.sent_at).toLocaleString() : "", retry(a)])));
+  } catch (e) { $("outboxBody").replaceChildren(el("div", { class: "bad" }, e.message)); }
+}
+$("reloadOutbox").addEventListener("click", loadOutbox);
+
+// ---- configurator engine: edit the workflow definition (draft -> validate -> approve -> publish)
+const cfg = { workflows: [], version: null, view: "steps", stepId: null, factId: null };
+const cfgSay = (text, bad) => { const m = $("cfgMsg"); m.textContent = text || ""; m.className = bad ? "bad" : "mute"; };
+const jsonBox = (value, ro, rows) => el("textarea", { value: JSON.stringify(value, null, 1), readOnly: ro, spellcheck: false,
+  style: "width:100%;font:12px monospace;height:" + (rows || 90) + "px" });
+const field = (label, input) => el("label", { style: "display:block;margin:8px 0" }, el("div", { class: "mute" }, label), input);
+async function cfgLoadList(selectId) {
+  try {
+    cfg.workflows = (await call("/configurator/workflows")).body;
+    const sel = $("cfgVersion");
+    sel.replaceChildren(...cfg.workflows.flatMap((w) => w.versions.map((v) =>
+      el("option", { value: v.version_id }, w.workflow_key + " v" + v.version_no + " (" + v.status + (v.is_current ? ", current" : "") + ")"))));
+    if (selectId) sel.value = selectId;
+    if (sel.value) await cfgLoadVersion(sel.value);
+  } catch (e) { cfgSay(e.message, true); }
+}
+async function cfgLoadVersion(id) {
+  try { cfg.version = (await call("/configurator/versions/" + id)).body; cfgRender(); cfgSay(""); }
+  catch (e) { cfgSay(e.message, true); }
+}
+function cfgButtons() {
+  const v = cfg.version, st = v ? v.status : "";
+  $("cfgApprove").disabled = st !== "draft"; $("cfgPublish").disabled = st !== "approved"; $("cfgValidate").disabled = !v;
+}
+function cfgRender() {
+  const v = cfg.version; cfgButtons();
+  const tabs = el("div", { class: "row", style: "margin:8px 0" },
+    ...["steps", "facts"].map((n) => el("button", { class: cfg.view === n ? "go" : "plain", on: { click: () => { cfg.view = n; cfgRender(); } } }, n === "steps" ? "Steps (" + v.steps.length + ")" : "Facts (" + v.facts.length + ")")));
+  const head = el("div", { class: "card" }, el("b", {}, v.workflow_key + " version " + v.version_no), " is ", el("b", {}, v.status),
+    v.editable ? " - you can edit it." : el("span", { class: "mute" }, " - read only. Use \"Create / open draft\" to change the workflow."));
+  $("cfgBody").replaceChildren(head, tabs, cfg.view === "steps" ? cfgSteps() : cfgFacts());
+}
+async function cfgSave(path, body, out) {
+  try { await call(path, { method: "PATCH", body: JSON.stringify(body) }); out.textContent = "Saved."; out.className = "mute"; await cfgLoadVersion(cfg.version.version_id); }
+  catch (e) { out.textContent = "HTTP " + e.status + " " + e.message; out.className = "bad"; }
+}
+function cfgSteps() {
+  const v = cfg.version, ro = !v.editable;
+  const list = el("div", { style: "max-height:70vh;overflow:auto" }, table(["Code", "Step", "Scope"], v.steps.map((s) => [
+    el("a", { href: "#", style: "font-weight:" + (s.id === cfg.stepId ? 700 : 400), on: { click: (e) => { e.preventDefault(); cfg.stepId = s.id; cfgRender(); } } }, s.code), s.name, s.scope])));
+  const s = v.steps.find((x) => x.id === cfg.stepId);
+  const right = el("div", {});
+  if (!s) right.append(el("div", { class: "mute" }, "Pick a step on the left."));
+  else {
+    const name = el("input", { value: s.name, disabled: ro, style: "width:100%" });
+    const who = el("input", { value: s.who.join(", "), disabled: ro, style: "width:100%" });
+    const pos = el("input", { type: "number", value: s.position, disabled: ro, style: "width:90px" });
+    const en = el("input", { type: "checkbox", checked: s.enabled, disabled: ro });
+    const desc = el("textarea", { value: s.description || "", readOnly: ro, style: "width:100%;height:70px" });
+    const done = jsonBox(s.done_when, ro);
+    const docs = jsonBox(s.documents || [], ro, 70);
+    const out = el("span", { class: "mute" });
+    right.append(el("div", { class: "card" }, el("h2", {}, s.code + " " + s.name + "  (" + s.scope + ")"),
+      field("Name", name), field("Who does the work (comma separated)", who), field("Position", pos),
+      el("label", {}, en, " Enabled"), field("Done when (condition)", done), field("Documents it needs before it is done: [{\"type\": \"w_9\"} or {\"from_rule\": \"required_documents\"}]", docs), field("Description", desc),
+      el("button", { class: "go", disabled: ro, on: { click: () => {
+        let d, dc; try { d = JSON.parse(done.value); dc = JSON.parse(docs.value); } catch { out.textContent = "Done when or Documents is not valid JSON."; out.className = "bad"; return; }
+        cfgSave("/configurator/steps/" + s.id, { name: name.value.trim(), who: who.value.split(",").map((x) => x.trim()).filter(Boolean),
+          position: Number(pos.value), enabled: en.checked, done_when: d, documents: dc, description: desc.value }, out);
+      } } }, "Save step"), " ", out));
+    right.append(el("div", { class: "card" }, el("h2", {}, "Dependencies (" + s.dependencies.length + ")"),
+      ...s.dependencies.map((d) => {
+        const label = el("input", { value: d.label, disabled: ro, style: "width:100%" });
+        const mat = el("input", { type: "checkbox", checked: d.is_material, disabled: ro });
+        const cond = jsonBox(d.condition, ro, 70); const o2 = el("span", { class: "mute" });
+        return el("div", { style: "border-top:1px solid var(--line);padding:6px 0" }, field("Label", label), el("label", {}, mat, " Material (a change makes the started step stale)"),
+          field("Condition", cond), el("button", { class: "plain", disabled: ro, on: { click: () => {
+            let c; try { c = JSON.parse(cond.value); } catch { o2.textContent = "Not valid JSON."; o2.className = "bad"; return; }
+            cfgSave("/configurator/dependencies/" + d.id, { label: label.value.trim(), is_material: mat.checked, condition: c }, o2);
+          } } }, "Save dependency"), " ", o2);
+      })));
+    right.append(el("div", { class: "card" }, el("h2", {}, "Actions (" + s.actions.length + ")"),
+      ...s.actions.map((a) => {
+        const fires = el("select", { disabled: ro }, ...["on_start", "on_done"].map((x) => el("option", { value: x, selected: x === a.fires_when }, x)));
+        const apos = el("input", { type: "number", value: a.position, disabled: ro, style: "width:90px" });
+        const params = jsonBox(a.params, ro, 100); const o3 = el("span", { class: "mute" });
+        const target = a.queue ? "queue " + a.queue : a.adapter_operation ? "adapter " + a.adapter_operation : a.template ? "template " + a.template + " to " + a.audience : "";
+        return el("div", { style: "border-top:1px solid var(--line);padding:6px 0" }, el("b", {}, a.action_type), " ", el("span", { class: "tag" }, target || "no target"),
+          el("div", { class: "row" }, field("Fires when", fires), field("Position", apos)), field("Parameters", params),
+          el("button", { class: "plain", disabled: ro, on: { click: () => {
+            let p; try { p = JSON.parse(params.value); } catch { o3.textContent = "Not valid JSON."; o3.className = "bad"; return; }
+            cfgSave("/configurator/actions/" + a.id, { fires_when: fires.value, position: Number(apos.value), params: p }, o3);
+          } } }, "Save action"), " ", o3);
+      })));
+  }
+  return el("div", { style: "display:grid;grid-template-columns:minmax(260px,1fr) 2fr;gap:14px;align-items:start" }, list, right);
+}
+function cfgFacts() {
+  const v = cfg.version, ro = !v.editable;
+  const filter = el("input", { placeholder: "filter facts...", style: "width:100%;margin-bottom:6px", value: cfg.factFilter || "" });
+  const listBox = el("div", { style: "max-height:70vh;overflow:auto" });
+  const draw = () => { cfg.factFilter = filter.value; const q = filter.value.toLowerCase();
+    listBox.replaceChildren(table(["Fact", "Rule"], v.facts.filter((f) => !q || f.fact_key.includes(q) || f.label.toLowerCase().includes(q)).map((f) => [
+      el("a", { href: "#", style: "font-weight:" + (f.id === cfg.factId ? 700 : 400), on: { click: (e) => { e.preventDefault(); cfg.factId = f.id; cfgRender(); } } }, f.fact_key), f.rule || ""]))); };
+  filter.addEventListener("input", draw); draw();
+  const f = v.facts.find((x) => x.id === cfg.factId);
+  const right = el("div", {});
+  if (!f) right.append(el("div", { class: "mute" }, "Pick a fact on the left."));
+  else {
+    const label = el("input", { value: f.label, disabled: ro, style: "width:100%" });
+    const desc = el("textarea", { value: f.description || "", readOnly: ro, style: "width:100%;height:70px" });
+    const expr = jsonBox(f.expression, ro, 140); const out = el("span", { class: "mute" });
+    right.append(el("div", { class: "card" }, el("h2", {}, f.fact_key + "  (" + f.scope + ")"), f.rule ? el("div", { class: "mute" }, "Depends on the rule " + f.rule + " (the rules engine is not integrated: it is always false).") : "",
+      field("Label", label), field("Expression", expr), field("Description", desc),
+      el("button", { class: "go", disabled: ro, on: { click: () => {
+        let x; try { x = JSON.parse(expr.value); } catch { out.textContent = "Expression is not valid JSON."; out.className = "bad"; return; }
+        cfgSave("/configurator/facts/" + f.id, { label: label.value.trim(), expression: x, description: desc.value }, out);
+      } } }, "Save fact"), " ", out));
+  }
+  return el("div", { style: "display:grid;grid-template-columns:minmax(260px,1fr) 2fr;gap:14px;align-items:start" }, el("div", {}, filter, listBox), right);
+}
+$("cfgVersion").addEventListener("change", () => cfgLoadVersion($("cfgVersion").value));
+$("cfgReload").addEventListener("click", () => cfgLoadList($("cfgVersion").value));
+$("cfgDraft").addEventListener("click", async () => {
+  const w = cfg.workflows.find((x) => x.versions.some((v) => v.version_id === $("cfgVersion").value)) || cfg.workflows[0];
+  if (!w) return;
+  try { const r = (await call("/configurator/workflows/" + w.workflow_key + "/draft", { method: "POST" })).body;
+    cfgSay(r.created ? "Draft v" + r.version_no + " created from the newest version." : "Draft v" + r.version_no + " is already open.");
+    await cfgLoadList(r.version_id); } catch (e) { cfgSay(e.message, true); }
+});
+$("cfgValidate").addEventListener("click", async () => {
+  try { const r = (await call("/configurator/versions/" + cfg.version.version_id + "/validate", { method: "POST" })).body;
+    cfgSay(r.valid ? "Valid: the controller can read this version." : r.problems.slice(0, 5).join(" | "), !r.valid); } catch (e) { cfgSay(e.message, true); }
+});
+$("cfgApprove").addEventListener("click", async () => {
+  try { await call("/configurator/versions/" + cfg.version.version_id + "/approve", { method: "POST" }); cfgSay("Approved (by the dev approver)."); await cfgLoadList(cfg.version.version_id); }
+  catch (e) { cfgSay(e.message, true); }
+});
+$("cfgPublish").addEventListener("click", async () => {
+  if (!confirm("Publish this version? New onboardings will start on it. A published version cannot be changed.")) return;
+  try { await call("/configurator/versions/" + cfg.version.version_id + "/publish", { method: "POST" }); cfgSay("Published and current."); await cfgLoadList(cfg.version.version_id); }
+  catch (e) { cfgSay(e.message, true); }
+});
+
+loadList();
+loadStartOptions();
+</script>
+</body>
+</html>

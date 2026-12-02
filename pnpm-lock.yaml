@@ -48,6 +48,9 @@ importers:
       '@lasso/auth':
         specifier: workspace:*
         version: link:../../packages/js/auth
+      '@lasso/ui':
+        specifier: workspace:*
+        version: link:../../packages/js/ui
       '@tanstack/react-form':
         specifier: ^1.0.0
         version: 1.29.0(react-dom@19.2.5(react@19.2.5))(react@19.2.5)
@@ -103,6 +106,12 @@ importers:
       '@lasso/auth':
         specifier: workspace:*
         version: link:../../packages/js/auth
+      '@lasso/ui':
+        specifier: workspace:*
+        version: link:../../packages/js/ui
+      '@tanstack/react-query':
+        specifier: ^5.67.0
+        version: 5.99.0(react@19.2.5)
       '@tanstack/react-router':
         specifier: ^1.114.0
         version: 1.168.21(react-dom@19.2.5(react@19.2.5))(react@19.2.5)
@@ -170,6 +179,58 @@ importers:
         specifier: ^3.0.0
         version: 3.2.4(@types/node@20.19.39)(jiti@2.6.1)(jsdom@26.1.0)(lightningcss@1.32.0)(tsx@4.21.0)
 
+  packages/js/design-tokens:
+    devDependencies:
+      '@tailwindcss/node':
+        specifier: ^4.0.0
+        version: 4.2.2
+      tailwindcss:
+        specifier: ^4.0.0
+        version: 4.2.2
+      vitest:
+        specifier: ^3.0.0
+        version: 3.2.4(@types/node@20.19.39)(jiti@2.6.1)(jsdom@26.1.0)(lightningcss@1.32.0)(tsx@4.21.0)
+
+  packages/js/ui:
+    dependencies:
+      '@lasso/design-tokens':
+        specifier: workspace:*
+        version: link:../design-tokens
+    devDependencies:
+      '@tailwindcss/node':
+        specifier: ^4.0.0
+        version: 4.2.2
+      '@tanstack/react-router':
+        specifier: ^1.114.0
+        version: 1.168.21(react-dom@19.2.5(react@19.2.5))(react@19.2.5)
+      '@testing-library/react':
+        specifier: ^16.0.0
+        version: 16.3.2(@testing-library/dom@10.4.1)(@types/react-dom@19.2.3(@types/react@19.2.14))(@types/react@19.2.14)(react-dom@19.2.5(react@19.2.5))(react@19.2.5)
+      '@types/react':
+        specifier: ^19.0.0
+        version: 19.2.14
+      '@types/react-dom':
+        specifier: ^19.0.0
+        version: 19.2.3(@types/react@19.2.14)
+      jsdom:
+        specifier: ^26.0.0
+        version: 26.1.0
+      react:
+        specifier: ^19.0.0
+        version: 19.2.5
+      react-dom:
+        specifier: ^19.0.0
+        version: 19.2.5(react@19.2.5)
+      tailwindcss:
+        specifier: ^4.0.0
+        version: 4.2.2
+      typescript:
+        specifier: ^5.7.0
+        version: 5.9.3
+      vitest:
+        specifier: ^3.0.0
+        version: 3.2.4(@types/node@20.19.39)(jiti@2.6.1)(jsdom@26.1.0)(lightningcss@1.32.0)(tsx@4.21.0)
+
   packages/js/workflows:
     devDependencies:
       typescript:
@@ -182,7 +243,11 @@ importers:
         specifier: ^4.19.0
         version: 4.21.0
 
-  services/example-service: {}
+  services/invitation-service: {}
+
+  services/user-service: {}
+
+  services/workflow-worker: {}
 
   services/onboard-rules: {}
 

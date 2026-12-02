@@ -43,6 +43,34 @@ def _mock_auth_env(monkeypatch: pytest.MonkeyPatch, mock_jwt_secret: str) -> Non
     monkeypatch.setenv("MOCK_AUTH", "true")
     monkeypatch.setenv("JWT_SECRET", mock_jwt_secret)
     monkeypatch.delenv("DEMO_MODE", raising=False)
+    # tests/evals/conftest.py loads the developer's real .env at collection. Never
+    # let its Okta login settings reach the app (they would trigger discovery calls).
+    for name in (
+        "OKTA_ISSUER",
+        "OKTA_CLIENT_ID",
+        "OKTA_CLIENT_SECRET",
+        "OKTA_REDIRECT_URI",
+        "WEB_ORIGIN",
+        "SIGNIN_GATEWAY",
+        "SIGNIN_ENUMERATION_MODE",
+        "MOCK_SIGNIN_PASSWORD",
+        "MOCK_SIGNIN_CODE",
+        "STAFF_EMAIL_DOMAINS",
+        "STAFF_SIGNIN_URL",
+        "LOGIN_FAILURE_URL",
+        "SESSION_WARNING_SECONDS",
+        # ADR-0006 sessions: a developer's SESSION_BACKEND=db (and the keys it needs) must not
+        # switch the whole suite to database sessions. Tests that want them set them themselves.
+        "SESSION_BACKEND",
+        "SESSION_REFRESH_TOKEN_KEYS",
+        "SERVICE_TOKEN_PRIVATE_KEY_PEM",
+        "SERVICE_TOKEN_KID",
+        "SESSION_COOKIE_PERSISTENT",
+        "SESSION_WARNING_SECONDS",
+        "ENABLE_GUARD_DEMO",
+        "USER_SERVICE_URL",
+    ):
+        monkeypatch.delenv(name, raising=False)
 
 
 @pytest.fixture(autouse=True)

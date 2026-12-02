@@ -19,7 +19,7 @@ RUN pip install "poetry==${POETRY_VERSION}"
 # the shebangs baked into console scripts (uvicorn, fastapi, pip, ...)
 # resolve to an interpreter that still exists after the COPY.
 #
-# Build context is the repo root (see bitbucket-pipelines.yml), so COPY
+# Build context is the repo root (see the CI pipeline), so COPY
 # sources are `apps/bff-customer/...` and `packages/python/schemas/...`.
 # The repo-root .dockerignore scopes the context.
 WORKDIR /app
@@ -36,7 +36,7 @@ FROM python:3.11-slim AS runtime
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PATH="/app/.venv/bin:$PATH" \
-    PYTHONPATH="/app/shared-py-src"
+    PYTHONPATH="/app/shared-py-src:/app/shared-logging-src"
 
 RUN groupadd --system --gid 1001 lasso \
  && useradd --system --uid 1001 --gid lasso --home-dir /app --shell /usr/sbin/nologin lasso
@@ -46,12 +46,15 @@ WORKDIR /app
 COPY --from=builder --chown=lasso:lasso /app/.venv ./.venv
 COPY --chown=lasso:lasso apps/bff-customer/src ./src
 COPY --chown=lasso:lasso packages/python/schemas/src ./shared-py-src
+COPY --chown=lasso:lasso packages/python/auth-core/src ./shared-py-src
+COPY --chown=lasso:lasso packages/python/session-core/src ./shared-py-src
+COPY --chown=lasso:lasso packages/python/db-migrations/src ./shared-py-src
+COPY --chown=lasso:lasso packages/python/logging/src ./shared-logging-src
 
-# Migrations + seed/link scripts, so the same image can run
-# `alembic upgrade head` and `python scripts/seed_customers.py` (used by the
-# Kubernetes migrate Job, infra/k8s/jobs/bff-customer-migrate.yaml).
-COPY --chown=lasso:lasso apps/bff-customer/alembic.ini ./alembic.ini
-COPY --chown=lasso:lasso apps/bff-customer/alembic ./alembic
+# Seed/link scripts (`python scripts/seed_customers.py`, `scripts/link_user.py`), run by the
+# Kubernetes seed Job and `kind-local link-user`. The database schema is not created from this
+# image: migrations run as their own step from the db-migrate image
+# (packages/python/db-migrations/Dockerfile), so this service carries no migration code.
 COPY --chown=lasso:lasso apps/bff-customer/scripts/seed_customers.py apps/bff-customer/scripts/link_user.py ./scripts/
 
 USER lasso

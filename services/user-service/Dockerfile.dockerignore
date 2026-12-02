@@ -1,0 +1,11 @@
+# Used instead of the repo-root .dockerignore for this Dockerfile (BuildKit): the root one excludes
+# services/. Allow-list: only what the image needs (the service and the shared models).
+*
+!services/user-service/pyproject.toml
+!services/user-service/poetry.lock
+!services/user-service/src/
+!packages/python/db-migrations/pyproject.toml
+!packages/python/db-migrations/README.md
+!packages/python/db-migrations/src/
+**/__pycache__/
+**/*.pyc
