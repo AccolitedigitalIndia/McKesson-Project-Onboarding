@@ -42,6 +42,10 @@ Open question (the RE-1 spike): whether Cowork's sandbox can reach `localhost:80
 | `/continue-change` | Pick up where I left off |
 | `/submit-change` | Send to a reviewer |
 | `/review-queue` | Reviewer: what is waiting |
+| `/evaluate-rule` | Run a rule against a case and see which statement decided |
+| `/evaluate-case` | Run a case through every rule |
+| `/verify-rule` | Check a rule works by running its own Examples |
+| `/which-rules-run` | Which rules the engine can run, and why any cannot |
 
 You can also just describe what you want: "Lower the monitored path threshold to $15M".
 
