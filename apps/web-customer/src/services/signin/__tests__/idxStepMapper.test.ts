@@ -833,6 +833,18 @@ describe("mapActivationTransaction (password path, fix round 1)", () => {
     ).toEqual(shown);
   });
 
+  it.each([
+    ["a policy error", IDX_MESSAGE_KEYS.PASSWORD_POLICY[0]],
+    ["an error we do not know", "x.unknown"],
+  ])("used_too_recently_wins_next_to_%s", (_label, other) => {
+    const password = { key: IDX_AUTHENTICATOR.PASSWORD };
+    for (const reused of IDX_MESSAGE_KEYS.PASSWORD_REUSED) {
+      expect(
+        mapActivationTransaction(enrolling(password, [errorMessage(other), errorMessage(reused)])),
+      ).toEqual({ step: "create_password", error: "password_reused" });
+    }
+  });
+
   it("an_overlong_okta_text_is_cut_to_200_characters", () => {
     const long = { class: "ERROR", message: "x".repeat(500), i18n: { key: "x.unknown" } };
     const result = mapActivationTransaction(enrolling({ key: IDX_AUTHENTICATOR.PASSWORD }, [long]));
