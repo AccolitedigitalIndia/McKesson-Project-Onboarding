@@ -113,7 +113,7 @@ async def make_matrix(db: AsyncSession) -> None:
     """Specialist: view+update (+an inactive legacy permission); primary: view+invite; secondary: view;
     Retired is an inactive group.
 
-    Migration 0010 seeds real ``primary`` / ``secondary`` groups; these tests define their own, so
+    Migration 0011 seeds real ``primary`` / ``secondary`` groups; these tests define their own, so
     the seeded ones are cleared first (the transaction is rolled back after the test)."""
     for statement in (
         "DELETE FROM onboard.auth_group_permission WHERE group_uid IN "

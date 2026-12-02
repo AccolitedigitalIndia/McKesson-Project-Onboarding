@@ -1,4 +1,4 @@
-"""The matrix module and migration 0010's frozen copy must say the same thing, and the matrix must
+"""The matrix module and migration 0011's frozen copy must say the same thing, and the matrix must
 match the grid of the requirement document (page 5)."""
 
 from __future__ import annotations
@@ -10,7 +10,7 @@ from types import ModuleType
 from mckesson_db.permission_matrix import ACTIONS, GRID_ROLES, ROLE_DESCRIPTIONS, ROLES
 
 MIGRATION = (
-    Path(__file__).resolve().parents[2] / "migrations" / "versions" / "0010_permission_matrix.py"
+    Path(__file__).resolve().parents[2] / "migrations" / "versions" / "0011_permission_matrix.py"
 )
 
 # The document's grid, transcribed: action -> the grid roles that may do it.
@@ -36,7 +36,7 @@ GRID: dict[str, set[str]] = {
 
 
 def _migration() -> ModuleType:
-    spec = importlib.util.spec_from_file_location("migration_0010", MIGRATION)
+    spec = importlib.util.spec_from_file_location("migration_0011", MIGRATION)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)

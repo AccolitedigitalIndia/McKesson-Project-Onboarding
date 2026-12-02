@@ -1,6 +1,6 @@
 """The permission matrix: which role may do which action (Epic E5, page 5 of the requirement doc).
 
-This is the single readable definition. Migration 0010 seeds a frozen copy of it (migrations never
+This is the single readable definition. Migration 0011 seeds a frozen copy of it (migrations never
 import application code), and a test keeps the two identical, so changing the matrix means changing
 both on purpose. The role x action tests of the services read it from here.
 
@@ -11,7 +11,7 @@ Nothing here is signed off yet.
   and the MDM / GPO Team Leads) are NOT invented: until the function leads confirm them they hold
   nothing, and a role that holds nothing is denied everything (deny by default).
 * ``portal.admin`` is the document's Admin. It already exists (migration 0008) and keeps the
-  permissions that migration gave it (``onboarding.*``, ``rules.edit``); 0010 only adds to it.
+  permissions that migration gave it (``onboarding.*``, ``rules.edit``); 0011 only adds to it.
 * Customer contacts: the document says a customer's role (primary, signer, financial) does not
   change access, so ``primary`` and ``secondary`` hold exactly the same permissions.
 """
@@ -35,7 +35,7 @@ ACTIONS: dict[str, str] = {
     "wizard.access": "Use the customer onboarding wizard (own customer only)",
 }
 
-# role (auth_group.group_name) -> permission codes added by migration 0010
+# role (auth_group.group_name) -> permission codes added by migration 0011
 ROLES: dict[str, frozenset[str]] = {
     "onboarding.specialist": frozenset(
         {"queue.view_own", "document.review", "envelope.void_request", "invitation.resend"}
@@ -66,7 +66,7 @@ ROLES: dict[str, frozenset[str]] = {
     ),
     "mdm.specialist": frozenset({"queue.view_own", "signoff.business_unit"}),
     "gpo.specialist": frozenset({"queue.view_own", "signoff.business_unit"}),
-    # The document's Admin. Exists since 0008; these are what 0010 adds to it.
+    # The document's Admin. Exists since 0008; these are what 0011 adds to it.
     "portal.admin": frozenset(
         {
             "queue.view_own",

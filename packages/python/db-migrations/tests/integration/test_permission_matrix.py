@@ -1,4 +1,4 @@
-"""Migration 0010 seeds the permission matrix; the database holds what the matrix module says."""
+"""Migration 0011 seeds the permission matrix; the database holds what the matrix module says."""
 
 from __future__ import annotations
 
@@ -46,10 +46,10 @@ async def test_roles_left_out_of_the_document_do_not_exist_yet(conn: AsyncConnec
         ), role
 
 
-async def test_downgrading_0010_removes_what_it_added_and_keeps_0008s_roles(
+async def test_downgrading_0011_removes_what_it_added_and_keeps_0008s_roles(
     engine: AsyncEngine,
 ) -> None:
-    alembic("downgrade", "0009")
+    alembic("downgrade", "0010")
     try:
         async with engine.connect() as c:
             for role in ROLES:
@@ -76,7 +76,7 @@ async def test_downgrading_0010_removes_what_it_added_and_keeps_0008s_roles(
 async def test_running_the_seed_twice_changes_nothing(engine: AsyncEngine) -> None:
     async with engine.connect() as c:
         before = await scalar(c, "SELECT count(*) FROM onboard.auth_group_permission")
-    alembic("downgrade", "0009")
+    alembic("downgrade", "0010")
     alembic("upgrade", "head")
     async with engine.connect() as c:
         assert await scalar(c, "SELECT count(*) FROM onboard.auth_group_permission") == before

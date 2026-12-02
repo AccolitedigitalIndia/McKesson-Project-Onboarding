@@ -8,7 +8,7 @@
 - **Deciders:** Solution Architect, backend team
 - **Scope:** who may call which route in every backend (`bff-customer`, `bff-internal`, `user-service`,
   `invitation-service`). **Out of scope:** the permission matrix itself (still "proposed, not signed off",
-  migration 0010), the Okta login redirect and cookie/CSRF handling (`auth-core`), and the staff web app.
+  migration 0011), the Okta login redirect and cookie/CSRF handling (`auth-core`), and the staff web app.
 
 ## 1. Context
 
@@ -104,7 +104,7 @@ These are not solved by this change.
 - **(d) `ACTION_PERMISSION` pairings.** Product must confirm which permission each reviewer action
   needs, in particular `approve` and `place_hold`. Only the dict values change.
 - **(e) The permission matrix** is still "proposed, not signed off". This change enforces whatever
-  migration 0010 seeds.
+  migration 0011 seeds.
 - **(f) Invited users on the mock/Bearer path are refused.** The `/me` first-sign-in activation code
   has been commented out since the demo, so an invited user cannot activate on that path.
 - **(g) `GET /users/inactive`** on the other branch needs `@trusted_service` when it is rebased onto

@@ -59,7 +59,7 @@ REVIEWER_ROUTE = ("POST", "/onboarding/x/action")  # staff codes only
 
 
 async def _load_matrix(extra: dict[str, frozenset[str]] | None = None) -> None:
-    """The matrix migration 0010 seeds, loaded from its readable source (the shared fixtures seed
+    """The matrix migration 0011 seeds, loaded from its readable source (the shared fixtures seed
     a small demo matrix instead), plus any extra test roles."""
     async with get_engine().begin() as conn:
         for statement in (

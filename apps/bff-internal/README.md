@@ -35,7 +35,7 @@ VALUES ('internal', 'admin@mckesson.example', 'Alex Admin');
 INSERT INTO onboard.user_tenant (user_uid, tenant_uid)
 SELECT uid, '00000000-0000-0000-0000-000000000001' FROM onboard."user"
  WHERE email = 'admin@mckesson.example';
--- ... and a role (one of the matrix roles migration 0010 seeds, e.g. portal.admin)
+-- ... and a role (one of the matrix roles migration 0011 seeds, e.g. portal.admin)
 INSERT INTO onboard.user_group (user_uid, group_uid, tenant_uid)
 SELECT u.uid, g.uid, '00000000-0000-0000-0000-000000000001'
   FROM onboard."user" u, onboard.auth_group g

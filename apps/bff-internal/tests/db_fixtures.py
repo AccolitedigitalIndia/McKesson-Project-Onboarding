@@ -38,7 +38,7 @@ INTERNAL_TENANT = "00000000-0000-0000-0000-000000000001"
 
 
 async def load_matrix(engine: AsyncEngine, extra: dict[str, frozenset[str]] | None = None) -> None:
-    """The matrix migration 0010 seeds, loaded from its readable source (the `engine` fixture
+    """The matrix migration 0011 seeds, loaded from its readable source (the `engine` fixture
     seeds a small demo matrix instead), plus any extra test roles."""
     async with engine.begin() as conn:
         for statement in (
