@@ -18,6 +18,7 @@ const client = vi.hoisted(() => ({
     canProceed: vi.fn(),
     clearTransactionMeta: vi.fn(),
     getSavedTransactionMeta: vi.fn(),
+    setFlow: vi.fn(),
   },
   token: { exchangeCodeForTokens: vi.fn(), getWithoutPrompt: vi.fn() },
   tokenManager: { setTokens: vi.fn(), add: vi.fn() },

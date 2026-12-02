@@ -173,6 +173,8 @@ export const idxIdentify = (email: string): Promise<SigninStepResponse> =>
     // A transaction saved for an earlier (or another) user must not be reused,
     // nor the memory of an earlier activation attempt.
     client.idx.clearTransactionMeta();
+    // auth-js keeps the flow of an earlier recovery for the life of the page: start in the default.
+    client.idx.setFlow(DEFAULT_FLOW);
     resetActivationChoice();
     let tx = await client.idx.start({ state: start.state, ...NO_TOKENS });
     if (currentRemediation(tx) === IDX_REMEDIATION.IDENTIFY) {
@@ -567,6 +569,8 @@ export const idxActivationStart = (token: string): Promise<SigninStepResponse> =
     const client = getOktaAuthClient();
     // A transaction saved for an earlier link or another user must not be reused.
     client.idx.clearTransactionMeta();
+    // auth-js keeps the flow of an earlier recovery for the life of the page: start in the default.
+    client.idx.setFlow(DEFAULT_FLOW);
     // The token goes to auth-js only (its /interact call); this module does
     // not keep it. auth-js itself keeps it in its saved transaction meta (in
     // sessionStorage) until the flow ends or is cancelled.
@@ -864,18 +868,28 @@ export const idxActivationPasskey = (
 // password and the emailed code (MFA).
 
 const RECOVERY_FLOW = "recoverPassword";
+// auth-js keeps the last flow for the life of the page, even after the transaction is cleared
+// (live run, 2026-12-02): anything that starts a sign-in or an activation must set this first.
+const DEFAULT_FLOW = "default";
 // Okta's action on the current-password challenge that starts the reset (live run, 2026-12-02).
 const RECOVER_ACTION = "currentAuthenticatorEnrollment-recover";
+
+// A recovery is over (done, expired, or left): drop the transaction AND the flow, so the next
+// sign-in in this page is not saved, or read back, as a recovery.
+function endRecovery(client: OktaAuth): void {
+  client.idx.clearTransactionMeta();
+  client.idx.setFlow(DEFAULT_FLOW);
+}
 
 async function settleRecovery(client: OktaAuth, tx: IdxTransaction): Promise<SigninStepResponse> {
   for (let autoSteps = 0; ; autoSteps++) {
     if (String(tx.status) === IDX_STATUS.SUCCESS) {
       // Reset done. Never resume from, or redeem, this transaction.
-      client.idx.clearTransactionMeta();
+      endRecovery(client);
       return postOktaRecoveryFinish();
     }
     if (String(tx.status) !== IDX_STATUS.PENDING) {
-      client.idx.clearTransactionMeta();
+      endRecovery(client);
       return mapRecoveryTransaction(tx);
     }
     const remediation = currentRemediation(tx);
@@ -963,7 +977,7 @@ export const idxRecoveryPassword = (password: string): Promise<SigninStepRespons
     // Okta took the password (no error message): the reset is done, whatever it asks next. Close
     // it at the BFF now; /finish re-checks Okta, and the transaction is never resumed or redeemed.
     if (!hasIdxError(tx) && String(tx.status) !== IDX_STATUS.TERMINAL) {
-      client.idx.clearTransactionMeta();
+      endRecovery(client);
       return postOktaRecoveryFinish();
     }
     return settleRecovery(client, tx);

@@ -11,6 +11,7 @@ const client = vi.hoisted(() => ({
     canProceed: vi.fn(),
     clearTransactionMeta: vi.fn(),
     getSavedTransactionMeta: vi.fn(),
+    setFlow: vi.fn(),
   },
   token: { exchangeCodeForTokens: vi.fn() },
 }));
@@ -18,6 +19,8 @@ const getOktaAuthClient = vi.hoisted(() => vi.fn(() => client));
 vi.mock("../../../lib/signin/oktaAuthClient", () => ({ getOktaAuthClient }));
 
 import {
+  idxActivationStart,
+  idxIdentify,
   idxRecoveryCode,
   idxRecoveryPassword,
   idxRecoveryResend,
@@ -232,6 +235,45 @@ describe("okta_js password recovery transport", () => {
       expect.objectContaining({ exchangeCodeForTokens: false }),
     );
     expect(client.token.exchangeCodeForTokens).not.toHaveBeenCalled();
+  });
+
+  // Live run (2026-12-02): auth-js keeps `recoverPassword` as its flow after a recovery, even after
+  // the transaction is cleared, so the next sign-in in the same page was saved as a recovery and
+  // failed on its password screen. Every sign-in or activation start must set the default flow.
+  it("a_sign_in_after_a_recovery_starts_in_the_default_flow", async () => {
+    fetchMock.mockResolvedValueOnce(json({ step: "idx", state: STATE }));
+    client.idx.start.mockResolvedValueOnce(pending(IDX_REMEDIATION.IDENTIFY));
+    client.idx.proceed.mockResolvedValueOnce(
+      pending(IDX_REMEDIATION.CHALLENGE_AUTHENTICATOR, IDX_AUTHENTICATOR.PASSWORD),
+    );
+
+    await idxIdentify(EMAIL);
+
+    expect(client.idx.setFlow).toHaveBeenCalledWith("default");
+    expect(client.idx.setFlow.mock.invocationCallOrder[0]).toBeLessThan(
+      client.idx.start.mock.invocationCallOrder[0] ?? 0,
+    );
+  });
+
+  it("an_activation_after_a_recovery_starts_in_the_default_flow", async () => {
+    fetchMock.mockResolvedValueOnce(json({ step: "idx", state: STATE }));
+    client.idx.start.mockRejectedValueOnce(new Error("stop here"));
+
+    await idxActivationStart("activation-token");
+
+    expect(client.idx.setFlow).toHaveBeenCalledWith("default");
+    expect(client.idx.setFlow.mock.invocationCallOrder[0]).toBeLessThan(
+      client.idx.start.mock.invocationCallOrder[0] ?? 0,
+    );
+  });
+
+  it("a_finished_reset_puts_the_flow_back_to_default", async () => {
+    client.idx.proceed.mockResolvedValueOnce(successTx());
+    fetchMock.mockResolvedValueOnce(json({ step: "password_updated" }));
+
+    await idxRecoveryPassword("Str0ng!Passw0rd");
+
+    expect(client.idx.setFlow).toHaveBeenCalledWith("default");
   });
 
   it("resend_asks_okta_to_send_the_code_again", async () => {
