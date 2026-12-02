@@ -4,28 +4,97 @@ import {
   createRouter,
   Outlet,
   redirect,
+  useNavigate,
+  useRouterState,
 } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 import { authProvider } from "./auth";
+import { SessionTimeoutWarning } from "./components/app/SessionTimeoutWarning";
+import { StaffStatusPage } from "./components/app/StaffStatusPage";
+import { Button, ButtonAnchor, TextAnchor, TextButton, WorkspaceLoading } from "@lasso/ui";
 import { DashboardHero } from "./components/DashboardHero";
 import { InternalTopNav } from "./components/InternalTopNav";
+import {
+  ACCESS_DENIED,
+  ADMIN_SETTINGS,
+  APP_ERROR,
+  LINK_UNAVAILABLE,
+  NEW_TAB,
+  NO_APP_ACCESS,
+  NOT_FOUND,
+  ROLE_PENDING,
+  ROLE_RESOLUTION,
+} from "./content/staffCopy";
+import { useSessionTimeout } from "./hooks/useSessionTimeout";
+import {
+  AccessError,
+  forgetAccess,
+  hasRole,
+  loadAccess,
+  STAFF_ROLES,
+  type AccessStatus,
+} from "./lib/access";
+import { STAFF_LINKS } from "./lib/config";
+import { useAdminSettings } from "./lib/staffApi";
 import { MOCK_DASHBOARD } from "./lib/mockDashboardData";
 
 const PUBLIC_PATHS = ["/login", "/auth/callback"];
 
+// Where each access status belongs.
+const SCREEN_FOR: Record<AccessStatus, "/internal/dashboard" | "/no-access" | "/role-pending"> = {
+  granted: "/internal/dashboard",
+  no_app_access: "/no-access",
+  role_pending: "/role-pending",
+};
+
+// Loads the caller's access for a guard; a dead session goes back to sign-in.
+async function accessOrSignIn(fresh = false) {
+  try {
+    return await loadAccess({ fresh });
+  } catch (err) {
+    if (err instanceof AccessError && err.status === 401) throw redirect({ to: "/login" });
+    throw err;
+  }
+}
+
+// 1.9a/1.9b: warn before the idle timeout, then sign out to the customer app's
+// "You've been signed out" screen.
+function SessionTimeout() {
+  const path = useRouterState({ select: (s) => s.location.pathname });
+  const enabled = authProvider.isAuthenticated() && !PUBLIC_PATHS.includes(path);
+  const toSignedOut = () => authProvider.signOut(STAFF_LINKS.signedOut);
+  const { state, stayActive } = useSessionTimeout(enabled, toSignedOut);
+  if (!enabled || state.phase !== "warning") return null;
+  return (
+    <SessionTimeoutWarning
+      secondsLeft={state.secondsLeft}
+      onStay={stayActive}
+      onSignOut={toSignedOut}
+    />
+  );
+}
+
 const rootRoute = createRootRoute({
   beforeLoad({ location }) {
-    // /auth/callback must stay reachable while logged out — it is where the
-    // user lands from Okta, before any token exists.
     if (!authProvider.isAuthenticated() && !PUBLIC_PATHS.includes(location.pathname)) {
       throw redirect({ to: "/login" });
     }
   },
-  component: () => <Outlet />,
-  notFoundComponent: () => <p>Page not found.</p>,
+  component: () => (
+    <>
+      <Outlet />
+      <SessionTimeout />
+    </>
+  ),
+  notFoundComponent: () => <NotFoundScreen />,
 });
 
-// Command Center landing page (ported from web-customer /internal/dashboard).
+// 1.4 Role Resolution: shown while /api/access decides which screen applies.
+function RoleResolutionScreen() {
+  return <WorkspaceLoading title={ROLE_RESOLUTION.title} body={ROLE_RESOLUTION.body} />;
+}
+
+// 1.5 Command Center landing (ported from web-customer /internal/dashboard).
 function DashboardPage() {
   const dateLabel = new Intl.DateTimeFormat("en-US", {
     weekday: "long",
@@ -44,73 +113,210 @@ function DashboardPage() {
   );
 }
 
-function LoginPage() {
-  const [error, setError] = useState("");
-  const [pending, setPending] = useState(false);
-
+// 1.6 No Application Access (Figma 2533:3995).
+function NoAppAccessScreen() {
   return (
-    <main style={{ maxWidth: 360, margin: "80px auto", fontFamily: "sans-serif" }}>
-      <h3><b>McKesson Internal Web Site</b></h3>
-      <br></br>
-      {error && <p role="alert">{error}</p>}
-      <button
-        type="button"
-        disabled={pending}
-        className="rounded-button bg-cta text-cta-text hover:bg-cta-hover w-full cursor-pointer px-6 py-3 font-bold transition-colors duration-150 disabled:opacity-50"
-        onClick={() => {
-          setError("");
-          setPending(true);
-          authProvider.signIn().catch((err: unknown) => {
-            setPending(false);
-            setError(err instanceof Error ? err.message : "Login failed");
-          });
-        }}
+    <StaffStatusPage title={NO_APP_ACCESS.title} description={NO_APP_ACCESS.body}>
+      <ButtonAnchor
+        fullWidth
+        href={STAFF_LINKS.itSupport}
+        newTabLabel={NEW_TAB}
+        unavailableHint={LINK_UNAVAILABLE}
       >
-        {pending ? "Redirecting..." : "Sign In with Okta SSO"}
-      </button>
-    </main>
+        {NO_APP_ACCESS.contactItSupport}
+      </ButtonAnchor>
+      <TextButton chevron="right" onClick={() => void authProvider.signOut()}>
+        {NO_APP_ACCESS.signOut}
+      </TextButton>
+    </StaffStatusPage>
   );
 }
 
-function CallbackPage() {
-  const [error, setError] = useState("");
+// 1.7 Role Pending.
+function RolePendingScreen() {
+  return (
+    <StaffStatusPage title={ROLE_PENDING.title} description={ROLE_PENDING.body}>
+      <ButtonAnchor
+        fullWidth
+        href={STAFF_LINKS.requestRole}
+        newTabLabel={NEW_TAB}
+        unavailableHint={LINK_UNAVAILABLE}
+      >
+        {ROLE_PENDING.requestRole}
+      </ButtonAnchor>
+      <ButtonAnchor
+        fullWidth
+        variant="secondary"
+        href={STAFF_LINKS.itSupport}
+        newTabLabel={NEW_TAB}
+        unavailableHint={LINK_UNAVAILABLE}
+      >
+        {ROLE_PENDING.contactItSupport}
+      </ButtonAnchor>
+      <TextButton chevron="right" onClick={() => void authProvider.signOut()}>
+        {ROLE_PENDING.signOut}
+      </TextButton>
+    </StaffStatusPage>
+  );
+}
 
+// 1.8 Access Denied.
+function AccessDeniedScreen() {
+  const navigate = useNavigate();
+  return (
+    <StaffStatusPage title={ACCESS_DENIED.title} description={ACCESS_DENIED.body}>
+      <Button fullWidth onClick={() => void navigate({ to: "/internal/dashboard" })}>
+        {ACCESS_DENIED.back}
+      </Button>
+      <p className="type-body-m text-(--status-card-body)">
+        {ACCESS_DENIED.mistakePrefix}{" "}
+        <TextAnchor variant="inline" href={STAFF_LINKS.itSupport} newTabLabel={NEW_TAB}>
+          {ACCESS_DENIED.contactItSupport}
+        </TextAnchor>
+      </p>
+    </StaffStatusPage>
+  );
+}
+
+// Admin settings: admin role only. The guard checks access first; the server
+// re-checks on the API call and a 403 still lands on 1.8.
+function AdminSettingsPage() {
+  const navigate = useNavigate();
+  const settings = useAdminSettings();
   useEffect(() => {
-    authProvider.handleCallback().catch((err: unknown) => {
-      setError(err instanceof Error ? err.message : "Sign-in failed");
-    });
-  }, []);
-
-  if (error) {
-    return (
-      <main style={{ maxWidth: 360, margin: "80px auto", fontFamily: "sans-serif" }}>
-        <h1>Sign-in failed</h1>
-        <p role="alert">{error}</p>
-        <a href="/login">Back to sign in</a>
+    const error = settings.error;
+    if (!(error instanceof AccessError)) return;
+    if (error.status === 403) {
+      forgetAccess(); // the role changed: re-read access everywhere
+      void navigate({ to: "/access-denied" });
+    } else if (error.status === 401) {
+      void navigate({ to: "/login" });
+    }
+  }, [settings.error, navigate]);
+  return (
+    <div className="flex min-h-screen flex-col">
+      <InternalTopNav />
+      <main className="text-slate mx-auto w-full max-w-5xl flex-1 px-6 py-10">
+        <h1 className="text-2xl font-semibold">{ADMIN_SETTINGS.title}</h1>
+        {settings.isPending ? (
+          <p role="status" className="text-slate-80 mt-2 text-sm">
+            {ADMIN_SETTINGS.loading}
+          </p>
+        ) : settings.isError ? (
+          <div className="mt-2 flex items-center gap-3">
+            <p role="alert" className="text-error-text text-sm">
+              {ADMIN_SETTINGS.loadFailed}
+            </p>
+            <TextButton onClick={() => void settings.refetch()}>{ADMIN_SETTINGS.retry}</TextButton>
+          </div>
+        ) : (
+          <p className="text-slate-80 mt-2 text-sm">{settings.data.note ?? ADMIN_SETTINGS.body}</p>
+        )}
       </main>
-    );
-  }
-  return <p style={{ textAlign: "center", marginTop: 80 }}>Signing you in...</p>;
+    </div>
+  );
+}
+
+// Unexpected failures (e.g. the access check cannot reach the server).
+function ErrorScreen({ reset }: { reset: () => void }) {
+  return (
+    <StaffStatusPage title={APP_ERROR.title} description={APP_ERROR.body}>
+      <Button fullWidth onClick={reset}>
+        {APP_ERROR.retry}
+      </Button>
+    </StaffStatusPage>
+  );
+}
+
+function NotFoundScreen() {
+  const navigate = useNavigate();
+  return (
+    <StaffStatusPage title={NOT_FOUND.title} description={NOT_FOUND.body}>
+      <Button fullWidth onClick={() => void navigate({ to: "/internal/dashboard" })}>
+        {NOT_FOUND.back}
+      </Button>
+    </StaffStatusPage>
+  );
+}
+
+// The shared email screen (0.1) lives in the customer app.
+function LoginRedirect() {
+  useEffect(() => {
+    window.location.replace(STAFF_LINKS.signIn);
+  }, []);
+  return null;
 }
 
 const routeTree = rootRoute.addChildren([
   createRoute({
     getParentRoute: () => rootRoute,
     path: "/",
-    beforeLoad() {
-      throw redirect({ to: "/internal/dashboard" });
+    async beforeLoad() {
+      const access = await accessOrSignIn();
+      throw redirect({ to: SCREEN_FOR[access.status] });
     },
+    pendingMs: 0,
+    pendingMinMs: 400,
+    pendingComponent: RoleResolutionScreen,
   }),
   createRoute({
     getParentRoute: () => rootRoute,
     path: "/internal/dashboard",
+    async beforeLoad() {
+      const access = await accessOrSignIn();
+      if (access.status !== "granted") throw redirect({ to: SCREEN_FOR[access.status] });
+    },
+    pendingComponent: RoleResolutionScreen,
     component: DashboardPage,
   }),
-  createRoute({ getParentRoute: () => rootRoute, path: "/login", component: LoginPage }),
-  createRoute({ getParentRoute: () => rootRoute, path: "/auth/callback", component: CallbackPage }),
+  createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/internal/admin",
+    async beforeLoad() {
+      const access = await accessOrSignIn(true);
+      if (access.status !== "granted") throw redirect({ to: SCREEN_FOR[access.status] });
+      if (!hasRole(access, STAFF_ROLES.admin)) throw redirect({ to: "/access-denied" });
+    },
+    pendingComponent: RoleResolutionScreen,
+    component: AdminSettingsPage,
+  }),
+  createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/no-access",
+    async beforeLoad() {
+      const access = await accessOrSignIn(true);
+      if (access.status !== "no_app_access") throw redirect({ to: SCREEN_FOR[access.status] });
+    },
+    component: NoAppAccessScreen,
+  }),
+  createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/role-pending",
+    async beforeLoad() {
+      const access = await accessOrSignIn(true);
+      if (access.status !== "role_pending") throw redirect({ to: SCREEN_FOR[access.status] });
+    },
+    component: RolePendingScreen,
+  }),
+  createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/access-denied",
+    component: AccessDeniedScreen,
+  }),
+  createRoute({ getParentRoute: () => rootRoute, path: "/login", component: LoginRedirect }),
+  // Okta returns to /auth/callback, which the Vite proxy sends to bff-internal;
+  // if it ever reaches the SPA, start again.
+  createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/auth/callback",
+    component: LoginRedirect,
+  }),
 ]);
 
-export const router = createRouter({ routeTree });
+export const router = createRouter({
+  routeTree,
+  defaultErrorComponent: ({ reset }) => <ErrorScreen reset={reset} />,
+});
 
 declare module "@tanstack/react-router" {
   interface Register {

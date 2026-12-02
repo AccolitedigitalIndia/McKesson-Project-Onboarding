@@ -27,7 +27,13 @@ apps/web-customer/.env
 apps/web-internal/.env
 apps/bff-customer/.env
 apps/bff-internal/.env
-services/example-service/.env
+!apps/bff-customer/.env.local
+!apps/web-customer/.env.local
+!apps/web-internal/.env.local
+!apps/bff-internal/.env.local
+# Personal mock sign-in identities (local dev only)
+apps/bff-customer/src/app/signin/mock_identities.local.json
+apps/bff-internal/src/app/mock_staff.local.json
 
 # Infrastructure environment
 .envrc
@@ -80,6 +86,9 @@ infra/k8s/local/.kubeconfig
 
 # Logs
 *.log
+
+# Backend log files (onboard_logging: logs/onboard_logs.txt)
+logs/
 
 # L1.5 eval-run artifacts (per-run JSON, intentionally not committed)
 apps/bff-customer/eval-results/

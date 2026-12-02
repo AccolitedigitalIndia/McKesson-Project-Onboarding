@@ -1,9 +1,12 @@
 import { createRoute, useNavigate } from "@tanstack/react-router";
-import { Route as rootRoute } from "./__root";
+import { SignedInStatusPage } from "../components/app/SignedInStatusPage";
+import { NO_ACCESS_SCREEN } from "../content/signinCopy";
+import { useCurrentUser } from "../hooks/useCurrentUser";
 import { authProvider } from "../lib/auth";
 import { ME_QUERY_KEY } from "../lib/me";
 import { queryClient } from "../lib/queryClient";
-import { useCurrentUser } from "../hooks/useCurrentUser";
+import { Route as rootRoute } from "./__root";
+import { Button, TextButton } from "@lasso/ui";
 
 export const Route = createRoute({
   getParentRoute: () => rootRoute,
@@ -12,6 +15,7 @@ export const Route = createRoute({
 });
 
 // Signed in with Okta, but the account is not linked to a customer yet.
+// The signed-in message page (StatusPage, Figma 2533:3995).
 function NoAccessPage() {
   const { user } = useCurrentUser();
   const navigate = useNavigate();
@@ -23,28 +27,16 @@ function NoAccessPage() {
   }
 
   return (
-    <div className="mx-auto mt-20 max-w-md p-6 text-center">
-      <h1 className="text-text-primary mb-2 text-xl font-semibold">No customer account linked</h1>
-      <p className="text-text-secondary mb-6 text-sm">
-        {user?.email ? `${user.email} is` : "Your account is"} not linked to a customer yet. Please
-        contact your McKesson representative to be added.
-      </p>
-      <div className="flex justify-center gap-3">
-        <button
-          type="button"
-          onClick={retry}
-          className="rounded-button bg-cta text-cta-text hover:bg-cta-hover cursor-pointer px-6 py-3 font-bold transition-colors duration-150"
-        >
-          Check again
-        </button>
-        <button
-          type="button"
-          onClick={() => authProvider.signOut()}
-          className="rounded-button border-border text-text-primary cursor-pointer border px-6 py-3 font-semibold"
-        >
-          Sign out
-        </button>
-      </div>
-    </div>
+    <SignedInStatusPage
+      title={NO_ACCESS_SCREEN.title}
+      description={NO_ACCESS_SCREEN.body(user?.email)}
+    >
+      <Button fullWidth onClick={retry}>
+        {NO_ACCESS_SCREEN.checkAgain}
+      </Button>
+      <TextButton chevron="right" onClick={() => void authProvider.signOut()}>
+        {NO_ACCESS_SCREEN.signOut}
+      </TextButton>
+    </SignedInStatusPage>
   );
 }

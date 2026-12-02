@@ -1,0 +1,122 @@
+"""``call_adapter``: ask an outside system, and report the answer back as an event.
+
+The payload the controller built: the operation (``hibcc.lookup``) and its inputs. The sender:
+
+1. asks the adapter factory for the operation (none, or inputs that do not fit:
+   ``PermanentFailure``);
+2. calls it. An ``AdapterError`` (the system could not answer now) is an ordinary failure: the
+   executor retries with a backoff;
+3. raises the answer as the operation's ``response_event`` through ``accept_event``, with the
+   outcome as the ``status`` and the answer as the value of the operation's ``result_field``. That
+   is the same door every event uses, so the answer is recorded, stored in the inbox and
+   signalled, and the controller reads it like any other event.
+
+The event is accepted in the executor's own transaction (``commit=False``) and the row is marked
+done in it, so the answer and the row are saved together. The call itself cannot be part of a
+database transaction: a retry after a crash calls the system again, and the event's
+``dedupe_key`` (the row's id) makes the answer count once.
+
+Nothing here logs the inputs or the answer: they hold personal data (ADR-0005).
+"""
+
+from __future__ import annotations
+
+import time
+from typing import Any
+
+from mckesson_db.workflow_constants import ActionType
+from onboard_logging import get_logger
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import text
+
+from app.adapters.base import AdapterContext
+from app.errors import ApiError
+from app.executor.base import ActionSender, PermanentFailure, SendContext
+from app.repository.intake import IntakeRepository
+from app.runtime.intake import accept_event
+from app.schemas import EventIn, Subject
+
+log = get_logger(__name__)
+
+
+_SYSTEMS = {
+    "lexisnexis": "LexisNexis",
+    "hibcc": "HIBCC",
+    "npi": "NPI registry",
+    "document_ai": "Document AI",
+    "value_sources": "Value check",
+}
+_OUTCOMES = {
+    "found": "found",
+    "not_found": "not found",
+    "error": "failed",
+    "passed": "passed",
+    "failed": "failed",
+}
+
+
+def _answer_text(operation_key: str, outcome: str) -> str:
+    """What the inbox says about an answer: which system, which call, and what it said
+    (``HIBCC lookup answered: not found``). The event type is the same for every lookup."""
+    system, _, operation = operation_key.partition(".")
+    name = _SYSTEMS.get(system, system)
+    return f"{name} {operation.replace('_', ' ')} answered: {_OUTCOMES.get(outcome, outcome)}"
+
+
+class CallAdapterPayload(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    operation: str = Field(min_length=3)
+    inputs: dict[str, Any] = Field(default_factory=dict)
+
+
+# TODO(adapter): the executor does not enforce the operation's ``default_timeout`` or look at its
+# ``idempotent`` flag (both are in config.adapter_operation). A real client must time out, and a
+# call that is not idempotent (an account request, an invitation) must not be retried blindly.
+class CallAdapterSender(ActionSender):
+    action_type = ActionType.CALL_ADAPTER
+    payload_model = CallAdapterPayload
+    payload: CallAdapterPayload
+
+    async def send(self, ctx: SendContext) -> None:
+        operation = ctx.services.adapters.create(self.payload.operation, self.payload.inputs)
+        tenant_code = (
+            await ctx.session.execute(
+                text("SELECT tenant_code FROM onboard.tenant WHERE uid = :t"),
+                {"t": ctx.item.tenant_uid},
+            )
+        ).scalar_one()
+        began = time.monotonic()
+        result = await operation.call(
+            AdapterContext(ctx.item.tenant_uid, tenant_code, ctx.item.onboarding_case_uid)
+        )
+        log.info(
+            "adapter_called",
+            operation=operation.key,
+            outcome=result.outcome,
+            onboarding_case_uid=str(ctx.item.onboarding_case_uid),
+            duration_ms=round((time.monotonic() - began) * 1000, 2),
+        )
+        if operation.response_event is None:
+            return
+        values = {operation.result_field: result.data} if operation.result_field else {}
+        try:
+            await accept_event(
+                IntakeRepository(ctx.session),
+                EventIn(
+                    event_type=operation.response_event,
+                    dedupe_key=f"adapter:{ctx.item.uid}:response",
+                    subject=Subject(onboarding_id=ctx.item.onboarding_case_uid),
+                    status=result.outcome,
+                    values=values,
+                    data=operation.event_data(),
+                    identifiers=result.identifiers,
+                ),
+                ctx.services.event_actions,
+                commit=False,
+                description=_answer_text(operation.key, result.outcome),
+            )
+        except ApiError as exc:
+            # the answer is refused (a status the event does not take, a field it may not write):
+            # a mistake in the configuration, which trying again cannot mend
+            raise PermanentFailure(f"the answer was refused: {exc.code}") from None

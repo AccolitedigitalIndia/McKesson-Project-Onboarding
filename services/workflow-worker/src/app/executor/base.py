@@ -1,0 +1,74 @@
+"""The pieces every action sender is made of: its item, its payload and its interface.
+
+The controller queues actions as ``runtime.outbox_action`` rows. A **sender** sends one kind of
+action (``create_task``, ``call_adapter``, ``send_notice``). It is a class: it declares which
+``ActionType`` it sends (``action_type``) and the model its payload must fit (``payload_model``),
+and it does its work in ``send``. The factory (``factory.py``) builds one from a row: it picks the
+class by the row's type and checks the row's payload against ``payload_model``, so a sender never
+sees an unchecked payload.
+
+The executor (``outbox.py``) owns what is the same for every kind: claiming a row, marking it done,
+counting a failure, backing off, giving up. A sender only sends. If ``send`` raises, the executor
+records a failed attempt and tries again later; a sender raises ``PermanentFailure`` when trying
+again cannot help.
+"""
+
+from __future__ import annotations
+
+import uuid
+from abc import ABC, abstractmethod
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any, ClassVar
+
+from mckesson_db.workflow_constants import ActionType
+from pydantic import BaseModel
+from sqlalchemy.ext.asyncio import AsyncSession
+
+if TYPE_CHECKING:
+    from app.executor.services import ExecutorServices
+
+
+class PermanentFailure(Exception):
+    """The action cannot be sent however often it is tried (a payload that is not valid, say).
+
+    The row goes straight to ``dead_letter``, and the controller is told through the inbox.
+    """
+
+
+@dataclass(frozen=True)
+class OutboxItem:
+    """A claimed outbox row."""
+
+    uid: uuid.UUID
+    tenant_uid: uuid.UUID
+    onboarding_case_uid: uuid.UUID
+    workflow_step_instance_uid: uuid.UUID | None
+    action_type: str
+    payload: dict[str, Any]
+    retry_count: int
+    idempotency_key: str
+
+
+@dataclass
+class SendContext:
+    """What a sender is given: the row, and the session of the transaction the executor will commit
+    (or roll back) once the sender returns. Whatever the sender writes there and the row being
+    marked ``done`` are saved together."""
+
+    session: AsyncSession
+    item: OutboxItem
+    services: ExecutorServices
+
+
+class ActionSender(ABC):
+    """Sends one kind of action."""
+
+    action_type: ClassVar[ActionType]
+    payload_model: ClassVar[type[BaseModel]]
+
+    def __init__(self, payload: BaseModel) -> None:
+        self.payload = payload
+
+    @abstractmethod
+    async def send(self, ctx: SendContext) -> None:
+        """Send the action. Safe to call again for the same row: a retry must not do it twice."""

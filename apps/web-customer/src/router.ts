@@ -2,7 +2,18 @@ import { createRouter } from "@tanstack/react-router";
 import { Route as rootRoute } from "./routes/__root";
 import { Route as indexRoute } from "./routes/index";
 import { Route as loginRoute } from "./routes/login";
-import { Route as authCallbackRoute } from "./routes/auth-callback";
+import { Route as loginPasswordRoute } from "./routes/login/password";
+import { Route as loginVerifyRoute } from "./routes/login/verify";
+import { Route as loginLockedRoute } from "./routes/login/locked";
+import { Route as loginErrorRoute } from "./routes/login/error";
+import { Route as loginRedirectingRoute } from "./routes/login/redirecting";
+import { Route as loginSignedOutRoute } from "./routes/login/signed-out";
+import { Route as homeRoute } from "./routes/home";
+import { Route as loginPasskeyRoute } from "./routes/login/passkey";
+import { Route as loginNotActivatedRoute } from "./routes/login/not-activated";
+import { Route as loginForgotEmailRoute } from "./routes/login/forgot-email";
+import { activationRoutes } from "./routes/activate";
+import { recoveryRoutes } from "./routes/recovery";
 import { Route as noAccessRoute } from "./routes/no-access";
 import { Route as onboardingLayoutRoute } from "./routes/onboarding/__layout";
 import { Route as welcomeRoute } from "./routes/onboarding/welcome";
@@ -21,6 +32,10 @@ import { Route as internalPipelineRoute } from "./routes/internal/pipeline";
 import { Route as internalCustomerDetailRoute } from "./routes/internal/customer/$customerId";
 import { Route as internalCustomerCommsRoute } from "./routes/internal/customer/$customerId.comms";
 import { Route as devShowcaseRoute } from "./routes/dev/showcase";
+import { Route as devDesignSystemRoute } from "./routes/dev/design-system";
+import { Route as devLegalPageRoute } from "./routes/dev/legal-page";
+import { Route as devStatusPageRoute } from "./routes/dev/status-page";
+import { Route as legalRoute } from "./routes/legal";
 
 const onboardingTree = onboardingLayoutRoute.addChildren([
   welcomeRoute,
@@ -37,8 +52,20 @@ const onboardingTree = onboardingLayoutRoute.addChildren([
 const routeTree = rootRoute.addChildren([
   indexRoute,
   loginRoute,
-  authCallbackRoute,
+  loginPasswordRoute,
+  loginVerifyRoute,
+  loginLockedRoute,
+  loginErrorRoute,
+  loginRedirectingRoute,
+  loginSignedOutRoute,
+  homeRoute,
+  loginPasskeyRoute,
+  loginNotActivatedRoute,
+  loginForgotEmailRoute,
+  ...activationRoutes,
+  ...recoveryRoutes,
   noAccessRoute,
+  legalRoute,
   onboardingTree,
   internalLayoutRoute.addChildren([
     internalIndexRoute,
@@ -48,6 +75,8 @@ const routeTree = rootRoute.addChildren([
     internalCustomerCommsRoute,
   ]),
   devShowcaseRoute,
+  // The design system gallery and its page examples exist in development builds only.
+  ...(import.meta.env.DEV ? [devDesignSystemRoute, devLegalPageRoute, devStatusPageRoute] : []),
 ]);
 
 export const router = createRouter({ routeTree });

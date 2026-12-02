@@ -1,0 +1,14 @@
+/*
+ * @lasso/ui styles
+ * Author: Mehzabeen Malik
+ *
+ * Import once in the app's CSS entry, after Tailwind:
+ *   @import "tailwindcss";
+ *   @import "@lasso/ui/styles.css";
+ *
+ * Brings in the design tokens and tells Tailwind to scan this package's
+ * components for class names (workspace packages sit under node_modules,
+ * which Tailwind's automatic source detection skips).
+ */
+@import "@lasso/design-tokens/tokens.css";
+@source "./src";

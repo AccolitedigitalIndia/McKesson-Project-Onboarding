@@ -5,13 +5,16 @@ import time
 from typing import Any
 
 import jwt
-from app.auth import bearer_scheme, get_auth_context, is_development_env, is_mock_mode
+from app.auth import bearer_scheme, is_development_env, is_mock_mode, resolve_auth_context
 from app.limiter import limiter
+from auth_core.routing import Audience, route_for_email, staff_domains_from_env
 from fastapi import APIRouter, Body, Depends, HTTPException, Request, Response
 from fastapi.openapi.models import Example
 from pydantic import BaseModel, EmailStr
 
 router = APIRouter()
+
+API_PATHS_AUTH_LOGIN = "/auth/login"
 
 
 class MockTokenRequest(BaseModel):
@@ -21,6 +24,18 @@ class MockTokenRequest(BaseModel):
 class MockTokenResponse(BaseModel):
     token: str
     expires_in: int
+
+
+class SignInRouteRequest(BaseModel):
+    email: EmailStr
+
+
+class SignInRouteResponse(BaseModel):
+    audience: Audience
+    # Where the browser goes to start that audience's Okta login. Relative for
+    # customers (same origin as the sign-in page); absolute for staff, since the
+    # staff session cookie belongs to the staff app's own origin.
+    login_url: str
 
 
 class WhoAmIResponse(BaseModel):
@@ -142,7 +157,7 @@ async def whoami(request: Request) -> WhoAmIResponse:
     # the endpoint's existence.
     if not is_development_env():
         raise HTTPException(status_code=404)
-    auth = get_auth_context(request)
+    auth = await resolve_auth_context(request)
     return WhoAmIResponse(
         user_id=auth.user_id,
         email=auth.email,
@@ -190,3 +205,29 @@ async def mock_token(
     token = jwt.encode(claims, secret, algorithm="HS256")
 
     return MockTokenResponse(token=token, expires_in=3600)
+
+
+@router.post(
+    "/auth/route",
+    response_model=SignInRouteResponse,
+    responses={
+        422: {"description": "email failed format validation"},
+        503: {"description": "Staff sign-in is not configured (STAFF_APP_URL)"},
+    },
+)
+@limiter.limit("20/minute")  # type: ignore[untyped-decorator]
+async def route_sign_in(
+    request: Request, response: Response, body: SignInRouteRequest
+) -> SignInRouteResponse:
+    """Tell the shared sign-in page which login to start, from the email's domain.
+
+    A routing hint only: it looks at the domain, never checks whether the
+    account exists, and grants nothing. Authorization happens after Okta login.
+    """
+    audience = route_for_email(str(body.email), staff_domains_from_env())
+    if audience == "customer":
+        return SignInRouteResponse(audience="customer", login_url=API_PATHS_AUTH_LOGIN)
+    staff_app_url = os.getenv("STAFF_APP_URL", "").rstrip("/")
+    if not staff_app_url:
+        raise HTTPException(status_code=503, detail="Staff sign-in is not configured")
+    return SignInRouteResponse(audience="staff", login_url=f"{staff_app_url}{API_PATHS_AUTH_LOGIN}")

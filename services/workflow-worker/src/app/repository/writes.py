@@ -1,0 +1,299 @@
+"""Writes a Decision in one transaction (the caller's: it holds the onboarding's lock).
+
+Step instances, outbox rows and the evaluation log. It does not commit. Nothing here logs a payload
+or a value: ids and counts only (ADR-0005).
+
+* A step instance is created (``previous`` is None) or moved to its new status.
+* An action becomes an ``outbox_action`` row, ``pending``, with its queue, adapter operation,
+  template and audience looked up by key. The idempotency key is the onboarding's id and the
+  action's own key, so two onboardings never collide, and an action queued before is not queued
+  again (``ON CONFLICT DO NOTHING``).
+* One ``evaluation_log`` row says which facts were true, where every step stood and which actions
+  were queued or held. It holds no payload.
+"""
+
+from __future__ import annotations
+
+import json
+import uuid
+from dataclasses import dataclass
+from typing import Any
+
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession
+from wf_engine.actions import PlannedAction
+from wf_engine.decision.models import Decision
+
+from app.repository.intake import SYSTEM
+
+
+@dataclass(frozen=True)
+class Saved:
+    steps: int
+    actions_queued: int
+    actions_held: int
+
+
+class DecisionWriter:
+    def __init__(self, session: AsyncSession) -> None:
+        self.session = session
+
+    async def save(
+        self,
+        case_uid: uuid.UUID,
+        decision: Decision,
+        trigger_kind: str,
+        event_uid: uuid.UUID | None,
+        duration_ms: int,
+    ) -> Saved:
+        row = (
+            await self.session.execute(
+                text(
+                    "SELECT tenant_uid, workflow_version_uid FROM runtime.onboarding_case "
+                    "WHERE uid = :c"
+                ),
+                {"c": case_uid},
+            )
+        ).one()
+        tenant_uid, version_uid = row[0], row[1]
+        step_uids = {
+            r[0]: r[1]
+            for r in await self.session.execute(
+                text("SELECT code, uid FROM config.workflow_step WHERE workflow_version_uid = :v"),
+                {"v": version_uid},
+            )
+        }
+        for change in decision.changes:
+            await self._write_step(
+                case_uid, tenant_uid, version_uid, step_uids[change.code], change
+            )
+        instances = {
+            r[0]: r[1]
+            for r in await self.session.execute(
+                text(
+                    "SELECT s.code, i.uid FROM runtime.workflow_step_instance i "
+                    "JOIN config.workflow_step s ON s.uid = i.workflow_step_uid "
+                    "WHERE i.onboarding_case_uid = :c "
+                    "AND i.scope IN ('onboarding', 'account', 'form') "
+                    "ORDER BY i.run_no"
+                ),
+                {"c": case_uid},
+            )
+        }
+        queued: set[str] = set()
+        for planned in decision.actions:
+            if await self._queue(case_uid, tenant_uid, instances.get(planned.step_code), planned):
+                queued.add(planned.idempotency_key)
+        await self._log(
+            case_uid,
+            tenant_uid,
+            version_uid,
+            decision,
+            queued,
+            trigger_kind,
+            event_uid,
+            duration_ms,
+        )
+        return Saved(len(decision.changes), len(queued), len(decision.held))
+
+    async def _account_of_the_run(
+        self, case_uid: uuid.UUID, tenant_uid: uuid.UUID, step_uid: uuid.UUID
+    ) -> uuid.UUID | None:
+        """The account an instance of this step belongs to: the parent account for an account-scope
+        step, none for the others."""
+        scope = (
+            await self.session.execute(
+                text("SELECT scope FROM config.workflow_step WHERE uid = :s"), {"s": step_uid}
+            )
+        ).scalar_one()
+        return await self._parent_account(case_uid, tenant_uid) if scope == "account" else None
+
+    async def _parent_account(self, case_uid: uuid.UUID, tenant_uid: uuid.UUID) -> uuid.UUID:
+        """The parent account of the onboarding, the one an account-scope step runs for. A start
+        event with ``accounts`` made it; without them it is made here from the tenant (the tenant is
+        the customer, the parent account)."""
+        found = (
+            await self.session.execute(
+                text(
+                    "SELECT uid FROM runtime.onboarding_case_account "
+                    "WHERE onboarding_case_uid = :c AND parent_account_uid IS NULL"
+                ),
+                {"c": case_uid},
+            )
+        ).scalar_one_or_none()
+        if found is not None:
+            return uuid.UUID(str(found))
+        made = (
+            await self.session.execute(
+                text(
+                    "INSERT INTO runtime.onboarding_case_account (created_by, updated_by, "
+                    "tenant_uid, onboarding_case_uid, account_key, name) "
+                    "SELECT :sys, :sys, t.uid, :c, 'parent', t.name FROM onboard.tenant t "
+                    "WHERE t.uid = :t RETURNING uid"
+                ),
+                {"sys": SYSTEM, "c": case_uid, "t": tenant_uid},
+            )
+        ).scalar_one()
+        return uuid.UUID(str(made))
+
+    async def _write_step(
+        self,
+        case_uid: uuid.UUID,
+        tenant_uid: uuid.UUID,
+        version_uid: uuid.UUID,
+        step_uid: uuid.UUID,
+        change: Any,
+    ) -> None:
+        params = {
+            "sys": SYSTEM,
+            "t": tenant_uid,
+            "c": case_uid,
+            "v": version_uid,
+            "s": step_uid,
+            "status": change.status,
+            "run": change.run_no,
+            "wait": list(change.waiting_on),
+        }
+        if change.previous is None:
+            await self.session.execute(
+                text(
+                    "INSERT INTO runtime.workflow_step_instance (created_by, updated_by, "
+                    "tenant_uid, onboarding_case_uid, workflow_version_uid, workflow_step_uid, "
+                    "scope, onboarding_case_account_uid, scope_document_key, status, "
+                    "run_no, waiting_on, started_at, done_at) "
+                    "SELECT :sys, :sys, :t, :c, :v, :s, w.scope, "
+                    "CASE WHEN w.scope = 'account' THEN CAST(:a AS uuid) END, "
+                    "CASE WHEN w.scope = 'form' THEN w.step_key END, "
+                    ":status, :run, :wait, "
+                    "CASE WHEN :status <> 'needs_attention' THEN now() END, "
+                    "CASE WHEN :status = 'done' THEN now() END "
+                    "FROM config.workflow_step w WHERE w.uid = :s"
+                ),
+                {**params, "a": await self._account_of_the_run(case_uid, tenant_uid, step_uid)},
+            )
+        else:
+            await self.session.execute(
+                text(
+                    "UPDATE runtime.workflow_step_instance SET status = :status, "
+                    "waiting_on = :wait, updated_by = :sys, "
+                    "started_at = coalesce(started_at, CASE WHEN :status <> 'needs_attention' "
+                    "THEN now() END), "
+                    "done_at = CASE WHEN :status = 'done' THEN now() ELSE done_at END "
+                    "WHERE onboarding_case_uid = :c AND workflow_step_uid = :s AND run_no = :run"
+                ),
+                params,
+            )
+
+    async def _target(self, planned: PlannedAction) -> dict[str, Any]:
+        """The ids of the queue, adapter operation, template and audience the action names."""
+        payload = planned.payload
+        found: dict[str, Any] = {"op": None, "queue": None, "tpl": None, "aud": None}
+        if planned.action_type == "call_adapter":
+            adapter, _, operation = str(payload["operation"]).partition(".")
+            found["op"] = await self._one(
+                "SELECT o.uid FROM config.adapter_operation o JOIN config.adapter a "
+                "ON a.uid = o.adapter_uid WHERE a.adapter_key = :a AND o.operation_key = :o",
+                {"a": adapter, "o": operation},
+            )
+        elif planned.action_type == "create_task":
+            found["queue"] = await self._one(
+                "SELECT uid FROM config.queue WHERE queue_key = :k", {"k": payload["queue"]}
+            )
+        elif planned.action_type == "send_notice":
+            found["tpl"] = await self._one(
+                "SELECT uid FROM config.notification_template WHERE template_key = :k",
+                {"k": payload["template"]},
+            )
+            found["aud"] = await self._one(
+                "SELECT uid FROM config.notification_audience WHERE audience_key = :k",
+                {"k": payload["audience"]},
+            )
+        return found
+
+    async def _one(self, sql: str, params: dict[str, Any]) -> uuid.UUID | None:
+        value: uuid.UUID | None = (
+            await self.session.execute(text(sql), params)
+        ).scalar_one_or_none()
+        return value
+
+    async def _queue(
+        self,
+        case_uid: uuid.UUID,
+        tenant_uid: uuid.UUID,
+        instance_uid: uuid.UUID | None,
+        planned: PlannedAction,
+    ) -> bool:
+        target = await self._target(planned)
+        payload = {**planned.payload, "onboarding_id": str(case_uid)}
+        result = await self.session.execute(
+            text(
+                "INSERT INTO runtime.outbox_action (created_by, updated_by, tenant_uid, "
+                "onboarding_case_uid, workflow_step_instance_uid, action_type, "
+                "adapter_operation_uid, queue_uid, notification_template_uid, "
+                "notification_audience_uid, payload, idempotency_key) "
+                "VALUES (:sys, :sys, :t, :c, :i, :type, :op, :queue, :tpl, :aud, "
+                "CAST(:payload AS jsonb), :key) "
+                "ON CONFLICT (idempotency_key) DO NOTHING RETURNING uid"
+            ),
+            {
+                "sys": SYSTEM,
+                "t": tenant_uid,
+                "c": case_uid,
+                "i": instance_uid,
+                "type": planned.action_type,
+                "payload": json.dumps(payload, default=str),
+                "key": f"{case_uid}:{planned.idempotency_key}",
+                **target,
+            },
+        )
+        return result.first() is not None
+
+    async def _log(
+        self,
+        case_uid: uuid.UUID,
+        tenant_uid: uuid.UUID,
+        version_uid: uuid.UUID,
+        decision: Decision,
+        queued: set[str],
+        trigger_kind: str,
+        event_uid: uuid.UUID | None,
+        duration_ms: int,
+    ) -> None:
+        steps = [
+            {"step": r.code, "state": r.state, "saved": r.saved_status}
+            for r in decision.step_results
+        ]
+        actions = [
+            {
+                "step": p.step_code,
+                "position": p.position,
+                "type": p.action_type,
+                "target": p.target,
+                "queued": p.idempotency_key in queued,
+                "held": held,
+                "missing": list(p.missing),
+            }
+            for held, group in ((False, decision.actions), (True, decision.held))
+            for p in group
+        ]
+        await self.session.execute(
+            text(
+                "INSERT INTO runtime.evaluation_log (created_by, tenant_uid, "
+                "onboarding_case_uid, event_inbox_uid, trigger_kind, workflow_version_uid, "
+                "facts, step_results, actions, duration_ms) "
+                "VALUES (:sys, :t, :c, :e, :kind, :v, CAST(:facts AS jsonb), "
+                "CAST(:steps AS jsonb), CAST(:actions AS jsonb), :ms)"
+            ),
+            {
+                "sys": SYSTEM,
+                "t": tenant_uid,
+                "c": case_uid,
+                "e": event_uid,
+                "kind": trigger_kind,
+                "v": version_uid,
+                "facts": json.dumps(decision.facts),
+                "steps": json.dumps(steps),
+                "actions": json.dumps(actions),
+                "ms": duration_ms,
+            },
+        )

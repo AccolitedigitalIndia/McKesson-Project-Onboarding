@@ -9,23 +9,29 @@ from app.auth import is_demo_mode, is_development_env, is_mock_mode
 from app.db.engine import dispose_engine
 from app.limiter import limiter
 from app.logging import configure_logging, get_logger
-from app.middleware import StructlogContextMiddleware
 from app.routes.auth import router as auth_router
 from app.routes.brokers import router as brokers_router
+from app.routes.current_user import router as current_user_router
 from app.routes.customer import router as customer_router
 from app.routes.debug import router as debug_router
 from app.routes.documents import router as documents_router
+from app.routes.guard_demo import router as guard_demo_router  # TEMPORARY: removed with the demo
 from app.routes.health import router as health_router
 from app.routes.insights import router as insights_router
 from app.routes.intake import router as intake_router
-from app.routes.me import router as me_router
+from app.routes.legal import router as legal_router
+from app.routes.okta_events import router as okta_events_router
 from app.routes.onboarding import router as onboarding_router
 from app.routes.requirements import router as requirements_router
 from app.routes.validation import router as validation_router
+from app.session_backend.select import build_session_backend, login_settings_provider
+from app.signin import install_signin
 from app.workflow.demo_seed import seed_if_enabled
+from auth_core.session_login import build_auth_router, init_session_login, install_session_login
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.openapi.utils import get_openapi
+from onboard_logging import CorrelationMiddleware, init_telemetry
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from slowapi.middleware import SlowAPIMiddleware
@@ -61,6 +67,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     if is_mock_mode():
         log.warning("MOCK AUTH ENABLED — this build does NOT verify tokens against Okta")
     seed_if_enabled()
+    # Server-side Okta login (cookie session). A no-op when no OKTA_* variables are
+    # set, so Bearer-only deployments (mock mode, the Supabase bridge) are unaffected.
+    await init_session_login(app)
     yield
     await dispose_engine()
     log.info("shutdown")
@@ -98,19 +107,38 @@ def create_app() -> FastAPI:
     app.state.limiter = limiter
     app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)  # type: ignore[arg-type]
     app.add_middleware(SlowAPIMiddleware)
-    app.add_middleware(StructlogContextMiddleware)
+    app.add_middleware(CorrelationMiddleware)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=cors_origins,
         allow_credentials=True,
         allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
-        allow_headers=["Content-Type", "Authorization", "X-Request-ID"],
+        allow_headers=["Content-Type", "Authorization", "X-Request-ID", "traceparent"],
+        # ADR-0005 AC1: browser code must be able to read the correlation ID.
+        expose_headers=["X-Request-ID"],
+    )
+    # ADR-0005: added last so the OTel span is active when CorrelationMiddleware runs.
+    init_telemetry(app, service_name=os.getenv("SERVICE_NAME", "bff-customer"), sqlalchemy=True)
+
+    # SESSION_BACKEND=db keeps sessions in the database through session-core; the default keeps the
+    # in-process login. A half-configured db mode stops the boot here.
+    install_session_login(
+        app,
+        default_cookie_name="bff_customer_session",
+        required=False,
+        backend=build_session_backend(login_settings_provider(app)),
     )
 
     app.include_router(health_router)
+    # Legal pages (terms, privacy): public, before sign-in.
+    app.include_router(legal_router)
     app.include_router(auth_router)
+    app.include_router(build_auth_router(login_event="customer_login"))
+    # The app's own sign-in screens (email -> password -> email code).
+    install_signin(app)
     app.include_router(customer_router)
-    app.include_router(me_router)
+    app.include_router(current_user_router)
+    app.include_router(okta_events_router)
     app.include_router(validation_router)
     app.include_router(requirements_router)
     app.include_router(insights_router)
@@ -118,6 +146,10 @@ def create_app() -> FastAPI:
     app.include_router(documents_router)
     app.include_router(brokers_router)
     app.include_router(onboarding_router)
+    if (
+        os.getenv("ENABLE_GUARD_DEMO", "false").lower() == "true"
+    ):  # TEMPORARY: removed with the demo
+        app.include_router(guard_demo_router)
     # ADR-0003: /debug/* is registered conditionally so the routes do not
     # exist in the ASGI app at all when DEMO_MODE is off. Eliminates the
     # surface by construction, on top of the per-handler 404 gate and
