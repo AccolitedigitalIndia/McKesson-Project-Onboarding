@@ -562,9 +562,15 @@ async def test_the_catalog_start_and_done_facts_are_what_the_steps_use(
     assert {"launch_confirmed", "credit_info_complete", "hin_present", "account_unblocked"} <= used
     done = {c: named(d)["facts"] for c, _, _, _, d, _ in await _steps(seeded)}
     assert done["S13"] == {"declaration_form_signed", "manufacturer_response_captured"}
-    assert done["S10"] == set() and done["S15"] == set(), (
-        "their own result cannot say they are done"
-    )
+    # S10 and S15 queue their task and notice when they start, so they are done once their start
+    # inputs are in (not when the person completes the task, and not on their own result fact)
+    assert done["S10"] == {"credit_info_complete", "credit_application_signed"}
+    assert done["S15"] == {
+        "account_values_validated",
+        "credit_approved",
+        "pricing_approved",
+        "hin_present",
+    }
 
 
 async def test_the_five_freeze_points_freeze_their_inputs(seeded: AsyncEngine) -> None:
@@ -618,7 +624,7 @@ async def test_every_action_has_the_target_its_type_needs_and_a_valid_condition(
         "LEFT JOIN config.notification_audience au ON au.uid = a.notification_audience_uid "
         "ORDER BY s.code, a.position",
     )
-    assert len(found) == 34
+    assert len(found) == 39
     errors: list[str] = []
     for code, position, _, kind, queue, operation, template, audience, params in found:
         where = f"{code}#{position}"
@@ -639,7 +645,7 @@ async def test_every_action_has_the_target_its_type_needs_and_a_valid_condition(
             errors += problems(only_if, f"{where}.only_if")
             errors += [f"{where}: {f}" for f in sorted(named(only_if)["facts"] - facts)]
     assert errors == []
-    assert {c for c, *_ in found} == set(STEP_CODES) - {"S01", "S05", "S14", "S16", "S20"}
+    assert {c for c, *_ in found} == set(STEP_CODES) - {"S01", "S05", "S14"}
 
 
 async def test_s11_sends_the_approval_to_the_customer_and_the_denial_to_sales(
@@ -701,7 +707,7 @@ async def test_a_step_part_edited_by_hand_is_restored_by_running_again(
         "(SELECT count(*) FROM config.workflow_step_action), "
         "(SELECT count(*) FROM config.change_response), (SELECT count(*) FROM config.expiry_rule)",
     )
-    assert counts == [(21, 33, 35, 34, 12, 1)]
+    assert counts == [(21, 33, 35, 39, 12, 1)]
 
 
 # ------------------------------------------------------- events, calendar, parameters, reasons
@@ -773,6 +779,12 @@ async def test_the_start_event_has_approved_prerequisite_actions_in_order(
         ),
         ("salesforce.pricing.approved", 1, "record_values", PRICING_PARAMS),
         (
+            f"{cc}.gpo_enrollment.returned",
+            1,
+            "record_values",
+            {"source": "employee", "fields": ["gpo_status"]},
+        ),
+        (
             "salesforce.account.number_returned",
             1,
             "record_values",
@@ -782,6 +794,13 @@ async def test_the_start_event_has_approved_prerequisite_actions_in_order(
         ("portal.document.uploaded", 1, "record_document", {"mode": "uploaded"}),
         ("document_ai.document.checked", 1, "record_document", {"mode": "checked"}),
         ("value_sources.value.checked", 1, "record_value_check", {}),
+        ("docusign.envelope.completed", 1, "record_document", {"mode": "signed"}),
+        (
+            "manufacturer.declaration.responded",
+            1,
+            "record_document",
+            {"mode": "received", "document_type": "manufacturer_response"},
+        ),
         ("adapters.lookup.responded", 2, "record_identifier", LOOKUP_IDENTIFIER_PARAMS),
         ("adapters.lookup.responded", 1, "record_values", LOOKUP_PARAMS),
         (start, 1, "create_tenant", {}),
@@ -982,7 +1001,7 @@ async def test_publishing_builds_the_snapshot_and_makes_the_version_current(
     assert [d["label"] for d in s13["dependencies"] if d["expiry"]] == [
         "The declaration information is validated"
     ]
-    assert len(s13["actions"]) == 3 and s13["change_response"]["freezes_inputs"] is True
+    assert len(s13["actions"]) == 5 and s13["change_response"]["freezes_inputs"] is True
     assert snap["parameters"]["reminder_first_gap"] == {"value": "14", "unit": "days"}
     assert snap["calendars"][0]["calendar"] == "mckesson_business"
     # the snapshot is self-contained: every fact a step names is in it

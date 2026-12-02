@@ -1,11 +1,18 @@
 -- What each step does when it starts or finishes: create a task in a queue, call an outside system, or send a notice.
 -- Safe to run again: an action is found by its step and position, then updated (or created).
 -- Not here, on purpose:
---   * S01, S14, S16 and S20 have no action: nothing for OnBoard to do.
+--   * S01 and S14 have no action: nothing for OnBoard to do.
+--   * S16 and S20 each have one STAND-IN task: Salesforce lifting the block (E17) and the first order (E27) come from outside
+--     systems that are not connected. Approving the task raises the event the system would send (TODO(integration)).
 --   * Tasks that exist only when a check fails (S07, S08), and the notice of a lookup mismatch (S02), are exceptions raised by the
 --     step, not actions of the step. They come with the exception types.
 --   * S03's "the invitation is triggered" is S05 starting on the launch, so it is S05's Okta call, not a notice of S03.
 --   * D&B lookup, until it is contracted.
+--   * S06's "Sign the credit application" task is a STAND-IN for the customer signing in DocuSign: nothing sends the credit
+--     application for signature yet. Approving it raises E09, which marks the document signed (TODO(docusign)).
+--   * S13's "Sign the manufacturer declaration form" (E09) and "Record the manufacturer response" (E14, accepted) tasks are
+--     STAND-INS for the customer signing in DocuSign and for the manufacturer answering. Nothing sends the form or reads the answer
+--     yet (TODO(docusign), TODO(integration)). A rejected response and the 30-day expiry are not handled.
 -- params.only_if: a condition over facts (the same format as a dependency). The notice is sent only if it is true. S11 sends the
 -- approval to the customer and the denial to Sales. This is a proposal: the action table has no condition column of its own.
 
@@ -30,6 +37,7 @@ x AS (
     ('account_number_request', 1, 'on_start', 'call_adapter', NULL, 'salesforce', 'request_account_number', NULL, NULL, '{}'),
     ('account_number_request', 2, 'on_start', 'create_task', 'master_data', NULL, NULL, NULL, NULL, '{"title": "Record the SAP account number", "on_complete": {"event": "salesforce.account.number_returned"}}'),
     ('customer_intake', 1, 'on_start', 'send_notice', NULL, NULL, NULL, 'outstanding_items', 'customer', '{}'),
+    ('customer_intake', 2, 'on_start', 'create_task', 'customer_documents', NULL, NULL, NULL, NULL, '{"title": "Sign the credit application", "on_complete": {"event": "docusign.envelope.completed", "data": {"document_type": "credit_application"}}, "context": {"Tenant": {"case": "tenant_name"}, "Opportunity": {"case": "opportunity_id"}}}'),
     ('value_validation', 1, 'on_start', 'call_adapter', NULL, 'value_sources', 'check_value', NULL, NULL, '{"fields": ["dea_number", "license_state", "license_type"]}'),
     ('document_validation', 1, 'on_start', 'call_adapter', NULL, 'document_ai', 'validate_document', NULL, NULL, '{}'),
     ('hin', 1, 'on_start', 'call_adapter', NULL, 'hibcc', 'request_hin', NULL, NULL, '{"inputs": {"legal_name": {"field": "legal_name"}, "address": {"field": "address"}}}'),
@@ -49,12 +57,16 @@ x AS (
     ('manufacturer_declarations', 1, 'on_start', 'call_adapter', NULL, 'docusign', 'send_declarations', NULL, NULL, '{}'),
     ('manufacturer_declarations', 2, 'on_start', 'create_task', 'gpo_team', NULL, NULL, NULL, NULL, '{"title": "Send the declaration to the manufacturer", "on_complete": {"event": "command_center.declaration.sent"}}'),
     ('manufacturer_declarations', 3, 'on_done', 'send_notice', NULL, NULL, NULL, 'declaration_response_received', 'customer', '{}'),
+    ('manufacturer_declarations', 4, 'on_start', 'create_task', 'customer_documents', NULL, NULL, NULL, NULL, '{"title": "Sign the manufacturer declaration form", "on_complete": {"event": "docusign.envelope.completed", "data": {"document_type": "declaration_form"}}, "context": {"Tenant": {"case": "tenant_name"}, "Opportunity": {"case": "opportunity_id"}}}'),
+    ('manufacturer_declarations', 5, 'on_start', 'create_task', 'gpo_team', NULL, NULL, NULL, NULL, '{"title": "Record the manufacturer response", "on_complete": {"event": "manufacturer.declaration.responded", "status": "accepted"}, "context": {"Tenant": {"case": "tenant_name"}, "Opportunity": {"case": "opportunity_id"}}}'),
     ('account_setup_completion', 1, 'on_start', 'create_task', 'master_data', NULL, NULL, NULL, NULL, '{}'),
     ('account_setup_completion', 2, 'on_done', 'send_notice', NULL, NULL, NULL, 'account_setup_ready', 'assigned_master_data_person', '{}'),
+    ('account_unblocked', 1, 'on_start', 'create_task', 'master_data', NULL, NULL, NULL, NULL, '{"title": "Confirm the account is unblocked", "on_complete": {"event": "salesforce.account.unblocked"}, "context": {"Tenant": {"case": "tenant_name"}, "Opportunity": {"case": "opportunity_id"}}}'),
     ('customer_center_setup', 1, 'on_start', 'create_task', 'customer_center_team', NULL, NULL, NULL, NULL, '{"title": "Set up Customer Center", "on_complete": {"event": "command_center.customer_center.activated"}}'),
     ('technology_services_setup', 1, 'on_start', 'create_task', 'technology_services_team', NULL, NULL, NULL, NULL, '{"title": "Set up the technology services", "on_complete": {"event": "command_center.tech_setup.done"}}'),
     ('test_order', 1, 'on_start', 'create_task', 'onboarding_specialist', NULL, NULL, NULL, NULL, '{"title": "Place the test order", "on_complete": {"event": "command_center.test_order.placed"}}'),
-    ('test_order', 2, 'on_done', 'send_notice', NULL, NULL, NULL, 'customer_ready', 'account_manager', '{}')
+    ('test_order', 2, 'on_done', 'send_notice', NULL, NULL, NULL, 'customer_ready', 'account_manager', '{}'),
+    ('first_order', 1, 'on_start', 'create_task', 'onboarding_specialist', NULL, NULL, NULL, NULL, '{"title": "Confirm the first order was placed", "on_complete": {"event": "customer.first_order_placed"}, "context": {"Tenant": {"case": "tenant_name"}, "Opportunity": {"case": "opportunity_id"}}}')
   ) AS a(step_key, position, fires_when, action_type, queue_key, adapter_key, operation_key, template_key, audience_key, params)
     ON a.step_key = s.step_key
   LEFT JOIN config.queue q ON q.queue_key = a.queue_key

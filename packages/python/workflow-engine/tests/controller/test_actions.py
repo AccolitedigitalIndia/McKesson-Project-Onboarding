@@ -124,6 +124,9 @@ def test_on_complete_is_only_for_a_task_and_must_name_an_event() -> None:
         {"on_complete": {"event": ""}},
         {"on_complete": {"x": "a.b"}},
         {"on_complete": "a.b"},
+        {"on_complete": {"event": "a.b", "status": 3}},
+        {"on_complete": {"event": "a.b", "data": "x"}},
+        {"on_complete": {"event": "a.b", "other": 1}},
     ]
     for params in bad:
         raw = snapshot_with(action("create_task", 1, params, queue="q"))
@@ -133,6 +136,14 @@ def test_on_complete_is_only_for_a_task_and_must_name_an_event() -> None:
     notice = action("send_notice", 1, {"on_complete": {"event": "a.b"}}, template="t", audience="c")
     with pytest.raises(SnapshotError):
         parse_snapshot(snapshot_with(notice))
+
+
+def test_a_task_may_name_the_status_and_data_of_the_event_it_raises() -> None:
+    params = {
+        "on_complete": {"event": "a.b", "status": "resolved", "data": {"document_type": "w_9"}}
+    }
+    (planned,) = plan(snapshot_with(action("create_task", 1, params, queue="q")))
+    assert planned.payload["on_complete"] == params["on_complete"]
 
 
 def test_a_task_with_no_title_is_named_after_its_step() -> None:

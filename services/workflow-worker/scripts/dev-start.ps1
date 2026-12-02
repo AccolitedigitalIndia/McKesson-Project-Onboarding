@@ -16,7 +16,7 @@
     WORKER_CONSUMER_ENABLED      true   the Postgres listener and the controller
     WORKER_EXECUTOR_ENABLED      true   the action executor (sends the queued actions)
     WORKER_ADAPTERS              simulated   the lookups answer from a simulation (off: none)
-    WORKER_RULES                 mock        the required_documents rule answers from a table (off: none)
+    WORKER_RULES                 mock        a few rules answer from a mock, see README (off: none)
 
   Use -NoConsumer to leave the controller off, -NoExecutor to leave the action executor off. The output goes to
   logs/worker-dev.log (git-ignored); the script waits until the worker answers /ready.

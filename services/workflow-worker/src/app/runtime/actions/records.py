@@ -182,7 +182,19 @@ class RecordDocumentParams(BaseModel):
 
     # uploaded: the event's data names a document type and a file: a new version, scan and check
     # pending. checked: the event's status is the scan or the check of the current version.
-    mode: Literal["uploaded", "checked"]
+    # signed: the event's data names a document type, and its current version is marked signed (a
+    # document never uploaded is made: the signed form is the document).
+    # received: a document from an outside system, named by ``document_type`` here (the event's
+    # data names none): a new current version, not scanned or checked. The event's status, if it
+    # has one, is kept in the file name. E14 is the manufacturer's response.
+    mode: Literal["uploaded", "checked", "signed", "received"]
+    document_type: str | None = Field(default=None, pattern=KEY, max_length=60)
+
+    @model_validator(mode="after")
+    def _type_for_received_only(self) -> Self:
+        if (self.mode == "received") != (self.document_type is not None):
+            raise ValueError("document_type is given for the mode received, and only for it")
+        return self
 
 
 class RecordDocument(ActionExecutor):
@@ -201,10 +213,32 @@ class RecordDocument(ActionExecutor):
 
     async def execute(self, ctx: Context) -> None:
         case = ctx.require_onboarding()
+        repo = DocumentRepository(ctx.repo.session)
+        if self.params.mode == "received":
+            received_key = self.params.document_type or ""
+            received_type = await repo.type_uid(received_key)
+            if received_type is None:
+                raise ApiError(422, "unknown_document_type", "No document type has this key")
+            suffix = f"-{ctx.event.status}" if ctx.event.status else ""
+            await repo.add_received(
+                case,
+                received_key,
+                received_type,
+                f"received-{received_key}{suffix}",
+                ctx.event.actor or ctx.definition.source_system,
+            )
+            return
         key = ctx.event.data.get("document_type")
         if not isinstance(key, str) or not key:
             raise ApiError(422, "document_type_required", "data.document_type is required")
-        repo = DocumentRepository(ctx.repo.session)
+        if self.params.mode == "signed":
+            signed_type = await repo.type_uid(key)
+            if signed_type is None:
+                raise ApiError(422, "unknown_document_type", "No document type has this key")
+            await repo.mark_signed(
+                case, key, signed_type, ctx.event.actor or ctx.definition.source_system
+            )
+            return
         if self.params.mode == "uploaded":
             file_name = ctx.event.data.get("file_name")
             type_uid = await repo.type_uid(key)

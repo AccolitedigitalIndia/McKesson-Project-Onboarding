@@ -111,6 +111,8 @@ FROM (VALUES
   ('portal.document.uploaded', 1, 'record_document', '{"mode": "uploaded"}'),
   ('document_ai.document.checked', 1, 'record_document', '{"mode": "checked"}'),
   ('value_sources.value.checked', 1, 'record_value_check', '{}'),
+  ('docusign.envelope.completed', 1, 'record_document', '{"mode": "signed"}'),
+  ('manufacturer.declaration.responded', 1, 'record_document', '{"mode": "received", "document_type": "manufacturer_response"}'),
   ('salesforce.opportunity.secure_voc', 1, 'create_tenant', '{}'),
   ('salesforce.opportunity.secure_voc', 2, 'create_onboarding', '{}'),
   ('salesforce.opportunity.secure_voc', 3, 'record_values', '{"source": "sales"}'),
@@ -127,6 +129,7 @@ FROM (VALUES
   ('command_center.tech_setup.done', 1, 'record_decision', '{"kind": "tech_setup", "outcome": "done"}'),
   ('command_center.test_order.placed', 1, 'record_decision', '{"kind": "test_order", "outcome": "done"}'),
   ('salesforce.pricing.approved', 1, 'record_values', '{"source": "sales", "fields": ["pricing_approved"]}'),
+  ('command_center.gpo_enrollment.returned', 1, 'record_values', '{"source": "employee", "fields": ["gpo_status"]}'),
   ('hibcc.hin.issued', 1, 'record_identifier', '{"types": ["hin"], "status": "verified"}'),
   ('adapters.lookup.responded', 1, 'record_values', '{"source": "lookup", "fields": ["lexisnexis_result", "hibcc_result", "npi_result"]}'),
   ('adapters.lookup.responded', 2, 'record_identifier', '{"types": ["hin", "npi"], "status": "verified"}')

@@ -5,8 +5,9 @@ names), the state, the steps that are done (for ``step_done``) and the rule eval
 worked out once and remembered, and a fact that depends on itself raises ``FactCycle``: the parser
 refuses such a snapshot, so this is a guard, not a case to handle.
 
-``task_complete`` (a ``done_when`` primitive) is a person completing a task in a queue. Nothing in
-the state records that yet, so it is false.
+``task_complete`` (a ``done_when`` primitive) would be a person completing a task in a queue.
+Nothing in the state records that, so it is always false, and no seeded step uses it (S10 and
+S15 are done when their start inputs are in: they queue their task when they start).
 """
 
 from __future__ import annotations

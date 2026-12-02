@@ -13,7 +13,8 @@ is a class here, and ``ActionFactory`` builds the right one for a configured row
 ``record_identifier``  the event's identifiers as numbers of the customer, ``{"types": ["hin"]}``
 =====================  =========================================================================
 
-``record_document``    a document uploaded, or its scan or check, ``{"mode": "uploaded"|"checked"}``
+``record_document``    a document uploaded, scanned, checked, signed or received,
+                       ``{"mode": "uploaded"|"checked"|"signed"|"received"}``
 
 ``record_value_check`` the check of one value (S07): the status is the result, ``data.field_key``
                        the field

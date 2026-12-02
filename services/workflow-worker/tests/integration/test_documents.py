@@ -90,6 +90,7 @@ async def tasks(db: AsyncConnection, case: str, queue: str) -> list[tuple[Any, .
         "SELECT t.context->>'Document type', t.title, t.status, t.outcome FROM runtime.task t "
         "JOIN config.queue q ON q.uid = t.queue_uid "
         f"WHERE t.onboarding_case_uid = '{case}' AND q.queue_key = '{queue}' "
+        "AND t.context ? 'Document type' "  # the upload requests, not the signing task
         "ORDER BY t.context->>'Document type', t.created_at",
     )
 
@@ -274,3 +275,123 @@ async def test_the_test_screen_shows_where_each_required_document_stands(
     assert stages["w_9"] == "checking"
     assert set(stages) == set(await wanted(db, case))
     assert all(d.needed_by == ["S06"] for d in detail.required_documents)
+
+
+# --------------------------------------------------------------------------- the signature
+SIGN = "Sign the credit application"
+
+
+async def sign_task(db: AsyncConnection, case: str) -> tuple[Any, ...]:  # noqa: F811
+    found = await rows(
+        db,
+        "SELECT t.uid, t.status, t.completion_event_type, "
+        "t.completion_event_data->>'document_type' "
+        f"FROM runtime.task t WHERE t.onboarding_case_uid = '{case}' AND t.title = '{SIGN}'",
+    )
+    assert len(found) == 1, found
+    return found[0]
+
+
+async def test_a_started_intake_asks_the_customer_to_sign_the_credit_application(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+) -> None:
+    case = await at_intake(client, db, "006-doc-sign-1")
+    await send(db)
+    _, status, event_type, document_type = await sign_task(db, case)
+    assert (status, event_type, document_type) == (
+        "open",
+        "docusign.envelope.completed",
+        "credit_application",
+    )
+
+
+async def test_approving_the_signing_task_marks_the_document_signed_and_runs_s10(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+) -> None:
+    case = await at_intake(client, db, "006-doc-sign-2")
+    await send(db)
+    assert "S10" not in await step_status(db, case)
+    uid = (await sign_task(db, case))[0]
+    approved = await client.post(f"/tasks/{uid}/approve", json={"actor": "test"})
+    assert approved.status_code == 200, approved.text
+    signed = await rows(
+        db,
+        "SELECT version_no, scan_status, validation_status, signed_at IS NOT NULL "
+        "FROM runtime.onboarding_case_document "
+        f"WHERE onboarding_case_uid = '{case}' AND document_key = 'credit_application' "
+        "AND is_current",
+    )
+    assert signed == [(1, "clean", "passed", True)], "made by the signature: DocuSign is the source"
+    await decide(db, case)
+    status = await step_status(db, case)
+    # S10 queues the package and the credit task when it starts, and is done at once: its work is
+    # to put the package in the queue and notify the person (not to wait for the task)
+    assert status["S10"] == "done" and status["S11"] == "started"
+    queued = await rows(
+        db,
+        "SELECT o.action_type, coalesce(o.payload->>'queue', o.payload->>'template', '') "
+        "FROM runtime.outbox_action o JOIN runtime.workflow_step_instance i "
+        "ON i.uid = o.workflow_step_instance_uid JOIN config.workflow_step s "
+        f"ON s.uid = i.workflow_step_uid WHERE o.onboarding_case_uid = '{case}' AND s.code = 'S10' "
+        "ORDER BY 1, 2",
+    )
+    assert ("create_task", "credit") in queued and ("create_task", "getpaid") in queued
+    assert ("send_notice", "credit_package_ready") in queued, "the notice is S10's on_done action"
+
+
+async def test_signing_a_document_that_was_uploaded_signs_that_version(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+) -> None:
+    case = await at_intake(client, db, "006-doc-sign-3")
+    await send(db)
+    assert (await upload(client, case, "credit_application", "app.pdf")).status_code == 201
+    uid = (await sign_task(db, case))[0]
+    assert (await client.post(f"/tasks/{uid}/approve", json={"actor": "test"})).status_code == 200
+    found = await rows(
+        db,
+        "SELECT version_no, signed_at IS NOT NULL, file_ref FROM runtime.onboarding_case_document "
+        f"WHERE onboarding_case_uid = '{case}' AND document_key = 'credit_application'",
+    )
+    assert found == [(1, True, "mock://app.pdf")], "the same version, signed; no second one"
+
+
+async def test_a_signed_event_for_an_unknown_document_type_is_refused(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+) -> None:
+    case = await at_intake(client, db, "006-doc-sign-4")
+    refused = await post(
+        client,
+        event(
+            "docusign.envelope.completed",
+            {"onboarding_id": case},
+            data={"document_type": "no_such_type"},
+        ),
+    )
+    assert refused.status_code == 422
+
+
+async def test_the_manufacturers_response_is_kept_as_a_received_document(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+) -> None:
+    case = await at_intake(client, db, "006-doc-recv-1")
+    accepted = await post(
+        client,
+        event("manufacturer.declaration.responded", {"onboarding_id": case}, status="accepted"),
+    )
+    assert accepted.status_code == 202, accepted.text
+    await decide(db, case)
+    found = await rows(
+        db,
+        "SELECT version_no, scan_status, validation_status, file_ref "
+        "FROM runtime.onboarding_case_document "
+        f"WHERE onboarding_case_uid = '{case}' AND document_key = 'manufacturer_response' "
+        "AND is_current",
+    )
+    assert found == [(1, "clean", "passed", "mock://received-manufacturer_response-accepted")], (
+        "from the manufacturer: nothing to scan or check here"
+    )

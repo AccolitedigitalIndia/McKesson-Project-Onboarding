@@ -144,9 +144,10 @@ actions of each step). All in version 1, the draft.
 
 - **`done_when`** is the catalog's "done" fact of the step, `{"fact": ...}`. **S10 and S15 are the exception**:
   their catalog fact (`credit_package_sent`, `account_setup_sent`) is `{"step_done": "S10"}`, the step's own
-  result, so the step cannot use it to say it is done. They are done when their task in the queue is
-  completed: `{"task_complete": "credit"}`, `{"task_complete": "master_data"}`. `task_complete` is a new
-  primitive that only `done_when` uses.
+  result, so the step cannot use it to say it is done. Their work is to queue a task and notify a person when
+  they start, so they are done once their start inputs are in (the facts of their dependencies), in the same
+  evaluation. They are not done when the person completes the task: S10's notice is its own `on_done` action.
+  The `task_complete` primitive is left in the format but no step uses it, and the engine answers false for it.
 - **Dependencies** are one row per start fact. **All of a step's dependencies must be true** before it starts
   (an assumption). S09's second one is `any[not hin_lookup_found, customer_has_no_hin]`. S14 has none: OnBoard
   does not start pricing. A step may only use facts of its own scope or a wider one; the tests check it.
@@ -162,7 +163,7 @@ actions of each step). All in version 1, the draft.
   facts: a **proposal**, because the action table has no condition column.
 - **Left out on purpose**: tasks that exist only when a check fails (S07, S08) and the lookup mismatch notice (S02) are
   exceptions the step raises, not actions of it; S03's "invitation is triggered" is S05 starting on the launch;
-  D&B until contracted; S01, S14, S16 and S20 have no action.
+  D&B until contracted; S01 and S14 have no action; S16 and S20 have a stand-in task each (E17, E27), and S13 has two (the declaration form signature, E09; the manufacturer response, E14, kept by `record_document` mode `received`).
 - **Placeholders**: role keys (a queue's `roles` is its own key), adapter timeouts and the notice wording.
 
 ## SLA, pins and publishing
@@ -189,7 +190,8 @@ actions of each step). All in version 1, the draft.
 - **Prerequisite actions** (`config.event_prerequisite_action`): E01 has `create_tenant`, `create_onboarding`,
   `record_values` (from `sales`), `add_external_ref` and `create_user`; `record_decision` for contact approval,
   launch, credit, master-data unblock, Customer Center activation, tech setup and test order; `record_values`
-  (limited to `fields`) for E04 pricing and E11 lookup results; `record_value_check` for
+  (limited to `fields`) for E04 pricing, E11 lookup results and E22 GPO enrollment (`gpo_status`, free text;
+  TODO: the allowed codes and the decline path are open); `record_value_check` for
   `value_sources.value.checked` (the S07 check of a value; its action names `dea_number`, `license_state`
   and `license_type`). All approved by the dev approver. They are **data, not code**: edit a row and the next
   event follows it, with no deployment. The kinds of action are a closed list in the worker (see its README).
@@ -244,7 +246,7 @@ written:
 | `{"decision_is": {"kind", "outcomes"}}` | a current decision of this kind has one of these outcomes |
 | `{"step_done": "S10"}` | that step is done |
 | `{"rule_satisfied": "key"}` | the rule engine says the rule has an answer (it ran) |
-| `{"task_complete": "queue"}` | `done_when` only: the step's task in this queue is completed |
+| `{"task_complete": "queue"}` | `done_when` only. **Not implemented: always false. No seeded step uses it.** |
 
 A fact that follows from a rule outcome is `{"all": [{"rule_satisfied": <rule>}, {"value_equals":
 {"field": <outcome>, "value": <answer>}}]}`: the rule has run, and its answer is this.

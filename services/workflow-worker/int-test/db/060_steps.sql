@@ -1,7 +1,10 @@
 -- The 21 steps of the Provider Solutions workflow: S01 to S20 of the design page, and S21 Contact approval (added, shown second), in version 1 (the draft). Safe to run again: an existing step is updated.
 -- From the Model design tab (name, scope, who, what starts it, what finishes it, material inputs, what happens on a change). The
--- description keeps that text. done_when is a condition over facts: the catalog's "done" fact of the step. S10 and S15 are done when
--- their task in the queue is completed, because their catalog fact (credit_package_sent, account_setup_sent) is the step's own result.
+-- description keeps that text. done_when is a condition over facts: the catalog's "done" fact of the step. S10 and S15 are the
+-- exception: their catalog fact (credit_package_sent, account_setup_sent) is the step's own result, so it cannot say they are done. Their
+-- work is to put the package or the setup in the queue and notify the person, which happens when they start, so they are done when
+-- their start inputs are in (the same facts as their dependencies). Not when the person completes the task: the notice is S10's
+-- own on_done action, and the credit decision is S11.
 -- who is the roles that do the work, in order. Role keys are placeholders until the application's role names are fixed.
 -- Dependencies, change responses and actions of each step are in the next scripts.
 
@@ -36,7 +39,7 @@ CROSS JOIN (VALUES
    'Starts when: A document is uploaded and has passed the malware scan. Done when: AI validation confirms it is the expected document and complete, or the onboarding team has dealt with it. Material inputs: The document itself. If an input changes: A new version is validated again. Steps that used the old version are checked for staleness.', '[]'),
   ('hin', 'S09', 'HIN', 'onboarding', '{onboarding_specialist,hibcc}', '{"fact": "hin_issued"}', 'Validation', 10,
    'Starts when: The ship-to is confirmed and no matching HIN is found by lookup, or the customer says they have none. Done when: HIBCC has issued the HIN. Material inputs: Legal name, ship-to address, physician. If an input changes: A HIN request already made for different details is raised to the specialist.', '[]'),
-  ('credit_package', 'S10', 'Credit package', 'onboarding', '{system}', '{"task_complete": "credit"}', 'Credit', 11,
+  ('credit_package', 'S10', 'Credit package', 'onboarding', '{system}', '{"all": [{"fact": "credit_info_complete"}, {"fact": "credit_application_signed"}]}', 'Credit', 11,
    'Starts when: All information and documents the credit team requires for the customer type are in and validated (S07, S08), and the credit application is signed. Done when: The package is in the credit queue and the assigned credit person is notified. Material inputs: The credit information and documents in the package. If an input changes: Before the decision, it goes to the credit team as a new version. After the decision, see S11.', '[{"type": "credit_application"}]'),
   ('credit_decision', 'S11', 'Credit decision', 'onboarding', '{credit_team}', '{"fact": "credit_decision_entered"}', 'Credit', 12,
    'Starts when: The credit package is sent (S10). Done when: The credit team has entered approved or denied, with limit, terms and payment method. The customer is told of an approval and Sales of a denial. Material inputs: Legal entity, ownership, the package contents. If an input changes: Freeze point. After the decision, a change of legal entity or ownership reopens credit and is raised to a person.', '[]'),
@@ -46,7 +49,7 @@ CROSS JOIN (VALUES
    'Starts when: The rules have determined which declarations apply, the information is collected and validated, and the account number (S04) and HIN (S09) exist. Done when: The declaration is signed, handed to the GPO team, sent to the manufacturer, and the response captured. Material inputs: Every answer on the signed form, and the HIN. If an input changes: Freeze point, as for S12. Expiry: some manufacturers need a recent signature, such as 30 days for Amgen.', '[]'),
   ('pricing', 'S14', 'Pricing', 'onboarding', '{pricing_team}', '{"fact": "pricing_approved"}', 'Account setup', 15,
    'Starts when: Not started by OnBoard. Pricing runs as today, triggered from the sales cycle. Done when: Approved pricing has reached Salesforce and SAP, and OnBoard has read it from there. Material inputs: None that OnBoard holds. If an input changes: A change to the approved pricing is read again.', '[]'),
-  ('account_setup_completion', 'S15', 'Account setup completion', 'account', '{system}', '{"task_complete": "master_data"}', 'Account setup', 16,
+  ('account_setup_completion', 'S15', 'Account setup completion', 'account', '{system}', '{"all": [{"fact": "account_values_validated"}, {"fact": "credit_approved"}, {"fact": "pricing_approved"}, {"fact": "hin_present"}]}', 'Account setup', 16,
    'Starts when: Every value the account needs in SAP is validated, credit is approved (S11), approved pricing is available (S14) and the HIN exists (S09). Done when: The account setup is in the master data queue and the assigned master data person is notified. Material inputs: Every value sent to master data, the credit result and the HIN. If an input changes: Freeze point. Once sent, a change becomes a change request to master data, raised to a person. It is not a resend.', '[]'),
   ('account_unblocked', 'S16', 'Account unblocked', 'account', '{master_data}', '{"fact": "account_unblocked"}', 'Account setup', 17,
    'Starts when: Account setup completion is done (S15). Done when: Master data has confirmed the record is complete and lifted the ordering block. Material inputs: None. If an input changes: Not applicable. A rejection returns its reason, which goes to a person.', '[]'),

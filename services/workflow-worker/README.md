@@ -154,7 +154,8 @@ stub `create_account` is refused by the default app and runs in one built with i
 | `create_user` | the `contact` as an **external user** of the tenant (`onboard.user`, its `user_addon_info` with `is_primary`, and its `user_tenant` membership), status **`pending_approval`**: no Okta account, no invitation. One external user per email: a person already known is added to this tenant, not made again | `{"is_primary": true}` | written |
 | `record_decision` | a decision about the onboarding as a new **version**; the same outcome again changes nothing. Needs an onboarding | `{"kind": "contact_approval", "outcome_from": "status"}`, or a fixed `"outcome"` instead | written |
 | `record_value_check` | the check of one value (S07): the event's status (`passed`, `failed`, `resolved`) becomes the validation status of the current value (`passed`, `discrepancy`, `resolved`); `data.field_key` names the field. A field with no value refuses the event (**409** `value_not_found`) | none | written |
-| `create_account`, `record_document` | | | **planned**. A row for one is refused (**500** `action_not_implemented`), never skipped |
+| `record_document` | a document of the onboarding: `{"mode": "uploaded"}` keeps a new version, `"checked"` sets the scan or the check of the current version, `"signed"` marks the current version signed (E09: `data.document_type` names the form; a form never uploaded is made, scan clean and check passed, because DocuSign is its source), `"received"` keeps a document from an outside system as a new version, scan clean and check passed (E14: the config row names `document_type`, here `manufacturer_response`; the event status is kept in the file name) | `{"mode": ...}` (`"received"` also `document_type`) | written |
+| `create_account` | | | **planned**. A row for one is refused (**500** `action_not_implemented`), never skipped |
 
 - **All or nothing.** They run in the transaction that stores the event, so if one fails (bad values, no workflow, no
   onboarding) the event is refused and nothing is kept.
@@ -258,7 +259,7 @@ Logged (ADR-0005): `onboarding_evaluated` (events, whether the timer woke it, `d
 | Variable | |
 |---|---|
 | `WORKER_ADAPTERS` | `off` (default) or `simulated`: which adapters the executor can call (see "The adapters") |
-| `WORKER_RULES` | `off` (default: every fact that names a rule is false) or `mock`: the `required_documents` rule answers from a table by customer type (development only; `TODO(rules-engine)`) |
+| `WORKER_RULES` | `off` (default: every fact that names a rule is false) or `mock`: `required_documents` answers from a table by customer type, `intake_requirements` is satisfied when every required document is verified, and these rules are always yes: `declarations_required`, `declaration_form_requirements`, `gpo_enrollment_needed`, `gpo_form_requirements`, `credit_requirements`, `sap_account_requirements`, `customer_center_requirements`, `tech_setup_requirements` (development only; `TODO(rules-engine)`) |
 | `WORKER_EXECUTOR_ENABLED` | default `false`. `true` starts the action executor in this process (see "The action executor"). Also `EXECUTOR_FALLBACK_SECONDS` (30) and `EXECUTOR_CLAIM_TIMEOUT_SECONDS` (300) |
 | `WORKER_CONSUMER_ENABLED` | default `false`. `true` starts the Postgres listener and the inbox consumer in this process; each claimed onboarding is evaluated (see "The controller slice") |
 | `WORKER_TEST_UI` | default `false`. `true` serves the development Workflow Runner (see below) |
@@ -603,6 +604,8 @@ The events record it (`record_document`): `portal.document.uploaded` keeps a new
 current version. `POST /documents/upload` is a **mock** of the customer upload and the virus scan (TODO(upload)): the file
 is only a name, and a name containing `virus` fails the scan. The check is simulated: a name containing `bad`, `fail` or
 `blurry` fails (TODO(adapter)). Today S06 needs the documents of `required_documents` and S10 the credit application.
+
+**The signature is a stand-in** (`TODO(docusign)`): nothing sends the credit application for signature yet. S06 starts a customer task, "Sign the credit application", and approving it raises E09 (`docusign.envelope.completed`, `data.document_type = credit_application`), whose `record_document` action marks the document signed. That makes the fact `credit_application_signed` true and lets S10 start. The task is created for every customer (the credit application rule is mocked). S13 has the same stand-in for the declaration form ("Sign the manufacturer declaration form", `document_type = declaration_form`), and a second one, "Record the manufacturer response", that raises E14 with status `accepted`; E14 keeps the response as a received document (`TODO(integration)`).
 
 ## Value checks (S07)
 

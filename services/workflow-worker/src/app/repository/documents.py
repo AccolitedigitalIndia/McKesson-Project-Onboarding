@@ -134,3 +134,49 @@ class DocumentRepository:
             },
         )
         return bool(result.rowcount)  # type: ignore[attr-defined]
+
+    async def mark_signed(
+        self, case: CaseRef, key: str, type_uid: uuid.UUID, signed_by: str
+    ) -> None:
+        """The document is signed (a DocuSign envelope completed): its current version is marked.
+
+        A document that was never uploaded is made now: the signed form is the document, and it
+        comes from DocuSign, so it is not scanned or checked here (scan clean, check passed).
+        """
+        marked = await self.session.execute(
+            text(
+                "UPDATE runtime.onboarding_case_document SET "
+                "signed_at = coalesce(signed_at, now()), updated_by = :sys "
+                "WHERE onboarding_case_uid = :c AND document_key = :k "
+                "AND onboarding_case_account_uid IS NULL AND is_current RETURNING uid"
+            ),
+            {"sys": SYSTEM, "c": case.uid, "k": key},
+        )
+        if marked.first() is not None:
+            return
+        await self.add_received(case, key, type_uid, f"signed-{key}", signed_by)
+        await self.session.execute(
+            text(
+                "UPDATE runtime.onboarding_case_document SET signed_at = now(), updated_by = :sys "
+                "WHERE onboarding_case_uid = :c AND document_key = :k "
+                "AND onboarding_case_account_uid IS NULL AND is_current"
+            ),
+            {"sys": SYSTEM, "c": case.uid, "k": key},
+        )
+
+    async def add_received(
+        self, case: CaseRef, key: str, type_uid: uuid.UUID, file_name: str, received_from: str
+    ) -> int:
+        """A document that arrives from an outside system (a manufacturer's response, a signed
+        form): a new current version, not scanned or checked here (scan clean, check passed)."""
+        version = await self.add_version(case, key, type_uid, file_name, received_from)
+        await self.session.execute(
+            text(
+                "UPDATE runtime.onboarding_case_document SET scan_status = 'clean', "
+                "validation_status = 'passed', updated_by = :sys "
+                "WHERE onboarding_case_uid = :c AND document_key = :k "
+                "AND onboarding_case_account_uid IS NULL AND is_current"
+            ),
+            {"sys": SYSTEM, "c": case.uid, "k": key},
+        )
+        return version

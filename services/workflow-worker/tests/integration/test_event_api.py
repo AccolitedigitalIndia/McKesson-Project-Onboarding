@@ -363,7 +363,8 @@ async def test_an_event_finds_its_onboarding_by_an_external_ref(
         f"'env-8812' FROM runtime.onboarding_case WHERE uid = '{case}'"
     )
     ref = {"external_ref": {"system": "docusign", "id": "env-8812"}}
-    found = await post(client, event("docusign.envelope.completed", ref))
+    signed = {"document_type": "credit_application"}  # E09 records which form was signed
+    found = await post(client, event("docusign.envelope.completed", ref, data=signed))
     assert found.json()["onboarding_case_uid"] == case
     other = {"external_ref": {"system": "hibcc", "id": "env-8812"}}
     elsewhere = await post(client, event("okta.invitation.bounced", other))

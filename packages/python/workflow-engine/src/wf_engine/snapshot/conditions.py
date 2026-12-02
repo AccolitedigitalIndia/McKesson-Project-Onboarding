@@ -20,7 +20,7 @@ inside a fact
 ``{"decision_is": {"kind", "outcomes"}}``   the current decision of this kind has one of these
 ``{"step_done": "S10"}``                    that step is done
 ``{"rule_satisfied": "key"}``               the rule engine says the rule has an answer
-``{"task_complete": "queue"}``              ``done_when`` only: the step's task in the queue is done
+``{"task_complete": "queue"}``              ``done_when`` only; not implemented, always false
 ==========================================  ==================================================
 
 This module only reads the trees: their shape, and which facts, steps and rules they name.

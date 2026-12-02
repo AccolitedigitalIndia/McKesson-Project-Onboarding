@@ -16,7 +16,8 @@ action type               params                                       payload
                          ``fields`` (S07 only: the values it checks,
                          see values.py)
 ``create_task``           ``title`` (text), ``context``: label -> src  ``queue``, ``title``,
-                          ``on_complete`` ({"event": type})            ``context``, ``step``,
+                          ``on_complete`` ({"event": type, and         ``context``, ``step``,
+                          optionally "status" and "data"})
                                                                        ``on_complete``
 ``send_notice``           ``variables``: name -> source                ``template``, ``audience``,
                                                                        ``variables``
@@ -90,11 +91,16 @@ def params_problems(action: Action, field_keys: set[str]) -> list[str]:
     if on_complete is not None and not (
         action.action_type == "create_task"
         and isinstance(on_complete, dict)
-        and set(on_complete) == {"event"}
+        and {"event"} <= set(on_complete) <= {"event", "status", "data"}
         and isinstance(on_complete["event"], str)
         and on_complete["event"]
+        and isinstance(on_complete.get("status", ""), str)
+        and isinstance(on_complete.get("data", {}), dict)
     ):
-        problems.append('on_complete is {"event": an event type}, for a task')
+        problems.append(
+            'on_complete is {"event": an event type, optional "status": text, "data": object}, '
+            "for a task"
+        )
     fields = action.params.get("fields")
     if fields is not None:
         listed = isinstance(fields, list) and fields and all(isinstance(f, str) for f in fields)
