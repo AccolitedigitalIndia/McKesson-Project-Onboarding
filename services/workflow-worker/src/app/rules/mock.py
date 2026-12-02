@@ -25,7 +25,12 @@ DOCUMENTS_BY_CUSTOMER_TYPE: dict[str, tuple[str, ...]] = {
     "healthcare_network": ("w_9", "bank_statement", "state_license_copy"),
     "other": ("w_9", "state_license_copy"),
 }
-MOCKED_RULES = frozenset({"required_documents"})
+# TODO(rules-engine): MOCK. The two rules S13 starts on. The real ones decide which
+# declarations a customer needs and whether the information they need is validated; here both
+# are simply "yes", so the step can run end to end.
+MOCKED_RULES = frozenset(
+    {"required_documents", "declarations_required", "declaration_form_requirements"}
+)
 
 
 class MockRules(NoRules):
@@ -34,6 +39,8 @@ class MockRules(NoRules):
     def satisfied(self, rule_key: str, state: OnboardingState) -> bool:
         if rule_key == "required_documents":
             return self.required_documents(state.attributes.get("customer_type")) != ()
+        if rule_key in ("declarations_required", "declaration_form_requirements"):
+            return True
         return super().satisfied(rule_key, state)
 
     def documents(self, rule_key: str, state: OnboardingState) -> tuple[str, ...]:

@@ -1,0 +1,31 @@
+"""The two simulated requests: accepted, and no event of their own."""
+
+from __future__ import annotations
+
+import uuid
+
+from app.adapters.base import AdapterContext
+from app.adapters.factory import default_adapters
+from app.adapters.requests import RequestAccountNumber, SendDeclarations, SendPrefilledForm
+
+
+def _ctx() -> AdapterContext:
+    return AdapterContext(uuid.uuid4(), "OPP_1", uuid.uuid4())
+
+
+async def test_each_request_is_accepted_and_raises_no_event_of_its_own() -> None:
+    adapters = default_adapters("simulated")
+    for key, kind in (
+        ("salesforce.request_account_number", RequestAccountNumber),
+        ("docusign.send_prefilled_form", SendPrefilledForm),
+        ("docusign.send_declarations", SendDeclarations),
+    ):
+        op = adapters.create(key, {})
+        assert isinstance(op, kind)
+        assert op.response_event is None
+        assert (await op.call(_ctx())).outcome == "found"
+
+
+def test_the_requests_are_not_there_when_adapters_are_off() -> None:
+    off = default_adapters("off")
+    assert "salesforce.request_account_number" not in off.operations

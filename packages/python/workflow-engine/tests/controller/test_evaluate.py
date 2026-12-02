@@ -153,12 +153,21 @@ def test_once_the_value_arrives_the_step_starts_and_the_held_action_is_planned()
     assert decision.held == ()
 
 
-def test_steps_of_other_scopes_and_disabled_steps_are_left_alone() -> None:
+def test_steps_of_the_document_and_value_scopes_and_disabled_steps_are_left_alone() -> None:
     raw = mini()
-    raw["steps"][1]["scope"] = "account"
+    raw["steps"][1]["scope"] = "document"
     raw["steps"][0]["enabled"] = False
     decision = decide(parse_snapshot(raw))
     assert decision.changes == ()
+
+
+def test_a_step_of_the_account_or_form_scope_runs_once_for_the_onboarding() -> None:
+    for scope in ("account", "form"):
+        raw = mini()
+        raw["steps"][1]["scope"] = scope
+        raw["steps"][0]["enabled"] = False
+        decision = decide(parse_snapshot(raw))
+        assert [c.code for c in decision.changes] == ["S02"], scope
 
 
 def test_a_rule_that_is_satisfied_starts_the_step_that_waits_on_it() -> None:

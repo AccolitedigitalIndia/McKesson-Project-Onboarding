@@ -204,6 +204,25 @@ class ViewRepository:
         assert isinstance(parsed, dict)
         return parsed
 
+    async def accounts(self, case_uid: uuid.UUID) -> list[dict[str, str | None]]:
+        """The accounts of an onboarding, the parent first, with the Salesforce id if kept."""
+        rows = await self.session.execute(
+            text(
+                "SELECT a.account_key, a.name, p.account_key, r.external_id "
+                "FROM runtime.onboarding_case_account a "
+                "LEFT JOIN runtime.onboarding_case_account p ON p.uid = a.parent_account_uid "
+                "LEFT JOIN runtime.external_ref r "
+                "ON r.onboarding_case_account_uid = a.uid AND r.system = 'salesforce' "
+                "WHERE a.onboarding_case_uid = :c "
+                "ORDER BY (a.parent_account_uid IS NOT NULL), a.account_key"
+            ),
+            {"c": case_uid},
+        )
+        return [
+            {"account_key": r[0], "name": r[1], "parent_key": r[2], "salesforce_id": r[3]}
+            for r in rows
+        ]
+
     async def state(self, case_uid: uuid.UUID) -> LoadedState:
         value_rows = await self.session.execute(
             text(
@@ -245,7 +264,8 @@ class ViewRepository:
                 "SELECT DISTINCT ON (s.code) s.code, i.status, i.run_no "
                 "FROM runtime.workflow_step_instance i "
                 "JOIN config.workflow_step s ON s.uid = i.workflow_step_uid "
-                "WHERE i.onboarding_case_uid = :c AND i.scope = 'onboarding' "
+                "WHERE i.onboarding_case_uid = :c AND "
+                "i.scope IN ('onboarding', 'account', 'form') "
                 "ORDER BY s.code, i.run_no DESC"
             ),
             {"c": case_uid},
@@ -259,7 +279,13 @@ class ViewRepository:
         # an action may still send it (it is how the registry is asked to verify it)
         identifiers: dict[str, tuple[str, ...]] = {}
         unverified: dict[str, tuple[str, ...]] = {}
+        account_ids: dict[str, dict[str, tuple[str, ...]]] = {}
         for found in tenant_ids:
+            if found.account_key is not None:  # a child site's own number
+                if found.status == "verified":
+                    mine = account_ids.setdefault(found.account_key, {})
+                    mine[found.id_type] = (*mine.get(found.id_type, ()), found.id_value)
+                continue
             kept = identifiers if found.status == "verified" else unverified
             kept[found.id_type] = (*kept.get(found.id_type, ()), found.id_value)
         documents = {
@@ -287,6 +313,7 @@ class ViewRepository:
             attributes=attributes,
             step_instances=step_instances,
             identifiers=identifiers,
+            account_identifiers=account_ids,
             unverified_identifiers=unverified,
             documents=documents,
             value_statuses={v.field_key: v.validation_status for v in values},

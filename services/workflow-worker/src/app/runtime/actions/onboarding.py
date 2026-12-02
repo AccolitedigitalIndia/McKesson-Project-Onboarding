@@ -67,3 +67,32 @@ class AddExternalRef(ActionExecutor):
         await ctx.repo.add_external_ref(
             case, self.params.system or ctx.definition.source_system, ctx.event.subject.ident
         )
+
+
+class CreateAccount(ActionExecutor):
+    """The accounts of the onboarding: the parent account and its child sites, from ``accounts``.
+
+    The parent comes first, then each child with its parent. A Salesforce id of an account is kept
+    in ``external_ref`` against it. The same event again finds the accounts it made. An event with
+    no ``accounts`` makes none. The listener's format already checked the shape (one parent, unique
+    keys), so a child always has a parent here.
+    """
+
+    action_type = EventActionType.CREATE_ACCOUNT
+    params_model = NoParams
+
+    async def execute(self, ctx: Context) -> None:
+        case = ctx.require_onboarding()
+        accounts = ctx.event.accounts
+        parent = next((a for a in accounts if a.parent is None), None)
+        if parent is None:
+            return
+        parent_uid, made = await ctx.repo.create_account(case, parent.key, parent.name, None)
+        ctx.accounts_created += int(made)
+        if parent.salesforce_id:
+            await ctx.repo.add_external_ref(case, "salesforce", parent.salesforce_id, parent_uid)
+        for child in (a for a in accounts if a.parent is not None):
+            uid, made = await ctx.repo.create_account(case, child.key, child.name, parent_uid)
+            ctx.accounts_created += int(made)
+            if child.salesforce_id:
+                await ctx.repo.add_external_ref(case, "salesforce", child.salesforce_id, uid)

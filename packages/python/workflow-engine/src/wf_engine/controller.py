@@ -12,16 +12,19 @@ is already saved (``state.step_instances``):
 * **waiting**: nothing is written;
 * **already done**: left alone.
 
-Steps of the other scopes (account, document, value, form) have an instance per account, document
-or field; they are not handled yet. Timers, rules that change, staleness and the onboarding status
-are not either: ``now`` is only recorded. Pure: no I/O, no clock.
+Steps of the account scope run once for the onboarding (the parent account), and so do the steps
+of the form scope. Steps of the document and value scopes have an instance per document or field;
+they are not run as steps: S08's documents are planned in documents.py, S07's values in
+values.py.
+Timers, rules that change, staleness and the onboarding status are not either: ``now`` is only
+recorded. Pure: no I/O, no clock.
 """
 
 from __future__ import annotations
 
 from datetime import datetime
 
-from wf_engine import documents
+from wf_engine import documents, values
 from wf_engine.actions import PlannedAction, plan_actions
 from wf_engine.decision.models import Decision, StepChange, StepResult, StepStatusName
 from wf_engine.rules import RuleEvaluator
@@ -29,7 +32,11 @@ from wf_engine.snapshot.models import Snapshot
 from wf_engine.state.models import OnboardingState
 from wf_engine.steps import StepState, derive_steps
 
-HANDLED_SCOPE = "onboarding"
+# The account scope runs once for the onboarding, which is the parent account: the onboarding
+# has one process (a child site is data, not a process). The form scope (S13) runs once too,
+# for the one set of manufacturer declarations. A run for each account or declaration is not
+# built. The document (S08) and value (S07) scopes are not run here at all.
+HANDLED_SCOPES = ("onboarding", "account", "form")
 
 
 def evaluate(
@@ -46,7 +53,7 @@ def evaluate(
         saved = state.step_instances.get(step.code)
         saved_status = saved.status if saved else None
         result_status = saved_status
-        if step.scope == HANDLED_SCOPE and step.enabled and saved_status != "done":
+        if step.scope in HANDLED_SCOPES and step.enabled and saved_status != "done":
             run_no = saved.run_no if saved else 1
             if status.state is not StepState.WAITING:
                 first_start = saved_status in (None, "not_started", "waiting")
@@ -78,6 +85,8 @@ def evaluate(
     # The documents the started steps need: ask once, check, review a failure (see documents.py).
     started = [r.code for r in results if r.saved_status in ("started", "needs_attention")]
     actions += documents.plan(snapshot, state, rules, started)
+    # The values step S07 checks: planned per value, not run as a step (see values.py).
+    actions += values.plan(snapshot, state)
 
     return Decision(
         evaluated_at=now,

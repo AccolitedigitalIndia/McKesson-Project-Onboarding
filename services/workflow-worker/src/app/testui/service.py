@@ -17,6 +17,7 @@ from app.repository.identifiers import TenantIdRepository
 from app.repository.view import ViewRepository
 from app.testui import expected
 from app.testui.schemas import (
+    AccountOut,
     ActionQueuedOut,
     BlockerOut,
     DecisionOut,
@@ -167,9 +168,16 @@ async def workflow_detail(
         step_instances=instances,
         actions_queued=queued,
         identifiers=[
-            IdentifierOut(id_type=i.id_type, id_value=i.id_value, source=i.source, status=i.status)
+            IdentifierOut(
+                id_type=i.id_type,
+                id_value=i.id_value,
+                source=i.source,
+                status=i.status,
+                applies_to=i.account_key or "the customer",
+            )
             for i in await TenantIdRepository(repo.session).for_tenant(row.tenant_uid)
         ],
+        accounts=[AccountOut(**a) for a in await repo.accounts(case_uid)],
         steps=steps,
         facts=evaluation.facts,
         values=values,
@@ -277,6 +285,10 @@ def describe_action(action_type: str, what: str | None, goes_to: str | None) -> 
         return f"Send the notice {what} to the {(goes_to or '').replace('_', ' ')}"
     if action_type == "invite_user":
         return "Invite the primary contact to sign in"
+    if action_type == "create_credit_application":
+        return "Create the credit application in Salesforce"
+    if action_type == "send_credit_package":
+        return "Build the credit package and send it to the credit team"
     return f"{action_type}: {what}" if what else action_type
 
 

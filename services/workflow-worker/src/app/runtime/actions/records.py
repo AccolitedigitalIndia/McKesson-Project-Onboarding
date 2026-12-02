@@ -1,4 +1,5 @@
-"""``record_values``, ``record_decision``, ``record_identifier``: what happened, kept as facts."""
+"""``record_values``, ``record_decision``, ``record_identifier``, ``record_value_check``: what
+happened, kept as facts."""
 
 from __future__ import annotations
 
@@ -16,7 +17,7 @@ from app.errors import ApiError
 from app.repository.documents import DocumentRepository
 from app.repository.identifiers import TenantIdRepository
 from app.repository.intake import coerce
-from app.runtime.actions.base import ActionExecutor, Context
+from app.runtime.actions.base import ActionExecutor, Context, NoParams
 from app.schemas import KEY
 
 
@@ -148,6 +149,11 @@ class RecordIdentifier(ActionExecutor):
                 f"Not allowed: {', '.join(outside)}",
             )
         repo = TenantIdRepository(ctx.repo.session)
+        account_uid = None
+        if ctx.event.account is not None:
+            account_uid = await repo.account_uid(case.uid, ctx.event.account)
+            if account_uid is None:
+                raise ApiError(422, "account_not_found", "The onboarding has no such account")
         for id_type, value in ctx.event.identifiers.items():
             if await repo.record(
                 case.tenant_uid,
@@ -156,6 +162,7 @@ class RecordIdentifier(ActionExecutor):
                 value,
                 ctx.definition.source_system,
                 self.params.status.value,
+                account_uid,
             ):
                 ctx.identifiers_recorded += 1
 
@@ -220,3 +227,36 @@ class RecordDocument(ActionExecutor):
             case, key, scan=scan, validation=validation, reviewed_by=reviewer
         ):
             raise ApiError(409, "document_not_found", "That document has not been uploaded")
+
+
+# what each status of the value check sets on the current value
+_VALUE_CHECK_STATUS = {"passed": "passed", "failed": "discrepancy", "resolved": "resolved"}
+
+
+class RecordValueCheck(ActionExecutor):
+    """The check of one value (step S07): the event's status is the result, its ``data`` names the
+    ``field_key``. A failed check marks the value ``discrepancy``; ``resolved`` is a person settling
+    it. The answer is for the current value of the field, so a field the onboarding has no value
+    for refuses the event.
+
+    TODO(value-check-review): a ``discrepancy`` creates no task for a person; ``resolved`` can only
+    be sent by hand (see ``wf_engine/values.py``).
+
+    TODO(value-check): the answer is not tied to a version of the value, so one that arrives after
+    the value changed marks the new version. The real check should name the version it checked.
+    """
+
+    action_type = EventActionType.RECORD_VALUE_CHECK
+    params_model = NoParams
+    params: NoParams
+
+    async def execute(self, ctx: Context) -> None:
+        case = ctx.require_onboarding()
+        key = ctx.event.data.get("field_key")
+        if not isinstance(key, str) or not key:
+            raise ApiError(422, "field_key_required", "data.field_key is required")
+        status = ctx.event.status or ""
+        if status not in _VALUE_CHECK_STATUS:
+            raise ApiError(422, "invalid_status", "This event type records the check as its status")
+        if not await ctx.repo.set_value_check(case, key, _VALUE_CHECK_STATUS[status]):
+            raise ApiError(409, "value_not_found", "The onboarding has no value for that field")

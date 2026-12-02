@@ -73,7 +73,8 @@ class DecisionWriter:
                 text(
                     "SELECT s.code, i.uid FROM runtime.workflow_step_instance i "
                     "JOIN config.workflow_step s ON s.uid = i.workflow_step_uid "
-                    "WHERE i.onboarding_case_uid = :c AND i.scope = 'onboarding' "
+                    "WHERE i.onboarding_case_uid = :c "
+                    "AND i.scope IN ('onboarding', 'account', 'form') "
                     "ORDER BY i.run_no"
                 ),
                 {"c": case_uid},
@@ -94,6 +95,46 @@ class DecisionWriter:
             duration_ms,
         )
         return Saved(len(decision.changes), len(queued), len(decision.held))
+
+    async def _account_of_the_run(
+        self, case_uid: uuid.UUID, tenant_uid: uuid.UUID, step_uid: uuid.UUID
+    ) -> uuid.UUID | None:
+        """The account an instance of this step belongs to: the parent account for an account-scope
+        step, none for the others."""
+        scope = (
+            await self.session.execute(
+                text("SELECT scope FROM config.workflow_step WHERE uid = :s"), {"s": step_uid}
+            )
+        ).scalar_one()
+        return await self._parent_account(case_uid, tenant_uid) if scope == "account" else None
+
+    async def _parent_account(self, case_uid: uuid.UUID, tenant_uid: uuid.UUID) -> uuid.UUID:
+        """The parent account of the onboarding, the one an account-scope step runs for. A start
+        event with ``accounts`` made it; without them it is made here from the tenant (the tenant is
+        the customer, the parent account)."""
+        found = (
+            await self.session.execute(
+                text(
+                    "SELECT uid FROM runtime.onboarding_case_account "
+                    "WHERE onboarding_case_uid = :c AND parent_account_uid IS NULL"
+                ),
+                {"c": case_uid},
+            )
+        ).scalar_one_or_none()
+        if found is not None:
+            return uuid.UUID(str(found))
+        made = (
+            await self.session.execute(
+                text(
+                    "INSERT INTO runtime.onboarding_case_account (created_by, updated_by, "
+                    "tenant_uid, onboarding_case_uid, account_key, name) "
+                    "SELECT :sys, :sys, t.uid, :c, 'parent', t.name FROM onboard.tenant t "
+                    "WHERE t.uid = :t RETURNING uid"
+                ),
+                {"sys": SYSTEM, "c": case_uid, "t": tenant_uid},
+            )
+        ).scalar_one()
+        return uuid.UUID(str(made))
 
     async def _write_step(
         self,
@@ -118,12 +159,17 @@ class DecisionWriter:
                 text(
                     "INSERT INTO runtime.workflow_step_instance (created_by, updated_by, "
                     "tenant_uid, onboarding_case_uid, workflow_version_uid, workflow_step_uid, "
-                    "scope, status, run_no, waiting_on, started_at, done_at) "
-                    "VALUES (:sys, :sys, :t, :c, :v, :s, 'onboarding', :status, :run, :wait, "
+                    "scope, onboarding_case_account_uid, scope_document_key, status, "
+                    "run_no, waiting_on, started_at, done_at) "
+                    "SELECT :sys, :sys, :t, :c, :v, :s, w.scope, "
+                    "CASE WHEN w.scope = 'account' THEN CAST(:a AS uuid) END, "
+                    "CASE WHEN w.scope = 'form' THEN w.step_key END, "
+                    ":status, :run, :wait, "
                     "CASE WHEN :status <> 'needs_attention' THEN now() END, "
-                    "CASE WHEN :status = 'done' THEN now() END)"
+                    "CASE WHEN :status = 'done' THEN now() END "
+                    "FROM config.workflow_step w WHERE w.uid = :s"
                 ),
-                params,
+                {**params, "a": await self._account_of_the_run(case_uid, tenant_uid, step_uid)},
             )
         else:
             await self.session.execute(

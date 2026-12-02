@@ -28,8 +28,8 @@ class Settings:
     # How often the inbox is scanned when no signal comes. The signal is only a hint and can be
     # lost (a restart, a dropped connection), so this is what guarantees an event is found.
     fallback_scan_seconds: float = DEFAULT_FALLBACK_SCAN_SECONDS
-    # The Workflow Runner (/test-ui) and its read APIs. For local development and testing only: it shows
-    # onboardings and lets a person fire events. Off by default; never switch it on where real
+    # The Workflow Runner (/test-ui) and its read APIs. For local development and testing only: it
+    # shows onboardings and lets a person fire events. Off by default; never switch it on where real
     # customers are.
     test_ui_enabled: bool = False
     # The action executor: sends the outbox rows the controller queued. Off by default, like the

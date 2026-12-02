@@ -42,6 +42,7 @@ class Context:
     user_created: bool = False
     values_recorded: int = 0
     identifiers_recorded: int = 0
+    accounts_created: int = 0
 
     @property
     def case(self) -> CaseRef | None:

@@ -47,6 +47,7 @@ class TaskOut(BaseModel):
     due_at: datetime | None
     completion_event_type: str | None
     asks_identifiers: list[str] = Field(default_factory=list)  # identifier types to type in
+    asks_values: list[str] = Field(default_factory=list)  # data fields to type in
     outcome: str | None
     completed_by: str | None
     completed_at: datetime | None
@@ -60,6 +61,8 @@ class ApproveIn(BaseModel):
     note: str | None = Field(default=None, min_length=1, max_length=1000)
     # what the completion event carries, when it records identifiers (the HIN HIBCC issued)
     identifiers: dict[str, str] = Field(default_factory=dict)
+    # and the values it records (the SAP account number master data entered)
+    values: dict[str, Any] = Field(default_factory=dict)
 
 
 class Approved(BaseModel):
@@ -82,9 +85,27 @@ async def _asks(session: AsyncSession, event_type: str | None) -> list[str]:
     return asks
 
 
-def _out(t: TaskRow, asks: list[str] | None = None) -> TaskOut:
+async def _asks_values(session: AsyncSession, event_type: str | None) -> list[str]:
+    """The data fields the task's completion event records, for the person to type in."""
+    if not event_type:
+        return []
+    repo = IntakeRepository(session)
+    definition = await repo.definition(event_type)
+    if definition is None:
+        return []
+    asks: list[str] = []
+    for action in await repo.prerequisite_actions(definition.uid):
+        if action.action_type == "record_values":
+            asks += [str(f) for f in action.params.get("fields") or []]
+    return asks
+
+
+def _out(
+    t: TaskRow, asks: list[str] | None = None, asks_values: list[str] | None = None
+) -> TaskOut:
     return TaskOut(
         asks_identifiers=asks or [],
+        asks_values=asks_values or [],
         task_id=t.uid,
         onboarding_id=t.onboarding_case_uid,
         opportunity_id=t.opportunity_id,
@@ -111,7 +132,11 @@ async def list_tasks(
 ) -> list[TaskOut]:
     """Tasks, highest priority first. ``status`` is ``open`` (open or in progress) by default."""
     return [
-        _out(t, await _asks(session, t.completion_event_type))
+        _out(
+            t,
+            await _asks(session, t.completion_event_type),
+            await _asks_values(session, t.completion_event_type),
+        )
         for t in await TaskRepository(session).find(onboarding_id, status)
     ]
 
@@ -148,6 +173,7 @@ async def approve_task(
                 data=task.completion_event_data or {},
                 actor=body.actor,
                 identifiers=body.identifiers,
+                values=body.values,
             ),
             factory,
         )
@@ -170,4 +196,11 @@ async def approve_task(
     )
     done = await repo.get(task_id)
     assert done is not None
-    return Approved(task=_out(done, await _asks(session, done.completion_event_type)), event=event)
+    return Approved(
+        task=_out(
+            done,
+            await _asks(session, done.completion_event_type),
+            await _asks_values(session, done.completion_event_type),
+        ),
+        event=event,
+    )

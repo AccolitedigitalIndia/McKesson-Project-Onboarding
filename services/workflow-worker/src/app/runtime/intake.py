@@ -132,6 +132,7 @@ async def accept_event(
         started=ctx.created,
         values_recorded=ctx.values_recorded,
         identifiers_recorded=ctx.identifiers_recorded,
+        accounts_created=ctx.accounts_created,
         unresolved=ctx.case_uid is None,
         duration_ms=round((time.monotonic() - began) * 1000, 2),
     )

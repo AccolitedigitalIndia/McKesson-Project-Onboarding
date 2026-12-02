@@ -360,16 +360,21 @@ async def test_the_customer_types_are_the_five_archetypes(seeded: AsyncEngine) -
     assert CUSTOMER_TYPES <= found
 
 
-async def test_the_data_dictionary_has_91_fields_of_valid_types(seeded: AsyncEngine) -> None:
+async def test_the_data_dictionary_has_92_fields_of_valid_types(seeded: AsyncEngine) -> None:
     found = await rows(
         seeded, "SELECT field_key, data_type, writer_role, is_pii FROM config.data_field"
     )
-    assert len(found) >= 91
+    assert len(found) >= 92
     assert {t for _, t, _, _ in found} <= FIELD_TYPES
     outcomes = {k for k, _, w, _ in found if w == "rule_engine"}
     assert len(outcomes) == 27
     assert {"enhanced_docs_required", "priority", "credit_application", "path"} <= outcomes
-    assert {k for k, *_, pii in found if pii} == {"primary_contact_email", "address", "npi"}
+    assert {k for k, *_, pii in found if pii} == {
+        "primary_contact_email",
+        "address",
+        "npi",
+        "dea_number",
+    }
 
 
 async def test_every_field_and_document_the_facts_name_exists(seeded: AsyncEngine) -> None:
@@ -556,7 +561,7 @@ async def test_the_catalog_start_and_done_facts_are_what_the_steps_use(
     used = {f for _, _, cond, _ in deps for f in named(cond)["facts"]}
     assert {"launch_confirmed", "credit_info_complete", "hin_present", "account_unblocked"} <= used
     done = {c: named(d)["facts"] for c, _, _, _, d, _ in await _steps(seeded)}
-    assert done["S13"] == {"manufacturer_response_captured"}
+    assert done["S13"] == {"declaration_form_signed", "manufacturer_response_captured"}
     assert done["S10"] == set() and done["S15"] == set(), (
         "their own result cannot say they are done"
     )
@@ -585,7 +590,14 @@ async def test_s13_has_an_expiry_of_30_days_on_the_signed_form(seeded: AsyncEngi
         "JOIN config.document_type dt ON dt.uid = e.counts_from_document_type_uid",
     )
     assert found == [
-        ("S13", "Declaration form signed and recent", True, "30 days", "resign", "declaration_form")
+        (
+            "S13",
+            "The declaration information is validated",
+            True,
+            "30 days",
+            "resign",
+            "declaration_form",
+        )
     ]
 
 
@@ -606,7 +618,7 @@ async def test_every_action_has_the_target_its_type_needs_and_a_valid_condition(
         "LEFT JOIN config.notification_audience au ON au.uid = a.notification_audience_uid "
         "ORDER BY s.code, a.position",
     )
-    assert len(found) == 31
+    assert len(found) == 34
     errors: list[str] = []
     for code, position, _, kind, queue, operation, template, audience, params in found:
         where = f"{code}#{position}"
@@ -615,6 +627,8 @@ async def test_every_action_has_the_target_its_type_needs_and_a_valid_condition(
             "call_adapter": operation,
             "send_notice": template,
             "invite_user": "the primary contact",  # it names nobody: the sender finds them
+            "create_credit_application": "salesforce",  # mock senders: no target of their own
+            "send_credit_package": "the credit team",
         }[kind]
         if not target:
             errors.append(f"{where}: a {kind} without its target")
@@ -655,7 +669,7 @@ async def test_the_reference_data_for_the_actions_exists(seeded: AsyncEngine) ->
         "(SELECT count(*) FROM config.notification_template), "
         "(SELECT count(*) FROM config.notification_audience)",
     )
-    assert counts == [(10, 8, 10, 9, 5)]
+    assert counts == [(11, 8, 10, 9, 5)]
 
 
 async def test_a_step_part_edited_by_hand_is_restored_by_running_again(
@@ -687,7 +701,7 @@ async def test_a_step_part_edited_by_hand_is_restored_by_running_again(
         "(SELECT count(*) FROM config.workflow_step_action), "
         "(SELECT count(*) FROM config.change_response), (SELECT count(*) FROM config.expiry_rule)",
     )
-    assert counts == [(21, 34, 36, 31, 12, 1)]
+    assert counts == [(21, 33, 35, 34, 12, 1)]
 
 
 # ------------------------------------------------------- events, calendar, parameters, reasons
@@ -705,13 +719,13 @@ def _event_keys(expression: Any) -> set[str]:
     return found
 
 
-async def test_there_are_33_events_and_the_ones_facts_name_exist(seeded: AsyncEngine) -> None:
+async def test_there_are_34_events_and_the_ones_facts_name_exist(seeded: AsyncEngine) -> None:
     found = await rows(
         seeded,
         "SELECT event_type, source_system, correlation_path, status_path, statuses "
         "FROM config.event_definition",
     )
-    assert len(found) == 33
+    assert len(found) == 34
     types = {r[0] for r in found}
     named_by_facts = {e for _, _, expr, _, _ in await _facts(seeded) for e in _event_keys(expr)}
     assert named_by_facts == {
@@ -747,8 +761,8 @@ async def test_the_start_event_has_approved_prerequisite_actions_in_order(
             "record_decision",
             {"kind": "launch", "outcome": "confirmed"},
         ),
-        (f"{cc}.credit.decided", 1, "record_decision", CREDIT_PARAMS),
         ("salesforce.account.unblocked", 1, "record_decision", UNBLOCK_PARAMS),
+        ("salesforce.credit.decided", 1, "record_decision", CREDIT_PARAMS),
         (f"{cc}.customer_center.activated", 1, "record_decision", ACTIVATED_PARAMS),
         (f"{cc}.tech_setup.done", 1, "record_decision", {"kind": "tech_setup", "outcome": "done"}),
         (
@@ -758,9 +772,16 @@ async def test_the_start_event_has_approved_prerequisite_actions_in_order(
             {"kind": "test_order", "outcome": "done"},
         ),
         ("salesforce.pricing.approved", 1, "record_values", PRICING_PARAMS),
+        (
+            "salesforce.account.number_returned",
+            1,
+            "record_values",
+            {"source": "system", "fields": ["sap_account_number"]},
+        ),
         ("hibcc.hin.issued", 1, "record_identifier", HIN_ISSUED_PARAMS),
         ("portal.document.uploaded", 1, "record_document", {"mode": "uploaded"}),
         ("document_ai.document.checked", 1, "record_document", {"mode": "checked"}),
+        ("value_sources.value.checked", 1, "record_value_check", {}),
         ("adapters.lookup.responded", 2, "record_identifier", LOOKUP_IDENTIFIER_PARAMS),
         ("adapters.lookup.responded", 1, "record_values", LOOKUP_PARAMS),
         (start, 1, "create_tenant", {}),
@@ -769,6 +790,7 @@ async def test_the_start_event_has_approved_prerequisite_actions_in_order(
         (start, 4, "add_external_ref", {}),
         (start, 5, "create_user", {"is_primary": True}),
         (start, 6, "record_identifier", NPI_PARAMS),
+        (start, 7, "create_account", {}),
     ]
     got = [(r[0], r[1], r[2], parsed(r[3])) for r in found]
     assert sorted(got, key=lambda r: (r[0], r[1])) == sorted(expected, key=lambda r: (r[0], r[1]))
@@ -958,7 +980,7 @@ async def test_publishing_builds_the_snapshot_and_makes_the_version_current(
     assert {t["clock"] for t in snap["sla_targets"]} == {"credit_time", "onboarding_time"}
     s13 = next(s for s in snap["steps"] if s["code"] == "S13")
     assert [d["label"] for d in s13["dependencies"] if d["expiry"]] == [
-        "Declaration form signed and recent"
+        "The declaration information is validated"
     ]
     assert len(s13["actions"]) == 3 and s13["change_response"]["freezes_inputs"] is True
     assert snap["parameters"]["reminder_first_gap"] == {"value": "14", "unit": "days"}

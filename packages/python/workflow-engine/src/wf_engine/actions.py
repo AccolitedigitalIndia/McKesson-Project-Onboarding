@@ -13,12 +13,16 @@ of **sources**. A source is exactly one of:
 action type               params                                       payload
 ========================  ===========================================  ==========================
 ``call_adapter``          ``inputs``: name -> source                   ``operation``, ``inputs``
+                         ``fields`` (S07 only: the values it checks,
+                         see values.py)
 ``create_task``           ``title`` (text), ``context``: label -> src  ``queue``, ``title``,
                           ``on_complete`` ({"event": type})            ``context``, ``step``,
                                                                        ``on_complete``
 ``send_notice``           ``variables``: name -> source                ``template``, ``audience``,
                                                                        ``variables``
 ``invite_user``           (none)                                       ``what``, ``goes_to``
+``create_credit_application``  (none)                                  ``what``, ``goes_to``
+``send_credit_package``   (none)                                       ``what``, ``goes_to``
 ========================  ===========================================  ==========================
 
 Any action may also have ``only_if``: a condition over facts. The action is planned only if it is
@@ -49,10 +53,12 @@ from wf_engine.snapshot.models import Action, Step
 CASE_ATTRIBUTES = ("onboarding_id", "opportunity_id", "tenant_name", "customer_type")
 _MAPPING_KEY = {"call_adapter": "inputs", "create_task": "context", "send_notice": "variables"}
 _ALLOWED = {
-    "call_adapter": {"inputs", "only_if"},
+    "call_adapter": {"inputs", "only_if", "fields"},
     "create_task": {"title", "context", "on_complete", "only_if"},
     "send_notice": {"variables", "only_if"},
     "invite_user": {"only_if"},
+    "create_credit_application": {"only_if"},
+    "send_credit_package": {"only_if"},
 }
 
 
@@ -89,6 +95,13 @@ def params_problems(action: Action, field_keys: set[str]) -> list[str]:
         and on_complete["event"]
     ):
         problems.append('on_complete is {"event": an event type}, for a task')
+    fields = action.params.get("fields")
+    if fields is not None:
+        listed = isinstance(fields, list) and fields and all(isinstance(f, str) for f in fields)
+        if action.action_type != "call_adapter" or not listed:
+            problems.append("fields is a list of data fields, for a call_adapter")
+        else:
+            problems += [f"fields: no data field {f!r}" for f in fields if f not in field_keys]
     title = action.params.get("title")
     if title is not None and (not isinstance(title, str) or not title.strip()):
         problems.append("title must be text")
@@ -198,6 +211,14 @@ def plan_actions(step: Step, ctx: EvalContext, run_no: int, fires_when: str) -> 
             # payload holds no email
             target = "primary_contact"
             payload = {"what": "Invite the primary contact", "goes_to": "primary contact"}
+        elif action.action_type == "create_credit_application":
+            # made in Salesforce from what the onboarding holds: the sender reads it, so the
+            # payload names the action only
+            target = "salesforce"
+            payload = {"what": "Create the credit application", "goes_to": "Salesforce"}
+        elif action.action_type == "send_credit_package":
+            target = "credit_team"
+            payload = {"what": "Build and send the credit package", "goes_to": "credit team"}
         else:  # send_notice
             target = str(action.template)
             payload = {

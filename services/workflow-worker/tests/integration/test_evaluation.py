@@ -384,3 +384,133 @@ async def test_two_onboardings_with_the_same_inputs_each_get_their_own_actions(
     await evaluate(db, first)
     await evaluate(db, second)
     assert len(await outbox(db, first)) == 4 and len(await outbox(db, second)) == 4
+
+
+async def test_the_launch_starts_s04_an_account_scope_step_and_queues_its_actions(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+) -> None:
+    case = await begin(client, "006-ctl-s04")
+    await evaluate(db, case)
+    assert "S04" not in await step_status(db, case)
+    launched = event("command_center.launch.confirmed", {"onboarding_id": case}, actor="a.b")
+    assert (await post(client, launched)).status_code == 202
+    await evaluate(db, case)
+    assert (await step_status(db, case))["S04"] == "started"
+    queued = [(o[0], o[1]) for o in await outbox(db, case)]
+    assert ("S04", "call_adapter") in queued and ("S04", "create_task") in queued
+
+
+async def test_the_s04_task_names_the_event_and_that_event_records_the_sap_number(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+) -> None:
+    case = await begin(client, "006-ctl-s04b")
+    await evaluate(db, case)
+    launched = event("command_center.launch.confirmed", {"onboarding_id": case}, actor="a.b")
+    assert (await post(client, launched)).status_code == 202
+    await evaluate(db, case)
+    named = await rows(
+        db,
+        "SELECT payload->'on_complete'->>'event' FROM runtime.outbox_action "
+        f"WHERE onboarding_case_uid = '{case}' AND action_type = 'create_task' "
+        "AND payload->>'step' = 'S04'",
+    )
+    assert named == [("salesforce.account.number_returned",)]
+    number = event(
+        "salesforce.account.number_returned",
+        {"onboarding_id": case},
+        values={"sap_account_number": "SAP-0001"},
+    )
+    assert (await post(client, number)).status_code == 202
+    await evaluate(db, case)
+    assert (await step_status(db, case))["S04"] == "done"
+
+
+async def test_s13_a_form_scope_step_starts_once_its_inputs_are_in_and_queues_its_actions(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+) -> None:
+    import uuid
+
+    from app.rules.mock import MockRules
+
+    async def evaluate_with_rules() -> None:
+        async with AsyncSession(bind=db, join_transaction_mode="create_savepoint") as session:
+            events = await pending_events(session, uuid.UUID(case))
+            await evaluate_onboarding(session, uuid.UUID(case), events, MockRules())
+            await session.commit()
+
+    case = await begin(client, "006-ctl-s13")
+    await evaluate_with_rules()
+    assert "S13" not in await step_status(db, case)
+    number = event(
+        "salesforce.account.number_returned",
+        {"onboarding_id": case},
+        values={"sap_account_number": "SAP-0001"},
+    )
+    hin = event("hibcc.hin.issued", {"onboarding_id": case}, identifiers={"hin": "HIN0001"})
+    assert (await post(client, number)).status_code == 202
+    assert (await post(client, hin)).status_code == 202
+    await evaluate_with_rules()
+    assert (await step_status(db, case))["S13"] == "started"
+    queued = [(o[0], o[1], o[2]) for o in await outbox(db, case) if o[0] == "S13"]
+    assert ("S13", "call_adapter", "docusign.send_declarations") in queued
+    assert ("S13", "create_task", "gpo_team") in queued
+    scope = await rows(
+        db,
+        "SELECT i.scope, i.scope_document_key FROM runtime.workflow_step_instance i "
+        "JOIN config.workflow_step s ON s.uid = i.workflow_step_uid "
+        f"WHERE i.onboarding_case_uid = '{case}' AND s.code = 'S13'",
+    )
+    assert scope == [("form", "manufacturer_declarations")]
+
+
+async def test_s07_checks_the_dea_number_once_and_the_answer_marks_it_passed(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+) -> None:
+    values = {
+        "primary_contact_email": EMAIL,
+        "legal_name": "Patel Ophthalmology",
+        "address": {"city": "Austin", "state": "TX"},
+        "dea_number": "AB1234563",
+        "specialty": "ophthalmology",
+    }
+    start = start_event("006-ctl-s07", values=values, identifiers={"npi": "1234567893"})
+    response = await post(client, start)
+    assert response.status_code == 202, response.text
+    case = str(response.json()["onboarding_case_uid"])
+
+    async def checks() -> list[tuple[Any, ...]]:
+        return await rows(
+            db,
+            "SELECT payload->'inputs'->>'field_key', status, workflow_step_instance_uid IS NULL "
+            f"FROM runtime.outbox_action WHERE onboarding_case_uid = '{case}' "
+            "AND payload->>'operation' = 'value_sources.check_value'",
+        )
+
+    async def status() -> list[tuple[Any, ...]]:
+        return await rows(
+            db,
+            "SELECT v.validation_status FROM runtime.onboarding_case_value v "
+            "JOIN config.data_field f ON f.uid = v.data_field_uid "
+            f"WHERE v.onboarding_case_uid = '{case}' AND f.field_key = 'dea_number' "
+            "AND v.is_current",
+        )
+
+    await evaluate(db, case)
+    assert await checks() == [("dea_number", "pending", True)], "S07 is no step: no instance"
+    assert "S07" not in await step_status(db, case)
+    await evaluate(db, case)
+    assert len(await checks()) == 1, "the same value is not checked twice"
+    answer = event(
+        "value_sources.value.checked",
+        {"onboarding_id": case},
+        status="passed",
+        data={"field_key": "dea_number"},
+    )
+    assert (await post(client, answer)).status_code == 202
+    assert await status() == [("passed",)]
+    await evaluate(db, case)
+    assert len(await checks()) == 1, "a checked value is not checked again"

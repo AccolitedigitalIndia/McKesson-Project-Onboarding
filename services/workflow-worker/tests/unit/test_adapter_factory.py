@@ -93,6 +93,10 @@ def test_the_modes() -> None:
             "hibcc.request_hin",
             "npi.lookup",
             "document_ai.validate_document",
+            "salesforce.request_account_number",
+            "docusign.send_prefilled_form",
+            "docusign.send_declarations",
+            "value_sources.check_value",
         }
     )
 

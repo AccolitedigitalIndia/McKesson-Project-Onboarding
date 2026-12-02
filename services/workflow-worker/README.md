@@ -57,7 +57,7 @@ The format is also in the OpenAPI document (`/openapi.json`, schema `EventIn`).
 | `dedupe_key` | required | the sender's own id for the event. The same key is accepted **once**: a retry returns 200 |
 | `subject` | required | which onboarding the event is about: **exactly one** of `opportunity_id`, `onboarding_id` (uuid), `external_ref` (`{"system", "id"}`, an id recorded against the onboarding, such as a DocuSign envelope) |
 | `occurred_at` | optional | when it happened at the source (ISO 8601) |
-| `status` | by event type | required and one of the definition's `statuses` if the event type has statuses (for example `approved` or `denied` on `command_center.credit.decided`); refused if it has none |
+| `status` | by event type | required and one of the definition's `statuses` if the event type has statuses (for example `approved` or `denied` on `salesforce.credit.decided`); refused if it has none |
 | `customer_type` | start events | the key of a customer type (`independent_pharmacy`) |
 | `tenant` | start events | `{"name"}`: the customer's **new tenant**. Its code is made from the opportunity id (`OPP_006_4411_1F3A9C2B`), so one tenant for each onboarding, and the same one if the event is sent again |
 | `contact` | start events | `{"email", "first_name"?, "last_name"?}`: the person on the request. Becomes the **primary user** of the tenant, recorded and **not invited** |
@@ -153,6 +153,7 @@ stub `create_account` is refused by the default app and runs in one built with i
 | `add_external_ref` | the subject's id against the onboarding, so later events find it | `{"system": "docusign"}`, optional: defaults to the event's source system | written |
 | `create_user` | the `contact` as an **external user** of the tenant (`onboard.user`, its `user_addon_info` with `is_primary`, and its `user_tenant` membership), status **`pending_approval`**: no Okta account, no invitation. One external user per email: a person already known is added to this tenant, not made again | `{"is_primary": true}` | written |
 | `record_decision` | a decision about the onboarding as a new **version**; the same outcome again changes nothing. Needs an onboarding | `{"kind": "contact_approval", "outcome_from": "status"}`, or a fixed `"outcome"` instead | written |
+| `record_value_check` | the check of one value (S07): the event's status (`passed`, `failed`, `resolved`) becomes the validation status of the current value (`passed`, `discrepancy`, `resolved`); `data.field_key` names the field. A field with no value refuses the event (**409** `value_not_found`) | none | written |
 | `create_account`, `record_document` | | | **planned**. A row for one is refused (**500** `action_not_implemented`), never skipped |
 
 - **All or nothing.** They run in the transaction that stores the event, so if one fails (bad values, no workflow, no
@@ -356,6 +357,8 @@ off, giving up), so a sender only sends.
 | `call_adapter` | `CallAdapterSender`: asks the outside system through the adapter factory (see "The adapters"), and raises the answer as an event | written; the operations are the S02 lookups, simulated |
 | `send_notice` | `SendNoticeSender`: meant to render the template and send it to the audience | **mock** (`TODO(notice)`): sends nothing, answers `NOTICE_SENT`, the row is marked `done` |
 | `invite_user` | `InviteUserSender`: meant to ask the invitation service to invite the primary contact | **mock** (`TODO(invitation)`): sends nothing, answers `INVITATION_SENT`, the row is marked `done` |
+| `create_credit_application` | `CreateCreditApplicationSender`: meant to create the Credit Application in Salesforce (S10 starts) | **mock** (`TODO(credit-application)`): creates nothing, answers `CREDIT_APPLICATION_CREATED`, the row is marked `done` |
+| `send_credit_package` | `SendCreditPackageSender`: meant to build the credit package and send it to the credit team (S10 starts) | **mock** (`TODO(credit-package)`): builds and sends nothing, answers `CREDIT_PACKAGE_SENT`, the row is marked `done` |
 
 A row whose type has no sender is **not claimed at all**: it stays `pending`, uses no attempt, and is found when its
 sender is registered. A `call_adapter` row is claimed only if its **operation** has an adapter (Okta, DocuSign and
@@ -600,3 +603,34 @@ The events record it (`record_document`): `portal.document.uploaded` keeps a new
 current version. `POST /documents/upload` is a **mock** of the customer upload and the virus scan (TODO(upload)): the file
 is only a name, and a name containing `virus` fails the scan. The check is simulated: a name containing `bad`, `fail` or
 `blurry` fails (TODO(adapter)). Today S06 needs the documents of `required_documents` and S10 the credit application.
+
+## Value checks (S07)
+
+S07 has a run for each value, so the controller does not run it as a step; like the documents, it plans the check of each value (`wf_engine/values.py`). The S07 `call_adapter` action names the fields it checks (`params.fields`: `dea_number`, `license_state`, `license_type`). For each of those whose current value is `pending`, the controller queues one `value_sources.check_value` call with the field only (never the value). The answer is raised as `value_sources.value.checked` (status `passed` or `failed`, `data.field_key`), and `record_value_check` sets the status of the value. A changed value is a new version, `pending` again, so it is checked again.
+
+**Simulated** (TODO(adapter)): the check always passes, nothing is sent anywhere. Not built: a task for a person when a check fails, tying the answer to a version of the value, and a way for the customer to change a value after the start event (`portal.value.changed` records nothing yet). Which fields to check is open question B45.
+
+## Accounts, child sites and the customer
+
+A start event can carry the accounts of the onboarding, and name the customer's Salesforce Account:
+
+```json
+"tenant":   {"name": "Patel Ophthalmology", "salesforce_account_id": "001ACCT1"},
+"accounts": [
+  {"key": "parent", "name": "Patel Ophthalmology", "salesforce_id": "001PARENT"},
+  {"key": "site_1", "name": "North", "parent": "parent", "salesforce_id": "001NORTH"}
+]
+```
+
+- **`accounts`**: exactly one parent account (no `parent`) and its child sites (`parent` is the parent's key). The action
+  `create_account` writes a row for each, the parent first, and keeps a `salesforce_id` in `external_ref` against the account.
+  The same event again makes no second account. An event with no `accounts` makes none. A unique index allows one parent in
+  each onboarding.
+- **`tenant.salesforce_account_id`**: the tenant is the customer, found by this id (`runtime.tenant_id`, type
+  `salesforce_account`, one tenant for each id). A returning customer is the same tenant with another onboarding; a new one is
+  made and keeps the id. Without it, each onboarding has its own tenant, as before.
+- **A HIN for a child site**: an event with `account: "site_1"` and `identifiers: {"hin": ...}` records the HIN for that site.
+  A site does not have to have one: `OnboardingState.identifier_for(account_key, "hin")` gives its own HIN, else the
+  customer's. A site's HIN is not the customer's.
+- **Not built**: steps that run once for each account (S04, S15, S16 as account-scope runs), and the transformer that turns the
+  Salesforce intake submission into this event.

@@ -258,7 +258,7 @@ CREATE TABLE config.event_prerequisite_action (
   CONSTRAINT event_prerequisite_action_approved_by_fk FOREIGN KEY (approved_by) REFERENCES onboard."user" (uid),
   CONSTRAINT event_prerequisite_action_event_position_uk UNIQUE (event_definition_uid, position),
   CONSTRAINT event_prerequisite_action_position_ck CHECK (position >= 1),
-  CONSTRAINT event_prerequisite_action_action_type_ck CHECK (action_type IN ('create_tenant', 'create_onboarding', 'create_user', 'create_account', 'record_values', 'record_decision', 'record_document', 'add_external_ref', 'record_identifier')),
+  CONSTRAINT event_prerequisite_action_action_type_ck CHECK (action_type IN ('create_tenant', 'create_onboarding', 'create_user', 'create_account', 'record_values', 'record_decision', 'record_document', 'add_external_ref', 'record_identifier', 'record_value_check')),
   CONSTRAINT event_prerequisite_action_params_ck CHECK (jsonb_typeof(params) = 'object'),
   CONSTRAINT event_prerequisite_action_status_ck CHECK (status IN ('draft', 'in_review', 'approved', 'published', 'retired')),
   CONSTRAINT event_prerequisite_action_approved_by_ck CHECK (approved_by IS NULL OR approved_by <> created_by),
@@ -772,7 +772,7 @@ CREATE TABLE config.workflow_step_action (
   CONSTRAINT workflow_step_action_notification_template_uid_fk FOREIGN KEY (notification_template_uid) REFERENCES config.notification_template (uid),
   CONSTRAINT workflow_step_action_notification_audience_uid_fk FOREIGN KEY (notification_audience_uid) REFERENCES config.notification_audience (uid),
   CONSTRAINT workflow_step_action_fires_when_ck CHECK (fires_when IN ('on_start', 'on_done')),
-  CONSTRAINT workflow_step_action_action_type_ck CHECK (action_type IN ('create_task', 'call_adapter', 'send_notice', 'invite_user', 'flag_change')),
+  CONSTRAINT workflow_step_action_action_type_ck CHECK (action_type IN ('create_task', 'call_adapter', 'send_notice', 'invite_user', 'create_credit_application', 'send_credit_package', 'flag_change')),
   CONSTRAINT workflow_step_action_action_type_ck2 CHECK (action_type <> 'flag_change'),
   CONSTRAINT workflow_step_action_action_type_ck3 CHECK (action_type <> 'create_task' OR queue_uid IS NOT NULL),
   CONSTRAINT workflow_step_action_action_type_ck4 CHECK (action_type <> 'call_adapter' OR adapter_operation_uid IS NOT NULL),
@@ -1205,7 +1205,7 @@ CREATE TABLE runtime.outbox_action (
   CONSTRAINT outbox_action_notification_template_uid_fk FOREIGN KEY (notification_template_uid) REFERENCES config.notification_template (uid),
   CONSTRAINT outbox_action_notification_audience_uid_fk FOREIGN KEY (notification_audience_uid) REFERENCES config.notification_audience (uid),
   CONSTRAINT outbox_action_idempotency_key_uk UNIQUE (idempotency_key),
-  CONSTRAINT outbox_action_action_type_ck CHECK (action_type IN ('create_task', 'call_adapter', 'send_notice', 'invite_user', 'flag_change')),
+  CONSTRAINT outbox_action_action_type_ck CHECK (action_type IN ('create_task', 'call_adapter', 'send_notice', 'invite_user', 'create_credit_application', 'send_credit_package', 'flag_change')),
   CONSTRAINT outbox_action_status_ck CHECK (status IN ('pending', 'processing', 'sent', 'done', 'failed', 'dead_letter')),
   CONSTRAINT outbox_action_action_type_ck2 CHECK (action_type <> 'call_adapter' OR adapter_operation_uid IS NOT NULL),
   CONSTRAINT outbox_action_action_type_ck3 CHECK (action_type <> 'create_task' OR queue_uid IS NOT NULL),
@@ -1285,14 +1285,19 @@ CREATE TABLE runtime.tenant_id (
   source                         text NOT NULL,
   status                         text NOT NULL DEFAULT 'unverified',
   onboarding_case_uid            uuid,
+  onboarding_case_account_uid    uuid,
   CONSTRAINT tenant_id_pk PRIMARY KEY (uid),
   CONSTRAINT tenant_id_created_by_fk FOREIGN KEY (created_by) REFERENCES onboard."user" (uid),
   CONSTRAINT tenant_id_updated_by_fk FOREIGN KEY (updated_by) REFERENCES onboard."user" (uid),
   CONSTRAINT tenant_id_tenant_uid_fk FOREIGN KEY (tenant_uid) REFERENCES onboard.tenant (uid),
   -- the customer keeps its identifier when the onboarding that learned it is deleted: only the link is cleared
   CONSTRAINT tenant_id_case_tenant_fk FOREIGN KEY (onboarding_case_uid, tenant_uid) REFERENCES runtime.onboarding_case (uid, tenant_uid) ON DELETE SET NULL (onboarding_case_uid),
+  -- an identifier of one child site (a HIN each site may have). Without it the identifier is the customer's.
+  -- Deleting the account clears only the link, like the onboarding link above.
+  CONSTRAINT tenant_id_case_account_fk FOREIGN KEY (onboarding_case_uid, onboarding_case_account_uid) REFERENCES runtime.onboarding_case_account (onboarding_case_uid, uid) ON DELETE SET NULL (onboarding_case_account_uid),
+  CONSTRAINT tenant_id_account_case_ck CHECK (onboarding_case_account_uid IS NULL OR onboarding_case_uid IS NOT NULL),
   CONSTRAINT tenant_id_value_uk UNIQUE (tenant_uid, id_type, id_value),
-  CONSTRAINT tenant_id_id_type_ck CHECK (id_type IN ('hin', 'npi')),
+  CONSTRAINT tenant_id_id_type_ck CHECK (id_type IN ('hin', 'npi', 'salesforce_account')),
   CONSTRAINT tenant_id_id_value_ck CHECK (length(btrim(id_value)) > 0),
   CONSTRAINT tenant_id_source_ck CHECK (source ~ '^[a-z0-9_]+$'),
   CONSTRAINT tenant_id_status_ck CHECK (status IN ('unverified', 'verified')),
@@ -1643,6 +1648,17 @@ CREATE INDEX task_queue_open ON runtime.task (queue_uid, priority DESC, due_at) 
 """,
     r"""
 CREATE INDEX task_assigned ON runtime.task (assigned_to) WHERE assigned_to IS NOT NULL AND status IN ('open', 'in_progress')
+""",
+    r"""
+CREATE INDEX tenant_id_account ON runtime.tenant_id (onboarding_case_account_uid) WHERE onboarding_case_account_uid IS NOT NULL
+""",
+    r"""
+-- one Salesforce Account is one customer: no two tenants share its id
+CREATE UNIQUE INDEX tenant_id_salesforce_account_uk ON runtime.tenant_id (id_value) WHERE id_type = 'salesforce_account'
+""",
+    r"""
+-- an onboarding has one parent account (Salesforce enforces it with a trigger); the others are its child sites
+CREATE UNIQUE INDEX onboarding_case_account_one_parent_uk ON runtime.onboarding_case_account (onboarding_case_uid) WHERE parent_account_uid IS NULL
 """,
     r"""
 CREATE INDEX sla_clock_event_tenant ON runtime.sla_clock_event (tenant_uid)

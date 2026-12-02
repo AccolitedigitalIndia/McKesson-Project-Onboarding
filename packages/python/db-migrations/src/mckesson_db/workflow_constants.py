@@ -48,6 +48,7 @@ class EventActionType(StrEnum):
     RECORD_DOCUMENT = "record_document"
     ADD_EXTERNAL_REF = "add_external_ref"
     RECORD_IDENTIFIER = "record_identifier"
+    RECORD_VALUE_CHECK = "record_value_check"
 
 
 class TenantIdType(StrEnum):
@@ -55,6 +56,7 @@ class TenantIdType(StrEnum):
 
     HIN = "hin"  # Health Industry Number, issued by HIBCC
     NPI = "npi"  # National Provider Identifier of the organization, issued by NPPES
+    SALESFORCE_ACCOUNT = "salesforce_account"  # the id of the customer's (parent) Account in Salesforce
 
 
 class TenantIdStatus(StrEnum):
@@ -151,6 +153,8 @@ class ActionType(StrEnum):
     CALL_ADAPTER = "call_adapter"
     SEND_NOTICE = "send_notice"
     INVITE_USER = "invite_user"
+    CREATE_CREDIT_APPLICATION = "create_credit_application"
+    SEND_CREDIT_PACKAGE = "send_credit_package"
     FLAG_CHANGE = "flag_change"
 
 

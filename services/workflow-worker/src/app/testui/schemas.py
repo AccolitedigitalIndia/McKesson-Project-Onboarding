@@ -75,6 +75,16 @@ class IdentifierOut(BaseModel):
     id_value: str
     source: str
     status: str
+    applies_to: str = "the customer"  # or the account key of a child site
+
+
+class AccountOut(BaseModel):
+    """An account of the onboarding: the parent (the customer) or one of its child sites."""
+
+    account_key: str
+    name: str
+    parent_key: str | None
+    salesforce_id: str | None
 
 
 class ValueOut(BaseModel):
@@ -146,6 +156,7 @@ class WorkflowDetail(BaseModel):
     facts: dict[str, bool]
     values: list[ValueOut]
     identifiers: list[IdentifierOut]
+    accounts: list[AccountOut] = Field(default_factory=list)
     decisions: list[DecisionOut]
     events_seen: list[str]
     expected_events: list[ExpectedEvent]

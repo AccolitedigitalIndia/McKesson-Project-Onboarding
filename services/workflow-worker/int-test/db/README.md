@@ -189,7 +189,9 @@ actions of each step). All in version 1, the draft.
 - **Prerequisite actions** (`config.event_prerequisite_action`): E01 has `create_tenant`, `create_onboarding`,
   `record_values` (from `sales`), `add_external_ref` and `create_user`; `record_decision` for contact approval,
   launch, credit, master-data unblock, Customer Center activation, tech setup and test order; `record_values`
-  (limited to `fields`) for E04 pricing and E11 lookup results. All approved by the dev approver. They are **data, not code**: edit a row and the next
+  (limited to `fields`) for E04 pricing and E11 lookup results; `record_value_check` for
+  `value_sources.value.checked` (the S07 check of a value; its action names `dea_number`, `license_state`
+  and `license_type`). All approved by the dev approver. They are **data, not code**: edit a row and the next
   event follows it, with no deployment. The kinds of action are a closed list in the worker (see its README).
 - **Calendar and parameters** are fixed test values; the real hours, holidays and gaps are McKesson's to confirm.
 - **Exception types** are the ones the walkthrough raises (lookup mismatch, failed checks, declined form, bounced

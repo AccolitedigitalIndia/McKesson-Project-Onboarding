@@ -44,6 +44,7 @@ _SYSTEMS = {
     "hibcc": "HIBCC",
     "npi": "NPI registry",
     "document_ai": "Document AI",
+    "value_sources": "Value check",
 }
 _OUTCOMES = {
     "found": "found",

@@ -60,8 +60,19 @@ class SenderFactory:
 def default_factory() -> SenderFactory:
     """The factory with every sender that is written."""
     from app.executor.senders.adapter import CallAdapterSender
+    from app.executor.senders.credit_application import CreateCreditApplicationSender
+    from app.executor.senders.credit_package import SendCreditPackageSender
     from app.executor.senders.invite import InviteUserSender
     from app.executor.senders.notice import SendNoticeSender
     from app.executor.senders.task import CreateTaskSender
 
-    return SenderFactory([CreateTaskSender, CallAdapterSender, InviteUserSender, SendNoticeSender])
+    return SenderFactory(
+        [
+            CreateTaskSender,
+            CallAdapterSender,
+            InviteUserSender,
+            SendNoticeSender,
+            CreateCreditApplicationSender,
+            SendCreditPackageSender,
+        ]
+    )

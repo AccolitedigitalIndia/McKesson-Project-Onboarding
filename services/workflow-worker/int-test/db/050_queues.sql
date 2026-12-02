@@ -9,6 +9,7 @@ FROM (VALUES
   ('master_data', 'Master data', ARRAY['master_data']),
   ('onboarding_specialist', 'Onboarding specialists', ARRAY['onboarding_specialist']),
   ('credit', 'Credit', ARRAY['credit']),
+  ('getpaid', 'GetPaid', ARRAY['credit']),
   ('gpo_enrollment_team', 'GPO enrollment team', ARRAY['gpo_enrollment_team']),
   ('gpo_team', 'GPO team', ARRAY['gpo_team']),
   ('customer_center_team', 'Customer Center team', ARRAY['customer_center_team']),

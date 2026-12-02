@@ -181,6 +181,8 @@ async def _record_failure(
 
 _ACTION_NAMES = {
     "invite_user": "User invitation",
+    "create_credit_application": "Credit application",
+    "send_credit_package": "Credit package",
     "create_task": "Task",
     "call_adapter": "Outside call",
     "send_notice": "Notice",

@@ -24,7 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession, create_async_e
 from app.config import Settings
 from app.db import get_session
 from app.main import create_app
-from app.runtime.actions import ActionExecutor, ActionFactory, Context, default_factory
+from app.runtime.actions import ActionExecutor, ActionFactory, Context
 from app.tenant_code import tenant_code_for
 from tests.sql_files import SCRIPTS_DIR, scripts, statements
 
@@ -375,7 +375,7 @@ async def test_an_event_for_an_onboarding_not_known_yet_is_stored_for_the_consum
 ) -> None:
     unknown_case = str(uuid.uuid4())
     for subject in ({"opportunity_id": "006-0000"}, {"onboarding_id": unknown_case}):
-        response = await post(client, event("salesforce.account.number_returned", subject))
+        response = await post(client, event("salesforce.account.setup_rejected", subject))
         assert response.status_code == 202 and response.json()["onboarding_case_uid"] is None
         status = await one(
             db,
@@ -388,7 +388,7 @@ async def test_an_event_for_an_onboarding_not_known_yet_is_stored_for_the_consum
 async def test_a_status_must_be_one_the_event_type_allows(client: httpx.AsyncClient) -> None:
     case = await started(client, "006-4417")
     subject = {"onboarding_id": case}
-    credit = "command_center.credit.decided"
+    credit = "salesforce.credit.decided"
     for bad in (None, "maybe"):
         extra = {} if bad is None else {"status": bad}
         response = await post(client, event(credit, subject, **extra))
@@ -637,12 +637,41 @@ async def test_the_actions_of_one_event_run_in_their_position_order(
     assert response.json()["error"]["code"] == "onboarding_not_found"
 
 
+def factory_without_create_account() -> ActionFactory:
+    """Every kind of action is written now, so tests that need one that is not build an app
+    without create_account."""
+    from app.runtime.actions import (
+        AddExternalRef,
+        CreateOnboarding,
+        CreateTenant,
+        CreateUser,
+        RecordDecision,
+        RecordDocument,
+        RecordIdentifier,
+        RecordValues,
+    )
+
+    return ActionFactory(
+        [
+            CreateTenant,
+            CreateOnboarding,
+            CreateUser,
+            RecordValues,
+            RecordDecision,
+            RecordIdentifier,
+            RecordDocument,
+            AddExternalRef,
+        ]
+    )
+
+
 async def test_an_action_that_is_configured_but_not_written_is_refused_not_skipped(
     client: httpx.AsyncClient, db: AsyncConnection
 ) -> None:
     await add_action(db, "portal.value.changed", 1, "create_account")
     case = await started(client, "006-5006")
-    response = await post(client, event("portal.value.changed", {"onboarding_id": case}))
+    async with build_client(db, factory_without_create_account()) as bare:
+        response = await post(bare, event("portal.value.changed", {"onboarding_id": case}))
     assert response.status_code == 500
     assert response.json()["error"]["code"] == "action_not_implemented"
 
@@ -671,7 +700,7 @@ async def test_add_external_ref_takes_the_system_from_its_parameters(
 ) -> None:
     case = await started(client, "006-5008")
     await add_action(
-        db, "salesforce.account.number_returned", 1, "add_external_ref", '{"system": "sap"}'
+        db, "salesforce.account.number_returned", 2, "add_external_ref", '{"system": "sap"}'
     )
     await post(client, event("salesforce.account.number_returned", {"opportunity_id": "006-5008"}))
     refs = (
@@ -901,8 +930,9 @@ async def test_a_decision_for_an_onboarding_that_does_not_exist_is_refused(
 
 # ------------------------------------------------- a new kind of action: a class, one registration
 async def test_a_new_kind_of_action_is_a_class_and_one_registration(db: AsyncConnection) -> None:
-    """create_account has no class, so a configured row for it is refused. Register one in the
-    factory the app is built with, and the same row runs: nothing else is touched."""
+    """A kind of action with no class is refused. Register one in the factory the app is built with
+    (here a stand-in for create_account, which the app has not been given), and the same row runs:
+    nothing else is touched."""
 
     class StubParams(BaseModel):
         model_config = ConfigDict(extra="forbid")
@@ -918,10 +948,14 @@ async def test_a_new_kind_of_action_is_a_class_and_one_registration(db: AsyncCon
             case = ctx.require_onboarding()
             await ctx.repo.add_external_ref(case, "stub", f"{self.params.label}-{case.uid}")
 
-    factory = default_factory()
+    factory = factory_without_create_account()
     factory.register(Stub)
-    async with build_client(db) as plain, build_client(db, action_factory=factory) as custom:
-        case = await started(plain, "006-8001")
+    async with (
+        build_client(db) as full,
+        build_client(db, factory_without_create_account()) as plain,
+        build_client(db, action_factory=factory) as custom,
+    ):
+        case = await started(full, "006-8001")  # the start event itself needs create_account
         await add_action(db, "portal.value.changed", 1, "create_account", '{"label": "site"}')
         body = event("portal.value.changed", {"onboarding_id": case})
         refused = await post(plain, body)

@@ -60,17 +60,27 @@ def default_adapters(mode: str) -> AdapterFactory:
     """The adapters for a mode. ``off``: none, so every ``call_adapter`` row waits. ``simulated``:
     the lookups, answered by a simulation (for development: no real system is called)."""
     # TODO(adapter): a ``live`` mode with the real clients (LexisNexis, HIBCC, NPI), and the other
-    # operations the snapshot names that have no class at all: salesforce.request_account_number,
-    # okta.create_user_and_invite, value_sources.check_value,
-    # docusign.send_prefilled_form and docusign.send_declarations. Their rows wait, ``pending``.
+    # operation the snapshot names that has no class at all: okta.create_user_and_invite. Its rows
+    # wait, ``pending``. (The Salesforce account number request, the DocuSign sends and the value
+    # check are simulated.)
     factory = AdapterFactory()
     if mode == "simulated":
         from app.adapters.documents import DocumentCheck, SimulatedDocumentClient
         from app.adapters.lookups import HibccLookup, HibccRequestHin, LexisNexisLookup, NpiLookup
+        from app.adapters.requests import (
+            RequestAccountNumber,
+            SendDeclarations,
+            SendPrefilledForm,
+            SimulatedRequestClient,
+        )
         from app.adapters.simulated import SimulatedLookupClient
+        from app.adapters.values import CheckValue, SimulatedValueClient
 
         client = SimulatedLookupClient()
         for operation in (LexisNexisLookup, HibccLookup, HibccRequestHin, NpiLookup):
             factory.register(operation, client)
         factory.register(DocumentCheck, SimulatedDocumentClient())
+        factory.register(CheckValue, SimulatedValueClient())
+        for request in (RequestAccountNumber, SendPrefilledForm, SendDeclarations):
+            factory.register(request, SimulatedRequestClient())
     return factory

@@ -45,7 +45,7 @@ INSERT INTO config.expiry_rule (created_by, updated_by, dependency_uid, counts_f
 SELECT 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', dep.uid, dt.uid, '30 days'::interval, 'resign'
 FROM v
 JOIN config.workflow_step s ON s.workflow_version_uid = v.uid AND s.step_key = 'manufacturer_declarations'
-JOIN config.dependency dep ON dep.workflow_step_uid = s.uid AND dep.label = 'Declaration form signed and recent'
+JOIN config.dependency dep ON dep.workflow_step_uid = s.uid AND dep.label = 'The declaration information is validated'
 JOIN config.document_type dt ON dt.type_key = 'declaration_form'
 ON CONFLICT (dependency_uid) DO UPDATE SET
   counts_from_document_type_uid = EXCLUDED.counts_from_document_type_uid,

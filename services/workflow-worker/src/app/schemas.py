@@ -88,6 +88,9 @@ class TenantIn(BaseModel):
 
     name: str = Field(min_length=1, max_length=200)
     code: str | None = None
+    # The customer's (parent) Account in Salesforce. The tenant is found by it, so a returning
+    # customer is one tenant with several onboardings; a new one is made and keeps this id.
+    salesforce_account_id: str | None = Field(default=None, min_length=1, max_length=100)
 
 
 class Contact(BaseModel):
@@ -98,6 +101,19 @@ class Contact(BaseModel):
     email: str = Field(pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$", max_length=254)
     first_name: str | None = Field(default=None, min_length=1, max_length=100)
     last_name: str | None = Field(default=None, min_length=1, max_length=100)
+    # The Salesforce Contact the person is, so the user can be tied back to it.
+    salesforce_contact_id: str | None = Field(default=None, min_length=1, max_length=200)
+
+
+class AccountIn(BaseModel):
+    """An account of the onboarding: the parent (``parent`` left out), or a child site under it."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    key: str = Field(pattern=KEY, max_length=60)
+    name: str = Field(min_length=1, max_length=200)
+    parent: str | None = Field(default=None, pattern=KEY, max_length=60)  # the parent's key
+    salesforce_id: str | None = Field(default=None, min_length=1, max_length=100)
 
 
 class EventIn(BaseModel):
@@ -120,6 +136,12 @@ class EventIn(BaseModel):
     # The numbers the customer is known by (a HIN), type -> value. The type is a TenantIdType.
     # An event type records them only if it has a ``record_identifier`` action.
     identifiers: dict[str, str] = Field(default_factory=dict)
+    # The child site (its account key) the identifiers are for. Left out: they are the customer's.
+    # A child site does not have to have a HIN: without one it uses the customer's.
+    account: str | None = Field(default=None, pattern=KEY, max_length=60)
+    # The accounts of the onboarding: one parent account and its child sites. A start event writes
+    # them with ``create_account``. Left out: none are made.
+    accounts: list[AccountIn] = Field(default_factory=list, max_length=200)
     # Anything else the source sent. Stored as it is, never read by the listener.
     data: dict[str, Any] = Field(default_factory=dict)
 
@@ -136,6 +158,16 @@ class EventIn(BaseModel):
             raise ValueError(f"identifiers must be of a known type: {', '.join(unknown)}")
         if any(not v.strip() or len(v) > 100 for v in self.identifiers.values()):
             raise ValueError("an identifier is between 1 and 100 characters")
+        if self.accounts:
+            keys = [a.key for a in self.accounts]
+            if len(set(keys)) != len(keys):
+                raise ValueError("account keys must be different")
+            parents = [a for a in self.accounts if a.parent is None]
+            if len(parents) != 1:
+                raise ValueError("the accounts have exactly one parent account (no parent key)")
+            for a in self.accounts:
+                if a.parent is not None and a.parent != parents[0].key:
+                    raise ValueError("a child site's parent is the parent account")
         return self
 
 

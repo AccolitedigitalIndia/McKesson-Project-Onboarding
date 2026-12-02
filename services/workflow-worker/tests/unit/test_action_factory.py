@@ -20,6 +20,7 @@ from app.runtime.actions import (
     ActionFactory,
     AddExternalRef,
     Context,
+    CreateAccount,
     CreateOnboarding,
     CreateTenant,
     CreateUser,
@@ -27,6 +28,7 @@ from app.runtime.actions import (
     RecordDecision,
     RecordDocument,
     RecordIdentifier,
+    RecordValueCheck,
     RecordValues,
     default_factory,
 )
@@ -41,6 +43,8 @@ WRITTEN = {
     EventActionType.RECORD_DECISION,
     EventActionType.RECORD_IDENTIFIER,
     EventActionType.RECORD_DOCUMENT,
+    EventActionType.RECORD_VALUE_CHECK,
+    EventActionType.CREATE_ACCOUNT,
     EventActionType.ADD_EXTERNAL_REF,
 }
 PLANNED = set(EventActionType) - WRITTEN
@@ -53,7 +57,7 @@ def create(factory: ActionFactory, kind: str, params: dict[str, Any]) -> ActionE
 # ---------------------------------------------------------------- the default factory
 def test_the_default_factory_has_every_action_that_is_written_and_no_other() -> None:
     assert default_factory().types == WRITTEN
-    assert PLANNED == {EventActionType.CREATE_ACCOUNT}
+    assert PLANNED == set(), "every kind of action is written"
 
 
 def test_each_class_is_registered_under_the_type_it_declares() -> None:
@@ -65,6 +69,8 @@ def test_each_class_is_registered_under_the_type_it_declares() -> None:
         EventActionType.RECORD_DECISION: RecordDecision,
         EventActionType.RECORD_IDENTIFIER: RecordIdentifier,
         EventActionType.RECORD_DOCUMENT: RecordDocument,
+        EventActionType.RECORD_VALUE_CHECK: RecordValueCheck,
+        EventActionType.CREATE_ACCOUNT: CreateAccount,
         EventActionType.ADD_EXTERNAL_REF: AddExternalRef,
     }
     factory = default_factory()
@@ -82,6 +88,8 @@ _VALID: dict[EventActionType, dict[str, Any]] = {
     EventActionType.RECORD_DECISION: {"kind": "contact_approval", "outcome_from": "status"},
     EventActionType.RECORD_IDENTIFIER: {"types": ["hin"]},
     EventActionType.RECORD_DOCUMENT: {"mode": "uploaded"},
+    EventActionType.RECORD_VALUE_CHECK: {},
+    EventActionType.CREATE_ACCOUNT: {},
     EventActionType.ADD_EXTERNAL_REF: {"system": "docusign"},
 }
 
@@ -99,10 +107,10 @@ def test_the_action_gets_its_parameters_checked_and_typed() -> None:
 
 
 # ---------------------------------------------------------------- what the factory refuses
-@pytest.mark.parametrize("kind", sorted(k.value for k in PLANNED))
-def test_a_row_for_an_action_that_is_not_written_is_refused_not_skipped(kind: str) -> None:
+@pytest.mark.parametrize("kind", sorted(k.value for k in EventActionType))
+def test_a_row_for_an_action_that_is_not_registered_is_refused_not_skipped(kind: str) -> None:
     with pytest.raises(ApiError) as caught:
-        create(default_factory(), kind, {})
+        create(ActionFactory(), kind, {})
     assert (caught.value.status_code, caught.value.code) == (500, "action_not_implemented")
 
 
@@ -158,9 +166,25 @@ def make_stub(ran: list[str]) -> type[ActionExecutor]:
     return Stub
 
 
+def without_create_account() -> ActionFactory:
+    """The default factory minus one kind, to stand for a kind that is not written yet."""
+    return ActionFactory(
+        [
+            CreateTenant,
+            CreateOnboarding,
+            CreateUser,
+            RecordValues,
+            RecordDecision,
+            RecordIdentifier,
+            RecordDocument,
+            AddExternalRef,
+        ]
+    )
+
+
 def test_a_new_action_is_a_class_and_one_registration() -> None:
     ran: list[str] = []
-    factory = default_factory()
+    factory = without_create_account()
     assert EventActionType.CREATE_ACCOUNT not in factory.types
     stub = factory.register(make_stub(ran))  # works as a decorator too: it returns the class
     assert stub.action_type in factory.types
@@ -171,7 +195,7 @@ def test_a_new_action_is_a_class_and_one_registration() -> None:
 
 
 def test_one_factory_does_not_leak_into_another() -> None:
-    first, second = default_factory(), default_factory()
+    first, second = without_create_account(), without_create_account()
     first.register(make_stub([]))
     assert EventActionType.CREATE_ACCOUNT in first.types
     assert EventActionType.CREATE_ACCOUNT not in second.types

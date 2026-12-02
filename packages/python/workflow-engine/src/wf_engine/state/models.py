@@ -49,9 +49,26 @@ class OnboardingState:
     attributes: Mapping[str, Any] = field(default_factory=dict)
     # The numbers the customer (the tenant) is known by, by type: ``{"hin": ("HIN0001",)}``.
     identifiers: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
+    # The verified numbers of one child site (a HIN each site may have), by the account key, then
+    # by type. The ones above are the customer's own. See ``identifier_for``.
+    account_identifiers: Mapping[str, Mapping[str, tuple[str, ...]]] = field(default_factory=dict)
     # The ones not verified yet. They do not count for a condition (``identifier_present``), but an
     # action may send one (``{"identifier": "npi"}``): it is what we know, and asking the registry
     # is how it gets verified.
     unverified_identifiers: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
     # The saved step instances by step code: what the controller has already started or finished.
     step_instances: Mapping[str, StepInstance] = field(default_factory=dict)
+
+    def identifier_for(self, account_key: str, id_type: str) -> tuple[str, str] | None:
+        """The number to use for a child site: its own verified one, else the customer's.
+
+        Returns ``(value, "account")`` or ``(value, "customer")``, or None if neither has one. A
+        child site does not have to have a HIN of its own.
+        """
+        own = self.account_identifiers.get(account_key, {}).get(id_type)
+        if own:
+            return own[0], "account"
+        customer = self.identifiers.get(id_type)
+        if customer:
+            return customer[0], "customer"
+        return None

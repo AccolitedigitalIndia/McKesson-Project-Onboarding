@@ -191,7 +191,12 @@
         <label>Tenant name <input id="stTenant" size="24" value="Patel Ophthalmology"></label>
         <label>Tenant code <input id="stTenantCode" size="26" placeholder="made from the opportunity id" title="Filled in as you type the opportunity id. Change it to use your own."></label>
         <label>Contact email <input id="stEmail" size="28" value="dr.patel@example.invalid"></label>
+        <label>Salesforce Contact id (optional) <input id="stContactSf" size="20"></label>
         <label>Organization NPI (optional) <input id="stNpi" size="14" value="1234567893" maxlength="20"></label>
+        <label>Salesforce Account id (optional) <input id="stSf" size="18" placeholder="001..." title="The customer's Account in Salesforce. The same id again is the same customer (tenant), with another onboarding."></label>
+      </div>
+      <div class="row" style="margin-top:8px">
+        <label style="flex:1">Child sites (optional, one name for each line). The tenant name is the parent account; each line is a child site of it.<br><textarea id="stSites" style="width:100%;height:46px;font:12px monospace" placeholder="Patel Ophthalmology - North&#10;Patel Ophthalmology - South"></textarea></label>
       </div>
       <div class="row" style="margin-top:8px">
         <label style="flex:1">Values (JSON): only the <code>values</code> part. <i>Show full payload...</i> opens the whole event.<br><textarea id="stValues" style="width:100%;height:70px;font:12px monospace"></textarea></label>
@@ -337,6 +342,7 @@ async function tasksCard(d) {
     const out = el("div", { class: "result", hidden: true });
     // identifiers the completion event records (the HIN HIBCC issued): typed in by the person
     const asked = (k.asks_identifiers || []).map((t) => [t, el("input", { type: "text", placeholder: t.toUpperCase() + " number", style: "width:180px" })]);
+    const askedValues = (k.asks_values || []).map((f) => [f, el("input", { type: "text", placeholder: f.replace(/_/g, " "), style: "width:180px" })]);
     const isUpload = k.queue === "customer_documents" && k.context["Document type"];
     const fileName = el("input", { type: "text", placeholder: "file name, e.g. w9.pdf", style: "width:180px" });
     const upload = el("button", { class: "go", on: { click: async () => {
@@ -351,9 +357,11 @@ async function tasksCard(d) {
     const btn = el("button", { class: "go", on: { click: async () => {
       const ids = {};
       for (const [t, box] of asked) { if (!box.value.trim()) { out.hidden = false; out.textContent = "Enter the " + t.toUpperCase() + " first."; return; } ids[t] = box.value.trim(); }
+      const vals = {};
+      for (const [f, box] of askedValues) { if (!box.value.trim()) { out.hidden = false; out.textContent = "Enter the " + f.replace(/_/g, " ") + " first."; return; } vals[f] = box.value.trim(); }
       btn.disabled = true; out.hidden = false;
       try {
-        const r = await call("/tasks/" + k.task_id + "/approve", { method: "POST", body: JSON.stringify({ actor: "test-ui", identifiers: ids }) });
+        const r = await call("/tasks/" + k.task_id + "/approve", { method: "POST", body: JSON.stringify({ actor: "test-ui", identifiers: ids, values: vals }) });
         out.textContent = "Approved." + (r.body.event ? " Event " + k.completion_event_type + " " + r.body.event.status : "");
         setTimeout(loadDetail, 600);
       } catch (e) { out.textContent = "HTTP " + e.status + " " + e.message; btn.disabled = false; }
@@ -362,7 +370,7 @@ async function tasksCard(d) {
       el("div", {}, el("b", {}, k.title), el("span", { class: "tag" }, "queue: " + k.queue), k.step ? el("span", { class: "tag" }, k.step) : "",
         el("div", { class: "mute" }, Object.entries(k.context).map(([a, b]) => a + ": " + (typeof b === "object" ? JSON.stringify(b) : b)).join(" | ")),
         el("div", { class: "mute" }, isUpload ? "Uploading completes this task" : k.completion_event_type ? "Approving raises " + k.completion_event_type : "Approving raises no event")),
-      isUpload ? el("div", {}, fileName, upload, out) : el("div", {}, ...asked.map(([, box]) => box), btn, out)));
+      isUpload ? el("div", {}, fileName, upload, out) : el("div", {}, ...asked.map(([, box]) => box), ...askedValues.map(([, box]) => box), btn, out)));
   }
   return card;
 }
@@ -421,7 +429,9 @@ function stateCard(d) {
     el("div", {}, el("b", {}, "Values (personal data is hidden)")),
     d.values.length ? table(["Field", "Value", "Version", "Source", "Status"], d.values.map((x) => [x.label, typeof x.value === "object" ? JSON.stringify(x.value) : x.value, x.version_no, x.source, x.validation_status])) : el("div", { class: "mute" }, "none"),
     el("div", {}, el("b", {}, "Identifiers of the customer")),
-    d.identifiers.length ? table(["Type", "Value", "Source", "Status"], d.identifiers.map((x) => [x.id_type, x.id_value, x.source, x.status])) : el("div", { class: "mute" }, "none"),
+    d.identifiers.length ? table(["Type", "Value", "Applies to", "Source", "Status"], d.identifiers.map((x) => [x.id_type, x.id_value, x.applies_to, x.source, x.status])) : el("div", { class: "mute" }, "none"),
+    el("div", {}, el("b", {}, "Accounts (the customer and its child sites)")),
+    d.accounts.length ? table(["Key", "Name", "Child of", "Salesforce id"], d.accounts.map((x) => [x.account_key, x.name, x.parent_key || "(the customer)", x.salesforce_id || ""])) : el("div", { class: "mute" }, "none"),
     el("div", {}, el("b", {}, "Events seen")), tags(d.events_seen));
 }
 // ---- the payload editor: the whole event, exactly as it is sent to POST /events
@@ -526,6 +536,12 @@ async function loadStartOptions() {
   }
 }
 $("stEmail").addEventListener("change", () => { $("stValues").value = defaultValues(); });
+function startAccounts() {
+  const sites = $("stSites").value.split("\n").map((x) => x.trim()).filter(Boolean);
+  if (!sites.length) return [];
+  return [{ key: "parent", name: $("stTenant").value.trim() },
+    ...sites.map((name, i) => ({ key: "site_" + (i + 1), name, parent: "parent" }))];
+}
 function buildStartEnvelope() {
   let vals;
   try { vals = JSON.parse($("stValues").value || "{}"); } catch { throw new Error("The values are not valid JSON."); }
@@ -533,7 +549,8 @@ function buildStartEnvelope() {
   const code = $("stTenantCode").value.trim();
   return { event_type: startEvent, dedupe_key: "test-ui:" + crypto.randomUUID(),
     subject: { opportunity_id: $("stOpp").value.trim() }, customer_type: $("stType").value,
-    tenant: { name: $("stTenant").value.trim(), ...(code ? { code } : {}) }, contact: { email: $("stEmail").value.trim() }, values: vals,
+    tenant: { name: $("stTenant").value.trim(), ...(code ? { code } : {}), ...($("stSf").value.trim() ? { salesforce_account_id: $("stSf").value.trim() } : {}) },
+    contact: { email: $("stEmail").value.trim(), ...($("stContactSf").value.trim() ? { salesforce_contact_id: $("stContactSf").value.trim() } : {}) }, values: vals, accounts: startAccounts(),
     identifiers: $("stNpi").value.trim() ? { npi: $("stNpi").value.trim() } : {} };  // optional: kept unverified
 }
 async function afterStart(r) {

@@ -421,16 +421,72 @@ class IntakeRepository:
         )
         return CaseRef(created, tenant_uid), True
 
-    async def add_external_ref(self, case: CaseRef, system: str, external_id: str) -> None:
-        """Record an id of another system against the onboarding, so later events can find it."""
+    async def add_external_ref(
+        self,
+        case: CaseRef,
+        system: str,
+        external_id: str,
+        account_uid: uuid.UUID | None = None,
+    ) -> None:
+        """Record an id of another system against the onboarding (or one of its accounts), so
+        later events can find it."""
         await self.session.execute(
             text(
                 "INSERT INTO runtime.external_ref (created_by, updated_by, tenant_uid, "
-                "onboarding_case_uid, system, external_id) VALUES (:sys, :sys, :t, :c, :s, :e) "
+                "onboarding_case_uid, onboarding_case_account_uid, system, external_id) "
+                "VALUES (:sys, :sys, :t, :c, :a, :s, :e) "
                 "ON CONFLICT (system, external_id) DO NOTHING"
             ),
-            {"sys": SYSTEM, "t": case.tenant_uid, "c": case.uid, "s": system, "e": external_id},
+            {
+                "sys": SYSTEM,
+                "t": case.tenant_uid,
+                "c": case.uid,
+                "a": account_uid,
+                "s": system,
+                "e": external_id,
+            },
         )
+
+    async def create_account(
+        self,
+        case: CaseRef,
+        key: str,
+        name: str,
+        parent_uid: uuid.UUID | None,
+    ) -> tuple[uuid.UUID, bool]:
+        """An account of the onboarding, and whether this call created it. The same key again
+        finds the account it made."""
+        created = (
+            await self.session.execute(
+                text(
+                    "INSERT INTO runtime.onboarding_case_account (created_by, updated_by, "
+                    "tenant_uid, "
+                    "onboarding_case_uid, account_key, name, parent_account_uid) "
+                    "VALUES (:sys, :sys, :t, :c, :k, :n, :p) "
+                    "ON CONFLICT (onboarding_case_uid, account_key) DO NOTHING RETURNING uid"
+                ),
+                {
+                    "sys": SYSTEM,
+                    "t": case.tenant_uid,
+                    "c": case.uid,
+                    "k": key,
+                    "n": name,
+                    "p": parent_uid,
+                },
+            )
+        ).scalar_one_or_none()
+        if created is not None:
+            return created, True
+        existing = (
+            await self.session.execute(
+                text(
+                    "SELECT uid FROM runtime.onboarding_case_account "
+                    "WHERE onboarding_case_uid = :c AND account_key = :k"
+                ),
+                {"c": case.uid, "k": key},
+            )
+        ).scalar_one()
+        return existing, False
 
     async def record_value(
         self,
@@ -487,6 +543,25 @@ class IntakeRepository:
             },
         )
         return True
+
+    async def set_value_check(self, case: CaseRef, field_key: str, status: str) -> bool:
+        """Set the validation status of the current value of a data field of the onboarding.
+
+        False if the onboarding has no value for that field.
+        """
+        found = (
+            await self.session.execute(
+                text(
+                    "UPDATE runtime.onboarding_case_value v SET validation_status = :s, "
+                    "updated_by = :sys FROM config.data_field f "
+                    "WHERE f.uid = v.data_field_uid AND f.field_key = :k "
+                    "AND v.onboarding_case_uid = :c AND v.onboarding_case_account_uid IS NULL "
+                    "AND v.is_current RETURNING v.uid"
+                ),
+                {"s": status, "k": field_key, "c": case.uid, "sys": SYSTEM},
+            )
+        ).first()
+        return found is not None
 
     async def record_decision(
         self, case: CaseRef, kind: str, outcome: str, decided_by: str

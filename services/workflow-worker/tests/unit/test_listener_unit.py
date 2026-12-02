@@ -247,6 +247,8 @@ def test_the_input_format_is_published_in_the_openapi_document(client: TestClien
         "actor",
         "values",
         "identifiers",
+        "account",
+        "accounts",
         "data",
     }
     assert set(schemas["EventIn"]["required"]) == {"event_type", "dedupe_key", "subject"}

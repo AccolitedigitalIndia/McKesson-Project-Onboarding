@@ -72,5 +72,7 @@ def test_the_default_factory_has_the_senders_that_are_written() -> None:
             ActionType.CALL_ADAPTER,
             ActionType.INVITE_USER,
             ActionType.SEND_NOTICE,
+            ActionType.CREATE_CREDIT_APPLICATION,
+            ActionType.SEND_CREDIT_PACKAGE,
         }
     )

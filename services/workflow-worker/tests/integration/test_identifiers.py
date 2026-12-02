@@ -409,3 +409,80 @@ async def test_the_registry_confirming_the_npi_makes_it_verified(
     assert [(r[0], r[1], r[5]) for r in await tenant_ids(db, case)] == [
         ("npi", "1234567893", "verified")
     ], "the same row, now verified"
+
+
+# --------------------------------------------------------------------------- a HIN for a child site
+async def add_account(
+    db: AsyncConnection,  # noqa: F811
+    case: str,
+    key: str,
+    parent: str | None = None,
+) -> None:
+    parent_sql = (
+        f"(SELECT uid FROM runtime.onboarding_case_account WHERE onboarding_case_uid = '{case}' "
+        f"AND account_key = '{parent}')"
+        if parent
+        else "NULL"
+    )
+    await db.exec_driver_sql(
+        "INSERT INTO runtime.onboarding_case_account (created_by, updated_by, tenant_uid, "
+        "onboarding_case_uid, account_key, name, parent_account_uid) "
+        f"SELECT '{SYSTEM_UID}', '{SYSTEM_UID}', c.tenant_uid, c.uid, '{key}', '{key}', "
+        f"{parent_sql} FROM runtime.onboarding_case c WHERE c.uid = '{case}'"
+    )
+
+
+SYSTEM_UID = "ffffffff-ffff-ffff-ffff-ffffffffffff"
+
+
+async def loaded_state(db: AsyncConnection, case: str) -> Any:  # noqa: F811
+    async with AsyncSession(bind=db, join_transaction_mode="create_savepoint") as session:
+        return (await ViewRepository(session).state(uuid.UUID(case))).state
+
+
+async def test_a_child_site_may_have_a_hin_of_its_own(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+) -> None:
+    case = await started(client, "006-hin-30")
+    await add_account(db, case, "site_1")
+    response = await post(client, issued(case, "HIN-SITE-1", account="site_1"))
+    assert response.status_code == 202, response.text
+    found = await rows(
+        db,
+        "SELECT i.id_value, a.account_key FROM runtime.tenant_id i "
+        "JOIN runtime.onboarding_case_account a ON a.uid = i.onboarding_case_account_uid "
+        f"WHERE i.onboarding_case_uid = '{case}'",
+    )
+    assert found == [("HIN-SITE-1", "site_1")]
+
+
+async def test_a_site_that_does_not_exist_is_refused_and_nothing_is_recorded(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+) -> None:
+    case = await started(client, "006-hin-31")
+    response = await post(client, issued(case, "HIN-NOBODY", account="site_9"))
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "account_not_found"
+    assert await tenant_ids(db, case) == []
+
+
+async def test_a_site_uses_its_own_hin_else_the_customers_and_its_own_is_not_the_customers(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+) -> None:
+    case = await started(client, "006-hin-32")
+    await add_account(db, case, "parent")
+    await add_account(db, case, "site_1", "parent")
+    await add_account(db, case, "site_2", "parent")
+    assert (await post(client, issued(case, "HIN-SITE-1", account="site_1"))).status_code == 202
+    state = await loaded_state(db, case)
+    assert state.identifiers.get("hin") is None, "a site's HIN is not the customer's"
+    assert state.identifier_for("site_1", "hin") == ("HIN-SITE-1", "account")
+    assert state.identifier_for("site_2", "hin") is None, "no HIN anywhere yet"
+    assert (await post(client, issued(case, "HIN-CUSTOMER"))).status_code == 202
+    state = await loaded_state(db, case)
+    assert state.identifiers["hin"] == ("HIN-CUSTOMER",)
+    assert state.identifier_for("site_1", "hin") == ("HIN-SITE-1", "account")
+    assert state.identifier_for("site_2", "hin") == ("HIN-CUSTOMER", "customer")
