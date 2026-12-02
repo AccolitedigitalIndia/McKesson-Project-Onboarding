@@ -31,7 +31,7 @@ from urllib.parse import urlencode, urlparse
 
 import structlog
 from app import debug_controls
-from app.access import require_customer_access, require_internal
+from app.access import is_internal, require_customer_access, require_internal
 from app.auth import CurrentUser, is_demo_mode
 from app.data import customer_repo
 from app.email.acs_client import AcsSendOutcome, send_invite_email
@@ -928,15 +928,16 @@ async def onboarding_status(
     user: CurrentUser,
     submission_id: str = Path(..., min_length=1, max_length=64),
 ) -> OnboardingStatusResponse:
-    # Under DEMO_MODE the route is CSR-scope: any authed user can drill
-    # into any submission so the audience can poke at seeded fixtures.
-    # Outside DEMO_MODE the user-scoped 404-not-403 ownership contract
-    # remains in force.
-    record = (
-        state_machine.get_by_submission_id_any_user(submission_id)
-        if is_demo_mode()
-        else state_machine.get_by_submission_id(submission_id, user.user_id)
-    )
+    # McKesson staff work cases that customers own, so for them ownership is not the test (the route
+    # already required a permission). Under DEMO_MODE any authed user can drill into any submission
+    # so the audience can poke at seeded fixtures. Everyone else (customers) keeps the user-scoped
+    # 404-not-403 ownership contract.
+    if is_internal(user):
+        record = state_machine.get_by_submission_id_for_staff(submission_id)
+    elif is_demo_mode():
+        record = state_machine.get_by_submission_id_any_user(submission_id)
+    else:
+        record = state_machine.get_by_submission_id(submission_id, user.user_id)
     if record is None:
         raise HTTPException(status_code=404, detail="Submission not found")
 
@@ -1002,12 +1003,12 @@ async def post_internal_action(
     require_internal(user)
     _require_action_permission(request, body.action_type)
     try:
-        # `actor_user_id` always carries the *real* signed-in user (for
-        # the audit log entry); `csr_scope` toggles the ownership check
-        # off under DEMO_MODE so any authed reviewer can act on any
-        # submission. Outside DEMO_MODE ownership remains enforced.
+        # `actor_user_id` always carries the *real* signed-in user (for the audit log entry).
+        # `csr_scope`: ownership is not the test for staff (the caller holds this action's
+        # permission, checked above, and a reviewer acts on cases customers own), nor under
+        # DEMO_MODE.
         record = state_machine.record_action(
-            submission_id, user.user_id, body, csr_scope=is_demo_mode()
+            submission_id, user.user_id, body, csr_scope=is_internal(user) or is_demo_mode()
         )
     except IdempotencyError as exc:
         # state_machine already logs `internal_action_idempotent_reject`

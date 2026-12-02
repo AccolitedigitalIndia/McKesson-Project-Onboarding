@@ -35,6 +35,7 @@ from tests.integration.db_fixtures import (  # noqa: F401  (fixtures used by thi
 from tests.integration.test_role_matrix_routes import (  # noqa: F401  (fixture + helpers)
     _client,
     _load_matrix,
+    _sign_in_customer,
     _sign_in_staff,
     app_with_db_sessions,
 )
@@ -172,3 +173,56 @@ async def test_per_action_check_reads_no_second_permission_query(
             f"/onboarding/{submission_id}/action", json=BODIES["place_hold"]
         )
         assert refused.status_code == 403 and calls == 1
+
+
+@pytest.mark.asyncio
+async def test_staff_work_a_case_a_customer_owns(
+    app_with_db_sessions: FastAPI,  # noqa: F811
+    backend: SessionCoreBackend,  # noqa: F811
+    okta: FakeOkta,  # noqa: F811
+) -> None:
+    """A real case belongs to the customer, not to the reviewer: staff holding the action's
+    permission must be able to read it and act on it (they used to get 404 outside DEMO_MODE)."""
+    # A reviewer role: may open a case (queue.view_own) and approve it (signoff.business_unit).
+    await _load_matrix({"reviewer.test": frozenset({"queue.view_own", "signoff.business_unit"})})
+    owner = f"00u-owner-{uuid.uuid4().hex[:8]}"
+    await _user(email=f"{owner}@clinic.test", user_type="external", uid=owner, primary=True)
+    submission_id = _seed_submitted(owner)
+    staff_uid = await _user(email="reviewer@mck.test", role="reviewer.test")
+    cookie = await _sign_in_staff(backend, okta, "reviewer@mck.test")
+    staff_id = str(staff_uid)
+
+    async with _client(app_with_db_sessions, cookie) as client:
+        status = await client.get(f"/onboarding/{submission_id}/status")
+        assert status.status_code == 200, status.text
+        acted = await client.post(f"/onboarding/{submission_id}/action", json=BODIES["approve"])
+        assert acted.status_code == 200, acted.text
+        missing = await client.get("/onboarding/does-not-exist/status")
+        assert missing.status_code == 404
+
+    record = state_machine.get_by_submission_id(submission_id, owner)
+    assert record is not None and record.approved_at is not None
+    # The audit entry names the reviewer who acted, not the customer who owns the case.
+    assert [entry.actor_user_id for entry in record.audit_log] == [staff_id]
+
+
+@pytest.mark.asyncio
+async def test_customers_still_see_only_their_own_case_and_cannot_act(
+    app_with_db_sessions: FastAPI,  # noqa: F811
+    backend: SessionCoreBackend,  # noqa: F811
+    okta: FakeOkta,  # noqa: F811
+) -> None:
+    await _load_matrix({f"only.{code}": frozenset({code}) for code in _codes()})
+    mine, other = (f"00u-cust-{uuid.uuid4().hex[:8]}" for _ in range(2))
+    cookies = {}
+    for uid in (mine, other):
+        await _user(email=f"{uid}@clinic.test", user_type="external", uid=uid, primary=True)
+        cookies[uid] = await _sign_in_customer(backend, okta, uid, f"{uid}@clinic.test")
+    submission_id = _seed_submitted(mine)
+
+    async with _client(app_with_db_sessions, cookies[mine]) as client:
+        assert (await client.get(f"/onboarding/{submission_id}/status")).status_code == 200
+        approve = await client.post(f"/onboarding/{submission_id}/action", json=BODIES["approve"])
+        assert approve.status_code == 403
+    async with _client(app_with_db_sessions, cookies[other]) as client:
+        assert (await client.get(f"/onboarding/{submission_id}/status")).status_code == 404

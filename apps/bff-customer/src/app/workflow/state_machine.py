@@ -67,6 +67,7 @@ __all__ = [
     "get",
     "get_by_submission_id",
     "get_by_submission_id_any_user",
+    "get_by_submission_id_for_staff",
     "get_or_create",
     "get_session_for_customer",
     "record_action",
@@ -328,6 +329,21 @@ def get_by_submission_id_any_user(submission_id: str) -> _SessionRecord | None:
             "outside DEMO_MODE use the user-scoped get_by_submission_id "
             "to enforce the cross-user 404-not-403 ownership contract."
         )
+    return _submitted_record(submission_id)
+
+
+def get_by_submission_id_for_staff(submission_id: str) -> _SessionRecord | None:
+    """Staff-scope lookup: the same contract as `get_by_submission_id` minus the ownership check.
+
+    A McKesson reviewer works cases that customers own, so ownership cannot be the test for them.
+    The CALLER must have established that the user is staff and holds the permission the route
+    needs (the route's `@requires*` plus `require_internal`); this function only skips ownership.
+    Customers keep using the user-scoped `get_by_submission_id`.
+    """
+    return _submitted_record(submission_id)
+
+
+def _submitted_record(submission_id: str) -> _SessionRecord | None:
     customer_id = _SUBMISSION_INDEX.get(submission_id)
     if customer_id is None:
         return None
@@ -402,9 +418,9 @@ def record_action(
     so a probing user can't enumerate existing submissions. Routes map
     None → 404.
 
-    `csr_scope=True` (used by `/onboarding/{id}/action` under DEMO_MODE)
-    skips the ownership check; any authed user can apply actions to any
-    submission. The audit-log entry still records `actor_user_id` from
+    `csr_scope=True` (staff, who act on cases customers own, and DEMO_MODE)
+    skips the ownership check; the route must have established that the
+    caller may do so. The audit-log entry still records `actor_user_id` from
     the `user_id` parameter, so traces show the *real* user who clicked
     even when ownership was bypassed.
 
@@ -428,7 +444,7 @@ def record_action(
     GET endpoint surfaces this — the log is server-side only).
     """
     record = (
-        get_by_submission_id_any_user(submission_id)
+        get_by_submission_id_for_staff(submission_id)
         if csr_scope
         else get_by_submission_id(submission_id, user_id)
     )

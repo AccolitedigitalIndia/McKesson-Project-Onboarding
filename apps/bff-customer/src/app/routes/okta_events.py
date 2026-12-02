@@ -29,6 +29,7 @@ from typing import Any
 
 from app.email_bounces import EMAIL_DELIVERY_EVENT, email_bounce_from_event, handle_email_bounce
 from app.logging import get_logger
+from authz_core import public
 from fastapi import APIRouter, BackgroundTasks, Header, HTTPException, Request, status
 
 log = get_logger(__name__)
@@ -50,6 +51,7 @@ def _check_secret(authorization: str | None, x_okta_hook_secret: str | None) -> 
 
 
 @router.get("/events")
+@public
 async def verify_event_hook(
     authorization: str | None = Header(default=None),
     x_okta_hook_secret: str | None = Header(default=None),
@@ -75,6 +77,7 @@ def _target_user_id(event: dict[str, Any]) -> str | None:
 
 
 @router.post("/events")
+@public
 async def receive_events(
     request: Request,
     background_tasks: BackgroundTasks,
