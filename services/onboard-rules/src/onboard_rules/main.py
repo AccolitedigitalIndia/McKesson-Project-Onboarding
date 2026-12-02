@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from . import __version__
 from .config import get_settings
-from .db import get_engine, init_db
+from .db import get_engine
 from .errors import ServiceError
 from .routers import catalog, health, rules, validation
 from .seed import seed_if_empty
@@ -20,10 +20,11 @@ from .service import get_catalog
 
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
-    init_db()
-    if get_settings().seed_on_start:
+    # The schema is created by the migrations (packages/python/db-migrations), not here.
+    settings = get_settings()
+    if settings.seed_on_start:
         with Session(get_engine()) as session:
-            seed_if_empty(session, get_catalog())
+            seed_if_empty(session, get_catalog(), settings.seed_reviewer_email)
     yield
 
 

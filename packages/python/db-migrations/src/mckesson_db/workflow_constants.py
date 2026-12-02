@@ -288,13 +288,16 @@ class ChannelType(StrEnum):
 
 
 class ChangeKind(StrEnum):
-    """Used by config_change_log.action."""
+    """Used by config_change_log.action. SUBMIT, REJECT and SEED were added in migration 0011."""
 
     INSERT = "insert"
     UPDATE = "update"
     DELETE = "delete"
     APPROVE = "approve"
     PUBLISH = "publish"
+    SUBMIT = "submit"
+    REJECT = "reject"
+    SEED = "seed"
 
 
 class EvaluationTrigger(StrEnum):

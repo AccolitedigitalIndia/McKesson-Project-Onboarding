@@ -12,10 +12,11 @@ SERVICE_ROOT = Path(__file__).resolve().parents[2]
 
 @dataclass(frozen=True)
 class Settings:
-    # PostgreSQL in real environments, e.g. postgresql+psycopg://user:pass@host:5432/onboard_rules
-    # Falls back to a local SQLite file so the service runs with zero setup.
+    # PostgreSQL, the database that holds the config schema, e.g.
+    # postgresql+psycopg://user:pass@host:5432/onboard
     database_url: str
-    seed_on_start: bool  # load the sample rules when the database is empty
+    seed_on_start: bool  # load the sample rules when the config schema has no rules yet
+    seed_reviewer_email: str | None  # the approver of the sample rules (an active user)
 
 
 def _truthy(v: str) -> bool:
@@ -36,15 +37,16 @@ def _load_dotenv() -> None:
 @lru_cache
 def get_settings() -> Settings:
     _load_dotenv()
-    url = (
-        os.environ.get("ONBOARD_RULES_DATABASE_URL")
-        or os.environ.get("DATABASE_URL")
-        or f"sqlite:///{SERVICE_ROOT / 'onboard_rules.db'}"
-    )
+    url = os.environ.get("ONBOARD_RULES_DATABASE_URL") or os.environ.get("DATABASE_URL")
+    if not url:
+        raise RuntimeError(
+            "DATABASE_URL is not set. The rules are stored in the config schema of that database."
+        )
     # the project uses psycopg 3; a bare postgresql:// would look for psycopg2
     if url.startswith("postgresql://"):
         url = url.replace("postgresql://", "postgresql+psycopg://", 1)
     return Settings(
         database_url=url,
         seed_on_start=_truthy(os.environ.get("ONBOARD_RULES_SEED_ON_START", "true")),
+        seed_reviewer_email=os.environ.get("ONBOARD_RULES_SEED_REVIEWER_EMAIL") or None,
     )

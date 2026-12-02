@@ -111,7 +111,7 @@ class VersionOut(BaseModel):
 
 
 class AuditOut(BaseModel):
-    id: int
+    id: str = Field(description="config.config_change_log.uid")
     action: str
     actor: str
     timestamp: datetime
