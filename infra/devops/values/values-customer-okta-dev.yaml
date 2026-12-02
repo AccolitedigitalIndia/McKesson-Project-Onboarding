@@ -1,14 +1,8 @@
 # Customer app with real Okta sign-in (password + emailed code) on the Bounteous internal dev cluster
 # (aks-mckesson-onboarding-dev), namespace bounteous-mack-onboard-dev. Non-secret values only.
 #
-# Shape: ONE hostname for web and API (ingress.singleHost), HTTPS with the certificate held in the
+# Shape: ONE hostname for web and API (ingress.singleHost), HTTPS with a self-signed certificate held in the
 # Kubernetes TLS Secret onboarding-tls, sessions in memory (one API replica), Azure PostgreSQL.
-#
-# Hostname mck.dev-bounteous.com: an A record in Bounteous's DNS (managed by IT) points it at
-# 4.187.181.218, the ingress IP of the current cluster. That IP is AKS-managed (in the MC_ resource
-# group), so if the cluster or its ingress is rebuilt, IT must update the A record.
-# Certificate: Let's Encrypt via a DNS-01 TXT record that IT adds by hand. It lasts 90 days and is
-# renewed by repeating that step (no cert-manager on this cluster yet): see infra/devops/docs/tls-certificate-dev.md.
 # Registry and image tag come from --set (tag = short commit SHA), never from here:
 #   helm upgrade --install onboarding infra/devops/charts/onboarding -n bounteous-mack-onboard-dev \
 #     -f infra/devops/values/values-customer-okta-dev.yaml \
@@ -34,16 +28,16 @@ bffCustomer:
     LOG_FORMAT: json
     SERVICE_NAME: bff-customer
     TRUSTED_PROXY_COUNT: "1" # one proxy (the ingress) in front of the API
-    CORS_ORIGINS: https://mck.dev-bounteous.com
-    WEB_APP_URL: https://mck.dev-bounteous.com
+    CORS_ORIGINS: https://onboard.4.187.181.218.nip.io
+    WEB_APP_URL: https://onboard.4.187.181.218.nip.io
     # Customer sign-in: the browser drives Okta (okta-auth-js), the API finishes it with the client secret.
     SIGNIN_GATEWAY: okta
     SIGNIN_TRANSPORT: okta_js
-    WEB_ORIGIN: https://mck.dev-bounteous.com
+    WEB_ORIGIN: https://onboard.4.187.181.218.nip.io
     COOKIE_SECURE: "true"
     OKTA_ISSUER: https://integrator-7901579.okta.com/oauth2/default
     OKTA_CLIENT_ID: 0oa1abqwahrC8sDde698 # Okta app "Mckesson" in integrator-7901579
-    OKTA_REDIRECT_URI: https://mck.dev-bounteous.com/auth/callback
+    OKTA_REDIRECT_URI: https://onboard.4.187.181.218.nip.io/auth/callback
     # Bearer-token verification (same Okta authorization server).
     OIDC_ISSUER: https://integrator-7901579.okta.com/oauth2/default
     OIDC_JWKS_URL: https://integrator-7901579.okta.com/oauth2/default/v1/keys
@@ -54,10 +48,10 @@ bffCustomer:
 
 ingress:
   name: onboarding
-  singleHost: mck.dev-bounteous.com
+  singleHost: onboard.4.187.181.218.nip.io
   tls:
     enabled: true
-    secretName: onboarding-tls # created by hand from the Let's Encrypt files (until then: the old self-signed one)
+    secretName: onboarding-tls # self-signed for now; browsers show a warning
 
 keyVault:
   enabled: false
