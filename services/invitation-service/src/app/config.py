@@ -1,7 +1,9 @@
 """Service settings, read from environment variables (and an optional `.env`).
 
-`OKTA_ORG_URL` and `OKTA_API_TOKEN` are required and come only from Azure Key Vault (see
-`app.keyvault`): a missing value fails at startup, not on the first request.
+The Okta org URL and the credentials for its Management API are required and come only from Azure
+Key Vault (see `app.keyvault`): a missing value fails at startup, not on the first request.
+Deployed, the service authenticates as an OAuth service app (client id + private key); a static
+SSWS API token is accepted only in local, development and dev.
 """
 
 from __future__ import annotations
@@ -13,9 +15,9 @@ from typing import Literal
 from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from app.keyvault import load_okta_secrets
+from app.keyvault import OPEN_ENVIRONMENTS, load_okta_secrets
 
-_OPEN_ENVIRONMENTS = frozenset({"local", "development", "dev"})
+_OPEN_ENVIRONMENTS = OPEN_ENVIRONMENTS
 
 
 class Settings(BaseSettings):
@@ -33,10 +35,18 @@ class Settings(BaseSettings):
     # The shared secret the user-service requires (its USER_SERVICE_TOKEN); sent as X-Service-Token.
     user_service_token: SecretStr | None = None
 
-    # Okta management API. The SSWS API token is never committed; both values come from Key Vault.
-    # SecretStr keeps secrets out of reprs, logs and tracebacks.
+    # Okta management API. No credential is ever committed; they come from Key Vault. SecretStr
+    # keeps secrets out of reprs, logs and tracebacks. Exactly one credential set is required:
+    #  * OAuth service app (deployed): client id + private key (PEM), optional key id (`kid`),
+    #    scopes and signing algorithm. The app needs DPoP off and the scopes granted in Okta.
+    #  * SSWS API token (local development only).
     okta_org_url: str
-    okta_api_token: SecretStr
+    okta_api_token: SecretStr | None = None
+    okta_client_id: str | None = None
+    okta_private_key: SecretStr | None = None
+    okta_key_id: str | None = None
+    okta_scopes: str = "okta.users.manage"
+    okta_signing_alg: Literal["RS256", "RS384", "RS512", "ES256", "ES384", "ES512"] = "RS256"
     okta_timeout_seconds: float = Field(default=10.0, gt=0)
     # Retries when Okta rate-limits (429), answers 5xx or times out, with a back-off. The total
     # wait is capped because a person is waiting on the invitation request.
@@ -61,6 +71,38 @@ class Settings(BaseSettings):
     # local/development/dev; anywhere else Settings refuses to load without it, because this
     # service triggers real emails.
     internal_api_key: SecretStr | None = None
+
+    @property
+    def okta_auth_method(self) -> Literal["oauth", "ssws"]:
+        return "oauth" if self.okta_client_id else "ssws"
+
+    @property
+    def okta_scope_list(self) -> list[str]:
+        return self.okta_scopes.replace(",", " ").split()
+
+    @model_validator(mode="after")
+    def _one_okta_credential(self) -> Settings:
+        has_oauth = bool(self.okta_client_id) or self.okta_private_key is not None
+        if has_oauth and self.okta_api_token is not None:
+            raise ValueError("set the OAuth service app or OKTA_API_TOKEN, not both")
+        if has_oauth:
+            if not self.okta_client_id or self.okta_private_key is None:
+                raise ValueError("OKTA_CLIENT_ID and OKTA_PRIVATE_KEY are both required")
+            if not self.okta_scope_list:
+                raise ValueError("OKTA_SCOPES must name at least one scope")
+            # A key pasted into a one-line variable carries a literal backslash-n per line break.
+            pem = self.okta_private_key.get_secret_value().strip()
+            if "\\n" in pem:
+                self.okta_private_key = SecretStr(pem.replace("\\n", "\n"))
+        elif self.okta_api_token is None:
+            raise ValueError("Okta credentials are missing: OAuth service app or OKTA_API_TOKEN")
+        elif self.environment.lower() not in _OPEN_ENVIRONMENTS:
+            # A static admin token must not run outside local development.
+            raise ValueError(
+                "a static OKTA_API_TOKEN is only allowed when ENVIRONMENT is one of "
+                f"{', '.join(sorted(_OPEN_ENVIRONMENTS))}; use the OAuth service app"
+            )
+        return self
 
     @property
     def demo_print_enabled(self) -> bool:
@@ -107,13 +149,20 @@ class Settings(BaseSettings):
 
 @lru_cache
 def get_settings() -> Settings:
-    # Okta URL + token come only from Azure Key Vault (explicit init values win,
-    # and a missing secret raises) -- never from the environment or `.env`.
-    # TEMPORARY (until Azure access): if OKTA_ORG_URL and OKTA_API_TOKEN are set in the
-    # gitignored `.env`, use them and skip Key Vault. DO NOT COMMIT; revert before merging.
-    if os.environ.get("OKTA_API_TOKEN") or _dotenv_has("OKTA_API_TOKEN"):
+    # Only the Okta secret (the OAuth private key, or the SSWS token + URL locally) comes from
+    # Azure Key Vault; the org URL, client id and key id are plain configuration read from the
+    # environment or `.env`. Explicit init values win and a missing secret raises.
+    # TEMPORARY (until Azure access): a static OKTA_API_TOKEN, or OKTA_PRIVATE_KEY, in the
+    # gitignored `.env` skips Key Vault. DO NOT COMMIT; revert before merging.
+    if _is_set("OKTA_API_TOKEN") or _is_set("OKTA_PRIVATE_KEY"):
         return Settings()
+    if _is_set("OKTA_CLIENT_ID"):
+        return Settings(**load_okta_secrets(method="oauth"))  # type: ignore[arg-type]
     return Settings(**load_okta_secrets())  # type: ignore[arg-type]
+
+
+def _is_set(name: str) -> bool:
+    return bool(os.environ.get(name)) or _dotenv_has(name)
 
 
 def _dotenv_has(name: str) -> bool:

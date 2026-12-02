@@ -140,6 +140,9 @@ def test_the_flag_is_ignored_outside_a_local_environment(
         demo_print_okta_response=True,
         environment="production",
         internal_api_key="k",
+        okta_api_token=None,
+        okta_client_id="0oa1",
+        okta_private_key="PEM",
     )
 
     assert "OKTA CALL" not in capsys.readouterr().out

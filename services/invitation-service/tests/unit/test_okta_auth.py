@@ -1,0 +1,271 @@
+"""How the service authenticates to Okta: OAuth service app, or an SSWS token (local only)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from types import SimpleNamespace
+from urllib.parse import parse_qs
+
+import httpx
+import jwt
+import pytest
+from app import keyvault
+from app.config import Settings
+from app.main import create_app
+from azure.core.exceptions import ResourceNotFoundError
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
+from fastapi.testclient import TestClient
+from pydantic import ValidationError
+
+from tests.conftest import SettingsFactory
+
+KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+PEM = KEY.private_bytes(
+    serialization.Encoding.PEM,
+    serialization.PrivateFormat.PKCS8,
+    serialization.NoEncryption(),
+).decode()
+
+OAUTH = {"okta_client_id": "0oaSERVICE", "okta_private_key": PEM}
+
+
+def settings(**values: object) -> Settings:
+    base: dict[str, object] = {"okta_org_url": "https://okta.test"}
+    base.update(values)
+    return Settings(_env_file=None, **base)  # type: ignore[arg-type]
+
+
+# --- settings ---
+
+
+def test_oauth_settings_are_valid_and_use_oauth() -> None:
+    s = settings(**OAUTH)
+    assert s.okta_auth_method == "oauth"
+    assert s.okta_api_token is None
+    assert s.okta_scope_list == ["okta.users.manage"]
+
+
+def test_a_token_only_setup_uses_ssws_locally() -> None:
+    assert settings(okta_api_token="t").okta_auth_method == "ssws"
+
+
+def test_scopes_may_be_comma_or_space_separated() -> None:
+    s = settings(okta_scopes="okta.users.manage, okta.users.read", **OAUTH)
+    assert s.okta_scope_list == ["okta.users.manage", "okta.users.read"]
+
+
+def test_both_credentials_are_refused() -> None:
+    with pytest.raises(ValidationError, match="not both"):
+        settings(okta_api_token="t", **OAUTH)
+
+
+def test_neither_credential_is_refused() -> None:
+    with pytest.raises(ValidationError, match="credentials are missing"):
+        settings()
+
+
+@pytest.mark.parametrize("partial", [{"okta_client_id": "0oa"}, {"okta_private_key": PEM}])
+def test_oauth_needs_both_the_client_id_and_the_key(partial: dict[str, str]) -> None:
+    with pytest.raises(ValidationError, match="both required"):
+        settings(**partial)
+
+
+def test_a_one_line_key_with_escaped_newlines_is_repaired() -> None:
+    one_line = PEM.strip().replace("\n", "\\n")
+    s = settings(okta_client_id="0oa", okta_private_key=one_line)
+    assert s.okta_private_key is not None
+    assert s.okta_private_key.get_secret_value() == PEM.strip()
+
+
+def test_a_static_token_is_refused_outside_local_environments() -> None:
+    with pytest.raises(ValidationError, match="only allowed when ENVIRONMENT"):
+        settings(okta_api_token="t", environment="production", internal_api_key="k")
+
+
+def test_oauth_is_accepted_in_production() -> None:
+    s = settings(environment="production", internal_api_key="k", **OAUTH)
+    assert s.okta_auth_method == "oauth"
+
+
+def test_the_private_key_is_not_in_the_repr() -> None:
+    assert "BEGIN" not in repr(settings(**OAUTH))
+
+
+# --- Key Vault ---
+
+
+class FakeVault:
+    def __init__(self, secrets: dict[str, str | Exception]) -> None:
+        self.secrets = secrets
+        self.reads: list[str] = []
+
+    def get_secret(self, name: str) -> SimpleNamespace:
+        self.reads.append(name)
+        value = self.secrets.get(name, ResourceNotFoundError("missing"))
+        if isinstance(value, Exception):
+            raise value
+        return SimpleNamespace(value=value)
+
+
+def patch_vault(monkeypatch: pytest.MonkeyPatch, secrets: dict[str, str | Exception]) -> FakeVault:
+    vault = FakeVault(secrets)
+    monkeypatch.setattr(keyvault, "SecretClient", lambda **_: vault)
+    monkeypatch.setattr(keyvault, "DefaultAzureCredential", lambda: object())
+    return vault
+
+
+OAUTH_VAULT = {"BFF-EXT-OKTA-PRIVATE-KEY": "PEM-TEXT"}
+
+
+def test_oauth_reads_only_the_private_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("OKTA_AUTH_METHOD", "oauth")
+    vault = patch_vault(monkeypatch, dict(OAUTH_VAULT))
+
+    out = keyvault.load_okta_secrets("https://vault.test")
+
+    assert out == {"okta_private_key": "PEM-TEXT"}
+    assert vault.reads == ["BFF-EXT-OKTA-PRIVATE-KEY"]  # no URL, client id or static token
+
+
+def test_an_explicit_method_overrides_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("OKTA_AUTH_METHOD", raising=False)
+    monkeypatch.setenv("ENVIRONMENT", "local")  # would default to ssws
+    vault = patch_vault(monkeypatch, dict(OAUTH_VAULT))
+    out = keyvault.load_okta_secrets("https://vault.test", method="oauth")
+    assert out == {"okta_private_key": "PEM-TEXT"}
+    assert vault.reads == ["BFF-EXT-OKTA-PRIVATE-KEY"]
+
+
+def test_a_missing_private_key_is_an_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("OKTA_AUTH_METHOD", "oauth")
+    patch_vault(monkeypatch, {})
+    with pytest.raises(keyvault.KeyVaultError, match="BFF-EXT-OKTA-PRIVATE-KEY"):
+        keyvault.load_okta_secrets("https://vault.test")
+
+
+def test_get_settings_takes_url_and_client_id_from_config_and_the_key_from_the_vault(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from app import config
+
+    monkeypatch.chdir(tmp_path)  # no .env here
+    for name in ("OKTA_API_TOKEN", "OKTA_PRIVATE_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("OKTA_ORG_URL", "https://x.okta.com")
+    monkeypatch.setenv("OKTA_CLIENT_ID", "0oaSERVICE")
+    monkeypatch.setenv("ENVIRONMENT", "staging")
+    monkeypatch.setenv("INTERNAL_API_KEY", "k")
+    monkeypatch.setenv("USER_SERVICE_TOKEN", "t" * 24)
+    vault = patch_vault(monkeypatch, dict(OAUTH_VAULT))
+    monkeypatch.setattr(config, "load_okta_secrets", keyvault.load_okta_secrets)
+    config.get_settings.cache_clear()
+    try:
+        s = config.get_settings()
+    finally:
+        config.get_settings.cache_clear()
+
+    assert s.okta_auth_method == "oauth"
+    assert s.okta_org_url == "https://x.okta.com"
+    assert s.okta_client_id == "0oaSERVICE"
+    assert s.okta_private_key is not None
+    assert s.okta_private_key.get_secret_value() == "PEM-TEXT"
+    assert vault.reads == ["BFF-EXT-OKTA-PRIVATE-KEY"]
+
+
+@pytest.mark.parametrize(
+    ("environment", "method", "expected"),
+    [
+        ("local", "", "ssws"),
+        ("dev", "", "ssws"),
+        ("production", "", "oauth"),
+        ("staging", "", "oauth"),
+        ("production", "ssws", "ssws"),  # asked for explicitly; Settings then refuses it
+        ("local", "oauth", "oauth"),
+        ("local", "OAuth", "oauth"),
+    ],
+)
+def test_the_method_defaults_by_environment(
+    monkeypatch: pytest.MonkeyPatch, environment: str, method: str, expected: str
+) -> None:
+    monkeypatch.setenv("ENVIRONMENT", environment)
+    if method:
+        monkeypatch.setenv("OKTA_AUTH_METHOD", method)
+    else:
+        monkeypatch.delenv("OKTA_AUTH_METHOD", raising=False)
+    assert keyvault.okta_auth_method() == expected
+
+
+def test_an_unknown_method_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("OKTA_AUTH_METHOD", "basic")
+    with pytest.raises(keyvault.KeyVaultError, match="OKTA_AUTH_METHOD"):
+        keyvault.okta_auth_method()
+
+
+# --- the running service ---
+
+
+class FakeOkta:
+    def __init__(self) -> None:
+        self.token_forms: list[dict[str, str]] = []
+        self.api_auth: list[str | None] = []
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/oauth2/v1/token":
+            self.token_forms.append(
+                {k: v[0] for k, v in parse_qs(request.content.decode()).items()}
+            )
+            return httpx.Response(
+                200, json={"access_token": "svc-token", "expires_in": 3600, "token_type": "Bearer"}
+            )
+        self.api_auth.append(request.headers.get("authorization"))
+        return httpx.Response(200, json={"id": "00u1", "status": "STAGED"})
+
+
+def test_the_service_calls_okta_with_a_bearer_token_from_the_service_app(
+    make_settings: SettingsFactory,
+) -> None:
+    okta = FakeOkta()
+    cfg = make_settings(okta_api_token=None, okta_key_id="kid-1", **OAUTH)
+    user_service = httpx.MockTransport(
+        lambda _: httpx.Response(200, json={"items": [], "total": 0})
+    )
+    app = create_app(
+        cfg, user_service_transport=user_service, okta_transport=httpx.MockTransport(okta)
+    )
+
+    with TestClient(app):
+        # The startup built an OAuth client: ask it for a user, as the invitation routes do.
+        import asyncio
+
+        user = asyncio.run(app.state.okta.get_user("a@example.com"))
+
+    assert user == {"id": "00u1", "status": "STAGED"}
+    assert okta.api_auth == ["Bearer svc-token"]
+    assert len(okta.token_forms) == 1
+    header = jwt.get_unverified_header(okta.token_forms[0]["client_assertion"])
+    assert header["kid"] == "kid-1"
+    assert okta.token_forms[0]["scope"] == "okta.users.manage"
+
+
+def test_a_token_only_setup_still_sends_ssws(make_settings: SettingsFactory) -> None:
+    seen: list[str | None] = []
+
+    def okta(request: httpx.Request) -> httpx.Response:
+        seen.append(request.headers.get("authorization"))
+        return httpx.Response(200, json={"id": "00u1", "status": "STAGED"})
+
+    user_service = httpx.MockTransport(
+        lambda _: httpx.Response(200, json={"items": [], "total": 0})
+    )
+    app = create_app(
+        make_settings(),
+        user_service_transport=user_service,
+        okta_transport=httpx.MockTransport(okta),
+    )
+    with TestClient(app):
+        import asyncio
+
+        asyncio.run(app.state.okta.get_user("a@example.com"))
+
+    assert seen == ["SSWS test-token"]

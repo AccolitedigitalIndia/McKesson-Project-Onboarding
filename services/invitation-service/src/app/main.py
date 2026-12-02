@@ -22,7 +22,7 @@ from contextlib import asynccontextmanager
 
 import httpx
 from fastapi import FastAPI
-from okta_client import ExchangeSink, OktaUsersApiClient, RetryPolicy
+from okta_client import ExchangeSink, OktaOAuthTokenProvider, OktaUsersApiClient, RetryPolicy
 from onboard_logging import CorrelationMiddleware, configure_logging, get_logger, init_telemetry
 
 from app import __version__, demo_print
@@ -85,9 +85,32 @@ def create_app(
                 container=resolved.okta_archive_container,
                 tier=resolved.okta_archive_blob_tier,
             )
+        token_http: httpx.AsyncClient | None = None
+        token_provider: OktaOAuthTokenProvider | None = None
+        if resolved.okta_auth_method == "oauth":
+            # The service app: a private key signs a client assertion, Okta answers with a
+            # short-lived access token limited to the granted scopes.
+            assert resolved.okta_client_id is not None  # noqa: S101 - validated
+            assert resolved.okta_private_key is not None  # noqa: S101 - validated
+            token_http = httpx.AsyncClient(
+                timeout=resolved.okta_timeout_seconds, transport=okta_transport
+            )
+            token_provider = OktaOAuthTokenProvider(
+                token_http,
+                org_url=resolved.okta_org_url,
+                client_id=resolved.okta_client_id,
+                private_key=resolved.okta_private_key.get_secret_value(),
+                scopes=resolved.okta_scope_list,
+                key_id=resolved.okta_key_id,
+                algorithm=resolved.okta_signing_alg,
+            )
+        log.info("okta_auth_configured", method=resolved.okta_auth_method)
         okta = OktaUsersApiClient.from_config(
             org_url=resolved.okta_org_url,
-            api_token=resolved.okta_api_token.get_secret_value(),
+            api_token=(
+                resolved.okta_api_token.get_secret_value() if resolved.okta_api_token else None
+            ),
+            token_provider=token_provider,
             timeout_seconds=resolved.okta_timeout_seconds,
             response_log_file=resolved.okta_response_log_file,
             exchange_sink=sink,
@@ -107,6 +130,8 @@ def create_app(
         finally:
             await user_service.aclose()
             await okta.aclose()
+            if token_http is not None:
+                await token_http.aclose()
             if archive is not None:
                 await archive.aclose()  # after the last Okta call: uploads what is still queued
             log.info("shutdown")
