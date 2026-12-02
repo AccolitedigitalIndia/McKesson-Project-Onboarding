@@ -46,6 +46,7 @@ import {
   activationEmail,
   hasIdxError,
   isActivationTokenRejection,
+  isSessionExpired,
   isTooManyRequests,
   mapActivationTransaction,
   mapIdxTransaction,
@@ -854,6 +855,11 @@ function endRecovery(client: OktaAuth): void {
 
 async function settleRecovery(client: OktaAuth, tx: IdxTransaction): Promise<SigninStepResponse> {
   for (let autoSteps = 0; ; autoSteps++) {
+    if (isSessionExpired(tx)) {
+      // The reset ran out of time at Okta, whatever the status says: nothing to resume.
+      endRecovery(client);
+      return { step: "reset_expired" };
+    }
     if (String(tx.status) === IDX_STATUS.SUCCESS) {
       // Reset done. Never resume from, or redeem, this transaction.
       endRecovery(client);

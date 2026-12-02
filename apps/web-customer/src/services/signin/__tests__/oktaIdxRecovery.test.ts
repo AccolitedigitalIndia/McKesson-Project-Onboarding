@@ -215,6 +215,44 @@ describe("okta_js password recovery transport", () => {
     await expect(idxRecoveryCode("123456")).resolves.toEqual({ step: "failed" });
   });
 
+  // Live run (2026-12-03): after a few minutes Okta answers HTTP 401, key idx.session.expired
+  // ("The session has expired."), with no remediation. The reset is over: start again.
+  describe("an_expired_reset_session", () => {
+    const sessionExpiredTx = (status: string) =>
+      ({
+        status,
+        neededToProceed: [],
+        messages: [{ class: "ERROR", i18n: { key: IDX_MESSAGE_KEYS.SESSION_EXPIRED[0] } }],
+        actions: {},
+      }) as unknown as IdxTransaction;
+
+    it.each(["TERMINAL", "PENDING", "FAILURE"])(
+      "on_the_code_step_with_status_%s_maps_to_reset_expired_and_ends_the_flow",
+      async (status) => {
+        client.idx.proceed.mockResolvedValueOnce(sessionExpiredTx(status));
+
+        await expect(idxRecoveryCode("123456")).resolves.toEqual({ step: "reset_expired" });
+        expect(client.idx.clearTransactionMeta).toHaveBeenCalled();
+        expect(client.idx.setFlow).toHaveBeenLastCalledWith("default");
+      },
+    );
+
+    it("on_the_new_password_step_maps_to_reset_expired_without_finishing", async () => {
+      client.idx.proceed.mockResolvedValueOnce(sessionExpiredTx("TERMINAL"));
+
+      await expect(idxRecoveryPassword("Str0ng!Passw0rd")).resolves.toEqual({
+        step: "reset_expired",
+      });
+      expect(calls("/auth/recovery/okta/finish")).toHaveLength(0);
+    });
+
+    it("on_resend_maps_to_reset_expired", async () => {
+      client.idx.proceed.mockResolvedValueOnce(sessionExpiredTx("TERMINAL"));
+
+      await expect(idxRecoveryResend()).resolves.toEqual({ step: "reset_expired" });
+    });
+  });
+
   it("an_expired_code_maps_to_reset_expired", async () => {
     client.idx.proceed.mockResolvedValueOnce({
       status: "TERMINAL",

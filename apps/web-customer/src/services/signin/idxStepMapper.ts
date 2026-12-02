@@ -116,6 +116,9 @@ export const IDX_MESSAGE_KEYS = {
   // Too many wrong codes. CONFIRMED live (2026-12-03): the sixth wrong code in one reset got
   // HTTP 429 with this key. Okta's limit is about 5 tries, and it does not say so in its answers.
   TOO_MANY_REQUESTS: ["oie.tooManyRequests"],
+  // The Okta session behind the sign-in or reset ran out (a few minutes). CONFIRMED live
+  // (2026-12-03): HTTP 401, "The session has expired.", no remediation.
+  SESSION_EXPIRED: ["idx.session.expired"],
   // A rejected NEW passkey (enroll-authenticator for webauthn answered again
   // with an error) deliberately has no key list: the keys are not in the
   // auth-js SDK and no passkey has been enrolled live yet (Okta's RP ID is its
@@ -604,6 +607,13 @@ export function offeredAuthenticatorKeys(
 /** Okta's reply carries at least one error message. */
 export function hasIdxError(tx: IdxTransaction): boolean {
   return errorMessageKeys(tx.messages).length > 0;
+}
+
+/** The Okta session ran out (live run, 2026-12-03: HTTP 401, idx.session.expired). */
+export function isSessionExpired(tx: IdxTransaction): boolean {
+  return errorMessageKeys(tx.messages).some((key) =>
+    includes(IDX_MESSAGE_KEYS.SESSION_EXPIRED, key),
+  );
 }
 
 /** Okta refused for too many attempts (live run, 2026-12-03: HTTP 429, oie.tooManyRequests). */
