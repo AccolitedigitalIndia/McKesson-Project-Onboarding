@@ -99,6 +99,50 @@ describe("okta_js password recovery transport", () => {
     expect(result.step).toBe("reset_sent");
   });
 
+  it("start_follows_oktas_real_recovery_shape_identify_then_the_recover_action", async () => {
+    // Live run (2026-12-02): the recovery flow opens on `identify`, and after the address Okta
+    // asks for the CURRENT password with a `currentAuthenticatorEnrollment-recover` action.
+    fetchMock.mockResolvedValueOnce(json({ step: "idx", state: STATE }));
+    client.idx.start.mockResolvedValueOnce(pending(IDX_REMEDIATION.IDENTIFY));
+    const recover = vi.fn(); // present on the challenge: its presence is what is checked
+    const verificationTx = () =>
+      pending(IDX_REMEDIATION.VERIFICATION_DATA, undefined, {
+        neededToProceed: [
+          {
+            name: IDX_REMEDIATION.VERIFICATION_DATA,
+            relatesTo: { value: { key: IDX_AUTHENTICATOR.EMAIL } },
+            value: [
+              {
+                name: "authenticator",
+                form: { value: [{ name: "methodType", options: [{ value: "email" }] }] },
+              },
+            ],
+          },
+        ],
+      });
+    client.idx.proceed
+      .mockResolvedValueOnce(
+        pending(IDX_REMEDIATION.CHALLENGE_AUTHENTICATOR, IDX_AUTHENTICATOR.PASSWORD, {
+          actions: { "currentAuthenticatorEnrollment-recover": recover },
+        }),
+      ) // identify answered: Okta asks for the password
+      .mockResolvedValueOnce(verificationTx()) // the recover action taken through proceed
+      .mockResolvedValueOnce(emailCodeTx()); // email method confirmed, the code is sent
+
+    const result = await idxRecoveryStart(EMAIL);
+
+    expect(client.idx.proceed).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({ step: IDX_REMEDIATION.IDENTIFY, username: EMAIL }),
+    );
+    expect(client.idx.proceed).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ actions: ["currentAuthenticatorEnrollment-recover"] }),
+    );
+    expect(recover).not.toHaveBeenCalled(); // never called directly: it would leave the saved one behind
+    expect(result.step).toBe("reset_sent");
+  });
+
   it("start_hands_a_staff_address_to_the_staff_app_without_calling_okta", async () => {
     fetchMock.mockResolvedValueOnce(
       json({ step: "staff", redirectTo: "https://staff.example.com/login?login_hint=x" }),
