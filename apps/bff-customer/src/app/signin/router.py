@@ -153,7 +153,7 @@ def _current_step(txn: SigninTransaction | None) -> SigninStepResponse:
     if txn.step is Step.REPLACE_PASSKEY and txn.passkey_failed:
         # 3.12: the new passkey could not be created; retry or "Not now".
         extra["error"] = SigninError.PASSKEY_FAILED
-    if txn.step in (Step.OKTA_IDX, Step.OKTA_IDX_ACTIVATION):
+    if txn.step in (Step.OKTA_IDX, Step.OKTA_IDX_ACTIVATION, Step.OKTA_IDX_RECOVERY):
         # The browser is signing in with Okta directly: nothing server-side to resume.
         return _step(SigninStep.EMAIL)
     if txn.step is Step.ENROLL_MFA and txn.has_passkey:

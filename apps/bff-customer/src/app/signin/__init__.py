@@ -9,6 +9,7 @@ from app.signin.activation_router import build_activation_router
 from app.signin.config import SigninConfig, ensure_okta_js_compatible, load_signin_config
 from app.signin.gateway import IdentityGateway
 from app.signin.okta_idx_gateway import OktaIdxGateway
+from app.signin.okta_js_recovery_router import build_okta_js_recovery_router
 from app.signin.okta_js_router import build_okta_js_router
 from app.signin.passkey_replacement import (
     PasskeyReplacer,
@@ -80,6 +81,7 @@ def install_signin(
     app.include_router(build_signin_router())
     if cfg.transport == "okta_js":
         app.include_router(build_okta_js_router())
+        app.include_router(build_okta_js_recovery_router())
     app.include_router(build_activation_router())
     app.include_router(build_recovery_router())
 
