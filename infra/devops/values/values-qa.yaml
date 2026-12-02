@@ -14,9 +14,10 @@
 #   - ingress.singleHost below, and the TLS certificate's name
 #   - CORS_ORIGINS / WEB_APP_URL / WEB_ORIGIN / OKTA_REDIRECT_URI below
 #   - Okta: the app's sign-in redirect URI and a Trusted Origin (CORS + Redirect)
-# Services from the git branch dev (images built from feature/dev-docker-fix: dev plus the Dockerfile fix):
-# web-customer, bff-customer, user-service, invitation-service. The staff apps (web-internal, bff-internal) are
-# not deployed yet: they need their own Okta app.
+# Services from the git branch dev: web-customer, bff-customer, user-service, invitation-service. Images are
+# tagged with the dev commit they were built from; when components differ, override per component, e.g.
+#   --set global.imageTag=7f5f903 --set webCustomer.image.tag=4cd0aff --set bffCustomer.image.tag=4cd0aff
+# The staff apps (web-internal, bff-internal) are not deployed yet: they need their own Okta app.
 # Okta: the same Okta org and app as dev, because the web image has dev's Okta issuer and client ID built in
 # (VITE_OKTA_ISSUER, VITE_OKTA_CLIENT_ID). A separate QA Okta app would need its own web image build.
 global:
