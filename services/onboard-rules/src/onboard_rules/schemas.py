@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import date, datetime
 from typing import Any, Generic, TypeVar
+from uuid import UUID
 
 from pydantic import BaseModel, Field
 
@@ -111,7 +112,7 @@ class VersionOut(BaseModel):
 
 
 class AuditOut(BaseModel):
-    id: int
+    id: UUID
     action: str
     actor: str
     timestamp: datetime

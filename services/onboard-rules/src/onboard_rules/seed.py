@@ -1,4 +1,8 @@
-"""Sample rules for demos and local runs. Loaded as approved version 1 when the table is empty."""
+"""Sample rules for demos and local runs. Loaded as approved version 1 when the table is empty.
+
+Seeded versions have no approval row (approval_id is NULL): they are sample data, not a
+reviewed change.
+"""
 
 from __future__ import annotations
 
@@ -11,6 +15,7 @@ from sqlalchemy.orm import Session
 from . import models as m
 from .domain.catalog import Catalog
 from .domain.format import parse_rule
+from .service import parsed_to_json
 
 SEED_DIR = Path(__file__).parent / "seed"
 
@@ -27,29 +32,38 @@ def seed_if_empty(session: Session, catalog: Catalog) -> int:
         except ValueError:
             effective = date(2026, 1, 1)
         rule = m.Rule(
-            id=parsed.id,
+            id=m.new_id(),
+            rule_code=parsed.id,
+            status=m.APPROVED,
+            content=text,
             name=parsed.name,
             description=parsed.one_line(),
-            content=text,
-            status="approved",
             kind=parsed.kind,
-            created_by="seed",
+            owner=parsed.owner,
+            is_copy=parsed.is_copy,
+            source=parsed.source,
+            source_version=parsed.source_version,
         )
         rule.versions.append(
             m.RuleVersion(
-                rule_id=parsed.id,
+                id=m.new_id(),
                 version_num=parsed.version or 1,
                 effective_date=effective,
                 content=text,
+                content_json=parsed_to_json(parsed),
+                parser_version=m.PARSER_VERSION,
                 created_by="seed",
-                approved_by="seed",
-                comment="Sample data",
+                approval_id=None,
+                reason="Sample data",
             )
         )
         session.add(rule)
         session.add(
             m.RuleAuditLog(
-                rule_id=parsed.id, action="seeded", actor="seed", details={"file": f.name}
+                rule_id=rule.id,
+                action="seeded",
+                actor="seed",
+                details={"file": f.name},
             )
         )
         n += 1

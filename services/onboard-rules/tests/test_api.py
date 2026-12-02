@@ -106,11 +106,13 @@ def test_only_the_author_can_change_a_draft(client: TestClient) -> None:
     assert r.status_code == 403
 
 
-def test_delete_new_draft_removes_rule_but_keeps_audit(client: TestClient) -> None:
+def test_delete_new_draft_withdraws_rule_and_keeps_audit(client: TestClient) -> None:
+    # A never-approved rule is withdrawn (status superseded), not hard-deleted: its audit
+    # rows reference it and the migration keeps that foreign key.
     create(client)
     r = client.delete("/rules/test-path", headers=AUTHOR)
-    assert r.json()["result"] == "deleted"
-    assert client.get("/rules/test-path").status_code == 404
+    assert r.json()["result"] == "deleted" and r.json()["status"] == "superseded"
+    assert client.get("/rules/test-path").json()["status"] == "superseded"
     actions = [a["action"] for a in client.get("/rules/test-path/audit").json()]
     assert actions == ["created", "draft_deleted"]
 

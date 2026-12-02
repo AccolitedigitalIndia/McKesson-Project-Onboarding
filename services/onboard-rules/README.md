@@ -139,7 +139,8 @@ Errors come back as `{"error": {"code", "message", "issues": [...]}}` with 401, 
 - A submitted rule cannot be edited. Only the draft's author can edit, delete or submit it.
 - Nobody reviews their own change. The checks run again at approval.
 - Approval writes version N+1 into `rule_versions` (insert-only) with the version and effective date set in the file header by the server, then removes the draft.
-- Every action writes `rule_audit_log`. The log has no foreign key, so it survives a deleted draft.
+- Every action writes `rule_audit_log`. A rule that was never approved cannot be hard-deleted (its audit rows reference it), so deleting such a draft withdraws it: status `superseded`, history kept.
+- A rejected change is a draft whose approval was rejected; the API reports it as `rejected` and the reason as `review_comment`. Editing it clears the rejection.
 
 ### Layout
 
@@ -149,4 +150,4 @@ Errors come back as `{"error": {"code", "message", "issues": [...]}}` with 401, 
 
 ### Not done yet
 
-Alembic migrations (tables are created with `create_all`; add migrations before the first PostgreSQL deploy), real authentication, `poetry.lock`.
+Real authentication, `poetry.lock`. On PostgreSQL the tables come from Alembic (`rules_editor` schema); the app checks they exist at start-up. SQLite (local fallback) still creates its tables from the models.
