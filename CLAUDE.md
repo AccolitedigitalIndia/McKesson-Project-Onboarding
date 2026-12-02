@@ -94,7 +94,7 @@ These were PoC non-goals; now that this is production, treat them as open backlo
 
 - Direct Okta JWKS verification — currently bridged via Supabase (see ADR-0004, planned for H1)
 - Supabase Postgres / RLS / Edge Functions — only Supabase Auth is used today
-- Temporal durable workflow engine — `packages/js/workflows` only has in-memory stubs today
+- Custom workflow engine (not Temporal) — started in `apps/bff-customer/src/app/workflow/` (state machine) and `apps/bff-customer/src/app/workflows/` (Markdown-defined workflows); Okta events and email bounces are still handled in the BFF
 - DocuSign integration
 - BPMN / Camunda
 
@@ -111,7 +111,6 @@ services/
 packages/
   js/
     api-types/    -- Shared TypeScript schemas, auth, env, API paths
-    workflows/    -- Temporal adapter interfaces (in-memory for PoC)
   python/
     schemas/      -- Shared Python Pydantic models
     db-migrations/ -- The database: SQLAlchemy models (`mckesson_db`) + Alembic migrations (belongs to no service)

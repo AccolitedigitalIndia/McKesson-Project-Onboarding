@@ -5,7 +5,7 @@
 // sign-in. Public: __root.tsx lets /legal/* open without signing in.
 
 import { LegalDocumentSlugEnum } from "@lasso/api-types";
-import { Alert } from "@lasso/ui";
+import { Alert } from "@onboard/ui";
 import { createRoute } from "@tanstack/react-router";
 import { LegalDocumentPage } from "../components/legal/LegalDocumentPage";
 import { LegalPageLayout } from "../components/legal/LegalPageLayout";

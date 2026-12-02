@@ -5,7 +5,7 @@ import { AppShell } from "../components/layout/AppShell";
 import { ROUTING_SCREEN } from "../content/signinCopy";
 import { SectionCard, SectionCardHeader } from "../components/common";
 import { useCustomers } from "../hooks/onboarding/useCustomers";
-import { WorkspaceLoading } from "@lasso/ui";
+import { WorkspaceLoading } from "@onboard/ui";
 
 export const Route = createRoute({
   getParentRoute: () => rootRoute,
