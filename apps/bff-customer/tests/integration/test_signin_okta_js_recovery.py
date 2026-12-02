@@ -234,8 +234,9 @@ def test_finish_logs_a_warning_when_the_account_is_not_active_and_never_the_emai
     )
 
     with caplog.at_level("WARNING"):
-        _finish(client)
+        body = _finish(client)
 
+    assert body["step"] == "failed"  # not "Password updated": the account is not usable
     text = caplog.text
     assert "recovery_account_state_unexpected" in text
     assert "RECOVERY" in text
@@ -250,3 +251,29 @@ def test_state_during_a_recovery_attempt_is_the_email_step(account: FakeState) -
 
     assert resp.status_code == 200
     assert resp.json()["step"] == "email"
+
+
+def test_finish_for_a_locked_out_account_ends_sessions_but_is_not_password_updated(
+    account: FakeState,
+) -> None:
+    client, store = _client()
+    _session_for(store, SUB)
+    _start(client)
+    account.answer = RecoveryState(
+        status="LOCKED_OUT", password_changed=datetime.now(UTC) + timedelta(seconds=5), sub=SUB
+    )
+
+    body = _finish(client)
+
+    assert body["step"] == "failed"
+    assert store.delete_for_sub(SUB) == 0  # the password did change, so sessions still ended
+
+
+def test_the_recovery_attempt_outlives_the_sign_in_attempt_ttl(account: FakeState) -> None:
+    client, _ = _client()
+    config = SigninConfig(transport="okta_js")
+
+    resp = client.post("/auth/recovery/okta/start", json={"email": USER}, headers=ORIGIN)
+
+    assert f"Max-Age={config.activation_ttl_seconds}" in resp.headers["set-cookie"]
+    assert config.activation_ttl_seconds > config.transaction_ttl_seconds

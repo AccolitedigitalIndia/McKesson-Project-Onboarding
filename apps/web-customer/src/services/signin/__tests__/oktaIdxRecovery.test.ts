@@ -166,6 +166,30 @@ describe("okta_js password recovery transport", () => {
     expect(client.idx.clearTransactionMeta).toHaveBeenCalled();
   });
 
+  it("an_accepted_password_closes_at_the_bff_even_when_okta_asks_for_another_step", async () => {
+    // Okta took the new password but wants something more (e.g. enrol another authenticator).
+    client.idx.proceed.mockResolvedValueOnce(pending("select-authenticator-enroll"));
+    fetchMock.mockResolvedValueOnce(json({ step: "password_updated" }));
+
+    const result = await idxRecoveryPassword("Str0ng!Passw0rd");
+
+    expect(result).toEqual({ step: "password_updated" });
+    expect(calls("/auth/recovery/okta/finish")).toHaveLength(1);
+    expect(client.idx.clearTransactionMeta).toHaveBeenCalled();
+  });
+
+  it("the_reset_password_is_sent_without_asking_auth_js_for_tokens", async () => {
+    client.idx.proceed.mockResolvedValueOnce(successTx());
+    fetchMock.mockResolvedValueOnce(json({ step: "password_updated" }));
+
+    await idxRecoveryPassword("Str0ng!Passw0rd");
+
+    expect(client.idx.proceed).toHaveBeenCalledWith(
+      expect.objectContaining({ exchangeCodeForTokens: false }),
+    );
+    expect(client.token.exchangeCodeForTokens).not.toHaveBeenCalled();
+  });
+
   it("resend_asks_okta_to_send_the_code_again", async () => {
     client.idx.proceed.mockResolvedValueOnce(emailCodeTx());
 

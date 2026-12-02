@@ -10,8 +10,10 @@ browser:
 * finish: ask the invitation service what Okta says about the account. Sessions end, and the
   screen is "password updated", only when Okta's `passwordChanged` is later than the attempt's
   start: someone who merely asked for a reset (or opened /finish for a stranger's address) ends
-  nobody's sessions. A finished reset that leaves the account anything but ACTIVE is logged as
-  `recovery_account_state_unexpected`: that is how a frozen account shows up.
+  nobody's sessions. A finished reset that leaves the account anything but ACTIVE ends the
+  sessions, logs `recovery_account_state_unexpected` and shows the failed screen with a support
+  reference. Only a reset that reaches /finish is checked: a browser closed before the new
+  password is set never calls it, so an abandoned reset is not detected here.
 
 Passwords, codes and tokens never reach the BFF. Email addresses are never logged.
 """
@@ -97,14 +99,17 @@ async def start(
             return OktaStartResponse(step="not_found")
 
     state = secrets.token_urlsafe(32)
+    # Longer than a sign-in attempt: the reset waits for an email and for the person to come back.
+    ttl = signin.config.activation_ttl_seconds
     txn = SigninTransaction(
         email=email,
         step=Step.OKTA_IDX_RECOVERY,
         created_at=now(),
         gateway_state={_STATE_KEY: state},
+        ttl_seconds=ttl,
     )
     txn_id = signin.transactions.create(txn)
-    _set_txn_cookie(response, settings, txn_id, signin.config.transaction_ttl_seconds)
+    _set_txn_cookie(response, settings, txn_id, ttl)
     audit("recovery_requested", email_fp=fingerprint)
     logger.info("okta_recovery_started", outcome="idx", email_fingerprint=fingerprint)
     return OktaStartResponse(step="idx", state=state)
@@ -160,14 +165,26 @@ async def finish(
             "recovery_unchanged",
         )
 
+    # The password did change, so the user's sessions end whatever state the account is in.
+    ended = store.delete_for_sub(account.sub)
+    audit("recovery_password_reset", email_fp=fingerprint, sessions_ended=ended)
     if account.status != "ACTIVE":
+        # Locked out or otherwise unusable: do not say "Password updated" and send them to a
+        # sign-in that will refuse them. The 3.14 screen carries a support reference.
         logger.warning(
             "recovery_account_state_unexpected",
             okta_status=account.status,
             email_fingerprint=fingerprint,
+            sessions_ended=ended,
         )
-    ended = store.delete_for_sub(account.sub)
-    audit("recovery_password_reset", email_fp=fingerprint, sessions_ended=ended)
+        return failed(
+            response,
+            settings,
+            signin,
+            None,
+            ValueError("account not active after reset"),
+            "recovery_account_state",
+        )
     logger.info("okta_recovery_finished", outcome="reset", sessions_ended=ended)
     return _step(SigninStep.PASSWORD_UPDATED)
 
