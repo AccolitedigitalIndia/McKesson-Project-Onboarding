@@ -144,7 +144,7 @@ def _current_step(txn: SigninTransaction | None) -> SigninStepResponse:
     extra: dict[str, object] = {}
     if txn.step in (Step.PASSWORD, Step.PASSKEY):
         extra["has_passkey"] = txn.has_passkey
-    if txn.step in (Step.OKTA_IDX, Step.OKTA_IDX_ACTIVATION):
+    if txn.step in (Step.OKTA_IDX, Step.OKTA_IDX_ACTIVATION, Step.OKTA_IDX_RECOVERY):
         # The browser is signing in with Okta directly: nothing server-side to resume.
         return _step(SigninStep.EMAIL)
     if txn.step is Step.ENROLL_MFA and txn.method == "passkey":
