@@ -356,10 +356,12 @@ export function mapActivationTransaction(
   }
 }
 
+// The one emailed code (2.9). Okta normally asks for it after the sign-in method; a policy that
+// asks for the email first shows the same code screen, before the method choice.
 function verifyEmailStep(tx: IdxTransaction, errorKeys: string[]): SigninStepResponse {
   const profileEmail = currentAuthenticator(tx)?.profile?.email;
   const base: SigninStepResponse = {
-    step: "verify_email",
+    step: "enroll_mfa",
     maskedEmail: typeof profileEmail === "string" ? profileEmail : maskEmail(identifier(tx)),
   };
   return withError(base, errorKeys, [
@@ -579,6 +581,14 @@ function errorMessageKeys(messages: IdxMessage[] | undefined): string[] {
   return (messages ?? [])
     .filter((message) => message.class === IDX_ERROR_CLASS)
     .map((message) => message.i18n?.key ?? "");
+}
+
+/**
+ * The full email of the invited person, when Okta names it (the user context's identifier).
+ * Shown on the invitation's Log In step; undefined when Okta does not say.
+ */
+export function activationEmail(tx: IdxTransaction): string | undefined {
+  return identifier(tx);
 }
 
 function identifier(tx: IdxTransaction): string | undefined {

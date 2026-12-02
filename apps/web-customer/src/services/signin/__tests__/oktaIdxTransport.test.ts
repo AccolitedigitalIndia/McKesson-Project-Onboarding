@@ -27,14 +27,13 @@ vi.mock("../../../lib/signin/oktaAuthClient", () => ({ getOktaAuthClient }));
 
 import {
   idxActivationBack,
+  idxActivationEmail,
   idxActivationMethod,
   idxActivationMfa,
   idxActivationMfaResend,
   idxActivationPasskey,
   idxActivationPassword,
-  idxActivationResend,
   idxActivationStart,
-  idxActivationVerify,
   idxCancel,
   idxCode,
   idxIdentify,
@@ -1138,13 +1137,13 @@ describe("oktaIdxTransport activation", () => {
     await expect(idxActivationBack(false)).resolves.toEqual({ step: "failed" });
   });
 
-  it("email_code_before_choice_maps_to_verify_email_then_choose_method", async () => {
+  it("email_code_before_choice_maps_to_enroll_mfa_then_choose_method", async () => {
     // Okta first asks to enrol the email (the only choice), then sends a code.
     startActivationMocks(emailOnlyChoiceTx());
     client.idx.proceed.mockResolvedValueOnce(enrollEmailTx());
 
     await expect(idxActivationStart(ACTIVATION_TOKEN)).resolves.toEqual({
-      step: "verify_email",
+      step: "enroll_mfa",
       maskedEmail: "i••••••@example.com",
     });
     expect(proceedCalls()).toEqual([
@@ -1159,8 +1158,8 @@ describe("oktaIdxTransport activation", () => {
     client.idx.proceed
       .mockResolvedValueOnce(enrollEmailTx()) // read: on the email enrolment
       .mockResolvedValueOnce(enrollEmailTx([errorOf(IDX_MESSAGE_KEYS.INVALID_CODE[0])]));
-    await expect(idxActivationVerify("000000")).resolves.toMatchObject({
-      step: "verify_email",
+    await expect(idxActivationMfa("000000")).resolves.toMatchObject({
+      step: "enroll_mfa",
       error: "invalid_code",
       attempt: 1,
       maxAttempts: 3,
@@ -1175,7 +1174,7 @@ describe("oktaIdxTransport activation", () => {
     client.idx.proceed
       .mockResolvedValueOnce(enrollEmailTx())
       .mockResolvedValueOnce(enrollEmailTx([errorOf(IDX_MESSAGE_KEYS.INVALID_CODE[0])]));
-    await expect(idxActivationVerify("111111")).resolves.toMatchObject({
+    await expect(idxActivationMfa("111111")).resolves.toMatchObject({
       error: "invalid_code",
       attempt: 2,
       maxAttempts: 3,
@@ -1185,12 +1184,12 @@ describe("oktaIdxTransport activation", () => {
     client.idx.proceed
       .mockResolvedValueOnce(enrollEmailTx()) // read: on the email enrolment
       .mockResolvedValueOnce(enrollEmailTx());
-    await expect(idxActivationResend()).resolves.toMatchObject({ step: "verify_email" });
+    await expect(idxActivationMfaResend()).resolves.toMatchObject({ step: "enroll_mfa" });
     expect(proceedCalls().at(-1)).toEqual({ resend: true, exchangeCodeForTokens: false });
 
     // Right code: the method choice.
     client.idx.proceed.mockResolvedValueOnce(enrollEmailTx()).mockResolvedValueOnce(chooseTx());
-    await expect(idxActivationVerify("123456")).resolves.toEqual({ step: "choose_method" });
+    await expect(idxActivationMfa("123456")).resolves.toEqual({ step: "choose_method" });
 
     // Too many wrong codes: the locked screen, transaction dropped.
     client.idx.clearTransactionMeta.mockClear();
@@ -1200,13 +1199,13 @@ describe("oktaIdxTransport activation", () => {
       messages: [errorOf(IDX_MESSAGE_KEYS.LOCKED[0])],
       actions: {},
     } as unknown as IdxTransaction);
-    await expect(idxActivationVerify("000000")).resolves.toEqual({ step: "verification_locked" });
+    await expect(idxActivationMfa("000000")).resolves.toEqual({ step: "verification_locked" });
     expect(client.idx.clearTransactionMeta).toHaveBeenCalled();
 
     // Not on an email code step: nothing is submitted, the current step shows.
     client.idx.proceed.mockReset();
     client.idx.proceed.mockResolvedValueOnce(chooseTx());
-    await expect(idxActivationVerify("123456")).resolves.toEqual({ step: "choose_method" });
+    await expect(idxActivationMfa("123456")).resolves.toEqual({ step: "choose_method" });
     expect(client.idx.proceed).toHaveBeenCalledTimes(1);
   });
 
@@ -1263,20 +1262,20 @@ describe("oktaIdxTransport activation", () => {
       .mockResolvedValueOnce(enrollEmailTx()) // read: on the email enrolment
       .mockResolvedValueOnce(enrollEmailTx([errorOf(IDX_MESSAGE_KEYS.LOCKED[0])]));
 
-    await expect(idxActivationVerify("000000")).resolves.toEqual({ step: "verification_locked" });
+    await expect(idxActivationMfa("000000")).resolves.toEqual({ step: "verification_locked" });
     expect(client.idx.clearTransactionMeta).toHaveBeenCalled();
   });
 
   it("resend_only_on_an_email_code_step", async () => {
     // No saved transaction: failed, nothing sent.
     client.idx.canProceed.mockReturnValue(false);
-    await expect(idxActivationResend()).resolves.toEqual({ step: "failed" });
+    await expect(idxActivationMfaResend()).resolves.toEqual({ step: "failed" });
     expect(client.idx.proceed).not.toHaveBeenCalled();
 
     // Not on an email code step: the current step, no resend.
     client.idx.canProceed.mockReturnValue(true);
     client.idx.proceed.mockResolvedValueOnce(chooseTx());
-    await expect(idxActivationResend()).resolves.toEqual({ step: "choose_method" });
+    await expect(idxActivationMfaResend()).resolves.toEqual({ step: "choose_method" });
     expect(proceedCalls()).toEqual([expect.objectContaining({ autoRemediate: false })]);
   });
 
@@ -1555,7 +1554,7 @@ describe("oktaIdxTransport activation password path", () => {
     // later is the invitation's "verify your email" again.
     client.idx.getSavedTransactionMeta.mockReturnValue(ACTIVATION_META);
     client.idx.proceed.mockResolvedValueOnce(enrollEmailTx());
-    await expect(idxState()).resolves.toMatchObject({ step: "verify_email" });
+    await expect(idxState()).resolves.toMatchObject({ step: "enroll_mfa" });
 
     // Okta offers an optional passkey after the email: skipped for the user.
     await idxCancel();
@@ -2048,7 +2047,7 @@ describe("oktaIdxTransport activation passkey path", () => {
     // invitation's "verify your email", not the second step.
     client.idx.getSavedTransactionMeta.mockReturnValue(ACTIVATION_META);
     client.idx.proceed.mockResolvedValueOnce(enrollEmailTx());
-    await expect(idxState()).resolves.toMatchObject({ step: "verify_email" });
+    await expect(idxState()).resolves.toMatchObject({ step: "enroll_mfa" });
 
     // Not on the passkey enrolment: nothing is submitted, the current step shows.
     client.idx.proceed.mockReset();
@@ -2268,7 +2267,7 @@ describe("oktaIdxTransport activation passkey path", () => {
     // An email code step read afterwards is the invitation's, not a second step.
     client.idx.getSavedTransactionMeta.mockReturnValue(ACTIVATION_META);
     client.idx.proceed.mockResolvedValueOnce(enrollEmailTx());
-    await expect(idxState()).resolves.toMatchObject({ step: "verify_email" });
+    await expect(idxState()).resolves.toMatchObject({ step: "enroll_mfa" });
   });
 });
 
@@ -2380,5 +2379,27 @@ describe("oktaIdxTransport activation, final review", () => {
     client.idx.proceed.mockResolvedValue(emailOnlyChoiceTx());
     await expect(idxActivationStart(ACTIVATION_TOKEN)).resolves.toEqual({ step: "failed" });
     expect(client.idx.clearTransactionMeta).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("invited email for the Log In step", () => {
+  it("is_remembered_from_the_activation_start_and_forgotten_with_the_attempt", async () => {
+    startActivationMocks(chooseTx());
+    await idxActivationStart(ACTIVATION_TOKEN);
+
+    expect(idxActivationEmail()).toBe("invitee@example.com");
+
+    // A failed attempt (no resumable step) forgets it.
+    client.idx.proceed.mockReset();
+    startActivationMocks(pending("enroll-profile"));
+    await idxActivationStart(ACTIVATION_TOKEN);
+    expect(idxActivationEmail()).toBeUndefined();
+  });
+
+  it("is_unknown_when_okta_names_nobody", async () => {
+    startActivationMocks({ ...chooseTx(), context: {} } as unknown as IdxTransaction);
+    await idxActivationStart(ACTIVATION_TOKEN);
+
+    expect(idxActivationEmail()).toBeUndefined();
   });
 });

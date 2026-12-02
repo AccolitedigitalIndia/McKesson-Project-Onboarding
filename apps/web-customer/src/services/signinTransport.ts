@@ -10,8 +10,8 @@ import * as gateway from "./signinApi";
 
 const useOktaJs = (): boolean => WEB_ENV.signinTransport === "okta_js";
 
-export const fetchSigninState = (): Promise<SigninStepResponse> =>
-  useOktaJs() ? idx.idxState() : gateway.fetchSigninState();
+export const fetchSigninState = async (): Promise<SigninStepResponse> =>
+  useOktaJs() ? withLoginStep(await idx.idxState()) : gateway.fetchSigninState();
 
 export const postIdentify = (email: string): Promise<SigninStepResponse> =>
   useOktaJs() ? idx.idxIdentify(email) : gateway.postIdentify(email);
@@ -39,16 +39,40 @@ export const postPasskeySignin = (
 export const postSwitchMethod = (method: "password" | "passkey"): Promise<SigninStepResponse> =>
   useOktaJs() ? idx.idxSwitchMethod(method) : gateway.postSwitchMethod(method);
 
-// Invitation link and method choice (2.x).
+// Invitation link, Log In step and method choice (2.x).
+//
+// One emailed code (2.9), after the sign-in method: the link opens the Log In step for the
+// invited email, Continue goes to the method choice. With okta_js the steps after the link come
+// from Okta, which has no Log In step, so it is put in front here: until Continue, the state is
+// the Log In step whenever Okta is on the method choice (or, for a policy that asks for the email
+// first, on that code). Memory only: a reload goes straight to where Okta is.
+let loginPending = false;
+const BEHIND_LOGIN_STEP: readonly string[] = ["choose_method", "enroll_mfa"];
 
-export const postActivationStart = (token: string): Promise<SigninStepResponse> =>
-  useOktaJs() ? idx.idxActivationStart(token) : gateway.postActivationStart(token);
+function withLoginStep(result: SigninStepResponse): SigninStepResponse {
+  const email = idx.idxActivationEmail();
+  if (!loginPending || !email || result.error || !BEHIND_LOGIN_STEP.includes(result.step)) {
+    return result;
+  }
+  return { step: "activation_signin", email };
+}
 
-export const postActivationVerify = (code: string): Promise<SigninStepResponse> =>
-  useOktaJs() ? idx.idxActivationVerify(code) : gateway.postActivationVerify(code);
+export const postActivationStart = async (token: string): Promise<SigninStepResponse> => {
+  if (!useOktaJs()) return gateway.postActivationStart(token);
+  loginPending = false;
+  const result = await idx.idxActivationStart(token);
+  const email = idx.idxActivationEmail();
+  if (!email || result.error || !BEHIND_LOGIN_STEP.includes(result.step)) return result;
+  loginPending = true;
+  return { step: "activation_signin", email };
+};
 
-export const postActivationResend = (): Promise<SigninStepResponse> =>
-  useOktaJs() ? idx.idxActivationResend() : gateway.postActivationResend();
+// Continue on the Log In step: on to where Okta is (the method choice). Reads only.
+export const postActivationContinue = async (): Promise<SigninStepResponse> => {
+  if (!useOktaJs()) return gateway.postActivationContinue();
+  loginPending = false;
+  return idx.idxState();
+};
 
 export const postActivationMethod = (
   method: "passkey" | "password",

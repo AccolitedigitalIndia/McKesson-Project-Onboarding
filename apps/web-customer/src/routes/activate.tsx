@@ -36,7 +36,6 @@ import {
   postActivationPassword,
   postActivationContinue,
   postActivationStart,
-  postActivationVerify,
 } from "../services/signinTransport";
 import { Route as rootRoute } from "./__root";
 import {
