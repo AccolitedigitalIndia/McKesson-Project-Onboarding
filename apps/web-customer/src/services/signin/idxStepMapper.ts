@@ -108,11 +108,11 @@ export const IDX_MESSAGE_KEYS = {
   // auth-js SDK; the Okta sign-in widget's key. Any other error on the
   // password enrolment fails closed.
   PASSWORD_POLICY: ["password.passwordRequirementsNotMet"],
-  // The new password equals the current one. CONFIRMED live (2026-12-03): HTTP
-  // 401 on /idp/idx/challenge/answer, "Password cannot be your current
-  // password". The key Okta uses for an older, remembered password (history) is
-  // NOT confirmed; until it is recorded it falls to the failed screen.
-  PASSWORD_REUSED: ["password.current"],
+  // The new password was used before. CONFIRMED live (2026-12-03), both HTTP 401
+  // on /idp/idx/challenge/answer: password.current ("Password cannot be your
+  // current password") and password.inHistory ("Password has been used too
+  // recently", an older password within the policy's history).
+  PASSWORD_REUSED: ["password.current", "password.inHistory"],
   // A rejected NEW passkey (enroll-authenticator for webauthn answered again
   // with an error) deliberately has no key list: the keys are not in the
   // auth-js SDK and no passkey has been enrolled live yet (Okta's RP ID is its
