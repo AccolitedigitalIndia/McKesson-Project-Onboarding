@@ -25,7 +25,8 @@ repo, OneDrive or a chat. Reuse the same folder at each renewal.
 $le = "C:\certs\letsencrypt"
 ```
 
-**2. Start the request.** The email only receives expiry reminders from Let's Encrypt.
+**2. Start the request.** The email is for Let's Encrypt account notices only. Let's Encrypt no longer
+sends expiry reminders (they stopped in 2025), so the reminder in step 8 is the only one.
 
 ```powershell
 docker run -it --rm -v "${le}:/etc/letsencrypt" certbot/certbot certonly --manual --preferred-challenges dns -d mck.dev-bounteous.com --agree-tos -m <your email>
@@ -83,7 +84,10 @@ curl.exe https://mck.dev-bounteous.com/api/health
 
 In a browser, the padlock shows Let's Encrypt as the issuer and the new expiry date.
 
-**8. Afterwards.** Set a reminder for 60 days from today, and note the new expiry date in the ticket.
+**8. Afterwards.** Set a reminder for 60 days from today, and note the new expiry date in the ticket. A
+scheduled check that reads the live certificate works too, e.g. a daily cron job running
+`openssl s_client -connect mck.dev-bounteous.com:443 -servername mck.dev-bounteous.com </dev/null | openssl x509 -noout -enddate`
+and alerting when fewer than 30 days are left.
 
 ## When something goes wrong
 
