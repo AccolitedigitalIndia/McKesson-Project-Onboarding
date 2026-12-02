@@ -40,6 +40,7 @@ import {
   emailEnrolled,
   enrolmentAfterPassword,
   enrollingAuthenticatorKey,
+  activationEmail,
   hasIdxError,
   isActivationTokenRejection,
   mapActivationTransaction,
@@ -330,6 +331,8 @@ const activationChoice = {
   // Wrong emailed codes in this attempt, for "Attempt n of 3". Okta does not report a count,
   // and its lockout policy (3 attempts) decides when the link is disabled; this only labels.
   wrongCodes: 0,
+  // The invited person's email, as Okta names it, for the Log In step. Never persisted.
+  email: undefined as string | undefined,
 };
 
 // Matches Okta's lockout policy for the emailed code (configured there, not here).
@@ -341,6 +344,7 @@ function resetActivationChoice(): void {
   activationChoice.passwordSet = false;
   activationChoice.passkeySet = false;
   activationChoice.wrongCodes = 0;
+  activationChoice.email = undefined;
 }
 
 // The sign-in method (password or passkey) is saved in Okta in this attempt.
@@ -538,12 +542,16 @@ export const idxActivationStart = (token: string): Promise<SigninStepResponse> =
       resetActivationChoice();
       return { step: "invitation_expired" };
     }
+    activationChoice.email = activationEmail(tx);
     return settleActivation(client, tx);
   });
 
-// The emailed code: before the method choice (verify_email) or, after the
-// password, as the second step (enroll_mfa). Either to enrol the email or to
-// answer an email Okta already has.
+// The invited email Okta named when the link was opened, if it did and the attempt lives.
+export const idxActivationEmail = (): string | undefined => activationChoice.email;
+
+// The one emailed code (enroll_mfa), normally after the sign-in method; a policy that
+// asks for the email first shows it before the method choice. Either to enrol the email or
+// to answer an email Okta already has.
 const submitEmailCode = (code: string): Promise<SigninStepResponse> =>
   guarded(async () => {
     const client = getOktaAuthClient();
@@ -573,9 +581,6 @@ const resendEmailCode = (): Promise<SigninStepResponse> =>
     }
     return settleActivation(client, await proceed(client, { resend: true }));
   });
-
-export const idxActivationVerify = submitEmailCode;
-export const idxActivationResend = resendEmailCode;
 
 // 2.8: the new password goes to Okta (its password enrolment). Okta enforces
 // its policy: a rejection stays on the screen with the rules it named.

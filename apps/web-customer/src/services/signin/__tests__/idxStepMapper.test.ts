@@ -518,10 +518,10 @@ describe("mapActivationTransaction", () => {
     });
   });
 
-  it("email_code_before_choice_maps_to_verify_email", () => {
+  it("email_code_before_choice_maps_to_enroll_mfa", () => {
     const email = { key: IDX_AUTHENTICATOR.EMAIL, profile: { email: "i***e@example.com" } };
     expect(mapActivationTransaction(enrolling(email))).toEqual({
-      step: "verify_email",
+      step: "enroll_mfa",
       maskedEmail: "i***e@example.com",
     });
     // Okta may challenge (not enrol) an email it already has: same screen.
@@ -529,22 +529,22 @@ describe("mapActivationTransaction", () => {
       mapActivationTransaction(
         tx({ step: IDX_REMEDIATION.CHALLENGE_AUTHENTICATOR, authenticator: EMAIL }),
       ),
-    ).toEqual({ step: "verify_email", maskedEmail: "a***l@patelophthalmology.com" });
+    ).toEqual({ step: "enroll_mfa", maskedEmail: "a***l@patelophthalmology.com" });
     // No masked address on the profile: masked from the identifier.
     expect(mapActivationTransaction(enrolling({ key: IDX_AUTHENTICATOR.EMAIL }))).toEqual({
-      step: "verify_email",
+      step: "enroll_mfa",
       maskedEmail: "i••••••@example.com",
     });
   });
 
-  it("email_code_errors_map_to_verify_email_errors_or_verification_locked", () => {
+  it("email_code_errors_map_to_enroll_mfa_errors_or_verification_locked", () => {
     const email = { key: IDX_AUTHENTICATOR.EMAIL };
     expect(
       mapActivationTransaction(enrolling(email, [errorMessage(IDX_MESSAGE_KEYS.INVALID_CODE[0])])),
-    ).toMatchObject({ step: "verify_email", error: "invalid_code" });
+    ).toMatchObject({ step: "enroll_mfa", error: "invalid_code" });
     expect(
       mapActivationTransaction(enrolling(email, [errorMessage(IDX_MESSAGE_KEYS.CODE_EXPIRED[0])])),
-    ).toMatchObject({ step: "verify_email", error: "code_expired" });
+    ).toMatchObject({ step: "enroll_mfa", error: "code_expired" });
     expect(
       mapActivationTransaction({
         status: "TERMINAL",
