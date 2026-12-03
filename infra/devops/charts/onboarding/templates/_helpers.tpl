@@ -66,6 +66,16 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | quote }}
 {{- end -}}
 {{- end -}}
 {{- end -}}
+{{- with .Values.ingress.invitationService -}}
+{{- if .enabled -}}
+{{- if not (index $.Values.services "invitation-service").enabled -}}
+{{- fail "ingress.invitationService.enabled needs services.invitation-service.enabled" -}}
+{{- end -}}
+{{- if not $.Values.ingress.singleHost -}}
+{{- fail "ingress.invitationService needs ingress.singleHost" -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
 {{- if and .Values.migration.enabled (not (include "onboarding.bffSecretName" .)) -}}
 {{- fail "migration.enabled requires a secret that provides DATABASE_URL (keyVault.enabled or bffCustomer.existingSecret)" -}}
 {{- end -}}

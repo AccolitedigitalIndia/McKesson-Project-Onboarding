@@ -62,6 +62,9 @@ ingress:
   tls:
     enabled: true
     secretName: onboarding-tls # self-signed for now; browsers show a warning
+  # /invitationService is public on this host for the QA team (X-API-Key + rate limit, no IP allowlist).
+  invitationService:
+    enabled: true
 
 # Secrets from kv-mckesson-onboard-qa, read by bff-customer's workload identity (id-bff-customer-qa) and
 # synced into the Kubernetes Secret bff-customer-env. Names only here; the values are put in the vault by hand.
