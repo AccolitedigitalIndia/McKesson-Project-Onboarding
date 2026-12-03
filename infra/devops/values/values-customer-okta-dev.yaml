@@ -67,7 +67,11 @@ ingress:
   singleHost: mck.dev-bounteous.com
   tls:
     enabled: true
-    secretName: onboarding-tls # created by hand from the Let's Encrypt files (until then: the old self-signed one)
+    secretName: onboarding-tls # Let's Encrypt, created by hand (infra/devops/docs/tls-certificate-dev.md)
+  # /invitationService is public on this host for the dev team, as in QA: X-API-Key (dev-invitation-api-key)
+  # and a per-caller rate limit, no IP allowlist. Anyone with the key can create Okta users and send emails.
+  invitationService:
+    enabled: true
 
 # Secrets from kv-mckesson-dev01, read by bff-customer's workload identity (id-bff-customer-dev) and synced
 # into the Kubernetes Secret bff-customer-env. Names only here; the values are put in the vault by hand.

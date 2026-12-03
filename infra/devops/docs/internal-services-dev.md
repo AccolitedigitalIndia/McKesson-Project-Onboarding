@@ -154,9 +154,58 @@ cannot read its two Okta secrets (look for that in `kubectl -n $ns logs deploy/i
 - `bff-customer` calls `user-service` for bounced invitation emails (needs an ACS email service, which dev
   does not have yet).
 - `bff-customer` calls `invitation-service` when a customer asks for a new invitation (an expired
-  activation link). Plain http is allowed only because `ENVIRONMENT=dev`; QA needs an https URL. To call it
-  directly, use `port-forward` with the `X-API-Key` header (`dev-invitation-api-key`).
+  activation link). Plain http is allowed only because `ENVIRONMENT=dev`; QA needs an https URL.
+- The dev team calls it through the public route below.
 - The staff app (`bff-internal`) does not call `invitation-service` yet, and is not deployed.
+
+## Public route: https://mck.dev-bounteous.com/invitationService
+
+The same as QA: the Ingress `onboarding-invitations` (`ingress.invitationService` in the values) sends
+`/invitationService` on the site's host to `invitation-service`. Its only protection is the `X-API-Key`
+header (`dev-invitation-api-key`) and a rate limit of 2 requests a second per caller (the ingress keeps
+callers' IPs). Anyone with the key can create Okta users and have Okta send real emails, and the free Okta
+plan allows 10 active users: share the key only with the team, and invite only addresses you control.
+
+Before invitations work:
+
+1. **Tenants.** An invitation names a customer tenant, e.g. `PATEL_OPHTHALMOLOGY`. Run the `psql-check` Job
+   (`infra/devops/jobs/psql-check.yaml`): its last section lists `onboard.tenant`. If the customer tenants are
+   missing, create them. The bff image does not contain the script, so copy it into the running pod (use
+   relative paths on Windows); it is idempotent:
+
+   ```powershell
+   $ctx = "aks-mckesson-onboarding-dev"
+   $pod = kubectl --context $ctx -n $ns get pod -l app.kubernetes.io/name=bff-customer -o jsonpath="{.items[0].metadata.name}"
+   kubectl --context $ctx -n $ns cp apps/bff-customer/scripts/seed_customer_tenants.py "${pod}:/app/scripts/seed_customer_tenants.py"
+   kubectl --context $ctx -n $ns exec $pod -- python scripts/seed_customer_tenants.py
+   ```
+
+2. **Okta app assignment.** invitation-service creates Okta users but does not assign them to the customer
+   app. In the Okta org (`OKTA_ISSUER`), the app's Assignments tab must either say it is implicitly assigned,
+   or the app must be assigned to the **Everyone** group.
+
+Test, first with an empty body, which creates nothing:
+
+```powershell
+Invoke-WebRequest -Method Post -Uri https://mck.dev-bounteous.com/invitationService -ContentType "application/json" -Body '{}'
+```
+
+`{"detail":"Invalid or missing API key"}` (401) means the route works. An nginx `405 Not Allowed` means the
+route is not live and the request went to the web app. Then a real invitation:
+
+```powershell
+$key = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String((kubectl --context aks-mckesson-onboarding-dev -n $ns get secret invitation-service-env -o jsonpath="{.data.INTERNAL_API_KEY}")))
+$body = @{ email = "<an address you control>"; tenant_code = "PATEL_OPHTHALMOLOGY" } | ConvertTo-Json
+Invoke-RestMethod -Method Post -Uri https://mck.dev-bounteous.com/invitationService -Headers @{ "X-API-Key" = $key } -ContentType "application/json" -Body $body
+Remove-Variable key
+```
+
+201 means Okta sent the email. The invitee creates their account from it and signs in at
+`https://mck.dev-bounteous.com`; the portal places them on the customer through their tenant. Responses:
+`services/invitation-service/README.md`.
+
+If the Okta secrets in the vault change, restart invitation-service (it reads them at startup):
+`kubectl --context aks-mckesson-onboarding-dev -n $ns rollout restart deploy/invitation-service`.
 
 ## When a pod cannot read the vault
 

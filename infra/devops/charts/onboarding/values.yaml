@@ -65,6 +65,12 @@ ingress:
   tls:
     enabled: false
     secretName: ""
+  # Public route /invitationService -> invitation-service. OFF by default: the service is internal-only, and
+  # its shared X-API-Key is its only authentication. Test environments only.
+  invitationService:
+    enabled: false
+    rateLimitRps: 2 # requests per second per caller IP
+    allowedSourceRanges: [] # optional CIDRs (e.g. a VPN's egress range); empty = any IP
 
 # Key Vault integration through the Secrets Store CSI driver and workload identity.
 # When enabled, the listed Key Vault secrets are synced into a Kubernetes Secret
