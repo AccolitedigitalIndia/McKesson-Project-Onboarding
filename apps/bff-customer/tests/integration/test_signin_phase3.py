@@ -15,7 +15,7 @@ from typing import Any
 import httpx
 import pytest
 from app.limiter import limiter
-from app.signin.gateway import GatewayError, PasskeyOptions
+from app.signin.gateway import GatewayError, PasskeyOptions, PasswordResult
 from app.signin.mock_gateway import MockGateway
 from fastapi.testclient import TestClient
 
@@ -534,6 +534,10 @@ class _DelayedMock(MockGateway):
         super().__init__(password=PASSWORD, code=CODE, lockout_threshold=3)
         self.options_delay = options_delay
         self.options_fail = False
+        # Sign-in (3.1, 3.3): delays for the password check and passkey options.
+        self.password_delay = 0.0
+        self.signin_options_delay = 0.0
+        self.signin_options_fail = False
         self.skip_delays = list(skip_delays)
 
     async def passkey_registration_options(self, state: dict[str, Any]) -> PasskeyOptions:
@@ -545,6 +549,16 @@ class _DelayedMock(MockGateway):
     async def skip_passkey(self, state: dict[str, Any]) -> dict[str, Any]:
         await asyncio.sleep(self.skip_delays.pop(0) if self.skip_delays else 0)
         return await super().skip_passkey(state)
+
+    async def verify_password(self, state: dict[str, Any], password: str) -> PasswordResult:
+        await asyncio.sleep(self.password_delay)
+        return await super().verify_password(state, password)
+
+    async def passkey_signin_options(self, state: dict[str, Any]) -> PasskeyOptions:
+        await asyncio.sleep(self.signin_options_delay)
+        if self.signin_options_fail:
+            raise GatewayError("provider timed out")
+        return await super().passkey_signin_options(state)
 
 
 def _at_once(client: TestClient, *calls: tuple[float, str, object | None]) -> list[dict[str, Any]]:
@@ -620,6 +634,74 @@ def test_a_late_second_skip_cannot_reset_the_code_attempts() -> None:
     assert post(client, "/auth/activation/mfa", {"code": "000002"})["step"] == (
         "verification_locked"
     )
+
+
+def _signin_at_passkey_choice() -> tuple[TestClient, _DelayedMock, str]:
+    """A passkey account on the 3.3 choice screen, with a challenge in hand."""
+    gateway = _DelayedMock()
+    client, _ = _make_client(gateway=gateway)
+    _activate_with_passkey(client)
+    assert identify(client, PENDING)["step"] == "passkey"
+    challenge = post(client, "/auth/signin/passkey/options")["passkeyOptions"]["challenge"]
+    return client, gateway, challenge
+
+
+def test_late_signin_passkey_options_cannot_break_the_code() -> None:
+    client, gateway, challenge = _signin_at_passkey_choice()
+    gateway.signin_options_delay = 0.2
+    # A refresh asks for options; the passkey reaches the code meanwhile.
+    late, signed = _at_once(
+        client,
+        (0, "/auth/signin/passkey/options", None),
+        (
+            0.05,
+            "/auth/signin/passkey",
+            {"credential": credential(challenge, "webauthn.get", "cred-xyz")},
+        ),
+    )
+    assert (signed["step"], late["step"]) == ("code", "code")
+    # The late options did not overwrite the verified state: the code works.
+    assert code(client)["step"] == "done"
+
+
+def test_a_late_failing_signin_options_call_keeps_the_progressed_attempt() -> None:
+    client, gateway, challenge = _signin_at_passkey_choice()
+    gateway.signin_options_delay, gateway.signin_options_fail = 0.2, True
+    late, signed = _at_once(
+        client,
+        (0, "/auth/signin/passkey/options", None),
+        (
+            0.05,
+            "/auth/signin/passkey",
+            {"credential": credential(challenge, "webauthn.get", "cred-xyz")},
+        ),
+    )
+    assert (signed["step"], late["step"]) == ("code", "code")
+    assert code(client)["step"] == "done"
+
+
+def test_a_late_password_cannot_reset_the_code_attempts() -> None:
+    client, gateway, challenge = _signin_at_passkey_choice()
+    post(client, "/auth/signin/method", {"method": "password"})
+    gateway.password_delay = 0.3
+    # The password is in flight when the customer switches back, signs in
+    # with the passkey and tries a wrong code; then the password answers.
+    late, _switched, signed, wrong = _at_once(
+        client,
+        (0, "/auth/signin/password", {"password": NEW_PASSWORD}),
+        (0.02, "/auth/signin/method", {"method": "passkey"}),
+        (
+            0.05,
+            "/auth/signin/passkey",
+            {"credential": credential(challenge, "webauthn.get", "cred-xyz")},
+        ),
+        (0.1, "/auth/signin/code", {"code": "000000"}),
+    )
+    assert signed["step"] == "code"
+    assert wrong["attempt"] == 1
+    assert late["step"] == "code"
+    # The attempt still counts: the next wrong code is the second.
+    assert code(client, "000001")["attempt"] == 2
 
 
 def test_passkey_sign_in_attempts_are_capped(client: TestClient) -> None:

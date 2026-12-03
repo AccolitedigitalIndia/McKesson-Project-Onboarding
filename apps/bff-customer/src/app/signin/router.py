@@ -249,6 +249,37 @@ def failed(
     return _step(SigninStep.FAILED, reference=reference)
 
 
+def moved_on(
+    signin: SigninState, txn_id: str | None, txn: SigninTransaction, expected: Step
+) -> bool:
+    """A concurrent request moved this attempt on (or ended it) while ours was
+    waiting for the provider. Its late answer must then change nothing."""
+    return signin.transactions.get(txn_id) is not txn or txn.step is not expected
+
+
+def failed_unless_moved_on(
+    response: Response,
+    settings: Settings,
+    signin: SigninState,
+    txn_id: str | None,
+    txn: SigninTransaction,
+    expected: Step,
+    error: Exception,
+    stage: str,
+) -> SigninStepResponse:
+    """A provider failure ends the attempt (3.14), unless a concurrent request
+    has already moved it on: a stale request must not delete that progress."""
+    if moved_on(signin, txn_id, txn, expected):
+        logger.warning(
+            "stale_signin_request_failed",
+            stage=stage,
+            gateway=signin.gateway.name,
+            error_type=type(error).__name__,
+        )
+        return _current_step(signin.transactions.get(txn_id))
+    return failed(response, settings, signin, txn_id, error, stage)
+
+
 @router.get("/state", response_model=SigninStepResponse, response_model_exclude_none=True)
 async def state(
     request: Request,
@@ -358,7 +389,12 @@ async def password(
         # both paths do comparable work; the gateway rejects them.
         result = await signin.gateway.verify_password(txn.gateway_state, body.password)
     except _PROVIDER_ERRORS as e:
-        return failed(response, settings, signin, txn_id, e, "password")
+        return failed_unless_moved_on(
+            response, settings, signin, txn_id, txn, Step.PASSWORD, e, "password"
+        )
+    if moved_on(signin, txn_id, txn, Step.PASSWORD):
+        # A concurrent request switched method or reached the code meanwhile.
+        return _current_step(signin.transactions.get(txn_id))
     if txn.unknown_account and result.status is PasswordStatus.OK:
         # Defence in depth: an unknown account can never pass.
         result = PasswordResult(PasswordStatus.INVALID, result.state)
@@ -588,7 +624,13 @@ async def passkey_options(
     try:
         result = await signin.gateway.passkey_signin_options(txn.gateway_state)
     except _PROVIDER_ERRORS as e:
-        return failed(response, settings, signin, txn_id, e, "passkey_options")
+        return failed_unless_moved_on(
+            response, settings, signin, txn_id, txn, Step.PASSKEY, e, "passkey_options"
+        )
+    if moved_on(signin, txn_id, txn, Step.PASSKEY):
+        # Late options must not overwrite the state a passkey or password
+        # already moved on to the code with.
+        return _current_step(signin.transactions.get(txn_id))
     txn.gateway_state = result.state
     return _step(SigninStep.PASSKEY, txn, passkey_options=result.options, has_passkey=True)
 
@@ -621,8 +663,10 @@ async def passkey_signin(
     try:
         result = await signin.gateway.verify_passkey_signin(txn.gateway_state, body.credential)
     except _PROVIDER_ERRORS as e:
-        return failed(response, settings, signin, txn_id, e, "passkey")
-    if signin.transactions.get(txn_id) is not txn or txn.step is not Step.PASSKEY:
+        return failed_unless_moved_on(
+            response, settings, signin, txn_id, txn, Step.PASSKEY, e, "passkey"
+        )
+    if moved_on(signin, txn_id, txn, Step.PASSKEY):
         # A concurrent request already moved (or ended) this attempt.
         return _current_step(signin.transactions.get(txn_id))
     txn.gateway_state = result.state  # the challenge is spent either way
