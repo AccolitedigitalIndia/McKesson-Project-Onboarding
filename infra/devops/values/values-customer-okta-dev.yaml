@@ -47,7 +47,7 @@ bffCustomer:
     # The web image bakes the same issuer and client ID (VITE_OKTA_ISSUER, VITE_OKTA_CLIENT_ID): change
     # them together, then rebuild web-customer. The client secret is OKTA_CLIENT_SECRET in bff-customer-env.
     OKTA_ISSUER: https://integrator-5878844.okta.com/oauth2/default
-    OKTA_CLIENT_ID: REPLACE-ME # the customer app's client ID in integrator-5878844
+    OKTA_CLIENT_ID: 0oa1a1ihkvoqcAX54698 # the customer app in integrator-5878844 (secret: dev-okta-client-secret)
     OKTA_REDIRECT_URI: https://mck.dev-bounteous.com/auth/callback
     # Bearer-token verification (same Okta authorization server).
     OIDC_ISSUER: https://integrator-5878844.okta.com/oauth2/default
