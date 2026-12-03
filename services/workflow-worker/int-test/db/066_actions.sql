@@ -8,6 +8,11 @@
 --     step, not actions of the step. They come with the exception types.
 --   * S03's "the invitation is triggered" is S05 starting on the launch, so it is S05's Okta call, not a notice of S03.
 --   * D&B lookup, until it is contracted.
+--   * The PS shell account process (MVP release 1): S04 is the request for a SHELL account (task "Create the shell account", with the
+--     identity and address, plus the mock call salesforce.request_account_number) and S15 is the FINISHED request (task "Complete the
+--     account setup", plus the mock call salesforce.complete_account). Both tasks stand for MDM's work item; approving the S04 task
+--     returns the account number (E-event number_returned). Every customer gets a shell account (the rule shell_account_eligible is not
+--     used), and a child site makes its own two requests. TODO(mdm): the real requests and what they carry are not settled.
 --   * S06's "Sign the credit application" task is a STAND-IN for the customer signing in DocuSign: nothing sends the credit
 --     application for signature yet. Approving it raises E09, which marks the document signed (TODO(docusign)).
 --   * S13's "Sign the manufacturer declaration form" (E09) and "Record the manufacturer response" (E14, accepted) tasks are
@@ -35,7 +40,7 @@ x AS (
     ('contact_approval', 1, 'on_start', 'create_task', 'sales_ops', NULL, NULL, NULL, NULL, '{"title": "Approve the primary contact", "on_complete": {"event": "command_center.contact.decided"}, "context": {"Contact email": {"field": "primary_contact_email"}, "Tenant": {"case": "tenant_name"}, "Opportunity": {"case": "opportunity_id"}, "Customer type": {"case": "customer_type"}}}'),
     ('contact_approval', 2, 'on_done', 'invite_user', NULL, NULL, NULL, NULL, NULL, '{}'),
     ('account_number_request', 1, 'on_start', 'call_adapter', NULL, 'salesforce', 'request_account_number', NULL, NULL, '{}'),
-    ('account_number_request', 2, 'on_start', 'create_task', 'master_data', NULL, NULL, NULL, NULL, '{"title": "Record the SAP account number", "on_complete": {"event": "salesforce.account.number_returned"}}'),
+    ('account_number_request', 2, 'on_start', 'create_task', 'master_data', NULL, NULL, NULL, NULL, '{"title": "Create the shell account and record the SAP account number", "on_complete": {"event": "salesforce.account.number_returned"}, "context": {"Legal name": {"field": "legal_name"}, "Address": {"field": "address"}, "Customer type": {"case": "customer_type"}, "Tenant": {"case": "tenant_name"}, "Opportunity": {"case": "opportunity_id"}}}'),
     ('customer_intake', 1, 'on_start', 'send_notice', NULL, NULL, NULL, 'outstanding_items', 'customer', '{}'),
     ('customer_intake', 2, 'on_start', 'create_task', 'customer_documents', NULL, NULL, NULL, NULL, '{"title": "Sign the credit application", "on_complete": {"event": "docusign.envelope.completed", "data": {"document_type": "credit_application"}}, "context": {"Tenant": {"case": "tenant_name"}, "Opportunity": {"case": "opportunity_id"}}}'),
     ('value_validation', 1, 'on_start', 'call_adapter', NULL, 'value_sources', 'check_value', NULL, NULL, '{"fields": ["dea_number", "license_state", "license_type"]}'),
@@ -59,8 +64,9 @@ x AS (
     ('manufacturer_declarations', 3, 'on_done', 'send_notice', NULL, NULL, NULL, 'declaration_response_received', 'customer', '{}'),
     ('manufacturer_declarations', 4, 'on_start', 'create_task', 'customer_documents', NULL, NULL, NULL, NULL, '{"title": "Sign the manufacturer declaration form", "on_complete": {"event": "docusign.envelope.completed", "data": {"document_type": "declaration_form"}}, "context": {"Tenant": {"case": "tenant_name"}, "Opportunity": {"case": "opportunity_id"}}}'),
     ('manufacturer_declarations', 5, 'on_start', 'create_task', 'gpo_team', NULL, NULL, NULL, NULL, '{"title": "Record the manufacturer response", "on_complete": {"event": "manufacturer.declaration.responded", "status": "accepted"}, "context": {"Tenant": {"case": "tenant_name"}, "Opportunity": {"case": "opportunity_id"}}}'),
-    ('account_setup_completion', 1, 'on_start', 'create_task', 'master_data', NULL, NULL, NULL, NULL, '{}'),
+    ('account_setup_completion', 1, 'on_start', 'create_task', 'master_data', NULL, NULL, NULL, NULL, '{"title": "Complete the account setup (finished request)", "context": {"Account number": {"field": "sap_account_number"}, "Pricing approved": {"field": "pricing_approved"}, "HIN": {"identifier": "hin"}, "Customer type": {"case": "customer_type"}, "Tenant": {"case": "tenant_name"}, "Opportunity": {"case": "opportunity_id"}}}'),
     ('account_setup_completion', 2, 'on_done', 'send_notice', NULL, NULL, NULL, 'account_setup_ready', 'assigned_master_data_person', '{}'),
+    ('account_setup_completion', 3, 'on_start', 'call_adapter', NULL, 'salesforce', 'complete_account', NULL, NULL, '{}'),
     ('account_unblocked', 1, 'on_start', 'create_task', 'master_data', NULL, NULL, NULL, NULL, '{"title": "Confirm the account is unblocked", "on_complete": {"event": "salesforce.account.unblocked"}, "context": {"Tenant": {"case": "tenant_name"}, "Opportunity": {"case": "opportunity_id"}}}'),
     ('customer_center_setup', 1, 'on_start', 'create_task', 'customer_center_team', NULL, NULL, NULL, NULL, '{"title": "Set up Customer Center", "on_complete": {"event": "command_center.customer_center.activated"}}'),
     ('technology_services_setup', 1, 'on_start', 'create_task', 'technology_services_team', NULL, NULL, NULL, NULL, '{"title": "Set up the technology services", "on_complete": {"event": "command_center.tech_setup.done"}}'),

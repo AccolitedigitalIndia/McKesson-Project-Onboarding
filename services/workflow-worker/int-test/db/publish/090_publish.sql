@@ -15,17 +15,17 @@
 UPDATE config.workflow_version wv
 SET status = 'approved', approved_by = '00000000-0000-0000-0002-000000000001', approved_at = now(), updated_by = 'ffffffff-ffff-ffff-ffff-ffffffffffff'
 FROM config.workflow w
-WHERE w.uid = wv.workflow_uid AND w.workflow_key = 'provider_solutions' AND wv.version_no = 1 AND wv.status = 'draft';
+WHERE w.uid = wv.workflow_uid AND w.workflow_key IN ('provider_solutions', 'provider_site') AND wv.version_no = 1 AND wv.status = 'draft';
 
 WITH v AS (
-  SELECT wv.uid, wv.workflow_uid, wv.version_no
+  SELECT wv.uid, wv.workflow_uid, wv.version_no, w.workflow_key
   FROM config.workflow_version wv
   JOIN config.workflow w ON w.uid = wv.workflow_uid
-  WHERE w.workflow_key = 'provider_solutions' AND wv.version_no = 1
+  WHERE w.workflow_key IN ('provider_solutions', 'provider_site') AND wv.version_no = 1
 ),
 snap AS (
   SELECT v.uid, jsonb_build_object(
-    'workflow_key', 'provider_solutions',
+    'workflow_key', v.workflow_key,
     'version_no', v.version_no,
     'rule_versions', (
       SELECT coalesce(jsonb_agg(jsonb_build_object('rule', r.rule_key, 'version', rv.version_no, 'kind', r.kind,
@@ -54,7 +54,7 @@ snap AS (
     'steps', (
       SELECT coalesce(jsonb_agg(jsonb_build_object(
         'code', s.code, 'step_key', s.step_key, 'name', s.name, 'scope', s.scope, 'who', to_jsonb(s.who),
-        'enabled', s.enabled, 'done_when', s.done_when, 'documents', s.documents,
+        'enabled', s.enabled, 'done_when', s.done_when, 'documents', s.documents, 'when_satisfied', s.when_satisfied,
         'dependencies', (
           SELECT coalesce(jsonb_agg(jsonb_build_object(
             'label', d.label, 'condition', d.condition, 'is_material', d.is_material,
@@ -96,7 +96,7 @@ snap AS (
       FROM config.config_parameter p WHERE p.config_scope = 'provider'),
     'data_fields', (
       SELECT coalesce(jsonb_agg(jsonb_build_object('field_key', d.field_key, 'data_type', d.data_type,
-                                                   'writer_role', d.writer_role) ORDER BY d.field_key), '[]'::jsonb)
+                                                   'writer_role', d.writer_role, 'inherit', d.inherit) ORDER BY d.field_key), '[]'::jsonb)
       FROM config.data_field d),
     'document_types', (
       SELECT coalesce(jsonb_agg(dt.type_key ORDER BY dt.type_key), '[]'::jsonb) FROM config.document_type dt),
@@ -131,7 +131,7 @@ INSERT INTO config.workflow_current_version (created_by, updated_by, workflow_ui
 SELECT 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', w.uid, wv.uid
 FROM config.workflow w
 JOIN config.workflow_version wv ON wv.workflow_uid = w.uid AND wv.version_no = 1
-WHERE w.workflow_key = 'provider_solutions' AND wv.status = 'published'
+WHERE w.workflow_key IN ('provider_solutions', 'provider_site') AND wv.status = 'published'
 ON CONFLICT (workflow_uid) DO UPDATE SET
   workflow_version_uid = EXCLUDED.workflow_version_uid,
   updated_by = EXCLUDED.updated_by;

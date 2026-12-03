@@ -68,7 +68,7 @@ def check_results(migrated_database: None) -> dict[str, tuple[bool, str]]:
 
 def test_the_script_has_the_checks_it_should() -> None:
     assert len(LABELS) == len(set(LABELS)), "a label is used twice"
-    assert len(LABELS) >= 208
+    assert len(LABELS) >= 260
 
 
 def test_every_check_the_script_ran_is_a_test(check_results: dict[str, tuple[bool, str]]) -> None:

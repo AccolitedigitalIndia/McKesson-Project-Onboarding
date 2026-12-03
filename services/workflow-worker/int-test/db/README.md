@@ -58,7 +58,8 @@ for f in services/workflow-worker/int-test/db/*.sql; do psql "$DATABASE_URL" -v 
 | `066_actions.sql` | the **30 actions** (task, adapter call, notice). S02 and S21 have `params` that fill their payload (see `wf_engine/actions.py`): the lookups take `inputs` from data fields, the S21 task a title and a context of contact email, tenant, opportunity and customer type |
 | `068_sla.sql` | **2 clocks**, **4 milestones**, **2 targets** (draft), and the **4 step clock events** |
 | `070_pins_and_assignment.sql` | the pins (34 rule versions, 2 SLA targets) and the workflow's assignment to provider scope |
-| `publish/090_publish.sql` | **not part of the normal run**: approve, build the snapshot, publish, make current |
+| `072_child_workflow.sql` | the **child workflow** `provider_site` (child-only): a copy of the Provider Solutions draft (all 21 steps, `when_satisfied` skip except S15), assigned for children to the default and the five archetypes. **Hand-written, not generated**: run after 060 to 070 |
+| `publish/090_publish.sql` | **not part of the normal run**: approve, build the snapshot, publish, make current (both workflows) |
 
 ## Where it all comes from
 

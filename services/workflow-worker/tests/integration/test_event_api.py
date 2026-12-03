@@ -970,3 +970,45 @@ async def test_a_new_kind_of_action_is_a_class_and_one_registration(db: AsyncCon
         f"AND onboarding_case_uid = '{case}'",
     )
     assert ref == f"site-{case}"
+
+
+async def version_of(db: AsyncConnection, workflow_key: str) -> uuid.UUID:
+    return uuid.UUID(
+        str(
+            await one(
+                db,
+                "SELECT c.workflow_version_uid FROM config.workflow_current_version c "
+                "JOIN config.workflow w ON w.uid = c.workflow_uid "
+                f"WHERE w.workflow_key = '{workflow_key}'",
+            )
+        )
+    )
+
+
+async def test_a_root_onboarding_is_never_given_the_child_workflow(
+    client: httpx.AsyncClient, db: AsyncConnection
+) -> None:
+    response = await post(client, start_event("006-child-lookup-1"))
+    assert response.status_code == 202, response.text
+    used = await one(
+        db,
+        "SELECT workflow_version_uid FROM runtime.onboarding_case "
+        "WHERE opportunity_id = '006-child-lookup-1'",
+    )
+    assert used == await version_of(db, "provider_solutions")
+    assert used != await version_of(db, "provider_site")
+
+
+async def test_the_lookup_gives_a_child_the_child_workflow_and_a_root_the_parent_one(
+    db: AsyncConnection,
+) -> None:
+    from app.repository.intake import IntakeRepository
+
+    parent_version = await version_of(db, "provider_solutions")
+    child_version = await version_of(db, "provider_site")
+    types = await db.exec_driver_sql("SELECT uid FROM config.customer_type")
+    async with AsyncSession(bind=db, join_transaction_mode="create_savepoint") as session:
+        repo = IntakeRepository(session)
+        for (customer_type,) in types:
+            assert await repo.current_version_uid(customer_type) == parent_version
+            assert await repo.current_version_uid(customer_type, for_child=True) == child_version

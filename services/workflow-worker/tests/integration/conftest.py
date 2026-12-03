@@ -110,7 +110,10 @@ async def world(database_url: str) -> AsyncIterator[World]:
             )
         ).scalar_one()
         version = (
-            await conn.exec_driver_sql("SELECT uid FROM config.workflow_version")
+            await conn.exec_driver_sql(
+                "SELECT v.uid FROM config.workflow_version v JOIN config.workflow w "
+                "ON w.uid = v.workflow_uid WHERE w.workflow_key = 'provider_solutions'"
+            )
         ).scalar_one()
     async with engine.begin() as conn:
         tenant = (

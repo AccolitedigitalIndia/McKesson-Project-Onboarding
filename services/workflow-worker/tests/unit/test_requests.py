@@ -6,7 +6,12 @@ import uuid
 
 from app.adapters.base import AdapterContext
 from app.adapters.factory import default_adapters
-from app.adapters.requests import RequestAccountNumber, SendDeclarations, SendPrefilledForm
+from app.adapters.requests import (
+    CompleteAccount,
+    RequestAccountNumber,
+    SendDeclarations,
+    SendPrefilledForm,
+)
 
 
 def _ctx() -> AdapterContext:
@@ -17,6 +22,7 @@ async def test_each_request_is_accepted_and_raises_no_event_of_its_own() -> None
     adapters = default_adapters("simulated")
     for key, kind in (
         ("salesforce.request_account_number", RequestAccountNumber),
+        ("salesforce.complete_account", CompleteAccount),
         ("docusign.send_prefilled_form", SendPrefilledForm),
         ("docusign.send_declarations", SendDeclarations),
     ):

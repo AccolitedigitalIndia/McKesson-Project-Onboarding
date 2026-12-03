@@ -72,10 +72,12 @@ CREATE TABLE config.workflow (
   name                           text NOT NULL,
   config_scope                   text NOT NULL,
   description                    text,
+  child_only                     boolean NOT NULL DEFAULT false,
   CONSTRAINT workflow_pk PRIMARY KEY (uid),
   CONSTRAINT workflow_created_by_fk FOREIGN KEY (created_by) REFERENCES onboard."user" (uid),
   CONSTRAINT workflow_updated_by_fk FOREIGN KEY (updated_by) REFERENCES onboard."user" (uid),
   CONSTRAINT workflow_workflow_key_uk UNIQUE (workflow_key),
+  CONSTRAINT workflow_uid_child_only_uk UNIQUE (uid, child_only),
   CONSTRAINT workflow_config_scope_ck CHECK (config_scope IN ('foundation', 'provider', 'scs')),
   CONSTRAINT workflow_workflow_key_ck CHECK (workflow_key ~ '^[a-z0-9_]+$'),
   CONSTRAINT workflow_retention_days_ck CHECK (retention_days IS NULL OR retention_days > 0)
@@ -151,11 +153,13 @@ CREATE TABLE config.workflow_step (
   enabled                        boolean NOT NULL DEFAULT true,
   description                    text,
   documents                      jsonb NOT NULL DEFAULT '[]',
+  when_satisfied                 text NOT NULL DEFAULT 'run',
   CONSTRAINT workflow_step_pk PRIMARY KEY (uid),
   CONSTRAINT workflow_step_created_by_fk FOREIGN KEY (created_by) REFERENCES onboard."user" (uid),
   CONSTRAINT workflow_step_updated_by_fk FOREIGN KEY (updated_by) REFERENCES onboard."user" (uid),
   CONSTRAINT workflow_step_workflow_version_uid_fk FOREIGN KEY (workflow_version_uid) REFERENCES config.workflow_version (uid),
   CONSTRAINT workflow_step_scope_ck CHECK (scope IN ('onboarding', 'account', 'document', 'value', 'form')),
+  CONSTRAINT workflow_step_when_satisfied_ck CHECK (when_satisfied IN ('skip', 'run')),
   CONSTRAINT workflow_step_workflow_version_step_key_uk UNIQUE (workflow_version_uid, step_key),
   CONSTRAINT workflow_step_workflow_version_code_uk UNIQUE (workflow_version_uid, code),
   CONSTRAINT workflow_step_workflow_version_uid_scope_uk UNIQUE (workflow_version_uid, uid, scope),
@@ -522,6 +526,7 @@ CREATE TABLE config.data_field (
   sensitivity                    text NOT NULL DEFAULT 'internal',
   is_pii                         boolean NOT NULL DEFAULT false,
   lockable                       boolean NOT NULL DEFAULT false,
+  inherit                        boolean NOT NULL DEFAULT true,
   CONSTRAINT data_field_pk PRIMARY KEY (uid),
   CONSTRAINT data_field_created_by_fk FOREIGN KEY (created_by) REFERENCES onboard."user" (uid),
   CONSTRAINT data_field_updated_by_fk FOREIGN KEY (updated_by) REFERENCES onboard."user" (uid),
@@ -706,6 +711,7 @@ CREATE TABLE config.workflow_for_customer_type (
   config_scope                   text NOT NULL,
   customer_type_uid              uuid,
   workflow_uid                   uuid NOT NULL,
+  for_child                      boolean NOT NULL DEFAULT false,
   valid_from                     timestamptz NOT NULL DEFAULT now(),
   valid_to                       timestamptz,
   status                         text NOT NULL DEFAULT 'draft',
@@ -716,12 +722,13 @@ CREATE TABLE config.workflow_for_customer_type (
   CONSTRAINT workflow_for_customer_type_updated_by_fk FOREIGN KEY (updated_by) REFERENCES onboard."user" (uid),
   CONSTRAINT workflow_for_customer_type_customer_type_uid_fk FOREIGN KEY (customer_type_uid) REFERENCES config.customer_type (uid),
   CONSTRAINT workflow_for_customer_type_workflow_uid_fk FOREIGN KEY (workflow_uid) REFERENCES config.workflow (uid),
+  CONSTRAINT workflow_for_customer_type_kind_fk FOREIGN KEY (workflow_uid, for_child) REFERENCES config.workflow (uid, child_only),
   CONSTRAINT workflow_for_customer_type_approved_by_fk FOREIGN KEY (approved_by) REFERENCES onboard."user" (uid),
   CONSTRAINT workflow_for_customer_type_config_scope_ck CHECK (config_scope IN ('foundation', 'provider', 'scs')),
   CONSTRAINT workflow_for_customer_type_status_ck CHECK (status IN ('draft', 'in_review', 'approved', 'published', 'retired')),
   CONSTRAINT workflow_for_customer_type_approved_by_ck CHECK (approved_by IS NULL OR approved_by <> created_by),
   CONSTRAINT workflow_for_customer_type_status_ck2 CHECK (status NOT IN ('approved', 'published') OR (approved_by IS NOT NULL AND approved_at IS NOT NULL)),
-  CONSTRAINT workflow_for_customer_type_no_overlap_xc EXCLUDE USING gist (config_scope WITH =, COALESCE(customer_type_uid, '00000000-0000-0000-0000-000000000000'::uuid) WITH =, tstzrange(valid_from, valid_to) WITH &&) WHERE (status IN ('approved', 'published')),
+  CONSTRAINT workflow_for_customer_type_no_overlap_xc EXCLUDE USING gist (config_scope WITH =, COALESCE(customer_type_uid, '00000000-0000-0000-0000-000000000000'::uuid) WITH =, for_child WITH =, tstzrange(valid_from, valid_to) WITH &&) WHERE (status IN ('approved', 'published')),
   CONSTRAINT workflow_for_customer_type_retention_days_ck CHECK (retention_days IS NULL OR retention_days > 0)
 )
 """,
@@ -957,6 +964,8 @@ CREATE TABLE runtime.onboarding_case (
   next_wake_up                   timestamptz,
   started_at                     timestamptz NOT NULL DEFAULT now(),
   completed_at                   timestamptz,
+  parent_onboarding_case_uid     uuid,
+  site_account_uid               uuid,
   CONSTRAINT onboarding_case_pk PRIMARY KEY (uid),
   CONSTRAINT onboarding_case_created_by_fk FOREIGN KEY (created_by) REFERENCES onboard."user" (uid),
   CONSTRAINT onboarding_case_updated_by_fk FOREIGN KEY (updated_by) REFERENCES onboard."user" (uid),
@@ -968,7 +977,10 @@ CREATE TABLE runtime.onboarding_case (
   CONSTRAINT onboarding_case_uid_workflow_version_uk UNIQUE (uid, workflow_version_uid),
   CONSTRAINT onboarding_case_retention_days_ck CHECK (retention_days IS NULL OR retention_days > 0),
   CONSTRAINT onboarding_case_tenant_uid_fk FOREIGN KEY (tenant_uid) REFERENCES onboard.tenant (uid),
-  CONSTRAINT onboarding_case_uid_tenant_uid_uk UNIQUE (uid, tenant_uid)
+  CONSTRAINT onboarding_case_uid_tenant_uid_uk UNIQUE (uid, tenant_uid),
+  CONSTRAINT onboarding_case_parent_fk FOREIGN KEY (parent_onboarding_case_uid, tenant_uid) REFERENCES runtime.onboarding_case (uid, tenant_uid),
+  CONSTRAINT onboarding_case_not_own_parent_ck CHECK (parent_onboarding_case_uid IS DISTINCT FROM uid),
+  CONSTRAINT onboarding_case_site_ck CHECK ((parent_onboarding_case_uid IS NULL) = (site_account_uid IS NULL))
 )
 """,
     r"""
@@ -1114,6 +1126,7 @@ CREATE TABLE runtime.workflow_step_instance (
   started_at                     timestamptz,
   done_at                        timestamptz,
   task_ref                       text,
+  satisfied                      boolean NOT NULL DEFAULT false,
   CONSTRAINT workflow_step_instance_pk PRIMARY KEY (uid),
   CONSTRAINT workflow_step_instance_created_by_fk FOREIGN KEY (created_by) REFERENCES onboard."user" (uid),
   CONSTRAINT workflow_step_instance_updated_by_fk FOREIGN KEY (updated_by) REFERENCES onboard."user" (uid),
@@ -1124,6 +1137,7 @@ CREATE TABLE runtime.workflow_step_instance (
   CONSTRAINT workflow_step_instance_scope_data_field_uid_fk FOREIGN KEY (scope_data_field_uid) REFERENCES config.data_field (uid),
   CONSTRAINT workflow_step_instance_scope_ck CHECK (scope IN ('onboarding', 'account', 'document', 'value', 'form')),
   CONSTRAINT workflow_step_instance_status_ck CHECK (status IN ('not_started', 'started', 'waiting', 'done', 'needs_attention')),
+  CONSTRAINT workflow_step_instance_satisfied_ck CHECK (NOT satisfied OR status = 'done'),
   CONSTRAINT workflow_step_instance_workflow_version_workflow_step_scope_fk FOREIGN KEY (workflow_version_uid, workflow_step_uid, scope) REFERENCES config.workflow_step (workflow_version_uid, uid, scope),
   CONSTRAINT workflow_step_instance_onboarding_case_workflow_version_fk FOREIGN KEY (onboarding_case_uid, workflow_version_uid) REFERENCES runtime.onboarding_case (uid, workflow_version_uid),
   CONSTRAINT workflow_step_instance_scope_ck2 CHECK ((scope = 'onboarding' AND onboarding_case_account_uid IS NULL AND scope_data_field_uid IS NULL AND scope_document_key IS NULL) OR (scope = 'account' AND onboarding_case_account_uid IS NOT NULL AND scope_data_field_uid IS NULL AND scope_document_key IS NULL) OR (scope = 'value' AND scope_data_field_uid IS NOT NULL AND scope_document_key IS NULL) OR (scope IN ('document', 'form') AND scope_document_key IS NOT NULL AND scope_data_field_uid IS NULL)),
@@ -1661,6 +1675,17 @@ CREATE UNIQUE INDEX tenant_id_salesforce_account_uk ON runtime.tenant_id (id_val
 CREATE UNIQUE INDEX onboarding_case_account_one_parent_uk ON runtime.onboarding_case_account (onboarding_case_uid) WHERE parent_account_uid IS NULL
 """,
     r"""
+-- a child onboarding is for a site: an account of its parent
+ALTER TABLE runtime.onboarding_case ADD CONSTRAINT onboarding_case_site_fk FOREIGN KEY (parent_onboarding_case_uid, site_account_uid) REFERENCES runtime.onboarding_case_account (onboarding_case_uid, uid)
+""",
+    r"""
+CREATE INDEX onboarding_case_parent ON runtime.onboarding_case (parent_onboarding_case_uid) WHERE parent_onboarding_case_uid IS NOT NULL
+""",
+    r"""
+-- a site gets one child onboarding
+CREATE UNIQUE INDEX onboarding_case_one_per_site ON runtime.onboarding_case (site_account_uid) WHERE site_account_uid IS NOT NULL
+""",
+    r"""
 CREATE INDEX sla_clock_event_tenant ON runtime.sla_clock_event (tenant_uid)
 """,
     r"""
@@ -1760,6 +1785,33 @@ BEGIN
         END IF;
     END IF;
     RETURN CASE WHEN TG_OP = 'DELETE' THEN OLD ELSE NEW END;
+END $$;
+""",
+    r"""
+-- a workflow that has a published (or retired) version keeps its kind: a child-only workflow never becomes a stand-alone one
+CREATE FUNCTION config.guard_workflow_kind() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF NEW.child_only <> OLD.child_only AND EXISTS (
+        SELECT 1 FROM config.workflow_version v WHERE v.workflow_uid = OLD.uid AND v.status IN ('published', 'retired')) THEN
+        RAISE EXCEPTION 'workflow % has a published version: its child_only flag cannot change', OLD.uid USING ERRCODE = 'integrity_constraint_violation';
+    END IF;
+    RETURN NEW;
+END $$;
+""",
+    r"""
+-- a child-only workflow can never run an onboarding that has no parent (stand-alone or parent), and a child's parent is not itself a child
+CREATE FUNCTION runtime.check_child_onboarding() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF NEW.parent_onboarding_case_uid IS NULL AND EXISTS (
+        SELECT 1 FROM config.workflow_version v JOIN config.workflow w ON w.uid = v.workflow_uid
+         WHERE v.uid = NEW.workflow_version_uid AND w.child_only) THEN
+        RAISE EXCEPTION 'workflow version % belongs to a child-only workflow: the onboarding needs a parent', NEW.workflow_version_uid USING ERRCODE = 'integrity_constraint_violation';
+    END IF;
+    IF NEW.parent_onboarding_case_uid IS NOT NULL AND EXISTS (
+        SELECT 1 FROM runtime.onboarding_case p WHERE p.uid = NEW.parent_onboarding_case_uid AND p.parent_onboarding_case_uid IS NOT NULL) THEN
+        RAISE EXCEPTION 'onboarding % is already a child: a child cannot have children', NEW.parent_onboarding_case_uid USING ERRCODE = 'integrity_constraint_violation';
+    END IF;
+    RETURN NEW;
 END $$;
 """,
     r"""
@@ -1999,6 +2051,12 @@ CREATE TRIGGER rule_version_guard_approved BEFORE UPDATE OR DELETE ON config.rul
 """,
     r"""
 CREATE TRIGGER onboarding_case_keep_version BEFORE UPDATE ON runtime.onboarding_case FOR EACH ROW EXECUTE FUNCTION runtime.keep_workflow_version()
+""",
+    r"""
+CREATE TRIGGER onboarding_case_check_child BEFORE INSERT OR UPDATE OF workflow_version_uid, parent_onboarding_case_uid ON runtime.onboarding_case FOR EACH ROW EXECUTE FUNCTION runtime.check_child_onboarding()
+""",
+    r"""
+CREATE TRIGGER workflow_guard_kind BEFORE UPDATE OF child_only ON config.workflow FOR EACH ROW EXECUTE FUNCTION config.guard_workflow_kind()
 """,
     r"""
 CREATE TRIGGER onboarding_case_value_check_type BEFORE INSERT OR UPDATE ON runtime.onboarding_case_value FOR EACH ROW EXECUTE FUNCTION runtime.check_value_type()

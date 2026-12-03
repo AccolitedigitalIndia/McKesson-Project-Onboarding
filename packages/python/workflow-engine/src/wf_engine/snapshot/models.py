@@ -12,7 +12,7 @@ they are (``dict``); ``conditions.py`` checks their shape.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -82,6 +82,10 @@ class Step(_Model):
     change_response: ChangeResponse | None = None
     clock_events: list[ClockEvent]
     documents: list[DocumentRequirement] = Field(default_factory=list)
+    # What the step does when its done condition is already true the first time it could start:
+    # ``skip`` marks it done without running its actions, ``run`` runs it as usual. Not read by the
+    # controller yet (child workflows, designdocs/wf/Child_Workflows_Design.html, section 5.1).
+    when_satisfied: Literal["skip", "run"] = "run"
 
 
 class Fact(_Model):
@@ -112,6 +116,8 @@ class DataFieldDef(_Model):
     field_key: str
     data_type: str
     writer_role: str
+    # False: a child onboarding does not read this field from its parent (a site-level field).
+    inherit: bool = True
 
 
 class WorkingPeriod(_Model):

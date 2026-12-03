@@ -108,6 +108,15 @@ class ScopeKind(StrEnum):
     FORM = "form"
 
 
+class WhenSatisfied(StrEnum):
+    """Used by workflow_step.when_satisfied: what a step does when its done condition is already true
+    the first time it could start. ``skip`` marks it done without running its actions (the work was
+    already done, for example by the parent of a child onboarding); ``run`` runs it as usual."""
+
+    SKIP = "skip"
+    RUN = "run"
+
+
 class ChangeAction(StrEnum):
     """Used by change_response.response_automated, change_response.response_with_person, change_response.response_committed."""
 
@@ -329,6 +338,7 @@ ENUM_COLUMNS: tuple[tuple[str, str, type[StrEnum], str], ...] = (
         "workflow_for_customer_type_status_ck",
     ),
     ("config.workflow_step", "scope", ScopeKind, "workflow_step_scope_ck"),
+    ("config.workflow_step", "when_satisfied", WhenSatisfied, "workflow_step_when_satisfied_ck"),
     (
         "config.workflow_step_action",
         "fires_when",

@@ -18,6 +18,7 @@ import pytest_asyncio
 from mckesson_db import normalize_url
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
+from wf_engine.snapshot import parse_snapshot
 
 from tests.sql_files import SCRIPTS_DIR, scripts, statements
 
@@ -26,6 +27,11 @@ HIN_ISSUED_PARAMS = {"types": ["hin"], "status": "verified"}
 LOOKUP_IDENTIFIER_PARAMS = {"types": ["hin", "npi"], "status": "verified"}
 NPI_PARAMS = {"types": ["npi"], "status": "unverified"}
 PRICING_PARAMS = {"source": "sales", "fields": ["pricing_approved"]}
+# the version of the parent workflow: the seeds hold a second workflow, the child's copy of it
+PARENT_V = (
+    "(SELECT v.uid FROM config.workflow_version v JOIN config.workflow w "
+    "ON w.uid = v.workflow_uid WHERE w.workflow_key = 'provider_solutions')"
+)
 LOOKUP_PARAMS = {
     "source": "lookup",
     "fields": ["lexisnexis_result", "hibcc_result", "npi_result"],
@@ -459,9 +465,11 @@ async def test_running_the_scripts_again_changes_nothing_and_restores_an_edited_
         "(SELECT count(*) FROM config.rule_version), "
         "(SELECT count(*) FROM onboard.\"user\" WHERE email = 'dev.approver@example.invalid')",
     )
-    assert counts == [(1, 1, 34, 1)]
+    assert counts == [(2, 2, 34, 1)], "the parent workflow and the child's copy"
     label = await rows(
-        seeded, "SELECT label FROM config.fact_definition WHERE fact_key = 'account_number_exists'"
+        seeded,
+        "SELECT label FROM config.fact_definition WHERE fact_key = 'account_number_exists' "
+        "AND workflow_version_uid = " + PARENT_V,
     )
     assert label == [("The SAP account number has come back",)]
     priority = await rows(
@@ -512,7 +520,9 @@ async def _dependencies(engine: AsyncEngine) -> list[tuple[str, str, Any, bool]]
     found = await rows(
         engine,
         "SELECT s.code, d.label, d.condition, d.is_material FROM config.dependency d "
-        "JOIN config.workflow_step s ON s.uid = d.workflow_step_uid ORDER BY s.code, d.position",
+        "JOIN config.workflow_step s ON s.uid = d.workflow_step_uid AND s.workflow_version_uid = "
+        + PARENT_V
+        + " ORDER BY s.code, d.position",
     )
     return [(c, label, parsed(cond), m) for c, label, cond, m in found]
 
@@ -542,7 +552,8 @@ async def test_dependency_fact_matches_what_each_condition_tests(seeded: AsyncEn
             seeded,
             "SELECT s.code, d.label, f.fact_key FROM config.dependency_fact df "
             "JOIN config.dependency d ON d.uid = df.dependency_uid "
-            "JOIN config.workflow_step s ON s.uid = d.workflow_step_uid "
+            "JOIN config.workflow_step s ON s.uid = d.workflow_step_uid AND "
+            "s.workflow_version_uid = " + PARENT_V + " "
             "JOIN config.fact_definition f ON f.uid = df.fact_definition_uid",
         )
     }
@@ -592,7 +603,8 @@ async def test_s13_has_an_expiry_of_30_days_on_the_signed_form(seeded: AsyncEngi
         seeded,
         "SELECT s.code, d.label, d.is_material, e.max_age::text, e.on_expiry, dt.type_key "
         "FROM config.expiry_rule e JOIN config.dependency d ON d.uid = e.dependency_uid "
-        "JOIN config.workflow_step s ON s.uid = d.workflow_step_uid "
+        "JOIN config.workflow_step s ON s.uid = d.workflow_step_uid AND "
+        "s.workflow_version_uid = " + PARENT_V + " "
         "JOIN config.document_type dt ON dt.uid = e.counts_from_document_type_uid",
     )
     assert found == [
@@ -616,7 +628,8 @@ async def test_every_action_has_the_target_its_type_needs_and_a_valid_condition(
         "SELECT s.code, a.position, a.fires_when, a.action_type, q.queue_key, "
         "ad.adapter_key || '.' || o.operation_key, t.template_key, au.audience_key, a.params "
         "FROM config.workflow_step_action a "
-        "JOIN config.workflow_step s ON s.uid = a.workflow_step_uid "
+        "JOIN config.workflow_step s ON s.uid = a.workflow_step_uid AND "
+        "s.workflow_version_uid = " + PARENT_V + " "
         "LEFT JOIN config.queue q ON q.uid = a.queue_uid "
         "LEFT JOIN config.adapter_operation o ON o.uid = a.adapter_operation_uid "
         "LEFT JOIN config.adapter ad ON ad.uid = o.adapter_uid "
@@ -624,7 +637,7 @@ async def test_every_action_has_the_target_its_type_needs_and_a_valid_condition(
         "LEFT JOIN config.notification_audience au ON au.uid = a.notification_audience_uid "
         "ORDER BY s.code, a.position",
     )
-    assert len(found) == 39
+    assert len(found) == 40
     errors: list[str] = []
     for code, position, _, kind, queue, operation, template, audience, params in found:
         where = f"{code}#{position}"
@@ -654,7 +667,8 @@ async def test_s11_sends_the_approval_to_the_customer_and_the_denial_to_sales(
     found = await rows(
         seeded,
         "SELECT t.template_key, au.audience_key, a.params FROM config.workflow_step_action a "
-        "JOIN config.workflow_step s ON s.uid = a.workflow_step_uid "
+        "JOIN config.workflow_step s ON s.uid = a.workflow_step_uid AND "
+        "s.workflow_version_uid = " + PARENT_V + " "
         "JOIN config.notification_template t ON t.uid = a.notification_template_uid "
         "JOIN config.notification_audience au ON au.uid = a.notification_audience_uid "
         "WHERE s.code = 'S11' ORDER BY a.position",
@@ -675,7 +689,7 @@ async def test_the_reference_data_for_the_actions_exists(seeded: AsyncEngine) ->
         "(SELECT count(*) FROM config.notification_template), "
         "(SELECT count(*) FROM config.notification_audience)",
     )
-    assert counts == [(11, 8, 10, 9, 5)]
+    assert counts == [(11, 8, 11, 9, 5)]
 
 
 async def test_a_step_part_edited_by_hand_is_restored_by_running_again(
@@ -707,7 +721,7 @@ async def test_a_step_part_edited_by_hand_is_restored_by_running_again(
         "(SELECT count(*) FROM config.workflow_step_action), "
         "(SELECT count(*) FROM config.change_response), (SELECT count(*) FROM config.expiry_rule)",
     )
-    assert counts == [(21, 33, 35, 39, 12, 1)]
+    assert counts == [(42, 66, 70, 80, 24, 2)], "twice: the child copies the parent"
 
 
 # ------------------------------------------------------- events, calendar, parameters, reasons
@@ -896,7 +910,8 @@ async def test_the_sla_clocks_milestones_targets_and_step_marks_exist(seeded: As
         seeded,
         "SELECT s.code, ce.fires_when, m.milestone_key, c.clock_key, ce.effect "
         "FROM config.workflow_step_clock_event ce "
-        "JOIN config.workflow_step s ON s.uid = ce.workflow_step_uid "
+        "JOIN config.workflow_step s ON s.uid = ce.workflow_step_uid AND "
+        "s.workflow_version_uid = " + PARENT_V + " "
         "JOIN config.sla_milestone m ON m.uid = ce.sla_milestone_uid "
         "JOIN config.sla_clock c ON c.uid = m.clock_uid ORDER BY s.code",
     )
@@ -913,11 +928,16 @@ async def test_version_1_pins_every_rule_and_both_targets(seeded: AsyncEngine) -
         seeded,
         "SELECT r.rule_key, rv.version_no, rv.status FROM config.workflow_version_rule p "
         "JOIN config.rule r ON r.uid = p.rule_uid "
-        "JOIN config.rule_version rv ON rv.uid = p.rule_version_uid",
+        "JOIN config.rule_version rv ON rv.uid = p.rule_version_uid "
+        "WHERE p.workflow_version_uid = " + PARENT_V,
     )
     assert {p[0] for p in pins} == RULES
     assert {(p[1], p[2]) for p in pins} == {(1, "approved")}
-    targets = await rows(seeded, "SELECT count(*) FROM config.workflow_version_sla_target")
+    targets = await rows(
+        seeded,
+        "SELECT count(*) FROM config.workflow_version_sla_target "
+        "WHERE workflow_version_uid = " + PARENT_V,
+    )
     assert targets == [(2,)]
 
 
@@ -928,7 +948,7 @@ async def test_the_workflow_is_assigned_to_provider_scope_and_approved(
         seeded,
         "SELECT a.config_scope, a.customer_type_uid IS NULL, a.status, a.approved_by::text, "
         "w.workflow_key FROM config.workflow_for_customer_type a "
-        "JOIN config.workflow w ON w.uid = a.workflow_uid",
+        "JOIN config.workflow w ON w.uid = a.workflow_uid WHERE NOT a.for_child",
     )
     assert found == [("provider", True, "approved", DEV_APPROVER, "provider_solutions")]
 
@@ -970,11 +990,13 @@ async def test_publishing_builds_the_snapshot_and_makes_the_version_current(
                     "FROM config.workflow_version"
                 )
             ).all()
-            assert [tuple(r) for r in status] == [("published", DEV_APPROVER, True, 32, True)]
+            assert [tuple(r) for r in status] == [("published", DEV_APPROVER, True, 32, True)] * 2
             snap = parsed(
                 (
                     await conn.exec_driver_sql(
-                        "SELECT definition_snapshot FROM config.workflow_version"
+                        "SELECT v.definition_snapshot FROM config.workflow_version v "
+                        "JOIN config.workflow w ON w.uid = v.workflow_uid "
+                        "WHERE w.workflow_key = 'provider_solutions'"
                     )
                 ).scalar_one()
             )
@@ -985,7 +1007,7 @@ async def test_publishing_builds_the_snapshot_and_makes_the_version_current(
                     "WHERE v.status = 'published'"
                 )
             ).scalar_one()
-            assert current == 1
+            assert current == 2, "both workflows have a current version"
             with pytest.raises(DBAPIError, match="published"):
                 async with conn.begin_nested():
                     await conn.exec_driver_sql("UPDATE config.fact_definition SET label = 'x'")
@@ -1014,7 +1036,7 @@ async def test_publishing_builds_the_snapshot_and_makes_the_version_current(
     after = await rows(
         seeded, "SELECT status, definition_snapshot IS NULL FROM config.workflow_version"
     )
-    assert after == [("draft", True)], "the transaction was rolled back"
+    assert after == [("draft", True)] * 2, "the transaction was rolled back"
 
 
 # ---------------------------------------------------------------- S21 Contact approval
@@ -1022,7 +1044,8 @@ async def test_contact_approval_is_a_separate_step_shown_second(seeded: AsyncEng
     found = await rows(
         seeded,
         "SELECT s.code, s.step_key, s.scope, s.who, s.done_when, s.position, s.group_label "
-        "FROM config.workflow_step s ORDER BY s.position",
+        "FROM config.workflow_step s WHERE s.workflow_version_uid = " + PARENT_V + " "
+        "ORDER BY s.position",
     )
     assert [r[0] for r in found][:3] == ["S01", "S21", "S02"], "second, after S01"
     code, key, scope, who, done, position, group = found[1]
@@ -1047,7 +1070,8 @@ async def test_contact_approval_starts_on_the_recorded_contact_and_creates_a_sal
     action = await rows(
         seeded,
         "SELECT a.fires_when, a.action_type, q.queue_key FROM config.workflow_step_action a "
-        "JOIN config.workflow_step s ON s.uid = a.workflow_step_uid "
+        "JOIN config.workflow_step s ON s.uid = a.workflow_step_uid AND "
+        "s.workflow_version_uid = " + PARENT_V + " "
         "JOIN config.queue q ON q.uid = a.queue_uid WHERE s.code = 'S21'",
     )
     assert [tuple(a) for a in action] == [("on_start", "create_task", "sales_ops")]
@@ -1076,3 +1100,141 @@ async def test_the_approval_is_a_decision_of_a_person_recorded_from_an_event(
         "WHERE event_type = 'command_center.contact.decided'",
     )
     assert [(e[0], list(e[1])) for e in event] == [("command_center", ["approved", "rejected"])]
+
+
+# ------------------------------------------------------------ the child workflow (provider_site)
+async def test_the_child_workflow_is_child_only_and_has_every_step_of_the_parent(
+    seeded: AsyncEngine,
+) -> None:
+    flag = await rows(
+        seeded,
+        "SELECT workflow_key, child_only FROM config.workflow ORDER BY workflow_key",
+    )
+    assert flag == [("provider_site", True), ("provider_solutions", False)]
+    steps = await rows(
+        seeded,
+        "SELECT w.workflow_key, s.code, s.step_key, s.scope, s.done_when, s.when_satisfied "
+        "FROM config.workflow_step s "
+        "JOIN config.workflow_version v ON v.uid = s.workflow_version_uid "
+        "JOIN config.workflow w ON w.uid = v.workflow_uid ORDER BY w.workflow_key, s.code",
+    )
+    parent = [r for r in steps if r[0] == "provider_solutions"]
+    child = [r for r in steps if r[0] == "provider_site"]
+    assert len(parent) == 21
+    assert [(r[1], r[2], r[3], parsed(r[4])) for r in child] == [
+        (r[1], r[2], r[3], parsed(r[4])) for r in parent
+    ], "the child is a copy: the configurator changes it from there"
+
+
+async def test_the_child_skips_a_satisfied_step_except_s15_and_the_parent_always_runs(
+    seeded: AsyncEngine,
+) -> None:
+    found = await rows(
+        seeded,
+        "SELECT w.workflow_key, s.code, s.when_satisfied FROM config.workflow_step s "
+        "JOIN config.workflow_version v ON v.uid = s.workflow_version_uid "
+        "JOIN config.workflow w ON w.uid = v.workflow_uid",
+    )
+    assert {
+        code for key, code, mode in found if key == "provider_solutions" and mode != "run"
+    } == set()
+    child = {code: mode for key, code, mode in found if key == "provider_site"}
+    assert child["S15"] == "run", "S15 queues the site's own master data task"
+    assert child["S10"] == "skip", "the parent did the customer's credit work"
+    assert {mode for code, mode in child.items() if code != "S15"} == {"skip"}
+
+
+async def test_the_child_workflow_is_assigned_for_children_to_the_default_and_every_archetype(
+    seeded: AsyncEngine,
+) -> None:
+    found = await rows(
+        seeded,
+        "SELECT ct.customer_type_key, a.status FROM config.workflow_for_customer_type a "
+        "JOIN config.workflow w ON w.uid = a.workflow_uid "
+        "LEFT JOIN config.customer_type ct ON ct.uid = a.customer_type_uid "
+        "WHERE a.for_child AND w.workflow_key = 'provider_site' "
+        "ORDER BY ct.customer_type_key NULLS FIRST",
+    )
+    assert found == [
+        (None, "approved"),
+        ("gpo", "approved"),
+        ("healthcare_network", "approved"),
+        ("independent_pharmacy", "approved"),
+        ("ltc_facility", "approved"),
+        ("other", "approved"),
+    ]
+
+
+async def test_the_site_level_fields_are_not_inherited_by_a_child(seeded: AsyncEngine) -> None:
+    found = await rows(
+        seeded, "SELECT field_key FROM config.data_field WHERE NOT inherit ORDER BY field_key"
+    )
+    assert [k for (k,) in found] == [
+        "address",
+        "dea_number",
+        "legal_name",
+        "license_state",
+        "license_type",
+        "sap_account_number",
+    ]
+
+
+async def test_the_published_snapshots_carry_when_satisfied_and_inherit(
+    seeded: AsyncEngine,
+) -> None:
+    publish = (SCRIPTS_DIR / "publish" / "090_publish.sql").read_text(encoding="utf-8")
+    async with seeded.connect() as conn:
+        trans = await conn.begin()
+        try:
+            for statement in statements(publish):
+                await conn.exec_driver_sql(statement)
+            found = (
+                await conn.exec_driver_sql(
+                    "SELECT w.workflow_key, v.definition_snapshot FROM config.workflow_version v "
+                    "JOIN config.workflow w ON w.uid = v.workflow_uid ORDER BY w.workflow_key"
+                )
+            ).all()
+        finally:
+            await trans.rollback()
+    snaps = {key: parsed(snap) for key, snap in found}
+    for key, snap in snaps.items():  # the engine's strict parser accepts both
+        read = parse_snapshot(snap)
+        assert read.workflow_key == key and len(read.steps) == 21
+    assert snaps["provider_site"]["workflow_key"] == "provider_site"
+    child_steps = {s["code"]: s["when_satisfied"] for s in snaps["provider_site"]["steps"]}
+    assert child_steps["S15"] == "run" and child_steps["S10"] == "skip"
+    assert {s["when_satisfied"] for s in snaps["provider_solutions"]["steps"]} == {"run"}
+    fields = {f["field_key"]: f["inherit"] for f in snaps["provider_site"]["data_fields"]}
+    assert fields["dea_number"] is False and fields["npi_result"] is True
+
+
+async def test_the_shell_account_process_has_a_request_and_a_finished_request_for_each_site(
+    seeded: AsyncEngine,
+) -> None:
+    """S04 asks MDM for a shell account, S15 sends the finished request; the child copies both."""
+    found = await rows(
+        seeded,
+        "SELECT w.workflow_key, s.code, a.position, a.action_type, a.params->>'title', "
+        "ad.adapter_key || '.' || o.operation_key "
+        "FROM config.workflow_step_action a "
+        "JOIN config.workflow_step s ON s.uid = a.workflow_step_uid "
+        "JOIN config.workflow_version v ON v.uid = s.workflow_version_uid "
+        "JOIN config.workflow w ON w.uid = v.workflow_uid "
+        "LEFT JOIN config.adapter_operation o ON o.uid = a.adapter_operation_uid "
+        "LEFT JOIN config.adapter ad ON ad.uid = o.adapter_uid "
+        "WHERE s.code IN ('S04', 'S15') AND a.fires_when = 'on_start' ORDER BY 1, 2, 3",
+    )
+    for workflow in ("provider_site", "provider_solutions"):
+        mine = [tuple(r[1:]) for r in found if r[0] == workflow]
+        assert mine == [
+            ("S04", 1, "call_adapter", None, "salesforce.request_account_number"),
+            (
+                "S04",
+                2,
+                "create_task",
+                "Create the shell account and record the SAP account number",
+                None,
+            ),
+            ("S15", 1, "create_task", "Complete the account setup (finished request)", None),
+            ("S15", 3, "call_adapter", None, "salesforce.complete_account"),
+        ], workflow

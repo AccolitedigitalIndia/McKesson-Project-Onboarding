@@ -144,11 +144,15 @@ class IntakeRepository:
             )
         ).scalar_one_or_none()
 
-    async def current_version_uid(self, customer_type_uid: uuid.UUID) -> uuid.UUID | None:
+    async def current_version_uid(
+        self, customer_type_uid: uuid.UUID, *, for_child: bool = False
+    ) -> uuid.UUID | None:
         """The published version a new onboarding of this customer type starts on.
 
         The assignment for the type itself wins over the default (no customer type); only an
         approved or published assignment that is valid now counts, and only a published version.
+        ``for_child`` picks the assignments for child onboardings (child-only workflows): a root
+        onboarding is never given one, and a child never gets a parent workflow.
         """
         return (
             await self.session.execute(
@@ -157,11 +161,12 @@ class IntakeRepository:
                     "JOIN config.workflow_current_version cv ON cv.workflow_uid = a.workflow_uid "
                     "JOIN config.workflow_version v ON v.uid = cv.workflow_version_uid "
                     "WHERE a.status IN ('approved', 'published') AND v.status = 'published' "
+                    "AND a.for_child = :child "
                     "AND (a.customer_type_uid = :ct OR a.customer_type_uid IS NULL) "
                     "AND a.valid_from <= now() AND (a.valid_to IS NULL OR a.valid_to > now()) "
                     "ORDER BY (a.customer_type_uid IS NULL), a.valid_from DESC LIMIT 1"
                 ),
-                {"ct": customer_type_uid},
+                {"ct": customer_type_uid, "child": for_child},
             )
         ).scalar_one_or_none()
 

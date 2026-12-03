@@ -68,6 +68,7 @@ def default_adapters(mode: str) -> AdapterFactory:
         from app.adapters.documents import DocumentCheck, SimulatedDocumentClient
         from app.adapters.lookups import HibccLookup, HibccRequestHin, LexisNexisLookup, NpiLookup
         from app.adapters.requests import (
+            CompleteAccount,
             RequestAccountNumber,
             SendDeclarations,
             SendPrefilledForm,
@@ -81,6 +82,6 @@ def default_adapters(mode: str) -> AdapterFactory:
             factory.register(operation, client)
         factory.register(DocumentCheck, SimulatedDocumentClient())
         factory.register(CheckValue, SimulatedValueClient())
-        for request in (RequestAccountNumber, SendPrefilledForm, SendDeclarations):
+        for request in (RequestAccountNumber, CompleteAccount, SendPrefilledForm, SendDeclarations):
             factory.register(request, SimulatedRequestClient())
     return factory

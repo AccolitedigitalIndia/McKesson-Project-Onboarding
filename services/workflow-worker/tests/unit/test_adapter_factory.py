@@ -94,6 +94,7 @@ def test_the_modes() -> None:
             "npi.lookup",
             "document_ai.validate_document",
             "salesforce.request_account_number",
+            "salesforce.complete_account",
             "docusign.send_prefilled_form",
             "docusign.send_declarations",
             "value_sources.check_value",
