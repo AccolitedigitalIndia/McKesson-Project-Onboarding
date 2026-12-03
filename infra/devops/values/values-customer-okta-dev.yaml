@@ -41,13 +41,17 @@ bffCustomer:
     SIGNIN_TRANSPORT: okta_js
     WEB_ORIGIN: https://mck.dev-bounteous.com
     COOKIE_SECURE: "true"
-    OKTA_ISSUER: https://integrator-7901579.okta.com/oauth2/default
-    OKTA_CLIENT_ID: 0oa1abqwahrC8sDde698 # Okta app "Mckesson" in integrator-7901579
+    # Okta org integrator-5878844: its FIDO2 (WebAuthn) authenticator has the relying party ID
+    # mck.dev-bounteous.com, which passkeys need (they only work on the site their RP ID names).
+    # The web image bakes the same issuer and client ID (VITE_OKTA_ISSUER, VITE_OKTA_CLIENT_ID): change
+    # them together, then rebuild web-customer. The client secret is OKTA_CLIENT_SECRET in bff-customer-env.
+    OKTA_ISSUER: https://integrator-5878844.okta.com/oauth2/default
+    OKTA_CLIENT_ID: REPLACE-ME # the customer app's client ID in integrator-5878844
     OKTA_REDIRECT_URI: https://mck.dev-bounteous.com/auth/callback
     # Bearer-token verification (same Okta authorization server).
-    OIDC_ISSUER: https://integrator-7901579.okta.com/oauth2/default
-    OIDC_JWKS_URL: https://integrator-7901579.okta.com/oauth2/default/v1/keys
-    OIDC_AUDIENCE: api://default
+    OIDC_ISSUER: https://integrator-5878844.okta.com/oauth2/default
+    OIDC_JWKS_URL: https://integrator-5878844.okta.com/oauth2/default/v1/keys
+    OIDC_AUDIENCE: api://default # the default authorization server's audience; change if his differs
     # STAFF_EMAIL_DOMAINS / STAFF_SIGNIN_URL deliberately unset: no staff hand-off (bff-internal is not deployed).
     # SESSION_BACKEND unset = memory.
   existingSecret: bff-customer-env
