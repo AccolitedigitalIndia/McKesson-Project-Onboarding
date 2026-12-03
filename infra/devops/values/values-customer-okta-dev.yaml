@@ -56,8 +56,9 @@ bffCustomer:
     # Bounced invitation emails are recorded through user-service (X-Service-Token = dev-user-service-token).
     # Dev has no ACS email service yet (ACS_* unset), so nothing bounces until one exists.
     USER_SERVICE_URL: http://user-service:8003
-    # INVITATION_SERVICE_URL unset: the API accepts only an https URL, and invitation-service is cluster-internal
-    # (plain http). Until then "request a new invitation" shows the failure screen (same as QA).
+    # "Request a new invitation" goes to invitation-service (X-API-Key = dev-invitation-api-key). Plain http is
+    # accepted only because ENVIRONMENT=dev; QA and later environments need an https URL here.
+    INVITATION_SERVICE_URL: http://invitation-service:8007
     # STAFF_EMAIL_DOMAINS / STAFF_SIGNIN_URL deliberately unset: no staff hand-off (bff-internal is not deployed).
     # SESSION_BACKEND unset = memory.
 
@@ -82,10 +83,10 @@ keyVault:
     - { objectName: dev-okta-client-secret, envName: OKTA_CLIENT_SECRET }
     - { objectName: dev-signin-audit-hmac-key, envName: SIGNIN_AUDIT_HMAC_KEY }
     - { objectName: dev-user-service-token, envName: USER_SERVICE_TOKEN }
+    - { objectName: dev-invitation-api-key, envName: INVITATION_SERVICE_API_KEY }
 
 # Internal-only backends (templates/internal-services.yaml), each with its own workload identity.
-# Nothing in dev calls invitation-service yet (bff-internal is not deployed, and bff-customer needs an https
-# URL): reach it with kubectl port-forward to test.
+# bff-customer calls both (see USER_SERVICE_URL and INVITATION_SERVICE_URL above).
 services:
   user-service:
     enabled: true

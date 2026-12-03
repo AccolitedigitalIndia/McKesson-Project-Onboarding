@@ -153,9 +153,10 @@ cannot read its two Okta secrets (look for that in `kubectl -n $ns logs deploy/i
 
 - `bff-customer` calls `user-service` for bounced invitation emails (needs an ACS email service, which dev
   does not have yet).
-- Nothing calls `invitation-service` in dev yet: `bff-internal` (the staff app) is not deployed, and
-  `bff-customer` only accepts an https `INVITATION_SERVICE_URL`. Test it through `port-forward` with the
-  `X-API-Key` header (`dev-invitation-api-key`).
+- `bff-customer` calls `invitation-service` when a customer asks for a new invitation (an expired
+  activation link). Plain http is allowed only because `ENVIRONMENT=dev`; QA needs an https URL. To call it
+  directly, use `port-forward` with the `X-API-Key` header (`dev-invitation-api-key`).
+- The staff app (`bff-internal`) does not call `invitation-service` yet, and is not deployed.
 
 ## When a pod cannot read the vault
 
