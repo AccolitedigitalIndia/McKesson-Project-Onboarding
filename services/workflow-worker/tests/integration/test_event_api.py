@@ -128,6 +128,14 @@ async def started(client: httpx.AsyncClient, opportunity: str) -> str:
     return str(response.json()["onboarding_case_uid"])
 
 
+async def initialised(client: httpx.AsyncClient, case: str) -> None:
+    """S01's last action succeeding (the records are valid), as its event: S02 starts only after
+    it. For a test that needs S02 without running S01's actions (tested with the executor)."""
+    body = event("onboard.records.validated", {"onboarding_id": case}, status="passed")
+    response = await post(client, body)
+    assert response.status_code == 202, response.text
+
+
 # ---------------------------------------------------------------- the start event
 async def test_the_start_event_creates_the_onboarding_on_the_published_version(
     client: httpx.AsyncClient, db: AsyncConnection

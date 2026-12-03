@@ -85,6 +85,9 @@ def validate(snapshot: Snapshot) -> list[str]:
             only_if = action.params.get("only_if")
             if isinstance(only_if, dict):
                 expressions.append((f"{where} only_if", only_if))
+            when = action.params.get("when")
+            if isinstance(when, dict):
+                expressions.append((f"{where} when", when))
     for where, expr in expressions:
         shape = shape_problems(expr)
         problems += [f"{where}: {p}" for p in shape]

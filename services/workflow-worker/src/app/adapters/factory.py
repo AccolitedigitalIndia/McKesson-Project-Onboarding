@@ -44,6 +44,11 @@ class AdapterFactory:
         """The operations that can be called."""
         return frozenset(self._registry)
 
+    def is_mock(self, key: str) -> bool | None:
+        """Whether the operation is a mock (simulated), or None if no class is registered for it."""
+        found = self._registry.get(key)
+        return None if found is None else bool(found[0].mock)
+
     def create(self, key: str, inputs: dict[str, Any]) -> AdapterOperation:
         """The operation for an action, ready to ``call``. ``PermanentFailure`` if there is none or
         the inputs do not fit (the message names the fields, never their values)."""
@@ -67,6 +72,14 @@ def default_adapters(mode: str) -> AdapterFactory:
     # wait, ``pending``. (The Salesforce account number request, the DocuSign sends and the value
     # check are simulated.)
     factory = AdapterFactory()
+    # The onboarding's own entities (S01) are real in every mode, ``off`` too: they write our own
+    # records, not an outside system's, and the onboarding cannot start without them.
+    # TODO(service): each is to call its own microservice (see adapters/onboarding.py).
+    from app.adapters.onboarding import ENTITY_OPERATIONS, InProcessOnboardService
+
+    entities = InProcessOnboardService()
+    for entity_operation in ENTITY_OPERATIONS:
+        factory.register(entity_operation, entities)
     if mode in ("simulated", "manual"):
         # ``manual`` registers the same operations; the executor then raises a human task for each
         # one that makes a decision, instead of letting the simulation answer (see HumanTask)

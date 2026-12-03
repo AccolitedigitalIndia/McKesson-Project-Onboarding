@@ -186,6 +186,20 @@ class TaskRepository:
         ).scalar_one_or_none()
         return uuid.UUID(str(found)) if found is not None else None
 
+    async def resolve_for_outbox(self, outbox_uid: uuid.UUID, note: str) -> int:
+        """Close the open task an outbox row made, because the row has since succeeded (a replay
+        of a dead-lettered action). Returns how many were closed (0 or 1)."""
+        result = await self.session.execute(
+            text(
+                "UPDATE runtime.task SET status = 'done', outcome = 'resolved', "
+                "completed_by = 'system', completed_at = now(), completion_note = :n, "
+                "updated_by = :sys WHERE outbox_action_uid = :u "
+                "AND status IN ('open', 'in_progress')"
+            ),
+            {"n": note, "sys": SYSTEM, "u": outbox_uid},
+        )
+        return int(result.rowcount)  # type: ignore[attr-defined]
+
     async def link_to_step(self, step_instance_uid: uuid.UUID, task_uid: uuid.UUID) -> None:
         """Make the task the step instance's ``task_ref``."""
         await self.session.execute(

@@ -19,6 +19,7 @@ from tests.integration.test_event_api import (  # noqa: F401  (fixtures)
     build_client,
     db,
     event,
+    initialised,
     post,
     published,
     start_event,
@@ -114,7 +115,7 @@ async def test_after_the_start_event_the_state_is_shown_step_by_step(
     assert body["snapshot_ok"] and len(body["snapshot_sha256"]) == 64
     assert body["status"] == "active"
     steps = states(body)
-    assert steps["S01"] == "done"
+    assert steps["S01"] == "in_progress", "done when the workflow has started"
     assert body["step_instances"] == [], "no step is saved until the controller starts one"
     assert steps["S21"] == "in_progress", "the contact has to be approved"
     assert steps["S05"] == "waiting", "it waits for the contact approval and the launch"
@@ -155,7 +156,7 @@ async def test_firing_the_offered_event_moves_the_onboarding_on(screen: httpx.As
     )
     assert fired.status_code == 202, fired.text
     body = await detail(screen, onboarding)
-    assert states(body)["S21"] == "done"
+    assert states(body)["S21"] == "in_progress", "approved, but it waits for the invitation"
     assert body["facts"]["contact_approved"] is True
     assert [(d["kind"], d["outcome"], d["decided_by"]) for d in body["decisions"]] == [
         ("contact_approval", "approved", "test-ui")
@@ -193,7 +194,7 @@ async def test_the_inbox_shows_the_events_of_one_onboarding_or_all(
 
 async def test_the_event_types_list_the_actions_each_one_runs(screen: httpx.AsyncClient) -> None:
     types = {t["event_type"]: t for t in (await screen.get("/test-ui/api/event-types")).json()}
-    assert len(types) == 34
+    assert len(types) == 44
     assert types[CONTACT_DECIDED]["statuses"] == ["approved", "rejected"]
     assert types[CONTACT_DECIDED]["actions"] == ["record_decision"]
     assert types["salesforce.opportunity.secure_voc"]["actions"][:2] == [
@@ -207,6 +208,7 @@ async def test_it_offers_the_events_that_may_write_the_values_a_step_needs(
     db: AsyncConnection,  # noqa: F811
 ) -> None:
     onboarding = await begin(screen)
+    await initialised(screen, onboarding)  # S02 starts after S01's records are valid
     await evaluate(db, onboarding)
     body = await detail(screen, onboarding)
     assert states(body)["S02"] == "in_progress"
@@ -256,6 +258,7 @@ async def test_each_offered_event_says_what_to_send_with_a_sample_to_edit(
     db: AsyncConnection,  # noqa: F811
 ) -> None:
     onboarding = await begin(screen, "006-ui-tpl")
+    await initialised(screen, onboarding)  # S02 starts after S01's records are valid
     await evaluate(db, onboarding)
     offers = {
         (e["event_type"], e["status"]): e
@@ -363,6 +366,7 @@ async def test_each_queued_action_says_what_it_is_not_only_its_type_and_queue(
 ) -> None:
     response = await post(screen, contact_start("006-ui-what"))  # with what the lookups need
     onboarding = str(response.json()["onboarding_case_uid"])
+    await initialised(screen, onboarding)  # S02 starts after S01's records are valid
     await evaluate(db, onboarding)
     queued = (await detail(screen, onboarding))["actions_queued"]
     seen = {(a["step"], a["action_type"], a["what"], a["goes_to"]) for a in queued}
@@ -442,3 +446,37 @@ async def test_the_salesforce_id_check_tells_a_customer_a_site_and_a_new_id_apar
         "006-ui-sfid",
     )
     assert (await check("001-NOBODY"))["kind"] == "new"
+
+
+async def test_the_invitation_event_is_offered_only_after_the_contact_is_approved(
+    screen: httpx.AsyncClient,
+    db: AsyncConnection,  # noqa: F811
+) -> None:
+    onboarding = await begin(screen, "006-ui-invite")
+    await evaluate(db, onboarding)
+    before = {e["event_type"] for e in (await detail(screen, onboarding))["expected_events"]}
+    assert CONTACT_DECIDED in before, "the approval is what S21 waits for first"
+    assert "okta.invitation.sent" not in before, "nothing to invite before the approval"
+    approved = event(
+        CONTACT_DECIDED, {"onboarding_id": onboarding}, status="approved", actor="test-ui"
+    )
+    assert (await post(screen, approved)).status_code == 202
+    await evaluate(db, onboarding)
+    after = {e["event_type"] for e in (await detail(screen, onboarding))["expected_events"]}
+    assert "okta.invitation.sent" in after, "approved: the invitation can now flow back"
+    assert CONTACT_DECIDED not in after, "and the approval is not offered again"
+
+
+async def test_a_rejected_contact_does_not_offer_the_invitation_event(
+    screen: httpx.AsyncClient,
+    db: AsyncConnection,  # noqa: F811
+) -> None:
+    onboarding = await begin(screen, "006-ui-reject")
+    await evaluate(db, onboarding)
+    rejected = event(
+        CONTACT_DECIDED, {"onboarding_id": onboarding}, status="rejected", actor="test-ui"
+    )
+    assert (await post(screen, rejected)).status_code == 202
+    await evaluate(db, onboarding)
+    offered = {e["event_type"] for e in (await detail(screen, onboarding))["expected_events"]}
+    assert "okta.invitation.sent" not in offered

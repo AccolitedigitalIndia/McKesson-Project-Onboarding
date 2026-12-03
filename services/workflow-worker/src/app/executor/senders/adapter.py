@@ -46,6 +46,7 @@ _SYSTEMS = {
     "npi": "NPI registry",
     "document_ai": "Document AI",
     "value_sources": "Value check",
+    "onboard": "Onboarding",
 }
 _OUTCOMES = {
     "found": "found",
@@ -53,15 +54,19 @@ _OUTCOMES = {
     "error": "failed",
     "passed": "passed",
     "failed": "failed",
+    "created": "done",
 }
 
 
-def _answer_text(operation_key: str, outcome: str) -> str:
+def _answer_text(operation_key: str, outcome: str, note: str = "") -> str:
     """What the inbox says about an answer: which system, which call, and what it said
-    (``HIBCC lookup answered: not found``). The event type is the same for every lookup."""
+    (``HIBCC lookup answered: not found``), and what it was about if the operation says
+    (``Onboarding record start values answered: done (values: address, legal_name)``). The event
+    type is the same for every lookup."""
     system, _, operation = operation_key.partition(".")
     name = _SYSTEMS.get(system, system)
-    return f"{name} {operation.replace('_', ' ')} answered: {_OUTCOMES.get(outcome, outcome)}"
+    text = f"{name} {operation.replace('_', ' ')} answered: {_OUTCOMES.get(outcome, outcome)}"
+    return f"{text} ({note})" if note else text
 
 
 class CallAdapterPayload(BaseModel):
@@ -116,7 +121,9 @@ class CallAdapterSender(ActionSender):
                 {"t": ctx.item.tenant_uid},
             )
         ).scalar_one()
-        adapter_ctx = AdapterContext(ctx.item.tenant_uid, tenant_code, ctx.item.onboarding_case_uid)
+        adapter_ctx = AdapterContext(
+            ctx.item.tenant_uid, tenant_code, ctx.item.onboarding_case_uid, ctx.session
+        )
         if ctx.services.adapters.manual and operation.response_event is not None:
             human = operation.human_task(adapter_ctx)
             if human is not None:
@@ -148,7 +155,7 @@ class CallAdapterSender(ActionSender):
                 ),
                 ctx.services.event_actions,
                 commit=False,
-                description=_answer_text(operation.key, result.outcome),
+                description=_answer_text(operation.key, result.outcome, result.note),
             )
         except ApiError as exc:
             # the answer is refused (a status the event does not take, a field it may not write):

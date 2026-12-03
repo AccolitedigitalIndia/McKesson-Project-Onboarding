@@ -21,6 +21,8 @@ is a class here, and ``ActionFactory`` builds the right one for a configured row
 
 ``create_account``     the parent account and its child sites, from ``accounts`` (no params)
 
+``restart_step``       a new run of a step, so its actions run again, ``{"step": "S01"}``
+
 To add a kind of action: add it to ``EventActionType`` (and the table's CHECK), write a class that
 sets ``action_type`` and ``params_model`` and implements ``execute``, and list it in
 ``default_factory``.
@@ -38,6 +40,7 @@ from app.runtime.actions.records import (
     RecordValueCheck,
     RecordValues,
 )
+from app.runtime.actions.restart import RestartStep
 from app.runtime.actions.tenant import CreateTenant, CreateUser
 
 __all__ = [
@@ -55,6 +58,7 @@ __all__ = [
     "RecordIdentifier",
     "RecordValueCheck",
     "RecordValues",
+    "RestartStep",
     "default_factory",
 ]
 
@@ -73,5 +77,6 @@ def default_factory() -> ActionFactory:
             RecordDocument,
             RecordValueCheck,
             AddExternalRef,
+            RestartStep,
         ]
     )

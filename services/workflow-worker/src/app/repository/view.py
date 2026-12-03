@@ -280,8 +280,15 @@ class ViewRepository:
             r[0]
             for r in await self.session.execute(
                 text(
-                    "SELECT DISTINCT event_type FROM runtime.event_inbox "
-                    "WHERE onboarding_case_uid = :c ORDER BY 1"
+                    # The onboard.* events of S01 count only if they came after the latest
+                    # restart of S01 (onboard.setup.restarted): a restart runs the step again,
+                    # and its actions must wait for each other again, in order.
+                    "SELECT DISTINCT e.event_type FROM runtime.event_inbox e "
+                    "WHERE e.onboarding_case_uid = :c AND NOT (e.event_type LIKE 'onboard.%' "
+                    "AND e.event_type <> 'onboard.setup.restarted' AND e.received_at < COALESCE("
+                    "(SELECT max(r.received_at) FROM runtime.event_inbox r "
+                    "WHERE r.onboarding_case_uid = :c "
+                    "AND r.event_type = 'onboard.setup.restarted'), '-infinity')) ORDER BY 1"
                 ),
                 {"c": case_uid},
             )

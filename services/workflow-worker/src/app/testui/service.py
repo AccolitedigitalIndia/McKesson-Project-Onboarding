@@ -14,6 +14,7 @@ from wf_engine.snapshot import SnapshotError, parse_snapshot
 from wf_engine.steps import StepState, derive_steps
 
 from app.errors import ApiError
+from app.mocks import mock_reason, step_mocks
 from app.repository.identifiers import TenantIdRepository
 from app.repository.view import OutboxRow, ViewRepository
 from app.testui import expected
@@ -86,7 +87,7 @@ async def salesforce_id_check(repo: ViewRepository, sf_id: str) -> SalesforceIdC
 
 def progress_of(o: OutboxRow) -> str:
     """What has happened to an action, in words. The delivery status alone says little: it is
-    ``done`` as soon as the action is handed over, while the task it made may still be open."""
+    ``done`` as soon as the action is handed over, while the task it created may still be open."""
     if o.status == "pending":
         return "waiting to be sent"
     if o.status == "processing":
@@ -96,12 +97,26 @@ def progress_of(o: OutboxRow) -> str:
     if o.status == "dead_letter":
         return "gave up"
     if o.task_status in ("open", "in_progress"):
-        return "waiting for your answer" if o.action_type == "call_adapter" else "task open"
+        if o.action_type == "call_adapter":
+            return "waiting for your answer"
+        return "waiting for you" if o.action_type == "invite_user" else "task open"
     if o.task_status == "done":
         return f"task done: {o.task_outcome}" if o.task_outcome else "task done"
     if o.task_status == "cancelled":
         return "task cancelled"
-    return "call made" if o.action_type == "call_adapter" else "sent"
+    if o.action_type == "call_adapter":
+        return _ONBOARD_DONE.get(o.what or "") or (
+            "records created" if (o.what or "").startswith("onboard.") else "system called"
+        )
+    return "sent"
+
+
+# What S01's own operations did, for the Progress column (they call no outside system).
+_ONBOARD_DONE = {
+    "onboard.validate_records": "records checked: all valid",
+    "onboard.init_wf": "workflow initialised",
+    "onboard.start_wf": "workflow started",
+}
 
 
 async def _accounts(repo: ViewRepository, case_uid: uuid.UUID) -> list[AccountOut]:
@@ -168,6 +183,15 @@ async def workflow_detail(
     # An event this onboarding already received is not offered again.
     fired = await repo.fired_events(case_uid)
     offers = [o for o in offers if (o.event_type, o.status) not in fired]
+    # An event that only follows a decision is not offered before it: the invitation cannot be
+    # sent before the contact is approved.
+    decided = {(d.kind, d.outcome) for d in loaded.decisions}
+    offers = [
+        o
+        for o in offers
+        if o.event_type not in OFFERED_AFTER_DECISION
+        or OFFERED_AFTER_DECISION[o.event_type] in decided
+    ]
 
     steps = [
         StepOut(
@@ -190,7 +214,10 @@ async def workflow_detail(
         )
         for s in evaluation.steps
     ]
-    instances = [StepInstanceOut(**vars(i)) for i in await repo.step_instances(case_uid)]
+    instances = [
+        StepInstanceOut(**vars(i), mocks=step_mocks(snapshot.step(i.code)))
+        for i in await repo.step_instances(case_uid)
+    ]
     queued = [
         ActionQueuedOut(
             action_id=o.uid,
@@ -202,6 +229,7 @@ async def workflow_detail(
             goes_to=o.goes_to,
             status=o.status,
             progress=progress_of(o),
+            mock=mock_reason(o.action_type, o.what),
             created_at=o.created_at,
         )
         for o in await repo.outbox(case_uid)
@@ -342,6 +370,33 @@ async def start_options(repo: ViewRepository) -> StartOptions:
 
 _SYSTEMS = {"lexisnexis": "LexisNexis", "hibcc": "HIBCC", "npi": "NPI registry"}
 
+# Events the Runner offers only once a decision has been made: (kind, outcome). The invitation to
+# sign in follows the approval of the contact (S21), so its event is not offered before it.
+OFFERED_AFTER_DECISION = {"okta.invitation.sent": ("contact_approval", "approved")}
+
+# S01's own operations: automatic, no person and no outside system. What each one does.
+_ONBOARD_SENTENCES = {
+    "onboard.create_user": "Add the contact from the request as the customer's main user",
+    "onboard.create_account": (
+        "Create the customer's account, and one account for each site listed in the request"
+    ),
+    "onboard.record_start_values": (
+        "Save the details from the request: legal name, address, contact email and the rest"
+    ),
+    "onboard.record_start_identifiers": (
+        "Save the identifier numbers from the request, such as the NPI (not yet verified)"
+    ),
+    "onboard.add_external_ref": (
+        "Save the opportunity id and each Salesforce account id from the request"
+    ),
+    "onboard.init_wf": "Set up what the workflow needs in order to run",
+    "onboard.start_wf": "Mark the workflow as started",
+    "onboard.validate_records": (
+        "Check that everything saved above is complete: contact, accounts, site ids, "
+        "legal name, address, contact email and NPI"
+    ),
+}
+
 
 def describe_action(action_type: str, what: str | None, goes_to: str | None) -> str:
     """What an outbox row does, in a sentence. Only the parts of the payload that name the action
@@ -349,6 +404,8 @@ def describe_action(action_type: str, what: str | None, goes_to: str | None) -> 
     if action_type == "create_task":
         return f"Create the task '{what}' in the {goes_to} queue"
     if action_type == "call_adapter":
+        if (what or "") in _ONBOARD_SENTENCES:  # our own code, not an outside system
+            return _ONBOARD_SENTENCES[what or ""]
         system, _, operation = (what or "").partition(".")
         return f"Ask {_SYSTEMS.get(system, system)} to {operation.replace('_', ' ')}"
     if action_type == "send_notice":
@@ -375,6 +432,7 @@ async def list_outbox(repo: ViewRepository, case_uid: uuid.UUID | None) -> list[
             status=o.status,
             attempts=o.attempts,
             error=o.error,
+            mock=mock_reason(o.action_type, o.what),
             created_at=o.created_at,
             sent_at=o.sent_at,
         )

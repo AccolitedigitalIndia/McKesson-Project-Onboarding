@@ -11,6 +11,7 @@ from pydantic import BaseModel
 from app.adapters.base import AdapterContext, AdapterError, AdapterOperation, AdapterResult
 from app.adapters.factory import AdapterFactory, default_adapters
 from app.adapters.lookups import HibccLookup, HibccRequestHin, LexisNexisLookup, NpiLookup
+from app.adapters.onboarding import ENTITY_OPERATIONS
 from app.adapters.simulated import SimulatedLookupClient, has_a_hin
 from app.executor.base import PermanentFailure
 
@@ -85,8 +86,10 @@ def test_inputs_that_do_not_fit_name_the_fields_and_never_the_values() -> None:
 
 
 def test_the_modes() -> None:
-    assert default_adapters("off").operations == frozenset()
-    assert default_adapters("simulated").operations == frozenset(
+    # the onboarding's own entities (S01) are real in every mode; "off" turns off outside systems
+    own = frozenset(op.key for op in ENTITY_OPERATIONS)
+    assert default_adapters("off").operations == own
+    assert default_adapters("simulated").operations == own | frozenset(
         {
             "lexisnexis.lookup",
             "hibcc.lookup",

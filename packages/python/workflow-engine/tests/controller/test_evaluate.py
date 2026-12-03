@@ -184,3 +184,59 @@ def test_the_decision_carries_the_facts_for_the_log() -> None:
     decision = decide(snapshot())
     assert decision.facts["started"] is True and decision.facts["launched"] is False
     assert decision.evaluated_at == NOW
+
+
+def on_event(position: int, when: dict[str, Any] | None) -> dict[str, Any]:
+    action = task(position, "on_event")
+    if when is not None:
+        action["params"] = {"when": when}
+    return action
+
+
+def test_an_on_event_action_waits_for_its_condition_and_fires_once_it_is_true() -> None:
+    snap = snapshot(S02=[on_event(1, {"event_seen": "e.parent.created"})])
+    first = decide(snap)
+    assert statuses(first) == {"S01": "done", "S02": "started"}
+    assert first.actions == (), "the parent entity's event has not been seen"
+    state = saved(first, START)
+    seen = replace(state, events_seen=state.events_seen | {"e.parent.created"})
+    later = decide(snap, seen)
+    assert [(a.step_code, a.position, a.fires_when) for a in later.actions] == [
+        ("S02", 1, "on_event")
+    ]
+
+
+def test_an_on_event_action_has_the_same_key_each_time_so_it_is_queued_once() -> None:
+    snap = snapshot(S02=[on_event(1, {"event_seen": "e.start"})])
+    one = decide(snap).actions
+    state = saved(decide(snap), START)
+    two = decide(snap, state).actions
+    assert [a.idempotency_key for a in one] == [a.idempotency_key for a in two]
+
+
+def test_an_on_event_action_does_not_fire_for_a_step_that_cannot_run_yet() -> None:
+    snap = snapshot(S03=[on_event(1, {"event_seen": "e.start"})])
+    assert decide(snap).actions == ()
+
+
+def test_an_on_event_action_must_have_a_condition_and_no_other_action_may() -> None:
+    from wf_engine.snapshot.parse import SnapshotError
+
+    for bad in (
+        snapshot_raw(S02=[on_event(1, None)]),
+        snapshot_raw(S02=[{**task(1), "params": {"when": {"event_seen": "e.start"}}}]),
+        snapshot_raw(S02=[on_event(1, {"fact": "no_such_fact"})]),
+    ):
+        try:
+            parse_snapshot(bad)
+        except SnapshotError:
+            continue
+        raise AssertionError("the snapshot should have been refused")
+
+
+def snapshot_raw(**actions: list[dict[str, Any]]) -> dict[str, Any]:
+    raw = mini()
+    raw["data_fields"] += [{"field_key": "a", "data_type": "text", "writer_role": "customer"}]
+    for step in raw["steps"]:
+        step["actions"] = actions.get(step["code"], [])
+    return raw

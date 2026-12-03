@@ -52,6 +52,8 @@ class StepInstanceOut(BaseModel):
     waiting_on: list[str]
     started_at: datetime | None
     done_at: datetime | None
+    # What in the step's configured actions involves a mock: "<what>: <why>". Empty: none.
+    mocks: list[str] = Field(default_factory=list)
 
 
 class ActionQueuedOut(BaseModel):
@@ -65,8 +67,10 @@ class ActionQueuedOut(BaseModel):
     what: str | None  # the task's title, the adapter operation, the notice template
     goes_to: str | None  # the queue, the adapter, the audience
     status: str  # the delivery: pending, processing, done, failed, dead_letter
-    # What has happened, in words: waiting to be sent, task open, task done, call made ...
+    # What has happened, in words: waiting to be sent, task open, task done, system called ...
     progress: str = ""
+    # Why the action involves a mock (simulated, or a stand-in task), or None if it is real.
+    mock: str | None = None
     created_at: datetime
 
 
@@ -207,6 +211,7 @@ class OutboxItem(BaseModel):
     status: str
     attempts: int
     error: str | None
+    mock: str | None = None
     created_at: datetime
     sent_at: datetime | None
 

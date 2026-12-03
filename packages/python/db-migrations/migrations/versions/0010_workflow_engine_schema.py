@@ -262,7 +262,7 @@ CREATE TABLE config.event_prerequisite_action (
   CONSTRAINT event_prerequisite_action_approved_by_fk FOREIGN KEY (approved_by) REFERENCES onboard."user" (uid),
   CONSTRAINT event_prerequisite_action_event_position_uk UNIQUE (event_definition_uid, position),
   CONSTRAINT event_prerequisite_action_position_ck CHECK (position >= 1),
-  CONSTRAINT event_prerequisite_action_action_type_ck CHECK (action_type IN ('create_tenant', 'create_onboarding', 'create_user', 'create_account', 'record_values', 'record_decision', 'record_document', 'add_external_ref', 'record_identifier', 'record_value_check')),
+  CONSTRAINT event_prerequisite_action_action_type_ck CHECK (action_type IN ('create_tenant', 'create_onboarding', 'create_user', 'create_account', 'record_values', 'record_decision', 'record_document', 'add_external_ref', 'record_identifier', 'record_value_check', 'restart_step')),
   CONSTRAINT event_prerequisite_action_params_ck CHECK (jsonb_typeof(params) = 'object'),
   CONSTRAINT event_prerequisite_action_status_ck CHECK (status IN ('draft', 'in_review', 'approved', 'published', 'retired')),
   CONSTRAINT event_prerequisite_action_approved_by_ck CHECK (approved_by IS NULL OR approved_by <> created_by),

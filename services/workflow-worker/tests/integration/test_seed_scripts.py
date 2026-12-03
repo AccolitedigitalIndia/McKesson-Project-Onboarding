@@ -85,7 +85,7 @@ BRANCH_RULES = {  # the 12 rules of the Rules Editor POC branch
 }
 LISTS = {"documents_per_archetype", "state_address_groups"}
 RULES = STAGE_RULES | SAMPLE_RULES | BRANCH_RULES | LISTS
-FACTS_BY_SCOPE = {"onboarding": 41, "account": 35, "value": 2, "document": 4, "form": 4}
+FACTS_BY_SCOPE = {"onboarding": 51, "account": 35, "value": 2, "document": 4, "form": 4}
 CUSTOMER_TYPES = {"healthcare_network", "gpo", "independent_pharmacy", "ltc_facility", "other"}
 POC_KINDS = {"decision rule", "data requirement", "data validation", "list"}
 FIELD_TYPES = {"text", "numeric", "date", "boolean", "code", "identifier", "json"}
@@ -396,9 +396,9 @@ async def test_every_field_and_document_the_facts_name_exists(seeded: AsyncEngin
 
 
 # ---------------------------------------------------------------- facts
-async def test_there_are_85_facts_with_the_designed_scopes(seeded: AsyncEngine) -> None:
+async def test_there_are_96_facts_with_the_designed_scopes(seeded: AsyncEngine) -> None:
     facts = await _facts(seeded)
-    assert len(facts) == 86
+    assert len(facts) == 96
     by_scope: dict[str, int] = {}
     for _, scope, *_rest in facts:
         by_scope[scope] = by_scope.get(scope, 0) + 1
@@ -637,7 +637,7 @@ async def test_every_action_has_the_target_its_type_needs_and_a_valid_condition(
         "LEFT JOIN config.notification_audience au ON au.uid = a.notification_audience_uid "
         "ORDER BY s.code, a.position",
     )
-    assert len(found) == 40
+    assert len(found) == 48
     errors: list[str] = []
     for code, position, _, kind, queue, operation, template, audience, params in found:
         where = f"{code}#{position}"
@@ -653,12 +653,13 @@ async def test_every_action_has_the_target_its_type_needs_and_a_valid_condition(
             errors.append(f"{where}: a {kind} without its target")
         if kind == "send_notice" and not audience:
             errors.append(f"{where}: a notice without an audience")
-        only_if = parsed(params).get("only_if")
-        if only_if is not None:
-            errors += problems(only_if, f"{where}.only_if")
-            errors += [f"{where}: {f}" for f in sorted(named(only_if)["facts"] - facts)]
+        for key in ("only_if", "when"):
+            condition = parsed(params).get(key)
+            if condition is not None:
+                errors += problems(condition, f"{where}.{key}")
+                errors += [f"{where}: {f}" for f in sorted(named(condition)["facts"] - facts)]
     assert errors == []
-    assert {c for c, *_ in found} == set(STEP_CODES) - {"S01", "S05", "S14"}
+    assert {c for c, *_ in found} == set(STEP_CODES) - {"S05", "S14"}
 
 
 async def test_s11_sends_the_approval_to_the_customer_and_the_denial_to_sales(
@@ -689,7 +690,7 @@ async def test_the_reference_data_for_the_actions_exists(seeded: AsyncEngine) ->
         "(SELECT count(*) FROM config.notification_template), "
         "(SELECT count(*) FROM config.notification_audience)",
     )
-    assert counts == [(11, 8, 11, 9, 5)]
+    assert counts == [(11, 9, 19, 9, 5)], "the onboard adapter has eight operations"
 
 
 async def test_a_step_part_edited_by_hand_is_restored_by_running_again(
@@ -721,7 +722,7 @@ async def test_a_step_part_edited_by_hand_is_restored_by_running_again(
         "(SELECT count(*) FROM config.workflow_step_action), "
         "(SELECT count(*) FROM config.change_response), (SELECT count(*) FROM config.expiry_rule)",
     )
-    assert counts == [(42, 66, 70, 80, 24, 2)], "twice: the child copies the parent"
+    assert counts == [(42, 66, 70, 88, 24, 2)], "twice: the child copies the parent, minus S01's 8"
 
 
 # ------------------------------------------------------- events, calendar, parameters, reasons
@@ -739,13 +740,13 @@ def _event_keys(expression: Any) -> set[str]:
     return found
 
 
-async def test_there_are_34_events_and_the_ones_facts_name_exist(seeded: AsyncEngine) -> None:
+async def test_there_are_44_events_and_the_ones_facts_name_exist(seeded: AsyncEngine) -> None:
     found = await rows(
         seeded,
         "SELECT event_type, source_system, correlation_path, status_path, statuses "
         "FROM config.event_definition",
     )
-    assert len(found) == 34
+    assert len(found) == 44
     types = {r[0] for r in found}
     named_by_facts = {e for _, _, expr, _, _ in await _facts(seeded) for e in _event_keys(expr)}
     assert named_by_facts == {
@@ -753,6 +754,16 @@ async def test_there_are_34_events_and_the_ones_facts_name_exist(seeded: AsyncEn
         "portal.customer.signed_in",
         "customer.first_order_placed",
         "hibcc.hin.issued",
+        # the events S01's actions raise, and the facts S01's actions and done condition wait for
+        "onboard.records.validated",
+        "okta.invitation.sent",
+        "onboard.user.created",
+        "onboard.account.created",
+        "onboard.values.recorded",
+        "onboard.identifiers.recorded",
+        "onboard.external_ref.added",
+        "onboard.workflow.initialised",
+        "onboard.workflow.started",
     }
     assert named_by_facts <= types
     assert all(re.fullmatch(r"[a-z_]+(\.[a-z_]+){1,2}", t) for t in types)
@@ -824,6 +835,7 @@ async def test_the_start_event_has_approved_prerequisite_actions_in_order(
         (start, 5, "create_user", {"is_primary": True}),
         (start, 6, "record_identifier", NPI_PARAMS),
         (start, 7, "create_account", {}),
+        ("onboard.setup.restarted", 1, "restart_step", {"step": "S01"}),
     ]
     got = [(r[0], r[1], r[2], parsed(r[3])) for r in found]
     assert sorted(got, key=lambda r: (r[0], r[1])) == sorted(expected, key=lambda r: (r[0], r[1]))
@@ -1017,7 +1029,7 @@ async def test_publishing_builds_the_snapshot_and_makes_the_version_current(
     codes = [s["code"] for s in snap["steps"]]
     assert codes[:3] == ["S01", "S21", "S02"], "S21 is shown second"
     assert sorted(codes) == STEP_CODES
-    assert len(snap["facts"]) == 86 and len(snap["rule_versions"]) == 34
+    assert len(snap["facts"]) == 96 and len(snap["rule_versions"]) == 34
     assert {t["clock"] for t in snap["sla_targets"]} == {"credit_time", "onboarding_time"}
     s13 = next(s for s in snap["steps"] if s["code"] == "S13")
     assert [d["label"] for d in s13["dependencies"] if d["expiry"]] == [
@@ -1057,7 +1069,9 @@ async def test_contact_approval_is_a_separate_step_shown_second(seeded: AsyncEng
         2,
         "Start and intake",
     )
-    assert parsed(done) == {"fact": "contact_approved"}
+    assert parsed(done) == {"all": [{"fact": "contact_approved"}, {"fact": "invitation_sent"}]}, (
+        "approved AND invited"
+    )
 
 
 async def test_contact_approval_starts_on_the_recorded_contact_and_creates_a_sales_ops_task(
@@ -1121,9 +1135,10 @@ async def test_the_child_workflow_is_child_only_and_has_every_step_of_the_parent
     parent = [r for r in steps if r[0] == "provider_solutions"]
     child = [r for r in steps if r[0] == "provider_site"]
     assert len(parent) == 21
-    assert [(r[1], r[2], r[3], parsed(r[4])) for r in child] == [
-        (r[1], r[2], r[3], parsed(r[4])) for r in parent
-    ], "the child is a copy: the configurator changes it from there"
+    assert [(r[1], r[2], r[3]) for r in child] == [(r[1], r[2], r[3]) for r in parent]
+    assert [(r[1], parsed(r[4])) for r in child if r[1] != "S01"] == [
+        (r[1], parsed(r[4])) for r in parent if r[1] != "S01"
+    ], "the child is a copy: the configurator changes it from there (S01 is its own)"
 
 
 async def test_the_child_skips_a_satisfied_step_except_s15_and_the_parent_always_runs(

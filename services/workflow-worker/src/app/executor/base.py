@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import uuid
 from abc import ABC, abstractmethod
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, ClassVar
 
@@ -33,6 +34,20 @@ class PermanentFailure(Exception):
 
     The row goes straight to ``dead_letter``, and the controller is told through the inbox.
     """
+
+
+class ValidationFailed(PermanentFailure):
+    """The data the action works from is not valid. Trying again cannot mend it: someone has to
+    correct the data first, and then replay the action.
+
+    ``label`` is what is kept and shown (``ValidationFailed: contact_required, ...``): the codes
+    of the problems, never a value (ADR-0005).
+    """
+
+    def __init__(self, problems: Sequence[str]) -> None:
+        self.problems = tuple(problems)
+        self.label = "ValidationFailed: " + ", ".join(self.problems)
+        super().__init__(self.label)
 
 
 @dataclass(frozen=True)

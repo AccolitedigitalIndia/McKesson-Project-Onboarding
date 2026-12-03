@@ -49,6 +49,7 @@ class EventActionType(StrEnum):
     ADD_EXTERNAL_REF = "add_external_ref"
     RECORD_IDENTIFIER = "record_identifier"
     RECORD_VALUE_CHECK = "record_value_check"
+    RESTART_STEP = "restart_step"  # a new run of a step, so its actions run again
 
 
 class TenantIdType(StrEnum):

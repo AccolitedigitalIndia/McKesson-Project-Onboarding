@@ -55,6 +55,7 @@ from app.executor.factory import SenderFactory
 from app.executor.services import ExecutorServices
 from app.repository.intake import SYSTEM
 from app.repository.parameters import whole_number
+from app.repository.tasks import TaskRepository
 from app.runtime.inbox_signal import InboxSignal
 
 log = get_logger(__name__)
@@ -67,6 +68,10 @@ MAX_BACKOFF_SECONDS = 3600
 DEFAULT_CLAIM_TIMEOUT_SECONDS = 300
 FAILED_EVENT_TYPE = "executor.call.failed"
 REPLAY_SUCCEEDED_EVENT_TYPE = "executor.replay.succeeded"
+# When an action that creates the onboarding's own entities (S01's ``onboard.*``) is dead-lettered
+# the onboarding cannot go on, so staff get a task. TODO: an exception type for it, too.
+STAFF_QUEUE = "onboarding_specialist"
+SETUP_OPERATION_PREFIX = "onboard."
 
 
 def worker_name() -> str:
@@ -175,6 +180,7 @@ async def _record_failure(
         )
         if dead:
             await _tell_the_controller(session, item, error_type)
+            await _raise_staff_task(session, item, error_type)
         await session.commit()
         return "dead_letter" if dead else "failed"
 
@@ -214,6 +220,74 @@ async def _tell_the_controller(session: AsyncSession, item: OutboxItem, error_ty
     )
 
 
+# The task for each setup operation: (title, what to do, the event completing the task raises).
+# A failed validation is the chance to correct the details: completing the task restarts S01.
+_STAFF_TASK_DEFAULT = (
+    "Onboarding setup failed: {operation}",
+    "Fix the cause, then replay the action (Retry in the Workflow Runner). The onboarding stays "
+    "at S01 until it succeeds; it closes this task.",
+    None,
+)
+_STAFF_TASKS = {
+    "onboard.validate_records": (
+        "The onboarding details need correcting",
+        "Correct the details (send the corrected request for the opportunity again), then "
+        "complete this task: S01 starts again from the latest request and its actions run once "
+        "more. The onboarding stays at S01 until the records pass the check.",
+        "onboard.setup.restarted",
+    ),
+}
+
+
+def _is_setup(item: OutboxItem) -> bool:
+    return item.action_type == "call_adapter" and str(item.payload.get("operation", "")).startswith(
+        SETUP_OPERATION_PREFIX
+    )
+
+
+async def _raise_staff_task(session: AsyncSession, item: OutboxItem, error_type: str) -> None:
+    """A task for staff when an S01 action is dead-lettered: the onboarding sits at S01 until it
+    is replayed, and nobody would otherwise see it. Created once for the row (a second dead letter
+    after a replay finds it). It holds the operation, the error's type and the attempts: no
+    personal data. It never stops the failure being recorded."""
+    if not _is_setup(item):
+        return
+    repo = TaskRepository(session)
+    if await repo.for_outbox(item.uid) is not None:
+        return
+    operation = str(item.payload["operation"])
+    title, what_to_do, completion_event = _STAFF_TASKS.get(operation, _STAFF_TASK_DEFAULT)
+    try:
+        await repo.create(
+            item.onboarding_case_uid,
+            STAFF_QUEUE,
+            title.format(operation=operation),
+            context={
+                "What failed": operation,
+                "Why": error_type,
+                "Attempts": item.retry_count + 1,
+                "What to do": what_to_do,
+            },
+            step_instance_uid=item.workflow_step_instance_uid,
+            outbox_action_uid=item.uid,
+            completion_event_type=completion_event,
+        )
+    except LookupError:
+        log.warning(
+            "staff_task_not_raised",
+            reason="queue_missing",
+            queue=STAFF_QUEUE,
+            outbox_action_uid=str(item.uid),
+        )
+        return
+    log.info(
+        "staff_task_raised",
+        operation=operation,
+        outbox_action_uid=str(item.uid),
+        onboarding_case_uid=str(item.onboarding_case_uid),
+    )
+
+
 async def _tell_replay_succeeded(session: AsyncSession, item: OutboxItem) -> None:
     """An ``executor.replay.succeeded`` event, if this row had been dead-lettered before: it is a
     replay that worked. A row that failed and then succeeded on a retry never reached dead letter,
@@ -226,6 +300,10 @@ async def _tell_replay_succeeded(session: AsyncSession, item: OutboxItem) -> Non
     ).first()
     if was_dead is None:
         return
+    if _is_setup(item):
+        await TaskRepository(session).resolve_for_outbox(
+            item.uid, "The action was replayed and succeeded"
+        )
     await _raise_event(
         session,
         item,
@@ -299,7 +377,9 @@ async def execute_one(
         except Exception as exc:
             await session.rollback()
             permanent = isinstance(exc, PermanentFailure)
-            error_type = type(exc).__name__
+            # a failure that names its problems (ValidationFailed: codes, never values) is kept
+            # and shown with them; any other by the type of the exception
+            error_type = getattr(exc, "label", None) or type(exc).__name__
             outcome = await _record_failure(sessions, item, error_type, permanent)
             (log.error if outcome == "dead_letter" else log.warning)(
                 "action_send_failed",

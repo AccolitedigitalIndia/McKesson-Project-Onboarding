@@ -46,6 +46,7 @@ WRITTEN = {
     EventActionType.RECORD_VALUE_CHECK,
     EventActionType.CREATE_ACCOUNT,
     EventActionType.ADD_EXTERNAL_REF,
+    EventActionType.RESTART_STEP,
 }
 PLANNED = set(EventActionType) - WRITTEN
 

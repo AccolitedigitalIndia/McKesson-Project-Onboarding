@@ -26,6 +26,9 @@ action type               params                                       payload
 ``send_credit_package``   (none)                                       ``what``, ``goes_to``
 ========================  ===========================================  ==========================
 
+An ``on_event`` action fires once its ``when`` condition (the format of a dependency) is true while
+its step runs; no other action takes ``when``.
+
 Any action may also have ``only_if``: a condition over facts. The action is planned only if it is
 true. For an adapter operation that has a ``param_schema`` in the snapshot, ``inputs`` must name
 every required property and, if the schema forbids others, nothing else.
@@ -54,12 +57,12 @@ from wf_engine.snapshot.models import Action, Step
 CASE_ATTRIBUTES = ("onboarding_id", "opportunity_id", "tenant_name", "customer_type")
 _MAPPING_KEY = {"call_adapter": "inputs", "create_task": "context", "send_notice": "variables"}
 _ALLOWED = {
-    "call_adapter": {"inputs", "only_if", "fields"},
-    "create_task": {"title", "context", "on_complete", "only_if"},
-    "send_notice": {"variables", "only_if"},
-    "invite_user": {"only_if"},
-    "create_credit_application": {"only_if"},
-    "send_credit_package": {"only_if"},
+    "call_adapter": {"inputs", "only_if", "when", "fields"},
+    "create_task": {"title", "context", "on_complete", "only_if", "when"},
+    "send_notice": {"variables", "only_if", "when"},
+    "invite_user": {"only_if", "when"},
+    "create_credit_application": {"only_if", "when"},
+    "send_credit_package": {"only_if", "when"},
 }
 
 
@@ -84,6 +87,13 @@ def params_problems(action: Action, field_keys: set[str]) -> list[str]:
     if allowed is None:
         return [] if not action.params else [f"{action.action_type} takes no params here"]
     problems = [f"unknown param {k!r}" for k in sorted(set(action.params) - allowed)]
+    when = action.params.get("when")
+    if action.fires_when == "on_event" and when is None:
+        problems.append("an on_event action needs a 'when' condition")
+    elif action.fires_when != "on_event" and when is not None:
+        problems.append("'when' belongs to an on_event action")
+    elif when is not None:
+        problems += [f"when: {p}" for p in shape_problems(when)]
     only_if = action.params.get("only_if")
     if only_if is not None:
         problems += [f"only_if: {p}" for p in shape_problems(only_if)]

@@ -106,9 +106,9 @@ class DecisionWriter:
                 text("SELECT scope FROM config.workflow_step WHERE uid = :s"), {"s": step_uid}
             )
         ).scalar_one()
-        return await self._parent_account(case_uid, tenant_uid) if scope == "account" else None
+        return await self.parent_account(case_uid, tenant_uid) if scope == "account" else None
 
-    async def _parent_account(self, case_uid: uuid.UUID, tenant_uid: uuid.UUID) -> uuid.UUID:
+    async def parent_account(self, case_uid: uuid.UUID, tenant_uid: uuid.UUID) -> uuid.UUID:
         """The parent account of the onboarding, the one an account-scope step runs for. A start
         event with ``accounts`` made it; without them it is made here from the tenant (the tenant is
         the customer, the parent account)."""

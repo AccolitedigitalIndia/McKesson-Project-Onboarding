@@ -25,10 +25,11 @@ from dataclasses import dataclass, field
 from typing import Any, ClassVar, Literal, Protocol
 
 from pydantic import BaseModel
+from sqlalchemy.ext.asyncio import AsyncSession
 
 # TODO(adapter): ``error`` is allowed (the event takes it) but nothing returns it yet. Decide when
 # a system's answer is an ``error`` rather than a failed call to retry, and what it does.
-Outcome = Literal["found", "not_found", "error", "passed", "failed"]
+Outcome = Literal["found", "not_found", "error", "passed", "failed", "created"]
 
 
 # The queue of the human tasks that stand in for an outside system (see ``HumanTask``). It is not a
@@ -47,6 +48,10 @@ class AdapterContext:
     tenant_uid: uuid.UUID
     tenant_code: str
     onboarding_case_uid: uuid.UUID
+    # The sender's database session, in its transaction. Only for an operation that writes our own
+    # records (the onboarding's entities, see ``adapters/onboarding.py``): an outside system never
+    # needs it. TODO(service): goes away when those operations call their microservices.
+    session: AsyncSession | None = None
 
 
 @dataclass(frozen=True)
@@ -59,6 +64,9 @@ class AdapterResult:
     # Numbers of the customer the answer gives, type -> value (a HIN). They are raised with the
     # answer and recorded for the tenant by the event's ``record_identifier`` action.
     identifiers: dict[str, str] = field(default_factory=dict)
+    # What the answer was about, in words, for the inbox line ("values: address, legal_name").
+    # Keys and counts only: never a value (ADR-0005).
+    note: str = ""
 
 
 @dataclass(frozen=True)
@@ -130,6 +138,10 @@ class AdapterOperation(ABC):
     inputs_model: ClassVar[type[BaseModel]]
     response_event: ClassVar[str | None] = None
     result_field: ClassVar[str | None] = None
+    # True until the operation is real: it is simulated, so the Workflow Runner highlights it. An
+    # operation that writes real records (S01's ``onboard.*``) sets it False. A new operation is
+    # a mock until someone says otherwise.
+    mock: ClassVar[bool] = True
 
     def __init__(self, inputs: BaseModel, client: Any) -> None:
         self.inputs = inputs

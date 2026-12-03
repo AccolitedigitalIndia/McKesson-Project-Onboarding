@@ -388,6 +388,9 @@ async def test_an_unverified_npi_is_not_trusted_but_the_npi_lookup_is_sent_it(
         loaded = await ViewRepository(session).state(uuid.UUID(case))
     assert numbers(loaded.state.identifiers) == {}, "unverified: not a fact"
     assert dict(loaded.state.unverified_identifiers) == {"npi": ("1234567893",)}
+    from tests.integration.test_event_api import initialised
+
+    await initialised(client, case)  # S02 starts once S01's records are valid
     await evaluate(db, case)
     npi_call = (
         await rows(

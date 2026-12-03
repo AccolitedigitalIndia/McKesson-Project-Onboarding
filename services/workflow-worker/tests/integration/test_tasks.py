@@ -127,6 +127,14 @@ async def test_approving_the_contact_task_finishes_step_s21_once_the_controller_
     task = await make_task(db, case)
     assert (await client.post(f"/tasks/{task}/approve", json=approve_body())).status_code == 200
     await evaluate(db, case)
+    assert (await step_status(db, case))["S21"] == "started", "it waits for the invitation too"
+    sent = {
+        "event_type": "okta.invitation.sent",
+        "dedupe_key": "test-tasks-invitation-5",
+        "subject": {"onboarding_id": case},
+    }
+    assert (await client.post("/events", json=sent)).status_code == 202
+    await evaluate(db, case)
     assert (await step_status(db, case))["S21"] == "done"
 
 

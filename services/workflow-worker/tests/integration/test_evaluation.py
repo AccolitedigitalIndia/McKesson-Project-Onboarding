@@ -24,6 +24,7 @@ from tests.integration.test_event_api import (  # noqa: F401  (fixtures)
     client,
     db,
     event,
+    initialised,
     one,
     post,
     published,
@@ -178,7 +179,9 @@ async def outbox(db: AsyncConnection, case: str) -> list[tuple[Any, ...]]:  # no
 async def begin(client: httpx.AsyncClient, opportunity: str) -> str:  # noqa: F811
     response = await post(client, contact_start(opportunity))
     assert response.status_code == 202, response.text
-    return str(response.json()["onboarding_case_uid"])
+    case = str(response.json()["onboarding_case_uid"])
+    await initialised(client, case)  # S02 starts only once S01's records are valid
+    return case
 
 
 async def test_the_first_evaluation_saves_the_steps_and_queues_their_actions(
@@ -188,12 +191,18 @@ async def test_the_first_evaluation_saves_the_steps_and_queues_their_actions(
     case = await begin(client, "006-ctl-1")
     await evaluate(db, case)
     assert await step_status(db, case) == {
-        "S01": "done",
+        "S01": "done",  # the helper raised the validation event, S01's done condition
         "S02": "started",
         "S14": "started",
         "S21": "started",
     }
     assert await outbox(db, case) == [
+        # S01's four actions that wait only for the onboarding; the others wait for events, and
+        # the validation is the last of all
+        ("S01", "call_adapter", "onboard.create_account", "pending"),
+        ("S01", "call_adapter", "onboard.create_user", "pending"),
+        ("S01", "call_adapter", "onboard.record_start_identifiers", "pending"),
+        ("S01", "call_adapter", "onboard.record_start_values", "pending"),
         ("S02", "call_adapter", "hibcc.lookup", "pending"),
         ("S02", "call_adapter", "lexisnexis.lookup", "pending"),
         ("S02", "call_adapter", "npi.lookup", "pending"),
@@ -252,7 +261,7 @@ async def test_a_second_evaluation_of_the_same_state_writes_no_step_and_queues_n
         f"WHERE onboarding_case_uid = '{case}'",
     )
     # (the two rows share a transaction, hence a timestamp: compare without relying on order)
-    assert sorted(logs, key=lambda r: r[1]) == [("event", 0), ("event", 4)], (
+    assert sorted(logs, key=lambda r: r[1]) == [("event", 0), ("event", 8)], (
         "one log per evaluation"
     )
 
@@ -314,7 +323,7 @@ async def test_the_sign_in_event_starts_the_customer_intake_step(
     assert ("S06", "send_notice", None, "pending") in await outbox(db, case)
 
 
-async def test_the_contact_approval_finishes_s21_and_keeps_s05_waiting_for_the_launch(
+async def test_the_contact_approval_starts_the_invitation_and_s21_finishes_when_it_is_sent(
     client: httpx.AsyncClient,  # noqa: F811
     db: AsyncConnection,  # noqa: F811
 ) -> None:
@@ -326,11 +335,15 @@ async def test_the_contact_approval_finishes_s21_and_keeps_s05_waiting_for_the_l
     assert (await post(client, approved)).status_code == 202
     await evaluate(db, case)
     status = await step_status(db, case)
-    assert status["S21"] == "done"
+    assert status["S21"] == "started", "approved, but S21 waits for the invitation to be sent"
     assert "S05" not in status, "customer access also needs the launch"
     queued = await outbox(db, case)
-    assert len(queued) == 5, "S21 queued the invitation when it was done"
+    assert len(queued) == 9, "S01's four, S02's three, and S21's task and invitation"
     assert ("S21", "invite_user", None, "pending") in queued
+    sent = event("okta.invitation.sent", {"onboarding_id": case})
+    assert (await post(client, sent)).status_code == 202
+    await evaluate(db, case)
+    assert (await step_status(db, case))["S21"] == "done", "approved and invited"
 
 
 async def test_a_step_whose_action_inputs_are_missing_needs_attention_and_its_action_is_held(
@@ -338,10 +351,12 @@ async def test_a_step_whose_action_inputs_are_missing_needs_attention_and_its_ac
     db: AsyncConnection,  # noqa: F811
 ) -> None:
     case = await started(client, "006-ctl-6")  # no legal name, address or npi
+    await initialised(client, case)
     await evaluate(db, case)
     status = await step_status(db, case)
     assert status["S02"] == "needs_attention" and status["S21"] == "started"
-    assert [(o[0], o[1]) for o in await outbox(db, case)] == [("S21", "create_task")]
+    queued = [(o[0], o[1]) for o in await outbox(db, case) if o[0] != "S01"]
+    assert queued == [("S21", "create_task")], "S02's lookups are held; S01's are not its own"
     waiting_on = (
         await rows(
             db,
@@ -367,13 +382,15 @@ async def test_an_onboarding_that_is_not_active_starts_nothing_but_its_events_ar
     await db.exec_driver_sql(
         f"UPDATE runtime.onboarding_case SET status = 'on_hold' WHERE uid = '{case}'"
     )
-    assert await evaluate(db, case) == 1
+    assert await evaluate(db, case) == 2, "the start event and the one that started S02"
     assert await step_status(db, case) == {}
     assert await outbox(db, case) == []
-    status = await one(
-        db, f"SELECT status FROM runtime.event_inbox WHERE onboarding_case_uid = '{case}'"
+    unprocessed = await one(
+        db,
+        "SELECT count(*) FROM runtime.event_inbox "
+        f"WHERE onboarding_case_uid = '{case}' AND status <> 'processed'",
     )
-    assert status == "processed"
+    assert unprocessed == 0
 
 
 async def test_two_onboardings_with_the_same_inputs_each_get_their_own_actions(
@@ -383,7 +400,7 @@ async def test_two_onboardings_with_the_same_inputs_each_get_their_own_actions(
     first, second = await begin(client, "006-ctl-8"), await begin(client, "006-ctl-9")
     await evaluate(db, first)
     await evaluate(db, second)
-    assert len(await outbox(db, first)) == 4 and len(await outbox(db, second)) == 4
+    assert len(await outbox(db, first)) == 8 and len(await outbox(db, second)) == 8
 
 
 async def test_the_launch_starts_s04_an_account_scope_step_and_queues_its_actions(

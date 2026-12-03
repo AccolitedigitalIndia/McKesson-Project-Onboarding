@@ -22,7 +22,7 @@ from app.executor.factory import default_factory
 from app.executor.outbox import scan_outbox
 from app.executor.services import ExecutorServices
 from app.main import create_app
-from tests.integration.conftest import World
+from tests.integration.conftest import SYSTEM, World
 from tests.integration.test_adapters import events
 from tests.integration.test_executor import queue_row, row
 from tests.integration.test_value_check import put_value, status_of
@@ -312,3 +312,53 @@ async def test_the_adapter_queue_is_not_part_of_the_seeds_and_is_made_on_first_u
     assert await queue_count() == 1
     (task,) = await tasks_of(world, case)
     assert task["queue"] == "simulated_systems"
+
+
+# ------------------------------------------------------------------ the invitation (invite_user)
+async def invite_row(world: World, case: uuid.UUID) -> uuid.UUID:
+    uid = uuid.uuid4()
+    async with world.engine.begin() as conn:
+        await conn.exec_driver_sql(
+            "INSERT INTO runtime.outbox_action (uid, created_by, updated_by, tenant_uid, "
+            "onboarding_case_uid, action_type, payload, idempotency_key, status, retry_count, "
+            "next_attempt_at) "
+            f"VALUES ('{uid}', '{SYSTEM}', '{SYSTEM}', '{world.tenant}', '{case}', 'invite_user', "
+            '\'{"what": "Invite the primary contact"}\'::jsonb, '
+            f"'test:{uid}', 'pending', 0, now() - interval '1 second')"
+        )
+    return uid
+
+
+async def test_in_manual_mode_the_invitation_raises_a_task_for_a_person(world: World) -> None:
+    case = await world.case()
+    uid = await invite_row(world, case)
+    await run(world)
+    assert (await row(world, uid))["status"] == "done", "handed over: a person does the rest"
+    (task,) = await tasks_of(world, case)
+    assert task["queue"] == "simulated_systems", "the yellow queue of the stand-in tasks"
+    assert task["title"].startswith("Invitation: send the sign-in invitation")
+    assert task["context"]["Opportunity"] and task["context"]["Customer"]
+    assert task["answer_options"] == [], "nothing to choose: it is done or it is not"
+    assert task["completion_event_type"] == "okta.invitation.sent", "S21 waits for this event"
+
+
+async def test_a_person_completes_the_invitation_task_from_the_runner(world: World) -> None:
+    case = await world.case()
+    await invite_row(world, case)
+    await run(world)
+    (task,) = await tasks_of(world, case)
+    response = await answer(world, task, None)
+    assert response.status_code == 200, response.text
+    assert await tasks_of(world, case) == [], "closed"
+    assert ("okta.invitation.sent", None) in await events(world, case), "it flowed back"
+
+
+async def test_when_the_adapters_are_not_manual_the_invitation_is_the_mock_and_makes_no_task(
+    world: World,
+) -> None:
+    case = await world.case()
+    uid = await invite_row(world, case)
+    await run(world, "simulated")
+    assert (await row(world, uid))["status"] == "done"
+    assert await tasks_of(world, case) == []
+    assert ("okta.invitation.sent", None) in await events(world, case), "the mock raises it"

@@ -551,6 +551,27 @@ prerequisite actions can supply it). It is not saved state, so the page does not
 controller work. **Fire** is a plain `POST /events` (subject = the onboarding, a fresh `dedupe_key`, actor
 `test-ui`), so it goes through the same door as every event. Otherwise the screen is read-only.
 
+**S21 is "Contact approval & Invitation".** It is done only when the contact is approved AND the invitation to sign in has
+been sent. The invitation (`invite_user`, a mock sender) fires as soon as the contact is approved (an `on_event` action on the fact
+`contact_approved`), and S21 waits for it to flow back as the event `okta.invitation.sent` (fact `invitation_sent`). The invitation
+service will raise that event once it is connected (TODO(invitation)); until then the worker does. With `WORKER_ADAPTERS=manual` the
+sender raises a yellow task (queue `simulated_systems`, like the adapters' stand-in tasks): completing it from the Runner raises the
+event. In any other mode the mock raises it as it "sends" (no task). The seed is `int-test/db/071_s21_contact_invitation.sql`.
+
+**An event an open task raises is not fired by hand.** In "Expected Events" the Fire and Payload buttons are
+disabled for an event that an open task above would raise (the contact decision, the invitation, the Customer Center and technology
+setups, the SAP account number ...), with a note naming the task: complete the task instead, so the task and the event cannot
+disagree. An event no task raises (the customer signing in, approved pricing) is still fired from the table. This is the Runner's
+page only: `POST /events` itself is unchanged.
+
+**Mocks are highlighted.** A step or an action that involves a mock is purple in the Steps table, the Action Register and
+the Outbox tab (hover the "mock" tag for the reason). Which ones are decided in `app/mocks.py`: a simulated adapter operation
+(`AdapterOperation.mock` is true until an operation says it is real: S01's `onboard.*` write real records), an action whose
+sender is a mock (the invitation, the credit application, the credit package, the notice), and a stand-in task (a task that
+exists because an outside system is not connected: `STAND_IN_TASKS`; a test checks each title is still in the seed). A step is
+highlighted for any mock among its *configured* actions, queued yet or not. Tick steps in "Steps started" to show only what
+belongs to them below.
+
 ## Layout
 
 ```
@@ -635,6 +656,47 @@ task returns the number (`salesforce.account.number_returned`); S16's stand-in t
 the answer comes back are not settled; release 2 will change them. The rule `shell_account_eligible` is not used (every customer
 gets a shell account). Open: a child's S04 does not wait for its parent's account number (the rule says a child is eligible only
 when its parent account exists).
+
+## S01 creates the onboarding's entities, then checks them (and what happens when it fails)
+
+The tenant and the onboarding record are created at intake, by the start event's prerequisite actions: a step needs an
+onboarding, and an onboarding needs a tenant. Everything else is an action of **S01** (`int-test/db/071_onboarding_entities.sql`),
+each an `on_event` action (it fires once its `when` condition is true while S01 runs) that calls an `onboard.*` operation
+(`app/adapters/onboarding.py`) and raises its own event:
+
+| # | Operation | Waits for | Raises |
+|---|---|---|---|
+| 1-4 | `create_user`, `create_account`, `record_start_values`, `record_start_identifiers` | the onboarding exists | `onboard.user.created`, `.account.created`, `.values.recorded`, `.identifiers.recorded` |
+| 5 | `add_external_ref` | the accounts exist | `onboard.external_ref.added` |
+| 6 | `init_wf` | 1 to 5 all created | `onboard.workflow.initialised` |
+| 7 | `start_wf` | `init_wf` done | `onboard.workflow.started` |
+| 8 | `validate_records` | the workflow has started | `onboard.records.validated` (only when nothing is wrong) |
+
+**The validation is the last action.** It reads the records the others created (the contact's user, the parent account, each
+site's Salesforce id, and the required values and numbers: by default the legal name, the address, the contact's email and the
+NPI, which S02's lookups and S21 cannot go on without) and writes nothing. S01 is done, and **S02 starts, when the records have
+been validated.** What refuses the request itself (a taken Salesforce id, a value of the wrong type) fails the action that created
+it, earlier. TODO(service): each operation is to call its own microservice later; they are real now, and registered in every
+adapter mode.
+
+**Invalid records.** `validate_records` fails for good with the codes of the problems (`ValidationFailed`, never values), and
+staff get the task **"The onboarding details need correcting"** (queue `onboarding_specialist`). That is the chance to
+correct the details and restart S01: send the corrected request for the opportunity again (the actions read the latest start
+event), then **complete the task**. Completing it raises `onboard.setup.restarted`, whose prerequisite action `restart_step`
+bumps S01's run number (the database allows one instance of a step for each scope; the actions carry the run number in
+their key, so they are queued again) and the `onboard.*` events of the earlier run stop counting, so the actions wait for each other again in order.
+The records the first run created stay: the actions are idempotent, a corrected value becomes the next version, but a corrected
+contact email creates a second user and leaves the first. TODO: cleaning those up.
+
+**When any action fails.** Each operation runs in the executor's transaction together with its response event and the outbox
+row, so a failure leaves nothing half created. A transient failure is retried with a backoff (`outbox_max_attempts`, 5). A refused
+record (a `PermanentFailure`) is not retried. Either way, once out of attempts the row is `dead_letter` and an
+`executor.call.failed` event goes into the inbox. The event the action would have raised never arrives, so the fact it feeds
+stays false and **nothing after it starts: S02 and every later step wait, and S01 stays `started`.** Staff get a task: "Onboarding
+setup failed: <operation>" in the `onboarding_specialist` queue (once for the row; the operation, the error's type and the
+attempts, no personal data). The failed action is in the Runner's table with its Retry button; a successful replay closes
+the task (outcome `resolved`) and the chain continues by itself. Only S01's `onboard.*` actions raise these tasks; any other
+dead letter does not. TODO: an exception type for them as well.
 
 ## Value checks (S07)
 

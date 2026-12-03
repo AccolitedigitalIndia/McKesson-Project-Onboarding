@@ -12,6 +12,9 @@
 --   * Assigned for children to the default (no customer type) and to each of the five archetypes: a child has its parent's archetype.
 --   * The SLA clocks are the parent's (the same pinned targets and clock events), counted from the child's own events. Whether
 --     the child needs its own targets is for McKesson.
+--   * The child has its OWN, PLAIN S01 (the end of this script). The parent's S01 creates the customer's entities from the start event
+--     (071_onboarding_entities.sql) and checks them; a child has no start event, and its records come from the parent and from the
+--     event that creates it. So the child's S01 has no actions, is done when its onboarding record exists, and S02 starts then.
 --   * Nothing starts a child yet: the event that creates one and its prerequisite actions come with the next stage.
 
 INSERT INTO config.workflow (created_by, updated_by, workflow_key, name, config_scope, description, child_only)
@@ -196,3 +199,60 @@ WHERE w.workflow_key = 'provider_site'
     WHERE x.workflow_uid = w.uid AND x.for_child AND x.config_scope = 'provider'
       AND x.customer_type_uid IS NOT DISTINCT FROM c.uid
   );
+
+-- ---------------------------------------------------------------- the child's own, plain S01
+-- The copy above has the parent's S01 (071): eight onboard.* actions that read the start event, and S02 waiting for the parent's
+-- records to be validated. Neither fits a child, so replace them: no actions, S01 done when the child's onboarding record exists, and
+-- S02 starting on that.
+DELETE FROM config.workflow_step_action a
+USING config.workflow_step s, config.workflow_version wv, config.workflow w
+WHERE a.workflow_step_uid = s.uid AND s.workflow_version_uid = wv.uid AND wv.workflow_uid = w.uid
+  AND w.workflow_key = 'provider_site' AND wv.version_no = 1 AND s.code = 'S01';
+
+UPDATE config.workflow_step s
+SET done_when = '{"fact": "onboarding_exists"}'::jsonb,
+    updated_by = 'ffffffff-ffff-ffff-ffff-ffffffffffff'
+FROM config.workflow_version wv, config.workflow w
+WHERE s.workflow_version_uid = wv.uid AND wv.workflow_uid = w.uid
+  AND w.workflow_key = 'provider_site' AND wv.version_no = 1 AND s.code = 'S01';
+
+DELETE FROM config.dependency_fact df
+USING config.dependency d, config.workflow_step s, config.workflow_version wv, config.workflow w
+WHERE df.dependency_uid = d.uid AND d.workflow_step_uid = s.uid AND s.workflow_version_uid = wv.uid AND wv.workflow_uid = w.uid
+  AND w.workflow_key = 'provider_site' AND wv.version_no = 1 AND s.step_key = 'external_data_augmentation';
+
+DELETE FROM config.dependency d
+USING config.workflow_step s, config.workflow_version wv, config.workflow w
+WHERE d.workflow_step_uid = s.uid AND s.workflow_version_uid = wv.uid AND wv.workflow_uid = w.uid
+  AND w.workflow_key = 'provider_site' AND wv.version_no = 1 AND s.step_key = 'external_data_augmentation';
+
+INSERT INTO config.dependency (created_by, updated_by, workflow_step_uid, label, condition, is_material, position)
+SELECT 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', s.uid, 'The onboarding exists', '{"fact": "onboarding_exists"}'::jsonb, false, 1
+FROM config.workflow_step s
+JOIN config.workflow_version wv ON wv.uid = s.workflow_version_uid
+JOIN config.workflow w ON w.uid = wv.workflow_uid
+WHERE w.workflow_key = 'provider_site' AND wv.version_no = 1 AND s.step_key = 'external_data_augmentation';
+
+INSERT INTO config.dependency_fact (created_by, updated_by, dependency_uid, fact_definition_uid)
+SELECT 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', d.uid, fd.uid
+FROM config.dependency d
+JOIN config.workflow_step s ON s.uid = d.workflow_step_uid
+JOIN config.workflow_version wv ON wv.uid = s.workflow_version_uid
+JOIN config.workflow w ON w.uid = wv.workflow_uid
+JOIN config.fact_definition fd ON fd.workflow_version_uid = wv.uid AND fd.fact_key = 'onboarding_exists'
+WHERE w.workflow_key = 'provider_site' AND wv.version_no = 1 AND s.step_key = 'external_data_augmentation'
+  AND d.label = 'The onboarding exists'
+ON CONFLICT (dependency_uid, fact_definition_uid) DO NOTHING;
+
+-- the child's own text for the two steps whose start and finish differ from the parent's
+UPDATE config.workflow_step s
+SET description = d.description,
+    updated_by = 'ffffffff-ffff-ffff-ffff-ffffffffffff'
+FROM (VALUES
+  ('S01',
+   'Starts when: The child site''s onboarding is created from its parent: a child has no start request of its own. Done when: The child''s onboarding record exists. A child has no entity actions: its records come from its parent and from the event that creates it. Material inputs: None of its own. If an input changes: Not applicable.'),
+  ('S02',
+   'Starts when: The child''s onboarding exists (S01). Done when: LexisNexis, HIBCC and the NPI registry (D&B once contracted) have been called for the site and the results checked against what Sales collected. Mismatches are flagged. The three lookups are simulated for now. Material inputs: Legal name, address, NPI. If an input changes: Before launch, call the sources again. After it, value validation (S07).')
+) AS d(code, description), config.workflow_version wv, config.workflow w
+WHERE s.workflow_version_uid = wv.uid AND wv.workflow_uid = w.uid
+  AND w.workflow_key = 'provider_site' AND wv.version_no = 1 AND s.code = d.code;

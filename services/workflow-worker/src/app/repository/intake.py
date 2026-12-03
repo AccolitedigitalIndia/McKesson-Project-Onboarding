@@ -426,6 +426,23 @@ class IntakeRepository:
         )
         return CaseRef(created, tenant_uid), True
 
+    async def restart_step(self, case: CaseRef, step_code: str) -> bool:
+        """A new run of the step: its one instance (the database allows one for each scope) goes
+        back to ``started`` with the next ``run_no``. The actions it plans from now on carry that
+        number in their key, so they are queued again. False if the step has not run yet (there
+        is nothing to restart: it will start by itself)."""
+        made = await self.session.execute(
+            text(
+                "UPDATE runtime.workflow_step_instance i SET run_no = i.run_no + 1, "
+                "status = 'started', done_at = NULL, satisfied = false, waiting_on = '{}', "
+                "started_at = now(), updated_by = :sys FROM config.workflow_step s "
+                "WHERE s.uid = i.workflow_step_uid AND i.onboarding_case_uid = :c "
+                "AND s.code = :code AND i.scope = 'onboarding' RETURNING i.uid"
+            ),
+            {"sys": SYSTEM, "c": case.uid, "code": step_code},
+        )
+        return made.first() is not None
+
     async def add_external_ref(
         self,
         case: CaseRef,
