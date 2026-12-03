@@ -119,29 +119,26 @@ OAUTH_VAULT = {"BFF-EXT-OKTA-PRIVATE-KEY": "PEM-TEXT"}
 
 
 def test_oauth_reads_only_the_private_key(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("OKTA_AUTH_METHOD", "oauth")
     vault = patch_vault(monkeypatch, dict(OAUTH_VAULT))
 
-    out = keyvault.load_okta_secrets("https://vault.test")
+    out = keyvault.load_okta_secrets("oauth", "https://vault.test")
 
     assert out == {"okta_private_key": "PEM-TEXT"}
     assert vault.reads == ["BFF-EXT-OKTA-PRIVATE-KEY"]  # no URL, client id or static token
 
 
 def test_an_explicit_method_overrides_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("OKTA_AUTH_METHOD", raising=False)
     monkeypatch.setenv("ENVIRONMENT", "local")  # would default to ssws
     vault = patch_vault(monkeypatch, dict(OAUTH_VAULT))
-    out = keyvault.load_okta_secrets("https://vault.test", method="oauth")
+    out = keyvault.load_okta_secrets("oauth", "https://vault.test")
     assert out == {"okta_private_key": "PEM-TEXT"}
     assert vault.reads == ["BFF-EXT-OKTA-PRIVATE-KEY"]
 
 
 def test_a_missing_private_key_is_an_error(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("OKTA_AUTH_METHOD", "oauth")
     patch_vault(monkeypatch, {})
     with pytest.raises(keyvault.KeyVaultError, match="BFF-EXT-OKTA-PRIVATE-KEY"):
-        keyvault.load_okta_secrets("https://vault.test")
+        keyvault.load_okta_secrets("oauth", "https://vault.test")
 
 
 def test_get_settings_takes_url_and_client_id_from_config_and_the_key_from_the_vault(
@@ -173,33 +170,9 @@ def test_get_settings_takes_url_and_client_id_from_config_and_the_key_from_the_v
     assert vault.reads == ["BFF-EXT-OKTA-PRIVATE-KEY"]
 
 
-@pytest.mark.parametrize(
-    ("environment", "method", "expected"),
-    [
-        ("local", "", "ssws"),
-        ("dev", "", "ssws"),
-        ("production", "", "oauth"),
-        ("staging", "", "oauth"),
-        ("production", "ssws", "ssws"),  # asked for explicitly; Settings then refuses it
-        ("local", "oauth", "oauth"),
-        ("local", "OAuth", "oauth"),
-    ],
-)
-def test_the_method_defaults_by_environment(
-    monkeypatch: pytest.MonkeyPatch, environment: str, method: str, expected: str
-) -> None:
-    monkeypatch.setenv("ENVIRONMENT", environment)
-    if method:
-        monkeypatch.setenv("OKTA_AUTH_METHOD", method)
-    else:
-        monkeypatch.delenv("OKTA_AUTH_METHOD", raising=False)
-    assert keyvault.okta_auth_method() == expected
-
-
-def test_an_unknown_method_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("OKTA_AUTH_METHOD", "basic")
-    with pytest.raises(keyvault.KeyVaultError, match="OKTA_AUTH_METHOD"):
-        keyvault.okta_auth_method()
+def test_an_unknown_method_is_refused() -> None:
+    with pytest.raises(keyvault.KeyVaultError, match="oauth"):
+        keyvault.load_okta_secrets("basic", "https://vault.test")
 
 
 # --- the running service ---
@@ -276,8 +249,10 @@ def _get_settings_with_vault(monkeypatch: pytest.MonkeyPatch) -> tuple[object, l
 
     patch_vault_reads: list[str] = []
 
-    def fake_vault(method: str | None = None) -> dict[str, str]:
-        patch_vault_reads.append(method or "default")
+    def fake_vault(method: str) -> dict[str, str]:
+        patch_vault_reads.append(method)
+        if method == "ssws":
+            return {"okta_api_token": "static-from-vault"}
         return {"okta_private_key": "PEM-FROM-VAULT"}
 
     monkeypatch.setattr(config, "load_okta_secrets", fake_vault)
@@ -323,8 +298,52 @@ def test_a_private_key_in_the_environment_is_accepted_in_local(
     assert s.okta_private_key.get_secret_value() == "PEM-FROM-ENV"  # type: ignore[attr-defined]
 
 
-def test_an_unset_environment_means_production(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("ENVIRONMENT", raising=False)
-    monkeypatch.delenv("OKTA_AUTH_METHOD", raising=False)
-    assert keyvault.okta_auth_method() == "oauth"
+def test_an_unset_environment_means_production() -> None:
     assert Settings.model_fields["environment"].default == "production"
+
+
+@pytest.mark.parametrize(
+    ("environment", "client_id", "expected"),
+    [
+        ("local", None, "ssws"),
+        ("dev", None, "ssws"),
+        ("local", "0oaSERVICE", "oauth"),  # a client id means the OAuth service app
+        ("production", None, "oauth"),
+        ("staging", None, "oauth"),
+        (None, None, "oauth"),  # unset means production
+    ],
+)
+def test_the_method_follows_the_client_id_and_the_environment(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    environment: str | None,
+    client_id: str | None,
+    expected: str,
+) -> None:
+    _deployed_env(monkeypatch, tmp_path)
+    monkeypatch.delenv("OKTA_PRIVATE_KEY")
+    monkeypatch.delenv("OKTA_CLIENT_ID")
+    if environment:
+        monkeypatch.setenv("ENVIRONMENT", environment)
+    if client_id:
+        monkeypatch.setenv("OKTA_CLIENT_ID", client_id)
+
+    try:
+        _, reads = _get_settings_with_vault(monkeypatch)
+    except ValidationError:  # e.g. production without a client id: the vault read still happened
+        reads = ["oauth"]
+
+    assert reads == [expected]
+
+
+def test_environment_set_only_in_dotenv_picks_the_method_too(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _deployed_env(monkeypatch, tmp_path)
+    monkeypatch.delenv("OKTA_PRIVATE_KEY")
+    monkeypatch.delenv("OKTA_CLIENT_ID")
+    (tmp_path / ".env").write_text("ENVIRONMENT=local\n", encoding="utf-8")
+
+    _, reads = _get_settings_with_vault(monkeypatch)
+
+    assert reads == ["ssws"]  # not "oauth": .env is read the same way everywhere

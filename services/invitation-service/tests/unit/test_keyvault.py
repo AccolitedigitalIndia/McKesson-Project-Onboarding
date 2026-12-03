@@ -36,7 +36,7 @@ def test_reads_only_the_two_named_secrets(monkeypatch: pytest.MonkeyPatch) -> No
             "OTHER": "no",
         },
     )
-    out = keyvault.load_okta_secrets("https://vault.test", method="ssws")
+    out = keyvault.load_okta_secrets("ssws", "https://vault.test")
     assert out == {"okta_org_url": "https://x.okta.com", "okta_api_token": "tok"}
     assert client.reads == ["BFF-EXT-OKTA-API-URL", "BFF-EXT-OKTA-API-TOKEN"]
 
@@ -46,4 +46,4 @@ def test_missing_or_empty_secret_raises(monkeypatch: pytest.MonkeyPatch) -> None
         monkeypatch, {"BFF-EXT-OKTA-API-URL": "https://x.okta.com", "BFF-EXT-OKTA-API-TOKEN": ""}
     )
     with pytest.raises(keyvault.KeyVaultError, match="BFF-EXT-OKTA-API-TOKEN"):
-        keyvault.load_okta_secrets("https://vault.test", method="ssws")
+        keyvault.load_okta_secrets("ssws", "https://vault.test")

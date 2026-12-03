@@ -24,6 +24,7 @@ from typing import Any
 import httpx
 import jwt
 import structlog
+from cryptography.exceptions import UnsupportedAlgorithm
 
 log = structlog.get_logger(__name__)
 
@@ -93,6 +94,8 @@ class OktaOAuthTokenProvider:
         self._refresh_at = 0.0
         # One refresh at a time: concurrent callers wait for it instead of each asking Okta.
         self._lock = asyncio.Lock()
+        # Fail at startup, not on the first Okta call, when the key cannot be used.
+        self._assertion()
 
     def _assertion(self) -> str:
         now = int(self._clock())
@@ -109,8 +112,14 @@ class OktaOAuthTokenProvider:
             kid = self._key_id or jwk_kid
             headers = {"kid": kid} if kid else None
             return jwt.encode(claims, key, algorithm=self._algorithm, headers=headers)
-        except (ValueError, TypeError, jwt.PyJWTError) as exc:  # json errors are ValueErrors
+        except (
+            ValueError,  # includes json errors
+            TypeError,
+            jwt.PyJWTError,
+            UnsupportedAlgorithm,
+        ) as exc:
             # The key is unreadable or does not fit the algorithm: a configuration error.
+            log.error("okta_token_request_failed", reason="bad_key", error_type=type(exc).__name__)
             raise OktaTokenError(
                 f"cannot sign the client assertion ({type(exc).__name__})", retryable=False
             ) from exc

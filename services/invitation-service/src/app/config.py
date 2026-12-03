@@ -160,11 +160,13 @@ def get_settings() -> Settings:
     # Local shortcut (until Azure access): a static OKTA_API_TOKEN, or OKTA_PRIVATE_KEY, in the
     # gitignored `.env` skips Key Vault. Only in the open environments; anywhere else (including
     # an unset ENVIRONMENT, which means production) the secret must come from Key Vault.
-    if _is_open_environment() and (_is_set("OKTA_API_TOKEN") or _is_set("OKTA_PRIVATE_KEY")):
+    open_environment = _is_open_environment()
+    if open_environment and (_is_set("OKTA_API_TOKEN") or _is_set("OKTA_PRIVATE_KEY")):
         return Settings()
-    if _is_set("OKTA_CLIENT_ID"):
-        return Settings(**load_okta_secrets(method="oauth"))  # type: ignore[arg-type]
-    return Settings(**load_okta_secrets())  # type: ignore[arg-type]
+    # One rule picks the method (there is no setting for it): the OAuth service app when a client
+    # id is configured or when running anywhere but a local environment, else the local SSWS token.
+    method = "oauth" if _is_set("OKTA_CLIENT_ID") or not open_environment else "ssws"
+    return Settings(**load_okta_secrets(method))  # type: ignore[arg-type]
 
 
 def _is_open_environment() -> bool:

@@ -12,6 +12,8 @@ from urllib.parse import parse_qs
 import httpx
 import jwt
 import pytest
+import structlog
+import structlog.testing
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec, rsa
 from okta_client import (
@@ -193,16 +195,13 @@ async def test_an_explicit_key_id_wins_over_the_jwk_kid(rsa_key: rsa.RSAPrivateK
 
 
 @pytest.mark.parametrize("bad", ["{not json", "{}", '{"kty":"RSA","n":"x","e":"AQAB"}'])
-async def test_a_broken_or_public_only_jwk_is_a_configuration_error(bad: str) -> None:
-    okta = FakeOkta()
-    http = httpx.AsyncClient(transport=httpx.MockTransport(okta.handle))
-    provider = OktaOAuthTokenProvider(
-        http, org_url=ORG, client_id=CLIENT_ID, private_key=bad, scopes=["s"]
-    )
+async def test_a_broken_or_public_only_jwk_is_refused_at_construction(bad: str) -> None:
+    http = httpx.AsyncClient(transport=httpx.MockTransport(FakeOkta().handle))
     with pytest.raises(OktaTokenError) as err:
-        await provider.get_token()
+        OktaOAuthTokenProvider(
+            http, org_url=ORG, client_id=CLIENT_ID, private_key=bad, scopes=["s"]
+        )
     assert err.value.retryable is False
-    assert okta.token_forms == []
 
 
 async def test_no_kid_header_without_a_key_id(rsa_key: rsa.RSAPrivateKey) -> None:
@@ -334,16 +333,16 @@ async def test_invalidate_keeps_a_token_that_replaced_the_rejected_one(
     assert len(okta.token_forms) == 2
 
 
-async def test_an_unreadable_private_key_is_a_configuration_error() -> None:
-    okta = FakeOkta()
-    http = httpx.AsyncClient(transport=httpx.MockTransport(okta.handle))
-    provider = OktaOAuthTokenProvider(
-        http, org_url=ORG, client_id=CLIENT_ID, private_key="not a pem", scopes=["s"]
-    )
-    with pytest.raises(OktaTokenError) as err:
-        await provider.get_token()
+def test_an_unreadable_private_key_fails_at_construction_and_is_logged() -> None:
+    http = httpx.AsyncClient(transport=httpx.MockTransport(FakeOkta().handle))
+    with structlog.testing.capture_logs() as logs:
+        with pytest.raises(OktaTokenError) as err:
+            OktaOAuthTokenProvider(
+                http, org_url=ORG, client_id=CLIENT_ID, private_key="not a pem", scopes=["s"]
+            )
     assert err.value.retryable is False
-    assert okta.token_forms == []  # never reached Okta
+    assert [(e["event"], e["reason"]) for e in logs] == [("okta_token_request_failed", "bad_key")]
+    assert "not a pem" not in str(logs)
 
 
 def test_bad_arguments_are_refused(rsa_key: rsa.RSAPrivateKey) -> None:

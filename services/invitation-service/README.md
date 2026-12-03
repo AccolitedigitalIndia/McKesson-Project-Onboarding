@@ -48,7 +48,7 @@ The email's wording is Okta's **User Activation** template (Okta Admin → Custo
 
 Only the Okta **secret** comes from Azure Key Vault (vault `KEY_VAULT_URL`, default the dev vault): the OAuth private key, or, for the local-only static token method, the token and org URL. Non-secret settings (`OKTA_ORG_URL`, `OKTA_CLIENT_ID`, `OKTA_KEY_ID`) are plain configuration in the environment. The secrets are never read from the environment or `.env` (except the local shortcut below); a missing required secret stops the service at startup. Sign in with `az login` locally; deployed, use a managed identity with `Key Vault Secrets User`.
 
-The service authenticates to Okta one of two ways (`OKTA_AUTH_METHOD`, default `ssws` in local/development/dev and `oauth` everywhere else):
+The service authenticates to Okta one of two ways (there is no setting for it: `oauth` when `OKTA_CLIENT_ID` is set or `ENVIRONMENT` is not local/development/dev, otherwise `ssws`):
 
 | Method | Secrets read | Use |
 | --- | --- | --- |

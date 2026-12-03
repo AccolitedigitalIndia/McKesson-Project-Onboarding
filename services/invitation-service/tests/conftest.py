@@ -31,7 +31,7 @@ def _isolate_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[No
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(
         "app.config.load_okta_secrets",
-        lambda: {"okta_org_url": "https://okta.test", "okta_api_token": "test-token"},
+        lambda method: {"okta_org_url": "https://okta.test", "okta_api_token": "test-token"},
     )
     # Tests are stdout-only: never append to the repo's logs/onboard_logs.txt (ADR-0005).
     monkeypatch.setenv("LOG_TO_FILE", "false")
