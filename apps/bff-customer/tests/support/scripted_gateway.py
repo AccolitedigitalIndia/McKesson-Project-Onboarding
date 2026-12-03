@@ -37,7 +37,7 @@ from app.signin.gateway import (
 )
 from app.signin.password_policy import failed_rules
 
-# The identities the tests sign in as. `sub` follows /auth/mock-token's rule (user-<local part>),
+# The identities the tests sign in as. `sub` is user-<local part>,
 # so demo@example.com owns the seeded onboarding sessions.
 IDENTITIES: list[dict[str, Any]] = [
     {
@@ -90,7 +90,7 @@ class _User:
 
     @property
     def sub(self) -> str:
-        # Same rule as /auth/mock-token, so demo@example.com -> user-demo.
+        # user-<local part>, so demo@example.com -> user-demo.
         return f"user-{self.email.split('@')[0]}"
 
 

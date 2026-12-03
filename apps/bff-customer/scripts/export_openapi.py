@@ -24,9 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 # demo mode (see app.main.create_app), so without it the exported spec
 # would silently miss the four debug-controls operations.
 os.environ.setdefault("ENVIRONMENT", "development")
-os.environ.setdefault("MOCK_AUTH", "true")
 os.environ.setdefault("DEMO_MODE", "true")
-os.environ.setdefault("JWT_SECRET", "openapi-export-local-only")
 
 from app.main import app  # noqa: E402
 

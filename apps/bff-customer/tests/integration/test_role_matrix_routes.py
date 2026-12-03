@@ -177,7 +177,7 @@ def _tokens(okta: FakeOkta, *, uid: str, email: str) -> TokenSet:  # noqa: F811
 
 
 def _mock_bearer(secret: str, email: str, groups: list[str]) -> dict[str, str]:
-    """A mock-mode token (ENVIRONMENT=development, MOCK_AUTH=true), as /auth/mock-token mints."""
+    """A test token: the suite reads its claims without checking a signature (conftest)."""
     now = int(time.time())
     claims = {
         "iss": "https://mock.okta.example/oauth2/default",

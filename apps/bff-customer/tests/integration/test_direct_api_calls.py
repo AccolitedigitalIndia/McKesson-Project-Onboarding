@@ -37,9 +37,13 @@ COOKIE = "bff_customer_session"
 
 
 @pytest.fixture(autouse=True)
+def _trust_test_tokens() -> None:
+    """Override the suite's stand-in: these tests verify real signatures against a JWKS."""
+
+
+@pytest.fixture(autouse=True)
 def _production(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.setenv("ENVIRONMENT", "production")
-    monkeypatch.delenv("MOCK_AUTH", raising=False)
     monkeypatch.delenv("DEMO_MODE", raising=False)
     monkeypatch.setenv("OIDC_JWKS_URL", JWKS_URL)
     monkeypatch.setenv("OIDC_ISSUER", ISSUER)

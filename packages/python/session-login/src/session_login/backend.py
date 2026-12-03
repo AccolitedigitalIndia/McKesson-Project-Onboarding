@@ -23,7 +23,7 @@ from typing import Any
 
 import httpx
 from auth_core.oidc import AuthContext
-from auth_core.session_login import LoginRefused, TokenSet, revoke_token
+from auth_core.session_login import REFUSED_NO_ROLE, LoginRefused, TokenSet, revoke_token
 from auth_core.session_login.dpop import DPoPKey
 from auth_core.session_login.settings import Settings
 from fastapi import HTTPException
@@ -157,7 +157,7 @@ class SessionCoreBackend:
                     except NotActive:
                         refusal = "not_active"
                     except NoRole:
-                        refusal = "no_role"
+                        refusal = REFUSED_NO_ROLE
                     except NoTenant:
                         refusal = "no_tenant"
                     except InvalidOktaToken:

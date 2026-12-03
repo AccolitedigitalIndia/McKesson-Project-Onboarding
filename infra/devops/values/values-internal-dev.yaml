@@ -8,9 +8,6 @@ global:
 bffCustomer:
   config:
     DEMO_MODE: "false"
-    # Matches the current dev deployment. Mock auth is allowed ONLY because environment=dev.
-    # Set to "false" and fill the OIDC_* keys once the auth provider is decided.
-    MOCK_AUTH: "true"
     LOG_FORMAT: json
     SERVICE_NAME: bff-customer
     TRUSTED_PROXY_COUNT: "1"

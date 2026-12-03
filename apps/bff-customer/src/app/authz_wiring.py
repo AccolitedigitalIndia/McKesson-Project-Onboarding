@@ -5,8 +5,8 @@
 permission codes are read from the database on every call, in every environment and session mode.
 
 **Who is calling** (``CustomerCallerResolver``) is ``session_login``'s ``SessionCookieResolver``
-with this BFF's precedence: the session cookie first, then ``Authorization: Bearer`` (mock mode,
-tests, Swagger, the Supabase bridge). On top of it, for each request:
+with this BFF's precedence: the session cookie first, then ``Authorization: Bearer`` (Swagger,
+API clients, the Supabase bridge). On top of it, for each request:
 
 * the ``AuthContext`` the session backend (or the Bearer check) returned is kept on
   ``request.state`` (``AUTH_CONTEXT_STATE``), so the handler's ``CurrentUser`` reuses it: one
@@ -73,7 +73,7 @@ class _Seen(CookieSeen):
         self.bearer_context: AuthContext | None = None
 
     def bearer(self, request: Request) -> AuthContext:
-        # get_auth_context verifies the token (mock mode: decodes it) and binds the log context.
+        # get_auth_context verifies the token and binds the log context.
         context = get_auth_context(request)
         self.bearer_context = context
         return context

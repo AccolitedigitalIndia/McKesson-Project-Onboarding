@@ -2,8 +2,8 @@
  * API service layer for the onboarding API.
  *
  * All network calls in the web app must go through this module.
- * Exception: apps/web-customer/src/lib/auth/providers uses fetch directly to acquire
- * the JWT itself — there is no token to inject at that point.
+ * Exception: the auth provider (lib/auth, @lasso/auth) calls the BFF's /auth
+ * routes itself to read and end the session.
  *
  * Component tests can mock this entire module with vi.mock() without
  * needing HTTP-level mocking (MSW, fetchMock, etc.).
@@ -31,7 +31,6 @@ import {
   type SubmitRequest,
   type SubmitResponse,
 } from "@lasso/api-types";
-import { authProvider } from "../lib/auth";
 
 // ---------------------------------------------------------------------------
 // ApiError
@@ -60,14 +59,10 @@ export class ApiError extends Error {
 // ---------------------------------------------------------------------------
 
 async function apiFetch<T>(path: string, options: RequestInit = {}): Promise<T> {
-  // Cookie mode (server-side login): no token, the HttpOnly session cookie
-  // authenticates. Mock mode: a Bearer token is attached.
-  const jwt = await authProvider.getToken();
-
+  // Server-side login: no token, the HttpOnly session cookie authenticates.
   const isFormData = options.body instanceof FormData;
 
   const headers: HeadersInit = {
-    ...(jwt ? { Authorization: `Bearer ${jwt}` } : {}),
     // Omit Content-Type for FormData — browser must set multipart boundary.
     ...(!isFormData ? { "Content-Type": "application/json" } : {}),
     ...options.headers,

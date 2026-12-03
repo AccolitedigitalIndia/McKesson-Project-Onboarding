@@ -21,7 +21,6 @@ def test_app_refuses_to_start_in_production_without_database(
     monkeypatch: pytest.MonkeyPatch, environment: str
 ) -> None:
     monkeypatch.setenv("ENVIRONMENT", environment)
-    monkeypatch.delenv("MOCK_AUTH", raising=False)
     monkeypatch.delenv("DEMO_MODE", raising=False)
     for blank in (None, "", "   "):
         if blank is None:
@@ -38,10 +37,9 @@ def test_app_refuses_to_start_in_production_with_demo_mode(
     monkeypatch.setenv("ENVIRONMENT", "production")
     monkeypatch.setenv("DATABASE_URL", _DSN)
     monkeypatch.setenv("DEMO_MODE", "true")
-    monkeypatch.delenv("MOCK_AUTH", raising=False)
     with pytest.raises(RuntimeError, match="DEMO_MODE"):
         create_app()
-    # The check itself, apart from the older DEMO_MODE/MOCK_AUTH guard that also stops this boot.
+    # The check itself, apart from the DEMO_MODE guard that also stops this boot.
     with pytest.raises(RuntimeError, match="DEMO_MODE must not be enabled"):
         assert_customer_isolation_configured()
 

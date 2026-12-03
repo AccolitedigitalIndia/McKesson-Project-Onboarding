@@ -5,7 +5,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
 
-from app.auth import is_demo_mode, is_development_env, is_mock_mode
+from app.auth import is_demo_mode, is_development_env
 from app.authz_wiring import build_interceptor
 from app.boot_checks import assert_customer_isolation_configured
 from app.db.engine import dispose_engine, get_sessionmaker
@@ -60,18 +60,14 @@ _SESSION_LOGIN_PATHS = (
 
 
 def _require_safe_prod_config() -> None:
-    # Refuse to boot if DEMO_MODE / MOCK_AUTH are on outside an explicit
-    # dev environment. Fail-safe rather than allow-listing only
-    # "production" — staging / uat / demo / blank / typo'd ENVIRONMENT
-    # values would all otherwise silently enable unsigned JWT acceptance.
-    # Pulumi.dev.yaml ships the flags as "false"; this guard exists for
-    # the copy-paste-into-other-stack regression.
+    # Refuse to boot if DEMO_MODE is on outside an explicit dev environment. Fail-safe rather
+    # than allow-listing only "production": staging / uat / demo / blank / typo'd ENVIRONMENT
+    # values would all otherwise silently enable the demo controls and relaxed ownership.
     demo_mode = os.getenv("DEMO_MODE", "false").lower() == "true"
-    mock_auth = os.getenv("MOCK_AUTH", "false").lower() == "true"
-    if (demo_mode or mock_auth) and not is_development_env():
+    if demo_mode and not is_development_env():
         raise RuntimeError(
-            "DEMO_MODE/MOCK_AUTH must not be enabled outside ENVIRONMENT=local. "
-            "These flags bypass JWT signature verification and are dev-only."
+            "DEMO_MODE must not be enabled outside ENVIRONMENT=local. "
+            "It relaxes data ownership and exposes /debug/controls, and is dev-only."
         )
 
 
@@ -83,14 +79,12 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # wrong env loaded) is unmissable rather than buried in an info field.
     if is_demo_mode():
         log.warning("DEBUG CONTROLS ENABLED — this build is NOT production-safe")
-    if is_mock_mode():
-        log.warning("MOCK AUTH ENABLED — this build does NOT verify tokens against Okta")
     if is_development_env():
         from app.devtools import seed_if_enabled
 
         seed_if_enabled()
     # Server-side Okta login (cookie session). A no-op when no OKTA_* variables are
-    # set, so Bearer-only deployments (mock mode, the Supabase bridge) are unaffected.
+    # set, so Bearer-only deployments (the Supabase bridge) are unaffected.
     await init_session_login(app)
     yield
     await dispose_engine()
@@ -184,7 +178,7 @@ def create_app() -> FastAPI:
         os.getenv("ENABLE_GUARD_DEMO", "false").lower() == "true"
     ):  # TEMPORARY: removed with the demo
         app.include_router(guard_demo_router)
-    # Local-development stand-ins (mock token, debug controls): the package is not even imported
+    # Local-development stand-ins (debug controls, the demo seed): the package is not even imported
     # outside a development environment (ADR-0003).
     if is_dev:
         from app.devtools import install_devtools
@@ -193,6 +187,9 @@ def create_app() -> FastAPI:
 
     # Routes that come from auth-core and the sign-in package cannot carry our decorator. They run
     # before there is a session (or manage it themselves), so they are declared public here.
+    # CAUTION: a prefix makes EVERY route under it public, and the start-up check will not flag a
+    # new one. Before adding a route under these prefixes, check it is meant to be public: the
+    # test `test_the_public_routes_are_exactly_the_expected_ones` pins the exact list and fails.
     mark_public(
         app,
         paths=_SESSION_LOGIN_PATHS,

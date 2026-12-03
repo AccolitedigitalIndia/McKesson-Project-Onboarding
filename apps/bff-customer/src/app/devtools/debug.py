@@ -355,7 +355,7 @@ async def post_debug_reseed(
     demo_seed.apply_seeded_sessions()
     customer_ids = list(state_machine._SESSION_STORE.keys())
     # Loud, human-readable event message matches the boot-time posture for
-    # DEMO_SEED / DEBUG_CONTROLS / MOCK_AUTH so a log scan for
+    # DEMO_SEED / DEBUG_CONTROLS so a log scan for
     # "not production-safe" surfaces every reseed call alongside the
     # startup warnings — quiet event names like "debug_reseed" hide too
     # easily in a busy dev environment's log stream.

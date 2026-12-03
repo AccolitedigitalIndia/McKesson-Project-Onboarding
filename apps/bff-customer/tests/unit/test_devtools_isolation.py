@@ -1,7 +1,7 @@
-"""The mock and demo code lives in `app.devtools` and nothing in production imports it eagerly.
+"""The demo and debug code lives in `app.devtools` and nothing in production imports it eagerly.
 
 `main.py` imports `app.devtools` only inside a development-environment branch. A module-level
-import anywhere else would load the mock token route, the debug controls and the demo seed into a
+import anywhere else would load the debug controls and the demo seed into a
 production process, so this test fails on one.
 """
 
@@ -43,11 +43,12 @@ def test_devtools_routes_are_mounted_in_a_development_environment(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("ENVIRONMENT", "local")
+    monkeypatch.setenv("DEMO_MODE", "true")
     paths = {getattr(r, "path", "") for r in create_app().routes}
-    assert "/auth/mock-token" in paths
+    assert "/debug/controls" in paths
 
 
-def test_the_production_auth_module_has_no_mock_token_route() -> None:
-    from app.routes.auth import router
-
-    assert "/auth/mock-token" not in {getattr(r, "path", "") for r in router.routes}
+def test_no_mock_token_route_exists_anywhere(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ENVIRONMENT", "local")
+    monkeypatch.setenv("DEMO_MODE", "true")
+    assert "/auth/mock-token" not in {getattr(r, "path", "") for r in create_app().routes}

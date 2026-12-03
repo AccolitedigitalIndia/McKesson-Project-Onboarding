@@ -45,8 +45,6 @@ def _routes(app: FastAPI) -> list[tuple[APIRoute, str, tuple[str, ...]]]:
 @pytest.fixture
 def app(monkeypatch: pytest.MonkeyPatch) -> FastAPI:
     monkeypatch.setenv("ENVIRONMENT", "local")
-    monkeypatch.setenv("MOCK_AUTH", "true")
-    monkeypatch.setenv("JWT_SECRET", SECRET)
     limiter.reset()
     return create_app()
 

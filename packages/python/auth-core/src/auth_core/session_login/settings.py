@@ -82,8 +82,7 @@ def refuse_removed_mock_gateway() -> None:
     """SIGNIN_GATEWAY=mock no longer exists. Say so, instead of quietly signing in through Okta."""
     if os.getenv("SIGNIN_GATEWAY", "").strip().lower() == "mock":
         raise ConfigError(
-            "SIGNIN_GATEWAY=mock was removed: sign in through Okta "
-            "(for API calls in local, /auth/mock-token still works)"
+            "SIGNIN_GATEWAY=mock was removed: sign in through Okta"
         )
 
 

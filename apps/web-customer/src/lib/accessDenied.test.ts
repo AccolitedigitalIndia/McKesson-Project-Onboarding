@@ -1,10 +1,13 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("./auth", () => ({ authProvider: { getToken: () => Promise.resolve(null) } }));
-
 import { ApiError } from "../services/onboardingApi";
 import { parseReference } from "../routes/access-denied";
-import { handleApiError, isAccessDenied, setAccessDeniedHandler } from "./accessDenied";
+import {
+  handleApiError,
+  isAccessDenied,
+  SKIP_ACCESS_DENIED,
+  setAccessDeniedHandler,
+} from "./accessDenied";
 import { queryClient } from "./queryClient";
 
 afterEach(() => {
@@ -66,6 +69,36 @@ describe("access denied", () => {
       .execute(undefined)
       .catch(() => undefined);
     expect(handler).toHaveBeenCalledWith("req-m");
+  });
+
+  it("a sign-in mutation (SKIP_ACCESS_DENIED) that fails with 403 does not", async () => {
+    const handler = vi.fn();
+    setAccessDeniedHandler(handler);
+    const error = await queryClient
+      .getMutationCache()
+      .build(queryClient, {
+        mutationFn: () => Promise.reject(new ApiError(403, "Forbidden", "req-s")),
+        meta: SKIP_ACCESS_DENIED,
+      })
+      .execute(undefined)
+      .catch((err: unknown) => err);
+    expect(handler).not.toHaveBeenCalled();
+    // The caller still gets the error to handle on its own screen.
+    expect(isAccessDenied(error)).toBe(true);
+  });
+
+  it("other mutation meta does not opt out", async () => {
+    const handler = vi.fn();
+    setAccessDeniedHandler(handler);
+    await queryClient
+      .getMutationCache()
+      .build(queryClient, {
+        mutationFn: () => Promise.reject(new ApiError(403, "Forbidden", "req-o")),
+        meta: { skipAccessDenied: "yes" },
+      })
+      .execute(undefined)
+      .catch(() => undefined);
+    expect(handler).toHaveBeenCalledWith("req-o");
   });
 
   it("a query that fails with 404 does not", async () => {

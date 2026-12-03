@@ -219,16 +219,15 @@ def test_upload_truncates_overlong_filename(mock_jwt_headers: dict[str, str]) ->
     assert len(body["filename"]) <= 255
 
 
-def test_get_returns_404_for_other_users_upload(mock_jwt_headers: dict[str, str]) -> None:
+def test_get_returns_404_for_other_users_upload(
+    mock_jwt_headers: dict[str, str], mock_other_user_headers: dict[str, str]
+) -> None:
     # Owning user uploads a record, then a different user tries to read it.
     # 404 (not 403) — per the security review we don't confirm existence.
     with TestClient(app) as client:
         body = _upload_pdf(client, mock_jwt_headers)
         upload_id = body["uploadId"]
-        r = client.post("/auth/mock-token", json={"email": "alice@example.com"})
-        r.raise_for_status()
-        other_headers = {"Authorization": f"Bearer {r.json()['token']}"}
-        r2 = client.get(f"/documents/{upload_id}", headers=other_headers)
+        r2 = client.get(f"/documents/{upload_id}", headers=mock_other_user_headers)
     assert r2.status_code == 404
 
 

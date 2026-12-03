@@ -19,7 +19,8 @@ The decision, in this order:
 7. the user's permission codes are read on this call, under a timeout. Any failure is 503, never an
    allow; no user row is 403; a missing code is 403.
 
-Every refusal writes exactly one ``access_denied`` line with a ``reason``.
+Every 403 writes exactly one ``access_denied`` line with a ``reason``. A 503 (the store failed)
+writes one ``permission_lookup_failed`` error line; a 401 is the resolver's (``auth_refused``).
 
 The verified caller (with the codes read) is on ``request.state.caller``; handlers use
 ``get_caller``. Logging follows ADR-0005: ids, a reason and the route template; never a token, a
@@ -117,7 +118,7 @@ class Interceptor:
         except Exception as exc:  # fail closed on anything, a timeout included
             # Type only: the message can carry SQL parameters.
             log.error(
-                "access_denied",
+                "permission_lookup_failed",
                 reason="store_unavailable",
                 error=type(exc).__name__,
                 duration_ms=_ms(started),

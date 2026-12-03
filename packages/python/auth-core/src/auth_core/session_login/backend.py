@@ -26,6 +26,12 @@ class LoginRefused(Exception):
     """
 
 
+# The `LoginRefused` message for a sign-in refused because the person holds no role yet. The staff
+# BFF's router sends that person to the "role being set up" page (no session is created); the
+# backend that raises it and the router that reads it share this one constant.
+REFUSED_NO_ROLE = "no_role"
+
+
 class SessionBackend(Protocol):
     """Start, read and end a session for the cookie value the browser holds."""
 

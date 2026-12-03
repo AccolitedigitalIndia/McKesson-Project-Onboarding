@@ -40,9 +40,6 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | quote }}
 {{- $devEnvs := list "local" "development" "dev" -}}
 {{- if not (has $env $devEnvs) -}}
 {{- $cfg := .Values.bffCustomer.config -}}
-{{- if eq (toString (default "false" $cfg.MOCK_AUTH) | lower) "true" -}}
-{{- fail (printf "MOCK_AUTH must not be true when global.environment is %q (allowed only in local|development|dev)" $env) -}}
-{{- end -}}
 {{- if eq (toString (default "false" $cfg.DEMO_MODE) | lower) "true" -}}
 {{- fail (printf "DEMO_MODE must not be true when global.environment is %q (allowed only in local|development|dev)" $env) -}}
 {{- end -}}

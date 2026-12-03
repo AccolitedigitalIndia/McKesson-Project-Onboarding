@@ -4,7 +4,7 @@
 # or from a pre-existing Kubernetes Secret named in bffCustomer.existingSecret.
 
 global:
-  # Written to ENVIRONMENT. Only local|development|dev may enable MOCK_AUTH / DEMO_MODE;
+  # Written to ENVIRONMENT. Only local|development|dev may enable DEMO_MODE;
   # the chart refuses to render otherwise (templates/guards.yaml), and the app itself
   # refuses to start (apps/bff-customer/src/app/main.py).
   environment: ""
@@ -27,7 +27,6 @@ bffCustomer:
   # ENVIRONMENT is taken from global.environment and must not be set here.
   config:
     DEMO_MODE: "false"
-    MOCK_AUTH: "false"
     LOG_FORMAT: json
     SERVICE_NAME: bff-customer
     CORS_ORIGINS: ""

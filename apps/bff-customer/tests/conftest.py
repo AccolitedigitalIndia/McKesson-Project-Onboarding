@@ -1,14 +1,10 @@
 """Session-wide pytest fixtures.
 
-The mock-auth env is autoused so any test that hits an authed route picks
-up a working MOCK_AUTH path without boilerplate. Tests that care about
-production-mode env state (test_auth, test_main) override via their own
-function-scoped monkeypatch — those fixtures run after this conftest's
-autouse, so they win on a per-test basis.
-
-Ordering note mirrors test_rate_limit.py: handlers read MOCK_AUTH /
-JWT_SECRET lazily per-request, so module-level `from app.main import app`
-imports remain safe even though this fixture runs after module import.
+Bearer tokens in this suite are signed with a test secret, not by an IdP. `_trust_test_tokens`
+(autouse) stands in for the OIDC verification: it reads the claims of a test token without
+checking a signature, so the rest of the auth path (claims, sessions, the interceptor) is real. A
+test of the real verification (tests/integration/test_direct_api_calls.py, the JWKS tests) replaces
+`app.auth._verify_oidc_token` itself.
 """
 
 from __future__ import annotations
@@ -20,6 +16,7 @@ from collections.abc import Iterator
 
 import jwt
 import pytest
+from fastapi import HTTPException
 
 # `app.main` builds the app when it is imported (at collection, before any fixture runs), and
 # SESSION_BACKEND defaults to db, which needs a database and keys. The suite runs on the in-process
@@ -29,7 +26,7 @@ os.environ["ENVIRONMENT"] = "local"
 os.environ["SESSION_BACKEND"] = "memory"
 
 # Single source of truth for the test JWT secret. Tests that mint their
-# own tokens consume this via the `mock_jwt_secret` fixture below —
+# own tokens consume this via the `mock_jwt_secret` fixture below -
 # pytest auto-discovers fixtures across files so they don't import this
 # module directly (tests/ isn't on pythonpath; only src/ + shared-py
 # are, per pyproject.toml).
@@ -38,19 +35,27 @@ _MOCK_JWT_SECRET = "test-secret-long-enough-for-hs256-rfc7518"
 
 @pytest.fixture(scope="session")
 def mock_jwt_secret() -> str:
-    """The HS256 secret used by every test that mints a mock JWT.
-
-    Sets and reads of `JWT_SECRET` env should both come through this
-    fixture so a future rotation lands in one place.
-    """
+    """The HS256 secret used by every test that mints a test JWT."""
     return _MOCK_JWT_SECRET
 
 
 @pytest.fixture(autouse=True)
-def _mock_auth_env(monkeypatch: pytest.MonkeyPatch, mock_jwt_secret: str) -> None:
+def _trust_test_tokens(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Stand in for the OIDC signature check: a test token's claims are read, not verified."""
+    from app import auth
+
+    def read_claims(token: str) -> dict[str, object]:
+        try:
+            return jwt.decode(token, options={"verify_signature": False})
+        except jwt.InvalidTokenError as exc:
+            raise HTTPException(status_code=401, detail="Invalid or expired token") from exc
+
+    monkeypatch.setattr(auth, "_verify_oidc_token", read_claims)
+
+
+@pytest.fixture(autouse=True)
+def _local_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("ENVIRONMENT", "local")
-    monkeypatch.setenv("MOCK_AUTH", "true")
-    monkeypatch.setenv("JWT_SECRET", mock_jwt_secret)
     monkeypatch.delenv("DEMO_MODE", raising=False)
     # tests/evals/conftest.py loads the developer's real .env at collection. Never
     # let its Okta login settings reach the app (they would trigger discovery calls).

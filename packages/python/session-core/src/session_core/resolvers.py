@@ -163,12 +163,12 @@ class ServiceTokenResolver:
         # Authenticate first: an anonymous caller must learn nothing about the store's health.
         token = _bearer(request)
         if token is None:
-            log.warning("access_denied", reason="service_token_missing", route=path, method=method)
+            log.warning("auth_refused", reason="service_token_missing", route=path, method=method)
             raise _unauthorized()
         try:
             claims = self._verifier.verify(token)
         except InvalidServiceToken:  # the verifier has logged the error type
-            log.warning("access_denied", reason="invalid_service_token", route=path, method=method)
+            log.warning("auth_refused", reason="invalid_service_token", route=path, method=method)
             raise _unauthorized() from None
 
         started = time.monotonic()
@@ -186,16 +186,9 @@ class ServiceTokenResolver:
             # Type only: the message can carry SQL parameters.
             log.error(
                 "session_lookup_failed",
+                reason="lookup_timeout" if isinstance(exc, TimeoutError) else "store_unavailable",
                 error=type(exc).__name__,
                 duration_ms=_ms(started),
-                session_id=str(claims.session_uid),
-                route=path,
-                method=method,
-            )
-            log.warning(
-                "access_denied",
-                reason="lookup_timeout" if isinstance(exc, TimeoutError) else "store_unavailable",
-                token_user_id=str(claims.user_uid),
                 session_id=str(claims.session_uid),
                 route=path,
                 method=method,
@@ -204,7 +197,7 @@ class ServiceTokenResolver:
 
         if problem is not None or view is None:
             log.warning(
-                "access_denied",
+                "auth_refused",
                 reason=problem,
                 token_user_id=str(claims.user_uid),
                 session_id=str(claims.session_uid),
@@ -236,8 +229,7 @@ class ServiceTokenResolver:
     def _trusted(self, request: Request, path: str, method: str) -> Caller:
         check = self._trusted_check
         if check is None:
-            log.error("trusted_service_unconfigured", route=path, method=method)
-            log.warning(
+            log.error(
                 "access_denied", reason="trusted_service_unconfigured", route=path, method=method
             )
             raise _forbidden()
@@ -249,8 +241,7 @@ class ServiceTokenResolver:
                     returned.close()
                 raise _AsyncTrustedCheckError("the trusted check must not be async")
         except _AsyncTrustedCheckError:
-            log.error("trusted_check_async", route=path, method=method)
-            log.warning(
+            log.error(
                 "access_denied",
                 reason="trusted_check_failed",
                 error="AsyncTrustedCheck",

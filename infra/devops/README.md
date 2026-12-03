@@ -28,7 +28,7 @@ infra/devops/
   (the short commit SHA).
 - Secrets are never in git. Either a pre-existing Kubernetes Secret (`bffCustomer.existingSecret`, used in dev
   today) or Azure Key Vault through the Secrets Store CSI driver and workload identity (`keyVault.enabled`).
-- **Guard rails** (`templates/_helpers.tpl`): the render fails if `MOCK_AUTH` or `DEMO_MODE` is true outside
+- **Guard rails** (`templates/_helpers.tpl`): the render fails if `DEMO_MODE` is true outside
   `local|development|dev`, if the registry or tag is missing, if `ENVIRONMENT` is set by hand, or if Key Vault or
   migration settings are incomplete. The `helm-lint` pipeline step proves they still fail closed.
 - Keep `bffCustomer.replicas` at 1: onboarding sessions live in memory and the rate limiter is per replica.

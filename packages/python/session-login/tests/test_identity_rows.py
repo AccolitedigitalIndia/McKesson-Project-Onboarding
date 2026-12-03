@@ -82,7 +82,11 @@ async def test_a_store_error_is_503_logged_by_type_only() -> None:
     assert e.value.status_code == 503
     assert "hunter2" not in str(logs)
     assert [x["error"] for x in logs if x["event"] == "user_lookup_failed"] == ["RuntimeError"]
-    assert len([x for x in logs if x["event"] == "access_denied"]) == 1
+    # One line for the failed read, by type, with the reason; no second access_denied line.
+    assert [x["reason"] for x in logs if x["event"] == "user_lookup_failed"] == [
+        "user_lookup_failed"
+    ]
+    assert [x for x in logs if x["event"] == "access_denied"] == []
 
 
 async def test_a_hung_store_is_503() -> None:

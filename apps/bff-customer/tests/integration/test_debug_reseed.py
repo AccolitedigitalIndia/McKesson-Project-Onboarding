@@ -164,7 +164,7 @@ def test_reseed_pins_every_seeded_record(mock_jwt_headers: dict[str, str]) -> No
 def test_reseed_emits_loud_warning_with_actor_and_counts(
     caplog: pytest.LogCaptureFixture, mock_jwt_headers: dict[str, str]
 ) -> None:
-    # Mirrors the startup posture for DEMO_SEED / DEBUG_CONTROLS / MOCK_AUTH —
+    # Mirrors the startup posture for DEMO_SEED / DEBUG_CONTROLS —
     # any state-defacing affordance should leave a loud, human-readable
     # breadcrumb so log scans for "not production-safe" surface every
     # reseed invocation alongside the boot-time warnings.

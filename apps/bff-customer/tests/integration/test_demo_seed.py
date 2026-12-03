@@ -81,12 +81,9 @@ def test_seed_clears_prior_store_on_each_startup(
 def test_seed_skips_outside_dev_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     # Defense-in-depth: even with ENABLED=True, the seed must refuse to
     # plant fake data outside ENVIRONMENT=local. Mirrors
-    # the `_require_safe_prod_config` posture for MOCK_AUTH/DEMO_MODE.
+    # the `_require_safe_prod_config` posture for DEMO_MODE.
     monkeypatch.setattr(demo_seed, "ENABLED", True)
     monkeypatch.setenv("ENVIRONMENT", "staging")
-    # MOCK_AUTH would crash _require_safe_prod_config in staging, so unset
-    # for this test — we're isolating the seed-side guard.
-    monkeypatch.delenv("MOCK_AUTH", raising=False)
 
     demo_seed.seed_if_enabled()
     assert state_machine._SESSION_STORE == {}

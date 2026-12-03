@@ -9,23 +9,7 @@ import pytest
 from app.limiter import limiter
 from app.main import app
 from fastapi.testclient import TestClient
-
-
-@pytest.fixture(autouse=True)
-def _mock_auth_env(monkeypatch: pytest.MonkeyPatch, mock_jwt_secret: str) -> None:
-    # /auth/mock-token refuses to mint tokens unless mock auth is on.
-    # Scope the env via monkeypatch so ordering or parallel runners don't
-    # leak state between test modules.
-    #
-    # Ordering constraint: this fixture runs AFTER `from app.main import
-    # app` has already executed at module import time. That's fine only
-    # because `mock_token` reads MOCK_AUTH and JWT_SECRET lazily inside
-    # the handler body. If auth.py ever switches to reading those at
-    # module scope, this fixture will need to move to conftest.py (or be
-    # replaced with os.environ[...] set before the app.main import).
-    monkeypatch.setenv("ENVIRONMENT", "local")
-    monkeypatch.setenv("MOCK_AUTH", "true")
-    monkeypatch.setenv("JWT_SECRET", mock_jwt_secret)
+from httpx import Response
 
 
 @pytest.fixture(autouse=True)
@@ -42,6 +26,19 @@ def _reset_limiter() -> Iterator[None]:
     limiter.reset()
 
 
+# A rate-limited route (20/min per client IP) that is cheap and deterministic: a Rule-1-shaped body
+# resolves without a model call.
+_CLASSIFY_BODY = {"dea": "AB1234567", "npi": "1234567890", "stateLicenseNumber": "PH-12345"}
+
+
+def _classify(client: TestClient, auth: dict[str, str], forwarded_for: str) -> Response:
+    return client.post(
+        "/intake/classify",
+        json=_CLASSIFY_BODY,
+        headers={**auth, "x-forwarded-for": forwarded_for},
+    )
+
+
 def test_health_is_exempt_from_rate_limiting() -> None:
     # default_limits is 100/min; hit /health well past that from one IP
     # to prove the @limiter.exempt on the handler takes precedence.
@@ -51,75 +48,43 @@ def test_health_is_exempt_from_rate_limiting() -> None:
             assert r.status_code == 200
 
 
-def test_mock_token_limits_at_20_per_minute() -> None:
+def test_classify_limits_at_20_per_minute(mock_jwt_headers: dict[str, str]) -> None:
     with TestClient(app) as client:
         for i in range(20):
-            r = client.post(
-                "/auth/mock-token",
-                json={"email": f"u{i}@example.com"},
-                headers={"x-forwarded-for": "10.0.0.2"},
-            )
+            r = _classify(client, mock_jwt_headers, "10.0.0.2")
             assert r.status_code == 200, f"req #{i} unexpectedly failed: {r.status_code} {r.text}"
 
         # The 21st request from the same client IP gets rate-limited.
-        r = client.post(
-            "/auth/mock-token",
-            json={"email": "u21@example.com"},
-            headers={"x-forwarded-for": "10.0.0.2"},
-        )
-        assert r.status_code == 429
+        assert _classify(client, mock_jwt_headers, "10.0.0.2").status_code == 429
 
 
-def test_rate_limit_uses_rightmost_xff_entry() -> None:
+def test_rate_limit_uses_rightmost_xff_entry(mock_jwt_headers: dict[str, str]) -> None:
     # Simulates a client trying to bypass per-IP limits by rotating the
     # leftmost XFF entry every request. Envoy would still append the real
     # peer IP on the right, so the rightmost entry is stable across requests
     # from the same client and the rate limit must hold.
     with TestClient(app) as client:
         for i in range(20):
-            r = client.post(
-                "/auth/mock-token",
-                json={"email": f"spoofer{i}@example.com"},
-                # Rotating leftmost ("fake_N"), stable rightmost ("10.0.0.99")
-                headers={"x-forwarded-for": f"fake_{i}, 10.0.0.99"},
-            )
+            # Rotating leftmost ("fake_N"), stable rightmost ("10.0.0.99")
+            r = _classify(client, mock_jwt_headers, f"fake_{i}, 10.0.0.99")
             assert r.status_code == 200, f"req #{i} unexpectedly failed: {r.status_code} {r.text}"
 
         # 21st request from the same rightmost IP gets rate-limited regardless
         # of what the attacker puts on the left.
-        r = client.post(
-            "/auth/mock-token",
-            json={"email": "spoofer21@example.com"},
-            headers={"x-forwarded-for": "different_fake, 10.0.0.99"},
-        )
-        assert r.status_code == 429
+        assert _classify(client, mock_jwt_headers, "different_fake, 10.0.0.99").status_code == 429
 
 
-def test_rate_limit_is_keyed_by_forwarded_for() -> None:
-    # Burn the /auth/mock-token budget for one client IP.
+def test_rate_limit_is_keyed_by_forwarded_for(mock_jwt_headers: dict[str, str]) -> None:
+    # Burn the budget for one client IP.
     with TestClient(app) as client:
-        for i in range(20):
-            client.post(
-                "/auth/mock-token",
-                json={"email": f"a{i}@example.com"},
-                headers={"x-forwarded-for": "10.0.0.3"},
-            )
+        for _ in range(20):
+            _classify(client, mock_jwt_headers, "10.0.0.3")
 
         # Same IP is now throttled.
-        r_same = client.post(
-            "/auth/mock-token",
-            json={"email": "a@example.com"},
-            headers={"x-forwarded-for": "10.0.0.3"},
-        )
-        assert r_same.status_code == 429
+        assert _classify(client, mock_jwt_headers, "10.0.0.3").status_code == 429
 
         # A different client IP still has a full bucket.
-        r_other = client.post(
-            "/auth/mock-token",
-            json={"email": "b@example.com"},
-            headers={"x-forwarded-for": "10.0.0.4"},
-        )
-        assert r_other.status_code == 200
+        assert _classify(client, mock_jwt_headers, "10.0.0.4").status_code == 200
 
 
 def test_documents_upload_limits_at_10_per_minute(
@@ -139,42 +104,11 @@ def test_documents_upload_limits_at_10_per_minute(
         assert r.status_code == 429
 
 
-def test_intake_classify_limits_at_20_per_minute(
-    mock_jwt_headers: dict[str, str],
-) -> None:
-    # /intake/classify shares the 20/min cap with /auth/mock-token to bound
-    # Claude spend if the LLM fallback path gets hit in a retry loop.
-    # Use a Rule-1-shaped body so every request resolves deterministically
-    # — we don't want this rate-limit test making real API calls.
-    payload = {
-        "dea": "AB1234567",
-        "npi": "1234567890",
-        "stateLicenseNumber": "PH-12345",
-    }
-    ip_headers = {"x-forwarded-for": "10.0.0.6"}
-    auth_and_ip = {**mock_jwt_headers, **ip_headers}
+def test_429_response_includes_retry_after_header(mock_jwt_headers: dict[str, str]) -> None:
     with TestClient(app) as client:
-        for i in range(20):
-            r = client.post("/intake/classify", json=payload, headers=auth_and_ip)
-            assert r.status_code == 200, f"req #{i} unexpectedly failed: {r.status_code} {r.text}"
-
-        r = client.post("/intake/classify", json=payload, headers=auth_and_ip)
-        assert r.status_code == 429
-
-
-def test_429_response_includes_retry_after_header() -> None:
-    with TestClient(app) as client:
-        for i in range(20):
-            client.post(
-                "/auth/mock-token",
-                json={"email": f"u{i}@example.com"},
-                headers={"x-forwarded-for": "10.0.0.5"},
-            )
-        r = client.post(
-            "/auth/mock-token",
-            json={"email": "u@example.com"},
-            headers={"x-forwarded-for": "10.0.0.5"},
-        )
+        for _ in range(20):
+            _classify(client, mock_jwt_headers, "10.0.0.5")
+        r = _classify(client, mock_jwt_headers, "10.0.0.5")
         assert r.status_code == 429
 
         # headers_enabled=True on the Limiter emits Retry-After. Per RFC

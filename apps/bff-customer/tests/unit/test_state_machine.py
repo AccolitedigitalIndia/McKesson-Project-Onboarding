@@ -245,7 +245,7 @@ def test_get_by_submission_id_any_user_refuses_outside_demo_mode() -> None:
     # Hard guard against silent ownership bypass: the CSR-scope helper
     # must raise outside DEMO_MODE so a future caller can't drop the
     # ownership check by switching helpers without also gating on
-    # is_demo_mode(). The autouse `_mock_auth_env` fixture in
+    # is_demo_mode(). The autouse environment fixture in
     # tests/conftest.py keeps DEMO_MODE delenv'd by default.
     with pytest.raises(RuntimeError, match="DEMO_MODE-only"):
         get_by_submission_id_any_user("sub-anything")

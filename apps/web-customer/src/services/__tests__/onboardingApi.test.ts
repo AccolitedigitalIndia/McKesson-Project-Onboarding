@@ -1,8 +1,4 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-
-const getToken = vi.fn<() => Promise<string | null>>();
-vi.mock("../../lib/auth", () => ({ authProvider: { getToken: () => getToken() } }));
-
 import { ApiError, fetchMe } from "../onboardingApi";
 
 const fetchMock = vi.fn();
@@ -17,13 +13,11 @@ beforeEach(() => {
 
 afterEach(() => {
   fetchMock.mockReset();
-  getToken.mockReset();
   vi.unstubAllGlobals();
 });
 
 describe("apiFetch", () => {
-  it("cookie mode: sends credentials and no Authorization header", async () => {
-    getToken.mockResolvedValue(null);
+  it("sends credentials (the session cookie) and no Authorization header", async () => {
     fetchMock.mockResolvedValue(jsonResponse({ ok: true }));
 
     await fetchMe();
@@ -33,19 +27,7 @@ describe("apiFetch", () => {
     expect(new Headers(init.headers).has("Authorization")).toBe(false);
   });
 
-  it("mock mode: sends Bearer token and credentials", async () => {
-    getToken.mockResolvedValue("jwt-123");
-    fetchMock.mockResolvedValue(jsonResponse({ ok: true }));
-
-    await fetchMe();
-
-    const init = fetchMock.mock.calls[0][1] as RequestInit;
-    expect(init.credentials).toBe("include");
-    expect(new Headers(init.headers).get("Authorization")).toBe("Bearer jwt-123");
-  });
-
   it("maps error responses to ApiError with the status", async () => {
-    getToken.mockResolvedValue(null);
     fetchMock.mockResolvedValue(jsonResponse({ detail: "nope" }, 401));
 
     await expect(fetchMe()).rejects.toMatchObject({ name: "ApiError", status: 401 });
@@ -53,7 +35,6 @@ describe("apiFetch", () => {
   });
 
   it("keeps the reference of the standard error envelope on the ApiError", async () => {
-    getToken.mockResolvedValue(null);
     fetchMock.mockResolvedValue(
       jsonResponse(
         {
@@ -68,7 +49,6 @@ describe("apiFetch", () => {
   });
 
   it("has no reference when the body is not an envelope", async () => {
-    getToken.mockResolvedValue(null);
     fetchMock.mockResolvedValue(jsonResponse({ detail: "Forbidden" }, 403));
 
     const error = await fetchMe().catch((e: unknown) => e);
@@ -77,7 +57,6 @@ describe("apiFetch", () => {
   });
 
   it("never exposes the server's error text, only the status and the reference", async () => {
-    getToken.mockResolvedValue(null);
     fetchMock.mockResolvedValue(
       jsonResponse(
         { detail: "secret SQL text", error: { code: "x", message: "m", reference: "r" } },
@@ -90,7 +69,6 @@ describe("apiFetch", () => {
   });
 
   it("falls back to the status when the error body is not JSON", async () => {
-    getToken.mockResolvedValue(null);
     fetchMock.mockResolvedValue(new Response("boom", { status: 500 }));
 
     await expect(fetchMe()).rejects.toMatchObject({ status: 500, message: "HTTP 500" });

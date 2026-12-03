@@ -28,9 +28,15 @@
    `@public`, `@authenticated`, `@requires(...)`, `@requires_any(...)` or `@trusted_service`. One
    `Interceptor` enforces them. `assert_routes_declared` refuses to start an app with a route that
    declares nothing; a route that slips through at run time is a 403 (logged as `access_denied` with the reason
-   `route_undeclared`). Every refusal the interceptor produces writes exactly one `access_denied` line with
-   a `reason`, and a `Declaration` that is empty or of an unknown kind cannot be built (and is refused if
-   one is forged).
+   `route_undeclared`). Every 403 writes exactly one `access_denied` line with a `reason`; a 401 writes
+   one `auth_refused` line (no usable identity: no or invalid credentials, an unknown or expired session);
+   a 503 writes one error line naming the failed read (`permission_lookup_failed`,
+   `session_lookup_failed`, `user_lookup_failed`) with a `reason`. A 401 or 503 is never logged as
+   `access_denied`, so a count of `access_denied` means "known callers refused", not outages or probes.
+   The older `trusted_service_unconfigured` and `trusted_check_async` events are now the `reason` of an
+   `access_denied` line (at error level, since they are misconfigurations); alerts should key on that
+   reason. A `Declaration` that is empty or of an unknown kind cannot be built (and is refused if one is
+   forged).
    The library does not depend on `session-core`; each backend supplies a caller resolver and a
    permission source.
 2. **D2: permissions come from the database on every call, never from a token.** One query,
@@ -75,8 +81,8 @@ redacted in logs.
   `SESSION_REFRESH_TOKEN_KEYS`, `SERVICE_TOKEN_PRIVATE_KEY_PEM`, `SERVICE_TOKEN_KID`; `bff-internal` also
   `OIDC_*` and `STAFF_PENDING_URL`; `user-service` `USER_SERVICE_TOKEN`; `invitation-service`
   `INTERNAL_API_KEY`. All of them need `ENVIRONMENT`.
-- **`ENVIRONMENT` unset means production.** In production the trusted-service credentials must be set,
-  mock auth is off and the customer API needs `DATABASE_URL`.
+- **`ENVIRONMENT` unset means production.** In production the trusted-service credentials must be set
+  and the customer API needs `DATABASE_URL`.
 - **`bff-customer` `SESSION_BACKEND` defaults to `db`.** `memory` is allowed only with
   `ENVIRONMENT=local` (`dev` is a deployed environment).
 - **Mock and Bearer callers match an existing `onboard.user` row by email.** Local development needs
@@ -105,7 +111,7 @@ These are not solved by this change.
   needs, in particular `approve` and `place_hold`. Only the dict values change.
 - **(e) The permission matrix** is still "proposed, not signed off". This change enforces whatever
   migration 0011 seeds.
-- **(f) Invited users on the mock/Bearer path are refused.** The `/me` first-sign-in activation code
+- **(f) Invited users on the Bearer path are refused.** The `/me` first-sign-in activation code
   has been commented out since the demo, so an invited user cannot activate on that path.
 - **(g) `GET /users/inactive`** on the other branch needs `@trusted_service` when it is rebased onto
   this one; without a declaration the service will not start.
@@ -116,15 +122,15 @@ These are not solved by this change.
 - **(i) A staff member who loses every role mid-session** resolves as an external caller until their
   session ends. They are refused on every permission route and can still reach `@authenticated`
   routes. It fails closed, and the session ends on its own timeouts or on sign-out.
-- **(j) `MOCK_AUTH`, `DEMO_MODE` and `/docs` work only with `ENVIRONMENT=local`.** The mock sign-in
-  (`SIGNIN_GATEWAY=mock`, the staff mock federation, the dev links) was removed: sign-in goes through
-  Okta, the sign-in router tests use a scripted gateway under `tests/support`, and a leftover
-  `SIGNIN_GATEWAY=mock` setting refuses to boot with a message saying so.
-  `dev` is a deployed environment, so it gets none of them and the app refuses to boot with the flags
-  on. This matters because mock mode maps a claimed email to a real row with its real permissions while
-  the JWT signature is not verified (a design that predates this change, ADR-0003): it must never be
-  reachable on a deployed environment. Making mock tokens signed, or removing the mock path from
-  production code altogether, is still worth doing later.
+- **(j) There is no mock sign-in, and `DEMO_MODE` and `/docs` work only with `ENVIRONMENT=local`.**
+  The mock sign-in is gone: `SIGNIN_GATEWAY=mock`, the staff mock federation, the dev links,
+  `POST /auth/mock-token`, `MOCK_AUTH` and the unsigned-token path of `get_auth_context` were all
+  removed, so every Bearer token is verified against the IdP's keys (`OIDC_*`) and no route accepts an
+  unsigned one. Sign-in goes through Okta. The tests read the claims of their own test tokens
+  through a stand-in for the signature check in `tests/conftest.py`, and the sign-in router tests
+  use a scripted gateway under `tests/support`. A leftover `SIGNIN_GATEWAY=mock` setting refuses to
+  boot with a message saying so. `dev` is a deployed environment, so it gets neither `DEMO_MODE` nor
+  `/docs`, and the app refuses to boot with `DEMO_MODE` on.
 - **(k) How to run the `bff-customer` database tests.** They need a freshly rebuilt schema each run:
   one module (`test_customer_repo_postgres.py`) ends with `metadata.drop_all` while `alembic_version`
   stays at head, so the next run on the same database finds the migration done and misses the

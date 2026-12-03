@@ -12,9 +12,9 @@ Ownership convention: every seeded session is owned by `user-demo` (see
 and `/onboarding/{id}/action` will 404 a request against a seeded
 session unless one of two conditions holds:
 
-  1. The caller's `sub` is `user-demo`. The mock-token route derives `sub`
-     from the email's local-part, so `demo@example.com` → `user-demo`.
-     Real IdP tokens would need their `sub` claim provisioned to match.
+  1. The caller's `sub` is `user-demo`. There is no mock sign-in any more, so
+     this holds only for an IdP identity whose `sub` was provisioned to be
+     `user-demo`; locally, use DEMO_MODE (below) instead.
   2. DEMO_MODE is on. `/save` and `/submit` coerce the ownership key to
      `user-demo` via `_effective_user_id` (see
      `routes/onboarding.py:_DEMO_USER_ID`); `/status` switches to

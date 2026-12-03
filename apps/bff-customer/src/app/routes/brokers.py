@@ -16,13 +16,12 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any
 
-from app import debug_controls
-from app.access import require_customer_access
+from app import access, debug_controls
 from app.auth import AuthContext, CurrentUser
 from app.data.fixtures import load_customers
 from app.logging import get_logger
 from authz_core import requires
-from fastapi import APIRouter, HTTPException, Path
+from fastapi import APIRouter, Path
 from shared_api.schemas import (
     AccreditationLookupResponse,
     AccreditationLookupStatusEnum,
@@ -122,16 +121,13 @@ async def _visible_to(
 
     A lookup must not reveal another customer's data (their legal name) to anyone who knows an
     identifier of theirs: for a customer that is not the caller's own, the answer is the same as
-    for an identifier nobody holds. Staff and the unscoped fixture mode see every customer
-    (`require_customer_access` decides, so the rule lives in one place).
+    for an identifier nobody holds. Staff and the unscoped fixture mode see every customer.
+
+    The rule, and its timing guarantee (the caller's own customer is read first, found or not), is
+    `access.may_access_customer`: it is the same rule every customer-scoped route applies.
     """
-    if customer is None:
-        return None
-    try:
-        await require_customer_access(customer.id, user)
-    except HTTPException:
-        return None
-    return customer
+    allowed = await access.may_access_customer(customer.id if customer else None, user)
+    return customer if allowed and customer is not None else None
 
 
 _DEA_DEMO_DESCRIPTION = """

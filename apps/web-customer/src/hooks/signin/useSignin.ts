@@ -1,6 +1,7 @@
 import type { SigninStepResponse } from "@lasso/api-types";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
+import { SKIP_ACCESS_DENIED } from "../../lib/accessDenied";
 import { bffAuthProvider } from "../../lib/auth/bff";
 import {
   fetchSigninState,
@@ -159,27 +160,28 @@ export function useGoToStep() {
 }
 
 export function useIdentify() {
-  return useMutation({ mutationFn: postIdentify, gcTime: 0 });
+  return useMutation({ mutationFn: postIdentify, gcTime: 0, meta: SKIP_ACCESS_DENIED });
 }
 
 // Password and code mutations: gcTime 0 plus reset() by the screens after each
 // submit, so the secret does not linger in the mutation cache (or devtools).
 export function useSubmitPassword() {
-  return useMutation({ mutationFn: postPassword, gcTime: 0 });
+  return useMutation({ mutationFn: postPassword, gcTime: 0, meta: SKIP_ACCESS_DENIED });
 }
 
 export function useSubmitCode() {
-  return useMutation({ mutationFn: postCode, gcTime: 0 });
+  return useMutation({ mutationFn: postCode, gcTime: 0, meta: SKIP_ACCESS_DENIED });
 }
 
 export function useResendCode() {
-  return useMutation({ mutationFn: postResendCode });
+  return useMutation({ mutationFn: postResendCode, meta: SKIP_ACCESS_DENIED });
 }
 
 export function useCancelSignin() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: postCancelSignin,
+    meta: SKIP_ACCESS_DENIED,
     onSettled: () => queryClient.removeQueries({ queryKey: SIGNIN_STATE_KEY }),
   });
 }

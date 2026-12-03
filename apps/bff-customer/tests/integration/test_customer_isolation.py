@@ -16,6 +16,7 @@ from app.data import customer_repo
 from app.data.customer_repo import CustomerLink
 from app.data.fixtures import load_customers
 from app.main import app
+from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 
 PATEL = "cust-patel-ophthalmology"
@@ -222,6 +223,60 @@ def test_a_cross_customer_refusal_is_logged_with_the_customer_id_only(
 # ── every route that names a customer: another customer's id is a refusal ────────────────────
 
 
+# The routes that name a customer, as (method, path template). The cases above are built for exactly
+# these: a new route that takes a customer id fails `test_every_customer_scoped_route_is_covered`
+# until it is added here and to `_requests_for`.
+CUSTOMER_SCOPED = [
+    ("GET", "/customer/{customer_id}"),
+    ("GET", "/insights/{customer_id}"),
+    ("GET", "/validation/{customer_id}"),
+    ("POST", "/onboarding/save"),
+    ("POST", "/onboarding/submit"),
+    ("POST", "/documents/upload"),
+]
+# Routes that name a submission: owned by the caller's user (or open to staff), covered by
+# tests/integration/test_internal_action_permissions.py (a customer-owned case, staff, another
+# customer).
+SUBMISSION_SCOPED = [
+    ("GET", "/onboarding/{submission_id}/status"),
+    ("POST", "/onboarding/{submission_id}/action"),
+]
+
+
+def _names_a(route: APIRoute, *names: str) -> bool:
+    """True if the route takes one of these names in its path, query, form or JSON body."""
+    wanted = set(names)
+    dependant = route.dependant
+    params = [*dependant.path_params, *dependant.query_params, *dependant.body_params]
+    if any(p.name in wanted for p in params):
+        return True
+    for param in dependant.body_params:  # a JSON body model with a customer id field
+        model = getattr(getattr(param, "field_info", None), "annotation", None)
+        fields = getattr(model, "model_fields", None) or {}
+        aliases = {n for n, f in fields.items()} | {f.alias for f in fields.values() if f.alias}
+        if aliases & wanted:
+            return True
+    return False
+
+
+def test_every_customer_scoped_route_is_covered() -> None:
+    """Read from the real routes, so a route added tomorrow cannot be forgotten."""
+    customer = {
+        (method, route.path)
+        for route in app.routes
+        if isinstance(route, APIRoute) and _names_a(route, "customer_id", "customerId")
+        for method in route.methods
+    }
+    submission = {
+        (method, route.path)
+        for route in app.routes
+        if isinstance(route, APIRoute) and _names_a(route, "submission_id", "submissionId")
+        for method in route.methods
+    }
+    assert customer == set(CUSTOMER_SCOPED), sorted(customer ^ set(CUSTOMER_SCOPED))
+    assert submission == set(SUBMISSION_SCOPED), sorted(submission ^ set(SUBMISSION_SCOPED))
+
+
 def _requests_for(customer_id: str) -> list[tuple[str, str, dict[str, Any]]]:
     """Every route that takes a customer id, called for `customer_id`."""
     return [
@@ -245,7 +300,7 @@ def _requests_for(customer_id: str) -> list[tuple[str, str, dict[str, Any]]]:
     ]
 
 
-@pytest.mark.parametrize("index", range(6))
+@pytest.mark.parametrize("index", range(len(CUSTOMER_SCOPED)))
 def test_another_customers_id_is_refused_and_looks_like_an_id_nobody_holds(
     links: FakeLinks, mock_jwt_secret: str, index: int
 ) -> None:
@@ -259,7 +314,7 @@ def test_another_customers_id_is_refused_and_looks_like_an_id_nobody_holds(
     assert (other.status_code, other.json()) == (nobody.status_code, nobody.json())
 
 
-@pytest.mark.parametrize("index", range(6))
+@pytest.mark.parametrize("index", range(len(CUSTOMER_SCOPED)))
 def test_the_callers_own_customer_is_not_refused(
     links: FakeLinks, mock_jwt_secret: str, index: int
 ) -> None:

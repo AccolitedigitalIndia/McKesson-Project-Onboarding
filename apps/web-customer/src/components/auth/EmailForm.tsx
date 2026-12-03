@@ -7,7 +7,7 @@ interface EmailFormProps {
   pendingLabel: string;
 }
 
-// The email-only form shared by the Okta sign-in page and the local mock login.
+// The email-only form used by the Okta sign-in page.
 export function EmailForm({ onSubmit, error, submitLabel, pendingLabel }: EmailFormProps) {
   const form = useForm({
     defaultValues: { email: "" },

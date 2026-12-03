@@ -286,6 +286,8 @@ async def upload_document(
         # Whose customer is this? Another customer's id (or one that does not exist) is a 404 that
         # does not say which, so the upload cannot be used to find out which customers exist or to
         # attach a document to somebody else's case. Unscoped fixture mode keeps its 422 below.
+        # This runs only when `customer_id` is sent (it is optional): an upload without one names
+        # no customer, is keyed to the caller's own user, and so has no customer to check.
         await require_customer_access(customer_id, user)
         if not _customer_exists(customer_id):
             raise HTTPException(status_code=422, detail="Unknown customer_id")

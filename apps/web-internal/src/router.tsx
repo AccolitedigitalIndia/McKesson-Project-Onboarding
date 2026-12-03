@@ -38,7 +38,10 @@ import { STAFF_LINKS } from "./lib/config";
 import { useAdminSettings } from "./lib/staffApi";
 import { MOCK_DASHBOARD } from "./lib/mockDashboardData";
 
-const PUBLIC_PATHS = ["/login", "/auth/callback"];
+// Reachable without a session. A staff member with no role gets no session (the
+// BFF refuses the sign-in and sends the browser to /role-pending), so that
+// screen is static: no access call, no session needed.
+const PUBLIC_PATHS = ["/login", "/auth/callback", "/role-pending"];
 
 // Where each access status belongs.
 const SCREEN_FOR: Record<AccessStatus, "/internal/dashboard" | "/no-access" | "/role-pending"> = {
@@ -132,8 +135,12 @@ function NoAppAccessScreen() {
   );
 }
 
-// 1.7 Role Pending.
+// 1.7 Role Pending. Static: the BFF gives a staff member with no role no session, so normally the
+// visitor has none and "Sign out" is a plain link back to the sign-in page. A visitor who does hold
+// a session (a role granted since, or the page opened by hand) still gets a real sign-out, so the
+// link never leaves a live session behind.
 function RolePendingScreen() {
+  const signedIn = authProvider.isAuthenticated();
   return (
     <StaffStatusPage title={ROLE_PENDING.title} description={ROLE_PENDING.body}>
       <ButtonAnchor
@@ -153,9 +160,15 @@ function RolePendingScreen() {
       >
         {ROLE_PENDING.contactItSupport}
       </ButtonAnchor>
-      <TextButton chevron="right" onClick={() => void authProvider.signOut()}>
-        {ROLE_PENDING.signOut}
-      </TextButton>
+      {signedIn ? (
+        <TextButton chevron="right" onClick={() => void authProvider.signOut()}>
+          {ROLE_PENDING.signOut}
+        </TextButton>
+      ) : (
+        <TextAnchor variant="secondary" chevron="right" newTab={false} href={STAFF_LINKS.signIn}>
+          {ROLE_PENDING.signOut}
+        </TextAnchor>
+      )}
     </StaffStatusPage>
   );
 }
@@ -247,7 +260,7 @@ function LoginRedirect() {
   return null;
 }
 
-const routeTree = rootRoute.addChildren([
+export const routeTree = rootRoute.addChildren([
   createRoute({
     getParentRoute: () => rootRoute,
     path: "/",
@@ -292,10 +305,6 @@ const routeTree = rootRoute.addChildren([
   createRoute({
     getParentRoute: () => rootRoute,
     path: "/role-pending",
-    async beforeLoad() {
-      const access = await accessOrSignIn(true);
-      if (access.status !== "role_pending") throw redirect({ to: SCREEN_FOR[access.status] });
-    },
     component: RolePendingScreen,
   }),
   createRoute({
