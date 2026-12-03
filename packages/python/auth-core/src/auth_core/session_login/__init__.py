@@ -31,7 +31,7 @@ from auth_core.session_login.oidc_client import (
 )
 from auth_core.session_login.reference import new_reference
 from auth_core.session_login.sessions import InMemorySessionStore, Session, SessionStore
-from auth_core.session_login.settings import ConfigError, Settings, refuse_removed_mock_gateway
+from auth_core.session_login.settings import ConfigError, Settings
 
 __all__ = [
     "ConfigError",
@@ -64,5 +64,4 @@ __all__ = [
     "revoke_token",
     "session_status",
     "set_session_cookie",
-    "refuse_removed_mock_gateway",
 ]

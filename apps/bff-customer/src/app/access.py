@@ -5,8 +5,8 @@ An external user may only touch the customer their Okta identity is linked to
 Okta group and are not scoped.
 
 Enforcement is active only when a database is configured (that is where the
-links live) and DEMO_MODE is off. With no DATABASE_URL the in-memory fixture
-mode keeps its old, unscoped behavior so local demos and the test-suite work.
+links live). With no DATABASE_URL the in-memory fixture mode keeps its old, unscoped
+behavior so local development and the test-suite work.
 """
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ from __future__ import annotations
 import os
 
 import httpx
-from app.auth import AuthContext, is_demo_mode
+from app.auth import AuthContext
 from app.data import customer_repo, onboard_users
 from app.data.customer_repo import CustomerLink
 from app.db.engine import is_db_enabled
@@ -27,7 +27,7 @@ logger = get_logger(__name__)
 
 
 def enforcement_enabled() -> bool:
-    return is_db_enabled() and not is_demo_mode()
+    return is_db_enabled()
 
 
 async def _email_from_userinfo(user: AuthContext) -> str | None:

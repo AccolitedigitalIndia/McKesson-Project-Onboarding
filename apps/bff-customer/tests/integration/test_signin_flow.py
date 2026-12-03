@@ -22,7 +22,6 @@ from app.signin.okta_idx_gateway import OktaIdxGateway
 from app.signin.router import SigninState
 from app.signin.transactions import InMemoryTransactionStore
 from auth_core.session_login import (
-    ConfigError,
     InMemorySessionStore,
     Settings,
     install_session_login,
@@ -434,14 +433,6 @@ def test_signin_answers_503_until_the_okta_gateway_is_built(
     assert client.get("/auth/signin/state").status_code == 503
     resp = client.post("/auth/signin/identify", json={"email": USER}, headers=ORIGIN)
     assert resp.status_code == 503
-
-
-def test_a_leftover_mock_gateway_setting_refuses_to_boot(monkeypatch: pytest.MonkeyPatch) -> None:
-    # The mock sign-in was removed: an old SIGNIN_GATEWAY=mock must fail loudly, not quietly fall
-    # through to Okta.
-    monkeypatch.setenv("SIGNIN_GATEWAY", "mock")
-    with pytest.raises(ConfigError, match="was removed"):
-        install_signin(create_app())
 
 
 def test_staff_routing_works_while_the_customer_gateway_is_unavailable(

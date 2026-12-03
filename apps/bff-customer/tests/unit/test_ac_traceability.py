@@ -78,10 +78,6 @@ ACCEPTANCE: dict[str, list[tuple[str, str]]] = {
             "apps/bff-customer/tests/integration/test_isolation_boot_check.py",
             "test_app_refuses_to_start_in_production_without_database",
         ),
-        (
-            "apps/bff-customer/tests/integration/test_isolation_boot_check.py",
-            "test_app_refuses_to_start_in_production_with_demo_mode",
-        ),
     ],
     "AC5 direct API calls meet the same checks": [
         (

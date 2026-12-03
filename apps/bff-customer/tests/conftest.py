@@ -56,7 +56,6 @@ def _trust_test_tokens(monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.fixture(autouse=True)
 def _local_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("ENVIRONMENT", "local")
-    monkeypatch.delenv("DEMO_MODE", raising=False)
     # tests/evals/conftest.py loads the developer's real .env at collection. Never
     # let its Okta login settings reach the app (they would trigger discovery calls).
     for name in (
@@ -78,7 +77,6 @@ def _local_environment(monkeypatch: pytest.MonkeyPatch) -> None:
         "SERVICE_TOKEN_KID",
         "SESSION_COOKIE_PERSISTENT",
         "SESSION_WARNING_SECONDS",
-        "ENABLE_GUARD_DEMO",
         "USER_SERVICE_URL",
     ):
         monkeypatch.delenv(name, raising=False)
@@ -131,38 +129,6 @@ def _no_database(monkeypatch: pytest.MonkeyPatch) -> None:
     Postgres opt in by setting DATABASE_URL themselves from TEST_DATABASE_URL.
     """
     monkeypatch.delenv("DATABASE_URL", raising=False)
-
-
-@pytest.fixture(autouse=True)
-def _disable_demo_seed(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Disable the demo-session seeder for the test session.
-
-    `app.devtools.demo_seed.ENABLED` defaults True so a fresh `uvicorn`
-    boot seeds the state machine without extra config. Tests need a
-    clean store, so we flip the flag off here. Tests that *want* the
-    seed (e.g. `test_demo_seed.py`) flip it back to True via their own
-    `monkeypatch.setattr` — the autouse runs first, so per-test
-    monkeypatch wins.
-    """
-    from app.devtools import demo_seed
-
-    monkeypatch.setattr(demo_seed, "ENABLED", False)
-
-
-@pytest.fixture(autouse=True)
-def _clear_debug_controls() -> Iterator[None]:
-    """Reset the B1.7 facilitator switchboard between tests.
-
-    Mirrors the upload / session store fixtures: the module-level state
-    is process-wide, so without an autouse reset a prior test's
-    `document_rejection=True` would leak into the next test's natural
-    flow and silently change outcomes.
-    """
-    from app import debug_controls
-
-    debug_controls.clear_state()
-    yield
-    debug_controls.clear_state()
 
 
 @pytest.fixture(autouse=True)

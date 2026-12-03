@@ -23,7 +23,6 @@ global:
 bffCustomer:
   replicas: 1 # sign-in attempts are held in memory (sessions are in the database): do not raise
   config:
-    DEMO_MODE: "false"
     LOG_FORMAT: json
     SERVICE_NAME: bff-customer
     TRUSTED_PROXY_COUNT: "1" # one proxy (the ingress) in front of the API

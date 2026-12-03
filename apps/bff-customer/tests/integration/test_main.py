@@ -1,7 +1,6 @@
 """Tests for production safety guards in app.main and related endpoints.
 
 Covers:
-  - _require_safe_prod_config refuses to boot with dangerous env combos
   - create_app gates /docs, /redoc, /openapi.json on ENVIRONMENT
 """
 
@@ -10,7 +9,7 @@ from __future__ import annotations
 import pytest
 import structlog
 from app import main as main_module
-from app.main import _require_safe_prod_config, create_app, lifespan
+from app.main import create_app, lifespan
 from fastapi.testclient import TestClient
 
 
@@ -22,75 +21,13 @@ def _database_configured(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("DATABASE_URL", "postgresql+asyncpg://user:pw@127.0.0.1:1/none")
 
 
-# --- Boot guard -------------------------------------------------------------
-
-
-def test_boot_guard_raises_when_production_and_demo_mode(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setenv("ENVIRONMENT", "production")
-    monkeypatch.setenv("DEMO_MODE", "true")
-    with pytest.raises(RuntimeError, match="DEMO_MODE must not"):
-        _require_safe_prod_config()
-
-
-def test_boot_guard_passes_in_production_when_flags_are_false(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setenv("ENVIRONMENT", "production")
-    monkeypatch.delenv("DEMO_MODE", raising=False)
-    _require_safe_prod_config()  # should not raise
-
-
-def test_boot_guard_passes_in_local_even_with_flags_on(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    # DEMO_MODE is fine on a developer's machine — that's what they're for.
-    monkeypatch.setenv("ENVIRONMENT", "local")
-    monkeypatch.setenv("DEMO_MODE", "true")
-    _require_safe_prod_config()  # should not raise
-
-
-@pytest.mark.parametrize("environment", ["dev", "development"])
-def test_boot_guard_refuses_demo_mode_in_a_deployed_dev(
-    monkeypatch: pytest.MonkeyPatch, environment: str
-) -> None:
-    monkeypatch.setenv("ENVIRONMENT", environment)
-    monkeypatch.setenv("DEMO_MODE", "true")
-    with pytest.raises(RuntimeError, match="outside ENVIRONMENT=local"):
-        _require_safe_prod_config()
-
-
-def test_boot_guard_raises_in_staging_with_demo_mode(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    # Fail-safe regression: any non-dev ENVIRONMENT value with the flags
-    # on must refuse to boot — not just literal "production".
-    monkeypatch.setenv("ENVIRONMENT", "staging")
-    monkeypatch.setenv("DEMO_MODE", "true")
-    with pytest.raises(RuntimeError, match="DEMO_MODE must not"):
-        _require_safe_prod_config()
-
-
-def test_boot_guard_raises_when_environment_is_unset(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    # An unset ENVIRONMENT must not be treated as dev — the auth helper
-    # defaults to "production" precisely so the boot guard catches it.
-    monkeypatch.delenv("ENVIRONMENT", raising=False)
-    monkeypatch.setenv("DEMO_MODE", "true")
-    with pytest.raises(RuntimeError, match="DEMO_MODE must not"):
-        _require_safe_prod_config()
-
-
 # --- Docs gating ------------------------------------------------------------
 
 
 def _safe_prod_env(monkeypatch: pytest.MonkeyPatch) -> None:
     # Full production env setup that passes the boot guard: ENVIRONMENT
-    # set AND DEMO_MODE explicitly unset.
+    # set.
     monkeypatch.setenv("ENVIRONMENT", "production")
-    monkeypatch.delenv("DEMO_MODE", raising=False)
     # Production keeps sessions in the database (SESSION_BACKEND=db, which needs a database and
     # keys: see the session-backend tests below). These tests are about other things, so the
     # database backend is stood in for by the in-process one.
@@ -149,7 +86,6 @@ def test_in_memory_sessions_are_refused_in_deployed_dev(
     # "dev" is a deployed environment: sessions stay in the database there.
     monkeypatch.setenv("ENVIRONMENT", environment)
     monkeypatch.setenv("DATABASE_URL", "postgresql://user:pass@localhost:5432/db")
-    monkeypatch.delenv("DEMO_MODE", raising=False)
     monkeypatch.setenv("SESSION_BACKEND", "memory")
     with pytest.raises(RuntimeError, match="only allowed with ENVIRONMENT=local"):
         create_app()
@@ -171,29 +107,6 @@ async def _drain_lifespan() -> list[dict[str, object]]:
         async with lifespan(FastAPI()):
             pass
     return captured
-
-
-@pytest.mark.asyncio
-async def test_startup_warns_when_demo_mode_enabled(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setenv("ENVIRONMENT", "local")
-    monkeypatch.setenv("DEMO_MODE", "true")
-    captured = await _drain_lifespan()
-    messages = [c["event"] for c in captured if c.get("log_level") == "warning"]
-    assert any("DEBUG CONTROLS ENABLED" in m for m in messages)
-
-
-@pytest.mark.asyncio
-async def test_startup_no_warn_when_flags_off(monkeypatch: pytest.MonkeyPatch) -> None:
-    # Production-shaped env (with the dev flags off) should produce a
-    # clean startup with no dev-flag warnings.
-    monkeypatch.setenv("ENVIRONMENT", "production")
-    monkeypatch.delenv("DEMO_MODE", raising=False)
-    captured = await _drain_lifespan()
-    warns = [c for c in captured if c.get("log_level") == "warning"]
-    for c in warns:
-        assert "DEBUG CONTROLS ENABLED" not in c["event"]
 
 
 @pytest.mark.asyncio

@@ -149,16 +149,6 @@ def test_init_is_a_no_op_for_an_app_without_login() -> None:
 # --- the removed mock gateway ------------------------------------------------
 
 
-@pytest.mark.parametrize("value", ["mock", "MOCK", " mock "])
-def test_signin_gateway_mock_is_refused_with_a_clear_message(
-    monkeypatch: pytest.MonkeyPatch, value: str
-) -> None:
-    monkeypatch.setenv("ENVIRONMENT", "local")
-    monkeypatch.setenv("SIGNIN_GATEWAY", value)
-    with pytest.raises(ConfigError, match="was removed"):
-        load_settings()
-
-
 @pytest.mark.parametrize("value", ["", "okta"])
 def test_signin_gateway_okta_or_unset_is_fine(monkeypatch: pytest.MonkeyPatch, value: str) -> None:
     monkeypatch.setenv("SIGNIN_GATEWAY", value)

@@ -36,7 +36,6 @@ def _trust_test_tokens() -> None:
 def _production_env(monkeypatch: pytest.MonkeyPatch) -> None:
     # Force the deployed path regardless of what the surrounding shell has set.
     monkeypatch.setenv("ENVIRONMENT", "production")
-    monkeypatch.delenv("DEMO_MODE", raising=False)
     monkeypatch.setenv("OIDC_JWKS_URL", _JWKS_URL)
     monkeypatch.setenv("OIDC_ISSUER", _ISSUER)
     monkeypatch.setenv("OIDC_AUDIENCE", _AUDIENCE)
@@ -214,25 +213,6 @@ def test_cid_not_checked_when_client_id_not_configured(
     monkeypatch.delenv("OIDC_CLIENT_ID", raising=False)
     ctx = auth.get_auth_context(_request_with(_mint(rsa_key, extra={"cid": _OTHER_APP_CID})))
     assert ctx.user_id == "user-123"
-
-
-@pytest.mark.parametrize("environment", ["dev", "development", "staging", "production"])
-def test_demo_mode_stays_off_in_a_deployed_environment(
-    monkeypatch: pytest.MonkeyPatch, environment: str
-) -> None:
-    # `dev` is a deployed environment: the flag cannot switch the demo controls on there.
-    monkeypatch.setenv("ENVIRONMENT", environment)
-    monkeypatch.setenv("DEMO_MODE", "true")
-    assert auth.is_demo_mode() is False
-    assert auth.is_development_env() is False
-
-
-def test_is_demo_mode_controlled_by_demo_mode_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("ENVIRONMENT", "local")
-    monkeypatch.setenv("DEMO_MODE", "true")
-    assert auth.is_demo_mode() is True
-    monkeypatch.setenv("DEMO_MODE", "false")
-    assert auth.is_demo_mode() is False
 
 
 def test_missing_authorization_header_returns_401() -> None:

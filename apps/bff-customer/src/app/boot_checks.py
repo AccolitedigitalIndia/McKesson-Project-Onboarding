@@ -10,10 +10,8 @@ from app.auth import is_development_env
 def assert_customer_isolation_configured() -> None:
     """Refuse to start where customer isolation could not work (MPL-351 AC4).
 
-    The per-customer checks in ``app.access`` need the database, and ``DEMO_MODE`` switches the
-    ownership checks off. Outside ``ENVIRONMENT=local`` (an unset ENVIRONMENT
-    counts as production) the app therefore needs ``DATABASE_URL`` and must not run ``DEMO_MODE``.
-    Inside those environments the check passes silently.
+    The per-customer checks in ``app.access`` need the database. Outside ``ENVIRONMENT=local``
+    (an unset ENVIRONMENT counts as production) the app therefore needs ``DATABASE_URL``.
     """
     if is_development_env():
         return
@@ -21,9 +19,4 @@ def assert_customer_isolation_configured() -> None:
         raise RuntimeError(
             "DATABASE_URL must be set outside ENVIRONMENT=local: without a "
             "database the customer isolation checks cannot run."
-        )
-    if os.getenv("DEMO_MODE", "false").strip().lower() == "true":
-        raise RuntimeError(
-            "DEMO_MODE must not be enabled outside ENVIRONMENT=local: it turns "
-            "the customer ownership checks off."
         )

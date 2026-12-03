@@ -5,7 +5,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
 
-from app.auth import is_demo_mode, is_development_env
+from app.auth import is_development_env
 from app.authz_wiring import build_interceptor
 from app.boot_checks import assert_customer_isolation_configured
 from app.db.engine import dispose_engine, get_sessionmaker
@@ -16,7 +16,6 @@ from app.routes.brokers import router as brokers_router
 from app.routes.current_user import router as current_user_router
 from app.routes.customer import router as customer_router
 from app.routes.documents import router as documents_router
-from app.routes.guard_demo import router as guard_demo_router  # TEMPORARY: removed with the demo
 from app.routes.health import router as health_router
 from app.routes.insights import router as insights_router
 from app.routes.intake import router as intake_router
@@ -59,30 +58,9 @@ _SESSION_LOGIN_PATHS = (
 )
 
 
-def _require_safe_prod_config() -> None:
-    # Refuse to boot if DEMO_MODE is on outside an explicit dev environment. Fail-safe rather
-    # than allow-listing only "production": staging / uat / demo / blank / typo'd ENVIRONMENT
-    # values would all otherwise silently enable the demo controls and relaxed ownership.
-    demo_mode = os.getenv("DEMO_MODE", "false").lower() == "true"
-    if demo_mode and not is_development_env():
-        raise RuntimeError(
-            "DEMO_MODE must not be enabled outside ENVIRONMENT=local. "
-            "It relaxes data ownership and exposes /debug/controls, and is dev-only."
-        )
-
-
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-    log.info("startup", version="0.1.0", demo_mode=os.getenv("DEMO_MODE", "false"))
-    # ADR-0003 requires loud startup warnings whenever the dev-only flags
-    # are on, so a misconfigured deploy (or a developer running with the
-    # wrong env loaded) is unmissable rather than buried in an info field.
-    if is_demo_mode():
-        log.warning("DEBUG CONTROLS ENABLED — this build is NOT production-safe")
-    if is_development_env():
-        from app.devtools import seed_if_enabled
-
-        seed_if_enabled()
+    log.info("startup", version="0.1.0")
     # Server-side Okta login (cookie session). A no-op when no OKTA_* variables are
     # set, so Bearer-only deployments (the Supabase bridge) are unaffected.
     await init_session_login(app)
@@ -92,7 +70,6 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
 
 def create_app() -> FastAPI:
-    _require_safe_prod_config()
     assert_customer_isolation_configured()
 
     # /docs, /redoc, /openapi.json are attack surface in prod — they
@@ -174,16 +151,6 @@ def create_app() -> FastAPI:
     app.include_router(documents_router)
     app.include_router(brokers_router)
     app.include_router(onboarding_router)
-    if (
-        os.getenv("ENABLE_GUARD_DEMO", "false").lower() == "true"
-    ):  # TEMPORARY: removed with the demo
-        app.include_router(guard_demo_router)
-    # Local-development stand-ins (debug controls, the demo seed): the package is not even imported
-    # outside a development environment (ADR-0003).
-    if is_dev:
-        from app.devtools import install_devtools
-
-        install_devtools(app)
 
     # Routes that come from auth-core and the sign-in package cannot carry our decorator. They run
     # before there is a session (or manage it themselves), so they are declared public here.

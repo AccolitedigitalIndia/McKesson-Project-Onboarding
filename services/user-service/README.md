@@ -70,25 +70,10 @@ The shared `authz-core` interceptor runs before every route (`app/guard.py`; `se
 - `@trusted_service`: every `/users`, `/auth-*` and `/user-groups` route. The caller is an internal service
   (`invitation-service`, or `bff-internal`'s `/admin/*`) holding the shared `X-Service-Token`; there is no user.
 - `@requires("...")`: a call made for a signed-in user with the signed token a BFF mints per call; the permission
-  is read from the database on that call. Only the demo routes below use it today.
+  is read from the database on that call. No route uses it yet.
 
 A route that declares nothing is refused (403) and the service does not start (`assert_routes_declared`). `/docs`,
 `/redoc` and `/openapi.json` sit outside the guard, so they are off unless `ENABLE_DOCS=true`.
-
-## Guard demo (temporary)
-
-Two routes show a user's permission being enforced end to end and are removed in a later PR, together with
-the code that mounts them. They are off unless `ENABLE_GUARD_DEMO=true`, which also needs
-`SERVICE_TOKEN_PUBLIC_KEYS` (a JSON object, key id -> PEM, from `scripts/gen_service_keys.py`).
-They are guarded by the same app-wide guard as every other route.
-
-| Method | Path                | Needs permission | Returns                                                       |
-| ------ | ------------------- | ---------------- | ------------------------------------------------------------- |
-| GET    | `/demo/whoami`      | `case.view`      | user, session and tenant ids and the caller's permission codes |
-| GET    | `/demo/admin-only`  | `user.manage`    | the same                                                      |
-
-The caller sends the service token that `bff-customer` mints (`Authorization: Bearer`, audience
-`user-service`): 401 without a valid token or a live session, 403 without the permission.
 
 ## Run
 

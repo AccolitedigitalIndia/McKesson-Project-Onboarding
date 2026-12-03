@@ -182,7 +182,7 @@ async def test_staff_work_a_case_a_customer_owns(
     okta: FakeOkta,  # noqa: F811
 ) -> None:
     """A real case belongs to the customer, not to the reviewer: staff holding the action's
-    permission must be able to read it and act on it (they used to get 404 outside DEMO_MODE)."""
+    permission must be able to read it and act on it."""
     # A reviewer role: may open a case (queue.view_own) and approve it (signoff.business_unit).
     await _load_matrix({"reviewer.test": frozenset({"queue.view_own", "signoff.business_unit"})})
     owner = f"00u-owner-{uuid.uuid4().hex[:8]}"

@@ -3,8 +3,6 @@ from __future__ import annotations
 from typing import Any
 
 import anthropic
-import httpx
-from app import debug_controls
 from app.auth import CurrentUser
 from app.limiter import limiter
 from app.llm.tools import extract_tool_calls
@@ -32,11 +30,6 @@ _LLM_CONFIDENCE_MAP = {
     "medium": ClassificationConfidence.medium,
     "low": ClassificationConfidence.low,
 }
-
-# httpx.Request requires a URL to instantiate; the synthetic raise below
-# never hits the wire, but pinning the SDK's actual endpoint keeps the
-# constructor argument honest if a future SDK version validates it.
-_ANTHROPIC_MESSAGES_URL = "https://api.anthropic.com/v1/messages"
 
 # PII-bearing fields whose values never leave this process. The LLM classifier
 # only needs to know which were provided. Two flavors: regulatory identifiers
@@ -179,13 +172,8 @@ async def intake_classify(
 
     # Ambiguous case — hand off to Claude. Graceful-degradation contract:
     # any API error returns 200 with the deterministic result annotated as
-    # `low` confidence, so a flaky Claude doesn't break the demo flow.
+    # `low` confidence, so a flaky Claude doesn't break the flow.
     try:
-        if debug_controls.get_claude_timeout():
-            # B1.7 facilitator switch — synthetic raise lands in the
-            # existing except block and exercises graceful degradation
-            # without burning tokens or hitting the wire.
-            raise anthropic.APITimeoutError(request=httpx.Request("POST", _ANTHROPIC_MESSAGES_URL))
         message = evaluate_exception(
             WorkflowContext(
                 fields=_sanitize_for_llm(body),

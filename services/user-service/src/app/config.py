@@ -17,9 +17,9 @@ class Settings:
     # characters): Settings cannot be built without one, so the service never runs unprotected.
     service_token: str
     pool_size: int = 5
-    # TEMPORARY (guard demo, removed with it): mount the two guarded /demo routes, and the public
-    # keys (key id -> PEM) that verify the service tokens the BFF signs.
-    enable_guard_demo: bool = False
+    # The public keys (key id -> PEM) that verify the service tokens a BFF signs for a signed-in
+    # user. No route is called for a user yet, so none are needed; with none configured every user
+    # token is refused (fail closed).
     service_token_public_keys: Mapping[str, str] | None = None
     # Serve /docs, /redoc and /openapi.json. They sit outside the guard, so off unless asked for.
     enable_docs: bool = False
@@ -48,18 +48,16 @@ def get_settings() -> Settings:
             "the service has no sign-in of its own and refuses to start unprotected"
         )
 
-    demo = os.environ.get("ENABLE_GUARD_DEMO", "false").strip().lower() == "true"
     public_keys: dict[str, str] | None = None
-    if demo:
-        raw_keys = os.environ.get("SERVICE_TOKEN_PUBLIC_KEYS", "").strip()
+    raw_keys = os.environ.get("SERVICE_TOKEN_PUBLIC_KEYS", "").strip()
+    if raw_keys:
         try:
-            parsed = json.loads(raw_keys) if raw_keys else {}
+            parsed = json.loads(raw_keys)
         except ValueError:
             parsed = None
         if not isinstance(parsed, dict) or not parsed:
             raise RuntimeError(
-                "ENABLE_GUARD_DEMO=true needs SERVICE_TOKEN_PUBLIC_KEYS: a JSON object of "
-                "key id -> PEM public key"
+                "SERVICE_TOKEN_PUBLIC_KEYS must be a JSON object of key id -> PEM public key"
             )
         public_keys = {str(k): str(v).replace("\\n", "\n") for k, v in parsed.items()}
     enable_docs = os.environ.get("ENABLE_DOCS", "false").strip().lower() == "true"
@@ -67,7 +65,6 @@ def get_settings() -> Settings:
         database_url=url,
         pool_size=pool_size,
         service_token=token,
-        enable_guard_demo=demo,
         service_token_public_keys=public_keys,
         enable_docs=enable_docs,
     )

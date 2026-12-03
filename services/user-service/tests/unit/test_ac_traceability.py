@@ -39,10 +39,6 @@ ACCEPTANCE: dict[str, list[tuple[str, str]]] = {
         ),
         (
             "services/user-service/tests/unit/test_route_guard.py",
-            "test_a_user_route_refuses_a_trusted_service_caller",
-        ),
-        (
-            "services/user-service/tests/unit/test_route_guard.py",
             "test_a_users_bearer_token_does_not_open_a_trusted_service_route",
         ),
     ],

@@ -34,13 +34,6 @@ AUTH_CONTEXT_STATE = "auth_context"
 _jwks_clients = jwks_clients
 
 
-def is_demo_mode() -> bool:
-    # Gate for dev-only diagnostic endpoints like /debug/controls.
-    if not is_development_env():
-        return False
-    return os.getenv("DEMO_MODE", "false").lower() == "true"
-
-
 def _verify_oidc_token(token: str) -> dict[str, object]:
     jwks_url = os.getenv("OIDC_JWKS_URL")
     issuer = os.getenv("OIDC_ISSUER")

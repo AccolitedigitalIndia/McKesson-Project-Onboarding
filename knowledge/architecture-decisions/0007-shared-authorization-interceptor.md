@@ -60,7 +60,7 @@
    the submitted action type. No new table and no new permission code. The pairings are a proposal.
 
 Also decided with this change: the customer API refuses to boot in production without `DATABASE_URL`
-or with `DEMO_MODE` (customer isolation needs the database); `user-service` and `invitation-service`
+(customer isolation needs the database); `user-service` and `invitation-service`
 refuse trusted calls when their shared secret or API key is not configured; `tax_id` and `ein` are
 redacted in logs.
 
@@ -122,15 +122,14 @@ These are not solved by this change.
 - **(i) A staff member who loses every role mid-session** resolves as an external caller until their
   session ends. They are refused on every permission route and can still reach `@authenticated`
   routes. It fails closed, and the session ends on its own timeouts or on sign-out.
-- **(j) There is no mock sign-in, and `DEMO_MODE` and `/docs` work only with `ENVIRONMENT=local`.**
+- **(j) There is no mock sign-in, no demo mode, and `/docs` works only with `ENVIRONMENT=local`.**
   The mock sign-in is gone: `SIGNIN_GATEWAY=mock`, the staff mock federation, the dev links,
   `POST /auth/mock-token`, `MOCK_AUTH` and the unsigned-token path of `get_auth_context` were all
   removed, so every Bearer token is verified against the IdP's keys (`OIDC_*`) and no route accepts an
   unsigned one. Sign-in goes through Okta. The tests read the claims of their own test tokens
   through a stand-in for the signature check in `tests/conftest.py`, and the sign-in router tests
-  use a scripted gateway under `tests/support`. A leftover `SIGNIN_GATEWAY=mock` setting refuses to
-  boot with a message saying so. `dev` is a deployed environment, so it gets neither `DEMO_MODE` nor
-  `/docs`, and the app refuses to boot with `DEMO_MODE` on.
+  use a scripted gateway under `tests/support`. `dev` is a deployed environment, so it gets no `/docs`. `DEMO_MODE`, the
+  `/debug/*` controls and the demo seed were removed altogether: customer isolation has no switch.
 - **(k) How to run the `bff-customer` database tests.** They need a freshly rebuilt schema each run:
   one module (`test_customer_repo_postgres.py`) ends with `metadata.drop_all` while `alembic_version`
   stays at head, so the next run on the same database finds the migration done and misses the
