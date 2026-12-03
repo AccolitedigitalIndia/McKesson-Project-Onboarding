@@ -1,6 +1,6 @@
 import { type Page } from "@playwright/test";
 import { expect, test } from "../../support/fixtures";
-import { authData } from "../../support/test-data";
+import { authData, features, SKIP_NO_MOCK_SIGNIN } from "../../support/test-data";
 import { addVirtualAuthenticator } from "../../support/webauthn";
 
 // Invitation / activation flow (/activate?token=...). The API runs with
@@ -12,6 +12,9 @@ import { addVirtualAuthenticator } from "../../support/webauthn";
 // the API's memory, so the pending token only works until then. Restart the
 // API (or don't reuse a running one) to run the pending-account tests again;
 // they skip themselves when the account was already activated.
+//
+// On a deployed target (E2E_ENV=testing) the dev-invite-* tokens do not exist,
+// so only the tests that need no invitation run there.
 
 const PENDING_TOKEN = authData.invites.pending;
 const EXPIRED_TOKEN = authData.invites.expired;
@@ -60,6 +63,7 @@ async function choosePassword(page: Page) {
 
 test.describe("activation: invitation links", () => {
   test("expired invitation shows the expired screen", async ({ page }) => {
+    test.skip(!features.mockSignin, SKIP_NO_MOCK_SIGNIN);
     await page.goto(`/activate?token=${EXPIRED_TOKEN}`);
     await expect(page).toHaveURL(/\/activate\/expired$/);
     await expect(
@@ -84,6 +88,7 @@ test.describe("activation: invitation links", () => {
   });
 
   test("invitation for an already active account offers sign in", async ({ page }) => {
+    test.skip(!features.mockSignin, SKIP_NO_MOCK_SIGNIN);
     await page.goto(`/activate?token=${EXISTING_TOKEN}`);
     await expect(page).toHaveURL(/\/activate\/existing$/);
     await expect(
@@ -95,6 +100,7 @@ test.describe("activation: invitation links", () => {
   });
 
   test("the token is removed from the address bar", async ({ page }) => {
+    test.skip(!features.mockSignin, SKIP_NO_MOCK_SIGNIN);
     await page.goto(`/activate?token=${EXISTING_TOKEN}`);
     await expect(page).toHaveURL(/\/activate\/existing$/);
     expect(page.url()).not.toContain(EXISTING_TOKEN);
@@ -106,6 +112,7 @@ test.describe("activation: pending account (password and passkey paths)", () => 
   // run in parallel. The passkey tests stop before the code is accepted, so the
   // account stays pending for the final password activation.
   test.describe.configure({ mode: "serial" });
+  test.skip(!features.mockSignin, SKIP_NO_MOCK_SIGNIN);
 
   test("a password that breaks the rules is rejected", async ({ page }) => {
     test.skip(!(await openPendingInvite(page)), "pending account already activated");
@@ -176,9 +183,9 @@ test.describe("activation: pending account (password and passkey paths)", () => 
     test.skip(!(await openPendingInvite(page)), "pending account already activated");
     await choosePasskey(page);
 
-    await expect(
-      page.getByText("The passkey request was cancelled or timed out."),
-    ).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByText("The passkey request was cancelled or timed out.")).toBeVisible({
+      timeout: 15_000,
+    });
     await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
 
     await page.getByRole("button", { name: "Choose a different method" }).click();

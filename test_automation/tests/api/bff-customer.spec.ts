@@ -1,6 +1,14 @@
-import { expect, request, test, type APIRequestContext } from "@playwright/test";
-import { clientIpFor } from "../../support/fixtures";
-import { authData, dbEnabled, urls } from "../../support/test-data";
+import { expect, test, type APIRequestContext } from "@playwright/test";
+import { clientIpFor, newApiContext } from "../../support/fixtures";
+import {
+  authData,
+  dbEnabled,
+  features,
+  SKIP_NO_MOCK_AUTH,
+  SKIP_NO_MOCK_SIGNIN,
+  SKIP_NO_STAFF_HANDOFF,
+  urls,
+} from "../../support/test-data";
 
 // Flow tests against the bff-customer HTTP API. Playwright starts the API
 // (see playwright.config.ts) with mock auth on. By default there is no
@@ -10,8 +18,11 @@ import { authData, dbEnabled, urls } from "../../support/test-data";
 // customer may only see the customer they are linked to (support/global-setup.ts
 // links the demo user to the hero customer), and the customer directory is for
 // McKesson staff only. Tests that differ between the two modes say so.
+//
+// On a deployed target (E2E_ENV=testing) there is no /auth/mock-token and no
+// mock sign-in, so only the tests that need neither run there: health, the
+// missing-token 401, legal documents and the CSRF check.
 
-const API_URL = urls.api;
 const HERO_ID = authData.customer.linked.customerId;
 // Maps to sub user-demo, which owns the seeded onboarding sessions.
 const DEMO_EMAIL = authData.customer.apiDemo.email;
@@ -28,7 +39,7 @@ async function mockLogin(api: APIRequestContext, email = DEMO_EMAIL): Promise<st
 
 test.describe("health", () => {
   test("API reports healthy", async () => {
-    const api = await request.newContext({ baseURL: API_URL });
+    const api = await newApiContext();
     const res = await api.get("/health");
     expect(res.status()).toBe(200);
     expect(await res.json()).toMatchObject({ status: "ok" });
@@ -38,7 +49,8 @@ test.describe("health", () => {
 
 test.describe("auth", () => {
   test("mock login issues a token that unlocks the hero customer profile", async () => {
-    const api = await request.newContext({ baseURL: API_URL });
+    test.skip(!features.mockAuth, SKIP_NO_MOCK_AUTH);
+    const api = await newApiContext();
     const token = await mockLogin(api);
 
     const res = await api.get(`/customer/${HERO_ID}`, {
@@ -49,7 +61,7 @@ test.describe("auth", () => {
   });
 
   test("protected routes reject requests without a token", async () => {
-    const api = await request.newContext({ baseURL: API_URL });
+    const api = await newApiContext();
     const res = await api.get("/customers");
     expect(res.status()).toBe(401);
     await api.dispose();
@@ -57,11 +69,12 @@ test.describe("auth", () => {
 });
 
 test.describe("customer directory", () => {
+  test.skip(!features.mockAuth, SKIP_NO_MOCK_AUTH);
   let api: APIRequestContext;
   let headers: Record<string, string>;
 
   test.beforeAll(async () => {
-    api = await request.newContext({ baseURL: API_URL });
+    api = await newApiContext();
     headers = { Authorization: `Bearer ${await mockLogin(api)}` };
   });
 
@@ -108,7 +121,7 @@ test.describe("customer access (database mode)", () => {
   let headers: Record<string, string>;
 
   test.beforeAll(async () => {
-    api = await request.newContext({ baseURL: API_URL });
+    api = await newApiContext();
     headers = { Authorization: `Bearer ${await mockLogin(api)}` };
   });
 
@@ -145,6 +158,7 @@ test.describe("customer access (database mode)", () => {
 });
 
 test.describe("onboarding flow", () => {
+  test.skip(!features.mockAuth, SKIP_NO_MOCK_AUTH);
   // Serial: the steps share the hero customer's onboarding session.
   test.describe.configure({ mode: "serial" });
 
@@ -153,7 +167,7 @@ test.describe("onboarding flow", () => {
   let submissionId: string;
 
   test.beforeAll(async () => {
-    api = await request.newContext({ baseURL: API_URL });
+    api = await newApiContext();
     headers = { Authorization: `Bearer ${await mockLogin(api)}` };
   });
 
@@ -225,7 +239,7 @@ test.describe("onboarding flow", () => {
 
 test.describe("legal documents", () => {
   test("unknown slug returns 404", async () => {
-    const api = await request.newContext({ baseURL: API_URL });
+    const api = await newApiContext();
     const res = await api.get("/legal/not-a-document");
     expect(res.status()).toBe(404);
     await api.dispose();
@@ -235,7 +249,7 @@ test.describe("legal documents", () => {
     // The text comes from an external source, so it may be unavailable (503
     // with the standard error envelope) where that source can't be reached.
     test(`/legal/${slug} is public and returns a document or the error envelope`, async () => {
-      const api = await request.newContext({ baseURL: API_URL });
+      const api = await newApiContext();
       const res = await api.get(`/legal/${slug}`); // no Authorization header
       expect([200, 503]).toContain(res.status());
       const body = await res.json();
@@ -264,7 +278,7 @@ test.describe("sign-in: customer and staff emails", () => {
   });
 
   test("a sign-in request from another origin is refused", async () => {
-    const api = await request.newContext({ baseURL: API_URL });
+    const api = await newApiContext();
     const res = await api.post("/auth/signin/identify", {
       headers: { ...fromWebApp(), Origin: "https://evil.example" },
       data: { email: authData.customer.linked.email },
@@ -274,7 +288,9 @@ test.describe("sign-in: customer and staff emails", () => {
   });
 
   test("a customer email continues to the password step", async () => {
-    const api = await request.newContext({ baseURL: API_URL });
+    // The server-side gateway only: with okta_js the browser talks to Okta.
+    test.skip(!features.mockSignin, SKIP_NO_MOCK_SIGNIN);
+    const api = await newApiContext();
     const res = await api.post("/auth/signin/identify", {
       headers: fromWebApp(),
       data: { email: authData.customer.linked.email },
@@ -285,7 +301,8 @@ test.describe("sign-in: customer and staff emails", () => {
   });
 
   test("a staff email is handed off to the staff app with a login hint", async () => {
-    const api = await request.newContext({ baseURL: API_URL });
+    test.skip(!features.staffHandOff, SKIP_NO_STAFF_HANDOFF);
+    const api = await newApiContext();
     const email = authData.staff.admin.email;
     const res = await api.post("/auth/signin/identify", {
       headers: fromWebApp(),

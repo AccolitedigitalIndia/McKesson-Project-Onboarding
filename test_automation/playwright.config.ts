@@ -1,5 +1,12 @@
 import { defineConfig, devices } from "@playwright/test";
-import { authData, databaseUrl, dbEnabled, staffEnabled, urls } from "./support/test-data";
+import {
+  authData,
+  databaseUrl,
+  dbEnabled,
+  environment,
+  staffEnabled,
+  urls,
+} from "./support/test-data";
 
 // Staff sign-in hand-off: bff-customer sends staff emails to the staff app's
 // /auth/login (with login_hint), which bff-internal answers.
@@ -14,13 +21,18 @@ const DATABASE_URL = dbEnabled ? databaseUrl() : "";
 // when poetry is installed but not on PATH.
 const POETRY = process.env.E2E_POETRY ?? "poetry";
 
+// A deployed target (E2E_ENV other than local) is shared with other people:
+// fewer parallel browsers, one retry for network blips, and no local servers.
+const remote = !environment.startServers;
+
 export default defineConfig({
   testDir: "./tests",
   // Seeds and links the test customers in the database (E2E_DB=true only).
   globalSetup: "./support/global-setup.ts",
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
-  retries: process.env.CI ? 2 : 0,
+  retries: process.env.CI ? 2 : remote ? 1 : 0,
+  ...(remote ? { workers: 2 } : {}),
   // Dev servers (Vite, four of them with E2E_STAFF=true) are slow under a
   // parallel run; 5s (the default) is too tight for page-to-page redirects.
   expect: { timeout: 10_000 },
@@ -32,11 +44,14 @@ export default defineConfig({
   use: {
     baseURL: urls.web,
     trace: "on-first-retry",
+    // The testing environment uses a self-signed certificate.
+    ignoreHTTPSErrors: environment.ignoreHttpsErrors,
   },
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
   webServer: [
-    // Customer web app (UI specs). Skipped when E2E_BASE_URL points at a running app.
-    ...(process.env.E2E_BASE_URL
+    // Customer web app (UI specs). Skipped when E2E_BASE_URL points at a running
+    // app, or the target is deployed (E2E_ENV).
+    ...(remote || process.env.E2E_BASE_URL
       ? []
       : [
           {
@@ -55,7 +70,7 @@ export default defineConfig({
     // bff-customer API (API flow specs). Mock auth on. No database by default
     // (the in-memory fixtures and demo seed); the database with E2E_DB=true.
     // Skipped when E2E_API_URL is set.
-    ...(process.env.E2E_API_URL
+    ...(remote || process.env.E2E_API_URL
       ? []
       : [
           {

@@ -47,7 +47,10 @@ test.describe("legal links on the login screen", () => {
   test("privacy notice link points at the portal page or McKesson's notice", async ({ page }) => {
     await page.goto("/login");
     const link = page.getByRole("link", { name: "Privacy Notice" }).first();
-    await expect(link).toHaveAttribute("href", /^(\/legal\/privacy-notice|https:\/\/.*mckesson\.com\/.*privacy)/);
+    await expect(link).toHaveAttribute(
+      "href",
+      /^(\/legal\/privacy-notice|https:\/\/.*mckesson\.com\/.*privacy)/,
+    );
   });
 
   test("footer shows the copyright and the legal links", async ({ page }) => {

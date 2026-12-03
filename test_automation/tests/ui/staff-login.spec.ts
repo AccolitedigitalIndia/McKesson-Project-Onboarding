@@ -1,7 +1,13 @@
 import { type Page } from "@playwright/test";
 import { expect, test } from "../../support/fixtures";
 import { enterEmail } from "../../support/signin";
-import { authData, staffEnabled, urls } from "../../support/test-data";
+import {
+  authData,
+  features,
+  SKIP_NO_STAFF_HANDOFF,
+  staffEnabled,
+  urls,
+} from "../../support/test-data";
 
 // Staff login. Staff start on the customer app's shared email screen; an email
 // on the staff domain (STAFF_EMAIL_DOMAINS, from test-data/auth.json) is handed
@@ -34,6 +40,8 @@ async function startStaffSignIn(page: Page, email: string) {
 }
 
 test.describe("staff login: hand-off from the shared email screen", () => {
+  test.skip(!features.staffHandOff, SKIP_NO_STAFF_HANDOFF);
+
   test("a staff email shows the McKesson redirect screen", async ({ page }) => {
     await stubStaffApp(page);
     await startStaffSignIn(page, staff.admin.email);
@@ -117,9 +125,7 @@ test.describe("staff login: landing pages", () => {
     await expect(page.getByRole("heading", { name: "Your role is being set up" })).toBeVisible();
   });
 
-  test("staff outside the OnBoard access group land on the no-access screen", async ({
-    page,
-  }) => {
+  test("staff outside the OnBoard access group land on the no-access screen", async ({ page }) => {
     await startStaffSignIn(page, staff.noAccess.email);
 
     await expect(page).toHaveURL(`${urls.staffWeb}/no-access`, { timeout: 15_000 });

@@ -77,14 +77,51 @@ export function newInviteEmail(): string {
   return `${inviteEmailPrefix}+${Date.now()}${Math.floor(Math.random() * 1000)}@${inviteEmailDomain}`;
 }
 
-// Servers the specs talk to. One place, so the config and specs agree.
+// The target environment (test-data/environments.json), chosen with E2E_ENV.
+// 'local' (the default) is the suite as it always ran: Playwright starts the
+// apps with the mock sign-in. Other targets are already running somewhere;
+// specs that need a test-only helper the target lacks skip with the reason.
+interface EnvironmentProfile {
+  web: string;
+  api: string;
+  staffWeb?: string;
+  staffApi?: string;
+  invitation?: string;
+  startServers: boolean;
+  ignoreHttpsErrors: boolean;
+  features: { mockSignin: boolean; mockAuth: boolean; staffHandOff: boolean };
+}
+
+const profiles = loadJson<Record<string, EnvironmentProfile | string>>("environments.json");
+
+function profile(name: string): EnvironmentProfile {
+  const found = profiles[name];
+  if (!found || typeof found === "string" || name.startsWith("_")) {
+    const known = Object.keys(profiles).filter((k) => !k.startsWith("_"));
+    throw new Error(`Unknown E2E_ENV '${name}'. Known: ${known.join(", ")}`);
+  }
+  return found;
+}
+
+const envName = process.env.E2E_ENV ?? "local";
+export const environment = { name: envName, ...profile(envName) };
+const local = profile("local");
+
+// Servers the specs talk to. One place, so the config and specs agree. An
+// E2E_*_URL variable wins over the profile.
 export const urls = {
-  web: process.env.E2E_BASE_URL ?? "http://localhost:5173",
-  api: process.env.E2E_API_URL ?? "http://127.0.0.1:8000",
-  staffWeb: process.env.E2E_STAFF_BASE_URL ?? "http://localhost:5174",
-  staffApi: process.env.E2E_STAFF_API_URL ?? "http://127.0.0.1:8001",
-  invitation: process.env.E2E_INVITATION_URL ?? "http://127.0.0.1:8007",
+  web: process.env.E2E_BASE_URL ?? environment.web,
+  api: process.env.E2E_API_URL ?? environment.api,
+  staffWeb: process.env.E2E_STAFF_BASE_URL ?? environment.staffWeb ?? local.staffWeb!,
+  staffApi: process.env.E2E_STAFF_API_URL ?? environment.staffApi ?? local.staffApi!,
+  invitation: process.env.E2E_INVITATION_URL ?? environment.invitation ?? local.invitation!,
 };
+
+// What the target offers (see 'features' in environments.json).
+export const features = environment.features;
+export const SKIP_NO_MOCK_SIGNIN = `needs the local mock sign-in (E2E_ENV=${environment.name} uses real Okta accounts)`;
+export const SKIP_NO_MOCK_AUTH = `needs /auth/mock-token, which E2E_ENV=${environment.name} does not offer`;
+export const SKIP_NO_STAFF_HANDOFF = `staff hand-off is not configured on E2E_ENV=${environment.name}`;
 
 // The invitation service needs the user-service, PostgreSQL and Okta (secrets
 // from Azure Key Vault), so its specs are opt-in: start it yourself and set
@@ -99,7 +136,7 @@ export const invitationApiKey = process.env.E2E_INVITATION_API_KEY ?? "";
 // Staff landing-page specs need the staff app (web-internal + bff-internal),
 // which Playwright starts only when E2E_STAFF=true; otherwise they skip. No
 // database is needed: the landing page comes from the mock sign-in's groups.
-export const staffEnabled = process.env.E2E_STAFF === "true";
+export const staffEnabled = process.env.E2E_STAFF === "true" && environment.startServers;
 
 // Database mode, opt-in with E2E_DB=true. Without it the BFFs run on their
 // in-memory fixtures (no database). With it both BFFs get DATABASE_URL, the
@@ -108,8 +145,9 @@ export const staffEnabled = process.env.E2E_STAFF === "true";
 //
 // The URL comes from E2E_DATABASE_URL, else DATABASE_URL, else
 // apps/bff-customer/.env (the file the repo's db scripts read). It is never
-// logged or written anywhere.
-export const dbEnabled = process.env.E2E_DB === "true";
+// logged or written anywhere. Local only: a deployed target has its own
+// database, which this suite never writes to.
+export const dbEnabled = process.env.E2E_DB === "true" && environment.startServers;
 
 function dotenvValue(file: string, key: string): string | undefined {
   let text: string;

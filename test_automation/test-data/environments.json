@@ -1,0 +1,21 @@
+{
+  "_comment": "Where the suite runs. Pick one with E2E_ENV (default 'local'). 'startServers': Playwright starts the apps itself (local only). 'ignoreHttpsErrors': accept a self-signed certificate. 'features' says which test-only helpers the target has; specs that need a missing one skip with the reason. mockSignin: the local mock sign-in (shared test password, code 246810, dev-invite-* links, mock_identities.json). mockAuth: POST /auth/mock-token. staffHandOff: STAFF_EMAIL_DOMAINS is set, so staff emails are handed off to the staff app. A single E2E_*_URL variable still overrides any URL here.",
+  "local": {
+    "web": "http://localhost:5173",
+    "api": "http://127.0.0.1:8000",
+    "staffWeb": "http://localhost:5174",
+    "staffApi": "http://127.0.0.1:8001",
+    "invitation": "http://127.0.0.1:8007",
+    "startServers": true,
+    "ignoreHttpsErrors": false,
+    "features": { "mockSignin": true, "mockAuth": true, "staffHandOff": true }
+  },
+  "testing": {
+    "_comment": "Shared testing environment: one host, the API under /api, real Okta sign-in (okta_js), self-signed certificate. No staff app and no invitation service exposed.",
+    "web": "https://onboard.20.219.108.195.nip.io",
+    "api": "https://onboard.20.219.108.195.nip.io/api",
+    "startServers": false,
+    "ignoreHttpsErrors": true,
+    "features": { "mockSignin": false, "mockAuth": false, "staffHandOff": false }
+  }
+}

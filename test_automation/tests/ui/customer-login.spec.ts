@@ -1,12 +1,15 @@
 import { expect, test } from "../../support/fixtures";
 import { enterCode, enterEmail, enterPassword, signInAsCustomer } from "../../support/signin";
-import { authData } from "../../support/test-data";
+import { authData, features, SKIP_NO_MOCK_SIGNIN } from "../../support/test-data";
 
 // Customer login in the web app (VITE_AUTH_PROVIDER=okta, so the server-side
 // sign-in screens are used). The API runs with SIGNIN_GATEWAY=mock:
 // identities come from apps/bff-customer/src/app/signin/mock_identities.json
 // and the password and email code from test-data/auth.json (handed to the API
 // by playwright.config.ts). Each test gets a fresh browser context.
+//
+// On a deployed target (E2E_ENV=testing: real Okta) the email-step tests run;
+// the password, code and landing tests need the mock accounts and skip.
 
 const { customer, signin } = authData;
 
@@ -43,6 +46,8 @@ test.describe("customer login: email step", () => {
 });
 
 test.describe("customer login: password and code steps", () => {
+  test.skip(!features.mockSignin, SKIP_NO_MOCK_SIGNIN);
+
   test("wrong password shows an error and stays on the password step", async ({ page }) => {
     await page.goto("/login");
     await enterEmail(page, customer.linked.email);
@@ -69,6 +74,8 @@ test.describe("customer login: password and code steps", () => {
 });
 
 test.describe("customer login: landing pages", () => {
+  test.skip(!features.mockSignin, SKIP_NO_MOCK_SIGNIN);
+
   test("a customer linked to an account lands on home", async ({ page }) => {
     await signInAsCustomer(page, customer.linked.email);
     // Post-sign-in routing: /me decides where the customer goes.

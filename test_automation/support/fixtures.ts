@@ -1,6 +1,31 @@
-import { test as base } from "@playwright/test";
+import { request, test as base, type APIRequestContext } from "@playwright/test";
 import { createHash } from "node:crypto";
-import { urls } from "./test-data";
+import { environment, urls } from "./test-data";
+
+// An API client for the target's API. Specs call paths such as "/health"; the
+// base may carry a path prefix (the testing environment serves the API under
+// /api), which Playwright's own baseURL would drop for a path starting with
+// "/". So the base is joined here. The config's `use` options do not reach
+// request.newContext, so the certificate setting is passed here too.
+const REQUEST_METHODS = new Set(["get", "post", "put", "patch", "delete", "head", "fetch"]);
+
+export async function newApiContext(baseURL: string = urls.api): Promise<APIRequestContext> {
+  const ctx = await request.newContext({ ignoreHTTPSErrors: environment.ignoreHttpsErrors });
+  const base = baseURL.replace(/\/+$/, "");
+  const resolve = (url: unknown) =>
+    typeof url === "string" && !/^https?:\/\//.test(url) ? `${base}${url}` : url;
+  return new Proxy(ctx, {
+    get(target, prop, receiver) {
+      const value = Reflect.get(target, prop, receiver) as unknown;
+      if (typeof value !== "function") return value;
+      if (typeof prop === "string" && REQUEST_METHODS.has(prop)) {
+        return (url: unknown, options?: unknown) =>
+          (value as (u: unknown, o?: unknown) => unknown).call(target, resolve(url), options);
+      }
+      return (value as (...a: unknown[]) => unknown).bind(target);
+    },
+  });
+}
 
 // The sign-in API rate-limits per client IP, read from X-Forwarded-For (see
 // apps/bff-customer/src/app/limiter.py): e.g. 10 email checks a minute. Every
