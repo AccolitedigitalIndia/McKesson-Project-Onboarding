@@ -15,7 +15,7 @@ from typing import Any
 import httpx
 import pytest
 from app.limiter import limiter
-from app.signin.gateway import PasskeyOptions
+from app.signin.gateway import GatewayError, PasskeyOptions
 from app.signin.mock_gateway import MockGateway
 from fastapi.testclient import TestClient
 
@@ -533,10 +533,13 @@ class _DelayedMock(MockGateway):
     def __init__(self, options_delay: float = 0.0, skip_delays: tuple[float, ...] = ()) -> None:
         super().__init__(password=PASSWORD, code=CODE, lockout_threshold=3)
         self.options_delay = options_delay
+        self.options_fail = False
         self.skip_delays = list(skip_delays)
 
     async def passkey_registration_options(self, state: dict[str, Any]) -> PasskeyOptions:
         await asyncio.sleep(self.options_delay)
+        if self.options_fail:
+            raise GatewayError("provider timed out")
         return await super().passkey_registration_options(state)
 
     async def skip_passkey(self, state: dict[str, Any]) -> dict[str, Any]:
@@ -579,6 +582,23 @@ def test_late_passkey_options_cannot_pull_the_code_step_back() -> None:
     assert skipped["step"] == "enroll_mfa"
     assert late["step"] == "enroll_mfa"
     assert client.get("/auth/signin/state").json()["step"] == "enroll_mfa"
+    assert post(client, "/auth/activation/mfa", {"code": CODE})["step"] == "account_ready"
+
+
+def test_a_late_failing_options_call_keeps_the_progressed_attempt() -> None:
+    gateway = _DelayedMock()
+    client, _ = _make_client(gateway=gateway)
+    activate_to_passkey(client)
+    gateway.options_delay, gateway.options_fail = 0.2, True
+    # The options call fails at the provider after a skip has reached the code:
+    # the stale failure must not end the attempt that moved on.
+    late, skipped = _at_once(
+        client,
+        (0, "/auth/activation/passkey/options", None),
+        (0.05, "/auth/activation/passkey/skip", None),
+    )
+    assert skipped["step"] == "enroll_mfa"
+    assert late["step"] == "enroll_mfa"
     assert post(client, "/auth/activation/mfa", {"code": CODE})["step"] == "account_ready"
 
 

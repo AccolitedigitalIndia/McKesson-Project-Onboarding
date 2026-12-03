@@ -235,6 +235,9 @@ function CreatePasskeyScreen() {
   const prompt = useRef<AbortController | null>(null);
 
   async function create() {
+    // Try again stays focusable while busy (aria-disabled), so a repeat click
+    // lands here: it must not abort the request already under way.
+    if (pending) return;
     prompt.current?.abort();
     const controller = new AbortController();
     prompt.current = controller;
@@ -253,7 +256,10 @@ function CreatePasskeyScreen() {
         setPhase("failed");
         return setRateLimited(true);
       }
-      if (fresh?.kind !== "result") return;
+      if (!fresh) return;
+      // The request failed and recovery kept this step (otherwise it moved on):
+      // show Try again and the skip rather than an empty screen.
+      if (fresh.kind === "recovered") return setPhase("failed");
       if (fresh.result.step !== "create_passkey") return void goToStep(fresh.result);
       options = fresh.result.passkeyOptions ?? null;
     }

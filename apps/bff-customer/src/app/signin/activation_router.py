@@ -29,6 +29,7 @@ from __future__ import annotations
 from typing import Literal
 
 from app.limiter import limiter
+from app.logging import get_logger
 from app.signin.audit import audit, email_fingerprint
 from app.signin.gateway import ActivationStatus, OtpResult, OtpStatus
 from app.signin.invitation_client import request_new_invitation
@@ -61,6 +62,8 @@ from shared_api.schemas import (
 )
 
 # Module level: slowapi registers a limit each time a handler is decorated.
+logger = get_logger(__name__)
+
 router = APIRouter(prefix="/auth/activation", tags=["auth"])
 
 
@@ -198,6 +201,37 @@ def _to_email_code(txn: SigninTransaction, signin: SigninState) -> SigninStepRes
     )
 
 
+def _moved_on(
+    signin: SigninState, txn_id: str | None, txn: SigninTransaction, expected: Step
+) -> bool:
+    """A concurrent request moved this attempt on (or ended it) while ours was
+    waiting for the provider."""
+    return signin.transactions.get(txn_id) is not txn or txn.step is not expected
+
+
+def _failed_unless_moved_on(
+    response: Response,
+    settings: SettingsDep,
+    signin: SigninState,
+    txn_id: str | None,
+    txn: SigninTransaction,
+    expected: Step,
+    error: Exception,
+    stage: str,
+) -> SigninStepResponse:
+    """A provider failure ends the attempt (3.14), unless a concurrent request
+    has already moved it on: a stale request must not delete that progress."""
+    if _moved_on(signin, txn_id, txn, expected):
+        logger.warning(
+            "stale_activation_request_failed",
+            stage=stage,
+            gateway=signin.gateway.name,
+            error_type=type(error).__name__,
+        )
+        return _current_step(signin.transactions.get(txn_id))
+    return failed(response, settings, signin, txn_id, error, stage)
+
+
 async def _passkey_step(
     response: Response,
     settings: SettingsDep,
@@ -214,8 +248,10 @@ async def _passkey_step(
     try:
         options = await signin.gateway.passkey_registration_options(txn.gateway_state)
     except _PROVIDER_ERRORS as e:
-        return failed(response, settings, signin, txn_id, e, "activation_passkey_options")
-    if signin.transactions.get(txn_id) is not txn or txn.step is not expected:
+        return _failed_unless_moved_on(
+            response, settings, signin, txn_id, txn, expected, e, "activation_passkey_options"
+        )
+    if _moved_on(signin, txn_id, txn, expected):
         return _current_step(signin.transactions.get(txn_id))
     txn.gateway_state = options.state
     txn.step = Step.CREATE_PASSKEY
@@ -249,7 +285,9 @@ async def create_password(
     try:
         result = await signin.gateway.set_initial_password(txn.gateway_state, body.password)
     except _PROVIDER_ERRORS as e:
-        return failed(response, settings, signin, txn_id, e, "activation_password")
+        return _failed_unless_moved_on(
+            response, settings, signin, txn_id, txn, Step.CREATE_PASSWORD, e, "activation_password"
+        )
     if not result.ok:
         return _step(
             SigninStep.CREATE_PASSWORD,
@@ -257,7 +295,7 @@ async def create_password(
             error=SigninError.PASSWORD_POLICY,
             failed_rules=result.failed_rules,
         )
-    if signin.transactions.get(txn_id) is not txn or txn.step is not Step.CREATE_PASSWORD:
+    if _moved_on(signin, txn_id, txn, Step.CREATE_PASSWORD):
         return _current_step(signin.transactions.get(txn_id))
     txn.gateway_state = result.state
     audit("activation_password_created", email_fp=email_fingerprint(txn.email))
@@ -307,8 +345,10 @@ async def create_passkey(
     try:
         result = await signin.gateway.register_passkey(txn.gateway_state, body.credential)
     except _PROVIDER_ERRORS as e:
-        return failed(response, settings, signin, txn_id, e, "activation_passkey")
-    if signin.transactions.get(txn_id) is not txn or txn.step is not Step.CREATE_PASSKEY:
+        return _failed_unless_moved_on(
+            response, settings, signin, txn_id, txn, Step.CREATE_PASSKEY, e, "activation_passkey"
+        )
+    if _moved_on(signin, txn_id, txn, Step.CREATE_PASSKEY):
         return _current_step(signin.transactions.get(txn_id))
     if result.status is OtpStatus.OK:
         txn.gateway_state = result.state
@@ -343,10 +383,19 @@ async def skip_passkey(
     try:
         state = await signin.gateway.skip_passkey(txn.gateway_state)
     except _PROVIDER_ERRORS as e:
-        return failed(response, settings, signin, txn_id, e, "activation_passkey_skip")
+        return _failed_unless_moved_on(
+            response,
+            settings,
+            signin,
+            txn_id,
+            txn,
+            Step.CREATE_PASSKEY,
+            e,
+            "activation_passkey_skip",
+        )
     # A concurrent skip (or passkey) may already have moved on to the code;
     # a late answer must not overwrite its state or reset the code attempts.
-    if signin.transactions.get(txn_id) is not txn or txn.step is not Step.CREATE_PASSKEY:
+    if _moved_on(signin, txn_id, txn, Step.CREATE_PASSKEY):
         return _current_step(signin.transactions.get(txn_id))
     txn.gateway_state = state
     audit(

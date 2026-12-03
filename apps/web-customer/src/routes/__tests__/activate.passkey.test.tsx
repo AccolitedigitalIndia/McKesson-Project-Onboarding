@@ -5,13 +5,14 @@ import { CREATE_PASSKEY_SCREEN, RATE_LIMITED } from "../../content/signinCopy";
 import { ApiError } from "../../services/onboardingApi";
 
 const goToStep = vi.fn();
+const recover = vi.fn();
 const postActivationPasskeyOptions = vi.fn();
 const createPasskey = vi.fn();
 
 // The screen under test needs neither a router nor the layout chrome.
 vi.mock("../../hooks/signin/useSignin", () => ({
   SIGNIN_STATE_KEY: ["signin", "state"],
-  useGoToStep: () => ({ goToStep, recover: vi.fn() }),
+  useGoToStep: () => ({ goToStep, recover }),
 }));
 vi.mock("../../hooks/signin/useRequireStep", () => ({
   useRequireStep: () => ({ ready: true }),
@@ -43,9 +44,10 @@ function renderScreen() {
   );
 }
 
-describe("Set up a passkey (2.7): fresh options are rate limited", () => {
+describe("Set up a passkey (2.7): when fresh options don't arrive", () => {
   beforeEach(() => {
     goToStep.mockReset();
+    recover.mockReset();
     postActivationPasskeyOptions.mockReset();
     createPasskey.mockReset();
   });
@@ -70,5 +72,35 @@ describe("Set up a passkey (2.7): fresh options are rate limited", () => {
     expect(await screen.findByText(CREATE_PASSKEY_SCREEN.waiting)).toBeTruthy();
     expect(postActivationPasskeyOptions).toHaveBeenCalledTimes(2);
     expect(screen.queryByText(RATE_LIMITED)).toBeNull();
+  });
+
+  it("offers Try again and the skip when the request failed and recovery kept this step", async () => {
+    postActivationPasskeyOptions.mockRejectedValueOnce(new ApiError(500));
+
+    renderScreen();
+
+    expect(
+      await screen.findByRole("button", { name: CREATE_PASSKEY_SCREEN.tryAgain }),
+    ).toBeTruthy();
+    expect(screen.getByRole("button", { name: CREATE_PASSKEY_SCREEN.skip })).toBeTruthy();
+    expect(recover).toHaveBeenCalledTimes(1);
+  });
+
+  it("ignores a second Try again while the first is still asking for options", async () => {
+    postActivationPasskeyOptions.mockRejectedValueOnce(new ApiError(429));
+    renderScreen();
+    const tryAgain = await screen.findByRole("button", { name: CREATE_PASSKEY_SCREEN.tryAgain });
+
+    let answer: (value: unknown) => void = () => {};
+    postActivationPasskeyOptions.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+    createPasskey.mockReturnValue(new Promise(() => {})); // the browser prompt stays open
+    fireEvent.click(tryAgain);
+    fireEvent.click(tryAgain);
+    answer({ step: "create_passkey", passkeyOptions: { challenge: "abc" } });
+
+    // The first retry was not aborted by the second click: its prompt opens.
+    expect(await screen.findByText(CREATE_PASSKEY_SCREEN.waiting)).toBeTruthy();
+    expect(createPasskey).toHaveBeenCalledTimes(1);
+    expect(postActivationPasskeyOptions).toHaveBeenCalledTimes(2);
   });
 });
