@@ -16,10 +16,10 @@
 #   - Okta: the app's sign-in redirect URI and a Trusted Origin (CORS + Redirect)
 # Services from the git branch dev: web-customer, bff-customer, user-service, invitation-service. Images are
 # tagged with the dev commit they were built from; when components differ, override per component, e.g.
-#   --set global.imageTag=7f5f903 --set webCustomer.image.tag=4cd0aff --set bffCustomer.image.tag=4cd0aff
+#   --set global.imageTag=7f5f903 --set bffCustomer.image.tag=4cd0aff --set webCustomer.image.tag=okta-9693938
 # The staff apps (web-internal, bff-internal) are not deployed yet: they need their own Okta app.
-# Okta: the same Okta org and app as dev, because the web image has dev's Okta issuer and client ID built in
-# (VITE_OKTA_ISSUER, VITE_OKTA_CLIENT_ID). A separate QA Okta app would need its own web image build.
+# Okta: QA's own customer app (integrator-9693938). The web image must be built with the same issuer and
+# client ID (VITE_OKTA_ISSUER, VITE_OKTA_CLIENT_ID); QA runs web-customer:okta-9693938, built from 4cd0aff.
 global:
   environment: qa
 
@@ -38,12 +38,12 @@ bffCustomer:
     SIGNIN_TRANSPORT: okta_js
     WEB_ORIGIN: https://onboard.20.219.108.195.nip.io
     COOKIE_SECURE: "true"
-    OKTA_ISSUER: https://integrator-7901579.okta.com/oauth2/default
-    OKTA_CLIENT_ID: 0oa1abqwahrC8sDde698 # Okta app "Mckesson" in integrator-7901579 (same as dev)
+    OKTA_ISSUER: https://integrator-9693938.okta.com/oauth2/default
+    OKTA_CLIENT_ID: 0oa1ai26kun3lS96Q698 # QA's customer app in integrator-9693938 (secret: qa-okta-client-secret)
     OKTA_REDIRECT_URI: https://onboard.20.219.108.195.nip.io/auth/callback
     # Bearer-token verification (same Okta authorization server).
-    OIDC_ISSUER: https://integrator-7901579.okta.com/oauth2/default
-    OIDC_JWKS_URL: https://integrator-7901579.okta.com/oauth2/default/v1/keys
+    OIDC_ISSUER: https://integrator-9693938.okta.com/oauth2/default
+    OIDC_JWKS_URL: https://integrator-9693938.okta.com/oauth2/default/v1/keys
     OIDC_AUDIENCE: api://default
     # Invite emails through QA's Azure Communication Services (Azure-managed domain, Terraform output).
     ACS_SENDER_ADDRESS: DoNotReply@44a9f698-a520-4663-9de4-20bb5f2e8584.azurecomm.net
