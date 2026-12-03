@@ -15,10 +15,26 @@ export function clientIpFor(testId: string): string {
   return `10.${h[0]}.${h[1]}.${h[2]! || 1}`;
 }
 
-// Requests to the customer API, whichever host name the web app uses for it.
+const isLocalHost = (url: URL) => url.hostname === "localhost" || url.hostname === "127.0.0.1";
 const apiPort = new URL(urls.api).port;
-const isApiRequest = (url: URL) =>
-  url.port === apiPort && (url.hostname === "localhost" || url.hostname === "127.0.0.1");
+const webPort = new URL(urls.web).port;
+
+// Requests that reach the customer API: straight to it, or through the web
+// app's dev server, which proxies /auth/* and other API paths to it (the
+// sign-in screens call e.g. http://localhost:5173/auth/signin/identify).
+// The web app's own files (Vite modules, assets) are left alone.
+const isApiRequest = (url: URL) => {
+  if (!isLocalHost(url)) return false;
+  if (url.port === apiPort) return true;
+  if (url.port !== webPort) return false;
+  const path = url.pathname;
+  const isAppFile =
+    path.startsWith("/@") ||
+    path.startsWith("/src/") ||
+    path.startsWith("/node_modules/") ||
+    /\.[a-z0-9]+$/i.test(path);
+  return !isAppFile;
+};
 
 export const test = base.extend({
   // The header is added by interception, after the browser's CORS checks: a

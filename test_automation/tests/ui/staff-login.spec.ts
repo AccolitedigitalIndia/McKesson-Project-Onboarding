@@ -11,9 +11,11 @@ import { authData, staffEnabled, urls } from "../../support/test-data";
 // landing page.
 //
 // The hand-off tests run on every run (the staff app is stubbed). The landing
-// page tests need the real staff app and bff-internal, which reads staff from
-// PostgreSQL even in mock mode: run them with E2E_STAFF=true and DATABASE_URL
-// set (migrations applied); otherwise they skip.
+// page tests need the real staff app: run them with E2E_STAFF=true, which makes
+// Playwright start web-internal and bff-internal; otherwise they skip. No
+// database is needed: the landing page comes from the session's groups
+// (GET /api/access). Only bff-internal's /me/access and admin data routes use
+// the database, and these specs do not depend on them.
 
 const { staff } = authData;
 const STAFF_LOGIN_URL = `${urls.staffWeb}/auth/login`;
@@ -72,7 +74,7 @@ test.describe("staff login: hand-off from the shared email screen", () => {
 });
 
 test.describe("staff login: landing pages", () => {
-  test.skip(!staffEnabled, "needs the staff app and a database: set E2E_STAFF=true and DATABASE_URL");
+  test.skip(!staffEnabled, "needs the staff app: set E2E_STAFF=true");
 
   test("an admin lands on the dashboard", async ({ page }) => {
     await startStaffSignIn(page, staff.admin.email);
@@ -129,7 +131,11 @@ test.describe("staff login: landing pages", () => {
   test("an unknown staff email lands on the sign-in failure screen", async ({ page }) => {
     await startStaffSignIn(page, staff.unknown.email);
 
-    await expect(page).toHaveURL(/\/login\/error\?ref=/, { timeout: 15_000 });
+    // The failure screen (1.10) is in the customer app, with a support reference.
+    await expect(page).toHaveURL(new RegExp(`^${urls.web}/login/error\\?.*ref=`), {
+      timeout: 15_000,
+    });
+    await expect(page.getByRole("heading", { name: "We couldn't sign you in" })).toBeVisible();
   });
 
   test("a signed-out visit to the staff dashboard goes back to sign in", async ({ page }) => {

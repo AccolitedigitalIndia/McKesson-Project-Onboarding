@@ -10,6 +10,9 @@ export default defineConfig({
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 2 : 0,
+  // Dev servers (Vite, four of them with E2E_STAFF=true) are slow under a
+  // parallel run; 5s (the default) is too tight for page-to-page redirects.
+  expect: { timeout: 10_000 },
   reporter: [
     ["list"],
     ["html", { open: "never" }],
@@ -72,8 +75,8 @@ export default defineConfig({
           },
         ]),
     // Staff app (web-internal + bff-internal), only with E2E_STAFF=true.
-    // bff-internal needs DATABASE_URL (PostgreSQL with the migrations applied)
-    // in the environment: it reads staff from the database even in mock mode.
+    // No database needed for the landing pages (they come from the mock
+    // sign-in's groups); DATABASE_URL is passed through if you set one.
     ...(staffEnabled && !process.env.E2E_STAFF_BASE_URL
       ? [
           {
@@ -93,6 +96,8 @@ export default defineConfig({
               SIGNIN_GATEWAY: "mock",
               WEB_ORIGIN: urls.staffWeb,
               CUSTOMER_SIGNIN_URL: `${urls.web}/login`,
+              // The sign-in failure screen (1.10) lives in the customer app.
+              LOGIN_FAILURE_URL: `${urls.web}/login/error?who=staff`,
               COOKIE_SECURE: "false",
               OKTA_ISSUER: "https://mock.okta.example/oauth2/default",
               OKTA_CLIENT_ID: "mock-client-id",

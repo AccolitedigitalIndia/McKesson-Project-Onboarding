@@ -94,7 +94,7 @@ export const invitationEnabled = process.env.E2E_INVITATION === "true";
 export const invitationSendEnabled = invitationEnabled && process.env.E2E_INVITATION_SEND === "true";
 export const invitationApiKey = process.env.E2E_INVITATION_API_KEY ?? "";
 
-// The staff app needs bff-internal, which reads staff from PostgreSQL even in
-// mock mode. Staff landing-page specs run only when E2E_STAFF=true (with
-// DATABASE_URL set for bff-internal); otherwise they skip.
+// Staff landing-page specs need the staff app (web-internal + bff-internal),
+// which Playwright starts only when E2E_STAFF=true; otherwise they skip. No
+// database is needed: the landing page comes from the mock sign-in's groups.
 export const staffEnabled = process.env.E2E_STAFF === "true";
