@@ -75,7 +75,7 @@ keyVault:
   enabled: true
   name: kv-mckesson-dev01
   tenantId: 9d343c00-4814-47eb-abcd-e3a0761d628b
-  workloadIdentityClientId: REPLACE-ME # id-bff-customer-dev
+  workloadIdentityClientId: 42de75f3-c6c6-4ac9-b9b4-01a86782802d # id-bff-customer-dev
   syncedSecretName: bff-customer-env
   secrets:
     - { objectName: dev-database-url, envName: DATABASE_URL }
@@ -90,13 +90,13 @@ keyVault:
 services:
   user-service:
     enabled: true
-    workloadIdentityClientId: REPLACE-ME # id-user-service-dev
+    workloadIdentityClientId: aa2e350c-82a4-4589-be85-c04d473efa48 # id-user-service-dev
     secrets:
       - { objectName: dev-database-url, envName: DATABASE_URL }
       - { objectName: dev-user-service-token, envName: USER_SERVICE_TOKEN }
   invitation-service:
     enabled: true
-    workloadIdentityClientId: REPLACE-ME # id-invitation-service-dev
+    workloadIdentityClientId: d6cff25e-6776-4036-99be-4cd8a8d01410 # id-invitation-service-dev
     config:
       LOG_FORMAT: json
       SERVICE_NAME: invitation-service
