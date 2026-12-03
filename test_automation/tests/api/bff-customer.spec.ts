@@ -1,10 +1,12 @@
 import { expect, request, test, type APIRequestContext } from "@playwright/test";
+import { clientIpFor } from "../../support/fixtures";
+import { authData, urls } from "../../support/test-data";
 
 // Flow tests against the bff-customer HTTP API. Playwright starts the API
 // (see playwright.config.ts) with mock auth on and no database, so the
 // in-memory customer fixtures and demo seed are used.
 
-const API_URL = process.env.E2E_API_URL ?? "http://127.0.0.1:8000";
+const API_URL = urls.api;
 const HERO_ID = "cust-patel-ophthalmology";
 const DEMO_EMAIL = "demo@example.com"; // maps to sub user-demo, which owns the seeded sessions
 
@@ -196,4 +198,50 @@ test.describe("legal documents", () => {
       await api.dispose();
     });
   }
+});
+
+test.describe("sign-in: customer and staff emails", () => {
+  // Shared email step (POST /auth/signin/identify): customers continue in the
+  // customer app; staff emails are handed off to the staff app. Sign-in POSTs
+  // are CSRF-protected: they must come from the web app's origin.
+  // Own client address per test (see support/fixtures.ts): the identify step is
+  // rate-limited per client.
+  const fromWebApp = () => ({ Origin: urls.web, "X-Forwarded-For": clientIpFor(test.info().testId) });
+
+  test("a sign-in request from another origin is refused", async () => {
+    const api = await request.newContext({ baseURL: API_URL });
+    const res = await api.post("/auth/signin/identify", {
+      headers: { ...fromWebApp(), Origin: "https://evil.example" },
+      data: { email: authData.customer.linked.email },
+    });
+    expect(res.status()).toBe(403);
+    await api.dispose();
+  });
+
+  test("a customer email continues to the password step", async () => {
+    const api = await request.newContext({ baseURL: API_URL });
+    const res = await api.post("/auth/signin/identify", {
+      headers: fromWebApp(),
+      data: { email: authData.customer.linked.email },
+    });
+    expect(res.status()).toBe(200);
+    expect(await res.json()).toMatchObject({ step: "password" });
+    await api.dispose();
+  });
+
+  test("a staff email is handed off to the staff app with a login hint", async () => {
+    const api = await request.newContext({ baseURL: API_URL });
+    const email = authData.staff.admin.email;
+    const res = await api.post("/auth/signin/identify", {
+      headers: fromWebApp(),
+      data: { email },
+    });
+    expect(res.status()).toBe(200);
+    const body = await res.json();
+    expect(body.step).toBe("staff");
+    const target = new URL(body.redirectTo ?? body.redirect_to);
+    expect(`${target.origin}${target.pathname}`).toBe(`${urls.staffWeb}/auth/login`);
+    expect(target.searchParams.get("login_hint")).toBe(email);
+    await api.dispose();
+  });
 });

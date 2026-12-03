@@ -5,6 +5,11 @@ import { fileURLToPath } from "node:url";
 // a loader here; specs and playwright.config.ts import from this module and
 // never hardcode credentials, tokens or codes.
 
+interface TestUser {
+  email: string;
+  name?: string;
+}
+
 export interface AuthData {
   signin: {
     password: string;
@@ -12,10 +17,19 @@ export interface AuthData {
     wrongPassword: string;
     wrongCode: string;
   };
-  users: {
-    heroCustomer: { email: string; name: string };
-    unknown: { email: string };
-    pendingInvite: { email: string; newPassword: string };
+  customer: {
+    linked: TestUser;
+    unlinked: TestUser;
+    unknown: TestUser;
+    pendingInvite: TestUser & { newPassword: string };
+  };
+  staff: {
+    emailDomain: string;
+    admin: TestUser;
+    specialist: TestUser;
+    pendingRole: TestUser;
+    noAccess: TestUser;
+    unknown: TestUser;
   };
   invites: {
     pending: string;
@@ -38,3 +52,49 @@ function loadAuth(): AuthData {
 }
 
 export const authData: AuthData = loadAuth();
+
+export interface InvitationData {
+  customerTenantCode: string;
+  internalTenantCode: string;
+  unknownTenantCode: string;
+  inviteEmailPrefix: string;
+  inviteEmailDomain: string;
+  invalidEmail: string;
+}
+
+function loadInvitations(): InvitationData {
+  const data = loadJson<InvitationData>("invitations.json");
+  data.customerTenantCode = process.env.E2E_INVITE_TENANT_CODE ?? data.customerTenantCode;
+  return data;
+}
+
+export const invitationData: InvitationData = loadInvitations();
+
+// A new, never-invited address for one test run.
+export function newInviteEmail(): string {
+  const { inviteEmailPrefix, inviteEmailDomain } = invitationData;
+  return `${inviteEmailPrefix}+${Date.now()}${Math.floor(Math.random() * 1000)}@${inviteEmailDomain}`;
+}
+
+// Servers the specs talk to. One place, so the config and specs agree.
+export const urls = {
+  web: process.env.E2E_BASE_URL ?? "http://localhost:5173",
+  api: process.env.E2E_API_URL ?? "http://127.0.0.1:8000",
+  staffWeb: process.env.E2E_STAFF_BASE_URL ?? "http://localhost:5174",
+  staffApi: process.env.E2E_STAFF_API_URL ?? "http://127.0.0.1:8001",
+  invitation: process.env.E2E_INVITATION_URL ?? "http://127.0.0.1:8007",
+};
+
+// The invitation service needs the user-service, PostgreSQL and Okta (secrets
+// from Azure Key Vault), so its specs are opt-in: start it yourself and set
+// E2E_INVITATION=true (and E2E_INVITATION_API_KEY if it requires a key).
+// E2E_INVITATION_SEND=true additionally allows the specs that create real
+// invitations in Okta (to .invalid addresses).
+export const invitationEnabled = process.env.E2E_INVITATION === "true";
+export const invitationSendEnabled = invitationEnabled && process.env.E2E_INVITATION_SEND === "true";
+export const invitationApiKey = process.env.E2E_INVITATION_API_KEY ?? "";
+
+// The staff app needs bff-internal, which reads staff from PostgreSQL even in
+// mock mode. Staff landing-page specs run only when E2E_STAFF=true (with
+// DATABASE_URL set for bff-internal); otherwise they skip.
+export const staffEnabled = process.env.E2E_STAFF === "true";

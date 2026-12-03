@@ -1,5 +1,7 @@
-import { expect, test, type Page } from "@playwright/test";
+import { type Page } from "@playwright/test";
+import { expect, test } from "../../support/fixtures";
 import { authData } from "../../support/test-data";
+import { addVirtualAuthenticator } from "../../support/webauthn";
 
 // Invitation / activation flow (/activate?token=...). The API runs with
 // SIGNIN_GATEWAY=mock, so the invite tokens come from
@@ -14,8 +16,8 @@ import { authData } from "../../support/test-data";
 const PENDING_TOKEN = authData.invites.pending;
 const EXPIRED_TOKEN = authData.invites.expired;
 const EXISTING_TOKEN = authData.invites.existingAccount;
-const PENDING_EMAIL = authData.users.pendingInvite.email;
-const NEW_PASSWORD = authData.users.pendingInvite.newPassword;
+const PENDING_EMAIL = authData.customer.pendingInvite.email;
+const NEW_PASSWORD = authData.customer.pendingInvite.newPassword;
 const CODE = authData.signin.code;
 const WRONG_CODE = authData.signin.wrongCode;
 
@@ -35,6 +37,17 @@ async function openPendingInvite(page: Page): Promise<boolean> {
     .waitForURL(/\/activate\/login$/, { timeout: 5000 })
     .then(() => true)
     .catch(() => false);
+}
+
+// Log In -> method choice -> passkey. Passkey is preselected ("Recommended")
+// when the browser supports passkeys.
+async function choosePasskey(page: Page) {
+  await page.getByRole("button", { name: "Continue" }).click();
+  await expect(page).toHaveURL(/\/activate\/method$/);
+  const passkey = page.getByRole("radio", { name: /Passkey/ });
+  await expect(passkey).toBeChecked();
+  await page.getByRole("button", { name: "Continue", exact: true }).click();
+  await expect(page).toHaveURL(/\/activate\/passkey$/);
 }
 
 async function choosePassword(page: Page) {
@@ -88,9 +101,10 @@ test.describe("activation: invitation links", () => {
   });
 });
 
-test.describe("activation: password path", () => {
+test.describe("activation: pending account (password and passkey paths)", () => {
   // These share one mock user (and its server-side attempt), so they must not
-  // run in parallel.
+  // run in parallel. The passkey tests stop before the code is accepted, so the
+  // account stays pending for the final password activation.
   test.describe.configure({ mode: "serial" });
 
   test("a password that breaks the rules is rejected", async ({ page }) => {
@@ -130,6 +144,46 @@ test.describe("activation: password path", () => {
     await expect(page.getByText("That code isn't right")).toBeVisible();
     await expect(page.getByText("Attempt 1 of 3.")).toBeVisible();
     await expect(page).toHaveURL(/\/activate\/second-step$/);
+  });
+
+  test("creating a passkey moves on to the emailed code", async ({ page }) => {
+    await addVirtualAuthenticator(page);
+    test.skip(!(await openPendingInvite(page)), "pending account already activated");
+    await choosePasskey(page);
+
+    // The virtual authenticator answers the browser prompt; the code comes next.
+    await expect(page).toHaveURL(/\/activate\/second-step$/, { timeout: 15_000 });
+    await expect(page.getByRole("heading", { name: "Verify it's you" })).toBeVisible();
+    await expect(page.getByText("finish setting up your account")).toBeVisible();
+  });
+
+  test("a wrong code after creating a passkey shows an error", async ({ page }) => {
+    await addVirtualAuthenticator(page);
+    test.skip(!(await openPendingInvite(page)), "pending account already activated");
+    await choosePasskey(page);
+    await expect(page).toHaveURL(/\/activate\/second-step$/, { timeout: 15_000 });
+
+    await enterCode(page, WRONG_CODE);
+    await page.getByRole("button", { name: "Verify and finish" }).click();
+    await expect(page.getByText("That code isn't right")).toBeVisible();
+    await expect(page.getByText("Attempt 1 of 3.")).toBeVisible();
+  });
+
+  test("a cancelled passkey prompt offers to try again or choose another method", async ({
+    page,
+  }) => {
+    await addVirtualAuthenticator(page, { userVerifies: false });
+    test.skip(!(await openPendingInvite(page)), "pending account already activated");
+    await choosePasskey(page);
+
+    await expect(
+      page.getByText("The passkey request was cancelled or timed out."),
+    ).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
+
+    await page.getByRole("button", { name: "Choose a different method" }).click();
+    await expect(page).toHaveURL(/\/activate\/method$/);
+    await expect(page.getByRole("heading", { name: "Choose how you'll sign in" })).toBeVisible();
   });
 
   // Keep last: it activates the pending account (see the note at the top).

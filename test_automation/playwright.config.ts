@@ -1,8 +1,9 @@
 import { defineConfig, devices } from "@playwright/test";
-import { authData } from "./support/test-data";
+import { authData, staffEnabled, urls } from "./support/test-data";
 
-const webURL = process.env.E2E_BASE_URL ?? "http://localhost:5173";
-const apiURL = process.env.E2E_API_URL ?? "http://127.0.0.1:8000";
+// Staff sign-in hand-off: bff-customer sends staff emails to the staff app's
+// /auth/login (with login_hint), which bff-internal answers.
+const STAFF_SIGNIN_URL = `${urls.staffWeb}/auth/login`;
 
 export default defineConfig({
   testDir: "./tests",
@@ -15,24 +16,25 @@ export default defineConfig({
     ["allure-playwright", { resultsDir: "allure-results", detail: true, suiteTitle: true }],
   ],
   use: {
-    baseURL: webURL,
+    baseURL: urls.web,
     trace: "on-first-retry",
   },
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
   webServer: [
-    // Web app (UI specs). Skipped when E2E_BASE_URL points at a running app.
+    // Customer web app (UI specs). Skipped when E2E_BASE_URL points at a running app.
     ...(process.env.E2E_BASE_URL
       ? []
       : [
           {
             command: "pnpm --filter @lasso/web-customer dev",
             cwd: "..",
-            url: webURL,
+            url: urls.web,
             reuseExistingServer: !process.env.CI,
             // Server-side sign-in (the login screens), pointed at the API below.
             env: {
               VITE_AUTH_PROVIDER: "okta",
               VITE_API_BASE_URL: "http://localhost:8000",
+              VITE_STAFF_APP_URL: urls.staffWeb,
             },
           },
         ]),
@@ -44,7 +46,7 @@ export default defineConfig({
           {
             command: "poetry run uvicorn app.main:app --app-dir src --port 8000",
             cwd: "../apps/bff-customer",
-            url: `${apiURL}/health`,
+            url: `${urls.api}/health`,
             reuseExistingServer: !process.env.CI,
             env: {
               ENVIRONMENT: "local",
@@ -55,16 +57,53 @@ export default defineConfig({
               SIGNIN_GATEWAY: "mock",
               MOCK_SIGNIN_PASSWORD: authData.signin.password,
               MOCK_SIGNIN_CODE: authData.signin.code,
+              // Emails on this domain are staff: handed off to the staff app.
+              STAFF_EMAIL_DOMAINS: authData.staff.emailDomain,
+              STAFF_SIGNIN_URL,
               COOKIE_SECURE: "false",
-              WEB_ORIGIN: webURL,
+              WEB_ORIGIN: urls.web,
               // Placeholders: the mock gateway never calls Okta, but the
               // cookie-login settings must be present to boot.
               OKTA_ISSUER: "https://mock.okta.example/oauth2/default",
               OKTA_CLIENT_ID: "mock-client-id",
               OKTA_CLIENT_SECRET: "mock-client-secret",
-              OKTA_REDIRECT_URI: `${webURL}/auth/callback`,
+              OKTA_REDIRECT_URI: `${urls.web}/auth/callback`,
             },
           },
         ]),
+    // Staff app (web-internal + bff-internal), only with E2E_STAFF=true.
+    // bff-internal needs DATABASE_URL (PostgreSQL with the migrations applied)
+    // in the environment: it reads staff from the database even in mock mode.
+    ...(staffEnabled && !process.env.E2E_STAFF_BASE_URL
+      ? [
+          {
+            command: "pnpm --filter @lasso/web-internal dev",
+            cwd: "..",
+            url: urls.staffWeb,
+            reuseExistingServer: !process.env.CI,
+          },
+          {
+            command: "poetry run uvicorn app.main:app --app-dir src --port 8001",
+            cwd: "../apps/bff-internal",
+            url: `${urls.staffApi}/health`,
+            reuseExistingServer: !process.env.CI,
+            env: {
+              ENVIRONMENT: "local",
+              // Mock McKesson federation: staff come from mock_staff.json.
+              SIGNIN_GATEWAY: "mock",
+              WEB_ORIGIN: urls.staffWeb,
+              CUSTOMER_SIGNIN_URL: `${urls.web}/login`,
+              COOKIE_SECURE: "false",
+              OKTA_ISSUER: "https://mock.okta.example/oauth2/default",
+              OKTA_CLIENT_ID: "mock-client-id",
+              OKTA_CLIENT_SECRET: "mock-client-secret",
+              OKTA_REDIRECT_URI: `${urls.staffWeb}/auth/callback`,
+              STAFF_ACCESS_GROUPS: "OnBoard-Users",
+              STAFF_ROLE_GROUPS: "OnBoard-Admins:admin,OnBoard-Specialists:specialist",
+              DATABASE_URL: process.env.DATABASE_URL ?? "",
+            },
+          },
+        ]
+      : []),
   ],
 });

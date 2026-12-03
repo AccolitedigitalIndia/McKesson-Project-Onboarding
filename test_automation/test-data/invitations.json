@@ -1,0 +1,9 @@
+{
+  "_comment": "Test data for the invitation-service API specs (tests/api/invitation-service.spec.ts). Tenant codes come from the database migrations, so every migrated database has them: UNASSIGNED is the placeholder external (customer) tenant (migration 0004), MCKESSON the internal tenant (migration 0003). Override with E2E_INVITE_TENANT_CODE when you want invites on a real customer tenant (e.g. PATEL_OPHTHALMOLOGY once seeded). New invitations go to inviteEmailPrefix + a timestamp + '@' + inviteEmailDomain; .invalid never resolves (RFC 2606), so no real inbox receives them.",
+  "customerTenantCode": "UNASSIGNED",
+  "internalTenantCode": "MCKESSON",
+  "unknownTenantCode": "NO_SUCH_TENANT",
+  "inviteEmailPrefix": "qa-invite",
+  "inviteEmailDomain": "example.invalid",
+  "invalidEmail": "not-an-email"
+}

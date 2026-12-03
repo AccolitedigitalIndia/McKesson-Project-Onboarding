@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "../../support/fixtures";
 
 // Legal pages (/legal/<slug>), public and linked from the footer of the
 // sign-in screens. The text comes from the BFF, which reads it from an
