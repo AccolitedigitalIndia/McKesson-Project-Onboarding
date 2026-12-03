@@ -1,4 +1,4 @@
-import { WEB_ENV } from "@lasso/api-types";
+import { WEB_ENV } from "@onboard/api-types";
 import { mockAuthProvider } from "./mock";
 import { bffAuthProvider } from "./bff";
 import type { AuthProvider } from "./provider";

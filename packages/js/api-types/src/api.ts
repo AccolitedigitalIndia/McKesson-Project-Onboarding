@@ -32,7 +32,7 @@ export const API_PATHS = {
   // Staff app: which access screen applies (1.6 / 1.7 / Command Center).
   staffAccess: "/api/access",
   staffAdminSettings: "/api/admin/settings",
-  // Customer sign-in screens (email -> password -> emailed code). The BFF
+  // Customer sign-in screens (email -> password or passkey -> emailed code). The BFF
   // drives the identity provider and enforces the order.
   signinState: "/auth/signin/state",
   signinIdentify: "/auth/signin/identify",
@@ -50,12 +50,14 @@ export const API_PATHS = {
   signinOktaActivationStart: "/auth/signin/okta/activation/start",
   // Invitation and activation (2.x)
   activationStart: "/auth/activation/start",
-  // The invitation's login screen: Continue sends the email code (2.2).
+  // The invitation's login screen: Continue goes on to Create password (step 1 of 3).
   activationContinue: "/auth/activation/continue",
-  activationMethod: "/auth/activation/method",
-  activationBack: "/auth/activation/back",
-  activationPasskey: "/auth/activation/passkey",
   activationPassword: "/auth/activation/password",
+  // Set up a passkey (step 2 of 3): fresh creation options, the new passkey, and skipping it
+  // when this device cannot create one.
+  activationPasskeyOptions: "/auth/activation/passkey/options",
+  activationPasskey: "/auth/activation/passkey",
+  activationPasskeySkip: "/auth/activation/passkey/skip",
   activationMfa: "/auth/activation/mfa",
   activationMfaResend: "/auth/activation/mfa/resend",
   activationRequestInvitation: "/auth/activation/request-invitation",

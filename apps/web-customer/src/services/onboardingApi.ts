@@ -29,7 +29,7 @@ import {
   type SaveResponse,
   type SubmitRequest,
   type SubmitResponse,
-} from "@lasso/api-types";
+} from "@onboard/api-types";
 import { authProvider } from "../lib/auth";
 
 // ---------------------------------------------------------------------------

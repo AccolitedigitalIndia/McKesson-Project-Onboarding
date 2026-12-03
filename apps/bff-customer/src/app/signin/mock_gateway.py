@@ -1,8 +1,9 @@
 """Local-dev IdentityGateway: test identities from a fixture, no network calls.
 
-Behaves like the Okta policy we are asking for (password first, then an email
-code; passkeys as an alternative) so the screens and the order rules can be
-built and tested before the Interaction Code grant is enabled. Refused outside
+Behaves like the Okta policy we are asking for (password or passkey first, then
+an email code; activation sets up a password, then a passkey, then the email
+code) so the screens and the order rules can be built and tested before the
+Interaction Code grant is enabled. Refused outside
 local/development.
 
 No email is sent: the "sent" code is MOCK_SIGNIN_CODE, and links that an email
@@ -241,14 +242,14 @@ class MockGateway:
                 return PasswordResult(PasswordStatus.LOCKED, state)
             return PasswordResult(PasswordStatus.INVALID, state)
         user.failed_passwords = 0
-        return PasswordResult(PasswordStatus.OK, {**state, "password_ok": True})
+        return PasswordResult(PasswordStatus.OK, {**state, "first_factor_ok": True})
 
     async def resend_code(self, state: dict[str, Any]) -> dict[str, Any]:
         return state  # the mock code never changes
 
     async def verify_code(self, state: dict[str, Any], code: str) -> OtpResult:
         user = self._user(state)
-        if user is None or not state.get("password_ok"):
+        if user is None or not state.get("first_factor_ok"):
             # The router enforces the order too; this is defence in depth.
             return OtpResult(OtpStatus.INVALID, state=state)
         if not _equal(code, self._code):
@@ -292,7 +293,8 @@ class MockGateway:
                     user.locked = True
             return OtpResult(OtpStatus.INVALID, state=spent)
         user.failed_passwords = 0
-        return OtpResult(OtpStatus.OK, identity=self._identity(user), state=spent)
+        # The first factor: the "emailed" code comes next (verify_code).
+        return OtpResult(OtpStatus.OK, state={**spent, "first_factor_ok": True})
 
     async def resend_invitation(self, state: dict[str, Any]) -> DevLink | None:
         user = self._user(state)
@@ -379,9 +381,12 @@ class MockGateway:
             or not cred_id
             or not self._check_client_data(credential, challenge, "webauthn.create")
         ):
-            return OtpResult(OtpStatus.INVALID, state=state)
-        # Held until the emailed code checks out (verify_mfa_enrollment).
-        held = {k: v for k, v in state.items() if k not in ("passkey_challenge", "held_password")}
+            # The challenge is spent; the held password stays for a retry or a skip.
+            spent = {k: v for k, v in state.items() if k != "passkey_challenge"}
+            return OtpResult(OtpStatus.INVALID, state=spent)
+        # Held next to the password until the emailed code checks out
+        # (verify_mfa_enrollment).
+        held = {k: v for k, v in state.items() if k != "passkey_challenge"}
         return OtpResult(OtpStatus.OK, state={**held, "held_passkey": cred_id})
 
     async def set_initial_password(self, state: dict[str, Any], password: str) -> PasswordSetResult:
@@ -393,8 +398,11 @@ class MockGateway:
             return PasswordSetResult(False, failed_rules=failed, state=state)
         # Held until the emailed code checks out (verify_mfa_enrollment). The
         # state stays on the server, in the attempt; it is never sent out.
-        held = {k: v for k, v in state.items() if k != "held_passkey"}
-        return PasswordSetResult(True, state={**held, "held_password": password})
+        return PasswordSetResult(True, state={**state, "held_password": password})
+
+    async def skip_passkey(self, state: dict[str, Any]) -> dict[str, Any]:
+        # No passkey: drop any pending challenge; the "emailed" code is MOCK_SIGNIN_CODE.
+        return {k: v for k, v in state.items() if k not in ("passkey_challenge", "held_passkey")}
 
     async def verify_mfa_enrollment(self, state: dict[str, Any], code: str) -> OtpResult:
         user = self._user(state)
@@ -403,13 +411,12 @@ class MockGateway:
         if (
             user is None
             or not user.pending
-            or not (held_password or held_passkey)
+            or not held_password  # the password is step 1 of 3, never skipped
             or not _equal(code, self._code)
         ):
             return OtpResult(OtpStatus.INVALID, state=state)
         # The inbox is proven: save what was held and finish activation.
-        if held_password:
-            user.password = str(held_password)
+        user.password = str(held_password)
         if held_passkey:
             user.passkeys.add(str(held_passkey))
         user.pending = False

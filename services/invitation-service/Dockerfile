@@ -40,19 +40,19 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PATH="/srv/services/invitation-service/.venv/bin:$PATH"
 
 # uid/gid 1001 matches the other services; set runAsUser/runAsGroup to 1001 in any k8s manifest.
-RUN groupadd --system --gid 1001 lasso \
- && useradd --system --uid 1001 --gid lasso --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin lasso
+RUN groupadd --system --gid 1001 onboard \
+ && useradd --system --uid 1001 --gid onboard --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin onboard
 
 WORKDIR /srv/services/invitation-service
 
-COPY --from=builder --chown=lasso:lasso /srv/services/invitation-service/.venv ./.venv
+COPY --from=builder --chown=onboard:onboard /srv/services/invitation-service/.venv ./.venv
 # The editable install of okta_client points here.
-COPY --from=builder --chown=lasso:lasso /srv/packages/python/okta-client/src /srv/packages/python/okta-client/src
+COPY --from=builder --chown=onboard:onboard /srv/packages/python/okta-client/src /srv/packages/python/okta-client/src
 # Shared logging package (ADR-0005); PYTHONPATH makes `onboard_logging` importable.
-COPY --chown=lasso:lasso packages/python/logging/src /srv/shared-logging-src
-COPY --chown=lasso:lasso services/invitation-service/src ./src
+COPY --chown=onboard:onboard packages/python/logging/src /srv/shared-logging-src
+COPY --chown=onboard:onboard services/invitation-service/src ./src
 
-USER lasso
+USER onboard
 
 EXPOSE 8007
 

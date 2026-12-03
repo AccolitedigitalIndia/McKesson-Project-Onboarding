@@ -29,13 +29,13 @@ infra\k8s\local\kind-local up         # Windows (cmd or PowerShell: runs infra\k
 
 Then open http://localhost:5173 and http://localhost:5174.
 
-| Workload          | Source                     | Pod port | Local URL (same as `pnpm dev`) |
-| ----------------- | -------------------------- | -------- | ------------------------------ |
-| `web-customer`    | `apps/web-customer`        | 8080     | http://localhost:5173          |
-| `web-internal`    | `apps/web-internal`        | 8080     | http://localhost:5174          |
-| `bff-customer`    | `apps/bff-customer`        | 8000     | http://127.0.0.1:8000/docs     |
-| `bff-internal`    | `apps/bff-internal`        | 8001     | http://127.0.0.1:8001/docs     |
-| `example-service` | `services/example-service` | 8002     | http://127.0.0.1:8002/docs     |
+| Workload          | Source                     | Pod port | Local URL (same as `pnpm dev`)        |
+| ----------------- | -------------------------- | -------- | ------------------------------------- |
+| `web-customer`    | `apps/web-customer`        | 8080     | http://localhost:5173                 |
+| `web-internal`    | `apps/web-internal`        | 8080     | http://localhost:5174                 |
+| `bff-customer`    | `apps/bff-customer`        | 8000     | http://127.0.0.1:8000/docs            |
+| `bff-internal`    | `apps/bff-internal`        | 8001     | http://127.0.0.1:8001/docs            |
+| `example-service` | `services/example-service` | 8002     | http://127.0.0.1:8002/docs            |
 | `postgres`        | `postgres:16-alpine`       | 5432     | `127.0.0.1:5433` (user/db `mckesson`) |
 
 Each app Deployment currently runs **1 replica** (`replicas:` in
@@ -72,19 +72,19 @@ first run builds the toolbox image (~1 min); rebuild it after editing
 `infra/k8s/local/toolbox/Dockerfile` with
 `docker compose -f infra/k8s/local/toolbox.compose.yaml build`.
 
-| Path (under `infra/k8s/local/` unless noted) | Purpose                                                      |
-| -------------------------------------------- | ------------------------------------------------------------ |
-| `kind-local`, `kind-local.cmd`               | One-line wrappers (macOS/Linux, Windows)                     |
-| `toolbox.compose.yaml`                       | Runs the toolbox container (compose service `toolbox`)       |
-| `toolbox/Dockerfile`                         | Toolbox image: bash, docker CLI, `kind`, `kubectl` (checksum-verified) |
-| `toolbox/local-cluster.sh`                   | The script holding all the logic (runs inside the toolbox)   |
-| `kind-config.yaml`                           | 1 control-plane + 2 workers, host-port mappings              |
-| `manifests/*.yaml`                           | Kustomize manifests, one file per service, named after the service; `postgres.yaml` = StatefulSet + Services |
-| `jobs/db-migrate.yaml`                       | One-shot Job on its own image (`db-migrate`): `alembic upgrade head`; no service involved |
-| `jobs/bff-customer-seed.yaml`                | One-shot Job (bff-customer image): seed the demo customers   |
-| `.backups/postgres/`                         | Your manual DB dumps (gitignored)                            |
-| `infra/docker/web.Dockerfile` (repo path)    | Shared image build for both Vite SPAs (nginx, non-root)      |
-| `apps/*/Dockerfile`, `services/*/Dockerfile` (repo paths) | Python service images (non-root, Poetry, uvicorn) |
+| Path (under `infra/k8s/local/` unless noted)              | Purpose                                                                                                      |
+| --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `kind-local`, `kind-local.cmd`                            | One-line wrappers (macOS/Linux, Windows)                                                                     |
+| `toolbox.compose.yaml`                                    | Runs the toolbox container (compose service `toolbox`)                                                       |
+| `toolbox/Dockerfile`                                      | Toolbox image: bash, docker CLI, `kind`, `kubectl` (checksum-verified)                                       |
+| `toolbox/local-cluster.sh`                                | The script holding all the logic (runs inside the toolbox)                                                   |
+| `kind-config.yaml`                                        | 1 control-plane + 2 workers, host-port mappings                                                              |
+| `manifests/*.yaml`                                        | Kustomize manifests, one file per service, named after the service; `postgres.yaml` = StatefulSet + Services |
+| `jobs/db-migrate.yaml`                                    | One-shot Job on its own image (`db-migrate`): `alembic upgrade head`; no service involved                    |
+| `jobs/bff-customer-seed.yaml`                             | One-shot Job (bff-customer image): seed the demo customers                                                   |
+| `.backups/postgres/`                                      | Your manual DB dumps (gitignored)                                                                            |
+| `infra/docker/web.Dockerfile` (repo path)                 | Shared image build for both Vite SPAs (nginx, non-root)                                                      |
+| `apps/*/Dockerfile`, `services/*/Dockerfile` (repo paths) | Python service images (non-root, Poetry, uvicorn)                                                            |
 
 Two naming notes:
 
@@ -92,10 +92,9 @@ Two naming notes:
   build identically and differ only by the `APP` build argument, so they share
   `infra/docker/web.Dockerfile` (its `web.Dockerfile.dockerignore` follows the BuildKit
   convention). Each Python service has different dependencies and its own Dockerfile.
-- **`mckesson` vs `lasso`:** `mckesson` names the cluster, namespace, and images.
-  `lasso` is the codebase's internal project name (the `@lasso/*` npm packages and
-  the non-root OS user in the Python images). Renaming those would touch the
-  lockfile and published package names, so they are left as they are.
+- **`mckesson` vs `onboard`:** `mckesson` names the cluster, namespace, and images.
+  `onboard` is the codebase's internal project name (the `@onboard/*` npm packages,
+  the `onboard-*` Python packages and the non-root OS user in the Python images).
 
 ## Prerequisites
 
@@ -115,6 +114,7 @@ Two naming notes:
    Web apps: `apps/web-*/.env` (copy from `.env.local` if missing) supplies the
    Okta issuer/client ID baked into the images at build time. The example files
    already contain the (non-secret) values.
+
 4. **Free host ports** 5173, 5174, 8000, 8001, 8002, 5433. **Stop `pnpm dev` and
    any local uvicorn first**, or cluster creation fails with "port is already
    allocated". (Your local Postgres on 5432 is fine; the cluster uses 5433.)
@@ -137,24 +137,24 @@ and open the web apps.
 
 ### Command reference
 
-| Command                  | What it does                                                            |
-| ------------------------ | ----------------------------------------------------------------------- |
-| `kind-local up`                 | Everything above, from nothing to running                               |
-| `kind-local status`             | Pods, services, URLs                                                    |
-| `kind-local redeploy [svc]`     | Rebuild + load + restart one service (or all). Use after code changes.  |
-| `kind-local build [svc]` / `kind-local load [svc]` | Just build / just load images into the nodes               |
-| `kind-local secrets`            | Re-create Secrets (after editing `apps/bff-customer/.env`)              |
-| `kind-local deploy`             | Apply manifests, run migration, wait for rollouts                       |
-| `kind-local migrate`            | Re-run the `db-migrate` Job (`alembic upgrade head`), then the customer seed (idempotent) |
-| `kind-local psql`               | SQL shell in the Postgres pod                                           |
-| `kind-local link-user --email E --customer C [--role R]` | Let an Okta user access a customer (step 3 below)      |
-| `kind-local db-backup`          | **Manual** dump to `infra/k8s/local/.backups/postgres/*.sql.gz`                          |
-| `kind-local db-restore [file]`  | **Manual** restore (newest by default)                                  |
-| `kind-local kubectl <args>`     | Run `kubectl` against the cluster (no local kubectl needed)             |
-| `kind-local kubeconfig`         | Write `infra/k8s/local/.kubeconfig` so your own kubectl can reach the cluster |
-| `kind-local shell`              | Bash with kubectl/kind/docker already pointed at the cluster            |
-| `kind-local down [--yes]`       | **Delete** the cluster and its Postgres data (back up first)            |
-| `kind-local help`               | List commands                                                           |
+| Command                                                  | What it does                                                                              |
+| -------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| `kind-local up`                                          | Everything above, from nothing to running                                                 |
+| `kind-local status`                                      | Pods, services, URLs                                                                      |
+| `kind-local redeploy [svc]`                              | Rebuild + load + restart one service (or all). Use after code changes.                    |
+| `kind-local build [svc]` / `kind-local load [svc]`       | Just build / just load images into the nodes                                              |
+| `kind-local secrets`                                     | Re-create Secrets (after editing `apps/bff-customer/.env`)                                |
+| `kind-local deploy`                                      | Apply manifests, run migration, wait for rollouts                                         |
+| `kind-local migrate`                                     | Re-run the `db-migrate` Job (`alembic upgrade head`), then the customer seed (idempotent) |
+| `kind-local psql`                                        | SQL shell in the Postgres pod                                                             |
+| `kind-local link-user --email E --customer C [--role R]` | Let an Okta user access a customer (step 3 below)                                         |
+| `kind-local db-backup`                                   | **Manual** dump to `infra/k8s/local/.backups/postgres/*.sql.gz`                           |
+| `kind-local db-restore [file]`                           | **Manual** restore (newest by default)                                                    |
+| `kind-local kubectl <args>`                              | Run `kubectl` against the cluster (no local kubectl needed)                               |
+| `kind-local kubeconfig`                                  | Write `infra/k8s/local/.kubeconfig` so your own kubectl can reach the cluster             |
+| `kind-local shell`                                       | Bash with kubectl/kind/docker already pointed at the cluster                              |
+| `kind-local down [--yes]`                                | **Delete** the cluster and its Postgres data (back up first)                              |
+| `kind-local help`                                        | List commands                                                                             |
 
 `svc` is one of `web-customer web-internal bff-customer bff-internal example-service`.
 
@@ -311,7 +311,7 @@ showing `user_links = 0` was taken before the user was linked.
 1. `kind-local psql`, then
    `SELECT c.customer_code, u.invited_email, u.role, u.status, (u.okta_sub IS NOT NULL) AS bound FROM customer_users u JOIN customers c ON c.id = u.customer_id;`
    - **No rows:** the dump you restored had no link. Plain `kind-local db-restore` picks the
-     **newest** file; if you ran `db-backup` *after* recreating the cluster, the
+     **newest** file; if you ran `db-backup` _after_ recreating the cluster, the
      newest dump is the empty one. `ls infra/k8s/local/.backups/postgres` (Windows: `dir infra\k8s\local\.backups\postgres`)
      and restore the right one by name.
    - **Row present, wrong email:** the login email must match the `invited_email`
@@ -331,17 +331,17 @@ Notes:
 
 ## Day-to-day
 
-| Task                           | Command                                                                   |
-| ------------------------------ | ------------------------------------------------------------------------- |
-| Code changed in one service    | `kind-local redeploy bff-customer`                                               |
-| `apps/bff-customer/.env` changed | `kind-local secrets`, then `kind-local kubectl -n mckesson rollout restart deploy/bff-customer` |
-| Change replica count           | edit `replicas:` in `infra/k8s/local/manifests/<svc>.yaml`, `kind-local deploy`; or temporarily `kubectl -n mckesson scale deploy/<svc> --replicas=2` |
-| Re-run migrations / re-seed    | `kind-local migrate` (after `kind-local build db-migrate` and `kind-local load db-migrate` if you added a migration) |
-| SQL shell                      | `kind-local psql`                                                                |
-| Logs                           | `kubectl -n mckesson logs deploy/<name> -f`                               |
-| Shell into a pod               | `kind-local shell`, then `kubectl -n mckesson exec -it deploy/<name> -- sh` (nginx) / `bash` (python) |
-| Wipe only the database         | `kind-local db-backup` (optional), then `kubectl -n mckesson delete sts postgres && kubectl -n mckesson delete pvc data-postgres-0`, `kind-local deploy` |
-| Tear everything down           | `kind-local db-backup`, then `kind-local down`                                          |
+| Task                             | Command                                                                                                                                                  |
+| -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Code changed in one service      | `kind-local redeploy bff-customer`                                                                                                                       |
+| `apps/bff-customer/.env` changed | `kind-local secrets`, then `kind-local kubectl -n mckesson rollout restart deploy/bff-customer`                                                          |
+| Change replica count             | edit `replicas:` in `infra/k8s/local/manifests/<svc>.yaml`, `kind-local deploy`; or temporarily `kubectl -n mckesson scale deploy/<svc> --replicas=2`    |
+| Re-run migrations / re-seed      | `kind-local migrate` (after `kind-local build db-migrate` and `kind-local load db-migrate` if you added a migration)                                     |
+| SQL shell                        | `kind-local psql`                                                                                                                                        |
+| Logs                             | `kubectl -n mckesson logs deploy/<name> -f`                                                                                                              |
+| Shell into a pod                 | `kind-local shell`, then `kubectl -n mckesson exec -it deploy/<name> -- sh` (nginx) / `bash` (python)                                                    |
+| Wipe only the database           | `kind-local db-backup` (optional), then `kubectl -n mckesson delete sts postgres && kubectl -n mckesson delete pvc data-postgres-0`, `kind-local deploy` |
+| Tear everything down             | `kind-local db-backup`, then `kind-local down`                                                                                                           |
 
 Pausing: restarting Docker Desktop keeps the cluster; the kind nodes are
 containers that come back automatically.
@@ -397,30 +397,30 @@ kubectl -n mckesson exec -i postgres-0 -- sh -c 'psql -U "$POSTGRES_USER" -d "$P
 
 ## Troubleshooting
 
-| Symptom                                            | Cause / fix                                                                                   |
-| -------------------------------------------------- | --------------------------------------------------------------------------------------------- |
-| `Cannot reach Docker`                              | Start Docker Desktop and wait for "running". Windows: Linux containers + WSL2.                |
-| `infra/k8s/local/kind-local: permission denied`                 | `chmod +x infra/k8s/local/kind-local`, or run `sh infra/k8s/local/kind-local up`.                                       |
-| Script errors with `\r: command not found`         | Shouldn't happen (`.gitattributes` + CRLF stripping); if it does, `git add --renormalize .` and re-checkout. |
-| Toolbox build fails with `sha256sum: ... FAILED`   | The downloaded kind/kubectl does not match the checksum published with the release (corrupt download or a proxy rewriting files). Retry; if it persists, don't bypass the check - ask IT / check the proxy. |
-| Toolbox build fails downloading kind/kubectl       | Network/proxy blocks `kind.sigs.k8s.io` or `dl.k8s.io`. Retry on another network or ask IT.   |
-| Socket/permission error on `/var/run/docker.sock`  | Docker Desktop must allow the default socket; managed machines may block it (ask IT).         |
-| `kubectl` says `localhost:8080 ... connection refused` | You ran your own kubectl. Use `kind-local kubectl ...`, or run `kind-local kubeconfig` and set `KUBECONFIG` (see "Using your own kubectl"). |
-| `kind create` fails: "port is already allocated"   | Something uses 5173/5174/8000-8002/5433. Stop `pnpm dev` / uvicorn / the other process.        |
-| Pod `ErrImagePull` / `ImagePullBackOff`            | Image not loaded into kind: `kind-local load` (tag `:local` is never pulled).                        |
-| Pod `CreateContainerConfigError` (bff-customer)    | Secret missing: `kind-local secrets` (needs `apps/bff-customer/.env`).                               |
-| Migrate Job fails / `postgres` pod `Pending`        | `kubectl -n mckesson describe pod postgres-0`; `kubectl -n mckesson logs job/db-migrate --all-containers`. |
-| Migrate Job loops on `postgres:5432 - no attempt`  | Init container ran as a uid with no user in the postgres image. Fixed in `db-migrate.yaml` and `bff-customer-seed.yaml` (they run it as uid 70); `git pull`, then `kind-local migrate`. |
-| `password authentication failed`                   | Volume was created with a different password than the Secret. Wipe the DB (Day-to-day), then `kind-local secrets` + `kind-local deploy`. |
-| `Secret db-migrate not found`, or the Job shows `ErrImagePull` | `kind-local secrets`; `kind-local build db-migrate` and `kind-local load db-migrate`; then `kind-local migrate`. |
-| `postgres:16-alpine` `ImagePullBackOff`            | Nodes need Docker Hub access, or `docker pull postgres:16-alpine` then `kind-local shell` and `kind load docker-image postgres:16-alpine --name mckesson`. |
-| Pod `CrashLoopBackOff`                             | `kubectl -n mckesson logs <pod> --previous`. For bff-customer usually bad/missing env values. |
-| Code change not visible                            | `kind-local redeploy <svc>` (the `:local` tag is reused, so a restart is required).                  |
-| Okta `redirect_uri` mismatch                       | Open the app as `http://localhost:5173` / `:5174` exactly (not 127.0.0.1).                    |
-| Browser CORS error calling the API                 | Origin must be in `CORS_ORIGINS` (ConfigMap); open the web app on `localhost`.                |
-| Web app calls the wrong API URL                    | `VITE_API_BASE_URL` is baked in at build: `kind-local redeploy <web svc>`.                           |
-| `kind-local db-backup` says postgres-0 not found          | Cluster not deployed yet: `kind-local status`, `kind-local deploy`.                                         |
-| Builds are slow / run out of memory                | Increase Docker Desktop CPU/RAM.                                                              |
+| Symptom                                                        | Cause / fix                                                                                                                                                                                                 |
+| -------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Cannot reach Docker`                                          | Start Docker Desktop and wait for "running". Windows: Linux containers + WSL2.                                                                                                                              |
+| `infra/k8s/local/kind-local: permission denied`                | `chmod +x infra/k8s/local/kind-local`, or run `sh infra/k8s/local/kind-local up`.                                                                                                                           |
+| Script errors with `\r: command not found`                     | Shouldn't happen (`.gitattributes` + CRLF stripping); if it does, `git add --renormalize .` and re-checkout.                                                                                                |
+| Toolbox build fails with `sha256sum: ... FAILED`               | The downloaded kind/kubectl does not match the checksum published with the release (corrupt download or a proxy rewriting files). Retry; if it persists, don't bypass the check - ask IT / check the proxy. |
+| Toolbox build fails downloading kind/kubectl                   | Network/proxy blocks `kind.sigs.k8s.io` or `dl.k8s.io`. Retry on another network or ask IT.                                                                                                                 |
+| Socket/permission error on `/var/run/docker.sock`              | Docker Desktop must allow the default socket; managed machines may block it (ask IT).                                                                                                                       |
+| `kubectl` says `localhost:8080 ... connection refused`         | You ran your own kubectl. Use `kind-local kubectl ...`, or run `kind-local kubeconfig` and set `KUBECONFIG` (see "Using your own kubectl").                                                                 |
+| `kind create` fails: "port is already allocated"               | Something uses 5173/5174/8000-8002/5433. Stop `pnpm dev` / uvicorn / the other process.                                                                                                                     |
+| Pod `ErrImagePull` / `ImagePullBackOff`                        | Image not loaded into kind: `kind-local load` (tag `:local` is never pulled).                                                                                                                               |
+| Pod `CreateContainerConfigError` (bff-customer)                | Secret missing: `kind-local secrets` (needs `apps/bff-customer/.env`).                                                                                                                                      |
+| Migrate Job fails / `postgres` pod `Pending`                   | `kubectl -n mckesson describe pod postgres-0`; `kubectl -n mckesson logs job/db-migrate --all-containers`.                                                                                                  |
+| Migrate Job loops on `postgres:5432 - no attempt`              | Init container ran as a uid with no user in the postgres image. Fixed in `db-migrate.yaml` and `bff-customer-seed.yaml` (they run it as uid 70); `git pull`, then `kind-local migrate`.                     |
+| `password authentication failed`                               | Volume was created with a different password than the Secret. Wipe the DB (Day-to-day), then `kind-local secrets` + `kind-local deploy`.                                                                    |
+| `Secret db-migrate not found`, or the Job shows `ErrImagePull` | `kind-local secrets`; `kind-local build db-migrate` and `kind-local load db-migrate`; then `kind-local migrate`.                                                                                            |
+| `postgres:16-alpine` `ImagePullBackOff`                        | Nodes need Docker Hub access, or `docker pull postgres:16-alpine` then `kind-local shell` and `kind load docker-image postgres:16-alpine --name mckesson`.                                                  |
+| Pod `CrashLoopBackOff`                                         | `kubectl -n mckesson logs <pod> --previous`. For bff-customer usually bad/missing env values.                                                                                                               |
+| Code change not visible                                        | `kind-local redeploy <svc>` (the `:local` tag is reused, so a restart is required).                                                                                                                         |
+| Okta `redirect_uri` mismatch                                   | Open the app as `http://localhost:5173` / `:5174` exactly (not 127.0.0.1).                                                                                                                                  |
+| Browser CORS error calling the API                             | Origin must be in `CORS_ORIGINS` (ConfigMap); open the web app on `localhost`.                                                                                                                              |
+| Web app calls the wrong API URL                                | `VITE_API_BASE_URL` is baked in at build: `kind-local redeploy <web svc>`.                                                                                                                                  |
+| `kind-local db-backup` says postgres-0 not found               | Cluster not deployed yet: `kind-local status`, `kind-local deploy`.                                                                                                                                         |
+| Builds are slow / run out of memory                            | Increase Docker Desktop CPU/RAM.                                                                                                                                                                            |
 
 ## Known limitations
 

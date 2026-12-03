@@ -1,6 +1,6 @@
 // Author: Mehzabeen Malik
 
-import type { LegalDocumentSlug } from "@lasso/api-types";
+import type { LegalDocumentSlug } from "@onboard/api-types";
 import { useQuery } from "@tanstack/react-query";
 import { fetchLegalDocument, LegalDocumentError } from "../../services/legalApi";
 

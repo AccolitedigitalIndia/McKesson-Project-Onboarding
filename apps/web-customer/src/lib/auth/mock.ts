@@ -1,8 +1,8 @@
-import { WEB_ENV } from "@lasso/api-types";
+import { WEB_ENV } from "@onboard/api-types";
 import { queryClient } from "../queryClient";
 import type { AuthProvider } from "./provider";
 
-const STORAGE_KEY = "lasso_jwt";
+const STORAGE_KEY = "onboard_jwt";
 
 export const mockAuthProvider: AuthProvider = {
   async getToken() {

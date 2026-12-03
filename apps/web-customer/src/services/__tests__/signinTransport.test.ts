@@ -2,8 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const transportRef = vi.hoisted(() => ({ value: "gateway" as "gateway" | "okta_js" }));
 
-vi.mock("@lasso/api-types", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@lasso/api-types")>();
+vi.mock("@onboard/api-types", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@onboard/api-types")>();
   return {
     ...actual,
     WEB_ENV: {
@@ -25,8 +25,8 @@ vi.mock("../signinApi", () => ({
   postPasskeySignin: vi.fn(),
   postSwitchMethod: vi.fn(),
   postActivationStart: vi.fn().mockResolvedValue({ step: "gateway" }),
-  postActivationMethod: vi.fn().mockResolvedValue({ step: "gateway" }),
-  postActivationBack: vi.fn().mockResolvedValue({ step: "gateway" }),
+  postActivationPasskeyOptions: vi.fn().mockResolvedValue({ step: "gateway" }),
+  postActivationSkipPasskey: vi.fn().mockResolvedValue({ step: "gateway" }),
   postActivationContinue: vi.fn().mockResolvedValue({ step: "gateway" }),
   postActivationPassword: vi.fn().mockResolvedValue({ step: "gateway" }),
   postActivationMfa: vi.fn().mockResolvedValue({ step: "gateway" }),
@@ -35,8 +35,8 @@ vi.mock("../signinApi", () => ({
 }));
 vi.mock("../signin/oktaIdxTransport", () => ({
   idxActivationStart: vi.fn().mockResolvedValue({ step: "okta_js" }),
-  idxActivationMethod: vi.fn().mockResolvedValue({ step: "okta_js" }),
-  idxActivationBack: vi.fn().mockResolvedValue({ step: "okta_js" }),
+  idxActivationPasskeyOptions: vi.fn().mockResolvedValue({ step: "okta_js" }),
+  idxActivationSkipPasskey: vi.fn().mockResolvedValue({ step: "okta_js" }),
   idxActivationEmail: vi.fn(),
   idxActivationPassword: vi.fn().mockResolvedValue({ step: "okta_js" }),
   idxActivationMfa: vi.fn().mockResolvedValue({ step: "okta_js" }),
@@ -87,9 +87,9 @@ describe("signinTransport", () => {
   it("each_activation_export_follows_the_transport_flag", async () => {
     const cases = [
       ["postActivationStart", "idxActivationStart", ["synthetic-token"]],
-      ["postActivationMethod", "idxActivationMethod", ["password"]],
-      ["postActivationBack", "idxActivationBack", [true]],
       ["postActivationPassword", "idxActivationPassword", ["Synthetic-Passw0rd!"]],
+      ["postActivationPasskeyOptions", "idxActivationPasskeyOptions", []],
+      ["postActivationSkipPasskey", "idxActivationSkipPasskey", []],
       ["postActivationMfa", "idxActivationMfa", ["123456"]],
       ["postActivationMfaResend", "idxActivationMfaResend", []],
       ["postActivationPasskey", "idxActivationPasskey", [{ id: "synthetic-credential" }]],
@@ -111,16 +111,12 @@ describe("signinTransport", () => {
       expect(gatewayFn).not.toHaveBeenCalled();
       vi.clearAllMocks();
     }
-    // The default for "back" is no passkey failure, on both transports.
-    transportRef.value = "okta_js";
-    await transport.postActivationBack();
-    expect(idx.idxActivationBack).toHaveBeenCalledWith(false);
   });
 });
 
-// One emailed code (Mehz's design): the invitation link opens the Log In step for the invited
-// email, Continue goes to the method choice, and the single code comes after the sign-in
-// method. Okta decides the real order; this only adds the Log In step in front.
+// The invitation link opens the Log In step for the invited email, Continue goes to Create
+// password, then the passkey, then the one emailed code. With okta_js the transport steers Okta
+// into that order; this only adds the Log In step in front.
 describe("invitation Log In step with okta_js", () => {
   const EMAIL = "invitee@example.com";
 
@@ -132,10 +128,10 @@ describe("invitation Log In step with okta_js", () => {
     vi.clearAllMocks();
   });
 
-  it("shows_the_invited_email_first_then_continue_goes_to_the_method_choice", async () => {
-    vi.mocked(idx.idxActivationStart).mockResolvedValueOnce({ step: "choose_method" });
+  it("shows_the_invited_email_first_then_continue_goes_to_create_password", async () => {
+    vi.mocked(idx.idxActivationStart).mockResolvedValueOnce({ step: "create_password" });
     vi.mocked(idx.idxActivationEmail).mockReturnValue(EMAIL);
-    vi.mocked(idx.idxState).mockResolvedValue({ step: "choose_method" });
+    vi.mocked(idx.idxState).mockResolvedValue({ step: "create_password" });
 
     await expect(transport.postActivationStart("synthetic-token")).resolves.toEqual({
       step: "activation_signin",
@@ -147,13 +143,13 @@ describe("invitation Log In step with okta_js", () => {
       email: EMAIL,
     });
 
-    await expect(transport.postActivationContinue()).resolves.toEqual({ step: "choose_method" });
-    await expect(transport.fetchSigninState()).resolves.toEqual({ step: "choose_method" });
+    await expect(transport.postActivationContinue()).resolves.toEqual({ step: "create_password" });
+    await expect(transport.fetchSigninState()).resolves.toEqual({ step: "create_password" });
     // Continue only reads: nothing is submitted to Okta.
-    expect(idx.idxActivationMethod).not.toHaveBeenCalled();
+    expect(idx.idxActivationPassword).not.toHaveBeenCalled();
   });
 
-  it("the_code_step_before_the_method_is_also_behind_the_log_in_step", async () => {
+  it("the_code_step_before_the_password_is_also_behind_the_log_in_step", async () => {
     // A policy that asks for the email first: the code was already sent at the link.
     vi.mocked(idx.idxActivationStart).mockResolvedValueOnce({
       step: "enroll_mfa",
@@ -169,12 +165,12 @@ describe("invitation Log In step with okta_js", () => {
     await expect(transport.postActivationContinue()).resolves.toEqual({ step: "enroll_mfa" });
   });
 
-  it("goes_straight_to_the_method_choice_when_okta_names_nobody", async () => {
-    vi.mocked(idx.idxActivationStart).mockResolvedValueOnce({ step: "choose_method" });
+  it("goes_straight_to_create_password_when_okta_names_nobody", async () => {
+    vi.mocked(idx.idxActivationStart).mockResolvedValueOnce({ step: "create_password" });
     vi.mocked(idx.idxActivationEmail).mockReturnValue(undefined);
 
     await expect(transport.postActivationStart("synthetic-token")).resolves.toEqual({
-      step: "choose_method",
+      step: "create_password",
     });
   });
 
@@ -182,7 +178,8 @@ describe("invitation Log In step with okta_js", () => {
     ["an expired link", { step: "invitation_expired" }],
     ["an account that already exists", { step: "existing_account" }],
     ["a failed attempt", { step: "failed" }],
-    ["a failed passkey", { step: "choose_method", error: "passkey_failed" }],
+    ["the passkey step", { step: "create_passkey" }],
+    ["a failed passkey", { step: "create_passkey", error: "passkey_failed" }],
   ] as const)("does_not_put_the_log_in_step_in_front_of_%s", async (_name, result) => {
     vi.mocked(idx.idxActivationStart).mockResolvedValueOnce(result);
     vi.mocked(idx.idxActivationEmail).mockReturnValue(EMAIL);
@@ -191,15 +188,15 @@ describe("invitation Log In step with okta_js", () => {
   });
 
   it("continue_shows_where_the_attempt_really_is", async () => {
-    vi.mocked(idx.idxState).mockResolvedValue({ step: "create_password" });
+    vi.mocked(idx.idxState).mockResolvedValue({ step: "create_passkey" });
 
-    await expect(transport.postActivationContinue()).resolves.toEqual({ step: "create_password" });
+    await expect(transport.postActivationContinue()).resolves.toEqual({ step: "create_passkey" });
   });
 
   it("a_new_link_asks_for_the_log_in_step_again", async () => {
     vi.mocked(idx.idxActivationEmail).mockReturnValue(EMAIL);
-    vi.mocked(idx.idxActivationStart).mockResolvedValue({ step: "choose_method" });
-    vi.mocked(idx.idxState).mockResolvedValue({ step: "choose_method" });
+    vi.mocked(idx.idxActivationStart).mockResolvedValue({ step: "create_password" });
+    vi.mocked(idx.idxState).mockResolvedValue({ step: "create_password" });
 
     await transport.postActivationStart("first");
     await transport.postActivationContinue();

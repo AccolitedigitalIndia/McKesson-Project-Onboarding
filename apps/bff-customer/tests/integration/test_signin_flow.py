@@ -208,9 +208,16 @@ def test_unknown_email_shows_not_found_in_explicit_mode(client: TestClient) -> N
     assert TXN_COOKIE not in client.cookies
 
 
+def _choose_password(client: TestClient) -> None:
+    """Generic mode starts everyone on the password-or-passkey choice (3.3)."""
+    resp = client.post("/auth/signin/method", json={"method": "password"}, headers=ORIGIN)
+    assert resp.json()["step"] == "password"
+
+
 def test_unknown_email_looks_like_a_wrong_password_in_generic_mode() -> None:
     client, _ = _make_client(SigninConfig(enumeration_mode=EnumerationMode.GENERIC))
-    assert identify(client, "nobody@example.com")["step"] == "password"
+    assert identify(client, "nobody@example.com")["step"] == "passkey"
+    _choose_password(client)
     # Even the mock's real password fails: there is no account.
     assert password(client)["error"] == "invalid_password"
     assert code(client)["step"] == "password"
@@ -218,7 +225,8 @@ def test_unknown_email_looks_like_a_wrong_password_in_generic_mode() -> None:
 
 def test_generic_mode_never_reveals_a_locked_account() -> None:
     client, _ = _make_client(SigninConfig(enumeration_mode=EnumerationMode.GENERIC))
-    assert identify(client, LOCKED_USER)["step"] == "password"
+    assert identify(client, LOCKED_USER)["step"] == "passkey"
+    _choose_password(client)
     # A lock looks exactly like a wrong password, so it cannot prove the account exists.
     assert password(client)["error"] == "invalid_password"
 

@@ -43,18 +43,18 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONPATH=/srv/packages/python/logging/src \
     PATH="/srv/services/user-service/.venv/bin:$PATH"
 
-RUN groupadd --system --gid 1001 lasso \
- && useradd --system --uid 1001 --gid lasso --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin lasso
+RUN groupadd --system --gid 1001 onboard \
+ && useradd --system --uid 1001 --gid onboard --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin onboard
 
 WORKDIR /srv/services/user-service
-COPY --from=builder --chown=lasso:lasso /srv/services/user-service/.venv ./.venv
+COPY --from=builder --chown=onboard:onboard /srv/services/user-service/.venv ./.venv
 # The editable install of mckesson_db points here.
-COPY --from=builder --chown=lasso:lasso /srv/packages/python/db-migrations/src /srv/packages/python/db-migrations/src
-COPY --from=builder --chown=lasso:lasso /srv/packages/python/session-core/src /srv/packages/python/session-core/src
-COPY --chown=lasso:lasso packages/python/logging/src /srv/packages/python/logging/src
-COPY --chown=lasso:lasso services/user-service/src ./src
+COPY --from=builder --chown=onboard:onboard /srv/packages/python/db-migrations/src /srv/packages/python/db-migrations/src
+COPY --from=builder --chown=onboard:onboard /srv/packages/python/session-core/src /srv/packages/python/session-core/src
+COPY --chown=onboard:onboard packages/python/logging/src /srv/packages/python/logging/src
+COPY --chown=onboard:onboard services/user-service/src ./src
 
-USER lasso
+USER onboard
 EXPOSE 8003
 
 # Liveness only. Readiness (database reachable) is GET /ready.

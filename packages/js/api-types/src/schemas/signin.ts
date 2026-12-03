@@ -1,7 +1,8 @@
 import { z } from "zod";
 
-// Customer sign-in: email -> password -> emailed code. Mirrors the Signin*
-// models in lasso-schemas (packages/python/schemas/src/shared_api/schemas.py).
+// Customer sign-in: email -> password or passkey -> emailed code. Activation: invitation link ->
+// Log In -> create password -> set up passkey -> emailed code. Mirrors the Signin*
+// models in onboard-schemas (packages/python/schemas/src/shared_api/schemas.py).
 
 export const SigninStepEnum = z.enum([
   "email",
@@ -16,7 +17,6 @@ export const SigninStepEnum = z.enum([
   "done",
   "invitation_sent",
   "activation_signin",
-  "choose_method",
   "create_passkey",
   "create_password",
   "enroll_mfa",
@@ -104,14 +104,6 @@ export type SigninPasskeyRequest = z.infer<typeof SigninPasskeyRequestSchema>;
 
 export const ActivationStartRequestSchema = z.object({ token: z.string().min(8).max(512) });
 export type ActivationStartRequest = z.infer<typeof ActivationStartRequestSchema>;
-
-export const ActivationMethodRequestSchema = z.object({ method: z.enum(["passkey", "password"]) });
-export type ActivationMethodRequest = z.infer<typeof ActivationMethodRequestSchema>;
-
-export const ActivationBackRequestSchema = z.object({
-  passkeyUnavailable: z.boolean().default(false),
-});
-export type ActivationBackRequest = z.infer<typeof ActivationBackRequestSchema>;
 
 export const NewPasswordRequestSchema = z.object({ password: z.string().min(1).max(1024) });
 export type NewPasswordRequest = z.infer<typeof NewPasswordRequestSchema>;

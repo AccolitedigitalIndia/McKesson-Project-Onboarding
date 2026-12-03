@@ -1154,7 +1154,7 @@ def test_submit_with_deliverable_email_calls_helper(
 ) -> None:
     # WEB_APP_URL is read at call time, so override it here to assert the
     # exact link_url shape the helper receives.
-    monkeypatch.setenv("WEB_APP_URL", "https://demo.lasso.test")
+    monkeypatch.setenv("WEB_APP_URL", "https://demo.onboard.test")
     state_machine.get_or_create("cust-1", "user-qa")
     captured: dict[str, object] = {}
 
@@ -1181,7 +1181,7 @@ def test_submit_with_deliverable_email_calls_helper(
         "recipient": _TEST_INVITE_RECIPIENT,
         "subject": "Welcome to McKesson",
         "body": "Body of the message",
-        "link_url": "https://demo.lasso.test/onboarding/welcome?customerId=cust-1",
+        "link_url": "https://demo.onboard.test/onboarding/welcome?customerId=cust-1",
     }
 
 
@@ -1352,7 +1352,7 @@ def test_submit_url_encodes_customer_id_in_link(
     # a space or '+'), the link in the email must encode it correctly.
     # Today the seed ids are safe, but the route now uses urlencode so
     # this guards against a future seed change leaking a broken link.
-    monkeypatch.setenv("WEB_APP_URL", "https://demo.lasso.test")
+    monkeypatch.setenv("WEB_APP_URL", "https://demo.onboard.test")
     state_machine.get_or_create("cust patel+1", "user-qa")
     captured: dict[str, object] = {}
 
@@ -1376,7 +1376,7 @@ def test_submit_url_encodes_customer_id_in_link(
     assert r.status_code == 200, r.text
     assert (
         captured["link_url"]
-        == "https://demo.lasso.test/onboarding/welcome?customerId=cust+patel%2B1"
+        == "https://demo.onboard.test/onboarding/welcome?customerId=cust+patel%2B1"
     )
 
 

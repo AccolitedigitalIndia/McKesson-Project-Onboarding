@@ -15,7 +15,7 @@ import {
   type OktaCompleteRequest,
   type OktaStartResponse,
   type SigninStepResponse,
-} from "@lasso/api-types";
+} from "@onboard/api-types";
 import { ApiError } from "./onboardingApi";
 
 // Any sign-in / activation / recovery step: POST with a body (or GET without).
@@ -97,12 +97,11 @@ export const postActivationStart = (token: string) =>
   signinFetch(API_PATHS.activationStart, { token });
 // The invitation's Log In screen: Continue goes on to the method choice (2.6).
 export const postActivationContinue = () => signinFetch(API_PATHS.activationContinue, {});
-export const postActivationMethod = (method: "passkey" | "password") =>
-  signinFetch(API_PATHS.activationMethod, { method });
-export const postActivationBack = (passkeyUnavailable = false) =>
-  signinFetch(API_PATHS.activationBack, { passkeyUnavailable });
+export const postActivationPasskeyOptions = () =>
+  signinFetch(API_PATHS.activationPasskeyOptions, {});
 export const postActivationPasskey = (credential: Record<string, unknown>) =>
   signinFetch(API_PATHS.activationPasskey, { credential });
+export const postActivationSkipPasskey = () => signinFetch(API_PATHS.activationPasskeySkip, {});
 export const postActivationPassword = (password: string) =>
   signinFetch(API_PATHS.activationPassword, { password });
 export const postActivationMfa = (code: string) => signinFetch(API_PATHS.activationMfa, { code });

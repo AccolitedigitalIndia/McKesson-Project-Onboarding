@@ -1,10 +1,14 @@
-"""Customer sign-in API behind the custom screens: email -> password -> email code.
+"""Customer sign-in API behind the custom screens: email -> password or passkey -> email code.
+
+The password or the passkey is the first factor, the emailed code the second;
+a passkey does not replace the code. Accounts with a passkey choose between the
+two (3.3); accounts without one go straight to the password (3.1).
 
 The order is enforced here, server-side, on top of the identity provider's own
-authentication policy: a code is only accepted after the password has been
-verified in the same attempt, and the password only after the email. A request
-for a later step without the earlier ones simply returns the step the attempt
-is actually on.
+authentication policy: a code is only accepted after the password or passkey
+has been verified in the same attempt, and those only after the email. A
+request for a later step without the earlier ones simply returns the step the
+attempt is actually on.
 
 Every POST requires a same-origin request (CSRF), is rate-limited per client,
 and is recorded as an audit event. Passwords, codes and tokens are never
@@ -147,12 +151,13 @@ def _current_step(txn: SigninTransaction | None) -> SigninStepResponse:
     if txn.step in (Step.OKTA_IDX, Step.OKTA_IDX_ACTIVATION):
         # The browser is signing in with Okta directly: nothing server-side to resume.
         return _step(SigninStep.EMAIL)
-    if txn.step is Step.ENROLL_MFA and txn.method == "passkey":
-        # 2.9 after a new passkey: the screen says "finish setting up", not "second step".
+    if txn.step is Step.ENROLL_MFA and txn.has_passkey:
+        # 2.9 with a new passkey held: the screen says so.
         extra["has_passkey"] = True
     if txn.customer_name:
         extra["customer_name"] = txn.customer_name
-    if txn.step is Step.CHOOSE_METHOD and txn.passkey_failed:
+    if txn.step is Step.CREATE_PASSKEY and txn.passkey_failed:
+        # 2.10: the passkey step offers a retry or continuing without one.
         extra["error"] = SigninError.PASSKEY_FAILED
     if txn.step is Step.ACTIVATION_SIGNIN:
         # The invitation's Log In screen fills in the email it was sent to.
@@ -306,17 +311,16 @@ async def identify(
         _set_txn_cookie(response, settings, txn_id, signin.config.transaction_ttl_seconds)
         return _step(SigninStep.NOT_ACTIVATED, txn)
 
-    # Known account, or generic mode (unknown/locked look identical to known
-    # until the password step).
     # Known account, or generic mode (unknown, locked and not-yet-activated
-    # accounts look identical to known ones until the password step).
+    # accounts look identical to known ones until the first factor).
     generic = not explicit
     txn = SigninTransaction(
         email=email,
-        # Explicit mode: accounts with a passkey start on 3.3, others on 3.1.
-        # Generic mode: everyone starts on 3.1 and is offered a passkey, so
-        # the step never reveals whether (or how) an account exists.
-        step=Step.PASSKEY if result.has_passkey and not generic else Step.PASSWORD,
+        # Explicit mode: accounts with a passkey choose password or passkey
+        # (3.3), others go straight to the password (3.1).
+        # Generic mode: everyone gets the choice, so the step never reveals
+        # whether (or how) an account exists.
+        step=Step.PASSKEY if result.has_passkey or generic else Step.PASSWORD,
         created_at=now(),
         gateway_state=result.state,
         unknown_account=result.status in (IdentifyStatus.UNKNOWN, IdentifyStatus.NOT_ACTIVATED),
@@ -385,10 +389,16 @@ async def password(
         )
 
     txn.gateway_state = result.state
+    return _to_code(txn, signin, "password")
+
+
+def _to_code(txn: SigninTransaction, signin: SigninState, method: str) -> SigninStepResponse:
+    """The first factor passed and the gateway emailed the code: the second factor (3.4)."""
     txn.step = Step.CODE
+    txn.method = method
     txn.code_attempts = 0
     txn.code_sent_at = now()
-    audit("signin_code_sent", email_fp=fingerprint)
+    audit("signin_code_sent", email_fp=email_fingerprint(txn.email), first_factor=method)
     return _step(SigninStep.CODE, txn, max_attempts=signin.config.max_code_attempts)
 
 
@@ -410,7 +420,7 @@ async def code(
     txn_id = request.cookies.get(_txn_cookie(settings))
     txn = signin.transactions.get(txn_id)
     if txn is None or txn.step is not Step.CODE:
-        # Enforces the order: no code without a verified password first.
+        # Enforces the order: no code without a verified password or passkey first.
         if txn is not None:
             audit("signin_order_violation", email_fp=email_fingerprint(txn.email))
         return _current_step(txn)
@@ -441,7 +451,7 @@ async def code(
             signin,
             txn_id,
             result.identity,
-            "password+email_code",
+            f"{txn.method or 'password'}+email_code",
         )
         return _step(SigninStep.DONE, redirect_to=settings.post_login_path)
 
@@ -547,7 +557,7 @@ async def switch_method(
     settings: SettingsDep,
     signin: SigninState = Depends(get_signin_state),
 ) -> SigninStepResponse:
-    """3.1 "Use a passkey instead" / 3.3 "Use my password instead"."""
+    """3.1 "Use a passkey instead" / 3.3 "Use my password"."""
     txn = signin.transactions.get(request.cookies.get(_txn_cookie(settings)))
     if txn is None or txn.step not in (Step.PASSWORD, Step.PASSKEY):
         return _current_step(txn)
@@ -595,10 +605,10 @@ async def passkey_signin(
     response: Response,
     body: SigninPasskeyRequest,
     settings: SettingsDep,
-    store: StoreDep,
     signin: SigninState = Depends(get_signin_state),
 ) -> SigninStepResponse:
-    """3.3: check the passkey assertion. A passkey replaces password + code."""
+    """3.3: check the passkey assertion (the first factor). OK: the code is
+    emailed and the attempt moves on to it (3.4), as after a password."""
     txn_id = request.cookies.get(_txn_cookie(settings))
     txn = signin.transactions.get(txn_id)
     if txn is None or txn.step is not Step.PASSKEY:
@@ -612,14 +622,13 @@ async def passkey_signin(
         result = await signin.gateway.verify_passkey_signin(txn.gateway_state, body.credential)
     except _PROVIDER_ERRORS as e:
         return failed(response, settings, signin, txn_id, e, "passkey")
+    if signin.transactions.get(txn_id) is not txn or txn.step is not Step.PASSKEY:
+        # A concurrent request already moved (or ended) this attempt.
+        return _current_step(signin.transactions.get(txn_id))
     txn.gateway_state = result.state  # the challenge is spent either way
-    if result.status is OtpStatus.OK and result.identity is not None:
-        if signin.transactions.get(txn_id) is not txn:
-            return _current_step(None)
-        await finish_signin(
-            request, response, settings, store, signin, txn_id, result.identity, "passkey"
-        )
-        return _step(SigninStep.DONE, redirect_to=settings.post_login_path)
+    if result.status is OtpStatus.OK and not txn.unknown_account:
+        audit("signin_passkey", email_fp=fingerprint, result="ok")
+        return _to_code(txn, signin, "passkey")
     audit("signin_passkey", email_fp=fingerprint, result="failed", attempt=txn.code_attempts)
     if txn.code_attempts >= max_attempts:
         return _end_attempt(response, settings, signin, txn_id, fingerprint)

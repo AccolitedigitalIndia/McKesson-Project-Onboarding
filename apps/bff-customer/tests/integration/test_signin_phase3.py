@@ -63,20 +63,31 @@ def credential(
     }
 
 
-def activate_to_method(client: TestClient, token: str = "dev-invite-pending") -> dict[str, Any]:
-    """Open the link (the Log In screen), then Continue: the method choice (2.6)."""
+def activate_to_password(client: TestClient, token: str = "dev-invite-pending") -> dict[str, Any]:
+    """Open the link (the Log In screen), then Continue: Create password (step 1 of 3)."""
     started = post(client, "/auth/activation/start", {"token": token})
     assert started["step"] == "activation_signin"
-    chosen = post(client, "/auth/activation/continue")
-    assert chosen["step"] == "choose_method"
-    return chosen
+    result = post(client, "/auth/activation/continue")
+    assert result["step"] == "create_password"
+    return result
 
 
-def activate_to_code(client: TestClient) -> dict[str, Any]:
-    """Through the password path to the one emailed code (2.9)."""
-    activate_to_method(client)
-    post(client, "/auth/activation/method", {"method": "password"})
-    return post(client, "/auth/activation/password", {"password": NEW_PASSWORD})
+def activate_to_passkey(client: TestClient) -> dict[str, Any]:
+    """Through the password to Set up a passkey (step 2 of 3), with its creation options."""
+    activate_to_password(client)
+    result = post(client, "/auth/activation/password", {"password": NEW_PASSWORD})
+    assert result["step"] == "create_passkey"
+    return result
+
+
+def activate_to_code(client: TestClient, cred_id: str = "cred-1") -> dict[str, Any]:
+    """Password, then passkey: the one emailed code (2.9, step 3 of 3)."""
+    options = activate_to_passkey(client)["passkeyOptions"]
+    return post(
+        client,
+        "/auth/activation/passkey",
+        {"credential": credential(options["challenge"], "webauthn.create", cred_id)},
+    )
 
 
 # --- invitation and activation -------------------------------------------------
@@ -92,23 +103,21 @@ def test_invitation_opens_the_log_in_screen_for_the_invited_email(client: TestCl
     assert (state["step"], state["email"]) == ("activation_signin", PENDING)
 
 
-def test_continue_goes_straight_to_the_method_choice(client: TestClient) -> None:
+def test_continue_goes_straight_to_create_password(client: TestClient) -> None:
     post(client, "/auth/activation/start", {"token": "dev-invite-pending"})
     result = post(client, "/auth/activation/continue")
-    assert result["step"] == "choose_method"
+    assert result["step"] == "create_password"
     assert result["maskedEmail"] == "p••••••@example.com"
     assert "email" not in result
-    # No code before the sign-in is created: the old email check is gone.
-    assert (
-        client.post("/auth/activation/verify", json={"code": CODE}, headers=ORIGIN).status_code
-        == 404
-    )
+    # There is no method choice any more.
+    for gone in ("/auth/activation/method", "/auth/activation/back", "/auth/activation/verify"):
+        assert client.post(gone, json={}, headers=ORIGIN).status_code == 404
     # Continuing again does nothing new.
-    assert post(client, "/auth/activation/continue")["step"] == "choose_method"
+    assert post(client, "/auth/activation/continue")["step"] == "create_password"
 
 
 def test_only_the_activation_signin_step_has_the_full_email(client: TestClient) -> None:
-    activate_to_method(client)
+    activate_to_password(client)
     assert "email" not in client.get("/auth/signin/state").json()
 
 
@@ -131,27 +140,45 @@ def test_invitation_for_an_existing_account_shows_2_2b(client: TestClient) -> No
     assert result["maskedEmail"].endswith("@patelophthalmology.example")
 
 
-def test_password_path_asks_for_the_one_code_after_the_password(client: TestClient) -> None:
-    assert activate_to_method(client)["step"] == "choose_method"
-    assert post(client, "/auth/activation/method", {"method": "password"})["step"] == (
-        "create_password"
-    )
+def test_activation_is_password_then_passkey_then_the_email_code(client: TestClient) -> None:
+    activate_to_password(client)
     weak = post(client, "/auth/activation/password", {"password": "short"})
-    assert weak["error"] == "password_policy"
+    assert (weak["step"], weak["error"]) == ("create_password", "password_policy")
     assert set(weak["failedRules"]) == {"min_length", "uppercase", "number", "special"}
-    code_step = post(client, "/auth/activation/password", {"password": NEW_PASSWORD})
-    assert code_step["step"] == "enroll_mfa"
+
+    passkey_step = post(client, "/auth/activation/password", {"password": NEW_PASSWORD})
+    assert passkey_step["step"] == "create_passkey"
+    assert "error" not in passkey_step
+    options = passkey_step["passkeyOptions"]
+    assert options["rp"]["id"] == "localhost"
+    assert options["authenticatorSelection"]["userVerification"] == "required"
+    # A refresh asks for fresh options: a new, single-use challenge.
+    fresh = post(client, "/auth/activation/passkey/options")["passkeyOptions"]
+    assert fresh["challenge"] != options["challenge"]
+
+    code_step = post(
+        client,
+        "/auth/activation/passkey",
+        {"credential": credential(fresh["challenge"], "webauthn.create", "cred-new")},
+    )
+    assert (code_step["step"], code_step["hasPasskey"]) == ("enroll_mfa", True)
     assert code_step["maxAttempts"] == 3
-    assert "hasPasskey" not in code_step
+    assert client.get("/auth/me").status_code == 401  # not signed in before the code
+    assert client.get("/auth/signin/state").json()["hasPasskey"] is True
     # The code was just sent, so an immediate resend waits out the cooldown.
     assert post(client, "/auth/activation/mfa/resend")["error"] == "resend_too_soon"
+
     ready = post(client, "/auth/activation/mfa", {"code": CODE})
     assert ready["step"] == "account_ready"
     assert ready["redirectTo"] == "/"
     assert client.get("/auth/me").json()["email"] == PENDING
-    # The new password works for the next sign-in, and the old shared one does not.
+
+    # Both were saved: the passkey and the new password sign in (each with the code).
     client.post("/auth/logout", headers=ORIGIN)
-    identify(client, PENDING)
+    assert identify(client, PENDING)["step"] == "passkey"
+    allowed = post(client, "/auth/signin/passkey/options")["passkeyOptions"]["allowCredentials"]
+    assert allowed == [{"type": "public-key", "id": "cred-new"}]
+    assert post(client, "/auth/signin/method", {"method": "password"})["step"] == "password"
     assert password(client, PASSWORD)["error"] == "invalid_password"
     assert password(client, NEW_PASSWORD)["step"] == "code"
 
@@ -160,23 +187,33 @@ def test_activation_steps_cannot_be_skipped(client: TestClient) -> None:
     post(client, "/auth/activation/start", {"token": "dev-invite-pending"})
     # Nothing before Continue on the Log In screen.
     for path, body in (
-        ("/auth/activation/method", {"method": "password"}),
         ("/auth/activation/password", {"password": NEW_PASSWORD}),
+        ("/auth/activation/passkey/options", None),
+        ("/auth/activation/passkey/skip", None),
         ("/auth/activation/mfa", {"code": CODE}),
     ):
         assert post(client, path, body)["step"] == "activation_signin"
     post(client, "/auth/activation/continue")
-    # No password or code before the method is chosen.
+    # No passkey, skip or code before the password.
+    for path, body in (
+        ("/auth/activation/passkey/options", None),
+        ("/auth/activation/passkey/skip", None),
+        ("/auth/activation/mfa", {"code": CODE}),
+    ):
+        assert post(client, path, body)["step"] == "create_password"
+    post(client, "/auth/activation/password", {"password": NEW_PASSWORD})
+    # No code before the passkey (or skipping it), and the password is not asked again.
+    assert post(client, "/auth/activation/mfa", {"code": CODE})["step"] == "create_passkey"
     assert post(client, "/auth/activation/password", {"password": NEW_PASSWORD})["step"] == (
-        "choose_method"
+        "create_passkey"
     )
-    assert post(client, "/auth/activation/mfa", {"code": CODE})["step"] == "choose_method"
 
 
 def test_wrong_email_codes_lock_the_invitation(client: TestClient) -> None:
     activate_to_code(client)
     first = post(client, "/auth/activation/mfa", {"code": "000000"})
     assert (first["error"], first["attempt"], first["maxAttempts"]) == ("invalid_code", 1, 3)
+    assert first["hasPasskey"] is True
     post(client, "/auth/activation/mfa", {"code": "000001"})
     assert post(client, "/auth/activation/mfa", {"code": "000002"})["step"] == (
         "verification_locked"
@@ -188,47 +225,59 @@ def test_wrong_email_codes_lock_the_invitation(client: TestClient) -> None:
     assert sent["devLink"].startswith(f"{WEB_ORIGIN}/activate?token=dev-invite-")
 
 
-def test_passkey_path_asks_for_the_one_code_after_the_passkey(client: TestClient) -> None:
-    activate_to_method(client)
-    chosen = post(client, "/auth/activation/method", {"method": "passkey"})
-    assert chosen["step"] == "create_passkey"
-    options = chosen["passkeyOptions"]
-    assert options["rp"]["id"] == "localhost"
-    assert options["authenticatorSelection"]["userVerification"] == "required"
-    code_step = post(
-        client,
-        "/auth/activation/passkey",
-        {"credential": credential(options["challenge"], "webauthn.create")},
-    )
-    assert (code_step["step"], code_step["hasPasskey"]) == ("enroll_mfa", True)
-    assert client.get("/auth/me").status_code == 401  # not signed in before the code
-    assert client.get("/auth/signin/state").json()["hasPasskey"] is True
-    ready = post(client, "/auth/activation/mfa", {"code": CODE})
-    assert ready["step"] == "account_ready"
-    assert client.get("/auth/me").status_code == 200
+def test_a_device_without_passkeys_skips_to_the_code_with_a_password_only(
+    client: TestClient,
+) -> None:
+    activate_to_passkey(client)
+    code_step = post(client, "/auth/activation/passkey/skip")
+    assert code_step["step"] == "enroll_mfa"
+    assert "hasPasskey" not in code_step
+    assert post(client, "/auth/activation/mfa", {"code": CODE})["step"] == "account_ready"
+    # A password-only account goes straight to the password at sign-in.
+    client.post("/auth/logout", headers=ORIGIN)
+    result = identify(client, PENDING)
+    assert (result["step"], result["hasPasskey"]) == ("password", False)
+    assert password(client, NEW_PASSWORD)["step"] == "code"
+
+
+def test_a_bad_passkey_stays_on_the_passkey_step_and_can_be_skipped(client: TestClient) -> None:
+    options = activate_to_passkey(client)["passkeyOptions"]
+    for bad in (
+        credential("wrong-challenge", "webauthn.create"),
+        credential(options["challenge"], "webauthn.get"),
+        credential(options["challenge"], "webauthn.create", origin="https://evil.example"),
+    ):
+        options = post(client, "/auth/activation/passkey/options")["passkeyOptions"]
+        result = post(client, "/auth/activation/passkey", {"credential": bad})
+        assert (result["step"], result["error"]) == ("create_passkey", "passkey_failed")
+    # A refresh still shows the failure, and a retry gets fresh options with it.
+    assert client.get("/auth/signin/state").json()["error"] == "passkey_failed"
+    retry = post(client, "/auth/activation/passkey/options")
+    assert (retry["error"], bool(retry["passkeyOptions"])) == ("passkey_failed", True)
+    # The held password survived the failures: skipping finishes with it.
+    assert post(client, "/auth/activation/passkey/skip")["step"] == "enroll_mfa"
+    assert post(client, "/auth/activation/mfa", {"code": CODE})["step"] == "account_ready"
+    client.post("/auth/logout", headers=ORIGIN)
+    identify(client, PENDING)
+    assert password(client, NEW_PASSWORD)["step"] == "code"
 
 
 def test_nothing_is_saved_to_the_account_before_the_code() -> None:
     a, _ = _make_client()
-    # A link holder creates a passkey, and another one a password, but neither
-    # enters the emailed code.
-    activate_to_method(a)
-    options = post(a, "/auth/activation/method", {"method": "passkey"})["passkeyOptions"]
-    post(
-        a,
-        "/auth/activation/passkey",
-        {"credential": credential(options["challenge"], "webauthn.create", "held-cred")},
-    )
+    # Two link holders set a password and a passkey, but neither enters the code.
+    assert activate_to_code(a, "held-cred")["step"] == "enroll_mfa"
     b = TestClient(a.app, follow_redirects=False)
-    assert activate_to_code(b)["step"] == "enroll_mfa"  # held NEW_PASSWORD
+    activate_to_passkey(b)
+    assert post(b, "/auth/activation/passkey/skip")["step"] == "enroll_mfa"
     c = TestClient(a.app, follow_redirects=False)
     assert identify(c, PENDING)["step"] == "not_activated"
 
-    # The real owner activates in their own attempt, with their own passkey, so
-    # an abandoned password saved too early would still be on the account.
+    # The real owner activates in their own attempt, with their own password and passkey.
     owner = TestClient(a.app, follow_redirects=False)
-    activate_to_method(owner)
-    options = post(owner, "/auth/activation/method", {"method": "passkey"})["passkeyOptions"]
+    activate_to_password(owner)
+    options = post(owner, "/auth/activation/password", {"password": "Owner-Pass-123"})[
+        "passkeyOptions"
+    ]
     post(
         owner,
         "/auth/activation/passkey",
@@ -246,20 +295,6 @@ def test_nothing_is_saved_to_the_account_before_the_code() -> None:
     assert allowed == [{"type": "public-key", "id": "owner-cred"}]  # not "held-cred"
     assert post(d, "/auth/signin/method", {"method": "password"})["step"] == "password"
     assert password(d, NEW_PASSWORD)["error"] == "invalid_password"
-
-
-def test_a_bad_passkey_falls_back_to_the_method_choice(client: TestClient) -> None:
-    activate_to_method(client)
-    options = post(client, "/auth/activation/method", {"method": "passkey"})["passkeyOptions"]
-    for bad in (
-        credential("wrong-challenge", "webauthn.create"),
-        credential(options["challenge"], "webauthn.get"),
-        credential(options["challenge"], "webauthn.create", origin="https://evil.example"),
-    ):
-        post(client, "/auth/activation/method", {"method": "passkey"})
-        result = post(client, "/auth/activation/passkey", {"credential": bad})
-        assert result["step"] == "choose_method"
-        assert result["error"] == "passkey_failed"
 
 
 def test_request_a_new_invitation_never_reveals_the_account(client: TestClient) -> None:
@@ -281,31 +316,48 @@ def test_not_activated_account_shows_3_16_and_can_resend(client: TestClient) -> 
 
 
 def _activate_with_passkey(client: TestClient, cred_id: str = "cred-xyz") -> None:
-    activate_to_method(client)
-    options = post(client, "/auth/activation/method", {"method": "passkey"})["passkeyOptions"]
-    post(
-        client,
-        "/auth/activation/passkey",
-        {"credential": credential(options["challenge"], "webauthn.create", cred_id)},
-    )
+    activate_to_code(client, cred_id)
     assert post(client, "/auth/activation/mfa", {"code": CODE})["step"] == "account_ready"
     client.post("/auth/logout", headers=ORIGIN)
 
 
-def test_passkey_accounts_start_on_3_3_and_sign_in_with_a_passkey(client: TestClient) -> None:
+def test_passkey_accounts_choose_and_a_passkey_still_needs_the_code(client: TestClient) -> None:
     _activate_with_passkey(client)
     first = identify(client, PENDING)
-    assert first["step"] == "passkey"
+    assert first["step"] == "passkey"  # 3.3: choose password or passkey
     assert first["hasPasskey"] is True
     options = post(client, "/auth/signin/passkey/options")["passkeyOptions"]
     assert options["allowCredentials"] == [{"type": "public-key", "id": "cred-xyz"}]
-    done = post(
+    code_step = post(
         client,
         "/auth/signin/passkey",
         {"credential": credential(options["challenge"], "webauthn.get", "cred-xyz")},
     )
-    assert done["step"] == "done"
+    # The passkey is the first factor only: the emailed code comes next.
+    assert code_step["step"] == "code"
+    assert code_step["maxAttempts"] == 3
+    assert client.get("/auth/me").status_code == 401
+    assert client.get("/auth/signin/state").json()["step"] == "code"
+    # The passkey is not asked again, and the method cannot be switched now.
+    assert post(client, "/auth/signin/passkey/options")["step"] == "code"
+    assert post(client, "/auth/signin/method", {"method": "password"})["step"] == "code"
+    assert code(client)["step"] == "done"
     assert client.get("/auth/me").json()["email"] == PENDING
+
+
+def test_the_code_after_a_passkey_has_the_same_attempt_cap(client: TestClient) -> None:
+    _activate_with_passkey(client)
+    identify(client, PENDING)
+    options = post(client, "/auth/signin/passkey/options")["passkeyOptions"]
+    post(
+        client,
+        "/auth/signin/passkey",
+        {"credential": credential(options["challenge"], "webauthn.get", "cred-xyz")},
+    )
+    for wrong in ("000000", "000001"):
+        assert code(client, wrong)["error"] == "invalid_code"
+    assert code(client, "000002")["step"] == "failed"
+    assert client.get("/auth/me").status_code == 401
 
 
 def test_an_unknown_passkey_is_refused(client: TestClient) -> None:
@@ -317,7 +369,8 @@ def test_an_unknown_passkey_is_refused(client: TestClient) -> None:
         "/auth/signin/passkey",
         {"credential": credential(options["challenge"], "webauthn.get", "someone-elses")},
     )
-    assert result["error"] == "passkey_failed"
+    assert (result["step"], result["error"]) == ("passkey", "passkey_failed")
+    assert post(client, "/auth/signin/code", {"code": CODE})["step"] == "passkey"
     assert client.get("/auth/me").status_code == 401
 
 
@@ -328,8 +381,8 @@ def test_switching_between_passkey_and_password(client: TestClient) -> None:
     assert post(client, "/auth/signin/method", {"method": "passkey"})["step"] == "passkey"
 
 
-def test_accounts_without_a_passkey_are_not_offered_one(client: TestClient) -> None:
-    # 3.1 shows "Use a passkey" only when hasPasskey is true.
+def test_accounts_without_a_passkey_go_straight_to_the_password(client: TestClient) -> None:
+    # No choice screen: 3.1 directly, and it offers no passkey.
     result = identify(client)
     assert result["step"] == "password"
     assert result["hasPasskey"] is False
@@ -444,18 +497,28 @@ def test_locking_verification_disables_the_invitation_link(client: TestClient) -
 def test_a_stale_activation_attempt_cannot_change_an_active_account() -> None:
     a, _ = _make_client()
     b = TestClient(a.app, follow_redirects=False)
-    # Both browsers open the same invitation.
-    activate_to_method(a)
-    activate_to_method(b)
-    # B finishes with a password.
-    post(b, "/auth/activation/method", {"method": "password"})
-    post(b, "/auth/activation/password", {"password": NEW_PASSWORD})
+    # Both browsers open the same invitation; A gets as far as the passkey step.
+    options = activate_to_passkey(a)["passkeyOptions"]
+    activate_to_password(b)
+    # B finishes (password, no passkey).
+    post(b, "/auth/activation/password", {"password": "Other-Pass-123"})
+    post(b, "/auth/activation/passkey/skip")
     assert post(b, "/auth/activation/mfa", {"code": CODE})["step"] == "account_ready"
-    # A's leftover attempt must not overwrite the password or add a passkey.
-    post(a, "/auth/activation/method", {"method": "password"})
-    result = post(a, "/auth/activation/password", {"password": "Other-Pass-123"})
-    assert result["step"] == "create_password"
-    assert result["error"] == "password_policy"
+    # A's leftover attempt must not add a passkey or overwrite the password.
+    post(
+        a,
+        "/auth/activation/passkey",
+        {"credential": credential(options["challenge"], "webauthn.create", "stale-cred")},
+    )
+    assert post(a, "/auth/activation/mfa", {"code": CODE})["step"] != "account_ready"
+    c = TestClient(a.app, follow_redirects=False)
+    assert identify(c, PENDING)["hasPasskey"] is False
+    assert password(c, NEW_PASSWORD)["error"] == "invalid_password"
+    # A fresh attempt that reaches the password step is refused too.
+    d = TestClient(a.app, follow_redirects=False)
+    assert post(d, "/auth/activation/start", {"token": "dev-invite-pending"})["step"] != (
+        "activation_signin"
+    )
 
 
 def test_passkey_sign_in_attempts_are_capped(client: TestClient) -> None:
@@ -491,8 +554,9 @@ def test_generic_mode_never_reveals_passkey_accounts() -> None:
     with_passkey = identify(client, PENDING)
     unknown = identify(client, "nobody@example.com")
     without_passkey = identify(client, "demo@example.com")
+    # Everyone gets the password-or-passkey choice, whether or not (or how) the account exists.
     for result in (with_passkey, unknown, without_passkey):
-        assert result["step"] == "password"
+        assert result["step"] == "passkey"
         assert result["hasPasskey"] is True
 
 

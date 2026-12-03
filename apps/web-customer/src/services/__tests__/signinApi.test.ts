@@ -49,9 +49,9 @@ describe("signinApi", () => {
     expect((fetchMock.mock.calls[0] as [string])[0]).toBe("/auth/activation/start");
   });
 
-  it("continues from the invitation's Log In step to the method choice", async () => {
-    respond({ step: "choose_method", maskedEmail: "n••@clinic.example" });
-    await expect(postActivationContinue()).resolves.toMatchObject({ step: "choose_method" });
+  it("continues from the invitation's Log In step to Create password", async () => {
+    respond({ step: "create_password", maskedEmail: "n••@clinic.example" });
+    await expect(postActivationContinue()).resolves.toMatchObject({ step: "create_password" });
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
     expect(url).toBe("/auth/activation/continue");
     expect(init.method).toBe("POST");

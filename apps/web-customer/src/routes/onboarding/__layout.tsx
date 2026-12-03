@@ -9,7 +9,7 @@ import { ErrorFallback } from "../../components/common/ErrorFallback";
 import { AIInsightCard } from "../../components/onboarding/AIInsightCard";
 import { fetchCustomer, fetchInsights } from "../../services/onboardingApi";
 import { OnboardingDraftProvider, useOnboardingDraft } from "../../store/onboardingDraft";
-import type { AIInsightItem, CustomerProfile } from "@lasso/api-types";
+import type { AIInsightItem, CustomerProfile } from "@onboard/api-types";
 
 const STEP_ORDER = [
   "/onboarding/welcome",

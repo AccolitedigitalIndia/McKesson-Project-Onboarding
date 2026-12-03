@@ -1,4 +1,4 @@
-import type { SigninStep } from "@lasso/api-types";
+import type { SigninStep } from "@onboard/api-types";
 import { useEffect } from "react";
 import { useGoToStep, useSigninState } from "./useSignin";
 

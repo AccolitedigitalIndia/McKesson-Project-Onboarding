@@ -1,4 +1,4 @@
-import { SigninIdentifyRequestSchema, type SigninStepResponse } from "@lasso/api-types";
+import { SigninIdentifyRequestSchema, type SigninStepResponse } from "@onboard/api-types";
 import { useQueryClient } from "@tanstack/react-query";
 import { createRoute, useNavigate } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";

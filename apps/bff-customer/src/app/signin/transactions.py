@@ -1,4 +1,4 @@
-"""Server-side record of one sign-in attempt (email -> password -> code).
+"""Server-side record of one sign-in attempt (email -> password or passkey -> code).
 
 The browser only holds an opaque, HttpOnly transaction cookie. Like the session
 store, only a hash of that value is kept, and records expire after the TTL (the
@@ -24,18 +24,17 @@ def now() -> float:
 class Step(StrEnum):
     # Sign-in
     PASSWORD = "password"  # email accepted, waiting for the password
-    CODE = "code"  # password verified, waiting for the email code
-    PASSKEY = "passkey"  # email accepted, signing in with a passkey (3.3)
+    CODE = "code"  # first factor (password or passkey) verified, waiting for the email code
+    PASSKEY = "passkey"  # email accepted, choosing password or passkey (3.3)
     NOT_ACTIVATED = "not_activated"  # 3.16: can only ask for a new invitation
     OKTA_IDX = "okta_idx"  # okta_js transport: the browser is signing in with Okta directly
     # okta_js transport, invitee: opened from an email link, no address known at start
     OKTA_IDX_ACTIVATION = "okta_idx_activation"
     # Invitation and activation
     ACTIVATION_SIGNIN = "activation_signin"  # link checked; the Log In screen
-    CHOOSE_METHOD = "choose_method"  # 2.6
-    CREATE_PASSKEY = "create_passkey"  # 2.7
-    CREATE_PASSWORD = "create_password"  # 2.8
-    ENROLL_MFA = "enroll_mfa"  # 2.9: the one emailed code, after the sign-in is created
+    CREATE_PASSWORD = "create_password"  # 2.8, step 1 of 3
+    CREATE_PASSKEY = "create_passkey"  # 2.7, step 2 of 3
+    ENROLL_MFA = "enroll_mfa"  # 2.9, step 3 of 3: the one emailed code
     VERIFICATION_LOCKED = "verification_locked"  # 2.4: can only ask for a new invitation
     # Recovery
     RESET_SENT = "reset_sent"  # 3.7: can resend the link
@@ -53,13 +52,14 @@ class SigninTransaction:
     unknown_account: bool = False
     code_attempts: int = 0
     code_sent_at: float = 0.0
+    # Sign-in: the account can use a passkey. Activation: a new passkey is held.
     has_passkey: bool = False
     customer_name: str = ""
-    # 2.10: a passkey could not be created here; the method choice says so.
+    # 2.10: a passkey could not be created here; the passkey step offers to skip it.
     passkey_failed: bool = False
     # This attempt's own lifetime; None uses the store's default (the sign-in TTL).
     ttl_seconds: int | None = None
-    # Activation: the method chosen on 2.6 ("passkey" or "password").
+    # Sign-in: the first factor that passed ("password" or "passkey"), for the audit trail.
     method: str = ""
 
 

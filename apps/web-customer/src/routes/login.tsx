@@ -1,4 +1,4 @@
-import { SigninIdentifyRequestSchema, WEB_ENV } from "@lasso/api-types";
+import { SigninIdentifyRequestSchema, WEB_ENV } from "@onboard/api-types";
 import { useForm } from "@tanstack/react-form";
 import { createRoute, redirect, useNavigate } from "@tanstack/react-router";
 import { useState, type ReactNode } from "react";

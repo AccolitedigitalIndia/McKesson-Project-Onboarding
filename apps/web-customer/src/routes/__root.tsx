@@ -1,4 +1,4 @@
-import { WEB_ENV } from "@lasso/api-types";
+import { WEB_ENV } from "@onboard/api-types";
 import { createRootRoute, Outlet, redirect, useRouterState } from "@tanstack/react-router";
 import { SessionTimeoutWarning } from "../components/app/SessionTimeoutWarning";
 import { SignedInStatusPage } from "../components/app/SignedInStatusPage";

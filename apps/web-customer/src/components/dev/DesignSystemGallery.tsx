@@ -1,6 +1,6 @@
 // Author: Mehzabeen Malik
 //
-// Dev-only gallery of the design system (@lasso/design-tokens and @onboard/ui):
+// Dev-only gallery of the design system (@onboard/design-tokens and @onboard/ui):
 // the foundations and every component in each of its states, on one page.
 // Registered at /dev/design-system in development builds only (see
 // routes/dev/design-system.tsx). Hover, focus and keyboard states are live:
@@ -827,8 +827,8 @@ export function DesignSystemGallery() {
           <p className="type-eyebrow-s opacity-80">Development only</p>
           <h1 className="type-h2 mt-1">McKesson design system</h1>
           <p className="type-body-m mt-2 max-w-2xl opacity-90">
-            Tokens from @lasso/design-tokens and components from @onboard/ui, as built from the Figma
-            file Client-McKesson.com-Design-System-2026.
+            Tokens from @onboard/design-tokens and components from @onboard/ui, as built from the
+            Figma file Client-McKesson.com-Design-System-2026.
           </p>
           <nav aria-label="Sections" className="mt-6">
             <ul className="flex flex-wrap gap-x-5 gap-y-2">

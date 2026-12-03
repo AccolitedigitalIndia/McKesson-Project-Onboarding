@@ -1,4 +1,4 @@
-# @lasso/design-tokens
+# @onboard/design-tokens
 
 Author: Mehzabeen Malik
 
@@ -17,16 +17,16 @@ is how `web-customer` and `web-internal` load them. To use the tokens without th
 ```css
 /* src/index.css */
 @import "tailwindcss";
-@import "@lasso/design-tokens/tokens.css";
+@import "@onboard/design-tokens/tokens.css";
 @import "./styles/globals.css"; /* the app's older tokens, if any */
 ```
 
 ```tsx
-import logoUrl from "@lasso/design-tokens/logo/full-color.svg";
-import logoWhiteUrl from "@lasso/design-tokens/logo/white.svg";
+import logoUrl from "@onboard/design-tokens/logo/full-color.svg";
+import logoWhiteUrl from "@onboard/design-tokens/logo/white.svg";
 ```
 
-The logo imports need `@lasso/design-tokens` as a direct dependency of the app.
+The logo imports need `@onboard/design-tokens` as a direct dependency of the app.
 
 ## Layers
 

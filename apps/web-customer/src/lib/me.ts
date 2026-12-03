@@ -1,4 +1,4 @@
-import { WEB_ENV, type MeResponse } from "@lasso/api-types";
+import { WEB_ENV, type MeResponse } from "@onboard/api-types";
 import { ApiError, fetchMe } from "../services/onboardingApi";
 import { queryClient } from "./queryClient";
 

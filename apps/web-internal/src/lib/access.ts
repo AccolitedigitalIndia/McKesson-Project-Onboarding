@@ -1,8 +1,8 @@
-import { STAFF_ROLES, StaffAccessSchema, type StaffAccess } from "@lasso/api-types";
-import { API_PATHS } from "@lasso/api-types";
+import { STAFF_ROLES, StaffAccessSchema, type StaffAccess } from "@onboard/api-types";
+import { API_PATHS } from "@onboard/api-types";
 import { queryClient } from "./queryClient";
 
-export type { StaffAccess, StaffAccessStatus as AccessStatus } from "@lasso/api-types";
+export type { StaffAccess, StaffAccessStatus as AccessStatus } from "@onboard/api-types";
 export { STAFF_ROLES };
 
 export const ACCESS_QUERY_KEY = ["staff", "access"] as const;

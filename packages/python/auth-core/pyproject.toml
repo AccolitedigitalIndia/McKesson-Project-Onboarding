@@ -1,5 +1,5 @@
 [tool.poetry]
-name = "lasso-auth-core"
+name = "onboard-auth-core"
 version = "0.1.0"
 description = "Shared OIDC token verification, auth context and server-side session login for the BFFs"
 package-mode = false

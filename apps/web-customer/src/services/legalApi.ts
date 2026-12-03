@@ -13,7 +13,7 @@ import {
   WEB_ENV,
   type LegalDocument,
   type LegalDocumentSlug,
-} from "@lasso/api-types";
+} from "@onboard/api-types";
 
 export class LegalDocumentError extends Error {
   readonly status: number;
