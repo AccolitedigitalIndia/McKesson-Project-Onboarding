@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 import time
 import uuid
 from collections.abc import Callable, Sequence
@@ -39,7 +40,9 @@ class OktaTokenError(Exception):
 
     ``retryable`` is True for an outage or a rate limit (try again later), False when the
     credentials themselves are refused (wrong client id, key not registered, scope not granted).
-    ``code`` is Okta's OAuth ``error`` (for example ``invalid_client``). No secrets.
+    ``code`` is Okta's OAuth ``error`` (for example ``invalid_client``). ``status_code`` is None
+    when Okta never answered usably (a bad key, an unreachable endpoint, a malformed reply).
+    No secrets.
     """
 
     def __init__(
@@ -49,11 +52,14 @@ class OktaTokenError(Exception):
         retryable: bool,
         status_code: int | None = None,
         code: str | None = None,
+        response: httpx.Response | None = None,
     ):
         super().__init__(message)
         self.retryable = retryable
         self.status_code = status_code
         self.code = code
+        # The token endpoint's reply, kept so the caller can honour its Retry-After header.
+        self.response = response
 
 
 class OktaOAuthTokenProvider:
@@ -84,7 +90,7 @@ class OktaOAuthTokenProvider:
         self._algorithm = algorithm
         self._clock = clock or time.time
         self._token: str | None = None
-        self._expires_at = 0.0
+        self._refresh_at = 0.0
         # One refresh at a time: concurrent callers wait for it instead of each asking Okta.
         self._lock = asyncio.Lock()
 
@@ -109,13 +115,19 @@ class OktaOAuthTokenProvider:
                 f"cannot sign the client assertion ({type(exc).__name__})", retryable=False
             ) from exc
 
-    def invalidate(self) -> None:
-        """Forget the cached token (Okta answered 401 for it)."""
+    def invalidate(self, rejected: str | None = None) -> None:
+        """Forget the cached token because Okta answered 401 for ``rejected``.
+
+        If another caller has already replaced that token, the newer one is kept. Without
+        ``rejected`` the cached token is dropped whatever it is.
+        """
+        if rejected is not None and self._token != rejected:
+            return
         self._token = None
-        self._expires_at = 0.0
+        self._refresh_at = 0.0
 
     def _fresh(self) -> bool:
-        return self._token is not None and self._clock() < self._expires_at - _EXPIRY_SKEW_SECONDS
+        return self._token is not None and self._clock() < self._refresh_at
 
     async def get_token(self) -> str:
         """A valid access token, requesting a new one only when the cached one is about to lapse."""
@@ -168,6 +180,7 @@ class OktaOAuthTokenProvider:
                 retryable=retryable,
                 status_code=response.status_code,
                 code=code if isinstance(code, str) else None,
+                response=response,
             )
 
         token = body.get("access_token")
@@ -177,12 +190,17 @@ class OktaOAuthTokenProvider:
             or not token
             or isinstance(expires_in, bool)
             or not isinstance(expires_in, int | float)
+            or not math.isfinite(expires_in)
+            or expires_in <= 0
         ):
             log.error("okta_token_request_failed", reason="bad_response", duration_ms=duration_ms)
             raise OktaTokenError("Okta token response is malformed", retryable=False)
 
+        lifetime = float(expires_in)
         self._token = token
-        self._expires_at = self._clock() + float(expires_in)
+        # Refresh shortly before expiry; for a very short-lived token, after half its life, so
+        # a valid token is still cached instead of being fetched again on every call.
+        self._refresh_at = self._clock() + lifetime - min(_EXPIRY_SKEW_SECONDS, lifetime / 2)
         log.info("okta_token_issued", expires_in=int(expires_in), duration_ms=duration_ms)
         return token
 

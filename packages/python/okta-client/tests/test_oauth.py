@@ -135,9 +135,11 @@ async def test_the_token_request_carries_a_signed_client_assertion(
 
 
 async def test_the_assertion_is_unique_per_request(rsa_key: rsa.RSAPrivateKey) -> None:
-    okta = FakeOkta(expires_in=1)  # expires at once, so the second call asks again
-    provider = make_provider(okta, rsa_key)
+    okta = FakeOkta(expires_in=3600)
+    clock = Clock()
+    provider = make_provider(okta, rsa_key, clock)
     await provider.get_token()
+    clock.now += 3600  # expired, so the second call asks again
     await provider.get_token()
     jtis = {
         jwt.decode(f["client_assertion"], options={"verify_signature": False})["jti"]
@@ -298,6 +300,8 @@ async def test_an_unreachable_token_endpoint_is_retryable(rsa_key: rsa.RSAPrivat
         {"access_token": "", "expires_in": 60},
         {"access_token": "t"},
         {"access_token": "t", "expires_in": "soon"},
+        {"access_token": "t", "expires_in": 0},
+        {"access_token": "t", "expires_in": -5},
     ],
 )
 async def test_a_malformed_token_response_is_refused(
@@ -307,6 +311,27 @@ async def test_a_malformed_token_response_is_refused(
     okta.token_body = body
     with pytest.raises(OktaTokenError, match="malformed"):
         await make_provider(okta, rsa_key).get_token()
+
+
+async def test_a_short_lived_token_is_still_cached(rsa_key: rsa.RSAPrivateKey) -> None:
+    okta = FakeOkta(expires_in=30)  # shorter than the refresh margin
+    provider = make_provider(okta, rsa_key, Clock())
+    await provider.get_token()
+    await provider.get_token()
+    assert len(okta.token_forms) == 1
+
+
+async def test_invalidate_keeps_a_token_that_replaced_the_rejected_one(
+    rsa_key: rsa.RSAPrivateKey,
+) -> None:
+    okta = FakeOkta()
+    provider = make_provider(okta, rsa_key)
+    old = await provider.get_token()
+    provider.invalidate(old)  # the first caller to see the 401
+    fresh = await provider.get_token()
+    provider.invalidate(old)  # a slow caller reports the same, now stale, token
+    assert await provider.get_token() == fresh
+    assert len(okta.token_forms) == 2
 
 
 async def test_an_unreadable_private_key_is_a_configuration_error() -> None:
