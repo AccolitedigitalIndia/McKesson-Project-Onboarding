@@ -35,8 +35,26 @@
   .tag { display:inline-block; background:#e8e6f7; color:var(--acc); border-radius:4px; padding:0 6px; margin:0 3px 2px 0; font-size:12px; }
   .fire { display:grid; grid-template-columns: 1fr auto; gap:6px 12px; align-items:start; padding:8px 0; border-bottom:1px solid var(--line); }
   .fire textarea { grid-column:1 / 3; width:100%; height:64px; font:12px monospace; }
+  /* a task that stands in for an outside system (WORKER_ADAPTERS=manual): not a workflow task in production */
+  .fire.sim { background:#fff6dc; border-left:4px solid #d99a00; padding-left:10px; }
+  .tag.sim { background:#ffe6a0; color:#6b4700; font-weight:600; }
+  .simnote { background:#fff6dc; border-left:4px solid #d99a00; padding:6px 10px; margin:8px 0; font-size:12px; }
+  /* a step or an action that involves a mock (simulated, or a stand-in task): purple, apart from the yellow adapter tasks */
+  tr.mock td { background:#f3ecff; }
+  tr.mock td:first-child { box-shadow: inset 4px 0 0 #7b4fd0; }
+  .tag.mock { background:#d9c7ff; color:#3f1f86; font-weight:600; cursor:help; }
+  .mocknote { background:#f3ecff; border-left:4px solid #7b4fd0; padding:6px 10px; margin:8px 0; font-size:12px; }
   .result { font:12px monospace; white-space:pre-wrap; padding:6px 8px; background:#f0f3f7; border-radius:4px; margin-top:8px; }
   .row { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+  .stack { display:flex; flex-direction:column; align-items:stretch; gap:8px; }
+  .stack label { display:grid; grid-template-columns:240px auto; align-items:center; gap:8px; justify-content:start; }
+  .stack label > span { grid-column:2; }
+  .sites { border:1px solid var(--line); border-radius:6px; padding:8px 10px; }
+  .siterow { display:grid; grid-template-columns:repeat(4, minmax(150px, 1fr)); gap:6px 10px; padding:8px 0; border-top:1px dashed var(--line); }
+  .siterow:first-of-type { border-top:0; }
+  .siterow label { display:flex; flex-direction:column; font-size:12px; gap:2px; }
+  .siterow input { width:100%; }
+  .siterow .rm { align-self:end; justify-self:start; }
   .modal { position:fixed; inset:0; background:rgba(20,24,32,.55); display:flex; align-items:center; justify-content:center; z-index:50; }
   .dialog { background:#fff; border-radius:10px; width:min(1000px,94vw); height:min(780px,90vh); display:flex; flex-direction:column; box-shadow:0 12px 40px rgba(0,0,0,.35); }
   .dhead { background:var(--acc); color:#fff; padding:10px 14px; border-radius:10px 10px 0 0; display:flex; justify-content:space-between; align-items:center; gap:12px; }
@@ -106,7 +124,7 @@
               <li>Start an onboarding here and drive it with the events and approvals a real one would see.</li>
               <li>Try the edge cases on purpose. A file name containing <code>virus</code> fails the scan, and one containing <code>bad</code>,
                   <code>fail</code> or <code>blurry</code> fails the document check. A HIN is found or not found depending on the last digit
-                  of the tenant code (odd: found). A failed action can be replayed from the Outbox tab.</li>
+                  of the customer code (odd: found). A failed action can be replayed from the Outbox tab.</li>
               <li>Every action, event and task is in the database and on this screen, so a result is easy to verify.</li>
             </ul></td></tr>
         </table>
@@ -117,10 +135,10 @@
       <div class="card">
         <h2 style="margin-top:0">Try it</h2>
         <ol>
-          <li><b>Token.</b> Paste the service token into the box at the top, or open <code>/test-ui#token=...</code>. The page keeps no secret. Every call needs the same <code>X-Service-Token</code> as <code>POST /events</code>.</li>
+          <li><b>Token.</b> Paste the service token into the box at the top, or open <code>/wf-runner#token=...</code>. The page keeps no secret. Every call needs the same <code>X-Service-Token</code> as <code>POST /events</code>.</li>
           <li><b>Start an onboarding.</b> Open <i>Start an onboarding</i>, check the opportunity id, customer type and contact, and press <i>Fire start event</i>. This is event E01 on the design page.</li>
-          <li><b>Look at it.</b> The <i>Workflows</i> tab opens on the new onboarding: the steps the controller has started, the actions it has queued, the tasks, the documents the started steps need, and what has been recorded.</li>
-          <li><b>Fire the next event.</b> The table <i>Fire an event at this onboarding</i> lists only events that fit where it stands: what its started steps are waiting for. Press <i>Fire</i>, or <i>Show full payload</i> to edit the whole event first. The page reloads a moment later.</li>
+          <li><b>Look at it.</b> The <i>Workflows</i> tab opens on the new onboarding: the steps the controller has started, the actions it has created so far, the tasks, the documents the started steps need, and what has been recorded.</li>
+          <li><b>Fire the next event.</b> The table <i>Expected Events</i> lists only events that fit where it stands: what its started steps are waiting for. Press <i>Fire</i>, or <i>Show full payload</i> to edit the whole event first. The page reloads a moment later.</li>
           <li><b>Follow it.</b> <i>Inbox</i> shows the events received. <i>Outbox</i> shows the actions the controller decided on and whether each was sent. Press <i>Refresh</i> on either.</li>
         </ol>
         <p class="mute">Repeat from step 4 to walk the onboarding forward. An event for a step that has not started is not offered, so you go in the order the steps allow.</p>
@@ -131,8 +149,8 @@
         <table>
           <tr><th>Tab</th><th>What it shows</th></tr>
           <tr><td>Read me</td><td>This page.</td></tr>
-          <tr><td>Workflows</td><td>A dropdown of the active onboardings. For the one chosen: steps started, actions queued, tasks, documents needed, the events that fit, and what has been recorded (decisions, values, identifiers, events seen).</td></tr>
-          <tr><td>Start an onboarding</td><td>A form that fires the start event for a new onboarding. The tenant code is filled in from the opportunity id as you type it. Change it to use your own.</td></tr>
+          <tr><td>Workflows</td><td>A dropdown of the active onboardings. For the one chosen: steps started, the action register, tasks, documents needed, the events that fit, and what has been recorded (decisions, values, identifiers, events seen).</td></tr>
+          <tr><td>Start an onboarding</td><td>A form that fires the start event for a new onboarding. The customer code is filled in from the opportunity id as you type it. Change it to use your own.</td></tr>
           <tr><td>Inbox</td><td>The latest events received, for the chosen onboarding or for all.</td></tr>
           <tr><td>Outbox</td><td>The actions the controller decided on, with their status. A failed one can be retried.</td></tr>
           <tr><td>Configurator Engine</td><td>The workflow versions: open a draft, edit its steps and facts, validate, approve (a second person) and publish. Nothing is live until publish, and a published version never changes.</td></tr>
@@ -183,20 +201,20 @@
   <section id="start">
     <div class="card" id="startBox">
       <h2>Start a new onboarding</h2>
-      <div class="mute">Fires the start event (E01). The tenant code is made from the opportunity id as you type it; change it to use your own.</div>
-      <div class="row" style="margin-top:10px">
-        <label>Opportunity id <input id="stOpp" size="18"></label>
-        <span id="stCode" class="mute" style="align-self:center"></span>
+      <div class="mute">Fires the start event (E01). The customer code is made from the opportunity id as you type it; change it to use your own.</div>
+      <div class="row stack" style="margin-top:10px">
+        <label>Opportunity id <span><input id="stOpp" size="18"> <span id="stCode" class="mute"></span></span></label>
         <label>Customer type <select id="stType" style="min-width:200px"></select></label>
-        <label>Tenant name <input id="stTenant" size="24" value="Patel Ophthalmology"></label>
-        <label>Tenant code <input id="stTenantCode" size="26" placeholder="made from the opportunity id" title="Filled in as you type the opportunity id. Change it to use your own."></label>
+        <label>Customer name <input id="stTenant" size="24" value="Patel Ophthalmology"></label>
+        <label>Customer code <input id="stTenantCode" size="26" placeholder="made from the opportunity id" title="Filled in as you type the opportunity id. Change it to use your own."></label>
         <label>Contact email <input id="stEmail" size="28" value="dr.patel@example.invalid"></label>
-        <label>Salesforce Contact id (optional) <input id="stContactSf" size="20"></label>
-        <label>Organization NPI (optional) <input id="stNpi" size="14" value="1234567893" maxlength="20"></label>
-        <label>Salesforce Account id (optional) <input id="stSf" size="18" placeholder="001..." title="The customer's Account in Salesforce. The same id again is the same customer (tenant), with another onboarding."></label>
+        <label>Organization NPI * <input id="stNpi" size="14" value="1234567893" maxlength="20" title="Required: step S02 looks the organization up by its NPI and cannot finish without it."></label>
+        <label>Salesforce Account id * <input id="stSf" size="18" placeholder="001..." title="Required. The customer's (parent) Account in Salesforce. The same id again is the same customer, with another onboarding. Without it a returning customer would get a second customer record."> <span id="stSfNote" class="mute"></span></label>
       </div>
-      <div class="row" style="margin-top:8px">
-        <label style="flex:1">Child sites (optional, one name for each line). The tenant name is the parent account; each line is a child site of it.<br><textarea id="stSites" style="width:100%;height:46px;font:12px monospace" placeholder="Patel Ophthalmology - North&#10;Patel Ophthalmology - South"></textarea></label>
+      <div style="margin-top:8px">
+        <b>Child sites</b> <span class="mute">(optional). The customer name above is the parent account. Each site below becomes a child site of it and brings its own details. A site needs its Salesforce Account id. The SAP account number is not asked: the account number step returns it.</span>
+        <div class="sites" id="stSitesBox" style="margin-top:6px"></div>
+        <div class="row" style="margin-top:6px"><button class="plain" id="stAddSite" type="button">+ Add a child site</button></div>
       </div>
       <div class="row" style="margin-top:8px">
         <label style="flex:1">Values (JSON): only the <code>values</code> part. <i>Show full payload...</i> opens the whole event.<br><textarea id="stValues" style="width:100%;height:70px;font:12px monospace"></textarea></label>
@@ -252,10 +270,19 @@ async function call(path, opts = {}) {
   if (!r.ok) throw Object.assign(new Error((body && body.error && body.error.message) || r.statusText), { status: r.status, body });
   return { status: r.status, body };
 }
-function table(head, rows) {
+function table(head, rows, rowClass) {  // rowClass(i): an optional class for row i (a mock is highlighted)
   return el("table", {}, el("thead", {}, el("tr", {}, head.map((h) => el("th", {}, h)))),
-    el("tbody", {}, rows.map((r) => el("tr", {}, r.map((c) => el("td", {}, c))))));
+    el("tbody", {}, rows.map((r, i) => el("tr", { class: rowClass ? rowClass(i) : "" }, r.map((c) => el("td", {}, c))))));
 }
+// A task that stands in for an outside system (yellow): it has answers to choose from, or it is in the queue of those tasks
+const isSimTask = (k) => (k.answer_options || []).length > 0 || k.queue === "simulated_systems";
+// A 404 on a task: it is gone (its onboarding was removed, or the database was reset) and this page is out of date.
+function taskGone(e) {
+  if (e.status !== 404) return "";
+  setTimeout(loadList, 1500);
+  return "This task no longer exists (its onboarding was removed or the database was reset). Reloading the list...";
+}
+const mockTag = (why) => (why ? el("span", { class: "tag mock", title: why }, "mock") : "");
 const tags = (xs) => (xs && xs.length ? xs.map((x) => el("span", { class: "tag" }, x)) : el("span", { class: "mute" }, "-"));
 
 // ---- tabs
@@ -283,19 +310,34 @@ async function loadList() {
   } catch (e) { $("msg").textContent = e.message + (e.status === 401 ? " - enter the service token above" : ""); }
   loadDetail();
 }
+// The steps ticked in "Steps started" (none ticked: everything is shown). What the page shows that belongs to a step is
+// filtered by them; what does not (the values, the decisions, the accounts) is not.
+let selectedSteps = new Set(), shownOnboarding = "", cached = null;
+const stepShown = (code) => !selectedSteps.size || selectedSteps.has(code);
+const anyStepShown = (codes) => !selectedSteps.size || (codes || []).some((c) => selectedSteps.has(c));
+const noneFor = (what) => el("div", { class: "mute" }, "No " + what + " for the selected steps.");
+function renderDetail() {
+  if (!cached) return;
+  const { d, tasks, tasksError } = cached;
+  $("detail").replaceChildren(summary(d), stepsCard(d), actionsCard(d), tasksCard(d, tasks, tasksError), docsCard(d), fireTable(d, tasks), stateCard(d));
+}
 async function loadDetail() {
   const id = $("pick").value, box = $("detail");
   if (!id) { box.replaceChildren(); return; }
+  if (id !== shownOnboarding) { selectedSteps = new Set(); shownOnboarding = id; }  // another onboarding: start unfiltered
   try {
     const { body: d } = await call("/test-ui/api/workflows/" + id);
+    let tasks = [], tasksError = "";
+    try { tasks = (await call("/tasks?onboarding_id=" + d.onboarding_id)).body; } catch (e) { tasksError = e.message; }
     $("msg").textContent = "";
-    box.replaceChildren(summary(d), stepsCard(d), actionsCard(d), await tasksCard(d), docsCard(d), fireTable(d), stateCard(d));
-  } catch (e) { box.replaceChildren(); $("msg").textContent = e.message; }
+    cached = { d, tasks, tasksError };
+    renderDetail();
+  } catch (e) { cached = null; box.replaceChildren(); $("msg").textContent = e.message; }
 }
 function summary(d) {
   return el("div", { class: "card" }, el("h2", {}, "Onboarding " + d.opportunity_id),
     el("div", {}, "Status ", el("b", {}, d.status), " | ", d.customer_type, " | workflow ", d.workflow, " v", d.version_no),
-    el("div", {}, "Tenant code ", el("b", {}, d.tenant_code)),
+    el("div", {}, "Customer code ", el("b", {}, d.tenant_code)),
     el("div", { class: "mute" }, "snapshot sha256 ", d.snapshot_sha256.slice(0, 16), "... ",
       d.snapshot_ok ? "(matches)" : el("b", { class: "bad" }, "(DOES NOT MATCH the stored snapshot)")));
 }
@@ -303,13 +345,32 @@ function when(x) { return x ? new Date(x).toLocaleString() : ""; }
 function stepsCard(d) {
   const card = el("div", { class: "card" }, el("h2", {}, "Steps started"));
   if (!d.step_instances.length) { card.append(el("div", { class: "mute" }, "No step has been started.")); return card; }
-  card.append(table(["Step", "Name", "Status", "Run", "Started", "Done"], d.step_instances.map((s) => [
-    s.code, s.name, s.status.replace("_", " "), s.run_no, when(s.started_at), when(s.done_at)])));
+  const codes = d.step_instances.map((s) => s.code);
+  const toggle = (code, on) => { if (on) selectedSteps.add(code); else selectedSteps.delete(code); renderDetail(); };
+  const all = el("input", { type: "checkbox", title: "Select every step", checked: selectedSteps.size === codes.length,
+    on: { change: (e) => { selectedSteps = e.target.checked ? new Set(codes) : new Set(); renderDetail(); } } });
+  all.indeterminate = selectedSteps.size > 0 && selectedSteps.size < codes.length;
+  card.append(el("div", { class: "mute", style: "margin-bottom:6px" }, selectedSteps.size
+    ? ["Showing only the ", selectedSteps.size, " selected step" + (selectedSteps.size === 1 ? "" : "s") + " below: ", [...selectedSteps].sort().join(", "), " ",
+        el("button", { class: "plain", on: { click: () => { selectedSteps = new Set(); renderDetail(); } } }, "Clear")]
+    : "Tick one or more steps to show only what belongs to them in the sections below (nothing ticked: everything)."));
+  if (d.step_instances.some((s) => (s.mocks || []).length)) card.append(el("div", { class: "mocknote" },
+    el("b", {}, "Purple rows involve a mock. "),
+    "The step has an action that is simulated or stands in for an outside system that is not connected. Hover the tag to see which, and why."));
+  card.append(table([all, "Step", "Name", "Status", "Run", "Mocks", "Started", "Done"], d.step_instances.map((s) => [
+    el("input", { type: "checkbox", checked: selectedSteps.has(s.code), title: "Show only the selected steps",
+      on: { change: (e) => toggle(s.code, e.target.checked) } }),
+    s.code, s.name, s.status.replace("_", " "), s.run_no,
+    (s.mocks || []).length ? el("span", { class: "tag mock", title: s.mocks.join("\n") }, "mock x" + s.mocks.length) : "",
+    when(s.started_at), when(s.done_at)]),
+    (i) => ((d.step_instances[i].mocks || []).length ? "mock" : "")));
   return card;
 }
 function actionsCard(d) {
-  const card = el("div", { class: "card" }, el("h2", {}, "Actions queued"));
-  if (!d.actions_queued.length) { card.append(el("div", { class: "mute" }, "No action has been queued.")); return card; }
+  const card = el("div", { class: "card" }, el("h2", {}, "Action Register"));
+  if (!d.actions_queued.length) { card.append(el("div", { class: "mute" }, "No action has been created yet.")); return card; }
+  const queued = d.actions_queued.filter((a) => stepShown(a.step));
+  if (!queued.length) { card.append(noneFor("action")); return card; }
   const retry = (a) => {
     if (a.status !== "dead_letter") return "";
     const out = el("span", { class: "mute" });
@@ -320,24 +381,34 @@ function actionsCard(d) {
     } } }, "Retry");
     return el("span", {}, btn, out);
   };
-  card.append(table(["Step", "Type", "Action", "Description", "Goes to", "Status", "Queued", ""], d.actions_queued.map((a) => [
-    a.step || "", a.action_type, el("b", {}, a.what || ""), a.description || "", a.goes_to || "",
-    a.status + (a.status === "dead_letter" && a.error ? " (" + a.error + ")" : ""), when(a.created_at), retry(a)])));
+  if (queued.some((a) => a.mock)) card.append(el("div", { class: "mocknote" },
+    el("b", {}, "Purple rows involve a mock. "), "The action is simulated, or a task stands in for an outside system that is not connected. Hover the tag to see why."));
+  card.append(table(["Step", "Type", "Action", "Description", "Goes to", "Progress", "Created", ""], queued.map((a) => [
+    a.step || "", a.action_type, el("span", {}, el("b", {}, a.what || ""), " ", mockTag(a.mock)), a.description || "", a.goes_to || "",
+    el("span", { title: "delivery status: " + a.status }, (a.progress || a.status) + (a.status === "dead_letter" && a.error ? " (" + a.error + ")" : "")), when(a.created_at), retry(a)]),
+    (i) => (queued[i].mock ? "mock" : "")));
   return card;
 }
 function docsCard(d) {
-  if (!d.required_documents || !d.required_documents.length) return "";
+  const needed = (d.required_documents || []).filter((x) => anyStepShown(x.needed_by));
+  if (!needed.length) return "";
   const words = { missing: "missing: an upload task was asked for", scanning: "uploaded, waiting for the scan", infected: "failed the virus scan: upload again",
     checking: "scanned clean, being checked", failed: "the check failed: a person reviews it", verified: "verified" };
   return el("div", { class: "card" }, el("h2", {}, "Documents the started steps need"),
     el("div", { class: "mute" }, "Which documents come from the step (a type, or a rule: here a MOCK of required_documents). The upload, the scan and the check are SIMULATED."),
-    table(["Document", "Needed by", "Where it stands"], d.required_documents.map((x) => [el("b", {}, x.name), x.needed_by.join(", "), words[x.status] || x.status])));
+    table(["Document", "Needed by", "Where it stands"], needed.map((x) => [el("b", {}, x.name), x.needed_by.join(", "), words[x.status] || x.status])));
 }
-async function tasksCard(d) {
+function tasksCard(d, allTasks, error) {
   const card = el("div", { class: "card" }, el("h2", {}, "Open tasks"));
-  let tasks = [];
-  try { tasks = (await call("/tasks?onboarding_id=" + d.onboarding_id)).body; } catch (e) { card.append(el("div", { class: "bad" }, e.message)); return card; }
-  if (!tasks.length) { card.append(el("div", { class: "mute" }, "No open task.")); return card; }
+  if (error) { card.append(el("div", { class: "bad" }, error)); return card; }
+  if (!allTasks.length) { card.append(el("div", { class: "mute" }, "No open task.")); return card; }
+  let tasks = allTasks.filter((k) => stepShown(k.step));
+  if (!tasks.length) { card.append(noneFor("open task")); return card; }
+  // the tasks of the workflow first; those that stand in for an outside system after them, in yellow
+  tasks = [...tasks].sort((a, b) => isSimTask(a) - isSimTask(b));
+  if (tasks.some(isSimTask)) card.append(el("div", { class: "simnote" },
+    el("b", {}, "Yellow rows are not workflow tasks. "),
+    "They stand in for an outside system (LexisNexis, HIBCC, the NPI registry, the document check, the value check) while the adapters run in manual mode, so you decide the answer. In production the system answers by itself and none of these exist."));
   for (const k of tasks) {
     const out = el("div", { class: "result", hidden: true });
     // identifiers the completion event records (the HIN HIBCC issued): typed in by the person
@@ -354,6 +425,34 @@ async function tasksCard(d) {
         setTimeout(loadDetail, 1200);
       } catch (e) { out.textContent = "HTTP " + e.status + " " + e.message; upload.disabled = false; }
     } } }, "Upload");
+    // a task that stands in for an outside system: choose its answer (it decides what the event records)
+    const options = k.answer_options || [];
+    const pick = el("select", { style: "min-width:170px" }, ...options.map((o) => el("option", { value: o.status }, o.label)));
+    const answerIds = {}, answerBoxes = el("span", {});
+    const syncAnswer = () => {
+      answerBoxes.replaceChildren();
+      const o = options.find((x) => x.status === pick.value);
+      for (const type of (o ? o.ask_identifiers : [])) {
+        answerIds[type] = answerIds[type] || el("input", { type: "text", placeholder: type.toUpperCase() + " number", style: "width:180px" });
+        answerBoxes.append(answerIds[type]);
+      }
+    };
+    pick.addEventListener("change", syncAnswer); syncAnswer();
+    const answerBtn = el("button", { class: "go", on: { click: async () => {
+      const o = options.find((x) => x.status === pick.value);
+      const ids = {};
+      for (const type of o.ask_identifiers) {
+        const v = answerIds[type].value.trim();
+        if (!v) { out.hidden = false; out.textContent = "Enter the " + type.toUpperCase() + " first."; return; }
+        ids[type] = v;
+      }
+      answerBtn.disabled = true; out.hidden = false;
+      try {
+        const r = await call("/tasks/" + k.task_id + "/approve", { method: "POST", body: JSON.stringify({ actor: "test-ui", answer: pick.value, identifiers: ids }) });
+        out.textContent = "Answered " + o.label + "." + (r.body.event ? " Event " + k.completion_event_type + " " + r.body.event.status : "");
+        setTimeout(loadDetail, 600);
+      } catch (e) { out.textContent = taskGone(e) || "HTTP " + e.status + " " + e.message; answerBtn.disabled = false; }
+    } } }, "Answer");
     const btn = el("button", { class: "go", on: { click: async () => {
       const ids = {};
       for (const [t, box] of asked) { if (!box.value.trim()) { out.hidden = false; out.textContent = "Enter the " + t.toUpperCase() + " first."; return; } ids[t] = box.value.trim(); }
@@ -364,29 +463,35 @@ async function tasksCard(d) {
         const r = await call("/tasks/" + k.task_id + "/approve", { method: "POST", body: JSON.stringify({ actor: "test-ui", identifiers: ids, values: vals }) });
         out.textContent = "Approved." + (r.body.event ? " Event " + k.completion_event_type + " " + r.body.event.status : "");
         setTimeout(loadDetail, 600);
-      } catch (e) { out.textContent = "HTTP " + e.status + " " + e.message; btn.disabled = false; }
+      } catch (e) { out.textContent = taskGone(e) || "HTTP " + e.status + " " + e.message; btn.disabled = false; }
     } } }, "Approve");
-    card.append(el("div", { class: "fire" },
-      el("div", {}, el("b", {}, k.title), el("span", { class: "tag" }, "queue: " + k.queue), k.step ? el("span", { class: "tag" }, k.step) : "",
+    card.append(el("div", { class: "fire" + (isSimTask(k) ? " sim" : "") },
+      el("div", {}, el("b", {}, k.title), isSimTask(k) ? el("span", { class: "tag sim" }, "outside system (simulated)") : el("span", { class: "tag" }, "queue: " + k.queue), k.step ? el("span", { class: "tag" }, k.step) : "",
         el("div", { class: "mute" }, Object.entries(k.context).map(([a, b]) => a + ": " + (typeof b === "object" ? JSON.stringify(b) : b)).join(" | ")),
-        el("div", { class: "mute" }, isUpload ? "Uploading completes this task" : k.completion_event_type ? "Approving raises " + k.completion_event_type : "Approving raises no event")),
-      isUpload ? el("div", {}, fileName, upload, out) : el("div", {}, ...asked.map(([, box]) => box), ...askedValues.map(([, box]) => box), btn, out)));
+        el("div", { class: "mute" }, isUpload ? "Uploading completes this task" : options.length ? "Stands in for an outside system (set WORKER_ADAPTERS=simulated for it to answer itself). Your answer raises " + k.completion_event_type : isSimTask(k) ? "Stands in for an outside system (set WORKER_ADAPTERS=simulated for no task). Approving records that it was done" + (k.completion_event_type ? " and raises " + k.completion_event_type : "") : k.completion_event_type ? "Approving raises " + k.completion_event_type : "Approving raises no event")),
+      isUpload ? el("div", {}, fileName, upload, out)
+        : options.length ? el("div", {}, pick, answerBoxes, answerBtn, out)
+        : el("div", {}, ...asked.map(([, box]) => box), ...askedValues.map(([, box]) => box), btn, out)));
   }
   return card;
 }
-function fireTable(d) {
-  const card = el("div", { class: "card" }, el("h2", {}, "Fire an event at this onboarding"),
-    el("div", { class: "mute" }, "Only events that fit where it stands: what its started steps are waiting for."));
+function fireTable(d, openTasks) {
+  const card = el("div", { class: "card" }, el("h2", {}, "Expected Events"),
+    el("div", { class: "mute" }, "Only events that fit where it stands: what its started steps are waiting for. An event that an open task above raises cannot be fired here: complete the task."));
+  const events = d.expected_events.filter((ev) => anyStepShown(ev.for_steps));
+  const unservable = d.unservable.filter((u) => stepShown(u.step));
   if (!d.expected_events.length) {
     card.append(el("div", { class: "mute", style: "margin-top:8px" }, "No event can move this onboarding on right now."));
+  } else if (!events.length) {
+    card.append(noneFor("event"));
   } else {
-    card.append(table(["Event", "Status", "For", "Send", ""], d.expected_events.map((ev) => fireRow(d, ev))));
+    card.append(table(["Event", "Status", "For", "Send", ""], events.map((ev) => fireRow(d, ev, (openTasks || []).find((k) => k.completion_event_type === ev.event_type)))));
   }
-  if (d.unservable.length) card.append(el("div", { class: "mute", style: "margin-top:8px" },
-    "Also waiting for something no event supplies: ", d.unservable.map((u) => el("span", { class: "tag" }, u.step + " " + u.need))));
+  if (unservable.length) card.append(el("div", { class: "mute", style: "margin-top:8px" },
+    "Also waiting for something no event supplies: ", unservable.map((u) => el("span", { class: "tag" }, u.step + " " + u.need))));
   return card;
 }
-function fireRow(d, ev) {
+function fireRow(d, ev, tiedTask) {  // tiedTask: an open task whose completion raises this event
   const box = (value, label) => el("textarea", { value: JSON.stringify(value, null, 1), title: label, style: "width:100%;min-width:230px;height:54px;font:12px monospace" });
   const values = ev.sends_values ? box(ev.values_template, "values to send") : null;
   const idents = ev.sends_identifiers ? box(ev.identifiers_template, "identifiers to send") : null;
@@ -414,12 +519,15 @@ function fireRow(d, ev) {
     try { payloadEditor({ title: ev.event_type + (ev.status ? " (" + ev.status + ")" : "") + ": the full event", payload: buildEnv(), onSent: () => setTimeout(loadDetail, 700) }); }
     catch (e) { out.hidden = false; out.textContent = e.message; }
   } } }, "Payload...");
+  // an event an open task raises is not fired by hand: the task is how it happens
+  const tiedNote = tiedTask ? el("div", { class: "mute" }, "Tied to the task \"" + tiedTask.title + "\" above: complete that task instead.") : "";
+  if (tiedTask) { btn.disabled = true; show.disabled = true; btn.title = show.title = "Tied to the task \"" + tiedTask.title + "\" above: complete the task instead"; }
   return [
     el("div", {}, el("b", {}, ev.event_type), el("div", { class: "mute" }, ev.description || "")),
     ev.status ? el("span", { class: "tag" }, ev.status) : el("span", { class: "mute" }, "-"),
     el("div", {}, tags(ev.for_steps), el("div", { class: "mute" }, ev.for_needs.join("; "))),
     el("div", {}, values || "", idents || "", !values && !idents ? el("span", { class: "mute" }, "nothing") : ""),
-    el("div", {}, el("div", { class: "row" }, btn, show), out),
+    el("div", {}, el("div", { class: "row" }, btn, show), tiedNote, out),
   ];
 }
 function stateCard(d) {
@@ -431,7 +539,7 @@ function stateCard(d) {
     el("div", {}, el("b", {}, "Identifiers of the customer")),
     d.identifiers.length ? table(["Type", "Value", "Applies to", "Source", "Status"], d.identifiers.map((x) => [x.id_type, x.id_value, x.applies_to, x.source, x.status])) : el("div", { class: "mute" }, "none"),
     el("div", {}, el("b", {}, "Accounts (the customer and its child sites)")),
-    d.accounts.length ? table(["Key", "Name", "Child of", "Salesforce id"], d.accounts.map((x) => [x.account_key, x.name, x.parent_key || "(the customer)", x.salesforce_id || ""])) : el("div", { class: "mute" }, "none"),
+    d.accounts.length ? table(["Key", "Name", "Child of", "Salesforce id", "License state", "License type", "Address", "DEA number"], d.accounts.map((x) => [x.account_key, x.name, x.parent_key || "(the customer)", x.salesforce_id || "", (x.attributes || {}).license_state || "", (x.attributes || {}).license_type || "", (x.attributes || {}).address || "", (x.attributes || {}).dea_number || ""])) : el("div", { class: "mute" }, "none"),
     el("div", {}, el("b", {}, "Events seen")), tags(d.events_seen));
 }
 // ---- the payload editor: the whole event, exactly as it is sent to POST /events
@@ -493,7 +601,7 @@ function defaultValues() {
     legal_name: $("stTenant").value, address: { line1: "100 Main St", city: "Austin", state: "TX", zip: "78701" }
   }, null, 2);
 }
-// The tenant code is made from the opportunity id as soon as it is typed. The box follows the opportunity id
+// The customer code is made from the opportunity id as soon as it is typed. The box follows the opportunity id
 // until the person writes their own code in it; emptying it, or typing the made one back, makes it follow again.
 let codeAuto = true, autoCode = "", codeSeq = 0, codeTimer = null;
 async function showTenantCode() {
@@ -510,7 +618,7 @@ async function showTenantCode() {
     if (typed && typed !== made.tenant_code)
       shown = (await call("/test-ui/api/tenant-code?opportunity_id=" + encodeURIComponent(opp) + "&code=" + encodeURIComponent(typed))).body;
     if (seq !== codeSeq) return;
-    out.textContent = (shown.tenant_code === made.tenant_code ? "tenant code made from the opportunity id" : "your own tenant code") +
+    out.textContent = (shown.tenant_code === made.tenant_code ? "customer code made from the opportunity id" : "your own customer code") +
       "  |  simulated HIBCC: " + (shown.simulated_hibcc_finds_a_hin ? "finds a HIN (odd ending)" : "finds no HIN (even or letter ending)");
   } catch (e) { if (seq === codeSeq) out.textContent = ""; }
 }
@@ -536,22 +644,90 @@ async function loadStartOptions() {
   }
 }
 $("stEmail").addEventListener("change", () => { $("stValues").value = defaultValues(); });
+// ---- duplicate check on a Salesforce Account id: who has it already?
+async function checkSalesforceId(value, note, kind) {
+  const id = value.trim();
+  note.textContent = ""; note.style.color = "";
+  if (!id) return;
+  try {
+    const r = (await call("/test-ui/api/salesforce-id?id=" + encodeURIComponent(id))).body;
+    if (r.kind === "new") { note.textContent = "new: nobody has this id"; note.style.color = "#1a7f37"; }
+    else if (r.kind === "customer" && kind === "customer") {
+      note.textContent = "known customer: " + r.name + " (" + r.onboardings + " onboarding" + (r.onboardings === 1 ? "" : "s") + "). This will be another onboarding of it.";
+      note.style.color = "#9a6700";
+    } else {
+      note.textContent = "already used: " + (r.kind === "customer" ? "the customer " : "an account of onboarding " + (r.opportunity_id || "") + " ") + (r.name || "") + ". The start would be refused.";
+      note.style.color = "#b42318";
+    }
+  } catch (e) { note.textContent = ""; }
+}
+let sfTimer = null;
+$("stSf").addEventListener("input", () => { clearTimeout(sfTimer); sfTimer = setTimeout(() => checkSalesforceId($("stSf").value, $("stSfNote"), "customer"), 250); });
+// ---- child sites: one row per site, each with its own details
+const SITE_INPUTS = [
+  ["name", "Site name *", ""], ["sf", "Salesforce Account id *", "001..."],
+  ["line1", "Street", ""], ["city", "City", ""], ["state", "State", ""], ["zip", "ZIP", ""],
+  ["dea", "DEA number", ""], ["licState", "License state", ""], ["licType", "License type", ""],
+];
+function addSiteRow(v = {}) {
+  const row = el("div", { class: "siterow" });
+  for (const [k, label, ph] of SITE_INPUTS) {
+    const input = el("input", { placeholder: ph, value: v[k] || "" });
+    input.dataset.k = k;
+    if (k === "sf") {
+      const note = el("span", { class: "mute" });
+      let timer = null;
+      input.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(() => checkSalesforceId(input.value, note, "site"), 250); });
+      row.append(el("label", {}, label, input, note));
+    } else row.append(el("label", {}, label, input));
+  }
+  row.append(el("button", { class: "plain rm", type: "button", onclick: () => row.remove() }, "Remove this site"));
+  $("stSitesBox").append(row);
+}
+$("stAddSite").addEventListener("click", () => addSiteRow());
+function siteRows() {
+  return [...$("stSitesBox").querySelectorAll(".siterow")].map((row) => {
+    const o = {};
+    for (const i of row.querySelectorAll("input")) o[i.dataset.k] = i.value.trim();
+    return o;
+  }).filter((o) => Object.values(o).some(Boolean));
+}
 function startAccounts() {
-  const sites = $("stSites").value.split("\n").map((x) => x.trim()).filter(Boolean);
+  const sites = siteRows();
   if (!sites.length) return [];
-  return [{ key: "parent", name: $("stTenant").value.trim() },
-    ...sites.map((name, i) => ({ key: "site_" + (i + 1), name, parent: "parent" }))];
+  const out = [{ key: "parent", name: $("stTenant").value.trim() }];
+  sites.forEach((s, i) => {
+    if (!s.name) throw new Error("Child site " + (i + 1) + " has no name.");
+    if (!s.sf) throw new Error("Child site " + (i + 1) + " (" + s.name + ") needs its Salesforce Account id.");
+    const address = {};
+    if (s.line1) address.line1 = s.line1;
+    if (s.city) address.city = s.city;
+    if (s.state) address.state = s.state;
+    if (s.zip) address.zip = s.zip;
+    out.push({
+      key: "site_" + (i + 1), name: s.name, parent: "parent", salesforce_id: s.sf,
+      ...(Object.keys(address).length ? { address } : {}),
+      ...(s.dea ? { dea_number: s.dea } : {}),
+      ...(s.licState ? { license_state: s.licState } : {}),
+      ...(s.licType ? { license_type: s.licType } : {}),
+    });
+  });
+  return out;
 }
 function buildStartEnvelope() {
   let vals;
   try { vals = JSON.parse($("stValues").value || "{}"); } catch { throw new Error("The values are not valid JSON."); }
   if (!startEvent) throw new Error("No start event type is configured.");
   const code = $("stTenantCode").value.trim();
+  const sfAccount = $("stSf").value.trim();
+  if (!sfAccount) throw new Error("The customer's Salesforce Account id is required: it is what makes a returning customer the same customer.");
+  const npi = $("stNpi").value.trim();
+  if (!npi) throw new Error("The organization NPI is required: step S02 looks the organization up by it and cannot finish without it.");
   return { event_type: startEvent, dedupe_key: "test-ui:" + crypto.randomUUID(),
     subject: { opportunity_id: $("stOpp").value.trim() }, customer_type: $("stType").value,
-    tenant: { name: $("stTenant").value.trim(), ...(code ? { code } : {}), ...($("stSf").value.trim() ? { salesforce_account_id: $("stSf").value.trim() } : {}) },
-    contact: { email: $("stEmail").value.trim(), ...($("stContactSf").value.trim() ? { salesforce_contact_id: $("stContactSf").value.trim() } : {}) }, values: vals, accounts: startAccounts(),
-    identifiers: $("stNpi").value.trim() ? { npi: $("stNpi").value.trim() } : {} };  // optional: kept unverified
+    tenant: { name: $("stTenant").value.trim(), ...(code ? { code } : {}), salesforce_account_id: sfAccount },
+    contact: { email: $("stEmail").value.trim() }, values: vals, accounts: startAccounts(),
+    identifiers: { npi: npi } };  // kept unverified until S02 looks it up
 }
 async function afterStart(r) {
   const out = $("stOut"); out.hidden = false;
@@ -608,8 +784,9 @@ async function loadOutbox() {
       return el("span", {}, btn, out);
     };
     $("outboxBody").replaceChildren(table(["Queued", "Onboarding", "Step", "Type", "Action", "Goes to", "Status", "Attempts", "Error", "Sent", ""],
-      body.map((a) => [new Date(a.created_at).toLocaleString(), a.opportunity_id, a.step || "", a.action_type, el("b", {}, a.what || ""),
-        a.goes_to || "", a.status, a.attempts, a.error || "", a.sent_at ? new Date(a.sent_at).toLocaleString() : "", retry(a)])));
+      body.map((a) => [new Date(a.created_at).toLocaleString(), a.opportunity_id, a.step || "", a.action_type, el("span", {}, el("b", {}, a.what || ""), " ", mockTag(a.mock)),
+        a.goes_to || "", a.status, a.attempts, a.error || "", a.sent_at ? new Date(a.sent_at).toLocaleString() : "", retry(a)]),
+      (i) => (body[i].mock ? "mock" : "")));
   } catch (e) { $("outboxBody").replaceChildren(el("div", { class: "bad" }, e.message)); }
 }
 $("reloadOutbox").addEventListener("click", loadOutbox);
