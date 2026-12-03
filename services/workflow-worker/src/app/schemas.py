@@ -101,8 +101,6 @@ class Contact(BaseModel):
     email: str = Field(pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$", max_length=254)
     first_name: str | None = Field(default=None, min_length=1, max_length=100)
     last_name: str | None = Field(default=None, min_length=1, max_length=100)
-    # The Salesforce Contact the person is, so the user can be tied back to it.
-    salesforce_contact_id: str | None = Field(default=None, min_length=1, max_length=200)
 
 
 class AccountIn(BaseModel):
@@ -114,6 +112,13 @@ class AccountIn(BaseModel):
     name: str = Field(min_length=1, max_length=200)
     parent: str | None = Field(default=None, pattern=KEY, max_length=60)  # the parent's key
     salesforce_id: str | None = Field(default=None, min_length=1, max_length=100)
+    # What the site brings itself: its own values, kept against its account. They are the
+    # site-level data fields (``data_field.inherit`` is false for these): a child never reads them
+    # from its parent. The SAP account number is not here: the account number step returns it.
+    address: dict[str, Any] | None = None
+    dea_number: str | None = Field(default=None, min_length=1, max_length=40)
+    license_state: str | None = Field(default=None, min_length=1, max_length=40)
+    license_type: str | None = Field(default=None, min_length=1, max_length=60)
 
 
 class EventIn(BaseModel):
@@ -168,6 +173,28 @@ class EventIn(BaseModel):
             for a in self.accounts:
                 if a.parent is not None and a.parent != parents[0].key:
                     raise ValueError("a child site's parent is the parent account")
+                if a.parent is not None and not a.salesforce_id:
+                    raise ValueError(
+                        f"site_salesforce_id_required: the child site {a.key} needs a "
+                        "Salesforce Account id"
+                    )
+            # one Salesforce Account is one record: no site shares its id with another site, the
+            # parent account or the customer
+            sites = [a for a in self.accounts if a.parent is not None]
+            taken = {
+                parents[0].salesforce_id,
+                self.tenant.salesforce_account_id if self.tenant else None,
+            }
+            taken.discard(None)
+            seen: set[str] = set()
+            for a in sites:
+                sf = a.salesforce_id or ""
+                if sf in seen or sf in taken:
+                    raise ValueError(
+                        f"duplicate_salesforce_id: the Salesforce Account id {sf} of the child "
+                        f"site {a.key} is used twice in this event"
+                    )
+                seen.add(sf)
         return self
 
 

@@ -452,6 +452,18 @@ class IntakeRepository:
             },
         )
 
+    async def salesforce_id_owner(self, external_id: str) -> uuid.UUID | None:
+        """The onboarding that already holds this Salesforce id against one of its accounts."""
+        return (
+            await self.session.execute(
+                text(
+                    "SELECT onboarding_case_uid FROM runtime.external_ref "
+                    "WHERE system = 'salesforce' AND external_id = :e"
+                ),
+                {"e": external_id},
+            )
+        ).scalar_one_or_none()
+
     async def create_account(
         self,
         case: CaseRef,
@@ -501,8 +513,11 @@ class IntakeRepository:
         value: Any,
         source: str,
         source_system: str,
+        account_uid: uuid.UUID | None = None,
     ) -> bool:
         """Record a value of the onboarding as a new version. False if it is the current value.
+
+        ``account_uid``: the value is of that account (a child site), not of the onboarding.
 
         A version is never changed: the new row supersedes the current one, which stops being
         current. The same value again changes nothing, so a repeated event is harmless.
@@ -513,9 +528,10 @@ class IntakeRepository:
                 text(
                     f"SELECT uid, version_no, ({column} IS NOT DISTINCT FROM {cast}) "
                     "FROM runtime.onboarding_case_value WHERE onboarding_case_uid = :c "
-                    "AND data_field_uid = :f AND onboarding_case_account_uid IS NULL AND is_current"
+                    "AND data_field_uid = :f AND is_current "
+                    "AND onboarding_case_account_uid IS NOT DISTINCT FROM CAST(:a AS uuid)"
                 ),
-                {"c": case.uid, "f": field.uid, "v": value},
+                {"c": case.uid, "f": field.uid, "v": value, "a": account_uid},
             )
         ).first()
         if current is not None and current[2]:
@@ -531,14 +547,15 @@ class IntakeRepository:
         await self.session.execute(
             text(
                 f"INSERT INTO runtime.onboarding_case_value (created_by, updated_by, tenant_uid, "
-                f"onboarding_case_uid, data_field_uid, version_no, {column}, source, "
-                f"source_system, supersedes_uid) "
-                f"VALUES (:sys, :sys, :t, :c, :f, :n, {cast}, :src, :s, :sup)"
+                f"onboarding_case_uid, onboarding_case_account_uid, data_field_uid, version_no, "
+                f"{column}, source, source_system, supersedes_uid) "
+                f"VALUES (:sys, :sys, :t, :c, CAST(:a AS uuid), :f, :n, {cast}, :src, :s, :sup)"
             ),
             {
                 "sys": SYSTEM,
                 "t": case.tenant_uid,
                 "c": case.uid,
+                "a": account_uid,
                 "f": field.uid,
                 "n": (current[1] + 1) if current is not None else 1,
                 "v": value,

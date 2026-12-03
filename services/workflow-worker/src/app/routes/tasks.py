@@ -19,8 +19,11 @@ from onboard_logging import get_logger
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.adapters.base import ADAPTER_QUEUE, AdapterContext
+from app.adapters.factory import default_adapters
 from app.db import get_session
 from app.errors import ApiError
+from app.executor.base import PermanentFailure
 from app.repository.intake import IntakeRepository
 from app.repository.tasks import OPEN_STATUSES, TaskRepository, TaskRow
 from app.runtime.actions import ActionFactory
@@ -32,6 +35,12 @@ router = APIRouter(tags=["tasks"])
 
 OUTCOME_APPROVED = "approved"
 Session = Annotated[AsyncSession, Depends(get_session)]
+
+
+class AnswerOption(BaseModel):
+    status: str
+    label: str
+    ask_identifiers: list[str] = Field(default_factory=list)  # numbers to type in for this answer
 
 
 class TaskOut(BaseModel):
@@ -48,6 +57,8 @@ class TaskOut(BaseModel):
     completion_event_type: str | None
     asks_identifiers: list[str] = Field(default_factory=list)  # identifier types to type in
     asks_values: list[str] = Field(default_factory=list)  # data fields to type in
+    # A task that stands in for an outside system: the answers to choose from (see ``HumanTask``).
+    answer_options: list[AnswerOption] = Field(default_factory=list)
     outcome: str | None
     completed_by: str | None
     completed_at: datetime | None
@@ -63,6 +74,8 @@ class ApproveIn(BaseModel):
     identifiers: dict[str, str] = Field(default_factory=dict)
     # and the values it records (the SAP account number master data entered)
     values: dict[str, Any] = Field(default_factory=dict)
+    # the answer chosen, for a task that stands in for an outside system (``answer_options``)
+    answer: str | None = Field(default=None, min_length=1, max_length=60)
 
 
 class Approved(BaseModel):
@@ -100,12 +113,49 @@ async def _asks_values(session: AsyncSession, event_type: str | None) -> list[st
     return asks
 
 
+async def _options(session: AsyncSession, t: TaskRow) -> list[dict[str, Any]]:
+    """The answers a person may give, for a task that stands in for an outside system.
+
+    Nothing is stored for them: the task points at the adapter call that made it, and the answers
+    are what that operation's ``human_task`` says (hard-coded in the adapter). A task made any
+    other way has none.
+    """
+    if t.queue_key != ADAPTER_QUEUE or t.outbox_action_uid is None:
+        return []  # every other task: nothing to look up, so a live system pays nothing for this
+    call = await TaskRepository(session).adapter_call_of(t.outbox_action_uid)
+    if call is None:
+        return []
+    try:
+        operation = _OPERATIONS.create(*call)
+    except PermanentFailure:
+        return []
+    human = operation.human_task(AdapterContext(t.tenant_uid, "", t.onboarding_case_uid))
+    return [] if human is None else list(human.answer()["options"])
+
+
+# The operations by key, for ``human_task`` only: no client is called to build an answer list.
+_OPERATIONS = default_adapters("simulated")
+
+
 def _out(
-    t: TaskRow, asks: list[str] | None = None, asks_values: list[str] | None = None
+    t: TaskRow,
+    asks: list[str] | None = None,
+    asks_values: list[str] | None = None,
+    options: list[dict[str, Any]] | None = None,
 ) -> TaskOut:
+    # a task that offers answers asks for nothing else: its answer decides what the event records
+    answers = [
+        AnswerOption(
+            status=str(o["status"]),
+            label=str(o.get("label") or o["status"]),
+            ask_identifiers=[str(i) for i in o.get("ask_identifiers") or []],
+        )
+        for o in options or []
+    ]
     return TaskOut(
-        asks_identifiers=asks or [],
-        asks_values=asks_values or [],
+        answer_options=answers,
+        asks_identifiers=[] if answers else asks or [],
+        asks_values=[] if answers else asks_values or [],
         task_id=t.uid,
         onboarding_id=t.onboarding_case_uid,
         opportunity_id=t.opportunity_id,
@@ -136,6 +186,7 @@ async def list_tasks(
             t,
             await _asks(session, t.completion_event_type),
             await _asks_values(session, t.completion_event_type),
+            await _options(session, t),
         )
         for t in await TaskRepository(session).find(onboarding_id, status)
     ]
@@ -154,7 +205,27 @@ async def approve_task(
         raise ApiError(404, "task_not_found", "No such task")
     if task.status not in OPEN_STATUSES:
         raise ApiError(409, "task_not_open", f"The task is already {task.status}")
-    await repo.complete(task_id, OUTCOME_APPROVED, body.actor, body.note)
+    options = await _options(session, task)
+    chosen: dict[str, Any] | None = None
+    if options:
+        # a task that stands in for an outside system: the person chooses the answer, and the
+        # answer is what the event is raised with (nothing in a workflow definition says so)
+        if body.answer is None:
+            raise ApiError(422, "answer_required", "This task needs an answer")
+        chosen = next((o for o in options if o.get("status") == body.answer), None)
+        if chosen is None:
+            allowed = ", ".join(str(o.get("status")) for o in options)
+            raise ApiError(422, "unknown_answer", f"The answer must be one of: {allowed}")
+        missing = [i for i in chosen.get("ask_identifiers") or [] if not body.identifiers.get(i)]
+        if missing:
+            raise ApiError(
+                422, "answer_needs_identifier", f"This answer needs: {', '.join(missing)}"
+            )
+    elif body.answer is not None:
+        raise ApiError(422, "answer_not_expected", "This task has no answers to choose from")
+    await repo.complete(
+        task_id, str(chosen["status"]) if chosen else OUTCOME_APPROVED, body.actor, body.note
+    )
 
     event: EventAccepted | None = None
     if task.completion_event_type:
@@ -163,17 +234,23 @@ async def approve_task(
         # a status only for an event type that takes one (the launch event takes none)
         takes_status = bool(definition and definition.statuses)
         status = task.completion_event_status or (OUTCOME_APPROVED if takes_status else None)
+        identifiers = dict(body.identifiers)
+        values = dict(body.values)
+        if chosen is not None:
+            status = str(chosen["status"])
+            identifiers = {**identifiers, **(chosen.get("identifiers") or {})}
+            values = {**values, **(chosen.get("values") or {})}
         accepted = await accept_event(
             IntakeRepository(session),
             EventIn(
                 event_type=task.completion_event_type,
-                dedupe_key=f"task:{task_id}:{OUTCOME_APPROVED}",
+                dedupe_key=f"task:{task_id}:{status if chosen else OUTCOME_APPROVED}",
                 subject=Subject(onboarding_id=task.onboarding_case_uid),
                 status=status,
                 data=task.completion_event_data or {},
                 actor=body.actor,
-                identifiers=body.identifiers,
-                values=body.values,
+                identifiers=identifiers,
+                values=values,
             ),
             factory,
         )
@@ -201,6 +278,7 @@ async def approve_task(
             done,
             await _asks(session, done.completion_event_type),
             await _asks_values(session, done.completion_event_type),
+            await _options(session, done),
         ),
         event=event,
     )

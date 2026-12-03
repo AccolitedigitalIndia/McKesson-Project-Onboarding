@@ -6,7 +6,7 @@
 #   ./scripts/dev-start.sh            # --no-consumer / --no-executor leave that part off
 #
 # Settings it applies, unless you set them first: WORKFLOW_WORKER_TOKEN (a local dev token), WORKER_TEST_UI=true,
-# WORKER_CONSUMER_ENABLED=true, WORKER_EXECUTOR_ENABLED=true, WORKER_ADAPTERS=simulated, WORKER_RULES=mock.
+# WORKER_CONSUMER_ENABLED=true, WORKER_EXECUTOR_ENABLED=true, WORKER_ADAPTERS=manual, WORKER_RULES=mock.
 # The output goes to logs/worker-dev.log in the repository (git-ignored; worker-dev-<port>.log on another port). It waits until /ready answers.
 set -euo pipefail
 
@@ -50,7 +50,7 @@ export WORKER_CONSUMER_ENABLED="${WORKER_CONSUMER_ENABLED:-$CONSUMER}"
 [ "$CONSUMER" = false ] && export WORKER_CONSUMER_ENABLED=false
 export WORKER_EXECUTOR_ENABLED="${WORKER_EXECUTOR_ENABLED:-$EXECUTOR}"
 [ "$EXECUTOR" = false ] && export WORKER_EXECUTOR_ENABLED=false
-export WORKER_ADAPTERS="${WORKER_ADAPTERS:-simulated}"
+export WORKER_ADAPTERS="${WORKER_ADAPTERS:-manual}"
 export WORKER_RULES="${WORKER_RULES:-mock}"
 
 mkdir -p "$REPO/logs"
@@ -77,6 +77,6 @@ DB_NAME="${DATABASE_URL##*/}"; DB_NAME="${DB_NAME%%\?*}"
 echo "workflow-worker is running on port $PORT (database: $DB_NAME)"
 echo "  consumer : $WORKER_CONSUMER_ENABLED"
 echo "  executor : $WORKER_EXECUTOR_ENABLED (adapters: $WORKER_ADAPTERS, rules: $WORKER_RULES)"
-echo "  test page: http://localhost:$PORT/test-ui#token=$WORKFLOW_WORKER_TOKEN"
+echo "  test page: http://localhost:$PORT/wf-runner#token=$WORKFLOW_WORKER_TOKEN"
 echo "  log      : $OUT"
 echo "Stop it with scripts/dev-stop.sh"

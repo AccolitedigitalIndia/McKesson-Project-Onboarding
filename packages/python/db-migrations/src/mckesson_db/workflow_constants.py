@@ -137,6 +137,9 @@ class ActionTrigger(StrEnum):
 
     ON_START = "on_start"
     ON_DONE = "on_done"
+    # fires once its condition (params.when) is true while the step runs, e.g. a parent entity's
+    # created event has been seen
+    ON_EVENT = "on_event"
 
 
 class ClockTrigger(StrEnum):

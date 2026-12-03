@@ -24,6 +24,8 @@ from app.adapters.base import (
     AdapterOperation,
     AdapterResult,
     HinRequestClient,
+    HumanOption,
+    HumanTask,
     LookupClient,
 )
 
@@ -52,7 +54,37 @@ class NpiNumber(BaseModel):
 class _Lookup(AdapterOperation):
     response_event = "adapters.lookup.responded"
     system: ClassVar[str]
+    label: ClassVar[str]  # the system as a person says it
+    # numbers the person must type to say "found" (the HIN HIBCC holds)
+    ask_on_found: ClassVar[tuple[str, ...]] = ()
     client: LookupClient
+
+    def human_task(self, ctx: AdapterContext) -> HumanTask:
+        """TODO(adapter): HARD-CODED human task, in place of the system (see ``HumanTask``). The
+        person says whether the system knows the customer; the answer is recorded in the lookup's
+        result field, as the simulated answer would have been."""
+        assert self.result_field is not None
+        found = {"found": True, "simulated": True, "system": self.system, "answered_by": "a person"}
+        return HumanTask(
+            title=f"{self.label} lookup: does it know this customer?",
+            context={
+                k.replace("_", " ").capitalize(): v for k, v in self.inputs.model_dump().items()
+            },
+            options=(
+                HumanOption(
+                    "found",
+                    "Found",
+                    {self.result_field: found},
+                    self.fixed_on_found(),
+                    self.ask_on_found,
+                ),
+                HumanOption("not_found", "Not found", {self.result_field: {"found": False}}),
+            ),
+        )
+
+    def fixed_on_found(self) -> dict[str, str]:
+        """Numbers a "found" answer confirms by itself (no typing). None for most systems."""
+        return {}
 
     async def call(self, ctx: AdapterContext) -> AdapterResult:
         answer = await self.client.lookup(
@@ -73,6 +105,7 @@ class LexisNexisLookup(_Lookup):
 
     key = "lexisnexis.lookup"
     system = "lexisnexis"
+    label = "LexisNexis"
     inputs_model = NameAndAddress
     result_field = "lexisnexis_result"
 
@@ -94,6 +127,8 @@ class HibccLookup(_Lookup):
 
     key = "hibcc.lookup"
     system = "hibcc"
+    label = "HIBCC"
+    ask_on_found = ("hin",)  # a customer HIBCC knows has a HIN: the person types it
     inputs_model = NameAndAddress
     result_field = "hibcc_result"
 
@@ -110,6 +145,7 @@ class NpiLookup(_Lookup):
 
     key = "npi.lookup"
     system = "npi"
+    label = "NPI registry"
     inputs_model = NpiNumber
     result_field = "npi_result"
 
@@ -118,6 +154,9 @@ class NpiLookup(_Lookup):
         # the ``npi`` identifier (recorded unverified with E01) becomes verified
         assert isinstance(self.inputs, NpiNumber)
         return {"npi": self.inputs.npi}
+
+    def fixed_on_found(self) -> dict[str, str]:
+        return self.identifiers_of({})
 
 
 class HibccRequestHin(AdapterOperation):

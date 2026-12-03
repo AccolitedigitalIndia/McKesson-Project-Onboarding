@@ -117,7 +117,7 @@ async def test_the_contact_approval_task_carries_what_sales_ops_needs(
     assert task.payload["title"] == "Approve the primary contact"
     assert task.payload["context"] == {
         "Contact email": EMAIL,
-        "Tenant": "Patel Ophthalmology",
+        "Customer": "Patel Ophthalmology",
         "Opportunity": "006-pay-1",
         "Customer type": "independent_pharmacy",
     }
@@ -230,7 +230,7 @@ async def test_the_queued_task_carries_its_payload_and_a_key_of_its_own(
     assert queue == "sales_ops"
     assert payload["title"] == "Approve the primary contact"
     assert payload["context"]["Opportunity"] == "006-ctl-2"
-    assert payload["context"]["Tenant"] == "Patel Ophthalmology"
+    assert payload["context"]["Customer"] == "Patel Ophthalmology"
     assert payload["onboarding_id"] == case
     assert key.startswith(f"{case}:S21:1:on_start:1:")
 

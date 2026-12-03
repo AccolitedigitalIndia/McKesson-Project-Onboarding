@@ -18,7 +18,13 @@ from typing import Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.adapters.base import AdapterContext, AdapterOperation, AdapterResult
+from app.adapters.base import (
+    AdapterContext,
+    AdapterOperation,
+    AdapterResult,
+    HumanOption,
+    HumanTask,
+)
 
 CHECK_EVENT = "value_sources.value.checked"
 
@@ -50,6 +56,16 @@ class CheckValue(AdapterOperation):
     async def call(self, ctx: AdapterContext) -> AdapterResult:
         ok = await self.client.check(self.inputs.field_key)
         return AdapterResult("passed" if ok else "failed")
+
+    def human_task(self, ctx: AdapterContext) -> HumanTask:
+        """TODO(adapter): HARD-CODED human task, in place of the real checks (see ``HumanTask``).
+        The person says whether the value is valid. The value itself is not shown (it is personal
+        data): it is on the onboarding."""
+        return HumanTask(
+            title="Value check: is this value valid?",
+            context={"Field": self.inputs.field_key},
+            options=(HumanOption("passed", "Passed"), HumanOption("failed", "Failed")),
+        )
 
     def event_data(self) -> dict[str, str]:
         return {"field_key": self.inputs.field_key}

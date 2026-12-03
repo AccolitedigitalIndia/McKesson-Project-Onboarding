@@ -64,7 +64,9 @@ class ActionQueuedOut(BaseModel):
     action_type: str
     what: str | None  # the task's title, the adapter operation, the notice template
     goes_to: str | None  # the queue, the adapter, the audience
-    status: str
+    status: str  # the delivery: pending, processing, done, failed, dead_letter
+    # What has happened, in words: waiting to be sent, task open, task done, call made ...
+    progress: str = ""
     created_at: datetime
 
 
@@ -85,6 +87,8 @@ class AccountOut(BaseModel):
     name: str
     parent_key: str | None
     salesforce_id: str | None
+    # What the site brings itself (license state and type). Address and DEA number are hidden.
+    attributes: dict[str, Any] = Field(default_factory=dict)
 
 
 class ValueOut(BaseModel):
@@ -122,6 +126,19 @@ class ExpectedEvent(BaseModel):
 class UnservableNeed(BaseModel):
     step: str
     need: str
+
+
+class SalesforceIdCheck(BaseModel):
+    """Who already holds a Salesforce Account id: for the start panel's duplicate check."""
+
+    id: str
+    # customer: the id of a customer (another onboarding of it would be started);
+    # account: the id of a site (or parent account) of an onboarding (a start would be refused);
+    # new: nobody has it.
+    kind: str
+    name: str | None = None
+    opportunity_id: str | None = None
+    onboardings: int = 0
 
 
 class TenantCodePreview(BaseModel):

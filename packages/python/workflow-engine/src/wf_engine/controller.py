@@ -76,8 +76,11 @@ def evaluate(
                         )
                     )
                     result_status = new
-                actions += [p for p in start if not p.missing]
-                held += [p for p in start if p.missing]
+                # on_event actions: whenever their condition is true while the step runs (see
+                # plan_actions); an input with no value holds the action, it is not an alarm
+                ready = plan_actions(step, ctx, run_no, "on_event")
+                actions += [p for p in start + ready if not p.missing]
+                held += [p for p in start + ready if p.missing]
                 if done:
                     actions += plan_actions(step, ctx, run_no, "on_done")
         results.append(StepResult(step.code, status.state.value, result_status))

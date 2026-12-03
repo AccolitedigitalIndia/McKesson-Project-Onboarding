@@ -26,7 +26,7 @@ from tests.integration.test_event_api import (  # noqa: F401  (fixtures)
 
 
 def named(opportunity: str, code: str | None, name: str = "Patel Ophthalmology") -> dict[str, Any]:
-    tenant: dict[str, Any] = {"name": name}
+    tenant: dict[str, Any] = {"name": name, "salesforce_account_id": f"001-{opportunity}"}
     if code is not None:
         tenant["code"] = code
     return start_event(opportunity, tenant=tenant)

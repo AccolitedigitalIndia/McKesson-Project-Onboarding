@@ -52,21 +52,30 @@ def states(body: dict[str, Any]) -> dict[str, str]:
 
 async def test_the_page_and_its_apis_exist_only_when_switched_on(db: AsyncConnection) -> None:  # noqa: F811
     async with build_client(db) as off:
+        assert (await off.get("/wf-runner")).status_code == 404
         assert (await off.get("/test-ui")).status_code == 404
         assert (await off.get("/test-ui/api/workflows")).status_code == 404
 
 
 async def test_the_page_is_served(screen: httpx.AsyncClient) -> None:
-    response = await screen.get("/test-ui")
+    response = await screen.get("/wf-runner")
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("text/html")
     assert "Active workflow" in response.text
 
 
+async def test_the_old_address_of_the_page_sends_you_to_the_new_one(
+    screen: httpx.AsyncClient,
+) -> None:
+    response = await screen.get("/test-ui")
+    assert response.status_code == 307
+    assert response.headers["location"] == "/wf-runner"
+
+
 async def test_the_page_has_three_tabs_and_the_start_panel_has_its_own(
     screen: httpx.AsyncClient,
 ) -> None:
-    page = (await screen.get("/test-ui")).text
+    page = (await screen.get("/wf-runner")).text
     tabs = [t for t in ("wf", "start", "inbox", "types") if f'data-tab="{t}"' in page]
     assert tabs == ["wf", "start", "inbox"], "no Event types tab"
     assert "Event types" not in page and 'id="start"' in page
@@ -74,7 +83,7 @@ async def test_the_page_has_three_tabs_and_the_start_panel_has_its_own(
 
 
 async def test_the_page_has_the_full_payload_editor(screen: httpx.AsyncClient) -> None:
-    page = (await screen.get("/test-ui")).text
+    page = (await screen.get("/wf-runner")).text
     assert "Show full payload" in page, "the start panel opens the whole event"
     assert "function payloadEditor" in page and "Fire this payload" in page
     assert 'title: "See and edit the whole event before it is sent"' in page, "each table row too"
@@ -82,7 +91,7 @@ async def test_the_page_has_the_full_payload_editor(screen: httpx.AsyncClient) -
 
 async def test_the_apis_need_the_service_token(db: AsyncConnection) -> None:  # noqa: F811
     async with build_client(db, test_ui_enabled=True, service_token="s3cret") as c:
-        assert (await c.get("/test-ui")).status_code == 200, "the page itself holds no secret"
+        assert (await c.get("/wf-runner")).status_code == 200, "the page itself holds no secret"
         assert (await c.get("/test-ui/api/workflows")).status_code == 401
         ok = await c.get("/test-ui/api/workflows", headers={"X-Service-Token": "s3cret"})
         assert ok.status_code == 200
@@ -399,3 +408,37 @@ async def test_what_a_queued_action_shows_holds_no_personal_data(
     queued = (await detail(screen, onboarding))["actions_queued"]
     assert queued and EMAIL not in str(queued), "the task context and lookup inputs are not shown"
     assert text.count(EMAIL) == 0
+
+
+async def test_the_salesforce_id_check_tells_a_customer_a_site_and_a_new_id_apart(
+    screen: httpx.AsyncClient,
+) -> None:
+    started = start_event(
+        "006-ui-sfid",
+        tenant={"name": "Patel Ophthalmology", "salesforce_account_id": "001-UI-CUSTOMER"},
+        accounts=[
+            {"key": "parent", "name": "Patel Ophthalmology"},
+            {"key": "site_1", "name": "North", "parent": "parent", "salesforce_id": "001-UI-SITE"},
+        ],
+    )
+    assert (await post(screen, started)).status_code == 202
+
+    async def check(sf_id: str) -> dict[str, Any]:
+        response = await screen.get("/test-ui/api/salesforce-id", params={"id": sf_id})
+        assert response.status_code == 200, response.text
+        body: dict[str, Any] = response.json()
+        return body
+
+    customer = await check("001-UI-CUSTOMER")
+    assert (customer["kind"], customer["name"], customer["onboardings"]) == (
+        "customer",
+        "Patel Ophthalmology",
+        1,
+    )
+    site = await check("001-UI-SITE")
+    assert (site["kind"], site["name"], site["opportunity_id"]) == (
+        "account",
+        "North",
+        "006-ui-sfid",
+    )
+    assert (await check("001-NOBODY"))["kind"] == "new"

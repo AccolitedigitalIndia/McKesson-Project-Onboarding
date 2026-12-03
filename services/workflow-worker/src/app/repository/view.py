@@ -78,6 +78,9 @@ class OutboxRow:
     status: str
     created_at: datetime
     error: str | None  # the exception type of the last failure
+    # The task this action made, if it made one: how that task stands (open, done) and its outcome.
+    task_status: str | None = None
+    task_outcome: str | None = None
 
 
 @dataclass(frozen=True)
@@ -203,6 +206,30 @@ class ViewRepository:
         parsed = _json(raw)
         assert isinstance(parsed, dict)
         return parsed
+
+    async def account_values(self, case_uid: uuid.UUID) -> dict[str, dict[str, Any]]:
+        """What each account brings itself: account key -> data field key -> value.
+
+        A personal data field (the address, the DEA number) shows as ``(hidden)``, like the
+        values of the onboarding.
+        """
+        rows = await self.session.execute(
+            text(
+                "SELECT a.account_key, f.field_key, f.is_pii, v.value_text, v.value_numeric, "
+                "v.value_date, v.value_boolean, v.value_json "
+                "FROM runtime.onboarding_case_value v "
+                "JOIN runtime.onboarding_case_account a ON a.uid = v.onboarding_case_account_uid "
+                "JOIN config.data_field f ON f.uid = v.data_field_uid "
+                "WHERE v.onboarding_case_uid = :c AND v.is_current "
+                "ORDER BY a.account_key, f.field_key"
+            ),
+            {"c": case_uid},
+        )
+        found: dict[str, dict[str, Any]] = {}
+        for key, field, pii, text_, num, day, flag, js in rows:
+            value = next((x for x in (text_, num, day, flag, js) if x is not None), None)
+            found.setdefault(key, {})[field] = "(hidden)" if pii else value
+        return found
 
     async def accounts(self, case_uid: uuid.UUID) -> list[dict[str, str | None]]:
         """The accounts of an onboarding, the parent first, with the Salesforce id if kept."""
@@ -348,10 +375,12 @@ class ViewRepository:
                 "o.payload->>'template', o.payload->>'what'), "
                 "coalesce(o.payload->>'queue', split_part(o.payload->>'operation', '.', 1), "
                 "o.payload->>'audience', o.payload->>'goes_to'), "
-                "o.status, o.created_at, o.last_error FROM runtime.outbox_action o "
+                "o.status, o.created_at, o.last_error, t.status, t.outcome "
+                "FROM runtime.outbox_action o "
                 "LEFT JOIN runtime.workflow_step_instance i "
                 "ON i.uid = o.workflow_step_instance_uid "
                 "LEFT JOIN config.workflow_step s ON s.uid = i.workflow_step_uid "
+                "LEFT JOIN runtime.task t ON t.outbox_action_uid = o.uid "
                 "WHERE o.onboarding_case_uid = :c ORDER BY o.created_at, s.code, o.uid"
             ),
             {"c": case_uid},

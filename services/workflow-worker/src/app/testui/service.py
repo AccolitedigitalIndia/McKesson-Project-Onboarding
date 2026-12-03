@@ -6,6 +6,7 @@ import time
 import uuid
 
 from onboard_logging import get_logger
+from sqlalchemy import text
 from wf_engine import documents as wf_documents
 from wf_engine.expectations import Need
 from wf_engine.rules import NoRules, RuleEvaluator
@@ -14,7 +15,7 @@ from wf_engine.steps import StepState, derive_steps
 
 from app.errors import ApiError
 from app.repository.identifiers import TenantIdRepository
-from app.repository.view import ViewRepository
+from app.repository.view import OutboxRow, ViewRepository
 from app.testui import expected
 from app.testui.schemas import (
     AccountOut,
@@ -28,6 +29,7 @@ from app.testui.schemas import (
     NeedOut,
     OutboxItem,
     RequiredDocumentOut,
+    SalesforceIdCheck,
     StartOptions,
     StepInstanceOut,
     StepOut,
@@ -42,6 +44,73 @@ log = get_logger(__name__)
 HIDDEN = "(hidden)"
 # a step the controller has started and not finished
 STARTED = ("started", "needs_attention")
+
+
+async def salesforce_id_check(repo: ViewRepository, sf_id: str) -> SalesforceIdCheck:
+    """Who holds this Salesforce Account id: a customer, an account of an onboarding, or nobody."""
+    customer = (
+        await repo.session.execute(
+            text(
+                "SELECT t.name, count(c.uid) FROM runtime.tenant_id i "
+                "JOIN onboard.tenant t ON t.uid = i.tenant_uid "
+                "LEFT JOIN runtime.onboarding_case c ON c.tenant_uid = t.uid "
+                "WHERE i.id_type = 'salesforce_account' AND i.id_value = :v GROUP BY t.name"
+            ),
+            {"v": sf_id},
+        )
+    ).first()
+    if customer is not None:
+        return SalesforceIdCheck(
+            id=sf_id, kind="customer", name=customer[0], onboardings=int(customer[1])
+        )
+    account = (
+        await repo.session.execute(
+            text(
+                "SELECT coalesce(a.name, t.name), c.opportunity_id "
+                "FROM runtime.external_ref r "
+                "JOIN runtime.onboarding_case c ON c.uid = r.onboarding_case_uid "
+                "JOIN onboard.tenant t ON t.uid = c.tenant_uid "
+                "LEFT JOIN runtime.onboarding_case_account a "
+                "ON a.uid = r.onboarding_case_account_uid "
+                "WHERE r.system = 'salesforce' AND r.external_id = :v"
+            ),
+            {"v": sf_id},
+        )
+    ).first()
+    if account is not None:
+        return SalesforceIdCheck(
+            id=sf_id, kind="account", name=account[0], opportunity_id=account[1], onboardings=1
+        )
+    return SalesforceIdCheck(id=sf_id, kind="new")
+
+
+def progress_of(o: OutboxRow) -> str:
+    """What has happened to an action, in words. The delivery status alone says little: it is
+    ``done`` as soon as the action is handed over, while the task it made may still be open."""
+    if o.status == "pending":
+        return "waiting to be sent"
+    if o.status == "processing":
+        return "being sent"
+    if o.status == "failed":
+        return "failed, will be tried again"
+    if o.status == "dead_letter":
+        return "gave up"
+    if o.task_status in ("open", "in_progress"):
+        return "waiting for your answer" if o.action_type == "call_adapter" else "task open"
+    if o.task_status == "done":
+        return f"task done: {o.task_outcome}" if o.task_outcome else "task done"
+    if o.task_status == "cancelled":
+        return "task cancelled"
+    return "call made" if o.action_type == "call_adapter" else "sent"
+
+
+async def _accounts(repo: ViewRepository, case_uid: uuid.UUID) -> list[AccountOut]:
+    """The accounts of an onboarding, each with what the site brings itself."""
+    brought = await repo.account_values(case_uid)
+    return [
+        AccountOut(**a, attributes=brought.get(str(a["account_key"]), {}))
+        for a in await repo.accounts(case_uid)
+    ]
 
 
 async def list_workflows(repo: ViewRepository) -> list[WorkflowItem]:
@@ -132,6 +201,7 @@ async def workflow_detail(
             what=o.what,
             goes_to=o.goes_to,
             status=o.status,
+            progress=progress_of(o),
             created_at=o.created_at,
         )
         for o in await repo.outbox(case_uid)
@@ -177,7 +247,7 @@ async def workflow_detail(
             )
             for i in await TenantIdRepository(repo.session).for_tenant(row.tenant_uid)
         ],
-        accounts=[AccountOut(**a) for a in await repo.accounts(case_uid)],
+        accounts=await _accounts(repo, case_uid),
         steps=steps,
         facts=evaluation.facts,
         values=values,

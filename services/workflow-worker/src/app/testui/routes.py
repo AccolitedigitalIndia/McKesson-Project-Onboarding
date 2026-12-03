@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, Request
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, RedirectResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.adapters.simulated import has_a_hin
@@ -24,6 +24,7 @@ from app.testui.schemas import (
     EventType,
     InboxItem,
     OutboxItem,
+    SalesforceIdCheck,
     StartOptions,
     TenantCodePreview,
     WorkflowDetail,
@@ -38,9 +39,15 @@ api = APIRouter(prefix="/test-ui/api", tags=["test-ui"])
 Session = Annotated[AsyncSession, Depends(get_session)]
 
 
-@page.get("/test-ui")
+@page.get("/wf-runner")
 async def index() -> FileResponse:
     return FileResponse(STATIC / "index.html", headers={"Cache-Control": "no-store"})
+
+
+@page.get("/test-ui")
+async def old_address() -> RedirectResponse:
+    """The page used to be here. A bookmark still works (the browser keeps ``#token=...``)."""
+    return RedirectResponse("/wf-runner", status_code=307)
 
 
 @api.get("/workflows", response_model=list[WorkflowItem])
@@ -67,6 +74,15 @@ async def event_types(session: Session) -> list[EventType]:
 async def start_options(session: Session) -> StartOptions:
     """What the page needs to start an onboarding: the start event type and the customer types."""
     return await service.start_options(ViewRepository(session))
+
+
+@api.get("/salesforce-id", response_model=SalesforceIdCheck)
+async def salesforce_id(
+    id: Annotated[str, Query(min_length=1, max_length=100)], session: Session
+) -> SalesforceIdCheck:
+    """Who holds this Salesforce Account id: a customer, an account of an onboarding, or nobody.
+    For the start panel, so a duplicate is seen before the event is fired."""
+    return await service.salesforce_id_check(ViewRepository(session), id.strip())
 
 
 @api.get("/tenant-code", response_model=TenantCodePreview)

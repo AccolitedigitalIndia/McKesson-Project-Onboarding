@@ -12,10 +12,10 @@
 
   Settings it applies, unless you set them yourself first:
     WORKFLOW_WORKER_TOKEN        dev-token-0123456789-abcdefgh (a local development token only)
-    WORKER_TEST_UI               true   the Workflow Runner at /test-ui
+    WORKER_TEST_UI               true   the Workflow Runner at /wf-runner
     WORKER_CONSUMER_ENABLED      true   the Postgres listener and the controller
     WORKER_EXECUTOR_ENABLED      true   the action executor (sends the queued actions)
-    WORKER_ADAPTERS              simulated   the lookups answer from a simulation (off: none)
+    WORKER_ADAPTERS              manual      each lookup and check raises a task for you to answer (simulated: answers itself; off: none)
     WORKER_RULES                 mock        a few rules answer from a mock, see README (off: none)
 
   Use -NoConsumer to leave the controller off, -NoExecutor to leave the action executor off. The output goes to
@@ -52,7 +52,7 @@ if ($NoConsumer) {
     $env:WORKER_CONSUMER_ENABLED = 'true'
 }
 
-if (-not $env:WORKER_ADAPTERS) { $env:WORKER_ADAPTERS = 'simulated' }
+if (-not $env:WORKER_ADAPTERS) { $env:WORKER_ADAPTERS = 'manual' }
 if (-not $env:WORKER_RULES) { $env:WORKER_RULES = 'mock' }
 if ($NoExecutor) {
     $env:WORKER_EXECUTOR_ENABLED = 'false'
@@ -88,6 +88,6 @@ if (-not $ready) {
 Write-Host "workflow-worker is running on port $Port (database: $((($env:DATABASE_URL -split '/')[-1]) -replace '\?.*',''))"
 Write-Host "  consumer : $env:WORKER_CONSUMER_ENABLED"
 Write-Host "  executor : $env:WORKER_EXECUTOR_ENABLED (adapters: $env:WORKER_ADAPTERS, rules: $env:WORKER_RULES)"
-Write-Host "  test page: http://localhost:$Port/test-ui#token=$env:WORKFLOW_WORKER_TOKEN"
+Write-Host "  test page: http://localhost:$Port/wf-runner#token=$env:WORKFLOW_WORKER_TOKEN"
 Write-Host "  log      : $out"
 Write-Host "Stop it with scripts/dev-stop.ps1"

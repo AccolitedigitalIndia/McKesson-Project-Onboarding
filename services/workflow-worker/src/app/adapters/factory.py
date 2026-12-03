@@ -26,6 +26,9 @@ Op = TypeVar("Op", bound=AdapterOperation)
 class AdapterFactory:
     def __init__(self) -> None:
         self._registry: dict[str, tuple[type[AdapterOperation], Any]] = {}
+        # ``manual``: an operation that makes a decision raises a human task instead of calling
+        # its (simulated) system. See ``HumanTask`` in base.py.
+        self.manual = False
 
     def register(self, operation: type[Op], client: Any) -> type[Op]:
         """Make this class the one that runs for its ``key``, reaching its system through
@@ -64,7 +67,10 @@ def default_adapters(mode: str) -> AdapterFactory:
     # wait, ``pending``. (The Salesforce account number request, the DocuSign sends and the value
     # check are simulated.)
     factory = AdapterFactory()
-    if mode == "simulated":
+    if mode in ("simulated", "manual"):
+        # ``manual`` registers the same operations; the executor then raises a human task for each
+        # one that makes a decision, instead of letting the simulation answer (see HumanTask)
+        factory.manual = mode == "manual"
         from app.adapters.documents import DocumentCheck, SimulatedDocumentClient
         from app.adapters.lookups import HibccLookup, HibccRequestHin, LexisNexisLookup, NpiLookup
         from app.adapters.requests import (

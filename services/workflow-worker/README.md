@@ -258,7 +258,7 @@ Logged (ADR-0005): `onboarding_evaluated` (events, whether the timer woke it, `d
 
 | Variable | |
 |---|---|
-| `WORKER_ADAPTERS` | `off` (default) or `simulated`: which adapters the executor can call (see "The adapters") |
+| `WORKER_ADAPTERS` | `off` (default), `simulated` or `manual`: which adapters the executor can call (see "The adapters") |
 | `WORKER_RULES` | `off` (default: every fact that names a rule is false) or `mock`: `required_documents` answers from a table by customer type, `intake_requirements` is satisfied when every required document is verified, and these rules are always yes: `declarations_required`, `declaration_form_requirements`, `gpo_enrollment_needed`, `gpo_form_requirements`, `credit_requirements`, `sap_account_requirements`, `customer_center_requirements`, `tech_setup_requirements` (development only; `TODO(rules-engine)`) |
 | `WORKER_EXECUTOR_ENABLED` | default `false`. `true` starts the action executor in this process (see "The action executor"). Also `EXECUTOR_FALLBACK_SECONDS` (30) and `EXECUTOR_CLAIM_TIMEOUT_SECONDS` (300) |
 | `WORKER_CONSUMER_ENABLED` | default `false`. `true` starts the Postgres listener and the inbox consumer in this process; each claimed onboarding is evaluated (see "The controller slice") |
@@ -472,6 +472,17 @@ every answer `"simulated": true`, copies nothing from the query, and lets a lega
 `[not-found]` (or an NPI of `0000000000`) is not found, containing `[outage]` (or `9999999999`) cannot answer, so it is
 retried.
 
+**`WORKER_ADAPTERS=manual`** (what `dev-start.ps1` sets): the same operations, but each one that **makes a decision** raises a
+**human task** instead of letting the simulation answer, so a tester decides: the three lookups (found or not found; HIBCC also
+asks for the HIN it holds), the document check (passed or failed) and the value check (passed or failed). The task goes to the
+queue `simulated_systems` (made on first use: no seed, no migration and no workflow definition knows about it), and approving it
+with an answer raises the adapter's normal response event
+(`adapters.lookup.responded`, `document_ai.document.checked`, `value_sources.value.checked`), exactly as the system's answer
+would have. **These tasks are hard-coded in each adapter** (`human_task` on the operation, `TODO(adapter)`: remove it when the
+real system is connected). They are not part of any step or action of a workflow definition: the definition does not know they
+exist. The operations that only accept a request (the account number, the finished request, the DocuSign sends, the HIN request)
+decide nothing, so they raise no task; their answers are the stand-in tasks of the steps. `simulated` stays for automated tests.
+
 **Not yet, marked `TODO(adapter)` in the code (`grep -rn "TODO(adapter)" src`):** the real clients (the contract of
 LexisNexis, HIBCC and NPI is not known), comparing an answer with what Sales
 entered (`lookup_mismatch`), a field for a HIN the customer already has, what `not_found` and `error` do, the
@@ -516,7 +527,7 @@ and cancelling a task have no API yet.
 
 `WORKER_TEST_UI=true` (default `false`) serves a page at `GET /test-ui` and its read APIs under `/test-ui/api`.
 Never switch it on where real customers are: it shows onboardings and sends real events. The page holds no secret:
-paste the service token into it (or open `/test-ui#token=...`, which stays in the browser and is removed from the
+paste the service token into it (or open `/wf-runner#token=...`, which stays in the browser and is removed from the
 address). The APIs need the same `X-Service-Token` as `POST /events`.
 
 | Tab | What it shows |
@@ -639,7 +650,9 @@ A start event can carry the accounts of the onboarding, and name the customer's 
 "tenant":   {"name": "Patel Ophthalmology", "salesforce_account_id": "001ACCT1"},
 "accounts": [
   {"key": "parent", "name": "Patel Ophthalmology", "salesforce_id": "001PARENT"},
-  {"key": "site_1", "name": "North", "parent": "parent", "salesforce_id": "001NORTH"}
+  {"key": "site_1", "name": "North", "parent": "parent", "salesforce_id": "001NORTH",
+   "address": {"line1": "1 Main St", "city": "Austin", "state": "TX", "zip": "78701"},
+   "dea_number": "AB1234563", "license_state": "TX", "license_type": "MD"}
 ]
 ```
 
@@ -647,9 +660,20 @@ A start event can carry the accounts of the onboarding, and name the customer's 
   `create_account` writes a row for each, the parent first, and keeps a `salesforce_id` in `external_ref` against the account.
   The same event again makes no second account. An event with no `accounts` makes none. A unique index allows one parent in
   each onboarding.
+- **A child site brings its own details** (`address`, `dea_number`, `license_state`, `license_type`: the site-level data fields,
+  `data_field.inherit` false). `create_account` keeps them as values of that account (source `sales`), not of the customer. A
+  **child site needs its `salesforce_id`** (`site_salesforce_id_required`, 422). The Workflow Runner's Start tab has a row for each
+  site with these fields. The SAP account number is not in the event: S04 returns it. `TODO(child-workflows)`: until
+  `create_child_onboarding` exists these values wait on the account; then they become the child onboarding's own values.
 - **`tenant.salesforce_account_id`**: the tenant is the customer, found by this id (`runtime.tenant_id`, type
   `salesforce_account`, one tenant for each id). A returning customer is the same tenant with another onboarding; a new one is
-  made and keeps the id. Without it, each onboarding has its own tenant, as before.
+  made and keeps the id. **It is required** (`salesforce_account_id_required`, 422): without it a returning customer would
+  become a second customer and nothing could add the id later (open question D10 on the design page).
+- **Duplicate checks on Salesforce Account ids.** In one event no child site may share its id with another site, the parent
+  account or the customer (`duplicate_salesforce_id`, 422). A site id that another onboarding already holds is refused
+  (`salesforce_id_in_use`, 409, nothing of the event is kept): the external reference is unique, so it used to be dropped
+  silently. The same event delivered again is not a duplicate. The Workflow Runner checks each id as you type
+  (`GET /test-ui/api/salesforce-id?id=`): new, a known customer (this would be another onboarding of it) or already used.
 - **A HIN for a child site**: an event with `account: "site_1"` and `identifiers: {"hin": ...}` records the HIN for that site.
   A site does not have to have one: `OnboardingState.identifier_for(account_key, "hin")` gives its own HIN, else the
   customer's. A site's HIN is not the customer's.

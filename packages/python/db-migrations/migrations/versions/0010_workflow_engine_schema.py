@@ -778,7 +778,7 @@ CREATE TABLE config.workflow_step_action (
   CONSTRAINT workflow_step_action_adapter_operation_uid_fk FOREIGN KEY (adapter_operation_uid) REFERENCES config.adapter_operation (uid),
   CONSTRAINT workflow_step_action_notification_template_uid_fk FOREIGN KEY (notification_template_uid) REFERENCES config.notification_template (uid),
   CONSTRAINT workflow_step_action_notification_audience_uid_fk FOREIGN KEY (notification_audience_uid) REFERENCES config.notification_audience (uid),
-  CONSTRAINT workflow_step_action_fires_when_ck CHECK (fires_when IN ('on_start', 'on_done')),
+  CONSTRAINT workflow_step_action_fires_when_ck CHECK (fires_when IN ('on_start', 'on_done', 'on_event')),
   CONSTRAINT workflow_step_action_action_type_ck CHECK (action_type IN ('create_task', 'call_adapter', 'send_notice', 'invite_user', 'create_credit_application', 'send_credit_package', 'flag_change')),
   CONSTRAINT workflow_step_action_action_type_ck2 CHECK (action_type <> 'flag_change'),
   CONSTRAINT workflow_step_action_action_type_ck3 CHECK (action_type <> 'create_task' OR queue_uid IS NOT NULL),

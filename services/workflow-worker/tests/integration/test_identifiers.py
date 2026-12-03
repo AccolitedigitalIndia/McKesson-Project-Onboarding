@@ -30,6 +30,13 @@ from tests.integration.test_event_api import (  # noqa: F401  (fixtures)
 )
 
 ISSUED = "hibcc.hin.issued"
+
+
+def numbers(identifiers: Any) -> dict[str, Any]:
+    """The state's identifiers without the customer's own Salesforce Account id."""
+    return {k: v for k, v in dict(identifiers).items() if k != "salesforce_account"}
+
+
 ANSWERED = "adapters.lookup.responded"
 
 
@@ -39,7 +46,7 @@ async def tenant_ids(db: AsyncConnection, case: str) -> list[tuple[Any, ...]]:  
         "SELECT t.id_type, t.id_value, t.source, t.onboarding_case_uid::text, "
         "t.tenant_uid = c.tenant_uid, t.status FROM runtime.tenant_id t "
         f"JOIN runtime.onboarding_case c ON c.tenant_uid = t.tenant_uid WHERE c.uid = '{case}' "
-        "ORDER BY t.id_value",
+        "AND t.id_type <> 'salesforce_account' ORDER BY t.id_value",
     )
 
 
@@ -140,7 +147,7 @@ async def test_the_controller_reads_the_identifiers_of_the_tenant(
     assert (await post(client, issued(case, "HIN-READ"))).status_code == 202
     async with AsyncSession(bind=db, join_transaction_mode="create_savepoint") as session:
         loaded = await ViewRepository(session).state(uuid.UUID(case))
-    assert dict(loaded.state.identifiers) == {"hin": ("HIN-READ",)}
+    assert numbers(loaded.state.identifiers) == {"hin": ("HIN-READ",)}
 
 
 # ----------------------------------------------------------------- the whole flow, S02 to S09
@@ -317,8 +324,10 @@ async def test_an_unverified_number_is_shown_but_the_controller_does_not_trust_i
         everything = await TenantIdRepository(session).for_tenant(
             (await ViewRepository(session).workflow(uuid.UUID(case))).tenant_uid  # type: ignore[union-attr]
         )
-    assert dict(loaded.state.identifiers) == {}, "an unverified HIN is not a HIN yet"
-    assert [(i.id_value, i.status) for i in everything] == [("HIN-UNSURE", "unverified")]
+    assert numbers(loaded.state.identifiers) == {}, "an unverified HIN is not a HIN yet"
+    assert [(i.id_value, i.status) for i in everything if i.id_type == "hin"] == [
+        ("HIN-UNSURE", "unverified")
+    ]
 
 
 async def test_a_record_identifier_row_without_a_status_records_it_unverified() -> None:
@@ -377,7 +386,7 @@ async def test_an_unverified_npi_is_not_trusted_but_the_npi_lookup_is_sent_it(
     case = str(response.json()["onboarding_case_uid"])
     async with AsyncSession(bind=db, join_transaction_mode="create_savepoint") as session:
         loaded = await ViewRepository(session).state(uuid.UUID(case))
-    assert dict(loaded.state.identifiers) == {}, "unverified: not a fact"
+    assert numbers(loaded.state.identifiers) == {}, "unverified: not a fact"
     assert dict(loaded.state.unverified_identifiers) == {"npi": ("1234567893",)}
     await evaluate(db, case)
     npi_call = (

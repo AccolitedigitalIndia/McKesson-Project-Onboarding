@@ -41,13 +41,16 @@ class TaskRow:
     created_at: datetime
     completion_event_status: str | None = None
     completion_event_data: dict[str, Any] | None = None
+    # The outbox row that made the task (an adapter call, for a task that stands in for an outside
+    # system: see ``HumanTask`` in adapters/base.py). None for a task made some other way.
+    outbox_action_uid: uuid.UUID | None = None
 
 
 _SELECT = (
     "SELECT t.uid, t.tenant_uid, t.onboarding_case_uid, c.opportunity_id, s.code, q.queue_key, "
     "t.title, t.context, t.status, t.priority, t.due_at, t.completion_event_type, t.outcome, "
     "t.completed_by, t.completed_at, t.created_at, t.completion_event_status, "
-    "t.completion_event_data FROM runtime.task t "
+    "t.completion_event_data, t.outbox_action_uid FROM runtime.task t "
     "JOIN runtime.onboarding_case c ON c.uid = t.onboarding_case_uid "
     "JOIN config.queue q ON q.uid = t.queue_uid "
     "LEFT JOIN runtime.workflow_step_instance i ON i.uid = t.workflow_step_instance_uid "
@@ -76,6 +79,7 @@ def _row(r: Any) -> TaskRow:
         created_at=r[15],
         completion_event_status=r[16],
         completion_event_data=json.loads(r[17]) if isinstance(r[17], str) else r[17],
+        outbox_action_uid=r[18],
     )
 
 
@@ -138,6 +142,39 @@ class TaskRepository:
         )
         uid: uuid.UUID = created.scalar_one()
         return uid
+
+    async def ensure_queue(self, queue_key: str, name: str) -> None:
+        """Make the queue if it is not there. Only for the queue of the tasks that stand in for an
+        outside system (``manual`` adapters): it is created on first use, in a development
+        environment, and no seed or migration has to know about it."""
+        await self.session.execute(
+            text(
+                "INSERT INTO config.queue (created_by, updated_by, queue_key, name, roles) "
+                "VALUES (:sys, :sys, :k, :n, ARRAY[CAST(:k AS text)]) "
+                "ON CONFLICT (queue_key) DO NOTHING"
+            ),
+            {"sys": SYSTEM, "k": queue_key, "n": name},
+        )
+
+    async def adapter_call_of(self, outbox_uid: uuid.UUID) -> tuple[str, dict[str, Any]] | None:
+        """The adapter call (operation key, inputs) an outbox row stands for, or None if the row
+        is not a ``call_adapter`` row. How a task that stands in for a system finds its call."""
+        row = (
+            await self.session.execute(
+                text(
+                    "SELECT payload FROM runtime.outbox_action "
+                    "WHERE uid = :u AND action_type = 'call_adapter'"
+                ),
+                {"u": outbox_uid},
+            )
+        ).first()
+        if row is None:
+            return None
+        payload = json.loads(row[0]) if isinstance(row[0], str) else row[0]
+        operation = payload.get("operation")
+        if not isinstance(operation, str):
+            return None
+        return operation, dict(payload.get("inputs") or {})
 
     async def for_outbox(self, outbox_uid: uuid.UUID) -> uuid.UUID | None:
         """The task an outbox row already made, or None (so a retried send makes no second one)."""

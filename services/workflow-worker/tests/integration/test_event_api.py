@@ -46,7 +46,7 @@ def start_event(opportunity: str = "006-4411", **overrides: Any) -> dict[str, An
         "occurred_at": "2026-11-28T09:30:00Z",
         "subject": {"opportunity_id": opportunity},
         "customer_type": "independent_pharmacy",
-        "tenant": {"name": "Patel Ophthalmology"},
+        "tenant": {"name": "Patel Ophthalmology", "salesforce_account_id": f"001-{opportunity}"},
         "contact": {"email": EMAIL, "first_name": "Amit", "last_name": "Patel"},
         "values": {
             "specialty": "ophthalmology",

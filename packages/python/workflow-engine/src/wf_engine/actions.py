@@ -196,6 +196,14 @@ def plan_actions(step: Step, ctx: EvalContext, run_no: int, fires_when: str) -> 
         only_if = action.params.get("only_if")
         if only_if is not None and not ctx.check(only_if):
             continue
+        # ``on_event``: fires as soon as its condition (``params.when``, the same format as a
+        # dependency, e.g. ``{"event_seen": "onboard.tenant.created"}``) is true while the step
+        # runs. Planned again on every evaluation: the key is the same, so it is queued once. An
+        # ``on_event`` action with no condition never fires (publishing refuses it).
+        if fires_when == "on_event":
+            when = action.params.get("when")
+            if when is None or not ctx.check(when):
+                continue
         mapping = action.params.get(_MAPPING_KEY.get(action.action_type, ""), {})
         filled, missing = _fill(mapping, ctx)
         payload: dict[str, Any]

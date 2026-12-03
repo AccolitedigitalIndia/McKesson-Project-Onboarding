@@ -31,6 +31,11 @@ from pydantic import BaseModel
 Outcome = Literal["found", "not_found", "error", "passed", "failed"]
 
 
+# The queue of the human tasks that stand in for an outside system (see ``HumanTask``). It is not a
+# queue of any step: nothing in a workflow definition sends work to it.
+ADAPTER_QUEUE = "simulated_systems"
+
+
 class AdapterError(Exception):
     """The outside system could not answer now (a timeout, an outage). The executor tries again."""
 
@@ -54,6 +59,52 @@ class AdapterResult:
     # Numbers of the customer the answer gives, type -> value (a HIN). They are raised with the
     # answer and recorded for the tenant by the event's ``record_identifier`` action.
     identifiers: dict[str, str] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class HumanOption:
+    """One answer a person can give in place of the outside system."""
+
+    status: str  # the status the response event is raised with (found, passed ...)
+    label: str
+    # what the answer records, data field key -> value (the result of a lookup)
+    values: dict[str, Any] = field(default_factory=dict)
+    # numbers the answer gives, type -> value, fixed by the operation (the NPI that is confirmed)
+    identifiers: dict[str, str] = field(default_factory=dict)
+    # numbers the person must type in to give this answer (the HIN HIBCC holds)
+    ask_identifiers: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class HumanTask:
+    """The task a person does in place of an outside system, so a tester decides the answer.
+
+    **Hard-coded in the adapter, on purpose.** It is not an action of any step: the workflow
+    definition does not know it exists. It exists only while the adapters run in ``manual`` mode,
+    where the executor raises it instead of calling the (simulated) system. Approving it with an
+    answer raises the operation's ``response_event``, exactly as the system's answer would have.
+
+    TODO(adapter): remove each operation's task when its real system is connected.
+    """
+
+    title: str
+    context: dict[str, Any]
+    options: tuple[HumanOption, ...]
+
+    def answer(self) -> dict[str, Any]:
+        """The shape stored on the task (``runtime.task.answer``)."""
+        return {
+            "options": [
+                {
+                    "status": o.status,
+                    "label": o.label,
+                    "values": o.values,
+                    "identifiers": o.identifiers,
+                    "ask_identifiers": list(o.ask_identifiers),
+                }
+                for o in self.options
+            ]
+        }
 
 
 class LookupClient(Protocol):
@@ -87,6 +138,14 @@ class AdapterOperation(ABC):
     def event_data(self) -> dict[str, str]:
         """What the answer event carries besides the status and the result (a document type)."""
         return {}
+
+    def human_task(self, ctx: AdapterContext) -> HumanTask | None:
+        """The task a person does in place of this operation in ``manual`` mode, or None.
+
+        None (the default): the operation makes no decision, so there is nothing for a person to
+        choose (a request that is only accepted).
+        """
+        return None
 
     @abstractmethod
     async def call(self, ctx: AdapterContext) -> AdapterResult:

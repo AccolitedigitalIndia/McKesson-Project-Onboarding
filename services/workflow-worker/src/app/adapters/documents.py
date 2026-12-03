@@ -16,7 +16,13 @@ from typing import Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.adapters.base import AdapterContext, AdapterOperation, AdapterResult
+from app.adapters.base import (
+    AdapterContext,
+    AdapterOperation,
+    AdapterResult,
+    HumanOption,
+    HumanTask,
+)
 
 CHECK_EVENT = "document_ai.document.checked"
 
@@ -52,6 +58,19 @@ class DocumentCheck(AdapterOperation):
     async def call(self, ctx: AdapterContext) -> AdapterResult:
         ok = await self.client.check(self.inputs.document_type, self.inputs.file_name)
         return AdapterResult("passed" if ok else "failed")
+
+    def human_task(self, ctx: AdapterContext) -> HumanTask:
+        """TODO(adapter): HARD-CODED human task, in place of the document checker (see
+        ``HumanTask``). The person says whether the document is the right one and complete."""
+        return HumanTask(
+            title="Document check: is this the right, complete document?",
+            context={
+                "Document type": self.inputs.document_type,
+                "File name": self.inputs.file_name,
+                "Version": self.inputs.version,
+            },
+            options=(HumanOption("passed", "Passed"), HumanOption("failed", "Failed")),
+        )
 
     def event_data(self) -> dict[str, str]:
         return {"document_type": self.inputs.document_type}

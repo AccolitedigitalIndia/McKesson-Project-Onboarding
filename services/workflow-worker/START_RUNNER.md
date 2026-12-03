@@ -9,7 +9,7 @@ result, and stop to ask when a step says to. The runner is for **development and
 | | |
 |---|---|
 | Service | `services/workflow-worker` (FastAPI, port **8004**, always the same port) |
-| Test screen | `http://localhost:8004/test-ui#token=dev-token-0123456789-abcdefgh` (a local dev token, not a secret) |
+| Test screen | `http://localhost:8004/wf-runner#token=dev-token-0123456789-abcdefgh` (a local dev token, not a secret) |
 | Needs | Python 3.11+, [Poetry](https://python-poetry.org), PostgreSQL (a local database), `curl` |
 | Log | `logs/worker-dev.log` and `logs/worker-dev.err.log` in the repo root (git-ignored) |
 
@@ -81,7 +81,7 @@ poetry run python scripts/dev_db.py seed         # loads and publishes the workf
 ```
 
 Both set the usual development switches for you (test screen on, controller and executor on, adapters
-`simulated`, rules `mock`, the local dev token) and wait until the worker answers. They print the test
+`manual`, rules `mock`, the local dev token) and wait until the worker answers. They print the test
 page address. On success you should see `workflow-worker is running on port 8004`.
 
 Check it yourself:

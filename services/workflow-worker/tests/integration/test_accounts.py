@@ -26,7 +26,7 @@ from tests.integration.test_event_api import (  # noqa: F401  (fixtures)
 
 PARENT = {"key": "parent", "name": "Patel Ophthalmology", "salesforce_id": "001PARENT"}
 NORTH = {"key": "site_1", "name": "North", "parent": "parent", "salesforce_id": "001NORTH"}
-SOUTH = {"key": "site_2", "name": "South", "parent": "parent"}
+SOUTH = {"key": "site_2", "name": "South", "parent": "parent", "salesforce_id": "001SOUTH"}
 
 
 def with_accounts(opportunity: str, accounts: list[dict[str, Any]], **extra: Any) -> dict[str, Any]:
@@ -70,7 +70,7 @@ async def test_the_salesforce_id_of_an_account_is_kept_against_that_account(
         f"WHERE r.onboarding_case_uid = '{case}' AND r.system = 'salesforce' "
         "ORDER BY r.external_id",
     )
-    assert found == [("001NORTH", "site_1"), ("001PARENT", "parent")]
+    assert found == [("001NORTH", "site_1"), ("001PARENT", "parent"), ("001SOUTH", "site_2")]
 
 
 async def test_the_same_event_again_makes_no_second_account(
@@ -176,20 +176,143 @@ async def test_the_runner_screen_lists_the_accounts_parent_first(
     assert [(a["account_key"], a["parent_key"], a["salesforce_id"]) for a in found] == [
         ("parent", None, "001PARENT"),
         ("site_1", "parent", "001NORTH"),
-        ("site_2", "parent", None),
+        ("site_2", "parent", "001SOUTH"),
     ]
 
 
-async def test_the_salesforce_contact_id_is_kept_against_the_onboarding(
+async def test_what_a_site_brings_is_kept_as_its_own_values_not_the_customers(
     client: httpx.AsyncClient,  # noqa: F811
     db: AsyncConnection,  # noqa: F811
 ) -> None:
-    contact = {"email": "dr.patel@example.invalid", "salesforce_contact_id": "003CONTACT"}
-    started = await post(client, start_event("006-acc-contact", contact=contact))
+    from uuid import UUID
+
+    from app.repository.view import ViewRepository
+
+    north = {
+        **NORTH,
+        "address": {"line1": "1 Main St", "city": "Austin", "state": "TX", "zip": "78701"},
+        "dea_number": "AB1234563",
+        "license_state": "TX",
+        "license_type": "MD",
+    }
+    started = await post(client, with_accounts("006-acc-site", [PARENT, north, SOUTH]))
     assert started.status_code == 202, started.text
     case = started.json()["onboarding_case_uid"]
-    assert await rows(
+    kept = await rows(
         db,
-        "SELECT system, external_id FROM runtime.external_ref "
-        f"WHERE onboarding_case_uid = '{case}' AND system = 'salesforce_contact'",
-    ) == [("salesforce_contact", "003CONTACT")]
+        "SELECT a.account_key, f.field_key, v.source FROM runtime.onboarding_case_value v "
+        "JOIN runtime.onboarding_case_account a ON a.uid = v.onboarding_case_account_uid "
+        "JOIN config.data_field f ON f.uid = v.data_field_uid "
+        f"WHERE v.onboarding_case_uid = '{case}' ORDER BY f.field_key",
+    )
+    assert kept == [
+        ("site_1", "address", "sales"),
+        ("site_1", "dea_number", "sales"),
+        ("site_1", "license_state", "sales"),
+        ("site_1", "license_type", "sales"),
+    ]
+    customer_level = await rows(
+        db,
+        "SELECT f.field_key FROM runtime.onboarding_case_value v "
+        "JOIN config.data_field f ON f.uid = v.data_field_uid "
+        f"WHERE v.onboarding_case_uid = '{case}' AND v.onboarding_case_account_uid IS NULL "
+        "AND f.field_key IN ('dea_number', 'license_state', 'license_type')",
+    )
+    assert customer_level == [], "a site's details are not the customer's"
+    shown = await ViewRepository(db).account_values(UUID(case))  # type: ignore[arg-type]
+    assert shown == {
+        "site_1": {
+            "address": "(hidden)",
+            "dea_number": "(hidden)",
+            "license_state": "TX",
+            "license_type": "MD",
+        }
+    }
+
+
+async def test_the_same_start_event_again_records_a_site_value_once(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+) -> None:
+    north = {**NORTH, "license_state": "TX"}
+    event = with_accounts("006-acc-site-2", [PARENT, north])
+    first = await post(client, event)
+    assert first.status_code == 202, first.text
+    second = await post(client, {**event, "dedupe_key": "another-delivery"})
+    assert second.status_code == 202, second.text
+    count = await one(
+        db,
+        "SELECT count(*) FROM runtime.onboarding_case_value v JOIN config.data_field f "
+        "ON f.uid = v.data_field_uid WHERE f.field_key = 'license_state' "
+        "AND v.onboarding_case_account_uid IS NOT NULL",
+    )
+    assert count == 1
+
+
+async def test_a_child_site_without_a_salesforce_id_is_refused(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+) -> None:
+    no_id = {"key": "site_9", "name": "East", "parent": "parent"}
+    refused = await post(client, with_accounts("006-acc-site-3", [PARENT, no_id]))
+    assert refused.status_code == 422
+    assert "site_salesforce_id_required" in refused.text
+    assert await one(db, "SELECT count(*) FROM runtime.onboarding_case") == 0
+
+
+async def test_a_start_event_without_the_customers_salesforce_id_is_refused(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+) -> None:
+    event = start_event("006-acc-req", tenant={"name": "Patel Ophthalmology"})
+    refused = await post(client, event)
+    assert refused.status_code == 422
+    assert refused.json()["error"]["code"] == "salesforce_account_id_required"
+    assert await one(db, "SELECT count(*) FROM runtime.onboarding_case") == 0
+    assert (
+        await one(
+            db, "SELECT count(*) FROM onboard.tenant WHERE tenant_code LIKE 'OPP_006_ACC_REQ%'"
+        )
+        == 0
+    ), "a refused start leaves no customer behind"
+
+
+async def test_a_site_id_that_another_onboarding_holds_is_refused_not_dropped(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+) -> None:
+    first = await post(client, with_accounts("006-acc-dupe-1", [PARENT, NORTH]))
+    assert first.status_code == 202, first.text
+    other_customer = {"name": "Another Clinic", "salesforce_account_id": "001-ANOTHER"}
+    second = await post(
+        client,
+        with_accounts(
+            "006-acc-dupe-2",
+            [{"key": "parent", "name": "Another Clinic"}, NORTH],
+            tenant=other_customer,
+        ),
+    )
+    assert second.status_code == 409, second.text
+    assert second.json()["error"]["code"] == "salesforce_id_in_use"
+    assert (
+        await one(
+            db,
+            "SELECT count(*) FROM runtime.onboarding_case WHERE opportunity_id = '006-acc-dupe-2'",
+        )
+        == 0
+    ), "nothing of the refused start is kept"
+    holders = await one(
+        db,
+        "SELECT count(*) FROM runtime.external_ref WHERE system = 'salesforce' "
+        "AND external_id = '001NORTH'",
+    )
+    assert holders == 1
+
+
+async def test_the_same_start_event_delivered_again_is_not_a_duplicate_site_id(
+    client: httpx.AsyncClient,  # noqa: F811
+) -> None:
+    event = with_accounts("006-acc-dupe-3", [PARENT, NORTH])
+    assert (await post(client, event)).status_code == 202
+    again = await post(client, {**event, "dedupe_key": "delivered-again"})
+    assert again.status_code == 202, again.text

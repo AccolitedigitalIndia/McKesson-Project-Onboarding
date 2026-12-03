@@ -29,10 +29,11 @@ from onboard_logging import get_logger
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import text
 
-from app.adapters.base import AdapterContext
+from app.adapters.base import ADAPTER_QUEUE, AdapterContext, AdapterOperation, HumanTask
 from app.errors import ApiError
 from app.executor.base import ActionSender, PermanentFailure, SendContext
 from app.repository.intake import IntakeRepository
+from app.repository.tasks import TaskRepository
 from app.runtime.intake import accept_event
 from app.schemas import EventIn, Subject
 
@@ -78,6 +79,35 @@ class CallAdapterSender(ActionSender):
     payload_model = CallAdapterPayload
     payload: CallAdapterPayload
 
+    async def _raise_human_task(
+        self, ctx: SendContext, operation: AdapterOperation, human: HumanTask
+    ) -> None:
+        """``manual`` mode: a task for a person in place of the call. Hard-coded in the adapter, so
+        it belongs to no step or action. A retry (the row claimed again) finds the task it made.
+        Approving it raises the operation's response event (see ``routes/tasks.py``)."""
+        repo = TaskRepository(ctx.session)
+        if await repo.for_outbox(ctx.item.uid) is not None:
+            return
+        await repo.ensure_queue(ADAPTER_QUEUE, "Simulated outside systems")
+        try:
+            await repo.create(
+                ctx.item.onboarding_case_uid,
+                ADAPTER_QUEUE,
+                human.title,
+                context=human.context,
+                step_instance_uid=ctx.item.workflow_step_instance_uid,
+                outbox_action_uid=ctx.item.uid,
+                completion_event_type=operation.response_event,
+                completion_event_data=operation.event_data(),
+            )
+        except LookupError:
+            raise PermanentFailure("the simulated systems queue does not exist") from None
+        log.info(
+            "adapter_task_raised",
+            operation=operation.key,
+            onboarding_case_uid=str(ctx.item.onboarding_case_uid),
+        )
+
     async def send(self, ctx: SendContext) -> None:
         operation = ctx.services.adapters.create(self.payload.operation, self.payload.inputs)
         tenant_code = (
@@ -86,10 +116,14 @@ class CallAdapterSender(ActionSender):
                 {"t": ctx.item.tenant_uid},
             )
         ).scalar_one()
+        adapter_ctx = AdapterContext(ctx.item.tenant_uid, tenant_code, ctx.item.onboarding_case_uid)
+        if ctx.services.adapters.manual and operation.response_event is not None:
+            human = operation.human_task(adapter_ctx)
+            if human is not None:
+                await self._raise_human_task(ctx, operation, human)
+                return
         began = time.monotonic()
-        result = await operation.call(
-            AdapterContext(ctx.item.tenant_uid, tenant_code, ctx.item.onboarding_case_uid)
-        )
+        result = await operation.call(adapter_ctx)
         log.info(
             "adapter_called",
             operation=operation.key,
