@@ -14,8 +14,9 @@
 #     -f infra/devops/values/values-customer-okta-dev.yaml \
 #     --set global.registry=acrmckessononboarardingdev.azurecr.io --set global.imageTag=<short SHA>
 #
-# The Kubernetes Secret bff-customer-env (created by hand, never in git) must hold:
-#   DATABASE_URL, JWT_SECRET, OKTA_CLIENT_SECRET, SIGNIN_AUDIT_HMAC_KEY
+# Secrets come from Key Vault kv-mckesson-dev01 (see keyVault and services below), as in QA. Each app has its
+# own workload identity (id-<app>-dev, created by hand: dev is not built by Terraform yet). Setup and order:
+# infra/devops/docs/internal-services-dev.md.
 #
 # The hostname appears in several places and they must all match:
 #   - ingress.singleHost below, and the TLS certificate's name
@@ -52,9 +53,13 @@ bffCustomer:
     OIDC_ISSUER: https://integrator-5878844.okta.com/oauth2/default
     OIDC_JWKS_URL: https://integrator-5878844.okta.com/oauth2/default/v1/keys
     OIDC_AUDIENCE: api://default # the default authorization server's audience; change if his differs
+    # Bounced invitation emails are recorded through user-service (X-Service-Token = dev-user-service-token).
+    # Dev has no ACS email service yet (ACS_* unset), so nothing bounces until one exists.
+    USER_SERVICE_URL: http://user-service:8003
+    # INVITATION_SERVICE_URL unset: the API accepts only an https URL, and invitation-service is cluster-internal
+    # (plain http). Until then "request a new invitation" shows the failure screen (same as QA).
     # STAFF_EMAIL_DOMAINS / STAFF_SIGNIN_URL deliberately unset: no staff hand-off (bff-internal is not deployed).
     # SESSION_BACKEND unset = memory.
-  existingSecret: bff-customer-env
 
 ingress:
   name: onboarding
@@ -63,9 +68,48 @@ ingress:
     enabled: true
     secretName: onboarding-tls # created by hand from the Let's Encrypt files (until then: the old self-signed one)
 
+# Secrets from kv-mckesson-dev01, read by bff-customer's workload identity (id-bff-customer-dev) and synced
+# into the Kubernetes Secret bff-customer-env. Names only here; the values are put in the vault by hand.
 keyVault:
-  enabled: false
+  enabled: true
+  name: kv-mckesson-dev01
+  tenantId: 9d343c00-4814-47eb-abcd-e3a0761d628b
+  workloadIdentityClientId: REPLACE-ME # id-bff-customer-dev
+  syncedSecretName: bff-customer-env
+  secrets:
+    - { objectName: dev-database-url, envName: DATABASE_URL }
+    - { objectName: dev-jwt-secret, envName: JWT_SECRET }
+    - { objectName: dev-okta-client-secret, envName: OKTA_CLIENT_SECRET }
+    - { objectName: dev-signin-audit-hmac-key, envName: SIGNIN_AUDIT_HMAC_KEY }
+    - { objectName: dev-user-service-token, envName: USER_SERVICE_TOKEN }
 
-# OFF: migrations run as a one-off Job from the db-migrate image (infra/devops/jobs/db-migrate.yaml).
+# Internal-only backends (templates/internal-services.yaml), each with its own workload identity.
+# Nothing in dev calls invitation-service yet (bff-internal is not deployed, and bff-customer needs an https
+# URL): reach it with kubectl port-forward to test.
+services:
+  user-service:
+    enabled: true
+    workloadIdentityClientId: REPLACE-ME # id-user-service-dev
+    secrets:
+      - { objectName: dev-database-url, envName: DATABASE_URL }
+      - { objectName: dev-user-service-token, envName: USER_SERVICE_TOKEN }
+  invitation-service:
+    enabled: true
+    workloadIdentityClientId: REPLACE-ME # id-invitation-service-dev
+    config:
+      LOG_FORMAT: json
+      SERVICE_NAME: invitation-service
+      USER_SERVICE_URL: http://user-service:8003
+      # Its Okta Management API credentials: read at startup from this vault, secrets BFF-EXT-OKTA-API-URL and
+      # BFF-EXT-OKTA-API-TOKEN (names fixed in the code), with its workload identity. They must belong to the
+      # same Okta org as OKTA_ISSUER above. Local runs of invitation-service read the same two secrets.
+      KEY_VAULT_URL: https://kv-mckesson-dev01.vault.azure.net/
+      OKTA_ARCHIVE_ENABLED: "false"
+    secrets:
+      - { objectName: dev-invitation-api-key, envName: INTERNAL_API_KEY }
+      - { objectName: dev-user-service-token, envName: USER_SERVICE_TOKEN }
+
+# OFF: migrations run as a one-off Job from the db-migrate image (infra/devops/jobs/db-migrate.yaml), once the
+# API pod is up (its Key Vault mount creates bff-customer-env, which the Job reads).
 migration:
   enabled: false
