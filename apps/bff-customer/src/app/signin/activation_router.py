@@ -204,12 +204,19 @@ async def _passkey_step(
     signin: SigninState,
     txn_id: str | None,
     txn: SigninTransaction,
+    expected: Step,
 ) -> SigninStepResponse:
-    """Step 2 of 3 with fresh creation options (a new, single-use challenge)."""
+    """Step 2 of 3 with fresh creation options (a new, single-use challenge).
+
+    `expected` is the step the caller checked before this call. A concurrent
+    request may move the attempt on while the provider call is in flight (for
+    example a skip to the email code); late options must not drag it back."""
     try:
         options = await signin.gateway.passkey_registration_options(txn.gateway_state)
     except _PROVIDER_ERRORS as e:
         return failed(response, settings, signin, txn_id, e, "activation_passkey_options")
+    if signin.transactions.get(txn_id) is not txn or txn.step is not expected:
+        return _current_step(signin.transactions.get(txn_id))
     txn.gateway_state = options.state
     txn.step = Step.CREATE_PASSKEY
     return _step(
@@ -254,7 +261,7 @@ async def create_password(
         return _current_step(signin.transactions.get(txn_id))
     txn.gateway_state = result.state
     audit("activation_password_created", email_fp=email_fingerprint(txn.email))
-    return await _passkey_step(response, settings, signin, txn_id, txn)
+    return await _passkey_step(response, settings, signin, txn_id, txn, Step.CREATE_PASSWORD)
 
 
 @router.post(
@@ -274,7 +281,7 @@ async def passkey_options(
     txn_id, txn = _txn(request, signin, settings)
     if txn is None or txn.step is not Step.CREATE_PASSKEY:
         return _current_step(txn)
-    return await _passkey_step(response, settings, signin, txn_id, txn)
+    return await _passkey_step(response, settings, signin, txn_id, txn, Step.CREATE_PASSKEY)
 
 
 @router.post(
@@ -334,9 +341,14 @@ async def skip_passkey(
     if txn is None or txn.step is not Step.CREATE_PASSKEY:
         return _current_step(txn)
     try:
-        txn.gateway_state = await signin.gateway.skip_passkey(txn.gateway_state)
+        state = await signin.gateway.skip_passkey(txn.gateway_state)
     except _PROVIDER_ERRORS as e:
         return failed(response, settings, signin, txn_id, e, "activation_passkey_skip")
+    # A concurrent skip (or passkey) may already have moved on to the code;
+    # a late answer must not overwrite its state or reset the code attempts.
+    if signin.transactions.get(txn_id) is not txn or txn.step is not Step.CREATE_PASSKEY:
+        return _current_step(signin.transactions.get(txn_id))
+    txn.gateway_state = state
     audit(
         "activation_passkey_skipped",
         email_fp=email_fingerprint(txn.email),

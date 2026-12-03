@@ -6,13 +6,17 @@ credentials (the mock checks challenge, origin and type, not signatures).
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
 import re
 from typing import Any
 
+import httpx
 import pytest
 from app.limiter import limiter
+from app.signin.gateway import PasskeyOptions
+from app.signin.mock_gateway import MockGateway
 from fastapi.testclient import TestClient
 
 from tests.integration.test_signin_flow import (
@@ -518,6 +522,83 @@ def test_a_stale_activation_attempt_cannot_change_an_active_account() -> None:
     d = TestClient(a.app, follow_redirects=False)
     assert post(d, "/auth/activation/start", {"token": "dev-invite-pending"})["step"] != (
         "activation_signin"
+    )
+
+
+class _DelayedMock(MockGateway):
+    """Answers passkey options and skips after a set delay, like a slow network.
+
+    `skip_delays` gives each skip call's delay in order (later calls: none)."""
+
+    def __init__(self, options_delay: float = 0.0, skip_delays: tuple[float, ...] = ()) -> None:
+        super().__init__(password=PASSWORD, code=CODE, lockout_threshold=3)
+        self.options_delay = options_delay
+        self.skip_delays = list(skip_delays)
+
+    async def passkey_registration_options(self, state: dict[str, Any]) -> PasskeyOptions:
+        await asyncio.sleep(self.options_delay)
+        return await super().passkey_registration_options(state)
+
+    async def skip_passkey(self, state: dict[str, Any]) -> dict[str, Any]:
+        await asyncio.sleep(self.skip_delays.pop(0) if self.skip_delays else 0)
+        return await super().skip_passkey(state)
+
+
+def _at_once(client: TestClient, *calls: tuple[float, str, object | None]) -> list[dict[str, Any]]:
+    """Send (start delay, path, body) requests concurrently on client's attempt."""
+    cookie = client.cookies.get(TXN_COOKIE)
+    assert cookie is not None
+
+    async def run() -> list[dict[str, Any]]:
+        transport = httpx.ASGITransport(app=client.app)  # type: ignore[arg-type]
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://testserver", cookies={TXN_COOKIE: cookie}
+        ) as ac:
+
+            async def one(delay: float, path: str, body: object | None) -> dict[str, Any]:
+                await asyncio.sleep(delay)
+                resp = await ac.post(path, json=body or {}, headers=ORIGIN)
+                return dict(resp.json())
+
+            return list(await asyncio.gather(*(one(*c) for c in calls)))
+
+    return asyncio.run(run())
+
+
+def test_late_passkey_options_cannot_pull_the_code_step_back() -> None:
+    gateway = _DelayedMock()
+    client, _ = _make_client(gateway=gateway)
+    activate_to_passkey(client)
+    gateway.options_delay = 0.2
+    # A refresh asks for options; the skip lands while that call is in flight.
+    late, skipped = _at_once(
+        client,
+        (0, "/auth/activation/passkey/options", None),
+        (0.05, "/auth/activation/passkey/skip", None),
+    )
+    assert skipped["step"] == "enroll_mfa"
+    assert late["step"] == "enroll_mfa"
+    assert client.get("/auth/signin/state").json()["step"] == "enroll_mfa"
+    assert post(client, "/auth/activation/mfa", {"code": CODE})["step"] == "account_ready"
+
+
+def test_a_late_second_skip_cannot_reset_the_code_attempts() -> None:
+    client, _ = _make_client(gateway=_DelayedMock(skip_delays=(0.05, 0.3)))
+    activate_to_passkey(client)
+    # Two skips both in flight: the first reaches the code and a wrong code is
+    # tried before the second skip's provider call answers.
+    first, second, wrong = _at_once(
+        client,
+        (0, "/auth/activation/passkey/skip", None),
+        (0.01, "/auth/activation/passkey/skip", None),
+        (0.1, "/auth/activation/mfa", {"code": "000000"}),
+    )
+    assert (first["step"], second["step"]) == ("enroll_mfa", "enroll_mfa")
+    assert wrong["attempt"] == 1
+    # The attempt still counts: the next wrong code is the second, not the first.
+    assert post(client, "/auth/activation/mfa", {"code": "000001"})["attempt"] == 2
+    assert post(client, "/auth/activation/mfa", {"code": "000002"})["step"] == (
+        "verification_locked"
     )
 
 

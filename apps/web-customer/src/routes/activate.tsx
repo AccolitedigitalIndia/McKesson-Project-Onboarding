@@ -248,7 +248,11 @@ function CreatePasskeyScreen() {
       // Refresh or Try again: ask for fresh creation options.
       const fresh = await run(postActivationPasskeyOptions);
       if (controller.signal.aborted) return;
-      if (fresh?.kind === "rate_limited") return setRateLimited(true);
+      if (fresh?.kind === "rate_limited") {
+        // Show Try again and the skip, so they can retry once the limit passes.
+        setPhase("failed");
+        return setRateLimited(true);
+      }
       if (fresh?.kind !== "result") return;
       if (fresh.result.step !== "create_passkey") return void goToStep(fresh.result);
       options = fresh.result.passkeyOptions ?? null;
