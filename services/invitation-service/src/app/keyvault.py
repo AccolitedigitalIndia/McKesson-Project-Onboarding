@@ -1,4 +1,4 @@
-"""Azure Key Vault lookup for the Okta credentials (the only source for them).
+"""Azure Key Vault lookup for the Okta secret (the only source for it, outside the local shortcut).
 
 Two ways to authenticate to the Okta Management API (`OKTA_AUTH_METHOD`):
 

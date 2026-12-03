@@ -1,4 +1,4 @@
-"""Okta secrets come only from Key Vault: exactly two reads, no env fallback."""
+"""The static-token (ssws) method reads exactly two secrets from Key Vault, with no env fallback."""
 
 from __future__ import annotations
 

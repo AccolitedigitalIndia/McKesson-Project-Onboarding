@@ -4,7 +4,7 @@ Internal-only service: nothing here is called by a browser; a BFF
 (`apps/bff-customer`, `apps/bff-internal`) reaches it over the private network.
 
 Startup order (lifespan):
-  1. load Settings  — fails fast if the Okta secrets cannot be read from Key Vault
+  1. load Settings  — fails fast if the Okta secret cannot be read from Key Vault
   2. configure logging
   3. create the Okta client (with the cold-storage archive when OKTA_ARCHIVE_ENABLED) and the
      user-service client and put them on `app.state`

@@ -1,9 +1,11 @@
 """Service settings, read from environment variables (and an optional `.env`).
 
-The Okta org URL and the credentials for its Management API are required and come only from Azure
-Key Vault (see `app.keyvault`): a missing value fails at startup, not on the first request.
-Deployed, the service authenticates as an OAuth service app (client id + private key); a static
-SSWS API token is accepted only in local, development and dev.
+The Okta org URL and the credentials for its Management API are required, and a missing value
+fails at startup, not on the first request. Only the secret comes from Azure Key Vault (see
+`app.keyvault`): the OAuth private key, or the static token and URL in local development. The org
+URL, client id and key id are plain configuration. Deployed, the service authenticates as an OAuth
+service app (client id + private key); a static SSWS API token is accepted only in local,
+development and dev.
 """
 
 from __future__ import annotations
@@ -35,7 +37,8 @@ class Settings(BaseSettings):
     # The shared secret the user-service requires (its USER_SERVICE_TOKEN); sent as X-Service-Token.
     user_service_token: SecretStr | None = None
 
-    # Okta management API. No credential is ever committed; they come from Key Vault. SecretStr
+    # Okta management API. No credential is ever committed; the secret (the private key, or the
+    # static token) comes from Key Vault, the org URL and client id from the environment. SecretStr
     # keeps secrets out of reprs, logs and tracebacks. Exactly one credential set is required:
     #  * OAuth service app (deployed): client id + private key (PEM), optional key id (`kid`),
     #    scopes and signing algorithm. The app needs DPoP off and the scopes granted in Okta.
