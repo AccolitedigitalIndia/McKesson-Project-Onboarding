@@ -1,16 +1,45 @@
-"""Tables: rules, rule_versions, rule_drafts, rule_audit_log."""
+"""ORM models for the rule store in the `config` schema.
+
+The tables are created by packages/python/db-migrations (migration 0010).
+
+The database owns the schema: triggers, CHECKs and foreign keys live in the migration. These
+models only read and write the rows. Nothing here creates tables.
+
+Where a rule editor concept is kept:
+
+* config.rule: one row per rule. rule_key is the rule id with '-' written as '_' (the config
+  CHECK allows only lowercase letters, digits and underscores). name, description and owner_function
+  come from the rule file header.
+* config.rule_version: one row per version. version_no is the version number. The open change
+  (a draft, a submitted change or a rejected change) is the highest version_no while it is not
+  approved; its status is 'draft' or 'in_review', and expression["state"] tells the rest apart.
+  expression holds the markdown, the parsed header, the POC kind, the effective date, the names of
+  the author and approver, and the review comments:
+      {"markdown", "parsed", "poc_kind", "state", "effective_date", "author",
+       "approver", "comment", "submit_reason", "review_comment"}
+* config.config_change_log: the audit trail. row_uid is a uuid derived from rule_key, so the trail
+  stays with the rule id even after the rule is deleted. The rule editor's own action name is kept
+  in new_values["poc_action"].
+
+Actors are onboard."user" rows (uid). A name with no matching user is recorded as the system user,
+and a change whose author and approver resolve to the same uid is refused.
+"""
 
 from __future__ import annotations
 
-from datetime import UTC, date, datetime
+import uuid
+from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import JSON, Date, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy import JSON, Integer, String, Text, Uuid
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import Mapped, mapped_column
 
 from .db import Base
 
-STATUSES = ("draft", "submitted", "approved", "rejected")
+CONFIG_SCHEMA = "config"
+# JSONB in PostgreSQL; plain JSON where the tests run on SQLite.
+JSON_TYPE = JSONB().with_variant(JSON(), "sqlite")
 
 
 def _now() -> datetime:
@@ -18,81 +47,59 @@ def _now() -> datetime:
 
 
 class Rule(Base):
-    """The rule as it stands. `content` is the latest text: the live text when approved,
-    the draft text while draft / submitted / rejected."""
+    """config.rule"""
 
-    __tablename__ = "rules"
+    __tablename__ = "rule"
+    __table_args__ = {"schema": CONFIG_SCHEMA}
 
-    id: Mapped[str] = mapped_column(String(100), primary_key=True)
-    name: Mapped[str] = mapped_column(String(255))
-    description: Mapped[str] = mapped_column(Text, default="")
-    content: Mapped[str] = mapped_column(Text)
-    status: Mapped[str] = mapped_column(String(20), index=True, default="draft")
-    kind: Mapped[str] = mapped_column(String(30), default="decision rule")
-    created_by: Mapped[str] = mapped_column(String(100))
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
-    updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=_now, onupdate=_now
-    )
-
-    versions: Mapped[list[RuleVersion]] = relationship(
-        back_populates="rule", order_by="RuleVersion.version_num", cascade="all, delete-orphan"
-    )
-    draft: Mapped[RuleDraft | None] = relationship(
-        back_populates="rule", uselist=False, cascade="all, delete-orphan"
-    )
-
-    @property
-    def current_version(self) -> int | None:
-        return self.versions[-1].version_num if self.versions else None
+    uid: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    created_at: Mapped[datetime] = mapped_column(default=_now)
+    updated_at: Mapped[datetime] = mapped_column(default=_now, onupdate=_now)
+    created_by: Mapped[uuid.UUID] = mapped_column(Uuid)
+    updated_by: Mapped[uuid.UUID] = mapped_column(Uuid)
+    retention_days: Mapped[int | None] = mapped_column(Integer, default=None)
+    rule_key: Mapped[str] = mapped_column(String(100), unique=True)
+    name: Mapped[str] = mapped_column(Text)
+    kind: Mapped[str] = mapped_column(String(20))
+    owner_function: Mapped[str] = mapped_column(Text)
+    description: Mapped[str | None] = mapped_column(Text, default=None)
 
 
 class RuleVersion(Base):
-    """An approved version. Rows are only ever inserted, never updated or deleted."""
+    """config.rule_version. Once approved a row cannot change (database trigger)."""
 
-    __tablename__ = "rule_versions"
-    __table_args__ = (UniqueConstraint("rule_id", "version_num"),)
+    __tablename__ = "rule_version"
+    __table_args__ = {"schema": CONFIG_SCHEMA}
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    rule_id: Mapped[str] = mapped_column(ForeignKey("rules.id"), index=True)
-    version_num: Mapped[int] = mapped_column(Integer)
-    effective_date: Mapped[date] = mapped_column(Date)
-    content: Mapped[str] = mapped_column(Text)
-    created_by: Mapped[str] = mapped_column(String(100))  # the author
-    approved_by: Mapped[str] = mapped_column(String(100))
-    comment: Mapped[str] = mapped_column(Text, default="")
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
-
-    rule: Mapped[Rule] = relationship(back_populates="versions")
-
-
-class RuleDraft(Base):
-    """The one open draft of a rule (a new rule, or a new revision of an approved one)."""
-
-    __tablename__ = "rule_drafts"
-
-    draft_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    rule_id: Mapped[str] = mapped_column(ForeignKey("rules.id"), unique=True, index=True)
-    content: Mapped[str] = mapped_column(Text)
-    created_by: Mapped[str] = mapped_column(String(100))
-    submit_reason: Mapped[str] = mapped_column(Text, default="")
-    review_comment: Mapped[str] = mapped_column(Text, default="")  # latest rejection reason
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
-    updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=_now, onupdate=_now
-    )
-
-    rule: Mapped[Rule] = relationship(back_populates="draft")
+    uid: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    created_at: Mapped[datetime] = mapped_column(default=_now)
+    updated_at: Mapped[datetime] = mapped_column(default=_now, onupdate=_now)
+    created_by: Mapped[uuid.UUID] = mapped_column(Uuid)
+    updated_by: Mapped[uuid.UUID] = mapped_column(Uuid)
+    retention_days: Mapped[int | None] = mapped_column(Integer, default=None)
+    rule_uid: Mapped[uuid.UUID] = mapped_column(Uuid)
+    version_no: Mapped[int] = mapped_column(Integer)
+    expression: Mapped[dict[str, Any]] = mapped_column(JSON_TYPE)
+    expression_language: Mapped[int] = mapped_column(Integer, default=1)
+    status: Mapped[str] = mapped_column(String(20), default="draft")
+    approved_by: Mapped[uuid.UUID | None] = mapped_column(Uuid, default=None)
+    approved_at: Mapped[datetime | None] = mapped_column(default=None)
 
 
-class RuleAuditLog(Base):
-    """Who did what and when. No foreign key, so the trail survives a deleted draft rule."""
+class ConfigChangeLog(Base):
+    """config.config_change_log: the audit trail of the rule editor."""
 
-    __tablename__ = "rule_audit_log"
+    __tablename__ = "config_change_log"
+    __table_args__ = {"schema": CONFIG_SCHEMA}
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    rule_id: Mapped[str] = mapped_column(String(100), index=True)
-    action: Mapped[str] = mapped_column(String(40))
-    actor: Mapped[str] = mapped_column(String(100))
-    timestamp: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, index=True)
-    details: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    uid: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    created_at: Mapped[datetime] = mapped_column(default=_now)
+    created_by: Mapped[uuid.UUID] = mapped_column(Uuid)
+    retention_days: Mapped[int | None] = mapped_column(Integer, default=None)
+    table_name: Mapped[str] = mapped_column(String(100))
+    row_uid: Mapped[uuid.UUID] = mapped_column(Uuid)
+    action: Mapped[str] = mapped_column(String(20))
+    old_values: Mapped[dict[str, Any] | None] = mapped_column(JSON_TYPE, default=None)
+    new_values: Mapped[dict[str, Any] | None] = mapped_column(JSON_TYPE, default=None)
+    txn_id: Mapped[int | None] = mapped_column(Integer, default=None)
+    reason: Mapped[str | None] = mapped_column(Text, default=None)
