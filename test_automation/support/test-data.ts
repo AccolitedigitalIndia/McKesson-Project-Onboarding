@@ -18,10 +18,11 @@ export interface AuthData {
     wrongCode: string;
   };
   customer: {
-    linked: TestUser;
+    apiDemo: TestUser & { customerId: string };
+    linked: TestUser & { customerId: string };
     unlinked: TestUser;
     unknown: TestUser;
-    pendingInvite: TestUser & { newPassword: string };
+    pendingInvite: TestUser & { newPassword: string; customerId: string };
   };
   staff: {
     emailDomain: string;
@@ -91,10 +92,53 @@ export const urls = {
 // E2E_INVITATION_SEND=true additionally allows the specs that create real
 // invitations in Okta (to .invalid addresses).
 export const invitationEnabled = process.env.E2E_INVITATION === "true";
-export const invitationSendEnabled = invitationEnabled && process.env.E2E_INVITATION_SEND === "true";
+export const invitationSendEnabled =
+  invitationEnabled && process.env.E2E_INVITATION_SEND === "true";
 export const invitationApiKey = process.env.E2E_INVITATION_API_KEY ?? "";
 
 // Staff landing-page specs need the staff app (web-internal + bff-internal),
 // which Playwright starts only when E2E_STAFF=true; otherwise they skip. No
 // database is needed: the landing page comes from the mock sign-in's groups.
 export const staffEnabled = process.env.E2E_STAFF === "true";
+
+// Database mode, opt-in with E2E_DB=true. Without it the BFFs run on their
+// in-memory fixtures (no database). With it both BFFs get DATABASE_URL, the
+// customer API enforces customer links (customer_users / onboard.user), and
+// support/global-setup.ts seeds the customers and links the test customers.
+//
+// The URL comes from E2E_DATABASE_URL, else DATABASE_URL, else
+// apps/bff-customer/.env (the file the repo's db scripts read). It is never
+// logged or written anywhere.
+export const dbEnabled = process.env.E2E_DB === "true";
+
+function dotenvValue(file: string, key: string): string | undefined {
+  let text: string;
+  try {
+    text = readFileSync(fileURLToPath(new URL(file, import.meta.url)), "utf8");
+  } catch {
+    return undefined;
+  }
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line.startsWith(`${key}=`)) continue;
+    const value = line
+      .slice(key.length + 1)
+      .trim()
+      .replace(/^(["'])(.*)\1$/, "$2");
+    return value || undefined;
+  }
+  return undefined;
+}
+
+export function databaseUrl(): string {
+  const url =
+    process.env.E2E_DATABASE_URL ??
+    process.env.DATABASE_URL ??
+    dotenvValue("../../apps/bff-customer/.env", "DATABASE_URL");
+  if (!url) {
+    throw new Error(
+      "E2E_DB=true needs a database: set E2E_DATABASE_URL or DATABASE_URL, or DATABASE_URL in apps/bff-customer/.env",
+    );
+  }
+  return url;
+}

@@ -1,14 +1,22 @@
 import { expect, request, test, type APIRequestContext } from "@playwright/test";
 import { clientIpFor } from "../../support/fixtures";
-import { authData, urls } from "../../support/test-data";
+import { authData, dbEnabled, urls } from "../../support/test-data";
 
 // Flow tests against the bff-customer HTTP API. Playwright starts the API
-// (see playwright.config.ts) with mock auth on and no database, so the
-// in-memory customer fixtures and demo seed are used.
+// (see playwright.config.ts) with mock auth on. By default there is no
+// database, so the in-memory customer fixtures and demo seed are used.
+//
+// With E2E_DB=true the API uses the database and enforces customer links: a
+// customer may only see the customer they are linked to (support/global-setup.ts
+// links the demo user to the hero customer), and the customer directory is for
+// McKesson staff only. Tests that differ between the two modes say so.
 
 const API_URL = urls.api;
-const HERO_ID = "cust-patel-ophthalmology";
-const DEMO_EMAIL = "demo@example.com"; // maps to sub user-demo, which owns the seeded sessions
+const HERO_ID = authData.customer.linked.customerId;
+// Maps to sub user-demo, which owns the seeded onboarding sessions.
+const DEMO_EMAIL = authData.customer.apiDemo.email;
+// A seeded customer the demo user is not linked to in database mode.
+const OTHER_CUSTOMER_ID = authData.customer.pendingInvite.customerId;
 
 async function mockLogin(api: APIRequestContext, email = DEMO_EMAIL): Promise<string> {
   const res = await api.post("/auth/mock-token", { data: { email } });
@@ -29,11 +37,11 @@ test.describe("health", () => {
 });
 
 test.describe("auth", () => {
-  test("mock login issues a token that unlocks the customer directory", async () => {
+  test("mock login issues a token that unlocks the hero customer profile", async () => {
     const api = await request.newContext({ baseURL: API_URL });
     const token = await mockLogin(api);
 
-    const res = await api.get("/customers", {
+    const res = await api.get(`/customer/${HERO_ID}`, {
       headers: { Authorization: `Bearer ${token}` },
     });
     expect(res.status()).toBe(200);
@@ -62,6 +70,7 @@ test.describe("customer directory", () => {
   });
 
   test("lists the seeded customers including the hero customer", async () => {
+    test.skip(dbEnabled, "database mode: the directory is staff-only (see the 403 test)");
     const res = await api.get("/customers", { headers });
     expect(res.status()).toBe(200);
     const customers = (await res.json()) as Array<{ id: string; archetype: string }>;
@@ -88,6 +97,49 @@ test.describe("customer directory", () => {
 
   test("unknown customer id returns 404", async () => {
     const res = await api.get("/customer/cust-does-not-exist", { headers });
+    expect(res.status()).toBe(404);
+  });
+});
+
+test.describe("customer access (database mode)", () => {
+  test.skip(!dbEnabled, "needs the database: set E2E_DB=true");
+
+  let api: APIRequestContext;
+  let headers: Record<string, string>;
+
+  test.beforeAll(async () => {
+    api = await request.newContext({ baseURL: API_URL });
+    headers = { Authorization: `Bearer ${await mockLogin(api)}` };
+  });
+
+  test.afterAll(async () => {
+    await api.dispose();
+  });
+
+  test("a customer cannot list the customer directory", async () => {
+    const res = await api.get("/customers", { headers });
+    expect(res.status()).toBe(403);
+  });
+
+  test("a customer cannot open a customer they are not linked to", async () => {
+    // 404, not 403: the API does not confirm that the customer exists.
+    const res = await api.get(`/customer/${OTHER_CUSTOMER_ID}`, { headers });
+    expect(res.status()).toBe(404);
+  });
+
+  test("a customer cannot save onboarding for a customer they are not linked to", async () => {
+    const res = await api.post("/onboarding/save", {
+      headers,
+      data: { customerId: OTHER_CUSTOMER_ID, step: "intake", data: {} },
+    });
+    expect(res.status()).toBe(404);
+  });
+
+  test("a user with no customer link cannot open the hero customer", async () => {
+    const token = await mockLogin(api, authData.customer.unlinked.email);
+    const res = await api.get(`/customer/${HERO_ID}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
     expect(res.status()).toBe(404);
   });
 });
@@ -206,7 +258,10 @@ test.describe("sign-in: customer and staff emails", () => {
   // are CSRF-protected: they must come from the web app's origin.
   // Own client address per test (see support/fixtures.ts): the identify step is
   // rate-limited per client.
-  const fromWebApp = () => ({ Origin: urls.web, "X-Forwarded-For": clientIpFor(test.info().testId) });
+  const fromWebApp = () => ({
+    Origin: urls.web,
+    "X-Forwarded-For": clientIpFor(test.info().testId),
+  });
 
   test("a sign-in request from another origin is refused", async () => {
     const api = await request.newContext({ baseURL: API_URL });

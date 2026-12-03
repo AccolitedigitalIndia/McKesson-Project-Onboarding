@@ -1,12 +1,23 @@
 import { defineConfig, devices } from "@playwright/test";
-import { authData, staffEnabled, urls } from "./support/test-data";
+import { authData, databaseUrl, dbEnabled, staffEnabled, urls } from "./support/test-data";
 
 // Staff sign-in hand-off: bff-customer sends staff emails to the staff app's
 // /auth/login (with login_hint), which bff-internal answers.
 const STAFF_SIGNIN_URL = `${urls.staffWeb}/auth/login`;
 
+// E2E_DB=true: both BFFs use the database (see dbEnabled in support/test-data.ts).
+// Otherwise DATABASE_URL is passed as empty, so a developer's shell value can
+// never switch the default run onto a database by accident.
+const DATABASE_URL = dbEnabled ? databaseUrl() : "";
+
+// How to call poetry for the Python servers. Set E2E_POETRY="python -m poetry"
+// when poetry is installed but not on PATH.
+const POETRY = process.env.E2E_POETRY ?? "poetry";
+
 export default defineConfig({
   testDir: "./tests",
+  // Seeds and links the test customers in the database (E2E_DB=true only).
+  globalSetup: "./support/global-setup.ts",
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 2 : 0,
@@ -41,13 +52,14 @@ export default defineConfig({
             },
           },
         ]),
-    // bff-customer API (API flow specs). Mock auth on, no database: the
-    // in-memory fixtures and demo seed are used. Skipped when E2E_API_URL is set.
+    // bff-customer API (API flow specs). Mock auth on. No database by default
+    // (the in-memory fixtures and demo seed); the database with E2E_DB=true.
+    // Skipped when E2E_API_URL is set.
     ...(process.env.E2E_API_URL
       ? []
       : [
           {
-            command: "poetry run uvicorn app.main:app --app-dir src --port 8000",
+            command: `${POETRY} run uvicorn app.main:app --app-dir src --port 8000`,
             cwd: "../apps/bff-customer",
             url: `${urls.api}/health`,
             reuseExistingServer: !process.env.CI,
@@ -71,12 +83,13 @@ export default defineConfig({
               OKTA_CLIENT_ID: "mock-client-id",
               OKTA_CLIENT_SECRET: "mock-client-secret",
               OKTA_REDIRECT_URI: `${urls.web}/auth/callback`,
+              DATABASE_URL,
             },
           },
         ]),
     // Staff app (web-internal + bff-internal), only with E2E_STAFF=true.
     // No database needed for the landing pages (they come from the mock
-    // sign-in's groups); DATABASE_URL is passed through if you set one.
+    // sign-in's groups); with E2E_DB=true it uses the database too.
     ...(staffEnabled && !process.env.E2E_STAFF_BASE_URL
       ? [
           {
@@ -86,7 +99,7 @@ export default defineConfig({
             reuseExistingServer: !process.env.CI,
           },
           {
-            command: "poetry run uvicorn app.main:app --app-dir src --port 8001",
+            command: `${POETRY} run uvicorn app.main:app --app-dir src --port 8001`,
             cwd: "../apps/bff-internal",
             url: `${urls.staffApi}/health`,
             reuseExistingServer: !process.env.CI,
@@ -105,7 +118,7 @@ export default defineConfig({
               OKTA_REDIRECT_URI: `${urls.staffWeb}/auth/callback`,
               STAFF_ACCESS_GROUPS: "OnBoard-Users",
               STAFF_ROLE_GROUPS: "OnBoard-Admins:admin,OnBoard-Specialists:specialist",
-              DATABASE_URL: process.env.DATABASE_URL ?? "",
+              DATABASE_URL,
             },
           },
         ]
