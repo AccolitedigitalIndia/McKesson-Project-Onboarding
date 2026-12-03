@@ -47,7 +47,7 @@ def okta_auth_method() -> str:
         return method
     if method:
         raise KeyVaultError("OKTA_AUTH_METHOD must be 'oauth' or 'ssws'")
-    environment = os.environ.get("ENVIRONMENT", "local").strip().lower()
+    environment = os.environ.get("ENVIRONMENT", "production").strip().lower() or "production"
     return "ssws" if environment in OPEN_ENVIRONMENTS else "oauth"
 
 

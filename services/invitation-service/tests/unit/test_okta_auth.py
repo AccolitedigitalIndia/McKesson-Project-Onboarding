@@ -31,7 +31,7 @@ OAUTH = {"okta_client_id": "0oaSERVICE", "okta_private_key": PEM}
 
 
 def settings(**values: object) -> Settings:
-    base: dict[str, object] = {"okta_org_url": "https://okta.test"}
+    base: dict[str, object] = {"okta_org_url": "https://okta.test", "environment": "local"}
     base.update(values)
     return Settings(_env_file=None, **base)  # type: ignore[arg-type]
 
@@ -269,3 +269,62 @@ def test_a_token_only_setup_still_sends_ssws(make_settings: SettingsFactory) -> 
         asyncio.run(app.state.okta.get_user("a@example.com"))
 
     assert seen == ["SSWS test-token"]
+
+
+def _get_settings_with_vault(monkeypatch: pytest.MonkeyPatch) -> tuple[object, list[str]]:
+    from app import config
+
+    patch_vault_reads: list[str] = []
+
+    def fake_vault(method: str | None = None) -> dict[str, str]:
+        patch_vault_reads.append(method or "default")
+        return {"okta_private_key": "PEM-FROM-VAULT"}
+
+    monkeypatch.setattr(config, "load_okta_secrets", fake_vault)
+    config.get_settings.cache_clear()
+    try:
+        return config.get_settings(), patch_vault_reads
+    finally:
+        config.get_settings.cache_clear()
+
+
+def _deployed_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.chdir(tmp_path)  # no .env here
+    monkeypatch.setenv("OKTA_ORG_URL", "https://x.okta.com")
+    monkeypatch.setenv("OKTA_CLIENT_ID", "0oaSERVICE")
+    monkeypatch.setenv("INTERNAL_API_KEY", "k")
+    monkeypatch.setenv("USER_SERVICE_TOKEN", "t" * 24)
+    monkeypatch.setenv("OKTA_PRIVATE_KEY", "PEM-FROM-ENV")  # must be ignored when deployed
+
+
+@pytest.mark.parametrize("environment", ["production", "staging", None])
+def test_a_private_key_in_the_environment_is_ignored_outside_local(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, environment: str | None
+) -> None:
+    _deployed_env(monkeypatch, tmp_path)
+    if environment:
+        monkeypatch.setenv("ENVIRONMENT", environment)  # None = unset, which means production
+
+    s, reads = _get_settings_with_vault(monkeypatch)
+
+    assert reads == ["oauth"]  # Key Vault was used
+    assert s.okta_private_key.get_secret_value() == "PEM-FROM-VAULT"  # type: ignore[attr-defined]
+
+
+def test_a_private_key_in_the_environment_is_accepted_in_local(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _deployed_env(monkeypatch, tmp_path)
+    monkeypatch.setenv("ENVIRONMENT", "local")
+
+    s, reads = _get_settings_with_vault(monkeypatch)
+
+    assert reads == []  # Key Vault skipped
+    assert s.okta_private_key.get_secret_value() == "PEM-FROM-ENV"  # type: ignore[attr-defined]
+
+
+def test_an_unset_environment_means_production(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("ENVIRONMENT", raising=False)
+    monkeypatch.delenv("OKTA_AUTH_METHOD", raising=False)
+    assert keyvault.okta_auth_method() == "oauth"
+    assert Settings.model_fields["environment"].default == "production"

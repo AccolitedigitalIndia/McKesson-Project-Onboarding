@@ -49,6 +49,7 @@ def make_settings() -> SettingsFactory:
         values: dict[str, object] = {
             "okta_org_url": "https://okta.test",
             "okta_api_token": "test-token",
+            "environment": "local",  # the default is production, which is strict
             "user_service_url": "http://user-service.test",
             "log_format": "pretty",
         }

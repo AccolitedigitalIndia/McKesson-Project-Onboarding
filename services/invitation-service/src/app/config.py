@@ -26,7 +26,9 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     service_name: str = "invitation-service"
-    environment: str = "local"
+    # Unset means production (ADR-0007): a deployment that forgets it gets the strict rules.
+    # Set ENVIRONMENT=local for development (see .env.example).
+    environment: str = "production"
     log_level: str = "info"
     log_format: Literal["json", "pretty"] = "json"
 
@@ -155,13 +157,20 @@ def get_settings() -> Settings:
     # Only the Okta secret (the OAuth private key, or the SSWS token + URL locally) comes from
     # Azure Key Vault; the org URL, client id and key id are plain configuration read from the
     # environment or `.env`. Explicit init values win and a missing secret raises.
-    # TEMPORARY (until Azure access): a static OKTA_API_TOKEN, or OKTA_PRIVATE_KEY, in the
-    # gitignored `.env` skips Key Vault. DO NOT COMMIT; revert before merging.
-    if _is_set("OKTA_API_TOKEN") or _is_set("OKTA_PRIVATE_KEY"):
+    # Local shortcut (until Azure access): a static OKTA_API_TOKEN, or OKTA_PRIVATE_KEY, in the
+    # gitignored `.env` skips Key Vault. Only in the open environments; anywhere else (including
+    # an unset ENVIRONMENT, which means production) the secret must come from Key Vault.
+    if _is_open_environment() and (_is_set("OKTA_API_TOKEN") or _is_set("OKTA_PRIVATE_KEY")):
         return Settings()
     if _is_set("OKTA_CLIENT_ID"):
         return Settings(**load_okta_secrets(method="oauth"))  # type: ignore[arg-type]
     return Settings(**load_okta_secrets())  # type: ignore[arg-type]
+
+
+def _is_open_environment() -> bool:
+    """True when ENVIRONMENT (env var, else `.env`) names an open environment; unset is not."""
+    value = os.environ.get("ENVIRONMENT", "").strip() or _dotenv_value("ENVIRONMENT")
+    return value.lower() in _OPEN_ENVIRONMENTS
 
 
 def _is_set(name: str) -> bool:
@@ -174,3 +183,15 @@ def _dotenv_has(name: str) -> bool:
             return any(line.split("=", 1)[0].strip() == name for line in fh if "=" in line)
     except OSError:
         return False
+
+
+def _dotenv_value(name: str) -> str:
+    try:
+        with open(".env", encoding="utf-8") as fh:
+            for line in fh:
+                key, sep, value = line.partition("=")
+                if sep and key.strip() == name:
+                    return value.strip().strip("\"'")
+    except OSError:
+        pass
+    return ""
