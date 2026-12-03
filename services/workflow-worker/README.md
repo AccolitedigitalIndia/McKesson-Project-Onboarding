@@ -607,6 +607,24 @@ is only a name, and a name containing `virus` fails the scan. The check is simul
 
 **The signature is a stand-in** (`TODO(docusign)`): nothing sends the credit application for signature yet. S06 starts a customer task, "Sign the credit application", and approving it raises E09 (`docusign.envelope.completed`, `data.document_type = credit_application`), whose `record_document` action marks the document signed. That makes the fact `credit_application_signed` true and lets S10 start. The task is created for every customer (the credit application rule is mocked). S13 has the same stand-in for the declaration form ("Sign the manufacturer declaration form", `document_type = declaration_form`), and a second one, "Record the manufacturer response", that raises E14 with status `accepted`; E14 keeps the response as a received document (`TODO(integration)`).
 
+## The PS shell account process (S04 and S15)
+
+For the MVP (release 1) master data (MDM) creates an account in two requests, because the fix for the shell account process
+is not deployed yet. **S04** asks for a *shell account* (credit and pricing empty) as soon as the onboarding is launched
+(S03 done), for every customer; the SAP account number comes back. **S15** sends the *finished request* when the values, credit,
+pricing and the HIN are in, and MDM completes the account (S16, the account unblocked). A child site makes its own two
+requests, because the child workflow copies both steps.
+
+Each request is **a task in the `master_data` queue** (it stands for MDM's work item and carries the data: S04 the legal name,
+address and customer type; S15 the account number, approved pricing and HIN) **plus a mock call**
+(`salesforce.request_account_number`, `salesforce.complete_account`: `SimulatedRequestClient`, nothing is sent). Approving the S04
+task returns the number (`salesforce.account.number_returned`); S16's stand-in task is MDM finishing the account.
+
+`TODO(mdm)`: the real requests (the Master Data Case in Salesforce or a message for the MDM queue), what they carry, and how
+the answer comes back are not settled; release 2 will change them. The rule `shell_account_eligible` is not used (every customer
+gets a shell account). Open: a child's S04 does not wait for its parent's account number (the rule says a child is eligible only
+when its parent account exists).
+
 ## Value checks (S07)
 
 S07 has a run for each value, so the controller does not run it as a step; like the documents, it plans the check of each value (`wf_engine/values.py`). The S07 `call_adapter` action names the fields it checks (`params.fields`: `dea_number`, `license_state`, `license_type`). For each of those whose current value is `pending`, the controller queues one `value_sources.check_value` call with the field only (never the value). The answer is raised as `value_sources.value.checked` (status `passed` or `failed`, `data.field_key`), and `record_value_check` sets the status of the value. A changed value is a new version, `pending` again, so it is checked again.
