@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { generateSmsPreview, generateEmailPreview, type MessageTone } from "../messageTemplates";
-import type { RequirementsConfigItem } from "@lasso/api-types";
+import type { RequirementsConfigItem } from "@onboard/api-types";
 
 const noReqs: RequirementsConfigItem[] = [];
 

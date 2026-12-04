@@ -13,7 +13,7 @@ It demonstrates AI-assisted onboarding workflows for pharmaceutical distribution
 | Monorepo   | pnpm 10 + turbo 2                                                                                |
 | Auth (PoC) | Supabase Auth (email OTP) on deployed; in-process login for local dev. See ADR-0001 + ADR-0004 |
 | Hosting    | Vercel (web); FastAPI on Vercel serverless (PoC)                                                 |
-| Shared     | `@lasso/api-types` (Zod schemas), `lasso-schemas` (Pydantic)                                     |
+| Shared     | `@onboard/api-types` (Zod schemas), `onboard-schemas` (Pydantic)                                 |
 
 ## Auth
 
@@ -62,14 +62,13 @@ Production system (graduated from the original PoC build). Known gaps carried ov
 - TanStack Query for all server state (no raw fetch in components)
 - TanStack Router for file-based routing (`apps/web-customer/src/routes/`)
 - TanStack Form for form state management
-- Zod schemas live in `@lasso/api-types` (`packages/js/api-types/src/schemas/`)
-- Pydantic v2 models in `lasso-schemas` (`packages/python/schemas/src/shared_api/`)
+- Zod schemas live in `@onboard/api-types` (`packages/js/api-types/src/schemas/`)
+- Pydantic v2 models in `onboard-schemas` (`packages/python/schemas/src/shared_api/`)
 - Never hardcode strings that exist in shared schemas
 - Test JWT claim names must match real Okta exactly
 - All TypeScript is strict mode
 - Python targets 3.11+, uses ruff for linting and formatting
-- API path constants defined in `@lasso/api-types` `api.ts`
-
+- API path constants defined in `@onboard/api-types` `api.ts`
 
 ## Logging (ADR-0005) — apply to every new feature, route, service or integration
 
@@ -80,7 +79,7 @@ Standard: `knowledge/architecture-decisions/0005-application-logging.md`. Shared
 - Events are `snake_case` noun + past-tense verb (`onboarding_submitted`); context goes in fields, never in the event string.
 - Levels: `INFO` lifecycle/business events and state transitions; `WARNING` recoverable/degraded; `ERROR` failures needing attention, with exception info; `DEBUG` never relied on in deployed envs.
 - Log every state transition, every outbound call (DB, email, Claude API, other services) with `duration_ms` and outcome, and every handled exception. No silent `except`.
-- Unhandled errors: do not catch `Exception` just to return 500. The middleware logs `unhandled_exception` and returns the standard envelope `{"error": {"code", "message", "reference"}}` (`ErrorEnvelope` in `lasso-schemas` / `@lasso/api-types`). Show the `reference` to users in the frontend. Denials (403) are the same: call `register_access_denied_handler(app)` once per BFF and raise `AccessDenied(reason=...)` (or a plain 403); the response keeps `detail` and adds the envelope, and one `access_denied` line is logged. `web-customer` sends any API 403 to `/access-denied` with the reference.
+- Unhandled errors: do not catch `Exception` just to return 500. The middleware logs `unhandled_exception` and returns the standard envelope `{"error": {"code", "message", "reference"}}` (`ErrorEnvelope` in `onboard-schemas` / `@onboard/api-types`). Show the `reference` to users in the frontend. Denials (403) are the same: call `register_access_denied_handler(app)` once per BFF and raise `AccessDenied(reason=...)` (or a plain 403); the response keeps `detail` and adds the envelope, and one `access_denied` line is logged. `web-customer` sends any API 403 to `/access-denied` with the reference.
 - Never log credentials, tokens, request/response bodies or PII/PHI (names, emails, phone, addresses, DEA/NPI/license numbers). Log ids. The logged user field is `idp_user_id` (Okta `uid`, else `sub`; never an email). Internal `user_id` (iam.user uuid) is logged only once resolved from the database.
 - Frontend: UI logging is not implemented (deferred, ADR-0005 Phase 2). Do not add a frontend logger, `console.*` logging or error-reference UI unless asked.
 - Log files: in a repo checkout backend logs are also appended to `logs/onboard_logs.txt` (git-ignored; `LOG_DIR` to move it, `LOG_TO_FILE=false` to disable; images and tests are stdout-only). UI logs have no file yet: they stay in the browser console.

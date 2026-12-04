@@ -1,4 +1,4 @@
-import { getEnv, type SigninStepResponse } from "@lasso/api-types";
+import { getEnv, type SigninStepResponse } from "@onboard/api-types";
 import { useQueryClient } from "@tanstack/react-query";
 import { createRoute, useNavigate } from "@tanstack/react-router";
 import { useEffect } from "react";

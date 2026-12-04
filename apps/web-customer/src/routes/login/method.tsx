@@ -6,22 +6,25 @@ import { useCancelSignin } from "../../hooks/signin/useSignin";
 import { useStepAction } from "../../hooks/signin/useStepAction";
 import { getPasskey, PasskeyError } from "../../lib/webauthn";
 import {
+  postPasskeyLost,
   postPasskeyOptions,
   postPasskeySignin,
   postSwitchMethod,
 } from "../../services/signinTransport";
 import { Route as rootRoute } from "../__root";
-import { Alert, Button, Heading, Intro, ProgressRing, TextButton } from "@onboard/ui";
+import { Alert, Button, Divider, Heading, Intro, ProgressRing, TextButton } from "@onboard/ui";
 import { SignInLayout } from "../../components/signin/SignInLayout";
 
 export const Route = createRoute({
   getParentRoute: () => rootRoute,
-  path: "/login/passkey",
-  component: PasskeySigninScreen,
+  path: "/login/method",
+  component: ChooseSigninMethodScreen,
 });
 
-// 3.3 Sign In (Passkey). A passkey replaces the password and the email code.
-function PasskeySigninScreen() {
+// 3.3 Choose how to log in (accounts with a passkey): the first factor, a
+// passkey or the password. Either one is followed by the emailed code (3.4).
+// Accounts without a passkey go straight to the password screen instead.
+function ChooseSigninMethodScreen() {
   const { ready, maskedEmail } = useRequireStep("passkey");
   const { run, pending, goToStep } = useStepAction();
   const cancel = useCancelSignin();
@@ -67,14 +70,23 @@ function PasskeySigninScreen() {
     if (controller.signal.aborted) return;
     if (outcome?.kind === "rate_limited") return setError(RATE_LIMITED);
     if (outcome?.kind !== "result") return;
-    setWaiting(false);
     if (outcome.result.error === "passkey_failed") return setError(PASSKEY_SCREEN.failed);
+    // Verified: on to the emailed code.
     await goToStep(outcome.result);
   }
 
   async function handleUsePassword() {
     prompt.current?.abort();
     const outcome = await run(() => postSwitchMethod("password"));
+    if (outcome?.kind === "result") await goToStep(outcome.result);
+  }
+
+  // 3.11: lost or unavailable passkey. The password instead; after the code, a new passkey
+  // that replaces the lost one is offered (3.12).
+  async function handleCantUsePasskey() {
+    prompt.current?.abort();
+    const outcome = await run(postPasskeyLost);
+    if (outcome?.kind === "rate_limited") return setError(RATE_LIMITED);
     if (outcome?.kind === "result") await goToStep(outcome.result);
   }
 
@@ -87,47 +99,59 @@ function PasskeySigninScreen() {
 
   return (
     <SignInLayout>
-      <div className="flex flex-col gap-5">
-        <Heading>{PASSKEY_SCREEN.title}</Heading>
-        <Intro>{PASSKEY_SCREEN.signingInAs(maskedEmail)}</Intro>
-        <div className="flex flex-col gap-1.5">
+      <div className="flex flex-col gap-6">
+        <div className="flex flex-col gap-2">
+          <Heading>{PASSKEY_SCREEN.title}</Heading>
+          <Intro>{PASSKEY_SCREEN.signingInAs(maskedEmail)}</Intro>
+        </div>
+        <div className="flex flex-col gap-4">
+          <div className="flex flex-col gap-1.5">
+            <Button
+              fullWidth
+              onClick={() => void handleUsePasskey()}
+              aria-disabled={pending || waiting}
+              aria-describedby="passkey-hint"
+            >
+              {waiting ? PASSKEY_SCREEN.waiting : PASSKEY_SCREEN.usePasskey}
+            </Button>
+            <p id="passkey-hint" className="text-slate-80 text-xs leading-4">
+              {PASSKEY_SCREEN.hint}
+            </p>
+          </div>
+          {waiting && (
+            <p role="status" className="text-text-legal flex items-center gap-3 text-sm">
+              <ProgressRing size={20} />
+              {PASSKEY_SCREEN.waiting}
+            </p>
+          )}
+          {error && <Alert>{error}</Alert>}
+          <p className="flex justify-center">
+            <TextButton
+              chevron="right"
+              onClick={() => void handleCantUsePasskey()}
+              disabled={pending}
+            >
+              {PASSKEY_SCREEN.cantUsePasskey}
+            </TextButton>
+          </p>
           <Button
             fullWidth
-            onClick={() => void handleUsePasskey()}
-            aria-disabled={pending || waiting}
-          >
-            {waiting ? PASSKEY_SCREEN.waiting : PASSKEY_SCREEN.usePasskey}
-          </Button>
-          <p className="text-slate-80 text-xs leading-4">{PASSKEY_SCREEN.hint}</p>
-        </div>
-        {waiting && (
-          <p role="status" className="text-text-legal flex items-center gap-3 text-sm">
-            <ProgressRing size={20} />
-            {PASSKEY_SCREEN.waiting}
-          </p>
-        )}
-        {error && <Alert>{error}</Alert>}
-        <hr className="border-border-light" />
-        <div className="flex flex-col gap-2">
-          <p className="text-slate text-xs leading-4">{PASSKEY_SCREEN.otherMethods}</p>
-          <button
-            type="button"
+            variant="secondary"
             onClick={() => void handleUsePassword()}
-            className="border-border-light hover:bg-signin-bg focus-visible:ring-primary flex w-full cursor-pointer items-center justify-between rounded-lg border px-4 py-3 text-left focus-visible:outline-none focus-visible:ring-2"
+            aria-disabled={pending}
           >
-            <span className="flex flex-col">
-              <span className="text-slate text-sm font-medium">{PASSKEY_SCREEN.usePassword}</span>
-              <span className="text-slate-80 text-xs">{PASSKEY_SCREEN.usePasswordHint}</span>
-            </span>
-            <span aria-hidden="true" className="text-slate text-lg">
-              ›
-            </span>
-          </button>
-          {/* "I can't use my sign-in method" (3.11 / 3.12) is out of scope for now. */}
+            {PASSKEY_SCREEN.usePassword}
+          </Button>
+          <p className="text-slate text-sm leading-6">{PASSKEY_SCREEN.nextCode}</p>
         </div>
-        <p className="text-slate flex flex-wrap items-center gap-x-1.5 text-sm leading-6">
+        <Divider />
+        <p className="text-content-brand type-body-m flex flex-wrap items-center justify-center gap-x-2.5 font-medium">
           <span>{PASSKEY_SCREEN.notYou}</span>
-          <TextButton onClick={() => void handleDifferentEmail()}>
+          <TextButton
+            chevron="right"
+            onClick={() => void handleDifferentEmail()}
+            disabled={cancel.isPending}
+          >
             {PASSKEY_SCREEN.differentEmail}
           </TextButton>
         </p>

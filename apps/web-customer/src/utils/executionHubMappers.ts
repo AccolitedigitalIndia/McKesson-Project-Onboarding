@@ -1,4 +1,4 @@
-import type { ActivationStage, ActivationStageItem, CustomerProfile } from "@lasso/api-types";
+import type { ActivationStage, ActivationStageItem, CustomerProfile } from "@onboard/api-types";
 import type { ActionItemRowProps } from "../components/onboarding/execution-hub/ActionItemRow";
 import type { SummarySection } from "../components/onboarding/execution-hub/CompletionSummary";
 

@@ -655,7 +655,7 @@ class ActionAuditEntry(BaseModel):
 
 
 # ---------------------------------------------------------------------------
-# Customer sign-in (custom screens: email -> password -> emailed code)
+# Customer sign-in (custom screens: email -> password or passkey -> emailed code)
 # ---------------------------------------------------------------------------
 
 
@@ -667,7 +667,9 @@ class SigninStep(StrEnum):
     CODE = "code"  # 3.4
     NOT_FOUND = "not_found"  # 0.2 (explicit enumeration mode only)
     STAFF = "staff"  # 1.1: a McKesson address; go to redirect_to (staff sign-in)
-    PASSKEY = "passkey"  # 3.3: sign in with a passkey (has_passkey accounts)
+    # 3.3: choose the first factor, password or passkey (accounts with a passkey). The emailed
+    # code (CODE) follows either one.
+    PASSKEY = "passkey"
     NOT_ACTIVATED = "not_activated"  # 3.16
     LOCKED = "locked"  # 3.5
     FAILED = "failed"  # 3.14, with a support reference
@@ -675,10 +677,10 @@ class SigninStep(StrEnum):
     INVITATION_SENT = "invitation_sent"  # 3.16 / 2.4 / 2.5: a new invitation is on its way
     # Invitation and activation (2.x)
     ACTIVATION_SIGNIN = "activation_signin"  # 0.1 Log In for the invited email
-    CHOOSE_METHOD = "choose_method"  # 2.6 / 2.10
-    CREATE_PASSKEY = "create_passkey"  # 2.7 (passkey_options set)
-    CREATE_PASSWORD = "create_password"  # 2.8
-    ENROLL_MFA = "enroll_mfa"  # 2.9: the one emailed code, after the passkey or password
+    CREATE_PASSWORD = "create_password"  # 2.8, step 1 of 3
+    # 2.7, step 2 of 3 (passkey_options set; error=passkey_failed: 2.10, may skip)
+    CREATE_PASSKEY = "create_passkey"
+    ENROLL_MFA = "enroll_mfa"  # 2.9, step 3 of 3: the one emailed code
     ACCOUNT_READY = "account_ready"  # 2.11: activated and signed in
     INVITATION_EXPIRED = "invitation_expired"  # 2.5
     EXISTING_ACCOUNT = "existing_account"  # 2.2b
@@ -688,6 +690,9 @@ class SigninStep(StrEnum):
     SET_NEW_PASSWORD = "set_new_password"  # 3.8
     RESET_EXPIRED = "reset_expired"  # 3.9
     PASSWORD_UPDATED = "password_updated"  # 3.10
+    # 3.12: signed in with the password because the passkey was lost or unavailable (3.11);
+    # offers a new passkey on this device, which replaces the old ones, or "Not now".
+    REPLACE_PASSKEY = "replace_passkey"
 
 
 class SigninError(StrEnum):
@@ -751,20 +756,6 @@ class ActivationStartRequest(BaseModel):
 
     # From the invitation link; sent in the body, never logged.
     token: str = Field(min_length=8, max_length=512, repr=False)
-
-
-class ActivationMethodRequest(BaseModel):
-    model_config = _CAMEL
-
-    method: Literal["passkey", "password"]
-
-
-class ActivationBackRequest(BaseModel):
-    """Back to the method choice (2.6); passkey_unavailable shows 2.10."""
-
-    model_config = _CAMEL
-
-    passkey_unavailable: bool = False
 
 
 class NewPasswordRequest(BaseModel):
@@ -841,6 +832,9 @@ class SigninStepResponse(BaseModel):
     # and WebAuthn options for navigator.credentials.get/create (3.3, 2.7).
     has_passkey: bool | None = None
     passkey_options: dict[str, Any] | None = None
+    # 3.11: the customer said they can't use their passkey; the password screen says a new
+    # one can be set up after the code.
+    lost_passkey: bool | None = None
     # Activation: names for the screen copy ("your Customer Co. account").
     customer_name: str | None = None
     # Password policy rules that failed (2.8, 3.8).
@@ -886,7 +880,7 @@ class LegalSection(BaseModel):
 class LegalDocument(BaseModel):
     """GET /legal/{slug}: a legal document's text, from the configured content source.
 
-    Mirrors `LegalDocumentSchema` in @lasso/api-types. `last_updated` is the date as
+    Mirrors `LegalDocumentSchema` in @onboard/api-types. `last_updated` is the date as
     published ("May 12, 2023"), or null when the source has none. `embed_url` is set
     when the document is a page to embed (e.g. OneTrust's Do Not Sell request form)
     rather than text; `sections` is then usually empty.

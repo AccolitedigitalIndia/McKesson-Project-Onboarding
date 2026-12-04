@@ -1,5 +1,14 @@
 import { CODE_SCREEN } from "../../content/signinCopy";
-import { Alert, Button, CodeInput, Heading, Intro, StatusMessage, TextButton } from "@onboard/ui";
+import {
+  Alert,
+  Button,
+  CodeInput,
+  Heading,
+  Intro,
+  StatusMessage,
+  StepLabel,
+  TextButton,
+} from "@onboard/ui";
 
 export interface CodeError {
   title?: string;
@@ -7,6 +16,8 @@ export interface CodeError {
 }
 
 interface CodeFormProps {
+  // "Step 3 of 3" above the heading, in activation.
+  stepLabel?: string;
   title: string;
   intro: string;
   code: string;
@@ -25,6 +36,7 @@ interface CodeFormProps {
 // Layout from Figma 1:943, error state 1:982: the banner sits above the boxes
 // and the boxes turn red.
 export function CodeForm({
+  stepLabel,
   title,
   intro,
   code,
@@ -48,6 +60,7 @@ export function CodeForm({
       className="flex flex-col gap-6"
     >
       <div className="flex flex-col gap-2">
+        {stepLabel && <StepLabel>{stepLabel}</StepLabel>}
         <Heading>{title}</Heading>
         <Intro>{intro}</Intro>
       </div>

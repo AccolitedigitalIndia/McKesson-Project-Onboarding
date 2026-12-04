@@ -38,28 +38,28 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PATH="/app/.venv/bin:$PATH" \
     PYTHONPATH="/app/shared-py-src:/app/shared-logging-src"
 
-RUN groupadd --system --gid 1001 lasso \
- && useradd --system --uid 1001 --gid lasso --home-dir /app --shell /usr/sbin/nologin lasso
+RUN groupadd --system --gid 1001 onboard \
+ && useradd --system --uid 1001 --gid onboard --home-dir /app --shell /usr/sbin/nologin onboard
 
 WORKDIR /app
 
-COPY --from=builder --chown=lasso:lasso /app/.venv ./.venv
-COPY --chown=lasso:lasso apps/bff-customer/src ./src
-COPY --chown=lasso:lasso packages/python/schemas/src ./shared-py-src
-COPY --chown=lasso:lasso packages/python/auth-core/src ./shared-py-src
-COPY --chown=lasso:lasso packages/python/session-core/src ./shared-py-src
-COPY --chown=lasso:lasso packages/python/authz-core/src ./shared-py-src
-COPY --chown=lasso:lasso packages/python/session-login/src ./shared-py-src
-COPY --chown=lasso:lasso packages/python/db-migrations/src ./shared-py-src
-COPY --chown=lasso:lasso packages/python/logging/src ./shared-logging-src
+COPY --from=builder --chown=onboard:onboard /app/.venv ./.venv
+COPY --chown=onboard:onboard apps/bff-customer/src ./src
+COPY --chown=onboard:onboard packages/python/schemas/src ./shared-py-src
+COPY --chown=onboard:onboard packages/python/auth-core/src ./shared-py-src
+COPY --chown=onboard:onboard packages/python/session-core/src ./shared-py-src
+COPY --chown=onboard:onboard packages/python/authz-core/src ./shared-py-src
+COPY --chown=onboard:onboard packages/python/session-login/src ./shared-py-src
+COPY --chown=onboard:onboard packages/python/db-migrations/src ./shared-py-src
+COPY --chown=onboard:onboard packages/python/logging/src ./shared-logging-src
 
 # Seed/link scripts (`python scripts/seed_customers.py`, `scripts/link_user.py`), run by the
 # Kubernetes seed Job and `kind-local link-user`. The database schema is not created from this
 # image: migrations run as their own step from the db-migrate image
 # (packages/python/db-migrations/Dockerfile), so this service carries no migration code.
-COPY --chown=lasso:lasso apps/bff-customer/scripts/seed_customers.py apps/bff-customer/scripts/link_user.py ./scripts/
+COPY --chown=onboard:onboard apps/bff-customer/scripts/seed_customers.py apps/bff-customer/scripts/link_user.py ./scripts/
 
-USER lasso
+USER onboard
 
 EXPOSE 8000
 

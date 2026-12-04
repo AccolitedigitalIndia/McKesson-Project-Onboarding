@@ -23,7 +23,7 @@ from starlette.requests import Request
 
 _KID = "test-kid-1"
 _ISSUER = "https://issuer.test/"
-_AUDIENCE = "https://api.lasso.test"
+_AUDIENCE = "https://api.onboard.test"
 _JWKS_URL = "https://issuer.test/.well-known/jwks.json"
 
 

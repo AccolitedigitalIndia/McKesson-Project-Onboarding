@@ -1,4 +1,4 @@
-import type { SigninStepResponse } from "@lasso/api-types";
+import type { SigninStepResponse } from "@onboard/api-types";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { SKIP_ACCESS_DENIED } from "../../lib/accessDenied";
@@ -89,17 +89,19 @@ export function useGoToStep() {
         await routerNavigate({ replace, to: "/login/redirecting" });
         return true;
       case "passkey":
-        await routerNavigate({ replace, to: "/login/passkey" });
+        // The first-factor choice: password or passkey (accounts with a passkey).
+        await routerNavigate({ replace, to: "/login/method" });
         return true;
       case "not_activated":
         await routerNavigate({ replace, to: "/login/not-activated" });
         return true;
+      case "replace_passkey":
+        // 3.12: verified after a lost passkey; a new passkey or "Not now", then signed in.
+        await routerNavigate({ replace, to: "/login/new-passkey" });
+        return true;
       // Invitation and activation
       case "activation_signin":
         await routerNavigate({ replace, to: "/activate/login" });
-        return true;
-      case "choose_method":
-        await routerNavigate({ replace, to: "/activate/method" });
         return true;
       case "create_passkey":
         await routerNavigate({ replace, to: "/activate/passkey" });

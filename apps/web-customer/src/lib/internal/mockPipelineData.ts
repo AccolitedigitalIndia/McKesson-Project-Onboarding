@@ -1,4 +1,4 @@
-import type { Archetype } from "@lasso/api-types";
+import type { Archetype } from "@onboard/api-types";
 
 // Pipeline status is the internal/operational view ("is this customer moving,
 // paused, blocked, or done?") — distinct from OnboardingStatusEnum, which is

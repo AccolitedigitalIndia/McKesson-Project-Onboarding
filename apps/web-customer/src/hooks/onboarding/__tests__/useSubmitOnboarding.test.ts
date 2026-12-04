@@ -3,7 +3,7 @@ import { renderHook, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { createElement } from "react";
-import type { SubmitRequest, SubmitResponse } from "@lasso/api-types";
+import type { SubmitRequest, SubmitResponse } from "@onboard/api-types";
 import { useSubmitOnboarding } from "../useSubmitOnboarding";
 import { onboardingKeys } from "../queryKeys";
 import { ApiError, submitOnboarding } from "../../../services/onboardingApi";

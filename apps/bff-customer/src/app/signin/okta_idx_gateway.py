@@ -8,8 +8,8 @@ working independently.
 Prerequisites an Okta admin must enable first (see docs/okta-setup.md):
   * The customer org's app integration has the **Interaction Code** grant type.
   * The org's authorization server policy rule allows the Interaction Code grant.
-  * The app's authentication policy requires Password + Email (in that order,
-    see docs/okta-setup.md "Authentication policy").
+  * The app's authentication policy requires Password or Passkey, then Email
+    (see docs/okta-setup.md "Authentication policy").
 
 Suggested call sequence (Okta IDX API; there is no official Python SDK, so
 call it over HTTPS with httpx from this class):
@@ -53,25 +53,31 @@ Phase 3 (activation, passkeys, recovery), same IDX conversation style:
     (challenge, userVerification, extensions) and the allowed credential ids:
     return them as PasskeyOptions. Post the browser's assertion
     (clientData, authenticatorData, signatureData) to challenge/answer.
+    The passkey is the first factor only: Okta must then ask for the Email
+    authenticator (select it, let Okta send the code) and verify_code finishes,
+    exactly as after the password.
 
   start_activation(token)
     POST {org}/idp/idx/introspect with the activation token from the invitation
     link (or /v1/interact with activation_token). Expired or used tokens come
     back as an error -> EXPIRED/INVALID. Nothing is enrolled yet.
 
-  passkey_registration_options / register_passkey
-    "select-authenticator-enroll" with key "webauthn"; Okta returns
-    activationData (the PublicKeyCredentialCreationOptions). Post the
-    attestation (clientData, attestation) to challenge/answer.
-    The app asks for the emailed code (2.9) after the passkey or password,
-    and expects nothing saved before it checks out. Okta's IDX enrolls each
+  passkey_registration_options / register_passkey / skip_passkey
+    After the password (step 1 of 3): "select-authenticator-enroll" with key
+    "webauthn"; Okta returns activationData (the
+    PublicKeyCredentialCreationOptions). Post the attestation (clientData,
+    attestation) to challenge/answer. skip_passkey (the device cannot create
+    one) selects the Email authenticator instead, which needs the passkey to be
+    optional in the enrollment policy.
+    The app asks for the emailed code (2.9, step 3 of 3) after the password and
+    passkey, and expects nothing saved before it checks out. Okta's IDX enrolls each
     authenticator as it is answered, so the flow there must enroll the Email
-    authenticator (and verify its code) before the passkey or password is
+    authenticator (and verify its code) before the password and passkey are
     committed, or keep the user pending until it is. See OKTA-CR-003.
 
   set_initial_password / verify_mfa_enrollment
-    Enroll the Password authenticator (credentials.passcode), then the Email
-    authenticator as the second step; a successful finish returns an
+    Enroll the Password authenticator (credentials.passcode), then the passkey
+    (above), then the Email authenticator last; a successful finish returns an
     interaction code -> token exchange, as in verify_code.
 
   resend_invitation
@@ -137,6 +143,12 @@ class OktaIdxGateway:
     ) -> OtpResult:
         raise OktaIdxNotImplementedError("verify_passkey_signin")
 
+    async def passkey_replacement_options(self, state: dict[str, Any]) -> PasskeyOptions:
+        raise OktaIdxNotImplementedError("passkey_replacement_options")
+
+    async def replace_passkey(self, state: dict[str, Any], credential: dict[str, Any]) -> OtpResult:
+        raise OktaIdxNotImplementedError("replace_passkey")
+
     async def resend_invitation(self, state: dict[str, Any]) -> None:
         raise OktaIdxNotImplementedError("resend_invitation")
 
@@ -162,6 +174,9 @@ class OktaIdxGateway:
 
     async def set_initial_password(self, state: dict[str, Any], password: str) -> PasswordSetResult:
         raise OktaIdxNotImplementedError("set_initial_password")
+
+    async def skip_passkey(self, state: dict[str, Any]) -> dict[str, Any]:
+        raise OktaIdxNotImplementedError("skip_passkey")
 
     async def verify_mfa_enrollment(self, state: dict[str, Any], code: str) -> OtpResult:
         raise OktaIdxNotImplementedError("verify_mfa_enrollment")

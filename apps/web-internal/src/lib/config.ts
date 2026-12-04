@@ -1,4 +1,4 @@
-import { getEnv } from "@lasso/api-types";
+import { getEnv } from "@onboard/api-types";
 import { SIGN_IN_URL } from "./signInUrl";
 
 function urlCheckContext() {
