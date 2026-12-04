@@ -85,6 +85,21 @@ async def test_start_returns_options_and_drops_unfinished_enrolments() -> None:
     assert client.calls.index(("delete", "stale")) < client.calls.index(("start", "00u1"))
 
 
+async def test_start_adds_the_configured_relying_party_id() -> None:
+    client = FakeClient()
+    told: list[str] = []
+
+    async def notify(email: str) -> None:
+        told.append(email)
+
+    replacer = PasskeyReplacer(client, notify, rp_id="mck.dev-bounteous.com")  # type: ignore[arg-type]
+
+    _, options = await replacer.start("00u1")
+
+    assert options["rp"] == {"id": "mck.dev-bounteous.com"}
+    assert options["challenge"] == "c"  # the rest is Okta's, untouched
+
+
 async def test_start_failure_is_a_gateway_error() -> None:
     client = FakeClient()
     client.fail["start"] = OktaError("boom", status_code=500)

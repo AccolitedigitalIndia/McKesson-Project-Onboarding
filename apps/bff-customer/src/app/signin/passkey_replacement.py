@@ -55,6 +55,10 @@ class OktaAdminSettings:
     private_key: str = field(repr=False)
     key_id: str | None = None
     scopes: tuple[str, ...] = ("okta.users.manage",)
+    # The relying-party ID set on Okta's FIDO2 authenticator (for example mck.dev-bounteous.com).
+    # Okta's creation options carry only an RP name, so the browser would use the page's own host,
+    # which differs when the app runs on a subdomain. Set, it is added to the options.
+    rp_id: str | None = None
 
 
 def load_admin_settings() -> OktaAdminSettings | None:
@@ -73,6 +77,7 @@ def load_admin_settings() -> OktaAdminSettings | None:
         private_key=private_key,
         key_id=os.getenv("OKTA_ADMIN_KEY_ID", "").strip() or None,
         scopes=scopes or ("okta.users.manage",),
+        rp_id=os.getenv("WEBAUTHN_RP_ID", "").strip().lower() or None,
     )
 
 
@@ -113,9 +118,16 @@ def _b64(value: str) -> str:
 
 
 class PasskeyReplacer:
-    def __init__(self, client: OktaUsersApiClient, notify_owner: NotifyOwner) -> None:
+    def __init__(
+        self,
+        client: OktaUsersApiClient,
+        notify_owner: NotifyOwner,
+        *,
+        rp_id: str | None = None,
+    ) -> None:
         self._client = client
         self._notify_owner = notify_owner
+        self._rp_id = rp_id
 
     async def start(self, okta_user_id: str) -> tuple[str, dict[str, Any]]:
         """A pending passkey and its creation options. Earlier unfinished ones are dropped."""
@@ -139,7 +151,10 @@ class PasskeyReplacer:
             idp_user_id=okta_user_id,
             duration_ms=round((time.perf_counter() - started) * 1000),
         )
-        return enrolment.factor_id, enrolment.creation_options
+        options = enrolment.creation_options
+        if self._rp_id:
+            options = {**options, "rp": {**(options.get("rp") or {}), "id": self._rp_id}}
+        return enrolment.factor_id, options
 
     async def replace(
         self,

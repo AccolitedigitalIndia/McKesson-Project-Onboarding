@@ -37,7 +37,9 @@ def _gateway_from_env(cfg: SigninConfig) -> IdentityGateway | None:
                 reason="OKTA_ADMIN_* not set; a lost passkey signs in without the 3.12 offer",
             )
             return OktaIdxGateway()
-        return OktaIdxGateway(PasskeyReplacer(build_okta_client(admin), notify_owner_by_email))
+        return OktaIdxGateway(
+            PasskeyReplacer(build_okta_client(admin), notify_owner_by_email, rp_id=admin.rp_id)
+        )
     # The Okta IDX gateway is a placeholder (okta_idx_gateway.py). Until it is
     # built, /auth/signin/* answers 503 instead of running a gateway that can
     # only fail. Return OktaIdxGateway() here once it is implemented.
