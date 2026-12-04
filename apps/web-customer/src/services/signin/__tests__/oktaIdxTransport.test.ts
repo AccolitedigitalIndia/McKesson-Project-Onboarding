@@ -1166,6 +1166,14 @@ describe("oktaIdxTransport activation", () => {
     await expect(idxActivationSkipPasskey()).resolves.toEqual({ step: "failed" });
     expect(client.idx.proceed).toHaveBeenCalledTimes(1);
 
+    // Okta already moved on to the email code (a second tab, a late response): the email is not
+    // on offer and there is no skip, but the activation is not failed. It shows where it is.
+    await idxCancel();
+    client.idx.proceed.mockReset();
+    client.idx.proceed.mockResolvedValueOnce(enrollEmailTx());
+    await expect(idxActivationSkipPasskey()).resolves.toMatchObject({ step: "enroll_mfa" });
+    expect(client.idx.proceed).toHaveBeenCalledTimes(1);
+
     // Before the password: nothing skipped, the password step shows.
     client.idx.proceed.mockReset();
     client.idx.proceed.mockResolvedValueOnce(enrollPasswordTx());

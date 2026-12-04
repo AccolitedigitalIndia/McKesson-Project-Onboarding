@@ -15,8 +15,8 @@ from typing import Any
 import httpx
 import pytest
 from app.limiter import limiter
-from app.signin.gateway import GatewayError, PasskeyOptions, PasswordResult
-from tests.support.scripted_gateway import ScriptedGateway
+from app.signin.config import EnumerationMode, SigninConfig
+from app.signin.gateway import GatewayError, PasskeyOptions, PasswordResult, PasswordSetResult
 from fastapi.testclient import TestClient
 
 from tests.integration.test_signin_flow import (
@@ -30,6 +30,7 @@ from tests.integration.test_signin_flow import (
     identify,
     password,
 )
+from tests.support.scripted_gateway import ScriptedGateway
 
 PENDING = "pending.invite@example.com"
 NEW_PASSWORD = "Brand-new-Pass9"
@@ -538,6 +539,10 @@ class _DelayedMock(ScriptedGateway):
         self.signin_options_delay = 0.0
         self.signin_options_fail = False
         self.skip_delays = list(skip_delays)
+        # Activation: the password-set and invitation-revoke calls, slow, and how often each ran.
+        self.set_password_delay = 0.0
+        self.set_password_calls = 0
+        self.revoke_delay = 0.0
 
     async def passkey_registration_options(self, state: dict[str, Any]) -> PasskeyOptions:
         await asyncio.sleep(self.options_delay)
@@ -552,6 +557,15 @@ class _DelayedMock(ScriptedGateway):
     async def verify_password(self, state: dict[str, Any], password: str) -> PasswordResult:
         await asyncio.sleep(self.password_delay)
         return await super().verify_password(state, password)
+
+    async def set_initial_password(self, state: dict[str, Any], password: str) -> PasswordSetResult:
+        self.set_password_calls += 1
+        await asyncio.sleep(self.set_password_delay)
+        return await super().set_initial_password(state, password)
+
+    async def revoke_invitation(self, state: dict[str, Any]) -> None:
+        await asyncio.sleep(self.revoke_delay)
+        await super().revoke_invitation(state)
 
     async def passkey_signin_options(self, state: dict[str, Any]) -> PasskeyOptions:
         await asyncio.sleep(self.signin_options_delay)
@@ -618,15 +632,16 @@ def test_a_late_failing_options_call_keeps_the_progressed_attempt() -> None:
 def test_a_late_second_skip_cannot_reset_the_code_attempts() -> None:
     client, _ = _make_client(gateway=_DelayedMock(skip_delays=(0.05, 0.3)))
     activate_to_passkey(client)
-    # Two skips both in flight: the first reaches the code and a wrong code is
-    # tried before the second skip's provider call answers.
+    # Two skips both in flight: the duplicate is refused while the first waits on the provider
+    # (it answers with the step it found), the first reaches the code and a wrong code is
+    # tried. The duplicate never reaches the provider, so it cannot reset the attempts.
     first, second, wrong = _at_once(
         client,
         (0, "/auth/activation/passkey/skip", None),
         (0.01, "/auth/activation/passkey/skip", None),
         (0.1, "/auth/activation/mfa", {"code": "000000"}),
     )
-    assert (first["step"], second["step"]) == ("enroll_mfa", "enroll_mfa")
+    assert (first["step"], second["step"]) == ("enroll_mfa", "create_passkey")
     assert wrong["attempt"] == 1
     # The attempt still counts: the next wrong code is the second, not the first.
     assert post(client, "/auth/activation/mfa", {"code": "000001"})["attempt"] == 2
@@ -785,3 +800,54 @@ def test_passkey_payloads_are_bounded(client: TestClient, bad: dict) -> None:
     identify(client)
     resp = client.post("/auth/signin/passkey", json={"credential": bad}, headers=ORIGIN)
     assert resp.status_code == 422
+
+
+def test_a_double_submitted_activation_password_reaches_the_provider_once() -> None:
+    gateway = _DelayedMock()
+    client, _ = _make_client(gateway=gateway)
+    activate_to_password(client)
+    gateway.set_password_delay = 0.2
+    first, second = _at_once(
+        client,
+        (0, "/auth/activation/password", {"password": NEW_PASSWORD}),
+        (0.05, "/auth/activation/password", {"password": NEW_PASSWORD}),
+    )
+    # The duplicate is refused with the step it found; it never replays the consumed state.
+    assert (first["step"], second["step"]) == ("create_passkey", "create_password")
+    assert gateway.set_password_calls == 1
+    # The attempt survived: the passkey step goes on.
+    assert post(client, "/auth/activation/passkey/skip")["step"] == "enroll_mfa"
+
+
+def test_a_code_in_flight_cannot_sign_in_after_the_activation_lock() -> None:
+    gateway = _DelayedMock()
+    client, _ = _make_client(gateway=gateway)
+    activate_to_passkey(client)
+    assert post(client, "/auth/activation/passkey/skip")["step"] == "enroll_mfa"
+    for wrong in ("000001", "000002"):
+        assert post(client, "/auth/activation/mfa", {"code": wrong})["step"] == "enroll_mfa"
+    gateway.revoke_delay = 0.3
+    # The third wrong code locks and waits on the revoke; the correct code arrives meanwhile.
+    locked, right = _at_once(
+        client,
+        (0, "/auth/activation/mfa", {"code": "000003"}),
+        (0.1, "/auth/activation/mfa", {"code": CODE}),
+    )
+    assert locked["step"] == "verification_locked"
+    assert right["step"] != "account_ready"
+    assert "redirectTo" not in right
+    assert post(client, "/auth/activation/mfa", {"code": CODE})["step"] == "verification_locked"
+
+
+def test_generic_mode_gives_every_caller_the_same_passkey_options_shape() -> None:
+    shapes = []
+    for email in ("nobody@example.com", "demo@example.com", PENDING):
+        gateway = _DelayedMock()
+        client, _ = _make_client(SigninConfig(enumeration_mode=EnumerationMode.GENERIC), gateway)
+        if email == PENDING:
+            _activate_with_passkey(client)
+        assert identify(client, email)["step"] == "passkey"
+        options = post(client, "/auth/signin/passkey/options")["passkeyOptions"]
+        shapes.append(options["allowCredentials"])
+    # An account's real credential ids never show: nothing tells the three callers apart.
+    assert shapes == [[], [], []]

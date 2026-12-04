@@ -61,6 +61,10 @@ class SigninTransaction:
     ttl_seconds: int | None = None
     # Sign-in: the first factor that passed ("password" or "passkey"), for the audit trail.
     method: str = ""
+    # Handlers of this attempt that are waiting on the provider. A duplicate of one of them (a
+    # double click, a second tab) is refused meanwhile: it would reuse a state handle the first
+    # already consumed. Different handlers may overlap; the step checks settle those.
+    in_flight: set[str] = field(default_factory=set, repr=False)
 
 
 def _hash(value: str) -> str:

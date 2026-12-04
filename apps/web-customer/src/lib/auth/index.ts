@@ -1,8 +1,3 @@
-<<<<<<< HEAD
-import { WEB_ENV } from "@onboard/api-types";
-import { mockAuthProvider } from "./mock";
-=======
->>>>>>> adf727bbaafb830eac6f29fc9c27d7d2c124eb6b
 import { bffAuthProvider } from "./bff";
 import type { AuthProvider } from "./provider";
 
