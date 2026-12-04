@@ -58,8 +58,9 @@ $ip = (Invoke-RestMethod https://api.ipify.org)
 az keyvault network-rule add -n $kv --ip-address "$ip/32" -o none
 ```
 
-Copy the three values the customer app already uses out of its hand-made Secret, without printing them
-(a temporary file, deleted at once):
+Copy the values the customer app already uses out of its hand-made Secret, without printing them
+(a temporary file, deleted at once). Skip `OKTA_EVENT_HOOK_SECRET` if that Secret does not have it, and type
+the Okta event hook's "Authentication secret" in instead, as for the Okta secrets below:
 
 ```powershell
 function Copy-ToVault($key, $name) {
@@ -68,18 +69,42 @@ function Copy-ToVault($key, $name) {
   [IO.File]::WriteAllText($f, [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($b64)))
   az keyvault secret set --vault-name $kv -n $name --file $f -o none; Remove-Item $f
 }
-Copy-ToVault DATABASE_URL          dev-database-url
-Copy-ToVault JWT_SECRET            dev-jwt-secret
-Copy-ToVault SIGNIN_AUDIT_HMAC_KEY dev-signin-audit-hmac-key
+Copy-ToVault DATABASE_URL           dev-database-url
+Copy-ToVault SIGNIN_AUDIT_HMAC_KEY  dev-signin-audit-hmac-key
+Copy-ToVault OKTA_EVENT_HOOK_SECRET dev-okta-event-hook-secret
 ```
 
-New random values for the two service-to-service keys:
+New random values for the service-to-service keys. user-service gives each caller its own key: bff-customer
+sends `dev-user-service-token`, invitation-service sends `dev-invitation-user-service-token`, and
+user-service reads both from the JSON in `dev-user-service-tokens`. All three are written together; JSON goes
+through a file because `az` on Windows mangles quotes in `--value`.
 
 ```powershell
 function New-Key { [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(32)) }
-az keyvault secret set --vault-name $kv -n dev-user-service-token --value (New-Key) -o none
+$bffKey = New-Key; $invKey = New-Key
+az keyvault secret set --vault-name $kv -n dev-user-service-token --value $bffKey -o none
+az keyvault secret set --vault-name $kv -n dev-invitation-user-service-token --value $invKey -o none
+$f = New-TemporaryFile
+[IO.File]::WriteAllText($f, (@{ 'bff-customer' = $bffKey; 'invitation-service' = $invKey } | ConvertTo-Json -Compress))
+az keyvault secret set --vault-name $kv -n dev-user-service-tokens --file $f -o none; Remove-Item $f
+Remove-Variable bffKey, invKey
 az keyvault secret set --vault-name $kv -n dev-invitation-api-key --value (New-Key) -o none
 ```
+
+The session secrets (sessions are kept in the database): a Fernet key for the stored Okta refresh token, and
+an EC P-256 key that signs service tokens, with its key id. The PEM is several lines, so it goes through a
+file too:
+
+```powershell
+$fk = [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(32)).Replace('+', '-').Replace('/', '_')
+az keyvault secret set --vault-name $kv -n dev-session-refresh-token-keys "--value=$fk" -o none; Remove-Variable fk
+$f = New-TemporaryFile
+& "C:\Program Files\Git\usr\bin\openssl.exe" genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out $f
+az keyvault secret set --vault-name $kv -n dev-service-token-private-key-pem --file $f -o none; Remove-Item $f
+az keyvault secret set --vault-name $kv -n dev-service-token-kid --value "dev-$(Get-Date -Format yyyyMMdd)" -o none
+```
+
+`dev-jwt-secret` is no longer read by anything; leave it in the vault or delete it.
 
 The Okta secrets: from the Okta org in `OKTA_ISSUER`. Type them in, never paste them into a chat or a file
 in the repo:
