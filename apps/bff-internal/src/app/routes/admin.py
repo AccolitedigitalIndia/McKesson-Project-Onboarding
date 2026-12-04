@@ -8,8 +8,9 @@ uid is sent to the service for ``created_by`` / ``updated_by`` (a client-sent ``
 never forwarded).
 
 ``USER_SERVICE_URL`` is the service's base URL, for example ``http://user-service:8000``.
-``USER_SERVICE_TOKEN`` is the shared secret the service requires (sent as ``X-Service-Token``); the
-same value must be set on both sides.
+``USER_SERVICE_TOKEN`` is this service's own key (sent as ``X-Service-Token``); it must equal the
+"bff-internal" entry of the user-service's ``USER_SERVICE_TOKENS``, and opens only the role and
+access routes.
 """
 
 from __future__ import annotations

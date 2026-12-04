@@ -3,11 +3,12 @@ from __future__ import annotations
 import uuid
 from typing import Annotated
 
-from authz_core import trusted_service
+from authz_core import trusted_service_for
 from fastapi import APIRouter, Depends, Query, Response
 from mckesson_db.constants import UserStatus, UserType
 from sqlalchemy.exc import IntegrityError
 
+from app.callers import BFF_CUSTOMER, BFF_INTERNAL, INVITATION_SERVICE
 from app.deps import get_actor_uid, get_repository
 from app.errors import ApiError, map_integrity_error
 from app.repository import LastTenantError, UserRepository
@@ -32,7 +33,7 @@ def not_found() -> ApiError:
 
 
 @router.post("", status_code=201, response_model=UserOut)
-@trusted_service
+@trusted_service_for(INVITATION_SERVICE)
 async def create_user(body: UserCreate, repo: Repo, actor: Actor, response: Response) -> object:
     try:
         user = await repo.create(body, actor)
@@ -43,7 +44,7 @@ async def create_user(body: UserCreate, repo: Repo, actor: Actor, response: Resp
 
 
 @router.post("/invitation-bounces", response_model=UserOut)
-@trusted_service
+@trusted_service_for(BFF_CUSTOMER)
 async def record_invitation_bounce(
     body: InvitationBounceCreate, repo: Repo, actor: Actor
 ) -> object:
@@ -60,7 +61,7 @@ async def record_invitation_bounce(
 
 
 @router.get("/{uid}", response_model=UserOut)
-@trusted_service
+@trusted_service_for(BFF_INTERNAL)
 async def get_user(uid: uuid.UUID, repo: Repo) -> object:
     user = await repo.get(uid)
     if user is None:
@@ -69,7 +70,7 @@ async def get_user(uid: uuid.UUID, repo: Repo) -> object:
 
 
 @router.get("", response_model=UserPage)
-@trusted_service
+@trusted_service_for(INVITATION_SERVICE)
 async def list_users(
     repo: Repo,
     tenant_uid: uuid.UUID | None = None,
@@ -91,7 +92,7 @@ async def list_users(
 
 
 @router.patch("/{uid}", response_model=UserOut)
-@trusted_service
+@trusted_service_for(BFF_INTERNAL)
 async def update_user(uid: uuid.UUID, body: UserUpdate, repo: Repo, actor: Actor) -> object:
     changes = body.model_dump(exclude_unset=True)
     try:
@@ -104,7 +105,7 @@ async def update_user(uid: uuid.UUID, body: UserUpdate, repo: Repo, actor: Actor
 
 
 @router.patch("/{uid}/okta", response_model=UserOut)
-@trusted_service
+@trusted_service_for(INVITATION_SERVICE)
 async def update_okta_details(
     uid: uuid.UUID, body: OktaDetailsUpdate, repo: Repo, actor: Actor
 ) -> object:
@@ -120,7 +121,7 @@ async def update_okta_details(
 
 
 @router.delete("/{uid}/invitation-bounce", status_code=204)
-@trusted_service
+@trusted_service_for(INVITATION_SERVICE)
 async def clear_invitation_bounce(uid: uuid.UUID, repo: Repo, actor: Actor) -> Response:
     """Forget the recorded bounce (the invitation-service sent a new invitation email)."""
     if await repo.clear_invitation_bounce(uid, actor) is None:
@@ -129,7 +130,7 @@ async def clear_invitation_bounce(uid: uuid.UUID, repo: Repo, actor: Actor) -> R
 
 
 @router.delete("/{uid}", status_code=204)
-@trusted_service
+@trusted_service_for(BFF_INTERNAL)
 async def disable_user(uid: uuid.UUID, repo: Repo, actor: Actor) -> Response:
     """Soft delete: the row stays (status 'disabled') and can be enabled again."""
     if await repo.set_status(uid, UserStatus.DISABLED, actor) is None:
@@ -138,7 +139,7 @@ async def disable_user(uid: uuid.UUID, repo: Repo, actor: Actor) -> Response:
 
 
 @router.post("/{uid}/enable", response_model=UserOut)
-@trusted_service
+@trusted_service_for(BFF_INTERNAL)
 async def enable_user(uid: uuid.UUID, repo: Repo, actor: Actor) -> object:
     user = await repo.set_status(uid, UserStatus.ACTIVE, actor)
     if user is None:
@@ -147,7 +148,7 @@ async def enable_user(uid: uuid.UUID, repo: Repo, actor: Actor) -> object:
 
 
 @router.post("/{uid}/tenants", response_model=UserOut)
-@trusted_service
+@trusted_service_for(BFF_INTERNAL)
 async def add_tenant(uid: uuid.UUID, body: TenantLinkCreate, repo: Repo, actor: Actor) -> object:
     """Make the user a member of one more tenant (409 `already_member` if they already are)."""
     try:
@@ -160,7 +161,7 @@ async def add_tenant(uid: uuid.UUID, body: TenantLinkCreate, repo: Repo, actor: 
 
 
 @router.delete("/{uid}/tenants/{tenant_uid}", status_code=204)
-@trusted_service
+@trusted_service_for(BFF_INTERNAL)
 async def remove_tenant(uid: uuid.UUID, tenant_uid: uuid.UUID, repo: Repo) -> Response:
     """Remove a membership. A user always keeps at least one tenant (409 `last_tenant`)."""
     try:

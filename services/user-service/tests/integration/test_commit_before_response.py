@@ -7,7 +7,7 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.main import create_app
-from tests.helpers import SERVICE_HEADERS, make_settings
+from tests.helpers import AsTheRouteCaller, make_settings
 from tests.integration.test_create_get import internal
 
 
@@ -21,7 +21,7 @@ async def test_failed_commit_is_a_500_and_stores_nothing(
     async with app.router.lifespan_context(app):
         transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
         async with httpx.AsyncClient(
-            transport=transport, base_url="http://test", headers=SERVICE_HEADERS
+            transport=transport, base_url="http://test", auth=AsTheRouteCaller(app)
         ) as c:
             monkeypatch.setattr(AsyncSession, "commit", broken_commit)
             response = await c.post("/users", json=internal("lost@mckesson.com"))

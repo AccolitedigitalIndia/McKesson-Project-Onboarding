@@ -47,11 +47,11 @@ LOOKUP_TIMEOUT_SECONDS = 3.0
 _FALLBACK_COOKIE_NAME = "bff_customer_session"
 
 
-async def user_uids_by_email(email: str, user_type: str) -> list[uuid.UUID]:
+async def user_uids_by_email(email: str, user_type: str, idp_user_id: str = "") -> list[uuid.UUID]:
     """The active ``onboard.user`` rows of this type with this email (at most two are read), on
     this app's engine. Reads only; a database error (or no database configured) propagates and is
     answered 503. The rules are shared with the staff BFF (``session_login.identity_rows``)."""
-    return await identity_rows.user_uids_by_email(get_sessionmaker(), email, user_type)
+    return await identity_rows.user_uids_by_email(get_sessionmaker(), email, user_type, idp_user_id)
 
 
 class AppPermissionSource(_AppPermissionSource):
@@ -139,9 +139,9 @@ class CustomerCallerResolver:
         (the shared rules: ``session_login.identity_rows.caller_with_user_row``)."""
         path, method = route_of(request)
 
-        async def lookup(email: str, user_type: str) -> list[uuid.UUID]:
+        async def lookup(email: str, user_type: str, idp_user_id: str) -> list[uuid.UUID]:
             # Looked up on the module at call time: this is the app's one lookup seam.
-            return await user_uids_by_email(email, user_type)
+            return await user_uids_by_email(email, user_type, idp_user_id)
 
         return await identity_rows.caller_with_user_row(
             caller,

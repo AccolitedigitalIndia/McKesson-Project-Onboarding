@@ -24,7 +24,7 @@ def _app(**overrides: object):  # type: ignore[no-untyped-def]
     return create_app(
         Settings(
             database_url="postgresql://u:p@localhost:1/none",
-            service_token=TOKEN,
+            service_tokens={"bff-internal": TOKEN},
             **overrides,  # type: ignore[arg-type]
         )
     )
@@ -214,7 +214,7 @@ def test_trusted_route_with_no_service_token_configured_is_refused(
 ) -> None:
     """A service whose token is unset must refuse every trusted call, never open it."""
     app = _app()
-    app.state.service_token = unset  # what a hand-built, unprotected configuration would leave
+    app.state.service_tokens = unset  # what a hand-built, unprotected configuration would leave
     client = TestClient(app, raise_server_exceptions=False)
     with caplog.at_level("WARNING", logger="user_service"), capture_logs() as logs:
         response = client.request(
@@ -234,7 +234,7 @@ def test_trusted_route_with_no_service_token_configured_is_refused(
 
 def test_health_and_ready_stay_open_with_no_service_token_configured() -> None:
     app = _app()
-    app.state.service_token = None
+    app.state.service_tokens = None
     with TestClient(app) as client:
         assert client.get("/health").status_code == 200
         assert client.get("/ready").status_code in (200, 503)

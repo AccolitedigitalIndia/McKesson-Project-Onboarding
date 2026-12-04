@@ -63,9 +63,9 @@ class StaffRow:
     display_name: str
 
 
-async def user_uids_by_email(email: str, user_type: str) -> list[uuid.UUID]:
+async def user_uids_by_email(email: str, user_type: str, idp_user_id: str = "") -> list[uuid.UUID]:
     """The active rows of this type with this email, on this app's engine (reads only)."""
-    return await identity_rows.user_uids_by_email(get_sessionmaker(), email, user_type)
+    return await identity_rows.user_uids_by_email(get_sessionmaker(), email, user_type, idp_user_id)
 
 
 async def staff_row_for(user_uid: uuid.UUID) -> tuple[str, str, str, str] | None:
@@ -125,8 +125,8 @@ class StaffCallerResolver:
             # The in-memory login (local only): match by the email, never create.
             path, method = route_of(request)
 
-            async def lookup(email: str, user_type: str) -> list[uuid.UUID]:
-                return await user_uids_by_email(email, user_type)
+            async def lookup(email: str, user_type: str, idp_user_id: str) -> list[uuid.UUID]:
+                return await user_uids_by_email(email, user_type, idp_user_id)
 
             caller = await identity_rows.caller_with_user_row(
                 caller,

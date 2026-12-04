@@ -27,6 +27,8 @@ export function useSigninState() {
   return useQuery({
     queryKey: SIGNIN_STATE_KEY,
     queryFn: fetchSigninState,
+    // Read before anyone is signed in: a refusal is the sign-in screen's to handle, not /access-denied.
+    meta: SKIP_ACCESS_DENIED,
     staleTime: 0,
     retry: 1,
     // Switching to the mail app for the code must not refetch and risk a bounce.

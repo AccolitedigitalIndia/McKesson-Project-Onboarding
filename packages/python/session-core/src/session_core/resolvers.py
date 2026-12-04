@@ -30,6 +30,7 @@ import time
 import uuid
 from collections.abc import AsyncIterator, Callable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Protocol
 
@@ -50,7 +51,9 @@ log = get_logger(__name__)
 DEFAULT_LOOKUP_TIMEOUT_SECONDS = 3.0
 
 # Refuses by raising, and must be a plain function: an ``async def`` is refused (its un-awaited
-# coroutine would never raise, so it would read as an allow).
+# coroutine would never raise, so it would read as an allow). It may return the name of the service
+# whose credential was presented (a non-empty string): the caller then carries it, so a route can
+# name the services that may call it. Any other return value means "a trusted service, unnamed".
 TrustedCheck = Callable[[Request], object]
 
 
@@ -260,6 +263,8 @@ class ServiceTokenResolver:
                 method=method,
             )
             raise
+        if isinstance(returned, str) and returned:
+            return replace(TRUSTED_CALLER, service_name=returned)
         return TRUSTED_CALLER
 
     def _problem(self, view: SessionView | None, token_user: uuid.UUID) -> str | None:

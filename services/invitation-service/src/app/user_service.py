@@ -86,7 +86,8 @@ class UserServiceClient:
         transport: httpx.AsyncBaseTransport | None = None,
         service_token: str | None = None,
     ) -> UserServiceClient:
-        # The user-service answers only callers holding the shared secret (X-Service-Token).
+        # The user-service answers only callers holding a service key (X-Service-Token); this
+        # service's own key opens only the routes it calls.
         headers = {"x-service-token": service_token} if service_token else {}
         return cls(
             httpx.AsyncClient(

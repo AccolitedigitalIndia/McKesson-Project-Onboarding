@@ -83,7 +83,7 @@ def _bearer() -> dict[str, str]:
 def _serving(monkeypatch: pytest.MonkeyPatch, codes: frozenset[str]) -> None:
     """Stand in for the two database reads (a user row, and the codes it holds), nothing else."""
 
-    async def lookup(_email: str, _user_type: str) -> list[uuid.UUID]:
+    async def lookup(_email: str, _user_type: str, _idp: str = "") -> list[uuid.UUID]:
         return [uuid.uuid5(uuid.NAMESPACE_DNS, "route-permissions")]
 
     async def held(self: object, caller: object) -> frozenset[str] | None:

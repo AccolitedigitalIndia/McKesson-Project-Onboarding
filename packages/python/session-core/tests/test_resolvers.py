@@ -408,3 +408,21 @@ async def test_token_never_logged(rig: Rig) -> None:
         "store_unavailable",
     ]
     assert all("token_user_id" in e and "session_id" in e for e in denied[:2])
+
+
+async def test_a_trusted_check_that_returns_a_name_names_the_caller() -> None:
+    """The check may say which service the credential belongs to: the caller carries that name."""
+    rig = Rig()
+
+    def named(request: Request) -> str:
+        return "invitation-service"
+
+    rig.resolver._trusted_check = named
+    caller = await rig.resolve(trusted_only=True)
+    assert caller.trusted_service and caller.service_name == "invitation-service"
+    assert caller.user_uid is None
+
+
+async def test_a_trusted_check_that_returns_nothing_leaves_the_caller_unnamed() -> None:
+    caller = await Rig().resolve(trusted_only=True, **{"x-service-secret": SERVICE_SECRET})
+    assert caller.trusted_service and caller.service_name is None

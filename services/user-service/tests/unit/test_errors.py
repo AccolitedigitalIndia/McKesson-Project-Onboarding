@@ -79,7 +79,10 @@ def test_an_unhandled_error_keeps_the_services_500_body_and_carries_a_request_id
     from app.main import create_app
 
     app = create_app(
-        Settings(database_url="postgresql://u:p@localhost:1/none", service_token="t" * 24)
+        Settings(
+            database_url="postgresql://u:p@localhost:1/none",
+            service_tokens={"bff-internal": "t" * 24},
+        )
     )
 
     @app.get("/boom")

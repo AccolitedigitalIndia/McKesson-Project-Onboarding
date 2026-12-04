@@ -4,7 +4,9 @@
 * ``@authenticated``: any signed-in caller, whatever their role.
 * ``@requires("a", "b")``: the user needs ALL of these permission codes.
 * ``@requires_any("a", "b")``: the user needs AT LEAST ONE of them.
-* ``@trusted_service``: a trusted internal service acting for no user.
+* ``@trusted_service``: a trusted internal service acting for no user (any such service).
+* ``@trusted_service_for("a", "b")``: a trusted internal service acting for no user, and only the
+  ones named (the service's own name for the credential it presented).
 
 Each decorator sets one attribute on the function and returns it unchanged, so its order against
 ``@router.get(...)`` does not matter. A second declaration on the same function, and an empty or
@@ -28,8 +30,15 @@ F = TypeVar("F", bound=Callable[..., Any])  # a decorator keeps the function's o
 class Declaration:
     kind: Kind
     codes: tuple[str, ...] = ()
+    # Only for ``trusted_service``: the services allowed to call. Empty means any trusted service.
+    callers: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
+        if self.callers:
+            if self.kind != "trusted_service":
+                raise ValueError(f"{self.kind!r} takes no callers")
+            if not all(isinstance(c, str) and c.strip() for c in self.callers):
+                raise ValueError("a caller name must be a non-empty string")
         # A declaration that cannot be built open: ``all`` with no codes would pass everyone.
         if self.kind in ("all", "any"):
             if not self.codes or not all(isinstance(c, str) and c.strip() for c in self.codes):
@@ -71,6 +80,15 @@ def authenticated(fn: F) -> F:
 
 def trusted_service(fn: F) -> F:
     return _declare(fn, Declaration("trusted_service"))
+
+
+def trusted_service_for(*callers: str) -> Callable[[F], F]:
+    """A trusted service route that only the named services may call. At least one name: an empty
+    list would read as "any service", the opposite of naming them."""
+    if not callers or not all(isinstance(c, str) and c.strip() for c in callers):
+        raise ValueError("trusted_service_for needs at least one non-empty service name")
+    declaration = Declaration("trusted_service", callers=tuple(callers))
+    return lambda fn: _declare(fn, declaration)
 
 
 def requires(*codes: str) -> Callable[[F], F]:

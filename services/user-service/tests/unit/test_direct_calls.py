@@ -25,7 +25,10 @@ UID = "11111111-1111-1111-1111-111111111111"
 
 def _app() -> Any:
     return create_app(
-        Settings(database_url="postgresql://u:p@localhost:1/none", service_token=SECRET)
+        Settings(
+            database_url="postgresql://u:p@localhost:1/none",
+            service_tokens={"bff-internal": SECRET},
+        )
     )
 
 

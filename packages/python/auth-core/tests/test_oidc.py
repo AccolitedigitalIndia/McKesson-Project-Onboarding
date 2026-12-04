@@ -21,6 +21,18 @@ def test_context_from_claims_maps_top_level_claims() -> None:
     assert "tok" not in repr(ctx)
 
 
+@pytest.mark.parametrize(
+    ("claims", "email"),
+    [
+        ({"email": "a@b.c", "email_verified": False}, ""),  # the IdP says it is not verified
+        ({"email": "a@b.c", "email_verified": True}, "a@b.c"),
+        ({"email": "a@b.c"}, "a@b.c"),  # Okta access tokens usually omit the claim
+    ],
+)
+def test_an_unverified_email_is_dropped(claims: dict[str, object], email: str) -> None:
+    assert auth_context_from_claims({"sub": "s", **claims}).email == email
+
+
 def test_internal_groups_uses_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("INTERNAL_GROUPS", "a, b")
     assert internal_groups() == {"a", "b"}

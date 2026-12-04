@@ -29,7 +29,8 @@ def no_docs(app: FastAPI) -> FastAPI:
 
 
 def test_audit_accepts_a_fully_declared_app() -> None:
-    assert_routes_declared(declared_app(), docs_ok=True)
+    # It answers by not raising: the assert says so (and the refusal tests below show it can).
+    assert assert_routes_declared(declared_app(), docs_ok=True) is None
 
 
 def test_audit_refuses_undeclared_route() -> None:

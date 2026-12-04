@@ -33,6 +33,7 @@ import {
   loadAccess,
   STAFF_ROLES,
   type AccessStatus,
+  type StaffAccess,
 } from "./lib/access";
 import { STAFF_LINKS } from "./lib/config";
 import { useAdminSettings } from "./lib/staffApi";
@@ -50,12 +51,23 @@ const SCREEN_FOR: Record<AccessStatus, "/internal/dashboard" | "/no-access" | "/
   role_pending: "/role-pending",
 };
 
-// Loads the caller's access for a guard; a dead session goes back to sign-in.
-async function accessOrSignIn(fresh = false) {
+// What a refused access call (403) means to a guard: the server answered, so the session is live,
+// but this person is not active, pre-provisioned staff. That is the "no access" screen, so a guard
+// that gets a 403 sees the same answer as an explicit "no_app_access" (and /no-access itself,
+// which also loads access, renders instead of redirecting to itself).
+const REFUSED: StaffAccess = { status: "no_app_access", roles: [], name: "", email: "" };
+
+// Loads the caller's access for a guard; a dead session goes back to sign-in, a refused one is
+// "no access".
+async function accessOrSignIn(fresh = false): Promise<StaffAccess> {
   try {
     return await loadAccess({ fresh });
   } catch (err) {
     if (err instanceof AccessError && err.status === 401) throw redirect({ to: "/login" });
+    if (err instanceof AccessError && err.status === 403) {
+      forgetAccess();
+      return REFUSED;
+    }
     throw err;
   }
 }

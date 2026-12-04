@@ -73,23 +73,61 @@ NOT_APPLICABLE: dict[str, str] = {
 PAIRS = [(ac, path, name) for ac, tests in ACCEPTANCE.items() for path, name in tests]
 
 
-def _test_names(path: str) -> set[str]:
+def _tests(path: str) -> dict[str, ast.FunctionDef | ast.AsyncFunctionDef]:
     tree = ast.parse((ROOT / path).read_text(encoding="utf-8"))
     return {
-        node.name
+        node.name: node
         for node in ast.walk(tree)
         if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)
         and node.name.startswith("test_")
     }
 
 
+def _test_names(path: str) -> set[str]:
+    return set(_tests(path))
+
+
+def _dotted(node: ast.AST) -> str:
+    """``pytest.mark.skip`` for the node of that expression (a call's callee, a decorator)."""
+    if isinstance(node, ast.Call):
+        node = node.func
+    parts: list[str] = []
+    while isinstance(node, ast.Attribute):
+        parts.append(node.attr)
+        node = node.value
+    if isinstance(node, ast.Name):
+        parts.append(node.id)
+    return ".".join(reversed(parts))
+
+
+def _is_hollow(test: ast.FunctionDef | ast.AsyncFunctionDef) -> str | None:
+    """Why a test proves nothing, from its source alone (it is never run here): it is switched
+    off for good, or it checks nothing (no ``assert``, no ``pytest.raises`` / ``pytest.fail``)."""
+    for decorator in test.decorator_list:
+        if _dotted(decorator) in {"pytest.mark.skip", "pytest.mark.xfail"}:
+            return "is skipped or expected to fail"
+    checks = False
+    for node in ast.walk(test):
+        if isinstance(node, ast.Call) and _dotted(node) in {"pytest.skip", "pytest.xfail"}:
+            return "skips itself"
+        if isinstance(node, ast.Assert) or (
+            isinstance(node, ast.Call) and _dotted(node) in {"pytest.raises", "pytest.fail"}
+        ):
+            checks = True
+    return None if checks else "has no assert (and no pytest.raises)"
+
+
 def _problem(path: str, name: str) -> str | None:
-    """Why a named test does not count, or None when it exists (a ``test_`` function there)."""
+    """Why a named test does not count, or None when it exists (a ``test_`` function there) and
+    can fail: not skipped for good, and checking something. That is still a reading of the source,
+    not a run: the suites themselves are what run the tests."""
     if not (ROOT / path).is_file():
         return f"{path} is gone"
-    if name not in _test_names(path):
+    tests = _tests(path)
+    if name not in tests:
         return f"{name} is not a test in {path}"
-    return None
+    hollow = _is_hollow(tests[name])
+    return f"{name} in {path} {hollow}" if hollow else None
 
 
 @pytest.mark.parametrize(("ac", "path", "name"), PAIRS)

@@ -12,7 +12,9 @@ The decision, in this order:
 3. the resolver turns the credentials into a ``Caller`` (its 401 / 503 propagate), so an anonymous
    caller learns nothing about the permission store;
 4. ``@trusted_service``: only a trusted-service caller (403 ``not_trusted_service`` otherwise),
-   no permission lookup;
+   no permission lookup. A route that names its callers (``@trusted_service_for``) admits only
+   those services, by the name their credential carries (403 ``service_not_allowed`` otherwise,
+   also for a trusted caller with no name);
 5. every other route is for a user: a trusted-service caller is refused (403 ``not_a_user``) on
    ``@authenticated``, ``@requires`` and ``@requires_any`` alike;
 6. ``@authenticated``: allowed;
@@ -100,6 +102,8 @@ class Interceptor:
         if trusted_route:
             if not caller.trusted_service:
                 self._deny("not_trusted_service", caller, path, method)
+            if declaration.callers and caller.service_name not in declaration.callers:
+                self._deny("service_not_allowed", caller, path, method)
             setattr(request.state, CALLER_STATE, caller)
             return
 
@@ -167,6 +171,7 @@ class Interceptor:
             reason=reason,
             user_id=_user_id(caller),
             idp_user_id=caller.idp_user_id,
+            service=caller.service_name,
             route=path,
             method=method,
         )

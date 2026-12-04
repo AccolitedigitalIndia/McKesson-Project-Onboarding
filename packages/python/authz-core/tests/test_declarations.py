@@ -10,6 +10,7 @@ from authz_core.declarations import (
     requires,
     requires_any,
     trusted_service,
+    trusted_service_for,
 )
 
 
@@ -64,3 +65,31 @@ def test_a_bad_declaration_cannot_be_built() -> None:
             Declaration(kind, codes)  # type: ignore[arg-type]
     with pytest.raises(ValueError):
         Declaration("all", (1,))  # type: ignore[arg-type]
+
+
+def test_trusted_service_for_names_the_callers_that_may_use_the_route() -> None:
+    def a() -> None: ...
+
+    assert declaration_of(trusted_service_for("bff-internal", "invitation-service")(a)) == (
+        Declaration("trusted_service", callers=("bff-internal", "invitation-service"))
+    )
+
+    # The bare decorator names nobody: any trusted service may call.
+    def b() -> None: ...
+
+    assert declaration_of(trusted_service(b)) == Declaration("trusted_service", callers=())
+
+
+def test_trusted_service_for_refuses_an_empty_or_blank_name() -> None:
+    # An empty list would read as "any caller": the opposite of what naming callers is for.
+    for names in ((), ("",), ("a", "  ")):
+        with pytest.raises(ValueError):
+            trusted_service_for(*names)
+
+
+def test_only_a_trusted_service_declaration_takes_callers() -> None:
+    for kind in ("public", "authenticated"):
+        with pytest.raises(ValueError):
+            Declaration(kind, callers=("a",))  # type: ignore[arg-type]
+    with pytest.raises(ValueError):
+        Declaration("all", ("a.b",), callers=("a",))

@@ -35,16 +35,27 @@ async def _match(lookup, email: str | None = "a@mck.test", **kw) -> Caller:  # t
 
 
 async def test_one_row_is_the_callers_row() -> None:
-    async def lookup(email: str, user_type: str) -> list[uuid.UUID]:
+    async def lookup(email: str, user_type: str, idp_user_id: str = "") -> list[uuid.UUID]:
         assert (email, user_type) == ("a@mck.test", "internal")
         return [UID]
 
     assert (await _match(lookup)).user_uid == UID
 
 
+async def test_the_callers_okta_id_reaches_the_lookup() -> None:
+    seen: list[tuple[str, str, str]] = []
+
+    async def lookup(email: str, user_type: str, idp_user_id: str = "") -> list[uuid.UUID]:
+        seen.append((email, user_type, idp_user_id))
+        return [UID]
+
+    await _match(lookup)  # the test caller is signed in as Okta user 00u1
+    assert seen == [("a@mck.test", "internal", "00u1")]
+
+
 @pytest.mark.parametrize("rows", [[], [uuid.uuid4(), uuid.uuid4()]])
 async def test_no_row_or_two_rows_is_one_logged_403_never_an_allow(rows: list[uuid.UUID]) -> None:
-    async def lookup(email: str, user_type: str) -> list[uuid.UUID]:
+    async def lookup(email: str, user_type: str, idp_user_id: str = "") -> list[uuid.UUID]:
         return rows
 
     with capture_logs() as logs, pytest.raises(AccessDenied) as e:
@@ -58,7 +69,7 @@ async def test_no_row_or_two_rows_is_one_logged_403_never_an_allow(rows: list[uu
 
 @pytest.mark.parametrize("email", [None, "", "  "])
 async def test_no_email_never_reaches_the_database(email: str | None) -> None:
-    async def lookup(email: str, user_type: str) -> list[uuid.UUID]:
+    async def lookup(email: str, user_type: str, idp_user_id: str = "") -> list[uuid.UUID]:
         raise AssertionError("must not be called")
 
     with pytest.raises(AccessDenied):
@@ -66,7 +77,7 @@ async def test_no_email_never_reaches_the_database(email: str | None) -> None:
 
 
 async def test_a_caller_without_a_type_is_refused() -> None:
-    async def lookup(email: str, user_type: str) -> list[uuid.UUID]:
+    async def lookup(email: str, user_type: str, idp_user_id: str = "") -> list[uuid.UUID]:
         raise AssertionError("must not be called")
 
     with pytest.raises(AccessDenied):
@@ -74,7 +85,7 @@ async def test_a_caller_without_a_type_is_refused() -> None:
 
 
 async def test_a_store_error_is_503_logged_by_type_only() -> None:
-    async def lookup(email: str, user_type: str) -> list[uuid.UUID]:
+    async def lookup(email: str, user_type: str, idp_user_id: str = "") -> list[uuid.UUID]:
         raise RuntimeError("password=hunter2 in the message")
 
     with capture_logs() as logs, pytest.raises(HTTPException) as e:
@@ -90,7 +101,7 @@ async def test_a_store_error_is_503_logged_by_type_only() -> None:
 
 
 async def test_a_hung_store_is_503() -> None:
-    async def lookup(email: str, user_type: str) -> list[uuid.UUID]:
+    async def lookup(email: str, user_type: str, idp_user_id: str = "") -> list[uuid.UUID]:
         await asyncio.sleep(10)
         return [UID]
 
