@@ -579,7 +579,7 @@ def test_an_anonymous_call_is_401_with_one_line(real_app: FastAPI) -> None:
     with capture_logs() as logs:
         response = TestClient(real_app, raise_server_exceptions=False).get("/requirements/config")
     assert response.status_code == 401
-    assert [e["reason"] for e in logs if e["event"] == "access_denied"] == ["no_credentials"]
+    assert [e["reason"] for e in logs if e["event"] == "auth_refused"] == ["no_credentials"]
 
 
 # ── a staff member who lost every role ───────────────────────────────────────────────────────

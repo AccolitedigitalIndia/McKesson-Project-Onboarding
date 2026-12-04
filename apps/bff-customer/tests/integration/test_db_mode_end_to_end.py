@@ -10,15 +10,14 @@ from __future__ import annotations
 
 import json
 from collections.abc import AsyncIterator
-from typing import Annotated
+from typing import Annotated, Any
 from urllib.parse import parse_qs, urlsplit
 
 import httpx
 import pytest
 import pytest_asyncio
 from app.db.engine import get_engine, get_sessionmaker
-from app.routes import guard_demo
-from app.routes.guard_demo import router as demo_router
+from app.service_calls import USER_SERVICE_AUDIENCE
 from auth_core.oidc import jwks_clients
 from auth_core.session_login import build_auth_router, install_session_login
 from authz_core import (
@@ -31,7 +30,7 @@ from authz_core import (
     requires,
 )
 from cryptography.hazmat.primitives.asymmetric import rsa
-from fastapi import Depends, FastAPI
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, Response
 from jwt import PyJWKClient
 from jwt.algorithms import RSAAlgorithm
 from session_core.policy import SessionPolicy
@@ -55,6 +54,43 @@ from tests.integration.db_fixtures import (  # noqa: F401  (fixtures used by thi
 
 ORIGIN = "http://localhost"
 COOKIE = "bff_customer_session"
+
+
+class _Hop:
+    """Where the BFF's outbound call goes: the guarded service app, set per test."""
+
+    call: Any = None
+
+
+def _forwarding_router() -> APIRouter:
+    """Test-only: forward a signed-in user's request to the guarded service with a service token
+    minted for them, the way a real BFF route does."""
+    router = APIRouter()
+
+    async def forward(request: Request, path: str) -> Response:
+        state = request.app.state.session_login
+        cookie = request.cookies.get(state.settings.cookie_name)
+        if not cookie:
+            raise HTTPException(status_code=401, detail="Not authenticated")
+        token = await state.backend.service_token_for(cookie, USER_SERVICE_AUDIENCE)
+        upstream = await _Hop.call(token, "GET", path)
+        return Response(
+            content=upstream.content,
+            status_code=upstream.status_code,
+            media_type=upstream.headers.get("content-type", "application/json"),
+        )
+
+    @router.get("/demo/whoami")
+    @public
+    async def whoami(request: Request) -> Response:
+        return await forward(request, "/demo/whoami")
+
+    @router.get("/demo/admin-only")
+    @public
+    async def admin_only(request: Request) -> Response:
+        return await forward(request, "/demo/admin-only")
+
+    return router
 
 
 def _guarded_service(public_pem: str) -> FastAPI:
@@ -126,7 +162,7 @@ async def chain(
         backend=backend,
     )
     app.include_router(build_auth_router(login_event="customer_login"))
-    app.include_router(demo_router)
+    app.include_router(_forwarding_router())
 
     # The BFF's outbound call goes to the guarded service app instead of the network.
     service = httpx.AsyncClient(
@@ -138,7 +174,7 @@ async def chain(
             method, urlsplit(url).path, headers={"Authorization": f"Bearer {token}"}
         )
 
-    monkeypatch.setattr(guard_demo, "call_service", to_service)
+    _Hop.call = staticmethod(to_service)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=ORIGIN) as client:
         yield client
     await service.aclose()

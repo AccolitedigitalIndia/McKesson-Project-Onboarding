@@ -4,7 +4,7 @@
 anything it depends on is missing: a half-configured `db` mode must not quietly serve a login that
 cannot work (or, worse, one that falls back to something weaker). `memory` is `auth-core`'s
 in-process login, unchanged, for local development and tests only: it is refused unless
-`ENVIRONMENT` is `local`, `development` or `dev`.
+`ENVIRONMENT` is `local`.
 """
 
 from __future__ import annotations

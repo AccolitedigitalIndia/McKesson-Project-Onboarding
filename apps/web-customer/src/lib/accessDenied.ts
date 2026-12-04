@@ -31,3 +31,21 @@ export function handleApiError(error: unknown): void {
   if (isAccessDenied(error)) handler?.(error.reference);
   else if (isUnauthorized(error)) unauthorizedHandler?.();
 }
+
+/**
+ * Mutation meta for calls made before the user is signed in (sign-in, activation,
+ * recovery): a 403 there is a refused step or a failed Origin check, not a signed-in
+ * user hitting a forbidden resource, so the screen handles it instead of /access-denied.
+ */
+export const SKIP_ACCESS_DENIED = { skipAccessDenied: true } as const;
+
+/** The mutation cache's onError: like handleApiError, unless the mutation opted out. */
+export function handleMutationError(
+  error: unknown,
+  _variables: unknown,
+  _context: unknown,
+  mutation: { meta?: Record<string, unknown> },
+): void {
+  if (mutation.meta?.skipAccessDenied === true) return;
+  handleApiError(error);
+}

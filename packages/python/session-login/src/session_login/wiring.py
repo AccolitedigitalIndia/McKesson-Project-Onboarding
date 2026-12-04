@@ -6,8 +6,9 @@
 * ``session_state``: the session-login settings, backend and cookie name of this request's app;
 * ``CookieSeen``: the session backend as the resolver sees it, recording what it returned so the
   handler can reuse it (one ``authenticate`` per request, never two);
-* ``run_lookup``: a read under a timeout; any failure is a 503 and one ``access_denied`` line
-  (fail closed, the error logged by type only: a database message can carry SQL parameters).
+* ``run_lookup``: a read under a timeout; any failure is a 503 and one ``error_event`` line with
+  the ``reason`` (fail closed, the error logged by type only: a database message can carry SQL
+  parameters).
 """
 
 from __future__ import annotations
@@ -88,8 +89,8 @@ async def run_lookup(
     route: str,
     method: str,
 ) -> T:
-    """`await read()` under `timeout`. Any failure (a timeout included) logs `error_event` (error
-    type, duration) and one `access_denied` line with `reason`, and is a 503, never an allow."""
+    """`await read()` under `timeout`. Any failure (a timeout included) logs one `error_event`
+    line (reason, error type, duration), and is a 503, never an allow."""
     started = time.monotonic()
     try:
         async with asyncio.timeout(timeout):
@@ -97,10 +98,10 @@ async def run_lookup(
     except Exception as exc:  # fail closed on anything
         log.error(
             error_event,
+            reason=reason,
             error=type(exc).__name__,
             duration_ms=elapsed_ms(started),
             route=route,
             method=method,
         )
-        log.warning("access_denied", reason=reason, route=route, method=method)
         raise HTTPException(status_code=503, detail="Service unavailable") from exc

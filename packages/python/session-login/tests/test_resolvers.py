@@ -77,8 +77,10 @@ def request_with(cookie: str | None = None, bearer: str | None = None) -> Reques
 
 
 def denials(logs: list[dict[str, object]]) -> list[object]:
-    """The reasons of the ``access_denied`` lines, in order (one per refusal)."""
-    return [e["reason"] for e in logs if e["event"] == "access_denied"]
+    """The reasons of the refusal lines, in order (one per refusal): ``access_denied`` (403),
+    ``auth_refused`` (401) or ``session_lookup_failed`` (503)."""
+    events = ("access_denied", "auth_refused", "session_lookup_failed")
+    return [e["reason"] for e in logs if e["event"] in events]
 
 
 @pytest.fixture
@@ -238,7 +240,7 @@ async def test_a_trusted_route_is_never_opened_by_a_cookie(backend: FakeBackend)
     with capture_logs() as logs:
         assert await status_of(resolver, request_with(GOOD), trusted_only=True) == 403
     assert backend.seen == []
-    assert [e["event"] for e in logs] == ["trusted_service_unconfigured", "access_denied"]
+    assert [e["event"] for e in logs] == ["access_denied"]
     assert denials(logs) == ["trusted_service_unconfigured"]
 
 

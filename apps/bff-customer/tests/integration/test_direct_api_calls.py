@@ -37,10 +37,13 @@ COOKIE = "bff_customer_session"
 
 
 @pytest.fixture(autouse=True)
+def _trust_test_tokens() -> None:
+    """Override the suite's stand-in: these tests verify real signatures against a JWKS."""
+
+
+@pytest.fixture(autouse=True)
 def _production(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.setenv("ENVIRONMENT", "production")
-    monkeypatch.delenv("MOCK_AUTH", raising=False)
-    monkeypatch.delenv("DEMO_MODE", raising=False)
     monkeypatch.setenv("OIDC_JWKS_URL", JWKS_URL)
     monkeypatch.setenv("OIDC_ISSUER", ISSUER)
     monkeypatch.setenv("OIDC_AUDIENCE", AUDIENCE)
@@ -230,18 +233,12 @@ EXPECTED_PUBLIC = {
 
 def test_the_public_routes_are_exactly_the_expected_ones(monkeypatch: pytest.MonkeyPatch) -> None:
     # Built here under a controlled environment, not the module-level `app`, which reflects whatever
-    # a developer's .env set at collection (the TEMPORARY guard demo routes, for one).
+    # a developer's .env set at collection.
     monkeypatch.setenv("ENVIRONMENT", "local")
-    monkeypatch.delenv("ENABLE_GUARD_DEMO", raising=False)
-    monkeypatch.delenv("DEMO_MODE", raising=False)
     public = {
         (method, route.path)
         for route in create_app().routes
-        if isinstance(route, APIRoute)
-        and _is_public(route)
-        # The local-development stand-ins (app.devtools) are mounted only in a development
-        # environment; the production app has none of them.
-        and not route.endpoint.__module__.startswith("app.devtools")
+        if isinstance(route, APIRoute) and _is_public(route)
         for method in route.methods
     }
     assert public == EXPECTED_PUBLIC, {

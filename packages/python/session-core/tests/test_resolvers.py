@@ -186,9 +186,14 @@ async def test_expired_or_tampered_token_is_401(rig: Rig) -> None:
     assert rig.lookup.calls == 0  # nothing is read for a token that does not verify
 
 
+# One line per refusal: ``access_denied`` (403), ``auth_refused`` (401) or, when the store failed
+# (503), ``session_lookup_failed``. Each carries the ``reason``.
+REFUSAL_EVENTS = ("access_denied", "auth_refused", "session_lookup_failed")
+
+
 def denials(logs: list[dict[str, object]]) -> list[object]:
-    """The reasons of the ``access_denied`` lines, in order (one per refusal)."""
-    return [e["reason"] for e in logs if e["event"] == "access_denied"]
+    """The reasons of the refusal lines, in order (one per refusal)."""
+    return [e["reason"] for e in logs if e["event"] in REFUSAL_EVENTS]
 
 
 async def test_unknown_session_is_401(rig: Rig) -> None:
@@ -202,7 +207,7 @@ async def test_unknown_session_is_401(rig: Rig) -> None:
 async def test_token_user_mismatch_is_401(rig: Rig) -> None:
     with capture_logs() as logs:
         assert await rig.status(rig.token(user_uid=uuid.uuid4())) == 401
-    assert [e["reason"] for e in logs if e["event"] == "access_denied"] == ["user_mismatch"]
+    assert denials(logs) == ["user_mismatch"]
 
 
 async def test_expired_or_idle_session_is_401(rig: Rig) -> None:
@@ -220,7 +225,7 @@ async def test_disabled_user_session_is_refused(rig: Rig, status: str) -> None:
     rig.set_session(user_status=status)
     with capture_logs() as logs:
         assert await rig.status(rig.token()) == 401
-    assert [e["reason"] for e in logs if e["event"] == "access_denied"] == ["user_not_active"]
+    assert denials(logs) == ["user_not_active"]
 
 
 async def test_removed_tenant_is_dropped_from_caller(rig: Rig) -> None:
@@ -242,7 +247,7 @@ async def test_all_tenants_removed_is_403(rig: Rig) -> None:
     rig.lookup.tenants[USER] = set()
     with capture_logs() as logs:
         assert await rig.status(token) == 403
-    assert [e["reason"] for e in logs if e["event"] == "access_denied"] == ["no_tenant"]
+    assert denials(logs) == ["no_tenant"]
     rig.lookup.tenants[USER] = {OTHER_TENANT}  # one the token does not name: still none left
     assert await rig.status(token) == 403
     assert await rig.status(rig.token(tenant_uids=())) == 403
@@ -316,9 +321,8 @@ async def test_trusted_check_unconfigured_is_403() -> None:
     rig = Rig(trusted=False)
     with capture_logs() as logs:
         assert await rig.status(trusted_only=True, **{"x-service-secret": SERVICE_SECRET}) == 403
-    assert [e["log_level"] for e in logs if e["event"] == "trusted_service_unconfigured"] == [
-        "error"
-    ]
+    # A misconfiguration needing attention: the one refusal line is an error.
+    assert [e["log_level"] for e in logs if e["event"] == "access_denied"] == ["error"]
     assert denials(logs) == ["trusted_service_unconfigured"]
 
 
@@ -370,7 +374,7 @@ async def test_async_trusted_check_is_refused() -> None:
     assert awaited == []  # the coroutine was closed, never run
 
 
-async def test_each_refusal_writes_exactly_one_access_denied_line(rig: Rig) -> None:
+async def test_each_refusal_writes_exactly_one_line(rig: Rig) -> None:
     cases: list[tuple[str, dict[str, object]]] = [
         ("service_token_missing", {}),
         ("invalid_service_token", {"token": "not.a.jwt"}),
@@ -396,7 +400,7 @@ async def test_token_never_logged(rig: Rig) -> None:
     for token in (good, unknown, mismatch):
         assert token not in text
         assert token.split(".")[2] not in text  # not even the signature
-    denied = [e for e in logs if e["event"] == "access_denied"]
+    denied = [e for e in logs if e["event"] in REFUSAL_EVENTS]
     assert [e["reason"] for e in denied] == [
         "unknown_session",
         "user_mismatch",

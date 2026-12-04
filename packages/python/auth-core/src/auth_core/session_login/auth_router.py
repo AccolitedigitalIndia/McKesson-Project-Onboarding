@@ -15,7 +15,7 @@ from jwt.exceptions import InvalidTokenError, PyJWKClientError
 
 from auth_core.log import get_logger
 from auth_core.oidc import auth_context_from_claims, verify_oidc_token
-from auth_core.session_login.backend import LoginRefused, SessionBackend
+from auth_core.session_login.backend import REFUSED_NO_ROLE, LoginRefused, SessionBackend
 from auth_core.session_login.cookies import (
     clear_login_binding_cookie,
     clear_session_cookie,
@@ -78,10 +78,6 @@ def _failure_redirect(settings: Settings, reason: str, **log: object) -> Redirec
     return RedirectResponse(
         f"{settings.failure_url}{sep}{urlencode({'ref': reference})}", status_code=302
     )
-
-
-# What the database session backend says when a sign-in is refused for want of any permission.
-_NO_ROLE = "no_role"
 
 
 def build_auth_router(
@@ -201,7 +197,7 @@ def build_auth_router(
         try:
             session_id = await backend.login(claims, tokens, dpop_key=dpop_key)
         except LoginRefused as e:
-            if role_pending_redirect and str(e) == _NO_ROLE:
+            if role_pending_redirect and str(e) == REFUSED_NO_ROLE:
                 # No session was created: the page only tells them what happens next.
                 logger.info("login_role_pending")
                 return RedirectResponse(settings.pending_url, status_code=302)

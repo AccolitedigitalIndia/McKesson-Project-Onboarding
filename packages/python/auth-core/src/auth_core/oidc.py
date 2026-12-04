@@ -42,7 +42,7 @@ class AuthContext:
     # Okta's permanent user id (the `uid` claim, e.g. 00u1abc...). On Okta custom
     # authorization servers the access token's `sub` is the login name (an email)
     # that can change, so customer links are bound to this instead. Empty for
-    # IdPs/mock tokens that don't send it.
+    # IdPs that don't send it.
     idp_user_id: str = ""
     # Set by a backend that keeps no group list (server-side sessions in the database): the
     # answer to "is this McKesson staff", taken from the user row. None means "decide from
@@ -62,7 +62,7 @@ class AuthContext:
 def is_development_env() -> bool:
     """True only on a developer's machine (``ENVIRONMENT=local``).
 
-    The mock token route, demo mode and /docs hang off this. ``dev`` and
+    Demo mode and /docs hang off this. ``dev`` and
     ``development`` are deployed environments, so they get none of it.
     """
     # SECURITY: default to "production" so a missing ENVIRONMENT var cannot

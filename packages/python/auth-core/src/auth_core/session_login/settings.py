@@ -78,15 +78,6 @@ class Settings:
 _REQUIRED = ("OKTA_ISSUER", "OKTA_CLIENT_ID", "OKTA_CLIENT_SECRET", "OKTA_REDIRECT_URI")
 
 
-def refuse_removed_mock_gateway() -> None:
-    """SIGNIN_GATEWAY=mock no longer exists. Say so, instead of quietly signing in through Okta."""
-    if os.getenv("SIGNIN_GATEWAY", "").strip().lower() == "mock":
-        raise ConfigError(
-            "SIGNIN_GATEWAY=mock was removed: sign in through Okta "
-            "(for API calls in local, /auth/mock-token still works)"
-        )
-
-
 def okta_env_present() -> bool:
     """True if any of the required Okta variables is set (even if others are missing)."""
     return any(os.getenv(name) for name in _REQUIRED)
@@ -126,7 +117,6 @@ def absolute_url(name: str, value: str) -> str:
 
 
 def load_settings(default_cookie_name: str = "session") -> Settings:
-    refuse_removed_mock_gateway()
     missing = [name for name in _REQUIRED if not os.getenv(name)]
     if missing:
         raise ConfigError(f"Missing required environment variables: {', '.join(missing)}")

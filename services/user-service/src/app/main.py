@@ -19,7 +19,6 @@ from app.db import build_engine, build_session_factory
 from app.errors import register_error_handlers
 from app.guard import build_interceptor
 from app.routes import access, users
-from app.routes._guard_demo import build_demo_router  # TEMPORARY: removed with the BFF demo
 
 VERSION = "0.1.0"
 
@@ -65,8 +64,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(users.router)
     for router in access.routers:
         app.include_router(router)
-    if resolved.enable_guard_demo:  # TEMPORARY: removed with the BFF demo
-        app.include_router(build_demo_router(app, resolved))
 
     @app.get("/ready")
     @public

@@ -43,8 +43,8 @@ export function UserMenu({ size = "sm" }: UserMenuProps) {
 
   function handleSignOut() {
     setOpen(false);
-    // Okta: signOut() redirects the browser away to end the Okta session.
-    // Mock: it only clears local state, so send the user to /login ourselves.
+    // signOut() ends the server session and then sends the browser to /login;
+    // navigating now keeps the UI from lingering on a signed-in page meanwhile.
     authProvider.signOut();
     void navigate({ to: "/login" });
   }

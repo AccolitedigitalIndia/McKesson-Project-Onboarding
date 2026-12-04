@@ -140,7 +140,7 @@ def test_a_403_has_the_envelope_and_its_reference_is_the_request_id() -> None:
 
 
 def test_every_real_route_is_declared_trusted_service_or_public() -> None:
-    """Without the temporary demo, no real route is for a user: each is a trusted service's or
+    """No real route is for a user: each is a trusted service's or
     open (health, readiness). A route added tomorrow must make the same choice, on purpose."""
     routes = _routes(_app())
     assert len(routes) >= 25
@@ -182,21 +182,6 @@ def test_a_trusted_service_route_refuses_a_user_caller() -> None:
     client = _with_resolver(_app(), user)
     # A signed-in user, however it got through the resolver, is not a trusted service.
     assert client.get("/users", headers=SECRET).status_code == 403
-
-
-def test_a_user_route_refuses_a_trusted_service_caller() -> None:
-    trusted = Caller(
-        user_uid=None,
-        user_type=None,
-        tenant_uids=frozenset(),
-        session_uid=None,
-        idp_user_id=None,
-        trusted_service=True,
-    )
-    app = _app(enable_guard_demo=True, service_token_public_keys={"k1": "unused"})
-    client = _with_resolver(app, trusted)
-    # The shared secret is no user's permission: the demo route is for a signed-in user.
-    assert client.get("/demo/whoami", headers=SECRET).status_code == 403
 
 
 def test_an_unknown_path_is_404_even_with_the_service_secret() -> None:

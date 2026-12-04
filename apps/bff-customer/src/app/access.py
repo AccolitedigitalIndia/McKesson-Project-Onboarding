@@ -5,8 +5,8 @@ An external user may only touch the customer their Okta identity is linked to
 Okta group and are not scoped.
 
 Enforcement is active only when a database is configured (that is where the
-links live) and DEMO_MODE is off. With no DATABASE_URL the in-memory fixture
-mode keeps its old, unscoped behavior so local demos and the test-suite work.
+links live). With no DATABASE_URL the in-memory fixture mode keeps its old, unscoped
+behavior so local development and the test-suite work.
 """
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ from __future__ import annotations
 import os
 
 import httpx
-from app.auth import AuthContext, is_demo_mode, is_mock_mode
+from app.auth import AuthContext
 from app.data import customer_repo, onboard_users
 from app.data.customer_repo import CustomerLink
 from app.db.engine import is_db_enabled
@@ -27,7 +27,7 @@ logger = get_logger(__name__)
 
 
 def enforcement_enabled() -> bool:
-    return is_db_enabled() and not is_demo_mode()
+    return is_db_enabled()
 
 
 async def _email_from_userinfo(user: AuthContext) -> str | None:
@@ -39,7 +39,7 @@ async def _email_from_userinfo(user: AuthContext) -> str | None:
     """
     # OIDC_ISSUER is the Bearer path's issuer; OKTA_ISSUER is the cookie-session login's.
     issuer = (os.getenv("OIDC_ISSUER") or os.getenv("OKTA_ISSUER") or "").rstrip("/")
-    if not issuer or not user.access_token or is_mock_mode():
+    if not issuer or not user.access_token:
         return None
     try:
         async with httpx.AsyncClient(timeout=5.0) as client:
@@ -88,11 +88,19 @@ async def resolve_link(user: AuthContext) -> CustomerLink | None:
     return link
 
 
-async def require_customer_access(customer_id: str, user: AuthContext) -> None:
-    """404 unless `user` may access `customer_id` (404, not 403: don't confirm existence)."""
+async def may_access_customer(customer_id: str | None, user: AuthContext) -> bool:
+    """The one customer-isolation rule: may `user` see `customer_id`? Staff and the unscoped
+    fixture mode may see every customer; anyone else only their own.
+
+    The caller's own customer is read FIRST, even when `customer_id` is None (an identifier nobody
+    holds): an unknown id and another customer's id then cost the same database work, so timing
+    reveals nothing about who holds what. A None id is never allowed (and is not logged).
+    """
     if not enforcement_enabled() or is_internal(user):
-        return
+        return True
     link = await resolve_link(user)
+    if customer_id is None:
+        return False
     if link is None or link.customer_code != customer_id:
         # Ids only (the caller's idp_user_id is already on the log line): the customer asked for.
         logger.warning(
@@ -100,6 +108,13 @@ async def require_customer_access(customer_id: str, user: AuthContext) -> None:
             reason="other_customer" if link is not None else "no_customer_link",
             customer_id=customer_id,
         )
+        return False
+    return True
+
+
+async def require_customer_access(customer_id: str, user: AuthContext) -> None:
+    """404 unless `user` may access `customer_id` (404, not 403: don't confirm existence)."""
+    if not await may_access_customer(customer_id, user):
         raise HTTPException(status_code=404, detail="Customer not found")
 
 

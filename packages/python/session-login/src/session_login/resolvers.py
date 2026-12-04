@@ -6,7 +6,7 @@
 bounded by ``lookup_timeout`` (the interceptor does not time the resolver): a hung store is 503.
 Every refusal writes one ``access_denied`` line with a reason.
 
-A BFF that also takes a Bearer token (the customer BFF: mock mode, tests, Swagger, the Supabase
+A BFF that also takes a Bearer token (the customer BFF: Swagger, API clients, the Supabase
 bridge) passes ``allow_bearer=True`` and its own Bearer check. The precedence is the customer
 BFF's (``resolve_auth_context``): the cookie wins; a cookie whose session is gone (401) falls back
 to the Bearer token when one is sent; any other refusal of the cookie (403, 503) reaches the caller
@@ -59,10 +59,12 @@ def _unavailable() -> HTTPException:
 _COOKIE_REASONS = {401: "session_invalid", 403: "session_refused", 503: "store_unavailable"}
 
 
-def _deny(reason: str, path: str, method: str) -> None:
-    """The one ``access_denied`` line of a refusal (the interceptor does not log resolver ones).
-    Ids only: never the cookie, a token or an email."""
-    log.warning("access_denied", reason=reason, route=path, method=method)
+def _deny(reason: str, path: str, method: str, status: int = 403) -> None:
+    """The one line of a refusal (the interceptor does not log resolver ones): ``access_denied``
+    for a 403 (authenticated, not allowed), ``auth_refused`` for a 401 or 503 (no usable
+    identity, or the store is down). Ids only: never the cookie, a token or an email."""
+    event = "access_denied" if status == 403 else "auth_refused"
+    log.warning(event, reason=reason, route=path, method=method)
 
 
 def _route(request: Request) -> str:
@@ -115,8 +117,9 @@ class SessionCookieResolver:
         path, method = _route(request), request.method
         if trusted_only:
             # A BFF holds no service credential: a cookie or a user's token never opens one.
-            log.error("trusted_service_unconfigured", route=path, method=method)
-            _deny("trusted_service_unconfigured", path, method)
+            log.error(
+                "access_denied", reason="trusted_service_unconfigured", route=path, method=method
+            )
             raise _forbidden()
 
         cookie = request.cookies.get(self._cookie_name)
@@ -129,18 +132,23 @@ class SessionCookieResolver:
             except TimeoutError as exc:
                 log.error(
                     "session_lookup_failed",
+                    reason="lookup_timeout",
                     error=type(exc).__name__,
                     duration_ms=round((time.monotonic() - started) * 1000, 2),
                     route=path,
                     method=method,
                 )
-                _deny("lookup_timeout", path, method)
                 raise _unavailable() from exc
             except HTTPException as e:
                 # Only "this cookie is not a live session" may fall back to Bearer. A 403 or a
                 # 503 reaches the caller, never a second try.
                 if e.status_code != 401 or self._bearer is None or not _has_bearer(request):
-                    _deny(_COOKIE_REASONS.get(e.status_code, "session_refused"), path, method)
+                    _deny(
+                        _COOKIE_REASONS.get(e.status_code, "session_refused"),
+                        path,
+                        method,
+                        e.status_code,
+                    )
                     raise
             else:
                 return caller_from_context(context)
@@ -149,12 +157,12 @@ class SessionCookieResolver:
             try:
                 result = self._bearer(request)
                 context = await result if inspect.isawaitable(result) else result
-            except HTTPException:
-                _deny("bearer_refused", path, method)
+            except HTTPException as e:
+                _deny("bearer_refused", path, method, e.status_code)
                 raise
             return caller_from_context(context)
 
-        _deny("no_credentials", path, method)
+        _deny("no_credentials", path, method, 401)
         raise _unauthorized()
 
 

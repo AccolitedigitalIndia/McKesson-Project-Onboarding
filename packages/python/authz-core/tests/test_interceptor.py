@@ -157,7 +157,7 @@ async def test_store_error_is_503_never_allow() -> None:
         response = await client(app).get("/cases", headers=AS_USER)
     assert response.status_code == 503
     assert response.json() == {"detail": "Service unavailable"}
-    [entry] = events(logs, "access_denied")  # exactly one line per refusal
+    [entry] = events(logs, "permission_lookup_failed")  # one line, an error
     assert entry["reason"] == "store_unavailable"
     assert entry["log_level"] == "error"
     assert entry["error"] == "RuntimeError"
@@ -177,7 +177,7 @@ async def test_lookup_timeout_is_503() -> None:
     with capture_logs() as logs:
         response = await client(app).get("/cases", headers=AS_USER)
     assert response.status_code == 503
-    [entry] = events(logs, "access_denied")
+    [entry] = events(logs, "permission_lookup_failed")
     assert entry["reason"] == "store_unavailable"
     assert entry["error"] == "TimeoutError"
 
