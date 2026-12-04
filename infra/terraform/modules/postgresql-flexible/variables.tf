@@ -106,6 +106,13 @@ variable "administrator_password_version" {
   description = "Bump this number to make Terraform send a new administrator_password. Null on an imported server."
   type        = number
   default     = null
+
+  # A new server (administrator_login set) needs a password. With a version set, the provider then requires
+  # administrator_password as well, so a missing password fails the plan instead of the apply half way through.
+  validation {
+    condition     = var.administrator_login == null || var.administrator_password_version != null
+    error_message = "administrator_login is set (a new server) but administrator_password_version is not: set it (e.g. 1) and provide the password through TF_VAR_postgresql_administrator_password."
+  }
 }
 
 variable "password_auth_enabled" {

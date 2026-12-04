@@ -104,6 +104,11 @@ bash infra/terraform/scripts/run-layer.sh qa 30-cluster plan
 `apply` applies exactly the plan you read: it refuses to run without a saved plan for that environment and
 layer, and Terraform refuses a plan the state has changed under since (plan again).
 
+`20-data` needs `TF_VAR_postgresql_administrator_password` on **every** plan and apply where
+`administrator_password_version` is set (QA): the provider requires the password and its version together.
+Terraform sends the password to Azure only when the version number changes, so an unchanged version leaves the
+server's password alone. A new server without a version fails the plan with a clear message.
+
 Or PowerShell, from `infra/terraform`:
 
 ```powershell
