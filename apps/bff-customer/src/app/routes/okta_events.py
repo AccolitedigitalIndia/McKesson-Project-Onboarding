@@ -29,6 +29,7 @@ from typing import Any
 
 from app.email_bounces import EMAIL_DELIVERY_EVENT, email_bounce_from_event, handle_email_bounce
 from app.logging import get_logger
+from authz_core import public
 from fastapi import APIRouter, BackgroundTasks, Header, HTTPException, Request, status
 
 log = get_logger(__name__)
@@ -50,6 +51,7 @@ def _check_secret(authorization: str | None, x_okta_hook_secret: str | None) -> 
 
 
 @router.get("/events")
+@public
 async def verify_event_hook(
     authorization: str | None = Header(default=None),
     x_okta_hook_secret: str | None = Header(default=None),
@@ -75,6 +77,7 @@ def _target_user_id(event: dict[str, Any]) -> str | None:
 
 
 @router.post("/events")
+@public
 async def receive_events(
     request: Request,
     background_tasks: BackgroundTasks,
@@ -112,7 +115,7 @@ async def receive_events(
         # TODO: drive every Okta event through the workflow engine instead of acting on it here.
         # Handling events in the BFF bypasses the engine, so retries, ordering and state
         # transitions are not owned by the workflow and can drift from it. Once the engine
-        # (Temporal, `packages/js/workflows` is only stubs today) exists, this route should only
+        # (the custom workflow engine, not Temporal) is ready, this route should only
         # verify, log and hand each event to it.
         if event.get("eventType") == EMAIL_DELIVERY_EVENT:
             bounce = email_bounce_from_event(event)

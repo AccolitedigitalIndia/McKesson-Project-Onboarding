@@ -11,6 +11,9 @@
 !packages/python/session-core/pyproject.toml
 !packages/python/session-core/README.md
 !packages/python/session-core/src/
+!packages/python/authz-core/pyproject.toml
+!packages/python/authz-core/README.md
+!packages/python/authz-core/src/
 !packages/python/logging/src/
 **/__pycache__/
 **/*.pyc

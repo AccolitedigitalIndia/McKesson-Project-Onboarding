@@ -15,14 +15,28 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from app.keyvault import load_okta_secrets
 
-_OPEN_ENVIRONMENTS = frozenset({"local", "development", "dev"})
+_OPEN_ENVIRONMENTS = frozenset({"local"})
+# The only environment where a request without an API key configured is let through (a laptop).
+# "dev" / "development" may be a deployed environment, so there the missing key refuses every call.
+KEYLESS_ENVIRONMENTS = frozenset({"local"})
+
+
+def normalised_environment(environment: str) -> str:
+    return environment.strip().lower()
+
+
+def key_is_configured(key: SecretStr | None) -> bool:
+    """A key counts only when it holds something other than whitespace."""
+    return key is not None and bool(key.get_secret_value().strip())
 
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     service_name: str = "invitation-service"
-    environment: str = "local"
+    # No default to `local`: a deployment that forgets ENVIRONMENT must not run keyless-open. Local
+    # development sets ENVIRONMENT=local explicitly.
+    environment: str = "production"
     log_level: str = "info"
     log_format: Literal["json", "pretty"] = "json"
 
@@ -30,7 +44,8 @@ class Settings(BaseSettings):
     # and looks up users through that service's HTTP API.
     user_service_url: str = "http://localhost:8003"
     user_service_timeout_seconds: float = Field(default=5.0, gt=0)
-    # The shared secret the user-service requires (its USER_SERVICE_TOKEN); sent as X-Service-Token.
+    # This service's own key at the user-service (the "invitation-service" entry of its
+    # USER_SERVICE_TOKENS); sent as X-Service-Token.
     user_service_token: SecretStr | None = None
 
     # Okta management API. The SSWS API token is never committed; both values come from Key Vault.
@@ -54,13 +69,23 @@ class Settings(BaseSettings):
     okta_archive_blob_tier: Literal["Hot", "Cool", "Cold"] = "Cold"
     okta_archive_queue_size: int = Field(default=1000, gt=0)
     # DEMO ONLY: print a redacted copy of Okta's create-user response to the terminal (see
-    # app/demo_print.py). Ignored unless ENVIRONMENT is local/development/dev.
+    # app/demo_print.py). Ignored unless ENVIRONMENT is local.
     demo_print_okta_response: bool = False
 
     # Shared secret the calling BFF sends as `X-API-Key`. Optional only when ENVIRONMENT is
-    # local/development/dev; anywhere else Settings refuses to load without it, because this
-    # service triggers real emails.
+    # exactly `local` (unset means production); anywhere else Settings refuses to load without a
+    # non-empty one, because this service triggers real emails.
     internal_api_key: SecretStr | None = None
+    # Serve /docs, /redoc and /openapi.json. They sit outside the interceptor, so off unless asked.
+    enable_docs: bool = False
+
+    @property
+    def api_key_open(self) -> bool:
+        """True only for an explicit local run with no key configured (empty or blank = none)."""
+        return (
+            not key_is_configured(self.internal_api_key)
+            and normalised_environment(self.environment) in KEYLESS_ENVIRONMENTS
+        )
 
     @property
     def demo_print_enabled(self) -> bool:
@@ -70,10 +95,11 @@ class Settings(BaseSettings):
     @model_validator(mode="after")
     def _api_key_outside_local(self) -> Settings:
         # This service triggers real emails, so it must never run open outside local development.
-        if self.internal_api_key is None and self.environment.lower() not in _OPEN_ENVIRONMENTS:
+        # Same predicate as the runtime (`api_key_open`), so the two cannot drift.
+        if not key_is_configured(self.internal_api_key) and not self.api_key_open:
             raise ValueError(
-                "INTERNAL_API_KEY is required unless ENVIRONMENT is one of "
-                f"{', '.join(sorted(_OPEN_ENVIRONMENTS))}"
+                "INTERNAL_API_KEY is required (non-empty) unless ENVIRONMENT is "
+                f"{', '.join(sorted(KEYLESS_ENVIRONMENTS))}"
             )
         return self
 

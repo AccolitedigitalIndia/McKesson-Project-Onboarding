@@ -3,12 +3,19 @@ from __future__ import annotations
 import uuid
 from typing import Annotated
 
+from authz_core import trusted_service_for
 from fastapi import APIRouter, Depends, Query, Response
 from mckesson_db.constants import UserStatus, UserType
 from sqlalchemy.exc import IntegrityError
 
+from app.callers import BFF_CUSTOMER, BFF_INTERNAL, INVITATION_SERVICE
 from app.deps import get_actor_uid, get_user_service
-from app.errors import ApiError, LastTenantError, map_integrity_error
+from app.errors import (
+    ApiError,
+    InactiveDaysRequiredError,
+    LastTenantError,
+    map_integrity_error,
+)
 from app.schemas import (
     InactiveUserReport,
     InvitationBounceCreate,
@@ -32,6 +39,7 @@ def not_found() -> ApiError:
 
 
 @router.post("", status_code=201, response_model=UserOut)
+@trusted_service_for(INVITATION_SERVICE)
 async def create_user(
     body: UserCreate, service: Service, actor: Actor, response: Response
 ) -> object:
@@ -44,6 +52,7 @@ async def create_user(
 
 
 @router.post("/invitation-bounces", response_model=UserOut)
+@trusted_service_for(BFF_CUSTOMER)
 async def record_invitation_bounce(
     body: InvitationBounceCreate, service: Service, actor: Actor
 ) -> object:
@@ -60,22 +69,34 @@ async def record_invitation_bounce(
 
 
 @router.get("/inactive", response_model=InactiveUserReport)
+@trusted_service_for(BFF_INTERNAL)
 async def list_inactive_users(
     service: Service,
-    days: Annotated[int, Query(ge=1, le=3650)] = 90,
+    days: Annotated[int | None, Query(ge=1)] = None,
     user_type: UserType | None = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> object:
-    """Active users with no sign-in for ``days`` days (default 90), for deactivation review.
+    """Active users with no sign-in for ``days`` days, for deactivation review.
 
-    Read-only: nothing is deactivated here. Meant for a reporting or notification service to call.
+    ``days`` has no upper limit. Without it the configured window (``INACTIVE_USER_DAYS``) is used;
+    with neither, 422 ``days_required``. Read-only: nothing is deactivated here.
     Declared before ``/{uid}`` so "inactive" is not parsed as a uid.
     """
-    return await service.list_inactive(days=days, user_type=user_type, limit=limit, offset=offset)
+    try:
+        return await service.list_inactive(
+            days=days, user_type=user_type, limit=limit, offset=offset
+        )
+    except InactiveDaysRequiredError:
+        raise ApiError(
+            422,
+            "days_required",
+            "Pass ?days=N, or set INACTIVE_USER_DAYS for a default window",
+        ) from None
 
 
 @router.get("/{uid}", response_model=UserOut)
+@trusted_service_for(BFF_INTERNAL)
 async def get_user(uid: uuid.UUID, service: Service) -> object:
     user = await service.get(uid)
     if user is None:
@@ -84,6 +105,7 @@ async def get_user(uid: uuid.UUID, service: Service) -> object:
 
 
 @router.get("", response_model=UserList)
+@trusted_service_for(INVITATION_SERVICE)
 async def list_users(
     service: Service,
     tenant_uid: uuid.UUID | None = None,
@@ -105,6 +127,7 @@ async def list_users(
 
 
 @router.patch("/{uid}", response_model=UserOut)
+@trusted_service_for(BFF_INTERNAL)
 async def update_user(uid: uuid.UUID, body: UserUpdate, service: Service, actor: Actor) -> object:
     changes = body.model_dump(exclude_unset=True)
     try:
@@ -117,6 +140,7 @@ async def update_user(uid: uuid.UUID, body: UserUpdate, service: Service, actor:
 
 
 @router.patch("/{uid}/okta", response_model=UserOut)
+@trusted_service_for(INVITATION_SERVICE)
 async def update_okta_details(
     uid: uuid.UUID, body: OktaDetailsUpdate, service: Service, actor: Actor
 ) -> object:
@@ -132,6 +156,7 @@ async def update_okta_details(
 
 
 @router.delete("/{uid}/invitation-bounce", status_code=204)
+@trusted_service_for(INVITATION_SERVICE)
 async def clear_invitation_bounce(uid: uuid.UUID, service: Service, actor: Actor) -> Response:
     """Forget the recorded bounce (the invitation-service sent a new invitation email)."""
     if await service.clear_invitation_bounce(uid, actor) is None:
@@ -140,6 +165,7 @@ async def clear_invitation_bounce(uid: uuid.UUID, service: Service, actor: Actor
 
 
 @router.delete("/{uid}", status_code=204)
+@trusted_service_for(BFF_INTERNAL)
 async def disable_user(uid: uuid.UUID, service: Service, actor: Actor) -> Response:
     """Soft delete: the row stays (status 'disabled') and can be enabled again."""
     if await service.set_status(uid, UserStatus.DISABLED, actor) is None:
@@ -148,6 +174,7 @@ async def disable_user(uid: uuid.UUID, service: Service, actor: Actor) -> Respon
 
 
 @router.post("/{uid}/enable", response_model=UserOut)
+@trusted_service_for(BFF_INTERNAL)
 async def enable_user(uid: uuid.UUID, service: Service, actor: Actor) -> object:
     user = await service.set_status(uid, UserStatus.ACTIVE, actor)
     if user is None:
@@ -156,6 +183,7 @@ async def enable_user(uid: uuid.UUID, service: Service, actor: Actor) -> object:
 
 
 @router.post("/{uid}/tenants", response_model=UserOut)
+@trusted_service_for(BFF_INTERNAL)
 async def add_tenant(
     uid: uuid.UUID, body: TenantLinkCreate, service: Service, actor: Actor
 ) -> object:
@@ -170,6 +198,7 @@ async def add_tenant(
 
 
 @router.delete("/{uid}/tenants/{tenant_uid}", status_code=204)
+@trusted_service_for(BFF_INTERNAL)
 async def remove_tenant(uid: uuid.UUID, tenant_uid: uuid.UUID, service: Service) -> Response:
     """Remove a membership. A user always keeps at least one tenant (409 `last_tenant`)."""
     try:

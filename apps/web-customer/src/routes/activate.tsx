@@ -1,7 +1,6 @@
 import { createRoute, Link, redirect, useNavigate } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { CodeStep } from "../components/signin/CodeStep";
-import { DevLinkNote } from "../components/signin/DevLinkNote";
 import { NewPasswordForm } from "../components/signin/NewPasswordForm";
 import {
   ACCOUNT_READY_SCREEN,
@@ -52,7 +51,7 @@ import {
   TextAnchor,
   TextButton,
   TextField,
-} from "@lasso/ui";
+} from "@onboard/ui";
 import { SignInHelp } from "../components/signin/SignInHelp";
 import { LegalLine, SignInLayout } from "../components/signin/SignInLayout";
 
@@ -481,7 +480,7 @@ function ExpiredInvitationScreen() {
   const { run, pending, goToStep } = useStepAction();
   const [email, setEmail] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const [sent, setSent] = useState<{ devLink?: string | null } | null>(null);
+  const [sent, setSent] = useState(false);
 
   async function onSubmit() {
     setError(null);
@@ -493,7 +492,7 @@ function ExpiredInvitationScreen() {
     if (outcome?.kind !== "result") return;
     // Only an "invitation sent" answer is a send. A failed answer (the reference
     // screen) must not read as sent.
-    if (outcome.result.step === "invitation_sent") setSent({ devLink: outcome.result.devLink });
+    if (outcome.result.step === "invitation_sent") setSent(true);
     else await goToStep(outcome.result);
   }
 
@@ -512,7 +511,6 @@ function ExpiredInvitationScreen() {
         {sent ? (
           <>
             <StatusMessage>{INVITATION_SENT}</StatusMessage>
-            <DevLinkNote href={sent.devLink} />
           </>
         ) : (
           <>
@@ -587,7 +585,7 @@ export const LockedRoute = createRoute({
 function VerificationLockedScreen() {
   const { ready } = useRequireStep("verification_locked");
   const { run, pending, goToStep } = useStepAction();
-  const [sent, setSent] = useState<{ devLink?: string | null } | null>(null);
+  const [sent, setSent] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   async function requestNew() {
@@ -596,7 +594,7 @@ function VerificationLockedScreen() {
     if (outcome?.kind === "rate_limited") return setError(RATE_LIMITED);
     if (outcome?.kind !== "result") return;
     if (outcome.result.step === "invitation_sent")
-      return setSent({ devLink: outcome.result.devLink });
+      return setSent(true);
     await goToStep(outcome.result);
   }
 
@@ -610,7 +608,6 @@ function VerificationLockedScreen() {
         {sent ? (
           <>
             <StatusMessage>{INVITATION_SENT}</StatusMessage>
-            <DevLinkNote href={sent.devLink} />
           </>
         ) : (
           <Button fullWidth onClick={() => void requestNew()} aria-disabled={pending}>

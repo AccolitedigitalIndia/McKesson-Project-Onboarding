@@ -298,10 +298,14 @@ class UserRepository:
         with that reference moment. ``now`` is the moment ``days`` is counted back from (default:
         the call time); pass the caller's own so it can compute ages against the same instant.
         """
+        try:
+            cutoff = (now or datetime.now(UTC)) - timedelta(days=days)
+        except OverflowError:  # a window reaching before year 1: nobody has been inactive that long
+            return [], 0
         reference = func.coalesce(User.last_login_at, User.created_at)
         conditions: list[ColumnElement[bool]] = [
             User.status == UserStatus.ACTIVE,
-            reference < (now or datetime.now(UTC)) - timedelta(days=days),
+            reference < cutoff,
         ]
         if user_type is not None:
             conditions.append(User.user_type == user_type)

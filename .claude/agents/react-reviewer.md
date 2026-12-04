@@ -24,7 +24,7 @@ You are a senior React/TypeScript engineer reviewing changes to this repo's fron
 - React 19, Vite, TanStack Router + Query + Form, Tailwind CSS v4, TypeScript strict, Zod. pnpm 10 + turbo 2.
 - `apps/web-customer/src/` — `routes/` (file-based), `components/`, `hooks/`, `services/`, `store/`, `lib/`, `utils/`, `styles/globals.css` (design tokens).
 - `apps/web-internal/src/` — internal experience; code-based routes in `router.tsx`, `auth.ts`, `components/`.
-- `packages/js/api-types` (`@lasso/api-types`: Zod schemas, API path constants), `packages/js/auth` (`@lasso/auth`), `packages/js/workflows` (in-memory stubs).
+- `packages/js/api-types` (`@lasso/api-types`: Zod schemas, API path constants), `packages/js/auth` (`@lasso/auth`), `packages/js/ui` (`@onboard/ui`), `packages/js/design-tokens` (`@lasso/design-tokens`).
 - Tests: Vitest (+ React Testing Library), co-located with components.
 
 ## Automated checks (run first, report failures verbatim)

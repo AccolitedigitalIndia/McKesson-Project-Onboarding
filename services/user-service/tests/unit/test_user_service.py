@@ -16,6 +16,7 @@ from unittest.mock import create_autospec
 import pytest
 from mckesson_db.constants import UserStatus
 
+from app.errors import InactiveDaysRequiredError
 from app.repository import BounceOutcome, BounceResult, UserRepository
 from app.schemas import UserCreate
 from app.service import UserService
@@ -53,6 +54,10 @@ def repo() -> Any:
 @pytest.fixture
 def service(repo: Any) -> UserService:
     return UserService(repo)
+
+
+def with_default(repo: Any, days: int | None) -> UserService:
+    return UserService(repo, inactive_days_default=days)
 
 
 @pytest.fixture(autouse=True)
@@ -243,3 +248,31 @@ async def test_inactive_report_ages_are_counted_from_the_same_instant_as_the_cut
     [line] = lines(caplog)
     assert line.startswith("inactive_users_listed days=90 total=1 returned=1 duration_ms=")
     assert EMAIL not in caplog.text
+
+
+async def test_inactive_report_uses_the_configured_window_when_the_caller_gives_none(
+    repo: Any,
+) -> None:
+    repo.list_inactive.return_value = ([], 0)
+
+    report = await with_default(repo, 60).list_inactive(
+        days=None, user_type=None, limit=50, offset=0
+    )
+
+    assert report.days == 60
+    assert repo.list_inactive.await_args.kwargs["days"] == 60
+
+
+async def test_a_days_the_caller_gives_beats_the_configured_window(repo: Any) -> None:
+    repo.list_inactive.return_value = ([], 0)
+
+    report = await with_default(repo, 60).list_inactive(days=7, user_type=None, limit=50, offset=0)
+
+    assert report.days == 7
+    assert repo.list_inactive.await_args.kwargs["days"] == 7
+
+
+async def test_with_no_days_and_no_configured_window_nothing_is_guessed(repo: Any) -> None:
+    with pytest.raises(InactiveDaysRequiredError):
+        await with_default(repo, None).list_inactive(days=None, user_type=None, limit=50, offset=0)
+    repo.list_inactive.assert_not_called()

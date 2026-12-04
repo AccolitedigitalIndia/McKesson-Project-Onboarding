@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 from collections.abc import Callable
 
 import httpx
@@ -23,10 +22,6 @@ from auth_core.session_login.settings import (
 )
 
 logger = get_logger(__name__)
-
-
-def _mock_requested() -> bool:
-    return os.getenv("SIGNIN_GATEWAY", "").strip().lower() == "mock"
 
 
 def _default_client_factory() -> httpx.AsyncClient:
@@ -76,7 +71,7 @@ async def init_session_login(app: FastAPI) -> None:
         try:
             state.settings = load_settings(state.default_cookie_name)
         except ConfigError as e:
-            if not state.required and not okta_env_present() and not _mock_requested():
+            if not state.required and not okta_env_present():
                 # No Okta configuration at all: cookie login is simply off here.
                 logger.info("session_login_disabled", reason="no OKTA_* variables set")
             elif is_development_env():
@@ -85,7 +80,7 @@ async def init_session_login(app: FastAPI) -> None:
                 # Outside local dev a half-configured login must stop the boot,
                 # not silently serve a broken auth surface.
                 raise
-    if state.settings is not None and not state.settings.is_mock:
+    if state.settings is not None:
         # Read Okta's endpoints from its discovery document (env overrides win).
         # Outside dev this refuses to boot if they cannot be resolved.
         async with state.http_client_factory() as client:

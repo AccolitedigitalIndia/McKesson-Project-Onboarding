@@ -48,3 +48,13 @@ async def test_repository_update_rejects_fields_outside_the_allow_list(field: st
     repo = UserRepository(None)
     with pytest.raises(ValueError, match=field):
         await repo.update(uuid.uuid4(), {field: "x"}, None)
+
+
+@pytest.mark.parametrize("days", [10**6, 10**12])
+async def test_an_inactivity_window_longer_than_any_date_lists_nobody(days: int) -> None:
+    """There is no upper limit on days; one that reaches before year 1 must be empty, not a 500.
+
+    The repository returns before it touches the (absent) session.
+    """
+    repo = UserRepository(None)  # type: ignore[arg-type]
+    assert await repo.list_inactive(days=days, user_type=None, limit=50, offset=0) == ([], 0)

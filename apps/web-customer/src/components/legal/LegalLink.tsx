@@ -4,7 +4,7 @@
 // in a new tab while it is listed in VITE_LEGAL_EXTERNAL_DOCUMENTS (legalLink).
 
 import type { LegalDocumentSlug } from "@lasso/api-types";
-import { TextAnchor, TextLink, type TextLinkVariant } from "@lasso/ui";
+import { TextAnchor, TextLink, type TextLinkVariant } from "@onboard/ui";
 import type { ReactNode } from "react";
 import { legalLink } from "../../lib/signinLinks";
 

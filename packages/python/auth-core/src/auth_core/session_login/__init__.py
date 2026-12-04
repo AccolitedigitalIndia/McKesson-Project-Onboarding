@@ -6,7 +6,7 @@ Each BFF gets its own cookie name and its own Okta app through its own env.
 """
 
 from auth_core.session_login.auth_router import build_auth_router
-from auth_core.session_login.backend import LoginRefused, SessionBackend
+from auth_core.session_login.backend import REFUSED_NO_ROLE, LoginRefused, SessionBackend
 from auth_core.session_login.cookies import clear_session_cookie, set_session_cookie
 from auth_core.session_login.deps import (
     CurrentAuth,
@@ -31,7 +31,7 @@ from auth_core.session_login.oidc_client import (
 )
 from auth_core.session_login.reference import new_reference
 from auth_core.session_login.sessions import InMemorySessionStore, Session, SessionStore
-from auth_core.session_login.settings import ConfigError, Settings, signin_gateway
+from auth_core.session_login.settings import ConfigError, Settings
 
 __all__ = [
     "ConfigError",
@@ -40,6 +40,7 @@ __all__ = [
     "InMemoryBackend",
     "InMemorySessionStore",
     "LoginRefused",
+    "REFUSED_NO_ROLE",
     "Session",
     "SessionBackend",
     "SessionLoginState",
@@ -63,5 +64,4 @@ __all__ = [
     "revoke_token",
     "session_status",
     "set_session_cookie",
-    "signin_gateway",
 ]

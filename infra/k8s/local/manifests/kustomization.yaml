@@ -8,13 +8,12 @@ resources:
   - web-internal.yaml
   - bff-customer.yaml
   - bff-internal.yaml
-  - example-service.yaml
 # Naming rule: each application manifest is named after its service
 # (<service>.yaml == the service's key in SERVICES in ../toolbox/local-cluster.sh,
 # == its Deployment/Service name). Infrastructure files (namespace.yaml,
 # postgres.yaml) are named after what they are.
 # These manifests are local-only (kind): NodePorts, :local image tags, localhost CORS.
 #
-# To add a service: copy example-service.yaml to <new-service>.yaml and change
+# To add a service: copy bff-internal.yaml to <new-service>.yaml and change
 # names/ports/image, add it above, add a NodePort mapping in ../kind-config.yaml if it
 # needs host access, and add it to the service tables in ../toolbox/local-cluster.sh.

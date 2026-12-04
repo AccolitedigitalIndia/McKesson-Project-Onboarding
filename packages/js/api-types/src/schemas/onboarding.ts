@@ -137,9 +137,8 @@ export const OnboardingStateSchema = z.object({
 });
 export type OnboardingState = z.infer<typeof OnboardingStateSchema>;
 
-// Per-submission failure-injection knob. Honored by /onboarding/submit only
-// when DEMO_MODE=true on the API; silently ignored otherwise. Maps to
-// specific stages in the activation simulator.
+// Failure modes that map to specific stages in the activation simulator. A reviewer's
+// place_hold action sets compliance_hold.
 export const DemoFailureModeEnum = z.enum([
   "broker_timeout",
   "compliance_hold",
@@ -249,7 +248,6 @@ export type SaveResponse = z.infer<typeof SaveResponseSchema>;
 
 export const SubmitRequestSchema = z.object({
   customerId: z.string().min(1).max(64),
-  demoFailureMode: DemoFailureModeEnum.nullish(),
   // PoC ONLY — recipient/subject/body sent verbatim to the backend so
   // it can relay to ACS. nullish keeps the field optional for callers
   // that don't need to send email (existing tests, etc.).

@@ -6,8 +6,10 @@ canned responses; everything else returns a generic positive response.
 
 from __future__ import annotations
 
+import pytest
 from app.main import app
 from fastapi.testclient import TestClient
+from structlog.testing import capture_logs
 
 
 def test_dea_sentinel_expired(mock_jwt_headers: dict[str, str]) -> None:
@@ -187,3 +189,19 @@ def test_dea_path_max_length_enforced(mock_jwt_headers: dict[str, str]) -> None:
     with TestClient(app) as client:
         r = client.get(f"/brokers/dea/{overlong}", headers=mock_jwt_headers)
     assert r.status_code == 422
+
+
+@pytest.mark.parametrize("tax_id", ["12-3456789", "99-9999992"])  # a generic one, a sentinel
+def test_broker_credit_lookup_logs_no_tax_id(mock_jwt_headers: dict[str, str], tax_id: str) -> None:
+    # Covers the route's own structlog events (captured before the processors run): the handler
+    # logs the lookup without a tax_id field. It does NOT cover the request path, which carries
+    # the tax id: the middleware's bound `path` and uvicorn's access line are masked, and proven
+    # in tests/logging_adr0005/test_masking.py (test_a_broker_lookup_writes_no_log_line_with_the_
+    # raw_value, test_the_access_denied_line_of_a_refused_lookup_carries_no_raw_value).
+    with capture_logs() as logs, TestClient(app) as client:
+        r = client.get(f"/brokers/credit/{tax_id}", headers=mock_jwt_headers)
+    assert r.status_code == 200
+    lookups = [e for e in logs if e["event"] == "broker_credit_lookup"]
+    assert lookups, "the lookup is still logged"
+    assert tax_id not in repr(logs)
+    assert all("tax_id" not in e for e in lookups)

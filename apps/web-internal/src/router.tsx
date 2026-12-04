@@ -11,7 +11,7 @@ import { useEffect } from "react";
 import { authProvider } from "./auth";
 import { SessionTimeoutWarning } from "./components/app/SessionTimeoutWarning";
 import { StaffStatusPage } from "./components/app/StaffStatusPage";
-import { Button, ButtonAnchor, TextAnchor, TextButton, WorkspaceLoading } from "@lasso/ui";
+import { Button, ButtonAnchor, TextAnchor, TextButton, WorkspaceLoading } from "@onboard/ui";
 import { DashboardHero } from "./components/DashboardHero";
 import { InternalTopNav } from "./components/InternalTopNav";
 import {
@@ -33,12 +33,16 @@ import {
   loadAccess,
   STAFF_ROLES,
   type AccessStatus,
+  type StaffAccess,
 } from "./lib/access";
 import { STAFF_LINKS } from "./lib/config";
 import { useAdminSettings } from "./lib/staffApi";
 import { MOCK_DASHBOARD } from "./lib/mockDashboardData";
 
-const PUBLIC_PATHS = ["/login", "/auth/callback"];
+// Reachable without a session. A staff member with no role gets no session (the
+// BFF refuses the sign-in and sends the browser to /role-pending), so that
+// screen is static: no access call, no session needed.
+const PUBLIC_PATHS = ["/login", "/auth/callback", "/role-pending"];
 
 // Where each access status belongs.
 const SCREEN_FOR: Record<AccessStatus, "/internal/dashboard" | "/no-access" | "/role-pending"> = {
@@ -47,12 +51,23 @@ const SCREEN_FOR: Record<AccessStatus, "/internal/dashboard" | "/no-access" | "/
   role_pending: "/role-pending",
 };
 
-// Loads the caller's access for a guard; a dead session goes back to sign-in.
-async function accessOrSignIn(fresh = false) {
+// What a refused access call (403) means to a guard: the server answered, so the session is live,
+// but this person is not active, pre-provisioned staff. That is the "no access" screen, so a guard
+// that gets a 403 sees the same answer as an explicit "no_app_access" (and /no-access itself,
+// which also loads access, renders instead of redirecting to itself).
+const REFUSED: StaffAccess = { status: "no_app_access", roles: [], name: "", email: "" };
+
+// Loads the caller's access for a guard; a dead session goes back to sign-in, a refused one is
+// "no access".
+async function accessOrSignIn(fresh = false): Promise<StaffAccess> {
   try {
     return await loadAccess({ fresh });
   } catch (err) {
     if (err instanceof AccessError && err.status === 401) throw redirect({ to: "/login" });
+    if (err instanceof AccessError && err.status === 403) {
+      forgetAccess();
+      return REFUSED;
+    }
     throw err;
   }
 }
@@ -132,8 +147,12 @@ function NoAppAccessScreen() {
   );
 }
 
-// 1.7 Role Pending.
+// 1.7 Role Pending. Static: the BFF gives a staff member with no role no session, so normally the
+// visitor has none and "Sign out" is a plain link back to the sign-in page. A visitor who does hold
+// a session (a role granted since, or the page opened by hand) still gets a real sign-out, so the
+// link never leaves a live session behind.
 function RolePendingScreen() {
+  const signedIn = authProvider.isAuthenticated();
   return (
     <StaffStatusPage title={ROLE_PENDING.title} description={ROLE_PENDING.body}>
       <ButtonAnchor
@@ -153,9 +172,15 @@ function RolePendingScreen() {
       >
         {ROLE_PENDING.contactItSupport}
       </ButtonAnchor>
-      <TextButton chevron="right" onClick={() => void authProvider.signOut()}>
-        {ROLE_PENDING.signOut}
-      </TextButton>
+      {signedIn ? (
+        <TextButton chevron="right" onClick={() => void authProvider.signOut()}>
+          {ROLE_PENDING.signOut}
+        </TextButton>
+      ) : (
+        <TextAnchor variant="secondary" chevron="right" newTab={false} href={STAFF_LINKS.signIn}>
+          {ROLE_PENDING.signOut}
+        </TextAnchor>
+      )}
     </StaffStatusPage>
   );
 }
@@ -247,7 +272,7 @@ function LoginRedirect() {
   return null;
 }
 
-const routeTree = rootRoute.addChildren([
+export const routeTree = rootRoute.addChildren([
   createRoute({
     getParentRoute: () => rootRoute,
     path: "/",
@@ -292,10 +317,6 @@ const routeTree = rootRoute.addChildren([
   createRoute({
     getParentRoute: () => rootRoute,
     path: "/role-pending",
-    async beforeLoad() {
-      const access = await accessOrSignIn(true);
-      if (access.status !== "role_pending") throw redirect({ to: SCREEN_FOR[access.status] });
-    },
     component: RolePendingScreen,
   }),
   createRoute({

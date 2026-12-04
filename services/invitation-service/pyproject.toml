@@ -18,6 +18,9 @@ azure-keyvault-secrets = ">=4.8"
 azure-storage-blob = ">=12.24"  # cold-storage archive of Okta requests/responses (Cold tier)
 aiohttp = ">=3.9"  # the async Azure SDK clients (azure.storage.blob.aio, azure.identity.aio) need it
 okta-client = {path = "../../packages/python/okta-client", develop = true}  # shared Okta Users API client
+# The shared interceptor (deny by default). It brings mckesson-db (a path dependency of its own);
+# this service never opens a database.
+mckesson-authz-core = {path = "../../packages/python/authz-core", develop = true}
 # onboard_logging (packages/python/logging) is put on sys.path by app/__init__.py, not installed;
 # these are the third-party packages it and init_telemetry() need (same set as apps/bff-internal).
 opentelemetry-sdk = ">=1.27"

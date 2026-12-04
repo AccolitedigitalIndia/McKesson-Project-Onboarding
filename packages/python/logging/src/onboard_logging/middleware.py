@@ -25,6 +25,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from onboard_logging.config import bind_request_context, clear_request_context, get_logger
 from onboard_logging.errors import error_envelope
+from onboard_logging.masking import mask_path
 
 REQUEST_ID_HEADER = "x-request-id"
 TRACE_RESPONSE_HEADER = "traceresponse"
@@ -88,7 +89,11 @@ class CorrelationMiddleware:
             return
 
         request_id, trace_id = resolve_correlation(Headers(scope=scope))
-        context = {"request_id": request_id, "method": scope["method"], "path": scope["path"]}
+        context = {
+            "request_id": request_id,
+            "method": scope["method"],
+            "path": mask_path(scope["path"]),
+        }
         if trace_id:
             context["trace_id"] = trace_id
         bind_request_context(**context)

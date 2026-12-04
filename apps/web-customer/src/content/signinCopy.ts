@@ -265,12 +265,6 @@ export const NOT_ACTIVATED_SCREEN = {
 export const INVITATION_SENT =
   "If we found an invitation for that email, we've sent a new one. Check your inbox.";
 
-// LOCAL DEV ONLY: shown when the mock gateway returns the emailed link.
-export const DEV_LINK = {
-  label: "Local development only: no email was sent. Open the link the email would contain:",
-  open: "Open link",
-} as const;
-
 // --- Invitation and activation (2.x) -------------------------------------------
 
 export const CHOOSE_METHOD_SCREEN = {

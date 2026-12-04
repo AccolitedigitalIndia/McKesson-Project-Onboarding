@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { SESSION_WARNING } from "../../content/staffCopy";
-import { Alert, Button, Modal, TextButton } from "@lasso/ui";
+import { Alert, Button, Modal, TextButton } from "@onboard/ui";
 
 interface Props {
   secondsLeft: number;

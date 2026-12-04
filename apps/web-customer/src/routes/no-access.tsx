@@ -6,7 +6,7 @@ import { authProvider } from "../lib/auth";
 import { ME_QUERY_KEY } from "../lib/me";
 import { queryClient } from "../lib/queryClient";
 import { Route as rootRoute } from "./__root";
-import { Button, TextButton } from "@lasso/ui";
+import { Button, TextButton } from "@onboard/ui";
 
 export const Route = createRoute({
   getParentRoute: () => rootRoute,

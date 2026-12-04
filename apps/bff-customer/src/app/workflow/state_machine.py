@@ -39,7 +39,6 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from app.auth import is_demo_mode
 from app.logging import get_logger
 from shared_api.schemas import (
     ActionAuditEntry,
@@ -66,7 +65,7 @@ __all__ = [
     "derive_onboarding_status",
     "get",
     "get_by_submission_id",
-    "get_by_submission_id_any_user",
+    "get_by_submission_id_for_staff",
     "get_or_create",
     "get_session_for_customer",
     "record_action",
@@ -74,7 +73,6 @@ __all__ = [
     "record_field",
     "reset",
     "set_archetype",
-    "set_demo_failure_mode",
 ]
 
 log = get_logger(__name__)
@@ -122,8 +120,7 @@ class _SessionRecord:
     documents: list[str] = field(default_factory=list)
     submission_id: str | None = None
     submitted_at: datetime | None = None
-    # Carries B1.7 demo failure injection AND B1.9's place_hold action target —
-    # the action route sets `compliance_hold` here regardless of DEMO_MODE so
+    # Carries the place_hold action target: the action route sets `compliance_hold` here so
     # the existing activation simulator's compliance_review→blocked path
     # renders the held state without bespoke wiring. The "demo_" prefix is a
     # historical artifact; rename is a cleanup follow-up.
@@ -137,11 +134,6 @@ class _SessionRecord:
     audit_log: list[ActionAuditEntry] = field(default_factory=list)
     created_at: datetime = field(default_factory=lambda: datetime.now(UTC))
     updated_at: datetime = field(default_factory=lambda: datetime.now(UTC))
-    # Demo-seed fixtures set this so `_evict_expired` skips them. The dashboard
-    # read path (`get_session_for_customer`) doesn't refresh `updated_at`, so
-    # without pinning every seeded session would expire together at 24h of
-    # container uptime — see `apply_seeded_sessions` in workflow/demo_seed.py.
-    pinned: bool = False
 
 
 _SESSION_STORE: dict[str, _SessionRecord] = {}
@@ -248,10 +240,6 @@ def advance(customer_id: str, user_id: str, target_step: OnboardingStep) -> _Ses
     `submitted` without passing through verify, documents, and review
     first.
 
-    B1.7 demo controls that need to force a non-adjacent state must do so
-    out-of-band (a DEMO_MODE-gated helper that mutates the record
-    directly), not through this function.
-
     Transitioning to `submitted` assigns a `submission_id` and stamps
     `submitted_at` if not already set, and registers the id in
     `_SUBMISSION_INDEX` for B1.6's /status route lookup.
@@ -307,27 +295,18 @@ def get_by_submission_id(submission_id: str, user_id: str) -> _SessionRecord | N
     return record
 
 
-def get_by_submission_id_any_user(submission_id: str) -> _SessionRecord | None:
-    """CSR-scope lookup — same contract as `get_by_submission_id` minus
-    the ownership check. Used by routes that intentionally relax
-    user-scoping under DEMO_MODE so an audience of Supabase-authed
-    reviewers can drill into any seeded submission. Outside DEMO_MODE,
-    callers should keep using the user-scoped `get_by_submission_id` so
-    the cross-user 404-not-403 contract remains in force.
+def get_by_submission_id_for_staff(submission_id: str) -> _SessionRecord | None:
+    """Staff-scope lookup: the same contract as `get_by_submission_id` minus the ownership check.
 
-    Mirrors `get_session_for_customer`'s posture for /customers and
-    /customer/{id} reads.
-
-    Raises `RuntimeError` outside DEMO_MODE — convention is too easy to
-    drift past and a missing ownership check is hard to spot in review.
-    Fail loud at runtime instead.
+    A McKesson reviewer works cases that customers own, so ownership cannot be the test for them.
+    The CALLER must have established that the user is staff and holds the permission the route
+    needs (the route's `@requires*` plus `require_internal`); this function only skips ownership.
+    Customers keep using the user-scoped `get_by_submission_id`.
     """
-    if not is_demo_mode():
-        raise RuntimeError(
-            "get_by_submission_id_any_user is DEMO_MODE-only; "
-            "outside DEMO_MODE use the user-scoped get_by_submission_id "
-            "to enforce the cross-user 404-not-403 ownership contract."
-        )
+    return _submitted_record(submission_id)
+
+
+def _submitted_record(submission_id: str) -> _SessionRecord | None:
     customer_id = _SUBMISSION_INDEX.get(submission_id)
     if customer_id is None:
         return None
@@ -373,21 +352,6 @@ def derive_onboarding_status(record: _SessionRecord) -> OnboardingStatusEnum:
     return OnboardingStatusEnum.submitted
 
 
-def set_demo_failure_mode(
-    customer_id: str, user_id: str, mode: DemoFailureMode | None
-) -> _SessionRecord:
-    """Stamp the per-submission failure-injection knob on the record.
-
-    /onboarding/submit calls this only when DEMO_MODE is active (gate
-    lives in the route, not here, so tests can exercise both paths
-    without env mutation). Idempotent overwrite — last writer wins.
-    """
-    record = _require(customer_id, user_id)
-    record.demo_failure_mode = mode
-    record.updated_at = _now_utc()
-    return record
-
-
 def record_action(
     submission_id: str,
     user_id: str,
@@ -402,9 +366,9 @@ def record_action(
     so a probing user can't enumerate existing submissions. Routes map
     None → 404.
 
-    `csr_scope=True` (used by `/onboarding/{id}/action` under DEMO_MODE)
-    skips the ownership check; any authed user can apply actions to any
-    submission. The audit-log entry still records `actor_user_id` from
+    `csr_scope=True` (staff, who act on cases customers own, and DEMO_MODE)
+    skips the ownership check; the route must have established that the
+    caller may do so. The audit-log entry still records `actor_user_id` from
     the `user_id` parameter, so traces show the *real* user who clicked
     even when ownership was bypassed.
 
@@ -428,7 +392,7 @@ def record_action(
     GET endpoint surfaces this — the log is server-side only).
     """
     record = (
-        get_by_submission_id_any_user(submission_id)
+        get_by_submission_id_for_staff(submission_id)
         if csr_scope
         else get_by_submission_id(submission_id, user_id)
     )
@@ -515,10 +479,6 @@ def reset(customer_id: str, user_id: str) -> _SessionRecord:
     record.demo_failure_mode = None
     record.approved_at = None
     record.audit_log.clear()
-    # Drop pin status too — a reset session is no longer a fixture; it should
-    # follow the normal 24h TTL like any other intake-stage draft. Leaving
-    # this True would make a demo-reset record permanently un-evictable.
-    record.pinned = False
     record.updated_at = _now_utc()
     return record
 
@@ -538,7 +498,7 @@ def _require(customer_id: str, user_id: str) -> _SessionRecord:
 
 def _evict_expired(now: datetime) -> None:
     cutoff = now - _TTL
-    stale = [k for k, v in _SESSION_STORE.items() if not v.pinned and v.updated_at < cutoff]
+    stale = [k for k, v in _SESSION_STORE.items() if v.updated_at < cutoff]
     for k in stale:
         record = _SESSION_STORE.pop(k)
         # Drop the secondary index entry for any session that had reached

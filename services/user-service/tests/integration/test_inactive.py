@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from tests.integration.test_create_get import external, internal
 
 NewTenant = Callable[..., Awaitable[str]]
+NINETY = {"days": 90}  # there is no built-in window: every call says how many days
 
 
 async def _age(
@@ -46,7 +47,7 @@ async def test_lists_only_users_without_a_sign_in_for_90_days(
     await _age(database_url, stale, last_login_days=120, created_days=400)
     await _age(database_url, recent, last_login_days=10, created_days=400)
 
-    body = (await client.get("/users/inactive")).json()
+    body = (await client.get("/users/inactive", params=NINETY)).json()
 
     assert body["days"] == 90
     assert body["total"] == 1
@@ -64,7 +65,7 @@ async def test_boundary_is_exclusive_of_the_last_day(
     await _age(database_url, inside, last_login_days=89, created_days=400)
     await _age(database_url, outside, last_login_days=91, created_days=400)
 
-    uids = [u["uid"] for u in (await client.get("/users/inactive")).json()["items"]]
+    uids = [u["uid"] for u in (await client.get("/users/inactive", params=NINETY)).json()["items"]]
     assert uids == [outside]
 
 
@@ -76,7 +77,7 @@ async def test_never_signed_in_counts_from_creation(
     await _age(database_url, old, last_login_days=None, created_days=200)
     await _age(database_url, new, last_login_days=None, created_days=5)
 
-    items = (await client.get("/users/inactive")).json()["items"]
+    items = (await client.get("/users/inactive", params=NINETY)).json()["items"]
     assert [u["uid"] for u in items] == [old]
     assert items[0]["last_login_at"] is None
     assert items[0]["days_inactive"] == 200
@@ -94,7 +95,7 @@ async def test_disabled_and_invited_users_are_not_listed(
     for uid in (disabled, invited):
         await _age(database_url, uid, last_login_days=None, created_days=300)
 
-    assert (await client.get("/users/inactive")).json()["total"] == 0
+    assert (await client.get("/users/inactive", params=NINETY)).json()["total"] == 0
 
 
 async def test_days_and_user_type_parameters(
@@ -105,7 +106,7 @@ async def test_days_and_user_type_parameters(
     await _age(database_url, staff, last_login_days=40, created_days=300)
     await _age(database_url, customer, last_login_days=40, created_days=300)
 
-    assert (await client.get("/users/inactive")).json()["total"] == 0
+    assert (await client.get("/users/inactive", params=NINETY)).json()["total"] == 0
     both = (await client.get("/users/inactive", params={"days": 30})).json()
     assert both["days"] == 30
     assert both["total"] == 2
@@ -123,8 +124,10 @@ async def test_longest_inactive_first_and_paged(
     for uid, days in zip(uids, (100, 300, 200), strict=True):
         await _age(database_url, uid, last_login_days=days, created_days=400)
 
-    first = (await client.get("/users/inactive", params={"limit": 2})).json()
-    second = (await client.get("/users/inactive", params={"limit": 2, "offset": 2})).json()
+    first = (await client.get("/users/inactive", params={**NINETY, "limit": 2})).json()
+    second = (
+        await client.get("/users/inactive", params={**NINETY, "limit": 2, "offset": 2})
+    ).json()
     assert first["total"] == 3
     assert [u["uid"] for u in first["items"] + second["items"]] == [uids[1], uids[2], uids[0]]
 
@@ -133,5 +136,27 @@ async def test_invalid_parameters_are_422_and_inactive_is_not_a_uid(
     client: httpx.AsyncClient,
 ) -> None:
     assert (await client.get("/users/inactive", params={"days": 0})).status_code == 422
-    assert (await client.get("/users/inactive", params={"limit": 101})).status_code == 422
-    assert (await client.get("/users/inactive")).status_code == 200
+    assert (await client.get("/users/inactive", params={**NINETY, "limit": 101})).status_code == 422
+    assert (await client.get("/users/inactive", params=NINETY)).status_code == 200
+
+
+async def test_no_days_and_no_configured_window_is_422_days_required(
+    client: httpx.AsyncClient,
+) -> None:
+    response = await client.get("/users/inactive")
+    assert response.status_code == 422
+    assert response.json()["code"] == "days_required"
+
+
+async def test_days_has_no_upper_limit(client: httpx.AsyncClient, database_url: str) -> None:
+    ancient = await _make(client, "ancient@mckesson.com")
+    await _age(database_url, ancient, last_login_days=5000, created_days=6000)
+
+    for days in (3651, 4000):  # beyond the old 3650 cap
+        body = (await client.get("/users/inactive", params={"days": days})).json()
+        assert body["days"] == days
+        assert body["total"] == (1 if days < 5000 else 0)
+    # A window longer than any date: nobody, and no crash.
+    huge = await client.get("/users/inactive", params={"days": 10**12})
+    assert huge.status_code == 200
+    assert huge.json()["total"] == 0

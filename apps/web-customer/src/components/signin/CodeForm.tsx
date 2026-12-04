@@ -1,5 +1,5 @@
 import { CODE_SCREEN } from "../../content/signinCopy";
-import { Alert, Button, CodeInput, Heading, Intro, StatusMessage, TextButton } from "@lasso/ui";
+import { Alert, Button, CodeInput, Heading, Intro, StatusMessage, TextButton } from "@onboard/ui";
 
 export interface CodeError {
   title?: string;

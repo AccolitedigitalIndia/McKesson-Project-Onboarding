@@ -1,10 +1,10 @@
 import type { ReactNode } from "react";
-import { LegalText, UnauthFooter, UnauthLayout } from "@lasso/ui";
+import { LegalText, UnauthFooter, UnauthLayout } from "@onboard/ui";
 import { BRAND, LEGAL } from "../../content/signinCopy";
 import { legalLink, SIGNIN_LINKS } from "../../lib/signinLinks";
 import { LegalLink } from "../legal/LegalLink";
 
-// The app's copy, links and images wired into @lasso/ui's unauthenticated
+// The app's copy, links and images wired into @onboard/ui's unauthenticated
 // layout (Figma "CR - UI Sign In - Create Account", 1:2059 and siblings).
 // Every page before sign-in uses it, so they all share one footer.
 

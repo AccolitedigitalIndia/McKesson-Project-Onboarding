@@ -16,6 +16,7 @@ from mckesson_db.constants import UserStatus, UserType
 from mckesson_db.models import User
 
 from app.audit import changed_fields
+from app.errors import InactiveDaysRequiredError
 from app.repository import BounceOutcome, UserRepository
 from app.schemas import InactiveUserReport, InactiveUserReportItem, UserCreate, UserOut
 
@@ -23,8 +24,9 @@ log = logging.getLogger("user_service")
 
 
 class UserService:
-    def __init__(self, repo: UserRepository) -> None:
+    def __init__(self, repo: UserRepository, inactive_days_default: int | None = None) -> None:
         self._repo = repo
+        self._inactive_days_default = inactive_days_default
 
     async def create(self, data: UserCreate, actor: uuid.UUID | None) -> User:
         user = await self._repo.create(data, actor)
@@ -124,9 +126,17 @@ class UserService:
         return user
 
     async def list_inactive(
-        self, *, days: int, user_type: UserType | None, limit: int, offset: int
+        self, *, days: int | None, user_type: UserType | None, limit: int, offset: int
     ) -> InactiveUserReport:
-        """Active users with no sign-in for ``days`` days, longest-inactive first."""
+        """Active users with no sign-in for ``days`` days, longest-inactive first.
+
+        ``days`` falls back to the configured window; with neither, raises
+        ``InactiveDaysRequiredError`` (nothing is guessed).
+        """
+        if days is None:
+            days = self._inactive_days_default
+        if days is None:
+            raise InactiveDaysRequiredError
         started = time.perf_counter()
         now = datetime.now(UTC)  # one instant for the cutoff and for every age in the report
         rows, total = await self._repo.list_inactive(
