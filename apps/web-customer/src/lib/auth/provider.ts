@@ -1,1 +1,1 @@
-export type { AuthProvider, AuthUser, SignInResult } from "@lasso/auth";
+export type { AuthProvider, AuthUser, SignInResult } from "@onboard/auth";

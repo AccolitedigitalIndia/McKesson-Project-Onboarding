@@ -7,6 +7,7 @@ from app.auth import CurrentUser
 from app.data import customer_repo
 from app.limiter import limiter
 from app.workflows.engine import EngineResult, resolve_for_customer
+from authz_core import requires_any
 from fastapi import APIRouter, HTTPException, Path, Request, Response
 from shared_api.schemas import (
     ArchetypeEnum,
@@ -108,6 +109,7 @@ def _derive_confidence(records: list[RegulatoryVerificationRecord]) -> float | N
     response_model=ValidationResponse,
     responses=_VALIDATION_RESPONSES,
 )
+@requires_any("wizard.access", "queue.view_own")
 @limiter.limit("60/minute")  # type: ignore[untyped-decorator]
 async def get_validation(
     request: Request,

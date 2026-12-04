@@ -21,11 +21,19 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 import httpx
-from fastapi import FastAPI
+from authz_core import assert_routes_declared
+from fastapi import Depends, FastAPI
 from okta_client import ExchangeSink, OktaOAuthTokenProvider, OktaUsersApiClient, RetryPolicy
-from onboard_logging import CorrelationMiddleware, configure_logging, get_logger, init_telemetry
+from onboard_logging import (
+    CorrelationMiddleware,
+    configure_logging,
+    get_logger,
+    init_telemetry,
+    register_access_denied_handler,
+)
 
 from app import __version__, demo_print
+from app.authz import build_interceptor
 from app.config import Settings, get_settings
 from app.okta_archive import BlobExchangeArchive
 from app.routes.health import router as health_router
@@ -136,15 +144,34 @@ def create_app(
                 await archive.aclose()  # after the last Okta call: uploads what is still queued
             log.info("shutdown")
 
-    app = FastAPI(title="Invitation Service", version=__version__, lifespan=lifespan)
+    docs = bool(settings and settings.enable_docs) or (
+        settings is None and os.environ.get("ENABLE_DOCS", "").strip().lower() == "true"
+    )
+    app = FastAPI(
+        title="Invitation Service",
+        version=__version__,
+        lifespan=lifespan,
+        docs_url="/docs" if docs else None,
+        redoc_url="/redoc" if docs else None,
+        openapi_url="/openapi.json" if docs else None,
+    )
 
     # Request id / traceparent, one `request_completed` line per request, and the standard
     # error envelope for unhandled errors all come from the shared middleware.
     app.add_middleware(CorrelationMiddleware, quiet_paths=_QUIET_PATHS)
+    # A 403 gets the standard envelope with the reference to quote; `detail` stays. A 401 keeps
+    # its own body (`Invalid or missing API key`).
+    register_access_denied_handler(app)
     init_telemetry(app)  # no-op export unless OTEL_EXPORTER_OTLP_ENDPOINT is set
 
+    # Deny by default: the interceptor runs before every route and refuses one that declared
+    # nothing. It is added before any route, because a router copies the app's dependencies when
+    # a route is added.
+    app.router.dependencies.append(Depends(build_interceptor()))
     app.include_router(health_router)
     app.include_router(invitations_router)
+    # Refuse to start with a route the interceptor cannot cover.
+    assert_routes_declared(app, docs_ok=docs)
     return app
 
 

@@ -1,5 +1,5 @@
 [tool.poetry]
-name = "lasso-schemas"
+name = "onboard-schemas"
 version = "0.1.0"
 description = "Shared Python models"
 package-mode = false

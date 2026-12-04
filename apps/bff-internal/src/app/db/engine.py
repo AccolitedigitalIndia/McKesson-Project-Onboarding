@@ -67,6 +67,13 @@ def get_sessionmaker() -> async_sessionmaker[AsyncSession]:
     return _sessionmaker
 
 
+def get_engine() -> AsyncEngine:
+    """The engine behind `get_sessionmaker()` (the shared sign-in test helpers use it)."""
+    get_sessionmaker()
+    assert _engine is not None
+    return _engine
+
+
 async def dispose_engine() -> None:
     global _engine, _sessionmaker, _settings
     engine = _engine

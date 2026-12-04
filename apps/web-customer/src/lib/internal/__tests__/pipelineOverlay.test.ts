@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { CustomerProfile } from "@lasso/api-types";
+import type { CustomerProfile } from "@onboard/api-types";
 import { toPipelineCustomer } from "../pipelineOverlay";
 
 function makeProfile(overrides: Partial<CustomerProfile> = {}): CustomerProfile {

@@ -5,7 +5,7 @@ import type {
   OnboardingStatusResponse,
   StatusEvent,
   StatusVariant,
-} from "@lasso/api-types";
+} from "@onboard/api-types";
 
 export type MilestoneSummary = { title: string; description: string; date: string };
 

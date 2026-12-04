@@ -12,11 +12,12 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from app.config import Settings
 from app.deps import get_repository
+from app.errors import LastTenantError
 from app.main import create_app
-from app.repository import LastTenantError
+from app.repository import BounceOutcome, BounceResult, StatusResult
 from app.schemas import UserCreate
+from tests.helpers import RouteCallerClient, make_settings
 
 NOW = datetime(2026, 1, 1, tzinfo=UTC)
 
@@ -65,8 +66,10 @@ class FakeRepository:
 
     async def set_status(
         self, uid: uuid.UUID, status: str, actor: uuid.UUID | None
-    ) -> FakeUser | None:
-        return await self.update(uid, {"status": status}, actor)
+    ) -> StatusResult:
+        before = self.users.get(uid)
+        changed = before is not None and before.status != status
+        return StatusResult(await self.update(uid, {"status": status}, actor), changed)
 
     async def add_tenant(
         self, uid: uuid.UUID, tenant_uid: uuid.UUID, actor: uuid.UUID | None
@@ -83,7 +86,7 @@ class FakeRepository:
         okta_event_id: str,
         occurred_at: datetime | None,
         actor: uuid.UUID | None,
-    ) -> FakeUser | None:
+    ) -> BounceResult:
         self.last_actor = actor
         for user in self.users.values():
             if user.email.lower() == email.lower() and user.status == "invited":
@@ -99,8 +102,8 @@ class FakeRepository:
                     invitation_bounced_at=occurred_at or NOW,
                     invitation_bounce_event_id=okta_event_id,
                 )
-                return user
-        return None
+                return BounceResult(user, BounceOutcome.RECORDED)
+        return BounceResult(None, BounceOutcome.NOT_FOUND)
 
     async def clear_invitation_bounce(
         self, uid: uuid.UUID, actor: uuid.UUID | None
@@ -133,9 +136,9 @@ def repo() -> FakeRepository:
 
 @pytest.fixture
 def client(repo: FakeRepository) -> Iterator[TestClient]:
-    app = create_app(Settings(database_url="postgresql://u:p@localhost:1/none"))
+    app = create_app(make_settings())
     app.dependency_overrides[get_repository] = lambda: repo
-    yield TestClient(app)
+    yield RouteCallerClient(app)
 
 
 BODY = {"user_type": "internal", "email": "a@mckesson.com", "display_name": "A"}

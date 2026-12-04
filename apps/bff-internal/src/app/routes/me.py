@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from app.deps import Staff
+from authz_core import authenticated
 from fastapi import APIRouter
 from pydantic import BaseModel
 
@@ -16,8 +17,10 @@ class AccessResponse(BaseModel):
 
 
 @router.get("/access", response_model=AccessResponse)
+@authenticated
 async def my_access(staff: Staff) -> AccessResponse:
-    """Empty ``groups`` and ``permissions`` mean "signed in, but no role assigned yet"."""
+    """Any signed-in staff member (the screens that say what happens next need no permission).
+    Empty ``groups`` and ``permissions`` mean "signed in, but no role assigned yet"."""
     return AccessResponse(
         user_uid=str(staff.user_uid),
         groups=list(staff.groups),

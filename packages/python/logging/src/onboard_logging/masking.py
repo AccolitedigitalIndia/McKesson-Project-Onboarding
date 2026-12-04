@@ -6,7 +6,8 @@ Layers, all applied to every structlog event (and to every span before export):
   ``*_email`` or ``*password*``) is replaced wholesale with ``[REDACTED]``.
 - **Values**: free-text strings (messages, exception text, URLs) are scanned for secret and PII
   patterns and masked: credentials in connection strings, ``Bearer``/JWT/``sk-`` tokens,
-  ``password=...`` pairs, and partially-masked email, phone, SSN and DEA values.
+  ``password=...`` pairs, partially-masked email, phone, SSN, EIN and DEA values, and the
+  identifier in a broker lookup path (``/brokers/credit/<tax id>`` and its siblings).
 - **Objects**: anything that is not a plain scalar/dict/list/tuple (exceptions, models, URLs, sets)
   is converted with ``str()`` and masked, so ``log.error("x", error=exc)`` cannot leak.
 
@@ -78,6 +79,10 @@ REDACT_KEYS = frozenset(
         "dea",
         "dea_number",
         "license_number",
+        "tax_id",
+        "taxid",
+        "tax_identification_number",
+        "ein",
     }
 )
 
@@ -90,6 +95,8 @@ _REDACT_SUFFIXES = (
     "_ssn",
     "_npi",
     "_dea",
+    "_tax_id",
+    "_ein",
     "_token",
     "_secret",
     "_password",
@@ -116,6 +123,12 @@ _EMAIL_RE = re.compile(
 _PHONE_RE = re.compile(r"(?<![\w.])(?:\+?1[\s.-]?)?\(?\d{3}\)?[\s.-]?\d{3}[\s.-]\d{4}(?!\d)")
 _PHONE_LAST4_RE = re.compile(r"(\d{4})$")
 _DEA_RE = re.compile(r"\b[A-Za-z]{2}\d{3}(\d{4})\b")
+# An EIN (12-3456789). Bare 9/10-digit runs stay unmasked (see the module docstring).
+_EIN_RE = re.compile(r"(?<![\w-])\d{2}-\d{7}(?![\w-])")
+# The value of a broker lookup route: /brokers/credit/{tax_id}, /accreditation/{npi}, /dea/{number}.
+# Those routes carry a tax id, NPI or DEA number in the path itself, so the path is masked wherever
+# it is logged (the request context, uvicorn's access line).
+_BROKER_PATH_RE = re.compile(r"(/brokers/(?:credit|accreditation|dea)/)[^/\s?#\"']+")
 
 
 def _mask_phone(match: re.Match[str]) -> str:
@@ -123,17 +136,24 @@ def _mask_phone(match: re.Match[str]) -> str:
     return f"***-***-{last4.group(1)}" if last4 else REDACTED
 
 
+def mask_path(path: str) -> str:
+    """A request path that is safe to log: the identifier of a broker lookup is redacted."""
+    return _BROKER_PATH_RE.sub(lambda m: m.group(1) + REDACTED, path)
+
+
 def mask_text(value: str) -> str:
     """Mask secret and PII patterns inside a free-text string."""
     truncated = len(value) - MAX_SCAN_CHARS
     if truncated > 0:
         value = value[:MAX_SCAN_CHARS]
+    value = mask_path(value)
     value = _DSN_RE.sub(rf"\1{REDACTED}@", value)
     value = _BEARER_RE.sub(rf"\1 {REDACTED}", value)
     value = _JWT_RE.sub(REDACTED, value)
     value = _SK_RE.sub(REDACTED, value)
     value = _KV_SECRET_RE.sub(rf"\1\2{REDACTED}", value)
     value = _SSN_RE.sub(REDACTED, value)
+    value = _EIN_RE.sub(REDACTED, value)
     value = _EMAIL_RE.sub(r"\1***@\2***\3", value)
     value = _PHONE_RE.sub(_mask_phone, value)
     value = _DEA_RE.sub(r"*****\1", value)

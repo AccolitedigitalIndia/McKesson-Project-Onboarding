@@ -1,5 +1,5 @@
-import { createBffAuthProvider } from "@lasso/auth";
-import { API_PATHS } from "@lasso/api-types";
+import { createBffAuthProvider } from "@onboard/auth";
+import { API_PATHS } from "@onboard/api-types";
 import { queryClient } from "../queryClient";
 
 // Customers sign in through bff-customer, which runs the Okta code exchange and

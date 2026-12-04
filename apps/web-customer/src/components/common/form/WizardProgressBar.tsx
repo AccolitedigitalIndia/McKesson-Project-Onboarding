@@ -1,4 +1,4 @@
-import { DEMO_CUSTOMER_NAME } from "@lasso/api-types";
+import { DEMO_CUSTOMER_NAME } from "@onboard/api-types";
 
 interface WizardProgressBarProps {
   // 1-indexed position within the GDC sub-step sequence (1–totalSteps).

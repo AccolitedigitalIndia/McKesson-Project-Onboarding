@@ -28,6 +28,7 @@ import {
   RequirementList,
   StatusPage,
   StatusMessage,
+  StepLabel,
   TextAnchor,
   TextButton,
   TextField,
@@ -66,6 +67,7 @@ function Gallery() {
         </>
       }
     >
+      <StepLabel>Step 1 of 3</StepLabel>
       <Heading>Title</Heading>
       <Intro>Intro</Intro>
       <TextField id="a" label="Email" />

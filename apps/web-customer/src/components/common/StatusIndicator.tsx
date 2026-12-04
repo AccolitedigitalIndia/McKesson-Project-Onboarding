@@ -1,4 +1,4 @@
-import type { StatusVariant } from "@lasso/api-types";
+import type { StatusVariant } from "@onboard/api-types";
 export type { StatusVariant };
 
 interface StatusIndicatorProps {

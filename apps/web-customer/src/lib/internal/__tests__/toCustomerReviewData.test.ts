@@ -4,7 +4,7 @@ import type {
   Contact,
   CustomerProfile,
   RegulatoryVerificationRecord,
-} from "@lasso/api-types";
+} from "@onboard/api-types";
 import { toCustomerReviewData } from "../toCustomerReviewData";
 import type { CustomerExtras } from "../mockCustomerReview";
 

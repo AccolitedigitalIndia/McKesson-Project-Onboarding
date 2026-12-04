@@ -1,6 +1,6 @@
 """Standard error envelope for unhandled errors (ADR-0005, AC2).
 
-Shape (mirrored by `ErrorEnvelope` in lasso-schemas and `ErrorEnvelopeSchema` in api-types)::
+Shape (mirrored by `ErrorEnvelope` in onboard-schemas and `ErrorEnvelopeSchema` in api-types)::
 
     {"error": {"code": "internal_error", "message": "<text>", "reference": "<request_id>"}}
 
@@ -12,12 +12,17 @@ from __future__ import annotations
 from typing import Any
 
 INTERNAL_ERROR = "internal_error"
+ACCESS_DENIED = "access_denied"
 # A page whose content comes from another system (e.g. the legal pages) could not get it.
 CONTENT_UNAVAILABLE = "content_unavailable"
 
 ERROR_MESSAGES: dict[str, str] = {
     INTERNAL_ERROR: (
         "Something went wrong on our side. Please try again, or contact support and "
+        "quote the reference."
+    ),
+    ACCESS_DENIED: (
+        "You don't have access to this. If you think you should, contact support and "
         "quote the reference."
     ),
     CONTENT_UNAVAILABLE: (

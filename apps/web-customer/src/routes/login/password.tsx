@@ -26,7 +26,7 @@ export const Route = createRoute({
 
 // 3.1 Sign In (Password) and 3.2 Wrong Password.
 function PasswordScreen() {
-  const { ready, maskedEmail, hasPasskey } = useRequireStep("password");
+  const { ready, maskedEmail, hasPasskey, lostPasskey } = useRequireStep("password");
   const submit = useSubmitPassword();
   const cancel = useCancelSignin();
   const { goToStep, recover } = useGoToStep();
@@ -93,6 +93,9 @@ function PasswordScreen() {
           <div className="flex flex-col gap-2">
             <Heading>{PASSWORD_SCREEN.title}</Heading>
             <Intro>{PASSWORD_SCREEN.signingInAs(maskedEmail)}</Intro>
+            {lostPasskey && (
+              <p className="text-slate text-sm leading-6">{PASSWORD_EXTRA.lostPasskeyNote}</p>
+            )}
           </div>
           <div className="flex flex-col gap-8">
             <div className="flex flex-col gap-4">

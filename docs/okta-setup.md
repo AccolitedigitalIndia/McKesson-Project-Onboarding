@@ -25,11 +25,12 @@ development uses the **mock gateway** (`SIGNIN_GATEWAY=mock`), which makes no Ok
 
 ## 2. Customer sign-in: the required order
 
-Every customer sign-in must be **email, then password, then an emailed code**:
+Every customer sign-in must be **email, then password or passkey, then an emailed code**:
 
 1. Email (identifier first).
-2. Password, always the first factor.
-3. Email authenticator code (6 digits), the only second factor.
+2. Password or passkey, the first factor. Accounts with a passkey choose between the
+   two (3.3); accounts without one go straight to the password (3.1).
+3. Email authenticator code (6 digits), the only second factor, after either one.
 
 Two layers enforce this:
 
@@ -37,8 +38,9 @@ Two layers enforce this:
   offer the email code first, which is the defect reported in the audit
   ([audit.md](audit.md), section B).
 - **bff-customer** (`apps/bff-customer/src/app/signin/router.py`). The server only
-  accepts a code after the password was verified in the same attempt, and only accepts
-  a password after an email. Tests: `apps/bff-customer/tests/integration/test_signin_flow.py`.
+  accepts a code after the password or passkey was verified in the same attempt, and
+  only accepts those after an email. Tests:
+  `apps/bff-customer/tests/integration/test_signin_flow.py` and `test_signin_phase3.py`.
 
 ## 3. Customer org configuration (requested)
 
@@ -48,19 +50,19 @@ Two layers enforce this:
 | ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
 | Password                                          | Enabled. Used for **authentication**.                                                                         |
 | Email                                             | Enabled. Used for **authentication and recovery**. Code length 6. Code lifetime TBC (Okta default 5 minutes). |
-| Okta Verify, Phone/SMS, Security question, others | Not used for sign-in in this app's policy. Passkeys (WebAuthn) are added in Phase 3.                          |
+| Okta Verify, Phone/SMS, Security question, others | Not used for sign-in in this app's policy. Passkeys (WebAuthn) are a first factor (section 7.2).              |
 
 ### 3.2 Authentication policy for the OnBoard customer app
 
 Create a dedicated app sign-in policy and assign only the OnBoard customer app to it.
 
-| Rule                          | Value                                                                                                     |
-| ----------------------------- | --------------------------------------------------------------------------------------------------------- |
-| User must authenticate with   | **Password + Another factor**                                                                             |
-| Possession factor constraints | none                                                                                                      |
-| Additional factor types       | **Email only**                                                                                            |
-| Authentication methods        | Password first. Do **not** allow "Email" as a first factor, and do not allow any password-optional method |
-| Re-authentication frequency   | Every sign-in (TBC with McKesson Identity & Security)                                                     |
+| Rule                          | Value                                                                                      |
+| ----------------------------- | ------------------------------------------------------------------------------------------ |
+| User must authenticate with   | **Password or WebAuthn, then Email** (see section 7.2)                                     |
+| Possession factor constraints | none                                                                                       |
+| Additional factor types       | **Email only**                                                                             |
+| Authentication methods        | Password or WebAuthn first. Do **not** allow "Email" as a first factor, nor WebAuthn alone |
+| Re-authentication frequency   | Every sign-in (TBC with McKesson Identity & Security)                                      |
 
 In the global session policy, make sure Email is **not** permitted as a primary
 (first) factor for users who reach this app.
@@ -190,14 +192,19 @@ the mock gateway stands in. Requested Okta changes are in
    `POST /auth/activation/start`, which checks the link and sends nothing.
 3. The steps run in a fixed order, enforced by the server:
    - The Log In screen (0.1) with the invited email filled in and locked. Continue
-     (`POST /auth/activation/continue`) goes on to the method choice. The response
-     carries the full email for this one step only; every other step sends it masked.
-   - Choose a method (2.6).
-   - **Passkey** path: create a passkey (2.7). **Password** path: create a password (2.8).
-   - Then one emailed 6-digit code (2.9), the only code in activation. It proves the
-     person with the link owns the invited inbox, so until it checks out the new
-     passkey or password is held, not saved, and the account stays pending. For the
-     password path it also enrolls the Email authenticator as the second step used at
+     (`POST /auth/activation/continue`) goes on to step 1. The response carries the
+     full email for this one step only; every other step sends it masked.
+   - Step 1 of 3: create a password (2.8, `POST /auth/activation/password`).
+   - Step 2 of 3: set up a passkey (2.7, `POST /auth/activation/passkey`; fresh options
+     from `POST /auth/activation/passkey/options`). Only when the device or browser
+     cannot create one, or creating it failed (2.10), can the customer continue
+     without a passkey (`POST /auth/activation/passkey/skip`); the account then has a
+     password only. The server cannot see what the browser supports, so the skip is
+     taken on the screen's word and audited (`activation_passkey_skipped`).
+   - Step 3 of 3: one emailed 6-digit code (2.9), the only code in activation. It
+     proves the person with the link owns the invited inbox, so until it checks out
+     the new password and passkey are held, not saved, and the account stays
+     pending. It also enrolls the Email authenticator as the second factor used at
      every sign-in. Three wrong codes disable the link (2.4).
 4. Activation ends signed in (2.11).
 5. An expired or used link shows 2.5. An invitation for someone who already has a
@@ -209,10 +216,21 @@ the mock gateway stands in. Requested Okta changes are in
 
 - The customer org needs the **FIDO2 (WebAuthn)** authenticator enabled. The
   relying-party ID is the customer app's domain (`WEBAUTHN_RP_ID`, TBC).
-- The app sign-in policy allows **WebAuthn alone** as an alternative to Password +
-  Email. A passkey replaces both factors.
-- Accounts with a passkey start on 3.3, which offers "Use my password instead".
-  The password screen (3.1) offers "Use a passkey instead".
+- The app sign-in policy allows **WebAuthn as a first factor**, an alternative to the
+  password. It does **not** replace the emailed code: Email is still required after
+  it. Okta's "any 2 factor types" would accept a passkey alone, so the rule must name
+  Email as the second factor (OKTA-CR-003, item 2).
+- At activation, WebAuthn must be **optional** in the enrollment policy, so customers
+  whose device cannot create a passkey can still finish (OKTA-CR-003, item 3).
+- Accounts with a passkey start on 3.3, "Choose how to log in" (passkey or password).
+  The password screen (3.1) offers "Use a passkey" to those accounts. Accounts without
+  a passkey go straight to 3.1. In generic enumeration mode everyone gets 3.3, so the
+  screen never reveals whether an account has a passkey.
+- With the Okta JS transport (`SIGNIN_TRANSPORT=okta_js`), the browser steers Okta
+  into the activation order: from Okta's list of authenticators to enrol it picks the
+  password, then the passkey, then the email (`oktaIdxTransport.ts`). It has not yet
+  run against a live org with a passkey (Okta's relying-party ID is its own domain,
+  so localhost cannot create one).
 - "I can't use my sign-in method" (3.11/3.12) is not in scope yet.
 
 ### 7.3 Password recovery (3.6 to 3.10)

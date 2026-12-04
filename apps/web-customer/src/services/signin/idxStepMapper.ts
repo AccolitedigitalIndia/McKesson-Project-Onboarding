@@ -13,7 +13,7 @@ import {
   type PasswordRuleId,
   type SigninError,
   type SigninStepResponse,
-} from "@lasso/api-types";
+} from "@onboard/api-types";
 import type {
   ActivationData,
   ChallengeData,
@@ -113,7 +113,7 @@ export const IDX_MESSAGE_KEYS = {
 
 /**
  * Okta message keys naming one failed password rule -> the rule id the screen
- * marks as not met (PASSWORD_RULES in @lasso/api-types). UNCONFIRMED guesses
+ * marks as not met (PASSWORD_RULES in @onboard/api-types). UNCONFIRMED guesses
  * following the Okta sign-in widget's `password.complexity.*` naming; Okta may
  * only send PASSWORD_POLICY (then no rule is marked, the screen's own check
  * still shows which rules are met). Each also counts as a policy rejection.
@@ -278,40 +278,41 @@ export function passkeyRequestOptions(tx: IdxTransaction): Record<string, unknow
 }
 
 // ---------------------------------------------------------------------------
-// Activation (invitation link -> set up a sign-in method)
+// Activation (invitation link -> password, passkey, emailed code)
 // ---------------------------------------------------------------------------
 
 /**
  * The activation screens' step for a transaction started with an activation
- * token. Pure, like mapIdxTransaction; the transport answers the email-only
- * enrolment choice itself and adds the passkey options.
+ * token. Pure, like mapIdxTransaction; the transport answers the enrolment
+ * choices itself and adds the passkey options.
  *
  * - token rejected (message key) or Okta asks who the user is -> invitation_expired
  * - lockout key -> verification_locked
- * - choose a method to enrol, password or passkey offered -> choose_method
- * - email code to enrol or to answer -> verify_email (with its inline errors)
+ * - choose an authenticator to enrol -> failed here: the transport answers it
+ *   itself (password first, then the passkey, then the email)
+ * - email code to enrol or to answer -> enroll_mfa (with its inline errors)
  * - enrolling the password / the passkey -> create_password / create_passkey
  *   (Okta's password policy rejection -> create_password, password_policy;
- *   Okta rejecting the new passkey -> choose_method, passkey_failed)
+ *   Okta rejecting the new passkey -> create_passkey, passkey_failed)
  * - Okta asks to sign in with an existing password or passkey -> existing_account
  * - anything else -> failed
  *
- * Once the sign-in method is set (`passwordSet`): the emailed code is the
- * second step -> enroll_mfa (with its inline errors); a lockout ->
+ * Once the password and passkey steps are done (`setupDone`): the emailed code
+ * is step 3 of 3 -> enroll_mfa (with its inline errors); a lockout ->
  * verification_locked (the expired-invitation page); anything else -> failed.
  */
 export type ActivationPhase = {
   /**
-   * The sign-in method is set (the password, or the passkey, saved in Okta):
-   * the email code is the second step (enroll_mfa), and nothing but that code
-   * step is expected any more. Named for the password path, which came first.
+   * The password is saved in Okta and the passkey step is over (a passkey
+   * saved, or skipped because this device cannot create one): nothing but the
+   * email code step (enroll_mfa) is expected any more.
    */
-  passwordSet?: boolean;
+  setupDone?: boolean;
 };
 
 export function mapActivationTransaction(
   tx: IdxTransaction,
-  { passwordSet = false }: ActivationPhase = {},
+  { setupDone = false }: ActivationPhase = {},
 ): SigninStepResponse {
   const errorKeys = errorMessageKeys(tx.messages);
   if (errorKeys.some((key) => includes(IDX_MESSAGE_KEYS.ACTIVATION_TOKEN_INVALID, key))) {
@@ -323,20 +324,19 @@ export function mapActivationTransaction(
     return { step: "verification_locked" };
   }
   if (String(tx.status) !== IDX_STATUS.PENDING) return { ...FAILED };
-  if (passwordSet) return secondStep(tx, errorKeys);
+  if (setupDone) return secondStep(tx, errorKeys);
 
   const key = currentAuthenticator(tx)?.key;
   switch (currentRemediation(tx)) {
     case IDX_REMEDIATION.SELECT_AUTHENTICATOR_ENROLL:
-      return !errorKeys.length && activationChoiceOffered(tx)
-        ? { step: "choose_method" }
-        : { ...FAILED };
+      // The transport chooses for the user (password, then passkey, then email).
+      return { ...FAILED };
     case IDX_REMEDIATION.ENROLL_AUTHENTICATOR:
       if (key === IDX_AUTHENTICATOR.EMAIL) return verifyEmailStep(tx, errorKeys);
       if (key === IDX_AUTHENTICATOR.PASSWORD && errorKeys.length) {
         return passwordRejected(errorKeys);
       }
-      if (key === IDX_AUTHENTICATOR.WEBAUTHN && errorKeys.length) return passkeyRejected(tx);
+      if (key === IDX_AUTHENTICATOR.WEBAUTHN && errorKeys.length) return passkeyRejected();
       if (errorKeys.length) return { ...FAILED };
       if (key === IDX_AUTHENTICATOR.PASSWORD) return { step: "create_password" };
       if (key === IDX_AUTHENTICATOR.WEBAUTHN) return { step: "create_passkey" };
@@ -356,8 +356,8 @@ export function mapActivationTransaction(
   }
 }
 
-// The one emailed code (2.9). Okta normally asks for it after the sign-in method; a policy that
-// asks for the email first shows the same code screen, before the method choice.
+// The one emailed code (2.9). Okta normally asks for it after the password and passkey; a
+// policy that asks for the email first shows the same code screen, before the password.
 function verifyEmailStep(tx: IdxTransaction, errorKeys: string[]): SigninStepResponse {
   const profileEmail = currentAuthenticator(tx)?.profile?.email;
   const base: SigninStepResponse = {
@@ -370,8 +370,8 @@ function verifyEmailStep(tx: IdxTransaction, errorKeys: string[]): SigninStepRes
   ]);
 }
 
-// After the password: only the emailed code (to enrol or to answer the
-// email) is a screen. The transport answers the email choice itself.
+// After the password and passkey: only the emailed code (to enrol or to answer
+// the email) is a screen. The transport answers the email choice itself.
 function secondStep(tx: IdxTransaction, errorKeys: string[]): SigninStepResponse {
   if (!emailCodeRemediation(tx)) return { ...FAILED };
   const profileEmail = currentAuthenticator(tx)?.profile?.email;
@@ -404,32 +404,26 @@ function passwordRejected(errorKeys: string[]): SigninStepResponse {
 /**
  * Okta did not accept the new passkey: it answers with the passkey enrolment
  * again plus an error. The rejection keys are unknown (see the note in
- * IDX_MESSAGE_KEYS), so any error on the passkey enrolment
- * counts (a lockout was already mapped). Back to the method choice with the
- * passkey marked unavailable, so the password still works; no method list to
- * go back to: failed.
+ * IDX_MESSAGE_KEYS), so any error on the passkey enrolment counts (a lockout
+ * was already mapped). The passkey step with the failure (2.10): the screen
+ * offers a retry or continuing with the password only.
  */
-export function passkeyRejected(tx: IdxTransaction): SigninStepResponse {
-  return activationChoiceOffered(tx)
-    ? { step: "choose_method", error: "passkey_failed" }
-    : { ...FAILED };
+export function passkeyRejected(): SigninStepResponse {
+  return { step: "create_passkey", error: "passkey_failed" };
 }
 
 /**
- * Okta is on a step that can follow the password enrolment (choose an
- * authenticator to enrol, or enrol the email) and already lists the password
- * as enrolled: the second step, also after a reload. Sign-in steps
+ * Okta is on a step of the enrolment (choose an authenticator to enrol, or
+ * enrol one) rather than a sign-in step. Sign-in steps
  * (select-authenticator-authenticate, challenge-authenticator) never are: an
  * already-active user opening the link must reach existing_account.
  */
-export function enrolmentAfterPassword(tx: IdxTransaction): boolean {
-  if (!passwordEnrolled(tx)) return false;
+export function onEnrolment(tx: IdxTransaction): boolean {
   const remediation = currentRemediation(tx);
-  if (remediation === IDX_REMEDIATION.SELECT_AUTHENTICATOR_ENROLL) return true;
   return (
-    (remediation === IDX_REMEDIATION.ENROLL_AUTHENTICATOR ||
-      remediation === IDX_REMEDIATION.ENROLLMENT_DATA) &&
-    currentAuthenticator(tx)?.key === IDX_AUTHENTICATOR.EMAIL
+    remediation === IDX_REMEDIATION.SELECT_AUTHENTICATOR_ENROLL ||
+    remediation === IDX_REMEDIATION.ENROLL_AUTHENTICATOR ||
+    remediation === IDX_REMEDIATION.ENROLLMENT_DATA
   );
 }
 
@@ -447,17 +441,16 @@ export function passwordEnrolled(tx: IdxTransaction): boolean {
   );
 }
 
+/** Okta lists a passkey among the user's enrolled authenticators. */
+export function passkeyEnrolled(tx: IdxTransaction): boolean {
+  return (tx.context?.authenticatorEnrollments?.value ?? []).some(
+    (enrollment) => enrollment.key === IDX_AUTHENTICATOR.WEBAUTHN,
+  );
+}
+
 function existingAccount(tx: IdxTransaction): SigninStepResponse {
   const maskedEmail = maskEmail(identifier(tx));
   return { step: "existing_account", ...(maskedEmail && { maskedEmail }) };
-}
-
-/** Okta offers the password or the passkey to enrol: the user's method choice. */
-export function activationChoiceOffered(tx: IdxTransaction): boolean {
-  const offered = offeredAuthenticatorKeys(tx, IDX_REMEDIATION.SELECT_AUTHENTICATOR_ENROLL);
-  return (
-    offered.includes(IDX_AUTHENTICATOR.PASSWORD) || offered.includes(IDX_AUTHENTICATOR.WEBAUTHN)
-  );
 }
 
 /** The key of the authenticator being enrolled, if Okta is on enroll-authenticator. */

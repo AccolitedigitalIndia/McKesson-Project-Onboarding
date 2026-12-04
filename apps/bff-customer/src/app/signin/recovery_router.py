@@ -23,7 +23,6 @@ from app.signin.router import (
     _step,
     _txn_cookie,
     csrf,
-    dev_link_value,
     failed,
     get_signin_state,
 )
@@ -60,10 +59,9 @@ async def start(
     """3.6 / 3.9 "Send reset link": always 3.7."""
     signin.transactions.delete(request.cookies.get(_txn_cookie(settings)))
     email = str(body.email).strip().lower()
-    link = None
     if signin.may_email(email):
         try:
-            link = await signin.gateway.start_recovery(email)
+            await signin.gateway.start_recovery(email)
         except _PROVIDER_ERRORS as e:
             return failed(response, settings, signin, None, e, "recovery_start")
     audit("recovery_requested", email_fp=email_fingerprint(email))
@@ -71,7 +69,7 @@ async def start(
     txn = SigninTransaction(email=email, step=Step.RESET_SENT, created_at=now(), code_sent_at=now())
     txn_id = signin.transactions.create(txn)
     _set_txn_cookie(response, settings, txn_id, signin.config.transaction_ttl_seconds)
-    return _step(SigninStep.RESET_SENT, txn, dev_link=dev_link_value(link, signin))
+    return _step(SigninStep.RESET_SENT, txn)
 
 
 @router.post(
@@ -98,12 +96,12 @@ async def resend(
             SigninStep.RESET_SENT, txn, error=SigninError.RESEND_TOO_SOON, retry_after_seconds=wait
         )
     try:
-        link = await signin.gateway.start_recovery(txn.email)
+        await signin.gateway.start_recovery(txn.email)
     except _PROVIDER_ERRORS as e:
         return failed(response, settings, signin, txn_id, e, "recovery_resend")
     txn.code_sent_at = now()
     audit("recovery_resent", email_fp=email_fingerprint(txn.email))
-    return _step(SigninStep.RESET_SENT, txn, dev_link=dev_link_value(link, signin))
+    return _step(SigninStep.RESET_SENT, txn)
 
 
 @router.post(
