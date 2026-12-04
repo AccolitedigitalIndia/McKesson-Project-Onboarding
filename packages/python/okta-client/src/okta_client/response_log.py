@@ -31,17 +31,20 @@ log = structlog.get_logger(__name__)
 
 _MAX_TEXT = 300
 _SEGMENT_AFTER_USERS = re.compile(r"^(/api/v1/users)/[^/]+(/.*)?$")
+_FACTOR_SEGMENT = re.compile(r"/factors/[^/]+")
 
 
 def endpoint_template(path: str) -> str:
     """`/api/v1/users/00u1/lifecycle/activate` -> `/api/v1/users/{id}/lifecycle/activate`.
 
-    The segment after `/users/` is a user id or a login (an email), so it is never logged.
+    The segment after `/users/` is a user id or a login (an email), and the one after `/factors/`
+    is a factor id, so neither is logged.
     """
     match = _SEGMENT_AFTER_USERS.match(path)
     if match is None:
         return path
-    return f"{match.group(1)}/{{id}}{match.group(2) or ''}"
+    templated = f"{match.group(1)}/{{id}}{match.group(2) or ''}"
+    return _FACTOR_SEGMENT.sub("/factors/{factor_id}", templated)
 
 
 def _clip(value: object) -> str | None:
