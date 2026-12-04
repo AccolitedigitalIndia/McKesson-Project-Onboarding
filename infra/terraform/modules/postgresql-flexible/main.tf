@@ -29,8 +29,9 @@ resource "azurerm_postgresql_flexible_server" "this" {
   administrator_password_wo_version = var.administrator_password_version
 
   authentication {
-    password_auth_enabled         = true
-    active_directory_auth_enabled = false
+    password_auth_enabled         = var.password_auth_enabled
+    active_directory_auth_enabled = var.active_directory_auth_enabled
+    tenant_id                     = var.active_directory_auth_enabled ? var.tenant_id : null
   }
 
   dynamic "high_availability" {

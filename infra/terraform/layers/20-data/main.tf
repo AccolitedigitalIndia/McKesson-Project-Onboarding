@@ -12,6 +12,8 @@ module "conventions" {
   name_overrides = var.name_overrides
 }
 
+data "azurerm_client_config" "current" {}
+
 data "azurerm_resource_group" "this" {
   name = var.resource_group_name
 }
@@ -75,6 +77,11 @@ module "postgresql" {
   administrator_login            = var.postgresql.administrator_login
   administrator_password         = var.postgresql_administrator_password
   administrator_password_version = var.postgresql.administrator_password_version
+
+  # Sign-in methods. Defaults keep today's behaviour (password only). The tenant is only used once Entra is on.
+  password_auth_enabled         = var.postgresql.password_auth_enabled
+  active_directory_auth_enabled = var.postgresql.active_directory_auth_enabled
+  tenant_id                     = data.azurerm_client_config.current.tenant_id
 
   diagnostics_enabled        = var.diagnostics_enabled
   log_analytics_workspace_id = data.azurerm_log_analytics_workspace.this.id

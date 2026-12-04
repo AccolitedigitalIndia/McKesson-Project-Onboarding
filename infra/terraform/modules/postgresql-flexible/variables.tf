@@ -108,6 +108,34 @@ variable "administrator_password_version" {
   default     = null
 }
 
+variable "password_auth_enabled" {
+  description = "Allow sign-in with the admin password. Turn it off only after Entra sign-in works (active_directory_auth_enabled, plus an Entra administrator on the server, which this module does not add yet)."
+  type        = bool
+  default     = true
+}
+
+variable "active_directory_auth_enabled" {
+  description = "Allow sign-in with Entra ID, so people and apps use their own identity instead of the shared admin password. Needs tenant_id."
+  type        = bool
+  default     = false
+
+  validation {
+    condition     = var.password_auth_enabled || var.active_directory_auth_enabled
+    error_message = "At least one sign-in method must stay on: password_auth_enabled or active_directory_auth_enabled."
+  }
+}
+
+variable "tenant_id" {
+  description = "Entra tenant that signs people in. Required when active_directory_auth_enabled is true; ignored otherwise."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = !var.active_directory_auth_enabled || var.tenant_id != null
+    error_message = "tenant_id is required when active_directory_auth_enabled is true."
+  }
+}
+
 variable "databases" {
   description = "Databases to create, by name. Charset and collation are fixed at creation."
   type = map(object({
