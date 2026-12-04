@@ -31,16 +31,16 @@ bffCustomer:
     LOG_FORMAT: json
     SERVICE_NAME: bff-customer
     TRUSTED_PROXY_COUNT: "1" # one proxy (the ingress) in front of the API
-    CORS_ORIGINS: https://onboard.20.219.108.195.nip.io
-    WEB_APP_URL: https://onboard.20.219.108.195.nip.io
+    CORS_ORIGINS: https://mck.staging-bounteous.com
+    WEB_APP_URL: https://mck.staging-bounteous.com
     # Customer sign-in: the browser drives Okta (okta-auth-js), the API finishes it with the client secret.
     SIGNIN_GATEWAY: okta
     SIGNIN_TRANSPORT: okta_js
-    WEB_ORIGIN: https://onboard.20.219.108.195.nip.io
+    WEB_ORIGIN: https://mck.staging-bounteous.com
     COOKIE_SECURE: "true"
     OKTA_ISSUER: https://integrator-9693938.okta.com/oauth2/default
     OKTA_CLIENT_ID: 0oa1ai26kun3lS96Q698 # QA's customer app in integrator-9693938 (secret: qa-okta-client-secret)
-    OKTA_REDIRECT_URI: https://onboard.20.219.108.195.nip.io/auth/callback
+    OKTA_REDIRECT_URI: https://mck.staging-bounteous.com/auth/callback
     # Bearer-token verification (same Okta authorization server).
     OIDC_ISSUER: https://integrator-9693938.okta.com/oauth2/default
     OIDC_JWKS_URL: https://integrator-9693938.okta.com/oauth2/default/v1/keys
@@ -58,7 +58,7 @@ ingress:
   name: onboarding
   # QA's own controller on the static IP (infra/devops/cluster/qa-ingress-static-ip.yaml).
   className: onboarding-static
-  singleHost: onboard.20.219.108.195.nip.io
+  singleHost: mck.staging-bounteous.com
   tls:
     enabled: true
     secretName: onboarding-tls # self-signed for now; browsers show a warning
