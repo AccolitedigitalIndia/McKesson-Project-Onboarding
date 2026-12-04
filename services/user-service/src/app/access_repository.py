@@ -7,9 +7,8 @@ the routes with ``app.errors.map_integrity_error``.
 
 from __future__ import annotations
 
-import logging
 import uuid
-from typing import TypeVar
+from typing import NamedTuple, TypeVar
 
 from mckesson_db.access import load_staff_access
 from mckesson_db.models import (
@@ -22,9 +21,13 @@ from mckesson_db.models import (
 from sqlalchemy import ColumnElement, delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-log = logging.getLogger("user_service")
-
 RowT = TypeVar("RowT", AuthGroup, AuthPermission)
+
+
+class PermissionSetResult(NamedTuple):
+    rows: list[AuthGroupPermission]
+    added: int
+    removed: int
 
 
 def _like(term: str) -> str:
@@ -51,7 +54,6 @@ class AccessRepository:
         self._session.add(row)
         await self._session.flush()
         await self._session.commit()
-        log.info("permission_created permission_uid=%s", row.uid)
         return row
 
     async def get_permission(self, uid: uuid.UUID) -> AuthPermission | None:
@@ -87,7 +89,7 @@ class AccessRepository:
         row = await self.get_permission(uid)
         if row is None:
             return None
-        return await self._apply(row, changes, actor, "permission_updated", "permission_uid")
+        return await self._apply(row, changes, actor)
 
     async def delete_permission(self, uid: uuid.UUID) -> bool:
         """``False`` if it does not exist. A permission mapped to a role raises IntegrityError."""
@@ -99,8 +101,6 @@ class AccessRepository:
             )
         ) is not None
         await self._session.commit()
-        if deleted:
-            log.info("permission_deleted permission_uid=%s", uid)
         return deleted
 
     # --- groups (roles) ----------------------------------------------------------------------
@@ -118,7 +118,6 @@ class AccessRepository:
         self._session.add(row)
         await self._session.flush()
         await self._session.commit()
-        log.info("group_created group_uid=%s", row.uid)
         return row
 
     async def get_group(self, uid: uuid.UUID) -> AuthGroup | None:
@@ -152,7 +151,7 @@ class AccessRepository:
         row = await self.get_group(uid)
         if row is None:
             return None
-        return await self._apply(row, changes, actor, "group_updated", "group_uid")
+        return await self._apply(row, changes, actor)
 
     async def delete_group(self, uid: uuid.UUID) -> bool:
         """``False`` if it does not exist. Its permission mappings go with it (database cascade);
@@ -163,8 +162,6 @@ class AccessRepository:
             )
         ) is not None
         await self._session.commit()
-        if deleted:
-            log.info("group_deleted group_uid=%s", uid)
         return deleted
 
     # --- group <-> permission ----------------------------------------------------------------
@@ -195,7 +192,6 @@ class AccessRepository:
         self._session.add(row)
         await self._session.flush()
         await self._session.commit()
-        log.info("group_permission_added group_uid=%s permission_uid=%s", group_uid, permission_uid)
         return row
 
     async def remove_group_permission(
@@ -212,18 +208,15 @@ class AccessRepository:
             )
         ) is not None
         await self._session.commit()
-        if removed:
-            log.info(
-                "group_permission_removed group_uid=%s permission_uid=%s", group_uid, permission_uid
-            )
         return removed
 
     async def set_group_permissions(
         self, group_uid: uuid.UUID, permission_uids: list[uuid.UUID], actor: uuid.UUID | None
-    ) -> list[AuthGroupPermission] | None:
+    ) -> PermissionSetResult | None:
         """Make the role carry exactly ``permission_uids`` (what the admin screen saves).
 
-        ``None`` if the role does not exist. Mappings already there are kept, so their
+        ``None`` if the role does not exist. Otherwise the resulting mappings with how many were
+        added and removed (for the caller to log). Mappings already there are kept, so their
         ``created_at`` / ``created_by`` stay; only the difference is written, in one transaction.
         """
         locked = await self._session.scalar(
@@ -255,13 +248,8 @@ class AccessRepository:
         )
         await self._session.flush()
         await self._session.commit()
-        log.info(
-            "group_permissions_set group_uid=%s added=%d removed=%d",
-            group_uid,
-            len(added),
-            len(stale),
-        )
-        return await self.list_group_permissions(group_uid)
+        rows = await self.list_group_permissions(group_uid)
+        return PermissionSetResult(rows or [], added=len(added), removed=len(stale))
 
     # --- user_group (role assignments) -------------------------------------------------------
 
@@ -284,13 +272,6 @@ class AccessRepository:
         self._session.add(row)
         await self._session.flush()
         await self._session.commit()
-        log.info(
-            "role_assigned user_uid=%s group_uid=%s tenant_uid=%s actor_uid=%s",
-            user_uid,
-            group_uid,
-            tenant_uid,
-            actor,
-        )
         return row
 
     async def get_assignment(self, uid: uuid.UUID) -> UserGroup | None:
@@ -332,13 +313,6 @@ class AccessRepository:
             return False
         await self._session.delete(row)
         await self._session.commit()
-        log.info(
-            "role_revoked user_uid=%s group_uid=%s tenant_uid=%s actor_uid=%s",
-            row.user_uid,
-            row.group_uid,
-            row.tenant_uid,
-            actor,
-        )
         return True
 
     # --- effective access --------------------------------------------------------------------
@@ -360,8 +334,6 @@ class AccessRepository:
         row: RowT,
         changes: dict[str, object],
         actor: uuid.UUID | None,
-        event: str,
-        id_field: str,
     ) -> RowT:
         for field, value in changes.items():
             setattr(row, field, value)
@@ -369,6 +341,5 @@ class AccessRepository:
             row.updated_by = actor
         await self._session.flush()
         await self._session.commit()
-        log.info("%s %s=%s fields=%s", event, id_field, row.uid, ",".join(sorted(changes)))
         await self._session.refresh(row)
         return row

@@ -7,6 +7,8 @@ from typing import Annotated
 from fastapi import Depends, Header, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.access_repository import AccessRepository
+from app.access_service import AccessService
 from app.db import get_session
 from app.errors import ApiError
 from app.repository import UserRepository
@@ -28,6 +30,18 @@ def get_repository(session: Annotated[AsyncSession, Depends(get_session)]) -> Us
 
 def get_user_service(repo: Annotated[UserRepository, Depends(get_repository)]) -> UserService:
     return UserService(repo)
+
+
+def get_access_repository(
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> AccessRepository:
+    return AccessRepository(session)
+
+
+def get_access_service(
+    repo: Annotated[AccessRepository, Depends(get_access_repository)],
+) -> AccessService:
+    return AccessService(repo)
 
 
 def require_service_token(

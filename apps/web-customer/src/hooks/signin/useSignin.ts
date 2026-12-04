@@ -9,7 +9,7 @@ import {
   postIdentify,
   postPassword,
   postResendCode,
-} from "../../services/signinApi";
+} from "../../services/signinTransport";
 
 export const SIGNIN_STATE_KEY = ["signin", "state"] as const;
 
@@ -114,7 +114,9 @@ export function useGoToStep() {
         await routerNavigate({ replace, to: "/activate/existing" });
         return true;
       case "verification_locked":
-        await routerNavigate({ replace, to: "/activate/locked" });
+        // Too many wrong codes disable the link: the same page as an expired one, where
+        // a new invitation can be requested.
+        await routerNavigate({ replace, to: "/activate/expired" });
         return true;
       case "account_ready":
         // Activation ends signed in: let the auth provider see the cookie.

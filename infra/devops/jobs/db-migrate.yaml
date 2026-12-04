@@ -1,0 +1,42 @@
+# One-off database migration: applies every pending Alembic migration.
+# Idempotent, and safe to run twice at once (an advisory lock serialises the runs).
+#
+# Runs the db-migrate image (packages/python/db-migrations) with DATABASE_URL taken from the
+# Kubernetes Secret `bff-customer-env`. __TAG__ is the image tag (short commit SHA), filled in at apply time.
+# A Job's spec is immutable: delete it before re-running. PowerShell:
+#   $tag = git rev-parse --short HEAD
+#   (Get-Content infra/devops/jobs/db-migrate.yaml -Raw) -replace '__TAG__', $tag | kubectl -n bounteous-mack-onboard-dev apply -f -
+#   kubectl -n bounteous-mack-onboard-dev wait --for=condition=complete job/db-migrate --timeout=300s
+#   kubectl -n bounteous-mack-onboard-dev logs job/db-migrate
+#   kubectl -n bounteous-mack-onboard-dev delete job db-migrate
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: db-migrate
+  labels: { app.kubernetes.io/name: db-migrate, app.kubernetes.io/part-of: mckesson }
+spec:
+  backoffLimit: 0 # fail fast so the error is easy to read; re-run after fixing it
+  activeDeadlineSeconds: 600
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: db-migrate }
+    spec:
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1001
+        runAsGroup: 1001
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: migrate
+          image: acrmckessononboarardingdev.azurecr.io/db-migrate:__TAG__
+          imagePullPolicy: IfNotPresent
+          # The image's default command is `alembic upgrade head`.
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef: { name: bff-customer-env, key: DATABASE_URL }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }

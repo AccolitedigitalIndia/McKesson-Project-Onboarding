@@ -144,6 +144,9 @@ def _current_step(txn: SigninTransaction | None) -> SigninStepResponse:
     extra: dict[str, object] = {}
     if txn.step in (Step.PASSWORD, Step.PASSKEY):
         extra["has_passkey"] = txn.has_passkey
+    if txn.step in (Step.OKTA_IDX, Step.OKTA_IDX_ACTIVATION):
+        # The browser is signing in with Okta directly: nothing server-side to resume.
+        return _step(SigninStep.EMAIL)
     if txn.step is Step.ENROLL_MFA and txn.method == "passkey":
         # 2.9 after a new passkey: the screen says "finish setting up", not "second step".
         extra["has_passkey"] = True
@@ -157,11 +160,28 @@ def _current_step(txn: SigninTransaction | None) -> SigninStepResponse:
     return _step(SigninStep(txn.step.value), txn, **extra)
 
 
+def staff_redirect_target(config: SigninConfig, email: str) -> str:
+    """The staff app sign-in URL with the email as login_hint."""
+    sep = "&" if "?" in config.staff_signin_url else "?"
+    return f"{config.staff_signin_url}{sep}{urlencode({'login_hint': email})}"
+
+
 def dev_link_value(link: DevLink | None, signin: SigninState) -> str | None:
     """LOCAL DEV ONLY: links are returned only from the mock gateway, in dev."""
     if link is None or signin.gateway.name != "mock" or not is_development_env():
         return None
     return link.url
+
+
+class SigninRefusedError(HTTPException):
+    """The session backend refused the signed-in user (`LoginRefused` is the cause).
+
+    Still a plain 403 for the gateway routes; /auth/signin/okta/complete catches it
+    and answers the failed screen with a support reference instead.
+    """
+
+    def __init__(self) -> None:
+        super().__init__(status_code=403, detail="Forbidden")
 
 
 async def finish_signin(
@@ -187,7 +207,7 @@ async def finish_signin(
         session_id = await backend.login(*_claims_and_tokens(identity))
     except LoginRefused as e:
         logger.warning("signin_refused", reason=str(e))
-        raise HTTPException(status_code=403, detail="Forbidden") from e
+        raise SigninRefusedError from e
     set_session_cookie(response, settings, session_id, max_age=backend.cookie_max_age())
     audit("customer_login", sub=identity.sub, method=method, gateway=signin.gateway.name)
 
@@ -262,9 +282,7 @@ async def identify(
         # them in through McKesson's identity provider (separate Okta org).
         # This works even when the customer gateway is unavailable.
         audit("signin_staff_redirect", email_fp=fingerprint)
-        sep = "&" if "?" in config.staff_signin_url else "?"
-        target = f"{config.staff_signin_url}{sep}{urlencode({'login_hint': email})}"
-        return _step(SigninStep.STAFF, redirect_to=target)
+        return _step(SigninStep.STAFF, redirect_to=staff_redirect_target(config, email))
     # Customer steps need the identity provider (503 until it is configured).
     signin = get_signin_state(request)
     try:

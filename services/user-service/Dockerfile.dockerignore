@@ -1,5 +1,6 @@
 # Used instead of the repo-root .dockerignore for this Dockerfile (BuildKit): the root one excludes
-# services/. Allow-list: only what the image needs (the service and the shared models).
+# services/. Allow-list: only what the image needs (the service, the shared models, session-core and the
+# shared logging package).
 *
 !services/user-service/pyproject.toml
 !services/user-service/poetry.lock
@@ -7,5 +8,9 @@
 !packages/python/db-migrations/pyproject.toml
 !packages/python/db-migrations/README.md
 !packages/python/db-migrations/src/
+!packages/python/session-core/pyproject.toml
+!packages/python/session-core/README.md
+!packages/python/session-core/src/
+!packages/python/logging/src/
 **/__pycache__/
 **/*.pyc

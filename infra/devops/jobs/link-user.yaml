@@ -1,0 +1,54 @@
+# One-off: pre-register an Okta user's email for the hero customer, so that person lands on Patel
+# Ophthalmology after signing in. With a database set and DEMO_MODE off, a user who is not linked to a
+# customer is refused. This creates a `customer_users` invite; the first sign-in (GET /me) binds the
+# person's Okta id to it. The person must also be assigned to the Okta app. Run it AFTER the seed Job.
+# Safe to re-run.
+#
+# __TAG__ (image tag, short commit SHA) and __EMAIL__ (the Okta user's email) are filled in at apply
+# time, so no personal email is kept in git. PowerShell:
+#   $tag = git rev-parse --short HEAD; $email = '<okta user email>'
+#   (Get-Content infra/devops/jobs/link-user.yaml -Raw) -replace '__TAG__', $tag -replace '__EMAIL__', $email | kubectl -n bounteous-mack-onboard-dev apply -f -
+#   kubectl -n bounteous-mack-onboard-dev wait --for=condition=complete job/bff-customer-link-user --timeout=300s
+#   kubectl -n bounteous-mack-onboard-dev logs job/bff-customer-link-user
+#   kubectl -n bounteous-mack-onboard-dev delete job bff-customer-link-user
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: bff-customer-link-user
+  labels: { app.kubernetes.io/name: bff-customer-link-user, app.kubernetes.io/part-of: mckesson }
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 600
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: bff-customer-link-user }
+    spec:
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1001
+        runAsGroup: 1001
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: link-user
+          image: acrmckessononboarardingdev.azurecr.io/bff-customer:__TAG__
+          imagePullPolicy: IfNotPresent
+          workingDir: /app
+          command:
+            [
+              "python",
+              "scripts/link_user.py",
+              "--email",
+              "__EMAIL__",
+              "--customer",
+              "cust-patel-ophthalmology",
+              "--role",
+              "owner",
+            ]
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef: { name: bff-customer-env, key: DATABASE_URL }
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: { drop: [ALL] }

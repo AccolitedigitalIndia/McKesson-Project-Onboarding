@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-import logging
 import uuid
 from datetime import UTC, datetime, timedelta
+from enum import StrEnum
+from typing import NamedTuple
 
 from mckesson_db.constants import SyncState, UserStatus, UserType
 from mckesson_db.models import Tenant, User, UserAddonInfo, UserTenant
@@ -12,17 +13,26 @@ from sqlalchemy import ColumnElement, Select, delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.errors import ApiError
+from app.errors import ApiError, LastTenantError
 from app.schemas import UserCreate
 
 MUTABLE_FIELDS = frozenset({"display_name", "email", "status"})
 OKTA_FIELDS = frozenset({"okta_user_id", "okta_status", "okta_created_at"})
 
-log = logging.getLogger("user_service")
+
+class BounceOutcome(StrEnum):
+    """What ``mark_invitation_bounced`` decided, so the service can log it (repositories do not)."""
+
+    RECORDED = "recorded"
+    NO_ADDON_INFO = "no_addon_info"
+    OLDER_IGNORED = "older_ignored"
+    BEFORE_CLEAR_IGNORED = "before_clear_ignored"
+    NOT_FOUND = "not_found"
 
 
-class LastTenantError(Exception):
-    """A user must keep at least one tenant."""
+class BounceResult(NamedTuple):
+    user: User | None
+    outcome: BounceOutcome
 
 
 class UserRepository:
@@ -109,6 +119,69 @@ class UserRepository:
         await self._session.flush()
         return await self._commit_and_load(user.uid)
 
+    async def mark_invitation_bounced(
+        self,
+        email: str,
+        okta_event_id: str,
+        occurred_at: datetime | None,
+        actor: uuid.UUID | None,
+    ) -> BounceResult:
+        """Record a bounced invitation email on the external user still `invited` at ``email``.
+
+        ``user`` is ``None`` when there is no such user (an active or disabled account, a staff
+        address, or an unknown one). Only the status is checked, not which kind of Okta email
+        bounced. ``outcome`` says what happened, for the caller to log; with ``NO_ADDON_INFO`` the
+        user was found but nothing was recorded (treat it as no pending invitation).
+
+        Only the latest bounce is kept, by when it happened: a bounce older than the stored one (an
+        Okta retry arriving late) changes nothing, and so does a bounce from before the last clear
+        (it belongs to an earlier invitation email). Without ``occurred_at`` the time of the call
+        is used. A repeated delivery of the same event is written again, which changes nothing.
+        """
+        user = await self._session.scalar(
+            self._select().where(
+                User.user_type == UserType.EXTERNAL,
+                User.status == UserStatus.INVITED,
+                func.lower(User.email) == email.strip().lower(),  # user_external_email_idx
+            )
+        )
+        if user is None:
+            return BounceResult(None, BounceOutcome.NOT_FOUND)
+        addon = user.addon_info
+        if addon is None:  # every external user gets one at create; an older row may not have it
+            return BounceResult(user, BounceOutcome.NO_ADDON_INFO)
+        stored = addon.invitation_bounced_at
+        if stored is not None and occurred_at is not None and occurred_at < stored:
+            return BounceResult(user, BounceOutcome.OLDER_IGNORED)
+        cleared = addon.invitation_bounce_cleared_at
+        if cleared is not None and occurred_at is not None and occurred_at < cleared:
+            return BounceResult(user, BounceOutcome.BEFORE_CLEAR_IGNORED)
+        addon.invitation_bounced_at = occurred_at if occurred_at is not None else func.now()
+        addon.invitation_bounce_event_id = okta_event_id
+        if actor is not None:
+            addon.updated_by = actor
+        await self._session.flush()
+        return BounceResult(await self._commit_and_load(user.uid), BounceOutcome.RECORDED)
+
+    async def clear_invitation_bounce(self, uid: uuid.UUID, actor: uuid.UUID | None) -> User | None:
+        """Forget the recorded bounce: a new invitation email has gone out.
+
+        ``None`` if there is no such external user. The time of the clear is always stored, even
+        with no bounce recorded: a bounce of the earlier email can still be on its way (an Okta
+        retry, or a hook delivery not processed yet), and it must not mark the new email bounced.
+        """
+        user = await self.get(uid)
+        if user is None or user.addon_info is None:  # unknown, or an internal user
+            return None
+        addon = user.addon_info
+        addon.invitation_bounced_at = None
+        addon.invitation_bounce_event_id = None
+        addon.invitation_bounce_cleared_at = func.now()
+        if actor is not None:
+            addon.updated_by = actor
+        await self._session.flush()
+        return await self._commit_and_load(uid)
+
     async def set_status(
         self, uid: uuid.UUID, status: UserStatus, actor: uuid.UUID | None
     ) -> User | None:
@@ -131,7 +204,6 @@ class UserRepository:
             UserTenant(user_uid=uid, tenant_uid=tenant_uid, created_by=actor, updated_by=actor)
         )
         await self._session.flush()
-        log.info("tenant_added user_uid=%s tenant_uid=%s", uid, tenant_uid)
         return await self._commit_and_load(uid)
 
     async def remove_tenant(self, uid: uuid.UUID, tenant_uid: uuid.UUID) -> bool:
@@ -160,7 +232,6 @@ class UserRepository:
             )
         )
         await self._session.commit()
-        log.info("tenant_removed user_uid=%s tenant_uid=%s", uid, tenant_uid)
         return True
 
     async def _apply(self, user: User, changes: dict[str, object], actor: uuid.UUID | None) -> User:
@@ -211,19 +282,26 @@ class UserRepository:
         return list(rows), total or 0
 
     async def list_inactive(
-        self, *, days: int, user_type: UserType | None, limit: int, offset: int
+        self,
+        *,
+        days: int,
+        user_type: UserType | None,
+        limit: int,
+        offset: int,
+        now: datetime | None = None,
     ) -> tuple[list[tuple[User, datetime]], int]:
         """Active users with no sign-in for ``days`` days, longest-inactive first.
 
         The reference moment is ``last_login_at``, or ``created_at`` for a user who never signed in
         (otherwise a new account would be listed on day one). Only ``active`` users are listed:
         disabled ones are already deactivated, invited ones have not started. Returns each user
-        with that reference moment.
+        with that reference moment. ``now`` is the moment ``days`` is counted back from (default:
+        the call time); pass the caller's own so it can compute ages against the same instant.
         """
         reference = func.coalesce(User.last_login_at, User.created_at)
         conditions: list[ColumnElement[bool]] = [
             User.status == UserStatus.ACTIVE,
-            reference < datetime.now(UTC) - timedelta(days=days),
+            reference < (now or datetime.now(UTC)) - timedelta(days=days),
         ]
         if user_type is not None:
             conditions.append(User.user_type == user_type)

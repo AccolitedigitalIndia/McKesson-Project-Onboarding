@@ -44,6 +44,10 @@ export const API_PATHS = {
   signinPasskeyOptions: "/auth/signin/passkey/options",
   signinPasskey: "/auth/signin/passkey",
   signinResendInvitation: "/auth/signin/resend-invitation",
+  // okta_js transport: the browser drives Okta, the BFF starts and completes the attempt.
+  signinOktaStart: "/auth/signin/okta/start",
+  signinOktaComplete: "/auth/signin/okta/complete",
+  signinOktaActivationStart: "/auth/signin/okta/activation/start",
   // Invitation and activation (2.x)
   activationStart: "/auth/activation/start",
   // The invitation's login screen: Continue sends the email code (2.2).

@@ -1,0 +1,33 @@
+# Internal dev environment (non-secret): the Bounteous-hosted cluster aks-mckesson-onboarding-dev, used
+# first, before any client environment. Mirrors what is deployed there today.
+# Registry and image tag are NOT set here: the pipeline passes them
+# (--set global.registry=$ACR_LOGIN_SERVER --set global.imageTag=$BITBUCKET_COMMIT_SHORT).
+global:
+  environment: dev
+
+bffCustomer:
+  config:
+    DEMO_MODE: "false"
+    # Matches the current dev deployment. Mock auth is allowed ONLY because environment=dev.
+    # Set to "false" and fill the OIDC_* keys once the auth provider is decided.
+    MOCK_AUTH: "true"
+    LOG_FORMAT: json
+    SERVICE_NAME: bff-customer
+    TRUSTED_PROXY_COUNT: "1"
+    CORS_ORIGINS: http://app.4.187.181.218.nip.io
+    WEB_APP_URL: http://app.4.187.181.218.nip.io
+  # Existing Kubernetes Secret in the namespace (holds the API secrets today).
+  existingSecret: bff-customer-env
+
+ingress:
+  # Same name as the existing Ingress so Helm can adopt it (see infra/devops/README.md).
+  name: onboard
+  hosts:
+    web: app.4.187.181.218.nip.io
+    api: api.4.187.181.218.nip.io
+
+keyVault:
+  enabled: false # turn on once secrets are in kv-mckesson-dev01 and workload identity exists
+
+migration:
+  enabled: false # turn on once DATABASE_URL is provided to the API

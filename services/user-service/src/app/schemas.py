@@ -9,6 +9,7 @@ from typing import Annotated, Self
 from mckesson_db import INTERNAL_TENANT_UID
 from mckesson_db.constants import UserStatus, UserType
 from pydantic import (
+    AwareDatetime,
     BaseModel,
     ConfigDict,
     EmailStr,
@@ -107,6 +108,21 @@ class OktaDetailsUpdate(BaseModel):
         return self
 
 
+class InvitationBounceCreate(BaseModel):
+    """A bounced invitation email Okta reported (bff-customer's Okta event hook sends it).
+
+    Okta names the bounced address, not the Okta user, so the person is found by email.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    email: Email
+    okta_event_id: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+    # Okta's `published` time of the event, with its timezone (a naive time is a 422); the time of
+    # the call when Okta did not send one.
+    occurred_at: AwareDatetime | None = None
+
+
 class AddonInfoOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -118,6 +134,8 @@ class AddonInfoOut(BaseModel):
     sync_state: str
     last_synced_at: datetime | None
     is_primary: bool
+    invitation_bounced_at: datetime | None = None
+    invitation_bounce_event_id: str | None = None
 
 
 class TenantLinkOut(BaseModel):

@@ -39,6 +39,7 @@ class FakeUserService:
         self.existing: dict[str, Any] | None = None
         self.create_response: httpx.Response | None = None
         self.okta_response: httpx.Response | None = None
+        self.clear_bounce_response: httpx.Response | None = None
         self.calls: list[httpx.Request] = []
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
@@ -58,7 +59,16 @@ class FakeUserService:
             if self.okta_response is not None:
                 return self.okta_response
             return httpx.Response(200, json=user_json())
+        if request.method == "DELETE" and request.url.path.endswith("/invitation-bounce"):
+            return self.clear_bounce_response or httpx.Response(204)
         return httpx.Response(404, json={"code": "not_found", "message": "x"})
+
+    def bounce_clears(self) -> list[str]:
+        return [
+            c.url.path
+            for c in self.calls
+            if c.method == "DELETE" and c.url.path.endswith("/invitation-bounce")
+        ]
 
     def creates(self) -> list[dict[str, Any]]:
         return [
@@ -309,10 +319,127 @@ def test_an_okta_that_stays_rate_limited_answers_502_after_the_retries(env: Env)
 
 def test_an_address_owned_by_an_active_okta_user_is_a_conflict(env: Env) -> None:
     env.okta["fn"] = okta_user_exists("ACTIVE")
-    assert env.invite().status_code == 409
+    response = env.invite()
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "already_active"
+    assert response.json()["detail"]["login"] is True
+    assert not any(c.url.path.endswith("/lifecycle/activate") for c in env.okta_calls)
+
+
+def test_an_active_account_conflict_tells_the_caller_to_sign_in(env: Env) -> None:
+    env.users.existing = user_json(status="active")
+    response = env.invite()
+    assert response.status_code == 409
+    assert response.json()["detail"] == {
+        "code": "already_active",
+        "message": "This email already has an account",
+        "login": True,
+    }
+
+
+def resend(env: Env, email: str = "a@example.com") -> httpx.Response:
+    return env.client.post("/invitationService/resend", json={"email": email})
+
+
+def test_resend_needs_only_the_email_and_sends_a_new_invitation(env: Env) -> None:
+    env.users.existing = user_json(status="invited")
+    env.okta["fn"] = okta_user_exists("PROVISIONED")
+
+    assert resend(env).status_code == 200
+
+    assert env.users.creates() == []
+    assert any(c.url.path.endswith("/lifecycle/reactivate") for c in env.okta_calls)
+
+
+def test_resend_activates_a_staged_okta_user(env: Env) -> None:
+    env.users.existing = user_json(status="invited")
+    env.okta["fn"] = okta_user_exists("STAGED")
+
+    assert resend(env).status_code == 200
+    assert any(c.url.path.endswith("/lifecycle/activate") for c in env.okta_calls)
+
+
+def test_resend_for_an_unknown_address_is_404_and_sends_nothing(env: Env) -> None:
+    assert resend(env).status_code == 404
+    assert env.okta_calls == []
+
+
+def test_resend_for_an_active_account_says_to_sign_in(env: Env) -> None:
+    env.users.existing = user_json(status="active")
+    response = resend(env)
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "already_active"
+    assert env.okta_calls == []
+
+
+def test_resend_when_okta_user_is_already_active_says_to_sign_in(env: Env) -> None:
+    env.users.existing = user_json(status="invited")
+    env.okta["fn"] = okta_user_exists("ACTIVE")
+    response = resend(env)
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "already_active"
 
 
 def test_a_user_service_failure_answers_502_and_nothing_reaches_okta(env: Env) -> None:
     env.users.create_response = httpx.Response(500, json={"code": "internal_error"})
     assert env.invite().status_code == 502
     assert env.okta_calls == []
+
+
+# --- A new send clears a bounced invitation (MPL-348) ----------------------------------------
+
+
+def bounced_user_json() -> dict[str, Any]:
+    return {
+        **user_json(status="invited"),
+        "addon_info": {"is_primary": False, "invitation_bounced_at": "2026-12-01T10:12:01Z"},
+    }
+
+
+def test_a_resend_clears_a_bounced_invitation_after_okta_sends_the_email(env: Env) -> None:
+    env.users.existing = bounced_user_json()
+    env.okta["fn"] = okta_user_exists("PROVISIONED")
+
+    assert resend(env).status_code == 200
+
+    assert env.users.bounce_clears() == [f"/users/{env.users.existing['uid']}/invitation-bounce"]
+    last_okta = env.okta_calls[-1].url.path
+    assert last_okta.endswith("/lifecycle/reactivate")  # the email went out before the clear
+
+
+def test_inviting_a_bounced_address_again_clears_the_bounce(env: Env) -> None:
+    env.users.existing = bounced_user_json()
+    env.okta["fn"] = okta_user_exists("PROVISIONED")
+
+    assert env.invite().status_code == 201
+    assert len(env.users.bounce_clears()) == 1
+
+
+def test_a_send_without_a_recorded_bounce_does_not_call_the_clear(env: Env) -> None:
+    env.users.existing = user_json(status="invited")
+    env.okta["fn"] = okta_user_exists("PROVISIONED")
+
+    assert resend(env).status_code == 200
+    assert env.invite(email="new@example.com").status_code in (201, 409)
+    assert env.users.bounce_clears() == []
+
+
+def test_an_okta_failure_leaves_the_bounce_in_place(env: Env) -> None:
+    env.users.existing = bounced_user_json()
+    env.okta["fn"] = lambda _: httpx.Response(500, json={}, headers={"retry-after": "0"})
+
+    assert resend(env).status_code == 502
+    assert env.users.bounce_clears() == []
+
+
+def test_a_failed_clear_is_logged_and_the_resend_still_succeeds(
+    env: Env, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level("INFO")
+    env.users.existing = bounced_user_json()
+    env.users.clear_bounce_response = httpx.Response(500, json={"code": "boom", "message": "x"})
+    env.okta["fn"] = okta_user_exists("PROVISIONED")
+
+    assert resend(env).status_code == 200
+    assert "invitation_bounce_clear_failed" in caplog.text
+    assert "a@example.com" not in caplog.text

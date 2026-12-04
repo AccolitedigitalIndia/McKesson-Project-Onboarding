@@ -7,11 +7,11 @@ from fastapi import APIRouter, Depends, Query, Response
 from mckesson_db.constants import UserStatus, UserType
 from sqlalchemy.exc import IntegrityError
 
-from app.deps import get_actor_uid, get_repository, get_user_service
-from app.errors import ApiError, map_integrity_error
-from app.repository import LastTenantError, UserRepository
+from app.deps import get_actor_uid, get_user_service
+from app.errors import ApiError, LastTenantError, map_integrity_error
 from app.schemas import (
     InactiveUserReport,
+    InvitationBounceCreate,
     OktaDetailsUpdate,
     TenantLinkCreate,
     UserCreate,
@@ -23,7 +23,6 @@ from app.service import UserService
 
 router = APIRouter(prefix="/users", tags=["users"])
 
-Repo = Annotated[UserRepository, Depends(get_repository)]
 Service = Annotated[UserService, Depends(get_user_service)]
 Actor = Annotated[uuid.UUID | None, Depends(get_actor_uid)]
 
@@ -33,12 +32,30 @@ def not_found() -> ApiError:
 
 
 @router.post("", status_code=201, response_model=UserOut)
-async def create_user(body: UserCreate, repo: Repo, actor: Actor, response: Response) -> object:
+async def create_user(
+    body: UserCreate, service: Service, actor: Actor, response: Response
+) -> object:
     try:
-        user = await repo.create(body, actor)
+        user = await service.create(body, actor)
     except IntegrityError as exc:
         raise map_integrity_error(exc) from exc
     response.headers["Location"] = f"/users/{user.uid}"
+    return user
+
+
+@router.post("/invitation-bounces", response_model=UserOut)
+async def record_invitation_bounce(
+    body: InvitationBounceCreate, service: Service, actor: Actor
+) -> object:
+    """Mark the invitation of the external user still `invited` at this email as bounced.
+
+    404 `no_invitation` when no such user exists: the caller logs it and moves on.
+    """
+    user = await service.record_invitation_bounce(
+        str(body.email), body.okta_event_id, body.occurred_at, actor
+    )
+    if user is None:
+        raise ApiError(404, "no_invitation", "No pending invitation for that email")
     return user
 
 
@@ -59,8 +76,8 @@ async def list_inactive_users(
 
 
 @router.get("/{uid}", response_model=UserOut)
-async def get_user(uid: uuid.UUID, repo: Repo) -> object:
-    user = await repo.get(uid)
+async def get_user(uid: uuid.UUID, service: Service) -> object:
+    user = await service.get(uid)
     if user is None:
         raise not_found()
     return user
@@ -68,7 +85,7 @@ async def get_user(uid: uuid.UUID, repo: Repo) -> object:
 
 @router.get("", response_model=UserList)
 async def list_users(
-    repo: Repo,
+    service: Service,
     tenant_uid: uuid.UUID | None = None,
     user_type: UserType | None = None,
     status: UserStatus | None = None,
@@ -76,7 +93,7 @@ async def list_users(
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> object:
-    users, total = await repo.list_users(
+    users, total = await service.list_users(
         tenant_uid=tenant_uid,
         user_type=user_type,
         status=status,
@@ -88,10 +105,10 @@ async def list_users(
 
 
 @router.patch("/{uid}", response_model=UserOut)
-async def update_user(uid: uuid.UUID, body: UserUpdate, repo: Repo, actor: Actor) -> object:
+async def update_user(uid: uuid.UUID, body: UserUpdate, service: Service, actor: Actor) -> object:
     changes = body.model_dump(exclude_unset=True)
     try:
-        user = await repo.update(uid, changes, actor)
+        user = await service.update(uid, changes, actor)
     except IntegrityError as exc:
         raise map_integrity_error(exc) from exc
     if user is None:
@@ -101,12 +118,12 @@ async def update_user(uid: uuid.UUID, body: UserUpdate, repo: Repo, actor: Actor
 
 @router.patch("/{uid}/okta", response_model=UserOut)
 async def update_okta_details(
-    uid: uuid.UUID, body: OktaDetailsUpdate, repo: Repo, actor: Actor
+    uid: uuid.UUID, body: OktaDetailsUpdate, service: Service, actor: Actor
 ) -> object:
     """Record the Okta user id / status the invitation-service got from Okta (external users)."""
     changes = body.model_dump(exclude_unset=True)
     try:
-        user = await repo.update_okta(uid, changes, actor)
+        user = await service.update_okta(uid, changes, actor)
     except IntegrityError as exc:
         raise map_integrity_error(exc) from exc
     if user is None:
@@ -114,27 +131,37 @@ async def update_okta_details(
     return user
 
 
+@router.delete("/{uid}/invitation-bounce", status_code=204)
+async def clear_invitation_bounce(uid: uuid.UUID, service: Service, actor: Actor) -> Response:
+    """Forget the recorded bounce (the invitation-service sent a new invitation email)."""
+    if await service.clear_invitation_bounce(uid, actor) is None:
+        raise ApiError(404, "not_found", "No external user with that uid")
+    return Response(status_code=204)
+
+
 @router.delete("/{uid}", status_code=204)
-async def disable_user(uid: uuid.UUID, repo: Repo, actor: Actor) -> Response:
+async def disable_user(uid: uuid.UUID, service: Service, actor: Actor) -> Response:
     """Soft delete: the row stays (status 'disabled') and can be enabled again."""
-    if await repo.set_status(uid, UserStatus.DISABLED, actor) is None:
+    if await service.set_status(uid, UserStatus.DISABLED, actor) is None:
         raise not_found()
     return Response(status_code=204)
 
 
 @router.post("/{uid}/enable", response_model=UserOut)
-async def enable_user(uid: uuid.UUID, repo: Repo, actor: Actor) -> object:
-    user = await repo.set_status(uid, UserStatus.ACTIVE, actor)
+async def enable_user(uid: uuid.UUID, service: Service, actor: Actor) -> object:
+    user = await service.set_status(uid, UserStatus.ACTIVE, actor)
     if user is None:
         raise not_found()
     return user
 
 
 @router.post("/{uid}/tenants", response_model=UserOut)
-async def add_tenant(uid: uuid.UUID, body: TenantLinkCreate, repo: Repo, actor: Actor) -> object:
+async def add_tenant(
+    uid: uuid.UUID, body: TenantLinkCreate, service: Service, actor: Actor
+) -> object:
     """Make the user a member of one more tenant (409 `already_member` if they already are)."""
     try:
-        user = await repo.add_tenant(uid, body.tenant_uid, actor)
+        user = await service.add_tenant(uid, body.tenant_uid, actor)
     except IntegrityError as exc:
         raise map_integrity_error(exc) from exc
     if user is None:
@@ -143,10 +170,10 @@ async def add_tenant(uid: uuid.UUID, body: TenantLinkCreate, repo: Repo, actor: 
 
 
 @router.delete("/{uid}/tenants/{tenant_uid}", status_code=204)
-async def remove_tenant(uid: uuid.UUID, tenant_uid: uuid.UUID, repo: Repo) -> Response:
+async def remove_tenant(uid: uuid.UUID, tenant_uid: uuid.UUID, service: Service) -> Response:
     """Remove a membership. A user always keeps at least one tenant (409 `last_tenant`)."""
     try:
-        removed = await repo.remove_tenant(uid, tenant_uid)
+        removed = await service.remove_tenant(uid, tenant_uid)
     except LastTenantError:
         raise ApiError(409, "last_tenant", "A user must belong to at least one tenant") from None
     if not removed:

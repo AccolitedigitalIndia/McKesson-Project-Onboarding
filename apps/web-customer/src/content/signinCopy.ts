@@ -82,6 +82,9 @@ export const LOCKED_SCREEN = {
   body: "There were too many unsuccessful sign-in attempts. For your security, we've paused sign-in for this account.",
   resetPassword: "Reset your password",
   contactSupport: "Contact support",
+  // Only shown when the lockout policy auto-unlocks (VITE_LOCKOUT_AUTO_UNLOCK_MINUTES).
+  autoUnlock: (minutes: number) =>
+    `The lock lifts by itself after ${minutes} ${minutes === 1 ? "minute" : "minutes"}. You can also reset your password to sign in now.`,
 } as const;
 
 export const STAFF_REDIRECT_SCREEN = {

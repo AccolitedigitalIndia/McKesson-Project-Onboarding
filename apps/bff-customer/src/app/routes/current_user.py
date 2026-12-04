@@ -30,8 +30,8 @@ async def _activate_invited_user(user: AuthContext) -> None:
 
 @router.get("/me", response_model=MeResponse, response_model_by_alias=True)
 async def get_me(user: CurrentUser) -> MeResponse:
-    # TEMPORARY: first-sign-in activation is switched off so the Okta event hook
-    # (/webhooks/okta/events) is the only thing that flips invited -> active.
+    # TEMPORARY: first-sign-in activation is switched off so sign-up completion
+    # (/auth/signin/okta/complete) is the only thing that flips invited -> active.
     # Restore before merging.
     # await _activate_invited_user(user)
     try:

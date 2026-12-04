@@ -187,6 +187,32 @@ async def exchange_code(
     return _to_token_set(payload)
 
 
+async def exchange_interaction_code(
+    client: httpx.AsyncClient,
+    settings: Settings,
+    *,
+    interaction_code: str,
+    verifier: str,
+    dpop_key: DPoPKey | None = None,
+) -> TokenSet:
+    """Redeem the code Okta Identity Engine hands the browser (okta-auth-js) after sign-in.
+
+    The browser holds the PKCE verifier it generated; the client secret stays here.
+    """
+    payload = await _token_request(
+        client,
+        settings.token_url,
+        settings,
+        {
+            "grant_type": "interaction_code",
+            "interaction_code": interaction_code,
+            "code_verifier": verifier,
+        },
+        dpop_key,
+    )
+    return _to_token_set(payload)
+
+
 async def refresh_tokens(
     client: httpx.AsyncClient,
     settings: Settings,

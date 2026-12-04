@@ -12,6 +12,10 @@ from sqlalchemy.exc import IntegrityError
 logger = logging.getLogger("user_service")
 
 
+class LastTenantError(Exception):
+    """A user must keep at least one tenant."""
+
+
 class ApiError(Exception):
     def __init__(self, status_code: int, code: str, message: str) -> None:
         super().__init__(message)
