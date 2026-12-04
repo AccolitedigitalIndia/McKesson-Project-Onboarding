@@ -50,7 +50,7 @@ infra/terraform/
 ├── envs/
 │   ├── dev/             backend.hcl + common/foundation/data/cluster/workloads .tfvars
 │   └── qa/
-└── scripts/run-layer.sh init + plan (+ apply) one layer for one environment
+└── scripts/run-layer.sh plan one layer for one environment, or apply the plan it saved
 ```
 
 **Order.** The numbers are the apply order: each layer needs the ones before it. Destroy goes the other way.
@@ -95,10 +95,14 @@ az login
 export ARM_SUBSCRIPTION_ID=$(az account show --query id -o tsv)
 export TF_VAR_postgresql_administrator_password='<password>'   # 20-data only; never in a file
 
-bash infra/terraform/scripts/run-layer.sh qa 10-foundation plan    # read the plan, then: apply
+bash infra/terraform/scripts/run-layer.sh qa 10-foundation plan    # saves qa.tfplan + plan.txt: read plan.txt
+bash infra/terraform/scripts/run-layer.sh qa 10-foundation apply   # applies that saved plan; it does not plan again
 bash infra/terraform/scripts/run-layer.sh qa 20-data plan
 bash infra/terraform/scripts/run-layer.sh qa 30-cluster plan
 ```
+
+`apply` applies exactly the plan you read: it refuses to run without a saved plan for that environment and
+layer, and Terraform refuses a plan the state has changed under since (plan again).
 
 Or PowerShell, from `infra/terraform`:
 

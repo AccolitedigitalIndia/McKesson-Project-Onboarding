@@ -3,8 +3,10 @@
 #
 #   bash infra/terraform/scripts/run-layer.sh <env> <layer> <plan|apply>
 #
-#   plan   init + plan. Writes tfplan and plan.txt into the layer folder (both git-ignored).
-#   apply  init + plan + apply of exactly that plan.
+#   plan   init + plan. Writes <env>.tfplan and plan.txt into the layer folder (both git-ignored). Read plan.txt.
+#   apply  init + apply of the plan the last `plan` run saved for this environment. It does NOT plan again, so
+#          what is applied is what was read. It refuses to run without that plan; Terraform itself refuses a
+#          plan that the state has changed under since (re-run plan then).
 #
 # TF_PLAN_NO_LOCK=true skips the state lock. Only for the read-only identity that runs pull-request plans:
 # it cannot take the lock, and a plan that is never applied does not need it.
@@ -18,6 +20,14 @@ fi
 env_name=$1
 layer=$2
 action=$3
+
+# The environment name becomes a folder and a file name (envs/<env>, <env>.tfplan): letters, digits and
+# hyphens only, so it cannot point outside envs/. Which environments exist is decided by the envs/ folders
+# (the backend.hcl check below), so adding UAT or prod needs no change here.
+if ! [[ "$env_name" =~ ^[a-z][a-z0-9-]{1,14}$ ]]; then
+  echo "invalid environment name '$env_name' (lower-case letters, digits and hyphens, e.g. dev or qa)" >&2
+  exit 64
+fi
 
 case "$action" in
   plan | apply) ;;
@@ -58,16 +68,29 @@ if [ "${TF_PLAN_NO_LOCK:-false}" = "true" ]; then
   lock_args=(-lock=false)
 fi
 
+# One saved plan per environment (a layer folder serves dev and QA, so a shared name would let `apply qa`
+# pick up dev's plan). The *.tfplan name is git-ignored: plans can hold sensitive values.
+plan_name="$env_name.tfplan"
+plan_path="$layer_dir/$plan_name"
+
+if [ "$action" = "apply" ] && [ ! -f "$plan_path" ]; then
+  echo "no saved plan for $env_name / $layer ($plan_name). Run '$0 $env_name $layer plan', read plan.txt, then apply." >&2
+  exit 65
+fi
+
 echo "== $env_name / $layer: init"
 terraform -chdir="$layer_dir" init -input=false -reconfigure \
   -backend-config="$env_dir/backend.hcl" \
   -backend-config="key=$layer.tfstate"
 
-echo "== $env_name / $layer: plan"
-terraform -chdir="$layer_dir" plan -input=false "${lock_args[@]}" "${var_args[@]}" -out=tfplan
-terraform -chdir="$layer_dir" show -no-color tfplan >"$layer_dir/plan.txt"
-
-if [ "$action" = "apply" ]; then
-  echo "== $env_name / $layer: apply"
-  terraform -chdir="$layer_dir" apply -input=false tfplan
+if [ "$action" = "plan" ]; then
+  echo "== $env_name / $layer: plan"
+  terraform -chdir="$layer_dir" plan -input=false "${lock_args[@]}" "${var_args[@]}" -out="$plan_name"
+  terraform -chdir="$layer_dir" show -no-color "$plan_name" >"$layer_dir/plan.txt"
+  echo "== $env_name / $layer: plan saved to $plan_name. Read $layer_dir/plan.txt, then run: $0 $env_name $layer apply"
+else
+  plan_text=$(terraform -chdir="$layer_dir" show -no-color "$plan_name")
+  echo "== $env_name / $layer: apply the saved plan (made $(date -r "$plan_path" '+%Y-%m-%d %H:%M' 2>/dev/null || echo 'at an unknown time'))"
+  grep -E '^Plan:|^No changes' <<<"$plan_text" || true
+  terraform -chdir="$layer_dir" apply -input=false "$plan_name"
 fi
