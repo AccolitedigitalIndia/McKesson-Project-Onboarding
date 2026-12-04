@@ -68,7 +68,7 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | quote }}
 {{- end -}}
 {{- with .Values.ingress.invitationService -}}
 {{- if .enabled -}}
-{{- if not (index $.Values.services "invitation-service").enabled -}}
+{{- if not (dig "invitation-service" "enabled" false $.Values.services) -}}
 {{- fail "ingress.invitationService.enabled needs services.invitation-service.enabled" -}}
 {{- end -}}
 {{- if not $.Values.ingress.singleHost -}}
