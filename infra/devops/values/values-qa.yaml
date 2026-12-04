@@ -77,6 +77,8 @@ keyVault:
     - { objectName: qa-okta-client-secret, envName: OKTA_CLIENT_SECRET }
     - { objectName: qa-signin-audit-hmac-key, envName: SIGNIN_AUDIT_HMAC_KEY }
     - { objectName: qa-acs-connection-string, envName: ACS_CONNECTION_STRING }
+    # Okta event hook (/api/webhooks/okta/events): the hook's "Authentication secret". Unset = the route answers 503.
+    - { objectName: qa-okta-event-hook-secret, envName: OKTA_EVENT_HOOK_SECRET }
     - { objectName: qa-user-service-token, envName: USER_SERVICE_TOKEN }
 
 # Internal-only backends (templates/internal-services.yaml). Each has its own workload identity
