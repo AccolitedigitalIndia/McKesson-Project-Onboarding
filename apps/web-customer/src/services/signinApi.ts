@@ -92,6 +92,13 @@ export const postPasskeyOptions = () => signinFetch(API_PATHS.signinPasskeyOptio
 export const postPasskeySignin = (credential: Record<string, unknown>) =>
   signinFetch(API_PATHS.signinPasskey, { credential });
 export const postResendInvitation = () => signinFetch(API_PATHS.signinResendInvitation, {});
+// 3.11 "Can't use your passkey?", then 3.12: a new passkey that replaces the lost one, or "Not now".
+export const postPasskeyLost = () => signinFetch(API_PATHS.signinPasskeyLost, {});
+export const postPasskeyReplaceOptions = () =>
+  signinFetch(API_PATHS.signinPasskeyReplaceOptions, {});
+export const postPasskeyReplace = (credential: Record<string, unknown>) =>
+  signinFetch(API_PATHS.signinPasskeyReplace, { credential });
+export const postPasskeyReplaceSkip = () => signinFetch(API_PATHS.signinPasskeyReplaceSkip, {});
 
 export const postActivationStart = (token: string) =>
   signinFetch(API_PATHS.activationStart, { token });

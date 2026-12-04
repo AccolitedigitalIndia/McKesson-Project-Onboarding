@@ -24,6 +24,10 @@ vi.mock("../signinApi", () => ({
   postPasskeyOptions: vi.fn(),
   postPasskeySignin: vi.fn(),
   postSwitchMethod: vi.fn(),
+  postPasskeyLost: vi.fn().mockResolvedValue({ step: "gateway" }),
+  postPasskeyReplaceOptions: vi.fn(),
+  postPasskeyReplace: vi.fn(),
+  postPasskeyReplaceSkip: vi.fn(),
   postActivationStart: vi.fn().mockResolvedValue({ step: "gateway" }),
   postActivationPasskeyOptions: vi.fn().mockResolvedValue({ step: "gateway" }),
   postActivationSkipPasskey: vi.fn().mockResolvedValue({ step: "gateway" }),
@@ -56,7 +60,7 @@ vi.mock("../signin/oktaIdxTransport", () => ({
 import * as idx from "../signin/oktaIdxTransport";
 import * as gateway from "../signinApi";
 import * as transport from "../signinTransport";
-import { postIdentify, postSwitchMethod } from "../signinTransport";
+import { postIdentify, postPasskeyLost, postSwitchMethod } from "../signinTransport";
 
 afterEach(() => {
   vi.clearAllMocks();
@@ -82,6 +86,19 @@ describe("signinTransport", () => {
     await postSwitchMethod("passkey");
     expect(idx.idxSwitchMethod).toHaveBeenCalledWith("passkey");
     expect(gateway.postSwitchMethod).not.toHaveBeenCalled();
+  });
+
+  it("sends 'Can't use your passkey?' to the gateway, or to the password with okta_js", async () => {
+    transportRef.value = "gateway";
+    await expect(postPasskeyLost()).resolves.toEqual({ step: "gateway" });
+    expect(gateway.postPasskeyLost).toHaveBeenCalledTimes(1);
+
+    vi.clearAllMocks();
+    transportRef.value = "okta_js";
+    await postPasskeyLost();
+    // Okta cannot replace a passkey during sign-in: it is just the password there.
+    expect(idx.idxSwitchMethod).toHaveBeenCalledWith("password");
+    expect(gateway.postPasskeyLost).not.toHaveBeenCalled();
   });
 
   it("each_activation_export_follows_the_transport_flag", async () => {

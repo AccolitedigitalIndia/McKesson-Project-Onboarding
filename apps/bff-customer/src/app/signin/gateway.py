@@ -160,6 +160,30 @@ class IdentityGateway(Protocol):
         verify_code signs the user in."""
         ...
 
+    # --- lost or unavailable passkey (3.11 / 3.12) -----------------------------
+
+    async def passkey_replacement_options(self, state: dict[str, Any]) -> PasskeyOptions:
+        """3.12: WebAuthn creation options for a new passkey. Only after both factors
+        (password and emailed code) passed in this attempt; must refuse otherwise."""
+        ...
+
+    async def replace_passkey(self, state: dict[str, Any], credential: dict[str, Any]) -> OtpResult:
+        """3.12: check the new passkey and save it, removing every other passkey on the
+        account (the lost one can no longer sign in). Status only, no identity: the
+        identity came with the code.
+
+        Order for a real provider (Okta enrols and removes in separate calls, so this
+        cannot be atomic): enrol the new passkey first, then remove the others. A failure
+        before the enrolment changes nothing. A failure after it leaves the account with
+        both the new and the old passkeys, never with none; the gateway reports that as
+        not OK (the route answers `passkey_failed` and logs the stage at error level), and
+        the customer can retry or choose "Not now". The mock does it in one step.
+
+        Removing every other passkey is a security-sensitive change that password plus
+        emailed code is enough to trigger (3.11). Before a real gateway ships, the owner
+        must be told by email and the removed credential ids go into the audit event."""
+        ...
+
     async def resend_invitation(self, state: dict[str, Any]) -> None:
         """3.16 "Resend my invitation"."""
         ...

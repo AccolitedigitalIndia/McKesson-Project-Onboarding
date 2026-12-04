@@ -39,6 +39,17 @@ export const postPasskeySignin = (
 export const postSwitchMethod = (method: "password" | "passkey"): Promise<SigninStepResponse> =>
   useOktaJs() ? idx.idxSwitchMethod(method) : gateway.postSwitchMethod(method);
 
+// 3.11 "Can't use your passkey?": the password instead. With okta_js that is all it does: Okta
+// gives the browser no way to replace a passkey during sign-in, so the code signs in directly
+// and the 3.12 offer below never appears (see docs/okta-setup.md).
+export const postPasskeyLost = (): Promise<SigninStepResponse> =>
+  useOktaJs() ? idx.idxSwitchMethod("password") : gateway.postPasskeyLost();
+
+// 3.12, gateway transport only: a new passkey that replaces the lost one, or "Not now".
+export const postPasskeyReplaceOptions = gateway.postPasskeyReplaceOptions;
+export const postPasskeyReplace = gateway.postPasskeyReplace;
+export const postPasskeyReplaceSkip = gateway.postPasskeyReplaceSkip;
+
 // Invitation link, Log In step, then three steps (2.x): create a password, set up a passkey,
 // the emailed code.
 //

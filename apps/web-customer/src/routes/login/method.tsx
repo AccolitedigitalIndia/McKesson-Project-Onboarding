@@ -6,6 +6,7 @@ import { useCancelSignin } from "../../hooks/signin/useSignin";
 import { useStepAction } from "../../hooks/signin/useStepAction";
 import { getPasskey, PasskeyError } from "../../lib/webauthn";
 import {
+  postPasskeyLost,
   postPasskeyOptions,
   postPasskeySignin,
   postSwitchMethod,
@@ -80,6 +81,15 @@ function ChooseSigninMethodScreen() {
     if (outcome?.kind === "result") await goToStep(outcome.result);
   }
 
+  // 3.11: lost or unavailable passkey. The password instead; after the code, a new passkey
+  // that replaces the lost one is offered (3.12).
+  async function handleCantUsePasskey() {
+    prompt.current?.abort();
+    const outcome = await run(postPasskeyLost);
+    if (outcome?.kind === "rate_limited") return setError(RATE_LIMITED);
+    if (outcome?.kind === "result") await goToStep(outcome.result);
+  }
+
   async function handleDifferentEmail() {
     await cancel.mutateAsync().catch(() => undefined);
     await navigate({ to: "/login" });
@@ -115,6 +125,15 @@ function ChooseSigninMethodScreen() {
             </p>
           )}
           {error && <Alert>{error}</Alert>}
+          <p className="flex justify-center">
+            <TextButton
+              chevron="right"
+              onClick={() => void handleCantUsePasskey()}
+              disabled={pending}
+            >
+              {PASSKEY_SCREEN.cantUsePasskey}
+            </TextButton>
+          </p>
           <Button
             fullWidth
             variant="secondary"
@@ -124,7 +143,6 @@ function ChooseSigninMethodScreen() {
             {PASSKEY_SCREEN.usePassword}
           </Button>
           <p className="text-slate text-sm leading-6">{PASSKEY_SCREEN.nextCode}</p>
-          {/* "I can't use my sign-in method" (3.11 / 3.12) is out of scope for now. */}
         </div>
         <Divider />
         <p className="text-content-brand type-body-m flex flex-wrap items-center justify-center gap-x-2.5 font-medium">
