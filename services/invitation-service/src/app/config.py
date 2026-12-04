@@ -19,7 +19,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from app.keyvault import OPEN_ENVIRONMENTS, load_okta_secrets
 
-# Where a static SSWS token (and the demo print) is accepted: not a deployed environment.
+# Where a static SSWS token is accepted. Keyless and demo print use KEYLESS_ENVIRONMENTS instead.
 _OPEN_ENVIRONMENTS = OPEN_ENVIRONMENTS
 # The only environment where a request without an API key configured is let through (a laptop).
 # "dev" / "development" may be a deployed environment, so there the missing key refuses every call.
@@ -139,7 +139,7 @@ class Settings(BaseSettings):
         """The demo terminal print is on only when asked for AND running in a local environment."""
         return (
             self.demo_print_okta_response
-            and normalised_environment(self.environment) in _OPEN_ENVIRONMENTS
+            and normalised_environment(self.environment) in KEYLESS_ENVIRONMENTS
         )
 
     @model_validator(mode="after")

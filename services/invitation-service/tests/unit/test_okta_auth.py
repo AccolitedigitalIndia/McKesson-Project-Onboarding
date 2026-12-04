@@ -83,6 +83,36 @@ def test_a_static_token_is_refused_outside_local_environments() -> None:
         settings(okta_api_token="t", environment="production", internal_api_key="k")
 
 
+@pytest.mark.parametrize("environment", ["Production ", "staging", ""])
+def test_a_static_token_is_refused_in_any_deployed_looking_environment(environment: str) -> None:
+    with pytest.raises(ValidationError, match="only allowed when ENVIRONMENT"):
+        settings(okta_api_token="t", environment=environment, internal_api_key="k")
+
+
+@pytest.mark.parametrize("environment", ["dev", " DEV ", "Development"])
+def test_a_static_token_is_accepted_in_dev_with_an_api_key(environment: str) -> None:
+    assert settings(okta_api_token="t", environment=environment, internal_api_key="k")
+
+
+def test_dev_with_a_static_token_still_needs_an_api_key() -> None:
+    with pytest.raises(ValidationError, match="INTERNAL_API_KEY"):
+        settings(okta_api_token="t", environment="dev")
+
+
+@pytest.mark.parametrize(
+    ("environment", "expected"),
+    [("local", True), (" LOCAL ", True), ("dev", False), ("Dev", False), ("development", False)],
+)
+def test_the_demo_print_is_local_only(environment: str, expected: bool) -> None:
+    s = settings(
+        okta_api_token="t",
+        environment=environment,
+        internal_api_key="k",
+        demo_print_okta_response=True,
+    )
+    assert s.demo_print_enabled is expected
+
+
 def test_oauth_is_accepted_in_production() -> None:
     s = settings(environment="production", internal_api_key="k", **OAUTH)
     assert s.okta_auth_method == "oauth"
