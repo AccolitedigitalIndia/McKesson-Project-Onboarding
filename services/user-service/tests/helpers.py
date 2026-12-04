@@ -79,3 +79,20 @@ def make_settings(database_url: str = "postgresql://u:p@localhost:1/none", **kw:
     """``Settings`` with the test service keys (override with ``service_tokens=...``)."""
     kw.setdefault("service_tokens", TEST_SERVICE_TOKENS)
     return Settings(database_url=database_url, **kw)
+
+
+def events(logs: list[dict[str, Any]], *, timed: bool = True) -> list[dict[str, Any]]:
+    """Captured log entries as ``{"event": ..., **fields}``.
+
+    ``log_level`` is dropped. With ``timed`` every entry must carry a ``duration_ms`` that is a
+    non-negative number (the standard asks for it on each database call); it is removed so the
+    rest can be compared exactly.
+    """
+    out: list[dict[str, Any]] = []
+    for entry in logs:
+        item = {k: v for k, v in entry.items() if k != "log_level"}
+        if timed:
+            duration = item.pop("duration_ms")  # a missing one is the failure
+            assert isinstance(duration, int | float) and duration >= 0, item
+        out.append(item)
+    return out

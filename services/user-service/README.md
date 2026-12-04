@@ -10,6 +10,7 @@ using the shared `mckesson_db` models. A BFF calls it; never a browser. It runs 
 | ------ | --------------------- | -------------------------------------------------------------------------------------------------- |
 | POST   | `/users`              | create an internal or external user (201, `Location`)                                              |
 | GET    | `/users`              | list; filters `tenant_uid`, `user_type`, `status`, `email`; `limit` (1..100, default 50), `offset` |
+| GET    | `/users/inactive`     | active users with no sign-in for `days` (no upper limit; default from `INACTIVE_USER_DAYS`); `user_type`, `limit`, `offset`; read-only; `bff-internal` only |
 | GET    | `/users/{uid}`        | one user (external users include `addon_info`)                                                     |
 | PATCH  | `/users/{uid}`        | change `display_name`, `email`, `status` only                                                      |
 | PATCH  | `/users/{uid}/okta`   | record `okta_user_id`, `okta_status`, `okta_created_at` (external users; 404 otherwise)            |
@@ -47,6 +48,12 @@ using the shared `mckesson_db` models. A BFF calls it; never a browser. It runs 
   already linked to another user is 409 `okta_id_conflict`.
 - **Status:** `DELETE` and `/enable` are the intended way to change status (no write when already
   there). `PATCH` also accepts `status`, but prefer the two routes.
+- **Inactivity report:** `GET /users/inactive` counts from `last_login_at`, or from `created_at` for a user
+  who never signed in. Only `active` users are listed (disabled are already deactivated, invited have
+  not started). Longest-inactive first; each row has `inactive_since` and `days_inactive`. It changes
+  nothing: the staff app decides what to do with the list. `days` has no upper limit and no built-in
+  default: send `?days=N`, or set `INACTIVE_USER_DAYS` (a whole number of at least 1) to give calls
+  without `days` a window. With neither the answer is 422 `days_required`. Only `bff-internal` may call it.
 - **Email lookup:** `GET /users?email=` is exact and case-insensitive. Email is not unique, so it
   can return several rows; callers must handle a list.
 - **Roles are the portal's own** (staff only): created and assigned from the admin screen, never
@@ -85,7 +92,7 @@ DATABASE_URL=postgresql://user:pass@localhost:5432/db poetry run uvicorn --facto
 ```
 
 `DATABASE_URL` and `USER_SERVICE_TOKENS` are required (the service refuses to start without them). `USER_SERVICE_TOKENS` is a JSON object with one key per calling service, each at least 24 characters and different from the others, for example `{"bff-internal": "...", "invitation-service": "...", "bff-customer": "..."}` (names: `bff-internal`, `invitation-service`, `bff-customer`; any other name stops the start). Every route except `/health` and `/ready` needs a key in an `X-Service-Token` header, and the key says which service is calling: each route admits only the services it names (`@trusted_service_for`, see `app/callers.py`), so a key taken from one service opens only that service's routes (any other route is a 403 `service_not_allowed`). Each caller sends its own key as its `USER_SERVICE_TOKEN` (`bff-internal`, `invitation-service`, `bff-customer`), plus `USER_SERVICE_URL`; the old single shared `USER_SERVICE_TOKEN` is not read here any more; `sslmode=` and similar URL
-options are handled by `mckesson_db.normalize_url`. `DB_POOL_SIZE` (default 5) sets the pool size.
+options are handled by `mckesson_db.normalize_url`. `DB_POOL_SIZE` (default 5) sets the pool size. `INACTIVE_USER_DAYS` (optional, whole number >= 1) is the window `GET /users/inactive` uses when the caller sends no `days`; unset means callers must send it.
 
 Docker (build context is the repo root):
 `docker build -f services/user-service/Dockerfile -t mckesson/user-service:local .`

@@ -27,8 +27,14 @@ class Settings:
     service_token_public_keys: Mapping[str, str] | None = None
     # Serve /docs, /redoc and /openapi.json. They sit outside the guard, so off unless asked for.
     enable_docs: bool = False
+    # Default inactivity window in days for GET /users/inactive when the caller sends no ``days``.
+    # None means no default: the caller must then say how many days (INACTIVE_USER_DAYS to set it).
+    inactive_user_days: int | None = None
 
     def __post_init__(self) -> None:
+        days = self.inactive_user_days
+        if days is not None and (isinstance(days, bool) or not isinstance(days, int) or days < 1):
+            raise RuntimeError("INACTIVE_USER_DAYS must be a whole number of at least 1")
         tokens = self.service_tokens
         if not isinstance(tokens, Mapping) or not tokens:
             raise RuntimeError(
@@ -95,10 +101,16 @@ def get_settings() -> Settings:
             )
         public_keys = {str(k): str(v).replace("\\n", "\n") for k, v in parsed.items()}
     enable_docs = os.environ.get("ENABLE_DOCS", "false").strip().lower() == "true"
+    raw_days = os.environ.get("INACTIVE_USER_DAYS", "").strip()
+    try:
+        inactive_user_days = int(raw_days) if raw_days else None
+    except ValueError:
+        raise RuntimeError("INACTIVE_USER_DAYS must be a whole number of at least 1") from None
     return Settings(
         database_url=url,
         pool_size=pool_size,
         service_tokens=service_tokens,
         service_token_public_keys=public_keys,
         enable_docs=enable_docs,
+        inactive_user_days=inactive_user_days,
     )

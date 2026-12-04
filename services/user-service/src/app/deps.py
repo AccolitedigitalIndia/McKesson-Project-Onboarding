@@ -8,9 +8,12 @@ from typing import Annotated
 from fastapi import Depends, Header, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.access_repository import AccessRepository
+from app.access_service import AccessService
 from app.db import get_session
 from app.errors import ApiError
 from app.repository import UserRepository
+from app.service import UserService
 
 logger = logging.getLogger("user_service")
 
@@ -26,6 +29,24 @@ def get_actor_uid(x_actor_uid: Annotated[uuid.UUID | None, Header()] = None) -> 
 
 def get_repository(session: Annotated[AsyncSession, Depends(get_session)]) -> UserRepository:
     return UserRepository(session)
+
+
+def get_user_service(
+    request: Request, repo: Annotated[UserRepository, Depends(get_repository)]
+) -> UserService:
+    return UserService(repo, inactive_days_default=request.app.state.inactive_user_days)
+
+
+def get_access_repository(
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> AccessRepository:
+    return AccessRepository(session)
+
+
+def get_access_service(
+    repo: Annotated[AccessRepository, Depends(get_access_repository)],
+) -> AccessService:
+    return AccessService(repo)
 
 
 def require_service_token(

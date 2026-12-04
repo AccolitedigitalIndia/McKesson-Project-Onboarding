@@ -56,6 +56,8 @@ ADMIN_ONLY = [
     ("POST", "/user-groups"),
     ("DELETE", f"/users/{UID}"),
     ("POST", f"/users/{UID}/tenants"),
+    # The inactivity report (deactivation review) is the staff app's, so the admin service only.
+    ("GET", "/users/inactive"),
 ]
 
 

@@ -52,6 +52,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         openapi_url="/openapi.json" if docs else None,
     )
     app.state.service_tokens = dict(resolved.service_tokens)
+    app.state.inactive_user_days = resolved.inactive_user_days
 
     register_error_handlers(app)
     # Every response carries x-request-id; a 403 gets the standard envelope with that reference

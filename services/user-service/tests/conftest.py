@@ -8,6 +8,7 @@ import sys
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlsplit
 
 import httpx
@@ -16,6 +17,7 @@ import pytest_asyncio
 from mckesson_db import normalize_url
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
+from structlog.testing import capture_logs
 
 from app.main import create_app
 from tests.helpers import AsTheRouteCaller, make_settings
@@ -109,3 +111,10 @@ async def new_tenant(database_url: str) -> AsyncIterator[Callable[..., Awaitable
         for uid in created:
             await conn.execute(text("DELETE FROM onboard.tenant WHERE uid = :u"), {"u": uid})
     await engine.dispose()
+
+
+@pytest.fixture
+def logs() -> Iterator[list[dict[str, Any]]]:
+    """The structured log entries emitted while a test runs (``structlog.testing``)."""
+    with capture_logs() as captured:
+        yield captured

@@ -13,6 +13,14 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 logger = logging.getLogger("user_service")
 
 
+class LastTenantError(Exception):
+    """A user must keep at least one tenant."""
+
+
+class InactiveDaysRequiredError(Exception):
+    """No ``days`` was given and no default window is configured (``INACTIVE_USER_DAYS``)."""
+
+
 class ApiError(Exception):
     def __init__(self, status_code: int, code: str, message: str) -> None:
         super().__init__(message)

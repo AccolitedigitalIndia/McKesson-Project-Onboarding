@@ -58,3 +58,44 @@ def test_settings_cannot_be_built_without_service_keys() -> None:
     for bad in ({}, {"bff-internal": ""}, {"bff-internal": "short"}, None):
         with pytest.raises(RuntimeError, match="USER_SERVICE_TOKENS"):
             Settings(database_url="postgresql://u:p@h:5432/d", service_tokens=bad)  # type: ignore[arg-type]
+
+
+def _env(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DATABASE_URL", "postgresql://u:p@h:5432/d")
+    monkeypatch.setenv("USER_SERVICE_TOKENS", _TOKENS)
+
+
+def test_the_inactivity_window_is_read_from_the_environment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _env(monkeypatch)
+    monkeypatch.setenv("INACTIVE_USER_DAYS", "60")
+    assert get_settings().inactive_user_days == 60
+
+
+def test_there_is_no_built_in_inactivity_window(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Unset means unset (None): a caller must then say how many days, not get a baked-in 90."""
+    _env(monkeypatch)
+    monkeypatch.delenv("INACTIVE_USER_DAYS", raising=False)
+    assert get_settings().inactive_user_days is None
+
+
+@pytest.mark.parametrize("raw", ["abc", "0", "-5", "1.5"])
+def test_a_bad_inactivity_window_names_the_variable(
+    monkeypatch: pytest.MonkeyPatch, raw: str
+) -> None:
+    _env(monkeypatch)
+    monkeypatch.setenv("INACTIVE_USER_DAYS", raw)
+    with pytest.raises(RuntimeError, match="INACTIVE_USER_DAYS"):
+        get_settings()
+
+
+def test_a_hand_built_settings_rejects_a_bad_inactivity_window() -> None:
+    from app.config import Settings
+
+    with pytest.raises(RuntimeError, match="INACTIVE_USER_DAYS"):
+        Settings(
+            database_url="postgresql://u:p@h:5432/d",
+            service_tokens={"bff-internal": "x" * 24},
+            inactive_user_days=0,
+        )
