@@ -22,13 +22,11 @@ from typing import Literal
 from urllib.parse import urlencode
 
 import httpx
-from app.auth import is_development_env
 from app.limiter import limiter
 from app.logging import get_logger
 from app.signin.audit import audit, email_fingerprint, mask_email, new_reference
 from app.signin.config import EnumerationMode, SigninConfig
 from app.signin.gateway import (
-    DevLink,
     GatewayError,
     IdentifyStatus,
     IdentityGateway,
@@ -169,13 +167,6 @@ def staff_redirect_target(config: SigninConfig, email: str) -> str:
     """The staff app sign-in URL with the email as login_hint."""
     sep = "&" if "?" in config.staff_signin_url else "?"
     return f"{config.staff_signin_url}{sep}{urlencode({'login_hint': email})}"
-
-
-def dev_link_value(link: DevLink | None, signin: SigninState) -> str | None:
-    """LOCAL DEV ONLY: links are returned only from the mock gateway, in dev."""
-    if link is None or signin.gateway.name != "mock" or not is_development_env():
-        return None
-    return link.url
 
 
 class SigninRefusedError(HTTPException):
@@ -697,16 +688,15 @@ async def resend_invitation(
     txn = signin.transactions.get(txn_id)
     if txn is None or txn.step is not Step.NOT_ACTIVATED:
         return _current_step(txn)
-    link = None
     if signin.may_email(txn.email):
         try:
-            link = await signin.gateway.resend_invitation(txn.gateway_state)
+            await signin.gateway.resend_invitation(txn.gateway_state)
         except _PROVIDER_ERRORS as e:
             return failed(response, settings, signin, txn_id, e, "resend_invitation")
     audit("signin_invitation_resent", email_fp=email_fingerprint(txn.email))
     signin.transactions.delete(txn_id)
     _clear_txn_cookie(response, settings)
-    return _step(SigninStep.INVITATION_SENT, dev_link=dev_link_value(link, signin))
+    return _step(SigninStep.INVITATION_SENT)
 
 
 def build_signin_router() -> APIRouter:

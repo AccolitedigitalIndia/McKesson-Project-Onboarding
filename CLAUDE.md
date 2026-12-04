@@ -11,15 +11,17 @@ It demonstrates AI-assisted onboarding workflows for pharmaceutical distribution
 | Web        | React 19, TanStack Router + Query + Form, Tailwind CSS v4, Vite                                  |
 | API        | FastAPI, Python 3.11+, poetry                                                                    |
 | Monorepo   | pnpm 10 + turbo 2                                                                                |
-| Auth (PoC) | Supabase Auth (email OTP) on deployed; mock JWT for local dev and tests. See ADR-0001 + ADR-0004 |
+| Auth (PoC) | Supabase Auth (email OTP) on deployed; in-process login for local dev. See ADR-0001 + ADR-0004 |
 | Hosting    | Vercel (web); FastAPI on Vercel serverless (PoC)                                                 |
 | Shared     | `@onboard/api-types` (Zod schemas), `onboard-schemas` (Pydantic)                                 |
 
 ## Auth
 
-Deployed: **Supabase Auth** (email OTP) as a bridge to Okta at H1 — see ADR-0004. Local dev and tests: mock JWT (`/auth/mock-token`) gated on `ENVIRONMENT=local|development|dev` AND `MOCK_AUTH=true`. `DEMO_MODE` is a separate flag that (a) registers `/debug/controls` and (b) relaxes per-user ownership on the onboarding lane — `/save` and `/submit` coerce the ownership key to `user-demo`, while `/{id}/status` and `/{id}/action` skip the ownership check directly (same outcome, different mechanisms). Without DEMO_MODE, those routes 404 a request against a seeded session unless the caller's `sub` is `user-demo` (the mock-token route derives `sub` from the email's local-part, so `demo@example.com` maps to `user-demo` — the user that owns every seeded session in `apps/bff-customer/src/app/data/seed_sessions.json`). Backend verification is vendor-neutral JWKS (`OIDC_JWKS_URL`/`OIDC_ISSUER`/`OIDC_AUDIENCE`) in `apps/bff-customer/src/app/auth.py`. Claim reader prefers `app_metadata.{groups,org_id}` (Supabase shape) with top-level fallback (Okta/Auth0/WorkOS shape).
+Deployed: **Supabase Auth** (email OTP) as a bridge to Okta at H1 — see ADR-0004. Local dev: the in-process session login (`SESSION_BACKEND=memory`, `ENVIRONMENT=local` only); there is no mock sign-in and no mock token (`dev` is a deployed environment: no `/docs` there). Tests read the claims of their own test tokens through a stand-in for the signature check (`apps/bff-customer/tests/conftest.py`). There is no demo mode: the debug controls, the demo seed and the `DEMO_MODE` ownership relaxation were removed, and onboarding sessions are always scoped to their owner. Backend verification is vendor-neutral JWKS (`OIDC_JWKS_URL`/`OIDC_ISSUER`/`OIDC_AUDIENCE`) in `apps/bff-customer/src/app/auth.py`. Claim reader prefers `app_metadata.{groups,org_id}` (Supabase shape) with top-level fallback (Okta/Auth0/WorkOS shape).
 
-Sessions (ADR-0006): `packages/python/session-core` keeps server-side sessions in `onboard.user_session` for internal and external users (the browser holds only a cookie; only a hash of its secret is stored), mints short-lived signed service tokens that carry the user, the session and the user's tenants, and reads permissions on every call. A sign-in never activates an account. Delete dead sessions on a schedule with `python -m session_core.purge`. `bff-customer` uses it when `SESSION_BACKEND=db` (default `memory` keeps `auth-core`'s in-process login; `bff-internal` still uses that); `auth-core`'s `SessionBackend` is the seam, `SessionCoreBackend` in `apps/bff-customer/src/app/session_backend/` the database implementation, and `ServiceGuard` the service-side route guard (only on two temporary `/demo` routes in `user-service` so far).
+Sessions (ADR-0006): `packages/python/session-core` keeps server-side sessions in `onboard.user_session` for internal and external users (the browser holds only a cookie; only a hash of its secret is stored), mints short-lived signed service tokens that carry the user, the session and the user's tenants, and reads permissions on every call. A sign-in never activates an account. Delete dead sessions on a schedule with `python -m session_core.purge`. `bff-customer` and `bff-internal` both sign in through the database backend in `packages/python/session-login` (`SessionCoreBackend`, the implementation of `auth-core`'s `SessionBackend` seam). `bff-customer` defaults to `SESSION_BACKEND=db`; `memory` (`auth-core`'s in-process login) is allowed only with `ENVIRONMENT=local`. Staff are pre-provisioned in the database: `bff-internal` never creates a staff row at sign-in, and a staff member with no role gets no session and is sent to `STAFF_PENDING_URL`.
+
+Authorization (ADR-0007, MPL-351) is deny-by-default and mandatory in every service and environment, through one interceptor in `packages/python/authz-core`: every route declares `@public`, `@authenticated`, `@requires`, `@requires_any` or `@trusted_service`, `assert_routes_declared` refuses to start an app with an undeclared route (a forgotten one at run time is a 403), a service caller is refused on user routes, and permission codes are read from the database on every call (`mckesson_db.access.load_permission_codes`), never from a token; a store error is a 503, never an allow. `bff-customer` (`app/authz.py`), `bff-internal`, `user-service` and `invitation-service` all use it. `user-service` and `invitation-service` refuse trusted calls when `USER_SERVICE_TOKENS` / `INTERNAL_API_KEY` is not set (`user-service` has one key per calling service and each route names the services it admits, `@trusted_service_for`), and an unset `ENVIRONMENT` counts as production. `POST /onboarding/{id}/action` needs the permission of the submitted action type (`ACTION_PERMISSION` in code; pairings pending product confirmation). The customer API refuses to boot in production without `DATABASE_URL`. Mock/Bearer callers must match an existing `onboard.user` row by email (`scripts/link_user.py`). The permission matrix (proposed, pending sign-off) is `mckesson_db.permission_matrix`, seeded by migration 0011.
 
 ## Archetypes
 
@@ -42,8 +44,6 @@ Production system (graduated from the original PoC build). Known gaps carried ov
 - **Storage**: customers (and the Okta-user → customer links in `customer_users`) live in PostgreSQL when `DATABASE_URL` is set (Alembic migrations in `packages/python/db-migrations`, load with `scripts/seed_customers.py`, link users with `scripts/link_user.py`); with it unset the API falls back to in-memory fixtures. Onboarding sessions/drafts/uploads are still in-memory Python dicts — state does not survive a restart or redeploy.
 - **Auth bridges through Supabase rather than Okta directly** — this is a deliberate interim decision (see ADR-0004, planned swap at H1), not a leftover shortcut.
 
-`DEMO_MODE` env var enables `/debug/controls` endpoint and relaxes onboarding-lane data ownership (see Auth section above) — this is a demo/debug utility flag, not inherently PoC-only, but confirm it stays off in real deployed environments.
-
 ## Lanes
 
 | Lane | Owner    | Focus                                |
@@ -65,8 +65,7 @@ Production system (graduated from the original PoC build). Known gaps carried ov
 - Zod schemas live in `@onboard/api-types` (`packages/js/api-types/src/schemas/`)
 - Pydantic v2 models in `onboard-schemas` (`packages/python/schemas/src/shared_api/`)
 - Never hardcode strings that exist in shared schemas
-- Mock JWT claim names must match real Okta exactly
-- `DEMO_MODE` env enables `/debug/controls`
+- Test JWT claim names must match real Okta exactly
 - All TypeScript is strict mode
 - Python targets 3.11+, uses ruff for linting and formatting
 - API path constants defined in `@onboard/api-types` `api.ts`
@@ -80,7 +79,7 @@ Standard: `knowledge/architecture-decisions/0005-application-logging.md`. Shared
 - Events are `snake_case` noun + past-tense verb (`onboarding_submitted`); context goes in fields, never in the event string.
 - Levels: `INFO` lifecycle/business events and state transitions; `WARNING` recoverable/degraded; `ERROR` failures needing attention, with exception info; `DEBUG` never relied on in deployed envs.
 - Log every state transition, every outbound call (DB, email, Claude API, other services) with `duration_ms` and outcome, and every handled exception. No silent `except`.
-- Unhandled errors: do not catch `Exception` just to return 500. The middleware logs `unhandled_exception` and returns the standard envelope `{"error": {"code", "message", "reference"}}` (`ErrorEnvelope` in `onboard-schemas` / `@onboard/api-types`). Show the `reference` to users in the frontend.
+- Unhandled errors: do not catch `Exception` just to return 500. The middleware logs `unhandled_exception` and returns the standard envelope `{"error": {"code", "message", "reference"}}` (`ErrorEnvelope` in `onboard-schemas` / `@onboard/api-types`). Show the `reference` to users in the frontend. Denials (403) are the same: call `register_access_denied_handler(app)` once per BFF and raise `AccessDenied(reason=...)` (or a plain 403); the response keeps `detail` and adds the envelope, and one `access_denied` line is logged. `web-customer` sends any API 403 to `/access-denied` with the reference.
 - Never log credentials, tokens, request/response bodies or PII/PHI (names, emails, phone, addresses, DEA/NPI/license numbers). Log ids. The logged user field is `idp_user_id` (Okta `uid`, else `sub`; never an email). Internal `user_id` (iam.user uuid) is logged only once resolved from the database.
 - Frontend: UI logging is not implemented (deferred, ADR-0005 Phase 2). Do not add a frontend logger, `console.*` logging or error-reference UI unless asked.
 - Log files: in a repo checkout backend logs are also appended to `logs/onboard_logs.txt` (git-ignored; `LOG_DIR` to move it, `LOG_TO_FILE=false` to disable; images and tests are stdout-only). UI logs have no file yet: they stay in the browser console.
@@ -115,6 +114,8 @@ packages/
     db-migrations/ -- The database: SQLAlchemy models (`mckesson_db`) + Alembic migrations (belongs to no service)
     logging/      -- Shared structlog config, correlation middleware, error envelope, PII masking (ADR-0005)
     session-core/ -- Server-side sessions (Postgres), service tokens, Okta token reader, session purge (ADR-0006)
+    session-login/ -- Database sign-in backend and cookie resolver shared by both BFFs (ADR-0007)
+    authz-core/   -- The shared authorization interceptor: route declarations, start-up audit, DB permission source (ADR-0007)
 infra/
   pulumi/         -- Azure infrastructure (Pulumi TypeScript)
 scripts/
@@ -130,6 +131,7 @@ scripts/
 - `knowledge/implementation-plans/poc-task-breakdown.md` -- Full task breakdown
 - `knowledge/architecture-decisions/0001-auth-provider-okta.md` -- Auth provider decision
 - `knowledge/architecture-decisions/0005-application-logging.md` -- Logging, errors and telemetry standard
+- `knowledge/architecture-decisions/0007-shared-authorization-interceptor.md` -- Authorization, deny by default
 
 ## Commands
 
@@ -145,6 +147,8 @@ pnpm verify       # The full gate: lint, typecheck, tests, migration tests, JS +
 pnpm format       # Format with prettier
 pnpm winit        # Full workspace init (install + validate + build + python + migrations when DATABASE_URL is set)
 pnpm db:migrate   # Apply the database migrations (needs DATABASE_URL, env or apps/bff-customer/.env)
+pnpm typecheck:authz / typecheck:login   # mypy for authz-core / session-login
+pnpm test:authz / test:login             # pytest for authz-core / session-login
 pnpm db:test      # Model + migration tests (integration ones need TEST_DATABASE_URL, a throwaway database)
 pnpm build:python # Check poetry locks and build the Python packages
 ```

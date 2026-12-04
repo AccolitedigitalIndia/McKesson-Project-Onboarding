@@ -36,6 +36,11 @@ WORKDIR /app
 COPY --from=builder --chown=onboard:onboard /app/.venv ./.venv
 COPY --chown=onboard:onboard apps/bff-internal/src ./src
 COPY --chown=onboard:onboard packages/python/auth-core/src ./shared-py-src
+# Sessions in the database, the shared route interceptor and the sign-in backend that joins them
+# to auth-core (MPL-351, ADR-0006): the same wiring as apps/bff-customer/Dockerfile.
+COPY --chown=onboard:onboard packages/python/session-core/src ./shared-py-src
+COPY --chown=onboard:onboard packages/python/authz-core/src ./shared-py-src
+COPY --chown=onboard:onboard packages/python/session-login/src ./shared-py-src
 # Only the models: the migrations are applied by the migrate Job, never by this service.
 COPY --chown=onboard:onboard packages/python/db-migrations/src ./db-src
 # Shared logging package (ADR-0005); PYTHONPATH makes `onboard_logging` importable.

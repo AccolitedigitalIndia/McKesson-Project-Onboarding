@@ -47,12 +47,13 @@ class Settings:
     # Sender-constrain tokens with DPoP (RFC 9449). The Okta app must allow it
     # ("Require DPoP header in token requests"); off keeps plain bearer tokens.
     dpop_enabled: bool = False
-    # "okta": real Okta org. "mock": local-dev identity gateway with no Okta
-    # calls at all (SIGNIN_GATEWAY=mock; refused outside local/development).
-    gateway: str = "okta"
     # Where a failed login lands (the sign-in failure screen), absolute URL.
     # Empty means <web_origin>/login/error. A `ref` support reference is added.
     login_failure_url: str = ""
+    # Where a sign-in the portal refuses for want of a role lands (the staff app's "your role is
+    # being set up" page), absolute URL. Empty means <web_origin>/role-pending. Used by the staff
+    # BFF only (build_auth_router(role_pending_redirect=True)).
+    staff_pending_url: str = ""
     # How long before an idle timeout the web app warns the user (1.9a).
     session_warning_seconds: int = 300
     # True (default): the session cookie lives as long as the session. False: a browser-session
@@ -70,22 +71,11 @@ class Settings:
         return self.login_failure_url or f"{self.web_origin}/login/error"
 
     @property
-    def is_mock(self) -> bool:
-        return self.gateway == GATEWAY_MOCK
+    def pending_url(self) -> str:
+        return self.staff_pending_url or f"{self.web_origin}/role-pending"
 
 
 _REQUIRED = ("OKTA_ISSUER", "OKTA_CLIENT_ID", "OKTA_CLIENT_SECRET", "OKTA_REDIRECT_URI")
-
-GATEWAY_OKTA = "okta"
-GATEWAY_MOCK = "mock"
-
-
-def signin_gateway() -> str:
-    """Which identity gateway this process uses (SIGNIN_GATEWAY, default okta)."""
-    value = os.getenv("SIGNIN_GATEWAY", GATEWAY_OKTA).strip().lower()
-    if value not in (GATEWAY_OKTA, GATEWAY_MOCK):
-        raise ConfigError(f"SIGNIN_GATEWAY must be '{GATEWAY_OKTA}' or '{GATEWAY_MOCK}'")
-    return value
 
 
 def okta_env_present() -> bool:
@@ -114,7 +104,7 @@ def is_local_origin(origin: str) -> bool:
 def absolute_url(name: str, value: str) -> str:
     """Validate a redirect target from config: absolute http(s), no fragment.
 
-    Outside local/development it must be https.
+    Outside local it must be https.
     """
     parsed = urlparse(value)
     if parsed.scheme not in ("http", "https") or not parsed.netloc:
@@ -122,48 +112,11 @@ def absolute_url(name: str, value: str) -> str:
     if parsed.fragment:
         raise ConfigError(f"{name} must not contain a #fragment")
     if not is_development_env() and parsed.scheme != "https":
-        raise ConfigError(f"{name} must use https outside local/development")
+        raise ConfigError(f"{name} must use https outside local")
     return value
 
 
-def load_mock_settings(default_cookie_name: str = "session") -> Settings:
-    """Session settings for the mock gateway: cookies and timeouts, no Okta.
-
-    Only allowed in local/development, like MOCK_AUTH. The Okta fields stay
-    empty, so nothing can accidentally call a real tenant.
-    """
-    if not is_development_env():
-        raise ConfigError(
-            "SIGNIN_GATEWAY=mock is only allowed in ENVIRONMENT=local|development|dev"
-        )
-    web_origin = os.getenv("WEB_ORIGIN", "").rstrip("/")
-    if not web_origin:
-        raise ConfigError("WEB_ORIGIN is required when SIGNIN_GATEWAY=mock")
-    # The mock signs people in with no real check, so it must only ever serve a
-    # developer's own machine, even if a shared deploy sets ENVIRONMENT=dev.
-    if not is_local_origin(web_origin):
-        raise ConfigError("SIGNIN_GATEWAY=mock is only allowed with a localhost WEB_ORIGIN")
-    return Settings(
-        issuer="",
-        client_id="",
-        client_secret="",
-        redirect_uri="",
-        web_origin=web_origin,
-        cookie_secure=os.getenv("COOKIE_SECURE", "false").lower() == "true",
-        session_idle_seconds=int(os.getenv("SESSION_IDLE_SECONDS", "1800")),
-        session_absolute_seconds=int(os.getenv("SESSION_ABSOLUTE_SECONDS", "28800")),
-        cookie_name=os.getenv("SESSION_COOKIE_NAME") or default_cookie_name,
-        post_login_path=os.getenv("POST_LOGIN_PATH") or "/",
-        gateway=GATEWAY_MOCK,
-        login_failure_url=_optional_url("LOGIN_FAILURE_URL"),
-        session_warning_seconds=int(os.getenv("SESSION_WARNING_SECONDS", "300")),
-        session_cookie_persistent=_persistent_cookie(),
-    )
-
-
 def load_settings(default_cookie_name: str = "session") -> Settings:
-    if signin_gateway() == GATEWAY_MOCK:
-        return load_mock_settings(default_cookie_name)
     missing = [name for name in _REQUIRED if not os.getenv(name)]
     if missing:
         raise ConfigError(f"Missing required environment variables: {', '.join(missing)}")
@@ -179,7 +132,7 @@ def load_settings(default_cookie_name: str = "session") -> Settings:
     dev = is_development_env()
     cookie_secure = os.getenv("COOKIE_SECURE", "false" if dev else "true").lower() == "true"
     if not dev and not cookie_secure:
-        raise ConfigError("COOKIE_SECURE must be true outside local/development")
+        raise ConfigError("COOKIE_SECURE must be true outside local")
 
     return Settings(
         issuer=issuer,
@@ -201,6 +154,7 @@ def load_settings(default_cookie_name: str = "session") -> Settings:
         refresh_skew_seconds=int(os.getenv("SESSION_REFRESH_SKEW_SECONDS", "60")),
         dpop_enabled=os.getenv("OKTA_DPOP_ENABLED", "false").lower() == "true",
         login_failure_url=_optional_url("LOGIN_FAILURE_URL"),
+        staff_pending_url=_optional_url("STAFF_PENDING_URL"),
         session_warning_seconds=int(os.getenv("SESSION_WARNING_SECONDS", "300")),
         session_cookie_persistent=_persistent_cookie(),
     )
@@ -228,12 +182,10 @@ def _legacy_endpoints(issuer: str) -> dict[str, Any]:
 async def resolve_endpoints(client: httpx.AsyncClient, settings: Settings) -> Settings:
     """Fill any endpoint not set by env from Okta's discovery document.
 
-    Env overrides always win. If discovery fails: in local/dev fall back to the
+    Env overrides always win. If discovery fails: in local fall back to the
     <issuer>/v1/... layout with a warning; anywhere else refuse to start, since
     guessing endpoints in a real environment hides a misconfiguration.
     """
-    if settings.is_mock:
-        return settings  # no Okta to discover
     missing = [f for f in _DISCOVERY_KEYS.values() if not getattr(settings, f)]
     if not missing:
         return settings

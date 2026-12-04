@@ -1,4 +1,4 @@
-"""The service answers only callers that hold the shared secret (not /health and /ready)."""
+"""The service answers only callers that hold a service key (not /health and /ready)."""
 
 from __future__ import annotations
 
@@ -21,7 +21,9 @@ ROUTES = [
 @pytest.fixture
 def client() -> TestClient:
     app = create_app(
-        Settings(database_url="postgresql://u:p@localhost:1/none", service_token=TOKEN)
+        Settings(
+            database_url="postgresql://u:p@localhost:1/none", service_tokens={"bff-internal": TOKEN}
+        )
     )
     return TestClient(app)
 

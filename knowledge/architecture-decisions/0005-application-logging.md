@@ -137,8 +137,8 @@ MPL-372 and MPL-377 depend on MPL-342, so this must be settled before they start
   attributes (SQL statements without bound values, URLs without query strings, no request/response header
   capture), exception tracebacks, and frontend telemetry (no form values, no session replay of inputs).
 - Detection covers both key names and value patterns (email, phone, SSN, NPI/DEA formats).
-- `idp_user_id` is the IdP user id, never an email (`sub` alone can be email-shaped in Okta, so Okta `uid` is preferred). The mock-token `sub` derived from the email local-part is accepted in
-  `local/dev` only and must not be enabled in deployed environments.
+- `idp_user_id` is the IdP user id, never an email (`sub` alone can be email-shaped in Okta, so Okta `uid` is preferred). A `sub` derived from an email local-part (the in-process local login) exists in
+  `local` only.
 - Open question 4 (PHI) must be answered before AC5 is signed off.
 
 ### Health monitoring (AC4) — placeholder

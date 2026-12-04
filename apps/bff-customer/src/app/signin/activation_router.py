@@ -41,7 +41,6 @@ from app.signin.router import (
     _step,
     _txn_cookie,
     csrf,
-    dev_link_value,
     failed,
     failed_unless_moved_on,
     finish_signin,
@@ -474,16 +473,15 @@ async def resend_after_lock(
     txn_id, txn = _txn(request, signin, settings)
     if txn is None or txn.step is not Step.VERIFICATION_LOCKED:
         return _current_step(txn)
-    link = None
     if signin.may_email(txn.email):
         try:
-            link = await signin.gateway.resend_invitation(txn.gateway_state)
+            await signin.gateway.resend_invitation(txn.gateway_state)
         except _PROVIDER_ERRORS as e:
             return failed(response, settings, signin, txn_id, e, "activation_resend_invitation")
     audit("activation_invitation_resent", email_fp=email_fingerprint(txn.email))
     signin.transactions.delete(txn_id)
     _clear_txn_cookie(response, settings)
-    return _step(SigninStep.INVITATION_SENT, dev_link=dev_link_value(link, signin))
+    return _step(SigninStep.INVITATION_SENT)
 
 
 @router.post(
@@ -503,7 +501,6 @@ async def request_invitation(
     """2.5 "Send me a new invitation". The answer never reveals whether the
     email has an invitation."""
     email = str(body.email).strip().lower()
-    link = None
     if signin.may_email(email):
         try:
             if signin.config.transport == "okta_js":
@@ -512,11 +509,11 @@ async def request_invitation(
                 await request_new_invitation(signin.config, email)
             else:
                 identified = await signin.gateway.identify(email)
-                link = await signin.gateway.resend_invitation(identified.state)
+                await signin.gateway.resend_invitation(identified.state)
         except _PROVIDER_ERRORS as e:
             return failed(response, settings, signin, None, e, "activation_request_invitation")
     audit("activation_invitation_requested", email_fp=email_fingerprint(email))
-    return _step(SigninStep.INVITATION_SENT, dev_link=dev_link_value(link, signin))
+    return _step(SigninStep.INVITATION_SENT)
 
 
 def build_activation_router() -> APIRouter:

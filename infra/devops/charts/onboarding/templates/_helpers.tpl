@@ -36,17 +36,7 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | quote }}
 
 {{/* Guard rails: fail the render instead of deploying an unsafe or incomplete release. */}}
 {{- define "onboarding.guards" -}}
-{{- $env := required "global.environment is required (dev, qa, prod, ...)" .Values.global.environment -}}
-{{- $devEnvs := list "local" "development" "dev" -}}
-{{- if not (has $env $devEnvs) -}}
-{{- $cfg := .Values.bffCustomer.config -}}
-{{- if eq (toString (default "false" $cfg.MOCK_AUTH) | lower) "true" -}}
-{{- fail (printf "MOCK_AUTH must not be true when global.environment is %q (allowed only in local|development|dev)" $env) -}}
-{{- end -}}
-{{- if eq (toString (default "false" $cfg.DEMO_MODE) | lower) "true" -}}
-{{- fail (printf "DEMO_MODE must not be true when global.environment is %q (allowed only in local|development|dev)" $env) -}}
-{{- end -}}
-{{- end -}}
+{{- $_ := required "global.environment is required (dev, qa, prod, ...)" .Values.global.environment -}}
 {{- if and (contains "REPLACE-ME" (toJson .Values)) (not .Values.global.allowPlaceholders) -}}
 {{- fail "the values still contain REPLACE-ME placeholders: fill in this environment's values file before deploying" -}}
 {{- end -}}
@@ -55,6 +45,26 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | quote }}
 {{- end -}}
 {{- if and .Values.keyVault.enabled (or (not .Values.keyVault.name) (not .Values.keyVault.tenantId) (not .Values.keyVault.workloadIdentityClientId)) -}}
 {{- fail "keyVault.enabled requires keyVault.name, keyVault.tenantId and keyVault.workloadIdentityClientId" -}}
+{{- end -}}
+{{- range $name, $svc := .Values.services -}}
+{{- if $svc.enabled -}}
+{{- if not $.Values.keyVault.enabled -}}
+{{- fail (printf "services.%s needs keyVault.enabled (its secrets come from Key Vault)" $name) -}}
+{{- end -}}
+{{- if hasKey (default dict $svc.config) "ENVIRONMENT" -}}
+{{- fail (printf "services.%s.config.ENVIRONMENT must not be set; it comes from global.environment" $name) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- with .Values.ingress.invitationService -}}
+{{- if .enabled -}}
+{{- if not (dig "invitation-service" "enabled" false $.Values.services) -}}
+{{- fail "ingress.invitationService.enabled needs services.invitation-service.enabled" -}}
+{{- end -}}
+{{- if not $.Values.ingress.singleHost -}}
+{{- fail "ingress.invitationService needs ingress.singleHost" -}}
+{{- end -}}
+{{- end -}}
 {{- end -}}
 {{- if and .Values.migration.enabled (not (include "onboarding.bffSecretName" .)) -}}
 {{- fail "migration.enabled requires a secret that provides DATABASE_URL (keyVault.enabled or bffCustomer.existingSecret)" -}}

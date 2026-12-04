@@ -71,8 +71,6 @@ export const SigninStepResponseSchema = z.object({
   passkeyOptions: z.record(z.unknown()).nullish(),
   customerName: z.string().nullish(),
   failedRules: z.array(z.string()).nullish(),
-  // LOCAL DEV ONLY (mock gateway): the link an email would have carried.
-  devLink: z.string().nullish(),
 });
 export type SigninStepResponse = z.infer<typeof SigninStepResponseSchema>;
 

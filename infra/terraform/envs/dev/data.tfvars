@@ -1,0 +1,47 @@
+# 20-data settings for dev. Every value matches what is in Azure today (read 2026-11-30), so the import
+# changes nothing but tags. Settings marked "fixed at creation" would replace the resource if changed:
+# prevent_destroy stops such a plan with an error.
+
+postgresql = {
+  server_version               = "18"
+  sku_name                     = "B_Standard_B1ms"
+  storage_mb                   = 32768
+  storage_tier                 = "P4"
+  zone                         = "3"
+  auto_grow_enabled            = false
+  backup_retention_days        = 7
+  geo_redundant_backup_enabled = false # fixed at creation
+
+  # Not set on purpose: no high availability, the system-managed maintenance window, and the existing admin
+  # login and password (Terraform never touches them on this server).
+
+  # Charset and collation are fixed at creation. These are Azure's defaults; if the plan says the database
+  # must be replaced, set them to the database's real values.
+  databases = {
+    onboard = {}
+  }
+}
+
+storage_archive = {
+  replication_type = "LRS"
+
+  # On today. Switch off once nothing uses account keys or SAS tokens.
+  shared_access_key_enabled = true
+
+  # Not read on 2026-11-30 (the firewall blocked the listing). Fill in from:
+  #   az storage account show -g rg-mckesson-onboarding-account-dev -n stmckessondev01 --query networkRuleSet
+  #   az storage container list --account-name stmckessondev01 --auth-mode login --query "[].name"
+  # until the plan shows no change to network_rules and no container to create.
+  network_bypass    = ["AzureServices"]
+  allowed_ip_ranges = []
+  allowed_subnets   = []
+  containers        = []
+}
+
+communication = {
+  data_location = "Asia Pacific" # fixed at creation
+
+  # Dev's ACS has no email service or domain today, so it cannot send. Off for the import; switching it on
+  # creates the email service and an Azure-managed domain and links them.
+  email_enabled = false
+}

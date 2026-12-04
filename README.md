@@ -167,7 +167,7 @@ Tests for `apps/bff-customer` are split into `apps/bff-customer/tests/unit/` and
 cp apps/web-customer/.env.local apps/web-customer/.env   # or .env.dev
 cp apps/bff-customer/.env.local apps/bff-customer/.env   # or .env.dev
 cp apps/bff-internal/.env.local apps/bff-internal/.env   # or .env.dev
-# Edit .env files with your values (ANTHROPIC_API_KEY, mock Okta config, etc.)
+# Edit .env files with your values (ANTHROPIC_API_KEY, your Okta dev-org settings, etc.)
 ```
 
 ### Running on local Kubernetes (multi-node)
@@ -183,7 +183,7 @@ cd apps/web-customer
 API_PROXY_TARGET=<bff-url> VITE_API_BASE_URL=/api pnpm dev
 ```
 
-Replace `<bff-url>` with the remote BFF origin (e.g. `http://api.example.com`). Both variables are required. The proxy only activates when `API_PROXY_TARGET` is set, and only applies to the dev server, not `vite build`. With mock auth on the remote (`ENVIRONMENT=dev`, `MOCK_AUTH=true`), sign in as `demo@example.com` to see the seeded sessions.
+Replace `<bff-url>` with the remote BFF origin (e.g. `http://api.example.com`). Both variables are required. The proxy only activates when `API_PROXY_TARGET` is set, and only applies to the dev server, not `vite build`. There is no mock sign-in: sign in through the remote BFF as a real (Okta) user.
 
 ---
 

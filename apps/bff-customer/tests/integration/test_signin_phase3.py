@@ -1,7 +1,8 @@
 """Phase 3: invitation and activation, passkeys, password recovery, legal pages.
 
-Runs against the mock gateway. Passkey tests build WebAuthn-shaped
-credentials (the mock checks challenge, origin and type, not signatures).
+Runs against the scripted gateway (tests/support). Passkey tests build WebAuthn-shaped
+credentials (the double checks challenge, origin and type, not signatures). The links an email
+would carry are read from the gateway's outbox.
 """
 
 from __future__ import annotations
@@ -9,14 +10,13 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
-import re
 from typing import Any
 
 import httpx
 import pytest
 from app.limiter import limiter
 from app.signin.gateway import GatewayError, PasskeyOptions, PasswordResult
-from app.signin.mock_gateway import MockGateway
+from tests.support.scripted_gateway import ScriptedGateway
 from fastapi.testclient import TestClient
 
 from tests.integration.test_signin_flow import (
@@ -49,6 +49,11 @@ def post(client: TestClient, path: str, body: object | None = None) -> dict[str,
     resp = client.post(path, json=body if body is not None else {}, headers=ORIGIN)
     assert resp.status_code == 200, resp.text
     return resp.json()
+
+
+def outbox(client: TestClient) -> list[tuple[str, str]]:
+    """The emails the gateway "sent": (kind, token), kind "activate" or "reset"."""
+    return client.app.state.signin.gateway.outbox  # type: ignore[no-any-return]
 
 
 def b64url(data: bytes) -> str:
@@ -226,7 +231,8 @@ def test_wrong_email_codes_lock_the_invitation(client: TestClient) -> None:
     assert post(client, "/auth/activation/mfa", {"code": CODE})["step"] == "verification_locked"
     sent = post(client, "/auth/activation/resend-invitation")
     assert sent["step"] == "invitation_sent"
-    assert sent["devLink"].startswith(f"{WEB_ORIGIN}/activate?token=dev-invite-")
+    kind, token = outbox(client)[-1]
+    assert kind == "activate" and token.startswith("dev-invite-")
 
 
 def test_a_device_without_passkeys_skips_to_the_code_with_a_password_only(
@@ -315,7 +321,7 @@ def test_not_activated_account_shows_3_16_and_can_resend(client: TestClient) -> 
     assert identify(client, PENDING)["step"] == "not_activated"
     sent = post(client, "/auth/signin/resend-invitation")
     assert sent["step"] == "invitation_sent"
-    assert "devLink" in sent
+    assert outbox(client)[-1][0] == "activate"
     assert TXN_COOKIE not in client.cookies
 
 
@@ -405,15 +411,15 @@ def test_recovery_always_answers_check_your_email(client: TestClient) -> None:
     for email in ("demo@example.com", "nobody@example.com", PENDING):
         result = post(client, "/auth/recovery/start", {"email": email})
         assert result["step"] == "reset_sent"
-    # Only real, active accounts get a link (dev link shown by the mock only).
-    assert "devLink" not in post(client, "/auth/recovery/start", {"email": "nobody@example.com"})
+    # Only real, active accounts get a link: the unknown address and the pending one got none.
+    assert [kind for kind, _ in outbox(client)] == ["reset"]  # demo@example.com only
 
 
 def _reset_token(client: TestClient, email: str = "demo@example.com") -> str:
-    link = post(client, "/auth/recovery/start", {"email": email})["devLink"]
-    match = re.search(r"token=([^&]+)", link)
-    assert match
-    return match.group(1)
+    post(client, "/auth/recovery/start", {"email": email})
+    kind, token = outbox(client)[-1]
+    assert kind == "reset"
+    return token
 
 
 def test_reset_link_sets_a_new_password_once(client: TestClient) -> None:
@@ -478,13 +484,6 @@ def test_tokens_and_passwords_never_reach_the_logs(
         assert secret not in caplog.text
 
 
-def test_dev_links_are_never_returned_outside_dev(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setenv("ENVIRONMENT", "production")
-    assert "devLink" not in post(client, "/auth/recovery/start", {"email": "demo@example.com"})
-
-
 # --- Phase 3 review follow-ups -----------------------------------------------------
 
 
@@ -525,7 +524,7 @@ def test_a_stale_activation_attempt_cannot_change_an_active_account() -> None:
     )
 
 
-class _DelayedMock(MockGateway):
+class _DelayedMock(ScriptedGateway):
     """Answers passkey options and skips after a set delay, like a slow network.
 
     `skip_delays` gives each skip call's delay in order (later calls: none)."""
@@ -770,7 +769,7 @@ def test_one_inbox_is_not_flooded(client: TestClient) -> None:
     first = post(client, "/auth/recovery/start", {"email": "demo@example.com"})
     second = post(client, "/auth/recovery/start", {"email": "demo@example.com"})
     assert first["step"] == second["step"] == "reset_sent"
-    assert "devLink" in first and "devLink" not in second  # second send skipped silently
+    assert len(outbox(client)) == 1  # the second send was skipped silently
 
 
 @pytest.mark.parametrize(

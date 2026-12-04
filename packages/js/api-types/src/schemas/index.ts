@@ -43,15 +43,6 @@ export {
 } from "./brokers.js";
 
 export {
-  ActivationOverrideEnum,
-  DebugControlsStateSchema,
-  ReseedResponseSchema,
-  type ActivationOverride,
-  type DebugControlsState,
-  type ReseedResponse,
-} from "./debug.js";
-
-export {
   ActionAuditEntrySchema,
   ActivationStageEnum,
   ActivationStageItemSchema,
