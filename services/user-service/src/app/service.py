@@ -1,26 +1,27 @@
 """Business logic between the user routes and ``UserRepository``.
 
-Routes call this class, never the repository. Logging lives here, not in the repository. Database
-rules surface as ``IntegrityError`` / ``LastTenantError`` and are mapped to HTTP errors by the
-routes, because that mapping is HTTP-specific. Only ids and field names are logged, never values.
+Routes call this class, never the repository. Logging lives here, not in the repository: one
+structured event per successful write, with ids and field names (never values) and the
+``duration_ms`` of the database call. Database rules surface as ``IntegrityError`` /
+``LastTenantError`` and are mapped to HTTP errors by the routes, because that mapping is
+HTTP-specific. Reads are covered by the per-request line the correlation middleware writes.
 """
 
 from __future__ import annotations
 
-import logging
-import time
 import uuid
 from datetime import UTC, datetime
 
 from mckesson_db.constants import UserStatus, UserType
 from mckesson_db.models import User
+from onboard_logging import get_logger
 
-from app.audit import changed_fields
+from app.audit import Stopwatch, changed_fields
 from app.errors import InactiveDaysRequiredError
 from app.repository import BounceOutcome, UserRepository
 from app.schemas import InactiveUserReport, InactiveUserReportItem, UserCreate, UserOut
 
-log = logging.getLogger("user_service")
+log = get_logger(__name__)
 
 
 class UserService:
@@ -29,8 +30,9 @@ class UserService:
         self._inactive_days_default = inactive_days_default
 
     async def create(self, data: UserCreate, actor: uuid.UUID | None) -> User:
+        watch = Stopwatch()
         user = await self._repo.create(data, actor)
-        log.info("user_created user_uid=%s user_type=%s", user.uid, user.user_type)
+        log.info("user_created", user_uid=user.uid, user_type=user.user_type, duration_ms=watch.ms)
         return user
 
     async def get(self, uid: uuid.UUID) -> User | None:
@@ -58,46 +60,51 @@ class UserService:
     async def update(
         self, uid: uuid.UUID, changes: dict[str, object], actor: uuid.UUID | None
     ) -> User | None:
+        watch = Stopwatch()
         user = await self._repo.update(uid, changes, actor)
         if user is not None and changes:  # an empty PATCH writes nothing worth an audit line
-            log.info("user_updated user_uid=%s fields=%s", uid, changed_fields(changes))
+            log.info(
+                "user_updated", user_uid=uid, fields=changed_fields(changes), duration_ms=watch.ms
+            )
         return user
 
     async def update_okta(
         self, uid: uuid.UUID, changes: dict[str, object], actor: uuid.UUID | None
     ) -> User | None:
+        watch = Stopwatch()
         user = await self._repo.update_okta(uid, changes, actor)
         if user is not None:
             log.info(
-                "user_okta_details_updated user_uid=%s fields=%s", uid, changed_fields(changes)
+                "user_okta_details_updated",
+                user_uid=uid,
+                fields=changed_fields(changes),
+                duration_ms=watch.ms,
             )
         return user
 
     async def set_status(
         self, uid: uuid.UUID, status: UserStatus, actor: uuid.UUID | None
     ) -> User | None:
-        # The repository skips the write when the status already matches, so only log a real change.
-        before = await self._repo.get(uid)
-        if before is None:
-            return None
-        previous = before.status
-        user = await self._repo.set_status(uid, status, actor)
-        if user is not None and previous != status:
-            log.info("user_status_changed user_uid=%s from=%s to=%s", uid, previous, status)
+        watch = Stopwatch()
+        user, changed = await self._repo.set_status(uid, status, actor)
+        if changed:  # the repository wrote something; a no-op is not a transition
+            log.info("user_status_changed", user_uid=uid, new_status=status, duration_ms=watch.ms)
         return user
 
     async def add_tenant(
         self, uid: uuid.UUID, tenant_uid: uuid.UUID, actor: uuid.UUID | None
     ) -> User | None:
+        watch = Stopwatch()
         user = await self._repo.add_tenant(uid, tenant_uid, actor)
         if user is not None:
-            log.info("tenant_added user_uid=%s tenant_uid=%s", uid, tenant_uid)
+            log.info("tenant_added", user_uid=uid, tenant_uid=tenant_uid, duration_ms=watch.ms)
         return user
 
     async def remove_tenant(self, uid: uuid.UUID, tenant_uid: uuid.UUID) -> bool:
+        watch = Stopwatch()
         removed = await self._repo.remove_tenant(uid, tenant_uid)
         if removed:
-            log.info("tenant_removed user_uid=%s tenant_uid=%s", uid, tenant_uid)
+            log.info("tenant_removed", user_uid=uid, tenant_uid=tenant_uid, duration_ms=watch.ms)
         return removed
 
     async def record_invitation_bounce(
@@ -108,21 +115,33 @@ class UserService:
         actor: uuid.UUID | None,
     ) -> User | None:
         """``None`` when there is no pending invitation to mark (the route answers 404)."""
+        watch = Stopwatch()
         user, outcome = await self._repo.mark_invitation_bounced(
             email, okta_event_id, occurred_at, actor
         )
         if user is None:
             return None
         if outcome is BounceOutcome.NO_ADDON_INFO:
-            log.warning("invitation_bounce_not_recorded user_uid=%s reason=%s", user.uid, outcome)
+            log.warning(
+                "invitation_bounce_not_recorded",
+                user_uid=user.uid,
+                reason=outcome.value,
+                duration_ms=watch.ms,
+            )
             return None
-        log.info("invitation_bounce_%s user_uid=%s", outcome, user.uid)
+        log.info(
+            "invitation_bounce_processed",
+            user_uid=user.uid,
+            outcome=outcome.value,
+            duration_ms=watch.ms,
+        )
         return user
 
     async def clear_invitation_bounce(self, uid: uuid.UUID, actor: uuid.UUID | None) -> User | None:
+        watch = Stopwatch()
         user = await self._repo.clear_invitation_bounce(uid, actor)
         if user is not None:
-            log.info("invitation_bounce_cleared user_uid=%s", uid)
+            log.info("invitation_bounce_cleared", user_uid=uid, duration_ms=watch.ms)
         return user
 
     async def list_inactive(
@@ -137,17 +156,17 @@ class UserService:
             days = self._inactive_days_default
         if days is None:
             raise InactiveDaysRequiredError
-        started = time.perf_counter()
+        watch = Stopwatch()
         now = datetime.now(UTC)  # one instant for the cutoff and for every age in the report
         rows, total = await self._repo.list_inactive(
             days=days, user_type=user_type, limit=limit, offset=offset, now=now
         )
         log.info(
-            "inactive_users_listed days=%s total=%s returned=%s duration_ms=%s",
-            days,
-            total,
-            len(rows),
-            round((time.perf_counter() - started) * 1000),
+            "inactive_users_listed",
+            days=days,
+            total=total,
+            returned=len(rows),
+            duration_ms=watch.ms,
         )
         items = [
             InactiveUserReportItem(

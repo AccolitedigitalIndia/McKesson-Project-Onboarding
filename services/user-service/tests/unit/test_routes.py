@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient
 from app.deps import get_repository
 from app.errors import LastTenantError
 from app.main import create_app
-from app.repository import BounceOutcome, BounceResult
+from app.repository import BounceOutcome, BounceResult, StatusResult
 from app.schemas import UserCreate
 from tests.helpers import RouteCallerClient, make_settings
 
@@ -66,8 +66,10 @@ class FakeRepository:
 
     async def set_status(
         self, uid: uuid.UUID, status: str, actor: uuid.UUID | None
-    ) -> FakeUser | None:
-        return await self.update(uid, {"status": status}, actor)
+    ) -> StatusResult:
+        before = self.users.get(uid)
+        changed = before is not None and before.status != status
+        return StatusResult(await self.update(uid, {"status": status}, actor), changed)
 
     async def add_tenant(
         self, uid: uuid.UUID, tenant_uid: uuid.UUID, actor: uuid.UUID | None

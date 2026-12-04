@@ -152,10 +152,13 @@ async def test_days_has_no_upper_limit(client: httpx.AsyncClient, database_url: 
     ancient = await _make(client, "ancient@mckesson.com")
     await _age(database_url, ancient, last_login_days=5000, created_days=6000)
 
-    for days in (3651, 4000):  # beyond the old 3650 cap
+    # Beyond the old 3650 cap. The user last signed in 5000 days ago: listed while the window is
+    # clearly shorter than that, not once it is clearly longer. (Exactly 5000 is not asserted: a
+    # moment passes between setting the age and asking, so it sits on the boundary.)
+    for days, expected in ((3651, 1), (4999, 1), (5001, 0), (6000, 0)):
         body = (await client.get("/users/inactive", params={"days": days})).json()
         assert body["days"] == days
-        assert body["total"] == (1 if days < 5000 else 0)
+        assert body["total"] == expected, days
     # A window longer than any date: nobody, and no crash.
     huge = await client.get("/users/inactive", params={"days": 10**12})
     assert huge.status_code == 200

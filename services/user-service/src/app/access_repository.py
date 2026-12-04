@@ -24,6 +24,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 RowT = TypeVar("RowT", AuthGroup, AuthPermission)
 
 
+class RevokedAssignment(NamedTuple):
+    """The ids of the role assignment a revoke deleted (the row is gone, so they are kept here)."""
+
+    user_uid: uuid.UUID
+    group_uid: uuid.UUID
+    tenant_uid: uuid.UUID
+
+
 class PermissionSetResult(NamedTuple):
     rows: list[AuthGroupPermission]
     added: int
@@ -249,7 +257,9 @@ class AccessRepository:
         await self._session.flush()
         await self._session.commit()
         rows = await self.list_group_permissions(group_uid)
-        return PermissionSetResult(rows or [], added=len(added), removed=len(stale))
+        if rows is None:  # the role was deleted by someone else right after our commit
+            return None
+        return PermissionSetResult(rows, added=len(added), removed=len(stale))
 
     # --- user_group (role assignments) -------------------------------------------------------
 
@@ -307,13 +317,21 @@ class AccessRepository:
         )
         return list(rows), total or 0
 
-    async def revoke(self, uid: uuid.UUID, actor: uuid.UUID | None) -> bool:
-        row = await self.get_assignment(uid)
-        if row is None:
-            return False
-        await self._session.delete(row)
+    async def revoke(self, uid: uuid.UUID) -> RevokedAssignment | None:
+        """Delete the assignment and return its ids, or ``None`` if it does not exist.
+
+        One statement: of two simultaneous revokes exactly one deletes the row and gets the ids,
+        the other matches nothing and gets ``None`` (no read-then-delete to go stale).
+        """
+        row = (
+            await self._session.execute(
+                delete(UserGroup)
+                .where(UserGroup.uid == uid)
+                .returning(UserGroup.user_uid, UserGroup.group_uid, UserGroup.tenant_uid)
+            )
+        ).one_or_none()
         await self._session.commit()
-        return True
+        return None if row is None else RevokedAssignment(*row)
 
     # --- effective access --------------------------------------------------------------------
 

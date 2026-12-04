@@ -30,6 +30,13 @@ class BounceOutcome(StrEnum):
     NOT_FOUND = "not_found"
 
 
+class StatusResult(NamedTuple):
+    """``user`` is ``None`` for an unknown uid; ``changed`` is whether this call wrote anything."""
+
+    user: User | None
+    changed: bool
+
+
 class BounceResult(NamedTuple):
     user: User | None
     outcome: BounceOutcome
@@ -184,11 +191,21 @@ class UserRepository:
 
     async def set_status(
         self, uid: uuid.UUID, status: UserStatus, actor: uuid.UUID | None
-    ) -> User | None:
-        user = await self.get(uid)
-        if user is None or user.status == status:
-            return user  # already there: no write, no audit noise
-        return await self._apply(user, {"status": status}, actor)
+    ) -> StatusResult:
+        """Set the status; ``changed`` is False when the user already had it (nothing written).
+
+        The row is locked first, so of two simultaneous calls the second waits, then sees the new
+        status and reports ``changed=False``: a change is reported (and logged) exactly once.
+        """
+        user = await self._session.scalar(
+            self._select().where(User.uid == uid).with_for_update(of=User)
+        )
+        if user is None:
+            return StatusResult(None, False)
+        if user.status == status:
+            # Nothing to write: commit only to release the row lock, and return a fresh read.
+            return StatusResult(await self._commit_and_load(uid), False)
+        return StatusResult(await self._apply(user, {"status": status}, actor), True)
 
     async def add_tenant(
         self, uid: uuid.UUID, tenant_uid: uuid.UUID, actor: uuid.UUID | None
