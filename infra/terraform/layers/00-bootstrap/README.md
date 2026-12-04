@@ -43,8 +43,10 @@ az lock create -n no-delete --lock-type CanNotDelete -g $RG \
   --resource-name $SA --resource-type Microsoft.Storage/storageAccounts
 ```
 
-Anyone else who runs Terraform needs the same `Storage Blob Data Contributor` role. Better: give it to the
-team's Entra group instead of to each person.
+The account-level role above is for whoever creates containers. Anyone else who runs Terraform needs
+`Storage Blob Data Contributor` on **their environment's container only**
+(`--scope "$SA_ID/blobServices/default/containers/tfstate-qa"`), not on the account: state can hold secrets, and
+one account holds both environments' state. Better: give it to the team's Entra group instead of to each person.
 
 ## Moving the state account (later)
 

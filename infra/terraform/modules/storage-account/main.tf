@@ -1,6 +1,7 @@
 # A StorageV2 account with a firewall, TLS 1.2 and no anonymous blob access, plus its blob containers.
 # Containers are created through the Azure control plane (storage_account_id), so the firewall never
-# blocks Terraform.
+# blocks Terraform. The account resource exposes its access keys as attributes, so assume they are in
+# Terraform state even with shared keys off (README, "Rules").
 
 resource "azurerm_storage_account" "this" {
   name                     = var.name

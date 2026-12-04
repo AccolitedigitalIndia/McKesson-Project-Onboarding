@@ -2,8 +2,9 @@
 # Azure-managed domain linked to it, so the apps can send email (bff-customer's invite emails).
 # Data location is fixed at creation.
 #
-# The connection string is not handled by Terraform. It goes into Key Vault by hand until the apps move to
-# managed-identity auth.
+# No code here reads or passes on the connection string. It goes into Key Vault by hand until the apps move to
+# managed-identity auth. The resource still exposes its keys and connection strings as attributes, so they are
+# in Terraform state: treat read access to the state as secret-level access (README, "Rules").
 
 resource "azurerm_communication_service" "this" {
   name                = var.communication_service_name

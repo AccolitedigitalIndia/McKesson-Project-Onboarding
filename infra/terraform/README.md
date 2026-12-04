@@ -20,20 +20,16 @@ running as it is in Central India, unmanaged; its import code is ready for later
 
 | Part                                              | State                                                           |
 | ------------------------------------------------- | --------------------------------------------------------------- |
-| Layout, modules, layers 10/20/30, dev + QA settings | written, **not run yet**: run `fmt` and `validate` first (below) |
-| QA state storage (`00-bootstrap`, a few `az` commands) | next: Owner on QA's resource group                         |
-| QA build (10-foundation, 20-data, 30-cluster)     | after that, applied from a laptop                               |
-| Dev import, then dev cluster rebuild              | later                                                           |
+| Layout, modules, layers 10/20/30, dev + QA settings | written; CI runs `fmt`, `validate`, tests and `tflint`           |
+| QA state storage (`00-bootstrap`, a few `az` commands) | done: `stmckonboardtfstate` in QA's resource group, container `tfstate-qa` |
+| QA build (10-foundation, 20-data, 30-cluster)     | **applied** from a laptop (2026-12-02); the plans are clean       |
+| Dev import, then dev cluster rebuild              | later; not run yet                                              |
 
 Provider: `azurerm` **5.x** (`~> 5.15`). 5.0 renamed several attributes; check the 5.x docs, not 4.x examples.
 
-### Still open for QA
-
-| Where                              | What                                                                       |
-| ---------------------------------- | -------------------------------------------------------------------------- |
-| Azure                              | Owner on `rg-mckesson-onboarding-account-qa` for whoever runs Terraform |
-| `envs/qa/cluster.tfvars`           | `cluster_access`: the QA Entra group's object ID (30-cluster plans fail until set) |
-| `envs/qa/foundation.tfvars`        | `key_vault_secrets_officer_group_ids`: the same group, so people can write secrets |
+Nothing is open for QA's Terraform: the QA group's object ID is already in `envs/qa/cluster.tfvars`
+(`cluster_access`) and `envs/qa/foundation.tfvars` (`key_vault_secrets_officer_group_ids`). Whoever runs it
+needs Owner on `rg-mckesson-onboarding-account-qa`.
 
 ## Layout
 
@@ -73,9 +69,14 @@ resource group; it moves to `rg-mckesson-onboarding-tfstate` later (`layers/00-b
 
 ## Rules
 
-- **No secret values in Terraform**, in code or in state. Terraform creates Key Vaults and grants access;
-  people or the pipeline write the secrets. Passwords Terraform must pass on (the PostgreSQL admin) go through
-  write-only attributes, which are never stored.
+- **No secret values in the Terraform code or its settings files.** Terraform creates Key Vaults and grants
+  access; people or the pipeline write the secrets. Passwords Terraform must pass on (the PostgreSQL admin) go
+  through write-only attributes, which are never stored.
+- **State can still hold secrets.** Some resources expose secrets as attributes, and Terraform keeps those in
+  state even though no code reads them: Azure Communication Services (its keys and connection strings) and,
+  possibly, the storage account (its access keys, even with shared keys off). Treat read access to the state as
+  secret-level access: it is one account for both environments, so give people a `Storage Blob Data` role on
+  their environment's container, not on the whole account (`layers/00-bootstrap/README.md`).
 - **Resource groups are not managed here.** They are created by hand; Terraform only looks them up, so no plan
   can delete one.
 - **No portal changes to managed resources.** Change the code and open a pull request. The Key Vault IP allowlist
