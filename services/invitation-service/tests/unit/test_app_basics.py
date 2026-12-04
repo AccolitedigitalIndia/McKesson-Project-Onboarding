@@ -51,4 +51,6 @@ def test_api_key_is_required_outside_local_environments(make_settings: SettingsF
     with pytest.raises(ValidationError, match="INTERNAL_API_KEY"):
         make_settings(environment="production")
     assert make_settings(environment="production", internal_api_key="k")
-    assert make_settings(environment="dev")  # local-style environments may run open
+    assert make_settings(environment="local")  # only an explicit local run may be open
+    with pytest.raises(ValidationError, match="INTERNAL_API_KEY"):
+        make_settings(environment="dev")  # was allowed before: dev may be a deployed environment

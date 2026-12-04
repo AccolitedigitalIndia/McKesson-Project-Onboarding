@@ -1,7 +1,13 @@
 from __future__ import annotations
 
 import pytest
-from auth_core.oidc import AuthContext, auth_context_from_claims, internal_groups, is_internal
+from auth_core.oidc import (
+    AuthContext,
+    auth_context_from_claims,
+    internal_groups,
+    is_development_env,
+    is_internal,
+)
 from onboard_logging import scrub
 
 
@@ -13,6 +19,18 @@ def test_context_from_claims_maps_top_level_claims() -> None:
     assert ctx.link_key == "00u1"
     assert ctx.groups == ["g1"]
     assert "tok" not in repr(ctx)
+
+
+@pytest.mark.parametrize(
+    ("claims", "email"),
+    [
+        ({"email": "a@b.c", "email_verified": False}, ""),  # the IdP says it is not verified
+        ({"email": "a@b.c", "email_verified": True}, "a@b.c"),
+        ({"email": "a@b.c"}, "a@b.c"),  # Okta access tokens usually omit the claim
+    ],
+)
+def test_an_unverified_email_is_dropped(claims: dict[str, object], email: str) -> None:
+    assert auth_context_from_claims({"sub": "s", **claims}).email == email
 
 
 def test_internal_groups_uses_env(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -120,3 +138,15 @@ def test_small_clock_skew_is_tolerated_but_a_large_one_is_not(
     with pytest.raises(jwt.ExpiredSignatureError):
         verify({"exp": now - CLOCK_SKEW_LEEWAY_SECONDS - 120})
     jwks_clients.clear()
+
+
+def test_is_development_env_trims_and_ignores_case(monkeypatch: pytest.MonkeyPatch) -> None:
+    for value in ("local", " LOCAL ", "Local"):
+        monkeypatch.setenv("ENVIRONMENT", value)
+        assert is_development_env(), value
+    # `dev` and `development` are deployed environments, not a developer's machine.
+    for value in (" dev", "DEV ", " development ", "production", "staging", "dev-prod", ""):
+        monkeypatch.setenv("ENVIRONMENT", value)
+        assert not is_development_env(), value
+    monkeypatch.delenv("ENVIRONMENT")
+    assert not is_development_env()  # unset is production

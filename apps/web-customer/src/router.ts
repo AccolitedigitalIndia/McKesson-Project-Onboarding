@@ -15,6 +15,8 @@ import { Route as loginForgotEmailRoute } from "./routes/login/forgot-email";
 import { activationRoutes } from "./routes/activate";
 import { recoveryRoutes } from "./routes/recovery";
 import { Route as noAccessRoute } from "./routes/no-access";
+import { Route as accessDeniedRoute } from "./routes/access-denied";
+import { setAccessDeniedHandler } from "./lib/accessDenied";
 import { Route as onboardingLayoutRoute } from "./routes/onboarding/__layout";
 import { Route as welcomeRoute } from "./routes/onboarding/welcome";
 import { Route as step1Route } from "./routes/onboarding/step-1";
@@ -65,6 +67,7 @@ const routeTree = rootRoute.addChildren([
   ...activationRoutes,
   ...recoveryRoutes,
   noAccessRoute,
+  accessDeniedRoute,
   legalRoute,
   onboardingTree,
   internalLayoutRoute.addChildren([
@@ -80,6 +83,12 @@ const routeTree = rootRoute.addChildren([
 ]);
 
 export const router = createRouter({ routeTree });
+
+// Any API call the server refuses (403) lands here, with the reference to quote.
+setAccessDeniedHandler((reference) => {
+  if (router.state.location.pathname === "/access-denied") return;
+  void router.navigate({ to: "/access-denied", search: reference ? { ref: reference } : {} });
+});
 
 declare module "@tanstack/react-router" {
   interface Register {

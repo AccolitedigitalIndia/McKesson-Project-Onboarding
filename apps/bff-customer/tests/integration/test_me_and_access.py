@@ -182,7 +182,6 @@ def _userinfo_client(monkeypatch: pytest.MonkeyPatch, handler) -> list[str]:
         "AsyncClient",
         lambda **kw: real(transport=httpx.MockTransport(record), **kw),
     )
-    monkeypatch.setattr(access, "is_mock_mode", lambda: False)
     monkeypatch.setenv("OIDC_ISSUER", "https://idp.test/oauth2/default")
     return seen
 

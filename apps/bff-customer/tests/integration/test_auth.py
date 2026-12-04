@@ -1,9 +1,8 @@
-"""Tests for OIDC JWKS-based token verification in non-mock mode.
+"""Tests for OIDC JWKS-based token verification with real signatures.
 
 Uses synthetic RSA keypairs and monkeypatches PyJWKClient.fetch_data so
-no real IdP or network access is involved. The mock-mode path is
-covered incidentally by the rate-limit suite; these tests exclusively
-exercise the production verification code path.
+no real IdP or network access is involved. The rest of the suite stands in for this check
+(conftest `_trust_test_tokens`); these tests exercise the real verification code path.
 """
 
 from __future__ import annotations
@@ -29,11 +28,14 @@ _JWKS_URL = "https://issuer.test/.well-known/jwks.json"
 
 
 @pytest.fixture(autouse=True)
+def _trust_test_tokens() -> None:
+    """Override the suite's stand-in: this module tests the real signature verification."""
+
+
+@pytest.fixture(autouse=True)
 def _production_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    # Force the non-mock path regardless of what the surrounding shell has set.
+    # Force the deployed path regardless of what the surrounding shell has set.
     monkeypatch.setenv("ENVIRONMENT", "production")
-    monkeypatch.delenv("MOCK_AUTH", raising=False)
-    monkeypatch.delenv("DEMO_MODE", raising=False)
     monkeypatch.setenv("OIDC_JWKS_URL", _JWKS_URL)
     monkeypatch.setenv("OIDC_ISSUER", _ISSUER)
     monkeypatch.setenv("OIDC_AUDIENCE", _AUDIENCE)
@@ -213,32 +215,6 @@ def test_cid_not_checked_when_client_id_not_configured(
     assert ctx.user_id == "user-123"
 
 
-def test_demo_mode_alone_does_not_activate_mock_mode(monkeypatch: pytest.MonkeyPatch) -> None:
-    # Regression: DEMO_MODE used to be OR'd with MOCK_AUTH, so a deployed
-    # stack that shipped demoMode=true in Pulumi config silently enabled
-    # /auth/mock-token even after Supabase was active. Keep the gates split.
-    monkeypatch.setenv("ENVIRONMENT", "development")
-    monkeypatch.delenv("MOCK_AUTH", raising=False)
-    monkeypatch.setenv("DEMO_MODE", "true")
-    assert auth.is_mock_mode() is False
-
-
-def test_mock_auth_activates_mock_mode_in_dev(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("ENVIRONMENT", "development")
-    monkeypatch.setenv("MOCK_AUTH", "true")
-    monkeypatch.delenv("DEMO_MODE", raising=False)
-    assert auth.is_mock_mode() is True
-
-
-def test_is_demo_mode_controlled_by_demo_mode_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("ENVIRONMENT", "development")
-    monkeypatch.setenv("DEMO_MODE", "true")
-    monkeypatch.delenv("MOCK_AUTH", raising=False)
-    assert auth.is_demo_mode() is True
-    monkeypatch.setenv("DEMO_MODE", "false")
-    assert auth.is_demo_mode() is False
-
-
 def test_missing_authorization_header_returns_401() -> None:
     scope = {"type": "http", "headers": []}
     with pytest.raises(HTTPException) as exc:
@@ -287,7 +263,7 @@ def test_whoami_returns_200_in_dev_with_valid_token(
 ) -> None:
     # Override the autouse prod fixture so the dev-gate passes; auth then
     # resolves normally against the JWKS mock.
-    monkeypatch.setenv("ENVIRONMENT", "development")
+    monkeypatch.setenv("ENVIRONMENT", "local")
     from app.main import app
     from fastapi.testclient import TestClient
 

@@ -20,21 +20,11 @@ from __future__ import annotations
 import uuid
 from typing import Protocol
 
-from mckesson_db.access import load_staff_access
-from mckesson_db.constants import INTERNAL_TENANT_UID, TenantStatus, UserType
-from mckesson_db.models import (
-    AuthGroup,
-    AuthGroupPermission,
-    AuthPermission,
-    Tenant,
-    UserAddonInfo,
-    UserTenant,
-)
+from mckesson_db.access import load_permission_codes
+from mckesson_db.constants import TenantStatus, UserType
+from mckesson_db.models import Tenant, UserTenant
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-
-PRIMARY = "primary"
-SECONDARY = "secondary"
 
 
 class PermissionStore(Protocol):
@@ -58,33 +48,11 @@ class DbPermissionStore:
         self._session = session
 
     async def codes_for_user(self, user_uid: uuid.UUID, user_type: str) -> set[str]:
-        if user_type == UserType.INTERNAL:
-            access = await load_staff_access(self._session, user_uid, INTERNAL_TENANT_UID)
-            return set(access.permissions)
-        is_primary = await self._session.scalar(
-            select(UserAddonInfo.is_primary).where(UserAddonInfo.user_uid == user_uid)
-        )
-        if is_primary is None:
-            return set()
-        return await self._matrix({PRIMARY if is_primary else SECONDARY})
+        return set(await load_permission_codes(self._session, user_uid, user_type))
 
     async def replace_for_user(self, user_uid: uuid.UUID, groups: frozenset[str]) -> set[str]:
         """Deprecated no-op (see the protocol): returns the staff member's portal permissions."""
         return await self.codes_for_user(user_uid, UserType.INTERNAL)
-
-    async def _matrix(self, group_names: set[str]) -> set[str]:
-        rows = await self._session.scalars(
-            select(AuthPermission.code)
-            .join(AuthGroupPermission, AuthGroupPermission.permission_uid == AuthPermission.uid)
-            .join(AuthGroup, AuthGroup.uid == AuthGroupPermission.group_uid)
-            .where(
-                AuthGroup.is_active,
-                AuthPermission.is_active,
-                AuthGroup.group_name.in_(sorted(group_names)),
-            )
-            .distinct()
-        )
-        return set(rows)
 
 
 class DbTenantDirectory:

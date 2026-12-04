@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-import logging
 import uuid
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
+from enum import StrEnum
+from typing import NamedTuple
 
 from mckesson_db.constants import SyncState, UserStatus, UserType
 from mckesson_db.models import Tenant, User, UserAddonInfo, UserTenant
@@ -12,17 +13,33 @@ from sqlalchemy import ColumnElement, Select, delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.errors import ApiError
+from app.errors import ApiError, LastTenantError
 from app.schemas import UserCreate
 
 MUTABLE_FIELDS = frozenset({"display_name", "email", "status"})
 OKTA_FIELDS = frozenset({"okta_user_id", "okta_status", "okta_created_at"})
 
-log = logging.getLogger("user_service")
+
+class BounceOutcome(StrEnum):
+    """What ``mark_invitation_bounced`` decided, so the service can log it (repositories do not)."""
+
+    RECORDED = "recorded"
+    NO_ADDON_INFO = "no_addon_info"
+    OLDER_IGNORED = "older_ignored"
+    BEFORE_CLEAR_IGNORED = "before_clear_ignored"
+    NOT_FOUND = "not_found"
 
 
-class LastTenantError(Exception):
-    """A user must keep at least one tenant."""
+class StatusResult(NamedTuple):
+    """``user`` is ``None`` for an unknown uid; ``changed`` is whether this call wrote anything."""
+
+    user: User | None
+    changed: bool
+
+
+class BounceResult(NamedTuple):
+    user: User | None
+    outcome: BounceOutcome
 
 
 class UserRepository:
@@ -115,11 +132,13 @@ class UserRepository:
         okta_event_id: str,
         occurred_at: datetime | None,
         actor: uuid.UUID | None,
-    ) -> User | None:
+    ) -> BounceResult:
         """Record a bounced invitation email on the external user still `invited` at ``email``.
 
-        ``None`` when there is no such user (an active or disabled account, a staff address, or an
-        unknown one). Only the status is checked, not which kind of Okta email bounced.
+        ``user`` is ``None`` when there is no such user (an active or disabled account, a staff
+        address, or an unknown one). Only the status is checked, not which kind of Okta email
+        bounced. ``outcome`` says what happened, for the caller to log; with ``NO_ADDON_INFO`` the
+        user was found but nothing was recorded (treat it as no pending invitation).
 
         Only the latest bounce is kept, by when it happened: a bounce older than the stored one (an
         Okta retry arriving late) changes nothing, and so does a bounce from before the last clear
@@ -134,26 +153,22 @@ class UserRepository:
             )
         )
         if user is None:
-            return None
+            return BounceResult(None, BounceOutcome.NOT_FOUND)
         addon = user.addon_info
         if addon is None:  # every external user gets one at create; an older row may not have it
-            log.warning("invitation_bounce_not_recorded user_uid=%s reason=no_addon_info", user.uid)
-            return None
+            return BounceResult(user, BounceOutcome.NO_ADDON_INFO)
         stored = addon.invitation_bounced_at
         if stored is not None and occurred_at is not None and occurred_at < stored:
-            log.info("invitation_bounce_older_ignored user_uid=%s", user.uid)
-            return user
+            return BounceResult(user, BounceOutcome.OLDER_IGNORED)
         cleared = addon.invitation_bounce_cleared_at
         if cleared is not None and occurred_at is not None and occurred_at < cleared:
-            log.info("invitation_bounce_before_clear_ignored user_uid=%s", user.uid)
-            return user
+            return BounceResult(user, BounceOutcome.BEFORE_CLEAR_IGNORED)
         addon.invitation_bounced_at = occurred_at if occurred_at is not None else func.now()
         addon.invitation_bounce_event_id = okta_event_id
         if actor is not None:
             addon.updated_by = actor
         await self._session.flush()
-        log.info("invitation_bounce_recorded user_uid=%s", user.uid)
-        return await self._commit_and_load(user.uid)
+        return BounceResult(await self._commit_and_load(user.uid), BounceOutcome.RECORDED)
 
     async def clear_invitation_bounce(self, uid: uuid.UUID, actor: uuid.UUID | None) -> User | None:
         """Forget the recorded bounce: a new invitation email has gone out.
@@ -172,16 +187,25 @@ class UserRepository:
         if actor is not None:
             addon.updated_by = actor
         await self._session.flush()
-        log.info("invitation_bounce_cleared user_uid=%s", uid)
         return await self._commit_and_load(uid)
 
     async def set_status(
         self, uid: uuid.UUID, status: UserStatus, actor: uuid.UUID | None
-    ) -> User | None:
-        user = await self.get(uid)
-        if user is None or user.status == status:
-            return user  # already there: no write, no audit noise
-        return await self._apply(user, {"status": status}, actor)
+    ) -> StatusResult:
+        """Set the status; ``changed`` is False when the user already had it (nothing written).
+
+        The row is locked first, so of two simultaneous calls the second waits, then sees the new
+        status and reports ``changed=False``: a change is reported (and logged) exactly once.
+        """
+        user = await self._session.scalar(
+            self._select().where(User.uid == uid).with_for_update(of=User)
+        )
+        if user is None:
+            return StatusResult(None, False)
+        if user.status == status:
+            # Nothing to write: commit only to release the row lock, and return a fresh read.
+            return StatusResult(await self._commit_and_load(uid), False)
+        return StatusResult(await self._apply(user, {"status": status}, actor), True)
 
     async def add_tenant(
         self, uid: uuid.UUID, tenant_uid: uuid.UUID, actor: uuid.UUID | None
@@ -197,7 +221,6 @@ class UserRepository:
             UserTenant(user_uid=uid, tenant_uid=tenant_uid, created_by=actor, updated_by=actor)
         )
         await self._session.flush()
-        log.info("tenant_added user_uid=%s tenant_uid=%s", uid, tenant_uid)
         return await self._commit_and_load(uid)
 
     async def remove_tenant(self, uid: uuid.UUID, tenant_uid: uuid.UUID) -> bool:
@@ -226,7 +249,6 @@ class UserRepository:
             )
         )
         await self._session.commit()
-        log.info("tenant_removed user_uid=%s tenant_uid=%s", uid, tenant_uid)
         return True
 
     async def _apply(self, user: User, changes: dict[str, object], actor: uuid.UUID | None) -> User:
@@ -275,6 +297,48 @@ class UserRepository:
             .offset(offset)
         )
         return list(rows), total or 0
+
+    async def list_inactive(
+        self,
+        *,
+        days: int,
+        user_type: UserType | None,
+        limit: int,
+        offset: int,
+        now: datetime | None = None,
+    ) -> tuple[list[tuple[User, datetime]], int]:
+        """Active users with no sign-in for ``days`` days, longest-inactive first.
+
+        The reference moment is ``last_login_at``, or ``created_at`` for a user who never signed in
+        (otherwise a new account would be listed on day one). Only ``active`` users are listed:
+        disabled ones are already deactivated, invited ones have not started. Returns each user
+        with that reference moment. ``now`` is the moment ``days`` is counted back from (default:
+        the call time); pass the caller's own so it can compute ages against the same instant.
+        """
+        try:
+            cutoff = (now or datetime.now(UTC)) - timedelta(days=days)
+        except OverflowError:  # a window reaching before year 1: nobody has been inactive that long
+            return [], 0
+        reference = func.coalesce(User.last_login_at, User.created_at)
+        conditions: list[ColumnElement[bool]] = [
+            User.status == UserStatus.ACTIVE,
+            reference < cutoff,
+        ]
+        if user_type is not None:
+            conditions.append(User.user_type == user_type)
+        total = await self._session.scalar(
+            select(func.count()).select_from(User).where(*conditions)
+        )
+        rows = await self._session.execute(
+            self._select()
+            .add_columns(reference.label("inactive_since"))
+            .where(*conditions)
+            .order_by(reference, User.uid)
+            .limit(limit)
+            .offset(offset)
+        )
+        found = [(user, since) for user, since in rows.all()]
+        return found, total or 0
 
     @staticmethod
     def _select() -> Select[User]:

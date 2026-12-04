@@ -1,0 +1,68 @@
+[tool.poetry]
+name = "mckesson-session-login"
+version = "0.1.0"
+description = "The database sign-in backend (session-core behind auth-core's login) shared by both BFFs"
+readme = "README.md"
+packages = [{ include = "session_login", from = "src" }]
+
+[tool.poetry.dependencies]
+python = "^3.11"
+sqlalchemy = { extras = ["asyncio"], version = ">=2.0" }
+asyncpg = ">=0.30"
+# onboard_logging (packages/python/logging, ADR-0005) is not installed: the host app puts it on
+# sys.path, as the other deployables do. Its own dependencies are declared here so tests run.
+structlog = ">=24.0"
+starlette = ">=0.40"
+fastapi = ">=0.115"
+opentelemetry-api = ">=1.27"
+opentelemetry-sdk = ">=1.27"
+# The shared models and the engine URL helper. A path dependency, as in services/.
+mckesson-db = { path = "../db-migrations", develop = true }
+# The sessions themselves. session-core is not changed by, and does not know of, this package.
+mckesson-session-core = { path = "../session-core", develop = true }
+# authz_core: the Caller type and CallerResolver that SessionCookieResolver implements, and the
+# DbPermissionSource wiring. Declared here, not left to arrive through session-core.
+mckesson-authz-core = { path = "../authz-core", develop = true }
+# auth_core (packages/python/auth-core) is not installed either (package-mode = false): the host app
+# puts it on sys.path. Its dependencies (pyjwt, httpx, fastapi) are declared here so tests run.
+httpx = ">=0.28"
+pyjwt = { extras = ["crypto"], version = "^2.10" }
+
+[tool.poetry.group.dev.dependencies]
+ruff = ">=0.9"
+mypy = ">=1.14"
+pytest = ">=8.0"
+pytest-asyncio = ">=0.25"
+
+[tool.pytest.ini_options]
+pythonpath = ["src", ".", "../logging/src", "../auth-core/src"]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "session"
+asyncio_default_test_loop_scope = "session"
+markers = ["integration: needs TEST_DATABASE_URL (a throwaway PostgreSQL database)"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["E501"]
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+mypy_path = "../logging/src:../auth-core/src"
+
+[[tool.mypy.overrides]]
+# The shared logging and auth-core packages are checked in their own projects; here they are
+# only imported.
+module = ["onboard_logging", "onboard_logging.*", "auth_core", "auth_core.*"]
+follow_imports = "skip"
+
+[build-system]
+requires = ["poetry-core>=2.0"]
+build-backend = "poetry.core.masonry.api"

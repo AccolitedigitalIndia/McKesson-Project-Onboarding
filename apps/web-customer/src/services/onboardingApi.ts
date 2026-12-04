@@ -2,8 +2,8 @@
  * API service layer for the onboarding API.
  *
  * All network calls in the web app must go through this module.
- * Exception: apps/web-customer/src/lib/auth/providers uses fetch directly to acquire
- * the JWT itself — there is no token to inject at that point.
+ * Exception: the auth provider (lib/auth, @lasso/auth) calls the BFF's /auth
+ * routes itself to read and end the session.
  *
  * Component tests can mock this entire module with vi.mock() without
  * needing HTTP-level mocking (MSW, fetchMock, etc.).
@@ -12,6 +12,7 @@
 import {
   API_PATHS,
   buildPath,
+  ErrorEnvelopeSchema,
   WEB_ENV,
   type AIInsightItem,
   type Archetype,
@@ -30,7 +31,6 @@ import {
   type SubmitRequest,
   type SubmitResponse,
 } from "@lasso/api-types";
-import { authProvider } from "../lib/auth";
 
 // ---------------------------------------------------------------------------
 // ApiError
@@ -38,14 +38,19 @@ import { authProvider } from "../lib/auth";
 
 export class ApiError extends Error {
   readonly status: number;
+  // The reference of the standard error envelope (the request's correlation id). It is meant to
+  // be shown: the user quotes it to support, who finds the request in the logs. It is not
+  // server error text.
+  readonly reference?: string;
 
   // _serverDetail is intentionally discarded — server error text must not
   // reach the UI or be forwarded by logging hooks (e.g. Sentry).
   // Use error.status to map to user-facing copy in errorMessages.ts.
-  constructor(status: number, _serverDetail?: string) {
+  constructor(status: number, _serverDetail?: string, reference?: string) {
     super(`HTTP ${status}`);
     this.name = "ApiError";
     this.status = status;
+    this.reference = reference;
   }
 }
 
@@ -54,14 +59,10 @@ export class ApiError extends Error {
 // ---------------------------------------------------------------------------
 
 async function apiFetch<T>(path: string, options: RequestInit = {}): Promise<T> {
-  // Cookie mode (server-side login): no token, the HttpOnly session cookie
-  // authenticates. Mock mode: a Bearer token is attached.
-  const jwt = await authProvider.getToken();
-
+  // Server-side login: no token, the HttpOnly session cookie authenticates.
   const isFormData = options.body instanceof FormData;
 
   const headers: HeadersInit = {
-    ...(jwt ? { Authorization: `Bearer ${jwt}` } : {}),
     // Omit Content-Type for FormData — browser must set multipart boundary.
     ...(!isFormData ? { "Content-Type": "application/json" } : {}),
     ...options.headers,
@@ -75,13 +76,19 @@ async function apiFetch<T>(path: string, options: RequestInit = {}): Promise<T> 
 
   if (!response.ok) {
     let message = `HTTP ${response.status}`;
+    let reference: string | undefined;
     try {
-      const body = (await response.json()) as { detail?: string };
-      if (body.detail) message = body.detail;
+      const body: unknown = await response.json();
+      const detail = (body as { detail?: unknown } | null)?.detail;
+      if (typeof detail === "string" && detail) message = detail;
+      const envelope = ErrorEnvelopeSchema.safeParse(body);
+      if (envelope.success && envelope.data.error.reference) {
+        reference = envelope.data.error.reference;
+      }
     } catch {
       // non-JSON body — use status fallback
     }
-    throw new ApiError(response.status, message);
+    throw new ApiError(response.status, message, reference);
   }
 
   return response.json() as Promise<T>;

@@ -16,9 +16,6 @@ export const API_PATHS = {
   onboardingStatus: "/onboarding/:id/status",
   onboardingAction: "/onboarding/:id/action",
   insights: "/insights/:customerId",
-  debugControls: "/debug/controls",
-  debugReseed: "/debug/reseed",
-  mockToken: "/auth/mock-token",
   whoami: "/auth/whoami",
   // Server-side (BFF) login for internal staff: the backend runs the Okta code
   // exchange and keeps the tokens; the browser holds only a session cookie.
