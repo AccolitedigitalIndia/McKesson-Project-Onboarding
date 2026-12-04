@@ -84,7 +84,7 @@ poetry install
 DATABASE_URL=postgresql://user:pass@localhost:5432/db poetry run uvicorn --factory app.main:create_app --app-dir src --port 8003
 ```
 
-`DATABASE_URL` and `USER_SERVICE_TOKEN` (at least 24 characters) are required (the service refuses to start without them); every route except `/health` and `/ready` needs the token in an `X-Service-Token` header, so only the BFF can call it (`bff-internal` reads the same `USER_SERVICE_TOKEN`, plus `USER_SERVICE_URL`); `sslmode=` and similar URL
+`DATABASE_URL` and `USER_SERVICE_TOKENS` are required (the service refuses to start without them). `USER_SERVICE_TOKENS` is a JSON object with one key per calling service, each at least 24 characters and different from the others, for example `{"bff-internal": "...", "invitation-service": "...", "bff-customer": "..."}` (names: `bff-internal`, `invitation-service`, `bff-customer`; any other name stops the start). Every route except `/health` and `/ready` needs a key in an `X-Service-Token` header, and the key says which service is calling: each route admits only the services it names (`@trusted_service_for`, see `app/callers.py`), so a key taken from one service opens only that service's routes (any other route is a 403 `service_not_allowed`). Each caller sends its own key as its `USER_SERVICE_TOKEN` (`bff-internal`, `invitation-service`, `bff-customer`), plus `USER_SERVICE_URL`; the old single shared `USER_SERVICE_TOKEN` is not read here any more; `sslmode=` and similar URL
 options are handled by `mckesson_db.normalize_url`. `DB_POOL_SIZE` (default 5) sets the pool size.
 
 Docker (build context is the repo root):

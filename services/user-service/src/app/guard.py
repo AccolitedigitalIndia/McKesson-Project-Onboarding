@@ -3,9 +3,11 @@
 Every route declares who may call it (``authz_core``):
 
 * ``@public``: health and readiness only.
-* ``@trusted_service``: an internal caller that holds the shared secret (``X-Service-Token``) and
-  acts for no user: ``invitation-service`` and the ``bff-internal`` admin pass-through. The secret
-  is the check (``require_service_token``); ``bff-internal`` authorizes the staff member
+* ``@trusted_service_for("...")``: an internal service acting for no user. Each calling service
+  has its own key (``USER_SERVICE_TOKENS``, sent as ``X-Service-Token``); the key says which
+  service is calling (``require_service_token``) and the route admits only the services it names
+  (``app.callers``), so a key taken from one service opens only that service's routes (403
+  ``service_not_allowed`` on any other). ``bff-internal`` authorizes the staff member
   (``roles.manage``) before it calls, and ``X-Actor-Uid`` is believed only because of this check.
 * ``@requires("...")``: a call made for a signed-in user, with the short-lived signed token a BFF
   mints per call. ``session_core``'s ``ServiceTokenResolver`` verifies the token and the session;
@@ -36,7 +38,7 @@ SERVICE_TOKEN_AUDIENCE = "user-service"
 
 
 class _ServiceTokenRefused(ApiError):
-    """The shared-secret refusal: the same 401 and body as ``ApiError``, plus the ``reason`` the
+    """The service-key refusal: the same 401 and body as ``ApiError``, plus the ``reason`` the
     resolver writes as the ONE ``access_denied`` line of this refusal."""
 
     def __init__(self, error: ApiError, reason: str) -> None:
@@ -44,18 +46,19 @@ class _ServiceTokenRefused(ApiError):
         self.reason = reason
 
 
-def _shared_secret_check(request: Request) -> None:
-    """Refuses (401) unless the caller sent the shared secret; the same check every route had.
+def _service_key_check(request: Request) -> str:
+    """Refuses (401) unless the caller sent a calling service's key; returns that service's name,
+    which the interceptor matches against the callers the route names.
 
     It writes no log line of its own: the resolver logs the refusal once, with this reason (never
     the credential that was sent).
     """
     try:
-        require_service_token(request, request.headers.get("x-service-token"))
+        return require_service_token(request, request.headers.get("x-service-token"))
     except ApiError as exc:
         reason = (
             "service_token_rejected"
-            if request.app.state.service_token
+            if request.app.state.service_tokens
             else "service_token_unconfigured"
         )
         raise _ServiceTokenRefused(exc, reason) from None
@@ -86,6 +89,6 @@ def build_interceptor(app: FastAPI, settings: Settings) -> Interceptor:
             yield DbSessionLookup(db)
 
     resolver = ServiceTokenResolver(
-        verifier, lookup, SessionPolicy.from_env(), trusted_check=_shared_secret_check
+        verifier, lookup, SessionPolicy.from_env(), trusted_check=_service_key_check
     )
     return Interceptor(resolver, _AppPermissions(app))

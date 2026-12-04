@@ -5,7 +5,7 @@
 #
 # Build context is the repo root, because the service uses the shared mckesson_db package:
 #   docker build -f services/user-service/Dockerfile -t mckesson/user-service:local .
-#   docker run --rm -p 8003:8003 -e DATABASE_URL=postgresql://user:pass@host:5432/db -e USER_SERVICE_TOKEN=<24+ chars> \
+#   docker run --rm -p 8003:8003 -e DATABASE_URL=postgresql://user:pass@host:5432/db -e 'USER_SERVICE_TOKENS={"bff-internal":"<24+ chars>"}' \
 #     mckesson/user-service:local
 FROM python:3.11-slim AS builder
 

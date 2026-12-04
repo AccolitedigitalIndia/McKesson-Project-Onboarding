@@ -121,10 +121,14 @@ def auth_context_from_claims(claims: dict[str, object], access_token: str = "") 
     Only top-level claims are trusted: they are signed by the IdP's
     authorization server.
     """
+    # An address the IdP says it has not verified is no identity: the email is only ever used to
+    # find the caller's own row, so it is dropped (the claim is absent from many Okta tokens, and
+    # only an explicit false counts, as with /userinfo).
+    email = "" if claims.get("email_verified") is False else str(claims.get("email", ""))
     return AuthContext(
         user_id=str(claims.get("sub", "")),
         org_id=str(claims.get("org_id") or ""),
-        email=str(claims.get("email", "")),
+        email=email,
         groups=list(claims.get("groups") or []),  # type: ignore[call-overload]
         access_token=access_token,
         idp_user_id=str(claims.get("uid") or ""),

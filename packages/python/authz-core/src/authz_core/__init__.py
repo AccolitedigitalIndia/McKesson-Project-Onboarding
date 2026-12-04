@@ -12,6 +12,7 @@ from authz_core.declarations import (
     requires,
     requires_any,
     trusted_service,
+    trusted_service_for,
 )
 from authz_core.interceptor import Interceptor, get_caller
 from authz_core.sources import CallerResolver, DbPermissionSource, PermissionSource
@@ -34,4 +35,5 @@ __all__ = [
     "requires",
     "requires_any",
     "trusted_service",
+    "trusted_service_for",
 ]

@@ -105,9 +105,9 @@ def _mock_users_without_a_database(monkeypatch: pytest.MonkeyPatch) -> None:
     real_lookup = authz_wiring.user_uids_by_email
     real_codes = authz_wiring.AppPermissionSource.codes_for
 
-    async def lookup(email: str, user_type: str) -> list[uuid.UUID]:
+    async def lookup(email: str, user_type: str, idp_user_id: str = "") -> list[uuid.UUID]:
         if os.getenv("DATABASE_URL"):
-            return await real_lookup(email, user_type)
+            return await real_lookup(email, user_type, idp_user_id)
         return [uuid.uuid5(_MOCK_USER_NAMESPACE, f"{user_type}:{email.lower()}")]
 
     async def codes(self: object, caller: object) -> frozenset[str] | None:

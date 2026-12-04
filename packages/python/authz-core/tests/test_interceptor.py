@@ -16,6 +16,7 @@ from authz_core.declarations import (
     requires,
     requires_any,
     trusted_service,
+    trusted_service_for,
 )
 from authz_core.interceptor import Interceptor, get_caller
 from authz_core.types import Caller
@@ -371,3 +372,43 @@ def test_the_order_of_decorators_and_router_does_not_matter() -> None:
     by_path = {route.path: route for route in router.routes}  # type: ignore[attr-defined]
     for path in ("/above", "/below"):
         assert declaration_of(by_path[path].endpoint) == Declaration("all", ("case.view",))
+
+
+async def test_trusted_service_for_admits_only_the_named_callers() -> None:
+    resolver, source = FakeResolver(), FakeSource()
+    app, _ = new_app(resolver, source)
+
+    @app.post("/admin/roles")
+    @trusted_service_for("bff-internal")
+    async def roles(request: Request) -> dict[str, str | None]:
+        return {"service": get_caller(request).service_name}
+
+    @app.get("/any")
+    @trusted_service
+    async def anyone() -> dict[str, str]:
+        return {"ok": "any"}
+
+    http = client(app)
+    ok = await http.post("/admin/roles", headers={"x-service": "bff-internal"})
+    assert ok.status_code == 200 and ok.json() == {"service": "bff-internal"}
+
+    # Another trusted service, with a valid credential of its own, is refused: one log line.
+    with capture_logs() as logs:
+        refused = await http.post("/admin/roles", headers={"x-service": "invitation-service"})
+    assert refused.status_code == 403
+    [entry] = events(logs, "access_denied")
+    assert entry["reason"] == "service_not_allowed"
+    assert entry["service"] == "invitation-service"
+    assert entry["route"] == "/admin/roles"
+
+    # A trusted caller that has no name is never admitted to a route that names callers.
+    with capture_logs() as logs:
+        unnamed = await http.post("/admin/roles", headers=AS_SERVICE)
+    assert unnamed.status_code == 403
+    assert events(logs, "access_denied")[0]["reason"] == "service_not_allowed"
+
+    # The bare decorator still admits any trusted caller, and a user is still refused.
+    assert (await http.get("/any", headers={"x-service": "invitation-service"})).status_code == 200
+    assert (await http.get("/any", headers=AS_SERVICE)).status_code == 200
+    assert (await http.get("/any", headers=AS_USER)).status_code == 401
+    assert source.reads == 0

@@ -11,7 +11,7 @@ from __future__ import annotations
 import uuid
 from typing import Annotated
 
-from authz_core import trusted_service
+from authz_core import trusted_service_for
 from fastapi import APIRouter, Depends, Query, Response
 from mckesson_db import INTERNAL_TENANT_UID
 from sqlalchemy.exc import IntegrityError
@@ -36,6 +36,7 @@ from app.access_schemas import (
     UserGroupOut,
     UserGroupPage,
 )
+from app.callers import BFF_INTERNAL
 from app.db import get_session
 from app.deps import get_actor_uid
 from app.errors import ApiError, map_integrity_error
@@ -64,7 +65,7 @@ permissions_router = APIRouter(prefix="/auth-permissions", tags=["permissions"])
 
 
 @permissions_router.post("", status_code=201, response_model=PermissionOut)
-@trusted_service
+@trusted_service_for(BFF_INTERNAL)
 async def create_permission(
     body: PermissionCreate, repo: Repo, actor: Actor, response: Response
 ) -> object:
@@ -77,7 +78,7 @@ async def create_permission(
 
 
 @permissions_router.get("", response_model=PermissionPage)
-@trusted_service
+@trusted_service_for(BFF_INTERNAL)
 async def list_permissions(
     repo: Repo,
     q: Annotated[str | None, Query(max_length=100)] = None,
@@ -90,7 +91,7 @@ async def list_permissions(
 
 
 @permissions_router.get("/{uid}", response_model=PermissionOut)
-@trusted_service
+@trusted_service_for(BFF_INTERNAL)
 async def get_permission(uid: uuid.UUID, repo: Repo) -> object:
     row = await repo.get_permission(uid)
     if row is None:
@@ -99,7 +100,7 @@ async def get_permission(uid: uuid.UUID, repo: Repo) -> object:
 
 
 @permissions_router.patch("/{uid}", response_model=PermissionOut)
-@trusted_service
+@trusted_service_for(BFF_INTERNAL)
 async def update_permission(
     uid: uuid.UUID, body: PermissionUpdate, repo: Repo, actor: Actor
 ) -> object:
@@ -110,7 +111,7 @@ async def update_permission(
 
 
 @permissions_router.delete("/{uid}", status_code=204)
-@trusted_service
+@trusted_service_for(BFF_INTERNAL)
 async def delete_permission(uid: uuid.UUID, repo: Repo) -> Response:
     """409 ``in_use`` while a role carries it: deactivate it instead (PATCH ``is_active``)."""
     try:
@@ -130,7 +131,7 @@ groups_router = APIRouter(prefix="/auth-groups", tags=["roles"])
 
 
 @groups_router.post("", status_code=201, response_model=GroupOut)
-@trusted_service
+@trusted_service_for(BFF_INTERNAL)
 async def create_group(body: GroupCreate, repo: Repo, actor: Actor, response: Response) -> object:
     try:
         row = await repo.create_group(body.group_name, body.description, body.is_active, actor)
@@ -141,7 +142,7 @@ async def create_group(body: GroupCreate, repo: Repo, actor: Actor, response: Re
 
 
 @groups_router.get("", response_model=GroupPage)
-@trusted_service
+@trusted_service_for(BFF_INTERNAL)
 async def list_groups(
     repo: Repo,
     q: Annotated[str | None, Query(max_length=100)] = None,
@@ -154,7 +155,7 @@ async def list_groups(
 
 
 @groups_router.get("/{uid}", response_model=GroupOut)
-@trusted_service
+@trusted_service_for(BFF_INTERNAL)
 async def get_group(uid: uuid.UUID, repo: Repo) -> object:
     row = await repo.get_group(uid)
     if row is None:
@@ -163,7 +164,7 @@ async def get_group(uid: uuid.UUID, repo: Repo) -> object:
 
 
 @groups_router.patch("/{uid}", response_model=GroupOut)
-@trusted_service
+@trusted_service_for(BFF_INTERNAL)
 async def update_group(uid: uuid.UUID, body: GroupUpdate, repo: Repo, actor: Actor) -> object:
     try:
         row = await repo.update_group(uid, body.model_dump(exclude_unset=True), actor)
@@ -175,7 +176,7 @@ async def update_group(uid: uuid.UUID, body: GroupUpdate, repo: Repo, actor: Act
 
 
 @groups_router.delete("/{uid}", status_code=204)
-@trusted_service
+@trusted_service_for(BFF_INTERNAL)
 async def delete_group(uid: uuid.UUID, repo: Repo) -> Response:
     """Also removes the role's permission mappings. 409 ``in_use`` while it is assigned to anyone:
     deactivate it instead (PATCH ``is_active``)."""
@@ -194,7 +195,7 @@ async def delete_group(uid: uuid.UUID, repo: Repo) -> Response:
 
 
 @groups_router.get("/{uid}/permissions", response_model=GroupPermissionList)
-@trusted_service
+@trusted_service_for(BFF_INTERNAL)
 async def list_group_permissions(uid: uuid.UUID, repo: Repo) -> object:
     rows = await repo.list_group_permissions(uid)
     if rows is None:
@@ -203,7 +204,7 @@ async def list_group_permissions(uid: uuid.UUID, repo: Repo) -> object:
 
 
 @groups_router.put("/{uid}/permissions", response_model=GroupPermissionList)
-@trusted_service
+@trusted_service_for(BFF_INTERNAL)
 async def set_group_permissions(
     uid: uuid.UUID, body: GroupPermissionSet, repo: Repo, actor: Actor
 ) -> object:
@@ -218,7 +219,7 @@ async def set_group_permissions(
 
 
 @groups_router.post("/{uid}/permissions", status_code=201, response_model=GroupPermissionOut)
-@trusted_service
+@trusted_service_for(BFF_INTERNAL)
 async def add_group_permission(
     uid: uuid.UUID, body: GroupPermissionCreate, repo: Repo, actor: Actor
 ) -> object:
@@ -232,7 +233,7 @@ async def add_group_permission(
 
 
 @groups_router.delete("/{uid}/permissions/{permission_uid}", status_code=204)
-@trusted_service
+@trusted_service_for(BFF_INTERNAL)
 async def remove_group_permission(
     uid: uuid.UUID, permission_uid: uuid.UUID, repo: Repo
 ) -> Response:
@@ -247,7 +248,7 @@ user_groups_router = APIRouter(prefix="/user-groups", tags=["role assignments"])
 
 
 @user_groups_router.post("", status_code=201, response_model=UserGroupOut)
-@trusted_service
+@trusted_service_for(BFF_INTERNAL)
 async def assign_role(
     body: UserGroupCreate, repo: Repo, actor: Actor, response: Response
 ) -> object:
@@ -262,7 +263,7 @@ async def assign_role(
 
 
 @user_groups_router.get("", response_model=UserGroupPage)
-@trusted_service
+@trusted_service_for(BFF_INTERNAL)
 async def list_assignments(
     repo: Repo,
     user_uid: uuid.UUID | None = None,
@@ -278,7 +279,7 @@ async def list_assignments(
 
 
 @user_groups_router.get("/{uid}", response_model=UserGroupOut)
-@trusted_service
+@trusted_service_for(BFF_INTERNAL)
 async def get_assignment(uid: uuid.UUID, repo: Repo) -> object:
     row = await repo.get_assignment(uid)
     if row is None:
@@ -287,7 +288,7 @@ async def get_assignment(uid: uuid.UUID, repo: Repo) -> object:
 
 
 @user_groups_router.delete("/{uid}", status_code=204)
-@trusted_service
+@trusted_service_for(BFF_INTERNAL)
 async def revoke_role(uid: uuid.UUID, repo: Repo, actor: Actor) -> Response:
     if not await repo.revoke(uid, actor):
         raise _not_found("Role assignment")
@@ -300,7 +301,7 @@ access_router = APIRouter(prefix="/users", tags=["role assignments"])
 
 
 @access_router.get("/{uid}/access", response_model=AccessOut)
-@trusted_service
+@trusted_service_for(BFF_INTERNAL)
 async def get_access(
     uid: uuid.UUID, repo: Repo, tenant_uid: uuid.UUID = INTERNAL_TENANT_UID
 ) -> object:

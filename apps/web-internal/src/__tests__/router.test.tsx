@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory, createRouter, RouterProvider } from "@tanstack/react-router";
-import { ROLE_PENDING } from "../content/staffCopy";
+import { NO_APP_ACCESS, ROLE_PENDING } from "../content/staffCopy";
 import { queryClient } from "../lib/queryClient";
 import { authProvider } from "../auth";
 import { routeTree } from "../router";
@@ -45,6 +45,47 @@ async function renderAt(path: string) {
   });
   return router;
 }
+
+describe("a refused access call (403)", () => {
+  // The server answered, so the session is live, but this person is not active staff: every
+  // guard shows the "no access" screen. A 403 used to escape the guard unhandled.
+  // A signed-in browser (the root route sends anyone else to /login before any guard runs).
+  const refuse = () => {
+    vi.spyOn(authProvider, "isAuthenticated").mockReturnValue(true);
+    fetchMock.mockImplementation(async () => new Response("{}", { status: 403 }));
+  };
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    fetchMock.mockImplementation(async () => new Response("{}", { status: 401 }));
+  });
+
+  it.each(["/", "/internal/dashboard", "/internal/admin"])(
+    "sends %s to /no-access",
+    async (path) => {
+      refuse();
+      const router = await renderAt(path);
+
+      expect(router.state.location.pathname).toBe("/no-access");
+      expect(container.textContent).toContain(NO_APP_ACCESS.title);
+    },
+  );
+
+  it("renders /no-access itself instead of redirecting to itself", async () => {
+    refuse();
+    const router = await renderAt("/no-access");
+
+    expect(router.state.location.pathname).toBe("/no-access");
+    expect(container.textContent).toContain(NO_APP_ACCESS.title);
+  });
+
+  it("still sends a dead session (401) to sign-in", async () => {
+    vi.spyOn(authProvider, "isAuthenticated").mockReturnValue(true);
+    const router = await renderAt("/internal/dashboard");
+
+    expect(router.state.location.pathname).toBe("/login");
+  });
+});
 
 describe("/role-pending", () => {
   it("renders without a session and without calling the API", async () => {

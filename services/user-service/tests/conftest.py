@@ -18,7 +18,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from app.main import create_app
-from tests.helpers import SERVICE_HEADERS, make_settings
+from tests.helpers import AsTheRouteCaller, make_settings
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 MIGRATIONS = REPO_ROOT / "packages" / "python" / "db-migrations"
@@ -77,7 +77,7 @@ async def client(database_url: str) -> AsyncIterator[httpx.AsyncClient]:
     async with app.router.lifespan_context(app):
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(
-            transport=transport, base_url="http://test", headers=SERVICE_HEADERS
+            transport=transport, base_url="http://test", auth=AsTheRouteCaller(app)
         ) as c:
             yield c
 

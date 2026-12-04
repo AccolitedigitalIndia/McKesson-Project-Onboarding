@@ -35,28 +35,44 @@ DEFAULT_LOOKUP_TIMEOUT_SECONDS = 3.0
 # The caller's own row: an active user of the caller's type with this email. Email is unique among
 # staff but not across the two types, and a customer address may (in principle) appear twice: only
 # exactly one row is a match, never a guess.
+#
+# A row already linked to an Okta account (``okta_user_id``) matches only a token from that same
+# account, as the cookie sign-in does (``user_lookup`` matches by email only a row with no Okta id
+# yet). Without this, a token from any other Okta account with the same address would be that
+# user. A row with no Okta id yet matches by email, as a first sign-in would.
 _USER_BY_EMAIL = text(
     """
     SELECT u.uid
       FROM onboard."user" u
+      LEFT JOIN onboard.user_addon_info a ON a.user_uid = u.uid
      WHERE lower(u.email) = lower(:email)
        AND u.user_type = :user_type
        AND u.status = 'active'
+       AND (a.okta_user_id IS NULL OR a.okta_user_id = :idp_user_id)
      LIMIT 2
     """
 )
 
-UidLookup = Callable[[str, str], Awaitable[list[uuid.UUID]]]
+# (email, user_type, idp_user_id): the token's Okta id ("" when it has none, which then matches
+# only a row that is not linked to an Okta account yet).
+UidLookup = Callable[[str, str, str], Awaitable[list[uuid.UUID]]]
 
 
 async def user_uids_by_email(
-    sessionmaker: async_sessionmaker[AsyncSession], email: str, user_type: str
+    sessionmaker: async_sessionmaker[AsyncSession],
+    email: str,
+    user_type: str,
+    idp_user_id: str = "",
 ) -> list[uuid.UUID]:
-    """The active `onboard.user` rows of this type with this email (at most two are read).
+    """The active `onboard.user` rows of this type with this email and not linked to another Okta
+    account (at most two are read).
 
     Reads only; a database error propagates and the caller answers 503."""
     async with sessionmaker() as db:
-        rows = await db.execute(_USER_BY_EMAIL, {"email": email, "user_type": user_type})
+        rows = await db.execute(
+            _USER_BY_EMAIL,
+            {"email": email, "user_type": user_type, "idp_user_id": idp_user_id},
+        )
         found: Sequence[Any] = rows.scalars().all()
     return [uuid.UUID(str(uid)) for uid in found]
 
@@ -70,18 +86,21 @@ async def caller_with_user_row(
     method: str,
     timeout: float = DEFAULT_LOOKUP_TIMEOUT_SECONDS,
 ) -> Caller:
-    """`caller` with its `onboard.user` row, matched by the verified `email` and the caller's type.
+    """`caller` with its `onboard.user` row, matched by the verified `email`, the caller's type and
+    the caller's Okta id.
 
-    `lookup(email, user_type)` returns the matching row ids (a BFF passes its own, bound to its
-    engine). Raises 503 when the lookup fails or times out, and a logged `AccessDenied` (403) when
-    no single active row fits. Every refusal writes exactly one `access_denied` line."""
+    `lookup(email, user_type, idp_user_id)` returns the matching row ids (a BFF passes its own,
+    bound to its engine). Raises 503 when the lookup fails or times out, and a logged
+    `AccessDenied` (403) when no single active row fits. Every refusal writes exactly one
+    `access_denied` line."""
     cleaned = (email or "").strip()
     uids: list[uuid.UUID] = []
     if cleaned and caller.user_type:
         user_type = caller.user_type
+        idp_user_id = caller.idp_user_id or ""
         started = time.monotonic()
         uids = await run_lookup(
-            lambda: lookup(cleaned, user_type),
+            lambda: lookup(cleaned, user_type, idp_user_id),
             timeout=timeout,
             error_event="user_lookup_failed",
             reason="user_lookup_failed",

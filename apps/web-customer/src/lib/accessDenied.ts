@@ -21,11 +21,21 @@ export function handleApiError(error: unknown): void {
 }
 
 /**
- * Mutation meta for calls made before the user is signed in (sign-in, activation,
+ * Query or mutation meta for calls made before the user is signed in (sign-in, activation,
  * recovery): a 403 there is a refused step or a failed Origin check, not a signed-in
  * user hitting a forbidden resource, so the screen handles it instead of /access-denied.
  */
 export const SKIP_ACCESS_DENIED = { skipAccessDenied: true } as const;
+
+function optedOut(item: { meta?: Record<string, unknown> }): boolean {
+  return item.meta?.skipAccessDenied === true;
+}
+
+/** The query cache's onError: like handleApiError, unless the query opted out. */
+export function handleQueryError(error: unknown, query: { meta?: Record<string, unknown> }): void {
+  if (optedOut(query)) return;
+  handleApiError(error);
+}
 
 /** The mutation cache's onError: like handleApiError, unless the mutation opted out. */
 export function handleMutationError(
@@ -34,6 +44,6 @@ export function handleMutationError(
   _context: unknown,
   mutation: { meta?: Record<string, unknown> },
 ): void {
-  if (mutation.meta?.skipAccessDenied === true) return;
+  if (optedOut(mutation)) return;
   handleApiError(error);
 }

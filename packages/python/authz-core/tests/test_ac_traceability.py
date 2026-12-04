@@ -88,23 +88,61 @@ NOT_APPLICABLE: dict[str, str] = {
 PAIRS = [(ac, path, name) for ac, tests in ACCEPTANCE.items() for path, name in tests]
 
 
-def _test_names(path: str) -> set[str]:
+def _tests(path: str) -> dict[str, ast.FunctionDef | ast.AsyncFunctionDef]:
     tree = ast.parse((ROOT / path).read_text(encoding="utf-8"))
     return {
-        node.name
+        node.name: node
         for node in ast.walk(tree)
         if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)
         and node.name.startswith("test_")
     }
 
 
+def _test_names(path: str) -> set[str]:
+    return set(_tests(path))
+
+
+def _dotted(node: ast.AST) -> str:
+    """``pytest.mark.skip`` for the node of that expression (a call's callee, a decorator)."""
+    if isinstance(node, ast.Call):
+        node = node.func
+    parts: list[str] = []
+    while isinstance(node, ast.Attribute):
+        parts.append(node.attr)
+        node = node.value
+    if isinstance(node, ast.Name):
+        parts.append(node.id)
+    return ".".join(reversed(parts))
+
+
+def _is_hollow(test: ast.FunctionDef | ast.AsyncFunctionDef) -> str | None:
+    """Why a test proves nothing, from its source alone (it is never run here): it is switched
+    off for good, or it checks nothing (no ``assert``, no ``pytest.raises`` / ``pytest.fail``)."""
+    for decorator in test.decorator_list:
+        if _dotted(decorator) in {"pytest.mark.skip", "pytest.mark.xfail"}:
+            return "is skipped or expected to fail"
+    checks = False
+    for node in ast.walk(test):
+        if isinstance(node, ast.Call) and _dotted(node) in {"pytest.skip", "pytest.xfail"}:
+            return "skips itself"
+        if isinstance(node, ast.Assert) or (
+            isinstance(node, ast.Call) and _dotted(node) in {"pytest.raises", "pytest.fail"}
+        ):
+            checks = True
+    return None if checks else "has no assert (and no pytest.raises)"
+
+
 def _problem(path: str, name: str) -> str | None:
-    """Why a named test does not count, or None when it exists (a ``test_`` function there)."""
+    """Why a named test does not count, or None when it exists (a ``test_`` function there) and
+    can fail: not skipped for good, and checking something. That is still a reading of the source,
+    not a run: the suites themselves are what run the tests."""
     if not (ROOT / path).is_file():
         return f"{path} is gone"
-    if name not in _test_names(path):
+    tests = _tests(path)
+    if name not in tests:
         return f"{name} is not a test in {path}"
-    return None
+    hollow = _is_hollow(tests[name])
+    return f"{name} in {path} {hollow}" if hollow else None
 
 
 @pytest.mark.parametrize(("ac", "path", "name"), PAIRS)
@@ -122,6 +160,55 @@ def test_all_six_acceptance_criteria_are_named() -> None:
     keys = [*ACCEPTANCE, *NOT_APPLICABLE]
     assert sorted(key.split()[0] for key in keys) == [f"AC{n}" for n in range(1, 7)]
     assert all(reason.startswith("N/A: ") for reason in NOT_APPLICABLE.values())
+
+
+def test_the_checker_fails_for_a_test_that_checks_nothing_or_is_switched_off(
+    tmp_path: Path,
+) -> None:
+    """A named test that exists but cannot fail does not count: no assert, or skipped for good."""
+    source = """
+import pytest
+
+def test_empty():
+    pass
+
+@pytest.mark.skip
+def test_skipped():
+    assert False
+
+@pytest.mark.xfail
+def test_xfail():
+    assert False
+
+def test_self_skip():
+    pytest.skip("later")
+    assert True
+
+def test_real():
+    assert 1 == 1
+
+def test_raises():
+    with pytest.raises(ValueError):
+        int("x")
+"""
+    file = tmp_path / "test_sample.py"
+    file.write_text(source, encoding="utf-8")
+    tests = _tests_in(file)
+    assert _is_hollow(tests["test_empty"]) is not None
+    assert _is_hollow(tests["test_skipped"]) is not None
+    assert _is_hollow(tests["test_xfail"]) is not None
+    assert _is_hollow(tests["test_self_skip"]) is not None
+    assert _is_hollow(tests["test_real"]) is None
+    assert _is_hollow(tests["test_raises"]) is None
+
+
+def _tests_in(file: Path) -> dict[str, ast.FunctionDef | ast.AsyncFunctionDef]:
+    tree = ast.parse(file.read_text(encoding="utf-8"))
+    return {
+        node.name: node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)
+    }
 
 
 def test_the_checker_fails_for_a_name_that_does_not_exist() -> None:

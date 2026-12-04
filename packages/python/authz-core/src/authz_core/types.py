@@ -23,3 +23,6 @@ class Caller:
     idp_user_id: str | None
     trusted_service: bool
     permissions: frozenset[str] = frozenset()
+    # Which trusted service this is (the name its credential belongs to); None for a user, and for
+    # a trusted service that is not told apart from the others.
+    service_name: str | None = None

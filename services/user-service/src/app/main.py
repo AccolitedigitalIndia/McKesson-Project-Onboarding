@@ -51,7 +51,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         redoc_url="/redoc" if docs else None,
         openapi_url="/openapi.json" if docs else None,
     )
-    app.state.service_token = resolved.service_token
+    app.state.service_tokens = dict(resolved.service_tokens)
 
     register_error_handlers(app)
     # Every response carries x-request-id; a 403 gets the standard envelope with that reference

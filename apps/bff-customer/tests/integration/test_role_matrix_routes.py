@@ -176,8 +176,11 @@ def _tokens(okta: FakeOkta, *, uid: str, email: str) -> TokenSet:  # noqa: F811
     )
 
 
-def _mock_bearer(secret: str, email: str, groups: list[str]) -> dict[str, str]:
-    """A test token: the suite reads its claims without checking a signature (conftest)."""
+def _mock_bearer(
+    secret: str, email: str, groups: list[str], *, uid: str | None = None, **extra: object
+) -> dict[str, str]:
+    """A test token: the suite reads its claims without checking a signature (conftest). `uid` is
+    the Okta account the token is from (a customer row linked to an Okta id matches only that)."""
     now = int(time.time())
     claims = {
         "iss": "https://mock.okta.example/oauth2/default",
@@ -188,6 +191,8 @@ def _mock_bearer(secret: str, email: str, groups: list[str]) -> dict[str, str]:
         "groups": groups,
         "email": email,
         "org_id": "org-mock-001",
+        **({"uid": uid} if uid else {}),
+        **extra,
     }
     return {"Authorization": f"Bearer {jwt.encode(claims, secret, algorithm='HS256')}"}
 
@@ -378,8 +383,8 @@ async def test_customer_cannot_call_staff_route_in_any_session_mode(
         )
     )
     # 3. A mock-mode Bearer token, and 4. one that claims the staff group.
-    bearer = _mock_bearer(mock_jwt_secret, email, ["onboarding:user"])
-    claims_staff = _mock_bearer(mock_jwt_secret, email, ["onboarding:admin"])
+    bearer = _mock_bearer(mock_jwt_secret, email, ["onboarding:user"], uid="00u-patel")
+    claims_staff = _mock_bearer(mock_jwt_secret, email, ["onboarding:admin"], uid="00u-patel")
 
     modes: list[tuple[str, httpx.AsyncClient]] = [
         ("db session", _client(app_with_db_sessions, db_cookie)),
@@ -426,7 +431,9 @@ async def test_mock_user_with_linked_row_is_allowed(db: None, mock_jwt_secret: s
     await _load_matrix()
     await _user(email="dr.patel@clinic.test", user_type="external", uid="00u-patel")
     await _user(email="lead@mck.test", role="onboarding.team_lead")
-    customer = _mock_bearer(mock_jwt_secret, "Dr.Patel@clinic.test", ["onboarding:user"])
+    customer = _mock_bearer(
+        mock_jwt_secret, "Dr.Patel@clinic.test", ["onboarding:user"], uid="00u-patel"
+    )
     staff = _mock_bearer(mock_jwt_secret, "lead@mck.test", ["onboarding:admin"])
     async with _client(create_app()) as client:
         wizard = await client.get("/requirements/config?archetype=gpo", headers=customer)
@@ -436,6 +443,48 @@ async def test_mock_user_with_linked_row_is_allowed(db: None, mock_jwt_secret: s
         # The customer row grants the wizard only.
         refused = await _call_with(client, STAFF_ROUTE, customer)
         assert refused.reasons == ("missing_permission",)
+
+
+@pytest.mark.asyncio
+async def test_a_token_from_another_okta_account_with_the_same_email_is_403(
+    db: None,  # noqa: F811
+    mock_jwt_secret: str,
+) -> None:
+    """A customer row linked to one Okta account is not matched by a token from another account
+    that carries the same address (the cookie sign-in refuses it the same way)."""
+    await _load_matrix()
+    await _user(email="dr.patel@clinic.test", user_type="external", uid="00u-patel")
+    elsewhere = ("Dr.Patel@clinic.test", ["onboarding:user"])
+    async with _client(create_app()) as client:
+        for headers in (
+            _mock_bearer(mock_jwt_secret, *elsewhere, uid="00u-someone-else"),
+            _mock_bearer(mock_jwt_secret, *elsewhere),  # a token with no Okta id at all
+        ):
+            outcome = await _call_with(
+                client, ("GET", "/requirements/config?archetype=gpo"), headers
+            )
+            assert outcome.status == 403 and outcome.reasons == ("no_user_row",), outcome
+        own = _mock_bearer(mock_jwt_secret, *elsewhere, uid="00u-patel")
+        assert (
+            await client.get("/requirements/config?archetype=gpo", headers=own)
+        ).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_a_row_not_yet_linked_to_okta_matches_by_email(
+    db: None,  # noqa: F811
+    mock_jwt_secret: str,
+) -> None:
+    """An invited customer with no Okta id yet is found by email, as at a first sign-in."""
+    await _load_matrix()
+    await _user(email="new.hire@clinic.test", user_type="external", uid=None)
+    headers = _mock_bearer(
+        mock_jwt_secret, "new.hire@clinic.test", ["onboarding:user"], uid="00u-n"
+    )
+    async with _client(create_app()) as client:
+        assert (
+            await client.get("/requirements/config?archetype=gpo", headers=headers)
+        ).status_code == 200
 
 
 @pytest.mark.asyncio

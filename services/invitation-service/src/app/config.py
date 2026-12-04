@@ -44,7 +44,8 @@ class Settings(BaseSettings):
     # and looks up users through that service's HTTP API.
     user_service_url: str = "http://localhost:8003"
     user_service_timeout_seconds: float = Field(default=5.0, gt=0)
-    # The shared secret the user-service requires (its USER_SERVICE_TOKEN); sent as X-Service-Token.
+    # This service's own key at the user-service (the "invitation-service" entry of its
+    # USER_SERVICE_TOKENS); sent as X-Service-Token.
     user_service_token: SecretStr | None = None
 
     # Okta management API. The SSWS API token is never committed; both values come from Key Vault.

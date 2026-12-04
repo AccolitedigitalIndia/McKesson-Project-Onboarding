@@ -342,7 +342,7 @@ def test_every_declared_data_route_is_in_the_matrix_table(real_app: FastAPI) -> 
 def test_a_bearer_caller_without_a_user_row_is_403_and_logged_once(
     real_app: FastAPI, mock_jwt_secret: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    async def no_row(email: str, user_type: str) -> list[uuid.UUID]:
+    async def no_row(email: str, user_type: str, idp_user_id: str = "") -> list[uuid.UUID]:
         return []
 
     monkeypatch.setattr(authz_wiring, "user_uids_by_email", no_row)
@@ -364,7 +364,7 @@ def test_a_bearer_caller_without_a_user_row_is_403_and_logged_once(
 def test_two_rows_with_one_email_are_refused_not_guessed(
     real_app: FastAPI, mock_jwt_secret: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    async def two_rows(email: str, user_type: str) -> list[uuid.UUID]:
+    async def two_rows(email: str, user_type: str, idp_user_id: str = "") -> list[uuid.UUID]:
         return [uuid.uuid4(), uuid.uuid4()]
 
     monkeypatch.setattr(authz_wiring, "user_uids_by_email", two_rows)
@@ -382,7 +382,7 @@ def test_the_row_is_looked_up_by_email_and_by_the_callers_type(
     found = uuid.uuid4()
     seen: list[Caller] = []
 
-    async def lookup(email: str, user_type: str) -> list[uuid.UUID]:
+    async def lookup(email: str, user_type: str, idp_user_id: str = "") -> list[uuid.UUID]:
         asked.append((email, user_type))
         return [found]
 
@@ -403,7 +403,7 @@ def test_the_row_is_looked_up_by_email_and_by_the_callers_type(
 def test_a_user_lookup_failure_is_503_never_an_allow(
     real_app: FastAPI, mock_jwt_secret: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    async def broken(email: str, user_type: str) -> list[uuid.UUID]:
+    async def broken(email: str, user_type: str, idp_user_id: str = "") -> list[uuid.UUID]:
         raise RuntimeError("password=hunter2 is in this message")
 
     monkeypatch.setattr(authz_wiring, "user_uids_by_email", broken)
@@ -421,7 +421,7 @@ def test_without_a_database_the_permission_check_fails_closed(
     """No stand-in: the real reads, with DATABASE_URL unset, are a 503 (never a skipped check)."""
     from app.db.engine import get_sessionmaker
 
-    async def real_lookup(email: str, user_type: str) -> list[uuid.UUID]:
+    async def real_lookup(email: str, user_type: str, idp_user_id: str = "") -> list[uuid.UUID]:
         async with get_sessionmaker()() as db:  # raises: DATABASE_URL is not set
             raise AssertionError(f"unreachable {db}")
 
@@ -434,7 +434,7 @@ def test_without_a_database_the_permission_check_fails_closed(
     client = TestClient(real_app, raise_server_exceptions=False)
     assert client.get("/requirements/config", headers=bearer(mock_jwt_secret)).status_code == 503
 
-    async def a_row(email: str, user_type: str) -> list[uuid.UUID]:
+    async def a_row(email: str, user_type: str, idp_user_id: str = "") -> list[uuid.UUID]:
         return [uuid.uuid4()]
 
     monkeypatch.setattr(authz_wiring, "user_uids_by_email", a_row)
@@ -557,7 +557,7 @@ def test_403_envelope_reference_matches_request_id(
     with capture_logs() as logs:
         found = refusals()
 
-        async def no_row(email: str, user_type: str) -> list[uuid.UUID]:
+        async def no_row(email: str, user_type: str, idp_user_id: str = "") -> list[uuid.UUID]:
             return []
 
         monkeypatch.setattr(authz_wiring, "user_uids_by_email", no_row)

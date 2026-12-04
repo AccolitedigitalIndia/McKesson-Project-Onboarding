@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import os
 import subprocess
 import sys
@@ -66,14 +67,18 @@ TRUSTED = Caller(
 
 @dataclass
 class FakeResolver:
-    """``x-user: <uuid>`` is a signed-in user, ``x-service: yes`` a trusted service; else 401."""
+    """``x-user: <uuid>`` is a signed-in user, ``x-service: yes`` a trusted service with no name,
+    ``x-service: <name>`` a trusted service called <name>; else 401."""
 
     calls: list[bool] = field(default_factory=list)  # the trusted_only flag of each call
 
     async def resolve(self, request: Request, *, trusted_only: bool) -> Caller:
         self.calls.append(trusted_only)
-        if request.headers.get("x-service") == "yes":
+        service = request.headers.get("x-service")
+        if service == "yes":
             return TRUSTED
+        if service:
+            return dataclasses.replace(TRUSTED, service_name=service)
         user = request.headers.get("x-user")
         if user and not trusted_only:
             return user_caller(uuid.UUID(user))

@@ -79,30 +79,45 @@ redacted in logs.
 
 - **New variables per service.** `bff-customer` and `bff-internal`: `DATABASE_URL`,
   `SESSION_REFRESH_TOKEN_KEYS`, `SERVICE_TOKEN_PRIVATE_KEY_PEM`, `SERVICE_TOKEN_KID`; `bff-internal` also
-  `OIDC_*` and `STAFF_PENDING_URL`; `user-service` `USER_SERVICE_TOKEN`; `invitation-service`
+  `OIDC_*` and `STAFF_PENDING_URL`; `user-service` `USER_SERVICE_TOKENS` (one key per calling service: `bff-internal`, `invitation-service`,
+  `bff-customer`; each caller keeps its own as `USER_SERVICE_TOKEN`); `invitation-service`
   `INTERNAL_API_KEY`. All of them need `ENVIRONMENT`.
+- **A key per calling service, and routes name their callers.** `user-service` used to open every
+  trusted route to anyone holding one shared secret, so a copy taken from the invitation service could
+  delete a user or grant a role. Now `USER_SERVICE_TOKENS` holds one key per caller, the key says who
+  is calling, and each route names the services it admits (`@trusted_service_for`; the interceptor
+  answers 403 `service_not_allowed`, one `access_denied` line with the service name, never the key).
+  `bff-customer` reaches only the bounce route, `invitation-service` the four routes it calls,
+  `bff-internal` the role, permission and access routes and the user routes nobody else needs (the
+  destructive ones). A bare `@trusted_service` still means "any trusted service" (the invitation
+  service's own routes); a test fails when a `user-service` route names no callers. A key is rotated
+  by changing it on both sides. Not covered: a stolen key still opens that service's own routes.
 - **`ENVIRONMENT` unset means production.** In production the trusted-service credentials must be set
   and the customer API needs `DATABASE_URL`.
 - **`bff-customer` `SESSION_BACKEND` defaults to `db`.** `memory` is allowed only with
   `ENVIRONMENT=local` (`dev` is a deployed environment).
-- **Mock and Bearer callers match an existing `onboard.user` row by email.** Local development needs
-  `scripts/link_user.py` (or the seed) for every mock account; a mock call never creates a row.
+- **Bearer callers match an existing `onboard.user` row by email and Okta id.** A row linked to an
+  Okta account matches only a token from that account. Local development needs
+  `scripts/link_user.py` (or the seed) for every account; a Bearer call never creates a row.
 - **Staff must be provisioned and given a role before they sign in.** No role, no session.
 - Every request costs one permission query (two indexed reads with the session lookup), as ADR-0006
   already accepted.
 - Acceptance criteria are traced to real test ids in each package's `test_ac_traceability.py`; a
-  deleted or renamed test fails that file.
+  deleted or renamed test fails that file, and so does one that is skipped for good or checks nothing
+  (no `assert`, no `pytest.raises`). The gate reads the source: the suites are what run the tests.
 
 ## 5. Open items
 
 These are not solved by this change.
 
-- **(a) Staff web app.** `apps/web-internal` must serve `/role-pending` and `/no-access` without a
-  session and map a 403 from `/api/access` to the no-access screen. Until it does, a staff member with
-  no role loops through Okta. Cross-team: needs the `web-internal` owner.
+- **(a) Staff web app: done.** `apps/web-internal` serves `/role-pending` without a session or an
+  API call, and a 403 from `/api/access` is the no-access screen in every route guard (`/no-access`
+  itself renders instead of redirecting to itself). A 401 still goes to sign-in. The customer app's
+  sign-in state read (`useSigninState`) is exempt from the global 403 handler, like the sign-in
+  mutations.
 - **(b) Infrastructure.** `infra/` must set the new variables before this ships: `SESSION_BACKEND=db`,
   `DATABASE_URL`, `SESSION_REFRESH_TOKEN_KEYS`, `SERVICE_TOKEN_PRIVATE_KEY_PEM`, `SERVICE_TOKEN_KID`,
-  `OIDC_*` for `bff-internal`, `USER_SERVICE_TOKEN`, `INTERNAL_API_KEY`, `ENVIRONMENT`,
+  `OIDC_*` for `bff-internal`, `USER_SERVICE_TOKENS`, `INTERNAL_API_KEY`, `ENVIRONMENT`,
   `STAFF_PENDING_URL`. Services that need a secret refuse to serve trusted calls without it.
 - **(c) No CI for the database tests.** The repository has no CI configuration that provides
   `TEST_DATABASE_URL`, so the database-backed authorization tests (the role matrix and others) run only
@@ -116,9 +131,12 @@ These are not solved by this change.
 - **(g) `GET /users/inactive`** on the other branch needs `@trusted_service` when it is rebased onto
   this one; without a declaration the service will not start.
 - **(h) The identity provider must have verified the email.** A Bearer token's email is matched to an
-  existing `onboard.user` row, and `email_verified` is not checked. That is right for Supabase OTP
-  (it only issues a token after the person proved they own the address). A different identity
-  provider is a conscious decision to make: check `email_verified` before swapping.
+  existing `onboard.user` row. A token that says `email_verified: false` has its email dropped (no
+  row matches); a token without the claim is accepted, which is right for Supabase OTP (it only
+  issues a token after the person proved they own the address). A different identity provider is a
+  conscious decision to make: check that it sets the claim before swapping. A row already linked to
+  an Okta account (`user_addon_info.okta_user_id`) matches only a token from that account (its `uid`
+  claim, else none), as the cookie sign-in does; only a row with no Okta id yet matches by email.
 - **(i) A staff member who loses every role mid-session** resolves as an external caller until their
   session ends. They are refused on every permission route and can still reach `@authenticated`
   routes. It fails closed, and the session ends on its own timeouts or on sign-out.

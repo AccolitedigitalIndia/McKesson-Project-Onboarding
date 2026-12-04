@@ -87,6 +87,20 @@ describe("access denied", () => {
     expect(isAccessDenied(error)).toBe(true);
   });
 
+  it("a sign-in query (SKIP_ACCESS_DENIED) that fails with 403 does not", async () => {
+    const handler = vi.fn();
+    setAccessDeniedHandler(handler);
+    const error = await queryClient
+      .fetchQuery({
+        queryKey: ["signin-state"],
+        queryFn: () => Promise.reject(new ApiError(403, "Forbidden", "req-sq")),
+        meta: SKIP_ACCESS_DENIED,
+      })
+      .catch((err: unknown) => err);
+    expect(handler).not.toHaveBeenCalled();
+    expect(isAccessDenied(error)).toBe(true); // the screen still gets the error
+  });
+
   it("other mutation meta does not opt out", async () => {
     const handler = vi.fn();
     setAccessDeniedHandler(handler);
