@@ -148,7 +148,7 @@ Staff never use the customer password and code screens.
 | IdP routing rule   | Users whose login matches the McKesson domains → McKesson IdP                                |
 | App integration    | Existing staff Web app (bff-internal), Authorization Code + PKCE                             |
 | Groups claim       | ID token includes `groups` (filter: the OnBoard groups below)                                |
-| Groups (TBC names) | `OnBoard-Users` (app access), `OnBoard-Admins` (admin), `OnBoard-Specialists` (specialist)   |
+| Groups (TBC names) | `OnBoard-Users` (app access) and one group per staff role, see 5.3                           |
 | App sign-on policy | Defer to the IdP's MFA. Do not add an Okta second factor (decision: staff MFA is McKesson's) |
 
 ### 5.2 Authorization layers (bff-internal)
@@ -162,6 +162,29 @@ Staff never use the customer password and code screens.
 Account type and roles are read from the `groups` claim today. If McKesson decides on a
 profile attribute instead, deliver it as a claim and change the configuration. The code
 does not need to change.
+
+### 5.3 Staff roles
+
+The role keys are `StaffRole` in onboard-schemas and `StaffRoleEnum` in `@onboard/api-types`.
+They are also the portal role names in `onboard.auth_group` (migration 0011; the portal's
+admin role stays `portal.admin`). A staff member may hold several roles. `GET /api/access`
+returns them in the order below, and `primaryRole`, the first of them, is the role whose
+Command Center dashboard the user lands on. Roles do not inherit from each other.
+
+| Role                    | Key                     | Okta group (TBC)                 |
+| ----------------------- | ----------------------- | -------------------------------- |
+| Onboarding Specialist   | `onboarding_specialist` | `OnBoard-Onboarding-Specialists` |
+| Onboarding Team Lead    | `onboarding_team_lead`  | `OnBoard-Onboarding-Team-Leads`  |
+| Sales / Account Manager | `sales_account_manager` | `OnBoard-Sales-Account-Managers` |
+| Credit / Underwriting   | `credit_underwriting`   | `OnBoard-Credit-Underwriting`    |
+| GPO Specialist          | `gpo_specialist`        | `OnBoard-GPO-Specialists`        |
+| MDM Specialist          | `mdm_specialist`        | `OnBoard-MDM-Specialists`        |
+| Administrator           | `admin`                 | `OnBoard-Admins`                 |
+
+`STAFF_ROLE_GROUPS` maps each group to its key (`Group:key,...`). An unknown key stops
+bff-internal from starting. In local dev (`SIGNIN_GATEWAY=mock`) `mock_staff.json` has one
+user per role (for example `gpo.specialist@mckesson.example`), a user with two roles, and
+the 1.7 / 1.6 cases.
 
 ## 6. Session timeout (both apps), Phase 2
 

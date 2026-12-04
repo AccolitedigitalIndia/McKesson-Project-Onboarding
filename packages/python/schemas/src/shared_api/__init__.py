@@ -1,4 +1,6 @@
 from shared_api.schemas import (
+    STAFF_ROLE_LABELS,
+    STAFF_ROLE_ORDER,
     AccreditationLookupResponse,
     AccreditationLookupStatusEnum,
     ActionAuditEntry,
@@ -42,11 +44,15 @@ from shared_api.schemas import (
     RiskProfileEnum,
     SaveRequest,
     SaveResponse,
+    StaffAccessResponse,
+    StaffAccessStatus,
+    StaffRole,
     SubmitRequest,
     SubmitResponse,
     ValidationResponse,
     VerificationStatusEnum,
     VerificationTypeEnum,
+    primary_staff_role,
 )
 
 __all__ = [
@@ -93,9 +99,15 @@ __all__ = [
     "RiskProfileEnum",
     "SaveRequest",
     "SaveResponse",
+    "STAFF_ROLE_LABELS",
+    "STAFF_ROLE_ORDER",
+    "StaffAccessResponse",
+    "StaffAccessStatus",
+    "StaffRole",
     "SubmitRequest",
     "SubmitResponse",
     "ValidationResponse",
     "VerificationStatusEnum",
     "VerificationTypeEnum",
+    "primary_staff_role",
 ]

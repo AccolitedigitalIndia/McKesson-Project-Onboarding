@@ -8,7 +8,7 @@ import httpx
 from app.db.engine import check_db_configuration, dispose_engine
 from app.mock_federation import build_mock_federation_router
 from app.routes import admin, me
-from app.staff_access import access_for, require_role
+from app.staff_access import access_for, load_staff_access_config, require_role
 from auth_core.session_login import (
     CurrentSession,
     SessionStore,
@@ -21,6 +21,7 @@ from auth_core.session_login import (
 from auth_core.session_login.settings import absolute_url
 from fastapi import Depends, FastAPI
 from onboard_logging import CorrelationMiddleware, configure_logging, get_logger, init_telemetry
+from shared_api import StaffAccessResponse, StaffRole
 
 configure_logging()
 log = get_logger(__name__)
@@ -34,6 +35,7 @@ def create_app(
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         check_db_configuration()  # a bad DATABASE_URL / DB_* value stops the start-up
+        load_staff_access_config()  # so does an unknown role in STAFF_ROLE_GROUPS
         await init_session_login(app)
         try:
             yield
@@ -64,18 +66,27 @@ def create_app(
     app.include_router(me.router)
     app.include_router(admin.router)
 
-    @app.get("/api/access")
-    async def access(session: CurrentSession) -> dict[str, object]:
-        """Which staff screen applies: Command Center, 1.6 or 1.7."""
+    @app.get("/api/access", response_model=StaffAccessResponse)
+    async def access(session: CurrentSession) -> StaffAccessResponse:
+        """Which staff screen applies (Command Center, 1.6 or 1.7), the user's roles, and the
+        primary role whose dashboard they land on."""
         result = access_for(session)
-        return {
-            "status": result.status.value,
-            "roles": list(result.roles),
-            "name": session.name,
-            "email": session.email,
-        }
+        log.info(
+            "staff_access_evaluated",
+            idp_user_id=session.sub,
+            status=result.status.value,
+            roles=[r.value for r in result.roles],
+            primary_role=result.primary_role.value if result.primary_role else None,
+        )
+        return StaffAccessResponse(
+            status=result.status,
+            roles=list(result.roles),
+            primary_role=result.primary_role,
+            name=session.name,
+            email=session.email,
+        )
 
-    @app.get("/api/admin/settings", dependencies=[Depends(require_role("admin"))])
+    @app.get("/api/admin/settings", dependencies=[Depends(require_role(StaffRole.admin))])
     async def admin_settings() -> dict[str, object]:
         """Placeholder for Admin settings: admin role only (else 1.8)."""
         return {"settings": [], "note": "Admin settings are not built yet."}

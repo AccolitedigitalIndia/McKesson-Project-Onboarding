@@ -163,12 +163,17 @@ export {
 
 export {
   AdminSettingsSchema,
+  STAFF_ROLE_LABELS,
+  STAFF_ROLE_ORDER,
   STAFF_ROLES,
+  StaffAccessResponseSchema,
   StaffAccessSchema,
   StaffAccessStatusEnum,
+  StaffRoleEnum,
   type AdminSettings,
   type StaffAccess,
   type StaffAccessStatus,
+  type StaffRole,
 } from "./staff.js";
 
 export {

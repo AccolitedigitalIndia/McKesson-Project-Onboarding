@@ -965,3 +965,70 @@ class LegalDocument(BaseModel):
     last_updated: str | None = None
     sections: list[LegalSection]
     embed_url: str | None = None
+
+
+# ---------------------------------------------------------------------------
+# Staff (internal) roles and app access: GET /api/access in bff-internal
+# ---------------------------------------------------------------------------
+
+
+class StaffRole(StrEnum):
+    """A McKesson staff role in the internal app. Mirrors `StaffRoleEnum` in @onboard/api-types.
+
+    The value is the stable key used everywhere: in `STAFF_ROLE_GROUPS` (Okta group -> role),
+    in the portal's `onboard.auth_group.group_name` (migration 0011) and in the web app. Show
+    `STAFF_ROLE_LABELS` to people, never the key.
+    """
+
+    onboarding_specialist = "onboarding_specialist"
+    onboarding_team_lead = "onboarding_team_lead"
+    sales_account_manager = "sales_account_manager"
+    credit_underwriting = "credit_underwriting"
+    gpo_specialist = "gpo_specialist"
+    mdm_specialist = "mdm_specialist"
+    admin = "admin"
+
+
+STAFF_ROLE_LABELS: dict[StaffRole, str] = {
+    StaffRole.onboarding_specialist: "Onboarding Specialist",
+    StaffRole.onboarding_team_lead: "Onboarding Team Lead",
+    StaffRole.sales_account_manager: "Sales / Account Manager",
+    StaffRole.credit_underwriting: "Credit / Underwriting",
+    StaffRole.gpo_specialist: "GPO Specialist",
+    StaffRole.mdm_specialist: "MDM Specialist",
+    StaffRole.admin: "Administrator",
+}
+
+# A staff member may hold several roles. The first of theirs in this order is their
+# `primary_role`, the one whose Command Center dashboard they land on.
+STAFF_ROLE_ORDER: tuple[StaffRole, ...] = tuple(StaffRole)
+
+
+def primary_staff_role(roles: list[StaffRole] | tuple[StaffRole, ...]) -> StaffRole | None:
+    """The role that decides a staff member's dashboard, or None when they hold no role."""
+    held = set(roles)
+    return next((role for role in STAFF_ROLE_ORDER if role in held), None)
+
+
+class StaffAccessStatus(StrEnum):
+    """Which staff screen applies: the Command Center, 1.6 (no app access) or 1.7 (no role)."""
+
+    granted = "granted"
+    no_app_access = "no_app_access"
+    role_pending = "role_pending"
+
+
+class StaffAccessResponse(BaseModel):
+    """GET /api/access (bff-internal). Mirrors `StaffAccessSchema` in @onboard/api-types.
+
+    `roles` are sorted by `STAFF_ROLE_ORDER`; `primary_role` is the first of them (null unless
+    `status` is granted).
+    """
+
+    model_config = _CAMEL
+
+    status: StaffAccessStatus
+    roles: list[StaffRole]
+    primary_role: StaffRole | None = None
+    name: str
+    email: str

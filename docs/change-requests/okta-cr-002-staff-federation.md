@@ -25,9 +25,13 @@ groups (app access, role, per-page role).
    (TBC: list) to that IdP. The app sends `login_hint`, so the rule can match on it.
 3. **Groups.** Create, or confirm existing groups for (names TBC):
    - `OnBoard-Users`: grants access to the app.
-   - `OnBoard-Admins`: admin role.
-   - `OnBoard-Specialists`: specialist role.
-   - Further roles: TBC, with the functional areas from the Command Center design.
+   - `OnBoard-Onboarding-Specialists`: Onboarding Specialist.
+   - `OnBoard-Onboarding-Team-Leads`: Onboarding Team Lead.
+   - `OnBoard-Sales-Account-Managers`: Sales / Account Manager.
+   - `OnBoard-Credit-Underwriting`: Credit / Underwriting.
+   - `OnBoard-GPO-Specialists`: GPO Specialist.
+   - `OnBoard-MDM-Specialists`: MDM Specialist.
+   - `OnBoard-Admins`: Administrator.
 4. **Groups claim.** Add a `groups` claim to the ID token for the staff app, filtered
    to the OnBoard groups above.
 5. **Sign-on policy.** The staff app relies on the IdP's MFA. No extra Okta factor.

@@ -1,9 +1,15 @@
-import { STAFF_ROLES, StaffAccessSchema, type StaffAccess } from "@onboard/api-types";
+import {
+  STAFF_ROLE_LABELS,
+  STAFF_ROLES,
+  StaffAccessSchema,
+  type StaffAccess,
+  type StaffRole,
+} from "@onboard/api-types";
 import { API_PATHS } from "@onboard/api-types";
 import { queryClient } from "./queryClient";
 
-export type { StaffAccess, StaffAccessStatus as AccessStatus } from "@onboard/api-types";
-export { STAFF_ROLES };
+export type { StaffAccess, StaffAccessStatus as AccessStatus, StaffRole } from "@onboard/api-types";
+export { STAFF_ROLE_LABELS, STAFF_ROLES };
 
 export const ACCESS_QUERY_KEY = ["staff", "access"] as const;
 
@@ -34,6 +40,11 @@ export function forgetAccess(): void {
   queryClient.removeQueries({ queryKey: ACCESS_QUERY_KEY });
 }
 
-export function hasRole(access: StaffAccess, role: string): boolean {
+export function hasRole(access: StaffAccess, role: StaffRole): boolean {
   return access.status === "granted" && access.roles.includes(role);
+}
+
+// The role whose Command Center dashboard the user lands on (the server picks it).
+export function primaryRole(access: StaffAccess): StaffRole | null {
+  return access.status === "granted" ? access.primaryRole : null;
 }
