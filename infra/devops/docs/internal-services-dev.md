@@ -178,8 +178,10 @@ cannot read its two Okta secrets (look for that in `kubectl -n $ns logs deploy/i
 
 - `bff-customer` calls `user-service` for bounced invitation emails (needs an ACS email service, which dev
   does not have yet).
-- `bff-customer` calls `invitation-service` when a customer asks for a new invitation (an expired
-  activation link). Plain http is allowed only because `ENVIRONMENT=dev`; QA needs an https URL.
+- `bff-customer` would call `invitation-service` when a customer asks for a new invitation (an expired
+  activation link), but `INVITATION_SERVICE_URL` is unset: the API refuses plain http outside
+  `ENVIRONMENT=local` (dev included, and it stops at startup), and the service is cluster-internal http. Until
+  it has an https address, that request shows the failure screen.
 - The dev team calls it through the public route below.
 - The staff app (`bff-internal`) does not call `invitation-service` yet, and is not deployed.
 
