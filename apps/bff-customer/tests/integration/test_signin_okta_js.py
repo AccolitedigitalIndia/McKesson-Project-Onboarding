@@ -580,7 +580,7 @@ def test_staff_signin_unchanged_when_transport_is_okta_js(
 
 
 def test_gateway_transport_still_default(okta: FakeOkta, monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.signin.mock_gateway import MockGateway
+    from tests.support.scripted_gateway import ScriptedGateway
 
     monkeypatch.delenv("SIGNIN_TRANSPORT", raising=False)
     assert SigninConfig().transport == "gateway"
@@ -599,7 +599,7 @@ def test_gateway_transport_still_default(okta: FakeOkta, monkeypatch: pytest.Mon
         config=SigninConfig(
             staff_email_domains=frozenset({"mckesson.example"}), staff_signin_url=STAFF_URL
         ),
-        gateway=MockGateway(password="Test-only-pass-1", code="135790", lockout_threshold=3),
+        gateway=ScriptedGateway(password="Test-only-pass-1", code="135790", lockout_threshold=3),
     )
     client = TestClient(app, follow_redirects=False)
 
@@ -658,13 +658,13 @@ def test_okta_js_without_dpop_boots() -> None:
 
 
 def test_gateway_transport_with_dpop_is_unaffected() -> None:
-    from app.signin.mock_gateway import MockGateway
+    from tests.support.scripted_gateway import ScriptedGateway
 
     app = _app_with_settings(dpop=True)
     install_signin(
         app,
         config=SigninConfig(),
-        gateway=MockGateway(password="Test-only-pass-1", code="135790"),
+        gateway=ScriptedGateway(password="Test-only-pass-1", code="135790"),
     )  # does not raise
 
 
@@ -1058,7 +1058,7 @@ def test_load_signin_config_rejects_invalid_activation_ttl(
 
 
 def test_activation_start_is_404_under_gateway_transport(okta: FakeOkta) -> None:
-    from app.signin.mock_gateway import MockGateway
+    from tests.support.scripted_gateway import ScriptedGateway
 
     app = create_app()
     install_session_login(
@@ -1071,7 +1071,7 @@ def test_activation_start_is_404_under_gateway_transport(okta: FakeOkta) -> None
     install_signin(
         app,
         config=SigninConfig(),
-        gateway=MockGateway(password="Test-only-pass-1", code="135790"),
+        gateway=ScriptedGateway(password="Test-only-pass-1", code="135790"),
     )
     client = TestClient(app, follow_redirects=False)
 

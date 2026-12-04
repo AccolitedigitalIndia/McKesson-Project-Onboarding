@@ -62,20 +62,18 @@ using the shared `mckesson_db` models. A BFF calls it; never a browser. It runs 
   `created_by` / `updated_by`; it is attribution, not identity.
 - **Logging:** no access log (email is a query parameter) and no personal data in logs.
 
-## Guard demo (temporary)
+## Route guard (deny by default)
 
-Two routes prove the `session-core` route guard end to end and are removed in a later PR, together with
-the code that mounts them. They are off unless `ENABLE_GUARD_DEMO=true`, which also needs
-`SERVICE_TOKEN_PUBLIC_KEYS` (a JSON object, key id -> PEM, from `scripts/gen_service_keys.py`).
-The guard is a dependency of this router only: every other route is unguarded, as before.
+The shared `authz-core` interceptor runs before every route (`app/guard.py`; `session-core`'s `ServiceTokenResolver` says who is calling). Each route declares who may call it:
 
-| Method | Path                | Needs permission | Returns                                                       |
-| ------ | ------------------- | ---------------- | ------------------------------------------------------------- |
-| GET    | `/demo/whoami`      | `case.view`      | user, session and tenant ids and the caller's permission codes |
-| GET    | `/demo/admin-only`  | `user.manage`    | the same                                                      |
+- `@public`: `/health` and `/ready` only.
+- `@trusted_service`: every `/users`, `/auth-*` and `/user-groups` route. The caller is an internal service
+  (`invitation-service`, or `bff-internal`'s `/admin/*`) holding the shared `X-Service-Token`; there is no user.
+- `@requires("...")`: a call made for a signed-in user with the signed token a BFF mints per call; the permission
+  is read from the database on that call. No route uses it yet.
 
-The caller sends the service token that `bff-customer` mints (`Authorization: Bearer`, audience
-`user-service`): 401 without a valid token or a live session, 403 without the permission.
+A route that declares nothing is refused (403) and the service does not start (`assert_routes_declared`). `/docs`,
+`/redoc` and `/openapi.json` sit outside the guard, so they are off unless `ENABLE_DOCS=true`.
 
 ## Run
 
@@ -86,7 +84,7 @@ poetry install
 DATABASE_URL=postgresql://user:pass@localhost:5432/db poetry run uvicorn --factory app.main:create_app --app-dir src --port 8003
 ```
 
-`DATABASE_URL` and `USER_SERVICE_TOKEN` (at least 24 characters) are required (the service refuses to start without them); every route except `/health` and `/ready` needs the token in an `X-Service-Token` header, so only the BFF can call it (`bff-internal` reads the same `USER_SERVICE_TOKEN`, plus `USER_SERVICE_URL`); `sslmode=` and similar URL
+`DATABASE_URL` and `USER_SERVICE_TOKENS` are required (the service refuses to start without them). `USER_SERVICE_TOKENS` is a JSON object with one key per calling service, each at least 24 characters and different from the others, for example `{"bff-internal": "...", "invitation-service": "...", "bff-customer": "..."}` (names: `bff-internal`, `invitation-service`, `bff-customer`; any other name stops the start). Every route except `/health` and `/ready` needs a key in an `X-Service-Token` header, and the key says which service is calling: each route admits only the services it names (`@trusted_service_for`, see `app/callers.py`), so a key taken from one service opens only that service's routes (any other route is a 403 `service_not_allowed`). Each caller sends its own key as its `USER_SERVICE_TOKEN` (`bff-internal`, `invitation-service`, `bff-customer`), plus `USER_SERVICE_URL`; the old single shared `USER_SERVICE_TOKEN` is not read here any more; `sslmode=` and similar URL
 options are handled by `mckesson_db.normalize_url`. `DB_POOL_SIZE` (default 5) sets the pool size.
 
 Docker (build context is the repo root):
@@ -100,8 +98,9 @@ TEST_DATABASE_URL=postgresql://user:pass@localhost:5432/some_test_db poetry run 
 ```
 
 Integration tests migrate the database to head and delete users between tests. The database name
-must contain `test` and differ from `DATABASE_URL`. CI sets `REQUIRE_INTEGRATION=1`, so a missing
-`TEST_DATABASE_URL` fails the build instead of skipping the tests.
+must contain `test` and differ from `DATABASE_URL`. A CI job that provides a database should set
+`REQUIRE_INTEGRATION=1`, so a missing `TEST_DATABASE_URL` fails the build instead of skipping the
+tests (no such job exists yet).
 
 This package has no `lint` or `typecheck` scripts: the pipeline runs `ruff` and `mypy` on it directly.
 

@@ -120,13 +120,6 @@ class PasskeyOptions:
     state: dict[str, Any] = field(default_factory=dict)
 
 
-@dataclass
-class DevLink:
-    """LOCAL DEV ONLY: the link an email would have carried (mock gateway)."""
-
-    url: str
-
-
 class GatewayError(RuntimeError):
     """The provider failed in a way the user cannot fix (outage, bad config)."""
 
@@ -164,8 +157,8 @@ class IdentityGateway(Protocol):
         """Verify the browser's assertion. OK signs the user in."""
         ...
 
-    async def resend_invitation(self, state: dict[str, Any]) -> DevLink | None:
-        """3.16 "Resend my invitation". Returns a DevLink only in the mock."""
+    async def resend_invitation(self, state: dict[str, Any]) -> None:
+        """3.16 "Resend my invitation"."""
         ...
 
     # --- invitation and activation (2.x) --------------------------------------
@@ -212,7 +205,7 @@ class IdentityGateway(Protocol):
 
     # --- password recovery (3.6 to 3.10) --------------------------------------
 
-    async def start_recovery(self, email: str) -> DevLink | None:
+    async def start_recovery(self, email: str) -> None:
         """3.6: email a reset link if the account exists. Never reveal whether it does."""
         ...
 

@@ -19,12 +19,14 @@ Inviting an address that is already `invited` sends the email again and keeps th
 | Status | Meaning                                                                                                        |
 | ------ | -------------------------------------------------------------------------------------------------------------- |
 | 201    | Invitation sent. Body: `{ uid, email, tenant_uids, status: "invited", created_at }`                              |
-| 401    | `X-API-Key` is missing or wrong (`INTERNAL_API_KEY` is required unless `ENVIRONMENT` is local/development/dev) |
+| 401    | `X-API-Key` is missing or wrong, or no `INTERNAL_API_KEY` is configured (then every call is refused unless `ENVIRONMENT` is exactly `local`; the service does not start without a non-empty one in any other environment, and an unset `ENVIRONMENT` means production, so local development must set `ENVIRONMENT=local`) |
 | 409    | The person already has an account, or the address belongs to an Okta user in another state                     |
 | 422    | Invalid email; neither or both of `tenant_uid` / `tenant_code`; or the tenant is not a customer tenant          |
 | 502    | Okta or the user-service failed. Send the same request again; it resumes where it stopped                      |
 
 `GET /health` (readiness: 200 only while the user-service answers its `/ready`) and `GET /livez`.
+
+`ENABLE_DOCS=true` exposes `/docs` and `/openapi.json` without authentication: it must not be set outside local development.
 
 ## Flow
 

@@ -1,4 +1,10 @@
-"""Staff access comes from the portal's own tables, not Okta groups (needs the test database)."""
+"""Staff access comes from the portal's own tables, not Okta groups (needs the test database).
+
+Staff are pre-provisioned (D5): a row an administrator created, matched by email. Signing in never
+creates one. These tests sign in through the in-process session, whose identity
+is only an email; the database session backend has its own tests (test_login_db.py,
+test_authz_matrix.py).
+"""
 
 from __future__ import annotations
 
@@ -9,39 +15,34 @@ import pytest
 import pytest_asyncio
 from app.main import app
 from app.routes.admin import ADMIN_PERMISSION, get_user_service_client
-from auth_core.session_login import Session, require_same_origin
-from auth_core.session_login.deps import current_session
 from httpx import AsyncClient
+from login_support import _user
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
+
+from tests.support import COOKIE, ORIGIN, WEB_ORIGIN, memory_session, settings
 
 INTERNAL_TENANT = "00000000-0000-0000-0000-000000000001"
 EMAIL = "specialist@mckesson.com"
 USER_BY_EMAIL = 'SELECT uid FROM onboard."user" WHERE lower(email) = lower(:e)'
-
-
-def _session(email: str, groups: list[str] | None = None) -> Session:
-    return Session(
-        sub="00u-test",
-        email=email,
-        groups=groups or [],
-        access_token="t",
-        refresh_token=None,
-        access_expires_at=0.0,
-        created_at=0.0,
-        last_seen_at=0.0,
-    )
+DISABLE_ALL = "UPDATE onboard.\"user\" SET status = 'disabled'"
 
 
 @pytest.fixture
-def sign_in() -> Iterator[Callable[..., None]]:
+def sign_in(client: AsyncClient, monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[..., None]]:
     """Pretend this person has signed in (the Okta flow itself is covered in test_auth_flow)."""
+    state = app.state.session_login
+    monkeypatch.setattr(state, "settings", settings())
 
     def _sign_in(email: str = EMAIL, groups: list[str] | None = None) -> None:
-        app.dependency_overrides[current_session] = lambda: _session(email, groups)
+        client.cookies.set(COOKIE, memory_session(state.store, email, groups=groups))
 
     yield _sign_in
-    app.dependency_overrides.pop(current_session, None)
+
+
+async def provision(engine: AsyncEngine, email: str = EMAIL) -> str:
+    """The row an administrator creates for a staff member: an active internal user, no role."""
+    return await _user(email=email, role=None)
 
 
 async def _user_uid(engine: AsyncEngine, email: str = EMAIL) -> str:
@@ -61,13 +62,27 @@ async def _assign(engine: AsyncEngine, email: str, group: str) -> None:
         )
 
 
-async def test_first_sign_in_creates_the_staff_user_with_no_access(
+async def test_first_sign_in_does_not_create_a_staff_user(
     client: AsyncClient, engine: AsyncEngine, sign_in: Callable[..., None]
 ) -> None:
+    """Replaces the legacy auto-create test: nobody is created by signing in (D5). A person with
+    no row is refused (no_user_row) and still has no row afterwards."""
+    sign_in()
+    assert (await client.get("/me/access")).status_code == 403
+    assert (await client.get("/api/access")).status_code == 403
+    async with engine.connect() as c:
+        assert (await c.execute(text('SELECT count(*) FROM onboard."user"'))).scalar_one() == 0
+
+
+async def test_a_provisioned_staff_member_without_a_role_has_no_access(
+    client: AsyncClient, engine: AsyncEngine, sign_in: Callable[..., None]
+) -> None:
+    uid = await provision(engine)
     sign_in()
     r = await client.get("/me/access")
     assert r.status_code == 200
     body = r.json()
+    assert body["user_uid"] == uid
     assert body["groups"] == [] and body["permissions"] == []
     async with engine.connect() as c:
         row = (
@@ -76,24 +91,26 @@ async def test_first_sign_in_creates_the_staff_user_with_no_access(
                     'SELECT u.user_type, ut.tenant_uid::text FROM onboard."user" u '
                     "JOIN onboard.user_tenant ut ON ut.user_uid = u.uid WHERE u.uid = :u"
                 ),
-                {"u": body["user_uid"]},
+                {"u": uid},
             )
         ).one()
     assert tuple(row) == ("internal", INTERNAL_TENANT)
 
 
-async def test_the_same_person_is_not_created_twice(
-    client: AsyncClient, sign_in: Callable[..., None]
+async def test_the_same_person_is_found_whatever_the_email_case(
+    client: AsyncClient, engine: AsyncEngine, sign_in: Callable[..., None]
 ) -> None:
+    uid = await provision(engine)
     sign_in(EMAIL)
-    first = (await client.get("/me/access")).json()["user_uid"]
+    assert (await client.get("/me/access")).json()["user_uid"] == uid
     sign_in(EMAIL.upper())  # email case does not matter
-    assert (await client.get("/me/access")).json()["user_uid"] == first
+    assert (await client.get("/me/access")).json()["user_uid"] == uid
 
 
 async def test_okta_groups_in_the_token_are_ignored(
-    client: AsyncClient, sign_in: Callable[..., None]
+    client: AsyncClient, engine: AsyncEngine, sign_in: Callable[..., None]
 ) -> None:
+    await provision(engine)
     sign_in(groups=["Admin", "onboarding:admin"])
     body = (await client.get("/me/access")).json()
     assert body["groups"] == [] and body["permissions"] == []
@@ -102,8 +119,8 @@ async def test_okta_groups_in_the_token_are_ignored(
 async def test_assigned_roles_give_their_permissions(
     client: AsyncClient, engine: AsyncEngine, sign_in: Callable[..., None]
 ) -> None:
+    await provision(engine)
     sign_in()
-    await client.get("/me/access")  # first sign-in creates the user
     await _assign(engine, EMAIL, "TeamLead")
     await _assign(engine, EMAIL, "Admin")
     body = (await client.get("/me/access")).json()
@@ -114,8 +131,8 @@ async def test_assigned_roles_give_their_permissions(
 async def test_inactive_roles_and_permissions_count_for_nothing(
     client: AsyncClient, engine: AsyncEngine, sign_in: Callable[..., None]
 ) -> None:
+    await provision(engine)
     sign_in()
-    await client.get("/me/access")
     await _assign(engine, EMAIL, "Specialist")  # carries the inactive case.legacy
     await _assign(engine, EMAIL, "Retired")  # an inactive role
     body = (await client.get("/me/access")).json()
@@ -126,8 +143,8 @@ async def test_inactive_roles_and_permissions_count_for_nothing(
 async def test_a_role_removed_by_an_admin_stops_working_at_once(
     client: AsyncClient, engine: AsyncEngine, sign_in: Callable[..., None]
 ) -> None:
+    await provision(engine)
     sign_in()
-    await client.get("/me/access")
     await _assign(engine, EMAIL, "Admin")
     assert (await client.get("/me/access")).json()["permissions"]
     async with engine.begin() as c:
@@ -138,10 +155,11 @@ async def test_a_role_removed_by_an_admin_stops_working_at_once(
 async def test_a_disabled_user_is_refused(
     client: AsyncClient, engine: AsyncEngine, sign_in: Callable[..., None]
 ) -> None:
+    await provision(engine)
     sign_in()
-    await client.get("/me/access")
+    assert (await client.get("/me/access")).status_code == 200
     async with engine.begin() as c:
-        await c.execute(text("UPDATE onboard.\"user\" SET status = 'disabled'"))
+        await c.execute(text(DISABLE_ALL))
     assert (await client.get("/me/access")).status_code == 403
 
 
@@ -164,10 +182,8 @@ async def upstream(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[list[httpx.
     monkeypatch.setenv("USER_SERVICE_URL", "http://user-service.test")
     monkeypatch.setenv("USER_SERVICE_TOKEN", "s" * 24)
     app.dependency_overrides[get_user_service_client] = _client
-    app.dependency_overrides[require_same_origin] = lambda: None
     yield seen
     app.dependency_overrides.pop(get_user_service_client, None)
-    app.dependency_overrides.pop(require_same_origin, None)
 
 
 async def _make_admin(engine: AsyncEngine) -> None:
@@ -189,8 +205,12 @@ async def _make_admin(engine: AsyncEngine) -> None:
 
 
 async def test_admin_routes_need_the_roles_manage_permission(
-    client: AsyncClient, sign_in: Callable[..., None], upstream: list[httpx.Request]
+    client: AsyncClient,
+    engine: AsyncEngine,
+    sign_in: Callable[..., None],
+    upstream: list[httpx.Request],
 ) -> None:
+    await provision(engine)
     sign_in()
     assert (await client.get("/admin/auth-groups")).status_code == 403
     assert upstream == []  # nothing reached the service
@@ -203,12 +223,12 @@ async def test_an_admin_is_passed_through_with_their_uid_as_actor(
     upstream: list[httpx.Request],
 ) -> None:
     sign_in()
-    await client.get("/me/access")
+    await provision(engine)
     await _make_admin(engine)
     r = await client.post(
         "/admin/auth-groups?q=1",
         json={"group_name": "g"},
-        headers={"x-actor-uid": "11111111-1111-1111-1111-111111111111"},  # never forwarded
+        headers={**ORIGIN, "x-actor-uid": "11111111-1111-1111-1111-111111111111"},  # not forwarded
     )
     assert r.status_code == 201 and r.json() == {"ok": True}
     assert r.headers["location"] == "/admin/auth-groups/abc"
@@ -225,7 +245,7 @@ async def test_only_the_role_resources_can_be_reached(
     upstream: list[httpx.Request],
 ) -> None:
     sign_in()
-    await client.get("/me/access")
+    await provision(engine)
     await _make_admin(engine)
     assert (await client.get("/admin/users")).status_code == 404
     assert (await client.get("/admin/health")).status_code == 404
@@ -243,7 +263,7 @@ async def test_a_missing_service_url_is_503(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     sign_in()
-    await client.get("/me/access")
+    await provision(engine)
     await _make_admin(engine)
     monkeypatch.delenv("USER_SERVICE_URL")
     assert (await client.get("/admin/auth-groups")).status_code == 503
@@ -257,7 +277,7 @@ async def test_a_missing_service_token_is_503_and_nothing_is_sent(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     sign_in()
-    await client.get("/me/access")
+    await provision(engine)
     await _make_admin(engine)
     monkeypatch.delenv("USER_SERVICE_TOKEN")
     assert (await client.get("/admin/auth-groups")).status_code == 503
@@ -271,7 +291,7 @@ async def test_the_pass_through_cannot_climb_out_of_the_role_resources(
     upstream: list[httpx.Request],
 ) -> None:
     sign_in()
-    await client.get("/me/access")
+    await provision(engine)
     await _make_admin(engine)
     uid = "33333333-3333-3333-3333-333333333333"
     for path in (
@@ -282,7 +302,7 @@ async def test_the_pass_through_cannot_climb_out_of_the_role_resources(
         f"/admin/users/{uid}/access/extra",
         "/admin/users/not-a-uuid/access",
     ):
-        r = await client.delete(path)
+        r = await client.delete(path, headers=ORIGIN)
         assert r.status_code == 404, path
     assert upstream == []  # none of them reached the service
 
@@ -294,7 +314,36 @@ async def test_unknown_query_parameters_are_refused(
     upstream: list[httpx.Request],
 ) -> None:
     sign_in()
-    await client.get("/me/access")
+    await provision(engine)
     await _make_admin(engine)
     assert (await client.get("/admin/auth-groups?evil=1")).status_code == 422
     assert (await client.get("/admin/auth-groups?q=a&limit=5")).status_code == 201
+
+
+async def test_a_cookie_call_without_the_right_origin_is_refused(
+    client: AsyncClient,
+    engine: AsyncEngine,
+    sign_in: Callable[..., None],
+    upstream: list[httpx.Request],
+) -> None:
+    """CSRF is on for every route that is not public: the resolver checks Origin on unsafe methods
+    (as the customer BFF does), whatever the route's router declares."""
+    await provision(engine)
+    await _make_admin(engine)
+    sign_in()
+    body = {"group_name": "g"}
+
+    for headers in ({}, {"origin": "https://evil.test"}):
+        r = await client.post("/admin/auth-groups", json=body, headers=headers)
+        assert r.status_code == 403, headers
+        assert r.json()["detail"] == "Origin not allowed"
+        assert r.json()["error"]["code"] == "access_denied"
+        assert r.json()["error"]["reference"] == r.headers["x-request-id"]
+    assert upstream == []  # nothing reached the service
+
+    assert (await client.post("/admin/auth-groups", json=body, headers=ORIGIN)).status_code == 201
+    assert (await client.get("/admin/auth-groups")).status_code == 201  # a GET needs no Origin
+    assert (await client.get("/me/access")).status_code == 200
+    assert (await client.get("/health")).status_code == 200  # a public route needs no session
+    assert len(upstream) == 2
+    assert WEB_ORIGIN == ORIGIN["origin"]

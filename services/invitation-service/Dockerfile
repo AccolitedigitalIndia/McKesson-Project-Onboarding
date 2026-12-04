@@ -26,10 +26,22 @@ WORKDIR /srv/packages/python/okta-client
 COPY packages/python/okta-client/pyproject.toml packages/python/okta-client/README.md ./
 COPY packages/python/okta-client/src ./src
 
+# authz-core (the shared interceptor) is a path dependency too, and it depends on db-migrations
+# (mckesson_db). This service opens no database; the package is only imported.
+WORKDIR /srv/packages/python/db-migrations
+COPY packages/python/db-migrations/pyproject.toml packages/python/db-migrations/README.md ./
+COPY packages/python/db-migrations/src ./src
+
+WORKDIR /srv/packages/python/authz-core
+COPY packages/python/authz-core/pyproject.toml packages/python/authz-core/README.md ./
+COPY packages/python/authz-core/src ./src
+
 WORKDIR /srv/services/invitation-service
 COPY services/invitation-service/pyproject.toml services/invitation-service/poetry.lock ./
 RUN poetry install --only main --no-root --no-ansi
-RUN .venv/bin/python -c "import okta_client"
+# authz_core imports onboard_logging, which is put on the path (not installed): the check needs it.
+COPY packages/python/logging/src /srv/packages/python/logging/src
+RUN PYTHONPATH=/srv/packages/python/logging/src .venv/bin/python -c "import okta_client, authz_core, mckesson_db"
 
 
 FROM ${PYTHON_IMAGE} AS runtime
@@ -48,6 +60,9 @@ WORKDIR /srv/services/invitation-service
 COPY --from=builder --chown=lasso:lasso /srv/services/invitation-service/.venv ./.venv
 # The editable install of okta_client points here.
 COPY --from=builder --chown=lasso:lasso /srv/packages/python/okta-client/src /srv/packages/python/okta-client/src
+# The editable installs of authz_core and mckesson_db point here.
+COPY --from=builder --chown=lasso:lasso /srv/packages/python/authz-core/src /srv/packages/python/authz-core/src
+COPY --from=builder --chown=lasso:lasso /srv/packages/python/db-migrations/src /srv/packages/python/db-migrations/src
 # Shared logging package (ADR-0005); PYTHONPATH makes `onboard_logging` importable.
 COPY --chown=lasso:lasso packages/python/logging/src /srv/shared-logging-src
 COPY --chown=lasso:lasso services/invitation-service/src ./src
