@@ -25,6 +25,7 @@ vi.mock("../signinApi", () => ({
   postPasskeySignin: vi.fn(),
   postSwitchMethod: vi.fn(),
   postPasskeyLost: vi.fn().mockResolvedValue({ step: "gateway" }),
+  postOktaLostPasskey: vi.fn().mockResolvedValue(undefined),
   postPasskeyReplaceOptions: vi.fn(),
   postPasskeyReplace: vi.fn(),
   postPasskeyReplaceSkip: vi.fn(),
@@ -96,9 +97,18 @@ describe("signinTransport", () => {
     vi.clearAllMocks();
     transportRef.value = "okta_js";
     await postPasskeyLost();
-    // Okta cannot replace a passkey during sign-in: it is just the password there.
+    // The BFF is told (it offers a new passkey after the code), then Okta goes to the password.
+    expect(gateway.postOktaLostPasskey).toHaveBeenCalledTimes(1);
     expect(idx.idxSwitchMethod).toHaveBeenCalledWith("password");
     expect(gateway.postPasskeyLost).not.toHaveBeenCalled();
+  });
+
+  it("still goes to the password with okta_js when the BFF cannot be told", async () => {
+    transportRef.value = "okta_js";
+    vi.mocked(gateway.postOktaLostPasskey).mockRejectedValueOnce(new Error("offline"));
+    vi.mocked(idx.idxSwitchMethod).mockResolvedValueOnce({ step: "password" });
+
+    await expect(postPasskeyLost()).resolves.toEqual({ step: "password" });
   });
 
   it("each_activation_export_follows_the_transport_flag", async () => {
@@ -226,6 +236,22 @@ describe("invitation Log In step with okta_js", () => {
     vi.mocked(idx.idxState).mockResolvedValue({ step: "password" });
 
     await expect(transport.fetchSigninState()).resolves.toEqual({ step: "password" });
+  });
+
+  it("reads_the_held_3_12_step_from_the_bff_when_okta_has_no_attempt", async () => {
+    vi.mocked(idx.idxState).mockResolvedValue({ step: "email" });
+    vi.mocked(gateway.fetchSigninState).mockResolvedValue({ step: "replace_passkey" });
+
+    await expect(transport.fetchSigninState()).resolves.toEqual({ step: "replace_passkey" });
+  });
+
+  it("any_other_bff_step_or_a_bff_error_stays_the_email_step_with_okta_js", async () => {
+    vi.mocked(idx.idxState).mockResolvedValue({ step: "email" });
+    vi.mocked(gateway.fetchSigninState).mockResolvedValueOnce({ step: "code" });
+    await expect(transport.fetchSigninState()).resolves.toEqual({ step: "email" });
+
+    vi.mocked(gateway.fetchSigninState).mockRejectedValueOnce(new Error("offline"));
+    await expect(transport.fetchSigninState()).resolves.toEqual({ step: "email" });
   });
 
   it("the_gateway_keeps_its_own_continue", async () => {

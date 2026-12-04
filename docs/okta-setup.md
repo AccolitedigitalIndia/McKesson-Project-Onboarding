@@ -231,7 +231,17 @@ the mock gateway stands in. Requested Okta changes are in
   password, then the passkey, then the email (`oktaIdxTransport.ts`). It has not yet
   run against a live org with a passkey (Okta's relying-party ID is its own domain,
   so localhost cannot create one).
-- "I can't use my sign-in method" (3.11/3.12) is not in scope yet.
+- "I can't use my sign-in method" (3.11/3.12), `okta_js` transport: the customer signs in with
+  the password and the emailed code, then the BFF offers a new passkey instead of starting the
+  session. Okta's sign-in flow cannot add a second passkey or remove one, so the BFF does it with
+  the Management API (`okta-client`): enrol the new passkey first, then remove every other one,
+  email the owner and audit the removed credential ids. The browser holds no token and no key.
+  Needs its own Okta **API service app** for the BFF (not the sign-in app, not super admin):
+  `OKTA_ADMIN_ORG_URL`, `OKTA_ADMIN_CLIENT_ID`, `OKTA_ADMIN_PRIVATE_KEY` (a key from Key Vault when
+  deployed), optional `OKTA_ADMIN_KEY_ID`, `OKTA_ADMIN_SCOPES` (default `okta.users.manage`).
+  Without them a lost-passkey sign-in works but skips the new-passkey offer. Not yet run against
+  a live org with a real passkey (the relying-party ID and the base64 form Okta wants on
+  activation are unchecked).
 
 ### 7.3 Password recovery (3.6 to 3.10)
 

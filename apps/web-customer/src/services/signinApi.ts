@@ -77,6 +77,16 @@ export const postOktaStart = (email: string): Promise<OktaStartResponse> =>
 
 // Activation (invitation link): no email is known yet, so the body is empty;
 // the activation token goes to auth-js only, never to the BFF.
+// 3.11: the customer cannot use their passkey. Only marks the attempt on the BFF (204); the
+// password and the emailed code still run in Okta, and the BFF then offers 3.12.
+export async function postOktaLostPasskey(): Promise<void> {
+  const response = await fetch(API_PATHS.signinOktaLostPasskey, {
+    method: "POST",
+    credentials: "include",
+  });
+  if (!response.ok && response.status !== 204) throw new ApiError(response.status);
+}
+
 export const postOktaActivationStart = (): Promise<OktaStartResponse> =>
   bffRequest(API_PATHS.signinOktaActivationStart, {}, OktaStartResponseSchema);
 
