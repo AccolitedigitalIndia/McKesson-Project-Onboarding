@@ -10,6 +10,10 @@ Add support for a new Okta event type by writing a processor class and decoratin
 
 then import its module in `app/okta_events/processors/__init__.py` (a module that is never imported
 never registers). The route needs no change.
+
+TODO: processors are a stopgap. All Okta events should be driven by the workflow engine; handling
+them here bypasses it, which can leave a user's state out of step with their workflow. Move each
+processor into the engine once it exists (see `app/routes/okta_events.py`).
 """
 
 from __future__ import annotations

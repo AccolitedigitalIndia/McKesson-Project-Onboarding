@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import base64
 import json
 import os
 from typing import Annotated
@@ -27,38 +26,12 @@ __all__ = ["AuthContext", "is_development_env"]  # re-exported for existing impo
 
 logger = get_logger(__name__)
 
+# Where the interceptor's resolver (app.authz_wiring) leaves the caller it already resolved, so the
+# handler's CurrentUser does not resolve (and read the session store) a second time.
+AUTH_CONTEXT_STATE = "auth_context"
+
 # Shared with auth_core so tests (and any other caller) clear one cache.
 _jwks_clients = jwks_clients
-
-
-def is_mock_mode() -> bool:
-    # Only MOCK_AUTH gates the mock auth path. DEMO_MODE used to be folded
-    # in here, which meant a deployed stack with demoMode=true in Pulumi
-    # config could silently enable /auth/mock-token even with Supabase
-    # active. The two flags control different things — see is_demo_mode.
-    if not is_development_env():
-        return False
-    return os.getenv("MOCK_AUTH", "false").lower() == "true"
-
-
-def is_demo_mode() -> bool:
-    # Gate for dev-only diagnostic endpoints like /debug/controls.
-    # Deliberately separate from is_mock_mode (DEMO_MODE != MOCK_AUTH).
-    if not is_development_env():
-        return False
-    return os.getenv("DEMO_MODE", "false").lower() == "true"
-
-
-def _decode_jwt_payload(token: str) -> dict[str, object]:
-    parts = token.split(".")
-    if len(parts) != 3:
-        raise ValueError("Invalid JWT format")
-    payload_b64 = parts[1]
-    padding = 4 - len(payload_b64) % 4
-    if padding != 4:
-        payload_b64 += "=" * padding
-    payload_bytes = base64.urlsafe_b64decode(payload_b64)
-    return json.loads(payload_bytes)  # type: ignore[no-any-return]
 
 
 def _verify_oidc_token(token: str) -> dict[str, object]:
@@ -88,11 +61,7 @@ def get_auth_context(request: Request) -> AuthContext:
     token = auth_header[7:]
 
     try:
-        if is_mock_mode():
-            logger.warning("mock_auth_active — not for production use")
-            payload = _decode_jwt_payload(token)
-        else:
-            payload = _verify_oidc_token(token)
+        payload = _verify_oidc_token(token)
 
         context = auth_context_from_claims(payload, access_token=token)
         # ADR-0005: idp_user_id is the immutable IdP user id (Okta `uid`, else `sub`): the value
@@ -128,9 +97,7 @@ bearer_scheme = HTTPBearer(
     bearerFormat="JWT",
     auto_error=False,
     description=(
-        "Bearer JWT. When mock auth is enabled (ENVIRONMENT=local|development|dev "
-        "AND MOCK_AUTH=true), mint one via POST /auth/mock-token. Otherwise pass an "
-        "IdP-issued OIDC token that the server validates against OIDC_JWKS_URL."
+        "Bearer JWT: an IdP-issued OIDC token that the server validates against OIDC_JWKS_URL."
     ),
 )
 
@@ -139,7 +106,7 @@ async def resolve_auth_context(request: Request) -> AuthContext:
     """Who is calling: the server-side session cookie first, then Authorization: Bearer.
 
     The cookie is the normal path for the customer web app (the backend did the
-    Okta handshake). Bearer stays for mock mode, tests, Swagger and the deployed
+    Okta handshake). Bearer stays for Swagger, API clients and the deployed
     Supabase bridge. If both are sent, the cookie wins.
     """
     cookie_error: HTTPException | None = None
@@ -155,6 +122,14 @@ async def resolve_auth_context(request: Request) -> AuthContext:
         context, cookie_error = None, e
 
     if context is not None:
+        # Same as the Bearer path (get_auth_context): every log line of this request, a denial
+        # included, carries who it was (the IdP user id, never an email) and the customer asked
+        # for. Bound before the Origin check so a refused request is attributed too.
+        bind_user_context(
+            request.scope,
+            idp_user_id=context.link_key,
+            customer_id=request.path_params.get("customer_id"),
+        )
         # Cookies are sent automatically by browsers, so state-changing requests
         # need the Origin check (Bearer requests are not exposed to CSRF).
         require_same_origin(request, get_session_settings(request))
@@ -173,7 +148,10 @@ async def _authed_user(
 ) -> AuthContext:
     # The HTTPBearer dep's only job here is the OpenAPI signal; the Bearer branch
     # is still validated by get_auth_context reading request.headers directly, so
-    # all JWKS caching, mock-mode handling, and error shapes stay centralized there.
+    # all JWKS caching and error shapes stay centralized there.
+    cached: AuthContext | None = getattr(request.state, AUTH_CONTEXT_STATE, None)
+    if cached is not None:
+        return cached
     return await resolve_auth_context(request)
 
 

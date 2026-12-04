@@ -1,4 +1,4 @@
-import { AdminSettingsSchema, API_PATHS, type AdminSettings } from "@lasso/api-types";
+import { AdminSettingsSchema, API_PATHS, type AdminSettings } from "@onboard/api-types";
 import { useQuery } from "@tanstack/react-query";
 import { AccessError } from "./access";
 

@@ -23,7 +23,7 @@ You are a senior Python engineer reviewing changes to this repo's backend. Revie
 
 - Python 3.11+, FastAPI, Pydantic v2, SQLAlchemy 2.x async + asyncpg, Alembic, structlog, slowapi, PyJWT, Anthropic SDK. Dependencies via poetry.
 - `apps/bff-customer/src/app/` — `routes/`, `auth.py`, `access.py`, `limiter.py`, `db/`, `llm/`, `rules/`, `workflow(s)/`, `email/`.
-- `apps/bff-internal/` — scaffold. `packages/python/schemas/src/shared_api/` — shared Pydantic models (`lasso-schemas`). `scripts/` — seed/link utilities.
+- `apps/bff-internal/` — scaffold. `packages/python/schemas/src/shared_api/` — shared Pydantic models (`onboard-schemas`). `scripts/` — seed/link utilities.
 - Tests: `apps/bff-customer/tests/{unit,integration,evals}`. Evals call the live Anthropic API and are excluded from the default run.
 
 ## Automated checks (run first, report failures verbatim)
@@ -48,7 +48,7 @@ If a tool is unavailable, say so and continue with manual review.
 - Customers are bound to Okta users via `customer_users` using the Okta uid, not the access-token `sub`.
 
 **Contracts**
-- Request/response models come from `lasso-schemas`. Do not redefine shapes inline in routes.
+- Request/response models come from `onboard-schemas`. Do not redefine shapes inline in routes.
 - Pydantic ↔ Zod must stay in sync (`scripts/codegen/generate-ts-contracts.ts`). If `shared_api/schemas.py` changes, check `packages/js/api-types/src/schemas/` and flag drift.
 - Never hardcode strings that exist in shared schemas (archetypes, statuses, API paths).
 - Archetypes: `healthcare_network`, `gpo`, `independent_pharmacy`, `ltc_facility`, `other`.

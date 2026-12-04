@@ -1,4 +1,4 @@
-import type { StatusEvent } from "@lasso/api-types";
+import type { StatusEvent } from "@onboard/api-types";
 import { StatusIndicator } from "../../common/StatusIndicator";
 
 export type { StatusEvent };

@@ -1,13 +1,12 @@
 import { createRoute } from "@tanstack/react-router";
 import { useState } from "react";
-import { DevLinkNote } from "../../components/signin/DevLinkNote";
 import { INVITATION_SENT, NOT_ACTIVATED_SCREEN, RATE_LIMITED } from "../../content/signinCopy";
 import { useRequireStep } from "../../hooks/signin/useRequireStep";
 import { useStepAction } from "../../hooks/signin/useStepAction";
 import { SIGNIN_LINKS } from "../../lib/signinLinks";
 import { postResendInvitation } from "../../services/signinApi";
 import { Route as rootRoute } from "../__root";
-import { Alert, Button, Heading, Intro, StatusMessage, TextAnchor } from "@lasso/ui";
+import { Alert, Button, Heading, Intro, StatusMessage, TextAnchor } from "@onboard/ui";
 import { SignInLayout } from "../../components/signin/SignInLayout";
 
 export const Route = createRoute({
@@ -20,7 +19,7 @@ export const Route = createRoute({
 function NotActivatedScreen() {
   const { ready } = useRequireStep("not_activated");
   const { run, pending, goToStep } = useStepAction();
-  const [sent, setSent] = useState<{ devLink?: string | null } | null>(null);
+  const [sent, setSent] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   async function resend() {
@@ -29,7 +28,7 @@ function NotActivatedScreen() {
     if (outcome?.kind === "rate_limited") return setError(RATE_LIMITED);
     if (outcome?.kind !== "result") return;
     if (outcome.result.step === "invitation_sent") {
-      setSent({ devLink: outcome.result.devLink });
+      setSent(true);
       return;
     }
     await goToStep(outcome.result);
@@ -45,7 +44,6 @@ function NotActivatedScreen() {
         {sent ? (
           <>
             <StatusMessage>{INVITATION_SENT}</StatusMessage>
-            <DevLinkNote href={sent.devLink} />
           </>
         ) : (
           <Button fullWidth onClick={() => void resend()} aria-disabled={pending}>

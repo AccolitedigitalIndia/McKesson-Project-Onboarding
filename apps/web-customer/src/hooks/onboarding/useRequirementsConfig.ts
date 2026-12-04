@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import type { Archetype } from "@lasso/api-types";
+import type { Archetype } from "@onboard/api-types";
 import { useRequirementsConfigQuery } from "../useOnboardingQueries";
 import { useOnboardingDraft } from "../../store/onboardingDraft";
 

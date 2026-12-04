@@ -106,7 +106,7 @@ you start again.
 ```
 
 A restart keeps the database as it is. If the code you changed also changed the schema or the seed
-data (`migrations/versions/0010...`, `int-test/db/*.sql`), a restart is not enough: it needs a reset.
+data (`migrations/versions/0012...`, `int-test/db/*.sql`), a restart is not enough: it needs a reset.
 
 ## Reset (asks first)
 

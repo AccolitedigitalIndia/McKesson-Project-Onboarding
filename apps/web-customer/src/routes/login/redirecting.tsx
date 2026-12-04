@@ -1,11 +1,11 @@
-import { getEnv, type SigninStepResponse } from "@lasso/api-types";
+import { getEnv, type SigninStepResponse } from "@onboard/api-types";
 import { useQueryClient } from "@tanstack/react-query";
 import { createRoute, useNavigate } from "@tanstack/react-router";
 import { useEffect } from "react";
 import { STAFF_REDIRECT_SCREEN } from "../../content/signinCopy";
 import { SIGNIN_STATE_KEY } from "../../hooks/signin/useSignin";
 import { Route as rootRoute } from "../__root";
-import { Heading, Intro, ProgressRing } from "@lasso/ui";
+import { Heading, Intro, ProgressRing } from "@onboard/ui";
 import { SignInLayout } from "../../components/signin/SignInLayout";
 
 // Short pause so the screen is readable before the browser leaves.

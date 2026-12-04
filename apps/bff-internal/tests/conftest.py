@@ -20,20 +20,40 @@ from pathlib import Path
 
 import pytest
 import pytest_asyncio
-from app.deps import get_session
+from app.db.engine import dispose_engine, get_engine, get_sessionmaker
 from app.main import app
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import text
-from sqlalchemy.ext.asyncio import (
-    AsyncEngine,
-    AsyncSession,
-    async_sessionmaker,
-    create_async_engine,
+from login_support import (  # noqa: F401  (fixtures for every test module)
+    okta,
+    rsa_key,
+    signing,
+    use_engine,
 )
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
+from tests.db_fixtures import (  # noqa: F401  (fixtures for every test module)
+    customer_backend,
+    db_app,
+    staff_backend,
+)
 from tests.seed import seed_permission_matrix
 
-MIGRATIONS = Path(__file__).resolve().parents[3] / "packages" / "python" / "db-migrations"
+# The shared database sign-in helpers (FakeOkta, the backend, users) run on this app's own engine.
+use_engine(get_engine, get_sessionmaker, dispose_engine)
+
+REPO = Path(__file__).resolve().parents[3]
+MIGRATIONS = REPO / "packages" / "python" / "db-migrations"
+
+
+def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
+    """Mark every test that uses the database `integration` (as the other packages do), and fail
+    the run, rather than skip, when CI requires the integration tests but has no database."""
+    if os.environ.get("REQUIRE_INTEGRATION") and not os.environ.get("TEST_DATABASE_URL"):
+        pytest.exit("REQUIRE_INTEGRATION is set but TEST_DATABASE_URL is not", returncode=2)
+    for item in items:
+        if {"engine", "database"} & set(getattr(item, "fixturenames", ())):
+            item.add_marker(pytest.mark.integration)
 
 
 def _sync_url() -> str:
@@ -62,58 +82,61 @@ def database() -> None:
     result = subprocess.run(
         [sys.executable, "-m", "alembic", "-c", "alembic.ini", "upgrade", "head"],
         cwd=MIGRATIONS,
-        env={**os.environ, "DATABASE_URL": _sync_url()},
+        env={
+            **os.environ,
+            "DATABASE_URL": _sync_url(),
+            # alembic's env.py imports mckesson_db: needs no PYTHONPATH from the caller.
+            "PYTHONPATH": os.pathsep.join(
+                [str(MIGRATIONS / "src"), os.environ.get("PYTHONPATH", "")]
+            ),
+        },
         capture_output=True,
         text=True,
     )
     assert result.returncode == 0, result.stdout + result.stderr
 
 
+# What a test leaves behind. Sessions first (they point at users). The reserved tenants (the
+# internal one and the unassigned external one, ids 00000000-...-0000000000NN) are part of the
+# migrated schema and stay.
+_CLEAN = (
+    "DELETE FROM onboard.user_session",
+    "DELETE FROM onboard.user_group",
+    "DELETE FROM onboard.auth_group_permission",
+    "DELETE FROM onboard.auth_group",
+    "DELETE FROM onboard.auth_permission",
+    "DELETE FROM onboard.user_addon_info",
+    "DELETE FROM onboard.user_tenant",
+    'DELETE FROM onboard."user"',
+    "DELETE FROM onboard.tenant WHERE tenant_type = 'external'"
+    " AND uid::text NOT LIKE '00000000-0000-0000-0000-0000000000%'",
+)
+
+
 @pytest_asyncio.fixture
-async def engine(database: None) -> AsyncIterator[AsyncEngine]:
+async def engine(database: None, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[AsyncEngine]:
+    """The test database with the demo permission matrix of tests/seed.py, and the app's own
+    engine (DATABASE_URL) pointed at it: the interceptor reads permissions through that engine."""
+    monkeypatch.setenv("DATABASE_URL", _sync_url())
+    await dispose_engine()
     eng = create_async_engine(_async_url())
     async with eng.begin() as c:
-        # The API commits, so clean up by hand. Not TRUNCATE ... CASCADE: tenant points at
-        # user (created_by), so that would also wipe the reserved internal tenant.
-        for statement in (
-            "DELETE FROM onboard.user_group",
-            "DELETE FROM onboard.auth_group_permission",
-            "DELETE FROM onboard.auth_group",
-            "DELETE FROM onboard.auth_permission",
-            "DELETE FROM onboard.user_addon_info",
-            "DELETE FROM onboard.user_tenant",
-            'DELETE FROM onboard."user"',
-            "DELETE FROM onboard.tenant WHERE tenant_type = 'external'",
-        ):
+        # The API commits, so clean up by hand (not TRUNCATE ... CASCADE: tenant points at user).
+        for statement in _CLEAN:
             await c.execute(text(statement))
         await seed_permission_matrix(c)
     yield eng
+    async with eng.begin() as c:
+        for statement in _CLEAN:
+            await c.execute(text(statement))
     await eng.dispose()
-
-
-@pytest_asyncio.fixture
-async def real_client(
-    engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
-) -> AsyncIterator[AsyncClient]:
-    """The production path: no dependency override, the app's own engine from DATABASE_URL."""
-    from app.db.engine import dispose_engine
-
-    monkeypatch.setenv("DATABASE_URL", _sync_url())
-    app.dependency_overrides.clear()
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
-        yield c
     await dispose_engine()
 
 
 @pytest_asyncio.fixture
 async def client(engine: AsyncEngine) -> AsyncIterator[AsyncClient]:
-    maker = async_sessionmaker(engine, expire_on_commit=False)
-
-    async def _session() -> AsyncIterator[AsyncSession]:
-        async with maker() as session:
-            yield session
-
-    app.dependency_overrides[get_session] = _session
+    """The production path: the app's own engine from DATABASE_URL, no dependency override."""
+    app.dependency_overrides.clear()
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
         yield c
     app.dependency_overrides.clear()

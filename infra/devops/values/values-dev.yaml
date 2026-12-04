@@ -1,0 +1,38 @@
+# DEV for the client environment (non-secret). SKELETON: every REPLACE-ME must be filled in before this
+# can be deployed; the chart refuses to render while any remain. The Bounteous-hosted internal dev
+# cluster uses values-internal-dev.yaml instead. Registry and image tag come from the pipeline.
+global:
+  environment: dev
+
+bffCustomer:
+  replicas: 1 # sessions are held in memory; do not raise until they move to Redis/Postgres
+  config:
+    LOG_FORMAT: json
+    SERVICE_NAME: bff-customer
+    TRUSTED_PROXY_COUNT: "1" # confirm with the dev team
+    CORS_ORIGINS: https://app.REPLACE-ME
+    WEB_APP_URL: https://app.REPLACE-ME
+    # TODO once the auth provider is decided: OIDC_ISSUER, OIDC_JWKS_URL, OIDC_AUDIENCE
+    # TODO: ACS_SENDER_ADDRESS, INTERNAL_GROUPS
+
+ingress:
+  name: onboarding
+  hosts:
+    web: app.REPLACE-ME
+    api: api.REPLACE-ME
+  tls:
+    enabled: true
+    secretName: onboarding-tls
+
+keyVault:
+  enabled: true
+  name: REPLACE-ME # e.g. kv-mckesson-onb-dev
+  tenantId: REPLACE-ME
+  workloadIdentityClientId: REPLACE-ME # identity with "Key Vault Secrets User" on the vault
+  secrets:
+    - { objectName: dev-database-url, envName: DATABASE_URL }
+    - { objectName: dev-anthropic-api-key, envName: ANTHROPIC_API_KEY }
+    - { objectName: dev-acs-connection-string, envName: ACS_CONNECTION_STRING }
+
+migration:
+  enabled: true

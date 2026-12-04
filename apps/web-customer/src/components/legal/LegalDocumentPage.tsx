@@ -7,8 +7,8 @@
 // keeps its title and says so. A document that is a form (Do Not Sell) comes
 // with an embedUrl instead, shown in a frame.
 
-import type { LegalDocumentSlug } from "@lasso/api-types";
-import { Alert, LegalEmbed, LegalSection, StatusMessage, TextButton } from "@lasso/ui";
+import type { LegalDocumentSlug } from "@onboard/api-types";
+import { Alert, LegalEmbed, LegalSection, StatusMessage, TextButton } from "@onboard/ui";
 import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useRef } from "react";
 import { LEGAL_PAGE, NEW_TAB } from "../../content/signinCopy";

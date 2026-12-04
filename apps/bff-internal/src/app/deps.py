@@ -3,20 +3,18 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from typing import Annotated
 
+from app.authz_wiring import LOOKUP_TIMEOUT_SECONDS, STAFF_ROW_STATE, StaffRow
 from app.db.engine import get_sessionmaker, is_db_enabled
-from auth_core.session_login import CurrentSession
-from fastapi import Depends, HTTPException
+from authz_core import Caller, get_caller
+from fastapi import Depends, HTTPException, Request
 from mckesson_db import INTERNAL_TENANT_UID
 from mckesson_db.access import load_staff_access
-from mckesson_db.constants import UserStatus, UserType
-from mckesson_db.models import User, UserTenant
 from onboard_logging import get_logger
-from sqlalchemy import func, select, text
-from sqlalchemy.exc import IntegrityError
+from session_login.wiring import route_of, run_lookup
 from sqlalchemy.ext.asyncio import AsyncSession
 
 log = get_logger(__name__)
@@ -39,6 +37,7 @@ class StaffContext:
 
     user_uid: uuid.UUID
     email: str
+    name: str
     groups: tuple[str, ...]
     permissions: tuple[str, ...]
 
@@ -46,77 +45,37 @@ class StaffContext:
         return permission in self.permissions
 
 
-async def _staff_user(session: AsyncSession, email: str) -> User:
-    """The internal user with this email, created on their first sign-in (no role yet).
-
-    Staff are matched by email: the database holds at most one internal user per address
-    (``user_internal_email_idx``). The advisory lock serialises two first requests for one
-    address so they cannot both try to create it.
-    """
-    await session.execute(
-        text("SELECT pg_advisory_xact_lock(hashtext(lower(:email)))"), {"email": email}
+async def current_staff(
+    request: Request, caller: Annotated[Caller, Depends(get_caller)], db: DbSession
+) -> StaffContext:
+    """Who is calling and what they may do: a read of their existing row and their roles, never a
+    write. The interceptor has already verified the person (an active, pre-provisioned internal
+    user); the portal's own tables (assigned by an admin) say what they may do. Okta groups are
+    not used. A staff member with no role gets empty ``groups`` and ``permissions``."""
+    row = getattr(request.state, STAFF_ROW_STATE, None)
+    if caller.user_uid is None or not isinstance(row, StaffRow) or row.user_uid != caller.user_uid:
+        # Never: the interceptor sets both. Fail closed rather than guess who this is.
+        log.error("staff_context_missing")
+        raise HTTPException(status_code=401, detail="Not authenticated")
+    user_uid = caller.user_uid
+    path, method = route_of(request)
+    # Like every permission read, bounded and fail-closed: a store failure is a 503, never a 500
+    # and never an allow.
+    access = await run_lookup(
+        lambda: load_staff_access(db, user_uid, INTERNAL_TENANT_UID),
+        timeout=LOOKUP_TIMEOUT_SECONDS,
+        error_event="staff_access_lookup_failed",
+        reason="staff_access_lookup_failed",
+        route=path,
+        method=method,
     )
-    user = await session.scalar(
-        select(User).where(
-            func.lower(User.email) == email.lower(), User.user_type == UserType.INTERNAL
-        )
-    )
-    if user is not None:
-        return user
-    user = User(
-        user_type=UserType.INTERNAL,
-        email=email,
-        display_name=email.split("@")[0],
-        tenant_links=[UserTenant(tenant_uid=INTERNAL_TENANT_UID)],  # staff: McKesson only
-    )
-    try:
-        async with session.begin_nested():
-            session.add(user)
-            await session.flush()  # the database generates the uid
-    except IntegrityError:
-        # Another request created this person first (the unique index caught it): use that row.
-        existing = await session.scalar(
-            select(User).where(
-                func.lower(User.email) == email.lower(), User.user_type == UserType.INTERNAL
-            )
-        )
-        if existing is None:
-            raise
-        return existing
-    log.info("staff_user_created", user_uid=str(user.uid))
-    return user
-
-
-async def current_staff(session: CurrentSession, db: DbSession) -> StaffContext:
-    """Who is calling and what they may do: the sign-in proves who they are; the portal's own
-    tables (assigned by an admin) say what they may do. Okta groups are not used."""
-    email = session.email.strip()
-    if not email:
-        raise HTTPException(status_code=403, detail="No email on the sign-in")
-    user = await _staff_user(db, email)
-    if user.status == UserStatus.DISABLED:
-        log.warning("staff_disabled_denied", user_uid=str(user.uid))
-        raise HTTPException(status_code=403, detail="Account disabled")
-    access = await load_staff_access(db, user.uid, INTERNAL_TENANT_UID)
-    await db.commit()  # keeps a first-sign-in user; ends the read transaction
     return StaffContext(
-        user_uid=user.uid,
-        email=email,
+        user_uid=caller.user_uid,
+        email=row.email,
+        name=row.display_name,
         groups=access.groups,
         permissions=access.permissions,
     )
 
 
 Staff = Annotated[StaffContext, Depends(current_staff)]
-
-
-def require_permission(code: str) -> Callable[..., Awaitable[StaffContext]]:
-    """A dependency that lets the request through only for staff holding ``code``."""
-
-    async def _check(staff: Staff) -> StaffContext:
-        if not staff.has(code):
-            log.warning("permission_denied", user_uid=str(staff.user_uid), permission=code)
-            raise HTTPException(status_code=403, detail="Not allowed")
-        return staff
-
-    return _check

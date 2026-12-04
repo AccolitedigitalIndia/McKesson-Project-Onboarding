@@ -1,5 +1,5 @@
-import { API_PATHS } from "@lasso/api-types";
-import { createSessionMonitor, type SessionMonitor, type SessionState } from "@lasso/auth";
+import { API_PATHS } from "@onboard/api-types";
+import { createSessionMonitor, type SessionMonitor, type SessionState } from "@onboard/auth";
 import { useEffect, useRef, useState } from "react";
 
 const INITIAL: SessionState = { phase: "active", secondsLeft: Number.POSITIVE_INFINITY };

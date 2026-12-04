@@ -42,13 +42,16 @@ importers:
 
   apps/web-customer:
     dependencies:
-      '@lasso/api-types':
+      '@onboard/api-types':
         specifier: workspace:*
         version: link:../../packages/js/api-types
-      '@lasso/auth':
+      '@onboard/auth':
         specifier: workspace:*
         version: link:../../packages/js/auth
-      '@lasso/ui':
+      '@okta/okta-auth-js':
+        specifier: ^8.0.1
+        version: 8.0.1
+      '@onboard/ui':
         specifier: workspace:*
         version: link:../../packages/js/ui
       '@tanstack/react-form':
@@ -100,13 +103,13 @@ importers:
 
   apps/web-internal:
     dependencies:
-      '@lasso/api-types':
+      '@onboard/api-types':
         specifier: workspace:*
         version: link:../../packages/js/api-types
-      '@lasso/auth':
+      '@onboard/auth':
         specifier: workspace:*
         version: link:../../packages/js/auth
-      '@lasso/ui':
+      '@onboard/ui':
         specifier: workspace:*
         version: link:../../packages/js/ui
       '@tanstack/react-query':
@@ -193,7 +196,7 @@ importers:
 
   packages/js/ui:
     dependencies:
-      '@lasso/design-tokens':
+      '@onboard/design-tokens':
         specifier: workspace:*
         version: link:../design-tokens
     devDependencies:
@@ -230,12 +233,6 @@ importers:
       vitest:
         specifier: ^3.0.0
         version: 3.2.4(@types/node@20.19.39)(jiti@2.6.1)(jsdom@26.1.0)(lightningcss@1.32.0)(tsx@4.21.0)
-
-  packages/js/workflows:
-    devDependencies:
-      typescript:
-        specifier: ^5.7.0
-        version: 5.9.3
 
   scripts/codegen:
     devDependencies:

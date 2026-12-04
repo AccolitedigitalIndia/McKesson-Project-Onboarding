@@ -41,7 +41,7 @@ export {
   type RadioCardGroupProps,
   type RadioCardProps,
 } from "./RadioCard";
-export { Heading, Intro } from "./Typography";
+export { Heading, Intro, StepLabel } from "./Typography";
 export { ProgressRing, WorkspaceLoading } from "./ProgressRing";
 export {
   LegalEmbed,

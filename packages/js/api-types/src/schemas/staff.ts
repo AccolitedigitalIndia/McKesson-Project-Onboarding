@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-// Staff app access (bff-internal GET /api/access; apps/bff-internal/src/app/staff_access.py).
+// Staff app access (bff-internal GET /api/access; apps/bff-internal/src/app/main.py).
 // Kept in TypeScript only: bff-internal answers with a plain dict today.
 
 export const StaffAccessStatusEnum = z.enum(["granted", "no_app_access", "role_pending"]);
@@ -15,7 +15,7 @@ export const StaffAccessSchema = z.object({
 });
 export type StaffAccess = z.infer<typeof StaffAccessSchema>;
 
-// Role names from STAFF_ROLE_GROUPS that the web app checks for.
+// Role labels the web app checks for (bff-internal adds "admin" for staff who may manage roles).
 export const STAFF_ROLES = {
   admin: "admin",
   specialist: "specialist",

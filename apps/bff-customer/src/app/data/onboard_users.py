@@ -17,6 +17,7 @@ and swallowed. The statements are plain SQL against the shared `onboard` schema 
 from __future__ import annotations
 
 import os
+import time
 
 from app.data.customer_repo import CustomerLink
 from app.db.engine import get_sessionmaker, is_db_enabled
@@ -44,8 +45,7 @@ _ACTIVATE = text(
 )
 
 # `okta_user_id` is only filled in when still empty (the invitation-service normally set it), and
-# only when a real identity provider signed the person in (NULL otherwise: mock auth ids are not
-# Okta ids).
+# only when a real identity provider signed the person in (NULL otherwise: no Okta id to record).
 _ADDON = text(
     """
     UPDATE onboard.user_addon_info
@@ -56,16 +56,32 @@ _ADDON = text(
 )
 
 
-# The invitation is complete in Okta (the person set their password): flip the invited user that
-# holds this Okta id (stored by the invitation-service on user_addon_info). last_login_at is left
-# alone because nobody has signed in to the portal yet.
-_ACTIVATE_BY_OKTA_ID = text(
+# Sign-up completed (the activation attempt ended with Okta's interaction code, so the password or
+# passkey and the email code are done): flip the invited user. Matched on the Okta id the
+# invitation-service stored on user_addon_info, which the verified ID token proves. last_login_at is
+# left alone: the session backend stamps it when it issues the session.
+_ACTIVATE_ON_SIGNUP_BY_OKTA_ID = text(
     """
     UPDATE onboard."user" u
        SET status = 'active'
       FROM onboard.user_addon_info a
      WHERE a.user_uid = u.uid AND a.okta_user_id = :okta_user_id
        AND u.user_type = 'external' AND u.status = 'invited'
+    RETURNING u.uid
+    """
+)
+
+# Only when no Okta id was recorded for the person (an invitation made before the id was stored):
+# the email comes from the verified ID token. A row that has a different Okta id is never matched.
+_ACTIVATE_ON_SIGNUP_BY_EMAIL = text(
+    """
+    UPDATE onboard."user" u
+       SET status = 'active'
+     WHERE u.user_type = 'external' AND u.status = 'invited' AND lower(u.email) = lower(:email)
+       AND NOT EXISTS (
+           SELECT 1 FROM onboard.user_addon_info a
+            WHERE a.user_uid = u.uid AND a.okta_user_id IS NOT NULL
+       )
     RETURNING u.uid
     """
 )
@@ -97,7 +113,7 @@ async def activate_invited_user(*, email: str, idp_user_id: str) -> bool:
     """Flip the invited user with this email to `active`. True if a row was activated."""
     if not is_db_enabled() or not email:
         return False
-    # Mock auth / no OIDC issuer: still activate, but do not record the id (it is not an Okta id).
+    # No OIDC issuer: still activate, but do not record the id (it is not an Okta id).
     okta_user_id = idp_user_id if has_identity(idp_user_id) else None
     try:
         async with get_sessionmaker()() as session, session.begin():
@@ -114,24 +130,84 @@ async def activate_invited_user(*, email: str, idp_user_id: str) -> bool:
     return True
 
 
-async def activate_by_okta_user_id(okta_user_id: str) -> bool:
-    """Flip the invited user whose Okta id is `okta_user_id` to `active`. True if one was flipped.
+async def activate_on_signup(*, okta_user_id: str, email: str) -> bool:
+    """Sign-up completed: flip the invited user to `active` and record the Okta details.
 
-    Unlike the sign-in path this is not best effort: a database error propagates so the caller
-    answers 5xx and Okta redelivers the event. Anyone not `invited` (already active, disabled) or
-    with no matching Okta id is left untouched, so a repeated or unrelated event is harmless.
+    Called only from the activation branch of `/auth/signin/okta/complete`, after the ID token is
+    verified, so `okta_user_id` and `email` are Okta's own claims. Matches the Okta id the
+    invitation-service stored; the email only when no id was recorded. True if a row was flipped.
+    Anyone not `invited` (already active, disabled) or unknown is left untouched, so a repeat is
+    harmless (False). With no database it does nothing (False).
+
+    Not best effort: a database error propagates, so the caller shows the failed screen with a
+    reference instead of a session the backend would refuse.
     """
     if not is_db_enabled() or not okta_user_id:
         return False
+    started = time.perf_counter()
     async with get_sessionmaker()() as session, session.begin():
-        result = await session.execute(_ACTIVATE_BY_OKTA_ID, {"okta_user_id": okta_user_id})
-        row = result.first()
+        row = (
+            await session.execute(_ACTIVATE_ON_SIGNUP_BY_OKTA_ID, {"okta_user_id": okta_user_id})
+        ).first()
+        matched_by = "okta_user_id"
+        if row is None and email:
+            row = (await session.execute(_ACTIVATE_ON_SIGNUP_BY_EMAIL, {"email": email})).first()
+            matched_by = "email"
         if row is None:
+            logger.info(
+                "onboard_user_activation_skipped",
+                reason="no_invited_user",
+                duration_ms=round((time.perf_counter() - started) * 1000),
+            )
             return False
         uid = row[0]
         await session.execute(_ADDON, {"uid": uid, "okta_user_id": okta_user_id})
-    logger.info("onboard_user_activated", user_uid=str(uid), source="okta_event")
+    logger.info(
+        "onboard_user_activated",
+        user_uid=str(uid),
+        source="signup_completed",
+        matched_by=matched_by,
+        duration_ms=round((time.perf_counter() - started) * 1000),
+    )
     return True
+
+
+# ── Can this email sign in? Only an active external user can. ──────────────────────────────────
+
+_ACTIVE_BY_EMAIL = text(
+    """
+    SELECT 1 FROM onboard."user"
+     WHERE user_type = 'external' AND status = 'active' AND lower(email) = lower(:email)
+     LIMIT 1
+    """
+)
+
+
+async def has_active_account(email: str) -> bool | None:
+    """True if an active external user has this email, False if none does.
+
+    None when it cannot tell (no database, or a database error): the caller lets the sign-in go on,
+    and the session backend still refuses anyone who is not active.
+    """
+    if not is_db_enabled() or not email:
+        return None
+    started = time.perf_counter()
+    try:
+        async with get_sessionmaker()() as session:
+            found = (await session.execute(_ACTIVE_BY_EMAIL, {"email": email})).first() is not None
+    except Exception as e:  # best effort; see module docstring
+        logger.warning(
+            "onboard_user_lookup_failed",
+            error=type(e).__name__,
+            duration_ms=round((time.perf_counter() - started) * 1000),
+        )
+        return None
+    logger.info(
+        "onboard_user_looked_up",
+        outcome="active" if found else "not_found",
+        duration_ms=round((time.perf_counter() - started) * 1000),
+    )
+    return found
 
 
 # ── Which customer is this person? Answered from `onboard.user` and its tenant. ─────────────────

@@ -1,17 +1,19 @@
 """Okta event hook receiver: /webhooks/okta/events.
 
-Okta calls this route (server to server, no user session) when a subscribed event happens, for
-example `user.account.update_password`. Two requests matter:
+Okta calls this route (server to server, no user session) when a subscribed event happens. Two
+requests matter:
 
 * `GET`  - the one-time verification when the hook is registered. Okta sends the header
   `x-okta-verification-challenge`; we must answer `{"verification": "<that value>"}`.
 * `POST` - the events: `{"data": {"events": [{"eventType", "uuid", "outcome", "target", ...}]}}`.
 
-Every event is logged (ids and outcome, nothing personal) and acknowledged with 200. Each event is
-handed to the processor registered for its type (`app.okta_events`); a type with no processor is
-logged and ignored. To support a new event, add a processor there; this route does not change.
-Today one processor changes data: a successful `user.account.update_password` means the person
-finished the invitation in Okta, so the `invited` user holding that Okta id becomes `active`.
+Every event is logged (ids and outcome, nothing personal) and acknowledged with 200. An invited
+person becomes `active` when their sign-up completes in this app (`activate_on_signup`, called from
+`/auth/signin/okta/complete`), not from an Okta event.
+
+One event is acted on: a bounced email (`system.email.delivery`, FAILURE, reason `bounce`) goes to
+`app.email_bounces.handle_email_bounce`, which records it through the user-service in a background
+task, after Okta has its answer. Subscribe the hook to Okta's "Email delivery" event for it.
 
 Auth: Okta sends the secret you typed in the hook's "Authentication secret" field as the
 `Authorization` header (or, if you used a custom header field, as `X-Okta-Hook-Secret`). It must
@@ -23,10 +25,12 @@ from __future__ import annotations
 
 import hmac
 import os
+from typing import Any
 
+from app.email_bounces import EMAIL_DELIVERY_EVENT, email_bounce_from_event, handle_email_bounce
 from app.logging import get_logger
-from app.okta_events import EventResult, OktaEvent, dispatch
-from fastapi import APIRouter, Header, HTTPException, Request, status
+from authz_core import public
+from fastapi import APIRouter, BackgroundTasks, Header, HTTPException, Request, status
 
 log = get_logger(__name__)
 
@@ -47,6 +51,7 @@ def _check_secret(authorization: str | None, x_okta_hook_secret: str | None) -> 
 
 
 @router.get("/events")
+@public
 async def verify_event_hook(
     authorization: str | None = Header(default=None),
     x_okta_hook_secret: str | None = Header(default=None),
@@ -60,17 +65,26 @@ async def verify_event_hook(
     return {"verification": x_okta_verification_challenge}
 
 
+def _target_user_id(event: dict[str, Any]) -> str | None:
+    """The Okta id of the user the event is about (the `User` target), if there is one."""
+    targets = event.get("target")
+    if isinstance(targets, list):
+        for target in targets:
+            if isinstance(target, dict) and target.get("type") == "User":
+                value = target.get("id")
+                return value if isinstance(value, str) else None
+    return None
+
+
 @router.post("/events")
+@public
 async def receive_events(
     request: Request,
+    background_tasks: BackgroundTasks,
     authorization: str | None = Header(default=None),
     x_okta_hook_secret: str | None = Header(default=None),
 ) -> dict[str, int]:
-    """Acknowledge a batch of Okta events, handing each to the processor for its type.
-
-    Logs ids and outcomes only (no emails or names). `activated` counts the events whose
-    processor changed data.
-    """
+    """Acknowledge a batch of Okta events. Logs ids and outcomes only (no emails or names)."""
     _check_secret(authorization, x_okta_hook_secret)
     try:
         body = await request.json()
@@ -85,19 +99,29 @@ async def receive_events(
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Body has no data.events list")
 
     received = 0
-    activated = 0
     for event in events:
         if not isinstance(event, dict):
             continue
-        parsed = OktaEvent.from_raw(event)
+        outcome = event.get("outcome")
+        result = outcome.get("result") if isinstance(outcome, dict) else None
+        okta_user_id = _target_user_id(event)
         log.info(
             "okta_event_received",
-            event_type=parsed.event_type,
-            event_id=parsed.event_id,
-            result=parsed.result,
-            okta_user_id=parsed.okta_user_id,
+            event_type=event.get("eventType"),
+            event_id=event.get("uuid"),
+            result=result,
+            okta_user_id=okta_user_id,
         )
+        # TODO: drive every Okta event through the workflow engine instead of acting on it here.
+        # Handling events in the BFF bypasses the engine, so retries, ordering and state
+        # transitions are not owned by the workflow and can drift from it. Once the engine
+        # (the custom workflow engine, not Temporal) is ready, this route should only
+        # verify, log and hand each event to it.
+        if event.get("eventType") == EMAIL_DELIVERY_EVENT:
+            bounce = email_bounce_from_event(event)
+            if bounce is not None:
+                # After the response: Okta gives up after about 3 seconds, however many bounces
+                # the batch holds.
+                background_tasks.add_task(handle_email_bounce, bounce)
         received += 1
-        if await dispatch(parsed) is EventResult.APPLIED:
-            activated += 1
-    return {"received": received, "activated": activated}
+    return {"received": received}

@@ -16,7 +16,7 @@ Demo timing — 25s end-to-end:
     account_provisioning    t=18..25s
     activated               t=25s+
 
-Failure modes (set by /onboarding/submit only when DEMO_MODE is active)
+Failure modes (set when a reviewer places a hold)
 override the natural completion of one stage and block everything
 downstream:
 

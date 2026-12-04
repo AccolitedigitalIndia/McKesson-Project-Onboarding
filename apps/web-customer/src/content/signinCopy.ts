@@ -82,6 +82,9 @@ export const LOCKED_SCREEN = {
   body: "There were too many unsuccessful sign-in attempts. For your security, we've paused sign-in for this account.",
   resetPassword: "Reset your password",
   contactSupport: "Contact support",
+  // Only shown when the lockout policy auto-unlocks (VITE_LOCKOUT_AUTO_UNLOCK_MINUTES).
+  autoUnlock: (minutes: number) =>
+    `The lock lifts by itself after ${minutes} ${minutes === 1 ? "minute" : "minutes"}. You can also reset your password to sign in now.`,
 } as const;
 
 export const STAFF_REDIRECT_SCREEN = {
@@ -228,25 +231,48 @@ export const FORGOT_EMAIL_SCREEN = {
 } as const;
 
 export const PASSKEY_SCREEN = {
-  // 3.3
+  // 3.3: choose the first factor (accounts with a passkey). Changed from the wireframes: a
+  // passkey no longer replaces the emailed code, so both choices lead to it.
   title: "Welcome back",
-  signingInAs: (masked: string) => `Signing in as ${masked}. Use your passkey to continue.`,
-  usePasskey: "Use passkey",
-  waiting: "Waiting for your device…",
+  signingInAs: (masked: string) => `Signing in as ${masked}. Choose how you want to log in.`,
+  usePasskey: "Log in with a passkey",
   hint: "Your browser will ask for your face, fingerprint, or device PIN.",
-  otherMethods: "Use a different method",
-  usePassword: "Use my password instead",
-  usePasswordHint: "Sign in with your password",
-  failed: "We couldn't sign you in with that passkey. Try again or use your password.",
+  usePassword: "Log in with your password",
+  nextCode: "Next, we'll email you a 6-digit code to confirm it's you.",
+  waiting: "Waiting for your device…",
+  failed: "We couldn't verify that passkey. Try again or log in with your password.",
   cancelled: "The passkey request was cancelled or timed out. Try again when you're ready.",
-  unsupported: "This browser can't use passkeys. Use your password instead.",
+  unsupported: "This browser can't use passkeys. Log in with your password instead.",
   notYou: "Not you?",
   differentEmail: "Use a different email",
+  // 3.11: lost or unavailable passkey. Leads to the password, then a new passkey (3.12).
+  cantUsePasskey: "Can't use your passkey?",
 } as const;
 
 export const PASSWORD_EXTRA = {
   // 3.1 secondary action (shown only for accounts with a passkey)
   usePasskey: "Use a passkey",
+  // 3.11: on the password after "Can't use your passkey?"
+  lostPasskeyNote: "After the emailed code, you can set up a new passkey on this device.",
+} as const;
+
+export const REPLACE_PASSKEY_SCREEN = {
+  // 3.12: after the password and the code, when the passkey was lost or unavailable (3.11).
+  // No wireframe copy yet: wording to be reviewed.
+  title: "Set up a new passkey",
+  body: "You're verified. Set up a passkey on this device to log in faster next time. It replaces the passkey you couldn't use, so that one will stop working.",
+  setUp: "Set up a passkey",
+  waiting: "Waiting for your device…",
+  cancel: "Cancel",
+  tryAgain: "Try again",
+  notNow: "Not now",
+  notNowHint:
+    'Your current passkey stays on your account. To set up a new one later, choose "Can\'t use your passkey?" when you log in.',
+  cancelled: "The passkey request was cancelled or timed out. Try again, or choose Not now.",
+  failed: "We couldn't set up a passkey on this device. Try again, or choose Not now.",
+  unsupported:
+    "This device or browser can't create a passkey. You can set one up next time on a device that can.",
+  continue: "Continue",
 } as const;
 
 export const NOT_ACTIVATED_SCREEN = {
@@ -262,45 +288,31 @@ export const NOT_ACTIVATED_SCREEN = {
 export const INVITATION_SENT =
   "If we found an invitation for that email, we've sent a new one. Check your inbox.";
 
-// LOCAL DEV ONLY: shown when the mock gateway returns the emailed link.
-export const DEV_LINK = {
-  label: "Local development only: no email was sent. Open the link the email would contain:",
-  open: "Open link",
-} as const;
-
 // --- Invitation and activation (2.x) -------------------------------------------
 
-export const CHOOSE_METHOD_SCREEN = {
-  // 2.6 / 2.10
-  title: "Choose how you'll sign in",
-  // Changed from the wireframes: the email is confirmed after this choice now.
-  body: (customer: string) =>
-    `Choose how you'll sign in to your ${customer || "McKesson OnBoard"} account. Then we'll email you a code to confirm it's you.`,
-  legend: "Sign-in method",
-  passkey: "Passkey",
-  recommended: "Recommended",
-  passkeyBody: "Use your face, fingerprint, or device PIN. Nothing to remember or type.",
-  passkeyBodyShort: "Use your face, fingerprint, or device PIN.",
-  notAvailable: "Not available here",
-  unavailable:
-    "This device or browser can't create a passkey. Choose a password instead, or finish setup later on a phone or laptop that supports passkeys.",
-  password: "Password",
-  passwordBody: "Create a password. You’ll confirm it with a code we email you.",
-  continue: "Continue",
-  continueWithPassword: "Continue with password",
-  helpPrefix: "Need help?",
-  contactSpecialist: "Contact your McKesson onboarding specialist",
+// Activation is three steps after the invitation's Log In screen: create a password, set up a
+// passkey, then the emailed code. Changed from the wireframes, which had a method choice (2.6).
+export const ACTIVATION_STEPS = {
+  label: (step: number) => `Step ${step} of 3`,
 } as const;
 
 export const CREATE_PASSKEY_SCREEN = {
-  // 2.7
-  title: "Create your passkey",
-  body: "Your browser will ask for your face, fingerprint, or device PIN. This takes a few seconds.",
+  // 2.7, step 2 of 3 (and 2.10, the passkey can't be created here)
+  title: "Set up a passkey",
+  body: "Next time, log in with your face, fingerprint, or device PIN instead of typing your password. Your browser will ask you to confirm.",
   waiting: "Waiting for your device…",
+  cancel: "Cancel",
   tryAgain: "Try again",
-  differentMethod: "Choose a different method",
-  cancelled:
-    "The passkey request was cancelled or timed out. Try again, or choose a different method.",
+  cancelled: "The passkey request was cancelled or timed out. Try again when you're ready.",
+  // Browsers report "this device has no passkey option" the same way as a cancel, so the skip
+  // is offered after a cancel too, worded for that case.
+  cancelledSkipHint:
+    "If this device can't create a passkey, you can continue with just your password.",
+  failed:
+    "We couldn't create a passkey on this device. Try again, or continue with just your password.",
+  unsupported:
+    "This device or browser can't create a passkey. You can continue with just your password.",
+  skip: "Continue without a passkey",
 } as const;
 
 export const PASSWORD_RULE_LABELS = {
@@ -311,10 +323,10 @@ export const PASSWORD_RULE_LABELS = {
 } as const;
 
 export const CREATE_PASSWORD_SCREEN = {
-  // 2.8
+  // 2.8, step 1 of 3
   title: "Create your password",
   body: (customer: string) =>
-    `Choose a password for your ${customer || "McKesson OnBoard"} account.`,
+    `Choose a password for your ${customer || "McKesson OnBoard"} account. Next, you'll set up a passkey.`,
   // Figma 1:1066
   passwordLabel: "Create Password",
   confirmLabel: "Confirm Password",
@@ -328,21 +340,18 @@ export const CREATE_PASSWORD_SCREEN = {
 } as const;
 
 export const ENROLL_MFA_SCREEN = {
-  // 2.9, the one emailed code. After a password it also sets up the second step:
-  title: "Set up a second step",
+  // 2.9, step 3 of 3: the one emailed code. It proves the email and sets up the code sent at
+  // every login.
+  title: "Verify your email",
   sentTo: (masked: string) =>
-    `We emailed a 6-digit code to ${masked}. Enter it below to finish setting up your second step. We’ll email a new code each time you sign in.`,
-  // After a passkey it only proves the email (not in the wireframes, added):
-  passkeyTitle: "Verify it's you",
-  passkeySentTo: (masked: string) =>
-    `We sent you a 6-digit code to ${masked}. Enter it below to finish setting up your account.`,
+    `We emailed a 6-digit code to ${masked}. Enter it below to finish setting up your account. We'll email you a new code each time you log in.`,
   submit: "Verify and finish",
 } as const;
 
 export const ACCOUNT_READY_SCREEN = {
   // 2.11
   title: "You're all set",
-  body: "Your McKesson OnBoard account is ready. Sign in any time with the method you just set up.",
+  body: "Your McKesson OnBoard account is ready. Next time, log in with what you just set up and a code we email you.",
   continue: "Continue to onboarding",
 } as const;
 

@@ -12,7 +12,7 @@
  *
  * Import after Tailwind, before any app stylesheet:
  *   @import "tailwindcss";
- *   @import "@lasso/design-tokens/tokens.css";
+ *   @import "@onboard/design-tokens/tokens.css";
  *
  * Layers
  *   1. Primitives  (@theme static)  --color-mck-<family>-<step>. The full Figma palette.
@@ -345,7 +345,7 @@
 
   /*
    * Form components and alerts (design system file, pages Input Form Field,
-   * Radio Button and Alerts), used by @lasso/ui's TextField, CodeInput,
+   * Radio Button and Alerts), used by @onboard/ui's TextField, CodeInput,
    * RadioCard and Alert.
    */
 

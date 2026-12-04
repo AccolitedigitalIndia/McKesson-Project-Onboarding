@@ -1,6 +1,7 @@
-import type { SigninStepResponse } from "@lasso/api-types";
+import type { SigninStepResponse } from "@onboard/api-types";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
+import { SKIP_ACCESS_DENIED } from "../../lib/accessDenied";
 import { bffAuthProvider } from "../../lib/auth/bff";
 import {
   fetchSigninState,
@@ -9,7 +10,7 @@ import {
   postIdentify,
   postPassword,
   postResendCode,
-} from "../../services/signinApi";
+} from "../../services/signinTransport";
 
 export const SIGNIN_STATE_KEY = ["signin", "state"] as const;
 
@@ -26,6 +27,8 @@ export function useSigninState() {
   return useQuery({
     queryKey: SIGNIN_STATE_KEY,
     queryFn: fetchSigninState,
+    // Read before anyone is signed in: a refusal is the sign-in screen's to handle, not /access-denied.
+    meta: SKIP_ACCESS_DENIED,
     staleTime: 0,
     retry: 1,
     // Switching to the mail app for the code must not refetch and risk a bounce.
@@ -86,17 +89,19 @@ export function useGoToStep() {
         await routerNavigate({ replace, to: "/login/redirecting" });
         return true;
       case "passkey":
-        await routerNavigate({ replace, to: "/login/passkey" });
+        // The first-factor choice: password or passkey (accounts with a passkey).
+        await routerNavigate({ replace, to: "/login/method" });
         return true;
       case "not_activated":
         await routerNavigate({ replace, to: "/login/not-activated" });
         return true;
+      case "replace_passkey":
+        // 3.12: verified after a lost passkey; a new passkey or "Not now", then signed in.
+        await routerNavigate({ replace, to: "/login/new-passkey" });
+        return true;
       // Invitation and activation
       case "activation_signin":
         await routerNavigate({ replace, to: "/activate/login" });
-        return true;
-      case "choose_method":
-        await routerNavigate({ replace, to: "/activate/method" });
         return true;
       case "create_passkey":
         await routerNavigate({ replace, to: "/activate/passkey" });
@@ -114,7 +119,9 @@ export function useGoToStep() {
         await routerNavigate({ replace, to: "/activate/existing" });
         return true;
       case "verification_locked":
-        await routerNavigate({ replace, to: "/activate/locked" });
+        // Too many wrong codes disable the link: the same page as an expired one, where
+        // a new invitation can be requested.
+        await routerNavigate({ replace, to: "/activate/expired" });
         return true;
       case "account_ready":
         // Activation ends signed in: let the auth provider see the cookie.
@@ -157,27 +164,28 @@ export function useGoToStep() {
 }
 
 export function useIdentify() {
-  return useMutation({ mutationFn: postIdentify, gcTime: 0 });
+  return useMutation({ mutationFn: postIdentify, gcTime: 0, meta: SKIP_ACCESS_DENIED });
 }
 
 // Password and code mutations: gcTime 0 plus reset() by the screens after each
 // submit, so the secret does not linger in the mutation cache (or devtools).
 export function useSubmitPassword() {
-  return useMutation({ mutationFn: postPassword, gcTime: 0 });
+  return useMutation({ mutationFn: postPassword, gcTime: 0, meta: SKIP_ACCESS_DENIED });
 }
 
 export function useSubmitCode() {
-  return useMutation({ mutationFn: postCode, gcTime: 0 });
+  return useMutation({ mutationFn: postCode, gcTime: 0, meta: SKIP_ACCESS_DENIED });
 }
 
 export function useResendCode() {
-  return useMutation({ mutationFn: postResendCode });
+  return useMutation({ mutationFn: postResendCode, meta: SKIP_ACCESS_DENIED });
 }
 
 export function useCancelSignin() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: postCancelSignin,
+    meta: SKIP_ACCESS_DENIED,
     onSettled: () => queryClient.removeQueries({ queryKey: SIGNIN_STATE_KEY }),
   });
 }

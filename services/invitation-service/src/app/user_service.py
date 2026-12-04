@@ -6,6 +6,7 @@ existing one, by calling the user-service's HTTP API:
 * `GET  /users?email=&user_type=external` — is this address already a user, and in what status?
 * `POST /users` (status `invited`) — create the external user. The user-service enforces the rules
   (the tenant must be a customer tenant; one external user per email) and answers 422 / 409.
+* `DELETE /users/{uid}/invitation-bounce` — forget a bounced invitation email (a new one was sent).
 * `GET  /ready` — is the user-service (and its database) up? Used by this service's `/health`.
 
 Only status codes and the user-service's `code` field are carried in errors; response bodies hold
@@ -30,6 +31,8 @@ class AddonRecord(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     is_primary: bool = False
+    # Set when Okta reported the last invitation email as bounced (MPL-348); cleared on a new send.
+    invitation_bounced_at: datetime | None = None
 
 
 class UserRecord(BaseModel):
@@ -47,6 +50,10 @@ class UserRecord(BaseModel):
     @property
     def is_primary(self) -> bool:
         return self.addon_info.is_primary if self.addon_info else False
+
+    @property
+    def has_bounced_invitation(self) -> bool:
+        return self.addon_info is not None and self.addon_info.invitation_bounced_at is not None
 
 
 class UserServiceError(Exception):
@@ -79,7 +86,8 @@ class UserServiceClient:
         transport: httpx.AsyncBaseTransport | None = None,
         service_token: str | None = None,
     ) -> UserServiceClient:
-        # The user-service answers only callers holding the shared secret (X-Service-Token).
+        # The user-service answers only callers holding a service key (X-Service-Token); this
+        # service's own key opens only the routes it calls.
         headers = {"x-service-token": service_token} if service_token else {}
         return cls(
             httpx.AsyncClient(
@@ -195,6 +203,16 @@ class UserServiceClient:
             body["okta_created_at"] = okta_created_at.isoformat()
         response = await self._send("PATCH", f"/users/{user_uid}/okta", json=body)
         if response.status_code != 200:
+            raise UserServiceError(
+                f"User service returned HTTP {response.status_code}",
+                status_code=response.status_code,
+                code=self._code(response),
+            )
+
+    async def clear_invitation_bounce(self, user_uid: uuid.UUID) -> None:
+        """Forget the bounce recorded on the user: a new invitation email has gone out."""
+        response = await self._send("DELETE", f"/users/{user_uid}/invitation-bounce")
+        if response.status_code != 204:
             raise UserServiceError(
                 f"User service returned HTTP {response.status_code}",
                 status_code=response.status_code,

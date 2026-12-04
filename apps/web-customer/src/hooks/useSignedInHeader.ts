@@ -1,7 +1,7 @@
 // Author: Mehzabeen Malik
 
-import type { MeResponse } from "@lasso/api-types";
-import type { AppHeaderProps, AccountSummary } from "@lasso/ui";
+import type { MeResponse } from "@onboard/api-types";
+import type { AppHeaderProps, AccountSummary } from "@onboard/ui";
 import { useQueryClient } from "@tanstack/react-query";
 import { APP_SHELL } from "../content/signinCopy";
 import { authProvider } from "../lib/auth";

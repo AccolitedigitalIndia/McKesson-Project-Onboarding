@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { ACCEPTED_DOCUMENT_EXTENSIONS, type RequirementsConfigItem } from "@lasso/api-types";
+import { ACCEPTED_DOCUMENT_EXTENSIONS, type RequirementsConfigItem } from "@onboard/api-types";
 import { SectionCard } from "../common/SectionCard";
 import { FileUploadZone } from "../common/form/FileUploadZone";
 import { useDocumentUpload, type UploadPhase } from "../../hooks/onboarding/useDocumentUpload";

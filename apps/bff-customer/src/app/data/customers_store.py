@@ -30,8 +30,7 @@ each worker has its own copy of `_STORE` regardless, so concurrency
 doesn't introduce corruption — concurrent first-access threads in one
 worker may both seed (idempotent: same data twice). The PoC runs
 single-worker; H1 must lift this to a shared store before any
-horizontal-scaling step. Mirrors the same gate in
-`app/debug_controls.py`.
+horizontal-scaling step.
 """
 
 from __future__ import annotations

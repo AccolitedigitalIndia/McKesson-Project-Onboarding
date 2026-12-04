@@ -1,5 +1,5 @@
 # ruff: noqa: E501
-"""The workflow-engine schema (migration 0010): the ``config`` and ``runtime`` schemas.
+"""The workflow-engine schema (migration 0012): the ``config`` and ``runtime`` schemas.
 
 ``workflow_schema_checks.sql`` holds one check per rule the schema enforces: a statement that must
 succeed (``t.ok``) or must be rejected (``t.bad``), for example "an approved workflow version cannot
@@ -113,12 +113,12 @@ async def test_btree_gist_is_not_installed_into_the_workflow_schemas(engine: Asy
         )
 
 
-async def test_downgrading_0010_removes_both_schemas_and_upgrading_brings_them_back(
+async def test_downgrading_0012_removes_both_schemas_and_upgrading_brings_them_back(
     engine: AsyncEngine,
 ) -> None:
     await wipe_database()
     alembic("upgrade", "head")
-    alembic("downgrade", "0009")
+    alembic("downgrade", "0011")
     async with engine.connect() as c:
         assert (
             await scalar(
@@ -126,7 +126,7 @@ async def test_downgrading_0010_removes_both_schemas_and_upgrading_brings_them_b
             )
             == 0
         )
-        assert await scalar(c, "SELECT version_num FROM alembic_version") == "0009"
+        assert await scalar(c, "SELECT version_num FROM alembic_version") == "0011"
         assert await scalar(c, "SELECT count(*) FROM onboard.tenant") == 2  # the rest is untouched
     alembic("upgrade", "head")
     async with engine.connect() as c:
@@ -136,7 +136,7 @@ async def test_downgrading_0010_removes_both_schemas_and_upgrading_brings_them_b
             )
             == 2
         )
-        assert await scalar(c, "SELECT version_num FROM alembic_version") == "0010"
+        assert await scalar(c, "SELECT version_num FROM alembic_version") == "0012"
 
 
 @pytest.mark.parametrize(

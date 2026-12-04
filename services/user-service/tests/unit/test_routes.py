@@ -12,11 +12,12 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from app.config import Settings
 from app.deps import get_repository
+from app.errors import LastTenantError
 from app.main import create_app
-from app.repository import LastTenantError
+from app.repository import BounceOutcome, BounceResult, StatusResult
 from app.schemas import UserCreate
+from tests.helpers import RouteCallerClient, make_settings
 
 NOW = datetime(2026, 1, 1, tzinfo=UTC)
 
@@ -65,8 +66,10 @@ class FakeRepository:
 
     async def set_status(
         self, uid: uuid.UUID, status: str, actor: uuid.UUID | None
-    ) -> FakeUser | None:
-        return await self.update(uid, {"status": status}, actor)
+    ) -> StatusResult:
+        before = self.users.get(uid)
+        changed = before is not None and before.status != status
+        return StatusResult(await self.update(uid, {"status": status}, actor), changed)
 
     async def add_tenant(
         self, uid: uuid.UUID, tenant_uid: uuid.UUID, actor: uuid.UUID | None
@@ -75,6 +78,42 @@ class FakeRepository:
         if user is not None:
             self.last_actor = actor
             user.tenant_links.append(SimpleNamespace(tenant_uid=tenant_uid, created_at=NOW))
+        return user
+
+    async def mark_invitation_bounced(
+        self,
+        email: str,
+        okta_event_id: str,
+        occurred_at: datetime | None,
+        actor: uuid.UUID | None,
+    ) -> BounceResult:
+        self.last_actor = actor
+        for user in self.users.values():
+            if user.email.lower() == email.lower() and user.status == "invited":
+                user.addon_info = SimpleNamespace(
+                    okta_login=user.email,
+                    okta_user_id=None,
+                    okta_status=None,
+                    okta_created_at=None,
+                    okta_activated_at=None,
+                    sync_state="pending",
+                    last_synced_at=None,
+                    is_primary=False,
+                    invitation_bounced_at=occurred_at or NOW,
+                    invitation_bounce_event_id=okta_event_id,
+                )
+                return BounceResult(user, BounceOutcome.RECORDED)
+        return BounceResult(None, BounceOutcome.NOT_FOUND)
+
+    async def clear_invitation_bounce(
+        self, uid: uuid.UUID, actor: uuid.UUID | None
+    ) -> FakeUser | None:
+        self.last_actor = actor
+        user = self.users.get(uid)
+        if user is None or user.addon_info is None:
+            return None
+        user.addon_info.invitation_bounced_at = None
+        user.addon_info.invitation_bounce_event_id = None
         return user
 
     async def remove_tenant(self, uid: uuid.UUID, tenant_uid: uuid.UUID) -> bool:
@@ -97,9 +136,9 @@ def repo() -> FakeRepository:
 
 @pytest.fixture
 def client(repo: FakeRepository) -> Iterator[TestClient]:
-    app = create_app(Settings(database_url="postgresql://u:p@localhost:1/none"))
+    app = create_app(make_settings())
     app.dependency_overrides[get_repository] = lambda: repo
-    yield TestClient(app)
+    yield RouteCallerClient(app)
 
 
 BODY = {"user_type": "internal", "email": "a@mckesson.com", "display_name": "A"}
@@ -230,3 +269,77 @@ def test_remove_tenant_unknown_user_or_membership_is_404(client: TestClient) -> 
     assert client.delete(f"/users/{uuid.uuid4()}/tenants/{uuid.uuid4()}").status_code == 404
     user = client.post("/users", json=BODY).json()
     assert client.delete(f"/users/{user['uid']}/tenants/{uuid.uuid4()}").status_code == 404
+
+
+BOUNCE = {"email": "Invitee@Acme.com", "okta_event_id": "evt-1"}
+
+
+def _invited(repo: FakeRepository, email: str = "invitee@acme.com") -> FakeUser:
+    user = FakeUser(uuid.uuid4(), "external", email, "Invitee", status="invited")
+    repo.users[user.uid] = user
+    return user
+
+
+def test_invitation_bounce_is_recorded_on_the_invited_user(
+    client: TestClient, repo: FakeRepository
+) -> None:
+    user = _invited(repo)
+    response = client.post(
+        "/users/invitation-bounces",
+        json={**BOUNCE, "occurred_at": "2026-11-30T14:26:04Z"},
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["uid"] == str(user.uid)
+    assert body["addon_info"]["invitation_bounce_event_id"] == "evt-1"
+    assert body["addon_info"]["invitation_bounced_at"].startswith("2026-11-30T14:26:04")
+
+
+def test_invitation_bounce_without_a_pending_invitation_is_404(client: TestClient) -> None:
+    response = client.post("/users/invitation-bounces", json=BOUNCE)
+    assert response.status_code == 404
+    assert response.json()["code"] == "no_invitation"
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"okta_event_id": "evt-1"},
+        {"email": "not-an-email", "okta_event_id": "evt-1"},
+        {"email": "a@acme.com"},
+        {"email": "a@acme.com", "okta_event_id": "  "},
+        {**BOUNCE, "extra": 1},
+        {**BOUNCE, "occurred_at": "2026-11-30T14:26:04"},  # no timezone
+        {**BOUNCE, "occurred_at": "yesterday"},
+    ],
+)
+def test_invitation_bounce_with_a_bad_body_is_422(client: TestClient, body: dict[str, Any]) -> None:
+    assert client.post("/users/invitation-bounces", json=body).status_code == 422
+
+
+def test_invitation_bounce_passes_the_actor(client: TestClient, repo: FakeRepository) -> None:
+    _invited(repo)
+    actor = uuid.uuid4()
+    client.post("/users/invitation-bounces", json=BOUNCE, headers={"X-Actor-Uid": str(actor)})
+    assert repo.last_actor == actor
+
+
+def test_clearing_a_recorded_bounce_is_204(client: TestClient, repo: FakeRepository) -> None:
+    user = _invited(repo)
+    client.post("/users/invitation-bounces", json=BOUNCE)
+    actor = uuid.uuid4()
+
+    response = client.delete(
+        f"/users/{user.uid}/invitation-bounce", headers={"X-Actor-Uid": str(actor)}
+    )
+
+    assert response.status_code == 204
+    assert user.addon_info.invitation_bounced_at is None
+    assert user.addon_info.invitation_bounce_event_id is None
+    assert repo.last_actor == actor
+
+
+def test_clearing_the_bounce_of_an_unknown_user_is_404(client: TestClient) -> None:
+    response = client.delete(f"/users/{uuid.uuid4()}/invitation-bounce")
+    assert response.status_code == 404
+    assert response.json()["code"] == "not_found"

@@ -11,7 +11,7 @@ import {
 } from "@tanstack/react-router";
 import { render, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import { AppPageShell } from "./AppPageShell";
+import { AppPageShell } from "../AppPageShell";
 
 function renderShell() {
   const rootRoute = createRootRoute({ component: () => <Outlet /> });

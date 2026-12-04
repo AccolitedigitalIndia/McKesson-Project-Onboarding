@@ -5,7 +5,7 @@ import { AppShell } from "../components/layout/AppShell";
 import { ROUTING_SCREEN } from "../content/signinCopy";
 import { SectionCard, SectionCardHeader } from "../components/common";
 import { useCustomers } from "../hooks/onboarding/useCustomers";
-import { WorkspaceLoading } from "@lasso/ui";
+import { WorkspaceLoading } from "@onboard/ui";
 
 export const Route = createRoute({
   getParentRoute: () => rootRoute,
@@ -13,7 +13,7 @@ export const Route = createRoute({
   async beforeLoad() {
     // Login returns here. Send each user to the customer their account is
     // linked to (GET /me). Staff without a link keep the experience picker;
-    // anyone else has no access. loadMe() is null only in mock-auth local dev
+    // anyone else has no access. loadMe() is null only on the local dev server
     // without a customer directory, which keeps the picker too.
     const me = await loadMe();
     if (!me) return;

@@ -35,7 +35,7 @@ Ending a session deletes its row. The reason goes to an `AuditSink` (ids and a s
 | internal  | the roles assigned in the portal (`user_group`, via `mckesson_db.access.load_staff_access`, internal tenant), read on every call | `user_tenant` (the internal tenant) |
 | external  | the matrix groups named `primary` / `secondary`, chosen by `user_addon_info.is_primary` | `user_tenant`: one or more active tenants |
 
-The matrix groups `primary` and `secondary` must exist (with their permissions) for external users to sign in; nothing in the migrations seeds them, so the data load that creates the matrix must. A sign-in of an external user whose role resolves to nothing is logged as `external_role_empty`.
+The matrix groups `primary` and `secondary` must exist (with their permissions) for external users to sign in; migration 0011 seeds them with the same permissions (`wizard.access`), because a customer's role does not change access. A sign-in of an external user whose role resolves to nothing is logged as `external_role_empty`.
 
 The tenants are read again for every token, so a membership change applies to the next one; a
 suspended tenant is not listed. A token may list at most `SERVICE_TOKEN_MAX_TENANTS` tenants: a user
@@ -134,59 +134,44 @@ The `Db*` classes work on one `AsyncSession` and never commit: the caller owns t
   endpoint with `SessionService.refresh_token(...)` before ending the session if that matters.
 - Authenticate any Okta event-hook call before it reaches `end_user_sessions`.
 
-## The route guard (service side)
+## Who is calling a service (service side)
 
-`session_core.guard` is the deny-by-default check a service runs before every route:
+`session_core.resolvers.ServiceTokenResolver` is the `authz_core.CallerResolver` of a service called with
+a service token. It turns a request into an `authz_core.Caller` and nothing else: the shared interceptor
+(`authz-core`) decides what the caller may do and reads the permissions, on every call, from the database.
 
 ```python
-guard = ServiceGuard(
+resolver = ServiceTokenResolver(
     ServiceTokenVerifier({"k1": public_pem}, "bff-internal", "user-service"),
-    db_lookup_provider(session_factory),  # a short read-only session per request
+    db_session_lookup(session_factory),  # a short read-only session per request
     SessionPolicy.from_env(),
-    lookup_timeout=3.0,  # seconds for the session + permission reads
+    lookup_timeout=3.0,  # seconds for the session + tenant reads
+    trusted_check=my_shared_secret_check,  # raises to refuse; a plain function, never async def
 )
-app = FastAPI(dependencies=[Depends(guard)], docs_url=None, redoc_url=None, openapi_url=None)
-
-
-@router.get("/cases")
-@requires("case.view")  # all listed codes are needed
-async def list_cases(caller: Annotated[Caller, Depends(get_caller)]): ...
-
-
-@app.get("/health")
-@public  # nothing is checked
-async def health(): ...
-
-
-assert_guarded(app)  # at start-up, after the last route is added
+app = FastAPI(
+    dependencies=[Depends(Interceptor(resolver, DbPermissionSource(session_factory)))],
+)
+# ... routes declare @public, @trusted_service, @authenticated, @requires or @requires_any ...
+assert_routes_declared(app)  # at start-up, after the last route is added
 ```
 
-A route with neither decorator is refused (403) and logged `route_undeclared`. For the rest: no or bad
-token or audience -> 401; the session is unknown, expired, idle, the user is not `active` or is not
-the token's user -> 401; an external user whose token lists no tenant, or a missing permission -> 403;
-the database failing or slower than `lookup_timeout` -> 503. Permissions are read on every call and
-never taken from the token, and the guard never writes.
-
-What the guard does **not** cover, and how to stay safe:
-
-- An app-level dependency only runs for the app's own `APIRoute`s. A mounted app, `StaticFiles`, a
-  plain Starlette route, a WebSocket route and FastAPI's `/docs`, `/redoc` and `/openapi.json` are
-  **open**. `assert_guarded(app)` refuses all of them at start-up (pass `docs_ok=True` to keep the docs
-  public on purpose), and refuses a missing guard, a guard replaced in `dependency_overrides` and a route
-  with no declaration (`allow_undeclared=True` to skip that one). Call it once, after the last route.
-- `Caller.tenant_uids` comes from the signed token, so it is as old as the token (60 s by default);
-  permissions are live. A handler that isolates tenants relies on the tenant list at token age.
-- The guard decides once, before the handler. A sign-out or a removed permission during a long handler
-  is not seen; re-check inside the handler for a high-risk write.
-- It does not enforce the role-refresh interval: only the BFF mints tokens, after `authenticate`.
-- Errors are FastAPI `HTTPException`s (`{"detail": ...}`), not the ADR-0005 envelope yet.
+For a user route: no or bad token or audience -> 401; the session is unknown, expired, idle, the user is
+not `active` or is not the token's user -> 401; an external user left with no tenant -> 403; the database
+failing or slower than `lookup_timeout` -> 503. The token's tenants are narrowed to the tenants the user
+holds now, never widened. For a `@trusted_service` route only `trusted_check` counts (a user's token never
+opens it, the service credential never opens a user route); without a check, or with an `async def`
+check, such a route is refused (403). The resolver only reads. Permissions never come from the token.
+`user-service` is wired this way (`services/user-service/src/app/guard.py`).
 
 ## Not in this package
 
 The Okta login and callback routes and cookie and CSRF handling (`auth-core`), the Okta event-hook handler, and
-matching an Okta identity to a user row (`bff-customer`: `app/session_backend/user_lookup.py`). The BFF side of
-the wiring is `SessionCoreBackend` in `apps/bff-customer/src/app/session_backend/` (`SESSION_BACKEND=db`); the guard
-is wired into `user-service` on two temporary `/demo` routes only, until every route there declares `@requires`.
+matching an Okta identity to a user row and the database sign-in backend both BFFs share (`SessionCoreBackend`,
+`only_user_type`, `SessionCookieResolver`, in `packages/python/session-login`). The shared `authz-core`
+interceptor is registered app-wide in all four services (`bff-customer`, `bff-internal`, `user-service` and
+`invitation-service`): every route declares `@public`, `@authenticated`, `@trusted_service` or `@requires`, and
+`assert_routes_declared` runs at start-up. The BFFs authenticate browsers, not services, so they use the
+resolvers of `packages/python/session-login`; `user-service` uses this package's `ServiceTokenResolver`.
 
 ## Tests
 
@@ -196,5 +181,5 @@ TEST_DATABASE_URL=postgresql://user:pass@localhost:5432/some_test_db poetry run 
 ```
 
 The database tests wipe `TEST_DATABASE_URL` (its name must contain `test`) and rebuild it with the
-migrations of `packages/python/db-migrations`. CI sets `REQUIRE_INTEGRATION=1`, so a missing URL fails
-the build instead of skipping them.
+migrations of `packages/python/db-migrations`. A CI job that provides a database should set `REQUIRE_INTEGRATION=1`, so a missing
+URL fails the build instead of skipping them (no such job exists yet).

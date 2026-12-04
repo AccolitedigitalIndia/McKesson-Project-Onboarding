@@ -1,0 +1,123 @@
+# Pull requests that touch infra/terraform: format, validate and lint every module and layer, then
+# (once a read-only plan identity exists) plan every QA layer and show the plans in the run summary.
+# Never applies anything: applies are run from a laptop. See infra/terraform/README.md, "CI".
+name: terraform-plan
+
+on:
+  pull_request:
+    paths:
+      - "infra/terraform/**"
+      - ".github/workflows/terraform-*.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: terraform-plan-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: infra/terraform
+
+jobs:
+  checks:
+    name: fmt, validate, test, tflint
+    runs-on: ubuntu-latest
+    env:
+      TF_PLUGIN_CACHE_DIR: ${{ github.workspace }}/.terraform-plugin-cache
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Read Terraform version
+        id: tf
+        run: echo "version=$(cat .terraform-version)" >> "$GITHUB_OUTPUT"
+
+      - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3
+        with:
+          terraform_version: ${{ steps.tf.outputs.version }}
+          terraform_wrapper: false
+
+      - name: terraform fmt
+        run: terraform fmt -check -recursive -diff
+
+      - name: terraform validate
+        run: |
+          mkdir -p "$TF_PLUGIN_CACHE_DIR"
+          for dir in modules/*/ layers/*/; do
+            ls "$dir"*.tf >/dev/null 2>&1 || continue   # README-only module stubs
+            echo "::group::validate $dir"
+            terraform -chdir="$dir" init -backend=false -input=false >/dev/null
+            terraform -chdir="$dir" validate -no-color
+            echo "::endgroup::"
+          done
+
+      - name: terraform test (offline module tests)
+        run: |
+          for dir in modules/*/; do
+            ls "$dir"tests/*.tftest.hcl >/dev/null 2>&1 || continue
+            echo "::group::test $dir"
+            terraform -chdir="$dir" test -no-color
+            echo "::endgroup::"
+          done
+
+      - uses: terraform-linters/setup-tflint@90f302c255ef959cbfb4bd10581afecdb7ece3e6 # v4
+        with:
+          tflint_version: v0.66.0 # pinned: bump on purpose, not by whatever is latest on the day
+
+      - name: tflint
+        env:
+          GITHUB_TOKEN: ${{ github.token }} # avoids GitHub rate limits when downloading the ruleset
+        run: |
+          tflint --init --config "$PWD/.tflint.hcl"
+          tflint --recursive --config "$PWD/.tflint.hcl" --format compact
+
+  plan:
+    name: plan ${{ matrix.env }} / ${{ matrix.layer }}
+    needs: checks
+    # Off until a read-only plan identity with GitHub OIDC trust exists. Then set the repository variable
+    # TF_AZURE_ENABLED=true. Dev is not deployed by Terraform yet, so only QA is planned.
+    if: vars.TF_AZURE_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # GitHub OIDC token for the read-only plan identity
+    strategy:
+      fail-fast: false
+      matrix:
+        env: [qa]
+        layer: [10-foundation, 20-data, 30-cluster]
+        include:
+          - env: qa
+            suffix: QA
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Read Terraform version
+        id: tf
+        run: echo "version=$(cat .terraform-version)" >> "$GITHUB_OUTPUT"
+
+      - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3
+        with:
+          terraform_version: ${{ steps.tf.outputs.version }}
+          terraform_wrapper: false
+
+      - name: terraform plan
+        env:
+          ARM_USE_OIDC: "true"
+          ARM_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+          ARM_CLIENT_ID: ${{ vars[format('TF_PLAN_CLIENT_ID_{0}', matrix.suffix)] }}
+          ARM_SUBSCRIPTION_ID: ${{ vars[format('AZURE_SUBSCRIPTION_ID_{0}', matrix.suffix)] }}
+          TF_PLAN_NO_LOCK: "true" # the plan identity is read-only and cannot take the state lock
+        run: bash scripts/run-layer.sh "${{ matrix.env }}" "${{ matrix.layer }}" plan
+
+      - name: Plan to run summary
+        if: always()
+        run: |
+          f="layers/${{ matrix.layer }}/plan.txt"
+          {
+            echo "### ${{ matrix.env }} / ${{ matrix.layer }}"
+            echo '```'
+            if [ -f "$f" ]; then head -c 60000 "$f"; else echo "(no plan: see the step log)"; fi
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

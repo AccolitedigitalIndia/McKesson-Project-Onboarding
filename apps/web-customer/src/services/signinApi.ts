@@ -7,11 +7,27 @@
  * the shared Zod schema.
  */
 
-import { API_PATHS, SigninStepResponseSchema, type SigninStepResponse } from "@lasso/api-types";
+import {
+  API_PATHS,
+  OktaCompleteRequestSchema,
+  OktaStartResponseSchema,
+  SigninStepResponseSchema,
+  type OktaCompleteRequest,
+  type OktaStartResponse,
+  type SigninStepResponse,
+} from "@onboard/api-types";
 import { ApiError } from "./onboardingApi";
 
 // Any sign-in / activation / recovery step: POST with a body (or GET without).
-export async function signinFetch(path: string, body?: unknown): Promise<SigninStepResponse> {
+export function signinFetch(path: string, body?: unknown): Promise<SigninStepResponse> {
+  return bffRequest(path, body, SigninStepResponseSchema);
+}
+
+async function bffRequest<T>(
+  path: string,
+  body: unknown,
+  schema: { parse: (data: unknown) => T },
+): Promise<T> {
   // No body: a read (GET /state). With a body: a step (POST, CSRF-checked by Origin).
   const response = await fetch(path, {
     method: body === undefined ? "GET" : "POST",
@@ -23,7 +39,7 @@ export async function signinFetch(path: string, body?: unknown): Promise<SigninS
     // 422 (bad input), 429 (rate limited), 403 (origin), 5xx: no server text reaches the UI.
     throw new ApiError(response.status);
   }
-  return SigninStepResponseSchema.parse(await response.json());
+  return schema.parse(await response.json());
 }
 
 export function fetchSigninState(): Promise<SigninStepResponse> {
@@ -54,6 +70,20 @@ export async function postCancelSignin(): Promise<void> {
   if (!response.ok && response.status !== 204) throw new ApiError(response.status);
 }
 
+// --- okta_js transport: the BFF only starts and completes the attempt ---------
+
+export const postOktaStart = (email: string): Promise<OktaStartResponse> =>
+  bffRequest(API_PATHS.signinOktaStart, { email }, OktaStartResponseSchema);
+
+// Activation (invitation link): no email is known yet, so the body is empty;
+// the activation token goes to auth-js only, never to the BFF.
+export const postOktaActivationStart = (): Promise<OktaStartResponse> =>
+  bffRequest(API_PATHS.signinOktaActivationStart, {}, OktaStartResponseSchema);
+
+// Interaction code + PKCE verifier only; the BFF redeems them, never the browser.
+export const postOktaComplete = (body: OktaCompleteRequest): Promise<SigninStepResponse> =>
+  signinFetch(API_PATHS.signinOktaComplete, OktaCompleteRequestSchema.parse(body));
+
 // --- Phase 3 -----------------------------------------------------------------
 
 export const postSwitchMethod = (method: "password" | "passkey") =>
@@ -62,17 +92,23 @@ export const postPasskeyOptions = () => signinFetch(API_PATHS.signinPasskeyOptio
 export const postPasskeySignin = (credential: Record<string, unknown>) =>
   signinFetch(API_PATHS.signinPasskey, { credential });
 export const postResendInvitation = () => signinFetch(API_PATHS.signinResendInvitation, {});
+// 3.11 "Can't use your passkey?", then 3.12: a new passkey that replaces the lost one, or "Not now".
+export const postPasskeyLost = () => signinFetch(API_PATHS.signinPasskeyLost, {});
+export const postPasskeyReplaceOptions = () =>
+  signinFetch(API_PATHS.signinPasskeyReplaceOptions, {});
+export const postPasskeyReplace = (credential: Record<string, unknown>) =>
+  signinFetch(API_PATHS.signinPasskeyReplace, { credential });
+export const postPasskeyReplaceSkip = () => signinFetch(API_PATHS.signinPasskeyReplaceSkip, {});
 
 export const postActivationStart = (token: string) =>
   signinFetch(API_PATHS.activationStart, { token });
 // The invitation's Log In screen: Continue goes on to the method choice (2.6).
 export const postActivationContinue = () => signinFetch(API_PATHS.activationContinue, {});
-export const postActivationMethod = (method: "passkey" | "password") =>
-  signinFetch(API_PATHS.activationMethod, { method });
-export const postActivationBack = (passkeyUnavailable = false) =>
-  signinFetch(API_PATHS.activationBack, { passkeyUnavailable });
+export const postActivationPasskeyOptions = () =>
+  signinFetch(API_PATHS.activationPasskeyOptions, {});
 export const postActivationPasskey = (credential: Record<string, unknown>) =>
   signinFetch(API_PATHS.activationPasskey, { credential });
+export const postActivationSkipPasskey = () => signinFetch(API_PATHS.activationPasskeySkip, {});
 export const postActivationPassword = (password: string) =>
   signinFetch(API_PATHS.activationPassword, { password });
 export const postActivationMfa = (code: string) => signinFetch(API_PATHS.activationMfa, { code });

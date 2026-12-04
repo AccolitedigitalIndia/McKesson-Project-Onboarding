@@ -15,7 +15,7 @@ from jwt.exceptions import InvalidTokenError, PyJWKClientError
 
 from auth_core.log import get_logger
 from auth_core.oidc import auth_context_from_claims, verify_oidc_token
-from auth_core.session_login.backend import LoginRefused, SessionBackend
+from auth_core.session_login.backend import REFUSED_NO_ROLE, LoginRefused, SessionBackend
 from auth_core.session_login.cookies import (
     clear_login_binding_cookie,
     clear_session_cookie,
@@ -80,18 +80,21 @@ def _failure_redirect(settings: Settings, reason: str, **log: object) -> Redirec
     )
 
 
-def build_auth_router(login_event: str = "login") -> APIRouter:
-    """Routes under /auth. `login_event` names the log line written on a successful login."""
+def build_auth_router(
+    login_event: str = "login", *, role_pending_redirect: bool = False
+) -> APIRouter:
+    """Routes under /auth. `login_event` names the log line written on a successful login.
+
+    `role_pending_redirect` (the staff BFF): a sign-in refused because the person holds no role yet
+    creates no session and sends the browser to the "role being set up" page
+    (`Settings.pending_url`) instead of the failure screen. Any other refusal keeps the generic
+    failure screen and its support reference."""
     auth_router = APIRouter(prefix="/auth", tags=["auth"])
 
     @auth_router.get("/login")
     async def login(
         settings: SettingsDep, store: StoreDep, login_hint: str | None = None
     ) -> RedirectResponse:
-        if settings.is_mock:
-            # The mock gateway has no hosted login page; the app's own sign-in
-            # screens are the only way in.
-            raise HTTPException(status_code=404, detail="Not Found")
         state = secrets.token_urlsafe(32)
         nonce = secrets.token_urlsafe(32)
         verifier, challenge = new_pkce_pair()
@@ -119,8 +122,6 @@ def build_auth_router(login_event: str = "login") -> APIRouter:
         state: str | None = None,
         error: str | None = None,
     ) -> RedirectResponse:
-        if settings.is_mock:
-            raise HTTPException(status_code=404, detail="Not Found")
         # The binding cookie is single use: every callback answer clears it.
         response = await _complete_callback(
             request, settings, store, backend, client_factory, code=code, state=state, error=error
@@ -196,6 +197,10 @@ def build_auth_router(login_event: str = "login") -> APIRouter:
         try:
             session_id = await backend.login(claims, tokens, dpop_key=dpop_key)
         except LoginRefused as e:
+            if role_pending_redirect and str(e) == REFUSED_NO_ROLE:
+                # No session was created: the page only tells them what happens next.
+                logger.info("login_role_pending")
+                return RedirectResponse(settings.pending_url, status_code=302)
             # The backend logged why; the browser only gets the failure screen and a reference.
             return _failure_redirect(settings, "login_refused", refusal=str(e))
 

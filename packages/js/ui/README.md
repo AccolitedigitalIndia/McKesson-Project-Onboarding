@@ -1,9 +1,9 @@
-# @lasso/ui
+# @onboard/ui
 
 Author: Mehzabeen Malik
 
 React components for the McKesson.com Design System 2026, built on
-[`@lasso/design-tokens`](../design-tokens/README.md). Each one matches a Figma component set in
+[`@onboard/design-tokens`](../design-tokens/README.md). Each one matches a Figma component set in
 **Client-McKesson.com-Design-System-2026**, including every variant and state.
 
 ## Setup
@@ -11,7 +11,7 @@ React components for the McKesson.com Design System 2026, built on
 ```css
 /* src/index.css */
 @import "tailwindcss";
-@import "@lasso/ui/styles.css"; /* the design tokens + Tailwind scanning of this package */
+@import "@onboard/ui/styles.css"; /* the design tokens + Tailwind scanning of this package */
 ```
 
 `styles.css` imports the tokens itself, so an app needs only this one line. `web-customer` and
@@ -21,15 +21,15 @@ React components for the McKesson.com Design System 2026, built on
 
 Run `pnpm dev` and open http://localhost:5173/dev/design-system for every token and component in
 each state, with no sign-in. The page exists in development builds only
-(`apps/web-customer/src/components/dev/DesignSystemGallery.tsx`). The app loads `@lasso/ui` from
-`dist`, so run `pnpm --filter @lasso/ui build` after changing a component.
+(`apps/web-customer/src/components/dev/DesignSystemGallery.tsx`). The app loads `@onboard/ui` from
+`dist`, so run `pnpm --filter @onboard/ui build` after changing a component.
 
 ## Button
 
 Figma Buttons page, component set `Button`.
 
 ```tsx
-import { Button, ButtonAnchor, ButtonLink } from "@lasso/ui";
+import { Button, ButtonAnchor, ButtonLink } from "@onboard/ui";
 
 <Button onClick={save}>Save</Button>                                  // primary
 <Button variant="secondary" chevron="left" onClick={back}>Back</Button>
@@ -60,7 +60,7 @@ import { Button, ButtonAnchor, ButtonLink } from "@lasso/ui";
 Figma Links page, component set `Link`.
 
 ```tsx
-import { TextAnchor, TextLink } from "@lasso/ui";
+import { TextAnchor, TextLink } from "@onboard/ui";
 
 <TextLink to="/help">Get help</TextLink>                              // router link, primary
 <TextLink to="/" chevron="left">Back to McKesson.com Home</TextLink>
@@ -94,7 +94,7 @@ From the sign-in designs (Figma **CR - UI Sign In - Create Account**):
 
 Built from the design system file's **Input Form Field**, **Radio Button** and **Alerts** pages.
 Values come from the `--field-*`, `--code-box-*`, `--radio-card-*`, `--tag-*` and `--alert-*`
-tokens in `@lasso/design-tokens`.
+tokens in `@onboard/design-tokens`.
 
 | Component                     | Figma               | Notes                                                                                       |
 | ----------------------------- | ------------------- | ------------------------------------------------------------------------------------------- |
@@ -158,7 +158,7 @@ and returns when it closes. The parent owns `open`; Escape, and a click on the o
 ## Sign-in components
 
 Built from **CR - UI Sign In - Create Account**. Values come from the ring and
-unauthenticated-layout tokens in `@lasso/design-tokens`. No app copy, links or images live here:
+unauthenticated-layout tokens in `@onboard/design-tokens`. No app copy, links or images live here:
 they are props.
 
 | Component                  | Figma          | Notes                                                                                                         |
@@ -285,7 +285,7 @@ return the classes.
 
 ## Tests
 
-`pnpm --filter @lasso/ui test` covers rendering, variants, chevrons, disabled behavior, router
+`pnpm --filter @onboard/ui test` covers rendering, variants, chevrons, disabled behavior, router
 navigation, the code boxes, fields, radio cards and alerts, and compiles every class the components use against the tokens
 (including a render of every component in each state), so a mistyped class fails the build instead
 of shipping an unstyled control.

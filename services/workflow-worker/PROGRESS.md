@@ -73,7 +73,7 @@ $env:DATABASE_URL = 'postgresql://<user>:<password>@localhost:5432/mckesson_dev'
 ```
 
 **Reset `mckesson_dev`** (a published version is frozen, so any seed change needs it): stop the runner; `poetry run python -m alembic -c
-..\..\packages\python\db-migrations\alembic.ini downgrade 0009`; remove the worker's customers (the `OPP_` tenants and their pending users,
+..\..\packages\python\db-migrations\alembic.ini downgrade 0011`; remove the worker's customers (the `OPP_` tenants and their pending users,
 `dev-tools/wipe_dev.py` in the memory folder); `... upgrade head`; apply `int-test/db/*.sql` then `publish/090_publish.sql` (`dev-tools/seed_publish.py`);
 start the runner. **It deletes every onboarding in that database.**
 
@@ -114,7 +114,7 @@ The engine: `cd packages/python/workflow-engine; poetry run python -m pytest tes
 
 ## Where things are
 
-- Engine `packages/python/workflow-engine`; schema `packages/python/db-migrations` (`0010` edited in place); worker `services/workflow-worker`.
+- Engine `packages/python/workflow-engine`; schema `packages/python/db-migrations` (`0012` edited in place; renumbered from 0010 on the dev merge); worker `services/workflow-worker`.
 - New this stretch: `adapters/onboarding.py`, `mocks.py`, `runtime/actions/restart.py`, seeds `071_onboarding_entities.sql`,
   `071_s21_contact_invitation.sql`, `071_step_descriptions.sql`, tests `test_s01_chain.py`, `test_child_s01.py`, `test_step_descriptions.py`,
   `test_setup_failure_task.py`, `unit/test_mocks.py`, `unit/test_onboarding_operations.py`.

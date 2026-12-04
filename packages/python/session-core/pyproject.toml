@@ -20,6 +20,9 @@ opentelemetry-api = ">=1.27"
 opentelemetry-sdk = ">=1.27"
 # The shared models (UserSession, User, UserTenant, ...). A path dependency, as in services/.
 mckesson-db = { path = "../db-migrations", develop = true }
+# The Caller type and the CallerResolver protocol that ServiceTokenResolver implements. authz-core
+# does not know of session-core, so the dependency stays one-way.
+mckesson-authz-core = { path = "../authz-core", develop = true }
 
 [tool.poetry.group.dev.dependencies]
 ruff = ">=0.9"

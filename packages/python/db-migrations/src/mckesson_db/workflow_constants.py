@@ -1,5 +1,5 @@
 # ruff: noqa: E501
-"""Values of the workflow-engine schema (migration 0010): the ``config`` and ``runtime`` schemas.
+"""Values of the workflow-engine schema (migration 0012): the ``config`` and ``runtime`` schemas.
 
 The enums are Python code, not database types. A column that takes one of these values is text with
 a CHECK, named ``<table>_<column>_ck``, that allows exactly these values (the same pattern as

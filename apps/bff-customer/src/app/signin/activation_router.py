@@ -2,17 +2,22 @@
 
 Order, enforced server-side like sign-in:
   invitation link -> Log In screen for the invited email (Continue)
-  -> choose a sign-in method (2.6)
-     -> passkey (2.7)  -> emailed code (2.9) -> account ready (2.11)
-     -> password (2.8) -> emailed code (2.9) -> account ready (2.11)
+  -> 1. create a password (2.8)
+  -> 2. set up a passkey (2.7)
+  -> 3. emailed code (2.9) -> account ready (2.11)
 
-There is one emailed code, after the sign-in is created. It proves the person
-holding the link owns the invited inbox: until it checks out, the new passkey
-or password is held, not saved, so a forwarded link cannot leave a sign-in on
-the account. Three wrong codes disable the link (2.4). For the password path
-the code also sets up the email second step used at every sign-in. Activation
-ends signed in (the identity provider returns tokens at the end), so 2.11
-leads straight into onboarding.
+Every customer sets up both a password and a passkey. The passkey can only be
+skipped when this device or browser cannot create one, or creating it failed
+(2.10): then the account has a password only. The server cannot see what the
+browser supports, so it takes the screen's word for "cannot create one"; the
+skip is audited.
+
+There is one emailed code, at the end. It proves the person holding the link
+owns the invited inbox: until it checks out, the new password and passkey are
+held, not saved, so a forwarded link cannot leave a sign-in on the account.
+Three wrong codes disable the link (2.4). The code also sets up the email
+second step used at every sign-in. Activation ends signed in (the identity
+provider returns tokens at the end), so 2.11 leads straight into onboarding.
 
 Same rules as the sign-in API: same-origin POSTs, per-client rate limits,
 audit events, no passwords/codes/tokens in logs or responses. The
@@ -26,6 +31,7 @@ from typing import Literal
 from app.limiter import limiter
 from app.signin.audit import audit, email_fingerprint
 from app.signin.gateway import ActivationStatus, OtpResult, OtpStatus
+from app.signin.invitation_client import request_new_invitation
 from app.signin.router import (
     _PROVIDER_ERRORS,
     SigninState,
@@ -35,17 +41,17 @@ from app.signin.router import (
     _step,
     _txn_cookie,
     csrf,
-    dev_link_value,
     failed,
+    failed_unless_moved_on,
     finish_signin,
     get_signin_state,
+    moved_on,
+    one_at_a_time,
 )
 from app.signin.transactions import SigninTransaction, Step, now
 from auth_core.session_login.deps import SettingsDep, StoreDep
 from fastapi import APIRouter, Depends, Request, Response
 from shared_api.schemas import (
-    ActivationBackRequest,
-    ActivationMethodRequest,
     ActivationStartRequest,
     NewPasswordRequest,
     RecoveryStartRequest,
@@ -117,17 +123,17 @@ async def start(
     response_model_exclude_none=True,
 )
 @limiter.limit("10/minute")  # type: ignore[untyped-decorator]
-async def continue_to_method(
+async def continue_to_password(
     request: Request,
     response: Response,
     settings: SettingsDep,
     signin: SigninState = Depends(get_signin_state),
 ) -> SigninStepResponse:
-    """Continue on the invitation's Log In screen: on to the method choice (2.6)."""
+    """Continue on the invitation's Log In screen: on to Create password (2.8, step 1 of 3)."""
     _, txn = _txn(request, signin, settings)
     if txn is None or txn.step is not Step.ACTIVATION_SIGNIN:
         return _current_step(txn)
-    txn.step = Step.CHOOSE_METHOD
+    txn.step = Step.CREATE_PASSWORD
     audit("activation_signin_continued", email_fp=email_fingerprint(txn.email))
     return _current_step(txn)
 
@@ -157,7 +163,12 @@ async def _check_code(
     try:
         result = await signin.gateway.verify_mfa_enrollment(txn.gateway_state, code)
     except _PROVIDER_ERRORS as e:
-        return failed(response, settings, signin, txn_id, e, stage), None, None, None
+        return (
+            failed_unless_moved_on(response, settings, signin, txn_id, txn, expected, e, stage),
+            None,
+            None,
+            None,
+        )
     return None, txn, txn_id, result
 
 
@@ -175,113 +186,56 @@ async def _resend(
     try:
         txn.gateway_state = await signin.gateway.resend_activation_code(txn.gateway_state)
     except _PROVIDER_ERRORS as e:
-        return failed(response, settings, signin, txn_id, e, "activation_resend")
+        return failed_unless_moved_on(
+            response, settings, signin, txn_id, txn, step, e, "activation_resend"
+        )
     txn.code_sent_at = now()  # attempts are not reset
     audit("activation_code_resent", email_fp=email_fingerprint(txn.email), step=step.value)
     return _step(SigninStep(step.value), txn, max_attempts=signin.config.max_code_attempts)
 
 
-@router.post(
-    "/method",
-    dependencies=csrf,
-    response_model=SigninStepResponse,
-    response_model_exclude_none=True,
-)
-@limiter.limit("20/minute")  # type: ignore[untyped-decorator]
-async def choose_method(
-    request: Request,
-    response: Response,
-    body: ActivationMethodRequest,
-    settings: SettingsDep,
-    signin: SigninState = Depends(get_signin_state),
-) -> SigninStepResponse:
-    """2.6: passkey -> 2.7 (with creation options), password -> 2.8.
+def _to_email_code(txn: SigninTransaction, signin: SigninState) -> SigninStepResponse:
+    """Step 3 of 3: the code has been emailed (the gateway sent it)."""
+    txn.step = Step.ENROLL_MFA
+    txn.code_attempts = 0
+    txn.code_sent_at = now()
+    return _step(
+        SigninStep.ENROLL_MFA,
+        txn,
+        has_passkey=txn.has_passkey or None,
+        max_attempts=signin.config.max_code_attempts,
+    )
 
-    Also accepted from 2.7/2.8 so "Choose a different method" works.
-    """
-    txn_id, txn = _txn(request, signin, settings)
-    allowed = (Step.CHOOSE_METHOD, Step.CREATE_PASSKEY, Step.CREATE_PASSWORD)
-    if txn is None or txn.step not in allowed:
-        return _current_step(txn)
-    txn.method = body.method
-    if body.method == "password":
-        txn.step = Step.CREATE_PASSWORD
-        return _current_step(txn)
+
+async def _passkey_step(
+    response: Response,
+    settings: SettingsDep,
+    signin: SigninState,
+    txn_id: str | None,
+    txn: SigninTransaction,
+    expected: Step,
+) -> SigninStepResponse:
+    """Step 2 of 3 with fresh creation options (a new, single-use challenge).
+
+    `expected` is the step the caller checked before this call. A concurrent
+    request may move the attempt on while the provider call is in flight (for
+    example a skip to the email code); late options must not drag it back."""
     try:
         options = await signin.gateway.passkey_registration_options(txn.gateway_state)
     except _PROVIDER_ERRORS as e:
-        return failed(response, settings, signin, txn_id, e, "activation_passkey_options")
+        return failed_unless_moved_on(
+            response, settings, signin, txn_id, txn, expected, e, "activation_passkey_options"
+        )
+    if moved_on(signin, txn_id, txn, expected):
+        return _current_step(signin.transactions.get(txn_id))
     txn.gateway_state = options.state
     txn.step = Step.CREATE_PASSKEY
-    return _step(SigninStep.CREATE_PASSKEY, txn, passkey_options=options.options)
-
-
-@router.post(
-    "/passkey",
-    dependencies=csrf,
-    response_model=SigninStepResponse,
-    response_model_exclude_none=True,
-)
-@limiter.limit("10/minute")  # type: ignore[untyped-decorator]
-async def create_passkey(
-    request: Request,
-    response: Response,
-    body: SigninPasskeyRequest,
-    settings: SettingsDep,
-    signin: SigninState = Depends(get_signin_state),
-) -> SigninStepResponse:
-    """2.7: the new passkey is held and the code emailed; 2.9 saves it."""
-    txn_id, txn = _txn(request, signin, settings)
-    if txn is None or txn.step is not Step.CREATE_PASSKEY:
-        return _current_step(txn)
-    try:
-        result = await signin.gateway.register_passkey(txn.gateway_state, body.credential)
-    except _PROVIDER_ERRORS as e:
-        return failed(response, settings, signin, txn_id, e, "activation_passkey")
-    if result.status is OtpStatus.OK:
-        if signin.transactions.get(txn_id) is not txn or txn.step is not Step.CREATE_PASSKEY:
-            return _current_step(signin.transactions.get(txn_id))
-        txn.gateway_state = result.state
-        txn.step = Step.ENROLL_MFA
-        txn.code_attempts = 0
-        txn.code_sent_at = now()
-        audit("activation_passkey_created", email_fp=email_fingerprint(txn.email))
-        return _step(
-            SigninStep.ENROLL_MFA,
-            txn,
-            has_passkey=True,
-            max_attempts=signin.config.max_code_attempts,
-        )
-    audit("activation_passkey", email_fp=email_fingerprint(txn.email), result="failed")
-    # 2.10: back to the method choice with the passkey marked unavailable.
-    txn.step = Step.CHOOSE_METHOD
-    txn.passkey_failed = True
-    return _current_step(txn)
-
-
-@router.post(
-    "/back",
-    dependencies=csrf,
-    response_model=SigninStepResponse,
-    response_model_exclude_none=True,
-)
-@limiter.limit("20/minute")  # type: ignore[untyped-decorator]
-async def back_to_method(
-    request: Request,
-    response: Response,
-    body: ActivationBackRequest,
-    settings: SettingsDep,
-    signin: SigninState = Depends(get_signin_state),
-) -> SigninStepResponse:
-    """2.7/2.8 "Choose a different method" (and 2.10 when this browser cannot
-    create a passkey): back to the method choice."""
-    txn_id, txn = _txn(request, signin, settings)
-    if txn is None or txn.step not in (Step.CREATE_PASSKEY, Step.CREATE_PASSWORD):
-        return _current_step(txn)
-    txn.step = Step.CHOOSE_METHOD
-    if body.passkey_unavailable:
-        txn.passkey_failed = True
-    return _current_step(txn)
+    return _step(
+        SigninStep.CREATE_PASSKEY,
+        txn,
+        passkey_options=options.options,
+        error=SigninError.PASSKEY_FAILED if txn.passkey_failed else None,
+    )
 
 
 @router.post(
@@ -291,6 +245,7 @@ async def back_to_method(
     response_model_exclude_none=True,
 )
 @limiter.limit("10/minute")  # type: ignore[untyped-decorator]
+@one_at_a_time
 async def create_password(
     request: Request,
     response: Response,
@@ -298,14 +253,17 @@ async def create_password(
     settings: SettingsDep,
     signin: SigninState = Depends(get_signin_state),
 ) -> SigninStepResponse:
-    """2.8: the password is checked and held, and the code emailed; 2.9 saves it."""
+    """2.8, step 1 of 3: the password is checked against the policy and held
+    (2.9 saves it), then on to the passkey with its creation options."""
     txn_id, txn = _txn(request, signin, settings)
     if txn is None or txn.step is not Step.CREATE_PASSWORD:
         return _current_step(txn)
     try:
         result = await signin.gateway.set_initial_password(txn.gateway_state, body.password)
     except _PROVIDER_ERRORS as e:
-        return failed(response, settings, signin, txn_id, e, "activation_password")
+        return failed_unless_moved_on(
+            response, settings, signin, txn_id, txn, Step.CREATE_PASSWORD, e, "activation_password"
+        )
     if not result.ok:
         return _step(
             SigninStep.CREATE_PASSWORD,
@@ -313,14 +271,118 @@ async def create_password(
             error=SigninError.PASSWORD_POLICY,
             failed_rules=result.failed_rules,
         )
-    if signin.transactions.get(txn_id) is not txn or txn.step is not Step.CREATE_PASSWORD:
+    if moved_on(signin, txn_id, txn, Step.CREATE_PASSWORD):
         return _current_step(signin.transactions.get(txn_id))
     txn.gateway_state = result.state
-    txn.step = Step.ENROLL_MFA
-    txn.code_attempts = 0
-    txn.code_sent_at = now()
     audit("activation_password_created", email_fp=email_fingerprint(txn.email))
-    return _step(SigninStep.ENROLL_MFA, txn, max_attempts=signin.config.max_code_attempts)
+    return await _passkey_step(response, settings, signin, txn_id, txn, Step.CREATE_PASSWORD)
+
+
+@router.post(
+    "/passkey/options",
+    dependencies=csrf,
+    response_model=SigninStepResponse,
+    response_model_exclude_none=True,
+)
+@limiter.limit("20/minute")  # type: ignore[untyped-decorator]
+@one_at_a_time
+async def passkey_options(
+    request: Request,
+    response: Response,
+    settings: SettingsDep,
+    signin: SigninState = Depends(get_signin_state),
+) -> SigninStepResponse:
+    """2.7: fresh creation options, for a refresh or "Try again"."""
+    txn_id, txn = _txn(request, signin, settings)
+    if txn is None or txn.step is not Step.CREATE_PASSKEY:
+        return _current_step(txn)
+    return await _passkey_step(response, settings, signin, txn_id, txn, Step.CREATE_PASSKEY)
+
+
+@router.post(
+    "/passkey",
+    dependencies=csrf,
+    response_model=SigninStepResponse,
+    response_model_exclude_none=True,
+)
+@limiter.limit("10/minute")  # type: ignore[untyped-decorator]
+@one_at_a_time
+async def create_passkey(
+    request: Request,
+    response: Response,
+    body: SigninPasskeyRequest,
+    settings: SettingsDep,
+    signin: SigninState = Depends(get_signin_state),
+) -> SigninStepResponse:
+    """2.7, step 2 of 3: the new passkey is held next to the password and the
+    code emailed; 2.9 saves both. Refused: 2.10, the screen offers a retry or
+    continuing without a passkey."""
+    txn_id, txn = _txn(request, signin, settings)
+    if txn is None or txn.step is not Step.CREATE_PASSKEY:
+        return _current_step(txn)
+    try:
+        result = await signin.gateway.register_passkey(txn.gateway_state, body.credential)
+    except _PROVIDER_ERRORS as e:
+        return failed_unless_moved_on(
+            response, settings, signin, txn_id, txn, Step.CREATE_PASSKEY, e, "activation_passkey"
+        )
+    if moved_on(signin, txn_id, txn, Step.CREATE_PASSKEY):
+        return _current_step(signin.transactions.get(txn_id))
+    if result.status is OtpStatus.OK:
+        txn.gateway_state = result.state
+        txn.has_passkey = True
+        audit("activation_passkey_created", email_fp=email_fingerprint(txn.email))
+        return _to_email_code(txn, signin)
+    audit("activation_passkey", email_fp=email_fingerprint(txn.email), result="failed")
+    txn.gateway_state = result.state  # the challenge is spent either way
+    txn.passkey_failed = True
+    return _current_step(txn)
+
+
+@router.post(
+    "/passkey/skip",
+    dependencies=csrf,
+    response_model=SigninStepResponse,
+    response_model_exclude_none=True,
+)
+@limiter.limit("10/minute")  # type: ignore[untyped-decorator]
+@one_at_a_time
+async def skip_passkey(
+    request: Request,
+    response: Response,
+    settings: SettingsDep,
+    signin: SigninState = Depends(get_signin_state),
+) -> SigninStepResponse:
+    """2.10 "Continue without a passkey": only offered when this device cannot
+    create one or creating it failed. The account gets a password only; the
+    code is emailed (step 3 of 3)."""
+    txn_id, txn = _txn(request, signin, settings)
+    if txn is None or txn.step is not Step.CREATE_PASSKEY:
+        return _current_step(txn)
+    try:
+        state = await signin.gateway.skip_passkey(txn.gateway_state)
+    except _PROVIDER_ERRORS as e:
+        return failed_unless_moved_on(
+            response,
+            settings,
+            signin,
+            txn_id,
+            txn,
+            Step.CREATE_PASSKEY,
+            e,
+            "activation_passkey_skip",
+        )
+    # A concurrent skip (or passkey) may already have moved on to the code;
+    # a late answer must not overwrite its state or reset the code attempts.
+    if moved_on(signin, txn_id, txn, Step.CREATE_PASSKEY):
+        return _current_step(signin.transactions.get(txn_id))
+    txn.gateway_state = state
+    audit(
+        "activation_passkey_skipped",
+        email_fp=email_fingerprint(txn.email),
+        after_failure=txn.passkey_failed,
+    )
+    return _to_email_code(txn, signin)
 
 
 @router.post(
@@ -330,6 +392,7 @@ async def create_password(
     response_model_exclude_none=True,
 )
 @limiter.limit("10/minute")  # type: ignore[untyped-decorator]
+@one_at_a_time
 async def enroll_mfa(
     request: Request,
     response: Response,
@@ -338,9 +401,9 @@ async def enroll_mfa(
     store: StoreDep,
     signin: SigninState = Depends(get_signin_state),
 ) -> SigninStepResponse:
-    """2.9: the emailed code proves the inbox, saves the new passkey or
-    password, finishes activation and signs the user in. Too many wrong codes
-    disable the link (2.4)."""
+    """2.9, step 3 of 3: the emailed code proves the inbox, saves the new
+    password (and passkey, unless skipped), finishes activation and signs the
+    user in. Too many wrong codes disable the link (2.4)."""
     early, txn, txn_id, result = await _check_code(
         request, response, settings, signin, Step.ENROLL_MFA, body.code, "activation_mfa"
     )
@@ -351,14 +414,16 @@ async def enroll_mfa(
     max_attempts = signin.config.max_code_attempts
     identity = result.identity if isinstance(result, OtpResult) else None
     if isinstance(result, OtpResult) and result.status is OtpStatus.OK and identity is not None:
-        if signin.transactions.get(txn_id) is not txn:
-            return _current_step(None)  # a concurrent request already finished it
+        if moved_on(signin, txn_id, txn, Step.ENROLL_MFA):
+            # Finished, ended or locked (2.4) while this code was in flight: a locked,
+            # revoked invitation must not still sign anyone in.
+            return _current_step(signin.transactions.get(txn_id))
         customer = txn.customer_name
-        method = "passkey" if txn.method == "passkey" else "password"
+        methods = "password+passkey" if txn.has_passkey else "password"
         await finish_signin(
-            request, response, settings, store, signin, txn_id, identity, f"activation+{method}"
+            request, response, settings, store, signin, txn_id, identity, f"activation+{methods}"
         )
-        audit("activation_complete", sub=identity.sub, method=f"{method}+email_code")
+        audit("activation_complete", sub=identity.sub, method=f"{methods}+email_code")
         return _step(
             SigninStep.ACCOUNT_READY,
             customer_name=customer or None,
@@ -386,7 +451,7 @@ async def enroll_mfa(
         error=SigninError.INVALID_CODE,
         attempt=txn.code_attempts,
         max_attempts=max_attempts,
-        has_passkey=txn.method == "passkey" or None,
+        has_passkey=txn.has_passkey or None,
     )
 
 
@@ -423,16 +488,15 @@ async def resend_after_lock(
     txn_id, txn = _txn(request, signin, settings)
     if txn is None or txn.step is not Step.VERIFICATION_LOCKED:
         return _current_step(txn)
-    link = None
     if signin.may_email(txn.email):
         try:
-            link = await signin.gateway.resend_invitation(txn.gateway_state)
+            await signin.gateway.resend_invitation(txn.gateway_state)
         except _PROVIDER_ERRORS as e:
             return failed(response, settings, signin, txn_id, e, "activation_resend_invitation")
     audit("activation_invitation_resent", email_fp=email_fingerprint(txn.email))
     signin.transactions.delete(txn_id)
     _clear_txn_cookie(response, settings)
-    return _step(SigninStep.INVITATION_SENT, dev_link=dev_link_value(link, signin))
+    return _step(SigninStep.INVITATION_SENT)
 
 
 @router.post(
@@ -452,15 +516,19 @@ async def request_invitation(
     """2.5 "Send me a new invitation". The answer never reveals whether the
     email has an invitation."""
     email = str(body.email).strip().lower()
-    link = None
     if signin.may_email(email):
         try:
-            identified = await signin.gateway.identify(email)
-            link = await signin.gateway.resend_invitation(identified.state)
+            if signin.config.transport == "okta_js":
+                # Okta's own screens cannot reissue a link: the invitation service does.
+                # Every outcome (sent, nothing pending, already active) answers the same.
+                await request_new_invitation(signin.config, email)
+            else:
+                identified = await signin.gateway.identify(email)
+                await signin.gateway.resend_invitation(identified.state)
         except _PROVIDER_ERRORS as e:
             return failed(response, settings, signin, None, e, "activation_request_invitation")
     audit("activation_invitation_requested", email_fp=email_fingerprint(email))
-    return _step(SigninStep.INVITATION_SENT, dev_link=dev_link_value(link, signin))
+    return _step(SigninStep.INVITATION_SENT)
 
 
 def build_activation_router() -> APIRouter:

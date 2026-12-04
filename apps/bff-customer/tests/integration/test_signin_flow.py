@@ -1,6 +1,6 @@
 """Customer sign-in screens API: email -> password -> email code, in that order.
 
-Runs against the mock identity gateway (no Okta, no email). Covers the order
+Runs against the scripted gateway in tests/support (no Okta, no email). Covers the order
 rules, both enumeration modes, lockout, code attempts, resend cooldown, CSRF,
 the failure reference, and that passwords and codes never leak.
 """
@@ -18,17 +18,17 @@ from app.main import create_app
 from app.signin import install_signin
 from app.signin.config import EnumerationMode, SigninConfig
 from app.signin.gateway import GatewayError, OtpResult, OtpStatus
-from app.signin.mock_gateway import MockGateway
 from app.signin.okta_idx_gateway import OktaIdxGateway
 from app.signin.router import SigninState
 from app.signin.transactions import InMemoryTransactionStore
 from auth_core.session_login import (
-    ConfigError,
     InMemorySessionStore,
     Settings,
     install_session_login,
 )
 from fastapi.testclient import TestClient
+
+from tests.support.scripted_gateway import ScriptedGateway
 
 WEB_ORIGIN = "http://localhost:5173"
 COOKIE = "bff_customer_session"
@@ -41,7 +41,7 @@ USER = "amit.patel@patelophthalmology.example"
 LOCKED_USER = "locked.user@example.com"
 
 
-def _mock_settings() -> Settings:
+def _session_settings() -> Settings:
     return Settings(
         issuer="",
         client_id="",
@@ -52,7 +52,6 @@ def _mock_settings() -> Settings:
         session_idle_seconds=1800,
         session_absolute_seconds=28800,
         cookie_name=COOKIE,
-        gateway="mock",
     )
 
 
@@ -64,11 +63,11 @@ def _make_client(
     app = create_app()
     store = InMemorySessionStore()
     install_session_login(
-        app, default_cookie_name=COOKIE, required=False, settings=_mock_settings(), store=store
+        app, default_cookie_name=COOKIE, required=False, settings=_session_settings(), store=store
     )
     app.state.signin = SigninState(
         config=cfg,
-        gateway=gateway or MockGateway(password=PASSWORD, code=CODE, lockout_threshold=3),  # type: ignore[arg-type]
+        gateway=gateway or ScriptedGateway(password=PASSWORD, code=CODE, lockout_threshold=3),  # type: ignore[arg-type]
         transactions=InMemoryTransactionStore(cfg.transaction_ttl_seconds),
     )
     return TestClient(app, follow_redirects=False), store
@@ -208,17 +207,25 @@ def test_unknown_email_shows_not_found_in_explicit_mode(client: TestClient) -> N
     assert TXN_COOKIE not in client.cookies
 
 
+def _choose_password(client: TestClient) -> None:
+    """Generic mode starts everyone on the password-or-passkey choice (3.3)."""
+    resp = client.post("/auth/signin/method", json={"method": "password"}, headers=ORIGIN)
+    assert resp.json()["step"] == "password"
+
+
 def test_unknown_email_looks_like_a_wrong_password_in_generic_mode() -> None:
     client, _ = _make_client(SigninConfig(enumeration_mode=EnumerationMode.GENERIC))
-    assert identify(client, "nobody@example.com")["step"] == "password"
-    # Even the mock's real password fails: there is no account.
+    assert identify(client, "nobody@example.com")["step"] == "passkey"
+    _choose_password(client)
+    # Even the double's real password fails: there is no account.
     assert password(client)["error"] == "invalid_password"
     assert code(client)["step"] == "password"
 
 
 def test_generic_mode_never_reveals_a_locked_account() -> None:
     client, _ = _make_client(SigninConfig(enumeration_mode=EnumerationMode.GENERIC))
-    assert identify(client, LOCKED_USER)["step"] == "password"
+    assert identify(client, LOCKED_USER)["step"] == "passkey"
+    _choose_password(client)
     # A lock looks exactly like a wrong password, so it cannot prove the account exists.
     assert password(client)["error"] == "invalid_password"
 
@@ -338,15 +345,10 @@ def test_passwords_and_codes_never_appear_in_responses_or_logs(
     assert USER not in out.split("customer_login")[0]
 
 
-def test_hosted_okta_login_is_off_with_the_mock_gateway(client: TestClient) -> None:
-    assert client.get("/auth/login").status_code == 404
-    assert client.get("/auth/callback?code=x&state=y").status_code == 404
-
-
 # --- review follow-ups --------------------------------------------------------
 
 
-class _SlowMock(MockGateway):
+class _SlowGateway(ScriptedGateway):
     """A gateway that yields to the event loop, like a real network call."""
 
     calls = 0
@@ -358,7 +360,9 @@ class _SlowMock(MockGateway):
 
 
 def test_concurrent_codes_cannot_exceed_the_attempt_cap() -> None:
-    client, _ = _make_client(gateway=_SlowMock(password=PASSWORD, code=CODE, lockout_threshold=3))
+    client, _ = _make_client(
+        gateway=_SlowGateway(password=PASSWORD, code=CODE, lockout_threshold=3)
+    )
     identify(client)
     password(client)
     app = client.app
@@ -376,21 +380,21 @@ def test_concurrent_codes_cannot_exceed_the_attempt_cap() -> None:
             )
             return [r.json() for r in responses]
 
-    _SlowMock.calls = 0
+    _SlowGateway.calls = 0
     results = asyncio.run(burst())
     # At most 3 guesses ever reach the gateway for one attempt...
-    assert _SlowMock.calls <= 3
+    assert _SlowGateway.calls <= 3
     # ...and one attempt mints at most one session.
     assert sum(r["step"] == "done" for r in results) <= 1
 
 
-class _ExpiringMock(MockGateway):
+class _ExpiringGateway(ScriptedGateway):
     async def verify_code(self, state: dict[str, Any], code: str) -> OtpResult:
         return OtpResult(OtpStatus.EXPIRED, state=state)
 
 
 def test_an_expired_code_asks_for_a_resend_without_using_an_attempt() -> None:
-    client, _ = _make_client(gateway=_ExpiringMock(password=PASSWORD, code=CODE))
+    client, _ = _make_client(gateway=_ExpiringGateway(password=PASSWORD, code=CODE))
     identify(client)
     password(client)
     for _ in range(5):
@@ -399,7 +403,7 @@ def test_an_expired_code_asks_for_a_resend_without_using_an_attempt() -> None:
         assert result["error"] == "code_expired"
 
 
-class _LeakyGateway(MockGateway):
+class _LeakyGateway(ScriptedGateway):
     async def identify(self, email: str) -> Any:
         raise httpx.ConnectError("https://okta.example/idp/idx?stateHandle=SECRET-STATE")
 
@@ -412,7 +416,7 @@ def test_provider_error_text_is_not_logged(caplog: pytest.LogCaptureFixture) -> 
     assert "ConnectError" in caplog.text
 
 
-class _OwnErrorGateway(MockGateway):
+class _OwnErrorGateway(ScriptedGateway):
     async def identify(self, email: str) -> Any:
         raise GatewayError("identity provider timed out")
 
@@ -430,7 +434,7 @@ def test_signin_answers_503_until_the_okta_gateway_is_built(
     monkeypatch.setenv("SIGNIN_GATEWAY", "okta")
     app = create_app()
     install_session_login(
-        app, default_cookie_name=COOKIE, required=False, settings=_mock_settings()
+        app, default_cookie_name=COOKIE, required=False, settings=_session_settings()
     )
     install_signin(app)  # no gateway injected: reads SIGNIN_GATEWAY
     client = TestClient(app)
@@ -447,7 +451,7 @@ def test_staff_routing_works_while_the_customer_gateway_is_unavailable(
     monkeypatch.setenv("SIGNIN_GATEWAY", "okta")
     app = create_app()
     install_session_login(
-        app, default_cookie_name=COOKIE, required=False, settings=_mock_settings()
+        app, default_cookie_name=COOKIE, required=False, settings=_session_settings()
     )
     install_signin(
         app,
@@ -466,35 +470,7 @@ def test_staff_routing_works_while_the_customer_gateway_is_unavailable(
     assert customer.status_code == 503
 
 
-def test_mock_gateway_refuses_to_start_outside_dev(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("ENVIRONMENT", "production")
-    monkeypatch.setenv("MOCK_SIGNIN_PASSWORD", PASSWORD)
-    monkeypatch.setenv("MOCK_SIGNIN_CODE", CODE)
-    with pytest.raises(ConfigError, match="local/development"):
-        MockGateway.from_env()
-
-
-def test_mock_gateway_needs_its_test_values() -> None:
-    with pytest.raises(ConfigError):
-        MockGateway(password="", code=CODE)
-
-
-def test_local_identities_file_adds_test_users(tmp_path: Any) -> None:
-    local = tmp_path / "mock_identities.local.json"
-    local.write_text('{"users": [{"email": "Dev.Person@Example.com", "status": "ACTIVE"}]}')
-    gateway = MockGateway(password=PASSWORD, code=CODE, local_fixture=local)
-    client, _ = _make_client(gateway=gateway)
-    assert identify(client, "dev.person@example.com")["step"] == "password"
-    assert identify(client, USER)["step"] == "password"  # shared fixture still loaded
-
-
-def test_missing_local_identities_file_is_fine(tmp_path: Any) -> None:
-    gateway = MockGateway(password=PASSWORD, code=CODE, local_fixture=tmp_path / "absent.json")
-    client, _ = _make_client(gateway=gateway)
-    assert identify(client, USER)["step"] == "password"
-
-
-# --- Phase 2: staff domain discovery and dev customer links -------------------
+# --- Phase 2: staff domain discovery -----------------------------------------------------
 
 
 def test_staff_email_is_handed_to_the_staff_sign_in() -> None:
@@ -530,41 +506,7 @@ def test_staff_discovery_is_off_without_a_staff_sign_in_url() -> None:
     assert identify(client, "admin@mckesson.example")["step"] == "not_found"
 
 
-def _use_mock_gateway_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("SIGNIN_GATEWAY", "mock")
-    monkeypatch.setenv("MOCK_SIGNIN_PASSWORD", PASSWORD)
-    monkeypatch.setenv("MOCK_SIGNIN_CODE", CODE)
-
-
 def _sign_in_fully(client: TestClient, email: str) -> None:
     identify(client, email)
     password(client)
     assert code(client)["step"] == "done"
-
-
-def test_mock_identity_links_to_its_fixture_customer_without_a_database(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    _use_mock_gateway_env(monkeypatch)
-    client, _ = _make_client()
-    _sign_in_fully(client, USER)
-    me = client.get("/me").json()
-    assert me["linked"] is True
-    assert me["customerId"] == "cust-patel-ophthalmology"
-    assert me["customerName"]
-
-
-def test_mock_identity_without_a_customer_is_unlinked(monkeypatch: pytest.MonkeyPatch) -> None:
-    _use_mock_gateway_env(monkeypatch)
-    client, _ = _make_client()
-    _sign_in_fully(client, "unlinked.user@example.com")
-    assert client.get("/me").json()["linked"] is False
-
-
-def test_dev_customer_links_are_off_outside_the_mock_gateway(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.delenv("SIGNIN_GATEWAY", raising=False)
-    client, _ = _make_client()
-    _sign_in_fully(client, USER)
-    assert client.get("/me").status_code == 503  # no database, no dev fallback

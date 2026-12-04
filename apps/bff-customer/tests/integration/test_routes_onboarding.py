@@ -1,7 +1,6 @@
 """B1.6 onboarding save / submit / status routes.
 
-Covers happy paths, idempotent submit, ownership 404 (not 403), the
-DEMO_MODE-gated demo_failure_mode path, and the activation timeline as
+Covers happy paths, idempotent submit, ownership 404 (not 403), and the activation timeline as
 seen through the HTTP surface (timeline progression is asserted in
 test_activation.py — the route tests focus on wiring).
 """
@@ -1014,114 +1013,6 @@ def test_submit_requires_auth() -> None:
     assert r.status_code == 401
 
 
-def test_submit_persists_demo_failure_mode_when_demo_mode_active(
-    mock_jwt_headers: dict[str, str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setenv("DEMO_MODE", "true")
-    # Under DEMO_MODE the route coerces the owner to "user-demo" — see
-    # `_effective_user_id` in routes/onboarding.py — so the seeded
-    # session must live there for /submit's lookup to find it.
-    state_machine.get_or_create("cust-1", "user-demo")
-    with TestClient(app) as client:
-        r = client.post(
-            "/onboarding/submit",
-            headers=mock_jwt_headers,
-            json={"customerId": "cust-1", "demoFailureMode": "broker_timeout"},
-        )
-    assert r.status_code == 200
-    record = state_machine._SESSION_STORE["cust-1"]
-    assert record.demo_failure_mode is not None
-    assert record.demo_failure_mode.value == "broker_timeout"
-
-
-def test_submit_silently_ignores_demo_failure_mode_outside_demo_mode(
-    mock_jwt_headers: dict[str, str],
-) -> None:
-    # The autouse conftest fixture deletes DEMO_MODE — this is the
-    # "deployed prod-like env" case. Field flows through the schema but
-    # the route refuses to honor it.
-    state_machine.get_or_create("cust-1", "user-qa")
-    with TestClient(app) as client:
-        r = client.post(
-            "/onboarding/submit",
-            headers=mock_jwt_headers,
-            json={"customerId": "cust-1", "demoFailureMode": "compliance_hold"},
-        )
-    assert r.status_code == 200
-    record = state_machine._SESSION_STORE["cust-1"]
-    assert record.demo_failure_mode is None
-
-
-def test_submit_resubmit_with_new_failure_mode_overwrites(
-    mock_jwt_headers: dict[str, str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # Last-writer-wins: idempotent re-submit with a different failure
-    # mode replaces the prior setting. Lets a facilitator switch demo
-    # paths mid-flight without reset()ing the session.
-    monkeypatch.setenv("DEMO_MODE", "true")
-    # See _effective_user_id in routes/onboarding.py — DEMO_MODE coerces
-    # the owner_id, so the planted session must use that owner.
-    state_machine.get_or_create("cust-1", "user-demo")
-    with TestClient(app) as client:
-        r1 = client.post(
-            "/onboarding/submit",
-            headers=mock_jwt_headers,
-            json={"customerId": "cust-1", "demoFailureMode": "broker_timeout"},
-        )
-        r2 = client.post(
-            "/onboarding/submit",
-            headers=mock_jwt_headers,
-            json={"customerId": "cust-1", "demoFailureMode": "compliance_hold"},
-        )
-    assert r1.status_code == 200
-    assert r2.status_code == 200
-    # submission_id stays the same (idempotent), but the mode flipped.
-    assert r1.json()["submissionId"] == r2.json()["submissionId"]
-    record = state_machine._SESSION_STORE["cust-1"]
-    assert record.demo_failure_mode is not None
-    assert record.demo_failure_mode.value == "compliance_hold"
-
-
-def test_submit_resubmit_without_failure_mode_preserves_existing(
-    mock_jwt_headers: dict[str, str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # body.demo_failure_mode is None → set_demo_failure_mode is never
-    # called → the existing setting survives. Pins the
-    # "if body.demo_failure_mode is not None" gate in the route — a
-    # future refactor that always calls set_demo_failure_mode would
-    # silently clear the prior mode.
-    monkeypatch.setenv("DEMO_MODE", "true")
-    # DEMO_MODE coerces owner_id to "user-demo" (see _effective_user_id).
-    state_machine.get_or_create("cust-1", "user-demo")
-    with TestClient(app) as client:
-        client.post(
-            "/onboarding/submit",
-            headers=mock_jwt_headers,
-            json={"customerId": "cust-1", "demoFailureMode": "activation_failure"},
-        )
-        r = client.post(
-            "/onboarding/submit",
-            headers=mock_jwt_headers,
-            json={"customerId": "cust-1"},
-        )
-    assert r.status_code == 200
-    record = state_machine._SESSION_STORE["cust-1"]
-    assert record.demo_failure_mode is not None
-    assert record.demo_failure_mode.value == "activation_failure"
-
-
-def test_submit_rejects_unknown_demo_failure_mode(mock_jwt_headers: dict[str, str]) -> None:
-    # Pydantic validation catches anything outside the enum.
-    state_machine.get_or_create("cust-1", "user-qa")
-    with TestClient(app) as client:
-        r = client.post(
-            "/onboarding/submit",
-            headers=mock_jwt_headers,
-            json={"customerId": "cust-1", "demoFailureMode": "nuke_everything"},
-        )
-    assert r.status_code == 422
-
-
 def test_submit_rejects_oversized_customer_id(mock_jwt_headers: dict[str, str]) -> None:
     with TestClient(app) as client:
         r = client.post(
@@ -1154,7 +1045,7 @@ def test_submit_with_deliverable_email_calls_helper(
 ) -> None:
     # WEB_APP_URL is read at call time, so override it here to assert the
     # exact link_url shape the helper receives.
-    monkeypatch.setenv("WEB_APP_URL", "https://demo.lasso.test")
+    monkeypatch.setenv("WEB_APP_URL", "https://demo.onboard.test")
     state_machine.get_or_create("cust-1", "user-qa")
     captured: dict[str, object] = {}
 
@@ -1181,7 +1072,7 @@ def test_submit_with_deliverable_email_calls_helper(
         "recipient": _TEST_INVITE_RECIPIENT,
         "subject": "Welcome to McKesson",
         "body": "Body of the message",
-        "link_url": "https://demo.lasso.test/onboarding/welcome?customerId=cust-1",
+        "link_url": "https://demo.onboard.test/onboarding/welcome?customerId=cust-1",
     }
 
 
@@ -1352,7 +1243,7 @@ def test_submit_url_encodes_customer_id_in_link(
     # a space or '+'), the link in the email must encode it correctly.
     # Today the seed ids are safe, but the route now uses urlencode so
     # this guards against a future seed change leaking a broken link.
-    monkeypatch.setenv("WEB_APP_URL", "https://demo.lasso.test")
+    monkeypatch.setenv("WEB_APP_URL", "https://demo.onboard.test")
     state_machine.get_or_create("cust patel+1", "user-qa")
     captured: dict[str, object] = {}
 
@@ -1376,7 +1267,7 @@ def test_submit_url_encodes_customer_id_in_link(
     assert r.status_code == 200, r.text
     assert (
         captured["link_url"]
-        == "https://demo.lasso.test/onboarding/welcome?customerId=cust+patel%2B1"
+        == "https://demo.onboard.test/onboarding/welcome?customerId=cust+patel%2B1"
     )
 
 
@@ -1457,36 +1348,6 @@ def test_status_progresses_when_submitted_at_is_backdated(
         assert stage_item["status"] == "complete", f"{stage_item['id']} not complete"
 
 
-def test_status_surfaces_demo_failure_mode_when_set(
-    mock_jwt_headers: dict[str, str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # Submit with demo failure, then backdate so the failure window has
-    # been crossed (broker_checks fails at t>=10s).
-    monkeypatch.setenv("DEMO_MODE", "true")
-    # DEMO_MODE coerces owner_id to "user-demo" (see _effective_user_id).
-    state_machine.get_or_create("cust-1", "user-demo")
-    with TestClient(app) as client:
-        submit_r = client.post(
-            "/onboarding/submit",
-            headers=mock_jwt_headers,
-            json={"customerId": "cust-1", "demoFailureMode": "broker_timeout"},
-        )
-        assert submit_r.status_code == 200
-        submission_id = submit_r.json()["submissionId"]
-        state_machine._SESSION_STORE["cust-1"].submitted_at = datetime.now(UTC) - timedelta(
-            seconds=12
-        )
-        r = client.get(f"/onboarding/{submission_id}/status", headers=mock_jwt_headers)
-    assert r.status_code == 200
-    payload = r.json()
-    assert payload["demoFailureMode"] == "broker_timeout"
-    assert payload["currentStage"] == "broker_checks"
-    by_id = {s["id"]: s for s in payload["stages"]}
-    assert by_id["broker_checks"]["status"] == "failed"
-    assert by_id["broker_checks"]["failureReason"] is not None
-    assert by_id["compliance_review"]["status"] == "blocked"
-
-
 def test_status_surfaces_activation_failure_at_provisioning_stage(
     mock_jwt_headers: dict[str, str],
 ) -> None:
@@ -1556,81 +1417,13 @@ def test_status_requires_auth() -> None:
     assert r.status_code == 401
 
 
-# ---------------------------------------------------------------------------
-# DEMO_MODE auth relaxation — /save, /submit, /status under is_demo_mode()
-# ---------------------------------------------------------------------------
-
-
-def test_status_csr_scope_under_demo_mode(
-    mock_other_user_headers: dict[str, str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # Seed a submission as user-qa, then GET /status as user-qa-other
-    # with DEMO_MODE on — route drops the ownership check so the second
-    # user sees the timeline instead of 404. Outside DEMO_MODE the
-    # cross-user-404 contract still applies (covered separately above).
-    monkeypatch.setenv("DEMO_MODE", "true")
-    submission_id = _seed_submitted()
-    with TestClient(app) as client:
-        r = client.get(f"/onboarding/{submission_id}/status", headers=mock_other_user_headers)
-    assert r.status_code == 200
-    assert r.json()["submissionId"] == submission_id
-
-
-def test_save_demo_mode_coerces_user_id(
-    mock_jwt_headers: dict[str, str],
-    mock_other_user_headers: dict[str, str],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    # Two distinct mock JWTs (sub=user-qa, sub=user-qa-other) both /save
-    # against the same customerId under DEMO_MODE. Coercion to
-    # "user-demo" means both calls land on the same underlying session
-    # — assert via _SESSION_STORE that exactly one record exists and
-    # its user_id is the coerced value.
-    monkeypatch.setenv("DEMO_MODE", "true")
-    body = {"customerId": "cust-shared", "step": "intake", "data": {"legal_name": "X"}}
-    with TestClient(app) as client:
-        r1 = client.post("/onboarding/save", headers=mock_jwt_headers, json=body)
-        r2 = client.post("/onboarding/save", headers=mock_other_user_headers, json=body)
-    assert r1.status_code == 200
-    assert r2.status_code == 200
-    record = state_machine._SESSION_STORE["cust-shared"]
-    assert record.user_id == "user-demo"
-
-
-def test_save_user_scoped_outside_demo_mode(
+def test_save_is_user_scoped(
     mock_jwt_headers: dict[str, str], mock_other_user_headers: dict[str, str]
 ) -> None:
-    # Pin the unchanged contract: with DEMO_MODE off (autouse delenv),
-    # the second user gets a 404 because the first user's session is
-    # cross-user. No coercion fires.
+    # The second user gets a 404 because the first user's session is cross-user.
     body = {"customerId": "cust-scoped", "step": "intake", "data": {}}
     with TestClient(app) as client:
         r1 = client.post("/onboarding/save", headers=mock_jwt_headers, json=body)
         assert r1.status_code == 200
         r2 = client.post("/onboarding/save", headers=mock_other_user_headers, json=body)
     assert r2.status_code == 404
-
-
-def test_save_logs_real_user_id_under_demo_mode(
-    mock_jwt_headers: dict[str, str],
-    monkeypatch: pytest.MonkeyPatch,
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    # Regression guard: coercion targets state-machine ownership only.
-    # The structured `onboarding_save` log line must continue to carry
-    # the real user_id from the JWT so audit traces are accurate.
-    import logging
-
-    monkeypatch.setenv("DEMO_MODE", "true")
-    caplog.set_level(logging.INFO, logger="app.routes.onboarding")
-    with TestClient(app) as client:
-        r = client.post(
-            "/onboarding/save",
-            headers=mock_jwt_headers,
-            json={"customerId": "cust-log", "step": "intake", "data": {}},
-        )
-    assert r.status_code == 200
-    save_records = [rec for rec in caplog.records if "onboarding_save" in rec.getMessage()]
-    assert save_records, "expected onboarding_save log line"
-    assert any("user-qa" in rec.getMessage() for rec in save_records)
-    assert all("user-demo" not in rec.getMessage() for rec in save_records)

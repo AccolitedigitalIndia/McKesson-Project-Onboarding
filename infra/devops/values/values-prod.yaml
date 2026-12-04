@@ -1,0 +1,38 @@
+# PRODUCTION (non-secret). SKELETON: every REPLACE-ME must be filled in before this can be deployed;
+# the chart refuses to render while any remain. Registry and image tag come from the pipeline.
+global:
+  environment: prod
+
+bffCustomer:
+  replicas: 1 # sessions are held in memory; do not raise until they move to Redis/Postgres
+  config:
+    LOG_FORMAT: json
+    SERVICE_NAME: bff-customer
+    TRUSTED_PROXY_COUNT: "1" # confirm with the dev team for the production ingress
+    CORS_ORIGINS: https://app.REPLACE-ME
+    WEB_APP_URL: https://app.REPLACE-ME
+    # TODO once the auth provider is decided: OIDC_ISSUER, OIDC_JWKS_URL, OIDC_AUDIENCE
+    # TODO: ACS_SENDER_ADDRESS, INTERNAL_GROUPS
+
+ingress:
+  name: onboarding
+  hosts:
+    web: app.REPLACE-ME
+    api: api.REPLACE-ME
+  tls:
+    enabled: true
+    secretName: onboarding-tls
+
+# Secrets come from Key Vault (names only here, values are never in git).
+keyVault:
+  enabled: true
+  name: REPLACE-ME # e.g. kv-mckesson-onb-prod
+  tenantId: REPLACE-ME
+  workloadIdentityClientId: REPLACE-ME # identity with "Key Vault Secrets User" on the vault
+  secrets:
+    - { objectName: prod-database-url, envName: DATABASE_URL }
+    - { objectName: prod-anthropic-api-key, envName: ANTHROPIC_API_KEY }
+    - { objectName: prod-acs-connection-string, envName: ACS_CONNECTION_STRING }
+
+migration:
+  enabled: true

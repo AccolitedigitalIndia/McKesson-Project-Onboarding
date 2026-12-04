@@ -70,3 +70,30 @@ def test_api_error_handler_body() -> None:
     response = TestClient(app).get("/x")
     assert response.status_code == 404
     assert response.json() == {"code": "not_found", "message": "User not found"}
+
+
+def test_an_unhandled_error_keeps_the_services_500_body_and_carries_a_request_id() -> None:
+    from authz_core import public
+
+    from app.config import Settings
+    from app.main import create_app
+
+    app = create_app(
+        Settings(
+            database_url="postgresql://u:p@localhost:1/none",
+            service_tokens={"bff-internal": "t" * 24},
+        )
+    )
+
+    @app.get("/boom")
+    @public
+    async def boom() -> None:
+        raise RuntimeError("secret detail")
+
+    response = TestClient(app, raise_server_exceptions=False).get("/boom")
+    assert response.status_code == 500
+    assert response.json() == {
+        "code": "internal_error",
+        "message": "The request could not be completed",
+    }
+    assert response.headers["x-request-id"]

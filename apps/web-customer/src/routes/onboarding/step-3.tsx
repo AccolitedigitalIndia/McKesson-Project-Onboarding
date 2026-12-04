@@ -20,7 +20,7 @@ import {
   SecondaryButton,
 } from "../../components/common";
 import { getSubmitErrorMessage, getSaveDraftErrorMessage } from "../../utils/errorMessages";
-import type { Archetype } from "@lasso/api-types";
+import type { Archetype } from "@onboard/api-types";
 
 export const Route = createRoute({
   getParentRoute: () => onboardingLayout,

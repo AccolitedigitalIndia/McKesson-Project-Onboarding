@@ -36,6 +36,14 @@ class InvitationCreate(BaseModel):
         return self
 
 
+class InvitationResend(BaseModel):
+    """Body of POST /invitationService/resend: the pending person's address."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    email: EmailStr
+
+
 class InvitationRead(BaseModel):
     """The `onboard.user` row the invitation created. `status` is `invited` until sign-up."""
 

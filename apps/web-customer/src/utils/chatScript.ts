@@ -2,7 +2,7 @@ import type {
   CustomerProfile,
   RegulatoryVerificationRecord,
   RequirementsConfigItem,
-} from "@lasso/api-types";
+} from "@onboard/api-types";
 
 export type ChatTopic = {
   index: number;

@@ -20,7 +20,6 @@ from app.workflow.state_machine import (
     derive_onboarding_status,
     get,
     get_by_submission_id,
-    get_by_submission_id_any_user,
     get_or_create,
     get_session_for_customer,
     record_action,
@@ -28,7 +27,6 @@ from app.workflow.state_machine import (
     record_field,
     reset,
     set_archetype,
-    set_demo_failure_mode,
 )
 from shared_api.schemas import (
     ApproveAction,
@@ -241,31 +239,6 @@ def test_get_by_submission_id_returns_none_for_unknown_id() -> None:
     assert get_by_submission_id("sub-does-not-exist", "user-1") is None
 
 
-def test_get_by_submission_id_any_user_refuses_outside_demo_mode() -> None:
-    # Hard guard against silent ownership bypass: the CSR-scope helper
-    # must raise outside DEMO_MODE so a future caller can't drop the
-    # ownership check by switching helpers without also gating on
-    # is_demo_mode(). The autouse `_mock_auth_env` fixture in
-    # tests/conftest.py keeps DEMO_MODE delenv'd by default.
-    with pytest.raises(RuntimeError, match="DEMO_MODE-only"):
-        get_by_submission_id_any_user("sub-anything")
-
-
-def test_get_by_submission_id_any_user_works_under_demo_mode(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setenv("DEMO_MODE", "true")
-    get_or_create("cust-test", "user-a")
-    _walk_to("cust-test", "user-a", OnboardingStep.submitted)
-    submission_id = state_machine._SESSION_STORE["cust-test"].submission_id
-    assert submission_id is not None
-    # Lookup by ANY user_id (or none at all) succeeds — that's the point.
-    record = get_by_submission_id_any_user(submission_id)
-    assert record is not None
-    assert record.customer_id == "cust-test"
-    assert record.user_id == "user-a"  # original owner preserved on the record
-
-
 def test_get_by_submission_id_bumps_updated_at_to_keep_polling_alive() -> None:
     # /status polls call get_by_submission_id; without bumping updated_at,
     # a session that's only being polled (post-submit, no further /save)
@@ -283,25 +256,6 @@ def test_get_by_submission_id_bumps_updated_at_to_keep_polling_alive() -> None:
     s = get_by_submission_id(submission_id, "user-1")
     assert s is not None
     assert s.updated_at > stale
-
-
-def test_set_demo_failure_mode_persists() -> None:
-    get_or_create("cust-test", "user-1")
-    set_demo_failure_mode("cust-test", "user-1", DemoFailureMode.broker_timeout)
-    s = get("cust-test", "user-1")
-    assert s is not None
-    assert s.demo_failure_mode == DemoFailureMode.broker_timeout
-
-
-def test_set_demo_failure_mode_can_clear() -> None:
-    # Passing None clears any previously-set mode — supports a "retry
-    # without failure" demo path.
-    get_or_create("cust-test", "user-1")
-    set_demo_failure_mode("cust-test", "user-1", DemoFailureMode.compliance_hold)
-    set_demo_failure_mode("cust-test", "user-1", None)
-    s = get("cust-test", "user-1")
-    assert s is not None
-    assert s.demo_failure_mode is None
 
 
 def test_advance_requires_existing_session() -> None:
@@ -322,7 +276,7 @@ def test_reset_clears_fields_and_archetype_but_keeps_record() -> None:
     record_field("cust-test", "user-1", "dea", "DE9876543")
     record_document("cust-test", "user-1", "upl-abc")
     _walk_to("cust-test", "user-1", OnboardingStep.submitted)
-    set_demo_failure_mode("cust-test", "user-1", DemoFailureMode.broker_timeout)
+    state_machine._SESSION_STORE["cust-test"].demo_failure_mode = DemoFailureMode.broker_timeout
     pre_reset_submission_id = state_machine._SESSION_STORE["cust-test"].submission_id
     assert pre_reset_submission_id is not None
 
@@ -340,17 +294,6 @@ def test_reset_clears_fields_and_archetype_but_keeps_record() -> None:
     assert pre_reset_submission_id not in state_machine._SUBMISSION_INDEX
     # Same customer_id remains accessible to the same user — no second mint.
     assert get("cust-test", "user-1") is s
-
-
-def test_reset_clears_pinned_flag() -> None:
-    # A reset session is no longer a fixture — it's an empty, intake-stage
-    # record that should follow the normal 24h TTL. Leaving `pinned=True`
-    # after reset would make a demo-reset record permanently un-evictable,
-    # leaking it past the lifecycle it was meant to model.
-    get_or_create("cust-test", "user-1")
-    state_machine._SESSION_STORE["cust-test"].pinned = True
-    s = reset("cust-test", "user-1")
-    assert s.pinned is False
 
 
 def test_other_user_cannot_mutate_session() -> None:
@@ -396,31 +339,6 @@ def test_get_evicts_then_returns_none_for_expired_record() -> None:
     state_machine._SESSION_STORE["cust-test"].updated_at = datetime.now(UTC) - timedelta(hours=25)
     assert get("cust-test", "user-1") is None
     assert "cust-test" not in state_machine._SESSION_STORE
-
-
-def test_pinned_record_survives_eviction_past_ttl() -> None:
-    # Demo-seed fixtures pin their records so a long-running dev container
-    # doesn't silently lose the seeded pipeline view at the 24h boundary —
-    # the dashboard read path (`get_session_for_customer`) doesn't refresh
-    # `updated_at`, so seeded sessions would otherwise expire in one pass.
-    get_or_create("cust-pinned", "user-1")
-    state_machine._SESSION_STORE["cust-pinned"].pinned = True
-    state_machine._SESSION_STORE["cust-pinned"].updated_at = datetime.now(UTC) - timedelta(hours=25)
-    state_machine._evict_expired(datetime.now(UTC))
-    assert "cust-pinned" in state_machine._SESSION_STORE
-
-
-def test_pinned_submitted_record_keeps_submission_index_entry() -> None:
-    # The submission-index drop is wired to eviction; pinned records must
-    # also keep their index entry so /onboarding/{id}/status keeps resolving.
-    get_or_create("cust-pinned", "user-1")
-    _walk_to("cust-pinned", "user-1", OnboardingStep.submitted)
-    state_machine._SESSION_STORE["cust-pinned"].pinned = True
-    submission_id = state_machine._SESSION_STORE["cust-pinned"].submission_id
-    assert submission_id is not None
-    state_machine._SESSION_STORE["cust-pinned"].updated_at = datetime.now(UTC) - timedelta(hours=25)
-    state_machine._evict_expired(datetime.now(UTC))
-    assert submission_id in state_machine._SUBMISSION_INDEX
 
 
 # ─── record_action — B1.9 internal-action endpoint backing helper ──────────
