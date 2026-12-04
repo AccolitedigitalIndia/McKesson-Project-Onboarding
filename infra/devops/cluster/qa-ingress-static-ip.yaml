@@ -1,0 +1,19 @@
+# QA's ingress controller on QA's static public IP (pip-mckesson-onboarding-qa-ingress, created by
+# infra/terraform layer 10-foundation). Applied once by hand, before the first Helm install:
+#   kubectl apply -f infra/devops/cluster/qa-ingress-static-ip.yaml
+#   kubectl get nginxingresscontroller onboarding-static     # wait until it shows the IP 20.219.108.195
+#
+# Web App Routing (the AKS add-on) runs managed nginx controllers. Its default controller gets a random IP
+# from the cluster's MC_ resource group; this second controller uses the static IP instead, under its own
+# ingress class (values-qa.yaml: ingress.className = onboarding-static). The cluster's identity has Network
+# Contributor on the IP (infra/terraform modules/aks), which lets the load balancer attach it.
+apiVersion: approuting.kubernetes.azure.com/v1alpha1
+kind: NginxIngressController
+metadata:
+  name: onboarding-static
+spec:
+  ingressClassName: onboarding-static
+  controllerNamePrefix: nginx-static
+  loadBalancerAnnotations:
+    service.beta.kubernetes.io/azure-pip-name: pip-mckesson-onboarding-qa-ingress
+    service.beta.kubernetes.io/azure-load-balancer-resource-group: rg-mckesson-onboarding-account-qa

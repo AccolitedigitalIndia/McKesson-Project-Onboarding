@@ -1,4 +1,3 @@
-import { WEB_ENV } from "@lasso/api-types";
 import { createRootRoute, Outlet, redirect, useRouterState } from "@tanstack/react-router";
 import { SessionTimeoutWarning } from "../components/app/SessionTimeoutWarning";
 import { SignedInStatusPage } from "../components/app/SignedInStatusPage";
@@ -14,8 +13,7 @@ function SessionTimeout() {
   const path = useRouterState({ select: (s) => s.location.pathname });
   // Also on the legal pages: a signed-in customer reading the terms keeps the
   // expiry warning and keep-alive. Not on the sign-in flows (no session yet).
-  const enabled =
-    WEB_ENV.authProvider === "bff" && authProvider.isAuthenticated() && monitorsSession(path);
+  const enabled = authProvider.isAuthenticated() && monitorsSession(path);
   const toSignedOut = () => authProvider.signOut("/login/signed-out");
   const { state, stayActive } = useSessionTimeout(enabled, toSignedOut);
   if (!enabled || state.phase !== "warning") return null;

@@ -5,6 +5,8 @@ dependencies (the poetry projects use `package-mode = false`), so uvicorn at `pn
 `python` entry points would not find them. Pytest gets them from `pythonpath` in pyproject.toml.
 
 - `auth_core`: the shared Okta session login (packages/python/auth-core)
+- `session_core`, `authz_core`, `session_login`: sessions in the database, the shared route
+  interceptor and the sign-in backend that joins them to auth-core (MPL-351, ADR-0006)
 - `mckesson_db`: the shared SQLAlchemy models and engine helpers (packages/python/db-migrations)
 - `onboard_logging`: shared logging, correlation and telemetry (packages/python/logging, ADR-0005)
 
@@ -21,7 +23,14 @@ from pathlib import Path
 # Bounded walk up from app/ (a copied-in path such as /app/src/app/__init__.py is shallow, so
 # the search ends quickly and no-ops).
 _here = Path(__file__).resolve()
-for _package in ("auth-core", "db-migrations", "logging"):
+for _package in (
+    "auth-core",
+    "session-core",
+    "authz-core",
+    "session-login",
+    "db-migrations",
+    "logging",
+):
     for _parent in _here.parents[: min(6, len(_here.parents))]:
         _candidate = _parent / "packages" / "python" / _package / "src"
         if _candidate.is_dir():

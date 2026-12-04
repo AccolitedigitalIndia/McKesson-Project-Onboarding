@@ -36,17 +36,7 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | quote }}
 
 {{/* Guard rails: fail the render instead of deploying an unsafe or incomplete release. */}}
 {{- define "onboarding.guards" -}}
-{{- $env := required "global.environment is required (dev, qa, prod, ...)" .Values.global.environment -}}
-{{- $devEnvs := list "local" "development" "dev" -}}
-{{- if not (has $env $devEnvs) -}}
-{{- $cfg := .Values.bffCustomer.config -}}
-{{- if eq (toString (default "false" $cfg.MOCK_AUTH) | lower) "true" -}}
-{{- fail (printf "MOCK_AUTH must not be true when global.environment is %q (allowed only in local|development|dev)" $env) -}}
-{{- end -}}
-{{- if eq (toString (default "false" $cfg.DEMO_MODE) | lower) "true" -}}
-{{- fail (printf "DEMO_MODE must not be true when global.environment is %q (allowed only in local|development|dev)" $env) -}}
-{{- end -}}
-{{- end -}}
+{{- $_ := required "global.environment is required (dev, qa, prod, ...)" .Values.global.environment -}}
 {{- if and (contains "REPLACE-ME" (toJson .Values)) (not .Values.global.allowPlaceholders) -}}
 {{- fail "the values still contain REPLACE-ME placeholders: fill in this environment's values file before deploying" -}}
 {{- end -}}
@@ -68,7 +58,7 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | quote }}
 {{- end -}}
 {{- with .Values.ingress.invitationService -}}
 {{- if .enabled -}}
-{{- if not (index $.Values.services "invitation-service").enabled -}}
+{{- if not (dig "invitation-service" "enabled" false $.Values.services) -}}
 {{- fail "ingress.invitationService.enabled needs services.invitation-service.enabled" -}}
 {{- end -}}
 {{- if not $.Values.ingress.singleHost -}}

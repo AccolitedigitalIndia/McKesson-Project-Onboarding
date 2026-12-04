@@ -4,9 +4,7 @@
 # or from a pre-existing Kubernetes Secret named in bffCustomer.existingSecret.
 
 global:
-  # Written to ENVIRONMENT. Only local|development|dev may enable MOCK_AUTH / DEMO_MODE;
-  # the chart refuses to render otherwise (templates/guards.yaml), and the app itself
-  # refuses to start (apps/bff-customer/src/app/main.py).
+  # Written to ENVIRONMENT.
   environment: ""
   # ACR login server, e.g. <name>.azurecr.io. Set by the pipeline (--set global.registry=...).
   registry: ""
@@ -26,8 +24,6 @@ bffCustomer:
   # Non-secret environment variables for the API (rendered into a ConfigMap).
   # ENVIRONMENT is taken from global.environment and must not be set here.
   config:
-    DEMO_MODE: "false"
-    MOCK_AUTH: "false"
     LOG_FORMAT: json
     SERVICE_NAME: bff-customer
     CORS_ORIGINS: ""

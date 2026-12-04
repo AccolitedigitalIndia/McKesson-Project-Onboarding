@@ -5,7 +5,7 @@
 #
 # Build context is the repo root, because the service uses the shared mckesson_db package:
 #   docker build -f services/user-service/Dockerfile -t mckesson/user-service:local .
-#   docker run --rm -p 8003:8003 -e DATABASE_URL=postgresql://user:pass@host:5432/db -e USER_SERVICE_TOKEN=<24+ chars> \
+#   docker run --rm -p 8003:8003 -e DATABASE_URL=postgresql://user:pass@host:5432/db -e 'USER_SERVICE_TOKENS={"bff-internal":"<24+ chars>"}' \
 #     mckesson/user-service:local
 FROM python:3.11-slim AS builder
 
@@ -23,7 +23,12 @@ WORKDIR /srv/packages/python/db-migrations
 COPY packages/python/db-migrations/pyproject.toml packages/python/db-migrations/README.md ./
 COPY packages/python/db-migrations/src ./src
 
-# session-core (the guard) is a path dependency too and itself depends on db-migrations.
+# authz-core (the shared interceptor) is a path dependency too, and session-core depends on it.
+WORKDIR /srv/packages/python/authz-core
+COPY packages/python/authz-core/pyproject.toml packages/python/authz-core/README.md ./
+COPY packages/python/authz-core/src ./src
+
+# session-core (who is calling) is a path dependency too and itself depends on db-migrations.
 WORKDIR /srv/packages/python/session-core
 COPY packages/python/session-core/pyproject.toml packages/python/session-core/README.md ./
 COPY packages/python/session-core/src ./src
@@ -31,8 +36,10 @@ COPY packages/python/session-core/src ./src
 WORKDIR /srv/services/user-service
 COPY services/user-service/pyproject.toml services/user-service/poetry.lock ./
 RUN poetry install --only main --no-root --no-ansi
+# authz_core imports onboard_logging, which is put on the path (not installed): the check needs it.
+COPY packages/python/logging/src /srv/packages/python/logging/src
 # Fail the build, not the container start, if the editable install of mckesson_db drifts.
-RUN .venv/bin/python -c "import mckesson_db, session_core"
+RUN PYTHONPATH=/srv/packages/python/logging/src .venv/bin/python -c "import mckesson_db, session_core, authz_core"
 
 
 FROM python:3.11-slim AS runtime
@@ -51,6 +58,7 @@ COPY --from=builder --chown=lasso:lasso /srv/services/user-service/.venv ./.venv
 # The editable install of mckesson_db points here.
 COPY --from=builder --chown=lasso:lasso /srv/packages/python/db-migrations/src /srv/packages/python/db-migrations/src
 COPY --from=builder --chown=lasso:lasso /srv/packages/python/session-core/src /srv/packages/python/session-core/src
+COPY --from=builder --chown=lasso:lasso /srv/packages/python/authz-core/src /srv/packages/python/authz-core/src
 COPY --chown=lasso:lasso packages/python/logging/src /srv/packages/python/logging/src
 COPY --chown=lasso:lasso services/user-service/src ./src
 

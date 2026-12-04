@@ -2,7 +2,7 @@
 # (aks-mckesson-onboarding-dev), namespace bounteous-mack-onboard-dev. Non-secret values only.
 #
 # Shape: ONE hostname for web and API (ingress.singleHost), HTTPS with the certificate held in the
-# Kubernetes TLS Secret onboarding-tls, sessions in memory (one API replica), Azure PostgreSQL.
+# Kubernetes TLS Secret onboarding-tls, sessions in the database (SESSION_BACKEND unset = db), Azure PostgreSQL.
 #
 # Hostname mck.dev-bounteous.com: an A record in Bounteous's DNS (managed by IT) points it at
 # 4.187.181.218, the ingress IP of the current cluster. That IP is AKS-managed (in the MC_ resource
@@ -28,10 +28,8 @@ global:
   environment: dev
 
 bffCustomer:
-  replicas: 1 # sign-in attempts and sessions are held in memory: do not raise
+  replicas: 1 # sign-in attempts are held in memory (sessions are in the database): do not raise
   config:
-    DEMO_MODE: "false"
-    MOCK_AUTH: "false"
     LOG_FORMAT: json
     SERVICE_NAME: bff-customer
     TRUSTED_PROXY_COUNT: "1" # one proxy (the ingress) in front of the API
@@ -60,7 +58,8 @@ bffCustomer:
     # accepted only because ENVIRONMENT=dev; QA and later environments need an https URL here.
     INVITATION_SERVICE_URL: http://invitation-service:8007
     # STAFF_EMAIL_DOMAINS / STAFF_SIGNIN_URL deliberately unset: no staff hand-off (bff-internal is not deployed).
-    # SESSION_BACKEND unset = memory.
+    # SESSION_BACKEND unset = db: bff-customer-env (from Key Vault, below) must also hold SESSION_REFRESH_TOKEN_KEYS,
+    # SERVICE_TOKEN_PRIVATE_KEY_PEM and SERVICE_TOKEN_KID, and the db-migrate job must have run.
 
 ingress:
   name: onboarding

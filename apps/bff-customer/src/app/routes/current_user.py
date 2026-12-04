@@ -11,6 +11,7 @@ from app.auth import AuthContext, CurrentUser
 from app.data import onboard_users
 from app.data.customer_repo import DatabaseNotConfigured
 from app.db.engine import is_db_enabled
+from authz_core import authenticated
 from fastapi import APIRouter, HTTPException
 from shared_api.schemas import MeResponse
 
@@ -29,6 +30,7 @@ async def _activate_invited_user(user: AuthContext) -> None:
 
 
 @router.get("/me", response_model=MeResponse, response_model_by_alias=True)
+@authenticated
 async def get_me(user: CurrentUser) -> MeResponse:
     # TEMPORARY: first-sign-in activation is switched off so sign-up completion
     # (/auth/signin/okta/complete) is the only thing that flips invited -> active.

@@ -62,6 +62,7 @@ from auth_core.oidc import auth_context_from_claims, verify_oidc_token
 from auth_core.session_login import TokenError
 from auth_core.session_login.deps import ClientFactoryDep, SettingsDep, StoreDep
 from auth_core.session_login.oidc_client import exchange_interaction_code
+from authz_core import public
 from fastapi import APIRouter, Depends, Request, Response
 from jwt.exceptions import InvalidTokenError, PyJWKClientError
 from shared_api.schemas import (
@@ -98,6 +99,7 @@ router = APIRouter(prefix="/auth/signin/okta", tags=["auth"])
     dependencies=csrf,
 )
 @limiter.limit("10/minute")  # type: ignore[untyped-decorator]
+@public
 async def start(
     request: Request,
     response: Response,
@@ -146,6 +148,7 @@ async def start(
     dependencies=csrf,
 )
 @limiter.limit("10/minute")  # type: ignore[untyped-decorator]
+@public
 async def activation_start(
     request: Request,
     response: Response,
@@ -180,6 +183,7 @@ async def activation_start(
     dependencies=csrf,
 )
 @limiter.limit("10/minute")  # type: ignore[untyped-decorator]
+@public
 async def complete(
     request: Request,
     response: Response,

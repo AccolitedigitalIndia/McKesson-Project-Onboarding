@@ -6,8 +6,6 @@ global:
 bffCustomer:
   replicas: 1 # sessions are held in memory; do not raise until they move to Redis/Postgres
   config:
-    DEMO_MODE: "false" # must stay false: the chart and the app both refuse otherwise
-    MOCK_AUTH: "false"
     LOG_FORMAT: json
     SERVICE_NAME: bff-customer
     TRUSTED_PROXY_COUNT: "1" # confirm with the dev team for the production ingress

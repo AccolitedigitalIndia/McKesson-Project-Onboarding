@@ -8,8 +8,9 @@ uid is sent to the service for ``created_by`` / ``updated_by`` (a client-sent ``
 never forwarded).
 
 ``USER_SERVICE_URL`` is the service's base URL, for example ``http://user-service:8000``.
-``USER_SERVICE_TOKEN`` is the shared secret the service requires (sent as ``X-Service-Token``); the
-same value must be set on both sides.
+``USER_SERVICE_TOKEN`` is this service's own key (sent as ``X-Service-Token``); it must equal the
+"bff-internal" entry of the user-service's ``USER_SERVICE_TOKENS``, and opens only the role and
+access routes.
 """
 
 from __future__ import annotations
@@ -21,8 +22,7 @@ from collections.abc import AsyncIterator
 from typing import Annotated
 
 import httpx
-from app.deps import StaffContext, require_permission
-from auth_core.session_login import require_same_origin
+from authz_core import Caller, get_caller, requires
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from onboard_logging import get_logger
 
@@ -37,11 +37,8 @@ _UUID = re.compile(r"[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
 _QUERY_PARAMS = {"q", "is_active", "limit", "offset", "user_uid", "group_uid", "tenant_uid"}
 _FORWARDED_RESPONSE_HEADERS = ("content-type", "location")
 
-router = APIRouter(
-    prefix="/admin",
-    tags=["admin"],
-    dependencies=[Depends(require_same_origin)],
-)
+# CSRF (Origin on unsafe methods) is checked for every non-public route by the staff resolver.
+router = APIRouter(prefix="/admin", tags=["admin"])
 
 
 def user_service_token() -> str | None:
@@ -57,7 +54,7 @@ async def get_user_service_client() -> AsyncIterator[httpx.AsyncClient]:
         yield client
 
 
-Admin = Annotated[StaffContext, Depends(require_permission(ADMIN_PERMISSION))]
+Admin = Annotated[Caller, Depends(get_caller)]
 Client = Annotated[httpx.AsyncClient, Depends(get_user_service_client)]
 
 
@@ -82,6 +79,7 @@ def _allowed(path: str) -> bool:
 
 
 @router.api_route("/{path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"])
+@requires(ADMIN_PERMISSION)
 async def forward(path: str, request: Request, admin: Admin, client: Client) -> Response:
     if not _allowed(path):
         raise HTTPException(status_code=404, detail="Not found")
