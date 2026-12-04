@@ -1,4 +1,4 @@
-import { PASSWORD_RULES, type PasswordRuleId } from "@lasso/api-types";
+import { PASSWORD_RULES, type PasswordRuleId } from "@onboard/api-types";
 import { RequirementList } from "@onboard/ui";
 import { CREATE_PASSWORD_SCREEN, PASSWORD_RULE_LABELS } from "../../content/signinCopy";
 

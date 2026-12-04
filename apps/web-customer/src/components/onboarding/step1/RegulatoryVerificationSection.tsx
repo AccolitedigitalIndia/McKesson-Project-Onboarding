@@ -1,4 +1,4 @@
-import type { RegulatoryVerificationRecord, StatusVariant } from "@lasso/api-types";
+import type { RegulatoryVerificationRecord, StatusVariant } from "@onboard/api-types";
 import { DetailRow, SectionCard, SectionCardHeader } from "../../common";
 
 interface RegulatoryVerificationSectionProps {

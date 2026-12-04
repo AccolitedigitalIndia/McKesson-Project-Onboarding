@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { InternalActionRequest, InternalActionType } from "@lasso/api-types";
+import type { InternalActionRequest, InternalActionType } from "@onboard/api-types";
 import { Modal } from "@onboard/ui";
 import { Banner, PrimaryButton, SecondaryButton } from "../common";
 import type { UsePostActionResult } from "../../hooks/onboarding";

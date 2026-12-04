@@ -1,4 +1,4 @@
-import type { SigninStep } from "@lasso/api-types";
+import type { SigninStep } from "@onboard/api-types";
 import { useEffect } from "react";
 import { useGoToStep, useSigninState } from "./useSignin";
 
@@ -28,6 +28,7 @@ export function useRequireStep(expected: SigninStep) {
     // The full email: only the invitation's Log In screen (activation_signin) gets it.
     email: data?.email ?? "",
     hasPasskey: data?.hasPasskey ?? false,
+    lostPasskey: data?.lostPasskey ?? false,
     customerName: data?.customerName ?? "",
     maxAttempts: data?.maxAttempts ?? 3,
     error: data?.error ?? null,

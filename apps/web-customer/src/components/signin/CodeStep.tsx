@@ -1,4 +1,4 @@
-import type { SigninStep, SigninStepResponse } from "@lasso/api-types";
+import type { SigninStep, SigninStepResponse } from "@onboard/api-types";
 import { useState } from "react";
 import { CODE_SCREEN, RATE_LIMITED } from "../../content/signinCopy";
 import { useRequireStep } from "../../hooks/signin/useRequireStep";
@@ -8,6 +8,7 @@ import { SignInLayout } from "./SignInLayout";
 
 interface CodeStepProps {
   step: SigninStep;
+  stepLabel?: string;
   title: string;
   intro: (masked: string) => string;
   submitLabel: string;
@@ -16,11 +17,12 @@ interface CodeStepProps {
   showLegalLine?: boolean;
 }
 
-// A 6-digit emailed-code screen: 2.2/2.3 (verify your email) and 2.9 (second
-// step). Wrong codes show "Attempt n of 3"; the server ends the attempt after
+// A 6-digit emailed-code screen: 2.9 (step 3 of 3 of activation, verify your
+// email). Wrong codes show "Attempt n of 3"; the server ends the attempt after
 // the last one (2.4 for the invitation, 3.14 for the second step).
 export function CodeStep({
   step,
+  stepLabel,
   title,
   intro,
   submitLabel,
@@ -86,6 +88,7 @@ export function CodeStep({
   return (
     <SignInLayout showLegalLine={showLegalLine}>
       <CodeForm
+        stepLabel={stepLabel}
         title={title}
         intro={intro(maskedEmail)}
         code={code}

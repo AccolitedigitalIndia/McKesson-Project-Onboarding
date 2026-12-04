@@ -1,6 +1,6 @@
 import { createRoute, redirect, useNavigate } from "@tanstack/react-router";
 import { useCallback, useState } from "react";
-import type { RequirementsConfigItem } from "@lasso/api-types";
+import type { RequirementsConfigItem } from "@onboard/api-types";
 import { Route as onboardingLayout, useOnboardingNav } from "./__layout";
 import { useSaveDraft } from "../../hooks/onboarding/useSaveDraft";
 import { ApiError } from "../../services/onboardingApi";

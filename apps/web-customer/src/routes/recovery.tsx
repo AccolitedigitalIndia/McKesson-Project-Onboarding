@@ -1,4 +1,4 @@
-import { SigninIdentifyRequestSchema } from "@lasso/api-types";
+import { SigninIdentifyRequestSchema } from "@onboard/api-types";
 import { createRoute, useNavigate } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { NewPasswordForm } from "../components/signin/NewPasswordForm";

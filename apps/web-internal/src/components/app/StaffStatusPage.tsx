@@ -4,7 +4,7 @@
 // on @onboard/ui's StatusPage (Figma "UI - Sign In and Create Account",
 // 2533:3995): the signed-in header (2535:4111) and the card.
 
-import { getInitials, type AuthUser } from "@lasso/auth";
+import { getInitials, type AuthUser } from "@onboard/auth";
 import { StatusPage, type AccountSummary, type StatusPageProps } from "@onboard/ui";
 import { useEffect, useState } from "react";
 import { authProvider } from "../../auth";

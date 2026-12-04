@@ -1,6 +1,6 @@
 """Standard error envelope for unhandled errors (ADR-0005, AC2).
 
-Shape (mirrored by `ErrorEnvelope` in lasso-schemas and `ErrorEnvelopeSchema` in api-types)::
+Shape (mirrored by `ErrorEnvelope` in onboard-schemas and `ErrorEnvelopeSchema` in api-types)::
 
     {"error": {"code": "internal_error", "message": "<text>", "reference": "<request_id>"}}
 

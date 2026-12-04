@@ -23,6 +23,7 @@ from urllib.parse import urlparse
 from app.signin.gateway import (
     ActivationStart,
     ActivationStatus,
+    GatewayError,
     IdentifyResult,
     IdentifyStatus,
     OtpResult,
@@ -210,19 +211,22 @@ class ScriptedGateway:
                 return PasswordResult(PasswordStatus.LOCKED, state)
             return PasswordResult(PasswordStatus.INVALID, state)
         user.failed_passwords = 0
-        return PasswordResult(PasswordStatus.OK, {**state, "password_ok": True})
+        return PasswordResult(PasswordStatus.OK, {**state, "first_factor_ok": True})
 
     async def resend_code(self, state: dict[str, Any]) -> dict[str, Any]:
         return state  # the mock code never changes
 
     async def verify_code(self, state: dict[str, Any], code: str) -> OtpResult:
         user = self._user(state)
-        if user is None or not state.get("password_ok"):
+        if user is None or not state.get("first_factor_ok"):
             # The router enforces the order too; this is defence in depth.
             return OtpResult(OtpStatus.INVALID, state=state)
         if not _equal(code, self._code):
             return OtpResult(OtpStatus.INVALID, state=state)
-        return OtpResult(OtpStatus.OK, identity=self._identity(user), state=state)
+        # Both factors passed: only now may a lost passkey be replaced (3.12).
+        return OtpResult(
+            OtpStatus.OK, identity=self._identity(user), state={**state, "signed_in": True}
+        )
 
     async def passkey_signin_options(self, state: dict[str, Any]) -> PasskeyOptions:
         user = self._user(state)
@@ -261,7 +265,37 @@ class ScriptedGateway:
                     user.locked = True
             return OtpResult(OtpStatus.INVALID, state=spent)
         user.failed_passwords = 0
-        return OtpResult(OtpStatus.OK, identity=self._identity(user), state=spent)
+        # The first factor: the "emailed" code comes next (verify_code).
+        return OtpResult(OtpStatus.OK, state={**spent, "first_factor_ok": True})
+
+    # --- lost or unavailable passkey -------------------------------------------
+
+    async def passkey_replacement_options(self, state: dict[str, Any]) -> PasskeyOptions:
+        user = self._user(state)
+        if user is None or not state.get("signed_in"):
+            raise GatewayError("passkey replacement before both factors")
+        options = await self.passkey_registration_options(state)
+        # No excludeCredentials: the old passkey may still be on this device (for example
+        # a phone that was only out of reach), and the new one replaces it anyway.
+        options.options["excludeCredentials"] = []
+        return options
+
+    async def replace_passkey(self, state: dict[str, Any], credential: dict[str, Any]) -> OtpResult:
+        user = self._user(state)
+        challenge = str(state.get("passkey_challenge", ""))
+        cred_id = str(credential.get("id", ""))
+        spent = {k: v for k, v in state.items() if k != "passkey_challenge"}  # single use
+        if (
+            user is None
+            or user.pending
+            or not state.get("signed_in")
+            or not challenge
+            or not cred_id
+            or not self._check_client_data(credential, challenge, "webauthn.create")
+        ):
+            return OtpResult(OtpStatus.INVALID, state=spent)
+        user.passkeys = {cred_id}  # the new passkey replaces every old one
+        return OtpResult(OtpStatus.OK, state=spent)
 
     async def resend_invitation(self, state: dict[str, Any]) -> None:
         user = self._user(state)
@@ -348,9 +382,12 @@ class ScriptedGateway:
             or not cred_id
             or not self._check_client_data(credential, challenge, "webauthn.create")
         ):
-            return OtpResult(OtpStatus.INVALID, state=state)
-        # Held until the emailed code checks out (verify_mfa_enrollment).
-        held = {k: v for k, v in state.items() if k not in ("passkey_challenge", "held_password")}
+            # The challenge is spent; the held password stays for a retry or a skip.
+            spent = {k: v for k, v in state.items() if k != "passkey_challenge"}
+            return OtpResult(OtpStatus.INVALID, state=spent)
+        # Held next to the password until the emailed code checks out
+        # (verify_mfa_enrollment).
+        held = {k: v for k, v in state.items() if k != "passkey_challenge"}
         return OtpResult(OtpStatus.OK, state={**held, "held_passkey": cred_id})
 
     async def set_initial_password(self, state: dict[str, Any], password: str) -> PasswordSetResult:
@@ -362,8 +399,11 @@ class ScriptedGateway:
             return PasswordSetResult(False, failed_rules=failed, state=state)
         # Held until the emailed code checks out (verify_mfa_enrollment). The
         # state stays on the server, in the attempt; it is never sent out.
-        held = {k: v for k, v in state.items() if k != "held_passkey"}
-        return PasswordSetResult(True, state={**held, "held_password": password})
+        return PasswordSetResult(True, state={**state, "held_password": password})
+
+    async def skip_passkey(self, state: dict[str, Any]) -> dict[str, Any]:
+        # No passkey: drop any pending challenge; the "emailed" code is MOCK_SIGNIN_CODE.
+        return {k: v for k, v in state.items() if k not in ("passkey_challenge", "held_passkey")}
 
     async def verify_mfa_enrollment(self, state: dict[str, Any], code: str) -> OtpResult:
         user = self._user(state)
@@ -372,13 +412,12 @@ class ScriptedGateway:
         if (
             user is None
             or not user.pending
-            or not (held_password or held_passkey)
+            or not held_password  # the password is step 1 of 3, never skipped
             or not _equal(code, self._code)
         ):
             return OtpResult(OtpStatus.INVALID, state=state)
         # The inbox is proven: save what was held and finish activation.
-        if held_password:
-            user.password = str(held_password)
+        user.password = str(held_password)
         if held_passkey:
             user.passkeys.add(str(held_passkey))
         user.pending = False
