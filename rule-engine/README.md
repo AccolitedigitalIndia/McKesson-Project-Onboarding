@@ -166,6 +166,24 @@ python -m venv .venv ; .\.venv\Scripts\pip install pyyaml common-expression-lang
 .\.venv\Scripts\python -m pytest -q                # test_live.py, against the seed rules
 ```
 
+## Playground: run a rule from a web page
+
+`playground/` is a local page for trying a rule by hand. Pick a rule and the page shows one input per fact
+in its `uses`, with a control that matches the fact's catalog type: a yes/no or choice dropdown, a state
+list, checkboxes for `choices`, a date picker, or a number box. Press Execute to see the outcome, the
+statement that decided it and the status. Facts left blank count as not given, and the page lists which
+missing facts could change the answer. "Fill from an example" loads a row of the rule's Examples table and
+checks the result against that row's expected outcome.
+
+```powershell
+.\.venv\Scripts\python playground\server.py          # rules from the rule service (seed files if it is down)
+.\.venv\Scripts\python playground\server.py --seed   # seed files only
+# open http://127.0.0.1:8010   (--port to change, --url or ONBOARD_RULES_URL for the rule service)
+```
+
+It uses only the standard library, binds to 127.0.0.1 and saves nothing. The JSON endpoints behind it are
+`GET /api/rules`, `GET /api/rules/{id}` and `POST /api/rules/{id}/evaluate` with `{"facts": {...}}`.
+
 The engine is served to Claude as MCP tools by `mcp/onboard-mcp` (`src/onboard_mcp/engine_tools.py`; the rule-editor plugin carries the commands):
 `list_runnable_rules`, `explain_rule`, `evaluate_rule`, `evaluate_rule_text`,
 `evaluate_case_all_rules`, `verify_rule`, `verify_rule_text`. It reads the rules from `ONBOARD_RULES_URL`
