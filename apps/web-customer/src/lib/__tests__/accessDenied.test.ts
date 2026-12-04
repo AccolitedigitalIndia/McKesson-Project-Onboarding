@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { ApiError } from "../services/onboardingApi";
-import { parseReference } from "../routes/access-denied";
+import { ApiError } from "../../services/onboardingApi";
+import { parseReference } from "../../routes/access-denied";
 import {
   handleApiError,
   isAccessDenied,
@@ -9,8 +9,8 @@ import {
   SKIP_ACCESS_DENIED,
   setAccessDeniedHandler,
   setUnauthorizedHandler,
-} from "./accessDenied";
-import { queryClient } from "./queryClient";
+} from "../accessDenied";
+import { queryClient } from "../queryClient";
 
 afterEach(() => {
   setAccessDeniedHandler(null);
