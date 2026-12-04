@@ -30,9 +30,8 @@ from typing import Any, Literal
 from urllib.parse import urlencode, urlparse
 
 import structlog
-from app import debug_controls
-from app.access import require_customer_access
-from app.auth import CurrentUser, is_demo_mode
+from app.access import is_internal, require_customer_access, require_internal
+from app.auth import CurrentUser
 from app.data import customer_repo
 from app.email.acs_client import AcsSendOutcome, send_invite_email
 from app.limiter import limiter
@@ -49,14 +48,15 @@ from app.workflow.state_machine import (
 from app.workflows.engine import EngineResult, resolve_for_fields, sanitize_fields_for_llm
 from app.workflows.registry import load_workflow
 from app.workflows.runtime import WorkflowContext, evaluate_exception_via_loop
+from authz_core import get_caller, requires, requires_any
 from fastapi import APIRouter, Body, HTTPException, Path, Request, Response
 from fastapi.openapi.models import Example
+from onboard_logging import AccessDenied
 from shared_api.schemas import (
-    ActivationOverride,
     ClassificationConfidence,
-    DemoFailureMode,
     ExceptionResolution,
     InternalActionRequest,
+    InternalActionType,
     OnboardingStatusResponse,
     RequestClarificationResolution,
     SaveRequest,
@@ -122,40 +122,11 @@ def _resolve_web_app_url() -> str:
     return raw
 
 
-# DEMO_MODE auth posture: under DEMO_MODE the deployed env is an
-# "audience playground" — multiple Supabase-authed reviewers should be
-# able to drive the seeded fixtures without coordinating who owns
-# which session record. /save and /submit coerce every state-machine
-# ownership call to this constant so any authed user transparently
-# lands on the same shared session. Outside DEMO_MODE the route stays
-# strictly user-scoped (the cross-user 404-not-403 contract). Logs
-# and contextvars keep the real `user.user_id` for traceability —
-# coercion only affects the state-machine ownership lookup.
-#
-# Kept in lockstep with `apps/bff-customer/src/app/data/seed_sessions.json`,
-# which seeds every demo session under this same user_id so the
-# fixtures are reachable through the coerced path.
-_DEMO_USER_ID = "user-demo"
-
-
-def _effective_user_id(real_user_id: str) -> str:
-    """Return the state-machine ownership key for the current request.
-
-    Coerces to `_DEMO_USER_ID` under DEMO_MODE; otherwise returns the
-    real authed user_id. Audit-log fields and structured logs should
-    continue to use the *real* `user.user_id` so traces still show
-    the actual signed-in user.
-    """
-    return _DEMO_USER_ID if is_demo_mode() else real_user_id
-
-
-# Examples target the demo seed's per-customer step so a copy-paste run
-# from Swagger UI works without first walking the session forward. The
-# three pre-submit fixtures span three archetypes:
+# Examples show a session at a given step so a copy-paste run from Swagger UI works without
+# first walking it forward. The three examples span three archetypes:
 #   patel       → review step,    independent_pharmacy
 #   midwest     → documents step, healthcare_network
 #   riverside   → verify step,    ltc_facility
-# See `apps/bff-customer/src/app/data/seed_sessions.json`.
 #
 # `data` keys MUST match the workflow definition's field names
 # (snake_case — see `apps/bff-customer/src/app/workflows/definitions/verify_customer_data.md`).
@@ -279,15 +250,8 @@ _SAVE_RESPONSES: dict[int | str, dict[str, Any]] = {
 
 _SUBMIT_REQUEST_EXAMPLES: dict[str, Example] = {
     "patel_happy_path": Example(
-        summary="Submit without forcing a demo failure",
-        value={"customerId": "cust-patel-ophthalmology", "demoFailureMode": None},
-    ),
-    "force_compliance_hold": Example(
-        summary="Demo: force compliance hold during activation",
-        value={
-            "customerId": "cust-patel-ophthalmology",
-            "demoFailureMode": "compliance_hold",
-        },
+        summary="Submit the onboarding",
+        value={"customerId": "cust-patel-ophthalmology"},
     ),
 }
 
@@ -490,6 +454,7 @@ _ACTION_RESPONSES: dict[int | str, dict[str, Any]] = {
     response_model=SaveResponse,
     responses=_SAVE_RESPONSES,
 )
+@requires("wizard.access")
 @limiter.limit("30/minute")  # type: ignore[untyped-decorator]
 async def save_onboarding(
     request: Request,
@@ -498,15 +463,13 @@ async def save_onboarding(
     body: SaveRequest = Body(openapi_examples=_SAVE_REQUEST_EXAMPLES),
 ) -> SaveResponse:
     await require_customer_access(body.customer_id, user)
-    owner_id = _effective_user_id(user.user_id)
+    owner_id = user.user_id
     try:
         record = state_machine.get_or_create(body.customer_id, owner_id)
     except PermissionError:
         # Another user owns this customer_id. Surface as 404 (same as a
         # never-created session) so the response can't be used to
-        # enumerate other users' onboardings. Under DEMO_MODE the
-        # owner_id is coerced to a shared sentinel so this branch is
-        # effectively unreachable for fixture customers.
+        # enumerate other users' onboardings.
         raise HTTPException(status_code=404, detail="Onboarding session not found") from None
 
     if record.current_step == OnboardingStep.submitted:
@@ -806,6 +769,7 @@ def _map_message_to_resolution(
     response_model=SubmitResponse,
     responses=_SUBMIT_RESPONSES,
 )
+@requires("wizard.access")
 @limiter.limit("10/minute")  # type: ignore[untyped-decorator]
 async def submit_onboarding(
     request: Request,
@@ -814,7 +778,7 @@ async def submit_onboarding(
     body: SubmitRequest = Body(openapi_examples=_SUBMIT_REQUEST_EXAMPLES),
 ) -> SubmitResponse:
     await require_customer_access(body.customer_id, user)
-    owner_id = _effective_user_id(user.user_id)
+    owner_id = user.user_id
     record = state_machine.get(body.customer_id, owner_id)
     if record is None:
         raise HTTPException(status_code=404, detail="Onboarding session not found")
@@ -830,24 +794,6 @@ async def submit_onboarding(
     was_already_submitted = record.current_step == OnboardingStep.submitted
     if not was_already_submitted:
         record = _walk_to_submitted(body.customer_id, owner_id, record.current_step)
-
-    # Only stamp the demo failure mode when DEMO_MODE is active. The
-    # field is part of the schema unconditionally so the frontend can
-    # use the same payload shape across envs, but the server silently
-    # ignores the value outside DEMO_MODE — and warns so a stray demo
-    # toggle is visible in logs.
-    if body.demo_failure_mode is not None:
-        if is_demo_mode():
-            record = state_machine.set_demo_failure_mode(
-                body.customer_id, owner_id, body.demo_failure_mode
-            )
-        else:
-            log.warning(
-                "onboarding_submit_demo_flag_ignored",
-                customer_id=body.customer_id,
-                user_id=user.user_id,
-                requested_mode=body.demo_failure_mode.value,
-            )
 
     if record.submission_id is None or record.submitted_at is None:
         # Unreachable in normal flow: the section above guarantees the
@@ -867,7 +813,6 @@ async def submit_onboarding(
         customer_id=body.customer_id,
         user_id=user.user_id,
         submission_id=record.submission_id,
-        demo_failure_mode=record.demo_failure_mode.value if record.demo_failure_mode else None,
     )
 
     # PoC ONLY — invite email send. All three fields required; otherwise
@@ -915,6 +860,7 @@ async def submit_onboarding(
     response_model=OnboardingStatusResponse,
     responses=_STATUS_RESPONSES,
 )
+@requires_any("wizard.access", "queue.view_own")
 @limiter.limit("60/minute")  # type: ignore[untyped-decorator]
 async def onboarding_status(
     request: Request,
@@ -922,19 +868,51 @@ async def onboarding_status(
     user: CurrentUser,
     submission_id: str = Path(..., min_length=1, max_length=64),
 ) -> OnboardingStatusResponse:
-    # Under DEMO_MODE the route is CSR-scope: any authed user can drill
-    # into any submission so the audience can poke at seeded fixtures.
-    # Outside DEMO_MODE the user-scoped 404-not-403 ownership contract
-    # remains in force.
-    record = (
-        state_machine.get_by_submission_id_any_user(submission_id)
-        if is_demo_mode()
-        else state_machine.get_by_submission_id(submission_id, user.user_id)
-    )
+    # McKesson staff work cases that customers own, so for them ownership is not the test (the route
+    # already required a permission). Everyone else (customers) keeps the user-scoped 404-not-403
+    # ownership contract.
+    if is_internal(user):
+        record = state_machine.get_by_submission_id_for_staff(submission_id)
+    else:
+        record = state_machine.get_by_submission_id(submission_id, user.user_id)
     if record is None:
         raise HTTPException(status_code=404, detail="Submission not found")
 
     return _render_status(record, submission_id)
+
+
+# The permission each reviewer action needs. PROPOSAL pending product confirmation: change a value
+# here (and nothing else) when product decides otherwise.
+ACTION_PERMISSION: dict[InternalActionType, str] = {
+    InternalActionType.approve: "signoff.business_unit",
+    InternalActionType.request_info: "document.review",
+    InternalActionType.place_hold: "document.review",
+    InternalActionType.override_warning: "validation.override",
+}
+
+
+def _require_action_permission(request: Request, action_type: InternalActionType) -> None:
+    """403 unless the caller holds the permission of the submitted action.
+
+    The interceptor admits anyone holding at least one of the codes and puts the codes it read on
+    this very call on the caller: no second permission read. Runs after the body is validated (an
+    unknown action_type is a 422) and before any state change.
+    """
+    caller = get_caller(request)
+    required = ACTION_PERMISSION[action_type]
+    if required in caller.permissions:
+        return
+    route = request.scope.get("route")
+    log.warning(
+        "access_denied",
+        reason="missing_permission",
+        needs="action",
+        required=[required],
+        user_id=str(caller.user_uid) if caller.user_uid is not None else None,
+        route=getattr(route, "path_format", None) or "unmatched",
+        method=request.method,
+    )
+    raise AccessDenied(reason="missing_permission", logged=True)
 
 
 @router.post(
@@ -942,6 +920,7 @@ async def onboarding_status(
     response_model=OnboardingStatusResponse,
     responses=_ACTION_RESPONSES,
 )
+@requires_any(*sorted(set(ACTION_PERMISSION.values())))
 @limiter.limit("30/minute")  # type: ignore[untyped-decorator]
 async def post_internal_action(
     request: Request,
@@ -956,13 +935,16 @@ async def post_internal_action(
     a missing `note` (or `verification_id` for override) at the 422
     boundary, so the route can assume the payload is well-formed.
     """
+    # A reviewer action is for McKesson staff only. Without this a customer, who owns their own
+    # submission, passed the ownership check and could approve it themselves.
+    require_internal(user)
+    _require_action_permission(request, body.action_type)
     try:
-        # `actor_user_id` always carries the *real* signed-in user (for
-        # the audit log entry); `csr_scope` toggles the ownership check
-        # off under DEMO_MODE so any authed reviewer can act on any
-        # submission. Outside DEMO_MODE ownership remains enforced.
+        # `actor_user_id` always carries the *real* signed-in user (for the audit log entry).
+        # `csr_scope`: ownership is not the test for staff (the caller holds this action's
+        # permission, checked above, and a reviewer acts on cases customers own).
         record = state_machine.record_action(
-            submission_id, user.user_id, body, csr_scope=is_demo_mode()
+            submission_id, user.user_id, body, csr_scope=is_internal(user)
         )
     except IdempotencyError as exc:
         # state_machine already logs `internal_action_idempotent_reject`
@@ -997,7 +979,7 @@ def _render_status(
 
     Encodes the precedence rule between `approved_at` and any failure
     mode in one place: an approval supersedes a prior compliance hold
-    (and any /debug/controls override), so the failure-mode resolution
+    so the failure-mode resolution
     is skipped entirely when `approved_at` is set. The simulator
     honors approved_at independently, but doing the short-circuit here
     keeps the precedence explicit at the call site rather than leaking
@@ -1008,11 +990,7 @@ def _render_status(
     a future contract regression rather than a runtime guard.
     """
     assert record.submitted_at is not None
-    failure_mode = (
-        None
-        if record.approved_at is not None
-        else _effective_failure_mode(record.demo_failure_mode)
-    )
+    failure_mode = None if record.approved_at is not None else record.demo_failure_mode
     return activation.compute_activation_status(
         submission_id=submission_id,
         customer_id=record.customer_id,
@@ -1020,22 +998,6 @@ def _render_status(
         demo_failure_mode=failure_mode,
         approved_at=record.approved_at,
     )
-
-
-def _effective_failure_mode(stamped: DemoFailureMode | None) -> DemoFailureMode | None:
-    """Apply B1.7 facilitator override on top of the record's stamped value.
-
-    /debug/controls flips activation outcome mid-poll without re-issuing
-    /submit. ActivationOverride.happy clears the record value to force a
-    clean timeline; specific failure modes route through DemoFailureMode
-    unchanged.
-    """
-    override = debug_controls.get_activation_override()
-    if override is None:
-        return stamped
-    if override == ActivationOverride.happy:
-        return None
-    return DemoFailureMode(override.value)
 
 
 def _persist_data(

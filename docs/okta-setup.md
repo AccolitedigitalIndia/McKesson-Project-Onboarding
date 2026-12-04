@@ -148,7 +148,7 @@ Staff never use the customer password and code screens.
 | IdP routing rule   | Users whose login matches the McKesson domains → McKesson IdP                                |
 | App integration    | Existing staff Web app (bff-internal), Authorization Code + PKCE                             |
 | Groups claim       | ID token includes `groups` (filter: the OnBoard groups below)                                |
-| Groups (TBC names) | `OnBoard-Users` (app access) and one group per staff role, see 5.3                           |
+| Groups (TBC names) | `OnBoard-Users` (app access), `OnBoard-Admins` (admin), `OnBoard-Specialists` (specialist)   |
 | App sign-on policy | Defer to the IdP's MFA. Do not add an Okta second factor (decision: staff MFA is McKesson's) |
 
 ### 5.2 Authorization layers (bff-internal)
@@ -162,29 +162,6 @@ Staff never use the customer password and code screens.
 Account type and roles are read from the `groups` claim today. If McKesson decides on a
 profile attribute instead, deliver it as a claim and change the configuration. The code
 does not need to change.
-
-### 5.3 Staff roles
-
-The role keys are `StaffRole` in onboard-schemas and `StaffRoleEnum` in `@onboard/api-types`.
-They are also the portal role names in `onboard.auth_group` (migration 0011; the portal's
-admin role stays `portal.admin`). A staff member may hold several roles. `GET /api/access`
-returns them in the order below, and `primaryRole`, the first of them, is the role whose
-Command Center dashboard the user lands on. Roles do not inherit from each other.
-
-| Role                    | Key                     | Okta group (TBC)                 |
-| ----------------------- | ----------------------- | -------------------------------- |
-| Onboarding Specialist   | `onboarding_specialist` | `OnBoard-Onboarding-Specialists` |
-| Onboarding Team Lead    | `onboarding_team_lead`  | `OnBoard-Onboarding-Team-Leads`  |
-| Sales / Account Manager | `sales_account_manager` | `OnBoard-Sales-Account-Managers` |
-| Credit / Underwriting   | `credit_underwriting`   | `OnBoard-Credit-Underwriting`    |
-| GPO Specialist          | `gpo_specialist`        | `OnBoard-GPO-Specialists`        |
-| MDM Specialist          | `mdm_specialist`        | `OnBoard-MDM-Specialists`        |
-| Administrator           | `admin`                 | `OnBoard-Admins`                 |
-
-`STAFF_ROLE_GROUPS` maps each group to its key (`Group:key,...`). An unknown key stops
-bff-internal from starting. In local dev (`SIGNIN_GATEWAY=mock`) `mock_staff.json` has one
-user per role (for example `gpo.specialist@mckesson.example`), a user with two roles, and
-the 1.7 / 1.6 cases.
 
 ## 6. Session timeout (both apps), Phase 2
 
@@ -254,24 +231,7 @@ the mock gateway stands in. Requested Okta changes are in
   password, then the passkey, then the email (`oktaIdxTransport.ts`). It has not yet
   run against a live org with a passkey (Okta's relying-party ID is its own domain,
   so localhost cannot create one).
-- **Lost or unavailable passkey (3.11 / 3.12).** "Can't use your passkey?" on 3.3 sends
-  the customer to the password. After the password and the emailed code, 3.12 offers a
-  new passkey on this device before the session starts:
-  - **Set up a passkey:** the new passkey replaces every other passkey on the account, so
-    the lost one can no longer sign in.
-  - **Not now** (or a device that can't create one): signs in and keeps the old passkey.
-    The offer comes back only when the customer chooses "Can't use your passkey?" again.
-  - A failure at 3.12 never ends the sign-in. The customer is already verified, so it
-    offers Try again and Not now.
-
-  This works with the BFF gateway (`SIGNIN_TRANSPORT=gateway`): the mock implements it,
-  and the Okta IDX gateway has `passkey_replacement_options` and `replace_passkey`
-  placeholders. The Okta Identity Engine has no sign-in step that replaces a passkey,
-  so the real gateway needs another Okta API to enrol the new WebAuthn authenticator
-  and delete the old ones: the MyAccount API or the Management API (scopes and grant to
-  be confirmed with McKesson's Okta admin). With the Okta JS transport (`SIGNIN_TRANSPORT=okta_js`), "Can't use
-  your passkey?" only switches to the password; 3.12 is not offered, and a lost passkey
-  must be removed by an Okta admin (**Reset Authenticators** on the user).
+- "I can't use my sign-in method" (3.11/3.12) is not in scope yet.
 
 ### 7.3 Password recovery (3.6 to 3.10)
 

@@ -52,7 +52,8 @@ export const Route = createRoute({
   async beforeLoad({ location, search }) {
     // The customer comes from the account link, not the URL: external users
     // are pinned to their own customerId (the API enforces this too). The
-    // default above only matters in mock-auth local dev, where loadMe() is null.
+    // default above only matters on the local dev server without a customer
+    // directory, where loadMe() is null.
     const me = await loadMe();
     if (!me || me.isInternal) return;
     if (!me.linked || !me.customerId) throw redirect({ to: "/no-access" });

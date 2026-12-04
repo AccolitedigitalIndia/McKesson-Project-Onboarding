@@ -104,7 +104,6 @@ from typing import Any
 
 from app.signin.gateway import (
     ActivationStart,
-    DevLink,
     IdentifyResult,
     OtpResult,
     PasskeyOptions,
@@ -150,7 +149,7 @@ class OktaIdxGateway:
     async def replace_passkey(self, state: dict[str, Any], credential: dict[str, Any]) -> OtpResult:
         raise OktaIdxNotImplementedError("replace_passkey")
 
-    async def resend_invitation(self, state: dict[str, Any]) -> DevLink | None:
+    async def resend_invitation(self, state: dict[str, Any]) -> None:
         raise OktaIdxNotImplementedError("resend_invitation")
 
     async def start_activation(self, token: str) -> ActivationStart:
@@ -182,7 +181,7 @@ class OktaIdxGateway:
     async def verify_mfa_enrollment(self, state: dict[str, Any], code: str) -> OtpResult:
         raise OktaIdxNotImplementedError("verify_mfa_enrollment")
 
-    async def start_recovery(self, email: str) -> DevLink | None:
+    async def start_recovery(self, email: str) -> None:
         raise OktaIdxNotImplementedError("start_recovery")
 
     async def check_recovery_token(self, token: str) -> RecoveryCheck:

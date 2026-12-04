@@ -10,6 +10,7 @@ from typing import Annotated
 import httpx
 from fastapi import Depends, HTTPException, Request
 from jwt.exceptions import InvalidTokenError, PyJWKClientError
+from onboard_logging import AccessDenied
 
 from auth_core.log import get_logger
 from auth_core.oidc import AuthContext, auth_context_from_claims, verify_oidc_token
@@ -72,7 +73,7 @@ def require_same_origin(request: Request, settings: SettingsDep) -> None:
     matching Origin is refused.
     """
     if request.method in _UNSAFE_METHODS and request.headers.get("origin") != settings.web_origin:
-        raise HTTPException(status_code=403, detail="Origin not allowed")
+        raise AccessDenied("Origin not allowed", reason="origin_not_allowed")
 
 
 def _unauthorized() -> HTTPException:

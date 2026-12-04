@@ -730,6 +730,13 @@ export const idxActivationSkipPasskey = (): Promise<SigninStepResponse> =>
       };
     } else if (canSkip(current)) {
       answer = { step: IDX_REMEDIATION.SKIP };
+    } else if (
+      currentRemediation(current) !== IDX_REMEDIATION.SELECT_AUTHENTICATOR_ENROLL &&
+      enrollingAuthenticatorKey(current) !== IDX_AUTHENTICATOR.WEBAUTHN
+    ) {
+      // Okta already moved on (a second tab, a late response): the email is not on offer and
+      // there is no skip, but that is not a failure. Show where the activation really is.
+      return settleActivation(client, current);
     } else {
       return failed();
     }

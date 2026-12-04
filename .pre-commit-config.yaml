@@ -42,6 +42,15 @@ repos:
         types: [python]
         pass_filenames: true
 
+      # Formats Terraform in place (like the prettier hook). Needs terraform on PATH; it runs only when
+      # a .tf/.tfvars file is staged. validate and tflint run in CI (.github/workflows/terraform-plan.yml).
+      - id: terraform-fmt
+        name: terraform fmt
+        entry: terraform fmt -recursive infra/terraform
+        language: system
+        files: ^infra/terraform/.*\.(tf|tfvars)$
+        pass_filenames: false
+
       - id: contract-drift-check
         name: Contract drift check (Pydantic ↔ Zod)
         entry: pnpm exec tsx scripts/codegen/generate-ts-contracts.ts

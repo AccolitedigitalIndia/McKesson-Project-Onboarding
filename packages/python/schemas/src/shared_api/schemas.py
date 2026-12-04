@@ -275,11 +275,8 @@ class OnboardingState(BaseModel):
 
 
 class DemoFailureMode(StrEnum):
-    # Per-submission failure-injection knob honored by /onboarding/submit only
-    # when DEMO_MODE=true. Three modes that map to specific activation stages
-    # in the simulator (see app.workflow.activation). Document rejection
-    # (B1.4 concern) and Claude API timeout (B1.7 concern) intentionally
-    # excluded — they don't apply to the activation timeline.
+    # Failure modes that map to specific activation stages in the simulator (see
+    # app.workflow.activation). A reviewer's place_hold action sets compliance_hold.
     broker_timeout = "broker_timeout"
     compliance_hold = "compliance_hold"
     activation_failure = "activation_failure"
@@ -438,10 +435,6 @@ class SubmitRequest(BaseModel):
     model_config = _CAMEL
 
     customer_id: str = Field(min_length=1, max_length=64)
-    # demo_failure_mode is silently ignored when DEMO_MODE is unset — the
-    # gate lives in the route, not the schema, so deployed envs can still
-    # accept the payload without forcing the frontend to branch.
-    demo_failure_mode: DemoFailureMode | None = None
     # PoC ONLY — frontend hands the backend exactly what to send. Real
     # product would manage templates + recipient server-side. All three
     # nullish so existing callers (tests, etc.) keep working unchanged.
@@ -477,9 +470,8 @@ class OnboardingStatusResponse(BaseModel):
     stages: list[ActivationStageItem]
     submitted_at: str
     completed_at: str | None = None
-    # Echoed back so the UI can label the demo path (e.g. "Compliance hold —
-    # demo mode"). Only populated when set on the submission AND DEMO_MODE
-    # was active at submit time.
+    # Echoed back so the UI can label a held submission (e.g. "Compliance hold"). Set when a
+    # reviewer places a hold.
     demo_failure_mode: DemoFailureMode | None = None
 
 
@@ -588,74 +580,6 @@ class CreditLookupResponse(BaseModel):
     score_band: str | None = None
     source: str
     checked_at: str
-
-
-class ActivationOverride(StrEnum):
-    # /debug/controls' activation-failure knob. `happy` overrides the
-    # session record's stamped demo_failure_mode to force a clean
-    # activation timeline. The other three mirror DemoFailureMode but
-    # live as their own enum so the override surface carries the extra
-    # `happy` sentinel without polluting DemoFailureMode (which has
-    # on-the-wire SubmitRequest / OnboardingStatusResponse consumers
-    # that should never see "happy" as a stored value).
-    happy = "happy"
-    broker_timeout = "broker_timeout"
-    compliance_hold = "compliance_hold"
-    activation_failure = "activation_failure"
-
-
-class DebugControlsState(BaseModel):
-    # Facilitator switchboard read by /debug/controls (B1.7). Each
-    # override field uses tri-state semantics where the facilitator
-    # might plausibly want to force happy as well as force failure:
-    #   - None / omitted: existing logic wins (filename triggers,
-    #     sentinel identifiers, payload demo_failure_mode).
-    #   - explicit "happy" value: override to happy path, suppressing
-    #     any natural triggers.
-    #   - explicit failure value: override to that failure.
-    # claude_timeout is the one binary case — there's no meaningful
-    # "force success" for an in-flight LLM error injection.
-    model_config = _CAMEL
-
-    # None = filename triggers `_REJECT.` / `_INVALID.` decide.
-    # True = force every upload to issues_detected (suppress filename).
-    # False = force every upload to ready (suppress filename triggers).
-    document_rejection: bool | None = None
-
-    # Per-broker overrides. `valid` / `active` / `good` force the happy
-    # response even for a sentinel id; failure values force that
-    # response for any id.
-    dea_status: DeaLookupStatusEnum | None = None
-    accreditation_status: AccreditationLookupStatusEnum | None = None
-    credit_status: CreditLookupStatusEnum | None = None
-
-    # When true, /intake/classify's evaluate_exception path raises
-    # anthropic.APITimeoutError before hitting the SDK. Free during
-    # demos; existing graceful-degradation catch in routes/intake.py
-    # surfaces a low-confidence deterministic result.
-    claude_timeout: bool = False
-
-    # Server-wins override at /onboarding/{id}/status read time.
-    # ActivationOverride.happy clears the record's stamped value;
-    # specific failure modes override it.
-    activation_failure: ActivationOverride | None = None
-
-
-class ReseedResponse(BaseModel):
-    # Response payload for POST /debug/reseed. Surfaces the post-reseed
-    # state so a facilitator can see at a glance which fixtures landed
-    # and how much prior in-memory data was wiped.
-    model_config = _CAMEL
-
-    # Count of records in _SESSION_STORE after apply_seeded_sessions runs.
-    sessions_seeded: int
-    # Seeded customer ids in fixture-file order (matches the FE narrative
-    # in apps/web-customer/src/lib/internal/mockCustomerReview.ts and the seed
-    # JSON at apps/bff-customer/src/app/data/seed_sessions.json).
-    customer_ids: list[str]
-    # Pre-clear count of _UPLOAD_STORE so the response shows how much
-    # upload state was discarded by the reseed.
-    uploads_cleared: int
 
 
 class InternalActionType(StrEnum):
@@ -915,8 +839,6 @@ class SigninStepResponse(BaseModel):
     customer_name: str | None = None
     # Password policy rules that failed (2.8, 3.8).
     failed_rules: list[str] | None = None
-    # LOCAL DEV ONLY (mock gateway): the link an email would have carried.
-    dev_link: str | None = None
 
 
 class ErrorDetail(BaseModel):
@@ -971,70 +893,3 @@ class LegalDocument(BaseModel):
     last_updated: str | None = None
     sections: list[LegalSection]
     embed_url: str | None = None
-
-
-# ---------------------------------------------------------------------------
-# Staff (internal) roles and app access: GET /api/access in bff-internal
-# ---------------------------------------------------------------------------
-
-
-class StaffRole(StrEnum):
-    """A McKesson staff role in the internal app. Mirrors `StaffRoleEnum` in @onboard/api-types.
-
-    The value is the stable key used everywhere: in `STAFF_ROLE_GROUPS` (Okta group -> role),
-    in the portal's `onboard.auth_group.group_name` (migration 0011) and in the web app. Show
-    `STAFF_ROLE_LABELS` to people, never the key.
-    """
-
-    onboarding_specialist = "onboarding_specialist"
-    onboarding_team_lead = "onboarding_team_lead"
-    sales_account_manager = "sales_account_manager"
-    credit_underwriting = "credit_underwriting"
-    gpo_specialist = "gpo_specialist"
-    mdm_specialist = "mdm_specialist"
-    admin = "admin"
-
-
-STAFF_ROLE_LABELS: dict[StaffRole, str] = {
-    StaffRole.onboarding_specialist: "Onboarding Specialist",
-    StaffRole.onboarding_team_lead: "Onboarding Team Lead",
-    StaffRole.sales_account_manager: "Sales / Account Manager",
-    StaffRole.credit_underwriting: "Credit / Underwriting",
-    StaffRole.gpo_specialist: "GPO Specialist",
-    StaffRole.mdm_specialist: "MDM Specialist",
-    StaffRole.admin: "Administrator",
-}
-
-# A staff member may hold several roles. The first of theirs in this order is their
-# `primary_role`, the one whose Command Center dashboard they land on.
-STAFF_ROLE_ORDER: tuple[StaffRole, ...] = tuple(StaffRole)
-
-
-def primary_staff_role(roles: list[StaffRole] | tuple[StaffRole, ...]) -> StaffRole | None:
-    """The role that decides a staff member's dashboard, or None when they hold no role."""
-    held = set(roles)
-    return next((role for role in STAFF_ROLE_ORDER if role in held), None)
-
-
-class StaffAccessStatus(StrEnum):
-    """Which staff screen applies: the Command Center, 1.6 (no app access) or 1.7 (no role)."""
-
-    granted = "granted"
-    no_app_access = "no_app_access"
-    role_pending = "role_pending"
-
-
-class StaffAccessResponse(BaseModel):
-    """GET /api/access (bff-internal). Mirrors `StaffAccessSchema` in @onboard/api-types.
-
-    `roles` are sorted by `STAFF_ROLE_ORDER`; `primary_role` is the first of them (null unless
-    `status` is granted).
-    """
-
-    model_config = _CAMEL
-
-    status: StaffAccessStatus
-    roles: list[StaffRole]
-    primary_role: StaffRole | None = None
-    name: str
-    email: str

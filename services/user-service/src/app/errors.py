@@ -8,8 +8,17 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from sqlalchemy.exc import IntegrityError
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 logger = logging.getLogger("user_service")
+
+
+class LastTenantError(Exception):
+    """A user must keep at least one tenant."""
+
+
+class InactiveDaysRequiredError(Exception):
+    """No ``days`` was given and no default window is configured (``INACTIVE_USER_DAYS``)."""
 
 
 class ApiError(Exception):
@@ -106,7 +115,44 @@ def map_integrity_error(exc: IntegrityError) -> ApiError:
     return ApiError(500, "database_error", "The request could not be completed")
 
 
+_UNEXPECTED_BODY = {"code": "internal_error", "message": "The request could not be completed"}
+
+
+class UnexpectedErrorMiddleware:
+    """Answers an unhandled error with this service's own 500 body.
+
+    It sits INSIDE the correlation middleware, which would otherwise turn the error into its
+    standard envelope: callers keep the ``{"code", "message"}`` body, and the response still
+    carries ``x-request-id`` because the correlation middleware adds it on the way out.
+    """
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        started = False
+
+        async def tracking_send(message: Message) -> None:
+            nonlocal started
+            started = started or message["type"] == "http.response.start"
+            await send(message)
+
+        try:
+            await self.app(scope, receive, tracking_send)
+        except Exception as exc:
+            if started:
+                raise  # part of a response is already out: nothing safe to send
+            # Type only, never the message (it can carry personal data).
+            logger.error("unhandled %s", type(exc).__name__)
+            await JSONResponse(_UNEXPECTED_BODY, status_code=500)(scope, receive, send)
+
+
 def register_error_handlers(app: FastAPI) -> None:
+    app.add_middleware(UnexpectedErrorMiddleware)  # innermost: added before the correlation one
+
     @app.exception_handler(ApiError)
     async def _api_error(_: Request, exc: ApiError) -> JSONResponse:
         return JSONResponse({"code": exc.code, "message": exc.message}, status_code=exc.status_code)
@@ -126,7 +172,4 @@ def register_error_handlers(app: FastAPI) -> None:
     async def _unexpected(_: Request, exc: Exception) -> JSONResponse:
         # Type only, never the message (it can carry personal data).
         logger.error("unhandled %s", type(exc).__name__)
-        return JSONResponse(
-            {"code": "internal_error", "message": "The request could not be completed"},
-            status_code=500,
-        )
+        return JSONResponse(_UNEXPECTED_BODY, status_code=500)

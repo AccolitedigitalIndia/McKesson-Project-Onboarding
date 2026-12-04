@@ -964,6 +964,30 @@ files = [
 ]
 
 [[package]]
+name = "mckesson-authz-core"
+version = "0.1.0"
+description = "Route authorization for the McKesson backends: declarations, one interceptor, start-up audit"
+optional = false
+python-versions = "^3.11"
+groups = ["main"]
+files = []
+develop = true
+
+[package.dependencies]
+asyncpg = ">=0.30"
+fastapi = ">=0.115"
+mckesson-db = {path = "../db-migrations", develop = true}
+opentelemetry-api = ">=1.27"
+opentelemetry-sdk = ">=1.27"
+sqlalchemy = {version = ">=2.0", extras = ["asyncio"]}
+starlette = ">=0.40"
+structlog = ">=24.0"
+
+[package.source]
+type = "directory"
+url = "../authz-core"
+
+[[package]]
 name = "mckesson-db"
 version = "0.1.0"
 description = "The database: SQLAlchemy models and Alembic migrations, shared by every service"
@@ -1631,4 +1655,4 @@ typing-extensions = ">=4.15.0"
 [metadata]
 lock-version = "2.1"
 python-versions = "^3.11"
-content-hash = "2ff8f4cce16d7b53fd9e3961c67ca76c9c6dd0a96ea90f605ef2661316a3636f"
+content-hash = "dd12169257fdd5b52313a2d22851a145118613d626f759c41dcb0488b7cb956a"

@@ -41,12 +41,12 @@ from app.signin.router import (
     _step,
     _txn_cookie,
     csrf,
-    dev_link_value,
     failed,
     failed_unless_moved_on,
     finish_signin,
     get_signin_state,
     moved_on,
+    one_at_a_time,
 )
 from app.signin.transactions import SigninTransaction, Step, now
 from auth_core.session_login.deps import SettingsDep, StoreDep
@@ -163,7 +163,12 @@ async def _check_code(
     try:
         result = await signin.gateway.verify_mfa_enrollment(txn.gateway_state, code)
     except _PROVIDER_ERRORS as e:
-        return failed(response, settings, signin, txn_id, e, stage), None, None, None
+        return (
+            failed_unless_moved_on(response, settings, signin, txn_id, txn, expected, e, stage),
+            None,
+            None,
+            None,
+        )
     return None, txn, txn_id, result
 
 
@@ -181,7 +186,9 @@ async def _resend(
     try:
         txn.gateway_state = await signin.gateway.resend_activation_code(txn.gateway_state)
     except _PROVIDER_ERRORS as e:
-        return failed(response, settings, signin, txn_id, e, "activation_resend")
+        return failed_unless_moved_on(
+            response, settings, signin, txn_id, txn, step, e, "activation_resend"
+        )
     txn.code_sent_at = now()  # attempts are not reset
     audit("activation_code_resent", email_fp=email_fingerprint(txn.email), step=step.value)
     return _step(SigninStep(step.value), txn, max_attempts=signin.config.max_code_attempts)
@@ -238,6 +245,7 @@ async def _passkey_step(
     response_model_exclude_none=True,
 )
 @limiter.limit("10/minute")  # type: ignore[untyped-decorator]
+@one_at_a_time
 async def create_password(
     request: Request,
     response: Response,
@@ -277,6 +285,7 @@ async def create_password(
     response_model_exclude_none=True,
 )
 @limiter.limit("20/minute")  # type: ignore[untyped-decorator]
+@one_at_a_time
 async def passkey_options(
     request: Request,
     response: Response,
@@ -297,6 +306,7 @@ async def passkey_options(
     response_model_exclude_none=True,
 )
 @limiter.limit("10/minute")  # type: ignore[untyped-decorator]
+@one_at_a_time
 async def create_passkey(
     request: Request,
     response: Response,
@@ -336,6 +346,7 @@ async def create_passkey(
     response_model_exclude_none=True,
 )
 @limiter.limit("10/minute")  # type: ignore[untyped-decorator]
+@one_at_a_time
 async def skip_passkey(
     request: Request,
     response: Response,
@@ -381,6 +392,7 @@ async def skip_passkey(
     response_model_exclude_none=True,
 )
 @limiter.limit("10/minute")  # type: ignore[untyped-decorator]
+@one_at_a_time
 async def enroll_mfa(
     request: Request,
     response: Response,
@@ -402,8 +414,10 @@ async def enroll_mfa(
     max_attempts = signin.config.max_code_attempts
     identity = result.identity if isinstance(result, OtpResult) else None
     if isinstance(result, OtpResult) and result.status is OtpStatus.OK and identity is not None:
-        if signin.transactions.get(txn_id) is not txn:
-            return _current_step(None)  # a concurrent request already finished it
+        if moved_on(signin, txn_id, txn, Step.ENROLL_MFA):
+            # Finished, ended or locked (2.4) while this code was in flight: a locked,
+            # revoked invitation must not still sign anyone in.
+            return _current_step(signin.transactions.get(txn_id))
         customer = txn.customer_name
         methods = "password+passkey" if txn.has_passkey else "password"
         await finish_signin(
@@ -474,16 +488,15 @@ async def resend_after_lock(
     txn_id, txn = _txn(request, signin, settings)
     if txn is None or txn.step is not Step.VERIFICATION_LOCKED:
         return _current_step(txn)
-    link = None
     if signin.may_email(txn.email):
         try:
-            link = await signin.gateway.resend_invitation(txn.gateway_state)
+            await signin.gateway.resend_invitation(txn.gateway_state)
         except _PROVIDER_ERRORS as e:
             return failed(response, settings, signin, txn_id, e, "activation_resend_invitation")
     audit("activation_invitation_resent", email_fp=email_fingerprint(txn.email))
     signin.transactions.delete(txn_id)
     _clear_txn_cookie(response, settings)
-    return _step(SigninStep.INVITATION_SENT, dev_link=dev_link_value(link, signin))
+    return _step(SigninStep.INVITATION_SENT)
 
 
 @router.post(
@@ -503,7 +516,6 @@ async def request_invitation(
     """2.5 "Send me a new invitation". The answer never reveals whether the
     email has an invitation."""
     email = str(body.email).strip().lower()
-    link = None
     if signin.may_email(email):
         try:
             if signin.config.transport == "okta_js":
@@ -512,11 +524,11 @@ async def request_invitation(
                 await request_new_invitation(signin.config, email)
             else:
                 identified = await signin.gateway.identify(email)
-                link = await signin.gateway.resend_invitation(identified.state)
+                await signin.gateway.resend_invitation(identified.state)
         except _PROVIDER_ERRORS as e:
             return failed(response, settings, signin, None, e, "activation_request_invitation")
     audit("activation_invitation_requested", email_fp=email_fingerprint(email))
-    return _step(SigninStep.INVITATION_SENT, dev_link=dev_link_value(link, signin))
+    return _step(SigninStep.INVITATION_SENT)
 
 
 def build_activation_router() -> APIRouter:

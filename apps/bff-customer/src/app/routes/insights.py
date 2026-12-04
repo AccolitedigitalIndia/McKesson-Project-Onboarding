@@ -15,6 +15,7 @@ from typing import Any
 from app.access import require_customer_access
 from app.auth import CurrentUser
 from app.data import customer_repo
+from authz_core import requires_any
 from fastapi import APIRouter, HTTPException
 from shared_api.schemas import AIInsightItem
 
@@ -61,6 +62,7 @@ _INSIGHTS_RESPONSES: dict[int | str, dict[str, Any]] = {
     response_model=list[AIInsightItem],
     responses=_INSIGHTS_RESPONSES,
 )
+@requires_any("wizard.access", "queue.view_own")
 async def get_insights(customer_id: str, user: CurrentUser) -> list[AIInsightItem]:
     await require_customer_access(customer_id, user)
     # 404 on unknown customer mirrors GET /customer/{id} so a typo'd URL

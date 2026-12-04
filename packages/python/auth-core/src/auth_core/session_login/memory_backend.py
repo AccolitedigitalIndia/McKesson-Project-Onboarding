@@ -74,8 +74,6 @@ class InMemoryBackend:
         if session is None:
             return
         settings = self._settings()
-        if settings.is_mock:
-            return  # a mock-gateway session holds no real Okta token: nothing to revoke
         async with self._client_factory() as client:
             if session.refresh_token:
                 await revoke_token(

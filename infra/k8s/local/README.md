@@ -358,7 +358,6 @@ containers that come back automatically.
   **image build time**, so changing an API URL or Okta client ID means rebuilding
   (`kind-local redeploy web-customer`).
 - **Okta**: set `VITE_AUTH_PROVIDER=okta` (the default when unset) and, on the API,
-  `ENVIRONMENT` not in `local|development|dev` or `MOCK_AUTH=false`, plus
   `OIDC_ISSUER`, `OIDC_JWKS_URL`, `OIDC_AUDIENCE` in `apps/bff-customer/.env`.
   See `apps/bff-customer/.env.local`.
 - **Database**: Secret `postgres-credentials` (user/db `mckesson`, random password

@@ -8,6 +8,7 @@ import sys
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlsplit
 
 import httpx
@@ -16,9 +17,10 @@ import pytest_asyncio
 from mckesson_db import normalize_url
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
+from structlog.testing import capture_logs
 
-from app.config import Settings
 from app.main import create_app
+from tests.helpers import AsTheRouteCaller, make_settings
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 MIGRATIONS = REPO_ROOT / "packages" / "python" / "db-migrations"
@@ -26,7 +28,8 @@ MIGRATIONS = REPO_ROOT / "packages" / "python" / "db-migrations"
 
 def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
     if os.environ.get("REQUIRE_INTEGRATION") and not os.environ.get("TEST_DATABASE_URL"):
-        # CI sets REQUIRE_INTEGRATION: a missing database URL must fail the build, not skip.
+        # A job that provides a database sets REQUIRE_INTEGRATION (none does yet): a missing
+        # URL must fail the build, not skip.
         pytest.exit("REQUIRE_INTEGRATION is set but TEST_DATABASE_URL is not", returncode=2)
     skip = pytest.mark.skip(reason="TEST_DATABASE_URL is not set")
     for item in items:
@@ -72,10 +75,12 @@ async def client(database_url: str) -> AsyncIterator[httpx.AsyncClient]:
         await conn.execute(text('DELETE FROM onboard."user"'))
     await engine.dispose()
 
-    app = create_app(Settings(database_url=database_url))
+    app = create_app(make_settings(database_url))
     async with app.router.lifespan_context(app):
         transport = httpx.ASGITransport(app=app)
-        async with httpx.AsyncClient(transport=transport, base_url="http://test") as c:
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://test", auth=AsTheRouteCaller(app)
+        ) as c:
             yield c
 
 
@@ -106,3 +111,10 @@ async def new_tenant(database_url: str) -> AsyncIterator[Callable[..., Awaitable
         for uid in created:
             await conn.execute(text("DELETE FROM onboard.tenant WHERE uid = :u"), {"u": uid})
     await engine.dispose()
+
+
+@pytest.fixture
+def logs() -> Iterator[list[dict[str, Any]]]:
+    """The structured log entries emitted while a test runs (``structlog.testing``)."""
+    with capture_logs() as captured:
+        yield captured

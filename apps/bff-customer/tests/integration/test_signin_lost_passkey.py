@@ -2,7 +2,7 @@
 
 "Can't use your passkey?" sends the customer to the password; after the password and the
 emailed code, a new passkey is offered before the session starts. A new passkey replaces
-every old one; "Not now" keeps the old one. Runs against the mock gateway.
+every old one; "Not now" keeps the old one. Runs against the scripted test gateway.
 """
 
 from __future__ import annotations
@@ -13,8 +13,8 @@ from typing import Any
 import pytest
 from app.limiter import limiter
 from app.signin.gateway import GatewayError, OtpResult, PasskeyOptions
-from app.signin.mock_gateway import MockGateway
 from fastapi.testclient import TestClient
+from tests.support.scripted_gateway import ScriptedGateway
 
 from tests.integration.test_signin_flow import (
     CODE,
@@ -40,7 +40,7 @@ def _reset_rate_limits() -> None:
     limiter.reset()
 
 
-class _ReplaceMock(MockGateway):
+class _ReplaceMock(ScriptedGateway):
     """Lets a test slow down or break the replacement calls."""
 
     def __init__(self) -> None:
@@ -58,7 +58,7 @@ class _ReplaceMock(MockGateway):
         return await super().replace_passkey(state, credential)
 
 
-def _passkey_account(gateway: MockGateway | None = None) -> TestClient:
+def _passkey_account(gateway: ScriptedGateway | None = None) -> TestClient:
     """An activated account with passkey "cred-old", on the 3.3 choice screen."""
     client, _ = _make_client(gateway=gateway)
     _activate_with_passkey(client, "cred-old")
@@ -194,7 +194,7 @@ def test_the_replacement_steps_need_both_factors_first() -> None:
 
 
 def test_the_mock_refuses_replacement_options_before_both_factors() -> None:
-    gateway = MockGateway(password=PASSWORD, code=CODE)
+    gateway = ScriptedGateway(password=PASSWORD, code=CODE)
     with pytest.raises(GatewayError):
         asyncio.run(gateway.passkey_replacement_options({"email": PENDING}))
 
@@ -235,7 +235,7 @@ def test_a_wrong_password_keeps_the_lost_passkey_path() -> None:
     assert code(client)["step"] == "replace_passkey"
 
 
-def test_not_now_during_a_slow_replacement_signs_in_once() -> None:
+def test_not_now_during_a_slow_replacement_is_refused() -> None:
     gateway = _ReplaceMock()
     client = _passkey_account(gateway)
     _to_replace_step(client)
@@ -250,6 +250,7 @@ def test_not_now_during_a_slow_replacement_signs_in_once() -> None:
         ),
         (0.05, "/auth/signin/passkey/replace/skip", None),
     )
-    assert skipped["step"] == "done"
-    # The late replacement found the attempt finished: it starts no second session.
-    assert late["step"] == "email"
+    # "Not now" must not sign the attempt in over a replacement that is waiting on the
+    # provider: it is answered with the current step and the replacement finishes.
+    assert skipped["step"] == "replace_passkey"
+    assert late["step"] == "done"

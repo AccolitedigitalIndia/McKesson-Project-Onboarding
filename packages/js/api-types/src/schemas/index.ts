@@ -43,15 +43,6 @@ export {
 } from "./brokers.js";
 
 export {
-  ActivationOverrideEnum,
-  DebugControlsStateSchema,
-  ReseedResponseSchema,
-  type ActivationOverride,
-  type DebugControlsState,
-  type ReseedResponse,
-} from "./debug.js";
-
-export {
   ActionAuditEntrySchema,
   ActivationStageEnum,
   ActivationStageItemSchema,
@@ -163,17 +154,12 @@ export {
 
 export {
   AdminSettingsSchema,
-  STAFF_ROLE_LABELS,
-  STAFF_ROLE_ORDER,
   STAFF_ROLES,
-  StaffAccessResponseSchema,
   StaffAccessSchema,
   StaffAccessStatusEnum,
-  StaffRoleEnum,
   type AdminSettings,
   type StaffAccess,
   type StaffAccessStatus,
-  type StaffRole,
 } from "./staff.js";
 
 export {

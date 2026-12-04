@@ -11,8 +11,9 @@ uvicorn = {extras = ["standard"], version = ">=0.34"}
 pydantic = ">=2.10"
 email-validator = ">=2.0"
 mckesson-db = {path = "../../packages/python/db-migrations", develop = true}
-# TEMPORARY (guard demo routes, removed with them): the service-side route guard.
+# The service-token resolver (who is calling) and the shared interceptor (what they may do).
 mckesson-session-core = {path = "../../packages/python/session-core", develop = true}
+mckesson-authz-core = {path = "../../packages/python/authz-core", develop = true}
 
 [tool.poetry.group.dev.dependencies]
 ruff = ">=0.9"

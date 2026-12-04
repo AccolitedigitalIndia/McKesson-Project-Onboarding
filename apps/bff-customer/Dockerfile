@@ -48,6 +48,8 @@ COPY --chown=onboard:onboard apps/bff-customer/src ./src
 COPY --chown=onboard:onboard packages/python/schemas/src ./shared-py-src
 COPY --chown=onboard:onboard packages/python/auth-core/src ./shared-py-src
 COPY --chown=onboard:onboard packages/python/session-core/src ./shared-py-src
+COPY --chown=onboard:onboard packages/python/authz-core/src ./shared-py-src
+COPY --chown=onboard:onboard packages/python/session-login/src ./shared-py-src
 COPY --chown=onboard:onboard packages/python/db-migrations/src ./shared-py-src
 COPY --chown=onboard:onboard packages/python/logging/src ./shared-logging-src
 

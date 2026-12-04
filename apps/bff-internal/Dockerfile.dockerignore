@@ -29,6 +29,7 @@ knowledge/
 backups/
 logs/
 packages/js/
+packages/python/schemas/
 packages/python/db-migrations/migrations/
 packages/python/db-migrations/tests/
 apps/bff-internal/tests/

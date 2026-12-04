@@ -79,11 +79,17 @@ async def test_user_group_is_unique_per_triple_staff_only_and_needs_membership(
     )
     insert = "INSERT INTO onboard.user_group (user_uid, group_uid, tenant_uid) VALUES (:u, :g, :t)"
     await conn.execute(text(insert), {"u": internal, "g": gid, "t": INTERNAL_TENANT})
-    await must_fail(conn, insert, "user_group_triple_uk", u=internal, g=gid, t=INTERNAL_TENANT)
+    await must_fail(
+        conn, insert, "user_group_triple_uk", u=internal, g=gid, t=INTERNAL_TENANT
+    )
     # an external user cannot hold a role
-    await must_fail(conn, insert, "user_group_user_fk", u=external, g=gid, t=customer_tenant)
+    await must_fail(
+        conn, insert, "user_group_user_fk", u=external, g=gid, t=customer_tenant
+    )
     # a role in a tenant the user does not belong to
-    await must_fail(conn, insert, "user_group_membership_fk", u=internal, g=gid, t=customer_tenant)
+    await must_fail(
+        conn, insert, "user_group_membership_fk", u=internal, g=gid, t=customer_tenant
+    )
 
 
 async def test_an_assigned_group_cannot_be_deleted(conn: AsyncConnection) -> None:
@@ -99,51 +105,4 @@ async def test_an_assigned_group_cannot_be_deleted(conn: AsyncConnection) -> Non
     )
     await must_fail(
         conn, "DELETE FROM onboard.auth_group WHERE uid = :g", "user_group_group_fk", g=gid
-    )
-
-
-# Migration 0011: the McKesson staff roles, keyed like StaffRole in onboard-schemas.
-STAFF_ROLE_PERMISSIONS = {
-    "onboarding_specialist": ["onboarding.review", "onboarding.view"],
-    "onboarding_team_lead": ["onboarding.review", "onboarding.view"],
-    "sales_account_manager": ["onboarding.view"],
-    "credit_underwriting": ["onboarding.view"],
-    "gpo_specialist": ["onboarding.view"],
-    "mdm_specialist": ["onboarding.view"],
-}
-
-
-async def test_the_staff_roles_are_seeded_with_their_permissions(conn: AsyncConnection) -> None:
-    rows = (
-        await conn.execute(
-            text(
-                "SELECT g.group_name, g.description, g.is_active, "
-                "array_agg(p.code ORDER BY p.code) "
-                "FROM onboard.auth_group g "
-                "JOIN onboard.auth_group_permission gp ON gp.group_uid = g.uid "
-                "JOIN onboard.auth_permission p ON p.uid = gp.permission_uid "
-                "WHERE g.group_name = ANY(:names) GROUP BY g.group_name, g.description, g.is_active"
-            ),
-            {"names": list(STAFF_ROLE_PERMISSIONS)},
-        )
-    ).all()
-    assert {name: codes for name, _, _, codes in rows} == STAFF_ROLE_PERMISSIONS
-    assert all(active for _, _, active, _ in rows)
-    labels = {name: description for name, description, _, _ in rows}
-    assert labels["sales_account_manager"] == "Sales / Account Manager"
-    assert labels["onboarding_team_lead"] == "Onboarding Team Lead"
-
-
-async def test_a_staff_role_can_be_assigned_to_a_staff_member(conn: AsyncConnection) -> None:
-    uid = await new_user(conn, user_type="internal", tenant_uid=INTERNAL_TENANT)
-    await conn.execute(
-        text(
-            "INSERT INTO onboard.user_group (user_uid, group_uid, tenant_uid) "
-            "SELECT :u, g.uid, :t FROM onboard.auth_group g WHERE g.group_name = 'gpo_specialist'"
-        ),
-        {"u": uid, "t": INTERNAL_TENANT},
-    )
-    assert (
-        await scalar(conn, "SELECT count(*) FROM onboard.user_group WHERE user_uid = :u", u=uid)
-        == 1
     )

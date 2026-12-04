@@ -71,6 +71,10 @@ class SigninTransaction:
     lost_passkey: bool = False
     # 3.12: who signed in, held until the new passkey is set up or skipped. Server-side only.
     held_identity: SignedInIdentity | None = field(default=None, repr=False)
+    # Handlers of this attempt that are waiting on the provider. A duplicate of one of them (a
+    # double click, a second tab) is refused meanwhile: it would reuse a state handle the first
+    # already consumed. Different handlers may overlap; the step checks settle those.
+    in_flight: set[str] = field(default_factory=set, repr=False)
 
 
 def _hash(value: str) -> str:

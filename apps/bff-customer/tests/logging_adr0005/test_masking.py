@@ -6,8 +6,10 @@ import io
 import json
 import logging
 import time
+import uuid
 
 import pytest
+from fastapi.testclient import TestClient
 from onboard_logging import configure_logging, get_logger, scrub
 from onboard_logging.masking import REDACTED, mask_text
 
@@ -179,3 +181,123 @@ def test_disabled_uvicorn_access_log_stays_disabled(log_output: io.StringIO) -> 
     configure_logging("INFO")
     assert access.propagate is False and not access.hasHandlers()
     access.propagate = True  # leave global logging state clean for other tests
+
+
+def test_tax_id_and_ein_are_redacted_in_logs() -> None:
+    out = scrub(
+        {"tax_id": "12-3456789", "ein": "12-3456789", "retail": "kept", "customer_ein": "1"}
+    )
+    assert out == {
+        "tax_id": REDACTED,
+        "ein": REDACTED,
+        "retail": "kept",
+        "customer_ein": REDACTED,
+    }
+
+
+# --- identifiers in the request path (/brokers/credit/{tax_id}, /accreditation/{npi}, /dea/..) ---
+
+LOOKUPS = [
+    ("credit", "12-3456789"),  # an EIN
+    ("credit", "123456789"),  # a bare 9-digit tax id
+    ("accreditation", "1234567890"),  # an NPI
+    ("dea", "AB1234563"),  # a DEA number
+]
+
+
+@pytest.mark.parametrize(("kind", "value"), LOOKUPS)
+def test_free_text_masks_a_broker_lookup_path(kind: str, value: str) -> None:
+    line = f'127.0.0.1:54321 - "GET /brokers/{kind}/{value} HTTP/1.1" 200'
+    masked = mask_text(line)
+    assert value not in masked
+    assert f"/brokers/{kind}/{REDACTED}" in masked
+
+
+def test_mask_text_masks_an_ein_and_leaves_ordinary_paths_alone() -> None:
+    assert "12-3456789" not in mask_text("tax id 12-3456789 looked up")
+    for kept in (
+        "GET /customer/cust-patel-ophthalmology HTTP/1.1",
+        "GET /onboarding/0f8fad5b-d9cb-469f-a165-70867728950e/status",
+        "GET /brokers/credit HTTP/1.1",
+        "epoch 1764460800 and id 1234567890",  # bare digit runs stay unmasked by design
+    ):
+        assert mask_text(kept) == kept
+
+
+@pytest.mark.parametrize(("kind", "value"), LOOKUPS)
+def test_a_broker_lookup_writes_no_log_line_with_the_raw_value(
+    make_app,
+    log_output: io.StringIO,
+    kind: str,
+    value: str,  # type: ignore[no-untyped-def]
+) -> None:
+    app = make_app()
+
+    @app.get("/brokers/credit/{tax_id}")
+    @app.get("/brokers/accreditation/{npi}")
+    @app.get("/brokers/dea/{license_number}")
+    async def lookup(tax_id: str = "", npi: str = "", license_number: str = "") -> dict[str, str]:
+        get_logger("t").info("broker_lookup_done")
+        return {"ok": "1"}
+
+    @app.get("/customer/{customer_id}")
+    async def customer(customer_id: str) -> dict[str, str]:
+        get_logger("t").info("customer_read")
+        return {"ok": "1"}
+
+    client = TestClient(app, raise_server_exceptions=False)
+    assert client.get(f"/brokers/{kind}/{value}").status_code == 200
+    assert client.get("/customer/cust-patel-ophthalmology").status_code == 200
+    # What uvicorn's access logger would write for the same request.
+    get_logger("uvicorn.access").info(f'127.0.0.1:1 - "GET /brokers/{kind}/{value} HTTP/1.1" 200')
+
+    assert value not in log_output.getvalue()
+    lines = json_lines(log_output)
+    paths = {str(line.get("path")) for line in lines if line.get("event") == "request_completed"}
+    assert f"/brokers/{kind}/{REDACTED}" in paths
+    assert "/customer/cust-patel-ophthalmology" in paths  # an ordinary path is not mangled
+
+
+@pytest.mark.parametrize(("kind", "value"), LOOKUPS)
+async def test_the_access_denied_line_of_a_refused_lookup_carries_no_raw_value(
+    make_app,
+    log_output: io.StringIO,
+    kind: str,
+    value: str,  # type: ignore[no-untyped-def]
+) -> None:
+    from authz_core.declarations import requires
+    from authz_core.interceptor import Interceptor
+    from authz_core.types import Caller
+    from fastapi import Depends, FastAPI
+    from onboard_logging import CorrelationMiddleware
+
+    class _Resolver:
+        async def resolve(self, request, *, trusted_only: bool) -> Caller:  # type: ignore[no-untyped-def]
+            return Caller(
+                user_uid=uuid.uuid4(),
+                user_type="external",
+                tenant_uids=frozenset(),
+                session_uid=uuid.uuid4(),
+                idp_user_id="00uTEST",
+                trusted_service=False,
+            )
+
+    class _NoCodes:
+        async def codes_for(self, caller: Caller) -> frozenset[str] | None:
+            return frozenset()
+
+    app = FastAPI(dependencies=[Depends(Interceptor(_Resolver(), _NoCodes()))])
+    app.add_middleware(CorrelationMiddleware)
+
+    @app.get("/brokers/credit/{tax_id}")
+    @app.get("/brokers/accreditation/{npi}")
+    @app.get("/brokers/dea/{license_number}")
+    @requires("broker.lookup")
+    async def lookup(tax_id: str = "", npi: str = "", license_number: str = "") -> dict[str, str]:
+        return {"ok": "1"}
+
+    client = TestClient(app, raise_server_exceptions=False)
+    assert client.get(f"/brokers/{kind}/{value}").status_code == 403
+    denied = [x for x in json_lines(log_output) if x.get("event") == "access_denied"]
+    assert len(denied) == 1 and denied[0]["reason"] == "missing_permission"
+    assert value not in log_output.getvalue()
