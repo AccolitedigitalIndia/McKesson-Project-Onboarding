@@ -15,7 +15,8 @@
 #     --set global.registry=acrmckessononboarardingdev.azurecr.io --set global.imageTag=<short SHA>
 #
 # The Kubernetes Secret bff-customer-env (created by hand, never in git) must hold:
-#   DATABASE_URL, OKTA_CLIENT_SECRET, SIGNIN_AUDIT_HMAC_KEY
+#   DATABASE_URL, OKTA_CLIENT_SECRET, SIGNIN_AUDIT_HMAC_KEY,
+#   OKTA_EVENT_HOOK_SECRET (the Okta event hook's "Authentication secret"; unset = /api/webhooks/okta/events answers 503)
 #
 # The hostname appears in several places and they must all match:
 #   - ingress.singleHost below, and the TLS certificate's name
