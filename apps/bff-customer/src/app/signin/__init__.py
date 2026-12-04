@@ -10,6 +10,12 @@ from app.signin.config import SigninConfig, ensure_okta_js_compatible, load_sign
 from app.signin.gateway import IdentityGateway
 from app.signin.okta_idx_gateway import OktaIdxGateway
 from app.signin.okta_js_router import build_okta_js_router
+from app.signin.passkey_replacement import (
+    PasskeyReplacer,
+    build_okta_client,
+    load_admin_settings,
+    notify_owner_by_email,
+)
 from app.signin.recovery_router import build_recovery_router
 from app.signin.router import SigninState, build_signin_router
 from app.signin.transactions import InMemoryTransactionStore
@@ -21,8 +27,17 @@ logger = get_logger(__name__)
 def _gateway_from_env(cfg: SigninConfig) -> IdentityGateway | None:
     if cfg.transport == "okta_js":
         # The browser drives Okta (okta-auth-js); the gateway is only a stand-in so the
-        # attempt state exists. The gateway-driven routes fail into the 3.14 screen.
-        return OktaIdxGateway()
+        # attempt state exists. The gateway-driven routes fail into the 3.14 screen, except the
+        # lost-passkey replacement (3.12), which runs through the Management API when the
+        # OKTA_ADMIN_* service app is configured.
+        admin = load_admin_settings()
+        if admin is None:
+            logger.warning(
+                "passkey_replacement_disabled",
+                reason="OKTA_ADMIN_* not set; a lost passkey signs in without the 3.12 offer",
+            )
+            return OktaIdxGateway()
+        return OktaIdxGateway(PasskeyReplacer(build_okta_client(admin), notify_owner_by_email))
     # The Okta IDX gateway is a placeholder (okta_idx_gateway.py). Until it is
     # built, /auth/signin/* answers 503 instead of running a gateway that can
     # only fail. Return OktaIdxGateway() here once it is implemented.

@@ -110,10 +110,36 @@ def send_invite_email(
     # editable on verified custom domains but locked to "DoNotReply" on
     # Azure-managed domains. For the PoC we accept the locked default.
     full_body = f"{body}\n\nOnboarding link: {link_url}"
+    return _deliver(recipient, subject, full_body, sender, client)
+
+
+def send_notice_email(*, recipient: str, subject: str, body: str) -> AcsSendOutcome:
+    """Send a plain notice (no link) via ACS. Never raises; same outcomes as the invite."""
+    if _is_non_deliverable(recipient):
+        log.info(
+            "acs_email_skipped_non_deliverable",
+            recipient_domain=recipient.rsplit("@", 1)[1].lower(),
+        )
+        return "skipped_non_deliverable"
+    sender = os.environ.get("ACS_SENDER_ADDRESS")
+    client = _get_client()
+    if not sender or client is None:
+        log.warning(
+            "acs_email_config_missing",
+            has_connection_string=client is not None,
+            has_sender=bool(sender),
+        )
+        return "failed"
+    return _deliver(recipient, subject, body, sender, client)
+
+
+def _deliver(
+    recipient: str, subject: str, plain_text: str, sender: str, client: EmailClient
+) -> AcsSendOutcome:
     message = {
         "senderAddress": sender,
         "recipients": {"to": [{"address": recipient}]},
-        "content": {"subject": subject, "plainText": full_body},
+        "content": {"subject": subject, "plainText": plain_text},
     }
 
     # 15s caps the worst-case wait so a slow region or stalled poll
