@@ -245,11 +245,34 @@ export const PASSKEY_SCREEN = {
   unsupported: "This browser can't use passkeys. Log in with your password instead.",
   notYou: "Not you?",
   differentEmail: "Use a different email",
+  // 3.11: lost or unavailable passkey. Leads to the password, then a new passkey (3.12).
+  cantUsePasskey: "Can't use your passkey?",
 } as const;
 
 export const PASSWORD_EXTRA = {
   // 3.1 secondary action (shown only for accounts with a passkey)
   usePasskey: "Use a passkey",
+  // 3.11: on the password after "Can't use your passkey?"
+  lostPasskeyNote: "After the emailed code, you can set up a new passkey on this device.",
+} as const;
+
+export const REPLACE_PASSKEY_SCREEN = {
+  // 3.12: after the password and the code, when the passkey was lost or unavailable (3.11).
+  // No wireframe copy yet: wording to be reviewed.
+  title: "Set up a new passkey",
+  body: "You're verified. Set up a passkey on this device to log in faster next time. It replaces the passkey you couldn't use, so that one will stop working.",
+  setUp: "Set up a passkey",
+  waiting: "Waiting for your device…",
+  cancel: "Cancel",
+  tryAgain: "Try again",
+  notNow: "Not now",
+  notNowHint:
+    'Your current passkey stays on your account. To set up a new one later, choose "Can\'t use your passkey?" when you log in.',
+  cancelled: "The passkey request was cancelled or timed out. Try again, or choose Not now.",
+  failed: "We couldn't set up a passkey on this device. Try again, or choose Not now.",
+  unsupported:
+    "This device or browser can't create a passkey. You can set one up next time on a device that can.",
+  continue: "Continue",
 } as const;
 
 export const NOT_ACTIVATED_SCREEN = {

@@ -92,6 +92,10 @@ export function useGoToStep() {
       case "not_activated":
         await routerNavigate({ replace, to: "/login/not-activated" });
         return true;
+      case "replace_passkey":
+        // 3.12: verified after a lost passkey; a new passkey or "Not now", then signed in.
+        await routerNavigate({ replace, to: "/login/new-passkey" });
+        return true;
       // Invitation and activation
       case "activation_signin":
         await routerNavigate({ replace, to: "/activate/login" });

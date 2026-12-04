@@ -167,6 +167,19 @@ class IdentityGateway(Protocol):
         verify_code signs the user in."""
         ...
 
+    # --- lost or unavailable passkey (3.11 / 3.12) -----------------------------
+
+    async def passkey_replacement_options(self, state: dict[str, Any]) -> PasskeyOptions:
+        """3.12: WebAuthn creation options for a new passkey. Only after both factors
+        (password and emailed code) passed in this attempt; must refuse otherwise."""
+        ...
+
+    async def replace_passkey(self, state: dict[str, Any], credential: dict[str, Any]) -> OtpResult:
+        """3.12: check the new passkey and save it, removing every other passkey on the
+        account (the lost one can no longer sign in). Status only, no identity: the
+        identity came with the code. Not OK changes nothing on the account."""
+        ...
+
     async def resend_invitation(self, state: dict[str, Any]) -> DevLink | None:
         """3.16 "Resend my invitation". Returns a DevLink only in the mock."""
         ...

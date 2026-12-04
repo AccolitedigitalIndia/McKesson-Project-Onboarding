@@ -43,6 +43,12 @@ export const API_PATHS = {
   signinMethod: "/auth/signin/method",
   signinPasskeyOptions: "/auth/signin/passkey/options",
   signinPasskey: "/auth/signin/passkey",
+  // 3.11 "Can't use your passkey?": the password instead, then (3.12) a new passkey that
+  // replaces the lost one, or "Not now".
+  signinPasskeyLost: "/auth/signin/passkey/lost",
+  signinPasskeyReplaceOptions: "/auth/signin/passkey/replace/options",
+  signinPasskeyReplace: "/auth/signin/passkey/replace",
+  signinPasskeyReplaceSkip: "/auth/signin/passkey/replace/skip",
   signinResendInvitation: "/auth/signin/resend-invitation",
   // okta_js transport: the browser drives Okta, the BFF starts and completes the attempt.
   signinOktaStart: "/auth/signin/okta/start",

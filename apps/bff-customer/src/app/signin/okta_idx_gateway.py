@@ -144,6 +144,12 @@ class OktaIdxGateway:
     ) -> OtpResult:
         raise OktaIdxNotImplementedError("verify_passkey_signin")
 
+    async def passkey_replacement_options(self, state: dict[str, Any]) -> PasskeyOptions:
+        raise OktaIdxNotImplementedError("passkey_replacement_options")
+
+    async def replace_passkey(self, state: dict[str, Any], credential: dict[str, Any]) -> OtpResult:
+        raise OktaIdxNotImplementedError("replace_passkey")
+
     async def resend_invitation(self, state: dict[str, Any]) -> DevLink | None:
         raise OktaIdxNotImplementedError("resend_invitation")
 

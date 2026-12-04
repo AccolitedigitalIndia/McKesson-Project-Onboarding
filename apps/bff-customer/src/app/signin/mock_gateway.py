@@ -33,6 +33,7 @@ from app.signin.gateway import (
     ActivationStart,
     ActivationStatus,
     DevLink,
+    GatewayError,
     IdentifyResult,
     IdentifyStatus,
     OtpResult,
@@ -254,7 +255,10 @@ class MockGateway:
             return OtpResult(OtpStatus.INVALID, state=state)
         if not _equal(code, self._code):
             return OtpResult(OtpStatus.INVALID, state=state)
-        return OtpResult(OtpStatus.OK, identity=self._identity(user), state=state)
+        # Both factors passed: only now may a lost passkey be replaced (3.12).
+        return OtpResult(
+            OtpStatus.OK, identity=self._identity(user), state={**state, "signed_in": True}
+        )
 
     async def passkey_signin_options(self, state: dict[str, Any]) -> PasskeyOptions:
         user = self._user(state)
@@ -295,6 +299,35 @@ class MockGateway:
         user.failed_passwords = 0
         # The first factor: the "emailed" code comes next (verify_code).
         return OtpResult(OtpStatus.OK, state={**spent, "first_factor_ok": True})
+
+    # --- lost or unavailable passkey -------------------------------------------
+
+    async def passkey_replacement_options(self, state: dict[str, Any]) -> PasskeyOptions:
+        user = self._user(state)
+        if user is None or not state.get("signed_in"):
+            raise GatewayError("passkey replacement before both factors")
+        options = await self.passkey_registration_options(state)
+        # No excludeCredentials: the old passkey may still be on this device (for example
+        # a phone that was only out of reach), and the new one replaces it anyway.
+        options.options["excludeCredentials"] = []
+        return options
+
+    async def replace_passkey(self, state: dict[str, Any], credential: dict[str, Any]) -> OtpResult:
+        user = self._user(state)
+        challenge = str(state.get("passkey_challenge", ""))
+        cred_id = str(credential.get("id", ""))
+        spent = {k: v for k, v in state.items() if k != "passkey_challenge"}  # single use
+        if (
+            user is None
+            or user.pending
+            or not state.get("signed_in")
+            or not challenge
+            or not cred_id
+            or not self._check_client_data(credential, challenge, "webauthn.create")
+        ):
+            return OtpResult(OtpStatus.INVALID, state=spent)
+        user.passkeys = {cred_id}  # the new passkey replaces every old one
+        return OtpResult(OtpStatus.OK, state=spent)
 
     async def resend_invitation(self, state: dict[str, Any]) -> DevLink | None:
         user = self._user(state)

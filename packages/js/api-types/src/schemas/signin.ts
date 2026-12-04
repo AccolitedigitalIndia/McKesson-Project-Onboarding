@@ -28,6 +28,8 @@ export const SigninStepEnum = z.enum([
   "set_new_password",
   "reset_expired",
   "password_updated",
+  // 3.12: after a lost-passkey sign-in, offer a new passkey that replaces the old ones.
+  "replace_passkey",
 ]);
 export type SigninStep = z.infer<typeof SigninStepEnum>;
 
@@ -69,6 +71,8 @@ export const SigninStepResponseSchema = z.object({
   redirectTo: z.string().nullish(),
   hasPasskey: z.boolean().nullish(),
   passkeyOptions: z.record(z.unknown()).nullish(),
+  // 3.11: the customer can't use their passkey; a new one is offered after the code.
+  lostPasskey: z.boolean().nullish(),
   customerName: z.string().nullish(),
   failedRules: z.array(z.string()).nullish(),
   // LOCAL DEV ONLY (mock gateway): the link an email would have carried.

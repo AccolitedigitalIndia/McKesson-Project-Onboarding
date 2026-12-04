@@ -254,7 +254,24 @@ the mock gateway stands in. Requested Okta changes are in
   password, then the passkey, then the email (`oktaIdxTransport.ts`). It has not yet
   run against a live org with a passkey (Okta's relying-party ID is its own domain,
   so localhost cannot create one).
-- "I can't use my sign-in method" (3.11/3.12) is not in scope yet.
+- **Lost or unavailable passkey (3.11 / 3.12).** "Can't use your passkey?" on 3.3 sends
+  the customer to the password. After the password and the emailed code, 3.12 offers a
+  new passkey on this device before the session starts:
+  - **Set up a passkey:** the new passkey replaces every other passkey on the account, so
+    the lost one can no longer sign in.
+  - **Not now** (or a device that can't create one): signs in and keeps the old passkey.
+    The offer comes back only when the customer chooses "Can't use your passkey?" again.
+  - A failure at 3.12 never ends the sign-in. The customer is already verified, so it
+    offers Try again and Not now.
+
+  This works with the BFF gateway (`SIGNIN_TRANSPORT=gateway`): the mock implements it,
+  and the Okta IDX gateway has `passkey_replacement_options` and `replace_passkey`
+  placeholders. The Okta Identity Engine has no sign-in step that replaces a passkey,
+  so the real gateway needs another Okta API to enrol the new WebAuthn authenticator
+  and delete the old ones: the MyAccount API or the Management API (scopes and grant to
+  be confirmed with McKesson's Okta admin). With the Okta JS transport (`SIGNIN_TRANSPORT=okta_js`), "Can't use
+  your passkey?" only switches to the password; 3.12 is not offered, and a lost passkey
+  must be removed by an Okta admin (**Reset Authenticators** on the user).
 
 ### 7.3 Password recovery (3.6 to 3.10)
 

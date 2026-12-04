@@ -766,6 +766,9 @@ class SigninStep(StrEnum):
     SET_NEW_PASSWORD = "set_new_password"  # 3.8
     RESET_EXPIRED = "reset_expired"  # 3.9
     PASSWORD_UPDATED = "password_updated"  # 3.10
+    # 3.12: signed in with the password because the passkey was lost or unavailable (3.11);
+    # offers a new passkey on this device, which replaces the old ones, or "Not now".
+    REPLACE_PASSKEY = "replace_passkey"
 
 
 class SigninError(StrEnum):
@@ -905,6 +908,9 @@ class SigninStepResponse(BaseModel):
     # and WebAuthn options for navigator.credentials.get/create (3.3, 2.7).
     has_passkey: bool | None = None
     passkey_options: dict[str, Any] | None = None
+    # 3.11: the customer said they can't use their passkey; the password screen says a new
+    # one can be set up after the code.
+    lost_passkey: bool | None = None
     # Activation: names for the screen copy ("your Customer Co. account").
     customer_name: str | None = None
     # Password policy rules that failed (2.8, 3.8).

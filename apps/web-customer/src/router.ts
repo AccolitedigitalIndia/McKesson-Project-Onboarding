@@ -10,6 +10,7 @@ import { Route as loginRedirectingRoute } from "./routes/login/redirecting";
 import { Route as loginSignedOutRoute } from "./routes/login/signed-out";
 import { Route as homeRoute } from "./routes/home";
 import { Route as loginMethodRoute } from "./routes/login/method";
+import { Route as loginNewPasskeyRoute } from "./routes/login/new-passkey";
 import { Route as loginNotActivatedRoute } from "./routes/login/not-activated";
 import { Route as loginForgotEmailRoute } from "./routes/login/forgot-email";
 import { activationRoutes } from "./routes/activate";
@@ -60,6 +61,7 @@ const routeTree = rootRoute.addChildren([
   loginSignedOutRoute,
   homeRoute,
   loginMethodRoute,
+  loginNewPasskeyRoute,
   loginNotActivatedRoute,
   loginForgotEmailRoute,
   ...activationRoutes,

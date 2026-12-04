@@ -14,7 +14,10 @@ import secrets
 import time
 from dataclasses import dataclass, field
 from enum import StrEnum
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from app.signin.gateway import SignedInIdentity
 
 
 def now() -> float:
@@ -26,6 +29,8 @@ class Step(StrEnum):
     PASSWORD = "password"  # email accepted, waiting for the password
     CODE = "code"  # first factor (password or passkey) verified, waiting for the email code
     PASSKEY = "passkey"  # email accepted, choosing password or passkey (3.3)
+    # 3.12: both factors passed after a lost passkey (3.11): a new passkey or "Not now"
+    REPLACE_PASSKEY = "replace_passkey"
     NOT_ACTIVATED = "not_activated"  # 3.16: can only ask for a new invitation
     OKTA_IDX = "okta_idx"  # okta_js transport: the browser is signing in with Okta directly
     # okta_js transport, invitee: opened from an email link, no address known at start
@@ -61,6 +66,11 @@ class SigninTransaction:
     ttl_seconds: int | None = None
     # Sign-in: the first factor that passed ("password" or "passkey"), for the audit trail.
     method: str = ""
+    # Sign-in, 3.11: the customer can't use their passkey. After the password and the code,
+    # a new passkey is offered (3.12) before the session starts.
+    lost_passkey: bool = False
+    # 3.12: who signed in, held until the new passkey is set up or skipped. Server-side only.
+    held_identity: SignedInIdentity | None = field(default=None, repr=False)
 
 
 def _hash(value: str) -> str:
