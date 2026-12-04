@@ -4,11 +4,18 @@ vi.mock("./auth", () => ({ authProvider: { getToken: () => Promise.resolve(null)
 
 import { ApiError } from "../services/onboardingApi";
 import { parseReference } from "../routes/access-denied";
-import { handleApiError, isAccessDenied, setAccessDeniedHandler } from "./accessDenied";
+import {
+  handleApiError,
+  isAccessDenied,
+  isUnauthorized,
+  setAccessDeniedHandler,
+  setUnauthorizedHandler,
+} from "./accessDenied";
 import { queryClient } from "./queryClient";
 
 afterEach(() => {
   setAccessDeniedHandler(null);
+  setUnauthorizedHandler(null);
   queryClient.clear();
 });
 
@@ -78,6 +85,58 @@ describe("access denied", () => {
       })
       .catch(() => undefined);
     expect(handler).not.toHaveBeenCalled();
+  });
+});
+
+describe("session ended (401)", () => {
+  it("only a 401 counts as unauthorized", () => {
+    expect(isUnauthorized(new ApiError(401))).toBe(true);
+    for (const status of [400, 403, 404, 500]) {
+      expect(isUnauthorized(new ApiError(status))).toBe(false);
+    }
+    expect(isUnauthorized(new Error("boom"))).toBe(false);
+  });
+
+  it("a 401 reaches the unauthorized handler and not the access-denied one", () => {
+    const unauthorized = vi.fn();
+    const denied = vi.fn();
+    setUnauthorizedHandler(unauthorized);
+    setAccessDeniedHandler(denied);
+    handleApiError(new ApiError(401));
+    expect(unauthorized).toHaveBeenCalledTimes(1);
+    expect(denied).not.toHaveBeenCalled();
+  });
+
+  it("a 403 does not sign the user out", () => {
+    const unauthorized = vi.fn();
+    setUnauthorizedHandler(unauthorized);
+    handleApiError(new ApiError(403, "Forbidden", "req-1"));
+    handleApiError(new ApiError(500));
+    expect(unauthorized).not.toHaveBeenCalled();
+  });
+
+  it("does not fail when no handler is registered", () => {
+    expect(() => handleApiError(new ApiError(401))).not.toThrow();
+  });
+
+  it("a query that fails with 401 reaches the handler", async () => {
+    const unauthorized = vi.fn();
+    setUnauthorizedHandler(unauthorized);
+    await queryClient
+      .fetchQuery({ queryKey: ["expired"], queryFn: () => Promise.reject(new ApiError(401)) })
+      .catch(() => undefined);
+    expect(unauthorized).toHaveBeenCalledTimes(1);
+  });
+
+  it("a mutation that fails with 401 reaches the handler", async () => {
+    const unauthorized = vi.fn();
+    setUnauthorizedHandler(unauthorized);
+    await queryClient
+      .getMutationCache()
+      .build(queryClient, { mutationFn: () => Promise.reject(new ApiError(401)) })
+      .execute(undefined)
+      .catch(() => undefined);
+    expect(unauthorized).toHaveBeenCalledTimes(1);
   });
 });
 
