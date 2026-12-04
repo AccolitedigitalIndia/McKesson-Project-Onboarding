@@ -54,8 +54,9 @@ Once `rg-mckesson-onboarding-tfstate` exists. The account keeps its name and add
 2. `az lock delete -n no-delete -g rg-mckesson-onboarding-account-qa --resource-name stmckonboardtfstate --resource-type Microsoft.Storage/storageAccounts`
 3. `az resource move --destination-group rg-mckesson-onboarding-tfstate --ids "$SA_ID"`
 4. Put the lock back on it in the new group (the `az lock create` above, with the new group).
-5. Set `resource_group_name = "rg-mckesson-onboarding-tfstate"` in `envs/qa/backend.hcl`. The next run's
-   `init -reconfigure` picks it up; the state itself does not change.
+5. Set `resource_group_name = "rg-mckesson-onboarding-tfstate"` in `envs/qa/backend.hcl` **and**
+   `envs/dev/backend.hcl` (both point at the same account). The next run's `init -reconfigure` picks it up; the
+   state itself does not change.
 
 Role assignments made directly on the account do **not** move with it: re-create them afterwards (the
 `az role assignment create` above, with the new `SA_ID`).
@@ -65,7 +66,11 @@ take the state with it. Terraform never touches the state account: it is not in 
 
 ## Later
 
-- A container per new environment (`tfstate-dev` once dev is imported).
+- A container per new environment. **Dev's first `init` fails until `tfstate-dev` exists**; create it the same
+  way as `tfstate-qa` (same account, same `Storage Blob Data Contributor` role for whoever runs dev):
+  ```bash
+  az storage container create --account-name stmckonboardtfstate -n tfstate-dev --auth-mode login
+  ```
 - For pull-request plans in CI: a read-only identity with GitHub OIDC trust
   (`repo:AccolitedigitalIndia/McKesson-Project-Onboarding:pull_request`), Reader on the environment's resource
   group and `Storage Blob Data Reader` on the state account. See the README, "CI".
