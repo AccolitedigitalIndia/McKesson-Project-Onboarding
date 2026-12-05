@@ -75,12 +75,18 @@ const MAX_AUTO_STEPS = 3;
 
 const failed = (): SigninStepResponse => ({ step: "failed" });
 
+// Dev only (import.meta.env.DEV, false in a production build): nothing reaches a deployed user's
+// console. Same switch as the dev routes and the 503 hint.
+function devWarn(event: string, fields: Record<string, unknown>): void {
+  if (import.meta.env.DEV) console.warn(event, fields);
+}
+
 // Why a step ended on the generic "couldn't sign you in" screen. Okta decides the next step from
 // the org's settings (authenticators, policies), so a changed org shows up here first. Only
 // names go in: the step, the status, the offered authenticator keys and Okta's message keys.
 // Never the email, a code, a token or a state handle.
 function logUnhandledStep(context: string, tx: IdxTransaction): void {
-  console.warn("okta_idx_unhandled_step", {
+  devWarn("okta_idx_unhandled_step", {
     context,
     status: String(tx.status),
     remediation: currentRemediation(tx),
@@ -96,7 +102,7 @@ async function guarded(run: () => Promise<SigninStepResponse>): Promise<SigninSt
     // Too many attempts is not a failure: the screens show "Too many attempts" for it
     // (useStepAction and the login screens read an ApiError 429). Everything else: failed.
     if (err instanceof ApiError && err.status === 429) throw err;
-    console.warn("okta_idx_call_failed", {
+    devWarn("okta_idx_call_failed", {
       error: err instanceof Error ? err.name : typeof err,
       status: thrownStatus(err),
     });
