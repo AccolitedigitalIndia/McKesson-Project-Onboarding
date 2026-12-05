@@ -966,6 +966,17 @@ export const idxRecoveryStart = (email: string): Promise<SigninStepResponse> =>
     if (first === IDX_REMEDIATION.IDENTIFY || first === IDX_REMEDIATION.IDENTIFY_RECOVERY) {
       tx = await proceed(client, { step: first, username: email });
     }
+    // An org with passkeys first asks which method to use (Passkeys or Password, no email; live
+    // run 2026-12-05). The reset starts from the password challenge, so choose Password.
+    if (
+      currentRemediation(tx) === IDX_REMEDIATION.SELECT_AUTHENTICATOR &&
+      offeredAuthenticatorKeys(tx).includes(IDX_AUTHENTICATOR.PASSWORD)
+    ) {
+      tx = await proceed(client, {
+        step: IDX_REMEDIATION.SELECT_AUTHENTICATOR,
+        authenticator: IDX_AUTHENTICATOR.PASSWORD,
+      });
+    }
     // Then Okta asks for the CURRENT password and offers the "forgot it" action: take it. That
     // moves Okta on to the email (confirm the method, then the code).
     if (

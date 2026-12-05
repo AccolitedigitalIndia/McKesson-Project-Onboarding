@@ -146,6 +146,54 @@ describe("okta_js password recovery transport", () => {
     expect(result.step).toBe("reset_sent");
   });
 
+  it("start_picks_password_when_okta_offers_passkeys_or_password_after_the_address", async () => {
+    // Live run (2026-12-05, org with passkeys): after the address Okta answers with
+    // select-authenticator-authenticate offering only Passkeys and Password (no email). Password
+    // leads to the current-password challenge, which carries the "forgot it" action.
+    fetchMock.mockResolvedValueOnce(json({ step: "idx", state: STATE }));
+    client.idx.start.mockResolvedValueOnce(pending(IDX_REMEDIATION.IDENTIFY));
+    const selectPasskeyOrPasswordTx = () =>
+      pending(IDX_REMEDIATION.SELECT_AUTHENTICATOR, undefined, {
+        neededToProceed: [
+          {
+            name: IDX_REMEDIATION.SELECT_AUTHENTICATOR,
+            value: [
+              {
+                name: "authenticator",
+                options: [
+                  { label: "Passkeys", value: {}, relatesTo: { key: IDX_AUTHENTICATOR.WEBAUTHN } },
+                  { label: "Password", value: {}, relatesTo: { key: IDX_AUTHENTICATOR.PASSWORD } },
+                ],
+              },
+            ],
+          },
+        ],
+      });
+    client.idx.proceed
+      .mockResolvedValueOnce(selectPasskeyOrPasswordTx()) // identify answered
+      .mockResolvedValueOnce(
+        pending(IDX_REMEDIATION.CHALLENGE_AUTHENTICATOR, IDX_AUTHENTICATOR.PASSWORD, {
+          actions: { "currentAuthenticatorEnrollment-recover": vi.fn() },
+        }),
+      ) // password chosen
+      .mockResolvedValueOnce(emailCodeTx()); // the recover action: Okta sends the code
+
+    const result = await idxRecoveryStart(EMAIL);
+
+    expect(client.idx.proceed).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({
+        step: IDX_REMEDIATION.SELECT_AUTHENTICATOR,
+        authenticator: IDX_AUTHENTICATOR.PASSWORD,
+      }),
+    );
+    expect(client.idx.proceed).toHaveBeenNthCalledWith(
+      3,
+      expect.objectContaining({ actions: ["currentAuthenticatorEnrollment-recover"] }),
+    );
+    expect(result.step).toBe("reset_sent");
+  });
+
   it("start_hands_a_staff_address_to_the_staff_app_without_calling_okta", async () => {
     fetchMock.mockResolvedValueOnce(
       json({ step: "staff", redirectTo: "https://staff.example.com/login?login_hint=x" }),
