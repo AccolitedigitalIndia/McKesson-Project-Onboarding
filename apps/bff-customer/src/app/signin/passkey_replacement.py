@@ -15,7 +15,7 @@ A failure before step 2 finishes changes nothing. A failure in step 3 leaves the
 plus some old ones, never none; the customer can retry (the retry removes whatever is left) or
 choose "Not now". The removed credential ids go into the audit event, because password plus
 emailed code is enough to trigger this. This service sends no email: telling the owner is left
-to Okta's own end-user notification emails (not yet confirmed to fire for API changes).
+to Okta's "authenticator reset" notification email, which must be enabled in the org.
 """
 
 from __future__ import annotations
