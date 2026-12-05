@@ -114,3 +114,7 @@ apps/bff-customer/eval-results/
 *.flv
 *.mov
 *.wmv
+
+# Lost-passkey design and live-check notes: local only, not pushed (architect)
+docs/superpowers/specs/2026-12-04-lost-passkey-okta-design.md
+docs/testing/lost-passkey-live-check.md
