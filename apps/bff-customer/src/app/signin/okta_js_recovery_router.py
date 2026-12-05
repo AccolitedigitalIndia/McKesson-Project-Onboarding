@@ -45,6 +45,7 @@ from app.signin.router import (
 )
 from app.signin.transactions import SigninTransaction, Step, now
 from auth_core.session_login.deps import SettingsDep, StoreDep
+from authz_core import public
 from fastapi import APIRouter, Depends, Request, Response
 from shared_api.schemas import (
     OktaStartRequest,
@@ -66,6 +67,7 @@ router = APIRouter(prefix="/auth/recovery/okta", tags=["auth"])
     response_model_exclude_none=True,
     dependencies=csrf,
 )
+@public
 @limiter.limit("5/minute")  # type: ignore[untyped-decorator]
 async def start(
     request: Request,
@@ -121,6 +123,7 @@ async def start(
     response_model_exclude_none=True,
     dependencies=csrf,
 )
+@public
 @limiter.limit("10/minute")  # type: ignore[untyped-decorator]
 async def finish(
     request: Request,

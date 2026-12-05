@@ -14,7 +14,8 @@ vi.mock("@onboard/api-types", async (importOriginal) => {
     },
   };
 });
-vi.mock("../signinApi", () => ({
+vi.mock("../signinApi", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../signinApi")>()),
   postRecoveryStart: vi.fn().mockResolvedValue({ step: "gateway" }),
   postRecoveryResend: vi.fn().mockResolvedValue({ step: "gateway" }),
   postRecoveryPassword: vi.fn().mockResolvedValue({ step: "gateway" }),
