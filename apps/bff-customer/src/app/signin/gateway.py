@@ -181,7 +181,8 @@ class IdentityGateway(Protocol):
 
         Removing every other passkey is a security-sensitive change that password plus
         emailed code is enough to trigger (3.11). Before a real gateway ships, the owner
-        must be told by email and the removed credential ids go into the audit event."""
+        must be told (our services send no email: Okta's own notifications, unconfirmed)
+        and the removed credential ids go into the audit event."""
         ...
 
     async def resend_invitation(self, state: dict[str, Any]) -> None:

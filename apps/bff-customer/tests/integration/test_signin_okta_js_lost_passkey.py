@@ -121,7 +121,6 @@ def test_new_passkey_replaces_then_signs_in(client: TestClient, replacer: FakeRe
     assert done.json()["step"] == "done"
     assert replacer.replaced[0]["user"] == "00uPATEL"
     assert replacer.replaced[0]["factor"] == "factor-1"
-    assert replacer.replaced[0]["owner_email"] == USER
     assert client.get("/auth/me").json()["email"] == USER
 
 

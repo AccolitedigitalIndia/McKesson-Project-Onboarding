@@ -13,22 +13,20 @@ Order is fixed, because Okta enrols and removes in separate calls and nothing he
 
 A failure before step 2 finishes changes nothing. A failure in step 3 leaves the new passkey
 plus some old ones, never none; the customer can retry (the retry removes whatever is left) or
-choose "Not now". The owner is told by email and the removed credential ids go into the audit
-event, because password plus emailed code is enough to trigger this.
+choose "Not now". The removed credential ids go into the audit event, because password plus
+emailed code is enough to trigger this. This service sends no email: telling the owner is left
+to Okta's own end-user notification emails (not yet confirmed to fire for API changes).
 """
 
 from __future__ import annotations
 
-import asyncio
 import base64
 import os
 import time
-from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
 
 import httpx
-from app.email.acs_client import send_notice_email
 from app.logging import get_logger
 from app.signin.audit import audit
 from app.signin.gateway import GatewayError
@@ -37,9 +35,6 @@ from okta_client import OktaError, OktaOAuthTokenProvider, OktaUsersApiClient
 logger = get_logger(__name__)
 
 _PENDING = "PENDING_ACTIVATION"
-
-# Told after the swap. `None` result means the notice could not be sent (logged, never raised).
-NotifyOwner = Callable[[str], Awaitable[None]]
 
 
 @dataclass(frozen=True)
@@ -94,23 +89,6 @@ def build_okta_client(settings: OktaAdminSettings) -> OktaUsersApiClient:
     return OktaUsersApiClient.from_config(org_url=settings.org_url, token_provider=provider)
 
 
-_NOTICE_SUBJECT = "A new passkey was added to your McKesson OnBoard account"
-_NOTICE_BODY = (
-    "A new passkey was set up on your account, and your earlier passkeys were removed. "
-    "This happens when you sign in after losing the device that held your passkey.\n\n"
-    "If this was you, no action is needed. If it was not, contact McKesson support right away."
-)
-
-
-async def notify_owner_by_email(email: str) -> None:
-    """Tell the account owner their passkeys were replaced. Never raises: the swap is done."""
-    outcome = await asyncio.to_thread(
-        send_notice_email, recipient=email, subject=_NOTICE_SUBJECT, body=_NOTICE_BODY
-    )
-    if outcome == "failed":
-        logger.warning("passkey_replacement_notice_failed")
-
-
 def _b64(value: str) -> str:
     """base64url (what the browser sends) -> standard base64 with padding (what Okta takes)."""
     padded = value + "=" * (-len(value) % 4)
@@ -121,12 +99,10 @@ class PasskeyReplacer:
     def __init__(
         self,
         client: OktaUsersApiClient,
-        notify_owner: NotifyOwner,
         *,
         rp_id: str | None = None,
     ) -> None:
         self._client = client
-        self._notify_owner = notify_owner
         self._rp_id = rp_id
 
     async def start(self, okta_user_id: str) -> tuple[str, dict[str, Any]]:
@@ -151,7 +127,10 @@ class PasskeyReplacer:
             idp_user_id=okta_user_id,
             duration_ms=round((time.perf_counter() - started) * 1000),
         )
-        options = enrolment.creation_options
+        # Okta lists the account's existing passkeys as "already registered", and a browser then
+        # refuses to create one on a device that holds any of them. Here the old ones are removed
+        # right after the new one is active, so they must not block it.
+        options = {**enrolment.creation_options, "excludeCredentials": []}
         if self._rp_id:
             options = {**options, "rp": {**(options.get("rp") or {}), "id": self._rp_id}}
         return enrolment.factor_id, options
@@ -162,7 +141,6 @@ class PasskeyReplacer:
         factor_id: str,
         credential: dict[str, Any],
         *,
-        owner_email: str,
         email_fp: str,
     ) -> list[str]:
         """Activate the new passkey, then remove every other one. Returns the removed ids."""
@@ -227,5 +205,4 @@ class PasskeyReplacer:
             removed_count=len(removed),
             duration_ms=round((time.perf_counter() - started) * 1000),
         )
-        await self._notify_owner(owner_email)
         return removed

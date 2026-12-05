@@ -1,4 +1,4 @@
-"""PasskeyReplacer: the order of the Okta calls, the failure outcomes, the owner notice."""
+"""PasskeyReplacer: the order of the Okta calls, the failure outcomes."""
 
 from __future__ import annotations
 
@@ -55,13 +55,8 @@ class FakeClient:
         self.factors = [f for f in self.factors if f.id != factor_id]
 
 
-def make(client: FakeClient) -> tuple[PasskeyReplacer, list[str]]:
-    told: list[str] = []
-
-    async def notify(email: str) -> None:
-        told.append(email)
-
-    return PasskeyReplacer(client, notify), told  # type: ignore[arg-type]
+def make(client: FakeClient) -> PasskeyReplacer:
+    return PasskeyReplacer(client)  # type: ignore[arg-type]
 
 
 OLD = WebAuthnFactor(id="old1", status="ACTIVE", credential_id="cred-old1")
@@ -69,17 +64,17 @@ OLD2 = WebAuthnFactor(id="old2", status="ACTIVE", credential_id=None)
 
 
 async def replace(r: PasskeyReplacer) -> list[str]:
-    return await r.replace("00u1", "new1", CRED, owner_email="a@b.example", email_fp="fp")
+    return await r.replace("00u1", "new1", CRED, email_fp="fp")
 
 
 async def test_start_returns_options_and_drops_unfinished_enrolments() -> None:
     stale = WebAuthnFactor(id="stale", status="PENDING_ACTIVATION", credential_id=None)
     client = FakeClient([OLD, stale])
-    replacer, _ = make(client)
+    replacer = make(client)
 
     factor_id, options = await replacer.start("00u1")
 
-    assert (factor_id, options) == ("new1", {"challenge": "c"})
+    assert (factor_id, options) == ("new1", {"challenge": "c", "excludeCredentials": []})
     assert ("delete", "stale") in client.calls
     assert ("delete", "old1") not in client.calls  # an active passkey is never touched here
     assert client.calls.index(("delete", "stale")) < client.calls.index(("start", "00u1"))
@@ -87,12 +82,7 @@ async def test_start_returns_options_and_drops_unfinished_enrolments() -> None:
 
 async def test_start_adds_the_configured_relying_party_id() -> None:
     client = FakeClient()
-    told: list[str] = []
-
-    async def notify(email: str) -> None:
-        told.append(email)
-
-    replacer = PasskeyReplacer(client, notify, rp_id="mck.dev-bounteous.com")  # type: ignore[arg-type]
+    replacer = PasskeyReplacer(client, rp_id="mck.dev-bounteous.com")  # type: ignore[arg-type]
 
     _, options = await replacer.start("00u1")
 
@@ -100,17 +90,33 @@ async def test_start_adds_the_configured_relying_party_id() -> None:
     assert options["challenge"] == "c"  # the rest is Okta's, untouched
 
 
+async def test_start_does_not_exclude_the_passkeys_about_to_be_replaced() -> None:
+    class WithExclude(FakeClient):
+        async def start_webauthn_enrolment(self, user_id: str) -> WebAuthnEnrolment:
+            return WebAuthnEnrolment(
+                factor_id="new1",
+                creation_options={"challenge": "c", "excludeCredentials": [{"id": "old"}]},
+            )
+
+    replacer = make(WithExclude([OLD]))
+
+    _, options = await replacer.start("00u1")
+
+    assert options["excludeCredentials"] == []
+    assert options["challenge"] == "c"
+
+
 async def test_start_failure_is_a_gateway_error() -> None:
     client = FakeClient()
     client.fail["start"] = OktaError("boom", status_code=500)
-    replacer, _ = make(client)
+    replacer = make(client)
     with pytest.raises(GatewayError):
         await replacer.start("00u1")
 
 
 async def test_replace_enrols_first_then_removes_every_other_passkey() -> None:
     client = FakeClient([OLD, OLD2])
-    replacer, told = make(client)
+    replacer = make(client)
 
     removed = await replace(replacer)
 
@@ -118,12 +124,11 @@ async def test_replace_enrols_first_then_removes_every_other_passkey() -> None:
     assert names.index("activate") < names.index("delete")  # enrol first, remove second
     assert sorted(removed) == ["cred-old1", "old2"]  # credential id, else the factor id
     assert [f.id for f in client.factors] == ["new1"]  # only the new one is left
-    assert told == ["a@b.example"]  # the owner is told
 
 
 async def test_replace_sends_standard_base64_to_okta() -> None:
     client = FakeClient()
-    replacer, _ = make(client)
+    replacer = make(client)
 
     await replace(replacer)
 
@@ -132,23 +137,22 @@ async def test_replace_sends_standard_base64_to_okta() -> None:
     assert base64.b64decode(client.activated["attestation"]) == b"\xfb\xffattestation"
 
 
-async def test_activation_refused_removes_nothing_and_tells_nobody() -> None:
+async def test_activation_refused_removes_nothing() -> None:
     client = FakeClient([OLD])
     client.fail["activate"] = OktaError("bad attestation", status_code=400)
-    replacer, told = make(client)
+    replacer = make(client)
 
     with pytest.raises(GatewayError):
         await replace(replacer)
 
     assert ("delete", "old1") not in client.calls
     assert [f.id for f in client.factors] == ["old1"]  # the account keeps its passkey
-    assert told == []
 
 
 async def test_partial_removal_keeps_the_new_passkey_and_fails_the_step() -> None:
     client = FakeClient([OLD, OLD2])
     client.fail["delete:old2"] = OktaError("rate limited", status_code=429)
-    replacer, told = make(client)
+    replacer = make(client)
 
     with pytest.raises(GatewayError):
         await replace(replacer)
@@ -156,7 +160,6 @@ async def test_partial_removal_keeps_the_new_passkey_and_fails_the_step() -> Non
     ids = {f.id for f in client.factors}
     assert "new1" in ids  # never left with none
     assert "old2" in ids
-    assert told == []  # the notice goes only on a finished swap
 
 
 @pytest.mark.parametrize(
@@ -165,9 +168,9 @@ async def test_partial_removal_keeps_the_new_passkey_and_fails_the_step() -> Non
 )
 async def test_malformed_credential_is_refused_before_okta(credential: dict[str, Any]) -> None:
     client = FakeClient([OLD])
-    replacer, _ = make(client)
+    replacer = make(client)
 
     with pytest.raises(GatewayError):
-        await replacer.replace("00u1", "new1", credential, owner_email="a@b.example", email_fp="f")
+        await replacer.replace("00u1", "new1", credential, email_fp="f")
 
     assert client.calls == []

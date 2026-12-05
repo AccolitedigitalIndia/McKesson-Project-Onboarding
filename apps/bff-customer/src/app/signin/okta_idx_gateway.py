@@ -183,7 +183,6 @@ class OktaIdxGateway:
             user_id,
             factor_id,
             credential,
-            owner_email=email,
             email_fp=email_fingerprint(email),
         )
         # The pending passkey is spent; a retry asks for fresh options.
