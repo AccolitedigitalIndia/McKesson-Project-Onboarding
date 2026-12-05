@@ -451,4 +451,73 @@ describe("okta_js password recovery transport", () => {
 
     expect(await idxRecoveryCode("123456")).toEqual({ step: "failed" });
   });
+
+  describe("logging_a_failure", () => {
+    it("a_step_it_does_not_know_is_logged_by_name_and_never_with_the_address_or_state", async () => {
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      fetchMock.mockResolvedValueOnce(json({ step: "idx", state: STATE }));
+      client.idx.start.mockResolvedValueOnce(pending(IDX_REMEDIATION.IDENTIFY));
+      client.idx.proceed.mockResolvedValueOnce(pending("some-new-okta-step"));
+
+      expect(await idxRecoveryStart(EMAIL)).toEqual({ step: "failed" });
+
+      expect(warn).toHaveBeenCalledWith(
+        "okta_idx_unhandled_step",
+        expect.objectContaining({ context: "recovery_step", remediation: "some-new-okta-step" }),
+      );
+      const logged = JSON.stringify(warn.mock.calls);
+      expect(logged).not.toContain(EMAIL);
+      expect(logged).not.toContain(STATE);
+      warn.mockRestore();
+    });
+
+    it("an_offer_without_password_or_email_is_logged_with_the_offered_authenticators", async () => {
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      fetchMock.mockResolvedValueOnce(json({ step: "idx", state: STATE }));
+      client.idx.start.mockResolvedValueOnce(pending(IDX_REMEDIATION.IDENTIFY));
+      client.idx.proceed.mockResolvedValueOnce(
+        pending(IDX_REMEDIATION.SELECT_AUTHENTICATOR, undefined, {
+          neededToProceed: [
+            {
+              name: IDX_REMEDIATION.SELECT_AUTHENTICATOR,
+              value: [
+                {
+                  name: "authenticator",
+                  options: [
+                    {
+                      label: "Passkeys",
+                      value: {},
+                      relatesTo: { key: IDX_AUTHENTICATOR.WEBAUTHN },
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        }),
+      );
+
+      expect(await idxRecoveryStart(EMAIL)).toEqual({ step: "failed" });
+
+      expect(warn).toHaveBeenCalledWith(
+        "okta_idx_unhandled_step",
+        expect.objectContaining({
+          context: "recovery_select_authenticator",
+          offeredAuthenticators: [IDX_AUTHENTICATOR.WEBAUTHN],
+        }),
+      );
+      warn.mockRestore();
+    });
+
+    it("a_thrown_error_is_logged_by_type_and_status_without_its_message", async () => {
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      client.idx.proceed.mockRejectedValueOnce(Object.assign(new Error(EMAIL), { status: 500 }));
+
+      expect(await idxRecoveryCode("123456")).toEqual({ step: "failed" });
+
+      expect(warn).toHaveBeenCalledWith("okta_idx_call_failed", { error: "Error", status: 500 });
+      expect(JSON.stringify(warn.mock.calls)).not.toContain(EMAIL);
+      warn.mockRestore();
+    });
+  });
 });

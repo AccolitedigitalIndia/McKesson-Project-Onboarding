@@ -628,7 +628,7 @@ function errorTexts(messages: IdxMessage[] | undefined, pick: (key: string) => b
     .map((text) => text.slice(0, MAX_ERROR_TEXT));
 }
 
-function errorMessageKeys(messages: IdxMessage[] | undefined): string[] {
+export function errorMessageKeys(messages: IdxMessage[] | undefined): string[] {
   return (messages ?? [])
     .filter((message) => message.class === IDX_ERROR_CLASS)
     .map((message) => message.i18n?.key ?? "");

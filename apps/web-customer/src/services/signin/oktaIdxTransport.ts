@@ -38,6 +38,7 @@ import {
   IDX_STATUS,
   challengedAuthenticatorKey,
   currentRemediation,
+  errorMessageKeys,
   emailCodeRemediation,
   emailEnrolled,
   enrollingAuthenticatorKey,
@@ -74,6 +75,20 @@ const MAX_AUTO_STEPS = 3;
 
 const failed = (): SigninStepResponse => ({ step: "failed" });
 
+// Why a step ended on the generic "couldn't sign you in" screen. Okta decides the next step from
+// the org's settings (authenticators, policies), so a changed org shows up here first. Only
+// names go in: the step, the status, the offered authenticator keys and Okta's message keys.
+// Never the email, a code, a token or a state handle.
+function logUnhandledStep(context: string, tx: IdxTransaction): void {
+  console.warn("okta_idx_unhandled_step", {
+    context,
+    status: String(tx.status),
+    remediation: currentRemediation(tx),
+    offeredAuthenticators: offeredAuthenticatorKeys(tx),
+    messageKeys: errorMessageKeys(tx.messages),
+  });
+}
+
 async function guarded(run: () => Promise<SigninStepResponse>): Promise<SigninStepResponse> {
   try {
     return await run();
@@ -81,6 +96,10 @@ async function guarded(run: () => Promise<SigninStepResponse>): Promise<SigninSt
     // Too many attempts is not a failure: the screens show "Too many attempts" for it
     // (useStepAction and the login screens read an ApiError 429). Everything else: failed.
     if (err instanceof ApiError && err.status === 429) throw err;
+    console.warn("okta_idx_call_failed", {
+      error: err instanceof Error ? err.name : typeof err,
+      status: thrownStatus(err),
+    });
     return failed();
   }
 }
@@ -125,7 +144,10 @@ async function settle(client: OktaAuth, tx: IdxTransaction): Promise<SigninStepR
       const isEmail =
         data?.authenticatorKey === IDX_AUTHENTICATOR.EMAIL &&
         data.methodTypes.includes(IDX_METHOD.EMAIL);
-      if (!isEmail || autoSteps >= MAX_AUTO_STEPS) return failed();
+      if (!isEmail || autoSteps >= MAX_AUTO_STEPS) {
+        logUnhandledStep("signin_verification_data", tx);
+        return failed();
+      }
       tx = await proceed(client, {
         step: IDX_REMEDIATION.VERIFICATION_DATA,
         methodType: IDX_METHOD.EMAIL,
@@ -917,7 +939,9 @@ async function settleRecovery(client: OktaAuth, tx: IdxTransaction): Promise<Sig
     }
     if (String(tx.status) !== IDX_STATUS.PENDING) {
       endRecovery(client);
-      return mapRecoveryTransaction(tx);
+      const ended = mapRecoveryTransaction(tx);
+      if (ended.step === "failed") logUnhandledStep("recovery_ended", tx);
+      return ended;
     }
     const remediation = currentRemediation(tx);
     if (remediation === IDX_REMEDIATION.VERIFICATION_DATA) {
@@ -925,7 +949,10 @@ async function settleRecovery(client: OktaAuth, tx: IdxTransaction): Promise<Sig
       const isEmail =
         data?.authenticatorKey === IDX_AUTHENTICATOR.EMAIL &&
         data.methodTypes.includes(IDX_METHOD.EMAIL);
-      if (!isEmail || autoSteps >= MAX_AUTO_STEPS) return failed();
+      if (!isEmail || autoSteps >= MAX_AUTO_STEPS) {
+        logUnhandledStep("recovery_verification_data", tx);
+        return failed();
+      }
       tx = await proceed(client, {
         step: IDX_REMEDIATION.VERIFICATION_DATA,
         methodType: IDX_METHOD.EMAIL,
@@ -938,6 +965,7 @@ async function settleRecovery(client: OktaAuth, tx: IdxTransaction): Promise<Sig
         !offeredAuthenticatorKeys(tx).includes(IDX_AUTHENTICATOR.EMAIL) ||
         autoSteps >= MAX_AUTO_STEPS
       ) {
+        logUnhandledStep("recovery_select_authenticator", tx);
         return failed();
       }
       tx = await proceed(client, {
@@ -946,7 +974,9 @@ async function settleRecovery(client: OktaAuth, tx: IdxTransaction): Promise<Sig
       });
       continue;
     }
-    return mapRecoveryTransaction(tx);
+    const mapped = mapRecoveryTransaction(tx);
+    if (mapped.step === "failed") logUnhandledStep("recovery_step", tx);
+    return mapped;
   }
 }
 
