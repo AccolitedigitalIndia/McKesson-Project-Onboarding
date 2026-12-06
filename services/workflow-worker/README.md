@@ -10,8 +10,8 @@ The library holds the decisions; this service holds everything around them:
 |---|---|
 | `runtime/inbox.py` | takes an inbox row (`FOR UPDATE SKIP LOCKED`) and locks the onboarding |
 | `runtime/evaluation.py` | one evaluation: load the snapshot and the state, call `evaluate`, write the `Decision` in one transaction |
-| `runtime/timers.py` | the poller: onboardings whose `next_wake_up` is due |
-| `runtime/sweep.py` | the daily sweep, and stuck detection |
+| `runtime/claim.py` | also the poller: an onboarding whose `next_wake_up` is due is claimed like one with a new event |
+| `runtime/sweep.py` | `repair_wake_ups`, run at start: gives back a wake-up that went missing (the daily sweep and stuck detection are not built) |
 | `executor/outbox.py` | takes due outbox rows, claims each, sends it, marks it done or failed |
 | `executor/dispatch.py` | by action type: `create_task`, `call_adapter`, `send_notice`, `flag_change` |
 | `repository/` | reads and writes the `config` and `runtime` tables, and converts rows to and from `wf_engine` models |
@@ -272,8 +272,7 @@ Logged (ADR-0005): `onboarding_evaluated` (events, whether the timer woke it, `d
 there is none, or the value is not a whole number of at least 1, the limit is 5 and a `config_parameter_invalid`
 warning names the key (never the value): a bad setting must not stop the controller.
 
-Not here: the timer poller (scan by `next_wake_up` is in `claim_next`, but nothing moves `next_wake_up` yet), the
-daily sweep, the executor.
+Not here: the daily sweep and the executor.
 
 ## The lock: one evaluation per onboarding
 
@@ -328,8 +327,20 @@ finish before it could have started), and left alone once done. A step whose act
 is not `active` records its events and starts nothing. The evaluation never sends an action: it signals the
 executor, which sends them (see "The action executor").
 
-**Not yet:** timers and `next_wake_up`, the onboarding status, steps of the account, document, value and form scopes,
-the rule engine (`NoRules`: a step that depends on a rule stays waiting), and the adapter and notice senders.
+**Timers** (design: `designdocs/wf/SLA_Timers_Proposal.html`). The decision carries the timers to save, the SLA clock
+events and the next wake-up. A timer is a reminder or an expiry on an action of a started step
+(`config.action_timer`, saved per onboarding in `runtime.action_timer`), or the warning and the target of an SLA
+clock that a step started (`runtime.sla_clock_event`). They are saved with the decision and `onboarding_case.next_wake_up`
+is the earliest pending one. When it is due the onboarding is claimed, the controller fires the timer once (a late timer
+fires once, a repeating reminder is next due after the gap, counted from now) and cancels the timers of a step that is
+done. What fires is an ordinary action with the key `timer:<source>:<kind>:<n>`: a notice, a review task, an
+escalation (`escalate_task`) or an event (`raise_event`). The last two have **no sender yet**: their outbox rows stay
+`pending`. Seeded (draft values): a reminder and an expiry on the two customer signing tasks, and the two SLA clocks.
+The Workflow Runner shows the timers and can move time forward.
+
+**Not yet:** the onboarding status, steps of the account, document, value and form scopes,
+the rule engine (`NoRules`: a step that depends on a rule stays waiting), the adapter and notice senders, the
+signature expiry of S13, timers on the internal queues, and a pause of an SLA clock.
 
 ## The action executor
 

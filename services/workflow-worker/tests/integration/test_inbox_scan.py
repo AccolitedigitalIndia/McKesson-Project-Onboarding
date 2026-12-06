@@ -164,13 +164,11 @@ async def test_a_scan_of_an_empty_inbox_does_nothing(world: World) -> None:
     assert result.cases == 0 and recorder.calls == []
 
 
-async def test_an_onboarding_due_only_by_its_timer_is_handed_on_with_no_events(
-    world: World,
-) -> None:
-    case = await world.case(wake="-1 minute")
+async def test_an_onboarding_with_only_a_due_wake_up_is_not_handed_on(world: World) -> None:
+    await world.case(wake="-1 minute")
     recorder = Recorder()
     result = await scan_inbox(world.sessions, recorder)
-    assert result.cases == 1 and recorder.calls == [(case, [])]
+    assert result.cases == 0 and recorder.calls == []
 
 
 async def test_a_scan_can_be_limited(world: World) -> None:
@@ -264,25 +262,6 @@ async def test_a_handler_that_leaves_an_event_new_counts_as_a_failure(world: Wor
         world, f"SELECT status, attempts, last_error FROM runtime.event_inbox WHERE uid = '{event}'"
     )
     assert tuple(row) == ("new", 1, HandlerLeftWork.__name__)
-
-
-async def test_a_timer_wake_that_fails_is_pushed_on_so_it_does_not_repeat_every_scan(
-    world: World,
-) -> None:
-    case = await world.case(wake="-1 minute")
-
-    async def broken(session: AsyncSession, c: uuid.UUID, events: list[PendingEvent]) -> None:
-        raise RuntimeError
-
-    assert (await scan_inbox(world.sessions, broken)).failed == [case]
-    row = await one(
-        world,
-        "SELECT next_wake_up > now() + interval '4 minutes' FROM runtime.onboarding_case "
-        f"WHERE uid = '{case}'",
-    )
-    assert row[0] is True
-    recorder = Recorder()
-    assert (await scan_inbox(world.sessions, recorder)).cases == 0
 
 
 async def test_an_event_that_arrives_during_an_evaluation_sends_the_signal_again(

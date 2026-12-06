@@ -68,7 +68,15 @@ snap AS (
           SELECT coalesce(jsonb_agg(jsonb_build_object(
             'position', a.position, 'fires_when', a.fires_when, 'action_type', a.action_type, 'queue', q.queue_key,
             'adapter_operation', ad.adapter_key || '.' || o.operation_key, 'template', t.template_key,
-            'audience', au.audience_key, 'params', a.params, 'param_schema', o.param_schema) ORDER BY a.position), '[]'::jsonb)
+            'audience', au.audience_key, 'params', a.params, 'param_schema', o.param_schema,
+            'timers', (
+          SELECT coalesce(jsonb_agg(jsonb_build_object('kind', tm.kind, 'after', tm.after_interval::text,
+                                                       'calendar', tc.calendar_key, 'repeat_gap', tm.repeat_gap::text,
+                                                       'max_repeats', tm.max_repeats, 'effect', tm.effect,
+                                                       'params', tm.params) ORDER BY tm.kind), '[]'::jsonb)
+          FROM config.action_timer tm
+          LEFT JOIN config.calendar tc ON tc.uid = tm.calendar_uid
+          WHERE tm.workflow_step_action_uid = a.uid)) ORDER BY a.position), '[]'::jsonb)
           FROM config.workflow_step_action a
           LEFT JOIN config.queue q ON q.uid = a.queue_uid
           LEFT JOIN config.adapter_operation o ON o.uid = a.adapter_operation_uid

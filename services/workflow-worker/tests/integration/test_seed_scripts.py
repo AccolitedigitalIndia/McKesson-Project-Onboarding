@@ -915,7 +915,7 @@ async def test_the_sla_clocks_milestones_targets_and_step_marks_exist(seeded: As
         "JOIN config.calendar cal ON cal.uid = t.calendar_uid ORDER BY 1",
     )
     assert targets == [
-        ("credit_time", "2 days", "1 day 16:00:00", True, "mckesson_business"),
+        ("credit_time", "2 days", "1 day 05:00:00", True, "mckesson_business"),
         ("onboarding_time", "10 days", "8 days", True, "mckesson_business"),
     ]
     marks = await rows(
@@ -1037,6 +1037,21 @@ async def test_publishing_builds_the_snapshot_and_makes_the_version_current(
     ]
     assert len(s13["actions"]) == 5 and s13["change_response"]["freezes_inputs"] is True
     assert snap["parameters"]["reminder_first_gap"] == {"value": "14", "unit": "days"}
+    # the two customer signing tasks carry a reminder and an expiry; no other action has a timer
+    timed = {
+        (st["code"], act["position"]): {t["kind"]: t for t in act["timers"]}
+        for st in snap["steps"]
+        for act in st["actions"]
+        if act["timers"]
+    }
+    assert sorted(timed) == [("S06", 2), ("S13", 4)]
+    reminder = timed[("S13", 4)]["reminder"]
+    assert (reminder["after"], reminder["repeat_gap"], reminder["max_repeats"]) == (
+        "14 days",
+        "7 days",
+        2,
+    )
+    assert timed[("S13", 4)]["expiry"]["effect"] == "create_review_task"
     assert snap["calendars"][0]["calendar"] == "mckesson_business"
     # the snapshot is self-contained: every fact a step names is in it
     fact_keys = {f["fact_key"] for f in snap["facts"]}

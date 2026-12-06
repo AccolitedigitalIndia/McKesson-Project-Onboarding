@@ -43,18 +43,17 @@ async def test_an_event_already_processed_does_not_make_it_due(world: World) -> 
         assert await claim_next(s) is None
 
 
-async def test_a_wake_up_that_has_come_makes_it_due_and_one_in_the_future_does_not(
+async def test_a_wake_up_that_has_come_does_not_make_it_due_there_is_no_poller(
     world: World,
 ) -> None:
-    due = await world.case(wake="-1 minute")
-    await world.case(wake="1 hour")
+    await world.case(wake="-1 minute")
     async with world.sessions() as s:
-        assert await claim_next(s) == due
+        assert await claim_next(s) is None
 
 
-async def test_a_finished_onboarding_is_woken_only_by_an_event(world: World) -> None:
+async def test_a_finished_onboarding_is_claimed_only_for_an_event(world: World) -> None:
     for status in ("cancelled", "complete"):
-        await world.case(wake="-1 minute", status=status)
+        await world.case(status=status)
     async with world.sessions() as s:
         assert await claim_next(s) is None
     cancelled = await world.case(status="cancelled")
@@ -68,13 +67,8 @@ async def test_the_onboarding_that_has_waited_longest_goes_first(world: World) -
     await world.event(newer, received="1 minute")
     older = await world.case()
     await world.event(older, received="1 hour")
-    woken = await world.case(wake="-10 minutes")
-    async with world.sessions() as a, world.sessions() as b, world.sessions() as c:
-        assert [await claim_next(a), await claim_next(b), await claim_next(c)] == [
-            older,
-            woken,
-            newer,
-        ]
+    async with world.sessions() as a, world.sessions() as b:
+        assert [await claim_next(a), await claim_next(b)] == [older, newer]
 
 
 # ---------------------------------------------------------------- one evaluation at a time

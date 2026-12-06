@@ -169,6 +169,34 @@ class ActionType(StrEnum):
     CREATE_CREDIT_APPLICATION = "create_credit_application"
     SEND_CREDIT_PACKAGE = "send_credit_package"
     FLAG_CHANGE = "flag_change"
+    # planned by the controller when a timer fires; an author cannot configure them on a step
+    ESCALATE_TASK = "escalate_task"
+    RAISE_EVENT = "raise_event"
+
+
+class TimerKind(StrEnum):
+    """Used by config.action_timer.kind, runtime.action_timer.kind."""
+
+    REMINDER = "reminder"
+    EXPIRY = "expiry"
+
+
+class TimerEffect(StrEnum):
+    """Used by config.action_timer.effect: what happens when the timer fires."""
+
+    SEND_NOTICE = "send_notice"
+    NOTIFY_ASSIGNEE = "notify_assignee"
+    ESCALATE_TASK = "escalate_task"
+    CREATE_REVIEW_TASK = "create_review_task"
+    RAISE_EVENT = "raise_event"
+
+
+class TimerStatus(StrEnum):
+    """Used by runtime.action_timer.status."""
+
+    PENDING = "pending"
+    DONE = "done"
+    CANCELLED = "cancelled"
 
 
 class OnboardingStatus(StrEnum):
@@ -445,6 +473,10 @@ ENUM_COLUMNS: tuple[tuple[str, str, type[StrEnum], str], ...] = (
     ("runtime.tenant_id", "id_type", TenantIdType, "tenant_id_id_type_ck"),
     ("runtime.tenant_id", "status", TenantIdStatus, "tenant_id_status_ck"),
     ("runtime.sla_clock_event", "effect", ClockEffect, "sla_clock_event_effect_ck"),
+    ("config.action_timer", "kind", TimerKind, "action_timer_kind_ck"),
+    ("config.action_timer", "effect", TimerEffect, "action_timer_effect_ck"),
+    ("runtime.action_timer", "kind", TimerKind, "action_timer_kind_ck"),
+    ("runtime.action_timer", "status", TimerStatus, "action_timer_status_ck"),
     ("runtime.change_request", "input_kind", InputKind, "change_request_input_kind_ck"),
     ("runtime.change_request", "reason", ChangeReason, "change_request_reason_ck"),
     ("runtime.change_request", "status", ChangeStatus, "change_request_status_ck"),

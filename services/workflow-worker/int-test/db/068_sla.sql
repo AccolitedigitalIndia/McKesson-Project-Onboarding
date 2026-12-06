@@ -4,6 +4,8 @@
 -- the design names. McKesson has to confirm the clocks, the milestones and the targets.
 --   * Targets: onboarding_time 10 days, credit_time 2 days (a guess), both counted in business hours on the mckesson_business
 --     calendar. warn_after is 80 percent (the sla_warning_percent parameter). "10 days" is read as 10 business days.
+--     In a business calendar a day is a working day and an hour is a working hour (wf_engine/clock.py), so the credit warning is
+--     "1 day 5 hours" (about 80 percent of 2 working days of 9 hours), not "1 day 16 hours".
 --   * A target that a workflow version has pinned cannot be changed: to change one, add a new target row. So the targets are
 --     created once here, and never updated.
 
@@ -35,7 +37,7 @@ INSERT INTO config.sla_target
 SELECT 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', c.uid, 'provider', NULL, t.target::interval, t.warn::interval, true, cal.uid
 FROM (VALUES
   ('onboarding_time', '10 days', '8 days'),
-  ('credit_time', '2 days', '1 day 16 hours')
+  ('credit_time', '2 days', '1 day 5 hours')
 ) AS t(clock_key, target, warn)
 JOIN config.sla_clock c ON c.clock_key = t.clock_key
 CROSS JOIN config.calendar cal

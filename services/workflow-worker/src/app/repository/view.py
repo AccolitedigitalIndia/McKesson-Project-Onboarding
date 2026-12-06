@@ -16,7 +16,13 @@ from typing import Any
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
-from wf_engine.state.models import DocumentState, OnboardingState, StepInstance
+from wf_engine.state.models import (
+    ClockState,
+    DocumentState,
+    OnboardingState,
+    StepInstance,
+    TimerState,
+)
 
 from app.repository.documents import DocumentRepository
 from app.repository.identifiers import TenantIdRepository
@@ -174,6 +180,16 @@ class ViewRepository:
             await self.session.execute(text(_WORKFLOW + "WHERE c.uid = :u"), {"u": case_uid})
         ).first()
         return WorkflowRow(*row) if row else None
+
+    async def next_wake_up(self, case_uid: uuid.UUID) -> datetime | None:
+        """When the onboarding is next woken by a timer, or None."""
+        value: datetime | None = (
+            await self.session.execute(
+                text("SELECT next_wake_up FROM runtime.onboarding_case WHERE uid = :u"),
+                {"u": case_uid},
+            )
+        ).scalar_one_or_none()
+        return value
 
     async def snapshot_hash(self, case_uid: uuid.UUID) -> tuple[str, bool] | None:
         """The hash of the pinned snapshot, and whether it still matches the snapshot. None if the
@@ -342,6 +358,7 @@ class ViewRepository:
             if case
             else {}
         )
+        timers, clocks = await self._timers_and_clocks(case_uid)
         state = OnboardingState(
             values={v.field_key: v.value for v in values},
             attributes=attributes,
@@ -353,8 +370,58 @@ class ViewRepository:
             value_statuses={v.field_key: v.validation_status for v in values},
             decisions={d.kind: d.outcome for d in decisions},
             events_seen=frozenset(events),
+            timers=timers,
+            clocks=clocks,
         )
         return LoadedState(state, values, decisions, events)
+
+    async def _timers_and_clocks(
+        self, case_uid: uuid.UUID
+    ) -> tuple[tuple[TimerState, ...], dict[str, ClockState]]:
+        """The saved timers (every status) and the SLA clocks of the onboarding.
+
+        A clock runs from its latest ``start`` event, and has stopped if a ``stop`` came after it.
+        """
+        timer_rows = await self.session.execute(
+            text(
+                "SELECT source, kind, due_at, fire_count, status FROM runtime.action_timer "
+                "WHERE onboarding_case_uid = :c ORDER BY source, kind"
+            ),
+            {"c": case_uid},
+        )
+        timers = tuple(
+            TimerState(
+                r[0],
+                r[1],
+                r[2],
+                r[3],
+                r[4],
+                r[0].split(":")[1] if r[0].startswith("step:") else None,
+            )
+            for r in timer_rows
+        )
+        event_rows = await self.session.execute(
+            text(
+                "SELECT ck.clock_key, e.effect, e.occurred_at, s.code "
+                "FROM runtime.sla_clock_event e "
+                "JOIN config.sla_milestone m ON m.uid = e.sla_milestone_uid "
+                "JOIN config.sla_clock ck ON ck.uid = m.clock_uid "
+                "LEFT JOIN runtime.workflow_step_instance i "
+                "ON i.uid = e.workflow_step_instance_uid "
+                "LEFT JOIN config.workflow_step s ON s.uid = i.workflow_step_uid "
+                "WHERE e.onboarding_case_uid = :c AND e.effect IN ('start', 'stop') "
+                "ORDER BY e.occurred_at, e.created_at"
+            ),
+            {"c": case_uid},
+        )
+        clocks: dict[str, ClockState] = {}
+        for key, effect, at, code in event_rows:
+            now = clocks.get(key)
+            if effect == "start" and (now is None or now.stopped_at is not None):
+                clocks[key] = ClockState(at, None, code)
+            elif effect == "stop" and now is not None and now.stopped_at is None:
+                clocks[key] = ClockState(now.started_at, at, now.step_code)
+        return timers, clocks
 
     async def step_instances(self, case_uid: uuid.UUID) -> list[StepInstanceRow]:
         """The steps the controller has started: saved rows, not a calculation."""
@@ -379,7 +446,8 @@ class ViewRepository:
             text(
                 "SELECT o.uid, s.code, o.action_type, "
                 "coalesce(o.payload->>'title', o.payload->>'operation', "
-                "o.payload->>'template', o.payload->>'what'), "
+                "o.payload->>'template', o.payload->>'what', o.payload->>'event', "
+                "o.payload->>'step'), "
                 "coalesce(o.payload->>'queue', split_part(o.payload->>'operation', '.', 1), "
                 "o.payload->>'audience', o.payload->>'goes_to'), "
                 "o.status, o.created_at, o.last_error, t.status, t.outcome "
@@ -404,7 +472,8 @@ class ViewRepository:
             text(
                 "SELECT o.uid, c.opportunity_id, s.code, o.action_type, "
                 "coalesce(o.payload->>'title', o.payload->>'operation', "
-                "o.payload->>'template', o.payload->>'what'), "
+                "o.payload->>'template', o.payload->>'what', o.payload->>'event', "
+                "o.payload->>'step'), "
                 "coalesce(o.payload->>'queue', split_part(o.payload->>'operation', '.', 1), "
                 "o.payload->>'audience', o.payload->>'goes_to'), "
                 "o.status, o.retry_count, o.last_error, o.created_at, o.sent_at "

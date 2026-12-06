@@ -15,12 +15,11 @@ Decision. It is passed in because it is not written yet (it needs the snapshot m
 ``wf_engine``). Its contract, which the scanner checks:
 
 * it works in the session it is given, which holds the lock, and does **not** commit;
-* it marks every event it was given as processed (or ignored, or failed), and moves
-  ``next_wake_up`` past now if the onboarding was woken by its timer;
-* if it raises, or leaves an event ``new``, or leaves the wake-up due, everything it wrote is rolled
-  back, the failure is recorded, and the next scan tries again, up to the ``inbox_max_attempts``
-  parameter (``config.config_parameter``, read when an event fails) times for an event. After that
-  the event is ``failed``, which is for a person (no scan picks it up).
+* it marks every event it was given as processed (or ignored, or failed);
+* if it raises, or leaves an event ``new``, everything it wrote is rolled back, the failure is
+  recorded, and the next scan tries again, up to the ``inbox_max_attempts`` parameter
+  (``config.config_parameter``, read when an event fails) times for an event. After that the event
+  is ``failed``, which is for a person (no scan picks it up).
 
 Nothing here logs an event or a value: ids, counts and exception types only (ADR-0005).
 """
@@ -48,10 +47,6 @@ log = get_logger(__name__)
 Handler = Callable[[AsyncSession, uuid.UUID, list[PendingEvent]], Awaitable[None]]
 Sessions = async_sessionmaker[AsyncSession]
 
-# An onboarding woken by its timer whose evaluation failed is not tried again at once: its wake-up
-# is moved this far on, or every scan would hit the same failure.
-RETRY_WAKE_DELAY = "5 minutes"
-
 # Used only if config.config_parameter has no usable inbox_max_attempts.
 DEFAULT_MAX_ATTEMPTS = 5
 
@@ -67,12 +62,12 @@ class ScanResult:
     failed: list[uuid.UUID] = field(default_factory=list)
 
 
-async def _unfinished(
-    session: AsyncSession, case_uid: uuid.UUID, event_uids: list[uuid.UUID], woken: bool
-) -> bool:
-    """True if the handler left an event it was given as new, or the wake-up still due."""
-    if event_uids:
-        still_new = (
+async def unfinished(session: AsyncSession, event_uids: list[uuid.UUID]) -> bool:
+    """True if the handler left an event it was given as new."""
+    if not event_uids:
+        return False
+    return bool(
+        (
             await session.execute(
                 text(
                     "SELECT EXISTS (SELECT 1 FROM runtime.event_inbox "
@@ -81,38 +76,10 @@ async def _unfinished(
                 {"u": event_uids},
             )
         ).scalar_one()
-        if still_new:
-            return True
-    if woken:
-        return bool(
-            (
-                await session.execute(
-                    text(
-                        "SELECT next_wake_up <= now() AND status NOT IN ('cancelled', 'complete') "
-                        "FROM runtime.onboarding_case WHERE uid = :c"
-                    ),
-                    {"c": case_uid},
-                )
-            ).scalar_one()
-        )
-    return False
-
-
-async def _was_woken_by_timer(session: AsyncSession, case_uid: uuid.UUID) -> bool:
-    return bool(
-        (
-            await session.execute(
-                text(
-                    "SELECT coalesce(next_wake_up <= now() AND status NOT IN ('cancelled', "
-                    "'complete'), false) FROM runtime.onboarding_case WHERE uid = :c"
-                ),
-                {"c": case_uid},
-            )
-        ).scalar_one()
     )
 
 
-async def _record_failure(
+async def record_failure(
     sessions: Sessions,
     case_uid: uuid.UUID,
     event_uids: list[uuid.UUID],
@@ -139,15 +106,6 @@ async def _record_failure(
                 {"e": error_type, "m": max_attempts, "u": event_uids, "sys": SYSTEM},
             )
             gave_up = sum(1 for row in result if row[0] == "failed")
-        else:
-            await session.execute(
-                text(
-                    "UPDATE runtime.onboarding_case SET "
-                    f"next_wake_up = now() + interval '{RETRY_WAKE_DELAY}', updated_by = :sys "
-                    "WHERE uid = :c AND next_wake_up <= now()"
-                ),
-                {"c": case_uid, "sys": SYSTEM},
-            )
         await session.commit()
         return gave_up
 
@@ -168,16 +126,15 @@ async def scan_inbox(sessions: Sessions, handler: Handler, limit: int | None = N
             tried.append(case_uid)
             events = await pending_events(session, case_uid)
             event_uids = [e.inbox_uid for e in events]
-            woken = await _was_woken_by_timer(session, case_uid)
             try:
                 await handler(session, case_uid, events)
-                if await _unfinished(session, case_uid, event_uids, woken):
+                if await unfinished(session, event_uids):
                     raise HandlerLeftWork
                 await notify_pending(session, case_uid)  # an event may have come while it ran
                 await session.commit()
             except Exception as exc:
                 await session.rollback()
-                gave_up = await _record_failure(sessions, case_uid, event_uids, type(exc).__name__)
+                gave_up = await record_failure(sessions, case_uid, event_uids, type(exc).__name__)
                 result.failed.append(case_uid)
                 log.error(
                     "onboarding_evaluation_failed",
@@ -194,7 +151,6 @@ async def scan_inbox(sessions: Sessions, handler: Handler, limit: int | None = N
             "onboarding_evaluated",
             onboarding_case_uid=str(case_uid),
             events=len(events),
-            woken_by_timer=woken,
             duration_ms=round((time.monotonic() - began) * 1000, 2),
         )
     return result

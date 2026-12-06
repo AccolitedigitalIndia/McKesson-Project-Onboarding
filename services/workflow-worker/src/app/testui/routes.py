@@ -17,12 +17,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.adapters.simulated import has_a_hin
 from app.db import get_session
+from app.errors import ApiError
 from app.repository.view import ViewRepository
+from app.runtime.timers import wake_onboarding
 from app.tenant_code import tenant_code_for
 from app.testui import service
 from app.testui.schemas import (
     EventType,
     InboxItem,
+    MoveTime,
     OutboxItem,
     SalesforceIdCheck,
     StartOptions,
@@ -62,6 +65,21 @@ async def workflow(onboarding_id: uuid.UUID, session: Session, request: Request)
     return await service.workflow_detail(
         ViewRepository(session), onboarding_id, request.app.state.rules
     )
+
+
+@api.post("/workflows/{onboarding_id}/move-time")
+async def move_time(
+    onboarding_id: uuid.UUID, body: MoveTime, session: Session, request: Request
+) -> dict[str, int]:
+    """Dev only: pull this onboarding's timers ``days`` days closer, so a reminder or an expiry can
+    be seen without waiting, then wake the onboarding: the controller fires what is due."""
+    if await ViewRepository(session).workflow(onboarding_id) is None:
+        raise ApiError(404, "onboarding_not_found", "No such onboarding")
+    moved = await service.move_time(session, onboarding_id, body.days)
+    await wake_onboarding(
+        request.app.state.session_factory, request.app.state.handler, onboarding_id
+    )
+    return {"timers_moved": moved}
 
 
 @api.get("/event-types", response_model=list[EventType])

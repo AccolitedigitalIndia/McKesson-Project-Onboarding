@@ -10,7 +10,12 @@ wrote is kept and the events are tried again.
 If it queued actions it signals the action executor (``notify_outbox``), the way the listener
 signals this consumer.
 
-Not yet: timers and the next wake-up, the onboarding status, steps of the other scopes, a rule
+The Decision also carries the timers to save, the SLA clock events and the next wake-up
+(``onboarding_case.next_wake_up``). Nothing polls it: a caller wakes the onboarding
+(``runtime/timers.py``) and the evaluation that follows is the one that fires the timer
+(``wf_engine/timers.py``).
+
+Not yet: the onboarding status, steps of the other scopes, a rule
 engine (``NoRules``: a step that depends on a rule stays waiting). Nothing here logs an event, a
 value or a payload: ids and counts only (ADR-0005).
 """
@@ -60,7 +65,8 @@ async def evaluate_onboarding(
     if case is None:
         raise LookupError("the onboarding does not exist")
     if case.status != "active":
-        # held, postponed, cancelled or complete: the events are recorded, nothing starts
+        # held, postponed, cancelled or complete: the events are recorded, nothing starts, and no
+        # timer fires. They are looked at again at the first evaluation after it is active again.
         await _mark_processed(session, events)
         log.info(
             "onboarding_evaluation_skipped",

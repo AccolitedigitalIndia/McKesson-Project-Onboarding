@@ -34,24 +34,20 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.channels import INBOX_CHANNEL
 
-# An onboarding is due when it has an event the controller has not seen, or its wake-up has come.
-# A finished onboarding (cancelled, complete) has no wake-up, but it may still get an event: the
-# controller reads it and marks it processed.
+# An onboarding is due when it has an event the controller has not seen. Nothing here looks at
+# ``next_wake_up``: a timer does not make an onboarding due by itself (there is no poller). A timer
+# is acted on when something calls ``wake_onboarding`` (runtime/timers.py) for that onboarding.
+# A finished onboarding (cancelled, complete) may still get an event: the controller reads it and
+# marks it processed.
 _DUE = """
-    (
-      EXISTS (SELECT 1 FROM runtime.event_inbox i
-              WHERE i.onboarding_case_uid = c.uid AND i.status = 'new')
-      OR (c.next_wake_up <= now() AND c.status NOT IN ('cancelled', 'complete'))
-    )
+    EXISTS (SELECT 1 FROM runtime.event_inbox i
+            WHERE i.onboarding_case_uid = c.uid AND i.status = 'new')
 """
 
-# The oldest thing waiting, so a busy onboarding does not starve a quiet one.
+# The oldest event waiting, so a busy onboarding does not starve a quiet one.
 _WAITING_SINCE = """
-    LEAST(
-      (SELECT min(i.received_at) FROM runtime.event_inbox i
-       WHERE i.onboarding_case_uid = c.uid AND i.status = 'new'),
-      CASE WHEN c.status NOT IN ('cancelled', 'complete') THEN c.next_wake_up END
-    )
+    (SELECT min(i.received_at) FROM runtime.event_inbox i
+     WHERE i.onboarding_case_uid = c.uid AND i.status = 'new')
 """
 
 

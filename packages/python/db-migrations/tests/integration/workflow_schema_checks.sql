@@ -104,8 +104,17 @@ SELECT t.ok('C11 dependency_fact', $$ INSERT INTO config.dependency_fact (create
 SELECT t.ok('C12 change_response', $$ INSERT INTO config.change_response (created_by, updated_by, workflow_step_uid, freezes_inputs) VALUES (t.id('alice'), t.id('alice'), t.id('s2'), true) RETURNING uid $$);
 SELECT t.bad('C13 slot allows only its responses', $$ INSERT INTO config.change_response (created_by, updated_by, workflow_step_uid, response_with_person) VALUES (t.s(), t.s(), t.id('s3'), 'rerun') $$, 'check');
 SELECT t.ok('C14 expiry from a value', $$ INSERT INTO config.expiry_rule (created_by, updated_by, dependency_uid, counts_from_field_uid, max_age) VALUES (t.id('alice'), t.id('alice'), t.id('d1'), t.id('df_date'), '30 days') RETURNING uid $$, 'ex1');
-SELECT t.ok('C15 step action create_task', $$ INSERT INTO config.workflow_step_action (created_by, updated_by, workflow_step_uid, action_type, queue_uid) VALUES (t.id('alice'), t.id('alice'), t.id('s1'), 'create_task', t.id('q')) RETURNING uid $$);
+SELECT t.ok('C15 step action create_task', $$ INSERT INTO config.workflow_step_action (created_by, updated_by, workflow_step_uid, action_type, queue_uid) VALUES (t.id('alice'), t.id('alice'), t.id('s1'), 'create_task', t.id('q')) RETURNING uid $$, 'act1');
 SELECT t.ok('C16 clock event', $$ INSERT INTO config.workflow_step_clock_event (created_by, updated_by, workflow_step_uid, sla_milestone_uid, effect) VALUES (t.id('alice'), t.id('alice'), t.id('s1'), t.id('ms'), 'start') RETURNING uid $$);
+SELECT t.ok('C16a a reminder on an action', $$ INSERT INTO config.action_timer (created_by, updated_by, workflow_step_action_uid, kind, after_interval, repeat_gap, max_repeats, effect, params) VALUES (t.id('alice'), t.id('alice'), t.id('act1'), 'reminder', '14 days', '7 days', 3, 'send_notice', '{"template": "nudge"}') RETURNING uid $$, 'tm1');
+SELECT t.ok('C16b an expiry on the same action', $$ INSERT INTO config.action_timer (created_by, updated_by, workflow_step_action_uid, kind, after_interval, effect) VALUES (t.id('alice'), t.id('alice'), t.id('act1'), 'expiry', '30 days', 'escalate_task') RETURNING uid $$);
+SELECT t.bad('C16c one reminder per action', $$ INSERT INTO config.action_timer (created_by, updated_by, workflow_step_action_uid, kind, after_interval, effect) VALUES (t.id('alice'), t.id('alice'), t.id('act1'), 'reminder', '1 day', 'send_notice') $$, 'duplicate');
+SELECT t.bad('C16d kind must be one of the listed values', $$ INSERT INTO config.action_timer (created_by, updated_by, workflow_step_action_uid, kind, after_interval, effect) VALUES (t.id('alice'), t.id('alice'), t.id('act1'), 'nag', '1 day', 'send_notice') $$, 'check');
+SELECT t.bad('C16e an expiry cannot send a reminder notice', $$ UPDATE config.action_timer SET effect = 'send_notice' WHERE uid IN (SELECT uid FROM config.action_timer WHERE kind = 'expiry') $$, 'check');
+SELECT t.bad('C16f only a reminder repeats', $$ UPDATE config.action_timer SET repeat_gap = '1 day' WHERE kind = 'expiry' $$, 'check');
+SELECT t.bad('C16g more than one repeat needs a gap', $$ UPDATE config.action_timer SET repeat_gap = NULL WHERE kind = 'reminder' $$, 'check');
+SELECT t.bad('C16h a timer is not due before the action starts', $$ UPDATE config.action_timer SET after_interval = '-1 day' WHERE kind = 'reminder' $$, 'check');
+SELECT t.bad('C16i a step action cannot be configured to escalate', $$ INSERT INTO config.workflow_step_action (created_by, updated_by, workflow_step_uid, action_type, queue_uid) VALUES (t.id('alice'), t.id('alice'), t.id('s1'), 'escalate_task', t.id('q')) $$, 'check');
 SELECT t.ok('C17 version 2 draft', $$ INSERT INTO config.workflow_version (created_by, updated_by, workflow_uid, version_no) VALUES (t.id('alice'), t.id('alice'), t.id('wf'), 2) RETURNING uid $$, 'v2');
 SELECT t.ok('C18 version 3 draft', $$ INSERT INTO config.workflow_version (created_by, updated_by, workflow_uid, version_no) VALUES (t.id('alice'), t.id('alice'), t.id('wf'), 3) RETURNING uid $$, 'v3');
 SELECT t.bad('C19 approved needs approver and time', $$ UPDATE config.workflow_version SET status = 'approved' WHERE uid = t.id('v3') $$, 'check');
@@ -140,6 +149,7 @@ SELECT t.bad('D18 published: snapshot cannot change', $$ UPDATE config.workflow_
 SELECT t.bad('D19 published: hash cannot change', $$ UPDATE config.workflow_version SET snapshot_sha256 = decode(repeat('cd', 32), 'hex') WHERE uid = t.id('v1') $$, 'cannot be changed');
 SELECT t.bad('D20 published cannot go back to approved', $$ UPDATE config.workflow_version SET status = 'approved' WHERE uid = t.id('v1') $$, 'retired');
 SELECT t.bad('D21 published: a step cannot change', $$ UPDATE config.workflow_step SET name = 'Renamed' WHERE uid = t.id('s1') $$, 'cannot change');
+SELECT t.bad('D21a published: an action timer cannot change', $$ UPDATE config.action_timer SET after_interval = '1 day' WHERE kind = 'reminder' $$, 'cannot change');
 SELECT t.bad('D22 published: no more pins', $$ INSERT INTO config.workflow_version_rule (created_by, updated_by, workflow_version_uid, rule_uid, rule_version_uid) VALUES (t.s(), t.s(), t.id('v1'), t.id('r1'), t.id('rv2')) $$, 'cannot change');
 SELECT t.ok('D23 current version pointer', $$ INSERT INTO config.workflow_current_version (created_by, updated_by, workflow_uid, workflow_version_uid) VALUES (t.s(), t.s(), t.id('wf'), t.id('v1')) RETURNING uid $$);
 
@@ -292,6 +302,11 @@ SELECT t.bad('L06 trigger kind must be one of the listed values', $$ INSERT INTO
 SELECT t.ok('L07 a retention job can delete', $$ DELETE FROM runtime.evaluation_log WHERE uid = t.id('el1') $$);
 SELECT t.ok('L08 sla clock event', $$ INSERT INTO runtime.sla_clock_event (created_by, tenant_uid, onboarding_case_uid, sla_milestone_uid, effect, idempotency_key) VALUES (t.s(), t.tn(), t.id('c1'), t.id('ms'), 'start', 'S01:on_done:onboarding_started') RETURNING uid $$, 'sce1');
 SELECT t.bad('L09 sla clock event is append-only', $$ UPDATE runtime.sla_clock_event SET effect = 'stop' WHERE uid = t.id('sce1') $$, 'append-only');
+SELECT t.ok('L09a a timer of an onboarding', $$ INSERT INTO runtime.action_timer (created_by, updated_by, tenant_uid, onboarding_case_uid, source, kind, due_at) VALUES (t.s(), t.s(), t.tn(), t.id('c1'), 'step:S02:1:1', 'reminder', now() + interval '14 days') RETURNING uid $$, 'at1');
+SELECT t.bad('L09b one timer per source and kind', $$ INSERT INTO runtime.action_timer (created_by, updated_by, tenant_uid, onboarding_case_uid, source, kind, due_at) VALUES (t.s(), t.s(), t.tn(), t.id('c1'), 'step:S02:1:1', 'reminder', now()) $$, 'duplicate');
+SELECT t.ok('L09c a repeating reminder moves its due time', $$ UPDATE runtime.action_timer SET due_at = due_at + interval '7 days', fire_count = 1, updated_by = t.s() WHERE uid = t.id('at1') $$);
+SELECT t.bad('L09d status must be one of the listed values', $$ UPDATE runtime.action_timer SET status = 'sleeping' WHERE uid = t.id('at1') $$, 'check');
+SELECT t.bad('L09e a timer belongs to the tenant of its onboarding', $$ INSERT INTO runtime.action_timer (created_by, updated_by, tenant_uid, onboarding_case_uid, source, kind, due_at) VALUES (t.s(), t.s(), t.tn2(), t.id('c1'), 'clock:x', 'expiry', now()) $$, 'foreign key');
 SELECT t.ok('L10 config change log', $$ INSERT INTO config.config_change_log (created_by, table_name, row_uid, action) VALUES (t.s(), 'config.queue', t.id('q'), 'publish') RETURNING uid $$, 'ccl1');
 SELECT t.bad('L11 config change log is append-only', $$ UPDATE config.config_change_log SET reason = 'x' WHERE uid = t.id('ccl1') $$, 'append-only');
 SELECT t.bad('L12 change kind must be one of the listed values', $$ INSERT INTO config.config_change_log (created_by, table_name, row_uid, action) VALUES (t.s(), 'config.queue', t.id('q'), 'rename') $$, 'check');

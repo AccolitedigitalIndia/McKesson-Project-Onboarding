@@ -175,8 +175,8 @@
         <ul>
           <li>The upload, the virus scan and the document check are <b>simulated</b>, and which documents a step needs is a <b>mock</b> of <code>required_documents</code>. The Workflows tab says so where it shows them.</li>
           <li>Some adapter operations, such as the lookups, are simulated.</li>
-          <li>The poller and the daily sweep are not in the worker yet, so <b>timer events</b> (no activity, recheck, signature expiry, SLA warning, daily sweep) cannot be tried here.</li>
-          <li>Apart from <i>Fire</i> and <i>Start</i>, this screen only reads. It never changes the database directly.</li>
+          <li><b>Timers</b> work for the two customer signing tasks (a reminder and an expiry) and the two SLA clocks (a warning and a breach). The Timers card shows them; its <i>+ days</i> buttons move time forward. The notices and tasks they make are queued, but the escalation and the SLA event have no sender yet. The no-activity reminder, the recheck, the signature expiry and the daily sweep are not built, so they cannot be tried here.</li>
+          <li>Apart from <i>Fire</i>, <i>Start</i> and the <i>+ days</i> buttons of the Timers card, this screen only reads. The <i>+ days</i> buttons pull the timers of one onboarding closer (dev only): the controller is given a later time, nothing else is faked.</li>
         </ul>
       </div>
 
@@ -319,7 +319,7 @@ const noneFor = (what) => el("div", { class: "mute" }, "No " + what + " for the 
 function renderDetail() {
   if (!cached) return;
   const { d, tasks, tasksError } = cached;
-  $("detail").replaceChildren(summary(d), stepsCard(d), actionsCard(d), tasksCard(d, tasks, tasksError), docsCard(d), fireTable(d, tasks), stateCard(d));
+  $("detail").replaceChildren(summary(d), stepsCard(d), actionsCard(d), timersCard(d), tasksCard(d, tasks, tasksError), docsCard(d), fireTable(d, tasks), stateCard(d));
 }
 async function loadDetail() {
   const id = $("pick").value, box = $("detail");
@@ -364,6 +364,29 @@ function stepsCard(d) {
     (s.mocks || []).length ? el("span", { class: "tag mock", title: s.mocks.join("\n") }, "mock x" + s.mocks.length) : "",
     when(s.started_at), when(s.done_at)]),
     (i) => ((d.step_instances[i].mocks || []).length ? "mock" : "")));
+  return card;
+}
+function timersCard(d) {
+  const card = el("div", { class: "card" }, el("h2", {}, "Timers"));
+  if (!d.timers.length) {
+    card.append(el("div", { class: "mute" }, "No timer yet. A timer is set when an action that has a reminder or an expiry starts, or when an SLA clock starts."));
+    return card;
+  }
+  card.append(el("div", { class: "mute" }, "Next wake-up: ", d.next_wake_up ? when(d.next_wake_up) : "none",
+    ". The controller is woken then and fires the timers that are due."));
+  card.append(table(["Watches", "Kind", "Due", "Fired", "Status"],
+    d.timers.map((t) => [t.what, t.kind, when(t.due_at), t.fire_count, t.status])));
+  const row = el("div", { class: "row", style: "margin-top:8px" }, el("span", { class: "mute" }, "Dev only: as if time had passed"));
+  for (const days of [1, 8, 15, 30]) {
+    row.append(el("button", { class: "plain", title: "Pulls every pending timer of this onboarding " + days + " day(s) closer and wakes the controller",
+      on: { click: async () => {
+        try {
+          await call("/test-ui/api/workflows/" + d.onboarding_id + "/move-time", { method: "POST", body: JSON.stringify({ days }) });
+          setTimeout(loadDetail, 1500);  // the controller needs a moment
+        } catch (e) { $("msg").textContent = e.message; }
+      } } }, "+" + days + " day" + (days > 1 ? "s" : "")));
+  }
+  card.append(row);
   return card;
 }
 function actionsCard(d) {

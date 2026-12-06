@@ -16,15 +16,17 @@ Steps of the account scope run once for the onboarding (the parent account), and
 of the form scope. Steps of the document and value scopes have an instance per document or field;
 they are not run as steps: S08's documents are planned in documents.py, S07's values in
 values.py.
-Timers, rules that change, staleness and the onboarding status are not either: ``now`` is only
-recorded. Pure: no I/O, no clock.
+Timers and SLA clock events come last (timers.py): reminders and expiries of the actions of open
+steps, the clocks the steps start and stop, and the next wake-up. Rules that change, staleness and
+the onboarding status are not done: ``now`` is recorded and used for the timers. Pure: no I/O, no
+clock.
 """
 
 from __future__ import annotations
 
 from datetime import datetime
 
-from wf_engine import documents, values
+from wf_engine import documents, timers, values
 from wf_engine.actions import PlannedAction, plan_actions
 from wf_engine.decision.models import Decision, StepChange, StepResult, StepStatusName
 from wf_engine.rules import RuleEvaluator
@@ -91,6 +93,10 @@ def evaluate(
     # The values step S07 checks: planned per value, not run as a step (see values.py).
     actions += values.plan(snapshot, state)
 
+    # Reminders, expiries and SLA clocks. What fires is planned like any other action.
+    timed = timers.plan(snapshot, state, now, ctx, results, changes, actions)
+    actions += timed.actions
+
     return Decision(
         evaluated_at=now,
         facts=evaluation.facts,
@@ -98,4 +104,7 @@ def evaluate(
         changes=tuple(changes),
         actions=tuple(actions),
         held=tuple(held),
+        timer_changes=timed.timer_changes,
+        clock_changes=timed.clock_changes,
+        next_wake_up=timed.next_wake_up,
     )
