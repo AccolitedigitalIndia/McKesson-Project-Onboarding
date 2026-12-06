@@ -26,13 +26,13 @@ const getOktaAuthClient = vi.hoisted(() => vi.fn(() => client));
 vi.mock("../../../lib/signin/oktaAuthClient", () => ({ getOktaAuthClient }));
 
 import {
-  idxActivationBack,
   idxActivationEmail,
-  idxActivationMethod,
   idxActivationMfa,
   idxActivationMfaResend,
   idxActivationPasskey,
+  idxActivationPasskeyOptions,
   idxActivationPassword,
+  idxActivationSkipPasskey,
   idxActivationStart,
   idxCancel,
   idxCode,
@@ -820,17 +820,22 @@ const ACTIVATION_USER_ID = "dXNlci1zeW50aGV0aWM"; // base64url "user-synthetic"
 const ENROLLED_CREDENTIAL_ID = "Y3JlZGVudGlhbC1zeW50aGV0aWM"; // base64url, synthetic
 const ACTIVATION_META = { state: ACTIVATION_STATE, activationToken: ACTIVATION_TOKEN };
 
+// A fresh invitee: Okta lists only the email as enrolled (it comes with the account).
 const activationContext = {
   user: { type: "object", value: { identifier: INVITEE } },
   authenticatorEnrollments: {
     type: "array",
+    value: [{ key: IDX_AUTHENTICATOR.EMAIL, id: "eae-synthetic" }],
+  },
+};
+// After the password: Okta lists it as enrolled too (also after a reload).
+const passwordContext = {
+  ...activationContext,
+  authenticatorEnrollments: {
+    type: "array",
     value: [
       { key: IDX_AUTHENTICATOR.EMAIL, id: "eae-synthetic" },
-      {
-        key: IDX_AUTHENTICATOR.WEBAUTHN,
-        id: "fwf-synthetic",
-        credentialId: ENROLLED_CREDENTIAL_ID,
-      },
+      { key: IDX_AUTHENTICATOR.PASSWORD, id: "lae-synthetic-pw" },
     ],
   },
 };
@@ -849,12 +854,13 @@ const enrollChoiceOf = (keys: string[]) => ({
   ],
 });
 
-// Okta asks to set up a sign-in method: password or passkey.
-const chooseTx = (keys: string[] = [IDX_AUTHENTICATOR.PASSWORD, IDX_AUTHENTICATOR.WEBAUTHN]) =>
+// Okta's list of authenticators still to enrol; the transport picks from it.
+const ALL_THREE = [IDX_AUTHENTICATOR.PASSWORD, IDX_AUTHENTICATOR.WEBAUTHN, IDX_AUTHENTICATOR.EMAIL];
+const chooseTx = (keys: string[] = ALL_THREE, context: object = activationContext) =>
   ({
     status: "PENDING",
     neededToProceed: [enrollChoiceOf(keys)],
-    context: activationContext,
+    context,
     actions: {},
   }) as unknown as IdxTransaction;
 
@@ -870,28 +876,49 @@ const ACTIVATION_DATA = {
   authenticatorSelection: { userVerification: "preferred", requireResidentKey: false },
 };
 
-// Enrolling `authenticator`; the method list is still offered next to it.
-const enrollingTx = (authenticator: object, messages: object[] = []) => {
+// The creation options createPasskey (src/lib/webauthn.ts) takes, built from ACTIVATION_DATA by
+// OktaAuth.webauthn.buildCredentialCreationOptions and re-encoded base64url.
+const CREATION_OPTIONS = {
+  challenge: ACTIVATION_CHALLENGE,
+  rp: ACTIVATION_DATA.rp,
+  user: ACTIVATION_DATA.user,
+  pubKeyCredParams: ACTIVATION_DATA.pubKeyCredParams,
+  attestation: ACTIVATION_DATA.attestation,
+  authenticatorSelection: ACTIVATION_DATA.authenticatorSelection,
+  excludeCredentials: [],
+};
+
+// Enrolling `authenticator`; Okta's list is still offered next to it.
+const enrollingTx = (
+  authenticator: object,
+  messages: object[] = [],
+  listed: string[] = ALL_THREE,
+  context: object = activationContext,
+) => {
   const relatesTo = { type: "object", value: authenticator };
   return {
     status: "PENDING",
     neededToProceed: [
       { name: IDX_REMEDIATION.ENROLL_AUTHENTICATOR, relatesTo },
-      enrollChoiceOf([IDX_AUTHENTICATOR.PASSWORD, IDX_AUTHENTICATOR.WEBAUTHN]),
+      enrollChoiceOf(listed),
     ],
     messages,
-    context: { ...activationContext, currentAuthenticator: relatesTo },
+    context: { ...context, currentAuthenticator: relatesTo },
     actions: {},
   } as unknown as IdxTransaction;
 };
+const PASSKEY_AUTHENTICATOR = {
+  key: IDX_AUTHENTICATOR.WEBAUTHN,
+  id: `aut-${IDX_AUTHENTICATOR.WEBAUTHN}`,
+  contextualData: { activationData: ACTIVATION_DATA },
+};
 const enrollPasswordTx = () =>
   enrollingTx({ key: IDX_AUTHENTICATOR.PASSWORD, id: `aut-${IDX_AUTHENTICATOR.PASSWORD}` });
-const enrollPasskeyTx = () =>
-  enrollingTx({
-    key: IDX_AUTHENTICATOR.WEBAUTHN,
-    id: `aut-${IDX_AUTHENTICATOR.WEBAUTHN}`,
-    contextualData: { activationData: ACTIVATION_DATA },
-  });
+// After the password: the passkey enrolment, with the email still listed beside it.
+const enrollPasskeyTx = (
+  listed: string[] = [IDX_AUTHENTICATOR.WEBAUTHN, IDX_AUTHENTICATOR.EMAIL],
+  context: object = passwordContext,
+) => enrollingTx(PASSKEY_AUTHENTICATOR, [], listed, context);
 const enrollEmailTx = (messages: object[] = []) =>
   ({
     status: "PENDING",
@@ -913,21 +940,38 @@ const emailOnlyChoiceTx = () =>
     actions: {},
   }) as unknown as IdxTransaction;
 const errorOf = (key: string) => ({ message: "x", class: "ERROR", i18n: { key } });
+const withSkip = (tx: IdxTransaction) =>
+  ({
+    ...(tx as unknown as object),
+    neededToProceed: [...(tx.neededToProceed ?? []), { name: IDX_REMEDIATION.SKIP }],
+  }) as unknown as IdxTransaction;
 
 function startActivationMocks(first: IdxTransaction) {
   fetchMock.mockResolvedValueOnce(json({ step: "idx", state: ACTIVATION_STATE }));
   client.idx.start.mockResolvedValueOnce(first);
 }
 
+// The link: Okta's list, the password chosen for the user (step 1 of 3).
+function startToPassword(first: IdxTransaction = chooseTx()) {
+  startActivationMocks(first);
+  client.idx.proceed.mockResolvedValueOnce(enrollPasswordTx());
+  return idxActivationStart(ACTIVATION_TOKEN);
+}
+
+const selectedEnrol = (authenticator: string) => ({
+  step: IDX_REMEDIATION.SELECT_AUTHENTICATOR_ENROLL,
+  authenticator,
+  exchangeCodeForTokens: false,
+});
+
 describe("oktaIdxTransport activation", () => {
-  afterEach(() => {
+  afterEach(async () => {
+    await idxCancel();
     client.idx.getSavedTransactionMeta.mockReset();
   });
 
-  it("activation_token_starts_flow_and_maps_to_choose_method", async () => {
-    startActivationMocks(chooseTx());
-
-    await expect(idxActivationStart(ACTIVATION_TOKEN)).resolves.toEqual({ step: "choose_method" });
+  it("activation_token_starts_flow_and_selects_the_password_first", async () => {
+    await expect(startToPassword()).resolves.toEqual({ step: "create_password" });
 
     expect(client.idx.start).toHaveBeenCalledWith({
       activationToken: ACTIVATION_TOKEN,
@@ -939,14 +983,22 @@ describe("oktaIdxTransport activation", () => {
     expect(client.idx.clearTransactionMeta.mock.invocationCallOrder[0]).toBeLessThan(
       client.idx.start.mock.invocationCallOrder[0] ?? 0,
     );
-    // The method choice is the user's: nothing is selected for them.
-    expect(client.idx.proceed).not.toHaveBeenCalled();
+    // There is no method choice: the password is selected for the user.
+    expect(proceedCalls()).toEqual([selectedEnrol(IDX_AUTHENTICATOR.PASSWORD)]);
+
+    // Whatever order Okta lists them in.
+    await idxCancel();
+    client.idx.proceed.mockReset();
+    await expect(
+      startToPassword(
+        chooseTx([IDX_AUTHENTICATOR.WEBAUTHN, IDX_AUTHENTICATOR.EMAIL, IDX_AUTHENTICATOR.PASSWORD]),
+      ),
+    ).resolves.toEqual({ step: "create_password" });
+    expect(proceedCalls()).toEqual([selectedEnrol(IDX_AUTHENTICATOR.PASSWORD)]);
   });
 
   it("activation_start_calls_bff_before_okta_and_never_requests_tokens", async () => {
-    startActivationMocks(chooseTx());
-
-    await idxActivationStart(ACTIVATION_TOKEN);
+    await startToPassword();
 
     const [[url, init]] = calls("/auth/signin/okta/activation/start");
     expect(url).toBe("/auth/signin/okta/activation/start");
@@ -1011,134 +1063,126 @@ describe("oktaIdxTransport activation", () => {
     expect(client.idx.clearTransactionMeta).toHaveBeenCalledTimes(2);
   });
 
-  it("choose_password_returns_create_password", async () => {
+  it("passkey_options_select_the_passkey_or_read_the_current_enrolment", async () => {
+    // On Okta's list after the password: the passkey is selected, options built.
     client.idx.proceed
-      .mockResolvedValueOnce(chooseTx()) // read the saved transaction
-      .mockResolvedValueOnce(enrollPasswordTx()); // password selected
-
-    await expect(idxActivationMethod("password")).resolves.toEqual({ step: "create_password" });
+      .mockResolvedValueOnce(
+        chooseTx([IDX_AUTHENTICATOR.WEBAUTHN, IDX_AUTHENTICATOR.EMAIL], passwordContext),
+      )
+      .mockResolvedValueOnce(enrollPasskeyTx());
+    await expect(idxActivationPasskeyOptions()).resolves.toEqual({
+      step: "create_passkey",
+      passkeyOptions: CREATION_OPTIONS,
+    });
     expect(proceedCalls()).toEqual([
       expect.objectContaining({ autoRemediate: false, exchangeCodeForTokens: false }),
-      {
-        step: IDX_REMEDIATION.SELECT_AUTHENTICATOR_ENROLL,
-        authenticator: IDX_AUTHENTICATOR.PASSWORD,
-        exchangeCodeForTokens: false,
-      },
+      selectedEnrol(IDX_AUTHENTICATOR.WEBAUTHN),
     ]);
-    expect(fetchMock).not.toHaveBeenCalled();
 
-    // Already enrolling the password (refresh): shown again, nothing reselected.
+    // Already enrolling the passkey (a refresh, or Try again): read, not reselected.
     client.idx.proceed.mockReset();
-    client.idx.proceed.mockResolvedValueOnce(enrollPasswordTx());
-    await expect(idxActivationMethod("password")).resolves.toEqual({ step: "create_password" });
+    client.idx.proceed.mockResolvedValueOnce(enrollPasskeyTx());
+    await expect(idxActivationPasskeyOptions()).resolves.toEqual({
+      step: "create_passkey",
+      passkeyOptions: CREATION_OPTIONS,
+    });
     expect(client.idx.proceed).toHaveBeenCalledTimes(1);
 
-    // Password not offered: failed, nothing selected.
+    // A passkey Okta already lists is excluded from the new one.
     client.idx.proceed.mockReset();
-    client.idx.proceed.mockResolvedValueOnce(chooseTx([IDX_AUTHENTICATOR.WEBAUTHN]));
-    await expect(idxActivationMethod("password")).resolves.toEqual({ step: "failed" });
+    client.idx.proceed.mockResolvedValueOnce(
+      enrollPasskeyTx(undefined, {
+        ...activationContext,
+        authenticatorEnrollments: {
+          type: "array",
+          value: [
+            { key: IDX_AUTHENTICATOR.EMAIL, id: "eae-synthetic" },
+            {
+              key: IDX_AUTHENTICATOR.WEBAUTHN,
+              id: "fwf-synthetic",
+              credentialId: ENROLLED_CREDENTIAL_ID,
+            },
+          ],
+        },
+      }),
+    );
+    await expect(idxActivationPasskeyOptions()).resolves.toMatchObject({
+      passkeyOptions: { excludeCredentials: [{ type: "public-key", id: ENROLLED_CREDENTIAL_ID }] },
+    });
+
+    // Okta sent no activation data: failed, not a passkey screen without options.
+    client.idx.proceed.mockReset();
+    client.idx.proceed.mockResolvedValueOnce(
+      enrollingTx({ key: IDX_AUTHENTICATOR.WEBAUTHN, id: "aut-x" }, [], [], passwordContext),
+    );
+    await expect(idxActivationPasskeyOptions()).resolves.toEqual({ step: "failed" });
+
+    // Somewhere else (the password step): shown, nothing selected.
+    client.idx.proceed.mockReset();
+    client.idx.proceed.mockResolvedValueOnce(enrollPasswordTx());
+    await expect(idxActivationPasskeyOptions()).resolves.toEqual({ step: "create_password" });
     expect(client.idx.proceed).toHaveBeenCalledTimes(1);
 
     // No saved transaction.
     client.idx.canProceed.mockReturnValue(false);
-    await expect(idxActivationMethod("password")).resolves.toEqual({ step: "failed" });
+    await expect(idxActivationPasskeyOptions()).resolves.toEqual({ step: "failed" });
   });
 
-  it("choose_passkey_returns_create_passkey_with_options", async () => {
-    client.idx.proceed
-      .mockResolvedValueOnce(chooseTx()) // read the saved transaction
-      .mockResolvedValueOnce(enrollPasskeyTx()); // passkey selected
-
-    const result = await idxActivationMethod("passkey");
-
-    // The creation options createPasskey (src/lib/webauthn.ts) takes, built by
-    // OktaAuth.webauthn.buildCredentialCreationOptions and re-encoded base64url.
-    expect(result).toEqual({
-      step: "create_passkey",
-      passkeyOptions: {
-        challenge: ACTIVATION_CHALLENGE,
-        rp: { name: "Example Org" },
-        user: { id: ACTIVATION_USER_ID, name: INVITEE, displayName: "Synthetic Invitee" },
-        pubKeyCredParams: ACTIVATION_DATA.pubKeyCredParams,
-        attestation: "direct",
-        authenticatorSelection: { userVerification: "preferred", requireResidentKey: false },
-        excludeCredentials: [{ type: "public-key", id: ENROLLED_CREDENTIAL_ID }],
-      },
-    });
-    expect(proceedCalls()[1]).toEqual({
-      step: IDX_REMEDIATION.SELECT_AUTHENTICATOR_ENROLL,
-      authenticator: IDX_AUTHENTICATOR.WEBAUTHN,
-      exchangeCodeForTokens: false,
-    });
-
-    // Retry on the create screen (options dropped): read again, not reselected.
-    client.idx.proceed.mockReset();
-    client.idx.proceed.mockResolvedValueOnce(enrollPasskeyTx());
-    await expect(idxActivationMethod("passkey")).resolves.toMatchObject({
-      step: "create_passkey",
-      passkeyOptions: { challenge: ACTIVATION_CHALLENGE },
-    });
-    expect(client.idx.proceed).toHaveBeenCalledTimes(1);
-
-    // Okta sent no activation data: failed, not a passkey screen without options.
-    client.idx.proceed.mockReset();
-    client.idx.proceed
-      .mockResolvedValueOnce(chooseTx())
-      .mockResolvedValueOnce(enrollingTx({ key: IDX_AUTHENTICATOR.WEBAUTHN, id: "aut-x" }));
-    await expect(idxActivationMethod("passkey")).resolves.toEqual({ step: "failed" });
-  });
-
-  it("back_with_passkey_unavailable_marks_passkey_failed", async () => {
-    startActivationMocks(chooseTx());
-    await idxActivationStart(ACTIVATION_TOKEN);
-
-    // On the passkey screen, the browser cannot create one: back to the choice.
-    client.idx.proceed.mockResolvedValueOnce(enrollPasskeyTx());
-    await expect(idxActivationBack(true)).resolves.toEqual({
-      step: "choose_method",
-      error: "passkey_failed",
-    });
-    // "Back" is ours, not an Okta step: nothing is submitted to Okta.
-    expect(proceedCalls()).toEqual([expect.objectContaining({ autoRemediate: false })]);
-
-    // A state read (the choice screen mounting, or a reload in this tab) stays
-    // on the choice with the passkey still marked unavailable.
-    client.idx.getSavedTransactionMeta.mockReturnValue(ACTIVATION_META);
-    client.idx.proceed.mockResolvedValueOnce(enrollPasskeyTx());
-    await expect(idxState()).resolves.toEqual({ step: "choose_method", error: "passkey_failed" });
-
-    // Choosing the password from there selects it.
+  it("skipping_the_passkey_selects_the_email_instead", async () => {
+    // This device cannot create a passkey: the email is chosen from Okta's list.
     client.idx.proceed
       .mockResolvedValueOnce(enrollPasskeyTx())
-      .mockResolvedValueOnce(enrollPasswordTx());
-    await expect(idxActivationMethod("password")).resolves.toEqual({ step: "create_password" });
+      .mockResolvedValueOnce(enrollEmailTx());
+    await expect(idxActivationSkipPasskey()).resolves.toEqual({
+      step: "enroll_mfa",
+      maskedEmail: "i••••••@example.com",
+    });
+    expect(proceedCalls()).toEqual([
+      expect.objectContaining({ autoRemediate: false }),
+      selectedEnrol(IDX_AUTHENTICATOR.EMAIL),
+    ]);
+    // The code screen mounting (state read) stays on it.
+    client.idx.getSavedTransactionMeta.mockReturnValue(ACTIVATION_META);
+    client.idx.proceed.mockResolvedValueOnce(enrollEmailTx());
+    await expect(idxState()).resolves.toMatchObject({ step: "enroll_mfa" });
+
+    // Only a skip offered (the email is already enrolled): skipped; Okta finishes.
+    await idxCancel();
+    client.idx.proceed.mockReset();
+    fetchMock.mockResolvedValueOnce(json({ step: "account_ready" }));
+    client.idx.proceed
+      .mockResolvedValueOnce(withSkip(enrollPasskeyTx([IDX_AUTHENTICATOR.WEBAUTHN])))
+      .mockResolvedValueOnce(successTx());
+    await expect(idxActivationSkipPasskey()).resolves.toEqual({ step: "account_ready" });
     expect(proceedCalls().at(-1)).toEqual({
-      step: IDX_REMEDIATION.SELECT_AUTHENTICATOR_ENROLL,
-      authenticator: IDX_AUTHENTICATOR.PASSWORD,
+      step: IDX_REMEDIATION.SKIP,
       exchangeCodeForTokens: false,
     });
 
-    // "Choose a different method" later in the same attempt: the earlier
-    // passkey failure still stands.
-    client.idx.proceed.mockResolvedValueOnce(enrollPasswordTx());
-    await expect(idxActivationBack(false)).resolves.toEqual({
-      step: "choose_method",
-      error: "passkey_failed",
-    });
+    // Neither the email nor a skip offered (the passkey is required in Okta): failed.
+    await idxCancel();
+    client.idx.proceed.mockReset();
+    client.idx.proceed.mockResolvedValueOnce(enrollPasskeyTx([IDX_AUTHENTICATOR.WEBAUTHN]));
+    await expect(idxActivationSkipPasskey()).resolves.toEqual({ step: "failed" });
+    expect(client.idx.proceed).toHaveBeenCalledTimes(1);
 
-    // A new link starts clean: back without a failure has no error.
-    startActivationMocks(chooseTx());
-    await idxActivationStart(ACTIVATION_TOKEN);
-    client.idx.proceed.mockResolvedValueOnce(enrollPasswordTx());
-    await expect(idxActivationBack(false)).resolves.toEqual({ step: "choose_method" });
-
-    // Nothing to go back to (no method list offered): failed.
+    // Okta already moved on to the email code (a second tab, a late response): the email is not
+    // on offer and there is no skip, but the activation is not failed. It shows where it is.
+    await idxCancel();
+    client.idx.proceed.mockReset();
     client.idx.proceed.mockResolvedValueOnce(enrollEmailTx());
-    await expect(idxActivationBack(false)).resolves.toEqual({ step: "failed" });
+    await expect(idxActivationSkipPasskey()).resolves.toMatchObject({ step: "enroll_mfa" });
+    expect(client.idx.proceed).toHaveBeenCalledTimes(1);
+
+    // Before the password: nothing skipped, the password step shows.
+    client.idx.proceed.mockReset();
+    client.idx.proceed.mockResolvedValueOnce(enrollPasswordTx());
+    await expect(idxActivationSkipPasskey()).resolves.toEqual({ step: "create_password" });
+    expect(client.idx.proceed).toHaveBeenCalledTimes(1);
   });
 
-  it("email_code_before_choice_maps_to_enroll_mfa_then_choose_method", async () => {
-    // Okta first asks to enrol the email (the only choice), then sends a code.
+  it("email_code_before_the_password_then_the_password", async () => {
+    // A policy that asks for the email first: enrolled for the user, code sent.
     startActivationMocks(emailOnlyChoiceTx());
     client.idx.proceed.mockResolvedValueOnce(enrollEmailTx());
 
@@ -1146,13 +1190,7 @@ describe("oktaIdxTransport activation", () => {
       step: "enroll_mfa",
       maskedEmail: "i••••••@example.com",
     });
-    expect(proceedCalls()).toEqual([
-      {
-        step: IDX_REMEDIATION.SELECT_AUTHENTICATOR_ENROLL,
-        authenticator: IDX_AUTHENTICATOR.EMAIL,
-        exchangeCodeForTokens: false,
-      },
-    ]);
+    expect(proceedCalls()).toEqual([selectedEnrol(IDX_AUTHENTICATOR.EMAIL)]);
 
     // Wrong code: same screen with the error.
     client.idx.proceed
@@ -1187,9 +1225,13 @@ describe("oktaIdxTransport activation", () => {
     await expect(idxActivationMfaResend()).resolves.toMatchObject({ step: "enroll_mfa" });
     expect(proceedCalls().at(-1)).toEqual({ resend: true, exchangeCodeForTokens: false });
 
-    // Right code: the method choice.
-    client.idx.proceed.mockResolvedValueOnce(enrollEmailTx()).mockResolvedValueOnce(chooseTx());
-    await expect(idxActivationMfa("123456")).resolves.toEqual({ step: "choose_method" });
+    // Right code: Okta lists the rest, the password is selected for the user.
+    client.idx.proceed
+      .mockResolvedValueOnce(enrollEmailTx())
+      .mockResolvedValueOnce(chooseTx([IDX_AUTHENTICATOR.PASSWORD, IDX_AUTHENTICATOR.WEBAUTHN]))
+      .mockResolvedValueOnce(enrollPasswordTx());
+    await expect(idxActivationMfa("123456")).resolves.toEqual({ step: "create_password" });
+    expect(proceedCalls().at(-1)).toEqual(selectedEnrol(IDX_AUTHENTICATOR.PASSWORD));
 
     // Too many wrong codes: the locked screen, transaction dropped.
     client.idx.clearTransactionMeta.mockClear();
@@ -1204,8 +1246,8 @@ describe("oktaIdxTransport activation", () => {
 
     // Not on an email code step: nothing is submitted, the current step shows.
     client.idx.proceed.mockReset();
-    client.idx.proceed.mockResolvedValueOnce(chooseTx());
-    await expect(idxActivationMfa("123456")).resolves.toEqual({ step: "choose_method" });
+    client.idx.proceed.mockResolvedValueOnce(enrollPasswordTx());
+    await expect(idxActivationMfa("123456")).resolves.toEqual({ step: "create_password" });
     expect(client.idx.proceed).toHaveBeenCalledTimes(1);
   });
 
@@ -1226,16 +1268,19 @@ describe("oktaIdxTransport activation", () => {
   it("activation_state_read_stays_on_activation_screens", async () => {
     // Saved transaction started from an invitation link: a state read maps it
     // as an activation (the sign-in map would fail on an enrolment).
-    startActivationMocks(chooseTx());
-    await idxActivationStart(ACTIVATION_TOKEN);
+    await startToPassword();
     client.idx.getSavedTransactionMeta.mockReturnValue(ACTIVATION_META);
 
-    client.idx.proceed.mockResolvedValueOnce(chooseTx());
-    await expect(idxState()).resolves.toEqual({ step: "choose_method" });
+    client.idx.proceed.mockResolvedValueOnce(enrollPasswordTx());
+    await expect(idxState()).resolves.toEqual({ step: "create_password" });
     client.idx.proceed.mockResolvedValueOnce(enrollPasskeyTx());
     // No passkey options on a state read (they hold the user's name).
     await expect(idxState()).resolves.toEqual({ step: "create_passkey" });
-    expect(proceedCalls().every((o) => o.autoRemediate === false)).toBe(true);
+    expect(
+      proceedCalls()
+        .slice(1)
+        .every((o) => o.autoRemediate === false),
+    ).toBe(true);
 
     // A sign-in transaction is read as before (an enrolment there fails closed).
     client.idx.getSavedTransactionMeta.mockReturnValue({ state: STATE });
@@ -1250,10 +1295,10 @@ describe("oktaIdxTransport activation", () => {
     client.idx.proceed.mockImplementationOnce(() => {
       // The read itself drops the saved meta.
       client.idx.getSavedTransactionMeta.mockReturnValue(undefined);
-      return Promise.resolve(chooseTx());
+      return Promise.resolve(enrollPasswordTx());
     });
 
-    await expect(idxState()).resolves.toEqual({ step: "choose_method" });
+    await expect(idxState()).resolves.toEqual({ step: "create_password" });
   });
 
   it("locked_while_pending_clears_saved_transaction", async () => {
@@ -1274,8 +1319,8 @@ describe("oktaIdxTransport activation", () => {
 
     // Not on an email code step: the current step, no resend.
     client.idx.canProceed.mockReturnValue(true);
-    client.idx.proceed.mockResolvedValueOnce(chooseTx());
-    await expect(idxActivationMfaResend()).resolves.toEqual({ step: "choose_method" });
+    client.idx.proceed.mockResolvedValueOnce(enrollPasswordTx());
+    await expect(idxActivationMfaResend()).resolves.toEqual({ step: "create_password" });
     expect(proceedCalls()).toEqual([expect.objectContaining({ autoRemediate: false })]);
   });
 
@@ -1290,10 +1335,11 @@ describe("oktaIdxTransport activation", () => {
 
   it("invalid_activation_token_400_maps_to_invitation_expired", async () => {
     // Earlier passkey failure in this tab, then a bad link: the memory resets.
-    startActivationMocks(chooseTx());
-    await idxActivationStart(ACTIVATION_TOKEN);
-    client.idx.proceed.mockResolvedValueOnce(chooseTx());
-    await idxActivationBack(true);
+    await startToPassword();
+    await expect(idxActivationPasskey({})).resolves.toEqual({
+      step: "create_passkey",
+      error: "passkey_failed",
+    });
 
     const rejections: unknown[] = [
       interact400(),
@@ -1308,8 +1354,11 @@ describe("oktaIdxTransport activation", () => {
         step: "invitation_expired",
       });
     }
-    client.idx.proceed.mockResolvedValueOnce(chooseTx());
-    await expect(idxActivationBack(false)).resolves.toEqual({ step: "choose_method" });
+    client.idx.proceed.mockResolvedValueOnce(enrollPasskeyTx());
+    await expect(idxActivationPasskeyOptions()).resolves.toEqual({
+      step: "create_passkey",
+      passkeyOptions: CREATION_OPTIONS,
+    });
   });
 
   it("network_error_on_activation_start_still_maps_to_failed", async () => {
@@ -1350,10 +1399,10 @@ describe("oktaIdxTransport activation", () => {
 });
 
 // ---------------------------------------------------------------------------
-// Activation, password path: the password, then the emailed 6-digit code as
-// MFA. Shapes follow auth-js 8.x (EnrollAuthenticator with OktaPassword /
-// VerificationCodeAuthenticator, SelectAuthenticatorEnroll, Skip). Synthetic
-// values only.
+// Activation in order: the password (step 1), the passkey (step 2), then the
+// emailed 6-digit code (step 3). Shapes follow auth-js 8.x (EnrollAuthenticator
+// with OktaPassword / WebauthnEnrollment / VerificationCodeAuthenticator,
+// SelectAuthenticatorEnroll, Skip). Synthetic values only.
 // ---------------------------------------------------------------------------
 
 const NEW_PASSWORD = "Synthetic-Passw0rd!";
@@ -1364,7 +1413,7 @@ const passwordRejectedTx = (keys: string[]) =>
     { key: IDX_AUTHENTICATOR.PASSWORD, id: `aut-${IDX_AUTHENTICATOR.PASSWORD}` },
     keys.map(errorOf),
   );
-// After the email, Okta offers an optional passkey with a skip.
+// After the email code, Okta offers an optional authenticator with a skip.
 const optionalPasskeyTx = () =>
   ({
     status: "PENDING",
@@ -1380,26 +1429,55 @@ const lockedTx = (status: string) =>
     actions: {},
   }) as unknown as IdxTransaction;
 
-// On the password screen: submits the password, Okta asks for the email next.
+// Step 1: the password is submitted; Okta lists the rest, the passkey is selected.
 async function passwordAccepted(password = NEW_PASSWORD) {
   client.idx.proceed
     .mockResolvedValueOnce(enrollPasswordTx()) // read: on the password enrolment
-    .mockResolvedValueOnce(emailOnlyChoiceTx()) // password saved, enrol the email
-    .mockResolvedValueOnce(enrollEmailTx()); // email selected, code sent
+    .mockResolvedValueOnce(
+      chooseTx([IDX_AUTHENTICATOR.WEBAUTHN, IDX_AUTHENTICATOR.EMAIL], passwordContext),
+    ) // password saved, the rest listed
+    .mockResolvedValueOnce(enrollPasskeyTx()); // passkey selected
   return idxActivationPassword(password);
 }
 
-describe("oktaIdxTransport activation password path", () => {
+// What createPasskey() (src/lib/webauthn.ts) returns: base64url strings.
+const ATTESTATION = {
+  id: "new-cred-synthetic",
+  rawId: "new-cred-synthetic",
+  type: "public-key",
+  response: {
+    clientDataJSON: "AQID-_8", // bytes 01 02 03 fb ff
+    attestationObject: "-_-_", // bytes fb ff bf
+    transports: ["internal", "hybrid"],
+  },
+};
+
+// Step 2: the passkey is submitted; Okta asks for the email, selected, code sent.
+async function passkeyAccepted() {
+  client.idx.proceed
+    .mockResolvedValueOnce(enrollPasskeyTx()) // read: on the passkey enrolment
+    .mockResolvedValueOnce(emailOnlyChoiceTx()) // passkey saved, enrol the email
+    .mockResolvedValueOnce(enrollEmailTx()); // email selected, code sent
+  return idxActivationPasskey(ATTESTATION);
+}
+
+// Steps 1 and 2: on the emailed code (step 3).
+async function setupToCode() {
+  await passwordAccepted();
+  return passkeyAccepted();
+}
+
+describe("oktaIdxTransport activation password, passkey, code", () => {
   afterEach(async () => {
     // Drop the in-memory activation state so it cannot leak into another test.
     await idxCancel();
     client.idx.getSavedTransactionMeta.mockReset();
   });
 
-  it("password_accepted_moves_to_enroll_mfa", async () => {
+  it("password_accepted_moves_to_the_passkey", async () => {
     await expect(passwordAccepted()).resolves.toEqual({
-      step: "enroll_mfa",
-      maskedEmail: INVITEE_MASKED,
+      step: "create_passkey",
+      passkeyOptions: CREATION_OPTIONS,
     });
     expect(proceedCalls()).toEqual([
       expect.objectContaining({ autoRemediate: false, exchangeCodeForTokens: false }),
@@ -1408,68 +1486,37 @@ describe("oktaIdxTransport activation password path", () => {
         password: NEW_PASSWORD,
         exchangeCodeForTokens: false,
       },
-      {
-        step: IDX_REMEDIATION.SELECT_AUTHENTICATOR_ENROLL,
-        authenticator: IDX_AUTHENTICATOR.EMAIL,
-        exchangeCodeForTokens: false,
-      },
+      selectedEnrol(IDX_AUTHENTICATOR.WEBAUTHN),
     ]);
     // The password goes to auth-js only.
     expect(fetchMock).not.toHaveBeenCalled();
 
-    // The second-step screen mounting (state read) stays on it.
+    // The passkey screen mounting (state read) stays on it, without options.
     client.idx.getSavedTransactionMeta.mockReturnValue(ACTIVATION_META);
-    client.idx.proceed.mockResolvedValueOnce(enrollEmailTx());
-    await expect(idxState()).resolves.toEqual({ step: "enroll_mfa", maskedEmail: INVITEE_MASKED });
+    client.idx.proceed.mockResolvedValueOnce(enrollPasskeyTx());
+    await expect(idxState()).resolves.toEqual({ step: "create_passkey" });
 
-    // Email offered next to an optional passkey after the password: the email
-    // is enrolled, the user is not sent back to the method choice.
+    // Okta offers no passkey after the password: straight to the emailed code.
     await idxCancel();
     client.idx.proceed.mockReset();
     client.idx.proceed
       .mockResolvedValueOnce(enrollPasswordTx())
-      .mockResolvedValueOnce(chooseTx([IDX_AUTHENTICATOR.EMAIL, IDX_AUTHENTICATOR.WEBAUTHN]))
+      .mockResolvedValueOnce(emailOnlyChoiceTx())
       .mockResolvedValueOnce(enrollEmailTx());
-    await expect(idxActivationPassword(NEW_PASSWORD)).resolves.toMatchObject({
-      step: "enroll_mfa",
-    });
-    expect(proceedCalls().at(-1)).toEqual({
-      step: IDX_REMEDIATION.SELECT_AUTHENTICATOR_ENROLL,
-      authenticator: IDX_AUTHENTICATOR.EMAIL,
-      exchangeCodeForTokens: false,
-    });
-
-    // Email already enrolled: Okta challenges it (choose it, confirm the email
-    // method, code sent). Answered for the user, same screen.
-    await idxCancel();
-    client.idx.proceed.mockReset();
-    client.idx.proceed
-      .mockResolvedValueOnce(enrollPasswordTx())
-      .mockResolvedValueOnce(selectEmailTx())
-      .mockResolvedValueOnce(verificationDataTx())
-      .mockResolvedValueOnce(codeTx());
     await expect(idxActivationPassword(NEW_PASSWORD)).resolves.toEqual({
       step: "enroll_mfa",
-      maskedEmail: "a••••••@patelophthalmology.com",
+      maskedEmail: INVITEE_MASKED,
     });
-    expect(proceedCalls().slice(2)).toEqual([
-      {
-        step: IDX_REMEDIATION.SELECT_AUTHENTICATOR,
-        authenticator: IDX_AUTHENTICATOR.EMAIL,
-        exchangeCodeForTokens: false,
-      },
-      {
-        step: IDX_REMEDIATION.VERIFICATION_DATA,
-        methodType: IDX_METHOD.EMAIL,
-        exchangeCodeForTokens: false,
-      },
-    ]);
+    expect(proceedCalls().at(-1)).toEqual(selectedEnrol(IDX_AUTHENTICATOR.EMAIL));
 
     // Not on the password enrolment: nothing is submitted, the current step shows.
     await idxCancel();
     client.idx.proceed.mockReset();
-    client.idx.proceed.mockResolvedValueOnce(chooseTx());
-    await expect(idxActivationPassword(NEW_PASSWORD)).resolves.toEqual({ step: "choose_method" });
+    client.idx.proceed.mockResolvedValueOnce(enrollPasskeyTx());
+    await expect(idxActivationPassword(NEW_PASSWORD)).resolves.toEqual({
+      step: "create_passkey",
+      passkeyOptions: CREATION_OPTIONS,
+    });
     expect(client.idx.proceed).toHaveBeenCalledTimes(1);
 
     // No saved transaction: failed.
@@ -1483,6 +1530,53 @@ describe("oktaIdxTransport activation password path", () => {
       .mockResolvedValueOnce(enrollPasswordTx())
       .mockRejectedValueOnce(new Error("AuthApiError"));
     await expect(idxActivationPassword(NEW_PASSWORD)).resolves.toEqual({ step: "failed" });
+  });
+
+  it("passkey_accepted_moves_to_the_emailed_code", async () => {
+    await passwordAccepted();
+    await expect(passkeyAccepted()).resolves.toEqual({
+      step: "enroll_mfa",
+      maskedEmail: INVITEE_MASKED,
+    });
+    expect(proceedCalls().slice(-2)).toEqual([
+      expect.objectContaining({
+        step: IDX_REMEDIATION.ENROLL_AUTHENTICATOR,
+        credentials: expect.anything(),
+      }),
+      selectedEnrol(IDX_AUTHENTICATOR.EMAIL),
+    ]);
+
+    // The code screen mounting (state read) stays on it.
+    client.idx.getSavedTransactionMeta.mockReturnValue(ACTIVATION_META);
+    client.idx.proceed.mockResolvedValueOnce(enrollEmailTx());
+    await expect(idxState()).resolves.toEqual({ step: "enroll_mfa", maskedEmail: INVITEE_MASKED });
+
+    // Email already enrolled: Okta challenges it (choose it, confirm the email
+    // method, code sent). Answered for the user, same screen.
+    await idxCancel();
+    client.idx.proceed.mockReset();
+    await passwordAccepted();
+    client.idx.proceed
+      .mockResolvedValueOnce(enrollPasskeyTx())
+      .mockResolvedValueOnce(selectEmailTx())
+      .mockResolvedValueOnce(verificationDataTx())
+      .mockResolvedValueOnce(codeTx());
+    await expect(idxActivationPasskey(ATTESTATION)).resolves.toEqual({
+      step: "enroll_mfa",
+      maskedEmail: "a••••••@patelophthalmology.com",
+    });
+    expect(proceedCalls().slice(-2)).toEqual([
+      {
+        step: IDX_REMEDIATION.SELECT_AUTHENTICATOR,
+        authenticator: IDX_AUTHENTICATOR.EMAIL,
+        exchangeCodeForTokens: false,
+      },
+      {
+        step: IDX_REMEDIATION.VERIFICATION_DATA,
+        methodType: IDX_METHOD.EMAIL,
+        exchangeCodeForTokens: false,
+      },
+    ]);
   });
 
   it("okta_policy_rejection_keeps_create_password_with_error", async () => {
@@ -1501,11 +1595,11 @@ describe("oktaIdxTransport activation password path", () => {
     expect(client.idx.proceed).toHaveBeenCalledTimes(2);
 
     // Still on the password screen: a state read shows it, and a stronger
-    // password then goes through.
+    // password then goes through to the passkey.
     client.idx.getSavedTransactionMeta.mockReturnValue(ACTIVATION_META);
     client.idx.proceed.mockResolvedValueOnce(enrollPasswordTx());
     await expect(idxState()).resolves.toEqual({ step: "create_password" });
-    await expect(passwordAccepted()).resolves.toMatchObject({ step: "enroll_mfa" });
+    await expect(passwordAccepted()).resolves.toMatchObject({ step: "create_passkey" });
   });
 
   it("unmapped_policy_rejection_keeps_create_password_with_empty_failed_rules", async () => {
@@ -1526,7 +1620,7 @@ describe("oktaIdxTransport activation password path", () => {
   });
 
   it("correct_email_code_completes_and_returns_account_ready", async () => {
-    await passwordAccepted();
+    await setupToCode();
     fetchMock.mockResolvedValueOnce(json({ step: "account_ready" }));
     client.idx.proceed
       .mockResolvedValueOnce(enrollEmailTx()) // read: on the email enrolment
@@ -1550,16 +1644,15 @@ describe("oktaIdxTransport activation password path", () => {
     expect(client.token.exchangeCodeForTokens).not.toHaveBeenCalled();
     expect(client.tokenManager.setTokens).not.toHaveBeenCalled();
 
-    // The second-step memory ends with the attempt: an email code step read
-    // later is the invitation's "verify your email" again.
+    // The attempt's memory ends with it: an email code step read later shows the same screen.
     client.idx.getSavedTransactionMeta.mockReturnValue(ACTIVATION_META);
     client.idx.proceed.mockResolvedValueOnce(enrollEmailTx());
     await expect(idxState()).resolves.toMatchObject({ step: "enroll_mfa" });
 
-    // Okta offers an optional passkey after the email: skipped for the user.
+    // Okta offers an optional authenticator after the code: skipped for the user.
     await idxCancel();
     fetchMock.mockReset();
-    await passwordAccepted();
+    await setupToCode();
     fetchMock.mockResolvedValueOnce(json({ step: "account_ready" }));
     client.idx.proceed
       .mockResolvedValueOnce(enrollEmailTx())
@@ -1573,7 +1666,7 @@ describe("oktaIdxTransport activation password path", () => {
   });
 
   it("wrong_email_code_keeps_enroll_mfa_with_error", async () => {
-    await passwordAccepted();
+    await setupToCode();
     client.idx.proceed
       .mockResolvedValueOnce(enrollEmailTx())
       .mockResolvedValueOnce(enrollEmailTx([errorOf(IDX_MESSAGE_KEYS.INVALID_CODE[0])]));
@@ -1600,7 +1693,7 @@ describe("oktaIdxTransport activation password path", () => {
   });
 
   it("expired_email_code_can_be_resent", async () => {
-    await passwordAccepted();
+    await setupToCode();
     const expired = () => enrollEmailTx([errorOf(IDX_MESSAGE_KEYS.CODE_EXPIRED[0])]);
     client.idx.proceed.mockResolvedValueOnce(enrollEmailTx()).mockResolvedValueOnce(expired());
     await expect(idxActivationMfa("123456")).resolves.toMatchObject({
@@ -1628,12 +1721,12 @@ describe("oktaIdxTransport activation password path", () => {
     expect(client.idx.proceed).not.toHaveBeenCalled();
   });
 
-  it("too_many_wrong_codes_in_the_second_step_disables_the_invitation", async () => {
-    // A lockout in the second step is the same as in the first code: the link is
-    // disabled and the customer asks for a new invitation (the expired page).
-    // Ended or still pending: both end there and the saved transaction is dropped.
+  it("too_many_wrong_codes_disables_the_invitation", async () => {
+    // A lockout on the code: the link is disabled and the customer asks for a new
+    // invitation (the expired page). Ended or still pending: both end there and the
+    // saved transaction is dropped.
     for (const status of ["TERMINAL", "PENDING"]) {
-      await passwordAccepted();
+      await setupToCode();
       client.idx.clearTransactionMeta.mockClear();
       client.idx.proceed
         .mockResolvedValueOnce(enrollEmailTx())
@@ -1643,7 +1736,7 @@ describe("oktaIdxTransport activation password path", () => {
       await idxCancel();
     }
     // Okta ends the attempt without a reason: failed too.
-    await passwordAccepted();
+    await setupToCode();
     client.idx.proceed.mockResolvedValueOnce(enrollEmailTx()).mockResolvedValueOnce({
       status: "TERMINAL",
       neededToProceed: [],
@@ -1652,7 +1745,7 @@ describe("oktaIdxTransport activation password path", () => {
     await expect(idxActivationMfa("000000")).resolves.toEqual({ step: "failed" });
   });
 
-  it("second_step_auto_answers_are_bounded", async () => {
+  it("auto_answers_are_bounded", async () => {
     client.idx.proceed
       .mockResolvedValueOnce(enrollPasswordTx())
       .mockResolvedValue(emailOnlyChoiceTx());
@@ -1664,13 +1757,14 @@ describe("oktaIdxTransport activation password path", () => {
   it("password_and_code_are_not_stored_after_submit", async () => {
     const code = "246813";
     const result = await passwordAccepted(NEW_PASSWORD);
+    const codeStep = await passkeyAccepted();
     fetchMock.mockResolvedValueOnce(json({ step: "account_ready" }));
     client.idx.proceed.mockResolvedValueOnce(enrollEmailTx()).mockResolvedValueOnce(successTx());
     const done = await idxActivationMfa(code);
     expect(done).toEqual({ step: "account_ready" });
 
     for (const secret of [NEW_PASSWORD, code]) {
-      expect(JSON.stringify([result, done])).not.toContain(secret);
+      expect(JSON.stringify([result, codeStep, done])).not.toContain(secret);
       for (const store of [sessionStorage, localStorage]) {
         for (let i = 0; i < store.length; i++) {
           expect(store.getItem(store.key(i)!)).not.toContain(secret);
@@ -1697,9 +1791,9 @@ describe("oktaIdxTransport activation password path", () => {
 });
 
 // ---------------------------------------------------------------------------
-// Fix round 1: an already-active user (password enrolled) opening the link is
-// never taken into the second step; the optional-authenticator skip only
-// follows an accepted email code.
+// An already-active user (password enrolled) opening the link is never taken
+// into the code step; the optional-authenticator skip only follows an
+// accepted email code.
 // ---------------------------------------------------------------------------
 
 // The user already has a password (and the email): Okta lists both.
@@ -1738,7 +1832,10 @@ const activePasswordChallengeTx = () =>
     actions: {},
   }) as unknown as IdxTransaction;
 
-describe("oktaIdxTransport activation password path, fix round 1", () => {
+// setupToCode() answers Okta six times: read, password, passkey selected; read, passkey, email.
+const SETUP_CALLS = 6;
+
+describe("oktaIdxTransport activation, active users and skips", () => {
   afterEach(async () => {
     await idxCancel();
     client.idx.getSavedTransactionMeta.mockReset();
@@ -1769,25 +1866,21 @@ describe("oktaIdxTransport activation password path, fix round 1", () => {
   });
 
   it("skip_not_attempted_on_state_read", async () => {
-    await passwordAccepted();
+    await setupToCode();
     client.idx.getSavedTransactionMeta.mockReturnValue(ACTIVATION_META);
     client.idx.proceed.mockResolvedValueOnce(optionalPasskeyTx());
 
     await expect(idxState()).resolves.toEqual({ step: "failed" });
     expect(proceedCalls().some((options) => options.step === IDX_REMEDIATION.SKIP)).toBe(false);
-    expect(client.idx.proceed).toHaveBeenCalledTimes(3 + 1);
+    expect(client.idx.proceed).toHaveBeenCalledTimes(SETUP_CALLS + 1);
   });
 
   it("skip_not_attempted_on_wrong_code", async () => {
-    await passwordAccepted();
+    await setupToCode();
     // A wrong code: Okta stays on the email enrolment (a skip listed too).
-    const wrong = {
-      ...enrollEmailTx([errorOf(IDX_MESSAGE_KEYS.INVALID_CODE[0])]),
-    } as unknown as { neededToProceed: object[] };
-    wrong.neededToProceed = [...wrong.neededToProceed, { name: IDX_REMEDIATION.SKIP }];
     client.idx.proceed
       .mockResolvedValueOnce(enrollEmailTx())
-      .mockResolvedValueOnce(wrong as unknown as IdxTransaction);
+      .mockResolvedValueOnce(withSkip(enrollEmailTx([errorOf(IDX_MESSAGE_KEYS.INVALID_CODE[0])])));
     await expect(idxActivationMfa("000000")).resolves.toMatchObject({
       step: "enroll_mfa",
       error: "invalid_code",
@@ -1802,11 +1895,11 @@ describe("oktaIdxTransport activation password path, fix round 1", () => {
   });
 
   it("skip_attempted_after_code_accepted_when_okta_offers_it", async () => {
-    await passwordAccepted();
+    await setupToCode();
     fetchMock.mockResolvedValueOnce(json({ step: "account_ready" }));
     client.idx.proceed
       .mockResolvedValueOnce(enrollEmailTx()) // read: on the email enrolment
-      .mockResolvedValueOnce(optionalPasskeyTx()) // code accepted, optional passkey offered
+      .mockResolvedValueOnce(optionalPasskeyTx()) // code accepted, optional authenticator offered
       .mockResolvedValueOnce(successTx()); // skipped
     await expect(idxActivationMfa("123456")).resolves.toEqual({ step: "account_ready" });
     expect(proceedCalls().at(-1)).toEqual({
@@ -1817,7 +1910,7 @@ describe("oktaIdxTransport activation password path, fix round 1", () => {
     // No skip offered: nothing chosen for the user, failed.
     await idxCancel();
     client.idx.proceed.mockReset();
-    await passwordAccepted();
+    await setupToCode();
     client.idx.proceed.mockResolvedValueOnce(enrollEmailTx()).mockResolvedValueOnce({
       ...optionalPasskeyTx(),
       neededToProceed: [enrollChoiceOf([IDX_AUTHENTICATOR.WEBAUTHN])],
@@ -1828,91 +1921,52 @@ describe("oktaIdxTransport activation password path, fix round 1", () => {
     // Okta keeps offering the skip: bounded.
     await idxCancel();
     client.idx.proceed.mockReset();
-    await passwordAccepted();
+    await setupToCode();
     client.idx.proceed
       .mockResolvedValueOnce(enrollEmailTx())
       .mockResolvedValue(optionalPasskeyTx());
     await expect(idxActivationMfa("123456")).resolves.toEqual({ step: "failed" });
-    expect(client.idx.proceed).toHaveBeenCalledTimes(3 + 2 + 3);
-  });
-});
-
-// Live reply after the password (2026-11-27): the email is already enrolled, Okta
-// offers only optional authenticators (not the email) with a skip. Nothing asks
-// for an emailed code; the optional step is skipped and the account is ready.
-describe("oktaIdxTransport activation password path, email already enrolled", () => {
-  afterEach(async () => {
-    await idxCancel();
-    client.idx.getSavedTransactionMeta.mockReset();
-    client.idx.proceed.mockReset();
+    expect(client.idx.proceed).toHaveBeenCalledTimes(SETUP_CALLS + 2 + 3);
   });
 
+  // Live reply after the password (2026-11-27): the email is already enrolled and
+  // Okta offers only optional authenticators (not the email) with a skip.
   const emailEnrolledOptionalTx = () =>
-    ({
-      status: "PENDING",
-      neededToProceed: [
-        enrollChoiceOf([IDX_AUTHENTICATOR.WEBAUTHN]),
-        { name: IDX_REMEDIATION.SKIP },
-      ],
-      context: {
-        user: { type: "object", value: { identifier: INVITEE } },
-        authenticatorEnrollments: {
-          type: "array",
-          value: [
-            { key: IDX_AUTHENTICATOR.EMAIL, id: "eae-synthetic" },
-            { key: IDX_AUTHENTICATOR.PASSWORD, id: "lae-synthetic-pw" },
-          ],
-        },
-      },
-      actions: {},
-    }) as unknown as IdxTransaction;
+    withSkip(chooseTx([IDX_AUTHENTICATOR.WEBAUTHN], passwordContext));
 
-  it("email_enrolled_and_only_optional_offered_skips_to_account_ready", async () => {
-    fetchMock.mockResolvedValueOnce(json({ step: "account_ready" }));
+  it("an_optional_passkey_is_still_set_up_after_the_password", async () => {
     client.idx.proceed
       .mockResolvedValueOnce(enrollPasswordTx()) // read: on the password enrolment
-      .mockResolvedValueOnce(emailOnlyChoiceTx()) // password saved, email chosen for the user
-      .mockResolvedValueOnce(emailEnrolledOptionalTx()) // email already enrolled: optional only
-      .mockResolvedValueOnce(successTx()); // skipped
-    await expect(idxActivationPassword(NEW_PASSWORD)).resolves.toEqual({ step: "account_ready" });
+      .mockResolvedValueOnce(emailEnrolledOptionalTx()) // password saved: optional passkey
+      .mockResolvedValueOnce(enrollPasskeyTx([IDX_AUTHENTICATOR.WEBAUTHN])); // selected
+    await expect(idxActivationPassword(NEW_PASSWORD)).resolves.toMatchObject({
+      step: "create_passkey",
+    });
+    expect(proceedCalls().some((o) => o.step === IDX_REMEDIATION.SKIP)).toBe(false);
+
+    // The passkey is saved and Okta asks nothing more (the email is enrolled): the
+    // leftover optional step is skipped and the account is ready.
+    fetchMock.mockResolvedValueOnce(json({ step: "account_ready" }));
+    client.idx.proceed
+      .mockResolvedValueOnce(enrollPasskeyTx([IDX_AUTHENTICATOR.WEBAUTHN]))
+      .mockResolvedValueOnce(withSkip(chooseTx([], passwordContext)))
+      .mockResolvedValueOnce(successTx());
+    await expect(idxActivationPasskey(ATTESTATION)).resolves.toEqual({ step: "account_ready" });
     expect(proceedCalls().at(-1)).toEqual({
       step: IDX_REMEDIATION.SKIP,
       exchangeCodeForTokens: false,
     });
   });
-
-  it("email_enrolled_without_a_skip_still_fails_closed", async () => {
-    client.idx.proceed
-      .mockResolvedValueOnce(enrollPasswordTx())
-      .mockResolvedValueOnce(emailOnlyChoiceTx())
-      .mockResolvedValueOnce({
-        ...emailEnrolledOptionalTx(),
-        neededToProceed: [enrollChoiceOf([IDX_AUTHENTICATOR.WEBAUTHN])],
-      } as unknown as IdxTransaction);
-    await expect(idxActivationPassword(NEW_PASSWORD)).resolves.toEqual({ step: "failed" });
-    expect(proceedCalls().some((o) => o.step === IDX_REMEDIATION.SKIP)).toBe(false);
-  });
 });
 
 // ---------------------------------------------------------------------------
-// Activation, passkey path: create the passkey in the browser, register it
-// with Okta (enroll-authenticator for webauthn), then account ready ("yes")
-// or back to the choice with the passkey marked unavailable ("no"). Shapes
-// follow auth-js 8.x (EnrollAuthenticator with WebauthnEnrollment, inputs
-// clientData / attestation / transports). Synthetic values only.
+// Activation, the passkey (step 2): create it in the browser, register it with
+// Okta (enroll-authenticator for webauthn), then the emailed code ("yes") or
+// the passkey step again with the failure ("no"). Shapes follow auth-js 8.x
+// (EnrollAuthenticator with WebauthnEnrollment, inputs clientData /
+// attestation / transports). Synthetic values only.
 // ---------------------------------------------------------------------------
 
-// What createPasskey() (src/lib/webauthn.ts) returns: base64url strings.
-const ATTESTATION = {
-  id: "new-cred-synthetic",
-  rawId: "new-cred-synthetic",
-  type: "public-key",
-  response: {
-    clientDataJSON: "AQID-_8", // bytes 01 02 03 fb ff
-    attestationObject: "-_-_", // bytes fb ff bf
-    transports: ["internal", "hybrid"],
-  },
-};
 // The same bytes as OktaAuth.webauthn.getAttestation encodes them (auth-js
 // bufferToBase64Url: standard base64), transports as auth-js sends them (the
 // JSON text of getTransports()).
@@ -1924,15 +1978,13 @@ const IDX_ATTESTATION = {
 
 const passkeyRejectedTx = (messages: object[] = [errorOf("synthetic.passkey.rejected")]) =>
   enrollingTx(
-    {
-      key: IDX_AUTHENTICATOR.WEBAUTHN,
-      id: `aut-${IDX_AUTHENTICATOR.WEBAUTHN}`,
-      contextualData: { activationData: ACTIVATION_DATA },
-    },
+    PASSKEY_AUTHENTICATOR,
     messages,
+    [IDX_AUTHENTICATOR.WEBAUTHN, IDX_AUTHENTICATOR.EMAIL],
+    passwordContext,
   );
 
-// On the create-passkey screen with a credential: read, then the submit reply.
+// On the passkey screen with a credential: read, then the submit reply.
 function passkeySubmitted(reply: IdxTransaction, credential: object = ATTESTATION) {
   client.idx.proceed.mockResolvedValueOnce(enrollPasskeyTx()).mockResolvedValueOnce(reply);
   return idxActivationPasskey(credential as Record<string, unknown>);
@@ -1940,32 +1992,17 @@ function passkeySubmitted(reply: IdxTransaction, credential: object = ATTESTATIO
 
 const credentialCalls = () => proceedCalls().filter((options) => "credentials" in options);
 
-describe("oktaIdxTransport activation passkey path", () => {
+describe("oktaIdxTransport activation passkey", () => {
   afterEach(async () => {
     await idxCancel();
     client.idx.getSavedTransactionMeta.mockReset();
   });
 
-  it("passkey_options_built_from_activation_data", async () => {
-    startActivationMocks(chooseTx());
-    await expect(idxActivationStart(ACTIVATION_TOKEN)).resolves.toEqual({ step: "choose_method" });
-    client.idx.proceed.mockResolvedValueOnce(chooseTx()).mockResolvedValueOnce(enrollPasskeyTx());
-
-    const result = await idxActivationMethod("passkey");
-
-    // Okta's activation data, through OktaAuth.webauthn.buildCredentialCreationOptions,
-    // in the base64url JSON createPasskey takes; the enrolled passkey is excluded.
-    expect(result).toEqual({
+  it("passkey_step_keeps_the_transaction_and_submits_nothing", async () => {
+    await startToPassword();
+    await expect(passwordAccepted()).resolves.toEqual({
       step: "create_passkey",
-      passkeyOptions: {
-        challenge: ACTIVATION_CHALLENGE,
-        rp: ACTIVATION_DATA.rp,
-        user: ACTIVATION_DATA.user,
-        pubKeyCredParams: ACTIVATION_DATA.pubKeyCredParams,
-        attestation: ACTIVATION_DATA.attestation,
-        authenticatorSelection: ACTIVATION_DATA.authenticatorSelection,
-        excludeCredentials: [{ type: "public-key", id: ENROLLED_CREDENTIAL_ID }],
-      },
+      passkeyOptions: CREATION_OPTIONS,
     });
     // Nothing is submitted for the user, and the transaction stays usable
     // (a cancelled browser prompt retries from here).
@@ -2019,19 +2056,20 @@ describe("oktaIdxTransport activation passkey path", () => {
       client.idx.proceed.mockReset();
       client.idx.proceed.mockResolvedValue(enrollPasskeyTx());
       await expect(idxActivationPasskey(credential as Record<string, unknown>)).resolves.toEqual({
-        step: "choose_method",
+        step: "create_passkey",
         error: "passkey_failed",
       });
       expect(credentialCalls()).toEqual([]);
     }
   });
 
-  it("valid_passkey_completes_and_returns_account_ready", async () => {
+  it("passkey_accepted_and_okta_done_completes_and_returns_account_ready", async () => {
+    // A policy without the email after the passkey: Okta finishes on the submit.
     fetchMock.mockResolvedValueOnce(json({ step: "account_ready" }));
 
     await expect(passkeySubmitted(successTx())).resolves.toEqual({ step: "account_ready" });
 
-    // Completed through the BFF activation completion path (Task 1).
+    // Completed through the BFF activation completion path.
     const [[, init]] = calls("/auth/signin/okta/complete");
     expect(init.method).toBe("POST");
     expect(JSON.parse(String(init.body))).toEqual({
@@ -2043,16 +2081,10 @@ describe("oktaIdxTransport activation passkey path", () => {
     expect(client.token.exchangeCodeForTokens).not.toHaveBeenCalled();
     expect(client.tokenManager.setTokens).not.toHaveBeenCalled();
 
-    // The attempt's memory ended with it: an email code step read later is the
-    // invitation's "verify your email", not the second step.
-    client.idx.getSavedTransactionMeta.mockReturnValue(ACTIVATION_META);
-    client.idx.proceed.mockResolvedValueOnce(enrollEmailTx());
-    await expect(idxState()).resolves.toMatchObject({ step: "enroll_mfa" });
-
     // Not on the passkey enrolment: nothing is submitted, the current step shows.
     client.idx.proceed.mockReset();
-    client.idx.proceed.mockResolvedValueOnce(chooseTx());
-    await expect(idxActivationPasskey(ATTESTATION)).resolves.toEqual({ step: "choose_method" });
+    client.idx.proceed.mockResolvedValueOnce(enrollPasswordTx());
+    await expect(idxActivationPasskey(ATTESTATION)).resolves.toEqual({ step: "create_password" });
     expect(client.idx.proceed).toHaveBeenCalledTimes(1);
 
     // No saved transaction: failed, nothing sent.
@@ -2067,46 +2099,48 @@ describe("oktaIdxTransport activation passkey path", () => {
     await expect(passkeySubmitted(successTx())).resolves.toEqual({ step: "failed" });
   });
 
-  it("passkey_rejected_returns_choose_method_with_passkey_failed", async () => {
-    startActivationMocks(chooseTx());
-    await idxActivationStart(ACTIVATION_TOKEN);
+  it("passkey_rejected_returns_create_passkey_with_passkey_failed", async () => {
+    await startToPassword();
+    await passwordAccepted();
     client.idx.clearTransactionMeta.mockClear();
 
-    // Okta answers with the passkey enrolment again plus an error (any key).
+    // Okta answers with the passkey enrolment again plus an error (any key): the
+    // passkey step with the failure, and fresh options for a retry.
     await expect(passkeySubmitted(passkeyRejectedTx())).resolves.toEqual({
-      step: "choose_method",
+      step: "create_passkey",
       error: "passkey_failed",
+      passkeyOptions: CREATION_OPTIONS,
     });
-    // The transaction is kept: the password path still works.
+    // The transaction is kept: retry or skip.
     expect(client.idx.clearTransactionMeta).not.toHaveBeenCalled();
     expect(fetchMock).toHaveBeenCalledTimes(1); // the BFF start only
 
-    // The choice screen mounting (state read) keeps the passkey unavailable,
-    // whether or not Okta repeats the error.
+    // The passkey screen mounting (state read) keeps the failure, whether or not
+    // Okta repeats the error.
     client.idx.getSavedTransactionMeta.mockReturnValue(ACTIVATION_META);
     for (const read of [passkeyRejectedTx(), enrollPasskeyTx()]) {
       client.idx.proceed.mockResolvedValueOnce(read);
-      await expect(idxState()).resolves.toEqual({ step: "choose_method", error: "passkey_failed" });
+      await expect(idxState()).resolves.toEqual({
+        step: "create_passkey",
+        error: "passkey_failed",
+      });
     }
 
-    // Choosing the password from there selects it.
+    // Skipping from there selects the email.
     client.idx.proceed
       .mockResolvedValueOnce(passkeyRejectedTx())
-      .mockResolvedValueOnce(enrollPasswordTx());
-    await expect(idxActivationMethod("password")).resolves.toEqual({ step: "create_password" });
-    expect(proceedCalls().at(-1)).toEqual({
-      step: IDX_REMEDIATION.SELECT_AUTHENTICATOR_ENROLL,
-      authenticator: IDX_AUTHENTICATOR.PASSWORD,
-      exchangeCodeForTokens: false,
-    });
+      .mockResolvedValueOnce(enrollEmailTx());
+    await expect(idxActivationSkipPasskey()).resolves.toMatchObject({ step: "enroll_mfa" });
+    expect(proceedCalls().at(-1)).toEqual(selectedEnrol(IDX_AUTHENTICATOR.EMAIL));
 
     // Okta still on the passkey enrolment without an error: not accepted either.
     await idxCancel();
     client.idx.proceed.mockReset();
     client.idx.clearTransactionMeta.mockClear();
     await expect(passkeySubmitted(enrollPasskeyTx())).resolves.toEqual({
-      step: "choose_method",
+      step: "create_passkey",
       error: "passkey_failed",
+      passkeyOptions: CREATION_OPTIONS,
     });
 
     // auth-js throwing on the submit: the passkey failed, transaction kept.
@@ -2117,21 +2151,18 @@ describe("oktaIdxTransport activation passkey path", () => {
       .mockResolvedValueOnce(enrollPasskeyTx())
       .mockRejectedValueOnce(new Error("AuthApiError"));
     await expect(idxActivationPasskey(ATTESTATION)).resolves.toEqual({
-      step: "choose_method",
+      step: "create_passkey",
       error: "passkey_failed",
     });
     expect(client.idx.clearTransactionMeta).not.toHaveBeenCalled();
 
-    // Rejected with no method list left to go back to: fail closed, start over.
+    // Rejected with a lockout: the locked screen, start over.
     await idxCancel();
     client.idx.proceed.mockReset();
     client.idx.clearTransactionMeta.mockClear();
-    const rejected = passkeyRejectedTx() as unknown as { neededToProceed: object[] };
-    const noChoice = {
-      ...rejected,
-      neededToProceed: rejected.neededToProceed.slice(0, 1),
-    } as unknown as IdxTransaction;
-    await expect(passkeySubmitted(noChoice)).resolves.toEqual({ step: "failed" });
+    await expect(
+      passkeySubmitted(passkeyRejectedTx([errorOf(IDX_MESSAGE_KEYS.LOCKED[0])])),
+    ).resolves.toEqual({ step: "verification_locked" });
     expect(client.idx.clearTransactionMeta).toHaveBeenCalled();
 
     // Okta ending the attempt on the submit: failed, nothing to resume.
@@ -2148,42 +2179,19 @@ describe("oktaIdxTransport activation passkey path", () => {
     expect(client.idx.clearTransactionMeta).toHaveBeenCalled();
   });
 
-  it("passkey_activation_continues_to_enroll_mfa_when_okta_requires_email", async () => {
-    // Passkey accepted; Okta asks to enrol the (required) email: chosen for
-    // the user, code sent, the second-step screen.
-    client.idx.proceed
-      .mockResolvedValueOnce(enrollPasskeyTx()) // read: on the passkey enrolment
-      .mockResolvedValueOnce(emailOnlyChoiceTx()) // passkey saved, enrol the email
-      .mockResolvedValueOnce(enrollEmailTx()); // email selected, code sent
-    await expect(idxActivationPasskey(ATTESTATION)).resolves.toEqual({
+  it("passkey_accepted_then_the_email_code_then_account_ready", async () => {
+    await passwordAccepted();
+    await expect(passkeyAccepted()).resolves.toEqual({
       step: "enroll_mfa",
       maskedEmail: INVITEE_MASKED,
     });
-    expect(proceedCalls().at(-1)).toEqual({
-      step: IDX_REMEDIATION.SELECT_AUTHENTICATOR_ENROLL,
-      authenticator: IDX_AUTHENTICATOR.EMAIL,
-      exchangeCodeForTokens: false,
-    });
 
-    // The second-step screen mounting (state read) stays on it.
-    client.idx.getSavedTransactionMeta.mockReturnValue(ACTIVATION_META);
-    client.idx.proceed.mockResolvedValueOnce(enrollEmailTx());
-    await expect(idxState()).resolves.toEqual({ step: "enroll_mfa", maskedEmail: INVITEE_MASKED });
-
-    // The right code: Okta offers the optional password with a skip, skipped;
+    // The right code: Okta offers an optional authenticator with a skip, skipped;
     // account ready.
     fetchMock.mockResolvedValueOnce(json({ step: "account_ready" }));
     client.idx.proceed
       .mockResolvedValueOnce(enrollEmailTx())
-      .mockResolvedValueOnce({
-        status: "PENDING",
-        neededToProceed: [
-          enrollChoiceOf([IDX_AUTHENTICATOR.PASSWORD]),
-          { name: IDX_REMEDIATION.SKIP },
-        ],
-        context: activationContext,
-        actions: {},
-      } as unknown as IdxTransaction)
+      .mockResolvedValueOnce(optionalPasskeyTx())
       .mockResolvedValueOnce(successTx());
     await expect(idxActivationMfa("123456")).resolves.toEqual({ step: "account_ready" });
     expect(proceedCalls().at(-1)).toEqual({
@@ -2191,20 +2199,24 @@ describe("oktaIdxTransport activation passkey path", () => {
       exchangeCodeForTokens: false,
     });
 
-    // Email offered next to the optional password after the passkey: the email
-    // is enrolled, the user is not sent back to the method choice.
+    // The email offered next to another optional authenticator after the passkey:
+    // the email is chosen.
     await idxCancel();
     client.idx.proceed.mockReset();
+    await passwordAccepted();
     client.idx.proceed
       .mockResolvedValueOnce(enrollPasskeyTx())
-      .mockResolvedValueOnce(chooseTx([IDX_AUTHENTICATOR.EMAIL, IDX_AUTHENTICATOR.PASSWORD]))
+      .mockResolvedValueOnce(chooseTx([IDX_AUTHENTICATOR.EMAIL, "phone_number"], passwordContext))
       .mockResolvedValueOnce(enrollEmailTx());
     await expect(idxActivationPasskey(ATTESTATION)).resolves.toMatchObject({
       step: "enroll_mfa",
     });
+    expect(proceedCalls().at(-1)).toEqual(selectedEnrol(IDX_AUTHENTICATOR.EMAIL));
 
     // Okta keeps asking: bounded (the read, the passkey, three answers).
     await idxCancel();
+    client.idx.proceed.mockReset();
+    await passwordAccepted();
     client.idx.proceed.mockReset();
     client.idx.proceed
       .mockResolvedValueOnce(enrollPasskeyTx())
@@ -2222,16 +2234,19 @@ describe("oktaIdxTransport activation passkey path", () => {
     const rejected = await passkeySubmitted(passkeyRejectedTx());
     const malformed = await idxActivationPasskey({ id: ATTESTATION.id });
 
-    const secrets = [
+    const credentialSecrets = [
       ATTESTATION.id,
       ATTESTATION.response.clientDataJSON,
       ATTESTATION.response.attestationObject,
       IDX_ATTESTATION.clientData,
       IDX_ATTESTATION.attestation,
-      ACTIVATION_CHALLENGE,
     ];
-    for (const secret of secrets) {
+    // The browser's credential is never handed back (the challenge is, only inside the
+    // fresh creation options for a retry).
+    for (const secret of credentialSecrets) {
       expect(JSON.stringify([done, rejected, malformed])).not.toContain(secret);
+    }
+    for (const secret of [...credentialSecrets, ACTIVATION_CHALLENGE]) {
       for (const store of [sessionStorage, localStorage]) {
         for (let i = 0; i < store.length; i++) {
           expect(store.getItem(store.key(i)!)).not.toContain(secret);
@@ -2252,7 +2267,7 @@ describe("oktaIdxTransport activation passkey path", () => {
 
   it("passkey_error_reply_on_another_step_does_not_set_passkey_or_request_code", async () => {
     // Okta answers the passkey submit on another step but with an error: the
-    // passkey is not saved, so the email is not chosen for a second step.
+    // passkey is not saved, and nothing on that list is chosen for the user.
     const errorReply = {
       ...(chooseTx([IDX_AUTHENTICATOR.EMAIL, IDX_AUTHENTICATOR.PASSWORD]) as unknown as object),
       messages: [errorOf("synthetic.passkey.error")],
@@ -2263,16 +2278,11 @@ describe("oktaIdxTransport activation passkey path", () => {
     expect(proceedCalls().filter((options) => options.authenticator)).toEqual([]);
     expect(client.idx.proceed).toHaveBeenCalledTimes(2); // the read and the submit only
     expect(client.idx.clearTransactionMeta).toHaveBeenCalled();
-
-    // An email code step read afterwards is the invitation's, not a second step.
-    client.idx.getSavedTransactionMeta.mockReturnValue(ACTIVATION_META);
-    client.idx.proceed.mockResolvedValueOnce(enrollEmailTx());
-    await expect(idxState()).resolves.toMatchObject({ step: "enroll_mfa" });
   });
 });
 
 // ---------------------------------------------------------------------------
-// Final review fixes: per-attempt state, passkey not offered, failed clears.
+// Per-attempt state, error replies, failed clears.
 // ---------------------------------------------------------------------------
 
 describe("oktaIdxTransport activation, final review", () => {
@@ -2281,37 +2291,8 @@ describe("oktaIdxTransport activation, final review", () => {
     client.idx.getSavedTransactionMeta.mockReset();
   });
 
-  it("passkey_not_offered_returns_choose_method_with_passkey_failed", async () => {
-    // The policy offers only the password: choosing the passkey goes back to
-    // the choice with the passkey unavailable, nothing selected or cleared.
-    client.idx.proceed.mockResolvedValueOnce(chooseTx([IDX_AUTHENTICATOR.PASSWORD]));
-
-    await expect(idxActivationMethod("passkey")).resolves.toEqual({
-      step: "choose_method",
-      error: "passkey_failed",
-    });
-    expect(client.idx.proceed).toHaveBeenCalledTimes(1);
-    expect(client.idx.clearTransactionMeta).not.toHaveBeenCalled();
-
-    // The choice screen mounting keeps the passkey unavailable.
-    client.idx.getSavedTransactionMeta.mockReturnValue(ACTIVATION_META);
-    client.idx.proceed.mockResolvedValueOnce(chooseTx([IDX_AUTHENTICATOR.PASSWORD]));
-    await expect(idxState()).resolves.toEqual({ step: "choose_method", error: "passkey_failed" });
-
-    // The password path still works.
-    client.idx.proceed
-      .mockResolvedValueOnce(chooseTx([IDX_AUTHENTICATOR.PASSWORD]))
-      .mockResolvedValueOnce(enrollPasswordTx());
-    await expect(idxActivationMethod("password")).resolves.toEqual({ step: "create_password" });
-    expect(proceedCalls().at(-1)).toEqual({
-      step: IDX_REMEDIATION.SELECT_AUTHENTICATOR_ENROLL,
-      authenticator: IDX_AUTHENTICATOR.PASSWORD,
-      exchangeCodeForTokens: false,
-    });
-  });
-
   it("password_error_reply_on_another_step_does_not_request_code", async () => {
-    // Same rule on the password path: a pending error reply is not "saved".
+    // A pending error reply is not "saved", and its list is not answered.
     client.idx.proceed.mockResolvedValueOnce(enrollPasswordTx()).mockResolvedValueOnce({
       ...(chooseTx([IDX_AUTHENTICATOR.EMAIL, IDX_AUTHENTICATOR.WEBAUTHN]) as unknown as object),
       messages: [errorOf("synthetic.password.error")],
@@ -2324,21 +2305,11 @@ describe("oktaIdxTransport activation, final review", () => {
     expect(client.idx.proceed).toHaveBeenCalledTimes(2);
   });
 
-  it("passkey_not_offered_without_a_method_list_still_fails_closed", async () => {
-    // No method list at all (an unexpected state): failed, nothing selected.
-    client.idx.proceed.mockResolvedValueOnce(enrollEmailTx());
-
-    await expect(idxActivationMethod("passkey")).resolves.toEqual({ step: "failed" });
-    expect(client.idx.proceed).toHaveBeenCalledTimes(1);
-  });
-
   it("identify_resets_activation_choice", async () => {
-    // An activation attempt marked the passkey unavailable...
-    startActivationMocks(chooseTx());
-    await idxActivationStart(ACTIVATION_TOKEN);
-    client.idx.proceed.mockResolvedValueOnce(enrollPasskeyTx());
-    await expect(idxActivationBack(true)).resolves.toEqual({
-      step: "choose_method",
+    // An activation attempt marked the passkey failed...
+    await startToPassword();
+    await expect(idxActivationPasskey({})).resolves.toEqual({
+      step: "create_passkey",
       error: "passkey_failed",
     });
 
@@ -2350,13 +2321,13 @@ describe("oktaIdxTransport activation, final review", () => {
 
     // A later activation read starts clean (no carried-over passkey failure).
     client.idx.getSavedTransactionMeta.mockReturnValue(ACTIVATION_META);
-    client.idx.proceed.mockResolvedValueOnce(chooseTx());
-    await expect(idxState()).resolves.toEqual({ step: "choose_method" });
+    client.idx.proceed.mockResolvedValueOnce(enrollPasskeyTx());
+    await expect(idxState()).resolves.toEqual({ step: "create_passkey" });
   });
 
   it("settle_activation_failed_clears_saved_transaction", async () => {
-    // Okta answers the link with the method list plus an error: failed, and
-    // the saved transaction (it holds the activation token) is dropped.
+    // Okta answers the link with its list plus an error: failed, and the saved
+    // transaction (it holds the activation token) is dropped.
     startActivationMocks({
       ...(chooseTx() as unknown as object),
       messages: [errorOf("synthetic.unexpected.error")],
@@ -2365,6 +2336,7 @@ describe("oktaIdxTransport activation, final review", () => {
     await expect(idxActivationStart(ACTIVATION_TOKEN)).resolves.toEqual({ step: "failed" });
     // Before the start, and again on the failed result.
     expect(client.idx.clearTransactionMeta).toHaveBeenCalledTimes(2);
+    expect(client.idx.proceed).not.toHaveBeenCalled();
 
     // An activation state read on a step we do not know: failed, cleared too.
     client.idx.clearTransactionMeta.mockClear();
@@ -2384,8 +2356,7 @@ describe("oktaIdxTransport activation, final review", () => {
 
 describe("invited email for the Log In step", () => {
   it("is_remembered_from_the_activation_start_and_forgotten_with_the_attempt", async () => {
-    startActivationMocks(chooseTx());
-    await idxActivationStart(ACTIVATION_TOKEN);
+    await startToPassword();
 
     expect(idxActivationEmail()).toBe("invitee@example.com");
 
@@ -2397,8 +2368,7 @@ describe("invited email for the Log In step", () => {
   });
 
   it("is_unknown_when_okta_names_nobody", async () => {
-    startActivationMocks({ ...chooseTx(), context: {} } as unknown as IdxTransaction);
-    await idxActivationStart(ACTIVATION_TOKEN);
+    await startToPassword({ ...chooseTx(), context: {} } as unknown as IdxTransaction);
 
     expect(idxActivationEmail()).toBeUndefined();
   });

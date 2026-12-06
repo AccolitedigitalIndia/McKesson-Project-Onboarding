@@ -1,11 +1,10 @@
 import { createRoute, Link, redirect, useNavigate } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { CodeStep } from "../components/signin/CodeStep";
-import { DevLinkNote } from "../components/signin/DevLinkNote";
 import { NewPasswordForm } from "../components/signin/NewPasswordForm";
 import {
   ACCOUNT_READY_SCREEN,
-  CHOOSE_METHOD_SCREEN,
+  ACTIVATION_STEPS,
   CREATE_PASSKEY_SCREEN,
   CREATE_PASSWORD_SCREEN,
   ENROLL_MFA_SCREEN,
@@ -18,7 +17,7 @@ import {
   EMAIL_SCREEN,
   LINK_UNAVAILABLE,
 } from "../content/signinCopy";
-import { SigninIdentifyRequestSchema, type SigninStepResponse } from "@lasso/api-types";
+import { SigninIdentifyRequestSchema, type SigninStepResponse } from "@onboard/api-types";
 import { useQueryClient } from "@tanstack/react-query";
 import { useRequireStep } from "../hooks/signin/useRequireStep";
 import { authProvider } from "../lib/auth";
@@ -28,13 +27,13 @@ import { SIGNIN_LINKS } from "../lib/signinLinks";
 import { createPasskey, PasskeyError, passkeysSupported } from "../lib/webauthn";
 import { postLockedResendInvitation, postRequestInvitation } from "../services/signinApi";
 import {
-  postActivationBack,
-  postActivationMethod,
+  postActivationContinue,
   postActivationMfa,
   postActivationMfaResend,
   postActivationPasskey,
+  postActivationPasskeyOptions,
   postActivationPassword,
-  postActivationContinue,
+  postActivationSkipPasskey,
   postActivationStart,
 } from "../services/signinTransport";
 import { Route as rootRoute } from "./__root";
@@ -46,9 +45,8 @@ import {
   Heading,
   Intro,
   ProgressRing,
-  RadioCard,
-  RadioCardGroup,
   StatusMessage,
+  StepLabel,
   TextAnchor,
   TextButton,
   TextField,
@@ -113,8 +111,8 @@ function ActivateEntry() {
 
 // ---------------------------------------------------------------------------
 // The invitation's Log In screen: 0.1 with the invited email filled in. Continue
-// goes on to the method choice (2.6); the one emailed code comes after the
-// passkey or password is created (2.9). The email can't be changed here: the
+// goes on to the three setup steps: create a password (2.8), set up a passkey
+// (2.7), then the one emailed code (2.9). The email can't be changed here: the
 // invitation is for that address.
 // ---------------------------------------------------------------------------
 
@@ -177,211 +175,7 @@ function ActivationLoginScreen() {
 }
 
 // ---------------------------------------------------------------------------
-// 2.6 / 2.10 Choose how you'll sign in
-// ---------------------------------------------------------------------------
-
-export const MethodRoute = createRoute({
-  getParentRoute: () => rootRoute,
-  path: "/activate/method",
-  component: ChooseMethodScreen,
-});
-
-function ChooseMethodScreen() {
-  const { ready, customerName, error: stepError } = useRequireStep("choose_method");
-  const { run, pending, goToStep } = useStepAction();
-  // 2.10: no passkey support in this browser, or the last attempt failed.
-  const passkeyUnavailable = !passkeysSupported() || stepError === "passkey_failed";
-  const [choice, setChoice] = useState<"passkey" | "password" | null>(null);
-  // A choice made before the passkey became unavailable must not stick.
-  const method =
-    passkeyUnavailable || choice === null ? (passkeyUnavailable ? "password" : "passkey") : choice;
-  const [error, setError] = useState<string | null>(null);
-
-  async function onContinue() {
-    setError(null);
-    const outcome = await run(() => postActivationMethod(method));
-    if (outcome?.kind === "rate_limited") return setError(RATE_LIMITED);
-    if (outcome?.kind === "result") await goToStep(outcome.result);
-  }
-
-  if (!ready) return <SignInLayout>{null}</SignInLayout>;
-
-  return (
-    <SignInLayout showLegalLine>
-      <form
-        noValidate
-        onSubmit={(e) => {
-          e.preventDefault();
-          void onContinue();
-        }}
-        className="flex flex-col gap-5"
-      >
-        <Heading>{CHOOSE_METHOD_SCREEN.title}</Heading>
-        <Intro>{CHOOSE_METHOD_SCREEN.body(customerName)}</Intro>
-        <RadioCardGroup
-          name="method"
-          legend={CHOOSE_METHOD_SCREEN.legend}
-          value={method}
-          onChange={setChoice}
-        >
-          <RadioCard
-            value="passkey"
-            disabled={passkeyUnavailable}
-            title={CHOOSE_METHOD_SCREEN.passkey}
-            tag={
-              passkeyUnavailable
-                ? CHOOSE_METHOD_SCREEN.notAvailable
-                : CHOOSE_METHOD_SCREEN.recommended
-            }
-            description={
-              passkeyUnavailable
-                ? CHOOSE_METHOD_SCREEN.passkeyBodyShort
-                : CHOOSE_METHOD_SCREEN.passkeyBody
-            }
-            describedBy={passkeyUnavailable ? "passkey-unavailable" : undefined}
-          />
-          {passkeyUnavailable && (
-            <Alert id="passkey-unavailable">{CHOOSE_METHOD_SCREEN.unavailable}</Alert>
-          )}
-          <RadioCard
-            value="password"
-            title={CHOOSE_METHOD_SCREEN.password}
-            description={CHOOSE_METHOD_SCREEN.passwordBody}
-          />
-        </RadioCardGroup>
-        {error && <Alert>{error}</Alert>}
-        <Button fullWidth type="submit" aria-disabled={pending}>
-          {passkeyUnavailable
-            ? CHOOSE_METHOD_SCREEN.continueWithPassword
-            : CHOOSE_METHOD_SCREEN.continue}
-        </Button>
-        {passkeyUnavailable && (
-          <p className="text-slate flex flex-wrap items-center gap-x-1.5 text-sm leading-6">
-            <span>{CHOOSE_METHOD_SCREEN.helpPrefix}</span>
-            <TextAnchor
-              variant="secondary"
-              chevron="right"
-              href={SIGNIN_LINKS.contactRepresentative}
-            >
-              {CHOOSE_METHOD_SCREEN.contactSpecialist}
-            </TextAnchor>
-          </p>
-        )}
-      </form>
-    </SignInLayout>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// 2.7 Create your passkey
-// ---------------------------------------------------------------------------
-
-export const PasskeyRoute = createRoute({
-  getParentRoute: () => rootRoute,
-  path: "/activate/passkey",
-  component: CreatePasskeyScreen,
-});
-
-function CreatePasskeyScreen() {
-  const { ready } = useRequireStep("create_passkey");
-  const { run, goToStep } = useStepAction();
-  const queryClient = useQueryClient();
-  const [waiting, setWaiting] = useState(false);
-  const [cancelled, setCancelled] = useState(false);
-  // The pending browser prompt; aborted when the user leaves or starts again,
-  // so an abandoned prompt can never finish later and move them anywhere.
-  const prompt = useRef<AbortController | null>(null);
-
-  async function create() {
-    prompt.current?.abort();
-    const controller = new AbortController();
-    prompt.current = controller;
-    // Read the creation options once, then drop them from the cache: the
-    // challenge is single use and the options include the user's email.
-    const state = queryClient.getQueryData<SigninStepResponse>(SIGNIN_STATE_KEY);
-    let options = state?.passkeyOptions ?? null;
-    if (state) queryClient.setQueryData(SIGNIN_STATE_KEY, { ...state, passkeyOptions: null });
-    if (!options) {
-      // Refresh, retry or deep link: ask for fresh creation options.
-      const fresh = await run(() => postActivationMethod("passkey"));
-      if (controller.signal.aborted) return;
-      if (fresh?.kind !== "result") return;
-      if (fresh.result.step !== "create_passkey") return void goToStep(fresh.result);
-      options = fresh.result.passkeyOptions ?? null;
-    }
-    if (!options) return;
-    setCancelled(false);
-    setWaiting(true);
-    let credential: Record<string, unknown>;
-    try {
-      credential = await createPasskey(options, controller.signal);
-    } catch (err) {
-      if (controller.signal.aborted) return; // left the screen or started again
-      setWaiting(false);
-      if (err instanceof PasskeyError && err.kind === "cancelled") {
-        setCancelled(true);
-        return;
-      }
-      // 2.10: this device or browser cannot create a passkey.
-      const back = await run(() => postActivationBack(true));
-      if (back?.kind === "result") await goToStep(back.result);
-      return;
-    }
-    if (controller.signal.aborted) return;
-    const outcome = await run(() => postActivationPasskey(credential));
-    setWaiting(false);
-    if (controller.signal.aborted) return;
-    if (outcome?.kind === "result") await goToStep(outcome.result);
-  }
-
-  // Start the browser prompt once per visit to this screen. The cleanup
-  // aborts it (also under StrictMode's test unmount, after which the effect
-  // runs again and starts a fresh prompt).
-  useEffect(() => {
-    if (!ready) return;
-    void create();
-    return () => prompt.current?.abort();
-  }, [ready]); // create() reads fresh state each time, so it is not a dependency
-
-  async function differentMethod() {
-    prompt.current?.abort();
-    const outcome = await run(() => postActivationBack(false));
-    if (outcome?.kind === "result") await goToStep(outcome.result);
-  }
-
-  if (!ready) return <SignInLayout>{null}</SignInLayout>;
-
-  return (
-    <SignInLayout>
-      <div className="flex flex-col gap-5">
-        <Heading>{CREATE_PASSKEY_SCREEN.title}</Heading>
-        <Intro>{CREATE_PASSKEY_SCREEN.body}</Intro>
-        {waiting && (
-          <p role="status" className="text-text-legal flex items-center gap-3 text-sm">
-            <ProgressRing size={28} />
-            {CREATE_PASSKEY_SCREEN.waiting}
-          </p>
-        )}
-        {cancelled && (
-          <>
-            <Alert>{CREATE_PASSKEY_SCREEN.cancelled}</Alert>
-            <Button fullWidth onClick={() => void create()}>
-              {CREATE_PASSKEY_SCREEN.tryAgain}
-            </Button>
-          </>
-        )}
-        <p className="text-sm leading-6">
-          <TextButton onClick={() => void differentMethod()}>
-            {CREATE_PASSKEY_SCREEN.differentMethod}
-          </TextButton>
-        </p>
-      </div>
-    </SignInLayout>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// 2.8 Create your password, 2.9 second step, 2.11 ready
+// Step 1 of 3: 2.8 Create your password
 // ---------------------------------------------------------------------------
 
 export const PasswordRoute = createRoute({
@@ -398,9 +192,11 @@ function CreatePasswordScreen() {
     <SignInLayout glow={false}>
       <div className="flex flex-col gap-6">
         <div className="flex flex-col gap-2">
+          <StepLabel>{ACTIVATION_STEPS.label(1)}</StepLabel>
           <Heading>{CREATE_PASSWORD_SCREEN.title}</Heading>
           <Intro>{CREATE_PASSWORD_SCREEN.body(customerName)}</Intro>
         </div>
+        {/* Accepted: on to the passkey (with its creation options). */}
         <NewPasswordForm
           labels={CREATE_PASSWORD_SCREEN}
           submit={postActivationPassword}
@@ -412,22 +208,198 @@ function CreatePasswordScreen() {
   );
 }
 
+// ---------------------------------------------------------------------------
+// Step 2 of 3: 2.7 Set up a passkey, and 2.10 when this device can't create one
+// ---------------------------------------------------------------------------
+
+export const PasskeyRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/activate/passkey",
+  component: CreatePasskeyScreen,
+});
+
+// waiting: the browser prompt is open. cancelled: the user (or the browser, when the device
+// has no passkey option: browsers report both the same way) dismissed it. failed: the device or
+// the identity provider refused the new passkey. unsupported: no passkey support here at all.
+type PasskeyPhase = "idle" | "waiting" | "cancelled" | "failed" | "unsupported";
+
+function CreatePasskeyScreen() {
+  const { ready, error: stepError } = useRequireStep("create_passkey");
+  const { run, pending, goToStep } = useStepAction();
+  const queryClient = useQueryClient();
+  const [phase, setPhase] = useState<PasskeyPhase>("idle");
+  const [rateLimited, setRateLimited] = useState(false);
+  // The pending browser prompt; aborted when the user leaves, skips or starts
+  // again, so an abandoned prompt can never finish later and move them anywhere.
+  const prompt = useRef<AbortController | null>(null);
+
+  async function create() {
+    // Try again stays focusable while busy (aria-disabled), so a repeat click
+    // lands here: it must not abort the request already under way.
+    if (pending) return;
+    prompt.current?.abort();
+    const controller = new AbortController();
+    prompt.current = controller;
+    setRateLimited(false);
+    // Read the creation options once, then drop them from the cache: the
+    // challenge is single use and the options include the user's email.
+    const state = queryClient.getQueryData<SigninStepResponse>(SIGNIN_STATE_KEY);
+    let options = state?.passkeyOptions ?? null;
+    if (state) queryClient.setQueryData(SIGNIN_STATE_KEY, { ...state, passkeyOptions: null });
+    if (!options) {
+      // Refresh or Try again: ask for fresh creation options.
+      const fresh = await run(postActivationPasskeyOptions);
+      if (controller.signal.aborted) return;
+      if (fresh?.kind === "rate_limited") {
+        // Show Try again and the skip, so they can retry once the limit passes.
+        setPhase("failed");
+        return setRateLimited(true);
+      }
+      if (!fresh) return;
+      // The request failed and recovery kept this step (otherwise it moved on):
+      // show Try again and the skip rather than an empty screen.
+      if (fresh.kind === "recovered") return setPhase("failed");
+      if (fresh.result.step !== "create_passkey") return void goToStep(fresh.result);
+      options = fresh.result.passkeyOptions ?? null;
+    }
+    // No options to create a passkey with: offer a retry or going on without one.
+    if (!options) return setPhase("failed");
+    setPhase("waiting");
+    let credential: Record<string, unknown>;
+    try {
+      credential = await createPasskey(options, controller.signal);
+    } catch (err) {
+      if (controller.signal.aborted) return; // left the screen, skipped or started again
+      const kind = err instanceof PasskeyError ? err.kind : "failed";
+      setPhase(kind);
+      return;
+    }
+    if (controller.signal.aborted) return;
+    const outcome = await run(() => postActivationPasskey(credential));
+    if (controller.signal.aborted) return;
+    if (outcome?.kind === "rate_limited") {
+      setPhase("failed");
+      return setRateLimited(true);
+    }
+    if (outcome?.kind !== "result") return setPhase("failed");
+    if (outcome.result.step === "create_passkey") return setPhase("failed");
+    await goToStep(outcome.result);
+  }
+
+  // Start the browser prompt once per visit to this screen, unless this
+  // browser has no passkeys or the last attempt already failed (a refresh
+  // after 2.10). The cleanup aborts it (also under StrictMode's test unmount,
+  // after which the effect runs again and starts a fresh prompt).
+  useEffect(() => {
+    if (!ready) return;
+    if (!passkeysSupported()) {
+      setPhase("unsupported");
+      return;
+    }
+    if (stepError === "passkey_failed") {
+      setPhase("failed");
+      return;
+    }
+    void create();
+    return () => prompt.current?.abort();
+  }, [ready]); // create() reads fresh state each time, so it is not a dependency
+
+  function cancelPrompt() {
+    prompt.current?.abort();
+    setPhase("cancelled");
+  }
+
+  async function skip() {
+    prompt.current?.abort();
+    setRateLimited(false);
+    const outcome = await run(postActivationSkipPasskey);
+    if (outcome?.kind === "rate_limited") return setRateLimited(true);
+    if (outcome?.kind === "result") await goToStep(outcome.result);
+  }
+
+  if (!ready) return <SignInLayout>{null}</SignInLayout>;
+
+  const message = rateLimited
+    ? RATE_LIMITED
+    : phase === "cancelled"
+      ? CREATE_PASSKEY_SCREEN.cancelled
+      : phase === "failed"
+        ? CREATE_PASSKEY_SCREEN.failed
+        : phase === "unsupported"
+          ? CREATE_PASSKEY_SCREEN.unsupported
+          : null;
+  const canRetry = phase === "cancelled" || phase === "failed";
+
+  return (
+    <SignInLayout>
+      <div className="flex flex-col gap-5">
+        <div className="flex flex-col gap-2">
+          <StepLabel>{ACTIVATION_STEPS.label(2)}</StepLabel>
+          <Heading>{CREATE_PASSKEY_SCREEN.title}</Heading>
+          <Intro>{CREATE_PASSKEY_SCREEN.body}</Intro>
+        </div>
+        {phase === "waiting" && (
+          <div className="flex flex-col gap-2">
+            <p role="status" className="text-text-legal flex items-center gap-3 text-sm">
+              <ProgressRing size={28} />
+              {CREATE_PASSKEY_SCREEN.waiting}
+            </p>
+            {/* A prompt that never comes back (or a device with nothing to offer) must not
+                leave the customer stuck: cancel it, then retry or continue without. */}
+            <p className="text-sm leading-6">
+              <TextButton onClick={cancelPrompt}>{CREATE_PASSKEY_SCREEN.cancel}</TextButton>
+            </p>
+          </div>
+        )}
+        {message && <Alert>{message}</Alert>}
+        {canRetry && (
+          <Button fullWidth onClick={() => void create()} aria-disabled={pending}>
+            {CREATE_PASSKEY_SCREEN.tryAgain}
+          </Button>
+        )}
+        {phase === "unsupported" && (
+          <Button fullWidth onClick={() => void skip()} aria-disabled={pending}>
+            {CREATE_PASSKEY_SCREEN.skip}
+          </Button>
+        )}
+        {canRetry && (
+          <div className="flex flex-col gap-1">
+            {phase === "cancelled" && (
+              <p className="text-slate text-sm leading-6">
+                {CREATE_PASSKEY_SCREEN.cancelledSkipHint}
+              </p>
+            )}
+            <p className="text-sm leading-6">
+              <TextButton onClick={() => void skip()} disabled={pending}>
+                {CREATE_PASSKEY_SCREEN.skip}
+              </TextButton>
+            </p>
+          </div>
+        )}
+      </div>
+    </SignInLayout>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Step 3 of 3: 2.9 the one emailed code, then 2.11 ready
+// ---------------------------------------------------------------------------
+
 export const SecondStepRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/activate/second-step",
   component: EmailCodeScreen,
 });
 
-// 2.9: the one emailed code, after the passkey or password is created. It
-// proves the invited inbox; for a password it also sets up the email second
-// step used at every sign-in, so the wording differs by path.
+// 2.9: the one emailed code, after the password and passkey. It proves the
+// invited inbox and sets up the code emailed at every login.
 function EmailCodeScreen() {
-  const { hasPasskey } = useRequireStep("enroll_mfa");
   return (
     <CodeStep
       step="enroll_mfa"
-      title={hasPasskey ? ENROLL_MFA_SCREEN.passkeyTitle : ENROLL_MFA_SCREEN.title}
-      intro={hasPasskey ? ENROLL_MFA_SCREEN.passkeySentTo : ENROLL_MFA_SCREEN.sentTo}
+      stepLabel={ACTIVATION_STEPS.label(3)}
+      title={ENROLL_MFA_SCREEN.title}
+      intro={ENROLL_MFA_SCREEN.sentTo}
       submitLabel={ENROLL_MFA_SCREEN.submit}
       submit={postActivationMfa}
       resend={postActivationMfaResend}
@@ -481,7 +453,7 @@ function ExpiredInvitationScreen() {
   const { run, pending, goToStep } = useStepAction();
   const [email, setEmail] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const [sent, setSent] = useState<{ devLink?: string | null } | null>(null);
+  const [sent, setSent] = useState(false);
 
   async function onSubmit() {
     setError(null);
@@ -493,7 +465,7 @@ function ExpiredInvitationScreen() {
     if (outcome?.kind !== "result") return;
     // Only an "invitation sent" answer is a send. A failed answer (the reference
     // screen) must not read as sent.
-    if (outcome.result.step === "invitation_sent") setSent({ devLink: outcome.result.devLink });
+    if (outcome.result.step === "invitation_sent") setSent(true);
     else await goToStep(outcome.result);
   }
 
@@ -512,7 +484,6 @@ function ExpiredInvitationScreen() {
         {sent ? (
           <>
             <StatusMessage>{INVITATION_SENT}</StatusMessage>
-            <DevLinkNote href={sent.devLink} />
           </>
         ) : (
           <>
@@ -587,7 +558,7 @@ export const LockedRoute = createRoute({
 function VerificationLockedScreen() {
   const { ready } = useRequireStep("verification_locked");
   const { run, pending, goToStep } = useStepAction();
-  const [sent, setSent] = useState<{ devLink?: string | null } | null>(null);
+  const [sent, setSent] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   async function requestNew() {
@@ -596,7 +567,7 @@ function VerificationLockedScreen() {
     if (outcome?.kind === "rate_limited") return setError(RATE_LIMITED);
     if (outcome?.kind !== "result") return;
     if (outcome.result.step === "invitation_sent")
-      return setSent({ devLink: outcome.result.devLink });
+      return setSent(true);
     await goToStep(outcome.result);
   }
 
@@ -610,7 +581,6 @@ function VerificationLockedScreen() {
         {sent ? (
           <>
             <StatusMessage>{INVITATION_SENT}</StatusMessage>
-            <DevLinkNote href={sent.devLink} />
           </>
         ) : (
           <Button fullWidth onClick={() => void requestNew()} aria-disabled={pending}>
@@ -634,9 +604,8 @@ function VerificationLockedScreen() {
 export const activationRoutes = [
   ActivateRoute,
   ActivationLoginRoute,
-  MethodRoute,
-  PasskeyRoute,
   PasswordRoute,
+  PasskeyRoute,
   SecondStepRoute,
   ReadyRoute,
   ExpiredRoute,

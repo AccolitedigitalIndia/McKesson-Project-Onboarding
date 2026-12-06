@@ -1,10 +1,14 @@
-"""Customer sign-in API behind the custom screens: email -> password -> email code.
+"""Customer sign-in API behind the custom screens: email -> password or passkey -> email code.
+
+The password or the passkey is the first factor, the emailed code the second;
+a passkey does not replace the code. Accounts with a passkey choose between the
+two (3.3); accounts without one go straight to the password (3.1).
 
 The order is enforced here, server-side, on top of the identity provider's own
-authentication policy: a code is only accepted after the password has been
-verified in the same attempt, and the password only after the email. A request
-for a later step without the earlier ones simply returns the step the attempt
-is actually on.
+authentication policy: a code is only accepted after the password or passkey
+has been verified in the same attempt, and those only after the email. A
+request for a later step without the earlier ones simply returns the step the
+attempt is actually on.
 
 Every POST requires a same-origin request (CSRF), is rate-limited per client,
 and is recorded as an audit event. Passwords, codes and tokens are never
@@ -13,18 +17,18 @@ logged or returned.
 
 from __future__ import annotations
 
+import functools
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Literal
 from urllib.parse import urlencode
 
 import httpx
-from app.auth import is_development_env
 from app.limiter import limiter
 from app.logging import get_logger
 from app.signin.audit import audit, email_fingerprint, mask_email, new_reference
 from app.signin.config import EnumerationMode, SigninConfig
 from app.signin.gateway import (
-    DevLink,
     GatewayError,
     IdentifyStatus,
     IdentityGateway,
@@ -144,15 +148,21 @@ def _current_step(txn: SigninTransaction | None) -> SigninStepResponse:
     extra: dict[str, object] = {}
     if txn.step in (Step.PASSWORD, Step.PASSKEY):
         extra["has_passkey"] = txn.has_passkey
+    if txn.step is Step.PASSWORD and txn.lost_passkey:
+        extra["lost_passkey"] = True
+    if txn.step is Step.REPLACE_PASSKEY and txn.passkey_failed:
+        # 3.12: the new passkey could not be created; retry or "Not now".
+        extra["error"] = SigninError.PASSKEY_FAILED
     if txn.step in (Step.OKTA_IDX, Step.OKTA_IDX_ACTIVATION):
         # The browser is signing in with Okta directly: nothing server-side to resume.
         return _step(SigninStep.EMAIL)
-    if txn.step is Step.ENROLL_MFA and txn.method == "passkey":
-        # 2.9 after a new passkey: the screen says "finish setting up", not "second step".
+    if txn.step is Step.ENROLL_MFA and txn.has_passkey:
+        # 2.9 with a new passkey held: the screen says so.
         extra["has_passkey"] = True
     if txn.customer_name:
         extra["customer_name"] = txn.customer_name
-    if txn.step is Step.CHOOSE_METHOD and txn.passkey_failed:
+    if txn.step is Step.CREATE_PASSKEY and txn.passkey_failed:
+        # 2.10: the passkey step offers a retry or continuing without one.
         extra["error"] = SigninError.PASSKEY_FAILED
     if txn.step is Step.ACTIVATION_SIGNIN:
         # The invitation's Log In screen fills in the email it was sent to.
@@ -164,13 +174,6 @@ def staff_redirect_target(config: SigninConfig, email: str) -> str:
     """The staff app sign-in URL with the email as login_hint."""
     sep = "&" if "?" in config.staff_signin_url else "?"
     return f"{config.staff_signin_url}{sep}{urlencode({'login_hint': email})}"
-
-
-def dev_link_value(link: DevLink | None, signin: SigninState) -> str | None:
-    """LOCAL DEV ONLY: links are returned only from the mock gateway, in dev."""
-    if link is None or signin.gateway.name != "mock" or not is_development_env():
-        return None
-    return link.url
 
 
 class SigninRefusedError(HTTPException):
@@ -244,6 +247,68 @@ def failed(
     return _step(SigninStep.FAILED, reference=reference)
 
 
+def moved_on(
+    signin: SigninState, txn_id: str | None, txn: SigninTransaction, expected: Step
+) -> bool:
+    """A concurrent request moved this attempt on (or ended it) while ours was
+    waiting for the provider. Its late answer must then change nothing."""
+    return signin.transactions.get(txn_id) is not txn or txn.step is not expected
+
+
+def failed_unless_moved_on(
+    response: Response,
+    settings: Settings,
+    signin: SigninState,
+    txn_id: str | None,
+    txn: SigninTransaction,
+    expected: Step,
+    error: Exception,
+    stage: str,
+) -> SigninStepResponse:
+    """A provider failure ends the attempt (3.14), unless a concurrent request
+    has already moved it on: a stale request must not delete that progress."""
+    if moved_on(signin, txn_id, txn, expected):
+        logger.warning(
+            "stale_signin_request_failed",
+            stage=stage,
+            gateway=signin.gateway.name,
+            error_type=type(error).__name__,
+        )
+        return _current_step(signin.transactions.get(txn_id))
+    return failed(response, settings, signin, txn_id, error, stage)
+
+
+def one_at_a_time(
+    handler: Callable[..., Awaitable[SigninStepResponse]],
+) -> Callable[..., Awaitable[SigninStepResponse]]:
+    """Run at most one request of the same kind per attempt at a time.
+
+    A duplicate (double click, second tab) arriving while the first waits on the provider is
+    answered with the current step and never reaches the provider: replaying the state handle
+    the first request consumed would fail and end a good attempt (3.14)."""
+
+    @functools.wraps(handler)
+    async def wrapper(*args: object, **kwargs: object) -> SigninStepResponse:
+        request = kwargs["request"]
+        settings = kwargs["settings"]
+        signin = kwargs["signin"]
+        assert isinstance(request, Request) and isinstance(signin, SigninState)
+        txn = signin.transactions.get(request.cookies.get(_txn_cookie(settings)))  # type: ignore[arg-type]
+        if txn is None:
+            return await handler(*args, **kwargs)
+        name = handler.__name__
+        if name in txn.in_flight:
+            logger.warning("signin_duplicate_request_refused", handler=name)
+            return _current_step(txn)
+        txn.in_flight.add(name)
+        try:
+            return await handler(*args, **kwargs)
+        finally:
+            txn.in_flight.discard(name)
+
+    return wrapper
+
+
 @router.get("/state", response_model=SigninStepResponse, response_model_exclude_none=True)
 async def state(
     request: Request,
@@ -306,17 +371,16 @@ async def identify(
         _set_txn_cookie(response, settings, txn_id, signin.config.transaction_ttl_seconds)
         return _step(SigninStep.NOT_ACTIVATED, txn)
 
-    # Known account, or generic mode (unknown/locked look identical to known
-    # until the password step).
     # Known account, or generic mode (unknown, locked and not-yet-activated
-    # accounts look identical to known ones until the password step).
+    # accounts look identical to known ones until the first factor).
     generic = not explicit
     txn = SigninTransaction(
         email=email,
-        # Explicit mode: accounts with a passkey start on 3.3, others on 3.1.
-        # Generic mode: everyone starts on 3.1 and is offered a passkey, so
-        # the step never reveals whether (or how) an account exists.
-        step=Step.PASSKEY if result.has_passkey and not generic else Step.PASSWORD,
+        # Explicit mode: accounts with a passkey choose password or passkey
+        # (3.3), others go straight to the password (3.1).
+        # Generic mode: everyone gets the choice, so the step never reveals
+        # whether (or how) an account exists.
+        step=Step.PASSKEY if result.has_passkey or generic else Step.PASSWORD,
         created_at=now(),
         gateway_state=result.state,
         unknown_account=result.status in (IdentifyStatus.UNKNOWN, IdentifyStatus.NOT_ACTIVATED),
@@ -334,6 +398,7 @@ async def identify(
     dependencies=csrf,
 )
 @limiter.limit("10/minute")  # type: ignore[untyped-decorator]
+@one_at_a_time
 async def password(
     request: Request,
     response: Response,
@@ -354,7 +419,12 @@ async def password(
         # both paths do comparable work; the gateway rejects them.
         result = await signin.gateway.verify_password(txn.gateway_state, body.password)
     except _PROVIDER_ERRORS as e:
-        return failed(response, settings, signin, txn_id, e, "password")
+        return failed_unless_moved_on(
+            response, settings, signin, txn_id, txn, Step.PASSWORD, e, "password"
+        )
+    if moved_on(signin, txn_id, txn, Step.PASSWORD):
+        # A concurrent request switched method or reached the code meanwhile.
+        return _current_step(signin.transactions.get(txn_id))
     if txn.unknown_account and result.status is PasswordStatus.OK:
         # Defence in depth: an unknown account can never pass.
         result = PasswordResult(PasswordStatus.INVALID, result.state)
@@ -382,13 +452,20 @@ async def password(
             txn,
             error=SigninError.INVALID_PASSWORD,
             has_passkey=txn.has_passkey,
+            lost_passkey=txn.lost_passkey or None,
         )
 
     txn.gateway_state = result.state
+    return _to_code(txn, signin, "password")
+
+
+def _to_code(txn: SigninTransaction, signin: SigninState, method: str) -> SigninStepResponse:
+    """The first factor passed and the gateway emailed the code: the second factor (3.4)."""
     txn.step = Step.CODE
+    txn.method = method
     txn.code_attempts = 0
     txn.code_sent_at = now()
-    audit("signin_code_sent", email_fp=fingerprint)
+    audit("signin_code_sent", email_fp=email_fingerprint(txn.email), first_factor=method)
     return _step(SigninStep.CODE, txn, max_attempts=signin.config.max_code_attempts)
 
 
@@ -399,6 +476,7 @@ async def password(
     dependencies=csrf,
 )
 @limiter.limit("10/minute")  # type: ignore[untyped-decorator]
+@one_at_a_time
 async def code(
     request: Request,
     response: Response,
@@ -410,7 +488,7 @@ async def code(
     txn_id = request.cookies.get(_txn_cookie(settings))
     txn = signin.transactions.get(txn_id)
     if txn is None or txn.step is not Step.CODE:
-        # Enforces the order: no code without a verified password first.
+        # Enforces the order: no code without a verified password or passkey first.
         if txn is not None:
             audit("signin_order_violation", email_fp=email_fingerprint(txn.email))
         return _current_step(txn)
@@ -426,13 +504,18 @@ async def code(
     try:
         result = await signin.gateway.verify_code(txn.gateway_state, body.code)
     except _PROVIDER_ERRORS as e:
-        return failed(response, settings, signin, txn_id, e, "code")
+        return failed_unless_moved_on(response, settings, signin, txn_id, txn, Step.CODE, e, "code")
 
     if result.status is OtpStatus.OK and result.identity is not None:
-        if signin.transactions.get(txn_id) is not txn:
+        if moved_on(signin, txn_id, txn, Step.CODE):
             # A concurrent request already finished (or ended) this attempt:
             # one attempt mints at most one session.
-            return _current_step(None)
+            return _current_step(signin.transactions.get(txn_id))
+        if txn.lost_passkey and txn.method == "password":
+            if txn.step is not Step.CODE:
+                # A concurrent code already moved this attempt on to 3.12.
+                return _current_step(txn)
+            return _to_replace_passkey(txn, signin, result.identity, result.state)
         await finish_signin(
             request,
             response,
@@ -441,7 +524,7 @@ async def code(
             signin,
             txn_id,
             result.identity,
-            "password+email_code",
+            f"{txn.method or 'password'}+email_code",
         )
         return _step(SigninStep.DONE, redirect_to=settings.post_login_path)
 
@@ -547,14 +630,196 @@ async def switch_method(
     settings: SettingsDep,
     signin: SigninState = Depends(get_signin_state),
 ) -> SigninStepResponse:
-    """3.1 "Use a passkey instead" / 3.3 "Use my password instead"."""
+    """3.1 "Use a passkey instead" / 3.3 "Use my password"."""
     txn = signin.transactions.get(request.cookies.get(_txn_cookie(settings)))
     if txn is None or txn.step not in (Step.PASSWORD, Step.PASSKEY):
         return _current_step(txn)
     if body.method == "passkey" and not txn.has_passkey:
         return _current_step(txn)  # no passkey on this account: stay on the password
     txn.step = Step.PASSKEY if body.method == "passkey" else Step.PASSWORD
+    if body.method == "passkey":
+        txn.lost_passkey = False  # back to the passkey after all: nothing to replace
     return _current_step(txn)
+
+
+@router.post(
+    "/passkey/lost",
+    response_model=SigninStepResponse,
+    response_model_exclude_none=True,
+    dependencies=csrf,
+)
+@limiter.limit("20/minute")  # type: ignore[untyped-decorator]
+async def passkey_lost(
+    request: Request,
+    response: Response,
+    settings: SettingsDep,
+    signin: SigninState = Depends(get_signin_state),
+) -> SigninStepResponse:
+    """3.11 "Can't use your passkey?": log in with the password instead. After the
+    code, a new passkey that replaces the lost one is offered (3.12)."""
+    txn = signin.transactions.get(request.cookies.get(_txn_cookie(settings)))
+    if txn is None or txn.step not in (Step.PASSWORD, Step.PASSKEY) or not txn.has_passkey:
+        return _current_step(txn)
+    txn.step = Step.PASSWORD
+    txn.lost_passkey = True
+    audit("signin_passkey_lost", email_fp=email_fingerprint(txn.email))
+    return _current_step(txn)
+
+
+def _to_replace_passkey(
+    txn: SigninTransaction,
+    signin: SigninState,
+    identity: SignedInIdentity,
+    state: dict[str, object],
+) -> SigninStepResponse:
+    """Both factors passed after a lost passkey: hold the identity and offer a new
+    passkey (3.12). The session starts once it is set up or skipped."""
+    txn.step = Step.REPLACE_PASSKEY
+    txn.held_identity = identity
+    txn.gateway_state = dict(state)
+    txn.passkey_failed = False
+    # A fresh window for this last step, so a slow code does not leave it seconds to live.
+    txn.created_at = now()
+    audit("signin_passkey_replacement_offered", email_fp=email_fingerprint(txn.email))
+    return _step(SigninStep.REPLACE_PASSKEY, txn)
+
+
+def _replacement_failed(
+    txn: SigninTransaction, signin: SigninState, stage: str, error: Exception | None = None
+) -> SigninStepResponse:
+    """3.12: the new passkey could not be set up. The customer is already verified,
+    so offer a retry or "Not now" rather than ending the attempt."""
+    txn.passkey_failed = True
+    if error is not None:
+        logger.error(
+            "signin_passkey_replacement_failed",
+            stage=stage,
+            gateway=signin.gateway.name,
+            error_type=type(error).__name__,
+        )
+    audit("signin_passkey_replaced", email_fp=email_fingerprint(txn.email), result="failed")
+    return _step(SigninStep.REPLACE_PASSKEY, txn, error=SigninError.PASSKEY_FAILED)
+
+
+@router.post(
+    "/passkey/replace/options",
+    response_model=SigninStepResponse,
+    response_model_exclude_none=True,
+    dependencies=csrf,
+)
+@limiter.limit("10/minute")  # type: ignore[untyped-decorator]
+async def passkey_replace_options(
+    request: Request,
+    response: Response,
+    settings: SettingsDep,
+    signin: SigninState = Depends(get_signin_state),
+) -> SigninStepResponse:
+    """3.12 "Set up a passkey": WebAuthn creation options for the new passkey."""
+    txn_id = request.cookies.get(_txn_cookie(settings))
+    txn = signin.transactions.get(txn_id)
+    if txn is None or txn.step is not Step.REPLACE_PASSKEY:
+        return _current_step(txn)
+    try:
+        result = await signin.gateway.passkey_replacement_options(txn.gateway_state)
+    except _PROVIDER_ERRORS as e:
+        if moved_on(signin, txn_id, txn, Step.REPLACE_PASSKEY):
+            return _current_step(signin.transactions.get(txn_id))
+        return _replacement_failed(txn, signin, "passkey_replace_options", e)
+    if moved_on(signin, txn_id, txn, Step.REPLACE_PASSKEY):
+        return _current_step(signin.transactions.get(txn_id))
+    txn.gateway_state = result.state
+    return _step(SigninStep.REPLACE_PASSKEY, txn, passkey_options=result.options)
+
+
+@router.post(
+    "/passkey/replace",
+    response_model=SigninStepResponse,
+    response_model_exclude_none=True,
+    dependencies=csrf,
+)
+@limiter.limit("10/minute")  # type: ignore[untyped-decorator]
+@one_at_a_time
+async def passkey_replace(
+    request: Request,
+    response: Response,
+    body: SigninPasskeyRequest,
+    settings: SettingsDep,
+    store: StoreDep,
+    signin: SigninState = Depends(get_signin_state),
+) -> SigninStepResponse:
+    """3.12: save the new passkey (the old ones are removed), then sign in."""
+    txn_id = request.cookies.get(_txn_cookie(settings))
+    txn = signin.transactions.get(txn_id)
+    if txn is None or txn.step is not Step.REPLACE_PASSKEY or txn.held_identity is None:
+        return _current_step(txn)
+    if "passkey_replace_skip" in txn.in_flight:
+        # "Not now" is signing this attempt in: the old passkeys must stay (3.12).
+        logger.warning("signin_duplicate_request_refused", handler="passkey_replace")
+        return _current_step(txn)
+    identity = txn.held_identity
+    try:
+        result = await signin.gateway.replace_passkey(txn.gateway_state, body.credential)
+    except _PROVIDER_ERRORS as e:
+        if moved_on(signin, txn_id, txn, Step.REPLACE_PASSKEY):
+            return _current_step(signin.transactions.get(txn_id))
+        return _replacement_failed(txn, signin, "passkey_replace", e)
+    if moved_on(signin, txn_id, txn, Step.REPLACE_PASSKEY):
+        # "Not now" (or a concurrent replace) already signed this attempt in.
+        return _current_step(signin.transactions.get(txn_id))
+    txn.gateway_state = result.state  # the challenge is spent either way
+    if result.status is not OtpStatus.OK:
+        return _replacement_failed(txn, signin, "passkey_replace")
+    audit("signin_passkey_replaced", email_fp=email_fingerprint(txn.email), result="ok")
+    return await _finish_replacement(
+        request, response, settings, store, signin, txn_id, txn, identity
+    )
+
+
+@router.post(
+    "/passkey/replace/skip",
+    response_model=SigninStepResponse,
+    response_model_exclude_none=True,
+    dependencies=csrf,
+)
+@limiter.limit("10/minute")  # type: ignore[untyped-decorator]
+@one_at_a_time
+async def passkey_replace_skip(
+    request: Request,
+    response: Response,
+    settings: SettingsDep,
+    store: StoreDep,
+    signin: SigninState = Depends(get_signin_state),
+) -> SigninStepResponse:
+    """3.12 "Not now": sign in without a new passkey. The old one stays on the account."""
+    txn_id = request.cookies.get(_txn_cookie(settings))
+    txn = signin.transactions.get(txn_id)
+    if txn is None or txn.step is not Step.REPLACE_PASSKEY or txn.held_identity is None:
+        return _current_step(txn)
+    if "passkey_replace" in txn.in_flight:
+        # A replacement is waiting on the provider: do not sign in over it.
+        logger.warning("signin_duplicate_request_refused", handler="passkey_replace_skip")
+        return _current_step(txn)
+    audit("signin_passkey_replacement_skipped", email_fp=email_fingerprint(txn.email))
+    return await _finish_replacement(
+        request, response, settings, store, signin, txn_id, txn, txn.held_identity
+    )
+
+
+async def _finish_replacement(
+    request: Request,
+    response: Response,
+    settings: Settings,
+    store: SessionStore,
+    signin: SigninState,
+    txn_id: str | None,
+    txn: SigninTransaction,
+    identity: SignedInIdentity,
+) -> SigninStepResponse:
+    txn.held_identity = None
+    await finish_signin(
+        request, response, settings, store, signin, txn_id, identity, "password+email_code"
+    )
+    return _step(SigninStep.DONE, redirect_to=settings.post_login_path)
 
 
 @router.post(
@@ -578,9 +843,20 @@ async def passkey_options(
     try:
         result = await signin.gateway.passkey_signin_options(txn.gateway_state)
     except _PROVIDER_ERRORS as e:
-        return failed(response, settings, signin, txn_id, e, "passkey_options")
+        return failed_unless_moved_on(
+            response, settings, signin, txn_id, txn, Step.PASSKEY, e, "passkey_options"
+        )
+    if moved_on(signin, txn_id, txn, Step.PASSKEY):
+        # Late options must not overwrite the state a passkey or password
+        # already moved on to the code with.
+        return _current_step(signin.transactions.get(txn_id))
     txn.gateway_state = result.state
-    return _step(SigninStep.PASSKEY, txn, passkey_options=result.options, has_passkey=True)
+    options = result.options
+    if signin.config.enumeration_mode is EnumerationMode.GENERIC:
+        # The credential ids of a real account would prove it exists and has a passkey. Every
+        # caller gets the same shape: the browser then offers the passkeys it holds itself.
+        options = {**options, "allowCredentials": []}
+    return _step(SigninStep.PASSKEY, txn, passkey_options=options, has_passkey=True)
 
 
 @router.post(
@@ -590,15 +866,16 @@ async def passkey_options(
     dependencies=csrf,
 )
 @limiter.limit("10/minute")  # type: ignore[untyped-decorator]
+@one_at_a_time
 async def passkey_signin(
     request: Request,
     response: Response,
     body: SigninPasskeyRequest,
     settings: SettingsDep,
-    store: StoreDep,
     signin: SigninState = Depends(get_signin_state),
 ) -> SigninStepResponse:
-    """3.3: check the passkey assertion. A passkey replaces password + code."""
+    """3.3: check the passkey assertion (the first factor). OK: the code is
+    emailed and the attempt moves on to it (3.4), as after a password."""
     txn_id = request.cookies.get(_txn_cookie(settings))
     txn = signin.transactions.get(txn_id)
     if txn is None or txn.step is not Step.PASSKEY:
@@ -611,15 +888,16 @@ async def passkey_signin(
     try:
         result = await signin.gateway.verify_passkey_signin(txn.gateway_state, body.credential)
     except _PROVIDER_ERRORS as e:
-        return failed(response, settings, signin, txn_id, e, "passkey")
-    txn.gateway_state = result.state  # the challenge is spent either way
-    if result.status is OtpStatus.OK and result.identity is not None:
-        if signin.transactions.get(txn_id) is not txn:
-            return _current_step(None)
-        await finish_signin(
-            request, response, settings, store, signin, txn_id, result.identity, "passkey"
+        return failed_unless_moved_on(
+            response, settings, signin, txn_id, txn, Step.PASSKEY, e, "passkey"
         )
-        return _step(SigninStep.DONE, redirect_to=settings.post_login_path)
+    if moved_on(signin, txn_id, txn, Step.PASSKEY):
+        # A concurrent request already moved (or ended) this attempt.
+        return _current_step(signin.transactions.get(txn_id))
+    txn.gateway_state = result.state  # the challenge is spent either way
+    if result.status is OtpStatus.OK and not txn.unknown_account:
+        audit("signin_passkey", email_fp=fingerprint, result="ok")
+        return _to_code(txn, signin, "passkey")
     audit("signin_passkey", email_fp=fingerprint, result="failed", attempt=txn.code_attempts)
     if txn.code_attempts >= max_attempts:
         return _end_attempt(response, settings, signin, txn_id, fingerprint)
@@ -644,16 +922,15 @@ async def resend_invitation(
     txn = signin.transactions.get(txn_id)
     if txn is None or txn.step is not Step.NOT_ACTIVATED:
         return _current_step(txn)
-    link = None
     if signin.may_email(txn.email):
         try:
-            link = await signin.gateway.resend_invitation(txn.gateway_state)
+            await signin.gateway.resend_invitation(txn.gateway_state)
         except _PROVIDER_ERRORS as e:
             return failed(response, settings, signin, txn_id, e, "resend_invitation")
     audit("signin_invitation_resent", email_fp=email_fingerprint(txn.email))
     signin.transactions.delete(txn_id)
     _clear_txn_cookie(response, settings)
-    return _step(SigninStep.INVITATION_SENT, dev_link=dev_link_value(link, signin))
+    return _step(SigninStep.INVITATION_SENT)
 
 
 def build_signin_router() -> APIRouter:

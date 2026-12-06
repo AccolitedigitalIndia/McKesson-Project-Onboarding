@@ -11,9 +11,8 @@ Two pieces of plumbing here:
   run on a key-less machine from blowing up at first request and
   leaving partial artifacts.
 
-The parent conftest's autouse `_mock_auth_env` is harmless here; the
-LLM client reads `ANTHROPIC_API_KEY` directly and ignores the
-mock-auth env vars.
+The parent conftest's autouse auth fixtures are harmless here; the
+LLM client reads `ANTHROPIC_API_KEY` directly.
 """
 
 from __future__ import annotations

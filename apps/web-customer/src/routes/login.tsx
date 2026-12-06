@@ -1,7 +1,7 @@
-import { SigninIdentifyRequestSchema, WEB_ENV } from "@lasso/api-types";
+import { SigninIdentifyRequestSchema } from "@onboard/api-types";
 import { useForm } from "@tanstack/react-form";
 import { createRoute, redirect, useNavigate } from "@tanstack/react-router";
-import { useState, type ReactNode } from "react";
+import { useState } from "react";
 import { EMAIL_SCREEN, NOT_FOUND_SCREEN, RATE_LIMITED } from "../content/signinCopy";
 import { useGoToStep, useIdentify } from "../hooks/signin/useSignin";
 import { authProvider } from "../lib/auth";
@@ -16,16 +16,12 @@ export const Route = createRoute({
   path: "/login",
   beforeLoad() {
     // Already signed in: nothing to do here.
-    if (WEB_ENV.authProvider === "bff" && authProvider.isAuthenticated()) {
+    if (authProvider.isAuthenticated()) {
       throw redirect({ to: "/" });
     }
   },
-  component: LoginPage,
+  component: EmailScreen,
 });
-
-function LoginPage() {
-  return WEB_ENV.authProvider === "bff" ? <EmailScreen /> : <MockLogin />;
-}
 
 // 0.1 Unified Sign In, and 0.2 Account Not Recognized (same screen, error state).
 function EmailScreen() {
@@ -147,88 +143,5 @@ function EmailScreen() {
         <LegalLine />
       </div>
     </SignInLayout>
-  );
-}
-
-// Local dev / tests with VITE_AUTH_PROVIDER=mock: one email field that mints a
-// mock JWT from the backend (no password, no code). Not used with "bff".
-function MockLogin() {
-  // error is API-level state, not field validation — useState is correct here
-  const [error, setError] = useState("");
-  const navigate = useNavigate();
-
-  const emailForm = useForm({
-    defaultValues: { email: "" },
-    onSubmit: async ({ value }) => {
-      setError("");
-      try {
-        await authProvider.signIn(value.email);
-        await navigate({ to: "/" });
-      } catch (err) {
-        setError(err instanceof Error ? err.message : "Login failed");
-      }
-    },
-  });
-
-  return (
-    <LoginShell>
-      <div className="mx-auto mt-20 max-w-sm p-6">
-        <h1 className="text-text-primary mb-6 text-2xl font-semibold">Sign in</h1>
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            void emailForm.handleSubmit();
-          }}
-          className="flex flex-col gap-4"
-        >
-          <div>
-            <label htmlFor="email" className="text-text-secondary mb-1 block text-sm font-medium">
-              Email
-            </label>
-            <emailForm.Field name="email">
-              {(field) => (
-                <input
-                  id="email"
-                  type="email"
-                  value={field.state.value}
-                  onChange={(e) => field.handleChange(e.target.value)}
-                  onBlur={field.handleBlur}
-                  placeholder="amit.patel@patelophthal.com"
-                  required
-                  className="rounded-input border-border bg-surface text-text-primary placeholder:text-text-secondary focus:ring-primary block w-full border px-3 py-2 text-base focus:outline-none focus:ring-2"
-                />
-              )}
-            </emailForm.Field>
-          </div>
-          {error && (
-            <p className="rounded-input bg-error-bg text-error-text px-3 py-2 text-sm">{error}</p>
-          )}
-          <emailForm.Subscribe selector={(state) => state.isSubmitting}>
-            {(isSubmitting) => (
-              <button
-                type="submit"
-                disabled={isSubmitting}
-                className="rounded-button bg-cta text-cta-text hover:bg-cta-hover cursor-pointer px-6 py-3 font-bold transition-colors duration-150 disabled:opacity-50"
-              >
-                {isSubmitting ? "Signing in..." : "Sign in"}
-              </button>
-            )}
-          </emailForm.Subscribe>
-        </form>
-      </div>
-    </LoginShell>
-  );
-}
-
-function LoginShell({ children }: { children: ReactNode }) {
-  return (
-    <div className="flex min-h-screen flex-col">
-      {/* px-[135px]: mirrors TopNav.tsx — off-grid Figma value layout_JL8FR4 */}
-      <header className="bg-surface border-border flex h-20 shrink-0 items-center border-b px-[135px]">
-        <img src="/mckesson-logo.svg" alt="McKesson" height={22} className="h-[22px] w-auto" />
-      </header>
-      <main className="flex-1">{children}</main>
-    </div>
   );
 }

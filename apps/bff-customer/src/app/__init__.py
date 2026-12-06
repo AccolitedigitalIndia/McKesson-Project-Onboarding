@@ -1,6 +1,6 @@
 """API application package.
 
-Runtime sys.path bootstrap for `shared_api` — `lasso-schemas` is a
+Runtime sys.path bootstrap for `shared_api` — `onboard-schemas` is a
 sibling package, not an installed dependency (both poetry projects use
 `package-mode = false`). Pytest picks it up via the pythonpath config
 in pyproject.toml, but uvicorn at `pnpm dev` and direct `poetry run
@@ -24,10 +24,18 @@ from pathlib import Path
 # a copied-in container path like /app/src/app/__init__.py — fails the
 # search cheaply and no-ops rather than raising IndexError on parents[N].
 _here = Path(__file__).resolve()
-# `lasso-schemas`, `auth-core`, `session-core` (ADR-0006), `mckesson_db` (db-migrations) and
-# `onboard-logging` (ADR-0005) are sibling packages: each is found by walking up to the repo root
-# and put on sys.path.
-for _package in ("schemas", "auth-core", "session-core", "db-migrations", "logging"):
+# `onboard-schemas`, `auth-core`, `session-core` (ADR-0006), `authz-core` (MPL-351), `session-login`,
+# `mckesson_db` (db-migrations) and `onboard-logging` (ADR-0005) are sibling packages: each is
+# found by walking up to the repo root and put on sys.path.
+for _package in (
+    "schemas",
+    "auth-core",
+    "session-core",
+    "authz-core",
+    "session-login",
+    "db-migrations",
+    "logging",
+):
     for _parent in _here.parents[: min(6, len(_here.parents))]:
         _candidate = _parent / "packages" / "python" / _package / "src"
         if _candidate.is_dir():

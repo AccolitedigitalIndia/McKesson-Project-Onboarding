@@ -1,7 +1,7 @@
 """DEMO ONLY: print every Okta call (the whole request and the whole response) in the terminal.
 
 Switched on with `DEMO_PRINT_OKTA_RESPONSE=true` and only honoured when ENVIRONMENT is
-local/development/dev (see `app.config.Settings.demo_print_enabled`). It is a plain `print`, outside
+local (see `app.config.Settings.demo_print_enabled`). It is a plain `print`, outside
 the structured logs, so the demo can show exactly what is sent to Okta and what comes back without
 changing what the logs record.
 

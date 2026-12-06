@@ -17,7 +17,7 @@ export interface OktaAuthProvider extends AuthProvider {
   handleCallback(): Promise<void>;
 }
 
-// The client is created lazily so apps running in mock mode (no Okta config)
+// The client is created lazily so apps with no Okta config
 // never construct it — OktaAuth throws on an empty issuer.
 export function createOktaAuthProvider(config: OktaConfig): OktaAuthProvider {
   let client: OktaAuth | null = null;

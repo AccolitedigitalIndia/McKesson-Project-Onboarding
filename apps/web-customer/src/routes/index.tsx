@@ -13,7 +13,7 @@ export const Route = createRoute({
   async beforeLoad() {
     // Login returns here. Send each user to the customer their account is
     // linked to (GET /me). Staff without a link keep the experience picker;
-    // anyone else has no access. loadMe() is null only in mock-auth local dev
+    // anyone else has no access. loadMe() is null only on the local dev server
     // without a customer directory, which keeps the picker too.
     const me = await loadMe();
     if (!me) return;

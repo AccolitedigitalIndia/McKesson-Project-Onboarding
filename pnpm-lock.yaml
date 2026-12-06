@@ -42,10 +42,10 @@ importers:
 
   apps/web-customer:
     dependencies:
-      '@lasso/api-types':
+      '@onboard/api-types':
         specifier: workspace:*
         version: link:../../packages/js/api-types
-      '@lasso/auth':
+      '@onboard/auth':
         specifier: workspace:*
         version: link:../../packages/js/auth
       '@okta/okta-auth-js':
@@ -103,10 +103,10 @@ importers:
 
   apps/web-internal:
     dependencies:
-      '@lasso/api-types':
+      '@onboard/api-types':
         specifier: workspace:*
         version: link:../../packages/js/api-types
-      '@lasso/auth':
+      '@onboard/auth':
         specifier: workspace:*
         version: link:../../packages/js/auth
       '@onboard/ui':
@@ -196,7 +196,7 @@ importers:
 
   packages/js/ui:
     dependencies:
-      '@lasso/design-tokens':
+      '@onboard/design-tokens':
         specifier: workspace:*
         version: link:../design-tokens
     devDependencies:

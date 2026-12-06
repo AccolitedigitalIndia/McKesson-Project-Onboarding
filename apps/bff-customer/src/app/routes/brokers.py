@@ -16,10 +16,11 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any
 
-from app import debug_controls
-from app.auth import CurrentUser
+from app import access
+from app.auth import AuthContext, CurrentUser
 from app.data.fixtures import load_customers
 from app.logging import get_logger
+from authz_core import requires
 from fastapi import APIRouter, Path
 from shared_api.schemas import (
     AccreditationLookupResponse,
@@ -39,12 +40,8 @@ _BROKER_SOURCE_DEA = "dea_broker"
 _BROKER_SOURCE_ACCREDITATION = "urac_broker"
 _BROKER_SOURCE_CREDIT = "credit_broker"
 
-# Sentinel literals — exact-match, case-sensitive. See operation
-# descriptions for the demo cheatsheet rendered in /docs. Retained
-# alongside B1.7's /debug/controls override layer: sentinels are the
-# zero-config path for fixture-driven demos and tests; the override is
-# the facilitator's mid-demo switch (and can suppress sentinel matches
-# by setting the per-broker status to a happy value).
+# Sentinel literals — exact-match, case-sensitive. See operation descriptions for the
+# cheatsheet rendered in /docs.
 _DEA_SENTINELS: dict[str, DeaLookupStatusEnum] = {
     "XP9999999": DeaLookupStatusEnum.expired,
     "NF9999999": DeaLookupStatusEnum.not_found,
@@ -61,30 +58,6 @@ _TAX_ID_SENTINELS: dict[str, tuple[CreditLookupStatusEnum, str | None]] = {
     "99-9999990": (CreditLookupStatusEnum.poor, "C"),
     "99-9999991": (CreditLookupStatusEnum.not_found, None),
     "99-9999992": (CreditLookupStatusEnum.watch, "B"),
-}
-
-# Demo metadata applied when /debug/controls forces a status. Failure
-# statuses get an explicit expiry (where meaningful); the happy variants
-# match the existing generic-fallback shapes.
-_DEA_OVERRIDE_META: dict[DeaLookupStatusEnum, tuple[str | None, str | None]] = {
-    DeaLookupStatusEnum.valid: ("Demo Override Registrant", "2028-01-31"),
-    DeaLookupStatusEnum.expired: ("Demo Override - Expired", "2024-12-31"),
-    DeaLookupStatusEnum.not_found: (None, None),
-    DeaLookupStatusEnum.invalid: (None, None),
-}
-
-_ACCRED_OVERRIDE_META: dict[AccreditationLookupStatusEnum, tuple[str | None, str | None]] = {
-    AccreditationLookupStatusEnum.active: ("URAC", "2028-06-30"),
-    AccreditationLookupStatusEnum.inactive: (None, None),
-    AccreditationLookupStatusEnum.expired: (None, "2024-09-30"),
-    AccreditationLookupStatusEnum.not_found: (None, None),
-}
-
-_CREDIT_OVERRIDE_META: dict[CreditLookupStatusEnum, str | None] = {
-    CreditLookupStatusEnum.good: "A",
-    CreditLookupStatusEnum.watch: "B",
-    CreditLookupStatusEnum.poor: "C",
-    CreditLookupStatusEnum.not_found: None,
 }
 
 
@@ -113,6 +86,22 @@ def _find_customer_by_tax_id(value: str) -> CustomerProfile | None:
     return None
 
 
+async def _visible_to(
+    customer: CustomerProfile | None, user: AuthContext
+) -> CustomerProfile | None:
+    """The customer behind an identifier, only if this caller may see it.
+
+    A lookup must not reveal another customer's data (their legal name) to anyone who knows an
+    identifier of theirs: for a customer that is not the caller's own, the answer is the same as
+    for an identifier nobody holds. Staff and the unscoped fixture mode see every customer.
+
+    The rule, and its timing guarantee (the caller's own customer is read first, found or not), is
+    `access.may_access_customer`: it is the same rule every customer-scoped route applies.
+    """
+    allowed = await access.may_access_customer(customer.id if customer else None, user)
+    return customer if allowed and customer is not None else None
+
+
 _DEA_DEMO_DESCRIPTION = """
 Looks up a DEA registration. Returns `valid` for unknown identifiers,
 canonical canned data for fixture customers (e.g. Patel `DE9876543`).
@@ -126,9 +115,6 @@ canonical canned data for fixture customers (e.g. Patel `DE9876543`).
 > | `XP9999999` | `expired` |
 > | `NF9999999` | `not_found` |
 > | `IN9999999` | `invalid` |
->
-> Facilitators can also flip `deaStatus` via `PUT /debug/controls` to
-> force any status (including `valid` to suppress sentinel matches).
 """
 
 _DEA_RESPONSES: dict[int | str, dict[str, Any]] = {
@@ -189,29 +175,11 @@ _DEA_RESPONSES: dict[int | str, dict[str, Any]] = {
     description=_DEA_DEMO_DESCRIPTION,
     responses=_DEA_RESPONSES,
 )
+@requires("wizard.access")
 async def broker_dea(
     user: CurrentUser,
     license_number: str = Path(..., min_length=1, max_length=64),
 ) -> DeaLookupResponse:
-    override = debug_controls.get_broker_override("dea")
-    if isinstance(override, DeaLookupStatusEnum):
-        registrant, expires = _DEA_OVERRIDE_META[override]
-        result = DeaLookupResponse(
-            license_number=license_number,
-            status=override,
-            registrant_name=registrant,
-            expires_on=expires,
-            source=_BROKER_SOURCE_DEA,
-            checked_at=_now_iso(),
-        )
-        log.info(
-            "broker_dea_lookup",
-            license_number=license_number,
-            status=result.status.value,
-            path="override",
-            user_id=user.user_id,
-        )
-        return result
     if license_number in _DEA_SENTINELS:
         path = "sentinel"
         status = _DEA_SENTINELS[license_number]
@@ -226,7 +194,7 @@ async def broker_dea(
             checked_at=_now_iso(),
         )
     else:
-        customer = _find_customer_by_dea(license_number)
+        customer = await _visible_to(_find_customer_by_dea(license_number), user)
         if customer is not None:
             path = "fixture"
             result = DeaLookupResponse(
@@ -271,9 +239,6 @@ identifiers, canonical canned data for fixture customers.
 > | `9999999990` | `expired` |
 > | `9999999991` | `not_found` |
 > | `9999999992` | `inactive` |
->
-> Facilitators can also flip `accreditationStatus` via
-> `PUT /debug/controls` to force any status.
 """
 
 _ACCREDITATION_RESPONSES: dict[int | str, dict[str, Any]] = {
@@ -334,29 +299,11 @@ _ACCREDITATION_RESPONSES: dict[int | str, dict[str, Any]] = {
     description=_ACCREDITATION_DEMO_DESCRIPTION,
     responses=_ACCREDITATION_RESPONSES,
 )
+@requires("wizard.access")
 async def broker_accreditation(
     user: CurrentUser,
     npi: str = Path(..., min_length=1, max_length=32),
 ) -> AccreditationLookupResponse:
-    override = debug_controls.get_broker_override("accreditation")
-    if isinstance(override, AccreditationLookupStatusEnum):
-        body, expires = _ACCRED_OVERRIDE_META[override]
-        result = AccreditationLookupResponse(
-            npi=npi,
-            status=override,
-            accrediting_body=body,
-            expires_on=expires,
-            source=_BROKER_SOURCE_ACCREDITATION,
-            checked_at=_now_iso(),
-        )
-        log.info(
-            "broker_accreditation_lookup",
-            npi=npi,
-            status=result.status.value,
-            path="override",
-            user_id=user.user_id,
-        )
-        return result
     if npi in _NPI_SENTINELS:
         path = "sentinel"
         status = _NPI_SENTINELS[npi]
@@ -369,7 +316,7 @@ async def broker_accreditation(
             checked_at=_now_iso(),
         )
     else:
-        customer = _find_customer_by_npi(npi)
+        customer = await _visible_to(_find_customer_by_npi(npi), user)
         if customer is not None:
             path = "fixture"
             result = AccreditationLookupResponse(
@@ -414,9 +361,6 @@ identifiers, canonical canned data for fixture customers.
 > | `99-9999990` | `poor` | `C` |
 > | `99-9999991` | `not_found` | — |
 > | `99-9999992` | `watch` | `B` |
->
-> Facilitators can also flip `creditStatus` via `PUT /debug/controls`
-> to force any status.
 """
 
 _CREDIT_RESPONSES: dict[int | str, dict[str, Any]] = {
@@ -475,27 +419,11 @@ _CREDIT_RESPONSES: dict[int | str, dict[str, Any]] = {
     description=_CREDIT_DEMO_DESCRIPTION,
     responses=_CREDIT_RESPONSES,
 )
+@requires("wizard.access")
 async def broker_credit(
     user: CurrentUser,
     tax_id: str = Path(..., min_length=1, max_length=32),
 ) -> CreditLookupResponse:
-    override = debug_controls.get_broker_override("credit")
-    if isinstance(override, CreditLookupStatusEnum):
-        result = CreditLookupResponse(
-            tax_id=tax_id,
-            status=override,
-            score_band=_CREDIT_OVERRIDE_META[override],
-            source=_BROKER_SOURCE_CREDIT,
-            checked_at=_now_iso(),
-        )
-        log.info(
-            "broker_credit_lookup",
-            tax_id=tax_id,
-            status=result.status.value,
-            path="override",
-            user_id=user.user_id,
-        )
-        return result
     if tax_id in _TAX_ID_SENTINELS:
         path = "sentinel"
         status, score_band = _TAX_ID_SENTINELS[tax_id]
@@ -510,7 +438,7 @@ async def broker_credit(
         # Fixture and generic fallbacks intentionally return the same shape —
         # credit has no equivalent of DEA's `registrant_name` to differentiate
         # them. Don't add a discriminating field here without updating both.
-        customer = _find_customer_by_tax_id(tax_id)
+        customer = await _visible_to(_find_customer_by_tax_id(tax_id), user)
         path = "fixture" if customer is not None else "generic"
         result = CreditLookupResponse(
             tax_id=tax_id,
@@ -522,7 +450,6 @@ async def broker_credit(
 
     log.info(
         "broker_credit_lookup",
-        tax_id=tax_id,
         status=result.status.value,
         path=path,
         user_id=user.user_id,

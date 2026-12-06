@@ -43,15 +43,6 @@ export {
 } from "./brokers.js";
 
 export {
-  ActivationOverrideEnum,
-  DebugControlsStateSchema,
-  ReseedResponseSchema,
-  type ActivationOverride,
-  type DebugControlsState,
-  type ReseedResponse,
-} from "./debug.js";
-
-export {
   ActionAuditEntrySchema,
   ActivationStageEnum,
   ActivationStageItemSchema,
@@ -129,9 +120,6 @@ export {
 } from "./onboarding.js";
 
 export {
-  ActivationBackRequestSchema,
-  type ActivationBackRequest,
-  ActivationMethodRequestSchema,
   ActivationStartRequestSchema,
   NewPasswordRequestSchema,
   OktaCompleteRequestSchema,
@@ -141,7 +129,6 @@ export {
   RecoveryStartRequestSchema,
   RecoveryTokenRequestSchema,
   SigninPasskeyRequestSchema,
-  type ActivationMethodRequest,
   type ActivationStartRequest,
   type NewPasswordRequest,
   type OktaCompleteRequest,

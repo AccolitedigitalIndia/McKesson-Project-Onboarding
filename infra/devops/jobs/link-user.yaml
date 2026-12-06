@@ -1,5 +1,5 @@
 # One-off: pre-register an Okta user's email for the hero customer, so that person lands on Patel
-# Ophthalmology after signing in. With a database set and DEMO_MODE off, a user who is not linked to a
+# Ophthalmology after signing in. With a database set, a user who is not linked to a
 # customer is refused. This creates a `customer_users` invite; the first sign-in (GET /me) binds the
 # person's Okta id to it. The person must also be assigned to the Okta app. Run it AFTER the seed Job.
 # Safe to re-run.

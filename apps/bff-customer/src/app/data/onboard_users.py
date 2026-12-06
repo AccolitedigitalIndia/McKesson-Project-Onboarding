@@ -45,8 +45,7 @@ _ACTIVATE = text(
 )
 
 # `okta_user_id` is only filled in when still empty (the invitation-service normally set it), and
-# only when a real identity provider signed the person in (NULL otherwise: mock auth ids are not
-# Okta ids).
+# only when a real identity provider signed the person in (NULL otherwise: no Okta id to record).
 _ADDON = text(
     """
     UPDATE onboard.user_addon_info
@@ -114,7 +113,7 @@ async def activate_invited_user(*, email: str, idp_user_id: str) -> bool:
     """Flip the invited user with this email to `active`. True if a row was activated."""
     if not is_db_enabled() or not email:
         return False
-    # Mock auth / no OIDC issuer: still activate, but do not record the id (it is not an Okta id).
+    # No OIDC issuer: still activate, but do not record the id (it is not an Okta id).
     okta_user_id = idp_user_id if has_identity(idp_user_id) else None
     try:
         async with get_sessionmaker()() as session, session.begin():

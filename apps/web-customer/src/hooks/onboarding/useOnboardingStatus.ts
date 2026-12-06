@@ -1,5 +1,5 @@
 import type { Query } from "@tanstack/react-query";
-import type { OnboardingStatusResponse } from "@lasso/api-types";
+import type { OnboardingStatusResponse } from "@onboard/api-types";
 import { useOnboardingStatusQuery } from "../useOnboardingQueries";
 
 type StatusOptions = {

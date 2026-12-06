@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
+from authz_core import public
 from fastapi import APIRouter, Request, Response, status
 from onboard_logging import get_logger
 from pydantic import BaseModel
@@ -41,6 +42,7 @@ _RESPONSES: dict[int | str, dict[str, Any]] = {
 
 
 @router.get("/health", response_model=HealthResponse, responses=_RESPONSES)
+@public
 async def health(request: Request, response: Response) -> HealthResponse:
     user_service: UserServiceClient = request.app.state.user_service
     if await user_service.is_ready():
@@ -52,5 +54,6 @@ async def health(request: Request, response: Response) -> HealthResponse:
 
 
 @router.get("/livez", response_model=LivenessResponse)
+@public
 async def livez() -> LivenessResponse:
     return LivenessResponse(status="ok", version=__version__)

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 from auth_core.session_login.cookies import clear_session_cookie, set_session_cookie
-from auth_core.session_login.settings import Settings, load_mock_settings
+from auth_core.session_login.settings import Settings, load_settings
 from starlette.responses import Response
 
 ISSUER = "https://idp.test/oauth2/default"
@@ -49,12 +49,15 @@ def test_a_non_persistent_cookie_has_no_lifetime_so_closing_the_browser_drops_it
 
 def test_the_setting_is_read_from_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("ENVIRONMENT", "local")
-    monkeypatch.setenv("SIGNIN_GATEWAY", "mock")
+    monkeypatch.setenv("OKTA_ISSUER", "https://example.okta.com/oauth2/default")
+    monkeypatch.setenv("OKTA_CLIENT_ID", "client")
+    monkeypatch.setenv("OKTA_CLIENT_SECRET", "secret")
+    monkeypatch.setenv("OKTA_REDIRECT_URI", "http://localhost:5173/auth/callback")
     monkeypatch.setenv("WEB_ORIGIN", "http://localhost:5173")
     monkeypatch.delenv("SESSION_COOKIE_PERSISTENT", raising=False)
-    assert load_mock_settings().session_cookie_persistent is True
+    assert load_settings().session_cookie_persistent is True
     monkeypatch.setenv("SESSION_COOKIE_PERSISTENT", "false")
-    assert load_mock_settings().session_cookie_persistent is False
+    assert load_settings().session_cookie_persistent is False
 
 
 def test_signing_out_clears_the_cookie() -> None:

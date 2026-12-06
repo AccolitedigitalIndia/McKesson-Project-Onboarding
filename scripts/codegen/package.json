@@ -1,5 +1,5 @@
 {
-  "name": "@lasso/codegen",
+  "name": "@onboard/codegen",
   "version": "0.0.0",
   "private": true,
   "type": "module",

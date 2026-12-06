@@ -1,4 +1,4 @@
-import { PASSWORD_RULES } from "@lasso/api-types";
+import { PASSWORD_RULES } from "@onboard/api-types";
 import type { IdxTransaction } from "@okta/okta-auth-js";
 import { describe, expect, it } from "vitest";
 import {
@@ -9,10 +9,11 @@ import {
   IDX_REMEDIATION,
   enrollingAuthenticatorKey,
   mapActivationTransaction,
-  enrolmentAfterPassword,
   mapIdxTransaction,
   offeredAuthenticatorKeys,
+  onEnrolment,
   passkeyActivationData,
+  passkeyEnrolled,
   passwordEnrolled,
   verificationData,
 } from "../idxStepMapper";
@@ -464,16 +465,15 @@ function enrolling(authenticator: object, messages: object[] = []): IdxTransacti
 const errorMessage = (key: string) => ({ message: "server text", class: "ERROR", i18n: { key } });
 
 describe("mapActivationTransaction", () => {
-  it("enrol_choice_with_password_or_passkey_maps_to_choose_method", () => {
-    const both = [IDX_AUTHENTICATOR.PASSWORD, IDX_AUTHENTICATOR.WEBAUTHN];
-    expect(mapActivationTransaction(enrollChoice(both))).toEqual({ step: "choose_method" });
-    expect(mapActivationTransaction(enrollChoice([IDX_AUTHENTICATOR.PASSWORD]))).toEqual({
-      step: "choose_method",
-    });
-    // Only the email to enrol: not a method choice (the transport answers it).
-    expect(mapActivationTransaction(enrollChoice([IDX_AUTHENTICATOR.EMAIL]))).toEqual({
-      step: "failed",
-    });
+  it("enrol_choice_is_never_a_screen", () => {
+    // There is no method choice: the transport picks password, passkey, then email itself.
+    for (const keys of [
+      [IDX_AUTHENTICATOR.PASSWORD, IDX_AUTHENTICATOR.WEBAUTHN],
+      [IDX_AUTHENTICATOR.PASSWORD],
+      [IDX_AUTHENTICATOR.EMAIL],
+    ]) {
+      expect(mapActivationTransaction(enrollChoice(keys))).toEqual({ step: "failed" });
+    }
   });
 
   it("used_activation_token_maps_to_invitation_expired", () => {
@@ -583,7 +583,7 @@ describe("mapActivationTransaction", () => {
     expect(mapActivationTransaction(tx({ status: "TERMINAL" }))).toEqual({ step: "failed" });
   });
 
-  it("passkey_rejected_returns_choose_method_with_passkey_failed", () => {
+  it("passkey_rejected_returns_create_passkey_with_passkey_failed", () => {
     // Okta answers the passkey registration with the passkey enrolment again
     // plus an error. The rejection keys are unknown, so any error counts.
     const webauthn = { key: IDX_AUTHENTICATOR.WEBAUTHN };
@@ -599,16 +599,17 @@ describe("mapActivationTransaction", () => {
           : base.neededToProceed,
       } as unknown as IdxTransaction;
     };
-    expect(mapActivationTransaction(rejected(true))).toEqual({
-      step: "choose_method",
-      error: "passkey_failed",
-    });
+    // The passkey step with the failure (2.10), with or without Okta's list beside it.
+    for (const withChoice of [true, false]) {
+      expect(mapActivationTransaction(rejected(withChoice))).toEqual({
+        step: "create_passkey",
+        error: "passkey_failed",
+      });
+    }
     expect(mapActivationTransaction(rejected(true, "another.synthetic.key"))).toEqual({
-      step: "choose_method",
+      step: "create_passkey",
       error: "passkey_failed",
     });
-    // No method list to go back to: fail closed.
-    expect(mapActivationTransaction(rejected(false))).toEqual({ step: "failed" });
     // A lockout is still a lockout.
     expect(mapActivationTransaction(rejected(true, IDX_MESSAGE_KEYS.LOCKED[0]))).toEqual({
       step: "verification_locked",
@@ -702,10 +703,10 @@ describe("mapActivationTransaction (password and email code)", () => {
     ).toEqual({ step: "failed" });
   });
 
-  it("password_accepted_moves_to_enroll_mfa", () => {
+  it("after_password_and_passkey_the_email_code_is_enroll_mfa", () => {
     const email = { key: IDX_AUTHENTICATOR.EMAIL, profile: { email: "i***e@example.com" } };
-    // After the password the email code is the second step, not "verify email".
-    expect(mapActivationTransaction(enrolling(email), { passwordSet: true })).toEqual({
+    // After the password and passkey the email code is step 3 of 3.
+    expect(mapActivationTransaction(enrolling(email), { setupDone: true })).toEqual({
       step: "enroll_mfa",
       maskedEmail: "i***e@example.com",
     });
@@ -713,7 +714,7 @@ describe("mapActivationTransaction (password and email code)", () => {
     expect(
       mapActivationTransaction(
         tx({ step: IDX_REMEDIATION.CHALLENGE_AUTHENTICATOR, authenticator: EMAIL }),
-        { passwordSet: true },
+        { setupDone: true },
       ),
     ).toEqual({ step: "enroll_mfa", maskedEmail: "a***l@patelophthalmology.com" });
     // A password Okta already lists as enrolled counts as set (reload).
@@ -730,7 +731,7 @@ describe("mapActivationTransaction (password and email code)", () => {
 
   it("wrong_email_code_keeps_enroll_mfa_with_error", () => {
     const email = { key: IDX_AUTHENTICATOR.EMAIL };
-    const second = { passwordSet: true };
+    const second = { setupDone: true };
     expect(
       mapActivationTransaction(
         enrolling(email, [errorMessage(IDX_MESSAGE_KEYS.INVALID_CODE[0])]),
@@ -759,15 +760,15 @@ describe("mapActivationTransaction (password and email code)", () => {
             messages: [errorMessage(IDX_MESSAGE_KEYS.LOCKED[0])],
             actions: {},
           } as unknown as IdxTransaction,
-          { passwordSet: true },
+          { setupDone: true },
         ),
       ).toEqual({ step: "verification_locked" });
     }
   });
 
-  it("after_the_password_anything_but_the_email_code_fails_closed", () => {
-    const second = { passwordSet: true };
-    // Never back to the method choice or a sign-in screen once the password is set.
+  it("after_setup_anything_but_the_email_code_fails_closed", () => {
+    const second = { setupDone: true };
+    // Never back to an enrolment or a sign-in screen once the password and passkey are done.
     expect(
       mapActivationTransaction(
         enrollChoice([IDX_AUTHENTICATOR.PASSWORD, IDX_AUTHENTICATOR.WEBAUTHN]),
@@ -816,29 +817,20 @@ describe("mapActivationTransaction (password path, fix round 1)", () => {
     ).toEqual({ step: "failed" });
   });
 
-  it("enrolment_after_password_only_on_steps_that_follow_a_password_enrolment", () => {
+  it("on_enrolment_only_for_enrolment_steps_never_sign_in_steps", () => {
     const email = { key: IDX_AUTHENTICATOR.EMAIL };
-    // Steps that can follow the password enrolment, with the password listed.
-    expect(enrolmentAfterPassword(withEnrollments(enrolling(email), active))).toBe(true);
+    expect(onEnrolment(withEnrollments(enrolling(email), active))).toBe(true);
+    expect(onEnrolment(enrolling({ key: IDX_AUTHENTICATOR.WEBAUTHN }))).toBe(true);
+    expect(onEnrolment(enrollChoice([IDX_AUTHENTICATOR.EMAIL, IDX_AUTHENTICATOR.WEBAUTHN]))).toBe(
+      true,
+    );
+    // Sign-in steps of an already-active user are never part of the enrolment.
     expect(
-      enrolmentAfterPassword(
-        withEnrollments(
-          enrollChoice([IDX_AUTHENTICATOR.EMAIL, IDX_AUTHENTICATOR.WEBAUTHN]),
-          active,
-        ),
-      ),
-    ).toBe(true);
-    // No password listed: not after the password.
-    expect(enrolmentAfterPassword(enrolling(email))).toBe(false);
-    // Sign-in steps of an already-active user: never the second step.
-    expect(
-      enrolmentAfterPassword(
-        withEnrollments(tx({ step: IDX_REMEDIATION.SELECT_AUTHENTICATOR }), active),
-      ),
+      onEnrolment(withEnrollments(tx({ step: IDX_REMEDIATION.SELECT_AUTHENTICATOR }), active)),
     ).toBe(false);
     for (const authenticator of [PASSWORD, EMAIL, { key: IDX_AUTHENTICATOR.WEBAUTHN }]) {
       expect(
-        enrolmentAfterPassword(
+        onEnrolment(
           withEnrollments(
             tx({ step: IDX_REMEDIATION.CHALLENGE_AUTHENTICATOR, authenticator }),
             active,
@@ -846,12 +838,6 @@ describe("mapActivationTransaction (password path, fix round 1)", () => {
         ),
       ).toBe(false);
     }
-    // Enrolling the password itself is not after it.
-    expect(
-      enrolmentAfterPassword(
-        withEnrollments(enrolling({ key: IDX_AUTHENTICATOR.PASSWORD }), active),
-      ),
-    ).toBe(false);
     // The already-active map is unchanged: existing_account.
     expect(
       mapActivationTransaction(
@@ -861,5 +847,14 @@ describe("mapActivationTransaction (password path, fix round 1)", () => {
         ),
       ),
     ).toMatchObject({ step: "existing_account" });
+  });
+
+  it("passkey_enrolled_reads_okta_enrolments", () => {
+    const email = { key: IDX_AUTHENTICATOR.EMAIL };
+    expect(passkeyEnrolled(withEnrollments(enrolling(email), active))).toBe(false);
+    expect(
+      passkeyEnrolled(withEnrollments(enrolling(email), [...active, IDX_AUTHENTICATOR.WEBAUTHN])),
+    ).toBe(true);
+    expect(passkeyEnrolled(enrolling(email))).toBe(false);
   });
 });

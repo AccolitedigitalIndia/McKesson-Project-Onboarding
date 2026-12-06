@@ -1,4 +1,4 @@
-import type { SigninStepResponse } from "@lasso/api-types";
+import type { SigninStepResponse } from "@onboard/api-types";
 import { useRef, useState } from "react";
 import { CREATE_PASSWORD_SCREEN, RATE_LIMITED } from "../../content/signinCopy";
 import { useStepAction } from "../../hooks/signin/useStepAction";

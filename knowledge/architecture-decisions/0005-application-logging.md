@@ -13,14 +13,14 @@
 
 Current focus is **application level**. Infrastructure and operations items are placeholders to be designed later.
 
-| AC | Criterion (short) | Where addressed | Status |
-| --- | --- | --- | --- |
-| 1 | Correlation ID in every log line and in responses | §2, §4 Correlation, Phase 1 | In scope |
-| 2 | Unhandled error logged with context; user sees plain-language message with reference | §4 Error handling, Phase 1, Phase 2 | In scope |
-| 3 | Events follow naming standard and are registered in event catalog | §4 Event standard and catalog (placeholder) | **Placeholder: needs clarity, deferred** |
-| 4 | Health-check failure alerts the named on-call contact | §4 Health monitoring (placeholder) | **Placeholder: infra, deferred** |
-| 5 | Personal information masked when logged | §4 Never log, §4 Masking, Phase 1, Phase 4 | In scope |
-| 6 (MPL-844) | Application logging framework implemented for all requests | §2 Decision, §5 Phases 0-2 | In scope |
+| AC          | Criterion (short)                                                                    | Where addressed                             | Status                                   |
+| ----------- | ------------------------------------------------------------------------------------ | ------------------------------------------- | ---------------------------------------- |
+| 1           | Correlation ID in every log line and in responses                                    | §2, §4 Correlation, Phase 1                 | In scope                                 |
+| 2           | Unhandled error logged with context; user sees plain-language message with reference | §4 Error handling, Phase 1, Phase 2         | In scope                                 |
+| 3           | Events follow naming standard and are registered in event catalog                    | §4 Event standard and catalog (placeholder) | **Placeholder: needs clarity, deferred** |
+| 4           | Health-check failure alerts the named on-call contact                                | §4 Health monitoring (placeholder)          | **Placeholder: infra, deferred**         |
+| 5           | Personal information masked when logged                                              | §4 Never log, §4 Masking, Phase 1, Phase 4  | In scope                                 |
+| 6 (MPL-844) | Application logging framework implemented for all requests                           | §2 Decision, §5 Phases 0-2                  | In scope                                 |
 
 ## 1. Context
 
@@ -29,17 +29,17 @@ The solution should use it if available, without coupling application code to it
 
 ### Current state (verified in repo)
 
-| Area | State |
-| --- | --- |
-| Backend logging | `structlog` on stdlib `logging`, JSON to stdout. `apps/bff-customer/src/app/logging.py`, configured in `main.py`, used in ~19 modules. |
-| Request context | `StructlogContextMiddleware` binds `request_id`, `method`, `path`; honours validated `X-Request-ID`; logs `request_completed` with duration. `/health` and `/healthz` are skipped. |
-| Redaction | Key-name based only (`_REDACT_KEYS`). Known gap, documented in `logging.py`: tracebacks may contain secret values. |
-| Tracing | **None.** OpenTelemetry is not a project dependency (appears only transitively via Pulumi and as an optional FastAPI extra). |
-| `bff-internal` | Scaffold, no logging configuration. |
-| `services/` | `example-service` (the only service tracked on `main`) has no logging config and no `structlog` dependency; it is the template new services copy. Other services (fact-catalog, onboard-decision, onboard-rules) exist only on feature branches and must be reviewed for logging before merge. |
-| Frontend | No logging layer. A few `console.*` calls (`App.tsx`, step-1 sections). `fetch` in `onboardingApi.ts` sends no correlation header. No error boundary or global error capture. |
-| Export / sink | None. stdout only. |
-| Deployment | `apps/bff-customer/Dockerfile` indicates **Azure Container Apps** (CLAUDE.md says Vercel serverless; to be reconciled). |
+| Area            | State                                                                                                                                                                                                                                                                                          |
+| --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Backend logging | `structlog` on stdlib `logging`, JSON to stdout. `apps/bff-customer/src/app/logging.py`, configured in `main.py`, used in ~19 modules.                                                                                                                                                         |
+| Request context | `StructlogContextMiddleware` binds `request_id`, `method`, `path`; honours validated `X-Request-ID`; logs `request_completed` with duration. `/health` and `/healthz` are skipped.                                                                                                             |
+| Redaction       | Key-name based only (`_REDACT_KEYS`). Known gap, documented in `logging.py`: tracebacks may contain secret values.                                                                                                                                                                             |
+| Tracing         | **None.** OpenTelemetry is not a project dependency (appears only transitively via Pulumi and as an optional FastAPI extra).                                                                                                                                                                   |
+| `bff-internal`  | Scaffold, no logging configuration.                                                                                                                                                                                                                                                            |
+| `services/`     | `example-service` (the only service tracked on `main`) has no logging config and no `structlog` dependency; it is the template new services copy. Other services (fact-catalog, onboard-decision, onboard-rules) exist only on feature branches and must be reviewed for logging before merge. |
+| Frontend        | No logging layer. A few `console.*` calls (`App.tsx`, step-1 sections). `fetch` in `onboardingApi.ts` sends no correlation header. No error boundary or global error capture.                                                                                                                  |
+| Export / sink   | None. stdout only.                                                                                                                                                                                                                                                                             |
+| Deployment      | `apps/bff-customer/Dockerfile` indicates **Azure Container Apps** (CLAUDE.md says Vercel serverless; to be reconciled).                                                                                                                                                                        |
 
 ### Problems to solve
 
@@ -53,16 +53,16 @@ The solution should use it if available, without coupling application code to it
 
 Use **open standards in application code** and **export to the customer's platform by configuration**.
 
-| Layer | Decision |
-| --- | --- |
-| Python logging API | **Keep `structlog`** (stdlib-backed, JSON). |
-| Instrumentation and correlation | **Add OpenTelemetry** (API/SDK, FastAPI, httpx, SQLAlchemy instrumentation, logging bridge) with **W3C Trace Context** (`traceparent`). `trace_id` becomes the correlation ID; `x-request-id` is still returned for compatibility. |
-| Log transport | JSON to stdout (12-factor); the platform agent or an OTel Collector picks it up. Application code never ships logs itself. In a repo checkout it also appends JSON lines to `logs/onboard_logs.txt` (local convenience; container images stay stdout-only). |
-| Export protocol | **OTLP** (logs, traces, metrics). Endpoint and headers are environment configuration. |
-| Sink (preferred) | **Dynatrace**, via OTLP ingest or the Dynatrace extension for Azure Container Apps. |
-| Sink (optional/alternative) | Any OTLP-compatible backend (Azure Monitor, Datadog, Splunk, Grafana). Changing sink is a configuration change, not a code change. |
-| Frontend | A `logger` wrapper (no raw `console.*`), a React error boundary, global `error` / `unhandledrejection` capture, and `traceparent` injected on API calls. Browser agent is **Dynatrace RUM** if licensed, otherwise **OpenTelemetry Web SDK**. |
-| Standards | Defined field schema, level policy and a "never log" list (section 4), enforced by lint and tests. |
+| Layer                           | Decision                                                                                                                                                                                                                                                    |
+| ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Python logging API              | **Keep `structlog`** (stdlib-backed, JSON).                                                                                                                                                                                                                 |
+| Instrumentation and correlation | **Add OpenTelemetry** (API/SDK, FastAPI, httpx, SQLAlchemy instrumentation, logging bridge) with **W3C Trace Context** (`traceparent`). `trace_id` becomes the correlation ID; `x-request-id` is still returned for compatibility.                          |
+| Log transport                   | JSON to stdout (12-factor); the platform agent or an OTel Collector picks it up. Application code never ships logs itself. In a repo checkout it also appends JSON lines to `logs/onboard_logs.txt` (local convenience; container images stay stdout-only). |
+| Export protocol                 | **OTLP** (logs, traces, metrics). Endpoint and headers are environment configuration.                                                                                                                                                                       |
+| Sink (preferred)                | **Dynatrace**, via OTLP ingest or the Dynatrace extension for Azure Container Apps.                                                                                                                                                                         |
+| Sink (optional/alternative)     | Any OTLP-compatible backend (Azure Monitor, Datadog, Splunk, Grafana). Changing sink is a configuration change, not a code change.                                                                                                                          |
+| Frontend                        | A `logger` wrapper (no raw `console.*`), a React error boundary, global `error` / `unhandledrejection` capture, and `traceparent` injected on API calls. Browser agent is **Dynatrace RUM** if licensed, otherwise **OpenTelemetry Web SDK**.               |
+| Standards                       | Defined field schema, level policy and a "never log" list (section 4), enforced by lint and tests.                                                                                                                                                          |
 
 ### Dynatrace is optional by design
 
@@ -73,14 +73,14 @@ Use **open standards in application code** and **export to the customer's platfo
 
 ## 3. Alternatives considered
 
-| Option | Verdict |
-| --- | --- |
-| Replace `structlog` with `loguru` | Rejected: weaker stdlib/OTel integration, no benefit over existing adoption. |
-| Dynatrace OneAgent / SDK only, no OTel | Rejected as the primary path: vendor lock-in, and OneAgent is unavailable on some hosting models. Remains usable alongside OTel. |
-| Azure Monitor / Application Insights as the sink | Viable fallback via OTLP. Not preferred if Dynatrace is the customer standard. |
-| ELK / Loki self-hosted | Rejected: adds infrastructure to operate with no requirement for it. |
-| Sentry for frontend errors | Acceptable alternative if Dynatrace RUM is not licensed; sends data to a third party, needs approval. |
-| Do nothing beyond current `structlog` | Rejected: leaves problems 1, 2 and 4 unresolved. |
+| Option                                           | Verdict                                                                                                                          |
+| ------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------- |
+| Replace `structlog` with `loguru`                | Rejected: weaker stdlib/OTel integration, no benefit over existing adoption.                                                     |
+| Dynatrace OneAgent / SDK only, no OTel           | Rejected as the primary path: vendor lock-in, and OneAgent is unavailable on some hosting models. Remains usable alongside OTel. |
+| Azure Monitor / Application Insights as the sink | Viable fallback via OTLP. Not preferred if Dynatrace is the customer standard.                                                   |
+| ELK / Loki self-hosted                           | Rejected: adds infrastructure to operate with no requirement for it.                                                             |
+| Sentry for frontend errors                       | Acceptable alternative if Dynatrace RUM is not licensed; sends data to a third party, needs approval.                            |
+| Do nothing beyond current `structlog`            | Rejected: leaves problems 1, 2 and 4 unresolved.                                                                                 |
 
 ## 4. Standards
 
@@ -113,13 +113,14 @@ Use **open standards in application code** and **export to the customer's platfo
 - Errors from `services/*` are passed through the BFF using the same envelope with the **service's reference
   preserved** (same trace), so support can follow one ID.
 - The frontend error boundary and the shared API error handler display the `message` and `reference` and log
-  `ui_error_captured` with the reference. The `error` envelope shape is defined in `@lasso/api-types` (Zod) and
-  `lasso-schemas` (Pydantic), not hardcoded.
+  `ui_error_captured` with the reference. The `error` envelope shape is defined in `@onboard/api-types` (Zod) and
+  `onboard-schemas` (Pydantic), not hardcoded.
 
 ### Event standard and catalog (AC3, MPL-438) — placeholder
 
 Deferred: the requirement needs more clarity before design. Not part of the current implementation scope.
 Questions to resolve first:
+
 - What counts as an "event": log events only, or also business/KPI events (MPL-372 clocks, MPL-377 success measures)?
 - Who defines the final KPI set and clock definitions (ticket open item), and who owns the catalog?
 - Naming pattern, catalog location and format, and whether CI enforcement is wanted.
@@ -136,13 +137,14 @@ MPL-372 and MPL-377 depend on MPL-342, so this must be settled before they start
   attributes (SQL statements without bound values, URLs without query strings, no request/response header
   capture), exception tracebacks, and frontend telemetry (no form values, no session replay of inputs).
 - Detection covers both key names and value patterns (email, phone, SSN, NPI/DEA formats).
-- `idp_user_id` is the IdP user id, never an email (`sub` alone can be email-shaped in Okta, so Okta `uid` is preferred). The mock-token `sub` derived from the email local-part is accepted in
-  `local/dev` only and must not be enabled in deployed environments.
+- `idp_user_id` is the IdP user id, never an email (`sub` alone can be email-shaped in Okta, so Okta `uid` is preferred). A `sub` derived from an email local-part (the in-process local login) exists in
+  `local` only.
 - Open question 4 (PHI) must be answered before AC5 is signed off.
 
 ### Health monitoring (AC4) — placeholder
 
 Deferred; infrastructure level and out of scope for the current application-level work. To be designed in Phase 3:
+
 - Probe of `/health` (what probes it, interval, failure threshold).
 - Alert routing to the **named on-call contact** and ownership of that contact list.
 - Application-level hook retained now: `/health` returns the correlation headers and logs failures at `ERROR`
@@ -177,6 +179,7 @@ under `packages/python/`) so `bff-customer`, `bff-internal` and every service un
 implementation. Adopting it in `services/example-service` (the template new services copy) is deferred: the service is not in use, and new services should copy the setup in `apps/bff-internal`.
 
 **Phase 1: Backend hardening (`bff-customer`, then `bff-internal` and `services/*`).**
+
 - Add OpenTelemetry dependencies; initialise from env (`OTEL_EXPORTER_OTLP_*`, `OTEL_SERVICE_NAME`); no-op when unset.
 - Auto-instrument FastAPI, httpx, SQLAlchemy. Add `trace_id`/`span_id` processor to structlog.
 - Accept and propagate `traceparent`; keep `x-request-id` behaviour and validation.
@@ -190,18 +193,21 @@ implementation. Adopting it in `services/example-service` (the template new serv
 - Add structured logging around outbound calls that currently have none (DB, email).
 
 **Phase 2: Frontend (`web-customer`, `web-internal`).**
+
 - `logger` wrapper, error boundary, global error capture.
 - Inject `traceparent` in the shared fetch layer used by TanStack Query.
 - Add RUM or OTel Web agent per licensing decision.
 - ESLint `no-console`; replace existing `console.*` calls.
 
 **Phase 3: Infra and operations.**
+
 - Dynatrace ingestion configuration (token handling via secrets, OTLP endpoint) in Pulumi / Container Apps config.
 - Environment-specific log level and format settings.
 - Dashboards, error-rate alerts and a short runbook.
 - **AC4 placeholder:** health-check monitoring and alert routing to the named on-call contact (see §4 Health monitoring).
 
 **Phase 4: Verification.**
+
 - Unit tests: redaction (keys, values, tracebacks), field schema.
 - Integration test: one trace ID visible in the browser request, backend log lines and DB span.
 - Test that the app runs with no OTLP endpoint configured.
@@ -212,11 +218,13 @@ implementation. Adopting it in `services/example-service` (the template new serv
 ## 6. Consequences
 
 **Positive**
+
 - One correlation ID from browser to database.
 - Vendor-neutral code; Dynatrace adoption and any later change is configuration.
 - Existing `structlog` investment is kept; migration risk is low.
 
 **Negative / costs**
+
 - New dependency set (OpenTelemetry) to keep updated.
 - Added per-request overhead from instrumentation (to be measured; sampling configurable).
 - Frontend telemetry needs privacy review before enabling.
@@ -236,7 +244,7 @@ implementation. Adopting it in `services/example-service` (the template new serv
 8. **Event standard and catalog (AC3):** scope, ownership, pattern and catalog location need clarification; deferred (see §4).
 9. **Health monitoring and on-call (AC4):** infra-level; named contact and alert channel not yet defined.
 10. **Sessions are in-memory:** correlation IDs are per request, so this does not block logging, but it limits
-   the later audit work.
+    the later audit work.
 
 ## 8. Related
 
@@ -245,30 +253,30 @@ implementation. Adopting it in `services/example-service` (the template new serv
 
 ## 9. Implementation status
 
-| Item | Status |
-| --- | --- |
-| Phase 0: shared module `packages/python/logging` (`onboard_logging`) used by bff-customer and bff-internal | Done |
-| idp_user_id / customer_id on error and completion log lines (scope state plus contextvar, bound in the auth dependency) | Done |
-| Field names follow the new `iam` model (E5 user auth schema): `display_name` and `okta_login` are redacted keys; internal `user_id`, `user_type` and tenant fields are not bound yet | Partly done: they need code that resolves the user against `iam.user`. The repo `db-migrations` models still use `onboard`/`uid`/`tenant_uid` and must be moved to the new names by their owner |
-| AC1: correlation ID on every log line and every response (incl. 500 and `/health`), `X-Request-ID` exposed via CORS, `traceparent` honoured | Done (bff-customer, bff-internal) |
-| AC2 backend: unhandled error logged as `unhandled_exception`; standard error envelope with `reference`; `ErrorEnvelope` in lasso-schemas and `@lasso/api-types` | Done |
-| AC5 backend: key (exact, suffix, substring) and value-pattern masking: email, phone, SSN, DEA, DSN credentials, Bearer/JWT/`sk-` tokens, `password=` pairs; non-scalar objects (exceptions) are stringified and masked; strings over 64 KB truncated before scanning; applied to tracebacks and foreign stdlib logs | Done. Known gaps: bare 9/10-digit numbers, names and free-form PII in exception text. PHI question (open question 4) still gates sign-off |
-| uvicorn startup/error/access lines routed through the JSON + masking pipeline; `--no-access-log` respected and set on the bff-customer and bff-internal images | Done |
-| Backend file log: `logs/onboard_logs.txt` at the repo root, JSON lines, masked, shared by bff-customer and bff-internal (tell them apart by `service`); on by default in a repo checkout, off in images and tests; `LOG_DIR` / `LOG_TO_FILE=false` override; no rotation (plain append, Windows-safe) | Done |
-| UI log file (`logs/onboard_ui_logs.txt`) | Deferred with the rest of UI logging (a browser cannot write files; it would need a dev-server plugin or a backend endpoint) |
-| Claude guidance: CLAUDE.md Logging section, `add-logging` skill, python-reviewer checks | Done |
-| OpenTelemetry: W3C Trace Context, `trace_id`/`span_id` on every log line, `traceresponse` header, FastAPI + httpx + SQLAlchemy instrumentation, OTLP/HTTP export only when `OTEL_EXPORTER_OTLP_ENDPOINT` is set, span masking (URL query strings dropped, PII masked), `/health` not traced | Done (bff-customer and bff-internal). Not yet verified against a real Dynatrace/OTLP backend; OTel logs bridge not used (logs go via stdout) |
-| Phase 2 frontend (logger, error boundary, `traceparent` on API calls, error reference shown to users, `no-console` lint) | Deferred: built and then removed from this change; UI logging is out of scope for now. The error envelope (`ErrorEnvelope` in `@lasso/api-types`) stays, as the backend contract |
-| Browser agent (Dynatrace RUM or OTel Web SDK) | Deferred with Phase 2; also needs the licensing and third-party-telemetry decisions (open questions 2 and 6) |
-| Container build for bff-internal includes the shared package (repo-root context, `Dockerfile.dockerignore`); built and `/health` verified locally | Done. Not wired into CI (the pipeline only builds bff-customer) |
-| `services/example-service` adopting the shared logging module and Dockerfile changes | Deferred (service not in use; left unchanged) |
-| AC3 event standard and catalog (MPL-438) | Deferred |
-| AC4 health monitoring and on-call alerting | Deferred (infra) |
+| Item                                                                                                                                                                                                                                                                                                                | Status                                                                                                                                                                                          |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Phase 0: shared module `packages/python/logging` (`onboard_logging`) used by bff-customer and bff-internal                                                                                                                                                                                                          | Done                                                                                                                                                                                            |
+| idp_user_id / customer_id on error and completion log lines (scope state plus contextvar, bound in the auth dependency)                                                                                                                                                                                             | Done                                                                                                                                                                                            |
+| Field names follow the new `iam` model (E5 user auth schema): `display_name` and `okta_login` are redacted keys; internal `user_id`, `user_type` and tenant fields are not bound yet                                                                                                                                | Partly done: they need code that resolves the user against `iam.user`. The repo `db-migrations` models still use `onboard`/`uid`/`tenant_uid` and must be moved to the new names by their owner |
+| AC1: correlation ID on every log line and every response (incl. 500 and `/health`), `X-Request-ID` exposed via CORS, `traceparent` honoured                                                                                                                                                                         | Done (bff-customer, bff-internal)                                                                                                                                                               |
+| AC2 backend: unhandled error logged as `unhandled_exception`; standard error envelope with `reference`; `ErrorEnvelope` in onboard-schemas and `@onboard/api-types`                                                                                                                                                 | Done                                                                                                                                                                                            |
+| AC5 backend: key (exact, suffix, substring) and value-pattern masking: email, phone, SSN, DEA, DSN credentials, Bearer/JWT/`sk-` tokens, `password=` pairs; non-scalar objects (exceptions) are stringified and masked; strings over 64 KB truncated before scanning; applied to tracebacks and foreign stdlib logs | Done. Known gaps: bare 9/10-digit numbers, names and free-form PII in exception text. PHI question (open question 4) still gates sign-off                                                       |
+| uvicorn startup/error/access lines routed through the JSON + masking pipeline; `--no-access-log` respected and set on the bff-customer and bff-internal images                                                                                                                                                      | Done                                                                                                                                                                                            |
+| Backend file log: `logs/onboard_logs.txt` at the repo root, JSON lines, masked, shared by bff-customer and bff-internal (tell them apart by `service`); on by default in a repo checkout, off in images and tests; `LOG_DIR` / `LOG_TO_FILE=false` override; no rotation (plain append, Windows-safe)               | Done                                                                                                                                                                                            |
+| UI log file (`logs/onboard_ui_logs.txt`)                                                                                                                                                                                                                                                                            | Deferred with the rest of UI logging (a browser cannot write files; it would need a dev-server plugin or a backend endpoint)                                                                    |
+| Claude guidance: CLAUDE.md Logging section, `add-logging` skill, python-reviewer checks                                                                                                                                                                                                                             | Done                                                                                                                                                                                            |
+| OpenTelemetry: W3C Trace Context, `trace_id`/`span_id` on every log line, `traceresponse` header, FastAPI + httpx + SQLAlchemy instrumentation, OTLP/HTTP export only when `OTEL_EXPORTER_OTLP_ENDPOINT` is set, span masking (URL query strings dropped, PII masked), `/health` not traced                         | Done (bff-customer and bff-internal). Not yet verified against a real Dynatrace/OTLP backend; OTel logs bridge not used (logs go via stdout)                                                    |
+| Phase 2 frontend (logger, error boundary, `traceparent` on API calls, error reference shown to users, `no-console` lint)                                                                                                                                                                                            | Deferred: built and then removed from this change; UI logging is out of scope for now. The error envelope (`ErrorEnvelope` in `@onboard/api-types`) stays, as the backend contract              |
+| Browser agent (Dynatrace RUM or OTel Web SDK)                                                                                                                                                                                                                                                                       | Deferred with Phase 2; also needs the licensing and third-party-telemetry decisions (open questions 2 and 6)                                                                                    |
+| Container build for bff-internal includes the shared package (repo-root context, `Dockerfile.dockerignore`); built and `/health` verified locally                                                                                                                                                                   | Done. Not wired into CI (the pipeline only builds bff-customer)                                                                                                                                 |
+| `services/example-service` adopting the shared logging module and Dockerfile changes                                                                                                                                                                                                                                | Deferred (service not in use; left unchanged)                                                                                                                                                   |
+| AC3 event standard and catalog (MPL-438)                                                                                                                                                                                                                                                                            | Deferred                                                                                                                                                                                        |
+| AC4 health monitoring and on-call alerting                                                                                                                                                                                                                                                                          | Deferred (infra)                                                                                                                                                                                |
 
 ## 10. Review and approval
 
-| Reviewer | Role | Decision | Date |
-| --- | --- | --- | --- |
-|  | Solution Architect |  |  |
-|  | Platform/DevX (P0) |  |  |
-|  | Security / Privacy |  |  |
+| Reviewer | Role               | Decision | Date |
+| -------- | ------------------ | -------- | ---- |
+|          | Solution Architect |          |      |
+|          | Platform/DevX (P0) |          |      |
+|          | Security / Privacy |          |      |

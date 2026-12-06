@@ -1,0 +1,688 @@
+<mxfile host="drawio" version="24.0.0">
+  <diagram id="p1-infra" name="1. OnBoard infrastructure (deck + repo)">
+    <mxGraphModel dx="1600" dy="1000" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="2020" pageHeight="1600" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+
+        <mxCell id="t-title" value="&lt;b&gt;OnBoard infrastructure&lt;/b&gt; · drawn only from the EARB Planning deck (slides 20, 22, 23) and this repo (branch sre/IaC-MPL-424-nkhl). Every box names its source. Anything neither states is in Open questions, not in the drawing." style="text;html=1;whiteSpace=wrap;align=left;verticalAlign=middle;fontSize=13;" vertex="1" parent="1">
+          <mxGeometry x="20" y="5" width="1970" height="30" as="geometry" />
+        </mxCell>
+
+        <!-- Column A: sources -->
+        <mxCell id="a-col" value="SOURCES&lt;br&gt;&lt;span style='font-weight:normal;font-size:10px'&gt;deck s20&lt;/span&gt;" style="rounded=1;arcSize=2;whiteSpace=wrap;html=1;container=1;collapsible=0;recursiveResize=0;verticalAlign=top;spacingTop=6;fontStyle=1;fontSize=12;fillColor=#FAFAFA;strokeColor=#BDBDBD;fontColor=#555555;" vertex="1" parent="1">
+          <mxGeometry x="20" y="50" width="220" height="1090" as="geometry" />
+        </mxCell>
+        <mxCell id="a-cust" value="&lt;b&gt;Customer&lt;/b&gt;&lt;br&gt;answers and documents" style="image;aspect=fixed;html=1;points=[];align=center;verticalLabelPosition=bottom;verticalAlign=top;fontSize=11;image=img/lib/azure2/identity/Users.svg;" vertex="1" parent="a-col">
+          <mxGeometry x="85" y="90" width="50" height="50" as="geometry" />
+        </mxCell>
+        <mxCell id="a-staff" value="&lt;b&gt;McKesson staff&lt;/b&gt;&lt;br&gt;reviews and decisions" style="image;aspect=fixed;html=1;points=[];align=center;verticalLabelPosition=bottom;verticalAlign=top;fontSize=11;image=img/lib/azure2/identity/Users.svg;" vertex="1" parent="a-col">
+          <mxGeometry x="85" y="250" width="50" height="50" as="geometry" />
+        </mxCell>
+        <mxCell id="a-sf" value="&lt;b&gt;Salesforce Pharma 2&lt;/b&gt;&lt;br&gt;customer and prospect records&lt;br&gt;source and target" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#F5F5F5;strokeColor=#666666;fontSize=11;" vertex="1" parent="a-col">
+          <mxGeometry x="15" y="440" width="190" height="80" as="geometry" />
+        </mxCell>
+        <mxCell id="a-sap" value="&lt;b&gt;Master data and SAP&lt;/b&gt;&lt;br&gt;account master&lt;br&gt;&lt;font style='font-size:10px'&gt;SAP EP1 to S/4HANA; Vistex to SimpleMDG (s23)&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#F5F5F5;strokeColor=#666666;fontSize=11;" vertex="1" parent="a-col">
+          <mxGeometry x="15" y="580" width="190" height="90" as="geometry" />
+        </mxCell>
+        <mxCell id="a-3p" value="&lt;b&gt;Third-party data providers&lt;/b&gt;&lt;br&gt;external: business, licence, credit" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#F5F5F5;strokeColor=#666666;fontSize=11;" vertex="1" parent="a-col">
+          <mxGeometry x="15" y="760" width="190" height="70" as="geometry" />
+        </mxCell>
+
+        <!-- Column B: edge and integration -->
+        <mxCell id="b-col" value="EDGE AND INTEGRATION&lt;br&gt;&lt;span style='font-weight:normal;font-size:10px'&gt;deck s20&lt;/span&gt;" style="rounded=1;arcSize=2;whiteSpace=wrap;html=1;container=1;collapsible=0;recursiveResize=0;verticalAlign=top;spacingTop=6;fontStyle=1;fontSize=12;fillColor=#FFF8F0;strokeColor=#E65100;fontColor=#BF360C;" vertex="1" parent="1">
+          <mxGeometry x="260" y="50" width="230" height="1090" as="geometry" />
+        </mxCell>
+        <mxCell id="b-imperva" value="&lt;b&gt;Imperva&lt;/b&gt;&lt;br&gt;web application firewall&lt;br&gt;&lt;b&gt;the only internet ingress&lt;/b&gt; (deck)&lt;br&gt;&lt;br&gt;&lt;font style='font-size:10px'&gt;So it is also the way in for Okta's event hook to bff-customer: public path /api/webhooks/okta/events, the ingress strips /api (repo: routes/okta_events.py, templates/ingress.yaml)&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFF3E0;strokeColor=#E65100;fontSize=11;" vertex="1" parent="b-col">
+          <mxGeometry x="15" y="90" width="200" height="220" as="geometry" />
+        </mxCell>
+        <mxCell id="b-kafka" value="&lt;b&gt;Kafka&lt;/b&gt;&lt;br&gt;change events" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#F5F5F5;strokeColor=#666666;fontSize=11;" vertex="1" parent="b-col">
+          <mxGeometry x="15" y="400" width="200" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="b-mule" value="&lt;b&gt;MuleSoft&lt;/b&gt;&lt;br&gt;APIs&lt;br&gt;payloads unchanged" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#F5F5F5;strokeColor=#666666;fontSize=11;" vertex="1" parent="b-col">
+          <mxGeometry x="15" y="520" width="200" height="330" as="geometry" />
+        </mxCell>
+
+        <!-- Column C: McKesson Azure -->
+        <mxCell id="c-az" value="McKesson's Azure · OnBoard, new, in its own AKS cluster (deck s20)&lt;br&gt;&lt;span style='font-weight:normal'&gt;one AKS cluster per environment · subscriptions: non-prod, UAT, prod (deck s20)&lt;/span&gt;" style="rounded=1;arcSize=1;whiteSpace=wrap;html=1;container=1;collapsible=0;recursiveResize=0;verticalAlign=top;align=left;spacingLeft=40;spacingTop=6;fontStyle=1;fontSize=13;fillColor=#F3F8FD;strokeColor=#0078D4;strokeWidth=2;" vertex="1" parent="1">
+          <mxGeometry x="510" y="50" width="1200" height="1090" as="geometry" />
+        </mxCell>
+        <mxCell id="c-az-icon" value="" style="image;aspect=fixed;html=1;points=[];image=img/lib/azure2/general/Subscriptions.svg;" vertex="1" parent="c-az">
+          <mxGeometry x="10" y="8" width="22" height="26" as="geometry" />
+        </mxCell>
+        <mxCell id="c-lb" value="&lt;b&gt;Azure load balancer&lt;/b&gt;&lt;br&gt;made by the cluster's ingress&lt;br&gt;(repo: AKS app routing);&lt;br&gt;Imperva's origin" style="image;aspect=fixed;html=1;points=[];align=center;verticalLabelPosition=bottom;verticalAlign=top;fontSize=10;image=img/lib/azure2/networking/Load_Balancers.svg;" vertex="1" parent="c-az">
+          <mxGeometry x="36" y="190" width="48" height="48" as="geometry" />
+        </mxCell>
+
+        <mxCell id="c-aks" value="OnBoard AKS cluster · the containers below" style="rounded=1;arcSize=1;whiteSpace=wrap;html=1;container=1;collapsible=0;recursiveResize=0;verticalAlign=top;align=left;spacingLeft=44;spacingTop=8;fontStyle=1;fontSize=11;fillColor=#EEF3FC;strokeColor=#326CE5;" vertex="1" parent="c-az">
+          <mxGeometry x="120" y="60" width="1065" height="730" as="geometry" />
+        </mxCell>
+        <mxCell id="c-aks-icon" value="" style="image;aspect=fixed;html=1;points=[];image=img/lib/azure2/containers/Kubernetes_Services.svg;" vertex="1" parent="c-aks">
+          <mxGeometry x="8" y="6" width="30" height="27" as="geometry" />
+        </mxCell>
+        <mxCell id="c-ing" value="&lt;b&gt;Ingress&lt;/b&gt;&lt;br&gt;nginx, AKS app routing (repo)&lt;br&gt;&lt;font style='font-size:9px'&gt;/ to web-customer&lt;br&gt;/auth, /api to bff-customer&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#E1D5E7;strokeColor=#9673A6;fontSize=10;" vertex="1" parent="c-aks">
+          <mxGeometry x="15" y="70" width="140" height="90" as="geometry" />
+        </mxCell>
+
+        <mxCell id="g-ext" value="INTERNET-FACING · 4 · reached only through Imperva, the load balancer and the ingress" style="rounded=1;arcSize=3;whiteSpace=wrap;html=1;container=1;collapsible=0;recursiveResize=0;verticalAlign=top;align=left;spacingLeft=10;spacingTop=4;fontStyle=1;fontSize=11;fillColor=#FFFFFF;strokeColor=#E65100;fontColor=#BF360C;" vertex="1" parent="c-aks">
+          <mxGeometry x="175" y="40" width="875" height="130" as="geometry" />
+        </mxCell>
+        <mxCell id="s-webc" value="&lt;b&gt;web-customer&lt;/b&gt;&lt;br&gt;Customer portal (React)&lt;br&gt;&lt;font style='font-size:9px;color:#555'&gt;deck: Customer portal · repo: apps/web-customer&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fontSize=10;fillColor=#D5E8D4;strokeColor=#82B366;" vertex="1" parent="g-ext">
+          <mxGeometry x="10" y="38" width="205" height="76" as="geometry" />
+        </mxCell>
+        <mxCell id="s-bffc" value="&lt;b&gt;bff-customer&lt;/b&gt;&lt;br&gt;portal API: sign-in, onboarding,&lt;br&gt;Okta event hook&lt;br&gt;&lt;font style='font-size:9px;color:#555'&gt;repo: apps/bff-customer&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fontSize=10;fillColor=#D5E8D4;strokeColor=#82B366;" vertex="1" parent="g-ext">
+          <mxGeometry x="225" y="38" width="205" height="76" as="geometry" />
+        </mxCell>
+        <mxCell id="s-webi" value="&lt;b&gt;web-internal&lt;/b&gt;&lt;br&gt;Command Center (React)&lt;br&gt;&lt;font style='font-size:9px;color:#555'&gt;deck: Command Center · repo: apps/web-internal&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fontSize=10;fillColor=#DAE8FC;strokeColor=#6C8EBF;" vertex="1" parent="g-ext">
+          <mxGeometry x="440" y="38" width="205" height="76" as="geometry" />
+        </mxCell>
+        <mxCell id="s-bffi" value="&lt;b&gt;bff-internal&lt;/b&gt;&lt;br&gt;Command Center API: staff&lt;br&gt;sign-in, role administration&lt;br&gt;&lt;font style='font-size:9px;color:#555'&gt;repo: apps/bff-internal&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fontSize=10;fillColor=#DAE8FC;strokeColor=#6C8EBF;" vertex="1" parent="g-ext">
+          <mxGeometry x="655" y="38" width="205" height="76" as="geometry" />
+        </mxCell>
+
+        <mxCell id="g-int" value="STRICTLY INTERNAL · up to 15 · no ingress of their own (repo services/README: never called by a browser)" style="rounded=1;arcSize=2;whiteSpace=wrap;html=1;container=1;collapsible=0;recursiveResize=0;verticalAlign=top;align=left;spacingLeft=10;spacingTop=4;fontStyle=1;fontSize=11;fillColor=#FFFFFF;strokeColor=#326CE5;fontColor=#1A4FA0;" vertex="1" parent="c-aks">
+          <mxGeometry x="175" y="190" width="875" height="450" as="geometry" />
+        </mxCell>
+        <mxCell id="r1" value="Identity and access&lt;br&gt;&lt;font style='font-weight:normal;font-size:9px'&gt;repo&lt;/font&gt;" style="text;html=1;align=left;verticalAlign=middle;fontSize=10;fontStyle=1;whiteSpace=wrap;" vertex="1" parent="g-int">
+          <mxGeometry x="10" y="32" width="130" height="54" as="geometry" />
+        </mxCell>
+        <mxCell id="s-user" value="&lt;b&gt;user-service&lt;/b&gt;&lt;br&gt;users, tenants, roles" style="rounded=1;whiteSpace=wrap;html=1;fontSize=10;fillColor=#DAE8FC;strokeColor=#6C8EBF;" vertex="1" parent="g-int">
+          <mxGeometry x="145" y="32" width="110" height="54" as="geometry" />
+        </mxCell>
+        <mxCell id="s-inv" value="&lt;b&gt;invitation-service&lt;/b&gt;&lt;br&gt;deck: Identity provisioning" style="rounded=1;whiteSpace=wrap;html=1;fontSize=10;fillColor=#DAE8FC;strokeColor=#6C8EBF;" vertex="1" parent="g-int">
+          <mxGeometry x="263" y="32" width="110" height="54" as="geometry" />
+        </mxCell>
+
+        <mxCell id="r2" value="Workflow: definition and control&lt;br&gt;&lt;font style='font-weight:normal;font-size:9px'&gt;deck&lt;/font&gt;" style="text;html=1;align=left;verticalAlign=middle;fontSize=10;fontStyle=1;whiteSpace=wrap;" vertex="1" parent="g-int">
+          <mxGeometry x="10" y="100" width="130" height="54" as="geometry" />
+        </mxCell>
+        <mxCell id="s-wdef" value="&lt;b&gt;Workflow definitions&lt;/b&gt;&lt;br&gt;versioned · Python" style="rounded=1;whiteSpace=wrap;html=1;fontSize=10;fillColor=#FFFFFF;strokeColor=#999999;dashed=1;dashPattern=6 3;" vertex="1" parent="g-int">
+          <mxGeometry x="145" y="100" width="110" height="54" as="geometry" />
+        </mxCell>
+        <mxCell id="s-rules" value="&lt;b&gt;Rules service&lt;/b&gt;&lt;br&gt;config, or a rules engine" style="rounded=1;whiteSpace=wrap;html=1;fontSize=10;fillColor=#FFFFFF;strokeColor=#999999;dashed=1;dashPattern=6 3;" vertex="1" parent="g-int">
+          <mxGeometry x="263" y="100" width="110" height="54" as="geometry" />
+        </mxCell>
+
+        <mxCell id="r3" value="Workflow: execution&lt;br&gt;&lt;font style='font-weight:normal;font-size:9px'&gt;deck&lt;/font&gt;" style="text;html=1;align=left;verticalAlign=middle;fontSize=10;fontStyle=1;whiteSpace=wrap;" vertex="1" parent="g-int">
+          <mxGeometry x="10" y="168" width="130" height="54" as="geometry" />
+        </mxCell>
+        <mxCell id="s-router" value="&lt;b&gt;Event router&lt;/b&gt;&lt;br&gt;Python" style="rounded=1;whiteSpace=wrap;html=1;fontSize=10;fillColor=#FFFFFF;strokeColor=#999999;dashed=1;dashPattern=6 3;" vertex="1" parent="g-int">
+          <mxGeometry x="145" y="168" width="110" height="54" as="geometry" />
+        </mxCell>
+        <mxCell id="s-engine" value="&lt;b&gt;Workflow engine&lt;/b&gt;&lt;br&gt;&lt;font style='font-size:9px'&gt;Temporal, or durable execution in PostgreSQL&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fontSize=10;fillColor=#FFFFFF;strokeColor=#999999;dashed=1;dashPattern=6 3;" vertex="1" parent="g-int">
+          <mxGeometry x="263" y="168" width="110" height="54" as="geometry" />
+        </mxCell>
+        <mxCell id="s-workers" value="&lt;b&gt;Step workers&lt;/b&gt;&lt;br&gt;Python" style="rounded=1;whiteSpace=wrap;html=1;fontSize=10;fillColor=#FFFFFF;strokeColor=#999999;dashed=1;dashPattern=6 3;" vertex="1" parent="g-int">
+          <mxGeometry x="381" y="168" width="110" height="54" as="geometry" />
+        </mxCell>
+        <mxCell id="s-queues" value="&lt;b&gt;Work queues&lt;/b&gt;&lt;br&gt;staff tasks by priority" style="rounded=1;whiteSpace=wrap;html=1;fontSize=10;fillColor=#FFFFFF;strokeColor=#999999;dashed=1;dashPattern=6 3;" vertex="1" parent="g-int">
+          <mxGeometry x="499" y="168" width="110" height="54" as="geometry" />
+        </mxCell>
+        <mxCell id="s-sla" value="&lt;b&gt;SLA service&lt;/b&gt;&lt;br&gt;clocks, warnings, breaches" style="rounded=1;whiteSpace=wrap;html=1;fontSize=10;fillColor=#FFFFFF;strokeColor=#999999;dashed=1;dashPattern=6 3;" vertex="1" parent="g-int">
+          <mxGeometry x="617" y="168" width="110" height="54" as="geometry" />
+        </mxCell>
+        <mxCell id="s-exq" value="&lt;b&gt;Exception queue&lt;/b&gt;&lt;br&gt;retry and replay" style="rounded=1;whiteSpace=wrap;html=1;fontSize=10;fillColor=#FFFFFF;strokeColor=#999999;dashed=1;dashPattern=6 3;" vertex="1" parent="g-int">
+          <mxGeometry x="735" y="168" width="110" height="54" as="geometry" />
+        </mxCell>
+
+        <mxCell id="r4" value="Translation and connections&lt;br&gt;&lt;font style='font-weight:normal;font-size:9px'&gt;deck&lt;/font&gt;" style="text;html=1;align=left;verticalAlign=middle;fontSize=10;fontStyle=1;whiteSpace=wrap;" vertex="1" parent="g-int">
+          <mxGeometry x="10" y="236" width="130" height="54" as="geometry" />
+        </mxCell>
+        <mxCell id="s-sfsync" value="&lt;b&gt;Salesforce sync&lt;/b&gt;&lt;br&gt;&lt;font style='font-size:9px'&gt;maps OnBoard's model to Salesforce by meaning&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fontSize=10;fillColor=#FFFFFF;strokeColor=#999999;dashed=1;dashPattern=6 3;" vertex="1" parent="g-int">
+          <mxGeometry x="145" y="236" width="110" height="54" as="geometry" />
+        </mxCell>
+        <mxCell id="s-sign" value="&lt;b&gt;Signature integration&lt;/b&gt;&lt;br&gt;agreements" style="rounded=1;whiteSpace=wrap;html=1;fontSize=10;fillColor=#FFFFFF;strokeColor=#999999;dashed=1;dashPattern=6 3;" vertex="1" parent="g-int">
+          <mxGeometry x="263" y="236" width="110" height="54" as="geometry" />
+        </mxCell>
+        <mxCell id="s-notif" value="&lt;b&gt;Notification&lt;/b&gt;&lt;br&gt;&lt;font style='font-size:9px'&gt;customers, teams and platforms&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fontSize=10;fillColor=#FFFFFF;strokeColor=#999999;dashed=1;dashPattern=6 3;" vertex="1" parent="g-int">
+          <mxGeometry x="381" y="236" width="110" height="54" as="geometry" />
+        </mxCell>
+
+        <mxCell id="r5" value="Data capture and validation (AI)&lt;br&gt;&lt;font style='font-weight:normal;font-size:9px'&gt;deck&lt;/font&gt;" style="text;html=1;align=left;verticalAlign=middle;fontSize=10;fontStyle=1;whiteSpace=wrap;" vertex="1" parent="g-int">
+          <mxGeometry x="10" y="304" width="130" height="54" as="geometry" />
+        </mxCell>
+        <mxCell id="s-enrich" value="&lt;b&gt;Data enrichment&lt;/b&gt;&lt;br&gt;look up and check values" style="rounded=1;whiteSpace=wrap;html=1;fontSize=10;fillColor=#FFFFFF;strokeColor=#999999;dashed=1;dashPattern=6 3;" vertex="1" parent="g-int">
+          <mxGeometry x="145" y="304" width="110" height="54" as="geometry" />
+        </mxCell>
+        <mxCell id="s-docproc" value="&lt;b&gt;Document processing&lt;/b&gt;&lt;br&gt;classify and extract" style="rounded=1;whiteSpace=wrap;html=1;fontSize=10;fillColor=#FFFFFF;strokeColor=#999999;dashed=1;dashPattern=6 3;" vertex="1" parent="g-int">
+          <mxGeometry x="263" y="304" width="110" height="54" as="geometry" />
+        </mxCell>
+
+        <mxCell id="g-int-note" value="&lt;b&gt;Not separate, per the deck:&lt;/b&gt; Timers (in the engine) · Workflow administration (through Command Center) · Review and confirmation (Command Center and portal).&lt;br&gt;&lt;b&gt;Up to 15:&lt;/b&gt; the deck lists components, not deployables; some may be combined.&lt;br&gt;&lt;b&gt;Today (repo):&lt;/b&gt; early versions run as code inside bff-customer: in-memory workflow engine and definitions (app/workflows), archetype rules (app/rules), Claude calls (app/llm), invite email (app/email), document upload simulation (routes/documents.py)." style="text;html=1;whiteSpace=wrap;align=left;verticalAlign=top;fontSize=10;fontColor=#333333;" vertex="1" parent="g-int">
+          <mxGeometry x="10" y="368" width="855" height="76" as="geometry" />
+        </mxCell>
+
+        <mxCell id="c-jobs" value="&lt;b&gt;Jobs&lt;/b&gt;, no network exposure (repo): db-migrate (Helm pre-install / pre-upgrade hook) · session purge (python -m session_core.purge; no schedule in the repo yet) · one-off with kubectl: seed-customers, link-user, psql-check" style="rounded=1;whiteSpace=wrap;html=1;fontSize=10;fillColor=#F5F5F5;strokeColor=#BDBDBD;fontColor=#333333;align=left;spacingLeft=10;" vertex="1" parent="c-aks">
+          <mxGeometry x="175" y="655" width="875" height="55" as="geometry" />
+        </mxCell>
+
+        <!-- Data tier -->
+        <mxCell id="c-data" value="DATA TIER · data held by OnBoard (deck s20) · not reachable from the internet (repo, jobs/psql-check.yaml: &quot;the server has no public access&quot;)" style="rounded=1;arcSize=2;whiteSpace=wrap;html=1;container=1;collapsible=0;recursiveResize=0;verticalAlign=top;align=left;spacingLeft=10;spacingTop=6;fontStyle=1;fontSize=11;fillColor=#FFFFFF;strokeColor=#2E7D32;fontColor=#1B5E20;" vertex="1" parent="c-az">
+          <mxGeometry x="120" y="810" width="700" height="265" as="geometry" />
+        </mxCell>
+        <mxCell id="d-pg" value="Azure Database&lt;br&gt;for PostgreSQL&lt;br&gt;(repo: db/engine.py)" style="image;aspect=fixed;html=1;points=[];align=center;verticalLabelPosition=bottom;verticalAlign=top;fontSize=10;image=img/lib/azure2/databases/Azure_Database_PostgreSQL_Server.svg;" vertex="1" parent="c-data">
+          <mxGeometry x="40" y="55" width="36" height="48" as="geometry" />
+        </mxCell>
+        <mxCell id="d-pg-note" value="&lt;b&gt;Deck:&lt;/b&gt; onboarding record (OnBoard's own data model), provenance and audit.&lt;br&gt;&lt;b&gt;Repo today:&lt;/b&gt; one database, schema &lt;i&gt;onboard&lt;/i&gt;: users, tenants, roles and permissions, sessions. Used by bff-customer, bff-internal, user-service, db-migrate, session purge." style="text;html=1;whiteSpace=wrap;align=left;verticalAlign=top;fontSize=10;fontColor=#333333;" vertex="1" parent="c-data">
+          <mxGeometry x="120" y="45" width="230" height="160" as="geometry" />
+        </mxCell>
+        <mxCell id="d-blob" value="Azure Blob&lt;br&gt;Storage" style="image;aspect=fixed;html=1;points=[];align=center;verticalLabelPosition=bottom;verticalAlign=top;fontSize=10;image=img/lib/azure2/storage/Storage_Accounts.svg;" vertex="1" parent="c-data">
+          <mxGeometry x="380" y="60" width="48" height="38" as="geometry" />
+        </mxCell>
+        <mxCell id="d-blob-note" value="&lt;b&gt;Deck:&lt;/b&gt; customer documents during onboarding.&lt;br&gt;&lt;b&gt;Repo today:&lt;/b&gt; documents are held in memory (routes/documents.py); optional Okta audit archive written by invitation-service." style="text;html=1;whiteSpace=wrap;align=left;verticalAlign=top;fontSize=10;fontColor=#333333;" vertex="1" parent="c-data">
+          <mxGeometry x="450" y="45" width="240" height="130" as="geometry" />
+        </mxCell>
+        <mxCell id="d-ret" value="&lt;b&gt;Retention and deletion&lt;/b&gt; of documents and personal data: to be agreed (deck)." style="text;html=1;whiteSpace=wrap;align=left;verticalAlign=middle;fontSize=10;fontColor=#333333;" vertex="1" parent="c-data">
+          <mxGeometry x="20" y="215" width="660" height="35" as="geometry" />
+        </mxCell>
+
+        <!-- Azure services the cluster uses -->
+        <mxCell id="c-svc" value="AZURE SERVICES THE APPS USE" style="rounded=1;arcSize=2;whiteSpace=wrap;html=1;container=1;collapsible=0;recursiveResize=0;verticalAlign=top;align=left;spacingLeft=10;spacingTop=6;fontStyle=1;fontSize=11;fillColor=#FFFFFF;strokeColor=#8A8886;" vertex="1" parent="c-az">
+          <mxGeometry x="840" y="810" width="345" height="265" as="geometry" />
+        </mxCell>
+        <mxCell id="v-kv" value="&lt;b&gt;Key Vault&lt;/b&gt;&lt;br&gt;deck; repo: CSI driver +&lt;br&gt;workload identity" style="image;aspect=fixed;html=1;points=[];align=center;verticalLabelPosition=bottom;verticalAlign=top;fontSize=9;image=img/lib/azure2/security/Key_Vaults.svg;" vertex="1" parent="c-svc">
+          <mxGeometry x="62" y="40" width="40" height="40" as="geometry" />
+        </mxCell>
+        <mxCell id="v-reg" value="&lt;b&gt;Image registry&lt;/b&gt;&lt;br&gt;deck: JFrog&lt;br&gt;repo today: ACR" style="image;aspect=fixed;html=1;points=[];align=center;verticalLabelPosition=bottom;verticalAlign=top;fontSize=9;image=img/lib/azure2/containers/Container_Registries.svg;" vertex="1" parent="c-svc">
+          <mxGeometry x="232" y="40" width="42" height="38" as="geometry" />
+        </mxCell>
+        <mxCell id="v-ai" value="&lt;b&gt;Azure AI Foundry&lt;/b&gt;&lt;br&gt;Claude (deck)" style="rounded=1;whiteSpace=wrap;html=1;fontSize=9;fillColor=#FFFFFF;strokeColor=#999999;dashed=1;dashPattern=6 3;" vertex="1" parent="c-svc">
+          <mxGeometry x="22" y="160" width="120" height="44" as="geometry" />
+        </mxCell>
+        <mxCell id="v-acs" value="&lt;b&gt;Communication Services Email&lt;/b&gt;&lt;br&gt;repo: bff-customer invite email" style="image;aspect=fixed;html=1;points=[];align=center;verticalLabelPosition=bottom;verticalAlign=top;fontSize=9;image=img/lib/azure2/other/Azure_Communication_Services.svg;" vertex="1" parent="c-svc">
+          <mxGeometry x="233" y="155" width="40" height="40" as="geometry" />
+        </mxCell>
+
+        <!-- Column D: services OnBoard uses -->
+        <mxCell id="e-col" value="SERVICES ONBOARD USES&lt;br&gt;&lt;span style='font-weight:normal;font-size:10px'&gt;deck s20, unless marked repo&lt;/span&gt;" style="rounded=1;arcSize=2;whiteSpace=wrap;html=1;container=1;collapsible=0;recursiveResize=0;verticalAlign=top;spacingTop=6;fontStyle=1;fontSize=12;fillColor=#FAFAFA;strokeColor=#BDBDBD;fontColor=#555555;" vertex="1" parent="1">
+          <mxGeometry x="1730" y="50" width="260" height="1090" as="geometry" />
+        </mxCell>
+        <mxCell id="e-okta" value="&lt;b&gt;Okta&lt;/b&gt;&lt;br&gt;identity&lt;br&gt;&lt;font style='font-size:9px'&gt;repo: sign-in for both BFFs and the browser (okta-auth-js); user provisioning by invitation-service; calls back with the event hook&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#F5F5F5;strokeColor=#666666;fontSize=11;" vertex="1" parent="e-col">
+          <mxGeometry x="15" y="80" width="230" height="110" as="geometry" />
+        </mxCell>
+        <mxCell id="e-docu" value="&lt;b&gt;Docusign&lt;/b&gt;&lt;br&gt;e-signature" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#F5F5F5;strokeColor=#666666;fontSize=11;" vertex="1" parent="e-col">
+          <mxGeometry x="15" y="230" width="230" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="e-marketo" value="&lt;b&gt;Marketo&lt;/b&gt;&lt;br&gt;customer email" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#F5F5F5;strokeColor=#666666;fontSize=11;" vertex="1" parent="e-col">
+          <mxGeometry x="15" y="320" width="230" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="e-order" value="&lt;b&gt;Ordering platforms&lt;/b&gt;&lt;br&gt;told a customer is ready" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#F5F5F5;strokeColor=#666666;fontSize=11;" vertex="1" parent="e-col">
+          <mxGeometry x="15" y="410" width="230" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="e-anth" value="&lt;b&gt;Anthropic API&lt;/b&gt; (repo)&lt;br&gt;&lt;font style='font-size:9px'&gt;Claude, called directly by bff-customer today (app/llm). The deck routes Claude through Azure AI Foundry instead.&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#666666;fontSize=11;dashed=1;" vertex="1" parent="e-col">
+          <mxGeometry x="15" y="520" width="230" height="80" as="geometry" />
+        </mxCell>
+        <mxCell id="e-report" value="&lt;b&gt;Reporting&lt;/b&gt;&lt;br&gt;Snowflake and One Stop (s20)&lt;br&gt;Snowflake, Power BI (s23)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#F5F5F5;strokeColor=#666666;fontSize=11;" vertex="1" parent="e-col">
+          <mxGeometry x="15" y="890" width="230" height="80" as="geometry" />
+        </mxCell>
+
+        <!-- Platform and operations -->
+        <mxCell id="f-ops" value="PLATFORM AND OPERATIONS · McKesson's Azure landing zone (deck s20, as written there)" style="rounded=1;arcSize=2;whiteSpace=wrap;html=1;container=1;collapsible=0;recursiveResize=0;verticalAlign=top;align=left;spacingLeft=10;spacingTop=6;fontStyle=1;fontSize=12;fillColor=#FFFFFF;strokeColor=#37474F;" vertex="1" parent="1">
+          <mxGeometry x="20" y="1160" width="1970" height="150" as="geometry" />
+        </mxCell>
+        <mxCell id="f-host" value="&lt;b&gt;Hosting and network&lt;/b&gt;&lt;br&gt;AKS cluster per environment&lt;br&gt;Subscriptions: non-prod, UAT, prod&lt;br&gt;Imperva is the only internet ingress" style="text;html=1;whiteSpace=wrap;align=left;verticalAlign=top;fontSize=10;" vertex="1" parent="f-ops">
+          <mxGeometry x="15" y="35" width="440" height="105" as="geometry" />
+        </mxCell>
+        <mxCell id="f-sec" value="&lt;b&gt;Security, identity and privacy&lt;/b&gt;&lt;br&gt;No PHI expected · Holds some PII&lt;br&gt;Okta sign-in · Roles held in OnBoard · Workload identity · Key Vault · CyberArk&lt;br&gt;Encrypted in transit and at rest · Malware scan" style="text;html=1;whiteSpace=wrap;align=left;verticalAlign=top;fontSize=10;" vertex="1" parent="f-ops">
+          <mxGeometry x="475" y="35" width="480" height="105" as="geometry" />
+        </mxCell>
+        <mxCell id="f-mon" value="&lt;b&gt;Monitoring and audit&lt;/b&gt;&lt;br&gt;Dynatrace · SIEM · Correlation ID on every call · No PII in logs&lt;br&gt;&lt;font style='font-size:9px;color:#555'&gt;repo (ADR-0005): OpenTelemetry, exported over OTLP only when OTEL_EXPORTER_OTLP_ENDPOINT is set; the sink (Dynatrace or other) is configuration&lt;/font&gt;" style="text;html=1;whiteSpace=wrap;align=left;verticalAlign=top;fontSize=10;" vertex="1" parent="f-ops">
+          <mxGeometry x="975" y="35" width="480" height="105" as="geometry" />
+        </mxCell>
+        <mxCell id="f-del" value="&lt;b&gt;Delivery&lt;/b&gt;&lt;br&gt;GitHub Enterprise · GitHub Actions · JFrog · Terraform&lt;br&gt;McKesson change management" style="text;html=1;whiteSpace=wrap;align=left;verticalAlign=top;fontSize=10;" vertex="1" parent="f-ops">
+          <mxGeometry x="1475" y="35" width="480" height="105" as="geometry" />
+        </mxCell>
+
+        <!-- Open questions -->
+        <mxCell id="q" value="&lt;b&gt;Open questions: not stated in the deck or the repo, so not drawn&lt;/b&gt;&lt;br&gt;1. Network layout: address ranges, subnets, and how the cluster reaches PostgreSQL, Blob and Key Vault privately. The deck's Network Architecture slide (26) is still a placeholder.&lt;br&gt;2. How MuleSoft and Kafka connect to the cluster (private network or through Imperva), and which side opens each connection.&lt;br&gt;3. The outbound path from the cluster to Okta, Docusign, Marketo, ordering platforms and AI (direct, or through a McKesson firewall).&lt;br&gt;4. Whether Docusign calls into OnBoard (the deck shows data both ways). If it does, that call also needs a path through Imperva.&lt;br&gt;5. Which of the up-to-15 internal components become separate deployables.&lt;br&gt;6. Hostnames and TLS certificates for each environment (the repo's dev uses nip.io names and a self-signed certificate).&lt;br&gt;7. With Imperva in front of the ingress there are two proxies; bff-customer's TRUSTED_PROXY_COUNT is 1 in every values file today, and the Dockerfile comment on forwarded headers still describes Container Apps." style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFF8E1;strokeColor=#F9A825;fontSize=11;align=left;verticalAlign=top;spacingLeft=10;spacingTop=6;spacingRight=10;" vertex="1" parent="1">
+          <mxGeometry x="20" y="1325" width="1970" height="175" as="geometry" />
+        </mxCell>
+
+        <mxCell id="legend" value="&lt;b&gt;Status:&lt;/b&gt; &lt;span style='background:#D5E8D4'&gt;&amp;nbsp;runs in dev (repo values files)&amp;nbsp;&lt;/span&gt; &lt;span style='background:#DAE8FC'&gt;&amp;nbsp;in this repo, not deployed by the Helm chart&amp;nbsp;&lt;/span&gt; &lt;span style='border:1px dashed #999'&gt;&amp;nbsp;in the deck only (planned)&amp;nbsp;&lt;/span&gt; &lt;span style='background:#F5F5F5'&gt;&amp;nbsp;outside OnBoard&amp;nbsp;&lt;/span&gt;    Orange = internet path · green = data tier · dashed lines = asynchronous or scheduled (deck).    Icons: Microsoft Azure architecture icons (draw.io library)." style="text;html=1;whiteSpace=wrap;align=left;verticalAlign=middle;fontSize=11;fontColor=#333333;" vertex="1" parent="1">
+          <mxGeometry x="20" y="1510" width="1970" height="30" as="geometry" />
+        </mxCell>
+
+        <!-- Edges -->
+        <mxCell id="x1" value="user access" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;fontSize=10;endArrow=block;endFill=1;strokeColor=#E65100;fontColor=#BF360C;strokeWidth=2;labelBackgroundColor=#FFFFFF;" edge="1" parent="1" source="a-cust" target="b-imperva">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="x2" value="user access" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;fontSize=10;endArrow=block;endFill=1;strokeColor=#E65100;fontColor=#BF360C;strokeWidth=2;labelBackgroundColor=#FFFFFF;" edge="1" parent="1" source="a-staff" target="b-imperva">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="x3" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;fontSize=10;endArrow=block;endFill=1;strokeColor=#E65100;strokeWidth=2;labelBackgroundColor=#FFFFFF;" edge="1" parent="1" source="b-imperva" target="c-lb">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="x4" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;fontSize=10;endArrow=block;endFill=1;strokeColor=#E65100;strokeWidth=2;labelBackgroundColor=#FFFFFF;" edge="1" parent="1" source="c-lb" target="c-ing">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="x5" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;fontSize=10;endArrow=block;endFill=1;strokeColor=#E65100;strokeWidth=2;labelBackgroundColor=#FFFFFF;" edge="1" parent="1" source="c-ing" target="g-ext">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="x6" value="in-cluster calls (repo: BFFs to user-service, with a service token)" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;fontSize=10;endArrow=block;endFill=1;strokeColor=#444444;labelBackgroundColor=#FFFFFF;" edge="1" parent="1" source="g-ext" target="g-int">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="x7" value="read, write · reconcile" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;fontSize=9;endArrow=block;endFill=1;startArrow=block;startFill=1;strokeColor=#444444;labelBackgroundColor=#FFFFFF;" edge="1" parent="1" source="a-sf" target="b-mule">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="x8" value="changes" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;fontSize=9;endArrow=block;endFill=1;strokeColor=#444444;labelBackgroundColor=#FFFFFF;dashed=1;" edge="1" parent="1" source="a-sf" target="b-kafka">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="x9" value="existing" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;fontSize=9;endArrow=block;endFill=1;startArrow=block;startFill=1;strokeColor=#9E9E9E;fontColor=#757575;labelBackgroundColor=#FFFFFF;" edge="1" parent="1" source="a-sap" target="a-sf">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="x10" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;fontSize=9;endArrow=block;endFill=1;strokeColor=#444444;labelBackgroundColor=#FFFFFF;" edge="1" parent="1" source="a-3p" target="b-mule">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="x11" value="change events" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;fontSize=9;endArrow=block;endFill=1;strokeColor=#444444;labelBackgroundColor=#FFFFFF;dashed=1;" edge="1" parent="1" source="b-kafka" target="s-router">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="x12" value="Salesforce data" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;fontSize=9;endArrow=block;endFill=1;startArrow=block;startFill=1;strokeColor=#444444;labelBackgroundColor=#FFFFFF;" edge="1" parent="1" source="b-mule" target="s-sfsync">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="x13" value="third-party lookups" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;fontSize=9;endArrow=block;endFill=1;strokeColor=#444444;labelBackgroundColor=#FFFFFF;" edge="1" parent="1" source="b-mule" target="s-enrich">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="x14" value="private (repo)" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;fontSize=10;endArrow=block;endFill=1;strokeColor=#2E7D32;fontColor=#1B5E20;strokeWidth=2;labelBackgroundColor=#FFFFFF;" edge="1" parent="1" source="c-aks" target="c-data">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="x15" value="workload identity" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;fontSize=10;endArrow=block;endFill=1;strokeColor=#444444;labelBackgroundColor=#FFFFFF;" edge="1" parent="1" source="c-aks" target="c-svc">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="x16" value="sign-in, provisioning" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;fontSize=10;endArrow=block;endFill=1;strokeColor=#444444;labelBackgroundColor=#FFFFFF;" edge="1" parent="1" source="c-aks" target="e-okta">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="x17" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;fontSize=10;endArrow=block;endFill=1;startArrow=block;startFill=1;strokeColor=#444444;labelBackgroundColor=#FFFFFF;" edge="1" parent="1" source="s-sign" target="e-docu">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="x18" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;fontSize=10;endArrow=block;endFill=1;strokeColor=#444444;labelBackgroundColor=#FFFFFF;dashed=1;" edge="1" parent="1" source="s-notif" target="e-marketo">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="x19" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;fontSize=10;endArrow=block;endFill=1;strokeColor=#444444;labelBackgroundColor=#FFFFFF;dashed=1;" edge="1" parent="1" source="s-notif" target="e-order">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="x20" value="today" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;fontSize=9;endArrow=block;endFill=1;strokeColor=#9E9E9E;fontColor=#757575;labelBackgroundColor=#FFFFFF;dashed=1;" edge="1" parent="1" source="s-bffc" target="e-anth">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="x21" value="scheduled" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;fontSize=10;endArrow=block;endFill=1;strokeColor=#444444;labelBackgroundColor=#FFFFFF;dashed=1;dashPattern=2 2;" edge="1" parent="1" source="c-data" target="e-report">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+
+  <diagram id="p2-inventory" name="2. Microservice inventory">
+    <mxGraphModel dx="1600" dy="1000" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1980" pageHeight="1500" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+
+        <mxCell id="i-c-ext" value="&lt;font style='font-size:44px'&gt;&lt;b&gt;4&lt;/b&gt;&lt;/font&gt;&lt;br&gt;internet-facing&lt;br&gt;&lt;font style='font-size:10px'&gt;only through Imperva and the ingress&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFF3E0;strokeColor=#E65100;fontColor=#BF360C;fontSize=13;" vertex="1" parent="1">
+          <mxGeometry x="40" y="40" width="300" height="120" as="geometry" />
+        </mxCell>
+        <mxCell id="i-c-int" value="&lt;font style='font-size:44px'&gt;&lt;b&gt;up to 15&lt;/b&gt;&lt;/font&gt;&lt;br&gt;strictly internal&lt;br&gt;&lt;font style='font-size:10px'&gt;2 in the repo, 13 in the deck only&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#E8F0FC;strokeColor=#326CE5;fontColor=#1A4FA0;fontSize=13;" vertex="1" parent="1">
+          <mxGeometry x="370" y="40" width="300" height="120" as="geometry" />
+        </mxCell>
+        <mxCell id="i-c-db" value="&lt;font style='font-size:30px'&gt;&lt;b&gt;Data tier&lt;/b&gt;&lt;/font&gt;&lt;br&gt;PostgreSQL + Blob Storage&lt;br&gt;&lt;font style='font-size:10px'&gt;outside the cluster, not reachable from the internet&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#E8F5E9;strokeColor=#2E7D32;fontColor=#1B5E20;fontSize=13;" vertex="1" parent="1">
+          <mxGeometry x="700" y="40" width="300" height="120" as="geometry" />
+        </mxCell>
+        <mxCell id="i-c-jobs" value="&lt;font style='font-size:44px'&gt;&lt;b&gt;5&lt;/b&gt;&lt;/font&gt;&lt;br&gt;jobs (repo)&lt;br&gt;&lt;font style='font-size:10px'&gt;no network exposure&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#F5F5F5;strokeColor=#9E9E9E;fontColor=#424242;fontSize=13;" vertex="1" parent="1">
+          <mxGeometry x="1030" y="40" width="300" height="120" as="geometry" />
+        </mxCell>
+
+        <mxCell id="i-table" value="&lt;table border='1' cellpadding='4' cellspacing='0' style='border-collapse:collapse;width:100%;font-size:11px;border-color:#BBBBBB'&gt;&lt;tr style='background:#37474F;color:#FFFFFF'&gt;&lt;th&gt;#&lt;/th&gt;&lt;th&gt;Service or component&lt;/th&gt;&lt;th&gt;What it does&lt;/th&gt;&lt;th&gt;Exposure&lt;/th&gt;&lt;th&gt;Status&lt;/th&gt;&lt;th&gt;Source&lt;/th&gt;&lt;th&gt;Data and services it uses&lt;/th&gt;&lt;/tr&gt;&lt;tr style='background:#FFF3E0'&gt;&lt;td colspan='7'&gt;&lt;b&gt;Internet-facing (4): the deck routes customers and McKesson staff through Imperva to the Customer portal and the Command Center&lt;/b&gt;&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td&gt;1&lt;/td&gt;&lt;td&gt;&lt;b&gt;web-customer&lt;/b&gt;&lt;/td&gt;&lt;td&gt;Customer portal: intake and status (React)&lt;/td&gt;&lt;td&gt;Internet: /&lt;/td&gt;&lt;td bgcolor='#D5E8D4'&gt;Runs in dev&lt;/td&gt;&lt;td&gt;deck s20 &amp;quot;Customer portal&amp;quot;; repo apps/web-customer&lt;/td&gt;&lt;td&gt;static files; the browser signs in with Okta (okta-auth-js)&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td&gt;2&lt;/td&gt;&lt;td&gt;&lt;b&gt;bff-customer&lt;/b&gt;&lt;/td&gt;&lt;td&gt;API for the portal: sign-in, onboarding; receives Okta's event hook&lt;/td&gt;&lt;td&gt;Internet: /auth, /api (Okta's event hook arrives as /api/webhooks/okta/events)&lt;/td&gt;&lt;td bgcolor='#D5E8D4'&gt;Runs in dev&lt;/td&gt;&lt;td&gt;repo apps/bff-customer&lt;/td&gt;&lt;td&gt;PostgreSQL, Okta, ACS email, Anthropic API, user-service&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td&gt;3&lt;/td&gt;&lt;td&gt;&lt;b&gt;web-internal&lt;/b&gt;&lt;/td&gt;&lt;td&gt;Command Center: staff workspace (React)&lt;/td&gt;&lt;td&gt;Internet, staff (deck: staff reach it through Imperva)&lt;/td&gt;&lt;td bgcolor='#DAE8FC'&gt;In the repo; not in the Helm chart&lt;/td&gt;&lt;td&gt;deck s20 &amp;quot;Command Center&amp;quot;; repo apps/web-internal&lt;/td&gt;&lt;td&gt;static files&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td&gt;4&lt;/td&gt;&lt;td&gt;&lt;b&gt;bff-internal&lt;/b&gt;&lt;/td&gt;&lt;td&gt;API for the Command Center: staff Okta sign-in, role administration&lt;/td&gt;&lt;td&gt;Internet, staff&lt;/td&gt;&lt;td bgcolor='#DAE8FC'&gt;In the repo; not in the Helm chart&lt;/td&gt;&lt;td&gt;repo apps/bff-internal&lt;/td&gt;&lt;td&gt;PostgreSQL, Okta, user-service&lt;/td&gt;&lt;/tr&gt;&lt;tr style='background:#E8F0FC'&gt;&lt;td colspan='7'&gt;&lt;b&gt;Strictly internal (up to 15): no ingress of their own. The deck lists components, not deployables, so some may be combined.&lt;/b&gt;&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td&gt;5&lt;/td&gt;&lt;td&gt;&lt;b&gt;user-service&lt;/b&gt;&lt;/td&gt;&lt;td&gt;Users, tenants, roles and permissions (deck: &amp;quot;Roles held in OnBoard&amp;quot;)&lt;/td&gt;&lt;td&gt;Internal; called by both BFFs&lt;/td&gt;&lt;td bgcolor='#DAE8FC'&gt;In the repo; not in the Helm chart&lt;/td&gt;&lt;td&gt;repo services/user-service&lt;/td&gt;&lt;td&gt;PostgreSQL&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td&gt;6&lt;/td&gt;&lt;td&gt;&lt;b&gt;invitation-service&lt;/b&gt;&lt;/td&gt;&lt;td&gt;Records an invited person and has Okta send the invitation (deck: &amp;quot;Identity provisioning&amp;quot;)&lt;/td&gt;&lt;td&gt;Internal; outbound to Okta&lt;/td&gt;&lt;td bgcolor='#DAE8FC'&gt;In the repo; not in the Helm chart; nothing in the repo calls it yet&lt;/td&gt;&lt;td&gt;repo services/invitation-service&lt;/td&gt;&lt;td&gt;user-service, Okta Users API, Key Vault, Blob (optional archive)&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td&gt;7&lt;/td&gt;&lt;td&gt;&lt;b&gt;Workflow definitions&lt;/b&gt;&lt;/td&gt;&lt;td&gt;Steps and tracks, versioned (Python)&lt;/td&gt;&lt;td&gt;Internal&lt;/td&gt;&lt;td&gt;Deck only. Today: markdown definitions inside bff-customer&lt;/td&gt;&lt;td&gt;deck s20&lt;/td&gt;&lt;td&gt;not stated&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td&gt;8&lt;/td&gt;&lt;td&gt;&lt;b&gt;Rules service&lt;/b&gt;&lt;/td&gt;&lt;td&gt;Versioned rules, lists, settings (configuration, or a rules engine)&lt;/td&gt;&lt;td&gt;Internal&lt;/td&gt;&lt;td&gt;Deck only. Today: archetype rules inside bff-customer&lt;/td&gt;&lt;td&gt;deck s20&lt;/td&gt;&lt;td&gt;not stated&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td&gt;9&lt;/td&gt;&lt;td&gt;&lt;b&gt;Event router&lt;/b&gt;&lt;/td&gt;&lt;td&gt;Matches each event to its onboarding (Python)&lt;/td&gt;&lt;td&gt;Internal; receives Kafka change events&lt;/td&gt;&lt;td&gt;Deck only&lt;/td&gt;&lt;td&gt;deck s20&lt;/td&gt;&lt;td&gt;Kafka&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td&gt;10&lt;/td&gt;&lt;td&gt;&lt;b&gt;Workflow engine&lt;/b&gt;&lt;/td&gt;&lt;td&gt;Durable state, timers and retries&lt;/td&gt;&lt;td&gt;Internal&lt;/td&gt;&lt;td&gt;Deck only. Today: in-memory engine inside bff-customer; packages/js/workflows has stubs&lt;/td&gt;&lt;td&gt;deck s20&lt;/td&gt;&lt;td&gt;Temporal, or durable execution in PostgreSQL (deck: not decided)&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td&gt;11&lt;/td&gt;&lt;td&gt;&lt;b&gt;Step workers&lt;/b&gt;&lt;/td&gt;&lt;td&gt;Run automated steps and call services (Python)&lt;/td&gt;&lt;td&gt;Internal&lt;/td&gt;&lt;td&gt;Deck only&lt;/td&gt;&lt;td&gt;deck s20&lt;/td&gt;&lt;td&gt;not stated&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td&gt;12&lt;/td&gt;&lt;td&gt;&lt;b&gt;Work queues&lt;/b&gt;&lt;/td&gt;&lt;td&gt;Tasks for staff, by priority&lt;/td&gt;&lt;td&gt;Internal&lt;/td&gt;&lt;td&gt;Deck only&lt;/td&gt;&lt;td&gt;deck s20&lt;/td&gt;&lt;td&gt;not stated&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td&gt;13&lt;/td&gt;&lt;td&gt;&lt;b&gt;SLA service&lt;/b&gt;&lt;/td&gt;&lt;td&gt;Clocks, warnings, breaches&lt;/td&gt;&lt;td&gt;Internal&lt;/td&gt;&lt;td&gt;Deck only&lt;/td&gt;&lt;td&gt;deck s20&lt;/td&gt;&lt;td&gt;not stated&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td&gt;14&lt;/td&gt;&lt;td&gt;&lt;b&gt;Exception queue&lt;/b&gt;&lt;/td&gt;&lt;td&gt;Retry and replay&lt;/td&gt;&lt;td&gt;Internal&lt;/td&gt;&lt;td&gt;Deck only&lt;/td&gt;&lt;td&gt;deck s20&lt;/td&gt;&lt;td&gt;not stated&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td&gt;15&lt;/td&gt;&lt;td&gt;&lt;b&gt;Salesforce sync&lt;/b&gt;&lt;/td&gt;&lt;td&gt;Maps OnBoard's model to Salesforce by meaning (translation layer)&lt;/td&gt;&lt;td&gt;Internal; to MuleSoft and Kafka&lt;/td&gt;&lt;td&gt;Deck only&lt;/td&gt;&lt;td&gt;deck s20&lt;/td&gt;&lt;td&gt;MuleSoft, Kafka&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td&gt;16&lt;/td&gt;&lt;td&gt;&lt;b&gt;Signature integration&lt;/b&gt;&lt;/td&gt;&lt;td&gt;Agreements&lt;/td&gt;&lt;td&gt;Internal; data both ways with Docusign (whether Docusign calls in is not stated)&lt;/td&gt;&lt;td&gt;Deck only&lt;/td&gt;&lt;td&gt;deck s20&lt;/td&gt;&lt;td&gt;Docusign&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td&gt;17&lt;/td&gt;&lt;td&gt;&lt;b&gt;Notification&lt;/b&gt;&lt;/td&gt;&lt;td&gt;Customers, teams and platforms&lt;/td&gt;&lt;td&gt;Internal; outbound&lt;/td&gt;&lt;td&gt;Deck only. Today: invite email through ACS inside bff-customer&lt;/td&gt;&lt;td&gt;deck s20&lt;/td&gt;&lt;td&gt;Marketo, ordering platforms&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td&gt;18&lt;/td&gt;&lt;td&gt;&lt;b&gt;Data enrichment&lt;/b&gt; (AI)&lt;/td&gt;&lt;td&gt;Look up and check values&lt;/td&gt;&lt;td&gt;Internal; third-party lookups through MuleSoft&lt;/td&gt;&lt;td&gt;Deck only. Today: Claude calls inside bff-customer (archetype classification)&lt;/td&gt;&lt;td&gt;deck s20&lt;/td&gt;&lt;td&gt;Claude through Azure AI Foundry&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td&gt;19&lt;/td&gt;&lt;td&gt;&lt;b&gt;Document processing&lt;/b&gt; (AI)&lt;/td&gt;&lt;td&gt;Classify and extract&lt;/td&gt;&lt;td&gt;Internal&lt;/td&gt;&lt;td&gt;Deck only. Today: upload simulation in bff-customer, in memory&lt;/td&gt;&lt;td&gt;deck s20&lt;/td&gt;&lt;td&gt;Claude through Azure AI Foundry; documents in Blob&lt;/td&gt;&lt;/tr&gt;&lt;tr style='background:#FAFAFA'&gt;&lt;td colspan='7'&gt;&lt;b&gt;In the deck but not separate:&lt;/b&gt; Timers (in the engine) · Workflow administration (through Command Center) · Review and confirmation (Command Center and portal)&lt;/td&gt;&lt;/tr&gt;&lt;tr style='background:#E8F5E9'&gt;&lt;td colspan='7'&gt;&lt;b&gt;Data tier: data held by OnBoard (deck s20), outside the cluster, not reachable from the internet (repo)&lt;/b&gt;&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td&gt;D1&lt;/td&gt;&lt;td&gt;&lt;b&gt;Azure Database for PostgreSQL&lt;/b&gt;&lt;/td&gt;&lt;td&gt;Deck: onboarding record, provenance and audit. Repo today: schema onboard (users, tenants, roles and permissions, sessions)&lt;/td&gt;&lt;td&gt;Private: from inside the cluster only&lt;/td&gt;&lt;td bgcolor='#D5E8D4'&gt;Used in dev&lt;/td&gt;&lt;td&gt;deck s20; repo db/engine.py, jobs/psql-check.yaml&lt;/td&gt;&lt;td&gt;used by bff-customer, bff-internal, user-service, db-migrate, session purge&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td&gt;D2&lt;/td&gt;&lt;td&gt;&lt;b&gt;Azure Blob Storage&lt;/b&gt;&lt;/td&gt;&lt;td&gt;Deck: customer documents. Repo today: optional Okta audit archive (documents are in memory)&lt;/td&gt;&lt;td&gt;not stated&lt;/td&gt;&lt;td&gt;Archive is off by default&lt;/td&gt;&lt;td&gt;deck s20; repo invitation-service okta_archive.py&lt;/td&gt;&lt;td&gt;document processing, signature integration, invitation-service&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td&gt;D3&lt;/td&gt;&lt;td&gt;&lt;b&gt;Retention and deletion&lt;/b&gt;&lt;/td&gt;&lt;td&gt;Documents and personal data&lt;/td&gt;&lt;td&gt;none&lt;/td&gt;&lt;td&gt;To be agreed&lt;/td&gt;&lt;td&gt;deck s20&lt;/td&gt;&lt;td&gt;PostgreSQL, Blob&lt;/td&gt;&lt;/tr&gt;&lt;tr style='background:#F5F5F5'&gt;&lt;td colspan='7'&gt;&lt;b&gt;Jobs (5, repo): run to completion, no network exposure&lt;/b&gt;&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td&gt;J1&lt;/td&gt;&lt;td&gt;&lt;b&gt;db-migrate&lt;/b&gt;&lt;/td&gt;&lt;td&gt;Applies the Alembic migrations&lt;/td&gt;&lt;td&gt;none&lt;/td&gt;&lt;td&gt;Helm hook (off in dev values); also a kubectl Job&lt;/td&gt;&lt;td&gt;repo packages/python/db-migrations, infra/devops/jobs/db-migrate.yaml&lt;/td&gt;&lt;td&gt;PostgreSQL&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td&gt;J2&lt;/td&gt;&lt;td&gt;&lt;b&gt;session purge&lt;/b&gt;&lt;/td&gt;&lt;td&gt;Deletes dead sessions (python -m session_core.purge)&lt;/td&gt;&lt;td&gt;none&lt;/td&gt;&lt;td&gt;No schedule in the repo&lt;/td&gt;&lt;td&gt;repo packages/python/session-core&lt;/td&gt;&lt;td&gt;PostgreSQL&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td&gt;J3 to J5&lt;/td&gt;&lt;td&gt;&lt;b&gt;seed-customers, link-user, psql-check&lt;/b&gt;&lt;/td&gt;&lt;td&gt;One-off: load customers, link a user, read-only database check&lt;/td&gt;&lt;td&gt;none&lt;/td&gt;&lt;td&gt;Run by hand with kubectl&lt;/td&gt;&lt;td&gt;repo infra/devops/jobs&lt;/td&gt;&lt;td&gt;PostgreSQL&lt;/td&gt;&lt;/tr&gt;&lt;tr style='background:#FAFAFA'&gt;&lt;td colspan='7'&gt;&lt;b&gt;Not counted:&lt;/b&gt; example-service. CLAUDE.md and infra/k8s/local/manifests/example-service.yaml name it, but its folder is not in this branch.&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;" style="text;html=1;whiteSpace=wrap;overflow=fill;align=left;verticalAlign=top;fontSize=11;" vertex="1" parent="1">
+          <mxGeometry x="40" y="190" width="1900" height="1180" as="geometry" />
+        </mxCell>
+
+        <mxCell id="i-source" value="Sources: EARB Planning deck slide 20 (OnBoard Solution Architecture, a picture on the slide) and slides 22 to 23; this repo, branch sre/IaC-MPL-424-nkhl (other branches not read). The deck's example slides (6 to 17) show other McKesson projects and are not used." style="text;html=1;whiteSpace=wrap;align=left;verticalAlign=top;fontSize=11;fontColor=#555555;" vertex="1" parent="1">
+          <mxGeometry x="40" y="1390" width="1900" height="40" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+
+  <diagram id="p3-dev" name="3. Running in dev today (repo values files)">
+    <mxGraphModel dx="1600" dy="1000" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1600" pageHeight="900" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+
+        <mxCell id="d-title" value="&lt;b&gt;Running in dev today&lt;/b&gt;, as described by infra/devops (Helm chart and values files). Bounteous subscription; nothing here comes from the deck." style="text;html=1;whiteSpace=wrap;align=left;verticalAlign=middle;fontSize=13;" vertex="1" parent="1">
+          <mxGeometry x="40" y="10" width="1500" height="30" as="geometry" />
+        </mxCell>
+        <mxCell id="d-browser" value="Browser" style="image;aspect=fixed;html=1;points=[];align=center;verticalLabelPosition=bottom;verticalAlign=top;fontSize=11;image=img/lib/azure2/identity/Users.svg;" vertex="1" parent="1">
+          <mxGeometry x="60" y="250" width="50" height="50" as="geometry" />
+        </mxCell>
+
+        <mxCell id="d-aks" value="AKS cluster (dev)" style="rounded=1;arcSize=1;whiteSpace=wrap;html=1;container=1;collapsible=0;recursiveResize=0;verticalAlign=top;align=left;spacingLeft=44;spacingTop=8;fontStyle=1;fontSize=12;fillColor=#EEF3FC;strokeColor=#326CE5;" vertex="1" parent="1">
+          <mxGeometry x="260" y="60" width="820" height="560" as="geometry" />
+        </mxCell>
+        <mxCell id="d-aks-icon" value="" style="image;aspect=fixed;html=1;points=[];image=img/lib/azure2/containers/Kubernetes_Services.svg;" vertex="1" parent="d-aks">
+          <mxGeometry x="8" y="6" width="30" height="27" as="geometry" />
+        </mxCell>
+
+        <mxCell id="d-ns1" value="namespace bounteous-mack-onboard-dev · values-customer-okta-dev.yaml · real Okta sign-in" style="rounded=1;arcSize=2;whiteSpace=wrap;html=1;container=1;collapsible=0;recursiveResize=0;verticalAlign=top;align=left;spacingLeft=10;spacingTop=4;fontStyle=1;fontSize=11;fillColor=#FFFFFF;strokeColor=#82B366;" vertex="1" parent="d-aks">
+          <mxGeometry x="20" y="45" width="780" height="230" as="geometry" />
+        </mxCell>
+        <mxCell id="d-ing1" value="&lt;b&gt;Ingress&lt;/b&gt; (AKS app routing)&lt;br&gt;onboard.4.187.181.218.nip.io&lt;br&gt;HTTPS, self-signed certificate&lt;br&gt;&lt;font style='font-size:9px'&gt;/ to web; /auth, /api to the API&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#E1D5E7;strokeColor=#9673A6;fontSize=10;" vertex="1" parent="d-ns1">
+          <mxGeometry x="15" y="60" width="190" height="100" as="geometry" />
+        </mxCell>
+        <mxCell id="d-webc" value="&lt;b&gt;web-customer&lt;/b&gt;&lt;br&gt;1 replica" style="rounded=1;whiteSpace=wrap;html=1;fontSize=10;fillColor=#D5E8D4;strokeColor=#82B366;" vertex="1" parent="d-ns1">
+          <mxGeometry x="260" y="45" width="150" height="55" as="geometry" />
+        </mxCell>
+        <mxCell id="d-bffc" value="&lt;b&gt;bff-customer&lt;/b&gt;&lt;br&gt;1 replica (sessions in memory)" style="rounded=1;whiteSpace=wrap;html=1;fontSize=10;fillColor=#D5E8D4;strokeColor=#82B366;" vertex="1" parent="d-ns1">
+          <mxGeometry x="260" y="125" width="150" height="55" as="geometry" />
+        </mxCell>
+        <mxCell id="d-sec1" value="&lt;b&gt;Secret bff-customer-env&lt;/b&gt;&lt;br&gt;created by hand; Key Vault off&lt;br&gt;&lt;font style='font-size:9px'&gt;(what it holds is not in the repo)&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fontSize=10;fillColor=#FFF2CC;strokeColor=#D6B656;" vertex="1" parent="d-ns1">
+          <mxGeometry x="470" y="125" width="190" height="60" as="geometry" />
+        </mxCell>
+
+        <mxCell id="d-ns2" value="namespace onboard · values-internal-dev.yaml · mock sign-in" style="rounded=1;arcSize=2;whiteSpace=wrap;html=1;container=1;collapsible=0;recursiveResize=0;verticalAlign=top;align=left;spacingLeft=10;spacingTop=4;fontStyle=1;fontSize=11;fillColor=#FFFFFF;strokeColor=#82B366;" vertex="1" parent="d-aks">
+          <mxGeometry x="20" y="295" width="780" height="160" as="geometry" />
+        </mxCell>
+        <mxCell id="d-ing2" value="&lt;b&gt;Ingress&lt;/b&gt;&lt;br&gt;app. and api.4.187.181.218.nip.io&lt;br&gt;HTTP, MOCK_AUTH=true" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#E1D5E7;strokeColor=#9673A6;fontSize=10;" vertex="1" parent="d-ns2">
+          <mxGeometry x="15" y="45" width="190" height="80" as="geometry" />
+        </mxCell>
+        <mxCell id="d-pair2" value="&lt;b&gt;web-customer + bff-customer&lt;/b&gt;&lt;br&gt;deployed with kubectl apply, not Helm (infra/devops README)" style="rounded=1;whiteSpace=wrap;html=1;fontSize=10;fillColor=#D5E8D4;strokeColor=#82B366;" vertex="1" parent="d-ns2">
+          <mxGeometry x="260" y="50" width="300" height="70" as="geometry" />
+        </mxCell>
+
+        <mxCell id="d-not" value="&lt;b&gt;Not deployed by the chart:&lt;/b&gt; web-internal, bff-internal, user-service, invitation-service. Migration hook off in both dev values files." style="text;html=1;whiteSpace=wrap;align=left;verticalAlign=middle;fontSize=10;fontColor=#333333;" vertex="1" parent="d-aks">
+          <mxGeometry x="20" y="470" width="780" height="40" as="geometry" />
+        </mxCell>
+
+        <mxCell id="d-pg" value="Azure Database for PostgreSQL&lt;br&gt;no public access (jobs/psql-check.yaml)" style="image;aspect=fixed;html=1;points=[];align=center;verticalLabelPosition=bottom;verticalAlign=top;fontSize=10;image=img/lib/azure2/databases/Azure_Database_PostgreSQL_Server.svg;" vertex="1" parent="1">
+          <mxGeometry x="1250" y="200" width="36" height="48" as="geometry" />
+        </mxCell>
+        <mxCell id="d-acr" value="Azure Container Registry&lt;br&gt;(docs/pipeline-templates.md)" style="image;aspect=fixed;html=1;points=[];align=center;verticalLabelPosition=bottom;verticalAlign=top;fontSize=10;image=img/lib/azure2/containers/Container_Registries.svg;" vertex="1" parent="1">
+          <mxGeometry x="1250" y="400" width="44" height="40" as="geometry" />
+        </mxCell>
+        <mxCell id="d-okta" value="&lt;b&gt;Okta&lt;/b&gt;&lt;br&gt;org integrator-7901579 (values file)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#F5F5F5;strokeColor=#666666;fontSize=11;" vertex="1" parent="1">
+          <mxGeometry x="1180" y="60" width="180" height="60" as="geometry" />
+        </mxCell>
+
+        <mxCell id="d-pipe" value="&lt;b&gt;Delivery today (repo):&lt;/b&gt; infra/devops/README.md names a Bitbucket pipeline (bitbucket-pipelines.yml) that builds, scans and runs a Helm &lt;i&gt;dry run&lt;/i&gt; only. That file is not in this branch. The deck's target is GitHub Enterprise and GitHub Actions." style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFF8E1;strokeColor=#F9A825;fontSize=11;align=left;spacingLeft=10;spacingRight=10;" vertex="1" parent="1">
+          <mxGeometry x="40" y="650" width="1320" height="60" as="geometry" />
+        </mxCell>
+
+        <mxCell id="dx1" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;fontSize=10;endArrow=block;endFill=1;strokeColor=#444444;labelBackgroundColor=#FFFFFF;" edge="1" parent="1" source="d-browser" target="d-ing1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="dx2" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;fontSize=10;endArrow=block;endFill=1;strokeColor=#444444;labelBackgroundColor=#FFFFFF;" edge="1" parent="1" source="d-browser" target="d-ing2">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="dx3" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;fontSize=10;endArrow=block;endFill=1;strokeColor=#444444;labelBackgroundColor=#FFFFFF;" edge="1" parent="1" source="d-ing1" target="d-webc">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="dx4" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;fontSize=10;endArrow=block;endFill=1;strokeColor=#444444;labelBackgroundColor=#FFFFFF;" edge="1" parent="1" source="d-ing1" target="d-bffc">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="dx5" value="env vars" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;fontSize=9;endArrow=block;endFill=1;strokeColor=#444444;labelBackgroundColor=#FFFFFF;dashed=1;" edge="1" parent="1" source="d-sec1" target="d-bffc">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="dx6" value="DATABASE_URL" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;fontSize=10;endArrow=block;endFill=1;strokeColor=#2E7D32;fontColor=#1B5E20;strokeWidth=2;labelBackgroundColor=#FFFFFF;" edge="1" parent="1" source="d-ns1" target="d-pg">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="dx7" value="sign-in" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;fontSize=10;endArrow=block;endFill=1;strokeColor=#444444;labelBackgroundColor=#FFFFFF;" edge="1" parent="1" source="d-ns1" target="d-okta">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="dx8" value="image pull" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;fontSize=10;endArrow=block;endFill=1;strokeColor=#444444;labelBackgroundColor=#FFFFFF;dashed=1;" edge="1" parent="1" source="d-aks" target="d-acr">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+
+  <diagram id="p4-network" name="4. Network architecture (EARB slide 15 checklist)">
+    <mxGraphModel dx="1600" dy="1000" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="2120" pageHeight="1580" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+
+        <mxCell id="n-title" value="&lt;b&gt;OnBoard network architecture&lt;/b&gt; · laid out to the EARB checklist (slide 15) in the style of its example (slide 16). Content only from the deck (slides 20, 23) and this repo; ports and protocols from the repo." style="text;html=1;whiteSpace=wrap;align=left;verticalAlign=middle;fontSize=13;" vertex="1" parent="1">
+          <mxGeometry x="20" y="5" width="2080" height="26" as="geometry" />
+        </mxCell>
+
+        <!-- Zone: external -->
+        <mxCell id="z-ext" value="EXTERNAL&lt;br&gt;&lt;span style='font-weight:normal;font-size:10px'&gt;internet&lt;/span&gt;" style="rounded=1;arcSize=2;whiteSpace=wrap;html=1;container=1;collapsible=0;recursiveResize=0;verticalAlign=top;spacingTop=6;fontStyle=1;fontSize=12;fillColor=#FAFAFA;strokeColor=#BDBDBD;fontColor=#555555;" vertex="1" parent="1">
+          <mxGeometry x="20" y="70" width="180" height="980" as="geometry" />
+        </mxCell>
+        <mxCell id="z-cust" value="&lt;b&gt;Customers&lt;/b&gt;&lt;br&gt;(deck)" style="image;aspect=fixed;html=1;points=[];align=center;verticalLabelPosition=bottom;verticalAlign=top;fontSize=11;image=img/lib/azure2/identity/Users.svg;" vertex="1" parent="z-ext">
+          <mxGeometry x="65" y="150" width="50" height="50" as="geometry" />
+        </mxCell>
+        <mxCell id="z-staff" value="&lt;b&gt;McKesson staff&lt;/b&gt;&lt;br&gt;(deck)" style="image;aspect=fixed;html=1;points=[];align=center;verticalLabelPosition=bottom;verticalAlign=top;fontSize=11;image=img/lib/azure2/identity/Users.svg;" vertex="1" parent="z-ext">
+          <mxGeometry x="65" y="360" width="50" height="50" as="geometry" />
+        </mxCell>
+
+        <!-- Zone: DMZ -->
+        <mxCell id="z-dmz" value="EDGE / DMZ&lt;br&gt;&lt;span style='font-weight:normal;font-size:10px'&gt;deck s20&lt;/span&gt;" style="rounded=1;arcSize=2;whiteSpace=wrap;html=1;container=1;collapsible=0;recursiveResize=0;verticalAlign=top;spacingTop=6;fontStyle=1;fontSize=12;fillColor=#FFF8F0;strokeColor=#E65100;fontColor=#BF360C;" vertex="1" parent="1">
+          <mxGeometry x="220" y="70" width="180" height="980" as="geometry" />
+        </mxCell>
+        <mxCell id="z-imperva" value="&lt;b&gt;Imperva&lt;/b&gt;&lt;br&gt;web application firewall&lt;br&gt;&lt;br&gt;&lt;b&gt;the only internet ingress&lt;/b&gt;&lt;br&gt;&lt;br&gt;&lt;font style='font-size:9px'&gt;every inbound call, including Okta's event hook, comes through here&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFF3E0;strokeColor=#E65100;fontSize=11;" vertex="1" parent="z-dmz">
+          <mxGeometry x="10" y="230" width="160" height="230" as="geometry" />
+        </mxCell>
+
+        <!-- Zone: cloud (McKesson Azure) -->
+        <mxCell id="z-az" value="CLOUD · McKesson's Azure · one OnBoard environment per subscription: non-prod (dev, QA), UAT, prod (deck s20)&lt;br&gt;&lt;span style='font-weight:normal'&gt;this frame repeats per environment · Azure region not stated&lt;/span&gt;" style="rounded=1;arcSize=1;whiteSpace=wrap;html=1;container=1;collapsible=0;recursiveResize=0;verticalAlign=top;align=left;spacingLeft=40;spacingTop=6;fontStyle=1;fontSize=12;fillColor=#F3F8FD;strokeColor=#0078D4;strokeWidth=2;" vertex="1" parent="1">
+          <mxGeometry x="420" y="70" width="1180" height="980" as="geometry" />
+        </mxCell>
+        <mxCell id="z-az-icon" value="" style="image;aspect=fixed;html=1;points=[];image=img/lib/azure2/general/Subscriptions.svg;" vertex="1" parent="z-az">
+          <mxGeometry x="10" y="8" width="22" height="26" as="geometry" />
+        </mxCell>
+        <mxCell id="z-lb" value="&lt;b&gt;Azure load balancer&lt;/b&gt;&lt;br&gt;public IP&lt;br&gt;&lt;font style='font-size:9px'&gt;created by the AKS app routing ingress (repo); Imperva's origin&lt;/font&gt;" style="image;aspect=fixed;html=1;points=[];align=center;verticalLabelPosition=bottom;verticalAlign=top;fontSize=10;image=img/lib/azure2/networking/Load_Balancers.svg;" vertex="1" parent="z-az">
+          <mxGeometry x="31" y="290" width="48" height="48" as="geometry" />
+        </mxCell>
+
+        <mxCell id="z-aks" value="AKS cluster · one per environment (deck) · no NetworkPolicy in the repo" style="rounded=1;arcSize=1;whiteSpace=wrap;html=1;container=1;collapsible=0;recursiveResize=0;verticalAlign=top;align=left;spacingLeft=44;spacingTop=8;fontStyle=1;fontSize=11;fillColor=#EEF3FC;strokeColor=#326CE5;" vertex="1" parent="z-az">
+          <mxGeometry x="110" y="60" width="1055" height="640" as="geometry" />
+        </mxCell>
+        <mxCell id="z-aks-icon" value="" style="image;aspect=fixed;html=1;points=[];image=img/lib/azure2/containers/Kubernetes_Services.svg;" vertex="1" parent="z-aks">
+          <mxGeometry x="8" y="6" width="30" height="27" as="geometry" />
+        </mxCell>
+        <mxCell id="z-ing" value="&lt;b&gt;Ingress&lt;/b&gt;&lt;br&gt;nginx, AKS app routing&lt;br&gt;TLS ends here&lt;br&gt;&lt;font style='font-size:9px'&gt;one host: /auth and /api (prefix stripped) to bff-customer, / to web-customer; or app. and api. hosts (qa, prod values)&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#E1D5E7;strokeColor=#9673A6;fontSize=10;" vertex="1" parent="z-aks">
+          <mxGeometry x="15" y="175" width="140" height="160" as="geometry" />
+        </mxCell>
+
+        <mxCell id="z-seg-ext" value="SEGMENT: INTERNET-FACING (4) · behind the ingress" style="rounded=1;arcSize=3;whiteSpace=wrap;html=1;container=1;collapsible=0;recursiveResize=0;verticalAlign=top;align=left;spacingLeft=10;spacingTop=4;fontStyle=1;fontSize=11;fillColor=#FFFFFF;strokeColor=#E65100;fontColor=#BF360C;" vertex="1" parent="z-aks">
+          <mxGeometry x="170" y="40" width="870" height="200" as="geometry" />
+        </mxCell>
+        <mxCell id="w-webc" value="&lt;b&gt;web-customer&lt;/b&gt;&lt;br&gt;nginx serving the React app&lt;br&gt;container 8080 · service 80" style="rounded=1;whiteSpace=wrap;html=1;fontSize=10;fillColor=#D5E8D4;strokeColor=#82B366;" vertex="1" parent="z-seg-ext">
+          <mxGeometry x="10" y="45" width="200" height="140" as="geometry" />
+        </mxCell>
+        <mxCell id="w-bffc" value="&lt;b&gt;bff-customer&lt;/b&gt;&lt;br&gt;Python FastAPI (uvicorn)&lt;br&gt;port 8000&lt;br&gt;&lt;font style='font-size:9px'&gt;also receives Okta's event hook&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fontSize=10;fillColor=#D5E8D4;strokeColor=#82B366;" vertex="1" parent="z-seg-ext">
+          <mxGeometry x="225" y="45" width="200" height="140" as="geometry" />
+        </mxCell>
+        <mxCell id="w-webi" value="&lt;b&gt;web-internal&lt;/b&gt;&lt;br&gt;nginx serving the React app&lt;br&gt;container 8080&lt;br&gt;&lt;font style='font-size:9px'&gt;no ingress route in the repo yet&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fontSize=10;fillColor=#DAE8FC;strokeColor=#6C8EBF;" vertex="1" parent="z-seg-ext">
+          <mxGeometry x="440" y="45" width="200" height="140" as="geometry" />
+        </mxCell>
+        <mxCell id="w-bffi" value="&lt;b&gt;bff-internal&lt;/b&gt;&lt;br&gt;Python FastAPI (uvicorn)&lt;br&gt;port 8001&lt;br&gt;&lt;font style='font-size:9px'&gt;no ingress route in the repo yet&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fontSize=10;fillColor=#DAE8FC;strokeColor=#6C8EBF;" vertex="1" parent="z-seg-ext">
+          <mxGeometry x="655" y="45" width="200" height="140" as="geometry" />
+        </mxCell>
+
+        <mxCell id="z-seg-int" value="SEGMENT: INTERNAL (up to 15) · cluster-only, no ingress rule targets them" style="rounded=1;arcSize=2;whiteSpace=wrap;html=1;container=1;collapsible=0;recursiveResize=0;verticalAlign=top;align=left;spacingLeft=10;spacingTop=4;fontStyle=1;fontSize=11;fillColor=#FFFFFF;strokeColor=#326CE5;fontColor=#1A4FA0;" vertex="1" parent="z-aks">
+          <mxGeometry x="170" y="255" width="870" height="270" as="geometry" />
+        </mxCell>
+        <mxCell id="w-user" value="&lt;b&gt;user-service&lt;/b&gt;&lt;br&gt;Python FastAPI · port 8003" style="rounded=1;whiteSpace=wrap;html=1;fontSize=10;fillColor=#DAE8FC;strokeColor=#6C8EBF;" vertex="1" parent="z-seg-int">
+          <mxGeometry x="10" y="40" width="200" height="90" as="geometry" />
+        </mxCell>
+        <mxCell id="w-inv" value="&lt;b&gt;invitation-service&lt;/b&gt;&lt;br&gt;Python FastAPI · port 8007" style="rounded=1;whiteSpace=wrap;html=1;fontSize=10;fillColor=#DAE8FC;strokeColor=#6C8EBF;" vertex="1" parent="z-seg-int">
+          <mxGeometry x="225" y="40" width="200" height="90" as="geometry" />
+        </mxCell>
+        <mxCell id="w-int-note" value="Plain HTTP inside the cluster (repo default URLs). BFFs call user-service with a short-lived signed service token; invitation-service requires an X-API-Key; neither has a sign-in of its own (repo)." style="text;html=1;whiteSpace=wrap;align=left;verticalAlign=top;fontSize=10;fontColor=#333333;" vertex="1" parent="z-seg-int">
+          <mxGeometry x="10" y="145" width="415" height="110" as="geometry" />
+        </mxCell>
+        <mxCell id="w-deck" value="&lt;b&gt;13 components in the deck only&lt;/b&gt; (see page 1)&lt;br&gt;&lt;br&gt;workflow definitions · rules service · event router · workflow engine · step workers · work queues · SLA service · exception queue · Salesforce sync · signature integration · notification · data enrichment · document processing&lt;br&gt;&lt;br&gt;&lt;font style='font-size:9px'&gt;ports and protocols not defined yet&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fontSize=10;fillColor=#FFFFFF;strokeColor=#999999;dashed=1;dashPattern=6 3;" vertex="1" parent="z-seg-int">
+          <mxGeometry x="440" y="40" width="415" height="215" as="geometry" />
+        </mxCell>
+
+        <mxCell id="z-jobs" value="&lt;b&gt;Jobs&lt;/b&gt; (repo), no inbound traffic: db-migrate · session purge · seed-customers · link-user · psql-check. They connect only to PostgreSQL." style="rounded=1;whiteSpace=wrap;html=1;fontSize=10;fillColor=#F5F5F5;strokeColor=#BDBDBD;fontColor=#333333;align=left;spacingLeft=10;" vertex="1" parent="z-aks">
+          <mxGeometry x="170" y="540" width="870" height="80" as="geometry" />
+        </mxCell>
+
+        <mxCell id="z-data" value="SEGMENT: DATA TIER · data held by OnBoard (deck) · not reachable from the internet (repo)" style="rounded=1;arcSize=2;whiteSpace=wrap;html=1;container=1;collapsible=0;recursiveResize=0;verticalAlign=top;align=left;spacingLeft=10;spacingTop=6;fontStyle=1;fontSize=11;fillColor=#FFFFFF;strokeColor=#2E7D32;fontColor=#1B5E20;" vertex="1" parent="z-az">
+          <mxGeometry x="110" y="720" width="640" height="245" as="geometry" />
+        </mxCell>
+        <mxCell id="z-pg" value="" style="image;aspect=fixed;html=1;points=[];image=img/lib/azure2/databases/Azure_Database_PostgreSQL_Server.svg;" vertex="1" parent="z-data">
+          <mxGeometry x="30" y="60" width="36" height="48" as="geometry" />
+        </mxCell>
+        <mxCell id="z-pg-note" value="&lt;b&gt;Azure Database for PostgreSQL&lt;/b&gt;&lt;br&gt;port 5432 · TLS required (sslmode=require)&lt;br&gt;no public access (jobs/psql-check.yaml)&lt;br&gt;&lt;font style='font-size:9px'&gt;clients: bff-customer, bff-internal, user-service, jobs&lt;/font&gt;" style="text;html=1;whiteSpace=wrap;align=left;verticalAlign=top;fontSize=10;fontColor=#333333;" vertex="1" parent="z-data">
+          <mxGeometry x="80" y="45" width="240" height="150" as="geometry" />
+        </mxCell>
+        <mxCell id="z-blob" value="" style="image;aspect=fixed;html=1;points=[];image=img/lib/azure2/storage/Storage_Accounts.svg;" vertex="1" parent="z-data">
+          <mxGeometry x="340" y="65" width="48" height="38" as="geometry" />
+        </mxCell>
+        <mxCell id="z-blob-note" value="&lt;b&gt;Azure Blob Storage&lt;/b&gt;&lt;br&gt;HTTPS (&amp;lt;account&amp;gt;.blob.core.windows.net)&lt;br&gt;customer documents (deck); optional Okta archive (repo)&lt;br&gt;&lt;font style='font-size:9px'&gt;public or private access: not stated&lt;/font&gt;" style="text;html=1;whiteSpace=wrap;align=left;verticalAlign=top;fontSize=10;fontColor=#333333;" vertex="1" parent="z-data">
+          <mxGeometry x="395" y="45" width="235" height="150" as="geometry" />
+        </mxCell>
+
+        <mxCell id="z-svc" value="AZURE SERVICES" style="rounded=1;arcSize=2;whiteSpace=wrap;html=1;container=1;collapsible=0;recursiveResize=0;verticalAlign=top;align=left;spacingLeft=10;spacingTop=6;fontStyle=1;fontSize=11;fillColor=#FFFFFF;strokeColor=#8A8886;" vertex="1" parent="z-az">
+          <mxGeometry x="770" y="720" width="395" height="245" as="geometry" />
+        </mxCell>
+        <mxCell id="z-kv" value="&lt;b&gt;Key Vault&lt;/b&gt;&lt;br&gt;HTTPS · workload identity&lt;br&gt;(deck, repo)" style="image;aspect=fixed;html=1;points=[];align=center;verticalLabelPosition=bottom;verticalAlign=top;fontSize=9;image=img/lib/azure2/security/Key_Vaults.svg;" vertex="1" parent="z-svc">
+          <mxGeometry x="60" y="40" width="40" height="40" as="geometry" />
+        </mxCell>
+        <mxCell id="z-reg" value="&lt;b&gt;Image registry&lt;/b&gt;&lt;br&gt;JFrog (deck) · ACR (repo)&lt;br&gt;cluster pulls images" style="image;aspect=fixed;html=1;points=[];align=center;verticalLabelPosition=bottom;verticalAlign=top;fontSize=9;image=img/lib/azure2/containers/Container_Registries.svg;" vertex="1" parent="z-svc">
+          <mxGeometry x="270" y="40" width="42" height="38" as="geometry" />
+        </mxCell>
+        <mxCell id="z-ai" value="&lt;b&gt;Azure AI Foundry&lt;/b&gt;&lt;br&gt;Claude (deck)" style="rounded=1;whiteSpace=wrap;html=1;fontSize=9;fillColor=#FFFFFF;strokeColor=#999999;dashed=1;dashPattern=6 3;" vertex="1" parent="z-svc">
+          <mxGeometry x="15" y="165" width="150" height="50" as="geometry" />
+        </mxCell>
+        <mxCell id="z-acs" value="&lt;b&gt;Communication Services Email&lt;/b&gt;&lt;br&gt;HTTPS (repo, bff-customer)" style="image;aspect=fixed;html=1;points=[];align=center;verticalLabelPosition=bottom;verticalAlign=top;fontSize=9;image=img/lib/azure2/other/Azure_Communication_Services.svg;" vertex="1" parent="z-svc">
+          <mxGeometry x="271" y="150" width="40" height="40" as="geometry" />
+        </mxCell>
+
+        <!-- Zone: integration and McKesson systems -->
+        <mxCell id="z-integ" value="INTEGRATION AND McKESSON SYSTEMS&lt;br&gt;&lt;span style='font-weight:normal;font-size:10px'&gt;deck: Edge and integration, Sources · where they run is not stated&lt;/span&gt;" style="rounded=1;arcSize=2;whiteSpace=wrap;html=1;container=1;collapsible=0;recursiveResize=0;verticalAlign=top;spacingTop=6;fontStyle=1;fontSize=11;fillColor=#FAFAFA;strokeColor=#8A8886;fontColor=#555555;" vertex="1" parent="1">
+          <mxGeometry x="1620" y="70" width="230" height="980" as="geometry" />
+        </mxCell>
+        <mxCell id="z-mule" value="&lt;b&gt;MuleSoft&lt;/b&gt;&lt;br&gt;APIs, payloads unchanged&lt;br&gt;&lt;font style='font-size:9px'&gt;Salesforce data both ways; third-party lookups&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#F5F5F5;strokeColor=#666666;fontSize=11;" vertex="1" parent="z-integ">
+          <mxGeometry x="15" y="90" width="200" height="150" as="geometry" />
+        </mxCell>
+        <mxCell id="z-kafka" value="&lt;b&gt;Kafka&lt;/b&gt;&lt;br&gt;change events" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#F5F5F5;strokeColor=#666666;fontSize=11;" vertex="1" parent="z-integ">
+          <mxGeometry x="15" y="280" width="200" height="80" as="geometry" />
+        </mxCell>
+        <mxCell id="z-sf" value="&lt;b&gt;Salesforce Pharma 2&lt;/b&gt;&lt;br&gt;customer and prospect records" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#F5F5F5;strokeColor=#666666;fontSize=11;" vertex="1" parent="z-integ">
+          <mxGeometry x="15" y="440" width="200" height="80" as="geometry" />
+        </mxCell>
+        <mxCell id="z-sap" value="&lt;b&gt;Master data and SAP&lt;/b&gt;&lt;br&gt;&lt;font style='font-size:9px'&gt;SAP EP1 to S/4HANA; Vistex to SimpleMDG (s23)&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#F5F5F5;strokeColor=#666666;fontSize=11;" vertex="1" parent="z-integ">
+          <mxGeometry x="15" y="590" width="200" height="90" as="geometry" />
+        </mxCell>
+
+        <!-- Zone: services OnBoard uses -->
+        <mxCell id="z-ext2" value="SERVICES ONBOARD USES&lt;br&gt;&lt;span style='font-weight:normal;font-size:10px'&gt;deck s20 · outbound from the cluster; the egress path is not stated&lt;/span&gt;" style="rounded=1;arcSize=2;whiteSpace=wrap;html=1;container=1;collapsible=0;recursiveResize=0;verticalAlign=top;spacingTop=6;fontStyle=1;fontSize=11;fillColor=#FAFAFA;strokeColor=#BDBDBD;fontColor=#555555;" vertex="1" parent="1">
+          <mxGeometry x="1870" y="70" width="230" height="980" as="geometry" />
+        </mxCell>
+        <mxCell id="z-okta" value="&lt;b&gt;Okta&lt;/b&gt;&lt;br&gt;HTTPS&lt;br&gt;&lt;font style='font-size:9px'&gt;repo: OIDC sign-in for both BFFs; Users API from invitation-service; event hook back in through Imperva&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#F5F5F5;strokeColor=#666666;fontSize=11;" vertex="1" parent="z-ext2">
+          <mxGeometry x="15" y="80" width="200" height="120" as="geometry" />
+        </mxCell>
+        <mxCell id="z-docu" value="&lt;b&gt;Docusign&lt;/b&gt;&lt;br&gt;data both ways (deck)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#F5F5F5;strokeColor=#666666;fontSize=11;" vertex="1" parent="z-ext2">
+          <mxGeometry x="15" y="230" width="200" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="z-marketo" value="&lt;b&gt;Marketo&lt;/b&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#F5F5F5;strokeColor=#666666;fontSize=11;" vertex="1" parent="z-ext2">
+          <mxGeometry x="15" y="310" width="200" height="50" as="geometry" />
+        </mxCell>
+        <mxCell id="z-order" value="&lt;b&gt;Ordering platforms&lt;/b&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#F5F5F5;strokeColor=#666666;fontSize=11;" vertex="1" parent="z-ext2">
+          <mxGeometry x="15" y="380" width="200" height="50" as="geometry" />
+        </mxCell>
+        <mxCell id="z-3p" value="&lt;b&gt;Third-party data providers&lt;/b&gt;&lt;br&gt;&lt;font style='font-size:9px'&gt;reached through MuleSoft (deck)&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#F5F5F5;strokeColor=#666666;fontSize=11;" vertex="1" parent="z-ext2">
+          <mxGeometry x="15" y="470" width="200" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="z-report" value="&lt;b&gt;Reporting&lt;/b&gt;&lt;br&gt;Snowflake, One Stop, Power BI" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#F5F5F5;strokeColor=#666666;fontSize=11;" vertex="1" parent="z-ext2">
+          <mxGeometry x="15" y="580" width="200" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="z-anth" value="&lt;b&gt;Anthropic API&lt;/b&gt; (repo, today)&lt;br&gt;HTTPS, from bff-customer&lt;br&gt;&lt;font style='font-size:9px'&gt;the deck moves this to Azure AI Foundry&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#666666;fontSize=11;dashed=1;" vertex="1" parent="z-ext2">
+          <mxGeometry x="15" y="690" width="200" height="90" as="geometry" />
+        </mxCell>
+
+        <!-- Slide 15 checklist -->
+        <mxCell id="z-check" value="&lt;table border='1' cellpadding='4' cellspacing='0' style='border-collapse:collapse;width:100%;font-size:11px;border-color:#BBBBBB'&gt;&lt;tr style='background:#37474F;color:#FFFFFF'&gt;&lt;th style='width:14%'&gt;Slide 15 asks for&lt;/th&gt;&lt;th style='width:50%'&gt;Shown here (source)&lt;/th&gt;&lt;th&gt;Not stated in the deck or the repo&lt;/th&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td&gt;&lt;b&gt;Network topology&lt;/b&gt;&lt;/td&gt;&lt;td&gt;Internet, then Imperva as the only ingress (deck), then one AKS cluster per environment (deck), then the data tier; Salesforce and SAP only through MuleSoft and Kafka (deck)&lt;/td&gt;&lt;td&gt;Topology type (e.g. hub and spoke), virtual networks, subnets, address ranges. The deck's own Network Architecture slide (26) is a placeholder.&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td&gt;&lt;b&gt;Core components&lt;/b&gt;&lt;/td&gt;&lt;td&gt;Imperva web application firewall (deck); Azure load balancer with a public IP, created by the AKS app routing ingress (repo); nginx ingress (repo)&lt;/td&gt;&lt;td&gt;Any firewall other than Imperva; routers; outbound (egress) gateway&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td&gt;&lt;b&gt;Zones and segments&lt;/b&gt;&lt;/td&gt;&lt;td&gt;External; edge / DMZ; cloud (McKesson's Azure) split into internet-facing, internal and data segments; integration and McKesson systems; services OnBoard uses&lt;/td&gt;&lt;td&gt;Segmentation inside the cluster (the repo has no NetworkPolicy); subnet per segment&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td&gt;&lt;b&gt;Connectivity paths&lt;/b&gt;&lt;/td&gt;&lt;td&gt;The arrows: user access through Imperva; in-cluster calls; cluster to data tier; Salesforce data through MuleSoft; change events from Kafka; outbound to Okta, Docusign, Marketo, ordering platforms; scheduled feed to reporting&lt;/td&gt;&lt;td&gt;Whether MuleSoft, Kafka, Salesforce and SAP are on-premises or cloud, and how they reach the cluster; the outbound path; on-premises links&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td&gt;&lt;b&gt;Protocols and services&lt;/b&gt;&lt;/td&gt;&lt;td&gt;HTTPS for users, Okta, Key Vault, Blob, email and AI; plain HTTP inside the cluster on 8000, 8001, 8003, 8007, 8080; PostgreSQL 5432 with TLS required (all repo)&lt;/td&gt;&lt;td&gt;DNS and hostnames (dev uses nip.io); the protocols for Kafka, MuleSoft, Docusign, Marketo, ordering platforms; VPN or private links&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td&gt;&lt;b&gt;Security layers&lt;/b&gt;&lt;/td&gt;&lt;td&gt;Imperva WAF and single ingress; encrypted in transit and at rest; workload identity; Key Vault; CyberArk; malware scan (deck). Only 4 services behind the ingress; service token from BFFs to user-service; X-API-Key on invitation-service; shared secret on the Okta event hook; PostgreSQL with no public access and TLS (repo)&lt;/td&gt;&lt;td&gt;Intrusion detection or prevention; network policies; private endpoints for Blob and Key Vault&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td&gt;&lt;b&gt;Redundancy and failover&lt;/b&gt;&lt;/td&gt;&lt;td&gt;Repo: bff-customer is held at 1 replica on purpose (sessions and the rate limiter are in memory). The deck says nothing.&lt;/td&gt;&lt;td&gt;High availability, availability zones, a second region, disaster recovery, backups&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;" style="text;html=1;whiteSpace=wrap;overflow=fill;align=left;verticalAlign=top;fontSize=11;" vertex="1" parent="1">
+          <mxGeometry x="20" y="1070" width="2080" height="380" as="geometry" />
+        </mxCell>
+
+        <mxCell id="z-comment" value="&lt;b&gt;Review comment on slide 16:&lt;/b&gt; &amp;quot;We should be able to do this on Bounteous env - with help of a Devops Architect&amp;quot;, then a question to Manali and Sreekumar about system access. This page shows the target in McKesson's Azure as the deck describes it; the Bounteous dev environment today is page 3." style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFF8E1;strokeColor=#F9A825;fontSize=11;align=left;spacingLeft=10;spacingRight=10;" vertex="1" parent="1">
+          <mxGeometry x="20" y="1460" width="2080" height="50" as="geometry" />
+        </mxCell>
+        <mxCell id="z-legend" value="&lt;b&gt;Status:&lt;/b&gt; &lt;span style='background:#D5E8D4'&gt;&amp;nbsp;runs in dev&amp;nbsp;&lt;/span&gt; &lt;span style='background:#DAE8FC'&gt;&amp;nbsp;in this repo, not deployed&amp;nbsp;&lt;/span&gt; &lt;span style='border:1px dashed #999'&gt;&amp;nbsp;deck only&amp;nbsp;&lt;/span&gt;    Orange = internet path · green = data tier · dashed = asynchronous, scheduled, or a path the sources do not describe." style="text;html=1;whiteSpace=wrap;align=left;verticalAlign=middle;fontSize=11;fontColor=#333333;" vertex="1" parent="1">
+          <mxGeometry x="20" y="1520" width="2080" height="30" as="geometry" />
+        </mxCell>
+
+        <!-- Connectivity paths -->
+        <mxCell id="y1" value="HTTPS" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;fontSize=10;endArrow=block;endFill=1;strokeColor=#E65100;fontColor=#BF360C;strokeWidth=2;labelBackgroundColor=#FFFFFF;" edge="1" parent="1" source="z-cust" target="z-imperva">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="y2" value="HTTPS" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;fontSize=10;endArrow=block;endFill=1;strokeColor=#E65100;fontColor=#BF360C;strokeWidth=2;labelBackgroundColor=#FFFFFF;" edge="1" parent="1" source="z-staff" target="z-imperva">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="y3" value="HTTPS" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;fontSize=10;endArrow=block;endFill=1;strokeColor=#E65100;fontColor=#BF360C;strokeWidth=2;labelBackgroundColor=#FFFFFF;" edge="1" parent="1" source="z-imperva" target="z-lb">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="y4" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;fontSize=10;endArrow=block;endFill=1;strokeColor=#E65100;strokeWidth=2;labelBackgroundColor=#FFFFFF;" edge="1" parent="1" source="z-lb" target="z-ing">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="y5" value="HTTP to 80, 8000" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;fontSize=10;endArrow=block;endFill=1;strokeColor=#E65100;fontColor=#BF360C;strokeWidth=2;labelBackgroundColor=#FFFFFF;" edge="1" parent="1" source="z-ing" target="z-seg-ext">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="y6" value="HTTP 8003, service token" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;fontSize=10;endArrow=block;endFill=1;strokeColor=#444444;labelBackgroundColor=#FFFFFF;" edge="1" parent="1" source="z-seg-ext" target="z-seg-int">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="y7" value="5432, TLS" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;fontSize=10;endArrow=block;endFill=1;strokeColor=#2E7D32;fontColor=#1B5E20;strokeWidth=2;labelBackgroundColor=#FFFFFF;" edge="1" parent="1" source="z-aks" target="z-data">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="y8" value="HTTPS" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;fontSize=10;endArrow=block;endFill=1;strokeColor=#444444;labelBackgroundColor=#FFFFFF;" edge="1" parent="1" source="z-aks" target="z-svc">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="y9" value="APIs · path into the cluster not stated" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;fontSize=9;endArrow=block;endFill=1;startArrow=block;startFill=1;strokeColor=#444444;labelBackgroundColor=#FFFFFF;dashed=1;" edge="1" parent="1" source="z-mule" target="z-seg-int">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="y10" value="change events · path not stated" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;fontSize=9;endArrow=block;endFill=1;strokeColor=#444444;labelBackgroundColor=#FFFFFF;dashed=1;" edge="1" parent="1" source="z-kafka" target="z-seg-int">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="y11" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;fontSize=9;endArrow=block;endFill=1;startArrow=block;startFill=1;strokeColor=#444444;labelBackgroundColor=#FFFFFF;" edge="1" parent="1" source="z-sf" target="z-mule">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="y12" value="changes" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;fontSize=9;endArrow=block;endFill=1;strokeColor=#444444;labelBackgroundColor=#FFFFFF;dashed=1;" edge="1" parent="1" source="z-sf" target="z-kafka">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="y13" value="existing" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;fontSize=9;endArrow=block;endFill=1;startArrow=block;startFill=1;strokeColor=#9E9E9E;fontColor=#757575;labelBackgroundColor=#FFFFFF;" edge="1" parent="1" source="z-sap" target="z-sf">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="y14" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;fontSize=9;endArrow=block;endFill=1;strokeColor=#444444;labelBackgroundColor=#FFFFFF;" edge="1" parent="1" source="z-3p" target="z-mule">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="y15" value="HTTPS: sign-in, Users API" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;fontSize=9;endArrow=block;endFill=1;strokeColor=#444444;labelBackgroundColor=#FFFFFF;" edge="1" parent="1" source="z-seg-ext" target="z-okta">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="y16" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;fontSize=9;endArrow=block;endFill=1;startArrow=block;startFill=1;strokeColor=#444444;labelBackgroundColor=#FFFFFF;" edge="1" parent="1" source="z-seg-int" target="z-docu">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="y17" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;fontSize=9;endArrow=block;endFill=1;strokeColor=#444444;labelBackgroundColor=#FFFFFF;dashed=1;" edge="1" parent="1" source="z-seg-int" target="z-marketo">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="y18" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;fontSize=9;endArrow=block;endFill=1;strokeColor=#444444;labelBackgroundColor=#FFFFFF;dashed=1;" edge="1" parent="1" source="z-seg-int" target="z-order">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="y19" value="scheduled" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;fontSize=9;endArrow=block;endFill=1;strokeColor=#444444;labelBackgroundColor=#FFFFFF;dashed=1;dashPattern=2 2;" edge="1" parent="1" source="z-data" target="z-report">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="y20" value="HTTPS, today" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;fontSize=9;endArrow=block;endFill=1;strokeColor=#9E9E9E;fontColor=#757575;labelBackgroundColor=#FFFFFF;dashed=1;" edge="1" parent="1" source="z-aks" target="z-anth">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="y21" value="Okta event hook, HTTPS, to /api/webhooks/okta/events (repo)" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;fontSize=9;endArrow=block;endFill=1;strokeColor=#E65100;fontColor=#BF360C;labelBackgroundColor=#FFFFFF;exitX=0.6;exitY=0;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="z-okta" target="z-imperva">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="2005" y="44" />
+              <mxPoint x="310" y="44" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="y22" value="browser signs in with Okta directly, HTTPS (repo: okta-auth-js)" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;fontSize=9;endArrow=block;endFill=1;strokeColor=#9E9E9E;fontColor=#757575;labelBackgroundColor=#FFFFFF;dashed=1;exitX=0.5;exitY=0;exitDx=0;exitDy=0;entryX=0.3;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="z-cust" target="z-okta">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="110" y="58" />
+              <mxPoint x="1945" y="58" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

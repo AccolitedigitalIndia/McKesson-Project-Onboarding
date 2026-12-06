@@ -1,4 +1,4 @@
-import { getEnv } from "@lasso/api-types";
+import { getEnv } from "@onboard/api-types";
 
 // How long Okta's lockout policy keeps an account locked before it unlocks by
 // itself. A product/Okta decision (TBC), so the locked screen only mentions it

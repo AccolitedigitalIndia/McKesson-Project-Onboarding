@@ -3,7 +3,7 @@
 Author: Mehzabeen Malik
 
 React components for the McKesson.com Design System 2026, built on
-[`@lasso/design-tokens`](../design-tokens/README.md). Each one matches a Figma component set in
+[`@onboard/design-tokens`](../design-tokens/README.md). Each one matches a Figma component set in
 **Client-McKesson.com-Design-System-2026**, including every variant and state.
 
 ## Setup
@@ -94,7 +94,7 @@ From the sign-in designs (Figma **CR - UI Sign In - Create Account**):
 
 Built from the design system file's **Input Form Field**, **Radio Button** and **Alerts** pages.
 Values come from the `--field-*`, `--code-box-*`, `--radio-card-*`, `--tag-*` and `--alert-*`
-tokens in `@lasso/design-tokens`.
+tokens in `@onboard/design-tokens`.
 
 | Component                     | Figma               | Notes                                                                                       |
 | ----------------------------- | ------------------- | ------------------------------------------------------------------------------------------- |
@@ -158,7 +158,7 @@ and returns when it closes. The parent owns `open`; Escape, and a click on the o
 ## Sign-in components
 
 Built from **CR - UI Sign In - Create Account**. Values come from the ring and
-unauthenticated-layout tokens in `@lasso/design-tokens`. No app copy, links or images live here:
+unauthenticated-layout tokens in `@onboard/design-tokens`. No app copy, links or images live here:
 they are props.
 
 | Component                  | Figma          | Notes                                                                                                         |

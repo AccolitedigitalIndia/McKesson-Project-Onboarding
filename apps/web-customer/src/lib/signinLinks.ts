@@ -1,4 +1,4 @@
-import { getEnv, LEGAL_DOCUMENT_SLUGS, type LegalDocumentSlug } from "@lasso/api-types";
+import { getEnv, LEGAL_DOCUMENT_SLUGS, type LegalDocumentSlug } from "@onboard/api-types";
 
 // External destinations on the sign-in screens, from configuration. Links
 // still TBC render as plain text until set; the contact links default to

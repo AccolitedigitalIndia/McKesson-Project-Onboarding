@@ -1,4 +1,4 @@
-import type { RequirementsConfigItem } from "@lasso/api-types";
+import type { RequirementsConfigItem } from "@onboard/api-types";
 
 export type MessageTone = "professional" | "energetic";
 

@@ -27,3 +27,11 @@ export function Heading({ children }: { children: ReactNode }) {
 export function Intro({ children }: { children: ReactNode }) {
   return <p className="type-body-m text-mck-navy-80">{children}</p>;
 }
+
+/**
+ * Where a screen sits in a multi-step flow ("Step 1 of 3"), shown above its
+ * Heading (Shared Styles/Eyebrow S, muted).
+ */
+export function StepLabel({ children }: { children: ReactNode }) {
+  return <p className="type-eyebrow-s text-content-muted">{children}</p>;
+}
