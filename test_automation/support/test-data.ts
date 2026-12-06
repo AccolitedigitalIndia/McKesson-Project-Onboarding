@@ -89,7 +89,12 @@ interface EnvironmentProfile {
   invitation?: string;
   startServers: boolean;
   ignoreHttpsErrors: boolean;
-  features: { mockSignin: boolean; mockAuth: boolean; staffHandOff: boolean };
+  features: {
+    customerSignin: boolean;
+    mockSignin: boolean;
+    mockAuth: boolean;
+    staffHandOff: boolean;
+  };
 }
 
 const profiles = loadJson<Record<string, EnvironmentProfile | string>>("environments.json");
@@ -119,8 +124,11 @@ export const urls = {
 
 // What the target offers (see 'features' in environments.json).
 export const features = environment.features;
-export const SKIP_NO_MOCK_SIGNIN = `needs the local mock sign-in (E2E_ENV=${environment.name} uses real Okta accounts)`;
-export const SKIP_NO_MOCK_AUTH = `needs /auth/mock-token, which E2E_ENV=${environment.name} does not offer`;
+export const SKIP_NO_CUSTOMER_SIGNIN = `needs an identity provider behind the customer sign-in, which E2E_ENV=${environment.name} does not have (locally the sign-in steps answer 503)`;
+export const SKIP_NO_MOCK_SIGNIN =
+  "needs the mock sign-in, which the apps no longer have (MPL-351); to be rewritten for real Okta users";
+export const SKIP_NO_MOCK_AUTH =
+  "needs /auth/mock-token, which the apps no longer have (MPL-351); to be rewritten for real Okta users";
 export const SKIP_NO_STAFF_HANDOFF = `staff hand-off is not configured on E2E_ENV=${environment.name}`;
 
 // The invitation service needs the user-service, PostgreSQL and Okta (secrets
@@ -133,10 +141,11 @@ export const invitationSendEnabled =
   invitationEnabled && process.env.E2E_INVITATION_SEND === "true";
 export const invitationApiKey = process.env.E2E_INVITATION_API_KEY ?? "";
 
-// Staff landing-page specs need the staff app (web-internal + bff-internal),
-// which Playwright starts only when E2E_STAFF=true; otherwise they skip. No
-// database is needed: the landing page comes from the mock sign-in's groups.
-export const staffEnabled = process.env.E2E_STAFF === "true" && environment.startServers;
+// Staff landing-page specs need a staff sign-in. The staff app's mock McKesson
+// sign-in was removed (MPL-351) and no environment has a staff Okta app yet,
+// so they skip with this reason.
+export const SKIP_NO_STAFF_SIGNIN =
+  "needs a staff sign-in: the staff mock sign-in was removed (MPL-351) and no environment has a staff Okta app yet";
 
 // Database mode, opt-in with E2E_DB=true. Without it the BFFs run on their
 // in-memory fixtures (no database). With it both BFFs get DATABASE_URL, the

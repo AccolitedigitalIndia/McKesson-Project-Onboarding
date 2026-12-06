@@ -10,18 +10,16 @@ import {
   urls,
 } from "../../support/test-data";
 
-// Flow tests against the bff-customer HTTP API. Playwright starts the API
-// (see playwright.config.ts) with mock auth on. By default there is no
-// database, so the in-memory customer fixtures and demo seed are used.
+// Flow tests against the bff-customer HTTP API. Locally Playwright starts the
+// API (see playwright.config.ts); E2E_ENV=testing targets QA.
 //
-// With E2E_DB=true the API uses the database and enforces customer links: a
-// customer may only see the customer they are linked to (support/global-setup.ts
-// links the demo user to the hero customer), and the customer directory is for
-// McKesson staff only. Tests that differ between the two modes say so.
-//
-// On a deployed target (E2E_ENV=testing) there is no /auth/mock-token and no
-// mock sign-in, so only the tests that need neither run there: health, the
-// missing-token 401, legal documents and the CSRF check.
+// The apps no longer have /auth/mock-token or the mock sign-in (MPL-351), so
+// every signed-in call needs an Okta session. Until these specs sign in through
+// Okta, the ones that used a mock token skip, and only the tests that need no
+// sign-in run: health, the missing-token 401, legal documents, the CSRF check
+// and (where configured) the staff hand-off. The skipped ones are kept as the
+// cases to cover: customer isolation (a customer sees only the customer they
+// are linked to, the directory is staff-only) and the onboarding flow.
 
 const HERO_ID = authData.customer.linked.customerId;
 // Maps to sub user-demo, which owns the seeded onboarding sessions.

@@ -1,15 +1,20 @@
 import { expect, test } from "../../support/fixtures";
 import { enterCode, enterEmail, enterPassword, signInAsCustomer } from "../../support/signin";
-import { authData, features, SKIP_NO_MOCK_SIGNIN } from "../../support/test-data";
+import {
+  authData,
+  features,
+  SKIP_NO_CUSTOMER_SIGNIN,
+  SKIP_NO_MOCK_SIGNIN,
+} from "../../support/test-data";
 
-// Customer login in the web app (VITE_AUTH_PROVIDER=okta, so the server-side
-// sign-in screens are used). The API runs with SIGNIN_GATEWAY=mock:
-// identities come from apps/bff-customer/src/app/signin/mock_identities.json
-// and the password and email code from test-data/auth.json (handed to the API
-// by playwright.config.ts). Each test gets a fresh browser context.
+// Customer login in the web app. Each test gets a fresh browser context.
 //
-// On a deployed target (E2E_ENV=testing: real Okta) the email-step tests run;
-// the password, code and landing tests need the mock accounts and skip.
+// Sign-in goes through Okta; the apps' mock sign-in was removed (MPL-351).
+// Locally there is no identity provider, so only the screens that need none
+// run (the email form, validation, redirects). On QA (E2E_ENV=testing) the
+// unknown-email screen runs too. The password, code and landing tests still
+// use the old mock accounts and skip until they are rewritten for real Okta
+// users.
 
 const { customer, signin } = authData;
 
@@ -32,6 +37,7 @@ test.describe("customer login: email step", () => {
   });
 
   test("unknown email shows the account-not-found screen", async ({ page }) => {
+    test.skip(!features.customerSignin, SKIP_NO_CUSTOMER_SIGNIN);
     await page.goto("/login");
     await enterEmail(page, customer.unknown.email);
     await expect(

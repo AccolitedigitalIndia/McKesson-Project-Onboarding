@@ -5,23 +5,19 @@ import {
   authData,
   features,
   SKIP_NO_STAFF_HANDOFF,
-  staffEnabled,
+  SKIP_NO_STAFF_SIGNIN,
   urls,
 } from "../../support/test-data";
 
 // Staff login. Staff start on the customer app's shared email screen; an email
 // on the staff domain (STAFF_EMAIL_DOMAINS, from test-data/auth.json) is handed
 // off to the staff app (web-internal), which signs them in through bff-internal.
-// With SIGNIN_GATEWAY=mock, bff-internal signs in the test staff from
-// apps/bff-internal/src/app/mock_staff.json, and their groups decide the
-// landing page.
 //
-// The hand-off tests run on every run (the staff app is stubbed). The landing
-// page tests need the real staff app: run them with E2E_STAFF=true, which makes
-// Playwright start web-internal and bff-internal; otherwise they skip. No
-// database is needed: the landing page comes from the session's groups
-// (GET /api/access). Only bff-internal's /me/access and admin data routes use
-// the database, and these specs do not depend on them.
+// The hand-off tests run wherever the hand-off is configured (the staff app is
+// stubbed). The landing page tests need a real staff sign-in: the staff mock
+// sign-in was removed (MPL-351), so they skip until a staff Okta app exists.
+// Staff are pre-provisioned in the database with portal roles, which decide
+// the landing page.
 
 const { staff } = authData;
 const STAFF_LOGIN_URL = `${urls.staffWeb}/auth/login`;
@@ -82,7 +78,7 @@ test.describe("staff login: hand-off from the shared email screen", () => {
 });
 
 test.describe("staff login: landing pages", () => {
-  test.skip(!staffEnabled, "needs the staff app: set E2E_STAFF=true");
+  test.skip(true, SKIP_NO_STAFF_SIGNIN);
 
   test("an admin lands on the dashboard", async ({ page }) => {
     await startStaffSignIn(page, staff.admin.email);

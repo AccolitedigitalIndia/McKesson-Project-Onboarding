@@ -1,5 +1,5 @@
 {
-  "_comment": "Where the suite runs. Pick one with E2E_ENV (default 'local'). 'startServers': Playwright starts the apps itself (local only). 'ignoreHttpsErrors': accept a self-signed certificate. 'features' says which test-only helpers the target has; specs that need a missing one skip with the reason. mockSignin: the local mock sign-in (shared test password, code 246810, dev-invite-* links, mock_identities.json). mockAuth: POST /auth/mock-token. staffHandOff: STAFF_EMAIL_DOMAINS is set, so staff emails are handed off to the staff app. A single E2E_*_URL variable still overrides any URL here.",
+  "_comment": "Where the suite runs. Pick one with E2E_ENV (default 'local'). 'startServers': Playwright starts the apps itself (local only). 'ignoreHttpsErrors': accept a self-signed certificate. 'features' says what the target offers; specs that need a missing one skip with the reason. customerSignin: an identity provider answers the customer sign-in steps (locally there is none: they answer 503). mockSignin (the old mock sign-in: shared test password, code 246810, dev-invite-* links) and mockAuth (POST /auth/mock-token) were removed from the apps in MPL-351, so they are false everywhere; their specs wait to be rewritten for real Okta users. staffHandOff: STAFF_EMAIL_DOMAINS is set, so staff emails are handed off to the staff app. A single E2E_*_URL variable still overrides any URL here.",
   "local": {
     "web": "http://localhost:5173",
     "api": "http://127.0.0.1:8000",
@@ -8,14 +8,15 @@
     "invitation": "http://127.0.0.1:8007",
     "startServers": true,
     "ignoreHttpsErrors": false,
-    "features": { "mockSignin": true, "mockAuth": true, "staffHandOff": true }
+    "features": { "customerSignin": false, "mockSignin": false, "mockAuth": false, "staffHandOff": true }
   },
   "testing": {
-    "_comment": "Shared testing environment: one host, the API under /api, real Okta sign-in (okta_js), self-signed certificate. No staff app and no invitation service exposed.",
-    "web": "https://onboard.20.219.108.195.nip.io",
-    "api": "https://onboard.20.219.108.195.nip.io/api",
+    "_comment": "Shared QA environment (infra/devops/values/values-qa.yaml): one host, the API under /api, real Okta sign-in (okta_js, org integrator-9693938), self-signed certificate. No staff app; the invitation service is public under /invitationService (X-API-Key).",
+    "web": "https://mck.staging-bounteous.com",
+    "api": "https://mck.staging-bounteous.com/api",
+    "invitation": "https://mck.staging-bounteous.com/invitationService",
     "startServers": false,
     "ignoreHttpsErrors": true,
-    "features": { "mockSignin": false, "mockAuth": false, "staffHandOff": false }
+    "features": { "customerSignin": true, "mockSignin": false, "mockAuth": false, "staffHandOff": false }
   }
 }
