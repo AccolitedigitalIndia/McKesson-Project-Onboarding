@@ -17,10 +17,17 @@
 // `unavailableHint` for a destination whose URL is not configured yet.
 
 import { createLink } from "@tanstack/react-router";
-import { useId, type ComponentPropsWithRef, type MouseEvent, type ReactNode } from "react";
+import {
+  useId,
+  type ComponentPropsWithRef,
+  type ComponentType,
+  type MouseEvent,
+  type ReactNode,
+} from "react";
 import { Chevron, type ChevronDirection } from "./Chevron";
 import { NEW_TAB_LABEL } from "./TextLink";
 import { cx } from "./cx";
+import type { IconProps } from "./icons";
 
 export type ButtonVariant = "primary" | "secondary" | "tertiary";
 
@@ -53,19 +60,41 @@ const SECONDARY_COLORS = cx(
   "focus-visible:outline-(--button-secondary-focus-ring)",
 );
 
-const VARIANTS: Record<ButtonVariant, string> = {
-  primary: cx(SIZE_MD, PRIMARY_COLORS),
-  secondary: cx(SIZE_MD, SECONDARY_COLORS),
-  tertiary: cx(SIZE_SM, PRIMARY_COLORS),
+// `compact`: 32px high with the 16px sides of the larger button, e.g. the outlined "View Full
+// Details" in an open table row (UI – Dashboard, 2340:19828).
+const SIZE_COMPACT =
+  "min-h-(--button-sm-height) px-(--button-md-padding-x) py-(--button-sm-padding-y)";
+
+const COLORS: Record<ButtonVariant, string> = {
+  primary: PRIMARY_COLORS,
+  secondary: SECONDARY_COLORS,
+  tertiary: PRIMARY_COLORS,
+};
+const SIZES: Record<ButtonVariant, string> = {
+  primary: SIZE_MD,
+  secondary: SIZE_MD,
+  tertiary: SIZE_SM,
 };
 
 /** The classes for a button of the given variant, for the rare element none of the components fit. */
 export function buttonClassName({
   variant = "primary",
   fullWidth = false,
+  compact = false,
   className,
-}: { variant?: ButtonVariant; fullWidth?: boolean; className?: string } = {}): string {
-  return cx(BASE, VARIANTS[variant], fullWidth && "w-full", className);
+}: {
+  variant?: ButtonVariant;
+  fullWidth?: boolean;
+  compact?: boolean;
+  className?: string;
+} = {}): string {
+  return cx(
+    BASE,
+    compact && variant !== "tertiary" ? SIZE_COMPACT : SIZES[variant],
+    COLORS[variant],
+    fullWidth && "w-full",
+    className,
+  );
 }
 
 function isAriaDisabled(value: unknown): boolean {
@@ -77,14 +106,23 @@ interface ButtonOwnProps {
   variant?: ButtonVariant;
   /** Figma "Icon": a chevron before (left) or after (right) the label. */
   chevron?: ChevronDirection;
+  /** An icon before the label, e.g. the 16/filter glyph on "Filter By" (UI – Dashboard). */
+  icon?: ComponentType<IconProps>;
   /** Stretch to the width of the container. */
   fullWidth?: boolean;
+  /** 32px high instead of 44 (Primary and Secondary; Tertiary is 32px already). */
+  compact?: boolean;
   children: ReactNode;
 }
 
-function ButtonContent({ chevron, children }: Pick<ButtonOwnProps, "chevron" | "children">) {
+function ButtonContent({
+  chevron,
+  icon: Icon,
+  children,
+}: Pick<ButtonOwnProps, "chevron" | "icon" | "children">) {
   return (
     <>
+      {Icon && <Icon />}
       {chevron === "left" && (
         <Chevron direction="left" className="size-(--button-icon-size) shrink-0" />
       )}
@@ -101,7 +139,9 @@ export type ButtonProps = ButtonOwnProps & Omit<ComponentPropsWithRef<"button">,
 export function Button({
   variant = "primary",
   chevron,
+  icon,
   fullWidth,
+  compact,
   type = "button",
   disabled,
   className,
@@ -116,9 +156,11 @@ export function Button({
       disabled={disabled}
       data-variant={variant}
       data-disabled={looksDisabled ? "" : undefined}
-      className={buttonClassName({ variant, fullWidth, className })}
+      className={buttonClassName({ variant, fullWidth, compact, className })}
     >
-      <ButtonContent chevron={chevron}>{children}</ButtonContent>
+      <ButtonContent chevron={chevron} icon={icon}>
+        {children}
+      </ButtonContent>
     </button>
   );
 }
@@ -145,7 +187,9 @@ function preventDefault(event: MouseEvent) {
 export function ButtonAnchor({
   variant = "primary",
   chevron,
+  icon,
   fullWidth,
+  compact,
   disabled,
   unavailableHint,
   newTab,
@@ -171,9 +215,11 @@ export function ButtonAnchor({
       {...(opensNewTab ? { target: "_blank", rel: "noopener noreferrer" } : {})}
       data-variant={variant}
       data-disabled={off ? "" : undefined}
-      className={buttonClassName({ variant, fullWidth, className })}
+      className={buttonClassName({ variant, fullWidth, compact, className })}
     >
-      <ButtonContent chevron={chevron}>{children}</ButtonContent>
+      <ButtonContent chevron={chevron} icon={icon}>
+        {children}
+      </ButtonContent>
       {opensNewTab && <span className="sr-only"> {newTabLabel}</span>}
     </a>
   );

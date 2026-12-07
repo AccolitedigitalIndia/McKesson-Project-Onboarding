@@ -1,4 +1,5 @@
-"""Migration 0011 seeds the permission matrix; the database holds what the matrix module says."""
+"""Migrations 0011 and 0012 seed the permission matrix; the database holds what the matrix module
+says."""
 
 from __future__ import annotations
 
@@ -80,3 +81,45 @@ async def test_running_the_seed_twice_changes_nothing(engine: AsyncEngine) -> No
     alembic("upgrade", "head")
     async with engine.connect() as c:
         assert await scalar(c, "SELECT count(*) FROM onboard.auth_group_permission") == before
+
+
+async def test_sales_replaces_the_credit_team_lead(conn: AsyncConnection) -> None:
+    """0012 (MPL-943): Sales / Account Manager exists and is active; the Credit Team Lead is
+    gone."""
+    assert await scalar(
+        conn, "SELECT is_active FROM onboard.auth_group WHERE group_name = 'sales.account_manager'"
+    )
+    assert set(await column(conn, _CODES_OF_ROLE, g="sales.account_manager")) == {"queue.view_own"}
+    assert (
+        await scalar(
+            conn, "SELECT count(*) FROM onboard.auth_group WHERE group_name = 'credit.team_lead'"
+        )
+        == 0
+    )
+
+
+async def test_downgrading_0012_puts_the_credit_team_lead_back(engine: AsyncEngine) -> None:
+    alembic("downgrade", "0011")
+    try:
+        async with engine.connect() as c:
+            assert await scalar(
+                c, "SELECT is_active FROM onboard.auth_group WHERE group_name = 'credit.team_lead'"
+            )
+            assert set(await column(c, _CODES_OF_ROLE, g="credit.team_lead")) == {
+                "queue.view_own",
+                "queue.view_team",
+                "signoff.business_unit",
+                "task.reassign",
+                "validation.override",
+                "case.view_cross_team",
+            }
+            assert (
+                await scalar(
+                    c,
+                    "SELECT count(*) FROM onboard.auth_group "
+                    "WHERE group_name = 'sales.account_manager'",
+                )
+                == 0
+            )
+    finally:
+        alembic("upgrade", "head")

@@ -1,0 +1,169 @@
+import { QueryClientProvider } from "@tanstack/react-query";
+import { createMemoryHistory, createRouter, RouterProvider } from "@tanstack/react-router";
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { authProvider } from "../auth";
+import { ADMIN_SETTINGS, NOT_FOUND, SIGN_OUT } from "../content/staffCopy";
+import { landingFor, queueRolesOf, roleFromSlug, roleSlug } from "../features/queue/landing";
+import { QUEUE_ROLES } from "../features/queue/roles";
+import { queryClient } from "../lib/queryClient";
+import { routeTree } from "../router";
+
+// After sign-in each role lands on its own dashboard, and a dashboard address only opens for
+// someone who holds its role. The roles come from GET /api/access, as the real server sends them.
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const access = (roles: string[]) => ({
+  status: "granted" as const,
+  roles,
+  name: "Staff Person",
+  email: "staff@mckesson.example",
+});
+
+describe("where a role lands", () => {
+  it("gives every dashboard role its own address", () => {
+    expect(QUEUE_ROLES.map(roleSlug)).toEqual([
+      "onboarding-specialist",
+      "onboarding-team-lead",
+      "sales-account-manager",
+      "credit-specialist",
+      "gpo-specialist",
+      "mdm-specialist",
+    ]);
+    for (const role of QUEUE_ROLES) expect(roleFromSlug(roleSlug(role), QUEUE_ROLES)).toBe(role);
+    expect(roleFromSlug("portal-admin", QUEUE_ROLES)).toBeNull();
+  });
+
+  it.each(QUEUE_ROLES)("%s lands on its own dashboard", (role) => {
+    expect(landingFor(access([role]))).toEqual({
+      to: "/internal/dashboard/$role",
+      params: { role: roleSlug(role) },
+    });
+  });
+
+  it("someone with several roles lands on the first in dashboard order", () => {
+    const both = access(["mdm.specialist", "onboarding.team_lead"]);
+    expect(queueRolesOf(both)).toEqual(["onboarding.team_lead", "mdm.specialist"]);
+    expect(landingFor(both)).toMatchObject({ params: { role: "onboarding-team-lead" } });
+  });
+
+  it("an administrator with no dashboard role lands on Admin settings", () => {
+    expect(landingFor(access(["portal.admin", "admin"]))).toEqual({ to: "/internal/admin" });
+  });
+
+  it("a role this app has no dashboard for gets the no-queue page", () => {
+    expect(landingFor(access(["regulatory.specialist"]))).toEqual({ to: "/internal/dashboard" });
+  });
+
+  it("nobody has a dashboard until access is granted", () => {
+    expect(queueRolesOf({ ...access(["mdm.specialist"]), status: "role_pending" })).toEqual([]);
+  });
+});
+
+describe("dashboard routes", () => {
+  let container: HTMLDivElement;
+  let root: Root;
+  let roles: string[] = [];
+
+  beforeEach(() => {
+    vi.spyOn(authProvider, "isAuthenticated").mockReturnValue(true);
+    vi.stubGlobal("scrollTo", vi.fn());
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.startsWith("/api/access")) return Response.json(access(roles));
+        return new Response("{}", { status: 503 }); // the queue itself is not under test
+      }),
+    );
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+    queryClient.clear();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  async function pathAfterOpening(path: string, held: string[]): Promise<string> {
+    roles = held;
+    const router = createRouter({
+      routeTree,
+      history: createMemoryHistory({ initialEntries: [path] }),
+    });
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={queryClient}>
+          <RouterProvider router={router} />
+        </QueryClientProvider>,
+      );
+      await router.load();
+    });
+    return router.state.location.pathname;
+  }
+
+  it.each(QUEUE_ROLES)("sign-in as %s opens that role's dashboard", async (role) => {
+    expect(await pathAfterOpening("/", [role])).toBe(`/internal/dashboard/${roleSlug(role)}`);
+  });
+
+  it("the bare dashboard address goes to the person's own dashboard", async () => {
+    expect(await pathAfterOpening("/internal/dashboard", ["sales.account_manager"])).toBe(
+      "/internal/dashboard/sales-account-manager",
+    );
+  });
+
+  it("an administrator is sent to Admin settings", async () => {
+    expect(await pathAfterOpening("/", ["portal.admin", "admin"])).toBe("/internal/admin");
+  });
+
+  it("another role's dashboard is access denied", async () => {
+    expect(
+      await pathAfterOpening("/internal/dashboard/sales-account-manager", ["mdm.specialist"]),
+    ).toBe("/access-denied");
+  });
+
+  it("a second role's dashboard opens for someone who holds it", async () => {
+    expect(
+      await pathAfterOpening("/internal/dashboard/onboarding-team-lead", [
+        "onboarding.specialist",
+        "onboarding.team_lead",
+      ]),
+    ).toBe("/internal/dashboard/onboarding-team-lead");
+  });
+
+  async function accountMenuAfterOpening(path: string, held: string[]): Promise<string[]> {
+    vi.spyOn(authProvider, "getUser").mockResolvedValue({
+      id: "u1",
+      name: "Staff Person",
+      email: "staff@mckesson.example",
+    } as Awaited<ReturnType<typeof authProvider.getUser>>);
+    await pathAfterOpening(path, held);
+    await act(async () => {}); // the header's account resolves
+    const trigger = container.querySelector<HTMLElement>('[aria-haspopup="menu"]');
+    expect(trigger).not.toBeNull();
+    act(() => trigger?.click());
+    return [...container.querySelectorAll('[role="menuitem"]')].map((i) => i.textContent ?? "");
+  }
+
+  it.each(QUEUE_ROLES)("%s has no Admin settings link in the account menu", async (role) => {
+    expect(await accountMenuAfterOpening("/", [role])).toEqual([SIGN_OUT]);
+  });
+
+  it("the administrator has the Admin settings link in the account menu", async () => {
+    expect(await accountMenuAfterOpening("/", ["portal.admin", "admin"])).toEqual([
+      ADMIN_SETTINGS.title,
+      SIGN_OUT,
+    ]);
+  });
+
+  it("an address that names no role is page not found", async () => {
+    await pathAfterOpening("/internal/dashboard/nobody", ["mdm.specialist"]);
+    expect(container.textContent).toContain(NOT_FOUND.title);
+  });
+});

@@ -3,6 +3,7 @@ import {
   createRoute,
   createRouter,
   Outlet,
+  notFound,
   redirect,
   useNavigate,
   useRouterState,
@@ -11,8 +12,17 @@ import { useEffect } from "react";
 import { authProvider } from "./auth";
 import { SessionTimeoutWarning } from "./components/app/SessionTimeoutWarning";
 import { StaffStatusPage } from "./components/app/StaffStatusPage";
-import { Button, ButtonAnchor, TextAnchor, TextButton, WorkspaceLoading } from "@onboard/ui";
-import { DashboardHero } from "./components/DashboardHero";
+import {
+  Button,
+  ButtonAnchor,
+  ButtonLink,
+  AppPage,
+  EmptyState,
+  PageGutter,
+  TextAnchor,
+  TextButton,
+  WorkspaceLoading,
+} from "@onboard/ui";
 import { InternalTopNav } from "./components/InternalTopNav";
 import {
   ACCESS_DENIED,
@@ -37,7 +47,11 @@ import {
 } from "./lib/access";
 import { STAFF_LINKS } from "./lib/config";
 import { useAdminSettings } from "./lib/staffApi";
-import { MOCK_DASHBOARD } from "./lib/mockDashboardData";
+import { MyQueuePage, NoQueuePage } from "./features/queue/MyQueuePage";
+import { landingFor, queueRolesOf, roleFromSlug } from "./features/queue/landing";
+import { QUEUE_ROLES } from "./features/queue/roles";
+import { parseQueueSearch } from "./features/queue/search";
+import { CASE_PLACEHOLDER, START_ONBOARDING_PLACEHOLDER } from "./content/queueCopy";
 
 // Reachable without a session. A staff member with no role gets no session (the
 // BFF refuses the sign-in and sends the browser to /role-pending), so that
@@ -109,23 +123,34 @@ function RoleResolutionScreen() {
   return <WorkspaceLoading title={ROLE_RESOLUTION.title} body={ROLE_RESOLUTION.body} />;
 }
 
-// 1.5 Command Center landing (ported from web-customer /internal/dashboard).
-function DashboardPage() {
-  const dateLabel = new Intl.DateTimeFormat("en-US", {
-    weekday: "long",
-    year: "numeric",
-    month: "long",
-    day: "numeric",
-  }).format(new Date());
-
+// Case details and the page that starts a customer's onboarding are not built yet: rows,
+// notifications and "Start Onboarding" link here so the routes exist.
+function ComingSoonPage({ copy }: { copy: { title: string; body: string; back: string } }) {
   return (
-    <div className="flex min-h-screen flex-col">
+    <AppPage>
       <InternalTopNav />
-      <main className="flex-1 overflow-y-auto">
-        <DashboardHero data={MOCK_DASHBOARD} dateLabel={dateLabel} />
-      </main>
-    </div>
+      <PageGutter as="main" className="flex-1 py-12">
+        <EmptyState
+          title={copy.title}
+          action={
+            <ButtonLink to="/internal/dashboard" variant="secondary" chevron="left">
+              {copy.back}
+            </ButtonLink>
+          }
+        >
+          {copy.body}
+        </EmptyState>
+      </PageGutter>
+    </AppPage>
   );
+}
+
+function CasePlaceholderPage() {
+  return <ComingSoonPage copy={CASE_PLACEHOLDER} />;
+}
+
+function StartOnboardingPlaceholderPage() {
+  return <ComingSoonPage copy={START_ONBOARDING_PLACEHOLDER} />;
 }
 
 // 1.6 No Application Access (Figma 2533:3995).
@@ -273,26 +298,74 @@ function LoginRedirect() {
 }
 
 export const routeTree = rootRoute.addChildren([
+  // After sign-in: each role lands on its own dashboard (see features/queue/landing.ts).
   createRoute({
     getParentRoute: () => rootRoute,
     path: "/",
     async beforeLoad() {
       const access = await accessOrSignIn();
-      throw redirect({ to: SCREEN_FOR[access.status] });
+      if (access.status !== "granted") throw redirect({ to: SCREEN_FOR[access.status] });
+      throw redirect(landingFor(access));
     },
     pendingMs: 0,
     pendingMinMs: 400,
     pendingComponent: RoleResolutionScreen,
   }),
+  // /internal/dashboard with no role named: on to the person's own dashboard (their first
+  // role), or Admin settings for an administrator with no dashboard role. Someone with neither
+  // stays here, on the "no queue" page.
   createRoute({
     getParentRoute: () => rootRoute,
     path: "/internal/dashboard",
     async beforeLoad() {
       const access = await accessOrSignIn();
       if (access.status !== "granted") throw redirect({ to: SCREEN_FOR[access.status] });
+      const landing = landingFor(access);
+      if (landing.to !== "/internal/dashboard") throw redirect(landing);
+      return { access };
     },
     pendingComponent: RoleResolutionScreen,
-    component: DashboardPage,
+    component: NoQueuePage,
+  }),
+  // 1.5 Command Center "My Queue": one address per role, e.g.
+  // /internal/dashboard/onboarding-specialist. An address that names no role is "page not found";
+  // one that names a role the person does not hold is "access denied" (1.8). The server checks
+  // the same thing on every queue call. Tab, filters, search, sort and view live in the URL.
+  createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/internal/dashboard/$role",
+    validateSearch: parseQueueSearch,
+    async beforeLoad({ params }) {
+      const access = await accessOrSignIn();
+      if (access.status !== "granted") throw redirect({ to: SCREEN_FOR[access.status] });
+      const role = roleFromSlug(params.role, QUEUE_ROLES);
+      if (!role) throw notFound();
+      if (!queueRolesOf(access).includes(role)) throw redirect({ to: "/access-denied" });
+      return { access, role };
+    },
+    pendingComponent: RoleResolutionScreen,
+    component: MyQueuePage,
+  }),
+  createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/internal/cases/$caseId",
+    async beforeLoad() {
+      const access = await accessOrSignIn();
+      if (access.status !== "granted") throw redirect({ to: SCREEN_FOR[access.status] });
+    },
+    pendingComponent: RoleResolutionScreen,
+    component: CasePlaceholderPage,
+  }),
+  // Where "Start Onboarding" on the dashboard leads: start the customer's onboarding.
+  createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/internal/cases/$caseId/start",
+    async beforeLoad() {
+      const access = await accessOrSignIn();
+      if (access.status !== "granted") throw redirect({ to: SCREEN_FOR[access.status] });
+    },
+    pendingComponent: RoleResolutionScreen,
+    component: StartOnboardingPlaceholderPage,
   }),
   createRoute({
     getParentRoute: () => rootRoute,

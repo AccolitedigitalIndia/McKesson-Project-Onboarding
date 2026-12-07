@@ -9,10 +9,11 @@ dependencies (the poetry projects use `package-mode = false`), so uvicorn at `pn
   interceptor and the sign-in backend that joins them to auth-core (MPL-351, ADR-0006)
 - `mckesson_db`: the shared SQLAlchemy models and engine helpers (packages/python/db-migrations)
 - `onboard_logging`: shared logging, correlation and telemetry (packages/python/logging, ADR-0005)
+- `shared_api`: the shared API contract of the Command Center queue (packages/python/schemas)
 
-In the Docker image the sources are copied to /app/shared-py-src, /app/db-src and
-/app/shared-logging-src and surfaced through PYTHONPATH (see apps/bff-internal/Dockerfile), so
-this walk finds nothing and does nothing.
+In the Docker image the sources are copied to /app/shared-py-src, /app/db-src,
+/app/shared-logging-src and /app/schemas-src and surfaced through PYTHONPATH (see
+apps/bff-internal/Dockerfile), so this walk finds nothing and does nothing.
 """
 
 from __future__ import annotations
@@ -30,6 +31,7 @@ for _package in (
     "session-login",
     "db-migrations",
     "logging",
+    "schemas",
 ):
     for _parent in _here.parents[: min(6, len(_here.parents))]:
         _candidate = _parent / "packages" / "python" / _package / "src"

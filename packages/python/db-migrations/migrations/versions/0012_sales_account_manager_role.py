@@ -1,0 +1,103 @@
+# ruff: noqa: E501
+"""Database migration (Alembic), not a test: applies this data change to the real database.
+
+Sales / Account Manager replaces Credit / Underwriting Team Lead in the permission matrix (MPL-943)
+
+The Command Center has a dashboard for six staff roles. Sales / Account Manager is one of them and
+Credit / Underwriting Team Lead is not, so the matrix of 0011 (still PROPOSED) changes by one role:
+
+* ``sales.account_manager`` is added with ``queue.view_own`` (their own accounts' cases; "Start
+  onboarding" is decided by the case rules, there is no separate permission code for it yet).
+* ``credit.team_lead`` is retired: its permissions are removed and it is made inactive. Its row is
+  deleted unless a person still holds it (deleting it would fail); a kept row grants nothing,
+  because an inactive role counts for nothing. Nobody is moved to another role: an administrator
+  reassigns them.
+
+Every statement is guarded, so it is safe to run on a database that already holds some of it.
+
+Downgrade puts ``credit.team_lead`` back (active, with the permissions 0011 gave it) and removes
+``sales.account_manager``: its permissions always, its row unless a person still holds it.
+
+The readable source is the permission_matrix module of the models package; a test keeps that
+module equal to 0011's frozen copy with this change applied.
+
+Revision ID: 0012
+Revises: 0011
+"""
+
+import sqlalchemy as sa
+from alembic import op
+
+revision = "0012"
+down_revision = "0011"
+branch_labels = None
+depends_on = None
+
+# role -> (description, permission codes)
+_ADDED_ROLES = {
+    "sales.account_manager": ("Sales / Account Manager", ["queue.view_own"]),
+}
+_REMOVED_ROLES = {
+    "credit.team_lead": (
+        "Credit / Underwriting Team Lead",
+        [
+            "queue.view_own",
+            "queue.view_team",
+            "signoff.business_unit",
+            "task.reassign",
+            "validation.override",
+            "case.view_cross_team",
+        ],
+    ),
+}
+
+_DELETE_MAPPINGS = (
+    "DELETE FROM onboard.auth_group_permission WHERE group_uid IN "
+    "(SELECT uid FROM onboard.auth_group WHERE group_name = :n)"
+)
+_DELETE_UNHELD_GROUP = (
+    "DELETE FROM onboard.auth_group WHERE group_name = :n AND NOT EXISTS "
+    "(SELECT 1 FROM onboard.user_group ug WHERE ug.group_uid = auth_group.uid)"
+)
+_ADD_MAPPING = (
+    "INSERT INTO onboard.auth_group_permission (group_uid, permission_uid) "
+    "SELECT g.uid, p.uid FROM onboard.auth_group g, onboard.auth_permission p "
+    "WHERE g.group_name = :n AND p.code = :c "
+    "ON CONFLICT (group_uid, permission_uid) DO NOTHING"
+)
+
+
+def _add(bind: sa.Connection, roles: dict[str, tuple[str, list[str]]]) -> None:
+    for name, (description, codes) in roles.items():
+        bind.execute(
+            sa.text(
+                "INSERT INTO onboard.auth_group (group_name, description) VALUES (:n, :d) "
+                "ON CONFLICT (group_name) DO UPDATE SET is_active = true"
+            ),
+            {"n": name, "d": description},
+        )
+        for code in codes:
+            bind.execute(sa.text(_ADD_MAPPING), {"n": name, "c": code})
+
+
+def _remove(bind: sa.Connection, roles: dict[str, tuple[str, list[str]]]) -> None:
+    for name in roles:
+        bind.execute(sa.text(_DELETE_MAPPINGS), {"n": name})
+        # A role somebody still holds keeps its row, inactive and with no permissions.
+        bind.execute(
+            sa.text("UPDATE onboard.auth_group SET is_active = false WHERE group_name = :n"),
+            {"n": name},
+        )
+        bind.execute(sa.text(_DELETE_UNHELD_GROUP), {"n": name})
+
+
+def upgrade() -> None:
+    bind = op.get_bind()
+    _add(bind, _ADDED_ROLES)
+    _remove(bind, _REMOVED_ROLES)
+
+
+def downgrade() -> None:
+    bind = op.get_bind()
+    _add(bind, _REMOVED_ROLES)
+    _remove(bind, _ADDED_ROLES)

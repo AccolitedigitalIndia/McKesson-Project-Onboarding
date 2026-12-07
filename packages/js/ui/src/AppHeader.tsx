@@ -11,7 +11,10 @@ import {
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
+  type Ref,
 } from "react";
+import { cx } from "./cx";
 import { NotificationsIcon } from "./icons";
 
 /** Who is signed in, as the header shows it. */
@@ -26,9 +29,16 @@ export interface AccountSummary {
 
 /** The header's notifications button. */
 export interface HeaderNotifications {
-  /** The button's name for screen readers, e.g. "Notifications". */
+  /** The button's name for screen readers, e.g. "Notifications, 3 unread". */
   label: string;
   onClick?: () => void;
+  /** Unread count: a red badge on the bell when above 0. */
+  unread?: number;
+  /** The panel the bell opens is showing (sets aria-expanded). */
+  expanded?: boolean;
+  /** The panel under the bell (NotificationsPanel), shown while `expanded`. */
+  panel?: ReactNode;
+  buttonRef?: Ref<HTMLButtonElement>;
 }
 
 /** One choice in the account menu, e.g. "Sign out". */
@@ -45,6 +55,9 @@ export interface AppHeaderProps {
   accountMenu?: AccountMenuItem[];
   /** Screen-reader text before the account's name. */
   accountLabel?: string;
+  /** "white" (sign-in pages, default) or "tinted": Blue · 10, the staff dashboards
+   * (Figma UI – Dashboard Nav, 2326:59112). */
+  tone?: "white" | "tinted";
 }
 
 const FOCUS_RING =
@@ -62,20 +75,41 @@ export function AppHeader({
   notifications,
   accountMenu,
   accountLabel = "Signed in as",
+  tone = "white",
 }: AppHeaderProps) {
   return (
-    <header className="bg-(--app-header-bg) relative z-10 flex h-[72px] shrink-0 items-center justify-between gap-4 px-6 lg:px-20">
+    <header
+      className={`${tone === "tinted" ? "bg-(--app-header-tinted-bg)" : "bg-(--app-header-bg)"} relative z-10 flex h-[72px] shrink-0 items-center justify-between gap-4 px-6 lg:px-20`}
+    >
       <img src={logo.src} alt={logo.alt} width={160} height={22} className="h-[22px] w-[160px]" />
       <div className="flex min-w-0 items-center gap-3">
         {notifications && (
-          <button
-            type="button"
-            aria-label={notifications.label}
-            onClick={notifications.onClick}
-            className={`bg-(--app-header-bell-bg) text-(--app-header-bell-fg) flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-full ${FOCUS_RING}`}
-          >
-            <NotificationsIcon />
-          </button>
+          <div className="relative">
+            <button
+              ref={notifications.buttonRef}
+              type="button"
+              aria-label={notifications.label}
+              aria-expanded={notifications.panel ? !!notifications.expanded : undefined}
+              aria-haspopup={notifications.panel ? "dialog" : undefined}
+              onClick={notifications.onClick}
+              className={`bg-(--app-header-bell-bg) text-(--app-header-bell-fg) relative flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-full ${FOCUS_RING}`}
+            >
+              <NotificationsIcon />
+              {!!notifications.unread && (
+                <span
+                  aria-hidden="true"
+                  className="bg-(--notice-badge-bg) text-(--notice-badge-fg) absolute -right-0.5 -top-0.5 min-w-5 rounded-full px-1 text-center text-[11px] font-semibold leading-5"
+                >
+                  {notifications.unread}
+                </span>
+              )}
+            </button>
+            {notifications.expanded && notifications.panel && (
+              <div className="absolute right-0 top-[calc(100%+8px)] z-50">
+                {notifications.panel}
+              </div>
+            )}
+          </div>
         )}
         {account &&
           (accountMenu && accountMenu.length > 0 ? (
@@ -220,5 +254,32 @@ function AccountMenu({
         </div>
       )}
     </div>
+  );
+}
+
+/** The page of a signed-in app: the header at the top and the content filling the rest, on the
+ * app's white (--cc-page-bg). */
+export function AppPage({ children, className }: { children: ReactNode; className?: string }) {
+  return (
+    <div className={cx("bg-(--cc-page-bg) flex min-h-screen flex-col", className)}>{children}</div>
+  );
+}
+
+/** A block of the page between its side gutters (24 to 80px, --cc-page-gutter). */
+export function PageGutter({
+  children,
+  as: Element = "div",
+  className,
+  ref,
+}: {
+  children: ReactNode;
+  as?: "div" | "main";
+  className?: string;
+  ref?: Ref<HTMLDivElement>;
+}) {
+  return (
+    <Element ref={ref} className={cx("px-(--cc-page-gutter)", className)}>
+      {children}
+    </Element>
   );
 }

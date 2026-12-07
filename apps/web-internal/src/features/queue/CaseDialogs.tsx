@@ -1,0 +1,64 @@
+import type { QueueCase, QueueStaffMember } from "@onboard/api-types";
+import { Button, Drawer, RadioList } from "@onboard/ui";
+import { useState } from "react";
+import { ACTIONS } from "../../content/queueCopy";
+
+// Team Lead "Assign owner": a drawer, like every side task on the dashboard.
+
+export function AssignOwnerDrawer({
+  c,
+  assignees,
+  busy,
+  onAssign,
+  onClose,
+}: {
+  c: QueueCase | null;
+  assignees: QueueStaffMember[];
+  busy: boolean;
+  onAssign: (c: QueueCase, owner: QueueStaffMember) => void;
+  onClose: () => void;
+}) {
+  // The choice lives here, above the form, so the drawer's pinned buttons can read it. Reset
+  // when another case opens, so each case starts from its own current owner.
+  const [choice, setChoice] = useState<{ caseId: string; ownerId: string } | null>(null);
+  const ownerId = c && choice?.caseId === c.id ? choice.ownerId : (c?.owner?.id ?? "");
+  const owner = assignees.find((a) => a.id === ownerId);
+  return (
+    <Drawer
+      open={c !== null}
+      onClose={onClose}
+      title={ACTIONS.assignTitle}
+      description={c ? ACTIONS.assignBody(c.practice) : undefined}
+      footer={
+        c && (
+          <>
+            <Button
+              className="flex-1"
+              disabled={!owner || owner.id === c.owner?.id || busy}
+              onClick={() => owner && onAssign(c, owner)}
+            >
+              {busy ? ACTIONS.working : ACTIONS.assignSave}
+            </Button>
+            <Button variant="secondary" className="flex-1" onClick={onClose}>
+              {ACTIONS.assignCancel}
+            </Button>
+          </>
+        )
+      }
+    >
+      {c && (
+        <RadioList
+          legend={ACTIONS.assignLegend}
+          name="assign-owner"
+          value={ownerId}
+          onChange={(id) => setChoice({ caseId: c.id, ownerId: id })}
+          divider={false}
+          options={assignees.map((a) => ({
+            value: a.id,
+            label: `${a.name} · ${ACTIONS.assignOpenCases(a.openCases ?? 0)}`,
+          }))}
+        />
+      )}
+    </Drawer>
+  );
+}

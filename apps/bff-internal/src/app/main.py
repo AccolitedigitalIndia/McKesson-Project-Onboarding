@@ -5,10 +5,11 @@ from contextlib import asynccontextmanager
 
 import httpx
 from app.authz_wiring import COOKIE_NAME, build_interceptor
+from app.cases import load_case_source
 from app.db.engine import check_db_configuration, dispose_engine, get_sessionmaker
 from app.deps import Staff
 from app.mock import users as mock_staff
-from app.routes import admin, me
+from app.routes import admin, me, queue
 from auth_core.oidc import is_development_env
 from auth_core.session_login import (
     SessionStore,
@@ -59,6 +60,7 @@ def create_app(
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         check_db_configuration()  # a bad DATABASE_URL / DB_* value stops the start-up
+        load_case_source()  # so does a bad CASE_SOURCE (mock outside local/dev included)
         await init_session_login(app)
         try:
             yield
@@ -114,6 +116,7 @@ def create_app(
     app.include_router(build_auth_router(login_event="staff_login", role_pending_redirect=True))
     app.include_router(me.router)
     app.include_router(admin.router)
+    app.include_router(queue.router)
 
     @app.get("/api/access")
     @authenticated

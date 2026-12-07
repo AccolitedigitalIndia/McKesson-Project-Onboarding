@@ -1,0 +1,46 @@
+# Command Center case data
+
+Author: Mehzabeen Malik
+
+The My Queue dashboards read onboarding cases through one seam, `CaseSource` (`source.py`). Today
+the only implementation is `MockCaseSource` (`mock_source.py`, the fixture `mock_cases.json`, held
+in memory). When the case/workflow service or the Salesforce sync is ready, it implements the same
+Protocol and nothing else changes.
+
+## What is real and what is mock
+
+| Piece                                             | Today                                                              | Where                                             |
+| ------------------------------------------------- | ------------------------------------------------------------------ | ------------------------------------------------- |
+| Who is signed in, and their roles and permissions | Real: session, `onboard.user`, `user_group`, the permission matrix | `app/authz_wiring.py`, `app/deps.py`              |
+| Which dashboard a role lands on                   | Real: decided from `GET /api/access`                               | `apps/web-internal/src/features/queue/landing.ts` |
+| Which cases a role sees, next action, actions     | Real rules, over whatever the source returns                       | `rules.py`                                        |
+| The cases, staff workloads, incoming practices    | **Mock**                                                           | `mock_source.py`, `mock_cases.json`               |
+| Assign owner, release, pick up                    | **Mock**: changes the in-memory copy, lost on restart              | `mock_source.py`                                  |
+| Which notifications a person has read             | **In memory**, per signed-in user, lost on restart                 | `NotificationReadStore` in `notifications.py`     |
+| The sign-in itself, with the local mock sign-in   | **Mock** staff held in memory (`SIGNIN_GATEWAY=mock`, local only)  | `app/mock/users.py`, `app/mock/federation.py`     |
+
+## Plugging in real data
+
+1. Write a class with the methods of `CaseSource` (`source.py`). It returns the plain records of
+   `records.py` (`CaseRecord`, `StaffRecord`, `IncomingRecord`); map the real system's fields to
+   them there, and nowhere else.
+   - `identify(role, email)` returns the signed-in person's record in the case system, or raises
+     `StaffNotFoundError` (the route answers 403 `no_staff_record`). The mock falls back to a
+     persona per role; a real source should not.
+   - `assign_owner`, `release` and `pick_up_handoff` raise `CaseNotFoundError` or
+     `CaseActionRefusedError(reason)` when the real system refuses. The role rules have already
+     checked that the caller may act.
+   - `last_synced_at()` says when the data was last refreshed; the dashboard shows a "data may be
+     out of date" notice from it.
+2. Add it to `SOURCES` in `__init__.py`, for example `"case_service": _case_service`. Leave it
+   out of `LOCAL_ONLY`.
+3. Set `CASE_SOURCE=case_service` in the environment. With `CASE_SOURCE` unset outside local and
+   dev, the queue routes answer 503 rather than showing made-up customers.
+4. Log every call to the real system with `duration_ms` and the outcome (ADR-0005).
+5. Run `tests/test_queue.py` against the new source's test double: the role rules, the routes and
+   the web app need no change. The API contract (`RoleQueueResponse` and friends) is in
+   `packages/python/schemas` and `packages/js/api-types`, kept in step by the drift check.
+
+Read notifications are the one other piece to replace: `get_notification_reads()` in
+`__init__.py` hands the routes a `NotificationReadStore`; give it a database-backed class with the
+same two methods (`read_ids`, `mark_read`).

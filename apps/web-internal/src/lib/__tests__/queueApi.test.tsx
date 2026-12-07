@@ -1,0 +1,71 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, renderHook, waitFor } from "@testing-library/react";
+import type { ReactNode } from "react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { QueueApiError, useCaseAction, useRoleQueue } from "../queueApi";
+
+function wrapper() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return ({ children }: { children: ReactNode }) => (
+    <QueryClientProvider client={client}>{children}</QueryClientProvider>
+  );
+}
+
+function respond(status: number, body?: unknown) {
+  // A fresh Response per call: a body can be read once, and the hooks retry server errors.
+  return vi.fn().mockImplementation(() =>
+    Promise.resolve(
+      new Response(body === undefined ? null : JSON.stringify(body), {
+        status,
+        headers: { "content-type": "application/json" },
+      }),
+    ),
+  );
+}
+
+afterEach(() => vi.unstubAllGlobals());
+
+describe("queue API", () => {
+  it("asks for the role's queue and reports the API's detail and reference", async () => {
+    const fetchMock = respond(503, { error: { code: "x", message: "y", reference: "MCK-1234" } });
+    vi.stubGlobal("fetch", fetchMock);
+    const { result } = renderHook(() => useRoleQueue("credit.specialist"), {
+      wrapper: wrapper(),
+    });
+    await waitFor(() => expect(result.current.isError).toBe(true), { timeout: 6000 });
+    expect(fetchMock.mock.calls[0]?.[0]).toBe("/api/queue?role=credit.specialist");
+    expect(result.current.error).toBeInstanceOf(QueueApiError);
+    expect(result.current.error?.status).toBe(503);
+    expect(result.current.error?.reference).toBe("MCK-1234");
+  });
+
+  it("turns a network failure or a bad body into status 0", async () => {
+    vi.stubGlobal("fetch", respond(200, { not: "a queue" }));
+    const { result } = renderHook(() => useRoleQueue("gpo.specialist"), { wrapper: wrapper() });
+    await waitFor(() => expect(result.current.isError).toBe(true), { timeout: 6000 });
+    expect(result.current.error?.status).toBe(0);
+  });
+
+  it("does not ask without a role", () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    renderHook(() => useRoleQueue(null), { wrapper: wrapper() });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("posts actions to the case's path and keeps a 409's detail", async () => {
+    const fetchMock = respond(409, { detail: "not_allowed_now" });
+    vi.stubGlobal("fetch", fetchMock);
+    const { result } = renderHook(() => useCaseAction(), { wrapper: wrapper() });
+    await act(async () => {
+      await result.current
+        .mutateAsync({ kind: "assign", caseId: "c13", ownerId: "stf-avery" })
+        .catch(() => {});
+    });
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe("/api/cases/c13/assign");
+    expect(init.method).toBe("POST");
+    expect(JSON.parse(String(init.body))).toEqual({ ownerId: "stf-avery" });
+    await waitFor(() => expect(result.current.error?.detail).toBe("not_allowed_now"));
+  });
+});

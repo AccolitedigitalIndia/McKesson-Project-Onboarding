@@ -27,7 +27,7 @@ FROM python:3.11-slim AS runtime
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PATH="/app/.venv/bin:$PATH" \
-    PYTHONPATH="/app/shared-py-src:/app/db-src:/app/shared-logging-src"
+    PYTHONPATH="/app/shared-py-src:/app/db-src:/app/shared-logging-src:/app/schemas-src"
 
 RUN groupadd --system --gid 1001 onboard \
  && useradd --system --uid 1001 --gid onboard --home-dir /app --shell /usr/sbin/nologin onboard
@@ -45,6 +45,8 @@ COPY --chown=onboard:onboard packages/python/session-login/src ./shared-py-src
 COPY --chown=onboard:onboard packages/python/db-migrations/src ./db-src
 # Shared logging package (ADR-0005); PYTHONPATH makes `onboard_logging` importable.
 COPY --chown=onboard:onboard packages/python/logging/src ./shared-logging-src
+# Shared API contract (the Command Center queue); PYTHONPATH makes `shared_api` importable.
+COPY --chown=onboard:onboard packages/python/schemas/src ./schemas-src
 
 USER onboard
 EXPOSE 8001

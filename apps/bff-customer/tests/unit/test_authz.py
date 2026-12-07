@@ -259,13 +259,14 @@ _STAFF = {r for r in ROLES if r not in ("primary", "secondary")}
 _CUSTOMER = {"primary", "secondary"}
 _EVERYONE = set(ROLES)
 EXPECTED: dict[tuple[str, str], set[str]] = {
-    ("GET", "/customers"): {"onboarding.team_lead", "credit.team_lead", "portal.admin"},
+    ("GET", "/customers"): {"onboarding.team_lead", "portal.admin"},
     ("GET", "/customer/cust-1"): _EVERYONE,
     ("GET", "/insights/cust-1"): _EVERYONE,
     ("GET", "/validation/cust-1"): _EVERYONE,
     ("GET", "/requirements/config"): _EVERYONE,
     ("GET", "/onboarding/sub-1/status"): _EVERYONE,
-    ("POST", "/onboarding/sub-1/action"): _STAFF,
+    # Sales / Account Manager holds no review, sign-off or override code: it takes no action.
+    ("POST", "/onboarding/sub-1/action"): _STAFF - {"sales.account_manager"},
     ("POST", "/onboarding/save"): _CUSTOMER,
     ("POST", "/onboarding/submit"): _CUSTOMER,
     ("POST", "/documents/upload"): _CUSTOMER,

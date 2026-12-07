@@ -1,0 +1,142 @@
+import { CASE_HEALTH_LABELS, type QueueCase } from "@onboard/api-types";
+import {
+  Alert,
+  CountTag,
+  ProgressStat,
+  RingStat,
+  SummaryBand,
+  SummaryCard,
+  SummaryColumn,
+  SummaryColumns,
+  SummaryField,
+  SummaryPanel,
+  SummaryText,
+  type DataTableColumn,
+  type SummaryTone,
+} from "@onboard/ui";
+import { EXPANDED } from "../../content/queueCopy";
+import { HealthBadge, PriorityValue } from "./columns";
+import { fullMoney, isoDate, plural } from "./format";
+
+// What opens under a row (Figma "UI – Dashboard" expanded row, 2340:19822): the case at a glance
+// on the left, queue time, the next action's date, the blocker and the next action on the right,
+// and progress by function in the band underneath. The row's heading (the practice and "View
+// Full Details") is drawn by the table.
+
+const STATE_TONE: Record<QueueCase["functionProgress"][number]["state"], SummaryTone> = {
+  ok: "on_track",
+  at_risk: "at_risk",
+  blocked: "overdue",
+};
+
+const NONE = "–";
+
+export function CaseSummary({
+  c,
+  hidden = [],
+}: {
+  c: QueueCase;
+  /** Columns the table left out for lack of space. */
+  hidden?: DataTableColumn<QueueCase>[];
+}) {
+  // Everything the panel already shows; a hidden column outside this list gets its own card.
+  const extra = hidden.filter((col) => !EXPANDED.shown.includes(col.key));
+  return (
+    <SummaryPanel
+      band={
+        <SummaryBand>
+          {c.functionProgress.map((f) => (
+            <RingStat
+              key={f.function}
+              label={EXPANDED.functionLabels[f.function]}
+              percent={f.percent}
+              tone={STATE_TONE[f.state]}
+              status={EXPANDED.functionStatus[f.state]}
+            />
+          ))}
+        </SummaryBand>
+      }
+    >
+      <SummaryCard className="@3xl:min-h-51">
+        <SummaryColumns>
+          <SummaryColumn className="flex-none">
+            <SummaryField label={EXPANDED.priority}>
+              <PriorityValue c={c} />
+            </SummaryField>
+            <SummaryField label={EXPANDED.status}>
+              <HealthBadge c={c} />
+            </SummaryField>
+          </SummaryColumn>
+          <SummaryColumn>
+            <SummaryField label={EXPANDED.overallProgress}>
+              <ProgressStat
+                value={c.progress}
+                label={EXPANDED.progressOf(c.practice)}
+                tone={c.health}
+                status={CASE_HEALTH_LABELS[c.health]}
+              />
+            </SummaryField>
+            <SummaryField label={EXPANDED.estimatedValue}>
+              {fullMoney(c.estimatedValue)}
+            </SummaryField>
+          </SummaryColumn>
+          <SummaryColumn>
+            <SummaryField label={EXPANDED.specialty}>{c.specialty}</SummaryField>
+            <SummaryField label={EXPANDED.goLive}>{isoDate(c.goLiveDate)}</SummaryField>
+          </SummaryColumn>
+        </SummaryColumns>
+      </SummaryCard>
+
+      <div className="flex flex-col gap-4">
+        {c.status === "declined" && <Alert type="error">{EXPANDED.declineTitle}</Alert>}
+        <div className="grid grid-cols-2 gap-4">
+          <SummaryCard size="sm">
+            <SummaryField label={EXPANDED.queueTime}>
+              {c.daysInQueue <= 0 ? EXPANDED.underADay : plural(c.daysInQueue, "day", "days")}
+            </SummaryField>
+          </SummaryCard>
+          <SummaryCard size="sm">
+            <SummaryField label={EXPANDED.nextActionDate}>
+              {c.nextActionDate ? isoDate(c.nextActionDate) : NONE}
+            </SummaryField>
+          </SummaryCard>
+        </div>
+        <SummaryCard size="sm">
+          <SummaryColumns>
+            <SummaryColumn>
+              <SummaryField label={EXPANDED.blocker}>
+                <SummaryText>
+                  {c.blocker?.text ?? EXPANDED.noBlocker}
+                  {c.otherIssues.length > 0 && (
+                    <CountTag active className="ml-2">
+                      +{c.otherIssues.length}
+                    </CountTag>
+                  )}
+                </SummaryText>
+              </SummaryField>
+            </SummaryColumn>
+            <SummaryColumn>
+              <SummaryField label={EXPANDED.nextAction}>
+                <SummaryText>
+                  {c.nextAction.label}
+                  {c.reassigned && <span className="block">{EXPANDED.reassignedBody}</span>}
+                </SummaryText>
+              </SummaryField>
+            </SummaryColumn>
+          </SummaryColumns>
+        </SummaryCard>
+        {extra.length > 0 && (
+          <div className="grid grid-cols-2 gap-4">
+            {extra.map((col) => (
+              <SummaryCard key={col.key} size="sm">
+                <SummaryField label={col.header}>
+                  <SummaryText>{col.cell(c)}</SummaryText>
+                </SummaryField>
+              </SummaryCard>
+            ))}
+          </div>
+        )}
+      </div>
+    </SummaryPanel>
+  );
+}

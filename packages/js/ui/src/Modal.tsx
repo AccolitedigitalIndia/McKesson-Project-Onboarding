@@ -1,8 +1,8 @@
 // Author: Mehzabeen Malik
 //
 // Modal (Figma "UI - Sign In and Create Account", session expiry warning
-// 2399:4878): a white card on the solid Gray · 40 overlay. Every modal in the
-// apps uses this, so its look lives in the --modal-* and --overlay-bg tokens.
+// 2399:4878): a white card over the dimmed page (Navy at 40%). Every modal in the
+// apps uses this, so its look lives in the --modal-* tokens (the scrim is --modal-scrim).
 //
 // Built on the native <dialog> opened with showModal(): the page behind is
 // inert (no clicks, no screen-reader browsing), focus stays inside, and the
@@ -100,7 +100,7 @@ export function Modal({
       }}
       onClick={onClick}
       className={cx(
-        "bg-(--modal-bg) text-(--modal-body) rounded-(--modal-radius) backdrop:bg-(--overlay-bg)",
+        "bg-(--modal-bg) text-(--modal-body) rounded-(--modal-radius) backdrop:bg-(--modal-scrim)",
         "max-w-(--modal-width) m-auto w-[calc(100%-2rem)] px-6 py-10",
         "sm:px-(--modal-padding-x) sm:py-(--modal-padding-y)",
         align === "center" ? "text-center" : "text-left",

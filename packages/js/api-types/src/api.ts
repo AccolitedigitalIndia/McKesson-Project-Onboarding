@@ -29,6 +29,14 @@ export const API_PATHS = {
   // Staff app: which access screen applies (1.6 / 1.7 / Command Center).
   staffAccess: "/api/access",
   staffAdminSettings: "/api/admin/settings",
+  // Command Center: the caller's work queue for one of their roles, the dashboard actions,
+  // and notifications.
+  staffQueue: "/api/queue",
+  staffCaseAssign: "/api/cases/:caseId/assign",
+  staffCaseRelease: "/api/cases/:caseId/release",
+  staffCasePickup: "/api/cases/:caseId/pickup",
+  staffNotifications: "/api/notifications",
+  staffNotificationsRead: "/api/notifications/read",
   // Customer sign-in screens (email -> password or passkey -> emailed code). The BFF
   // drives the identity provider and enforces the order.
   signinState: "/auth/signin/state",

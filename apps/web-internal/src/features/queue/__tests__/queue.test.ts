@@ -1,0 +1,213 @@
+import type { QueueCase, QueueTab, RoleQueueResponse } from "@onboard/api-types";
+import { describe, expect, it } from "vitest";
+import { applyFilters, blockerKey, sortCases, statusOf, surfaceFirst } from "../filters";
+import { money } from "../format";
+import { queueData, ROLE_CONFIG, tabConfig, type HeroBody, type QueueRole } from "../roles";
+import { parseQueueSearch } from "../search";
+
+function qc(id: string, over: Partial<QueueCase> = {}): QueueCase {
+  return {
+    id,
+    caseNumber: `OB-${id}`,
+    practice: `Practice ${id}`,
+    specialty: "Cardiology",
+    priority: "standard",
+    estimatedValue: 1_000_000,
+    owner: { id: "stf-sam", name: "Sam Specialist" },
+    ownerIsMe: true,
+    reassigned: false,
+    salesRep: "Max Manager",
+    status: "in_progress",
+    health: "on_track",
+    slaPaused: false,
+    goLiveDate: "2027-01-15",
+    daysInQueue: 2,
+    progress: 50,
+    functionProgress: [],
+    blocker: null,
+    stalled: false,
+    openIssueCount: 0,
+    overdueIssue: false,
+    otherIssues: [],
+    waitingOn: { party: "mckesson", team: "onboarding", label: "Onboarding" },
+    nextAction: { label: "Continue onboarding", ownerLabel: "You", mine: true },
+    stage: null,
+    packets: [],
+    releaseIssueCount: 0,
+    dataPackage: null,
+    outcome: null,
+    closedOn: null,
+    actions: [],
+    ...over,
+  };
+}
+
+// A spread of cases that touches every hero row: health, blockers, owners, stages, declines.
+const CASES: QueueCase[] = [
+  qc("a", {
+    health: "overdue",
+    blocker: { team: "gpo", text: "GPO conflict" },
+    estimatedValue: 4.2e6,
+  }),
+  qc("b", { health: "at_risk", blocker: { team: "credit", text: "Awaiting decision" } }),
+  qc("c", { health: "at_risk", blocker: { team: "credit", text: "Returned" }, stalled: true }),
+  qc("d", {
+    openIssueCount: 1,
+    waitingOn: { party: "customer", team: "customer", label: "Customer" },
+  }),
+  qc("e", { owner: null, ownerIsMe: false }),
+  qc("f", { owner: null, ownerIsMe: false, reassigned: true, health: "at_risk", stalled: true }),
+  qc("g", { status: "declined", outcome: "declined" }),
+  qc("h", { status: "ready_for_review", actions: ["release"] }),
+  qc("i", { stage: { key: "new", label: "New", description: "" } }),
+  qc("j", {
+    stage: { key: "follow_up", label: "Follow-up required", description: "" },
+    health: "at_risk",
+  }),
+  qc("k", { stage: { key: "not_started", label: "Not started", description: "" } }),
+  qc("l", { stage: { key: "rfi", label: "Waiting on Onboarding", description: "" } }),
+  qc("m", { stage: { key: "awaiting_pickup", label: "Awaiting pickup", description: "" } }),
+  qc("n", { stage: { key: "picked_up", label: "Picked up", description: "" }, health: "overdue" }),
+];
+
+const TABS: Record<QueueRole, Partial<Record<QueueTab, string[]>>> = {
+  "onboarding.specialist": {
+    my_queue: ["a", "b", "c", "d"],
+    all_onboarding: ["a", "b", "c", "d", "e"],
+    archived: ["g"],
+  },
+  "onboarding.team_lead": { team_overview: ["a", "b", "c", "d", "e", "f"], incoming: [] },
+  "sales.account_manager": { start_onboarding: ["h"], pending: ["a", "b", "c", "g"] },
+  "credit.specialist": { credit_queue: ["i", "j"] },
+  "gpo.specialist": { gpo_queue: ["k", "l"] },
+  "mdm.specialist": { mdm_queue: ["m", "n"] },
+};
+
+function response(role: QueueRole): RoleQueueResponse {
+  const tabs = TABS[role];
+  return {
+    role,
+    me: { id: "stf-me", name: "Me" },
+    generatedAt: "2026-12-04T00:00:00Z",
+    tabs: Object.entries(tabs).map(([id, caseIds]) => ({
+      id: id as QueueTab,
+      caseIds: caseIds ?? [],
+    })),
+    cases: CASES,
+    incoming: [],
+    assignees: [],
+    declinedRecently: 0,
+    source: { stale: false, lastSyncedAt: null },
+  };
+}
+
+const ROLES = Object.keys(ROLE_CONFIG) as QueueRole[];
+const STAGE_ROLES: QueueRole[] = ["credit.specialist", "gpo.specialist", "mdm.specialist"];
+
+describe("hero numbers lead to the cases behind them", () => {
+  it.each(ROLES)("%s: each row's number is the rows its filter shows", (role) => {
+    const data = queueData(response(role));
+    const hero = ROLE_CONFIG[role].hero(data);
+    const first = ROLE_CONFIG[role].tabs[0]!.id;
+    let checked = 0;
+    for (const card of hero.cards) {
+      const body: HeroBody = card.body;
+      if (body.kind === "metric") continue;
+      for (const row of body.rows) {
+        if (!row.apply?.filters || Object.keys(row.apply.filters).length === 0) continue;
+        const tab = tabConfig(role, row.apply.tab ?? first);
+        const ctx = { usesStage: STAGE_ROLES.includes(role), archive: !!tab.archive };
+        const shown = applyFilters(data.tab(tab.id), row.apply.filters, ctx).length;
+        const stated = "count" in row ? row.count : row.total; // bars: the filter shows the total
+        expect({ card: card.title, row: "label" in row ? row.label : "", shown }).toEqual({
+          card: card.title,
+          row: "label" in row ? row.label : "",
+          shown: stated,
+        });
+        checked++;
+      }
+    }
+    expect(checked).toBeGreaterThan(0);
+  });
+
+  it("the specialist's summary counts what needs attention", () => {
+    const hero = ROLE_CONFIG["onboarding.specialist"].hero(
+      queueData(response("onboarding.specialist")),
+    );
+    expect(hero.sub).toBe("You have 4 open cases. 3 require immediate attention.");
+    expect(hero.banner).toMatchObject({
+      strong: "Emerging trend:",
+      text: "Credit delays tied to 2 of 3 at risk cases.",
+    });
+    expect(hero.cards.map((c) => c.title)).toEqual([
+      "My Queue",
+      "Case Breakdown",
+      "Risk Tracker",
+      "My Pipeline Value",
+    ]);
+    expect(hero.cards[3]?.body).toEqual({ kind: "metric", value: money(7.2e6) });
+  });
+
+  it("sales: credit declines lead to the Pending tab", () => {
+    const hero = ROLE_CONFIG["sales.account_manager"].hero(
+      queueData(response("sales.account_manager")),
+    );
+    const body = hero.cards[0]!.body;
+    expect(body.kind).toBe("counts");
+    if (body.kind !== "counts") return;
+    expect(body.rows[1]).toMatchObject({
+      label: "Declined Credit",
+      count: 1,
+      apply: { tab: "pending", filters: { status: ["Credit Declined"] } },
+    });
+  });
+});
+
+describe("filters", () => {
+  const ctx = { usesStage: false, archive: false };
+
+  it("filters by flag, waiting party and blocker", () => {
+    expect(applyFilters(CASES, { flag: "unassigned" }, ctx).map((c) => c.id)).toEqual(["e"]);
+    expect(applyFilters(CASES, { flag: "reassigned" }, ctx).map((c) => c.id)).toEqual(["f"]);
+    expect(applyFilters(CASES, { waiting: ["customer"] }, ctx).map((c) => c.id)).toEqual(["d"]);
+    expect(applyFilters(CASES, { blocker: ["credit"] }, ctx).map((c) => c.id)).toEqual(["b", "c"]);
+    // Any chosen value within a filter matches; filters combine with AND.
+    expect(
+      applyFilters(CASES, { blocker: ["credit", "gpo"], health: ["overdue", "at_risk"] }, ctx).map(
+        (c) => c.id,
+      ),
+    ).toEqual(["a", "b", "c"]);
+    expect(blockerKey(qc("x", { stalled: true }))).toBe("stalled");
+  });
+
+  it("uses the function's stage as the status for Credit, GPO and MDM", () => {
+    const j = CASES.find((c) => c.id === "j")!;
+    expect(statusOf(j, { usesStage: true, archive: false })).toBe("Follow-up required");
+    expect(statusOf(j, ctx)).toBe("In Progress");
+    expect(statusOf(CASES.find((c) => c.id === "g")!, { usesStage: false, archive: true })).toBe(
+      "Credit declined",
+    );
+  });
+
+  it("sorts by value by default, largest first, and puts surfaced rows first", () => {
+    const sorted = sortCases(CASES.slice(0, 5));
+    expect(sorted[0]?.id).toBe("a");
+    const surfaced = surfaceFirst(sorted, (c) => !c.owner);
+    expect(surfaced[0]?.id).toBe("e");
+  });
+});
+
+describe("URL search", () => {
+  it("keeps known values and drops the rest", () => {
+    expect(
+      parseQueueSearch({
+        tab: "pending",
+        health: ["at_risk", "bogus", "at_risk"],
+        blocker: "credit",
+        flag: "nope",
+        role: "portal.admin", // the role is in the path now, not the search
+        q: " ",
+      }),
+    ).toEqual({ tab: "pending", health: ["at_risk"], blocker: ["credit"] });
+  });
+});

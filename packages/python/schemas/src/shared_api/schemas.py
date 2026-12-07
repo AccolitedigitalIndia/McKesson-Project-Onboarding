@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from datetime import date, datetime
 from enum import StrEnum
 from typing import Annotated, Any, Literal
 
@@ -907,3 +908,336 @@ class LegalDocument(BaseModel):
     last_updated: str | None = None
     sections: list[LegalSection]
     embed_url: str | None = None
+
+
+# ---------------------------------------------------------------------------
+# Staff (internal) roles: the Command Center dashboards (bff-internal)
+# ---------------------------------------------------------------------------
+
+
+class StaffRole(StrEnum):
+    """A McKesson staff role in the internal app. Mirrors `StaffRoleEnum` in @onboard/api-types.
+
+    The value is the role's name in the portal's own tables (`onboard.auth_group.group_name`,
+    seeded by the permission matrix: migrations 0011 and 0012, `mckesson_db.permission_matrix`).
+    An administrator gives a staff member their roles there; nothing comes from Okta groups.
+    Show `STAFF_ROLE_LABELS` to people, never the key.
+    """
+
+    onboarding_specialist = "onboarding.specialist"
+    onboarding_team_lead = "onboarding.team_lead"
+    sales_account_manager = "sales.account_manager"
+    credit_specialist = "credit.specialist"
+    gpo_specialist = "gpo.specialist"
+    mdm_specialist = "mdm.specialist"
+    admin = "portal.admin"
+
+
+STAFF_ROLE_LABELS: dict[StaffRole, str] = {
+    StaffRole.onboarding_specialist: "Onboarding Specialist",
+    StaffRole.onboarding_team_lead: "Onboarding Team Lead",
+    StaffRole.sales_account_manager: "Sales / Account Manager",
+    StaffRole.credit_specialist: "Credit / Underwriting Specialist",
+    StaffRole.gpo_specialist: "GPO Specialist",
+    StaffRole.mdm_specialist: "MDM Specialist",
+    StaffRole.admin: "Portal administrator",
+}
+
+# A staff member may hold several roles. The first of theirs in this order is the one whose
+# Command Center dashboard they land on.
+STAFF_ROLE_ORDER: tuple[StaffRole, ...] = tuple(StaffRole)
+
+
+# ── Command Center: the per-role work queue (bff-internal GET /api/queue) ──────────────────────
+# Mirrors packages/js/api-types/src/schemas/queue.ts. The BFF decides which cases a role sees and
+# what each case's next action is; the web app summarises and filters what it is given, so every
+# number on the dashboard comes from the rows it leads to.
+
+QUEUE_STAFF_ROLES: tuple[StaffRole, ...] = tuple(
+    r for r in STAFF_ROLE_ORDER if r != StaffRole.admin
+)
+"""Roles with a My Queue dashboard. Admin manages roles in its own interface (not built yet)."""
+
+
+class CaseStatus(StrEnum):
+    ready_for_review = "ready_for_review"
+    not_started = "not_started"
+    in_progress = "in_progress"
+    waiting_on_customer = "waiting_on_customer"
+    with_credit = "with_credit"
+    credit_info_requested = "credit_info_requested"
+    with_gpo = "with_gpo"
+    with_mdm = "with_mdm"
+    returned = "returned"
+    complete = "complete"
+    declined = "declined"
+
+
+class CaseHealth(StrEnum):
+    """Whether a case is on pace for its go-live date (the dashboard's "Status")."""
+
+    on_track = "on_track"
+    at_risk = "at_risk"
+    overdue = "overdue"
+
+
+class CasePriority(StrEnum):
+    high = "high"
+    standard = "standard"
+
+
+class WorkFunction(StrEnum):
+    """A team a case can wait on or be blocked by."""
+
+    customer = "customer"
+    onboarding = "onboarding"
+    sales = "sales"
+    credit = "credit"
+    gpo = "gpo"
+    mdm = "mdm"
+    tech = "tech"
+
+
+class WaitingOnParty(StrEnum):
+    customer = "customer"
+    mckesson = "mckesson"
+    nobody = "nobody"
+
+
+class FunctionProgressState(StrEnum):
+    ok = "ok"
+    at_risk = "at_risk"
+    blocked = "blocked"
+
+
+class PacketStatus(StrEnum):
+    not_sent = "not_sent"
+    sent = "sent"
+    received = "received"
+    completed = "completed"
+
+
+class CaseOutcome(StrEnum):
+    completed = "completed"
+    declined = "declined"
+
+
+class CaseAction(StrEnum):
+    """A dashboard action the caller may take on a case now."""
+
+    assign_owner = "assign_owner"  # Onboarding Team Lead
+    release = "release"  # Sales / Account Manager: "Start onboarding"
+    pick_up_handoff = "pick_up_handoff"  # MDM Specialist
+
+
+class QueueTab(StrEnum):
+    my_queue = "my_queue"
+    all_onboarding = "all_onboarding"
+    archived = "archived"
+    team_overview = "team_overview"
+    incoming = "incoming"
+    credit_queue = "credit_queue"
+    gpo_queue = "gpo_queue"
+    start_onboarding = "start_onboarding"
+    pending = "pending"
+    mdm_queue = "mdm_queue"
+
+
+class QueueStaffMember(BaseModel):
+    """A staff member as the queue shows them (`open_cases`: Team Lead's assignee list only)."""
+
+    model_config = _CAMEL
+
+    id: str
+    name: str
+    open_cases: int | None = None
+
+
+class CaseBlocker(BaseModel):
+    model_config = _CAMEL
+
+    team: WorkFunction
+    text: str
+
+
+class CaseStage(BaseModel):
+    """Where a case stands for the caller's function (Credit, GPO or MDM), with help text."""
+
+    model_config = _CAMEL
+
+    key: str
+    label: str
+    description: str
+
+
+class FunctionProgress(BaseModel):
+    model_config = _CAMEL
+
+    function: WorkFunction
+    percent: int = Field(ge=0, le=100)
+    state: FunctionProgressState
+
+
+class ManufacturerPacket(BaseModel):
+    model_config = _CAMEL
+
+    manufacturer: str
+    status: PacketStatus
+
+
+class DataPackage(BaseModel):
+    """What Onboarding handed to MDM."""
+
+    model_config = _CAMEL
+
+    fields: int
+    documents_received: int
+    documents_total: int
+
+
+class WaitingOn(BaseModel):
+    """Is the case waiting on the customer or on a McKesson team (and which)?"""
+
+    model_config = _CAMEL
+
+    party: WaitingOnParty
+    team: WorkFunction | None = None
+    label: str
+
+
+class NextAction(BaseModel):
+    """What happens next on a case, and who owns it (`mine` when that is the caller)."""
+
+    model_config = _CAMEL
+
+    label: str
+    owner_label: str
+    mine: bool
+
+
+class QueueCase(BaseModel):
+    """One case as a role's queue shows it."""
+
+    model_config = _CAMEL
+
+    id: str
+    case_number: str
+    practice: str
+    specialty: str
+    priority: CasePriority
+    estimated_value: float
+    owner: QueueStaffMember | None = None
+    owner_is_me: bool = False
+    reassigned: bool = False
+    sales_rep: str
+    status: CaseStatus
+    health: CaseHealth
+    sla_paused: bool = False
+    go_live_date: date
+    # When the case's next action is due; null when nothing on the case is dated.
+    next_action_date: date | None = None
+    days_in_queue: int
+    progress: int = Field(ge=0, le=100)
+    function_progress: list[FunctionProgress]
+    blocker: CaseBlocker | None = None
+    stalled: bool = False
+    open_issue_count: int = 0
+    overdue_issue: bool = False
+    other_issues: list[str] = Field(default_factory=list)
+    waiting_on: WaitingOn
+    next_action: NextAction
+    stage: CaseStage | None = None
+    packets: list[ManufacturerPacket] = Field(default_factory=list)
+    release_issue_count: int = 0
+    data_package: DataPackage | None = None
+    outcome: CaseOutcome | None = None
+    closed_on: date | None = None
+    actions: list[CaseAction] = Field(default_factory=list)
+
+
+class IncomingPractice(BaseModel):
+    """A practice created in Salesforce that has not reached a specialist yet (Team Lead)."""
+
+    model_config = _CAMEL
+
+    id: str
+    practice: str
+    owner_name: str | None = None
+    size: str
+    expected_arrival: date
+    sales_rep: str
+    priority: CasePriority
+    estimated_value: float
+
+
+class QueueTabView(BaseModel):
+    """A tab of the role's queue and the cases (or, for Incoming, practices) in it."""
+
+    model_config = _CAMEL
+
+    id: QueueTab
+    case_ids: list[str]
+
+
+class QueueSourceStatus(BaseModel):
+    """How fresh the case data is (Salesforce sync)."""
+
+    model_config = _CAMEL
+
+    stale: bool = False
+    last_synced_at: datetime | None = None
+
+
+class RoleQueueResponse(BaseModel):
+    """GET /api/queue?role=: the caller's queue for one of the roles they hold."""
+
+    model_config = _CAMEL
+
+    role: StaffRole
+    me: QueueStaffMember
+    generated_at: datetime
+    tabs: list[QueueTabView]
+    cases: list[QueueCase]
+    incoming: list[IncomingPractice] = Field(default_factory=list)
+    assignees: list[QueueStaffMember] = Field(default_factory=list)
+    # Credit only: cases Credit declined in the last 30 days (they leave the queue).
+    declined_recently: int = 0
+    source: QueueSourceStatus
+
+
+class AssignCaseRequest(BaseModel):
+    model_config = _CAMEL
+
+    owner_id: str = Field(min_length=1, max_length=64)
+
+
+class CaseActionResult(BaseModel):
+    model_config = _CAMEL
+
+    case_id: str
+
+
+class StaffNotification(BaseModel):
+    model_config = _CAMEL
+
+    id: str
+    case_id: str
+    text: str
+    created_at: datetime
+    read: bool
+    action_label: str
+
+
+class StaffNotificationsResponse(BaseModel):
+    """GET /api/notifications?role=: the newest notifications for the caller's role."""
+
+    model_config = _CAMEL
+
+    items: list[StaffNotification]
+    unread: int
+
+
+class MarkNotificationsReadRequest(BaseModel):
+    model_config = _CAMEL
+
+    ids: list[Annotated[str, Field(min_length=1, max_length=128)]] = Field(max_length=100)

@@ -1,0 +1,675 @@
+{
+  "_comment": "Mock onboarding cases for the Command Center (CASE_SOURCE=mock, local/dev only). Not real customers; Patel Ophthalmology is the hero demo customer. Dates are days from today (goLiveInDays, closedDaysAgo) so the data never goes stale. A signed-in staff member whose email matches a staff entry here sees that person's cases; anyone else acts as the persona of the role they opened (roles are the portal's role names, onboard.auth_group.group_name). Changes made on the dashboard (assign, release, pick up) live in memory until the API restarts.",
+  "lastSyncedMinutesAgo": 4,
+  "staff": [
+    {
+      "id": "stf-sam",
+      "name": "Sam Specialist",
+      "email": "onboarding.specialist@mckesson.example",
+      "roles": ["onboarding.specialist"]
+    },
+    {
+      "id": "stf-avery",
+      "name": "Avery Chen",
+      "email": "avery.chen@mckesson.example",
+      "roles": ["onboarding.specialist"]
+    },
+    {
+      "id": "stf-luis",
+      "name": "Luis Moreno",
+      "email": "luis.moreno@mckesson.example",
+      "roles": ["onboarding.specialist"]
+    },
+    {
+      "id": "stf-dana",
+      "name": "Dana Dual",
+      "email": "lead.and.specialist@mckesson.example",
+      "roles": ["onboarding.specialist", "onboarding.team_lead"]
+    },
+    {
+      "id": "stf-lee",
+      "name": "Lee Lead",
+      "email": "onboarding.lead@mckesson.example",
+      "roles": ["onboarding.team_lead"]
+    },
+    {
+      "id": "stf-max",
+      "name": "Max Manager",
+      "email": "account.manager@mckesson.example",
+      "roles": ["sales.account_manager"]
+    },
+    {
+      "id": "stf-alex",
+      "name": "Alex Moreno",
+      "email": "alex.moreno@mckesson.example",
+      "roles": ["sales.account_manager"]
+    },
+    {
+      "id": "stf-uma",
+      "name": "Uma Underwriter",
+      "email": "underwriting@mckesson.example",
+      "roles": ["credit.specialist"]
+    },
+    {
+      "id": "stf-gia",
+      "name": "Gia GPO",
+      "email": "gpo.specialist@mckesson.example",
+      "roles": ["gpo.specialist"]
+    },
+    {
+      "id": "stf-mo",
+      "name": "Mo MDM",
+      "email": "mdm.specialist@mckesson.example",
+      "roles": ["mdm.specialist"]
+    }
+  ],
+  "personas": {
+    "onboarding.specialist": "stf-sam",
+    "onboarding.team_lead": "stf-lee",
+    "sales.account_manager": "stf-max",
+    "credit.specialist": "stf-uma",
+    "gpo.specialist": "stf-gia",
+    "mdm.specialist": "stf-mo"
+  },
+  "cases": [
+    {
+      "id": "c01",
+      "number": "OB-10421",
+      "practice": "Whitfield Cardiology",
+      "specialty": "Cardiology",
+      "priority": "standard",
+      "estimatedValue": 1200000,
+      "ownerId": "stf-sam",
+      "salesRepId": "stf-max",
+      "status": "in_progress",
+      "health": "on_track",
+      "goLiveInDays": 38,
+      "daysInQueue": 2,
+      "stages": { "customer": 100, "credit": 100, "mdm": 60, "gpo": 40, "tech": 70 },
+      "waiting": { "party": "mckesson", "team": "onboarding" },
+      "missingDocuments": ["Manufacturer declarations"],
+      "documentsReceived": 6,
+      "documentsTotal": 9,
+      "dataFields": 11,
+      "access": { "invitation": "accepted", "account": "active" },
+      "credit": {
+        "ready": true,
+        "decision": "approved",
+        "reviewStarted": true,
+        "decidedDaysAgo": 1
+      }
+    },
+    {
+      "id": "c05",
+      "number": "OB-10388",
+      "practice": "Lakeshore Orthopedics",
+      "specialty": "Orthopedics",
+      "priority": "high",
+      "estimatedValue": 15000000,
+      "ownerId": "stf-sam",
+      "salesRepId": "stf-max",
+      "status": "waiting_on_customer",
+      "health": "on_track",
+      "slaPaused": true,
+      "goLiveInDays": 25,
+      "daysInQueue": 4,
+      "stages": { "customer": 40, "credit": 50, "mdm": 0, "gpo": 0, "tech": 30 },
+      "waiting": { "party": "customer" },
+      "blocker": { "team": "customer", "text": "Waiting on customer: corrected bank reference" },
+      "issues": [
+        {
+          "kind": "data_discrepancy",
+          "reason": "Tax ID on W-9 does not match the application",
+          "openedDays": 1,
+          "limitDays": 3
+        }
+      ],
+      "missingDocuments": ["W-9", "Financial statements", "Bank reference letter"],
+      "documentsReceived": 4,
+      "documentsTotal": 9,
+      "dataFields": 11,
+      "access": { "invitation": "accepted", "account": "active" }
+    },
+    {
+      "id": "c02",
+      "number": "OB-10356",
+      "practice": "Reeves Family Medicine",
+      "specialty": "Family Medicine",
+      "priority": "high",
+      "estimatedValue": 4200000,
+      "ownerId": "stf-sam",
+      "salesRepId": "stf-max",
+      "status": "with_gpo",
+      "health": "overdue",
+      "goLiveInDays": -3,
+      "daysInQueue": 6,
+      "stages": { "customer": 100, "credit": 100, "mdm": 80, "gpo": 50, "tech": 60 },
+      "waiting": { "party": "mckesson", "team": "onboarding" },
+      "blocker": { "team": "gpo", "text": "GPO consistency issue: answers conflict" },
+      "issues": [
+        {
+          "kind": "gpo_answers_conflict",
+          "reason": "Application answers conflict with the GPO questionnaire",
+          "openedDays": 6,
+          "limitDays": 3,
+          "team": "gpo"
+        }
+      ],
+      "missingDocuments": ["Manufacturer declarations"],
+      "documentsReceived": 8,
+      "documentsTotal": 9,
+      "dataFields": 11,
+      "access": { "invitation": "accepted", "account": "active" },
+      "credit": {
+        "ready": true,
+        "decision": "approved",
+        "reviewStarted": true,
+        "decidedDaysAgo": 5
+      },
+      "gpo": {
+        "ready": true,
+        "enrollment": "rfi",
+        "packets": [
+          ["Pfizer", "sent"],
+          ["Merck", "not_sent"]
+        ]
+      },
+      "mdm": { "ready": true, "handoff": "picked_up", "ownerId": "stf-mo" }
+    },
+    {
+      "id": "c04",
+      "number": "OB-10402",
+      "practice": "Hartwell Pediatrics",
+      "specialty": "Pediatrics",
+      "priority": "high",
+      "estimatedValue": 8600000,
+      "ownerId": "stf-sam",
+      "salesRepId": "stf-max",
+      "status": "with_credit",
+      "health": "at_risk",
+      "goLiveInDays": 12,
+      "daysInQueue": 5,
+      "stages": { "customer": 100, "credit": 70, "mdm": 30, "gpo": 20, "tech": 50 },
+      "waiting": { "party": "mckesson", "team": "credit" },
+      "blocker": { "team": "credit", "text": "Awaiting credit decision" },
+      "missingDocuments": ["Manufacturer declarations"],
+      "documentsReceived": 7,
+      "documentsTotal": 9,
+      "dataFields": 11,
+      "access": { "invitation": "accepted", "account": "active" },
+      "credit": { "ready": true, "decision": "in_review", "reviewStarted": true }
+    },
+    {
+      "id": "c08",
+      "number": "OB-10414",
+      "practice": "Meridian Dermatology",
+      "specialty": "Dermatology",
+      "priority": "standard",
+      "estimatedValue": 700000,
+      "ownerId": "stf-sam",
+      "salesRepId": "stf-max",
+      "status": "returned",
+      "health": "at_risk",
+      "goLiveInDays": 20,
+      "daysInQueue": 2,
+      "stages": { "customer": 100, "credit": 60, "mdm": 20, "gpo": 10, "tech": 40 },
+      "waiting": { "party": "mckesson", "team": "onboarding" },
+      "blocker": { "team": "credit", "text": "Returned by Credit: financials unreadable" },
+      "issues": [
+        {
+          "kind": "returned_by_team",
+          "reason": "Returned by Credit: financial statements unreadable, resubmit",
+          "openedDays": 2,
+          "limitDays": 3,
+          "team": "credit"
+        }
+      ],
+      "missingDocuments": [
+        "Financial statements",
+        "GPO enrollment form",
+        "Manufacturer declarations",
+        "Ship-to authorization"
+      ],
+      "documentsReceived": 5,
+      "documentsTotal": 9,
+      "dataFields": 11,
+      "access": { "invitation": "accepted", "account": "active" }
+    },
+    {
+      "id": "c06",
+      "number": "OB-10395",
+      "practice": "Ashford Urgent Care",
+      "specialty": "Urgent Care",
+      "priority": "standard",
+      "estimatedValue": 1100000,
+      "ownerId": "stf-sam",
+      "salesRepId": "stf-max",
+      "status": "with_mdm",
+      "health": "on_track",
+      "goLiveInDays": 30,
+      "daysInQueue": 3,
+      "stages": { "customer": 100, "credit": 100, "mdm": 70, "gpo": 100, "tech": 90 },
+      "waiting": { "party": "mckesson", "team": "mdm" },
+      "blocker": { "team": "mdm", "text": "MDM account setup in progress" },
+      "documentsReceived": 9,
+      "documentsTotal": 9,
+      "dataFields": 11,
+      "access": { "invitation": "accepted", "account": "active" },
+      "credit": {
+        "ready": true,
+        "decision": "approved",
+        "reviewStarted": true,
+        "decidedDaysAgo": 3
+      },
+      "gpo": {
+        "ready": true,
+        "done": true,
+        "enrollment": "submitted",
+        "packets": [
+          ["Pfizer", "received"],
+          ["Merck", "received"]
+        ]
+      },
+      "mdm": { "ready": true, "handoff": "awaiting_pickup" }
+    },
+    {
+      "id": "c07",
+      "number": "OB-10433",
+      "practice": "Patel Ophthalmology",
+      "specialty": "Ophthalmology",
+      "priority": "standard",
+      "estimatedValue": 1500000,
+      "ownerId": "stf-sam",
+      "salesRepId": "stf-max",
+      "status": "in_progress",
+      "health": "on_track",
+      "goLiveInDays": 45,
+      "daysInQueue": 1,
+      "stages": { "customer": 90, "credit": 60, "mdm": 40, "gpo": 20, "tech": 50 },
+      "waiting": { "party": "mckesson", "team": "onboarding" },
+      "blocker": {
+        "team": "onboarding",
+        "text": "Wrong legal name on Ship-to authorization envelope"
+      },
+      "missingDocuments": ["GPO enrollment form", "Manufacturer declarations"],
+      "documentsReceived": 6,
+      "documentsTotal": 9,
+      "dataFields": 11,
+      "access": { "invitation": "accepted", "account": "locked" }
+    },
+    {
+      "id": "c03",
+      "number": "OB-10440",
+      "practice": "Sinclair Family Practice",
+      "specialty": "Family Medicine",
+      "priority": "standard",
+      "estimatedValue": 600000,
+      "ownerId": "stf-sam",
+      "salesRepId": "stf-max",
+      "status": "not_started",
+      "health": "on_track",
+      "goLiveInDays": 60,
+      "daysInQueue": 1,
+      "stages": { "customer": 0, "credit": 0, "mdm": 0, "gpo": 0, "tech": 0 },
+      "waiting": { "party": "customer" },
+      "documentsTotal": 9,
+      "access": { "invitation": "not_sent", "account": "provisioning_failed" }
+    },
+    {
+      "id": "c11",
+      "number": "OB-10409",
+      "practice": "Foxglove Pediatrics",
+      "specialty": "Pediatrics",
+      "priority": "high",
+      "estimatedValue": 3100000,
+      "ownerId": "stf-avery",
+      "salesRepId": "stf-alex",
+      "status": "in_progress",
+      "health": "at_risk",
+      "goLiveInDays": 33,
+      "daysInQueue": 3,
+      "stages": { "customer": 100, "credit": 90, "mdm": 50, "gpo": 30, "tech": 60 },
+      "waiting": { "party": "mckesson", "team": "onboarding" },
+      "blocker": { "team": "onboarding", "text": "Address on license differs from application" },
+      "issues": [
+        {
+          "kind": "data_discrepancy",
+          "reason": "Address on license differs from application",
+          "openedDays": 1,
+          "limitDays": 3,
+          "team": "onboarding"
+        }
+      ],
+      "documentsReceived": 7,
+      "documentsTotal": 9,
+      "dataFields": 11,
+      "access": { "invitation": "accepted", "account": "active" }
+    },
+    {
+      "id": "c12",
+      "number": "OB-10446",
+      "practice": "Chen Dermatology",
+      "specialty": "Dermatology",
+      "priority": "standard",
+      "estimatedValue": 850000,
+      "ownerId": null,
+      "salesRepId": "stf-max",
+      "status": "ready_for_review",
+      "health": "on_track",
+      "goLiveInDays": 70,
+      "daysInQueue": 0,
+      "stages": { "customer": 0, "credit": 0, "mdm": 0, "gpo": 0, "tech": 0 },
+      "waiting": { "party": "mckesson", "team": "sales" },
+      "releaseIssues": 2,
+      "documentsTotal": 9
+    },
+    {
+      "id": "c14",
+      "number": "OB-10451",
+      "practice": "Lumen Eye Associates",
+      "specialty": "Ophthalmology",
+      "priority": "high",
+      "estimatedValue": 2400000,
+      "ownerId": null,
+      "salesRepId": "stf-max",
+      "status": "ready_for_review",
+      "health": "on_track",
+      "goLiveInDays": 75,
+      "daysInQueue": 1,
+      "stages": { "customer": 0, "credit": 0, "mdm": 0, "gpo": 0, "tech": 0 },
+      "waiting": { "party": "mckesson", "team": "sales" },
+      "documentsTotal": 9
+    },
+    {
+      "id": "c13",
+      "number": "OB-10398",
+      "practice": "Brown Family Medicine",
+      "specialty": "Family Medicine",
+      "priority": "standard",
+      "estimatedValue": 550000,
+      "ownerId": null,
+      "reassigned": true,
+      "salesRepId": "stf-max",
+      "status": "not_started",
+      "health": "at_risk",
+      "goLiveInDays": 28,
+      "daysInQueue": 9,
+      "stages": { "customer": 0, "credit": 0, "mdm": 0, "gpo": 0, "tech": 0 },
+      "waiting": { "party": "mckesson", "team": "onboarding" },
+      "blocker": { "team": "onboarding", "text": "No owner assigned" },
+      "stalledHours": 30,
+      "documentsTotal": 9,
+      "access": { "invitation": "expired", "account": "not_activated" }
+    },
+    {
+      "id": "c15",
+      "number": "OB-10437",
+      "practice": "Northshore Allergy",
+      "specialty": "Allergy",
+      "priority": "standard",
+      "estimatedValue": 900000,
+      "ownerId": "stf-avery",
+      "salesRepId": "stf-alex",
+      "status": "with_credit",
+      "health": "on_track",
+      "goLiveInDays": 40,
+      "daysInQueue": 1,
+      "stages": { "customer": 100, "credit": 40, "mdm": 10, "gpo": 10, "tech": 30 },
+      "waiting": { "party": "mckesson", "team": "credit" },
+      "blocker": { "team": "credit", "text": "Awaiting credit decision" },
+      "documentsReceived": 7,
+      "documentsTotal": 9,
+      "dataFields": 11,
+      "access": { "invitation": "accepted", "account": "active" },
+      "credit": { "ready": true, "decision": "in_review", "reviewStarted": false }
+    },
+    {
+      "id": "c16",
+      "number": "OB-10419",
+      "practice": "Bayview Vascular",
+      "specialty": "Vascular Surgery",
+      "priority": "high",
+      "estimatedValue": 5200000,
+      "ownerId": "stf-luis",
+      "salesRepId": "stf-max",
+      "status": "credit_info_requested",
+      "health": "at_risk",
+      "goLiveInDays": 18,
+      "daysInQueue": 4,
+      "stages": { "customer": 100, "credit": 60, "mdm": 10, "gpo": 10, "tech": 40 },
+      "waiting": { "party": "mckesson", "team": "onboarding" },
+      "blocker": { "team": "credit", "text": "Credit asked for two years of financial statements" },
+      "stalledHours": 30,
+      "missingDocuments": ["Financial statements"],
+      "documentsReceived": 7,
+      "documentsTotal": 9,
+      "dataFields": 11,
+      "access": { "invitation": "accepted", "account": "active" },
+      "credit": { "ready": true, "decision": "in_review", "reviewStarted": true }
+    },
+    {
+      "id": "c17",
+      "number": "OB-10380",
+      "practice": "Cedar Ridge Oncology",
+      "specialty": "Oncology",
+      "priority": "high",
+      "estimatedValue": 11000000,
+      "ownerId": "stf-avery",
+      "salesRepId": "stf-max",
+      "status": "with_gpo",
+      "health": "on_track",
+      "goLiveInDays": 26,
+      "daysInQueue": 3,
+      "stages": { "customer": 100, "credit": 100, "mdm": 50, "gpo": 60, "tech": 70 },
+      "waiting": { "party": "mckesson", "team": "gpo" },
+      "blocker": { "team": "gpo", "text": "Waiting on manufacturer responses" },
+      "documentsReceived": 9,
+      "documentsTotal": 9,
+      "dataFields": 11,
+      "access": { "invitation": "accepted", "account": "active" },
+      "credit": {
+        "ready": true,
+        "decision": "approved",
+        "reviewStarted": true,
+        "decidedDaysAgo": 8
+      },
+      "gpo": {
+        "ready": true,
+        "enrollment": "submitted",
+        "packets": [
+          ["Pfizer", "sent"],
+          ["Merck", "received"],
+          ["AbbVie", "not_sent"]
+        ]
+      }
+    },
+    {
+      "id": "c18",
+      "number": "OB-10426",
+      "practice": "Pinecrest Women's Health",
+      "specialty": "Women's Health",
+      "priority": "standard",
+      "estimatedValue": 1800000,
+      "ownerId": "stf-dana",
+      "salesRepId": "stf-max",
+      "status": "with_gpo",
+      "health": "at_risk",
+      "goLiveInDays": 15,
+      "daysInQueue": 5,
+      "stages": { "customer": 100, "credit": 100, "mdm": 40, "gpo": 20, "tech": 50 },
+      "waiting": { "party": "mckesson", "team": "gpo" },
+      "blocker": { "team": "gpo", "text": "GPO enrollment not started" },
+      "documentsReceived": 9,
+      "documentsTotal": 9,
+      "dataFields": 11,
+      "access": { "invitation": "accepted", "account": "active" },
+      "credit": {
+        "ready": true,
+        "decision": "approved",
+        "reviewStarted": true,
+        "decidedDaysAgo": 6
+      },
+      "gpo": {
+        "ready": true,
+        "enrollment": "not_started",
+        "packets": [
+          ["Pfizer", "not_sent"],
+          ["Merck", "not_sent"]
+        ]
+      }
+    },
+    {
+      "id": "c19",
+      "number": "OB-10367",
+      "practice": "Silverlake ENT",
+      "specialty": "Otolaryngology",
+      "priority": "standard",
+      "estimatedValue": 2200000,
+      "ownerId": "stf-luis",
+      "salesRepId": "stf-alex",
+      "status": "with_mdm",
+      "health": "overdue",
+      "goLiveInDays": -2,
+      "daysInQueue": 7,
+      "stages": { "customer": 100, "credit": 100, "mdm": 40, "gpo": 100, "tech": 80 },
+      "waiting": { "party": "mckesson", "team": "mdm" },
+      "blocker": { "team": "mdm", "text": "Customer record not created yet" },
+      "documentsReceived": 9,
+      "documentsTotal": 9,
+      "dataFields": 11,
+      "access": { "invitation": "accepted", "account": "active" },
+      "credit": {
+        "ready": true,
+        "decision": "approved",
+        "reviewStarted": true,
+        "decidedDaysAgo": 14
+      },
+      "gpo": {
+        "ready": true,
+        "done": true,
+        "enrollment": "submitted",
+        "packets": [["Pfizer", "received"]]
+      },
+      "mdm": { "ready": true, "handoff": "awaiting_pickup" }
+    },
+    {
+      "id": "c20",
+      "number": "OB-10428",
+      "practice": "Fairview Internal Medicine",
+      "specialty": "Internal Medicine",
+      "priority": "standard",
+      "estimatedValue": 1300000,
+      "ownerId": "stf-dana",
+      "salesRepId": "stf-max",
+      "status": "in_progress",
+      "health": "on_track",
+      "goLiveInDays": 50,
+      "daysInQueue": 2,
+      "stages": { "customer": 80, "credit": 30, "mdm": 0, "gpo": 0, "tech": 20 },
+      "waiting": { "party": "mckesson", "team": "tech" },
+      "blocker": { "team": "tech", "text": "Customer portal account sync is failing" },
+      "documentsReceived": 4,
+      "documentsTotal": 9,
+      "dataFields": 11,
+      "access": { "invitation": "accepted", "account": "active" }
+    },
+    {
+      "id": "a01",
+      "number": "OB-10112",
+      "practice": "Harbor Podiatry",
+      "specialty": "Podiatry",
+      "priority": "standard",
+      "estimatedValue": 300000,
+      "ownerId": "stf-sam",
+      "salesRepId": "stf-max",
+      "status": "complete",
+      "health": "on_track",
+      "goLiveInDays": -40,
+      "daysInQueue": 0,
+      "stages": { "customer": 100, "credit": 100, "mdm": 100, "gpo": 100, "tech": 100 },
+      "waiting": { "party": "nobody" },
+      "documentsReceived": 9,
+      "documentsTotal": 9,
+      "dataFields": 11,
+      "access": { "invitation": "accepted", "account": "active" },
+      "credit": {
+        "ready": true,
+        "decision": "approved",
+        "reviewStarted": true,
+        "decidedDaysAgo": 50
+      },
+      "gpo": {
+        "ready": true,
+        "done": true,
+        "enrollment": "submitted",
+        "packets": [
+          ["Pfizer", "completed"],
+          ["Merck", "completed"]
+        ]
+      },
+      "mdm": { "ready": true, "done": true, "handoff": "complete", "ownerId": "stf-mo" },
+      "archived": "completed",
+      "closedDaysAgo": 40
+    },
+    {
+      "id": "a02",
+      "number": "OB-10140",
+      "practice": "Oakmont Pharmacy",
+      "specialty": "Independent Pharmacy",
+      "priority": "standard",
+      "estimatedValue": 380000,
+      "ownerId": "stf-sam",
+      "salesRepId": "stf-max",
+      "status": "declined",
+      "health": "on_track",
+      "goLiveInDays": -20,
+      "daysInQueue": 0,
+      "stages": { "customer": 100, "credit": 100, "mdm": 0, "gpo": 0, "tech": 0 },
+      "waiting": { "party": "mckesson", "team": "sales" },
+      "blocker": { "team": "sales", "text": "Credit declined: customer not yet informed" },
+      "documentsReceived": 9,
+      "documentsTotal": 9,
+      "dataFields": 11,
+      "access": { "invitation": "accepted", "account": "active" },
+      "credit": {
+        "ready": true,
+        "decision": "declined",
+        "reviewStarted": true,
+        "decidedDaysAgo": 12
+      },
+      "closedDaysAgo": 12
+    }
+  ],
+  "incoming": [
+    {
+      "id": "i01",
+      "practice": "Northgate Cardiology Partners",
+      "ownerId": null,
+      "size": "Large",
+      "arrivalInDays": 9,
+      "salesRepId": "stf-max",
+      "priority": "high",
+      "estimatedValue": 6200000
+    },
+    {
+      "id": "i02",
+      "practice": "Riverbend Orthopedic Group",
+      "ownerId": "stf-avery",
+      "size": "Large",
+      "arrivalInDays": 16,
+      "salesRepId": "stf-alex",
+      "priority": "high",
+      "estimatedValue": 4800000
+    },
+    {
+      "id": "i03",
+      "practice": "Summit Pediatric Associates",
+      "ownerId": null,
+      "size": "Mid",
+      "arrivalInDays": 21,
+      "salesRepId": "stf-max",
+      "priority": "standard",
+      "estimatedValue": 1900000
+    }
+  ]
+}

@@ -2,13 +2,14 @@
   "name": "@onboard/design-tokens",
   "version": "0.0.0",
   "private": true,
-  "description": "McKesson.com Design System 2026 foundations: color, type, grid, radius, button and link tokens as Tailwind v4 CSS, plus the logo.",
+  "description": "McKesson.com Design System 2026 foundations: color, type, grid, radius, button and link tokens as Tailwind v4 CSS, plus the logo, and the Figma icon and illustration assets.",
   "author": "Mehzabeen Malik",
   "type": "module",
   "exports": {
     "./tokens.css": "./src/tokens.css",
     "./logo/full-color.svg": "./src/logo/mckesson-logo.svg",
-    "./logo/white.svg": "./src/logo/mckesson-logo-white.svg"
+    "./logo/white.svg": "./src/logo/mckesson-logo-white.svg",
+    "./icons/*": "./src/icons/*"
   },
   "files": [
     "src"

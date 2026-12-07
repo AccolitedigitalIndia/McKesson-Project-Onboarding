@@ -1,8 +1,8 @@
 """The permission matrix: which role may do which action (Epic E5, page 5 of the requirement doc).
 
-This is the single readable definition. Migration 0011 seeds a frozen copy of it (migrations never
-import application code), and a test keeps the two identical, so changing the matrix means changing
-both on purpose. The role x action tests of the services read it from here.
+This is the single readable definition. Migrations 0011 and 0012 seed a frozen copy of it
+(migrations never import application code), and a test keeps them identical, so changing the matrix
+means changing both on purpose. The role x action tests of the services read it from here.
 
 STATUS: PROPOSED. The requirement document says the matrix is "to be confirmed with function leads".
 Nothing here is signed off yet.
@@ -10,6 +10,11 @@ Nothing here is signed off yet.
 * Only the roles in the document's grid are defined. Roles the document leaves out (Regulatory,
   and the MDM / GPO Team Leads) are NOT invented: until the function leads confirm them they hold
   nothing, and a role that holds nothing is denied everything (deny by default).
+* Sales / Account Manager (``sales.account_manager``) takes the place of the document's
+  Credit / Underwriting Team Lead column (migration 0012, MPL-943): the Command Center has a
+  dashboard for Sales and none for a Credit Team Lead. It holds ``queue.view_own`` only; the
+  "Start onboarding" action on its dashboard is decided by the case rules. ``credit.team_lead``
+  no longer exists.
 * ``portal.admin`` is the document's Admin. It already exists (migration 0008) and keeps the
   permissions that migration gave it (``onboarding.*``, ``rules.edit``); 0011 only adds to it.
 * Customer contacts: the document says a customer's role (primary, signer, financial) does not
@@ -35,7 +40,7 @@ ACTIONS: dict[str, str] = {
     "wizard.access": "Use the customer onboarding wizard (own customer only)",
 }
 
-# role (auth_group.group_name) -> permission codes added by migration 0011
+# role (auth_group.group_name) -> permission codes added by migrations 0011 and 0012
 ROLES: dict[str, frozenset[str]] = {
     "onboarding.specialist": frozenset(
         {"queue.view_own", "document.review", "envelope.void_request", "invitation.resend"}
@@ -54,16 +59,7 @@ ROLES: dict[str, frozenset[str]] = {
         }
     ),
     "credit.specialist": frozenset({"queue.view_own", "signoff.business_unit"}),
-    "credit.team_lead": frozenset(
-        {
-            "queue.view_own",
-            "queue.view_team",
-            "signoff.business_unit",
-            "task.reassign",
-            "validation.override",
-            "case.view_cross_team",
-        }
-    ),
+    "sales.account_manager": frozenset({"queue.view_own"}),
     "mdm.specialist": frozenset({"queue.view_own", "signoff.business_unit"}),
     "gpo.specialist": frozenset({"queue.view_own", "signoff.business_unit"}),
     # The document's Admin. Exists since 0008; these are what 0011 adds to it.
@@ -89,7 +85,7 @@ ROLE_DESCRIPTIONS: dict[str, str] = {
     "onboarding.specialist": "Onboarding Specialist",
     "onboarding.team_lead": "Onboarding Team Lead",
     "credit.specialist": "Credit / Underwriting Specialist",
-    "credit.team_lead": "Credit / Underwriting Team Lead",
+    "sales.account_manager": "Sales / Account Manager",
     "mdm.specialist": "MDM Specialist",
     "gpo.specialist": "GPO Specialist",
     "portal.admin": "Portal administrator",
@@ -97,12 +93,13 @@ ROLE_DESCRIPTIONS: dict[str, str] = {
     "secondary": "Customer contact (secondary)",
 }
 
-# The columns of the document's grid, in its order, for the tests and for review.
+# The columns of the grid, in its order (Sales in the Credit Team Lead's place), for the tests and
+# for review.
 GRID_ROLES: tuple[str, ...] = (
     "onboarding.specialist",
     "onboarding.team_lead",
     "credit.specialist",
-    "credit.team_lead",
+    "sales.account_manager",
     "mdm.specialist",
     "gpo.specialist",
     "portal.admin",
