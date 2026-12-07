@@ -87,6 +87,18 @@ LISTS = {"documents_per_archetype", "state_address_groups"}
 RULES = STAGE_RULES | SAMPLE_RULES | BRANCH_RULES | LISTS
 FACTS_BY_SCOPE = {"onboarding": 51, "account": 35, "value": 2, "document": 4, "form": 4}
 CUSTOMER_TYPES = {"healthcare_network", "gpo", "independent_pharmacy", "ltc_facility", "other"}
+RULE_SERVICE_KEYS = (
+    "markdown",
+    "parsed",
+    "poc_kind",
+    "state",
+    "effective_date",
+    "author",
+    "approver",
+    "comment",
+    "submit_reason",
+    "review_comment",
+)
 POC_KINDS = {"decision rule", "data requirement", "data validation", "list"}
 FIELD_TYPES = {"text", "numeric", "date", "boolean", "code", "identifier", "json"}
 # a fact may use a fact of its own scope or a wider one
@@ -306,9 +318,12 @@ async def test_every_rule_has_one_approved_version_by_someone_other_than_the_aut
         "JOIN config.rule r ON r.uid = v.rule_uid",
     )
     ours = [f for f in found if f[0] in RULES]
-    assert sorted(f[0] for f in ours) == sorted(RULES)
-    assert {(f[1], f[2], f[3], f[4], f[5]) for f in ours} == {
-        (1, "approved", DEV_APPROVER, SYSTEM_USER, True)
+    # version 1 of every rule, and version 2 of the stage-catalog rules (drafts of 8 December 2026)
+    assert sorted((f[0], f[1]) for f in ours) == sorted(
+        [(key, 1) for key in RULES] + [(key, 2) for key in STAGE_RULES]
+    )
+    assert {(f[2], f[3], f[4], f[5]) for f in ours} == {
+        ("approved", DEV_APPROVER, SYSTEM_USER, True)
     }
 
 
@@ -326,13 +341,22 @@ async def test_the_markup_of_every_rule_is_markdown_with_front_matter_naming_its
         if key not in RULES:
             continue
         expression = parsed(expression)
-        if expression.get("format") != "markdown":
-            errors.append(f"{key}: format is {expression.get('format')!r}")
+        # the shape the rule service writes (services/onboard-rules, expression_of)
+        missing = sorted(set(RULE_SERVICE_KEYS) - set(expression))
+        if missing or not isinstance(expression.get("markdown"), str):
+            errors.append(f"{key}: expression lacks {missing or ['markdown']}")
             continue
-        text = expression["text"]
+        if expression["state"] != "approved" or expression["effective_date"] is None:
+            errors.append(
+                f"{key}: state {expression['state']!r}, effective {expression['effective_date']!r}"
+            )
+        text = expression["markdown"]
         meta = front_matter(text)
-        if meta.get("id") != key:
+        rule_id = key.replace("_", "-")  # the rule editor's id: hyphens; the key: underscores
+        if meta.get("id") != rule_id:
             errors.append(f"{key}: front matter id is {meta.get('id')!r}")
+        if expression["parsed"].get("id") != rule_id or expression["poc_kind"] != meta.get("kind"):
+            errors.append(f"{key}: parsed header does not match the markup")
         if meta.get("kind") not in POC_KINDS:
             errors.append(f"{key}: kind is {meta.get('kind')!r}")
         body_section = "## Values" if meta.get("kind") == "list" else "## Rule"
@@ -343,7 +367,7 @@ async def test_the_markup_of_every_rule_is_markdown_with_front_matter_naming_its
             unknown = listed(meta.get(part, "[]")) - fields
             if unknown:
                 errors.append(f"{key}: {part} names fields that do not exist: {sorted(unknown)}")
-        missing_lists = listed(meta.get("lists", "[]")) - RULES
+        missing_lists = {x.replace("-", "_") for x in listed(meta.get("lists", "[]"))} - RULES
         if missing_lists:
             errors.append(f"{key}: lists that do not exist: {sorted(missing_lists)}")
     assert errors == []
@@ -373,7 +397,8 @@ async def test_the_data_dictionary_has_92_fields_of_valid_types(seeded: AsyncEng
     assert len(found) >= 92
     assert {t for _, t, _, _ in found} <= FIELD_TYPES
     outcomes = {k for k, _, w, _ in found if w == "rule_engine"}
-    assert len(outcomes) == 27
+    assert len(outcomes) == 31
+    assert {"required_values", "required_signed_forms", "gpo_enrollment_required"} <= outcomes
     assert {"enhanced_docs_required", "priority", "credit_application", "path"} <= outcomes
     assert {k for k, *_, pii in found if pii} == {
         "primary_contact_email",
@@ -465,7 +490,7 @@ async def test_running_the_scripts_again_changes_nothing_and_restores_an_edited_
         "(SELECT count(*) FROM config.rule_version), "
         "(SELECT count(*) FROM onboard.\"user\" WHERE email = 'dev.approver@example.invalid')",
     )
-    assert counts == [(2, 2, 34, 1)], "the parent workflow and the child's copy"
+    assert counts == [(2, 2, 43, 1)], "the parent workflow and the child's copy"
     label = await rows(
         seeded,
         "SELECT label FROM config.fact_definition WHERE fact_key = 'account_number_exists' "
@@ -963,7 +988,10 @@ async def test_version_1_pins_every_rule_and_both_targets(seeded: AsyncEngine) -
         "WHERE p.workflow_version_uid = " + PARENT_V,
     )
     assert {p[0] for p in pins} == RULES
-    assert {(p[1], p[2]) for p in pins} == {(1, "approved")}
+    # the latest approved version: 2 for the stage-catalog rules, 1 for the rest
+    assert {(p[0], p[1], p[2]) for p in pins} == {
+        (key, 2 if key in STAGE_RULES else 1, "approved") for key in RULES
+    }
     targets = await rows(
         seeded,
         "SELECT count(*) FROM config.workflow_version_sla_target "

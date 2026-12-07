@@ -107,5 +107,5 @@ def get_settings() -> Settings:
         ),
         executor_claim_timeout_seconds=_whole_number("EXECUTOR_CLAIM_TIMEOUT_SECONDS", "300"),
         adapters_mode=_choice("WORKER_ADAPTERS", "off", ("off", "simulated", "manual")),
-        rules_mode=_choice("WORKER_RULES", "off", ("off", "mock")),
+        rules_mode=_choice("WORKER_RULES", "off", ("off", "mock", "live")),
     )

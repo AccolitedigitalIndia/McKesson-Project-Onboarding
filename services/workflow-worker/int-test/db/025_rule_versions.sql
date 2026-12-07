@@ -1,23 +1,28 @@
--- Version 1 of each of the 34 rules and lists, with its markup, approved. Safe to run again.
+-- Version 1 of each of the 34 rules and lists, with its markup, approved, and version 2 of the 9 stage-catalog rules (at the end).
+-- Safe to run again.
 --
 -- The markup is the rule file format of the Rules Editor POC (services/onboard-rules/FORMAT.md): a header, then What It Does, Rule
 -- (numbered statements), Examples (a table, the regression tests) and Notes. A list has Values. The header names the rule (id, name,
 -- kind, owner, version, effective) and the data it reads and writes (uses, produces, lists, columns: keys of data fields and of lists).
---   * The 12 rules and 2 lists of the POC are its own text. The ids use underscores, because a key must match ^[a-z0-9_]+$.
+--   * The 12 rules and 2 lists of the POC are its own text.
 --   * The 11 rules of the HTML sample are rewritten in the same layout. Some have fewer than three examples, which the POC checks flag.
 --   * The 9 rules named by the stage-catalog facts are skeletons with no examples.
--- Stored as {"format": "markdown", "text": ...} in rule_version.expression.
+-- Stored in rule_version.expression in the shape the rule service (services/onboard-rules, service.py expression_of) writes, so
+-- the rule editor and the workflow worker read the same rows: {"markdown", "parsed" (id, name, kind, owner, version, effective,
+-- from the header), "poc_kind", "state": "approved", "effective_date" (the header's, else 2026-01-01, as the rule service's own
+-- seed does), "author" and "approver": "seed", "comment": "Sample data", "submit_reason", "review_comment"}.
+-- The ids in the markup use hyphens (intake-requirements), as the rule editor requires; config.rule.rule_key uses underscores.
 --
 -- An approved rule version cannot change (a database trigger refuses). To change a rule, add version 2 instead.
 -- The approver is the dev user from 005_dev_users.sql, because an author cannot approve their own version.
 
 INSERT INTO config.rule_version
   (created_by, updated_by, rule_uid, version_no, expression, status, approved_by, approved_at)
-SELECT 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', r.uid, 1, jsonb_build_object('format', 'markdown', 'text', v.markup), 'approved', '00000000-0000-0000-0002-000000000001', now()
+SELECT 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', r.uid, 1, jsonb_build_object('markdown', v.markup, 'parsed', jsonb_build_object('id', substring(v.markup from '(?n)^id: (.*)$'), 'name', substring(v.markup from '(?n)^name: (.*)$'), 'kind', substring(v.markup from '(?n)^kind: (.*)$'), 'owner', substring(v.markup from '(?n)^owner: (.*)$'), 'version', substring(v.markup from '(?n)^version: (\d+)$')::int, 'effective', substring(v.markup from '(?n)^effective: (.*)$')), 'poc_kind', substring(v.markup from '(?n)^kind: (.*)$'), 'state', 'approved', 'effective_date', coalesce(substring(v.markup from '(?n)^effective: (.*)$'), '2026-01-01'), 'author', 'seed', 'approver', 'seed', 'comment', 'Sample data', 'submit_reason', '', 'review_comment', ''), 'approved', '00000000-0000-0000-0002-000000000001', now()
 FROM (VALUES
   ('intake_requirements',
    '---
-id: intake_requirements
+id: intake-requirements
 name: Intake requirements
 kind: decision rule
 owner: Onboarding
@@ -46,7 +51,7 @@ Source: stage catalog (Design Discussion: Event Driven, PS Stage Catalog), first
 '),
   ('credit_requirements',
    '---
-id: credit_requirements
+id: credit-requirements
 name: Credit requirements
 kind: decision rule
 owner: Credit
@@ -75,7 +80,7 @@ Source: stage catalog (Design Discussion: Event Driven, PS Stage Catalog), first
 '),
   ('gpo_enrollment_needed',
    '---
-id: gpo_enrollment_needed
+id: gpo-enrollment-needed
 name: GPO enrollment needed
 kind: decision rule
 owner: GPO
@@ -104,7 +109,7 @@ Source: stage catalog (Design Discussion: Event Driven, PS Stage Catalog), first
 '),
   ('gpo_form_requirements',
    '---
-id: gpo_form_requirements
+id: gpo-form-requirements
 name: GPO form requirements
 kind: decision rule
 owner: GPO
@@ -133,7 +138,7 @@ Source: stage catalog (Design Discussion: Event Driven, PS Stage Catalog), first
 '),
   ('declarations_required',
    '---
-id: declarations_required
+id: declarations-required
 name: Declarations required
 kind: decision rule
 owner: GPO
@@ -162,7 +167,7 @@ Source: stage catalog (Design Discussion: Event Driven, PS Stage Catalog), first
 '),
   ('declaration_form_requirements',
    '---
-id: declaration_form_requirements
+id: declaration-form-requirements
 name: Declaration form requirements
 kind: decision rule
 owner: GPO
@@ -191,7 +196,7 @@ Source: stage catalog (Design Discussion: Event Driven, PS Stage Catalog), first
 '),
   ('sap_account_requirements',
    '---
-id: sap_account_requirements
+id: sap-account-requirements
 name: SAP account requirements
 kind: decision rule
 owner: Master Data
@@ -220,7 +225,7 @@ Source: stage catalog (Design Discussion: Event Driven, PS Stage Catalog), first
 '),
   ('customer_center_requirements',
    '---
-id: customer_center_requirements
+id: customer-center-requirements
 name: Customer Center requirements
 kind: decision rule
 owner: Customer Success
@@ -249,7 +254,7 @@ Source: stage catalog (Design Discussion: Event Driven, PS Stage Catalog), first
 '),
   ('tech_setup_requirements',
    '---
-id: tech_setup_requirements
+id: tech-setup-requirements
 name: Technology setup requirements
 kind: decision rule
 owner: Technology Services
@@ -278,7 +283,7 @@ Source: stage catalog (Design Discussion: Event Driven, PS Stage Catalog), first
 '),
   ('intake_account_structure',
    '---
-id: intake_account_structure
+id: intake-account-structure
 name: Account structure and bulk upload
 kind: decision rule
 owner: Onboarding Operations
@@ -321,7 +326,7 @@ Source: orchestrator experiment spec, step S1.2 and Rules Engine Catalog.
 '),
   ('intake_existing_customer',
    '---
-id: intake_existing_customer
+id: intake-existing-customer
 name: Existing customer path
 kind: decision rule
 owner: Onboarding Operations
@@ -360,7 +365,7 @@ Source: Account Classification Vocabulary and Known Failure Modes in the orchest
 '),
   ('account_sequencing',
    '---
-id: account_sequencing
+id: account-sequencing
 name: Parent before child
 kind: decision rule
 owner: Master Data
@@ -399,7 +404,7 @@ Source: Account Classification Vocabulary (account_hierarchy) and Known Failure 
 '),
   ('packet_form_set',
    '---
-id: packet_form_set
+id: packet-form-set
 name: DocuSign packet form set
 kind: decision rule
 owner: Onboarding Operations / form packet owner
@@ -442,7 +447,7 @@ Source: orchestrator experiment spec (S3.1, Account Classification Vocabulary, G
 '),
   ('credit_submission_complete',
    '---
-id: credit_submission_complete
+id: credit-submission-complete
 name: Credit submission complete
 kind: decision rule
 owner: Credit / Underwriting
@@ -483,7 +488,7 @@ Source: orchestrator experiment spec (S2.3, Known Failure Modes) and Baseline Br
 '),
   ('credit_enhanced_docs',
    '---
-id: credit_enhanced_docs
+id: credit-enhanced-docs
 name: Enhanced credit documentation
 kind: decision rule
 owner: Credit / Underwriting
@@ -527,7 +532,7 @@ Source: Production Shape opinion ("Why it fits") and orchestrator experiment spe
 '),
   ('shell_account_eligible',
    '---
-id: shell_account_eligible
+id: shell-account-eligible
 name: Shell account eligibility
 kind: decision rule
 owner: Master Data
@@ -570,7 +575,7 @@ Source: orchestrator experiment spec (S5.3, Glossary, Known Failure Modes).
 '),
   ('mdm_routing',
    '---
-id: mdm_routing
+id: mdm-routing
 name: Master data routing
 kind: decision rule
 owner: Master Data
@@ -614,7 +619,7 @@ Source: orchestrator experiment spec (S5.5, Rules Engine Catalog) and Baseline B
 '),
   ('sla_due_date',
    '---
-id: sla_due_date
+id: sla-due-date
 name: SLA due date and escalation
 kind: decision rule
 owner: Onboarding Operations
@@ -658,7 +663,7 @@ Source: orchestrator experiment spec (S5.2, Rules Engine Catalog), Workstream 08
 '),
   ('document_confidence_routing',
    '---
-id: document_confidence_routing
+id: document-confidence-routing
 name: Document extraction confidence routing
 kind: decision rule
 owner: Onboarding Operations / AI governance
@@ -700,7 +705,7 @@ Source: Baseline Brief, section 7 (AI components, confidence routing, human-in-t
 '),
   ('queue_priority',
    '---
-id: queue_priority
+id: queue-priority
 name: Queue prioritization by spend
 kind: decision rule
 owner: Onboarding Operations
@@ -746,7 +751,7 @@ Source: gap described in Workstream 08 (no formal prioritization today). The rul
 '),
   ('monitored_path',
    '---
-id: monitored_path
+id: monitored-path
 name: Monitored path for large accounts
 kind: decision rule
 owner: Sales Ops
@@ -781,7 +786,7 @@ From the Sales Ops future-state session, October 2026. The threshold was given a
 '),
   ('credit_application',
    '---
-id: credit_application
+id: credit-application
 name: Credit application by number of owners
 kind: decision rule
 owner: Credit
@@ -817,7 +822,7 @@ Sample data: the owner bands and application names are placeholders.
 '),
   ('required_documents',
    '---
-id: required_documents
+id: required-documents
 name: Required documents
 kind: data requirement
 owner: Onboarding
@@ -825,7 +830,7 @@ version: 1
 effective: 2026-01-01
 uses: [archetype, license_state]
 produces: [required_documents]
-lists: [documents_per_archetype]
+lists: [documents-per-archetype]
 ---
 
 ## What It Does
@@ -852,7 +857,7 @@ Sample data: document names are placeholders. This rule does not ask Ohio custom
 '),
   ('dea_registration',
    '---
-id: dea_registration
+id: dea-registration
 name: DEA registration
 kind: data requirement
 owner: Compliance
@@ -886,7 +891,7 @@ Controlled substances allowed comes from the Controlled-substance limits rule, w
 '),
   ('attestation_request',
    '---
-id: attestation_request
+id: attestation-request
 name: Attestation request
 kind: data requirement
 owner: Compliance
@@ -920,7 +925,7 @@ This is an OnBoard rule that depends on the regulatory License address check rul
 '),
   ('bank_statement_matches',
    '---
-id: bank_statement_matches
+id: bank-statement-matches
 name: Bank statement matches entity
 kind: data validation
 owner: Credit
@@ -954,7 +959,7 @@ Chris''s example. Sample data: the details are placeholders.
 '),
   ('dba_matches_hibcc',
    '---
-id: dba_matches_hibcc
+id: dba-matches-hibcc
 name: DBA name matches HIBCC
 kind: data validation
 owner: Onboarding
@@ -988,7 +993,7 @@ Sample data: the send-back reason wording is a placeholder.
 '),
   ('same_license_holder',
    '---
-id: same_license_holder
+id: same-license-holder
 name: Same license holder
 kind: data validation
 owner: Regulatory
@@ -1024,7 +1029,7 @@ Copied from the MDM Provider Account State Licensing Rules document, shared 10/2
 '),
   ('acceptable_license_types',
    '---
-id: acceptable_license_types
+id: acceptable-license-types
 name: Acceptable license types
 kind: data validation
 owner: Regulatory
@@ -1071,7 +1076,7 @@ The document uses nurse practitioner and APRN loosely: a Florida nurse practitio
 '),
   ('controlled_substance_limits',
    '---
-id: controlled_substance_limits
+id: controlled-substance-limits
 name: Controlled-substance limits
 kind: decision rule
 owner: Regulatory
@@ -1114,7 +1119,7 @@ The document lists only the exclusions. Rule 4, which treats everyone else as al
 '),
   ('license_address_check',
    '---
-id: license_address_check
+id: license-address-check
 name: License address check
 kind: data validation
 owner: Regulatory
@@ -1124,7 +1129,7 @@ source: MDM Provider Account State Licensing Rules
 source-version: 10/27/2026
 uses: [license_state, address_group, license_type, address_matches_license, address_matches_physician_license, address_matches_dea, address_on_state_site, approved_attestation]
 produces: [address_check_result]
-lists: [state_address_groups]
+lists: [state-address-groups]
 ---
 
 ## What It Does
@@ -1176,7 +1181,7 @@ Facility licenses always need an exact match, with no attestation option. Wiscon
 '),
   ('ohio_tddd',
    '---
-id: ohio_tddd
+id: ohio-tddd
 name: Ohio TDDD
 kind: data validation
 owner: Regulatory
@@ -1219,7 +1224,7 @@ Ohio APRN licenses can be used, but the source records no controlled-substance a
 '),
   ('documents_per_archetype',
    '---
-id: documents_per_archetype
+id: documents-per-archetype
 name: Documents per archetype
 kind: list
 owner: Onboarding
@@ -1248,7 +1253,7 @@ Owned by OnBoard. Sample data: document names are placeholders.
 '),
   ('state_address_groups',
    '---
-id: state_address_groups
+id: state-address-groups
 name: State address groups
 kind: list
 owner: Regulatory
@@ -1323,6 +1328,312 @@ Every state, the District of Columbia and Puerto Rico, with its address group fr
 ## Notes
 
 Copied from the MDM Provider Account State Licensing Rules document, shared 10/27/2026. Read-only here.
+')
+) AS v(rule_key, markup)
+JOIN config.rule r ON r.rule_key = v.rule_key
+ON CONFLICT (rule_uid, version_no) DO NOTHING;
+
+-- Version 2 of the 9 rules behind the rule facts: provisional drafts, written on 8 December 2026 from the Model design tab of
+-- Event_Driven_Workflow_Model.html (the facts and the step cards S06, S10, S12, S13, S15, S17 and S18). McKesson has not supplied
+-- any of them. Version 1 is the skeleton above, which cannot change. The pins (070) take the latest approved version.
+-- A requirement rule lists what is required (Required values, Required documents, Required signed forms; outcomes.yaml); the
+-- workflow worker's live rules (WORKER_RULES=live, app/rules/live.py) check whether it is in.
+
+INSERT INTO config.rule_version
+  (created_by, updated_by, rule_uid, version_no, expression, status, approved_by, approved_at)
+SELECT 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', r.uid, 2, jsonb_build_object('markdown', v.markup, 'parsed', jsonb_build_object('id', substring(v.markup from '(?n)^id: (.*)$'), 'name', substring(v.markup from '(?n)^name: (.*)$'), 'kind', substring(v.markup from '(?n)^kind: (.*)$'), 'owner', substring(v.markup from '(?n)^owner: (.*)$'), 'version', substring(v.markup from '(?n)^version: (\d+)$')::int, 'effective', substring(v.markup from '(?n)^effective: (.*)$')), 'poc_kind', substring(v.markup from '(?n)^kind: (.*)$'), 'state', 'approved', 'effective_date', coalesce(substring(v.markup from '(?n)^effective: (.*)$'), '2026-01-01'), 'author', 'seed', 'approver', 'seed', 'comment', 'Sample data', 'submit_reason', '', 'review_comment', ''), 'approved', '00000000-0000-0000-0002-000000000001', now()
+FROM (VALUES
+  ('intake_requirements',
+   '---
+id: intake-requirements
+name: Intake requirements
+kind: data requirement
+owner: Onboarding
+version: 2
+effective: 2026-12-08
+uses: [archetype]
+produces: [required_values, required_signed_forms]
+---
+
+## What It Does
+
+Says what customer intake (S06) needs before it is done: every required answer and document is given and the required forms are signed. The documents are those of the rule required_documents. The workflow worker checks that each listed value is validated, each document is validated and each form is signed. A new requirement reopens the intake.
+
+## Rule
+
+1. Always, the required values are DEA number, License state, License type.
+2. Always, the required signed forms are Credit application.
+
+## Examples
+
+| Example              | Customer type        | Required values                         | Required signed forms |
+| -------------------- | -------------------- | --------------------------------------- | --------------------- |
+| Independent pharmacy | Independent pharmacy | DEA number, License state, License type | Credit application    |
+| GPO                  | GPO                  | DEA number, License state, License type | Credit application    |
+| LTC facility         | LTC facility         | DEA number, License state, License type | Credit application    |
+
+## Notes
+
+Provisional draft (8 December 2026), written from the Model design tab: fact intake_complete ("Every required answer, document and signed form is in"), step S06. McKesson has not supplied this rule. The required values are the values S07 checks today (DEA number, license state, license type). The signed form is the credit application, which S06 asks for every customer.
+'),
+  ('credit_requirements',
+   '---
+id: credit-requirements
+name: Credit requirements
+kind: data requirement
+owner: Credit
+version: 2
+effective: 2026-12-08
+uses: [archetype]
+produces: [required_documents]
+---
+
+## What It Does
+
+Says which documents the credit team requires for the customer type (S10). The workflow worker checks that each is in and validated (S08).
+
+## Rule
+
+1. Always, the required documents are W-9.
+2. If the customer type is Independent pharmacy or LTC facility, the required documents are Bank statement.
+
+## Examples
+
+| Example              | Customer type        | Required documents |
+| -------------------- | -------------------- | ------------------ |
+| Independent pharmacy | Independent pharmacy | W-9, Bank statement |
+| LTC facility         | LTC facility         | W-9, Bank statement |
+| Healthcare network   | Healthcare network   | W-9                 |
+| GPO                  | GPO                  | W-9                 |
+| Other                | Other                | W-9                 |
+
+## Notes
+
+Provisional draft (8 December 2026), written from the Model design tab: fact credit_info_complete ("The information and documents credit requires are in and validated"), step S10. McKesson has not supplied this rule. The documents are the financial ones of the Documents per archetype list (W-9, and a bank statement for an independent pharmacy or an LTC facility). The signed credit application is a fact of its own (credit_application_signed). Legal entity and ownership (the material inputs of S11) are not listed: S07 does not check them yet.
+'),
+  ('gpo_enrollment_needed',
+   '---
+id: gpo-enrollment-needed
+name: GPO enrollment needed
+kind: decision rule
+owner: GPO
+version: 2
+effective: 2026-12-08
+uses: [archetype]
+produces: [gpo_enrollment_required]
+---
+
+## What It Does
+
+Says whether the GPO requires enrollment for this customer (S12).
+
+## Rule
+
+1. Always, GPO enrollment required is yes.
+
+## Examples
+
+| Example              | Customer type        | GPO enrollment required |
+| -------------------- | -------------------- | ----------------------- |
+| Independent pharmacy | Independent pharmacy | Yes                     |
+| GPO                  | GPO                  | Yes                     |
+| Healthcare network   | Healthcare network   | Yes                     |
+
+## Notes
+
+Provisional draft (8 December 2026), written from the Model design tab: fact gpo_enrollment_required ("The GPO requires enrollment"), step S12. Always yes, as decided. McKesson has not supplied this rule.
+'),
+  ('gpo_form_requirements',
+   '---
+id: gpo-form-requirements
+name: GPO form requirements
+kind: data requirement
+owner: GPO
+version: 2
+effective: 2026-12-08
+uses: [archetype]
+produces: [required_values]
+---
+
+## What It Does
+
+Says which information the GPO enrollment form needs (S12). The workflow worker checks that each listed value is validated.
+
+## Rule
+
+1. Always, the required values are None.
+
+## Examples
+
+| Example              | Customer type        | Required values |
+| -------------------- | -------------------- | --------------- |
+| Independent pharmacy | Independent pharmacy | None            |
+| GPO                  | GPO                  | None            |
+| LTC facility         | LTC facility         | None            |
+
+## Notes
+
+Provisional draft (8 December 2026), written from the Model design tab: fact gpo_form_info_validated ("The information the GPO form needs is validated"), step S12. The GPO form fields are not supplied, so no value is listed yet. McKesson has not supplied this rule.
+'),
+  ('declarations_required',
+   '---
+id: declarations-required
+name: Declarations required
+kind: decision rule
+owner: GPO
+version: 2
+effective: 2026-12-08
+uses: [archetype]
+produces: [declaration_decision]
+---
+
+## What It Does
+
+Determines which manufacturer declarations apply (S13).
+
+## Rule
+
+1. Always, the declaration decision is Specialist decides.
+
+## Examples
+
+| Example              | Customer type        | Declaration decision |
+| -------------------- | -------------------- | -------------------- |
+| Independent pharmacy | Independent pharmacy | Specialist decides   |
+| GPO                  | GPO                  | Specialist decides   |
+| LTC facility         | LTC facility         | Specialist decides   |
+
+## Notes
+
+Provisional draft (8 December 2026), written from the Model design tab: fact declarations_determined ("The rules have determined which declarations apply"), step S13. The tab: which manufacturer declarations apply is guessed by the specialist today. McKesson has not supplied this rule.
+'),
+  ('declaration_form_requirements',
+   '---
+id: declaration-form-requirements
+name: Declaration form requirements
+kind: data requirement
+owner: GPO
+version: 2
+effective: 2026-12-08
+uses: [archetype]
+produces: [required_values]
+---
+
+## What It Does
+
+Says which information a manufacturer declaration needs (S13, one per declaration). The workflow worker checks that each listed value is validated.
+
+## Rule
+
+1. Always, the required values are None.
+
+## Examples
+
+| Example              | Customer type        | Required values |
+| -------------------- | -------------------- | --------------- |
+| Independent pharmacy | Independent pharmacy | None            |
+| GPO                  | GPO                  | None            |
+| LTC facility         | LTC facility         | None            |
+
+## Notes
+
+Provisional draft (8 December 2026), written from the Model design tab: fact declaration_info_validated ("The information a declaration needs is collected and validated"), step S13. The declaration form fields are not supplied, so no value is listed yet. The HIN is a fact of its own (hin_present). McKesson has not supplied this rule.
+'),
+  ('sap_account_requirements',
+   '---
+id: sap-account-requirements
+name: SAP account requirements
+kind: data requirement
+owner: Master Data
+version: 2
+effective: 2026-12-08
+uses: [archetype]
+produces: [required_values]
+---
+
+## What It Does
+
+Says which values the account needs in SAP (S15). The workflow worker checks that each listed value is validated.
+
+## Rule
+
+1. Always, the required values are DEA number, License state, License type.
+
+## Examples
+
+| Example              | Customer type        | Required values                         |
+| -------------------- | -------------------- | --------------------------------------- |
+| Independent pharmacy | Independent pharmacy | DEA number, License state, License type |
+| GPO                  | GPO                  | DEA number, License state, License type |
+| Healthcare network   | Healthcare network   | DEA number, License state, License type |
+
+## Notes
+
+Provisional draft (8 December 2026), written from the Model design tab: fact account_values_validated ("Every value the account needs in SAP is validated"), step S15. The values are the site-level fields that S07 checks today. Legal name and address are also sent to master data, but S07 does not check them yet. Credit, pricing and the HIN are facts of their own. McKesson has not supplied this rule.
+'),
+  ('customer_center_requirements',
+   '---
+id: customer-center-requirements
+name: Customer Center requirements
+kind: data requirement
+owner: Customer Success
+version: 2
+effective: 2026-12-08
+uses: [archetype]
+produces: [required_values]
+---
+
+## What It Does
+
+Says which information Customer Center setup needs, such as the users (S17). The workflow worker checks that each listed value is validated.
+
+## Rule
+
+1. Always, the required values are None.
+
+## Examples
+
+| Example              | Customer type        | Required values |
+| -------------------- | -------------------- | --------------- |
+| Independent pharmacy | Independent pharmacy | None            |
+| GPO                  | GPO                  | None            |
+| LTC facility         | LTC facility         | None            |
+
+## Notes
+
+Provisional draft (8 December 2026), written from the Model design tab: fact customer_center_info_validated ("The information Customer Center setup needs is validated"), step S17. The user list is not a value the worker holds yet, so no value is listed. McKesson has not supplied this rule.
+'),
+  ('tech_setup_requirements',
+   '---
+id: tech-setup-requirements
+name: Technology setup requirements
+kind: data requirement
+owner: Technology Services
+version: 2
+effective: 2026-12-08
+uses: [archetype]
+produces: [required_values]
+---
+
+## What It Does
+
+Says which information technology services setup needs (S18), for a service the customer bought. The workflow worker checks that each listed value is validated.
+
+## Rule
+
+1. Always, the required values are None.
+
+## Examples
+
+| Example              | Customer type        | Required values |
+| -------------------- | -------------------- | --------------- |
+| Independent pharmacy | Independent pharmacy | None            |
+| GPO                  | GPO                  | None            |
+| LTC facility         | LTC facility         | None            |
+
+## Notes
+
+Provisional draft (8 December 2026), written from the Model design tab: fact tech_setup_info_validated ("The information technology setup needs is validated"), step S18. Whether a service was bought is a fact of its own (service_purchased). The setup information is not supplied, so no value is listed. McKesson has not supplied this rule.
 ')
 ) AS v(rule_key, markup)
 JOIN config.rule r ON r.rule_key = v.rule_key

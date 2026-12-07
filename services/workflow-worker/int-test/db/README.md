@@ -26,7 +26,8 @@ for f in services/workflow-worker/int-test/db/*.sql; do psql "$DATABASE_URL" -v 
 - **Drafts only, for the workflow.** Once a workflow version is approved or published a database
   trigger refuses any change to it, so a script cannot touch it. That is intended.
 - **Approved rule versions never change.** To change a rule's markup add a version 2: editing version 1
-  is refused by the same kind of trigger.
+  is refused by the same kind of trigger. The 9 stage-catalog rules have a version 2 (provisional drafts
+  from the Model design tab, 8 December 2026), and the pins take it.
 - `tests/integration/test_seed_scripts.py` runs them (twice) against a throwaway database and checks
   the result.
 

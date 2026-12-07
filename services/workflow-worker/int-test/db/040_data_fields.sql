@@ -1,6 +1,7 @@
--- The data dictionary: the 92 fields the rules and facts read and write. Safe to run again (an existing field is updated).
+-- The data dictionary: the 96 fields the rules and facts read and write. Safe to run again (an existing field is updated).
 --   * 54 are named by the stage-catalog facts and by the 11 HTML sample rules (inputs, and outcomes written by the rule engine).
 --   * 38 come from the data catalog of the Rules Editor POC branch (catalog/facts.yaml: 27, outcomes.yaml: 11).
+--   * 4 are the outcomes of the rules behind the rule facts (outcomes.yaml, added 8 December 2026).
 --     A field in both is defined by the catalog (existing_customer).
 -- In the POC, inputs are called "facts". In this schema a fact is a true or false statement, and an input is a data field.
 --
@@ -141,7 +142,16 @@ VALUES
   -- catalog type yes/no; aliases: tddd met
   ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'tddd_requirement_met', 'TDDD requirement met', 'boolean', 'rule_engine', 'internal', false),
   -- catalog type choice; values: None | DBA name mismatch | Bank statement mismatch | Same holder mismatch; aliases: send back
-  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'send_back_reason', 'Send-back reason', 'code', 'rule_engine', 'internal', false)
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'send_back_reason', 'Send-back reason', 'code', 'rule_engine', 'internal', false),
+  -- The outcomes of the rules behind the rule facts (Model design tab), added to catalog/outcomes.yaml on 8 December 2026.
+  -- catalog type choices; values: None | Legal name | Address | DEA number | License state | License type | Number of owners | Primary contact email | Ship-to confirmed | Services; aliases: required answers
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'required_values', 'Required values', 'json', 'rule_engine', 'internal', false),
+  -- catalog type choices; values: Credit application | Declaration form; aliases: signed forms
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'required_signed_forms', 'Required signed forms', 'json', 'rule_engine', 'internal', false),
+  -- catalog type yes/no; aliases: gpo requires enrollment
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'gpo_enrollment_required', 'GPO enrollment required', 'boolean', 'rule_engine', 'internal', false),
+  -- catalog type choice; values: Specialist decides; aliases: which declarations apply
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'declaration_decision', 'Declaration decision', 'code', 'rule_engine', 'internal', false)
 ON CONFLICT (field_key) DO UPDATE SET
   label = EXCLUDED.label,
   data_type = EXCLUDED.data_type,

@@ -17,9 +17,9 @@ arrives as an ordinary event (``runtime/scheduled.py``).
 An onboarding on hold is evaluated only for the actions that say ``while_held`` (see
 ``evaluate_held``); one that is cancelled, complete or postponed is not evaluated.
 
-Not yet: postponed, steps of the other scopes, a rule
-engine (``NoRules``: a step that depends on a rule stays waiting). Nothing here logs an event, a
-value or a payload: ids and counts only (ADR-0005).
+Not yet: postponed, steps of the other scopes. The rules are those of ``WORKER_RULES``
+(``app/rules``): with ``off`` a step that depends on a rule stays waiting. Nothing here logs an
+event, a value or a payload: ids and counts only (ADR-0005).
 """
 
 from __future__ import annotations
@@ -33,13 +33,14 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 from wf_engine.case_status import plan_status
 from wf_engine.controller import evaluate, evaluate_held
-from wf_engine.rules import NoRules, RuleEvaluator
+from wf_engine.rules import RuleEvaluator
 
 from app.executor.outbox import notify_outbox
 from app.repository.intake import SYSTEM
 from app.repository.snapshots import load_snapshot
 from app.repository.view import LoadedState, ViewRepository
 from app.repository.writes import DecisionWriter
+from app.rules import bind
 from app.runtime.claim import PendingEvent
 
 log = get_logger(__name__)
@@ -67,7 +68,8 @@ async def _evaluate_held(
     """An onboarding on hold: only the actions that say what to do while held (an expiry's
     response runs, a reminder that came due is dropped). Nothing starts or finishes."""
     snapshot = await load_snapshot(ViewRepository(session), case_uid)
-    decision = evaluate_held(snapshot, loaded.state, datetime.now(UTC), rules or NoRules())
+    now = datetime.now(UTC)
+    decision = evaluate_held(snapshot, loaded.state, now, bind(rules, snapshot, now))
     duration_ms = round((time.perf_counter() - started) * 1000)
     saved = await DecisionWriter(session).save(
         case_uid, decision, "event", events[-1].inbox_uid if events else None, duration_ms
@@ -127,9 +129,10 @@ async def evaluate_onboarding(
             return
         loaded = await repo.state(case_uid)  # now active: carry on and evaluate it
     snapshot = await load_snapshot(repo, case_uid)
-    # TODO(rules-engine): NoRules is a stub that answers False for every rule, and WORKER_RULES=mock
-    # a mock of one rule. Pass the real rules engine here (see wf_engine/rules.py).
-    decision = evaluate(snapshot, loaded.state, datetime.now(UTC), rules or NoRules())
+    # WORKER_RULES: off (NoRules, every rule fact is false), mock (MockRules) or live (the pinned
+    # rule versions, app/rules/live.py), bound here to this snapshot and this evaluation's time.
+    now = datetime.now(UTC)
+    decision = evaluate(snapshot, loaded.state, now, bind(rules, snapshot, now))
     if decision.status_ignored:
         log.info(
             "case_status_request_ignored",

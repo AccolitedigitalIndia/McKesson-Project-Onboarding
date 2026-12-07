@@ -1,5 +1,5 @@
 -- What version 1 pins, and which customer types get this workflow. Safe to run again.
---   * workflow_version_rule: for every rule, the latest approved rule version (here version 1 of each).
+--   * workflow_version_rule: for every rule, the latest approved rule version (version 2 of the 9 stage-catalog rules, version 1 of the rest).
 --   * workflow_version_sla_target: the two provider targets from 068.
 --   * workflow_for_customer_type: the Provider Solutions workflow is the default for scope provider (no customer type), valid
 --     from now, approved by the dev approver. Created once.

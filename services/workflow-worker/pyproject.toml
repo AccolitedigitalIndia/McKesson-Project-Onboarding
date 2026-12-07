@@ -19,6 +19,10 @@ opentelemetry-instrumentation-fastapi = ">=0.48b0"
 opentelemetry-instrumentation-httpx = ">=0.48b0"
 mckesson-db = {path = "../../packages/python/db-migrations", develop = true}
 mckesson-workflow-engine = {path = "../../packages/python/workflow-engine", develop = true}
+# the rule engine (rule-engine/, put on sys.path by app/rules/live.py) and the rule format's catalog
+# it reads need these, for WORKER_RULES=live
+common-expression-language = ">=0.5"
+pyyaml = ">=6.0"
 
 [tool.poetry.group.dev.dependencies]
 ruff = ">=0.9"
@@ -55,6 +59,12 @@ plugins = ["pydantic.mypy"]
 
 [[tool.mypy.overrides]]
 module = "asyncpg"
+ignore_missing_imports = true
+
+# The rule engine (rule-engine/, package `live`) is put on sys.path by app/rules/live.py; it is
+# not an installed package and has no type information.
+[[tool.mypy.overrides]]
+module = ["live", "live.*"]
 ignore_missing_imports = true
 
 # onboard_logging imports this only when a service opts into SQLAlchemy tracing; this one does not.

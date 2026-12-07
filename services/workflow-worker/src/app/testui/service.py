@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import time
 import uuid
+from datetime import UTC, datetime
 
 from onboard_logging import get_logger
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 from wf_engine import documents as wf_documents
 from wf_engine.expectations import Need
-from wf_engine.rules import NoRules, RuleEvaluator
+from wf_engine.rules import RuleEvaluator
 from wf_engine.snapshot import SnapshotError, parse_snapshot
 from wf_engine.steps import StepState, derive_steps
 
@@ -19,6 +20,7 @@ from app.mocks import mock_reason, step_mocks
 from app.repository.identifiers import TenantIdRepository
 from app.repository.intake import SYSTEM
 from app.repository.view import OutboxRow, ViewRepository
+from app.rules import bind
 from app.testui import expected
 from app.testui.schemas import (
     AccountOut,
@@ -165,8 +167,8 @@ async def workflow_detail(
         )
         raise ApiError(409, "snapshot_invalid", "The pinned snapshot is not valid") from exc
     loaded = await repo.state(case_uid)
-    # TODO(rules-engine): the same stand-in the controller uses (see wf_engine/rules.py).
-    rules = rules or NoRules()
+    # the same rules the controller uses (WORKER_RULES), bound to this snapshot
+    rules = bind(rules, snapshot, datetime.now(UTC))
     evaluation = derive_steps(snapshot, loaded.state, rules)
     catalog = await repo.event_catalog()
 

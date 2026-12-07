@@ -56,3 +56,26 @@
   aliases: [send back]
   type: choice
   values: [None, DBA name mismatch, Bank statement mismatch, Same holder mismatch]
+# The outcomes of the rules behind the rule facts of the workflow (Event_Driven_Workflow_Model.html, Model
+# design tab). A requirement rule says what is required; the workflow worker checks whether it is in.
+- name: required_values
+  label: Required values
+  aliases: [required answers]
+  type: choices
+  # Labels of data fields; the worker reads a label as the field key (Legal name -> legal_name).
+  # None: the rule answers that no value is required.
+  values: [None, Legal name, Address, DEA number, License state, License type, Number of owners, Primary contact email, Ship-to confirmed, Services]
+- name: required_signed_forms
+  label: Required signed forms
+  aliases: [signed forms]
+  type: choices
+  values: [Credit application, Declaration form]
+- name: gpo_enrollment_required
+  label: GPO enrollment required
+  aliases: [gpo requires enrollment]
+  type: yes/no
+- name: declaration_decision
+  label: Declaration decision
+  aliases: [which declarations apply]
+  type: choice
+  values: [Specialist decides]

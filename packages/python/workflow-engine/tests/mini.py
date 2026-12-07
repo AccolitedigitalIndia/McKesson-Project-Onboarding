@@ -49,7 +49,7 @@ MINI: dict[str, Any] = {
             "rule": "r1",
             "version": 1,
             "kind": "decision",
-            "expression": {"format": "markdown", "text": "x"},
+            "expression": {"markdown": "x", "state": "approved"},
         }
     ],
     "sla_targets": [],
