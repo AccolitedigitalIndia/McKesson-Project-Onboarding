@@ -1,5 +1,5 @@
 {
-  "_comment": "Where the suite runs. Pick one with E2E_ENV (default 'local'). 'startServers': Playwright starts the apps itself (local only). 'ignoreHttpsErrors': accept a self-signed certificate. 'features' says what the target offers; specs that need a missing one skip with the reason. customerSignin: an identity provider answers the customer sign-in steps (locally there is none: they answer 503). mockSignin (the old mock sign-in: shared test password, code 246810, dev-invite-* links) and mockAuth (POST /auth/mock-token) were removed from the apps in MPL-351, so they are false everywhere; their specs wait to be rewritten for real Okta users. staffHandOff: STAFF_EMAIL_DOMAINS is set, so staff emails are handed off to the staff app. A single E2E_*_URL variable still overrides any URL here.",
+  "_comment": "Where the suite runs. Pick one with E2E_ENV (default 'local'). 'startServers': Playwright starts the apps itself (local only). 'ignoreHttpsErrors': accept a self-signed certificate. 'features' says what the target offers; specs that need a missing one skip with the reason. customerSignin: an identity provider (or the local mock) answers the customer sign-in steps. mockSignin: the local-only mock sign-in (SIGNIN_GATEWAY=mock with ENVIRONMENT=local; shared test password, code from auth.json, dev-invite-* links), back on dev for the UI/UX team (#38). mockAuth (POST /auth/mock-token) was removed in MPL-351 and is false everywhere. staffHandOff: STAFF_EMAIL_DOMAINS is set, so staff emails are handed off to the staff app. staffSignin: a staff sign-in that lands on the staff app (locally the staff mock sign-in, which Playwright starts). A single E2E_*_URL variable still overrides any URL here.",
   "local": {
     "web": "http://localhost:5173",
     "api": "http://127.0.0.1:8000",
@@ -9,10 +9,11 @@
     "startServers": true,
     "ignoreHttpsErrors": false,
     "features": {
-      "customerSignin": false,
-      "mockSignin": false,
+      "customerSignin": true,
+      "mockSignin": true,
       "mockAuth": false,
-      "staffHandOff": true
+      "staffHandOff": true,
+      "staffSignin": true
     }
   },
   "testing": {
@@ -28,7 +29,25 @@
       "customerSignin": true,
       "mockSignin": false,
       "mockAuth": false,
-      "staffHandOff": false
+      "staffHandOff": false,
+      "staffSignin": false
+    }
+  },
+  "dev": {
+    "_comment": "Dev environment (infra/devops/values/values-customer-okta-dev.yaml, #28): one host with a trusted Let's Encrypt certificate, the API under /api, real Okta sign-in (okta_js, org integrator-5878844, whose passkey authenticator uses this host as its relying party ID). No staff app. The invitation service is public under /invitationService with its own key (dev-invitation-api-key in kv-mckesson-dev01): set E2E_INVITATION_API_KEY to the dev key when E2E_ENV=dev. The tenant code assumes the same customer seed as QA.",
+    "web": "https://mck.dev-bounteous.com",
+    "api": "https://mck.dev-bounteous.com/api",
+    "invitation": "https://mck.dev-bounteous.com/invitationService",
+    "inviteTenantCode": "PATEL_OPHTHALMOLOGY",
+    "inviteEmailDomain": "example.com",
+    "startServers": false,
+    "ignoreHttpsErrors": false,
+    "features": {
+      "customerSignin": true,
+      "mockSignin": false,
+      "mockAuth": false,
+      "staffHandOff": false,
+      "staffSignin": false
     }
   }
 }

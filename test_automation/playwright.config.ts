@@ -1,5 +1,5 @@
 import { defineConfig, devices } from "@playwright/test";
-import { authData, databaseUrl, dbEnabled, environment, urls } from "./support/test-data";
+import { authData, databaseUrl, dbEnabled, environment, features, urls } from "./support/test-data";
 
 // Staff sign-in hand-off: bff-customer sends staff emails to the staff app's
 // /auth/login (with login_hint), which bff-internal answers.
@@ -41,6 +41,11 @@ export default defineConfig({
     ignoreHTTPSErrors: environment.ignoreHttpsErrors,
   },
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
+  // reuseExistingServer: a dev server already running on 5173/8000/5174/8001
+  // (your own `pnpm dev`) is reused as it is, with its code and settings, and
+  // the mock sign-in specs then fail. Stop your dev servers before a local run.
+  // After pulling dev, rebuild the shared JS packages (pnpm build, or
+  // pnpm --filter "./packages/js/**" build): the web app imports their dist.
   webServer: [
     // Customer web app (UI specs). Skipped when E2E_BASE_URL points at a running
     // app, or the target is deployed (E2E_ENV).
@@ -54,16 +59,18 @@ export default defineConfig({
             reuseExistingServer: !process.env.CI,
             env: {
               VITE_API_BASE_URL: "http://localhost:8000",
+              // The mock sign-in is the gateway transport (a developer's .env may say okta_js).
+              VITE_SIGNIN_TRANSPORT: "gateway",
               VITE_STAFF_APP_URL: urls.staffWeb,
             },
           },
         ]),
-    // bff-customer API. The app has no mock sign-in or mock token any more
-    // (MPL-351): customer sign-in needs Okta, so locally the customer
-    // password/code steps answer 503 and the specs that need them skip. The
-    // staff hand-off still works (it needs no identity provider). No database
-    // by default (in-memory fixtures); the database with E2E_DB=true.
-    // Skipped when E2E_API_URL is set.
+    // bff-customer API with the local mock sign-in (SIGNIN_GATEWAY=mock, only
+    // with ENVIRONMENT=local; back on dev for the UI/UX team, #38): the mock
+    // users in apps/bff-customer/src/app/mock/users.py sign in with the shared
+    // password and code from test-data/auth.json, with no Okta call. No mock
+    // token (MPL-351). No database by default (in-memory fixtures); the
+    // database with E2E_DB=true. Skipped when E2E_API_URL is set.
     ...(remote || process.env.E2E_API_URL
       ? []
       : [
@@ -77,13 +84,17 @@ export default defineConfig({
               // In-process sessions: allowed only with ENVIRONMENT=local; the
               // default (db) refuses to boot without its keys and a database.
               SESSION_BACKEND: "memory",
+              // Local mock sign-in: every mock user signs in with these values.
+              SIGNIN_GATEWAY: "mock",
+              MOCK_SIGNIN_PASSWORD: authData.signin.password,
+              MOCK_SIGNIN_CODE: authData.signin.code,
               // Emails on this domain are staff: handed off to the staff app.
               STAFF_EMAIL_DOMAINS: authData.staff.emailDomain,
               STAFF_SIGNIN_URL,
               COOKIE_SECURE: "false",
               WEB_ORIGIN: urls.web,
               CORS_ORIGINS: urls.web,
-              // Placeholders: nothing here signs in through Okta, but the
+              // Placeholders: the mock gateway never calls Okta, but the
               // cookie-login settings must be present to boot.
               OKTA_ISSUER: "https://okta.invalid/oauth2/default",
               OKTA_CLIENT_ID: "e2e-client-id",
@@ -93,8 +104,43 @@ export default defineConfig({
             },
           },
         ]),
-    // The staff app (web-internal + bff-internal) is no longer started: its
-    // mock McKesson sign-in was removed (MPL-351), so its landing pages need a
-    // staff Okta app. The hand-off specs stub it instead.
+    // Staff app (web-internal + bff-internal) with the local staff mock
+    // sign-in (#38): GET /auth/login?login_hint=<email> signs in a mock staff
+    // member from apps/bff-internal/src/app/mock/users.py, no Okta call.
+    // Skipped when E2E_STAFF_BASE_URL is set or the target has no staff sign-in.
+    ...(remote || process.env.E2E_STAFF_BASE_URL || !features.staffSignin
+      ? []
+      : [
+          {
+            command: "pnpm --filter @onboard/web-internal dev",
+            cwd: "..",
+            url: urls.staffWeb,
+            reuseExistingServer: !process.env.CI,
+          },
+          {
+            // web-internal's dev proxy always targets port 8001 (apps/web-internal/vite.config.ts).
+            command: `${POETRY} run uvicorn app.main:app --app-dir src --port 8001`,
+            cwd: "../apps/bff-internal",
+            url: `${urls.staffApi}/health`,
+            reuseExistingServer: !process.env.CI,
+            env: {
+              ENVIRONMENT: "local",
+              SESSION_BACKEND: "memory",
+              SIGNIN_GATEWAY: "mock",
+              WEB_ORIGIN: urls.staffWeb,
+              // The shared email screen (0.1) and the failure screen (1.10)
+              // live in the customer app.
+              CUSTOMER_SIGNIN_URL: `${urls.web}/login`,
+              LOGIN_FAILURE_URL: `${urls.web}/login/error?who=staff`,
+              STAFF_PENDING_URL: `${urls.staffWeb}/role-pending`,
+              COOKIE_SECURE: "false",
+              OKTA_ISSUER: "https://okta.invalid/oauth2/default",
+              OKTA_CLIENT_ID: "e2e-client-id",
+              OKTA_CLIENT_SECRET: "e2e-client-secret",
+              OKTA_REDIRECT_URI: `${urls.staffWeb}/auth/callback`,
+              DATABASE_URL,
+            },
+          },
+        ]),
   ],
 });

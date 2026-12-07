@@ -9,12 +9,11 @@ import {
 
 // Customer login in the web app. Each test gets a fresh browser context.
 //
-// Sign-in goes through Okta; the apps' mock sign-in was removed (MPL-351).
-// Locally there is no identity provider, so only the screens that need none
-// run (the email form, validation, redirects). On QA (E2E_ENV=testing) the
-// unknown-email screen runs too. The password, code and landing tests still
-// use the old mock accounts and skip until they are rewritten for real Okta
-// users.
+// Locally the customer API runs the mock sign-in (#38): the mock users sign in
+// with the shared password and code from test-data/auth.json. On a deployed
+// target (real Okta) the email-step tests run; the password, code and landing
+// tests use the mock accounts and skip there (the real-invitation flow in
+// activation.spec.ts covers sign-in with a real Okta user).
 
 const { customer, signin } = authData;
 
