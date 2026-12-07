@@ -14,6 +14,7 @@ from typing import Any
 import httpx
 import pytest
 import structlog
+from okta_client.oauth import OktaTokenError
 from okta_client.response_log import OktaResponseLog
 from okta_client.retry import RetryPolicy
 from okta_client.users_api import (
@@ -320,3 +321,76 @@ async def test_a_custom_policy_is_respected() -> None:
         await make(fake, policy=policy, sleeps=sleeps).get_user(EMAIL)
     assert fake.calls == 2
     assert sleeps == [2.0]
+
+
+# --- access token fetch -------------------------------------------------------------------------
+
+
+class StubTokens:
+    """A token provider that fails with the scripted errors, then hands out a token."""
+
+    def __init__(self, *errors: OktaTokenError) -> None:
+        self.errors = list(errors)
+        self.fetches = 0
+
+    async def get_token(self) -> str:
+        self.fetches += 1
+        if self.errors:
+            raise self.errors.pop(0)
+        return "access-token"
+
+    def invalidate(self, rejected: str | None = None) -> None:
+        pass
+
+
+def make_oauth(fake: Fake, tokens: StubTokens, sleeps: list[float]) -> OktaUsersApiClient:
+    client = make(fake, sleeps=sleeps)
+    client._token_provider = tokens  # type: ignore[assignment]
+    return client
+
+
+async def test_a_token_outage_is_retried_with_a_back_off() -> None:
+    sleeps: list[float] = []
+    tokens = StubTokens(OktaTokenError("down", retryable=True, status_code=503))
+    client = make_oauth(Fake(ok()), tokens, sleeps)
+    assert (await client.get_user(EMAIL))["id"] == "00u1"
+    assert tokens.fetches == 2
+    assert len(sleeps) == 1
+
+
+async def test_a_token_rate_limit_honours_retry_after() -> None:
+    sleeps: list[float] = []
+    limited_reply = httpx.Response(429, headers={"retry-after": "3"})
+    tokens = StubTokens(
+        OktaTokenError("slow down", retryable=True, status_code=429, response=limited_reply)
+    )
+    client = make_oauth(Fake(ok()), tokens, sleeps)
+    await client.get_user(EMAIL)
+    assert sleeps == [3.0]
+
+
+async def test_a_token_outage_that_never_ends_gives_up_as_unavailable() -> None:
+    tokens = StubTokens(*[OktaTokenError("down", retryable=True, status_code=503)] * 10)
+    client = make_oauth(Fake(ok()), tokens, [])
+    with pytest.raises(OktaUnavailableError):
+        await client.get_user(EMAIL)
+
+
+async def test_refused_credentials_are_reported_as_refused() -> None:
+    tokens = StubTokens(
+        OktaTokenError("HTTP 401", retryable=False, status_code=401, code="invalid_client")
+    )
+    client = make_oauth(Fake(ok()), tokens, [])
+    with pytest.raises(OktaAuthError, match="refused") as caught:
+        await client.get_user(EMAIL)
+    assert caught.value.code == "invalid_client"
+
+
+@pytest.mark.parametrize("why", ["cannot sign the client assertion", "response is malformed"])
+async def test_a_local_token_problem_is_not_reported_as_okta_refusing(why: str) -> None:
+    tokens = StubTokens(OktaTokenError(why, retryable=False))
+    client = make_oauth(Fake(ok()), tokens, [])
+    with pytest.raises(OktaAuthError) as caught:
+        await client.get_user(EMAIL)
+    assert "refused" not in str(caught.value)
+    assert why in str(caught.value)

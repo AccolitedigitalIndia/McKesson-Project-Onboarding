@@ -8,7 +8,7 @@ from okta_client import OktaUsersApiClient
 
 okta = OktaUsersApiClient.from_config(
     org_url="https://<org>.okta.com",
-    api_token=token,  # SSWS API token; never logged
+    api_token=token,  # static SSWS token, local development only; never logged
     response_log_file="logs/okta-responses.log",  # optional
 )
 user_id = await okta.create_staged_user(email=..., first_name=..., last_name=...)  # STAGED
@@ -18,6 +18,31 @@ await okta.get_user(login)  # {"id", "status"}
 ```
 
 The activation token/link in Okta's response is discarded.
+
+## Authentication
+
+Give exactly one of `api_token` (a static SSWS admin token, local development only) or
+`token_provider` (an OAuth service app, what deployed services use):
+
+```python
+import httpx
+from okta_client import OktaOAuthTokenProvider, OktaUsersApiClient
+
+provider = OktaOAuthTokenProvider(
+    httpx.AsyncClient(),
+    org_url="https://<org>.okta.com",
+    client_id="<service app client id>",
+    private_key=pem_or_jwk,  # the secret; read it from Key Vault, never log it
+    scopes=["okta.users.manage"],
+)
+okta = OktaUsersApiClient.from_config(org_url="https://<org>.okta.com", token_provider=provider)
+```
+
+The provider signs a short-lived client assertion (`private_key_jwt`), trades it at
+`<org>/oauth2/v1/token` for an access token limited to the granted scopes, caches it and renews it
+shortly before it expires. A 401 drops the cached token and retries the call once. The Okta app must
+be an API Services app with Public key / Private key authentication and DPoP off. A token that
+cannot be obtained raises `OktaTokenError` (`retryable` tells an outage from refused credentials).
 
 ## Retries and errors
 
@@ -51,7 +76,7 @@ okta = OktaUsersApiClient.from_config(
 |---|---|
 | `OktaRateLimitError` | still 429 after the retries, or the wait would exceed the budget |
 | `OktaUnavailableError` | still 5xx, or Okta unreachable, after the retries |
-| `OktaAuthError` | 401: the API token is missing, wrong or expired |
+| `OktaAuthError` | 401: the API token (or OAuth access token) is missing, wrong or expired |
 | `OktaUserExistsError` | 400, the login already exists |
 | `OktaError` | anything else (other 400, 403, 404, ...) |
 

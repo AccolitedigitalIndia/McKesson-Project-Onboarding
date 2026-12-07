@@ -1,10 +1,11 @@
 [project]
 name = "okta-client"
 version = "0.1.0"
-description = "Okta Users API client (create, look up, activate users) with an Okta response log, shared by services"
+description = "Okta Users API client (create, look up, activate users; SSWS token or OAuth service app) with an Okta response log, shared by services"
 requires-python = ">=3.11,<4.0"
 dependencies = [
   "httpx>=0.28",
+  "pyjwt[crypto]>=2.8",
   "structlog>=24.0",
 ]
 
