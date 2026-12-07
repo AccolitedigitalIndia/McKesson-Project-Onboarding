@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import uuid
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
@@ -20,7 +21,8 @@ from fastapi.testclient import TestClient
 from onboard_rules import models  # noqa: F401  (register tables)
 from onboard_rules.db import Base, get_session
 from onboard_rules.main import app
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
+from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -72,6 +74,40 @@ def unreachable_settings(make_settings: SettingsFactory) -> Settings:
 # --- onboard_rules (rule API) ------------------------------------------------
 
 
+SYSTEM_USER_UID = "ffffffff-ffff-ffff-ffff-ffffffffffff"
+# Test users: the author and the reviewer must be different accounts, as in production.
+TEST_USERS = ("alex", "blake", "riley")
+
+
+def _attach_schemas(engine: Engine) -> None:
+    """SQLite has no schemas: attach `config` and `onboard` as separate in-memory databases."""
+
+    @event.listens_for(engine, "connect")
+    def _on_connect(dbapi_conn, _record) -> None:  # type: ignore[no-untyped-def]
+        cur = dbapi_conn.cursor()
+        cur.execute("ATTACH DATABASE ':memory:' AS config")
+        cur.execute("ATTACH DATABASE ':memory:' AS onboard")
+        cur.close()
+
+
+def _create_onboard_users(engine: Engine) -> None:
+    """The onboard."user rows the rule API resolves actors to (a reduced copy of the real table)."""
+    with engine.begin() as conn:
+        conn.exec_driver_sql(
+            'CREATE TABLE onboard."user" (uid CHAR(32) PRIMARY KEY, user_type TEXT, '
+            "email TEXT, display_name TEXT, status TEXT)"
+        )
+        rows = [(SYSTEM_USER_UID, "internal", "system@example.invalid", "System")]
+        rows += [
+            (str(uuid.uuid4()), "internal", f"{name}@example.invalid", name) for name in TEST_USERS
+        ]
+        for uid, kind, email, name in rows:
+            conn.exec_driver_sql(
+                'INSERT INTO onboard."user" VALUES (?, ?, ?, ?, ?)',
+                (uuid.UUID(uid).hex, kind, email, name, "active"),
+            )
+
+
 @pytest.fixture
 def client() -> Iterator[TestClient]:
     """The app on an empty in-memory SQLite database. The lifespan (seeding) is not run.
@@ -84,7 +120,9 @@ def client() -> Iterator[TestClient]:
         connect_args={"check_same_thread": False},
         poolclass=StaticPool,  # one shared connection for in-memory SQLite
     )
-    Base.metadata.create_all(engine)
+    _attach_schemas(engine)
+    Base.metadata.create_all(engine)  # config.rule, config.rule_version, config.config_change_log
+    _create_onboard_users(engine)
     maker = sessionmaker(bind=engine, expire_on_commit=False)
 
     def override() -> Iterator[Session]:

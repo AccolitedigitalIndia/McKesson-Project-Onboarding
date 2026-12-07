@@ -9,9 +9,27 @@ Rules routes, the repository layer and the approval workflow come later (WI-3, W
 
 ## Database
 
-All tables live in the **`rules_editor`** schema. This service owns that schema and
-nothing else; its Alembic version table is `rules_editor.alembic_version`, so it never
-collides with `bff-customer`'s `public.alembic_version` on the shared instance. See
+The rule API (`src/onboard_rules/`) keeps its rules in the **`config`** schema, the workflow
+engine's schema, created by `packages/python/db-migrations` (migration 0010). This service
+does not create or migrate those tables; `init_db()` fails at startup if they are missing.
+
+| Table (config schema)     | What the rule editor keeps in it                                       |
+| ------------------------- | ---------------------------------------------------------------------- |
+| `rule`                    | One row per rule. `rule_key` is the rule id with `-` written as `_`    |
+| `rule_version`            | One row per version. The open change is the highest `version_no` while it is not approved; `expression` holds the markdown, the parsed header, the effective date, the author and approver names, and the review comments |
+| `config_change_log`       | The audit trail, keyed by a uuid derived from `rule_key`               |
+
+Actors (`X-Actor`) are matched to `onboard."user"` by email or display name. A name with no
+match is recorded as the system user. A change whose author and approver resolve to the same
+account is refused, so a reviewer needs an account of their own.
+
+The sample rules are loaded on start when `rule` is empty. They are approved by an internal
+user who is not the system user, so the seed fails with a message if there is none.
+
+The `rules_editor` schema below belongs to the separate `src/app/` store (blueprint code) and
+is not used by the rule API. This service owns that schema and nothing else; its Alembic
+version table is `rules_editor.alembic_version`, so it never collides with `bff-customer`'s
+`public.alembic_version` on the shared instance. See
 [docs/migration-ownership.md](docs/migration-ownership.md).
 
 | Table                | Purpose                                                              |
@@ -139,7 +157,7 @@ Errors come back as `{"error": {"code", "message", "issues": [...]}}` with 401, 
 - A submitted rule cannot be edited. Only the draft's author can edit, delete or submit it.
 - Nobody reviews their own change. The checks run again at approval.
 - Approval writes version N+1 into `rule_versions` (insert-only) with the version and effective date set in the file header by the server, then removes the draft.
-- Every action writes `rule_audit_log`. The log has no foreign key, so it survives a deleted draft.
+- Every action writes `config.config_change_log`. Its row uid is derived from the rule key, so the trail survives a deleted draft.
 
 ### Layout
 
