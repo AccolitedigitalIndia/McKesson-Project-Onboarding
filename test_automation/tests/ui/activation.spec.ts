@@ -1,30 +1,47 @@
+import { randomBytes } from "node:crypto";
 import { type Page } from "@playwright/test";
 import { expect, test } from "../../support/fixtures";
-import { authData, features, SKIP_NO_MOCK_SIGNIN } from "../../support/test-data";
+import { inviteCustomer, resendInvitation } from "../../support/invitation";
+import { enterEmail, enterPassword } from "../../support/signin";
+import {
+  authData,
+  features,
+  invitationData,
+  invitationSendEnabled,
+  SKIP_NO_CUSTOMER_SIGNIN,
+  SKIP_NO_INVITATION_SEND,
+} from "../../support/test-data";
+import {
+  activationLink,
+  activationToken,
+  newTestmailInbox,
+  SKIP_NO_TESTMAIL,
+  testmailEnabled,
+  waitForEmail,
+  type TestmailInbox,
+} from "../../support/testmail";
 import { addVirtualAuthenticator } from "../../support/webauthn";
 
-// Invitation / activation flow (/activate?token=...). The API runs with
-// SIGNIN_GATEWAY=mock, so the invite tokens come from
-// apps/bff-customer/src/app/signin/mock_identities.json and the emailed code
-// is MOCK_SIGNIN_CODE (see playwright.config.ts).
+// Invitation / activation flow (/activate?token=...).
 //
-// NOTE: completing activation changes the mock user from PENDING to ACTIVE in
-// the API's memory, so the pending token only works until then. Restart the
-// API (or don't reuse a running one) to run the pending-account tests again;
-// they skip themselves when the account was already activated.
-//
-// On a deployed target (E2E_ENV=testing) the dev-invite-* tokens do not exist,
-// so only the tests that need no invitation run there.
-
-const PENDING_TOKEN = authData.invites.pending;
-const EXPIRED_TOKEN = authData.invites.expired;
-const EXISTING_TOKEN = authData.invites.existingAccount;
-const PENDING_EMAIL = authData.customer.pendingInvite.email;
-const NEW_PASSWORD = authData.customer.pendingInvite.newPassword;
-const CODE = authData.signin.code;
-const WRONG_CODE = authData.signin.wrongCode;
+// 1. Screens that need no account run everywhere.
+// 2. "a real invitation" runs on a deployed target with real Okta
+//    (E2E_ENV=testing): it invites a new testmail.app address through the
+//    invitation service, reads Okta's activation email, and activates the
+//    account through OnBoard's pages. Every run creates one user in Okta and
+//    the database and uses two activation emails. Needs E2E_INVITATION_SEND=true,
+//    E2E_INVITATION_API_KEY and TESTMAIL_API_KEY / TESTMAIL_NAMESPACE.
+//    The password is random per run and is never written anywhere.
+// 3. The emailed-code and passkey screens still wait for an automated path:
+//    the mock accounts they used were removed (MPL-351), and QA's activation
+//    asks for no emailed code.
 
 const CONTINUE_AFTER_METHOD = /^Continue( with password)?$/;
+const WRONG_CODE = authData.signin.wrongCode;
+const SKIP_CODE_STEP =
+  "needs an activation that asks for an emailed code: the mock invitations were removed (MPL-351) and QA's activation asks for none";
+const SKIP_PASSKEY =
+  "passkey activation is not automated against real Okta yet (virtual authenticator on QA's domain; self-signed certificate)";
 
 async function enterCode(page: Page, code: string) {
   for (let i = 0; i < code.length; i++) {
@@ -32,27 +49,7 @@ async function enterCode(page: Page, code: string) {
   }
 }
 
-// Opens the invitation link and reports whether the invited Log In screen
-// appeared (false once the account has been activated by an earlier run).
-async function openPendingInvite(page: Page): Promise<boolean> {
-  await page.goto(`/activate?token=${PENDING_TOKEN}`);
-  return page
-    .waitForURL(/\/activate\/login$/, { timeout: 5000 })
-    .then(() => true)
-    .catch(() => false);
-}
-
-// Log In -> method choice -> passkey. Passkey is preselected ("Recommended")
-// when the browser supports passkeys.
-async function choosePasskey(page: Page) {
-  await page.getByRole("button", { name: "Continue" }).click();
-  await expect(page).toHaveURL(/\/activate\/method$/);
-  const passkey = page.getByRole("radio", { name: /Passkey/ });
-  await expect(passkey).toBeChecked();
-  await page.getByRole("button", { name: "Continue", exact: true }).click();
-  await expect(page).toHaveURL(/\/activate\/passkey$/);
-}
-
+// Log In step -> method choice -> password.
 async function choosePassword(page: Page) {
   await page.getByRole("button", { name: "Continue" }).click();
   await expect(page).toHaveURL(/\/activate\/method$/);
@@ -61,17 +58,12 @@ async function choosePassword(page: Page) {
   await expect(page).toHaveURL(/\/activate\/password$/);
 }
 
-test.describe("activation: invitation links", () => {
-  test("expired invitation shows the expired screen", async ({ page }) => {
-    test.skip(!features.mockSignin, SKIP_NO_MOCK_SIGNIN);
-    await page.goto(`/activate?token=${EXPIRED_TOKEN}`);
-    await expect(page).toHaveURL(/\/activate\/expired$/);
-    await expect(
-      page.getByRole("heading", { name: "This invitation link has expired" }),
-    ).toBeVisible();
-    await expect(page.getByLabel("Work email address")).toBeVisible();
-  });
+async function openInvitation(page: Page, token: string) {
+  await page.goto(`/activate?token=${encodeURIComponent(token)}`);
+  await expect(page).toHaveURL(/\/activate\/login$/, { timeout: 30_000 });
+}
 
+test.describe("activation: invitation links", () => {
   test("link without a token is treated as expired", async ({ page }) => {
     await page.goto("/activate");
     await expect(page).toHaveURL(/\/activate\/expired$/);
@@ -80,44 +72,73 @@ test.describe("activation: invitation links", () => {
     ).toBeVisible();
   });
 
+  test("an unknown token shows the expired screen", async ({ page }) => {
+    test.skip(!features.customerSignin, SKIP_NO_CUSTOMER_SIGNIN);
+    await page.goto("/activate?token=qaUnknownToken000000000");
+    await expect(page).toHaveURL(/\/activate\/expired$/, { timeout: 30_000 });
+    await expect(
+      page.getByRole("heading", { name: "This invitation link has expired" }),
+    ).toBeVisible();
+    await expect(page.getByLabel("Work email address")).toBeVisible();
+  });
+
   test("requesting a new invitation validates the email address", async ({ page }) => {
     await page.goto("/activate/expired");
     await page.getByLabel("Work email address").fill("not-an-email");
     await page.getByRole("button", { name: "Send me a new invitation" }).click();
     await expect(page.getByText("Enter a valid email address.")).toBeVisible();
   });
-
-  test("invitation for an already active account offers sign in", async ({ page }) => {
-    test.skip(!features.mockSignin, SKIP_NO_MOCK_SIGNIN);
-    await page.goto(`/activate?token=${EXISTING_TOKEN}`);
-    await expect(page).toHaveURL(/\/activate\/existing$/);
-    await expect(
-      page.getByRole("heading", { name: "We found your McKesson account" }),
-    ).toBeVisible();
-
-    await page.getByRole("button", { name: "Sign in with my McKesson account" }).click();
-    await expect(page).toHaveURL(/\/login$/);
-  });
-
-  test("the token is removed from the address bar", async ({ page }) => {
-    test.skip(!features.mockSignin, SKIP_NO_MOCK_SIGNIN);
-    await page.goto(`/activate?token=${EXISTING_TOKEN}`);
-    await expect(page).toHaveURL(/\/activate\/existing$/);
-    expect(page.url()).not.toContain(EXISTING_TOKEN);
-  });
 });
 
-test.describe("activation: pending account (password and passkey paths)", () => {
-  // These share one mock user (and its server-side attempt), so they must not
-  // run in parallel. The passkey tests stop before the code is accepted, so the
-  // account stays pending for the final password activation.
-  test.describe.configure({ mode: "serial" });
-  test.skip(!features.mockSignin, SKIP_NO_MOCK_SIGNIN);
+test.describe("activation: a real invitation", () => {
+  test.skip(!features.customerSignin, SKIP_NO_CUSTOMER_SIGNIN);
+  test.skip(!invitationSendEnabled, SKIP_NO_INVITATION_SEND);
+  test.skip(!testmailEnabled, SKIP_NO_TESTMAIL);
+  // One person through the whole flow, in order. A retry would invite again.
+  test.describe.configure({ mode: "serial", retries: 0 });
+
+  let inbox: TestmailInbox;
+  let firstToken = "";
+  let token = "";
+  // Meets Okta's default policy (upper, lower, digit, symbol, 8+). Per run, never stored.
+  const password = `Qa-${randomBytes(6).toString("hex")}-Zz9!`;
+
+  test.beforeAll(async () => {
+    test.setTimeout(240_000);
+    inbox = newTestmailInbox(invitationData.activationEmailPrefix);
+    const invitedAt = new Date(Date.now() - 5_000);
+    await inviteCustomer(inbox.email, invitationData.activationTenantCode);
+    firstToken = activationToken(
+      activationLink(await waitForEmail(inbox, { receivedAfter: invitedAt })),
+    );
+    // A re-send makes Okta issue a new link and retire the first one.
+    const resentAt = new Date();
+    await resendInvitation(inbox.email);
+    token = activationToken(activationLink(await waitForEmail(inbox, { receivedAfter: resentAt })));
+    expect(token).not.toBe(firstToken);
+  });
+
+  test("an earlier invitation link stops working once a new one is sent", async ({ page }) => {
+    await page.goto(`/activate?token=${encodeURIComponent(firstToken)}`);
+    await expect(page).toHaveURL(/\/activate\/expired$/, { timeout: 30_000 });
+    await expect(
+      page.getByRole("heading", { name: "This invitation link has expired" }),
+    ).toBeVisible();
+  });
+
+  test("the invitation opens Log In with the invited email locked, and hides the token", async ({
+    page,
+  }) => {
+    await openInvitation(page, token);
+    const email = page.getByLabel("Email address");
+    await expect(email).toHaveValue(inbox.email);
+    await expect(email).toHaveJSProperty("readOnly", true);
+    expect(page.url()).not.toContain(token);
+  });
 
   test("a password that breaks the rules is rejected", async ({ page }) => {
-    test.skip(!(await openPendingInvite(page)), "pending account already activated");
+    await openInvitation(page, token);
     await choosePassword(page);
-
     await page.getByLabel("Create Password", { exact: true }).fill("short");
     await page.getByLabel("Confirm Password", { exact: true }).fill("short");
     await page.getByRole("button", { name: "Continue" }).click();
@@ -128,103 +149,105 @@ test.describe("activation: pending account (password and passkey paths)", () => 
   });
 
   test("mismatched passwords are rejected", async ({ page }) => {
-    test.skip(!(await openPendingInvite(page)), "pending account already activated");
+    await openInvitation(page, token);
     await choosePassword(page);
-
-    await page.getByLabel("Create Password", { exact: true }).fill(NEW_PASSWORD);
-    await page.getByLabel("Confirm Password", { exact: true }).fill(`${NEW_PASSWORD}x`);
+    await page.getByLabel("Create Password", { exact: true }).fill(password);
+    await page.getByLabel("Confirm Password", { exact: true }).fill(`${password}x`);
     await page.getByRole("button", { name: "Continue" }).click();
     await expect(page.getByText("The passwords don't match.")).toBeVisible();
     await expect(page).toHaveURL(/\/activate\/password$/);
   });
 
-  test("wrong emailed code shows an error and stays on the code step", async ({ page }) => {
-    test.skip(!(await openPendingInvite(page)), "pending account already activated");
+  test("activating with a password signs the customer in", async ({ page }) => {
+    test.setTimeout(180_000);
+    await openInvitation(page, token);
     await choosePassword(page);
-    await page.getByLabel("Create Password", { exact: true }).fill(NEW_PASSWORD);
-    await page.getByLabel("Confirm Password", { exact: true }).fill(NEW_PASSWORD);
+    const passwordSetAt = new Date();
+    await page.getByLabel("Create Password", { exact: true }).fill(password);
+    await page.getByLabel("Confirm Password", { exact: true }).fill(password);
     await page.getByRole("button", { name: "Continue" }).click();
-    await expect(page).toHaveURL(/\/activate\/second-step$/);
+    // QA goes straight in; an org that asks for the emailed code shows it first.
+    await expect(page).toHaveURL(/\/home$|\/activate\/(second-step|ready)$/, { timeout: 60_000 });
+    if (page.url().endsWith("/activate/second-step")) {
+      const mail = await waitForEmail(inbox, { receivedAfter: passwordSetAt });
+      await enterCode(page, `${mail.subject} ${mail.text ?? ""}`.match(/\b(\d{6})\b/)![1]!);
+      await page.getByRole("button", { name: "Verify and finish" }).click();
+    }
+    if (/\/activate\/ready$/.test(page.url())) {
+      await page.getByRole("button", { name: "Continue to onboarding" }).click();
+    }
+    await expect(page).toHaveURL(/\/home$/, { timeout: 30_000 });
+  });
 
+  test("the invitation link stops working once the account is active", async ({ page }) => {
+    await page.goto(`/activate?token=${encodeURIComponent(token)}`);
+    await expect(page).toHaveURL(/\/activate\/expired$/, { timeout: 30_000 });
+  });
+
+  test("a wrong password at sign-in shows an error and stays on the password step", async ({
+    page,
+  }) => {
+    await page.goto("/login");
+    await enterEmail(page, inbox.email);
+    await expect(page).toHaveURL(/\/login\/password$/, { timeout: 60_000 });
+    await enterPassword(page, `${password}-wrong`);
+    await expect(
+      page.getByText("That password isn't right. Try again or reset your password."),
+    ).toBeVisible({ timeout: 30_000 });
+    await expect(page).toHaveURL(/\/login\/password$/);
+  });
+
+  test("the new customer can sign in with the password they set", async ({ page }) => {
+    test.setTimeout(180_000);
+    await page.goto("/login");
+    await enterEmail(page, inbox.email);
+    await expect(page).toHaveURL(/\/login\/password$/, { timeout: 60_000 });
+    const signedInAt = new Date();
+    await enterPassword(page, password); // one attempt only: repeated failures lock the account
+    await page.waitForURL(/\/home$|\/login\/verify$/, { timeout: 30_000 }).catch(() => {});
+    // MPL339-D7 (6 Dec): users activated through OnBoard had this password refused.
+    expect(page.url(), "the password set during activation was refused (MPL339-D7)").toMatch(
+      /\/home$|\/login\/verify$/,
+    );
+    if (page.url().endsWith("/login/verify")) {
+      const mail = await waitForEmail(inbox, { receivedAfter: signedInAt });
+      for (const [i, digit] of [
+        ...`${mail.subject} ${mail.text ?? ""}`.match(/\b(\d{6})\b/)![1]!,
+      ].entries()) {
+        await page.getByLabel(`Digit ${i + 1} of 6`).fill(digit);
+      }
+      await page.getByRole("button", { name: "Verify" }).click();
+    }
+    await expect(page).toHaveURL(/\/home$/, { timeout: 30_000 });
+  });
+});
+
+test.describe("activation: emailed code and passkey (not automated yet)", () => {
+  test("wrong emailed code shows an error and stays on the code step", async ({ page }) => {
+    test.skip(true, SKIP_CODE_STEP);
     await enterCode(page, WRONG_CODE);
     await page.getByRole("button", { name: "Verify and finish" }).click();
     await expect(page.getByText("That code isn't right")).toBeVisible();
     await expect(page.getByText("Attempt 1 of 3.")).toBeVisible();
-    await expect(page).toHaveURL(/\/activate\/second-step$/);
   });
 
   test("creating a passkey moves on to the emailed code", async ({ page }) => {
+    test.skip(true, SKIP_PASSKEY);
     await addVirtualAuthenticator(page);
-    test.skip(!(await openPendingInvite(page)), "pending account already activated");
-    await choosePasskey(page);
-
-    // The virtual authenticator answers the browser prompt; the code comes next.
     await expect(page).toHaveURL(/\/activate\/second-step$/, { timeout: 15_000 });
-    await expect(page.getByRole("heading", { name: "Verify it's you" })).toBeVisible();
-    await expect(page.getByText("finish setting up your account")).toBeVisible();
-  });
-
-  test("a wrong code after creating a passkey shows an error", async ({ page }) => {
-    await addVirtualAuthenticator(page);
-    test.skip(!(await openPendingInvite(page)), "pending account already activated");
-    await choosePasskey(page);
-    await expect(page).toHaveURL(/\/activate\/second-step$/, { timeout: 15_000 });
-
-    await enterCode(page, WRONG_CODE);
-    await page.getByRole("button", { name: "Verify and finish" }).click();
-    await expect(page.getByText("That code isn't right")).toBeVisible();
-    await expect(page.getByText("Attempt 1 of 3.")).toBeVisible();
   });
 
   test("a cancelled passkey prompt offers to try again or choose another method", async ({
     page,
   }) => {
+    test.skip(true, SKIP_PASSKEY);
     await addVirtualAuthenticator(page, { userVerifies: false });
-    test.skip(!(await openPendingInvite(page)), "pending account already activated");
-    await choosePasskey(page);
-
     await expect(page.getByText("The passkey request was cancelled or timed out.")).toBeVisible({
       timeout: 15_000,
     });
     await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
-
     await page.getByRole("button", { name: "Choose a different method" }).click();
     await expect(page).toHaveURL(/\/activate\/method$/);
-    await expect(page.getByRole("heading", { name: "Choose how you'll sign in" })).toBeVisible();
-  });
-
-  // Keep last: it activates the pending account (see the note at the top).
-  test("activates a pending account with a password and an emailed code", async ({ page }) => {
-    test.skip(!(await openPendingInvite(page)), "pending account already activated");
-
-    // Log In screen with the invited email filled in and locked.
-    const email = page.getByLabel("Email address");
-    await expect(email).toHaveValue(PENDING_EMAIL);
-    await expect(email).toHaveJSProperty("readOnly", true);
-
-    await expect(page).toHaveURL(/\/activate\/login$/);
-    await page.getByRole("button", { name: "Continue" }).click();
-
-    await expect(page).toHaveURL(/\/activate\/method$/);
-    await expect(page.getByRole("heading", { name: "Choose how you'll sign in" })).toBeVisible();
-    await page.getByRole("radio", { name: /Password/ }).check();
-    await page.getByRole("button", { name: CONTINUE_AFTER_METHOD }).click();
-
-    await expect(page).toHaveURL(/\/activate\/password$/);
-    await expect(page.getByRole("heading", { name: "Create your password" })).toBeVisible();
-    await page.getByLabel("Create Password", { exact: true }).fill(NEW_PASSWORD);
-    await page.getByLabel("Confirm Password", { exact: true }).fill(NEW_PASSWORD);
-    await page.getByRole("button", { name: "Continue" }).click();
-
-    await expect(page).toHaveURL(/\/activate\/second-step$/);
-    await expect(page.getByRole("heading", { name: "Set up a second step" })).toBeVisible();
-    await enterCode(page, CODE);
-    await page.getByRole("button", { name: "Verify and finish" }).click();
-
-    // The account is active and the user is signed in.
-    await expect(page).toHaveURL(/\/activate\/ready$/);
-    await expect(page.getByRole("heading", { name: "You're all set" })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Continue to onboarding" })).toBeVisible();
   });
 });
 

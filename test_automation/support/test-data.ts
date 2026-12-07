@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import "./env";
 
 // Typed access to test-data/*.json. Add a new data file by adding a type and
 // a loader here; specs and playwright.config.ts import from this module and
@@ -61,20 +62,28 @@ export interface InvitationData {
   inviteEmailPrefix: string;
   inviteEmailDomain: string;
   invalidEmail: string;
+  activationTenantCode: string;
+  activationEmailPrefix: string;
 }
 
 function loadInvitations(): InvitationData {
   const data = loadJson<InvitationData>("invitations.json");
   data.customerTenantCode = process.env.E2E_INVITE_TENANT_CODE ?? data.customerTenantCode;
+  data.activationTenantCode = process.env.E2E_ACTIVATION_TENANT_CODE ?? data.activationTenantCode;
   return data;
 }
 
 export const invitationData: InvitationData = loadInvitations();
 
-// A new, never-invited address for one test run.
+// A new, never-invited address for one test run. Use it where nothing is sent
+// (the request is refused, or answers before Okta is called). Locally it is on
+// .invalid, which never resolves; a deployed service refuses .invalid as an
+// email address, so there it is on the profile's inviteEmailDomain. For a test
+// that really sends an invitation, use a testmail.app inbox (support/testmail.ts).
 export function newInviteEmail(): string {
-  const { inviteEmailPrefix, inviteEmailDomain } = invitationData;
-  return `${inviteEmailPrefix}+${Date.now()}${Math.floor(Math.random() * 1000)}@${inviteEmailDomain}`;
+  const { inviteEmailPrefix } = invitationData;
+  const domain = environment.inviteEmailDomain ?? invitationData.inviteEmailDomain;
+  return `${inviteEmailPrefix}+${Date.now()}${Math.floor(Math.random() * 1000)}@${domain}`;
 }
 
 // The target environment (test-data/environments.json), chosen with E2E_ENV.
@@ -87,6 +96,11 @@ interface EnvironmentProfile {
   staffWeb?: string;
   staffApi?: string;
   invitation?: string;
+  // Customer tenant the invitation specs invite to, and the domain of
+  // never-sent addresses (see newInviteEmail), when they differ from
+  // test-data/invitations.json.
+  inviteTenantCode?: string;
+  inviteEmailDomain?: string;
   startServers: boolean;
   ignoreHttpsErrors: boolean;
   features: {
@@ -136,10 +150,21 @@ export const SKIP_NO_STAFF_HANDOFF = `staff hand-off is not configured on E2E_EN
 // E2E_INVITATION=true (and E2E_INVITATION_API_KEY if it requires a key).
 // E2E_INVITATION_SEND=true additionally allows the specs that create real
 // invitations in Okta (to .invalid addresses).
-export const invitationEnabled = process.env.E2E_INVITATION === "true";
+export const invitationApiKey = process.env.E2E_INVITATION_API_KEY ?? "";
+// On a deployed target the service is always running, so a configured API key
+// is enough to switch the specs on.
+export const invitationEnabled =
+  process.env.E2E_INVITATION === "true" ||
+  (!environment.startServers && !!environment.invitation && !!invitationApiKey);
 export const invitationSendEnabled =
   invitationEnabled && process.env.E2E_INVITATION_SEND === "true";
-export const invitationApiKey = process.env.E2E_INVITATION_API_KEY ?? "";
+export const SKIP_NO_INVITATION_SEND =
+  "creates real users in Okta: set E2E_INVITATION_SEND=true (and E2E_INVITATION_API_KEY on a deployed target)";
+
+// The profile's tenant wins over invitations.json; E2E_INVITE_TENANT_CODE wins over both.
+if (!process.env.E2E_INVITE_TENANT_CODE && environment.inviteTenantCode) {
+  invitationData.customerTenantCode = environment.inviteTenantCode;
+}
 
 // Staff landing-page specs need a staff sign-in. The staff app's mock McKesson
 // sign-in was removed (MPL-351) and no environment has a staff Okta app yet,

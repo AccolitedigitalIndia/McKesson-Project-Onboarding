@@ -8,15 +8,27 @@
     "invitation": "http://127.0.0.1:8007",
     "startServers": true,
     "ignoreHttpsErrors": false,
-    "features": { "customerSignin": false, "mockSignin": false, "mockAuth": false, "staffHandOff": true }
+    "features": {
+      "customerSignin": false,
+      "mockSignin": false,
+      "mockAuth": false,
+      "staffHandOff": true
+    }
   },
   "testing": {
-    "_comment": "Shared QA environment (infra/devops/values/values-qa.yaml): one host, the API under /api, real Okta sign-in (okta_js, org integrator-9693938), self-signed certificate. No staff app; the invitation service is public under /invitationService (X-API-Key).",
+    "_comment": "Shared QA environment (infra/devops/values/values-qa.yaml): one host, the API under /api, real Okta sign-in (okta_js, org integrator-9693938), self-signed certificate. No staff app; the invitation service is public under /invitationService (X-API-Key; 2 requests/second per IP). inviteTenantCode: the customer tenant invitations go to; inviteEmailDomain: domain of addresses that are never sent to (the service refuses .invalid).",
     "web": "https://mck.staging-bounteous.com",
     "api": "https://mck.staging-bounteous.com/api",
     "invitation": "https://mck.staging-bounteous.com/invitationService",
+    "inviteTenantCode": "PATEL_OPHTHALMOLOGY",
+    "inviteEmailDomain": "example.com",
     "startServers": false,
     "ignoreHttpsErrors": true,
-    "features": { "customerSignin": true, "mockSignin": false, "mockAuth": false, "staffHandOff": false }
+    "features": {
+      "customerSignin": true,
+      "mockSignin": false,
+      "mockAuth": false,
+      "staffHandOff": false
+    }
   }
 }

@@ -3,3 +3,7 @@ allure-results/
 allure-report/
 playwright-report/
 test-results/
+
+# Local secrets (see .env.example) and activation tokens: never commit.
+.env
+test-output/
