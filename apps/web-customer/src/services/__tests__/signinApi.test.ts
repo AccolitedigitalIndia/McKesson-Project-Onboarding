@@ -41,12 +41,13 @@ describe("signinApi", () => {
   // password (otherwise the user's old sessions are not ended). Only that call is keepalive.
   it("sends the reset's finish call with keepalive, and no other step", async () => {
     respond({ step: "password_updated" });
-    await postOktaRecoveryFinish();
+    await postOktaRecoveryFinish("state-1");
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
     expect(url).toBe("/auth/recovery/okta/finish");
     expect(init.keepalive).toBe(true);
     expect(init.credentials).toBe("include");
     expect(init.method).toBe("POST");
+    expect(JSON.parse(String(init.body))).toEqual({ state: "state-1" });
 
     fetchMock.mockClear();
     respond({ step: "password" });
@@ -54,9 +55,9 @@ describe("signinApi", () => {
     expect((fetchMock.mock.calls[0] as [string, RequestInit])[1].keepalive).toBeUndefined();
   });
 
-  it("does not retry the finish call, since the server deletes the attempt on first use", async () => {
+  it("does not retry inside the api call (the transport decides)", async () => {
     fetchMock.mockRejectedValue(new TypeError("network"));
-    await expect(postOktaRecoveryFinish()).rejects.toThrow("network");
+    await expect(postOktaRecoveryFinish("state-1")).rejects.toThrow("network");
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 

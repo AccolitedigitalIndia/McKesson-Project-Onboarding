@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 
 import httpx
 from app.logging import get_logger
@@ -72,13 +72,35 @@ async def get_recovery_state(config: SigninConfig, email: str) -> RecoveryState 
         response.raise_for_status()  # httpx.HTTPStatusError is an httpx.HTTPError
         raise GatewayError("unexpected invitation service answer")
 
-    body = response.json()
-    changed = body.get("password_changed")
+    state = _parse(response, duration_ms)
     logger.info("recovery_state_fetched", outcome="found", duration_ms=duration_ms)
-    return RecoveryState(
-        status=str(body["status"]),
-        password_changed=datetime.fromisoformat(changed.replace("Z", "+00:00"))
-        if changed
-        else None,
-        sub=str(body["sub"]),
-    )
+    return state
+
+
+def _parse(response: httpx.Response, duration_ms: int) -> RecoveryState:
+    """The service's answer as a RecoveryState, or GatewayError when it is not what we expect.
+
+    A malformed body must not become a bare 500: the caller treats a GatewayError like an
+    unreachable service. A timestamp without an offset is taken as UTC (Okta's are UTC).
+    """
+    try:
+        body = response.json()
+        changed = body.get("password_changed")
+        password_changed = None
+        if changed:
+            password_changed = datetime.fromisoformat(str(changed).replace("Z", "+00:00"))
+            if password_changed.tzinfo is None:
+                password_changed = password_changed.replace(tzinfo=UTC)
+        return RecoveryState(
+            status=str(body["status"]),
+            password_changed=password_changed,
+            sub=str(body["sub"]),
+        )
+    except (ValueError, KeyError, TypeError, AttributeError) as e:
+        logger.error(
+            "recovery_state_failed",
+            reason="malformed_answer",
+            error_type=type(e).__name__,
+            duration_ms=duration_ms,
+        )
+        raise GatewayError("the invitation service answer could not be read") from e

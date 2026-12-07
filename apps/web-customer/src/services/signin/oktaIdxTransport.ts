@@ -931,6 +931,23 @@ function endRecovery(client: OktaAuth): void {
   client.idx.setFlow(DEFAULT_FLOW);
 }
 
+// Close the reset at the BFF. The password is already changed at Okta when this runs, so a
+// failed call (network, 503) must not turn into the failed screen: retry once, then show
+// "password updated" (the next sign-in ends any other session anyway, ADR-0006).
+async function finishRecovery(state: string | undefined): Promise<SigninStepResponse> {
+  if (!state) return { step: "password_updated" };
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await postOktaRecoveryFinish(state);
+    } catch (e) {
+      if (attempt >= 1) {
+        devWarn("okta_recovery_finish_failed", { error: e instanceof Error ? e.name : "unknown" });
+        return { step: "password_updated" };
+      }
+    }
+  }
+}
+
 async function settleRecovery(client: OktaAuth, tx: IdxTransaction): Promise<SigninStepResponse> {
   for (let autoSteps = 0; ; autoSteps++) {
     if (isSessionExpired(tx)) {
@@ -940,8 +957,9 @@ async function settleRecovery(client: OktaAuth, tx: IdxTransaction): Promise<Sig
     }
     if (String(tx.status) === IDX_STATUS.SUCCESS) {
       // Reset done. Never resume from, or redeem, this transaction.
+      const state = tx.meta?.state ?? client.idx.getSavedTransactionMeta()?.state;
       endRecovery(client);
-      return postOktaRecoveryFinish();
+      return finishRecovery(state);
     }
     if (String(tx.status) !== IDX_STATUS.PENDING) {
       endRecovery(client);
@@ -1051,8 +1069,9 @@ export const idxRecoveryPassword = (password: string): Promise<SigninStepRespons
     // Okta took the password (no error message): the reset is done, whatever it asks next. Close
     // it at the BFF now; /finish re-checks Okta, and the transaction is never resumed or redeemed.
     if (!hasIdxError(tx) && String(tx.status) !== IDX_STATUS.TERMINAL) {
+      const state = tx.meta?.state ?? client.idx.getSavedTransactionMeta()?.state;
       endRecovery(client);
-      return postOktaRecoveryFinish();
+      return finishRecovery(state);
     }
     return settleRecovery(client, tx);
   });

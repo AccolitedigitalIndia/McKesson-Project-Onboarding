@@ -103,6 +103,11 @@ export const OktaCompleteRequestSchema = z.object({
 });
 export type OktaCompleteRequest = z.infer<typeof OktaCompleteRequestSchema>;
 
+export const OktaRecoveryFinishRequestSchema = z.object({
+  state: z.string().min(1).max(256),
+});
+export type OktaRecoveryFinishRequest = z.infer<typeof OktaRecoveryFinishRequestSchema>;
+
 export const SigninPasskeyRequestSchema = z.object({
   credential: z.record(z.unknown()),
 });

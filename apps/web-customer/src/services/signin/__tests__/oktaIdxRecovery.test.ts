@@ -76,6 +76,7 @@ const calls = (path: string) =>
 beforeEach(() => {
   vi.stubGlobal("fetch", fetchMock);
   client.idx.canProceed.mockReturnValue(true);
+  client.idx.getSavedTransactionMeta.mockReturnValue({ state: STATE });
 });
 
 afterEach(() => {
@@ -372,6 +373,40 @@ describe("okta_js password recovery transport", () => {
     expect(calls("/auth/recovery/okta/finish")).toHaveLength(1);
     expect(calls("/auth/signin/okta/complete")).toHaveLength(0); // no sign-in: MFA at next sign-in
     expect(client.idx.clearTransactionMeta).toHaveBeenCalled();
+  });
+
+  it("the_finish_call_carries_the_attempts_state", async () => {
+    client.idx.proceed.mockResolvedValueOnce(successTx());
+    fetchMock.mockResolvedValueOnce(json({ step: "password_updated" }));
+
+    await idxRecoveryPassword("Str0ng!Passw0rd");
+
+    expect(JSON.parse(String(calls("/auth/recovery/okta/finish")[0][1].body))).toEqual({
+      state: STATE,
+    });
+  });
+
+  it("a_finish_call_that_fails_once_is_retried", async () => {
+    client.idx.proceed.mockResolvedValueOnce(successTx());
+    fetchMock
+      .mockResolvedValueOnce(json({ detail: "try again" }, 503))
+      .mockResolvedValueOnce(json({ step: "password_updated" }));
+
+    const result = await idxRecoveryPassword("Str0ng!Passw0rd");
+
+    expect(result).toEqual({ step: "password_updated" });
+    expect(calls("/auth/recovery/okta/finish")).toHaveLength(2);
+  });
+
+  it("a_reset_whose_finish_call_keeps_failing_still_shows_password_updated", async () => {
+    // The password changed at Okta; a BFF outage must not tell the user the reset failed.
+    client.idx.proceed.mockResolvedValueOnce(successTx());
+    fetchMock.mockRejectedValue(new TypeError("network"));
+
+    const result = await idxRecoveryPassword("Str0ng!Passw0rd");
+
+    expect(result).toEqual({ step: "password_updated" });
+    expect(calls("/auth/recovery/okta/finish")).toHaveLength(2);
   });
 
   it("an_accepted_password_closes_at_the_bff_even_when_okta_asks_for_another_step", async () => {

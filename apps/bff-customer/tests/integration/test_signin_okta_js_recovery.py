@@ -101,16 +101,29 @@ def _client(
     return TestClient(app, follow_redirects=False), store
 
 
+_STATES: dict[int, str] = {}  # the `state` /start returned, per client (the browser echoes it)
+
+
 def _start(client: TestClient, email: str = USER) -> dict[str, Any]:
     resp = client.post("/auth/recovery/okta/start", json={"email": email}, headers=ORIGIN)
     assert resp.status_code == 200, resp.text
-    return resp.json()
+    body: dict[str, Any] = resp.json()
+    if body.get("state"):
+        _STATES[id(client)] = body["state"]
+    return body
 
 
-def _finish(client: TestClient) -> dict[str, Any]:
-    resp = client.post("/auth/recovery/okta/finish", headers=ORIGIN)
+def _finish_raw(client: TestClient, state: str | None = None) -> httpx.Response:
+    """POST /finish with the state of this client's attempt (or the one given)."""
+    echoed = state if state is not None else _STATES.get(id(client), "no-state")
+    return client.post("/auth/recovery/okta/finish", json={"state": echoed}, headers=ORIGIN)
+
+
+def _finish(client: TestClient, state: str | None = None) -> dict[str, Any]:
+    resp = _finish_raw(client, state)
     assert resp.status_code == 200, resp.text
-    return resp.json()
+    body: dict[str, Any] = resp.json()
+    return body
 
 
 def _changed(seconds_from_now: int) -> RecoveryState:
@@ -118,7 +131,7 @@ def _changed(seconds_from_now: int) -> RecoveryState:
     return RecoveryState(status="ACTIVE", password_changed=when, sub=SUB)
 
 
-def _session_for(store: InMemorySessionStore, sub: str) -> None:
+def _session_for(store: InMemorySessionStore, sub: str, idp_user_id: str = "") -> None:
     now = time.time()
     session = Session(
         sub=sub,
@@ -129,6 +142,7 @@ def _session_for(store: InMemorySessionStore, sub: str) -> None:
         access_expires_at=now + 3600,
         created_at=now,
         last_seen_at=now,
+        idp_user_id=idp_user_id,
     )
     store.create(session)
 
@@ -203,16 +217,122 @@ def test_finish_without_an_attempt_is_the_failed_screen(account: FakeState) -> N
     assert body["reference"]
 
 
-def test_finish_is_the_failed_screen_when_the_account_state_cannot_be_read(
+def test_finish_keeps_the_attempt_when_the_account_state_cannot_be_read(
     account: FakeState,
 ) -> None:
     client, _ = _client()
     _start(client)
     account.answer = GatewayError("invitation service is not configured")
 
+    assert _finish_raw(client).status_code == 503  # not a definitive answer: no failed screen
+
+    # The same attempt still works once the service answers: the reset is not lost.
+    account.answer = _changed(+5)
+    assert _finish(client)["step"] == "password_updated"
+
+
+def test_finish_keeps_the_attempt_when_the_service_is_unreachable(account: FakeState) -> None:
+    client, _ = _client()
+    _start(client)
+    account.answer = httpx.ConnectTimeout("timed out")
+
+    assert _finish_raw(client).status_code == 503
+
+    account.answer = _changed(+5)
+    assert _finish(client)["step"] == "password_updated"
+
+
+def test_finish_ends_the_sessions_found_by_the_okta_user_id_not_the_token_sub(
+    account: FakeState,
+) -> None:
+    client, store = _client()
+    # The token's `sub` can be the login name; the Okta user id is `idp_user_id`.
+    _session_for(store, sub=USER, idp_user_id=SUB)
+    _start(client)
+    account.answer = _changed(+5)
+
     body = _finish(client)
 
+    assert body["step"] == "password_updated"
+    assert store.delete_for_idp_user_id(SUB) == 0  # ended by /finish
+    assert store.delete_for_sub(USER) == 0
+
+
+def test_finish_ends_database_sessions_by_the_okta_user_id(
+    account: FakeState, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.data import onboard_users
+
+    ended_for: list[str] = []
+
+    async def end(okta_user_id: str) -> int:
+        ended_for.append(okta_user_id)
+        return 2
+
+    monkeypatch.setattr(onboard_users, "end_sessions_for_okta_user", end)
+    client, _ = _client()
+    _start(client)
+    account.answer = _changed(+5)
+
+    assert _finish(client)["step"] == "password_updated"
+    assert ended_for == [SUB]
+
+
+def test_a_database_failure_while_ending_sessions_is_logged_and_not_hidden(
+    account: FakeState, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    from app.data import onboard_users
+    from sqlalchemy.exc import OperationalError
+
+    async def broken(okta_user_id: str) -> int:
+        raise OperationalError("DELETE", {}, Exception("db down"))
+
+    monkeypatch.setattr(onboard_users, "end_sessions_for_okta_user", broken)
+    client, _ = _client()
+    _start(client)
+    account.answer = _changed(+5)
+
+    with caplog.at_level("ERROR"):
+        body = _finish(client)
+
+    assert body["step"] == "password_updated"  # the password did change
+    assert "recovery_sessions_end_failed" in caplog.text
+
+
+def test_finish_with_another_attempts_state_ends_nobody_and_closes_the_attempt(
+    account: FakeState,
+) -> None:
+    client, store = _client()
+    _session_for(store, SUB, idp_user_id=SUB)
+    _start(client)
+    account.answer = _changed(+5)
+
+    body = _finish(client, state="state-of-some-other-attempt")
+
     assert body["step"] == "failed"
+    assert account.asked == []  # the account was never read
+    assert store.delete_for_idp_user_id(SUB) == 1  # still there
+    assert _finish(client)["step"] == "failed"  # the attempt is gone
+
+
+def test_finish_without_a_state_is_refused(account: FakeState) -> None:
+    client, _ = _client()
+    _start(client)
+
+    resp = client.post("/auth/recovery/okta/finish", headers=ORIGIN)
+
+    assert resp.status_code == 422
+
+
+@pytest.mark.parametrize(("seconds", "step"), [(-30, "password_updated"), (-120, "failed")])
+def test_finish_allows_a_little_clock_skew_between_okta_and_the_bff(
+    account: FakeState, seconds: int, step: str
+) -> None:
+    client, _ = _client()
+    _start(client)
+    account.answer = _changed(seconds)  # Okta stamped the change this long before our start
+
+    assert _finish(client)["step"] == step
 
 
 def test_finish_uses_the_attempt_once(account: FakeState) -> None:

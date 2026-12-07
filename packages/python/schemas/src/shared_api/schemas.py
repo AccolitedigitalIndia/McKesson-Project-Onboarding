@@ -809,6 +809,16 @@ class OktaCompleteRequest(BaseModel):
     code_verifier: str = Field(min_length=43, max_length=128, repr=False)
 
 
+class OktaRecoveryFinishRequest(BaseModel):
+    """okta_js password recovery: closes the reset. `state` is the one /start returned for this
+    attempt; without it any later password change on the account could be claimed by whoever
+    started a reset for that address."""
+
+    model_config = _CAMEL
+
+    state: str = Field(min_length=1, max_length=256)
+
+
 class SigninStepResponse(BaseModel):
     """Every /auth/signin/* call answers with the next step.
 

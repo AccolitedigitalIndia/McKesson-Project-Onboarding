@@ -10,6 +10,7 @@
 import {
   API_PATHS,
   OktaCompleteRequestSchema,
+  OktaRecoveryFinishRequestSchema,
   OktaStartResponseSchema,
   SigninStepResponseSchema,
   type OktaCompleteRequest,
@@ -110,10 +111,15 @@ export const postOktaRecoveryStart = (email: string): Promise<OktaStartResponse>
   bffRequest(API_PATHS.recoveryOktaStart, { email }, OktaStartResponseSchema);
 
 // Keepalive: this call ends the user's old sessions and runs right after Okta accepts the new
-// password, so it must survive a tab that closes at that moment. Not retried: the server deletes
-// the attempt on first use, so a second call would look like a failure after a success.
-export const postOktaRecoveryFinish = (): Promise<SigninStepResponse> =>
-  bffRequest(API_PATHS.recoveryOktaFinish, {}, SigninStepResponseSchema, { keepalive: true });
+// password, so it must survive a tab that closes at that moment. The `state` is the one /start
+// returned for this attempt. The caller may retry: a transient failure (503) keeps the attempt.
+export const postOktaRecoveryFinish = (state: string): Promise<SigninStepResponse> =>
+  bffRequest(
+    API_PATHS.recoveryOktaFinish,
+    OktaRecoveryFinishRequestSchema.parse({ state }),
+    SigninStepResponseSchema,
+    { keepalive: true },
+  );
 
 // --- Phase 3 -----------------------------------------------------------------
 

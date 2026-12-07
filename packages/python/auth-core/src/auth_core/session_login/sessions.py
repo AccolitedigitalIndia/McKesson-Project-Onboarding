@@ -53,6 +53,7 @@ class SessionStore(Protocol):
     def get(self, session_id: str) -> Session | None: ...
     def delete(self, session_id: str) -> None: ...
     def delete_for_sub(self, sub: str) -> int: ...
+    def delete_for_idp_user_id(self, idp_user_id: str) -> int: ...
     def put_pending(self, state: str, pending: PendingLogin) -> None: ...
     def pop_pending(self, state: str) -> PendingLogin | None: ...
 
@@ -76,6 +77,19 @@ class InMemorySessionStore:
     def delete_for_sub(self, sub: str) -> int:
         """End every session of one user (e.g. after a password reset)."""
         keys = [k for k, s in self._sessions.items() if s.sub == sub]
+        for key in keys:
+            del self._sessions[key]
+        return len(keys)
+
+    def delete_for_idp_user_id(self, idp_user_id: str) -> int:
+        """End every session of one Okta user, matched on Okta's permanent user id.
+
+        `sub` is whatever the token carries (it can be the login name), so after a password reset
+        the user is found by `idp_user_id`, which is always Okta's id.
+        """
+        if not idp_user_id:
+            return 0
+        keys = [k for k, s in self._sessions.items() if s.idp_user_id == idp_user_id]
         for key in keys:
             del self._sessions[key]
         return len(keys)
