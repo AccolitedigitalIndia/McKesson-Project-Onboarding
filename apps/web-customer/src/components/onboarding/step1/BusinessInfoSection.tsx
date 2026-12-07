@@ -1,4 +1,4 @@
-import type { CustomerProfile } from "@lasso/api-types";
+import type { CustomerProfile } from "@onboard/api-types";
 import { DetailRow, SectionCard, SectionCardHeader } from "../../common";
 
 interface BusinessInfoSectionProps {

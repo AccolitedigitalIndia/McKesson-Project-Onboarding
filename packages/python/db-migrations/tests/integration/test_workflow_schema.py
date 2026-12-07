@@ -1,5 +1,5 @@
 # ruff: noqa: E501
-"""The workflow-engine schema (migration 0010): the ``config`` and ``runtime`` schemas.
+"""The workflow-engine schema (migration 0012): the ``config`` and ``runtime`` schemas.
 
 ``workflow_schema_checks.sql`` holds one check per rule the schema enforces: a statement that must
 succeed (``t.ok``) or must be rejected (``t.bad``), for example "an approved workflow version cannot
@@ -68,7 +68,7 @@ def check_results(migrated_database: None) -> dict[str, tuple[bool, str]]:
 
 def test_the_script_has_the_checks_it_should() -> None:
     assert len(LABELS) == len(set(LABELS)), "a label is used twice"
-    assert len(LABELS) >= 208
+    assert len(LABELS) >= 260
 
 
 def test_every_check_the_script_ran_is_a_test(check_results: dict[str, tuple[bool, str]]) -> None:
@@ -92,7 +92,7 @@ async def test_both_schemas_have_the_designed_tables(engine: AsyncEngine) -> Non
             )
             for schema in ("config", "runtime")
         }
-        assert counts == {"config": 38, "runtime": 17}
+        assert counts == {"config": 38, "runtime": 18}
         # every table carries created_by and updated_by as NOT NULL uuid, except the append-only ones, which have no updated_by
         rows = await c.exec_driver_sql(
             "SELECT table_schema || '.' || table_name FROM information_schema.tables t WHERE table_schema IN ('config', 'runtime') AND table_type = 'BASE TABLE' "
@@ -113,12 +113,12 @@ async def test_btree_gist_is_not_installed_into_the_workflow_schemas(engine: Asy
         )
 
 
-async def test_downgrading_0010_removes_both_schemas_and_upgrading_brings_them_back(
+async def test_downgrading_0012_removes_both_schemas_and_upgrading_brings_them_back(
     engine: AsyncEngine,
 ) -> None:
     await wipe_database()
     alembic("upgrade", "head")
-    alembic("downgrade", "0009")
+    alembic("downgrade", "0011")
     async with engine.connect() as c:
         assert (
             await scalar(
@@ -126,7 +126,7 @@ async def test_downgrading_0010_removes_both_schemas_and_upgrading_brings_them_b
             )
             == 0
         )
-        assert await scalar(c, "SELECT version_num FROM alembic_version") == "0009"
+        assert await scalar(c, "SELECT version_num FROM alembic_version") == "0011"
         assert await scalar(c, "SELECT count(*) FROM onboard.tenant") == 2  # the rest is untouched
     alembic("upgrade", "head")
     async with engine.connect() as c:
@@ -136,7 +136,7 @@ async def test_downgrading_0010_removes_both_schemas_and_upgrading_brings_them_b
             )
             == 2
         )
-        assert await scalar(c, "SELECT version_num FROM alembic_version") == "0010"
+        assert await scalar(c, "SELECT version_num FROM alembic_version") == "0012"
 
 
 @pytest.mark.parametrize(

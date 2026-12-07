@@ -43,15 +43,6 @@ export {
 } from "./brokers.js";
 
 export {
-  ActivationOverrideEnum,
-  DebugControlsStateSchema,
-  ReseedResponseSchema,
-  type ActivationOverride,
-  type DebugControlsState,
-  type ReseedResponse,
-} from "./debug.js";
-
-export {
   ActionAuditEntrySchema,
   ActivationStageEnum,
   ActivationStageItemSchema,
@@ -127,3 +118,63 @@ export {
   type VerificationStatus,
   type VerificationType,
 } from "./onboarding.js";
+
+export {
+  ActivationStartRequestSchema,
+  NewPasswordRequestSchema,
+  OktaCompleteRequestSchema,
+  OktaStartRequestSchema,
+  OktaStartResponseSchema,
+  PASSWORD_RULES,
+  RecoveryStartRequestSchema,
+  RecoveryTokenRequestSchema,
+  SigninPasskeyRequestSchema,
+  type ActivationStartRequest,
+  type NewPasswordRequest,
+  type OktaCompleteRequest,
+  type OktaStartRequest,
+  type OktaStartResponse,
+  type PasswordRuleId,
+  type RecoveryStartRequest,
+  type RecoveryTokenRequest,
+  type SigninPasskeyRequest,
+  SigninCodeRequestSchema,
+  SigninErrorEnum,
+  SigninIdentifyRequestSchema,
+  SigninPasswordRequestSchema,
+  SigninStepEnum,
+  SigninStepResponseSchema,
+  type SigninCodeRequest,
+  type SigninError,
+  type SigninIdentifyRequest,
+  type SigninPasswordRequest,
+  type SigninStep,
+  type SigninStepResponse,
+} from "./signin.js";
+
+export {
+  AdminSettingsSchema,
+  STAFF_ROLES,
+  StaffAccessSchema,
+  StaffAccessStatusEnum,
+  type AdminSettings,
+  type StaffAccess,
+  type StaffAccessStatus,
+} from "./staff.js";
+
+export {
+  ErrorDetailSchema,
+  ErrorEnvelopeSchema,
+  type ErrorDetail,
+  type ErrorEnvelope,
+} from "./errors.js";
+
+export {
+  LEGAL_DOCUMENT_SLUGS,
+  LegalDocumentSchema,
+  LegalDocumentSlugEnum,
+  LegalSectionSchema,
+  type LegalDocument,
+  type LegalDocumentSlug,
+  type LegalSection,
+} from "./legal.js";

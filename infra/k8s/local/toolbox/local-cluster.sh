@@ -24,25 +24,28 @@ export KUBECONFIG=/tmp/kubeconfig
 # --- Add new services here --------------------------------------------------
 # KIND: web = Vite SPA (shared infra/docker/web.Dockerfile, context = repo root)
 #       api = Python service with its own Dockerfile
-SERVICES=(web-customer web-internal bff-customer bff-internal example-service)
+SERVICES=(web-customer web-internal bff-customer bff-internal)
 declare -A KIND=(
   [web-customer]=web [web-internal]=web
-  [bff-customer]=api [bff-internal]=api [example-service]=api
+  [bff-customer]=api [bff-internal]=api
 )
 declare -A DIR=(
   [web-customer]=apps/web-customer [web-internal]=apps/web-internal
   [bff-customer]=apps/bff-customer [bff-internal]=apps/bff-internal
-  [example-service]=services/example-service
 )
 declare -A API_URL=( [web-customer]=http://localhost:8000 [web-internal]=http://localhost:8001 )
 declare -A DOCKERFILE=(
   [bff-customer]=apps/bff-customer/Dockerfile
   [bff-internal]=apps/bff-internal/Dockerfile
-  [example-service]=services/example-service/Dockerfile
 )
 declare -A CONTEXT=(                      # docker build context, relative to repo root
-  [bff-customer]=. [bff-internal]=apps/bff-internal [example-service]=services/example-service
+  [bff-customer]=. [bff-internal]=.
 )
+# Job images are built and loaded like the services but run as Jobs, not Deployments. db-migrate
+# holds Alembic, the migrations and the models only: no service code, no service image.
+JOB_IMAGES=(db-migrate)
+declare -A JOB_DOCKERFILE=( [db-migrate]=packages/python/db-migrations/Dockerfile )
+declare -A JOB_CONTEXT=( [db-migrate]=packages/python/db-migrations )   # relative to repo root
 # ----------------------------------------------------------------------------
 
 info() { printf '\033[36m%s\033[0m\n' "$*" >&2; }
@@ -94,11 +97,31 @@ pick_services() {
   fi
 }
 
+# Fills IMAGES with the image named by $1 (a service or a job image), or with all of them.
+pick_images() {
+  IMAGES=()
+  if [[ -n ${1:-} ]]; then
+    local s found=0
+    for s in "${SERVICES[@]}" "${JOB_IMAGES[@]}"; do [[ $s == "$1" ]] && found=1; done
+    [[ $found == 1 ]] || die "Unknown image '$1'. Choose from: ${SERVICES[*]} ${JOB_IMAGES[*]}"
+    IMAGES=("$1")
+  else
+    IMAGES=("${SERVICES[@]}" "${JOB_IMAGES[@]}")
+  fi
+}
+
 # env_get <file> <KEY>: value of KEY from a .env file (CR/quotes stripped), empty if absent.
 env_get() {
   [[ -f $1 ]] || return 0
   { grep -E "^[[:space:]]*$2[[:space:]]*=" "$1" || true; } | tail -n1 \
     | sed -E "s/^[^=]*=[[:space:]]*//; s/[[:space:]]+\$//; s/^['\"]//; s/['\"]\$//" | tr -d '\r'
+}
+
+# env_get, or a default when the key is unset or empty.
+env_or() {
+  local value
+  value=$(env_get "$1" "$2")
+  printf '%s' "${value:-$3}"
 }
 
 # ---------------------------------------------------------------- commands --
@@ -118,16 +141,18 @@ cmd_cluster() {
 }
 
 cmd_build() {
-  pick_services "${1:-}"
+  pick_images "${1:-}"
   local s image envfile provider
-  for s in "${SEL[@]}"; do
+  for s in "${IMAGES[@]}"; do
     image="mckesson/$s:$TAG"
     info "=== Building $image ==="
-    if [[ ${KIND[$s]} == web ]]; then
+    if [[ -n ${JOB_DOCKERFILE[$s]:-} ]]; then
+      (cd "$ROOT" && run docker build -f "${JOB_DOCKERFILE[$s]}" -t "$image" "${JOB_CONTEXT[$s]}")
+    elif [[ ${KIND[$s]} == web ]]; then
       # Vite bakes VITE_* in at build time. Values come from the app's local .env
-      # (non-secret: Okta issuer + client ID), falling back to .env.example.
+      # (non-secret: Okta issuer + client ID), falling back to .env.local.
       envfile="$ROOT/${DIR[$s]}/.env"
-      [[ -f $envfile ]] || envfile="$ROOT/${DIR[$s]}/.env.example"
+      [[ -f $envfile ]] || envfile="$ROOT/${DIR[$s]}/.env.local"
       provider=$(env_get "$envfile" VITE_AUTH_PROVIDER)
       (cd "$ROOT" && run docker build -f infra/docker/web.Dockerfile \
         --build-arg "APP=$s" \
@@ -135,6 +160,8 @@ cmd_build() {
         --build-arg "VITE_AUTH_PROVIDER=${provider:-okta}" \
         --build-arg "VITE_OKTA_ISSUER=$(env_get "$envfile" VITE_OKTA_ISSUER)" \
         --build-arg "VITE_OKTA_CLIENT_ID=$(env_get "$envfile" VITE_OKTA_CLIENT_ID)" \
+        --build-arg "VITE_CUSTOMER_APP_URL=$(env_or "$envfile" VITE_CUSTOMER_APP_URL http://localhost:5173)" \
+        --build-arg "VITE_STAFF_APP_URL=$(env_or "$envfile" VITE_STAFF_APP_URL http://localhost:5174)" \
         -t "$image" .)
     else
       (cd "$ROOT" && run docker build -f "${DOCKERFILE[$s]}" -t "$image" "${CONTEXT[$s]}")
@@ -143,10 +170,10 @@ cmd_build() {
 }
 
 cmd_load() {
-  pick_services "${1:-}"
+  pick_images "${1:-}"
   connect_cluster
   local s
-  for s in "${SEL[@]}"; do
+  for s in "${IMAGES[@]}"; do
     run kind load docker-image "mckesson/$s:$TAG" --name "$CLUSTER"
   done
 }
@@ -160,7 +187,7 @@ apply_secret() { # apply_secret <name> <kubectl create secret args...>  (values 
 cmd_secrets() {
   connect_cluster
   local envfile="$ROOT/apps/bff-customer/.env"
-  [[ -f $envfile ]] || die "apps/bff-customer/.env not found. Copy apps/bff-customer/.env.example to .env and fill it in first."
+  [[ -f $envfile ]] || die "apps/bff-customer/.env not found. Copy apps/bff-customer/.env.local to .env and fill it in first."
   run kubectl apply -f "$ROOT/infra/k8s/local/manifests/namespace.yaml"
 
   # .env may have Windows CRLF endings; strip them or values end up with a stray \r.
@@ -181,7 +208,9 @@ cmd_secrets() {
   fi
   apply_secret postgres-credentials \
     --from-literal=POSTGRES_USER="$user" --from-literal=POSTGRES_PASSWORD="$pass" --from-literal=POSTGRES_DB="$db"
+  local db_url="postgresql://$user:$pass@postgres.$NS.svc.cluster.local:5432/$db"
   # Overrides any localhost DATABASE_URL from your .env (bff-customer-db is listed after it).
+<<<<<<< HEAD
   apply_secret bff-customer-db \
     --from-literal=DATABASE_URL="postgresql://$user:$pass@postgres.$NS.svc.cluster.local:5432/$db"
   # example-service owns a separate database on the same server (see cmd_migrate):
@@ -199,12 +228,31 @@ run_migrate_job() { # run_migrate_job <job-name>  (Job spec is immutable: delete
     die "Migration $job failed - see logs above."
   fi
   kubectl -n "$NS" logs "job/$job" --tail=20
+=======
+  apply_secret bff-customer-db --from-literal=DATABASE_URL="$db_url"
+  # The migration Job has a Secret of its own, so it does not depend on any service's.
+  apply_secret db-migrate --from-literal=DATABASE_URL="$db_url"
+}
+
+# run_job <name> <manifest>: re-create the Job (its spec is immutable), wait for it, show its log.
+run_job() {
+  local name=$1 manifest=$2
+  run kubectl -n "$NS" delete job "$name" --ignore-not-found
+  run kubectl apply -f "$manifest"
+  if ! kubectl -n "$NS" wait --for=condition=complete "job/$name" --timeout=300s; then
+    kubectl -n "$NS" logs "job/$name" --all-containers --tail=50 || true
+    die "Job $name failed - see logs above."
+  fi
+  kubectl -n "$NS" logs "job/$name" --tail=20
+>>>>>>> wf-engine/impl
 }
 
 cmd_migrate() {
   connect_cluster
-  # Alembic migrations + fixture seed against the in-cluster Postgres.
+  # Two steps, in this order: the schema (the db-migrate image, no service code involved), then the
+  # demo customers (the bff-customer image, which owns that data).
   run kubectl -n "$NS" rollout status statefulset/postgres --timeout=240s
+<<<<<<< HEAD
   run_migrate_job bff-customer-migrate
 
   # example-service: create its database if missing (idempotent; also re-creates it
@@ -213,6 +261,13 @@ cmd_migrate() {
     "psql -U \"\$POSTGRES_USER\" -d \"\$POSTGRES_DB\" -tAc \"SELECT 1 FROM pg_database WHERE datname = '$EXAMPLE_SERVICE_DB'\" | grep -q 1 \
      || psql -v ON_ERROR_STOP=1 -U \"\$POSTGRES_USER\" -d \"\$POSTGRES_DB\" -c 'CREATE DATABASE $EXAMPLE_SERVICE_DB'"
   run_migrate_job example-service-migrate
+=======
+  kubectl -n "$NS" get secret db-migrate >/dev/null 2>&1 \
+    || die "Secret db-migrate not found. Run: kind-local secrets"
+  kubectl -n "$NS" delete job bff-customer-migrate --ignore-not-found >/dev/null  # replaced by the two Jobs below
+  run_job db-migrate "$ROOT/infra/k8s/local/jobs/db-migrate.yaml"
+  run_job bff-customer-seed "$ROOT/infra/k8s/local/jobs/bff-customer-seed.yaml"
+>>>>>>> wf-engine/impl
 }
 
 cmd_status() {
@@ -226,7 +281,6 @@ Open:
   web-internal     http://localhost:5174
   bff-customer     http://127.0.0.1:8000/docs
   bff-internal     http://127.0.0.1:8001/docs
-  example-service  http://127.0.0.1:8002/docs
   postgres         127.0.0.1:5433   (user/db: mckesson; password: see README, "Database access")
 EOF
 }
@@ -243,9 +297,17 @@ cmd_deploy() {
 }
 
 cmd_redeploy() {
+  local only=${1:-}
+  # A job image has no pods to restart: rebuild and load it, then re-run its Job.
+  if [[ -n $only && -n ${JOB_DOCKERFILE[$only]:-} ]]; then
+    cmd_build "$only"
+    cmd_load "$only"
+    info "Rebuilt and loaded $only. Re-run it with: kind-local migrate"
+    return 0
+  fi
   # Rebuild -> load into kind -> restart pods (the :local tag is reused, so a restart is required).
-  pick_services "${1:-}"
-  local only=${1:-} s
+  pick_services "$only"
+  local s
   cmd_build "$only"
   cmd_load "$only"
   for s in "${SEL[@]}"; do
@@ -368,16 +430,16 @@ Local Kubernetes (kind) helper.  Usage: kind-local <command> [args]
 Cluster
   up                      create cluster, build + load images, create secrets, deploy, migrate
   cluster                 create the 3-node kind cluster only
-  build [svc]             build image(s)          (svc: web-customer web-internal bff-customer bff-internal example-service)
-  load [svc]              load image(s) into the kind nodes
-  secrets                 (re)create Secrets from apps/bff-customer/.env + Postgres credentials
+  build [image]           build image(s)          (web-customer web-internal bff-customer bff-internal db-migrate)
+  load [image]            load image(s) into the kind nodes
+  secrets                 (re)create Secrets from apps/bff-customer/.env + Postgres credentials (+ db-migrate)
   deploy                  apply manifests, run DB migration, wait for rollouts
   redeploy [svc]          rebuild + load + restart one service (or all)
   status                  show pods, services and URLs
   down [--yes]            DELETE the cluster (and its Postgres data)
 
 Database
-  migrate                 run alembic upgrade head + seed customers (idempotent)
+  migrate                 run the db-migrate Job (alembic upgrade head), then seed customers (idempotent)
   psql                    SQL shell in the Postgres pod
   link-user --email E --customer C [--role owner|member]
                           let an Okta user (by login email) access a customer

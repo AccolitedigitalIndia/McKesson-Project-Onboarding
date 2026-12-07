@@ -27,6 +27,13 @@ apps/web-customer/.env
 apps/web-internal/.env
 apps/bff-customer/.env
 apps/bff-internal/.env
+!apps/bff-customer/.env.local
+!apps/web-customer/.env.local
+!apps/web-internal/.env.local
+!apps/bff-internal/.env.local
+# Personal mock sign-in identities (local dev only)
+apps/bff-customer/src/app/signin/mock_identities.local.json
+apps/bff-internal/src/app/mock_staff.local.json
 services/example-service/.env
 
 # Infrastructure environment
@@ -73,6 +80,22 @@ infra/pulumi/node_modules/
 infra/pulumi/.pulumi/
 infra/pulumi/Pulumi.*.yaml.bak
 
+# Terraform (infra/terraform). State lives in Azure storage, never in git. Plans can hold
+# sensitive values. Commit .terraform.lock.hcl and the *.tfvars files (they hold no secrets).
+.terraform/
+.terraform-plugin-cache/
+*.tfstate
+*.tfstate.*
+*.tfplan
+infra/terraform/layers/*/tfplan
+infra/terraform/layers/*/plan.txt
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+.terraformrc
+terraform.rc
+
 # Local kind environment (infra/k8s/local): Postgres dumps from `kind-local db-backup`
 # (contain customer data) and cluster credentials from `kind-local kubeconfig`. Never commit.
 infra/k8s/local/.backups/
@@ -80,6 +103,9 @@ infra/k8s/local/.kubeconfig
 
 # Logs
 *.log
+
+# Backend log files (onboard_logging: logs/onboard_logs.txt)
+logs/
 
 # L1.5 eval-run artifacts (per-run JSON, intentionally not committed)
 apps/bff-customer/eval-results/

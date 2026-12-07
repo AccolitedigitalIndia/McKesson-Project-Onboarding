@@ -1,4 +1,4 @@
-import type { Archetype } from "@lasso/api-types";
+import type { Archetype } from "@onboard/api-types";
 
 // Figma-sourced demo values (frame 376:5321 "Dashboard - 0"). Replaced by live
 // data once I1 service layer wires GET /pipeline/metrics (post-PoC).

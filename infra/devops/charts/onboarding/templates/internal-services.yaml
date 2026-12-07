@@ -1,0 +1,137 @@
+{{- /*
+Internal-only backends (no ingress): one block per entry in .Values.services (user-service,
+invitation-service). Each gets its own workload identity (ServiceAccount), its own Key Vault
+SecretProviderClass synced into the Secret <name>-env, a ConfigMap, a Deployment and a ClusterIP Service.
+They need Key Vault: an enabled service without keyVault.enabled fails the render (guards in _helpers.tpl).
+*/}}
+{{- range $name, $svc := .Values.services }}
+{{- if $svc.enabled }}
+{{- $cfg := set (deepCopy (default dict $svc.config)) "ENVIRONMENT" $.Values.global.environment }}
+{{- $secretName := printf "%s-env" $name }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}-config
+  labels:
+    app.kubernetes.io/name: {{ $name }}
+    {{- include "onboarding.labels" $ | nindent 4 }}
+data:
+  {{- range $k, $v := $cfg }}
+  {{ $k }}: {{ $v | toString | quote }}
+  {{- end }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+  labels:
+    app.kubernetes.io/name: {{ $name }}
+    {{- include "onboarding.labels" $ | nindent 4 }}
+  annotations:
+    azure.workload.identity/client-id: {{ required (printf "services.%s.workloadIdentityClientId is required" $name) $svc.workloadIdentityClientId | quote }}
+    azure.workload.identity/tenant-id: {{ $.Values.keyVault.tenantId | quote }}
+---
+apiVersion: secrets-store.csi.x-k8s.io/v1
+kind: SecretProviderClass
+metadata:
+  name: {{ $name }}-kv
+  labels:
+    app.kubernetes.io/name: {{ $name }}
+    {{- include "onboarding.labels" $ | nindent 4 }}
+spec:
+  provider: azure
+  parameters:
+    usePodIdentity: "false"
+    clientID: {{ $svc.workloadIdentityClientId | quote }}
+    keyvaultName: {{ $.Values.keyVault.name | quote }}
+    tenantId: {{ $.Values.keyVault.tenantId | quote }}
+    objects: |
+      array:
+      {{- range $svc.secrets }}
+        - |
+          objectName: {{ .objectName }}
+          objectType: secret
+      {{- end }}
+  secretObjects:
+    - secretName: {{ $secretName }}
+      type: Opaque
+      data:
+        {{- range $svc.secrets }}
+        - objectName: {{ .objectName }}
+          key: {{ .envName }}
+        {{- end }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels:
+    app.kubernetes.io/name: {{ $name }}
+    {{- include "onboarding.labels" $ | nindent 4 }}
+spec:
+  replicas: {{ default 1 $svc.replicas }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ $name }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: {{ $name }}
+        {{- include "onboarding.labels" $ | nindent 8 }}
+        azure.workload.identity/use: "true"
+      annotations:
+        checksum/config: {{ toJson $cfg | sha256sum }}
+    spec:
+      serviceAccountName: {{ $name }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1001
+        runAsGroup: 1001
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: {{ $name }}
+          image: {{ include "onboarding.image" (list $ $svc) | quote }}
+          imagePullPolicy: IfNotPresent
+          ports:
+            - { name: http, containerPort: {{ $svc.port }} }
+          envFrom:
+            - secretRef: { name: {{ $secretName | quote }} }
+            - configMapRef: { name: {{ printf "%s-config" $name | quote }} }
+          readinessProbe:
+            httpGet: { path: {{ $svc.readinessPath }}, port: http }
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: { path: {{ $svc.livenessPath }}, port: http }
+            initialDelaySeconds: 15
+            periodSeconds: 15
+          resources:
+            {{- toYaml $svc.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: { drop: [ALL] }
+          volumeMounts:
+            - { name: keyvault, mountPath: /mnt/secrets-store, readOnly: true }
+      volumes:
+        - name: keyvault
+          csi:
+            driver: secrets-store.csi.k8s.io
+            readOnly: true
+            volumeAttributes:
+              secretProviderClass: {{ $name }}-kv
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels:
+    app.kubernetes.io/name: {{ $name }}
+    {{- include "onboarding.labels" $ | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: {{ $name }}
+  ports:
+    - { name: http, port: {{ $svc.port }}, targetPort: http }
+{{- end }}
+{{- end }}

@@ -2,8 +2,10 @@ import { createRoute, Link, redirect } from "@tanstack/react-router";
 import { loadMe } from "../lib/me";
 import { Route as rootRoute } from "./__root";
 import { AppShell } from "../components/layout/AppShell";
+import { ROUTING_SCREEN } from "../content/signinCopy";
 import { SectionCard, SectionCardHeader } from "../components/common";
 import { useCustomers } from "../hooks/onboarding/useCustomers";
+import { WorkspaceLoading } from "@onboard/ui";
 
 export const Route = createRoute({
   getParentRoute: () => rootRoute,
@@ -11,17 +13,24 @@ export const Route = createRoute({
   async beforeLoad() {
     // Login returns here. Send each user to the customer their account is
     // linked to (GET /me). Staff without a link keep the experience picker;
-    // anyone else has no access. loadMe() is null only in mock-auth local dev
+    // anyone else has no access. loadMe() is null only on the local dev server
     // without a customer directory, which keeps the picker too.
     const me = await loadMe();
     if (!me) return;
-    if (me.linked && me.customerId) {
-      throw redirect({ to: "/onboarding/welcome", search: { customerId: me.customerId } });
-    }
+    if (me.linked && me.customerId) throw redirect({ to: "/home" });
     if (!me.isInternal) throw redirect({ to: "/no-access" });
   },
+  // 0.5 Post-Sign-In Routing, shown while /me decides where the user goes.
+  pendingMs: 0,
+  pendingMinMs: 400,
+  pendingComponent: RoutingScreen,
   component: LandingPage,
 });
+
+// 0.5: the workspace-loading pattern (Figma 1:2102).
+function RoutingScreen() {
+  return <WorkspaceLoading title={ROUTING_SCREEN.title} body={ROUTING_SCREEN.body} />;
+}
 
 function LandingPage() {
   const { data: customers, isLoading, isError, error, refetch } = useCustomers();

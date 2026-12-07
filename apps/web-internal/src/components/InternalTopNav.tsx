@@ -1,14 +1,16 @@
 import { Link } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
-import { getInitials, type AuthUser } from "@lasso/auth";
+import { getInitials, type AuthUser } from "@onboard/auth";
 import { authProvider } from "../auth";
 
 // Ported from web-customer's InternalTopNav (Figma 376:5322). Reports/Resources
-// have no routes yet, so they render as aria-disabled spans.
-const NAV_ITEMS: { label: string; to?: "/internal/dashboard" }[] = [
+// have no routes yet, so they render as aria-disabled spans. Admin settings
+// (wireframe 1.5 header) is admin-only; others land on 1.8 Access Denied.
+const NAV_ITEMS: { label: string; to?: "/internal/dashboard" | "/internal/admin" }[] = [
   { label: "Dashboard", to: "/internal/dashboard" },
   { label: "Reports" },
   { label: "Resources" },
+  { label: "Admin settings", to: "/internal/admin" },
 ];
 
 export function InternalTopNav() {
@@ -115,7 +117,7 @@ function UserMenu() {
           <button
             type="button"
             role="menuitem"
-            // signOut() redirects the browser to Okta to end the session.
+            // Ends the server session, then returns to the shared sign-in screen.
             onClick={() => authProvider.signOut()}
             className="text-text-primary hover:bg-page-bg block w-full cursor-pointer px-4 py-2 text-left text-sm transition-colors duration-150"
           >

@@ -189,29 +189,6 @@ def test_action_requires_auth() -> None:
     assert r.status_code == 401
 
 
-def test_action_csr_scope_under_demo_mode(
-    mock_jwt_headers: dict[str, str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # Under DEMO_MODE the route passes csr_scope=True to record_action,
-    # so any authed user can act on any submission. The audit log entry
-    # must still record the *real* signed-in user (mock_jwt_headers →
-    # user-qa), not the seed owner (user-qa-other) — the relaxation is
-    # ownership-only, not actor identity.
-    monkeypatch.setenv("DEMO_MODE", "true")
-    submission_id = _seed_submitted(user_id="user-qa-other")
-    with TestClient(app) as client:
-        r = client.post(
-            f"/onboarding/{submission_id}/action",
-            headers=mock_jwt_headers,
-            json={"actionType": "approve", "note": "Cross-user demo approval."},
-        )
-    assert r.status_code == 200
-    record = state_machine._SESSION_STORE["cust-1"]
-    assert len(record.audit_log) == 1
-    assert record.audit_log[0].action_type.value == "approve"
-    assert record.audit_log[0].actor_user_id == "user-qa"
-
-
 def test_request_info_without_note_returns_422(mock_jwt_headers: dict[str, str]) -> None:
     # Discriminated-union validation rejects missing required fields
     # before the route runs — so the response status would be 422 even

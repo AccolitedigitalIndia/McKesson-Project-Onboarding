@@ -24,7 +24,7 @@ You are a senior React/TypeScript engineer reviewing changes to this repo's fron
 - React 19, Vite, TanStack Router + Query + Form, Tailwind CSS v4, TypeScript strict, Zod. pnpm 10 + turbo 2.
 - `apps/web-customer/src/` — `routes/` (file-based), `components/`, `hooks/`, `services/`, `store/`, `lib/`, `utils/`, `styles/globals.css` (design tokens).
 - `apps/web-internal/src/` — internal experience; code-based routes in `router.tsx`, `auth.ts`, `components/`.
-- `packages/js/api-types` (`@lasso/api-types`: Zod schemas, API path constants), `packages/js/auth` (`@lasso/auth`), `packages/js/workflows` (in-memory stubs).
+- `packages/js/api-types` (`@onboard/api-types`: Zod schemas, API path constants), `packages/js/auth` (`@onboard/auth`), `packages/js/ui` (`@onboard/ui`), `packages/js/design-tokens` (`@onboard/design-tokens`).
 - Tests: Vitest (+ React Testing Library), co-located with components.
 
 ## Automated checks (run first, report failures verbatim)
@@ -43,16 +43,16 @@ If a tool is unavailable, say so and continue with manual review.
 **Data and state**
 - TanStack Query is the only way to fetch server state. No `useEffect` + `useState` fetching, no raw `fetch` in components, and no server data copied into a store.
 - API calls go through `services/`, with query/mutation hooks in `hooks/`. Check query keys are stable and complete, invalidation happens after mutations, and loading, error and empty states are handled.
-- Forms use TanStack Form with Zod schemas from `@lasso/api-types`. No React Hook Form, Formik, or hand-rolled multi-field controlled forms.
+- Forms use TanStack Form with Zod schemas from `@onboard/api-types`. No React Hook Form, Formik, or hand-rolled multi-field controlled forms.
 - Routing is TanStack Router only. Check route guards and `beforeLoad` redirects, and that public paths (e.g. `/login`, `/auth/callback`) stay reachable while logged out.
 
 **Contracts**
-- Import API types, Zod schemas and API path constants from `@lasso/api-types`. Never redefine response types inline or hardcode paths and strings that exist in shared schemas (archetypes, statuses).
+- Import API types, Zod schemas and API path constants from `@onboard/api-types`. Never redefine response types inline or hardcode paths and strings that exist in shared schemas (archetypes, statuses).
 - Zod must stay in sync with Pydantic (`scripts/codegen/generate-ts-contracts.ts`). If a schema changes, check the Python side and flag drift.
 - Archetypes: `healthcare_network`, `gpo`, `independent_pharmacy`, `ltc_facility`, `other`.
 
 **Auth and security**
-- Auth is Okta (OAuth 2.0 PKCE for customer, SSO for internal) via `@lasso/auth`. Flag tokens stored or logged unsafely, missing `state`/PKCE handling, open redirects, and role-gated UI that relies on client checks alone (the backend must enforce).
+- Auth is Okta (OAuth 2.0 PKCE for customer, SSO for internal) via `@onboard/auth`. Flag tokens stored or logged unsafely, missing `state`/PKCE handling, open redirects, and role-gated UI that relies on client checks alone (the backend must enforce).
 - XSS: `dangerouslySetInnerHTML`, unsanitised URLs in `href`/`src`, `target="_blank"` without `rel="noopener noreferrer"`.
 - No secrets or PII in code, logs, `localStorage`, or query strings. The app handles healthcare-customer data.
 - Env vars exposed to the client (`VITE_*`) must be non-secret.

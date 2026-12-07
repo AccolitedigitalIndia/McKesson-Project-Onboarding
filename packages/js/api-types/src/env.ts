@@ -14,9 +14,12 @@ export const WEB_ENV = {
   get apiBaseUrl() {
     return getEnv("VITE_API_BASE_URL", "http://localhost:8000");
   },
-  get authProvider() {
-    return getEnv("VITE_AUTH_PROVIDER", "mock");
+  // Customer sign-in transport: "gateway" (BFF sign-in routes) or "okta_js"
+  // (okta-auth-js in the browser). Anything else falls back to "gateway".
+  get signinTransport(): "gateway" | "okta_js" {
+    return getEnv("VITE_SIGNIN_TRANSPORT", "gateway") === "okta_js" ? "okta_js" : "gateway";
   },
+  // Public Okta values for the okta_js transport (never a secret).
   get oktaIssuer() {
     return getEnv("VITE_OKTA_ISSUER", "");
   },

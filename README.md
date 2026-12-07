@@ -2,8 +2,8 @@
 
 PoC repository for the McKesson customer onboarding transformation. 5-day build sprint, 4-person team driving Claude Code agents across 7 parallel lanes.
 
-**Bitbucket:** TODO — update once the new `mckesson` repo is pushed to Bitbucket
-**Default branch:** `develop`
+**GitHub:** [AccolitedigitalIndia/McKesson-Project-Onboarding](https://github.com/AccolitedigitalIndia/McKesson-Project-Onboarding)
+**Default branch:** `dev`
 **Figma:** [McKesson UI Design](https://www.figma.com/design/96MJl0mMhnoRyRWy7almG7/McKesson-UI-Design) (requires Bounteous org Dev seat)
 
 ---
@@ -89,49 +89,11 @@ cproj --help
 
 ---
 
-## Bitbucket access (one-time setup)
-
-The `hs2studio` workspace is SSO-enforced via Microsoft Entra, so password auth doesn't work for git. Use SSH with a dedicated work key.
-
-These commands work in **Terminal (macOS)** or **Git Bash (Windows)**.
-
-```bash
-# 1. Generate a dedicated key
-ssh-keygen -t ed25519 -f ~/.ssh/id_ed25519_bitbucket_work -C "<your-work-email> bitbucket-work"
-
-# 2. Add a host entry to ~/.ssh/config
-#    (On Windows with Git Bash, ~/.ssh/ maps to C:\Users\<you>\.ssh\)
-cat >> ~/.ssh/config <<'EOF'
-
-Host bitbucket.org
-  HostName bitbucket.org
-  User git
-  IdentityFile ~/.ssh/id_ed25519_bitbucket_work
-  IdentitiesOnly yes
-EOF
-
-# 3. Copy the public key
-#    macOS:
-pbcopy < ~/.ssh/id_ed25519_bitbucket_work.pub
-#    Windows (Git Bash):
-#    cat ~/.ssh/id_ed25519_bitbucket_work.pub | clip
-#    Windows (PowerShell):
-#    Get-Content "$env:USERPROFILE\.ssh\id_ed25519_bitbucket_work.pub" | Set-Clipboard
-
-# 4. In Bitbucket, go to:
-#    Personal settings → SSH keys → Add key  (paste, save)
-#    IMPORTANT: Use "Personal settings", NOT "Repository settings → Access keys"
-#    (Access keys are read-only — you won't be able to push)
-
-# 5. Verify the connection
-ssh -T git@bitbucket.org      # expect: "logged in as <your-username>"
-```
-
 ## Clone
 
 ```bash
-git clone git@bitbucket.org:hs2studio/mckesson.git   # TODO: confirm actual repo slug
-cd mckesson
+git clone https://github.com/AccolitedigitalIndia/McKesson-Project-Onboarding.git
+cd McKesson-Project-Onboarding
 git config user.email <your-work-email>      # per-repo, keeps work commits separate
 ```
 
@@ -145,7 +107,7 @@ mckesson/
 │   ├── agents/              # 3 Claude Code review agents (react, python, generic)
 │   └── skills/general/         # Skills (claude-md-builder)
 ├── .cproj/
-│   └── project.yaml            # cproj config (web-app, base=develop, port allocation)
+│   └── project.yaml            # cproj config (web-app, base=dev, port allocation)
 ├── .rc/
 │   └── project.yaml            # remote-claude project config
 ├── knowledge/                  # Project documentation (scope, ADRs, plans, decks, evals)
@@ -164,6 +126,8 @@ mckesson/
 │   └── bff-internal/           #   FastAPI + Python 3.11+ (internal experience; scaffold)
 ├── services/                   # Internal-only backends behind a BFF (see services/README.md)
 │   └── example-service/        #   Blueprint: FastAPI + Postgres + Alembic (copy it to start a service)
+│   ├── user-service/           #   Users, tenants, roles and permissions
+│   └── invitation-service/     #   Invites a user via user-service + Okta
 ├── packages/                   # Shared packages
 │   ├── js/
 │   │   ├── api-types/          #   Zod schemas, API types, auth helpers
@@ -181,34 +145,47 @@ mckesson/
 
 ```bash
 pnpm winit                      # First-time setup (JS + Python deps, validate, build)
-pnpm dev                        # Start web + API in dev mode
-pnpm build                      # Production build
+pnpm dev                        # Apply migrations (if DATABASE_URL is set), then start web + API in dev mode
+pnpm build                      # Build JS + Python packages, then apply migrations (if DATABASE_URL is set)
+pnpm verify                     # Full gate: lint, types, tests, migration tests, builds (no migrations run)
+pnpm db:migrate                 # Apply the database migrations (needs DATABASE_URL)
 pnpm test                       # Run all tests (Vitest + pytest)
 pnpm check:changed              # Fast incremental validation (changed files only)
 ```
 
-`pnpm install` alone only installs JS/TS dependencies; `pnpm winit` additionally runs `poetry install` for `apps/bff-customer`, `apps/bff-internal`, and `packages/python/schemas`.
+`pnpm install` alone only installs JS/TS dependencies; `pnpm winit` additionally runs `poetry install` for every Python project (`apps/bff-customer`, `apps/bff-internal`, `packages/python/schemas`, `packages/python/db-migrations`) and applies the database migrations when `DATABASE_URL` is set. See `packages/python/db-migrations/README.md`.
 
 ### Testing
 
 `pnpm test` runs Vitest (web) and pytest (API) in parallel via turbo. The API test step also enforces a coverage gate: ≥80% line coverage on `apps/bff-customer/src/app/{rules,workflows,workflow}/` (B1.8 acceptance). The gate's source list and threshold live in `apps/bff-customer/pyproject.toml` under `[tool.coverage.*]`; test invocations stay short (`poetry run pytest --cov`).
 
-CI runs the same `pnpm test` command (per `bitbucket-pipelines.yml`), so the coverage gate is enforced on every PR. Pre-commit only covers lint, format, and per-file typecheck — the full suite runs in CI, not locally on every commit.
+CI runs the same `pnpm test` command, so the coverage gate is enforced on every PR. Pre-commit only covers lint, format, and per-file typecheck — the full suite runs in CI, not locally on every commit.
 
 Tests for `apps/bff-customer` are split into `apps/bff-customer/tests/unit/` and `apps/bff-customer/tests/integration/`. The line: anything that boots the FastAPI app (via `TestClient` or `create_app()`) is integration; everything else is unit. Fixtures in `apps/bff-customer/tests/conftest.py` inherit into both subdirs.
 
 ### Environment variables
 
 ```bash
-cp apps/web-customer/.env.example apps/web-customer/.env
-cp apps/bff-customer/.env.example apps/bff-customer/.env
-cp apps/bff-internal/.env.example apps/bff-internal/.env
-# Edit .env files with your values (ANTHROPIC_API_KEY, mock Okta config, etc.)
+cp apps/web-customer/.env.local apps/web-customer/.env   # or .env.dev
+cp apps/bff-customer/.env.local apps/bff-customer/.env   # or .env.dev
+cp apps/bff-internal/.env.local apps/bff-internal/.env   # or .env.dev
+# Edit .env files with your values (ANTHROPIC_API_KEY, your Okta dev-org settings, etc.)
 ```
 
 ### Running on local Kubernetes (multi-node)
 
-All five workloads (2 web apps, 2 BFFs, `example-service`) can run as separate Deployments (with PostgreSQL) on a local 3-node kind cluster, on the same ports as `pnpm dev`. Needs only Docker Desktop. See [infra/k8s/local/README.md](infra/k8s/local/README.md); quick start: `./infra/k8s/local/kind-local up` (macOS/Linux) or `infra\k8s\local\kind-local up` (Windows).
+All four workloads (2 web apps, 2 BFFs) can run as separate Deployments (with PostgreSQL) on a local 3-node kind cluster, on the same ports as `pnpm dev`. Needs only Docker Desktop. See [infra/k8s/local/README.md](infra/k8s/local/README.md); quick start: `./infra/k8s/local/kind-local up` (macOS/Linux) or `infra\k8s\local\kind-local up` (Windows).
+
+### Running the frontend against a remote backend
+
+To run `web-customer` locally against a deployed BFF (e.g. Azure), use the opt-in Vite dev proxy. It forwards `/api/*` to the target and strips the `Origin` header, so the remote `CORS_ORIGINS` doesn't need to allow localhost:
+
+```bash
+cd apps/web-customer
+API_PROXY_TARGET=<bff-url> VITE_API_BASE_URL=/api pnpm dev
+```
+
+Replace `<bff-url>` with the remote BFF origin (e.g. `http://api.example.com`). Both variables are required. The proxy only activates when `API_PROXY_TARGET` is set, and only applies to the dev server, not `vite build`. There is no mock sign-in: sign in through the remote BFF as a real (Okta) user.
 
 ---
 
@@ -217,7 +194,7 @@ All five workloads (2 web apps, 2 BFFs, `example-service`) can run as separate D
 This repo is configured for `cproj` so multiple branches can run side-by-side in independent git worktrees with non-colliding port ranges. Configuration lives in `.cproj/project.yaml`.
 
 ```bash
-# Spin up a new worktree off develop (auto-allocates a port offset)
+# Spin up a new worktree off dev (auto-allocates a port offset)
 cproj new feature/<short-name>
 
 # See active worktrees
@@ -261,10 +238,10 @@ rc build
 # 4. Run interactive setup (configures auth, skips onboarding prompts)
 rc setup
 
-# 5. Add Bitbucket to rc's allowed network domains
+# 5. Add GitHub to rc's allowed network domains
 #    Edit ~/.config/remote-claude/config.yaml and add under network.allowed_domains:
-#      - bitbucket.org
-#      - api.bitbucket.org
+#      - github.com
+#      - api.github.com
 ```
 
 ### Per-project init (already done for this repo)

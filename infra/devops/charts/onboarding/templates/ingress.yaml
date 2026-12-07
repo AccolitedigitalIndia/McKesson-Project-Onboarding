@@ -1,0 +1,163 @@
+{{- if .Values.ingress.enabled }}
+{{- if .Values.ingress.singleHost }}
+{{- /*
+Single-host layout: the web app and the API share one origin, like the Vite dev proxy
+(apps/web-customer/vite.config.ts). Needed for the cookie sign-in: the sign-in screens call
+/auth/* on the web app's own origin and the session cookie must reach /api/* on that origin too.
+  /auth/*  -> bff-customer, path unchanged
+  /api/*   -> bff-customer, "/api" stripped (second Ingress: rewrite-target applies per Ingress)
+  /*       -> web-customer
+*/}}
+{{- $host := .Values.ingress.singleHost }}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ .Values.ingress.name }}
+  labels:
+    {{- include "onboarding.labels" . | nindent 4 }}
+  {{- with .Values.ingress.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  ingressClassName: {{ .Values.ingress.className }}
+  {{- if .Values.ingress.tls.enabled }}
+  tls:
+    - hosts: [{{ $host | quote }}]
+      secretName: {{ required "ingress.tls.secretName is required when TLS is enabled" .Values.ingress.tls.secretName }}
+  {{- end }}
+  rules:
+    - host: {{ $host | quote }}
+      http:
+        paths:
+          {{- if .Values.bffCustomer.enabled }}
+          - path: /auth
+            pathType: Prefix
+            backend:
+              service:
+                name: bff-customer
+                port: { number: {{ .Values.bffCustomer.port }} }
+          {{- end }}
+          {{- if .Values.webCustomer.enabled }}
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: web-customer
+                port: { number: {{ .Values.webCustomer.servicePort }} }
+          {{- end }}
+{{- if .Values.bffCustomer.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ .Values.ingress.name }}-api
+  labels:
+    {{- include "onboarding.labels" . | nindent 4 }}
+  annotations:
+    {{- with .Values.ingress.annotations }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+    nginx.ingress.kubernetes.io/use-regex: "true"
+    nginx.ingress.kubernetes.io/rewrite-target: /$2
+spec:
+  ingressClassName: {{ .Values.ingress.className }}
+  {{- if .Values.ingress.tls.enabled }}
+  tls:
+    - hosts: [{{ $host | quote }}]
+      secretName: {{ .Values.ingress.tls.secretName }}
+  {{- end }}
+  rules:
+    - host: {{ $host | quote }}
+      http:
+        paths:
+          - path: /api(/|$)(.*)
+            pathType: ImplementationSpecific
+            backend:
+              service:
+                name: bff-customer
+                port: { number: {{ .Values.bffCustomer.port }} }
+{{- end }}
+{{- $inv := .Values.ingress.invitationService }}
+{{- if and $inv $inv.enabled }}
+{{- $svc := default dict (index .Values.services "invitation-service") }}
+{{- $svcPort := required "services.invitation-service.port is required for ingress.invitationService" $svc.port }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ .Values.ingress.name }}-invitations
+  labels:
+    {{- include "onboarding.labels" . | nindent 4 }}
+  annotations:
+    {{- with .Values.ingress.annotations }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+    nginx.ingress.kubernetes.io/limit-rps: {{ $inv.rateLimitRps | quote }}
+    {{- with $inv.allowedSourceRanges }}
+    nginx.ingress.kubernetes.io/whitelist-source-range: {{ join "," . | quote }}
+    {{- end }}
+spec:
+  ingressClassName: {{ .Values.ingress.className }}
+  {{- if .Values.ingress.tls.enabled }}
+  tls:
+    - hosts: [{{ $host | quote }}]
+      secretName: {{ .Values.ingress.tls.secretName }}
+  {{- end }}
+  rules:
+    - host: {{ $host | quote }}
+      http:
+        paths:
+          - path: /invitationService
+            pathType: Prefix
+            backend:
+              service:
+                name: invitation-service
+                port: { number: {{ $svcPort }} }
+{{- end }}
+{{- else }}
+{{- /* Two-host layout: web and API on their own hostnames. */}}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ .Values.ingress.name }}
+  labels:
+    {{- include "onboarding.labels" . | nindent 4 }}
+  {{- with .Values.ingress.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  ingressClassName: {{ .Values.ingress.className }}
+  {{- if .Values.ingress.tls.enabled }}
+  tls:
+    - hosts:
+        - {{ required "ingress.hosts.web is required" .Values.ingress.hosts.web | quote }}
+        - {{ required "ingress.hosts.api is required" .Values.ingress.hosts.api | quote }}
+      secretName: {{ required "ingress.tls.secretName is required when TLS is enabled" .Values.ingress.tls.secretName }}
+  {{- end }}
+  rules:
+    {{- if .Values.webCustomer.enabled }}
+    - host: {{ required "ingress.hosts.web is required" .Values.ingress.hosts.web | quote }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: web-customer
+                port: { number: {{ .Values.webCustomer.servicePort }} }
+    {{- end }}
+    {{- if .Values.bffCustomer.enabled }}
+    - host: {{ required "ingress.hosts.api is required" .Values.ingress.hosts.api | quote }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: bff-customer
+                port: { number: {{ .Values.bffCustomer.port }} }
+    {{- end }}
+{{- end }}
+{{- end }}

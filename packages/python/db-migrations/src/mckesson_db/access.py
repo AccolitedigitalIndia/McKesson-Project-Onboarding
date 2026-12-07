@@ -14,12 +14,17 @@ from dataclasses import dataclass
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from mckesson_db.constants import INTERNAL_TENANT_UID, UserType
 from mckesson_db.models import (
     AuthGroup,
     AuthGroupPermission,
     AuthPermission,
+    UserAddonInfo,
     UserGroup,
 )
+
+PRIMARY = "primary"
+SECONDARY = "secondary"
 
 
 @dataclass(frozen=True)
@@ -59,3 +64,37 @@ async def load_staff_access(
         .order_by(AuthPermission.code)
     )
     return StaffAccess(groups=tuple(groups), permissions=tuple(permissions))
+
+
+async def _matrix_codes(session: AsyncSession, group_names: set[str]) -> frozenset[str]:
+    rows = await session.scalars(
+        select(AuthPermission.code)
+        .join(AuthGroupPermission, AuthGroupPermission.permission_uid == AuthPermission.uid)
+        .join(AuthGroup, AuthGroup.uid == AuthGroupPermission.group_uid)
+        .where(
+            AuthGroup.is_active,
+            AuthPermission.is_active,
+            AuthGroup.group_name.in_(sorted(group_names)),
+        )
+        .distinct()
+    )
+    return frozenset(rows)
+
+
+async def load_permission_codes(
+    session: AsyncSession, user_uid: uuid.UUID, user_type: str
+) -> frozenset[str]:
+    """The active permission codes a user holds right now.
+
+    Internal users: their active roles in the internal tenant. External users: the ``primary`` or
+    ``secondary`` matrix group, from ``user_addon_info.is_primary``. Empty when nothing applies.
+    """
+    if user_type == UserType.INTERNAL:
+        access = await load_staff_access(session, user_uid, INTERNAL_TENANT_UID)
+        return frozenset(access.permissions)
+    is_primary = await session.scalar(
+        select(UserAddonInfo.is_primary).where(UserAddonInfo.user_uid == user_uid)
+    )
+    if is_primary is None:
+        return frozenset()
+    return await _matrix_codes(session, {PRIMARY if is_primary else SECONDARY})

@@ -275,11 +275,8 @@ class OnboardingState(BaseModel):
 
 
 class DemoFailureMode(StrEnum):
-    # Per-submission failure-injection knob honored by /onboarding/submit only
-    # when DEMO_MODE=true. Three modes that map to specific activation stages
-    # in the simulator (see app.workflow.activation). Document rejection
-    # (B1.4 concern) and Claude API timeout (B1.7 concern) intentionally
-    # excluded — they don't apply to the activation timeline.
+    # Failure modes that map to specific activation stages in the simulator (see
+    # app.workflow.activation). A reviewer's place_hold action sets compliance_hold.
     broker_timeout = "broker_timeout"
     compliance_hold = "compliance_hold"
     activation_failure = "activation_failure"
@@ -438,10 +435,6 @@ class SubmitRequest(BaseModel):
     model_config = _CAMEL
 
     customer_id: str = Field(min_length=1, max_length=64)
-    # demo_failure_mode is silently ignored when DEMO_MODE is unset — the
-    # gate lives in the route, not the schema, so deployed envs can still
-    # accept the payload without forcing the frontend to branch.
-    demo_failure_mode: DemoFailureMode | None = None
     # PoC ONLY — frontend hands the backend exactly what to send. Real
     # product would manage templates + recipient server-side. All three
     # nullish so existing callers (tests, etc.) keep working unchanged.
@@ -477,9 +470,8 @@ class OnboardingStatusResponse(BaseModel):
     stages: list[ActivationStageItem]
     submitted_at: str
     completed_at: str | None = None
-    # Echoed back so the UI can label the demo path (e.g. "Compliance hold —
-    # demo mode"). Only populated when set on the submission AND DEMO_MODE
-    # was active at submit time.
+    # Echoed back so the UI can label a held submission (e.g. "Compliance hold"). Set when a
+    # reviewer places a hold.
     demo_failure_mode: DemoFailureMode | None = None
 
 
@@ -590,74 +582,6 @@ class CreditLookupResponse(BaseModel):
     checked_at: str
 
 
-class ActivationOverride(StrEnum):
-    # /debug/controls' activation-failure knob. `happy` overrides the
-    # session record's stamped demo_failure_mode to force a clean
-    # activation timeline. The other three mirror DemoFailureMode but
-    # live as their own enum so the override surface carries the extra
-    # `happy` sentinel without polluting DemoFailureMode (which has
-    # on-the-wire SubmitRequest / OnboardingStatusResponse consumers
-    # that should never see "happy" as a stored value).
-    happy = "happy"
-    broker_timeout = "broker_timeout"
-    compliance_hold = "compliance_hold"
-    activation_failure = "activation_failure"
-
-
-class DebugControlsState(BaseModel):
-    # Facilitator switchboard read by /debug/controls (B1.7). Each
-    # override field uses tri-state semantics where the facilitator
-    # might plausibly want to force happy as well as force failure:
-    #   - None / omitted: existing logic wins (filename triggers,
-    #     sentinel identifiers, payload demo_failure_mode).
-    #   - explicit "happy" value: override to happy path, suppressing
-    #     any natural triggers.
-    #   - explicit failure value: override to that failure.
-    # claude_timeout is the one binary case — there's no meaningful
-    # "force success" for an in-flight LLM error injection.
-    model_config = _CAMEL
-
-    # None = filename triggers `_REJECT.` / `_INVALID.` decide.
-    # True = force every upload to issues_detected (suppress filename).
-    # False = force every upload to ready (suppress filename triggers).
-    document_rejection: bool | None = None
-
-    # Per-broker overrides. `valid` / `active` / `good` force the happy
-    # response even for a sentinel id; failure values force that
-    # response for any id.
-    dea_status: DeaLookupStatusEnum | None = None
-    accreditation_status: AccreditationLookupStatusEnum | None = None
-    credit_status: CreditLookupStatusEnum | None = None
-
-    # When true, /intake/classify's evaluate_exception path raises
-    # anthropic.APITimeoutError before hitting the SDK. Free during
-    # demos; existing graceful-degradation catch in routes/intake.py
-    # surfaces a low-confidence deterministic result.
-    claude_timeout: bool = False
-
-    # Server-wins override at /onboarding/{id}/status read time.
-    # ActivationOverride.happy clears the record's stamped value;
-    # specific failure modes override it.
-    activation_failure: ActivationOverride | None = None
-
-
-class ReseedResponse(BaseModel):
-    # Response payload for POST /debug/reseed. Surfaces the post-reseed
-    # state so a facilitator can see at a glance which fixtures landed
-    # and how much prior in-memory data was wiped.
-    model_config = _CAMEL
-
-    # Count of records in _SESSION_STORE after apply_seeded_sessions runs.
-    sessions_seeded: int
-    # Seeded customer ids in fixture-file order (matches the FE narrative
-    # in apps/web-customer/src/lib/internal/mockCustomerReview.ts and the seed
-    # JSON at apps/bff-customer/src/app/data/seed_sessions.json).
-    customer_ids: list[str]
-    # Pre-clear count of _UPLOAD_STORE so the response shows how much
-    # upload state was discarded by the reseed.
-    uploads_cleared: int
-
-
 class InternalActionType(StrEnum):
     # Reviewer actions for B1.9 POST /onboarding/{submission_id}/action.
     approve = "approve"
@@ -728,3 +652,244 @@ class ActionAuditEntry(BaseModel):
     verification_id: str | None = None
     actor_user_id: str
     applied_at: str
+
+
+# ---------------------------------------------------------------------------
+# Customer sign-in (custom screens: email -> password or passkey -> emailed code)
+# ---------------------------------------------------------------------------
+
+
+class SigninStep(StrEnum):
+    """Which screen the web app should show next."""
+
+    EMAIL = "email"  # 0.1: no attempt in progress
+    PASSWORD = "password"  # 3.1 / 3.2
+    CODE = "code"  # 3.4
+    NOT_FOUND = "not_found"  # 0.2 (explicit enumeration mode only)
+    STAFF = "staff"  # 1.1: a McKesson address; go to redirect_to (staff sign-in)
+    # 3.3: choose the first factor, password or passkey (accounts with a passkey). The emailed
+    # code (CODE) follows either one.
+    PASSKEY = "passkey"
+    NOT_ACTIVATED = "not_activated"  # 3.16
+    LOCKED = "locked"  # 3.5
+    FAILED = "failed"  # 3.14, with a support reference
+    DONE = "done"  # signed in; go to redirect_to
+    INVITATION_SENT = "invitation_sent"  # 3.16 / 2.4 / 2.5: a new invitation is on its way
+    # Invitation and activation (2.x)
+    ACTIVATION_SIGNIN = "activation_signin"  # 0.1 Log In for the invited email
+    CREATE_PASSWORD = "create_password"  # 2.8, step 1 of 3
+    # 2.7, step 2 of 3 (passkey_options set; error=passkey_failed: 2.10, may skip)
+    CREATE_PASSKEY = "create_passkey"
+    ENROLL_MFA = "enroll_mfa"  # 2.9, step 3 of 3: the one emailed code
+    ACCOUNT_READY = "account_ready"  # 2.11: activated and signed in
+    INVITATION_EXPIRED = "invitation_expired"  # 2.5
+    EXISTING_ACCOUNT = "existing_account"  # 2.2b
+    VERIFICATION_LOCKED = "verification_locked"  # 2.4
+    # Password recovery (3.6 to 3.10)
+    RESET_SENT = "reset_sent"  # 3.7
+    SET_NEW_PASSWORD = "set_new_password"  # 3.8
+    RESET_EXPIRED = "reset_expired"  # 3.9
+    PASSWORD_UPDATED = "password_updated"  # 3.10
+    # 3.12: signed in with the password because the passkey was lost or unavailable (3.11);
+    # offers a new passkey on this device, which replaces the old ones, or "Not now".
+    REPLACE_PASSKEY = "replace_passkey"
+
+
+class SigninError(StrEnum):
+    INVALID_PASSWORD = "invalid_password"
+    INVALID_CODE = "invalid_code"
+    CODE_EXPIRED = "code_expired"
+    RESEND_TOO_SOON = "resend_too_soon"
+    PASSKEY_FAILED = "passkey_failed"  # the passkey could not be used or created
+    PASSWORD_POLICY = "password_policy"  # see failed_rules
+
+
+class SigninIdentifyRequest(BaseModel):
+    model_config = _CAMEL
+
+    email: EmailStr = Field(max_length=254)
+
+
+class SigninPasswordRequest(BaseModel):
+    model_config = _CAMEL
+
+    # Upper bound only stops oversized bodies; the IdP owns the password rules.
+    password: str = Field(min_length=1, max_length=1024, repr=False)
+
+
+class SigninCodeRequest(BaseModel):
+    model_config = _CAMEL
+
+    code: str = Field(pattern=r"^\d{6}$", repr=False)
+
+
+_B64URL = re.compile(r"^[A-Za-z0-9_-]{1,4096}$")
+
+
+class SigninPasskeyRequest(BaseModel):
+    """A WebAuthn credential from navigator.credentials (binary fields base64url)."""
+
+    model_config = _CAMEL
+
+    credential: dict[str, Any]
+
+    @field_validator("credential")
+    @classmethod
+    def _bounded_credential(cls, value: dict[str, Any]) -> dict[str, Any]:
+        # Shape and size limits: a real credential is a few KB at most.
+        cred_id = value.get("id")
+        response = value.get("response")
+        if not isinstance(cred_id, str) or not _B64URL.match(cred_id):
+            raise ValueError("credential.id must be base64url (max 4096 chars)")
+        if not isinstance(response, dict):
+            raise ValueError("credential.response is required")
+        for key, item in response.items():
+            if isinstance(item, str) and len(item) > 16384:
+                raise ValueError(f"credential.response.{key} is too long")
+        if len(str(value)) > 32768:
+            raise ValueError("credential is too large")
+        return value
+
+
+class ActivationStartRequest(BaseModel):
+    model_config = _CAMEL
+
+    # From the invitation link; sent in the body, never logged.
+    token: str = Field(min_length=8, max_length=512, repr=False)
+
+
+class NewPasswordRequest(BaseModel):
+    model_config = _CAMEL
+
+    password: str = Field(min_length=1, max_length=1024, repr=False)
+
+
+class RecoveryStartRequest(BaseModel):
+    model_config = _CAMEL
+
+    email: EmailStr = Field(max_length=254)
+
+
+class RecoveryTokenRequest(BaseModel):
+    model_config = _CAMEL
+
+    token: str = Field(min_length=8, max_length=512, repr=False)
+
+
+class OktaStartRequest(BaseModel):
+    """okta_js transport: the email the browser is about to sign in with."""
+
+    model_config = _CAMEL
+
+    email: EmailStr = Field(max_length=254)
+
+
+class OktaStartResponse(BaseModel):
+    """`staff`: go to redirect_to. `idx`: drive Okta in the browser, echo `state` to complete.
+
+    `not_found`: no active account has this email (explicit enumeration mode only).
+    """
+
+    model_config = _CAMEL
+
+    step: Literal["staff", "idx", "not_found"]
+    redirect_to: str | None = None
+    state: str | None = None
+
+
+class OktaCompleteRequest(BaseModel):
+    """okta_js transport: the interaction code and PKCE verifier from the browser."""
+
+    model_config = _CAMEL
+
+    state: str = Field(min_length=1, max_length=256)
+    interaction_code: str = Field(min_length=1, max_length=2048, repr=False)
+    code_verifier: str = Field(min_length=43, max_length=128, repr=False)
+
+
+class SigninStepResponse(BaseModel):
+    """Every /auth/signin/* call answers with the next step.
+
+    Expected outcomes (wrong password, wrong code) are 200s with `error` set,
+    so the screen can show the inline message from the designs.
+    """
+
+    model_config = _CAMEL
+
+    step: SigninStep
+    masked_email: str | None = None
+    # The full email, only with activation_signin: the invitation's login screen
+    # shows it in the email field. Every other step sends masked_email only.
+    email: str | None = None
+    error: SigninError | None = None
+    # Wrong-code attempts used so far and allowed in total ("Attempt 2 of 3").
+    attempt: int | None = None
+    max_attempts: int | None = None
+    retry_after_seconds: int | None = None
+    reference: str | None = None
+    redirect_to: str | None = None
+    # Passkeys: whether the account has one (3.1 "Use a passkey instead"),
+    # and WebAuthn options for navigator.credentials.get/create (3.3, 2.7).
+    has_passkey: bool | None = None
+    passkey_options: dict[str, Any] | None = None
+    # 3.11: the customer said they can't use their passkey; the password screen says a new
+    # one can be set up after the code.
+    lost_passkey: bool | None = None
+    # Activation: names for the screen copy ("your Customer Co. account").
+    customer_name: str | None = None
+    # Password policy rules that failed (2.8, 3.8).
+    failed_rules: list[str] | None = None
+
+
+class ErrorDetail(BaseModel):
+    """Body of the standard unhandled-error response (ADR-0005, AC2).
+
+    `reference` is the request correlation ID — quote it to support to find the matching log lines.
+    Emitted by `onboard_logging.error_envelope`; keep the two in sync.
+    """
+
+    code: str
+    message: str
+    reference: str
+
+
+class ErrorEnvelope(BaseModel):
+    error: ErrorDetail
+
+
+class LegalDocumentSlugEnum(StrEnum):
+    """The legal documents the portal shows on its own pages (/legal/<slug>)."""
+
+    terms_of_use = "terms-of-use"
+    privacy_notice = "privacy-notice"
+    do_not_sell = "do-not-sell"
+
+
+class LegalSection(BaseModel):
+    """One section of a legal document: an optional heading over sanitised HTML.
+
+    `html` holds only p, br, strong, b, em, i, u, a (href), ul, ol, li and tables.
+    """
+
+    model_config = _CAMEL
+
+    heading: str | None = None
+    html: str
+
+
+class LegalDocument(BaseModel):
+    """GET /legal/{slug}: a legal document's text, from the configured content source.
+
+    Mirrors `LegalDocumentSchema` in @onboard/api-types. `last_updated` is the date as
+    published ("May 12, 2023"), or null when the source has none. `embed_url` is set
+    when the document is a page to embed (e.g. OneTrust's Do Not Sell request form)
+    rather than text; `sections` is then usually empty.
+    """
+
+    model_config = _CAMEL
+
+    slug: LegalDocumentSlugEnum
+    title: str
+    last_updated: str | None = None
+    sections: list[LegalSection]
+    embed_url: str | None = None

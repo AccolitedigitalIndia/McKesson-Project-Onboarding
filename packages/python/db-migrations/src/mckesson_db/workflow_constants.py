@@ -1,5 +1,5 @@
 # ruff: noqa: E501
-"""Values of the workflow-engine schema (migration 0010): the ``config`` and ``runtime`` schemas.
+"""Values of the workflow-engine schema (migration 0012): the ``config`` and ``runtime`` schemas.
 
 The enums are Python code, not database types. A column that takes one of these values is text with
 a CHECK, named ``<table>_<column>_ck``, that allows exactly these values (the same pattern as
@@ -49,6 +49,7 @@ class EventActionType(StrEnum):
     ADD_EXTERNAL_REF = "add_external_ref"
     RECORD_IDENTIFIER = "record_identifier"
     RECORD_VALUE_CHECK = "record_value_check"
+    RESTART_STEP = "restart_step"  # a new run of a step, so its actions run again
 
 
 class TenantIdType(StrEnum):
@@ -108,6 +109,15 @@ class ScopeKind(StrEnum):
     FORM = "form"
 
 
+class WhenSatisfied(StrEnum):
+    """Used by workflow_step.when_satisfied: what a step does when its done condition is already true
+    the first time it could start. ``skip`` marks it done without running its actions (the work was
+    already done, for example by the parent of a child onboarding); ``run`` runs it as usual."""
+
+    SKIP = "skip"
+    RUN = "run"
+
+
 class ChangeAction(StrEnum):
     """Used by change_response.response_automated, change_response.response_with_person, change_response.response_committed."""
 
@@ -128,6 +138,9 @@ class ActionTrigger(StrEnum):
 
     ON_START = "on_start"
     ON_DONE = "on_done"
+    # fires once its condition (params.when) is true while the step runs, e.g. a parent entity's
+    # created event has been seen
+    ON_EVENT = "on_event"
 
 
 class ClockTrigger(StrEnum):
@@ -156,6 +169,23 @@ class ActionType(StrEnum):
     CREATE_CREDIT_APPLICATION = "create_credit_application"
     SEND_CREDIT_PACKAGE = "send_credit_package"
     FLAG_CHANGE = "flag_change"
+    # an event that is to arrive later (a reminder, an expiry): see runtime.scheduled_event
+    SCHEDULE_EVENT = "schedule_event"
+
+
+class ScheduledSource(StrEnum):
+    """Used by runtime.scheduled_event.source_kind: who asked for the event."""
+
+    STEP_ACTION = "step_action"  # a schedule_event action written by hand on a step
+    SLA_RULE = "sla_rule"  # an SLA rule of the Configurator (source_name: the rule)
+    SLA_CLOCK = "sla_clock"  # an SLA clock that started (source_name: the clock)
+
+
+class ScheduledStatus(StrEnum):
+    """Used by runtime.scheduled_event.status."""
+
+    SCHEDULED = "scheduled"
+    DELIVERED = "delivered"
 
 
 class OnboardingStatus(StrEnum):
@@ -329,6 +359,7 @@ ENUM_COLUMNS: tuple[tuple[str, str, type[StrEnum], str], ...] = (
         "workflow_for_customer_type_status_ck",
     ),
     ("config.workflow_step", "scope", ScopeKind, "workflow_step_scope_ck"),
+    ("config.workflow_step", "when_satisfied", WhenSatisfied, "workflow_step_when_satisfied_ck"),
     (
         "config.workflow_step_action",
         "fires_when",
@@ -431,6 +462,8 @@ ENUM_COLUMNS: tuple[tuple[str, str, type[StrEnum], str], ...] = (
     ("runtime.tenant_id", "id_type", TenantIdType, "tenant_id_id_type_ck"),
     ("runtime.tenant_id", "status", TenantIdStatus, "tenant_id_status_ck"),
     ("runtime.sla_clock_event", "effect", ClockEffect, "sla_clock_event_effect_ck"),
+    ("runtime.scheduled_event", "status", ScheduledStatus, "scheduled_event_status_ck"),
+    ("runtime.scheduled_event", "source_kind", ScheduledSource, "scheduled_event_source_kind_ck"),
     ("runtime.change_request", "input_kind", InputKind, "change_request_input_kind_ck"),
     ("runtime.change_request", "reason", ChangeReason, "change_request_reason_ck"),
     ("runtime.change_request", "status", ChangeStatus, "change_request_status_ck"),

@@ -1,0 +1,53 @@
+"""``send_notice``: send a message from a template to an audience (the customer, Sales, a role).
+
+The payload the controller built (``wf_engine.actions``): the ``template`` key, the ``audience`` key
+and the ``variables`` filled from the onboarding. The sender is meant to render the template
+(``config.notification_template``), resolve the audience to real recipients, and send through an
+email or in-app channel.
+
+TODO(notice): MOCK. Nothing is rendered or sent. The sender answers ``NOTICE_SENT`` and the row is
+marked done, so the flow can be tried end to end. When a channel exists: render the template with
+the variables, resolve the audience (the customer's primary contact, a role, the task owner), send
+with the row's ``idempotency_key`` so a retry notifies once, and record that it went. Never log the
+variables, the recipients or the rendered text: they hold personal data (ADR-0005).
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from mckesson_db.workflow_constants import ActionType
+from onboard_logging import get_logger
+from pydantic import BaseModel, ConfigDict, Field
+
+from app.executor.base import ActionSender, SendContext
+
+log = get_logger(__name__)
+
+NOTICE_SENT = "NOTICE_SENT"
+
+
+class SendNoticePayload(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    template: str = Field(min_length=1)
+    audience: str = Field(min_length=1)
+    variables: dict[str, Any] = Field(default_factory=dict)
+
+
+class SendNoticeSender(ActionSender):
+    action_type = ActionType.SEND_NOTICE
+    payload_model = SendNoticePayload
+    payload: SendNoticePayload
+
+    async def send(self, ctx: SendContext) -> None:
+        # TODO(notice): replace this mock with rendering and sending through a real channel.
+        log.info(
+            "notice_sent",
+            result=NOTICE_SENT,
+            mock=True,
+            template=self.payload.template,
+            audience=self.payload.audience,
+            onboarding_case_uid=str(ctx.item.onboarding_case_uid),
+            tenant_uid=str(ctx.item.tenant_uid),
+        )

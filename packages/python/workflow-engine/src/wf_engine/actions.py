@@ -1,0 +1,350 @@
+"""Action payloads: what a step sends when it starts or finishes.
+
+The snapshot gives each action of a step its type, its target (queue, adapter operation or
+template) and ``params``. ``params`` says how to fill the payload from the onboarding, as a mapping
+of **sources**. A source is exactly one of:
+
+``{"field": "legal_name"}``   the current value of that data field
+``{"case": "tenant_name"}``   a fact about the onboarding itself (``CASE_ATTRIBUTES``)
+``{"identifier": "npi"}``      the customer's identifier of this type (verified, else unverified)
+``{"value": "text"}``         a fixed value
+
+========================  ===========================================  ==========================
+action type               params                                       payload
+========================  ===========================================  ==========================
+``call_adapter``          ``inputs``: name -> source                   ``operation``, ``inputs``
+                         ``fields`` (S07 only: the values it checks,
+                         see values.py)
+``create_task``           ``title`` (text), ``context``: label -> src  ``queue``, ``title``,
+                          ``on_complete`` ({"event": type, and         ``context``, ``step``,
+                          optionally "status" and "data"})
+                                                                       ``on_complete``
+``send_notice``           ``variables``: name -> source                ``template``, ``audience``,
+                                                                       ``variables``
+``invite_user``           (none)                                       ``what``, ``goes_to``
+``create_credit_application``  (none)                                  ``what``, ``goes_to``
+``send_credit_package``   (none)                                       ``what``, ``goes_to``
+``schedule_event``        ``event`` (an event type), ``after`` (an     ``event_type``, ``after``,
+                          interval), optional ``calendar``, ``data``   ``calendar``, ``due_at``,
+                                                                       ``data``
+========================  ===========================================  ==========================
+
+``schedule_event`` is how time enters the engine (designdocs/wf/SLA_Timers_Proposal.html): it does
+not wait or fire anything. It asks for an event of type ``event`` to arrive ``after`` the moment the
+action is planned, counted on the ``calendar`` (working time) or on the wall clock. When the event
+arrives it is an ordinary event: the controller reads it and responds through the ``on_event``
+actions that watch for it. ``due_at`` is in the payload but not in the key, so the action is queued
+once, with the due time of the first evaluation that planned it.
+
+Any of ``create_task``, ``send_notice`` and ``schedule_event`` may carry ``rule`` and ``part``
+(text): they say the action belongs to an SLA rule of the configurator (``app/sla_rules.py``) and
+which part of it. The controller ignores them.
+
+An ``on_event`` action fires once its ``when`` condition (the format of a dependency) is true while
+its step runs; no other action takes ``when``.
+
+An ``on_event`` action may say what to do while the onboarding is on hold, with ``while_held``:
+``"run"`` (still respond: an expiry), ``"skip"`` (drop it: a reminder that came due during the hold
+is not sent late, after the resume). Left out, the action waits and is planned at the first
+evaluation after the resume. See ``evaluate_held`` in controller.py.
+
+Any action may also have ``only_if``: a condition over facts. The action is planned only if it is
+true. For an adapter operation that has a ``param_schema`` in the snapshot, ``inputs`` must name
+every required property and, if the schema forbids others, nothing else.
+
+``params_problems`` checks the shape (the snapshot parser runs it, so a mistake is found when the
+snapshot is read, not when the action runs). ``plan_actions`` builds the payloads: pure, no I/O. An
+input whose source has no value yet is listed in ``missing`` and left out of the payload; whether to
+send it anyway is the caller's decision. Each action is keyed by the step, the run, the position and
+a hash of its payload, so a repeat is harmless.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from datetime import date, datetime
+from decimal import Decimal
+from typing import Any
+
+from wf_engine.clock import IntervalError, due_at, find_calendar, parse_interval
+from wf_engine.condition_eval import EvalContext
+from wf_engine.snapshot.conditions import shape_problems
+from wf_engine.snapshot.models import Action, Calendar, Step
+
+CASE_ATTRIBUTES = ("onboarding_id", "opportunity_id", "tenant_name", "customer_type")
+_MAPPING_KEY = {"call_adapter": "inputs", "create_task": "context", "send_notice": "variables"}
+WHILE_HELD = ("run", "skip")
+_ALLOWED = {
+    "call_adapter": {"inputs", "only_if", "when", "fields"},
+    "create_task": {"title", "context", "on_complete", "only_if", "when", "rule", "part"},
+    "send_notice": {"variables", "only_if", "when", "rule", "part"},
+    "invite_user": {"only_if", "when"},
+    "create_credit_application": {"only_if", "when"},
+    "send_credit_package": {"only_if", "when"},
+    "schedule_event": {"event", "after", "calendar", "data", "only_if", "when", "rule", "part"},
+}
+_ALLOWED = {kind: {*params, "while_held"} for kind, params in _ALLOWED.items()}
+
+
+def _source_problems(src: Any, field_keys: set[str]) -> list[str]:
+    if not isinstance(src, dict) or len(src) != 1:
+        return ["a source is an object with exactly one of field, case, identifier, value"]
+    ((kind, arg),) = src.items()
+    if kind == "field":
+        return [] if arg in field_keys else [f"no data field {arg!r}"]
+    if kind == "case":
+        return [] if arg in CASE_ATTRIBUTES else [f"no case attribute {arg!r}"]
+    if kind == "identifier":
+        return [] if isinstance(arg, str) and arg else ["an identifier source names a type"]
+    if kind == "value":
+        return []
+    return [f"unknown source {kind!r}"]
+
+
+def _schedule_problems(params: Mapping[str, Any]) -> list[str]:
+    problems: list[str] = []
+    event = params.get("event")
+    if not isinstance(event, str) or not event:
+        problems.append("schedule_event needs 'event', the type of the event to arrive")
+    after = params.get("after")
+    if not isinstance(after, str):
+        problems.append("schedule_event needs 'after', an interval such as '48 hours'")
+    else:
+        try:
+            parse_interval(after)
+        except IntervalError as e:
+            problems.append(f"after: {e}")
+    calendar = params.get("calendar")
+    if calendar is not None and not isinstance(calendar, str):
+        problems.append("calendar is the name of a calendar")
+    if not isinstance(params.get("data", {}), dict):
+        problems.append("data must be an object")
+    return problems
+
+
+def params_problems(action: Action, field_keys: set[str]) -> list[str]:
+    """What is wrong with an action's params, as messages (empty if nothing)."""
+    allowed = _ALLOWED.get(action.action_type)
+    if allowed is None:
+        return [] if not action.params else [f"{action.action_type} takes no params here"]
+    problems = [f"unknown param {k!r}" for k in sorted(set(action.params) - allowed)]
+    when = action.params.get("when")
+    if action.fires_when == "on_event" and when is None:
+        problems.append("an on_event action needs a 'when' condition")
+    elif action.fires_when != "on_event" and when is not None:
+        problems.append("'when' belongs to an on_event action")
+    elif when is not None:
+        problems += [f"when: {p}" for p in shape_problems(when)]
+    only_if = action.params.get("only_if")
+    if only_if is not None:
+        problems += [f"only_if: {p}" for p in shape_problems(only_if)]
+    while_held = action.params.get("while_held")
+    if while_held is not None and (while_held not in WHILE_HELD or action.fires_when != "on_event"):
+        problems.append(f"while_held is one of {', '.join(WHILE_HELD)}, on an on_event action")
+    on_complete = action.params.get("on_complete")
+    if on_complete is not None and not (
+        action.action_type == "create_task"
+        and isinstance(on_complete, dict)
+        and {"event"} <= set(on_complete) <= {"event", "status", "data"}
+        and isinstance(on_complete["event"], str)
+        and on_complete["event"]
+        and isinstance(on_complete.get("status", ""), str)
+        and isinstance(on_complete.get("data", {}), dict)
+    ):
+        problems.append(
+            'on_complete is {"event": an event type, optional "status": text, "data": object}, '
+            "for a task"
+        )
+    for marker in ("rule", "part"):
+        if marker in action.params and not isinstance(action.params[marker], str):
+            problems.append(f"{marker} must be text")
+    if action.action_type == "schedule_event":
+        problems += _schedule_problems(action.params)
+    fields = action.params.get("fields")
+    if fields is not None:
+        listed = isinstance(fields, list) and fields and all(isinstance(f, str) for f in fields)
+        if action.action_type != "call_adapter" or not listed:
+            problems.append("fields is a list of data fields, for a call_adapter")
+        else:
+            problems += [f"fields: no data field {f!r}" for f in fields if f not in field_keys]
+    title = action.params.get("title")
+    if title is not None and (not isinstance(title, str) or not title.strip()):
+        problems.append("title must be text")
+    key = _MAPPING_KEY.get(action.action_type, "inputs")
+    mapping = action.params.get(key, {})
+    if not isinstance(mapping, dict):
+        return [*problems, f"{key} must map a name to a source"]
+    for name, src in sorted(mapping.items()):
+        problems += [f"{key}.{name}: {p}" for p in _source_problems(src, field_keys)]
+    schema = action.param_schema
+    if action.action_type == "call_adapter" and schema is not None:
+        required = set(schema.get("required", []))
+        problems += [
+            f"input {n!r} is required by the operation" for n in sorted(required - set(mapping))
+        ]
+        if schema.get("additionalProperties") is False:
+            known = set(schema.get("properties", {}))
+            problems += [
+                f"input {n!r} is not one the operation takes" for n in sorted(set(mapping) - known)
+            ]
+    return problems
+
+
+@dataclass(frozen=True)
+class PlannedAction:
+    step_code: str
+    position: int
+    fires_when: str
+    action_type: str
+    target: str  # the queue, the adapter operation, or the template
+    payload: dict[str, Any]
+    missing: tuple[str, ...]  # inputs whose source has no value yet
+    idempotency_key: str
+    while_held: str | None = None  # run, skip, or None (wait for the resume): see WHILE_HELD
+
+
+def _plain(value: Any) -> Any:
+    """A value as JSON holds it."""
+    if isinstance(value, Decimal):
+        return str(value)
+    if isinstance(value, date | datetime):
+        return value.isoformat()
+    if isinstance(value, Mapping):
+        return {str(k): _plain(v) for k, v in value.items()}
+    if isinstance(value, list | tuple):
+        return [_plain(v) for v in value]
+    return value
+
+
+def _resolve(src: Mapping[str, Any], ctx: EvalContext) -> Any:
+    ((kind, arg),) = src.items()
+    if kind == "field":
+        return ctx.state.values.get(arg)
+    if kind == "case":
+        return ctx.state.attributes.get(arg)
+    if kind == "identifier":
+        found = ctx.state.identifiers.get(arg) or ctx.state.unverified_identifiers.get(arg)
+        return found[0] if found else None
+    return arg
+
+
+def _fill(mapping: Mapping[str, Any], ctx: EvalContext) -> tuple[dict[str, Any], tuple[str, ...]]:
+    filled: dict[str, Any] = {}
+    missing: list[str] = []
+    for name, src in mapping.items():
+        value = _resolve(src, ctx)
+        if value is None:
+            missing.append(name)
+        else:
+            filled[name] = _plain(value)
+    return filled, tuple(missing)
+
+
+def _key(step: Step, action: Action, run_no: int, payload: dict[str, Any]) -> str:
+    # ``due_at`` is when the event is due, worked out from ``now``: it is not part of what the
+    # action is, so it stays out of the key
+    hashed = {k: v for k, v in payload.items() if k != "due_at"}
+    digest = hashlib.sha256(
+        json.dumps(hashed, sort_keys=True, separators=(",", ":")).encode()
+    ).hexdigest()[:16]
+    return f"{step.code}:{run_no}:{action.fires_when}:{action.position}:{digest}"
+
+
+def plan_actions(
+    step: Step,
+    ctx: EvalContext,
+    run_no: int,
+    fires_when: str,
+    now: datetime | None = None,
+    calendars: Sequence[Calendar] = (),
+) -> list[PlannedAction]:
+    """The actions of the step that fire now, with their payloads. ``now`` and ``calendars`` are
+    needed only by a ``schedule_event`` action, to work out when its event is due."""
+    planned: list[PlannedAction] = []
+    for action in step.actions:
+        if action.fires_when != fires_when:
+            continue
+        only_if = action.params.get("only_if")
+        if only_if is not None and not ctx.check(only_if):
+            continue
+        # ``on_event``: fires as soon as its condition (``params.when``, the same format as a
+        # dependency, e.g. ``{"event_seen": "onboard.tenant.created"}``) is true while the step
+        # runs. Planned again on every evaluation: the key is the same, so it is queued once. An
+        # ``on_event`` action with no condition never fires (publishing refuses it).
+        if fires_when == "on_event":
+            when = action.params.get("when")
+            if when is None or not ctx.check(when):
+                continue
+        mapping = action.params.get(_MAPPING_KEY.get(action.action_type, ""), {})
+        filled, missing = _fill(mapping, ctx)
+        payload: dict[str, Any]
+        if action.action_type == "call_adapter":
+            target = str(action.adapter_operation)
+            payload = {"operation": action.adapter_operation, "inputs": filled}
+        elif action.action_type == "create_task":
+            target = str(action.queue)
+            payload = {
+                "queue": action.queue,
+                "title": action.params.get("title") or step.name,
+                "context": filled,
+                "step": step.code,
+            }
+            if action.params.get("on_complete"):
+                payload["on_complete"] = action.params["on_complete"]
+        elif action.action_type == "invite_user":
+            # the person is the onboarding's primary contact: the sender finds them, so the
+            # payload holds no email
+            target = "primary_contact"
+            payload = {"what": "Invite the primary contact", "goes_to": "primary contact"}
+        elif action.action_type == "create_credit_application":
+            # made in Salesforce from what the onboarding holds: the sender reads it, so the
+            # payload names the action only
+            target = "salesforce"
+            payload = {"what": "Create the credit application", "goes_to": "Salesforce"}
+        elif action.action_type == "schedule_event":
+            if now is None:
+                raise ValueError("planning a schedule_event action needs now")
+            event_type = str(action.params["event"])
+            calendar = action.params.get("calendar")
+            target = event_type
+            payload = {
+                "event_type": event_type,
+                "after": action.params["after"],
+                "calendar": calendar,
+                "due_at": due_at(
+                    now, action.params["after"], find_calendar(calendars, calendar)
+                ).isoformat(),
+            }
+            if action.params.get("data"):
+                payload["data"] = action.params["data"]
+            # who asked: an SLA rule of the Configurator, or a schedule_event written by hand
+            rule = action.params.get("rule")
+            payload["source_kind"] = "sla_rule" if rule else "step_action"
+            payload["source_name"] = rule
+        elif action.action_type == "send_credit_package":
+            target = "credit_team"
+            payload = {"what": "Build and send the credit package", "goes_to": "credit team"}
+        else:  # send_notice
+            target = str(action.template)
+            payload = {
+                "template": action.template,
+                "audience": action.audience,
+                "variables": filled,
+            }
+        planned.append(
+            PlannedAction(
+                step.code,
+                action.position,
+                action.fires_when,
+                action.action_type,
+                target,
+                payload,
+                missing,
+                _key(step, action, run_no, payload),
+                action.params.get("while_held"),
+            )
+        )
+    return planned

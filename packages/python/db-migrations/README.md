@@ -111,6 +111,7 @@ migrations/
     0007_drop_user_idp_columns.py       user.idp_issuer / idp_user_id dropped (the Okta id lives on user_addon_info)
     0008_user_group.py                  user_group replaces user_permission (staff roles assigned in the portal)
     0009_user_session.py                user_session (sessions of users of any type)
+    0011_permission_matrix.py           permission matrix of Epic E5 (proposed): staff roles, customer roles, permission codes
 tests/
   unit/                                 no database needed
   integration/                          needs PostgreSQL 16 (see Tests)

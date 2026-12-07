@@ -1,0 +1,106 @@
+{{- if .Values.bffCustomer.enabled }}
+{{- $cfg := set (deepCopy .Values.bffCustomer.config) "ENVIRONMENT" .Values.global.environment }}
+{{- $secretName := include "onboarding.bffSecretName" . }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: bff-customer-config
+  labels:
+    app.kubernetes.io/name: bff-customer
+    {{- include "onboarding.labels" . | nindent 4 }}
+data:
+  {{- range $k, $v := $cfg }}
+  {{ $k }}: {{ $v | toString | quote }}
+  {{- end }}
+{{- if .Values.keyVault.enabled }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: bff-customer
+  labels:
+    app.kubernetes.io/name: bff-customer
+    {{- include "onboarding.labels" . | nindent 4 }}
+  annotations:
+    azure.workload.identity/client-id: {{ .Values.keyVault.workloadIdentityClientId | quote }}
+    azure.workload.identity/tenant-id: {{ .Values.keyVault.tenantId | quote }}
+{{- end }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: bff-customer
+  labels:
+    app.kubernetes.io/name: bff-customer
+    {{- include "onboarding.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.bffCustomer.replicas }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: bff-customer
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: bff-customer
+        {{- include "onboarding.labels" . | nindent 8 }}
+        {{- if .Values.keyVault.enabled }}
+        azure.workload.identity/use: "true"
+        {{- end }}
+      annotations:
+        # Roll the pods when the non-secret configuration changes.
+        checksum/config: {{ toJson $cfg | sha256sum }}
+    spec:
+      {{- if .Values.keyVault.enabled }}
+      serviceAccountName: bff-customer
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1001
+        runAsGroup: 1001
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: api
+          image: {{ include "onboarding.image" (list . .Values.bffCustomer) | quote }}
+          imagePullPolicy: IfNotPresent
+          ports:
+            - { name: http, containerPort: {{ .Values.bffCustomer.port }} }
+          envFrom:
+            {{- if $secretName }}
+            - secretRef: { name: {{ $secretName | quote }} }
+            {{- end }}
+            - configMapRef: { name: bff-customer-config }
+          readinessProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: { path: /health, port: http }
+            initialDelaySeconds: 15
+            periodSeconds: 15
+          resources:
+            {{- toYaml .Values.bffCustomer.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: { drop: [ALL] }
+          {{- if .Values.keyVault.enabled }}
+          volumeMounts:
+            - { name: keyvault, mountPath: /mnt/secrets-store, readOnly: true }
+          {{- end }}
+      {{- if .Values.keyVault.enabled }}
+      volumes:
+        {{- include "onboarding.kvVolume" . | nindent 8 }}
+      {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: bff-customer
+  labels:
+    app.kubernetes.io/name: bff-customer
+    {{- include "onboarding.labels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: bff-customer
+  ports:
+    - { name: http, port: {{ .Values.bffCustomer.port }}, targetPort: http }
+{{- end }}

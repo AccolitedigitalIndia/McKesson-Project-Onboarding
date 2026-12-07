@@ -17,11 +17,12 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
-from app import debug_controls
+from app.access import require_customer_access
 from app.auth import CurrentUser
 from app.data.fixtures import load_customers
 from app.limiter import limiter
 from app.logging import get_logger
+from authz_core import requires
 from fastapi import APIRouter, File, Form, HTTPException, Path, Request, Response, UploadFile
 from shared_api.schemas import DocumentUploadResponse, DocumentUploadStatusEnum
 
@@ -75,10 +76,6 @@ _STORE_TTL_SECS = 3600.0
 
 # Filename substrings that force `issues_detected`. The trailing dot is part
 # of the trigger — `_REJECT.pdf` matches, `_REJECT_v2.pdf` does not.
-# Retained alongside B1.7's /debug/controls override layer: the filename
-# trigger is the zero-config path for fixture-driven demos and tests; the
-# override is the facilitator's mid-demo switch (and can suppress the
-# filename trigger via `documentRejection: false`).
 _ISSUE_TRIGGERS = ("_REJECT.", "_INVALID.")
 
 _FORCED_OUTCOME_ISSUES = "issues_detected"
@@ -144,16 +141,6 @@ def _compute_status(
         return DocumentUploadStatusEnum.accepted, []
     if elapsed < _VALIDATING_PHASE_SECS:
         return DocumentUploadStatusEnum.validating, []
-    # B1.7 facilitator override applied after the validating window so
-    # the timeline still shows progression — same place the natural
-    # filename trigger fires. Tri-state: True forces issues_detected,
-    # False suppresses any natural trigger and forces ready, None falls
-    # through to the existing filename-trigger logic.
-    override = debug_controls.get_document_override()
-    if override is True:
-        return DocumentUploadStatusEnum.issues_detected, list(_FORCED_ISSUES_MESSAGES)
-    if override is False:
-        return DocumentUploadStatusEnum.ready, []
     if record.forced_outcome == _FORCED_OUTCOME_ISSUES:
         return DocumentUploadStatusEnum.issues_detected, list(_FORCED_ISSUES_MESSAGES)
     return DocumentUploadStatusEnum.ready, []
@@ -188,9 +175,7 @@ types, 413 on size overflow.
 > - `*_REJECT.*` → forces `issues_detected` after the validating phase
 > - `*_INVALID.*` → forces `issues_detected` after the validating phase
 >
-> All other uploads progress to `ready`. Facilitators can override or
-> suppress these triggers globally via `PUT /debug/controls`
-> (`documentRejection: true | false | null`).
+> All other uploads progress to `ready`.
 """
 
 
@@ -255,6 +240,7 @@ _DOCUMENT_UPLOAD_RESPONSES: dict[int | str, dict[str, Any]] = {
     description=_UPLOAD_DEMO_DESCRIPTION,
     responses=_DOCUMENT_UPLOAD_RESPONSES,
 )
+@requires("wizard.access")
 # 10/min cap below the global 100/min default. Each upload is a 10 MB
 # body and an in-memory record write — costlier than the average GET.
 @limiter.limit("10/minute")  # type: ignore[untyped-decorator]
@@ -279,8 +265,15 @@ async def upload_document(
     # and reflected in tests / OpenAPI examples); revisit when customers
     # come from a real store. H1 multi-tenancy will replace this with a
     # per-tenant ACL anyway.
-    if customer_id is not None and not _customer_exists(customer_id):
-        raise HTTPException(status_code=422, detail="Unknown customer_id")
+    if customer_id is not None:
+        # Whose customer is this? Another customer's id (or one that does not exist) is a 404 that
+        # does not say which, so the upload cannot be used to find out which customers exist or to
+        # attach a document to somebody else's case. Unscoped fixture mode keeps its 422 below.
+        # This runs only when `customer_id` is sent (it is optional): an upload without one names
+        # no customer, is keyed to the caller's own user, and so has no customer to check.
+        await require_customer_access(customer_id, user)
+        if not _customer_exists(customer_id):
+            raise HTTPException(status_code=422, detail="Unknown customer_id")
 
     # Stream-count bytes so we reject oversized uploads without retaining
     # them in memory. `file.size` would be cheaper but isn't populated by
@@ -444,6 +437,7 @@ _DOCUMENT_STATUS_RESPONSES: dict[int | str, dict[str, Any]] = {
     description=_GET_DEMO_DESCRIPTION,
     responses=_DOCUMENT_STATUS_RESPONSES,
 )
+@requires("wizard.access")
 @limiter.limit("60/minute")  # type: ignore[untyped-decorator]
 async def get_document_status(
     request: Request,

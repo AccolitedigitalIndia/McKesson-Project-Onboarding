@@ -1,9 +1,8 @@
-"""Tests for OIDC JWKS-based token verification in non-mock mode.
+"""Tests for OIDC JWKS-based token verification with real signatures.
 
 Uses synthetic RSA keypairs and monkeypatches PyJWKClient.fetch_data so
-no real IdP or network access is involved. The mock-mode path is
-covered incidentally by the rate-limit suite; these tests exclusively
-exercise the production verification code path.
+no real IdP or network access is involved. The rest of the suite stands in for this check
+(conftest `_trust_test_tokens`); these tests exercise the real verification code path.
 """
 
 from __future__ import annotations
@@ -24,19 +23,26 @@ from starlette.requests import Request
 
 _KID = "test-kid-1"
 _ISSUER = "https://issuer.test/"
-_AUDIENCE = "https://api.lasso.test"
+_AUDIENCE = "https://api.onboard.test"
 _JWKS_URL = "https://issuer.test/.well-known/jwks.json"
 
 
 @pytest.fixture(autouse=True)
+def _trust_test_tokens() -> None:
+    """Override the suite's stand-in: this module tests the real signature verification."""
+
+
+@pytest.fixture(autouse=True)
 def _production_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    # Force the non-mock path regardless of what the surrounding shell has set.
+    # Force the deployed path regardless of what the surrounding shell has set.
     monkeypatch.setenv("ENVIRONMENT", "production")
-    monkeypatch.delenv("MOCK_AUTH", raising=False)
-    monkeypatch.delenv("DEMO_MODE", raising=False)
     monkeypatch.setenv("OIDC_JWKS_URL", _JWKS_URL)
     monkeypatch.setenv("OIDC_ISSUER", _ISSUER)
     monkeypatch.setenv("OIDC_AUDIENCE", _AUDIENCE)
+    # tests/evals/conftest.py loads the developer's real .env at collection, so an
+    # OIDC_CLIENT_ID set there would leak in and fail tokens that carry no cid.
+    # Tests that exercise the cid check set it themselves.
+    monkeypatch.delenv("OIDC_CLIENT_ID", raising=False)
 
 
 @pytest.fixture(autouse=True)
@@ -166,30 +172,47 @@ def test_audience_skipped_when_not_configured(
     assert ctx.user_id == "user-123"
 
 
-def test_demo_mode_alone_does_not_activate_mock_mode(monkeypatch: pytest.MonkeyPatch) -> None:
-    # Regression: DEMO_MODE used to be OR'd with MOCK_AUTH, so a deployed
-    # stack that shipped demoMode=true in Pulumi config silently enabled
-    # /auth/mock-token even after Supabase was active. Keep the gates split.
-    monkeypatch.setenv("ENVIRONMENT", "development")
-    monkeypatch.delenv("MOCK_AUTH", raising=False)
-    monkeypatch.setenv("DEMO_MODE", "true")
-    assert auth.is_mock_mode() is False
+_CUSTOMER_CID = "0oa-customer-app"
+_OTHER_APP_CID = "0oa-command-center-app"
 
 
-def test_mock_auth_activates_mock_mode_in_dev(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("ENVIRONMENT", "development")
-    monkeypatch.setenv("MOCK_AUTH", "true")
-    monkeypatch.delenv("DEMO_MODE", raising=False)
-    assert auth.is_mock_mode() is True
+def test_matching_client_id_is_accepted(
+    rsa_key: rsa.RSAPrivateKey, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("OIDC_CLIENT_ID", _CUSTOMER_CID)
+    ctx = auth.get_auth_context(_request_with(_mint(rsa_key, extra={"cid": _CUSTOMER_CID})))
+    assert ctx.user_id == "user-123"
 
 
-def test_is_demo_mode_controlled_by_demo_mode_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("ENVIRONMENT", "development")
-    monkeypatch.setenv("DEMO_MODE", "true")
-    monkeypatch.delenv("MOCK_AUTH", raising=False)
-    assert auth.is_demo_mode() is True
-    monkeypatch.setenv("DEMO_MODE", "false")
-    assert auth.is_demo_mode() is False
+def test_token_from_another_app_on_same_server_is_rejected(
+    rsa_key: rsa.RSAPrivateKey, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Two apps on one authorization server share iss, aud and signing keys.
+    # Only `cid` differs, so it is the only thing that rejects this token.
+    monkeypatch.setenv("OIDC_CLIENT_ID", _CUSTOMER_CID)
+    token = _mint(rsa_key, extra={"cid": _OTHER_APP_CID})
+    with pytest.raises(HTTPException) as exc:
+        auth.get_auth_context(_request_with(token))
+    assert exc.value.status_code == 401
+
+
+def test_missing_cid_is_rejected_when_client_id_configured(
+    rsa_key: rsa.RSAPrivateKey, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("OIDC_CLIENT_ID", _CUSTOMER_CID)
+    with pytest.raises(HTTPException) as exc:
+        auth.get_auth_context(_request_with(_mint(rsa_key)))
+    assert exc.value.status_code == 401
+
+
+def test_cid_not_checked_when_client_id_not_configured(
+    rsa_key: rsa.RSAPrivateKey, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Supabase and WorkOS tokens have no cid; leaving OIDC_CLIENT_ID unset keeps
+    # them working.
+    monkeypatch.delenv("OIDC_CLIENT_ID", raising=False)
+    ctx = auth.get_auth_context(_request_with(_mint(rsa_key, extra={"cid": _OTHER_APP_CID})))
+    assert ctx.user_id == "user-123"
 
 
 def test_missing_authorization_header_returns_401() -> None:
@@ -240,7 +263,7 @@ def test_whoami_returns_200_in_dev_with_valid_token(
 ) -> None:
     # Override the autouse prod fixture so the dev-gate passes; auth then
     # resolves normally against the JWKS mock.
-    monkeypatch.setenv("ENVIRONMENT", "development")
+    monkeypatch.setenv("ENVIRONMENT", "local")
     from app.main import app
     from fastapi.testclient import TestClient
 

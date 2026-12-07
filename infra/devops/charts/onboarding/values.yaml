@@ -1,0 +1,123 @@
+# Safe defaults shared by every environment. Environment-specific values live in
+# infra/devops/values/values-<env>.yaml and are layered on top (helm upgrade -f ...).
+# Nothing in this file is secret. Secrets come from Azure Key Vault (see keyVault below)
+# or from a pre-existing Kubernetes Secret named in bffCustomer.existingSecret.
+
+global:
+  # Written to ENVIRONMENT.
+  environment: ""
+  # ACR login server, e.g. <name>.azurecr.io. Set by the pipeline (--set global.registry=...).
+  registry: ""
+  # Image tag for every service unless a service overrides it. Set by the pipeline (commit SHA).
+  imageTag: ""
+  # Placeholder guard: values files for environments that do not exist yet contain "REPLACE-ME".
+  # The chart refuses to render while any remain, unless this is true. Only the lint step sets it.
+  allowPlaceholders: false
+
+bffCustomer:
+  enabled: true
+  image:
+    repository: bff-customer
+    tag: ""
+  replicas: 1 # keep at 1: onboarding sessions are held in memory and the rate limiter is per replica
+  port: 8000
+  # Non-secret environment variables for the API (rendered into a ConfigMap).
+  # ENVIRONMENT is taken from global.environment and must not be set here.
+  config:
+    LOG_FORMAT: json
+    SERVICE_NAME: bff-customer
+    CORS_ORIGINS: ""
+    WEB_APP_URL: ""
+  # Name of an existing Kubernetes Secret to load with envFrom (used when keyVault.enabled=false).
+  existingSecret: ""
+  resources:
+    requests: { cpu: 100m, memory: 192Mi }
+    limits: { memory: 512Mi }
+
+webCustomer:
+  enabled: true
+  image:
+    repository: web-customer
+    tag: ""
+  replicas: 1
+  containerPort: 8080 # nginx-unprivileged (infra/docker/web.Dockerfile)
+  servicePort: 80
+  resources:
+    requests: { cpu: 25m, memory: 32Mi }
+    limits: { memory: 128Mi }
+
+ingress:
+  enabled: true
+  name: onboarding
+  className: webapprouting.kubernetes.azure.com
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-body-size: 25m
+  # One hostname for web AND API (/auth and /api go to the API). Required for the cookie sign-in
+  # (Okta). When set, hosts.web / hosts.api are ignored.
+  singleHost: ""
+  hosts:
+    web: ""
+    api: ""
+  tls:
+    enabled: false
+    secretName: ""
+  # Public route /invitationService -> invitation-service. OFF by default: the service is internal-only, and
+  # its shared X-API-Key is its only authentication. Test environments only.
+  invitationService:
+    enabled: false
+    rateLimitRps: 2 # requests per second per caller IP
+    allowedSourceRanges: [] # optional CIDRs (e.g. a VPN's egress range); empty = any IP
+
+# Key Vault integration through the Secrets Store CSI driver and workload identity.
+# When enabled, the listed Key Vault secrets are synced into a Kubernetes Secret
+# (bffCustomer.secretName) at pod start and loaded as environment variables.
+# Only secret NAMES appear here, never values.
+keyVault:
+  enabled: false
+  name: ""
+  tenantId: ""
+  workloadIdentityClientId: "" # client ID of the user-assigned identity with "Key Vault Secrets User"
+  syncedSecretName: bff-customer-env
+  secrets: [] # - { objectName: dev-database-url, envName: DATABASE_URL }
+
+# Internal-only backends (no ingress), templates/internal-services.yaml. Each needs Key Vault (keyVault.enabled)
+# and its own workload identity; its secrets are synced into the Secret <name>-env. ENVIRONMENT comes from
+# global.environment and must not be set in config.
+services:
+  user-service:
+    enabled: false
+    image:
+      repository: user-service
+      tag: ""
+    port: 8003
+    readinessPath: /ready # checks the database
+    livenessPath: /health
+    workloadIdentityClientId: ""
+    config:
+      LOG_FORMAT: json
+      SERVICE_NAME: user-service
+    secrets: [] # - { objectName: qa-database-url, envName: DATABASE_URL }
+    resources:
+      requests: { cpu: 50m, memory: 128Mi }
+      limits: { memory: 384Mi }
+  invitation-service:
+    enabled: false
+    image:
+      repository: invitation-service
+      tag: ""
+    port: 8007
+    readinessPath: /health # 503 until user-service answers /ready
+    livenessPath: /livez
+    workloadIdentityClientId: ""
+    config:
+      LOG_FORMAT: json
+      SERVICE_NAME: invitation-service
+    secrets: []
+    resources:
+      requests: { cpu: 50m, memory: 128Mi }
+      limits: { memory: 384Mi }
+
+# Alembic migration as a Helm hook (pre-install / pre-upgrade). Needs DATABASE_URL in the secret.
+migration:
+  enabled: false
+  timeoutSeconds: 300

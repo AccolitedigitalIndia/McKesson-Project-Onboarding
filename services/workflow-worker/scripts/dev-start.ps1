@@ -1,0 +1,93 @@
+<#
+.SYNOPSIS
+  Starts the workflow-worker for development, on port 8004, in the background.
+
+.DESCRIPTION
+  Always the same port (8004), so dev-stop.ps1 can stop it every time. It refuses to start if the
+  port is already in use: run dev-stop.ps1 first.
+
+  Needs DATABASE_URL in the environment (it holds a password, so it is never kept in the repo):
+
+      $env:DATABASE_URL = 'postgresql://<user>:<password>@localhost:5432/<database>'
+
+  Settings it applies, unless you set them yourself first:
+    WORKFLOW_WORKER_TOKEN        dev-token-0123456789-abcdefgh (a local development token only)
+    WORKER_TEST_UI               true   the Workflow Runner at /wf-runner
+    WORKER_CONSUMER_ENABLED      true   the Postgres listener and the controller
+    WORKER_EXECUTOR_ENABLED      true   the action executor (sends the queued actions)
+    WORKER_ADAPTERS              manual      each lookup and check raises a task for you to answer (simulated: answers itself; off: none)
+    WORKER_RULES                 mock        a few rules answer from a mock, see README (off: none)
+
+  Use -NoConsumer to leave the controller off, -NoExecutor to leave the action executor off. The output goes to
+  logs/worker-dev.log (git-ignored); the script waits until the worker answers /ready.
+#>
+[CmdletBinding()]
+param(
+    [int]$Port = 8004,
+    [switch]$NoConsumer,
+    [switch]$NoExecutor,
+    [int]$WaitSeconds = 40
+)
+
+$ErrorActionPreference = 'Stop'
+$root = Split-Path -Parent $PSScriptRoot          # services/workflow-worker
+$repo = Split-Path -Parent (Split-Path -Parent $root)
+
+if (-not $env:DATABASE_URL) {
+    throw "DATABASE_URL is not set. Set it first, e.g. `$env:DATABASE_URL = 'postgresql://user:password@localhost:5432/database'"
+}
+# a worker that was just stopped can still hold the port for a moment: wait a few seconds for it
+for ($i = 0; $i -lt 10 -and (Get-NetTCPConnection -State Listen -LocalPort $Port -ErrorAction SilentlyContinue); $i++) {
+    Start-Sleep -Seconds 1
+}
+if (Get-NetTCPConnection -State Listen -LocalPort $Port -ErrorAction SilentlyContinue) {
+    throw "Port $Port is already in use. Run scripts/dev-stop.ps1 first."
+}
+
+if (-not $env:WORKFLOW_WORKER_TOKEN) { $env:WORKFLOW_WORKER_TOKEN = 'dev-token-0123456789-abcdefgh' }
+if (-not $env:WORKER_TEST_UI) { $env:WORKER_TEST_UI = 'true' }
+if ($NoConsumer) {
+    $env:WORKER_CONSUMER_ENABLED = 'false'
+} elseif (-not $env:WORKER_CONSUMER_ENABLED) {
+    $env:WORKER_CONSUMER_ENABLED = 'true'
+}
+
+if (-not $env:WORKER_ADAPTERS) { $env:WORKER_ADAPTERS = 'manual' }
+if (-not $env:WORKER_RULES) { $env:WORKER_RULES = 'mock' }
+if ($NoExecutor) {
+    $env:WORKER_EXECUTOR_ENABLED = 'false'
+} elseif (-not $env:WORKER_EXECUTOR_ENABLED) {
+    $env:WORKER_EXECUTOR_ENABLED = 'true'
+}
+
+$logs = Join-Path $repo 'logs'
+New-Item -ItemType Directory -Force -Path $logs | Out-Null
+$out = Join-Path $logs 'worker-dev.log'
+$err = Join-Path $logs 'worker-dev.err.log'
+
+$poetry = (Get-Command poetry -ErrorAction Stop).Source
+$arguments = @('run', 'uvicorn', 'app.main:create_app', '--factory', '--app-dir', 'src', '--port', "$Port")
+Start-Process -FilePath $poetry -ArgumentList $arguments -WorkingDirectory $root `
+    -WindowStyle Hidden -RedirectStandardOutput $out -RedirectStandardError $err | Out-Null
+
+$ready = $false
+for ($i = 0; $i -lt $WaitSeconds; $i++) {
+    Start-Sleep -Seconds 1
+    try {
+        $r = Invoke-WebRequest -Uri "http://localhost:$Port/ready" -UseBasicParsing -TimeoutSec 2
+        if ($r.StatusCode -eq 200) { $ready = $true; break }
+    } catch { }
+}
+
+if (-not $ready) {
+    Write-Warning "The worker did not answer /ready within $WaitSeconds seconds. Last lines of the log:"
+    if (Test-Path $err) { Get-Content $err -Tail 15 }
+    exit 1
+}
+
+Write-Host "workflow-worker is running on port $Port (database: $((($env:DATABASE_URL -split '/')[-1]) -replace '\?.*',''))"
+Write-Host "  consumer : $env:WORKER_CONSUMER_ENABLED"
+Write-Host "  executor : $env:WORKER_EXECUTOR_ENABLED (adapters: $env:WORKER_ADAPTERS, rules: $env:WORKER_RULES)"
+Write-Host "  test page: http://localhost:$Port/wf-runner#token=$env:WORKFLOW_WORKER_TOKEN"
+Write-Host "  log      : $out"
+Write-Host "Stop it with scripts/dev-stop.ps1"

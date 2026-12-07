@@ -5,27 +5,37 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
 
-from app.auth import is_demo_mode, is_development_env, is_mock_mode
-from app.db.engine import dispose_engine
+from app.auth import is_development_env
+from app.authz_wiring import build_interceptor
+from app.boot_checks import assert_customer_isolation_configured
+from app.db.engine import dispose_engine, get_sessionmaker
 from app.limiter import limiter
 from app.logging import configure_logging, get_logger
-from app.middleware import StructlogContextMiddleware
 from app.routes.auth import router as auth_router
 from app.routes.brokers import router as brokers_router
+from app.routes.current_user import router as current_user_router
 from app.routes.customer import router as customer_router
-from app.routes.debug import router as debug_router
 from app.routes.documents import router as documents_router
 from app.routes.health import router as health_router
 from app.routes.insights import router as insights_router
 from app.routes.intake import router as intake_router
-from app.routes.me import router as me_router
+from app.routes.legal import router as legal_router
+from app.routes.okta_events import router as okta_events_router
 from app.routes.onboarding import router as onboarding_router
 from app.routes.requirements import router as requirements_router
 from app.routes.validation import router as validation_router
-from app.workflow.demo_seed import seed_if_enabled
-from fastapi import FastAPI
+from app.signin import install_signin
+from auth_core.session_login import build_auth_router, init_session_login, install_session_login
+from authz_core import assert_routes_declared, mark_public
+from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.openapi.utils import get_openapi
+from onboard_logging import (
+    CorrelationMiddleware,
+    init_telemetry,
+    register_access_denied_handler,
+)
+from session_login.select import build_session_backend, login_settings_provider
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from slowapi.middleware import SlowAPIMiddleware
@@ -33,41 +43,34 @@ from slowapi.middleware import SlowAPIMiddleware
 configure_logging()
 log = get_logger(__name__)
 
+# The issuer name this BFF puts in the service tokens it mints. Services check it.
+SERVICE_TOKEN_ISSUER = "bff-customer"
 
-def _require_safe_prod_config() -> None:
-    # Refuse to boot if DEMO_MODE / MOCK_AUTH are on outside an explicit
-    # dev environment. Fail-safe rather than allow-listing only
-    # "production" — staging / uat / demo / blank / typo'd ENVIRONMENT
-    # values would all otherwise silently enable unsigned JWT acceptance.
-    # Pulumi.dev.yaml ships the flags as "false"; this guard exists for
-    # the copy-paste-into-other-stack regression.
-    demo_mode = os.getenv("DEMO_MODE", "false").lower() == "true"
-    mock_auth = os.getenv("MOCK_AUTH", "false").lower() == "true"
-    if (demo_mode or mock_auth) and not is_development_env():
-        raise RuntimeError(
-            "DEMO_MODE/MOCK_AUTH must not be enabled outside ENVIRONMENT=local|development|dev. "
-            "These flags bypass JWT signature verification and are dev-only."
-        )
+
+# auth-core's session routes: each reads the session cookie itself.
+_SESSION_LOGIN_PATHS = (
+    "/auth/login",
+    "/auth/callback",
+    "/auth/logout",
+    "/auth/session",
+    "/auth/session/extend",
+    "/auth/me",
+)
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-    log.info("startup", version="0.1.0", demo_mode=os.getenv("DEMO_MODE", "false"))
-    # ADR-0003 requires loud startup warnings whenever the dev-only flags
-    # are on, so a misconfigured deploy (or a developer running with the
-    # wrong env loaded) is unmissable rather than buried in an info field.
-    if is_demo_mode():
-        log.warning("DEBUG CONTROLS ENABLED — this build is NOT production-safe")
-    if is_mock_mode():
-        log.warning("MOCK AUTH ENABLED — this build does NOT verify tokens against Okta")
-    seed_if_enabled()
+    log.info("startup", version="0.1.0")
+    # Server-side Okta login (cookie session). A no-op when no OKTA_* variables are
+    # set, so Bearer-only deployments (the Supabase bridge) are unaffected.
+    await init_session_login(app)
     yield
     await dispose_engine()
     log.info("shutdown")
 
 
 def create_app() -> FastAPI:
-    _require_safe_prod_config()
+    assert_customer_isolation_configured()
 
     # /docs, /redoc, /openapi.json are attack surface in prod — they
     # enumerate every route and payload shape. Gate them behind
@@ -82,6 +85,12 @@ def create_app() -> FastAPI:
         redoc_url="/redoc" if is_dev else None,
         openapi_url="/openapi.json" if is_dev else None,
     )
+    # Every 403 gets the standard envelope (with the reference to quote) and one access_denied log.
+    register_access_denied_handler(app)
+    # Deny by default (MPL-351): the shared interceptor runs before every route, refuses one that
+    # declared nothing and reads the caller's permissions from the database on every call.
+    # Added before any route, because a router copies the app's dependencies when a route is added.
+    app.router.dependencies.append(Depends(build_interceptor()))
 
     cors_origins = [
         o.strip() for o in os.getenv("CORS_ORIGINS", "http://localhost:5173").split(",")
@@ -98,19 +107,43 @@ def create_app() -> FastAPI:
     app.state.limiter = limiter
     app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)  # type: ignore[arg-type]
     app.add_middleware(SlowAPIMiddleware)
-    app.add_middleware(StructlogContextMiddleware)
+    app.add_middleware(CorrelationMiddleware)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=cors_origins,
         allow_credentials=True,
         allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
-        allow_headers=["Content-Type", "Authorization", "X-Request-ID"],
+        allow_headers=["Content-Type", "Authorization", "X-Request-ID", "traceparent"],
+        # ADR-0005 AC1: browser code must be able to read the correlation ID.
+        expose_headers=["X-Request-ID"],
+    )
+    # ADR-0005: added last so the OTel span is active when CorrelationMiddleware runs.
+    init_telemetry(app, service_name=os.getenv("SERVICE_NAME", "bff-customer"), sqlalchemy=True)
+
+    # SESSION_BACKEND=db (the default) keeps sessions in the database through session-core; memory
+    # keeps the in-process login and is refused unless ENVIRONMENT=local. A half-configured db
+    # mode stops the boot here.
+    install_session_login(
+        app,
+        default_cookie_name="bff_customer_session",
+        required=False,
+        backend=build_session_backend(
+            login_settings_provider(app),
+            issuer_name=SERVICE_TOKEN_ISSUER,
+            get_sessionmaker=get_sessionmaker,
+        ),
     )
 
     app.include_router(health_router)
+    # Legal pages (terms, privacy): public, before sign-in.
+    app.include_router(legal_router)
     app.include_router(auth_router)
+    app.include_router(build_auth_router(login_event="customer_login"))
+    # The app's own sign-in screens (email -> password -> email code).
+    install_signin(app)
     app.include_router(customer_router)
-    app.include_router(me_router)
+    app.include_router(current_user_router)
+    app.include_router(okta_events_router)
     app.include_router(validation_router)
     app.include_router(requirements_router)
     app.include_router(insights_router)
@@ -118,12 +151,19 @@ def create_app() -> FastAPI:
     app.include_router(documents_router)
     app.include_router(brokers_router)
     app.include_router(onboarding_router)
-    # ADR-0003: /debug/* is registered conditionally so the routes do not
-    # exist in the ASGI app at all when DEMO_MODE is off. Eliminates the
-    # surface by construction, on top of the per-handler 404 gate and
-    # the boot-time prod-config refusal in _require_safe_prod_config.
-    if is_demo_mode():
-        app.include_router(debug_router)
+
+    # Routes that come from auth-core and the sign-in package cannot carry our decorator. They run
+    # before there is a session (or manage it themselves), so they are declared public here.
+    # CAUTION: a prefix makes EVERY route under it public, and the start-up check will not flag a
+    # new one. Before adding a route under these prefixes, check it is meant to be public: the
+    # test `test_the_public_routes_are_exactly_the_expected_ones` pins the exact list and fails.
+    mark_public(
+        app,
+        paths=_SESSION_LOGIN_PATHS,
+        prefixes=("/auth/signin", "/auth/activation", "/auth/recovery"),
+    )
+    # The service does not start with a route the interceptor cannot cover.
+    assert_routes_declared(app, docs_ok=is_dev)
 
     _customize_openapi(app)
     return app

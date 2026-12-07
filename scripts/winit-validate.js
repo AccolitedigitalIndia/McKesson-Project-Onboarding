@@ -2,7 +2,7 @@ import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 const ROOT = resolve(import.meta.dirname ?? ".", "..");
-const SCOPED_IMPORT_RE = /['"](@(?:lasso|mckesson)\/[\w-]+)['"]/g;
+const SCOPED_IMPORT_RE = /['"](@(?:onboard|mckesson)\/[\w-]+)['"]/g;
 
 function findSourceFiles(dir, exts = [".ts", ".tsx", ".js", ".jsx"]) {
   const results = [];
@@ -83,5 +83,5 @@ if (errors.length > 0) {
   for (const e of errors) console.error(`  ${e}`);
   process.exit(1);
 } else {
-  console.log("All @lasso/ and @mckesson/ imports are declared in package.json.");
+  console.log("All @onboard/ and @mckesson/ imports are declared in package.json.");
 }

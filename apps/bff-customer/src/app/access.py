@@ -5,8 +5,8 @@ An external user may only touch the customer their Okta identity is linked to
 Okta group and are not scoped.
 
 Enforcement is active only when a database is configured (that is where the
-links live) and DEMO_MODE is off. With no DATABASE_URL the in-memory fixture
-mode keeps its old, unscoped behavior so local demos and the test-suite work.
+links live). With no DATABASE_URL the in-memory fixture mode keeps its old, unscoped
+behavior so local development and the test-suite work.
 """
 
 from __future__ import annotations
@@ -14,29 +14,20 @@ from __future__ import annotations
 import os
 
 import httpx
-from app.auth import AuthContext, is_demo_mode, is_mock_mode
-from app.data import customer_repo
+from app.auth import AuthContext
+from app.data import customer_repo, onboard_users
 from app.data.customer_repo import CustomerLink
 from app.db.engine import is_db_enabled
 from app.logging import get_logger
+from auth_core.oidc import internal_groups, is_internal  # noqa: F401 (re-exported)
 from fastapi import HTTPException
+from onboard_logging import AccessDenied
 
 logger = get_logger(__name__)
 
-_DEFAULT_INTERNAL_GROUPS = "onboarding:admin"
-
-
-def internal_groups() -> set[str]:
-    raw = os.getenv("INTERNAL_GROUPS", _DEFAULT_INTERNAL_GROUPS)
-    return {g.strip() for g in raw.split(",") if g.strip()}
-
-
-def is_internal(user: AuthContext) -> bool:
-    return bool(internal_groups() & set(user.groups))
-
 
 def enforcement_enabled() -> bool:
-    return is_db_enabled() and not is_demo_mode()
+    return is_db_enabled()
 
 
 async def _email_from_userinfo(user: AuthContext) -> str | None:
@@ -46,8 +37,9 @@ async def _email_from_userinfo(user: AuthContext) -> str | None:
     `email` scope entitles the same token to call `<issuer>/v1/userinfo`. Only
     used for the one-time invite claim, so it costs a call at first login only.
     """
-    issuer = os.getenv("OIDC_ISSUER", "").rstrip("/")
-    if not issuer or not user.access_token or is_mock_mode():
+    # OIDC_ISSUER is the Bearer path's issuer; OKTA_ISSUER is the cookie-session login's.
+    issuer = (os.getenv("OIDC_ISSUER") or os.getenv("OKTA_ISSUER") or "").rstrip("/")
+    if not issuer or not user.access_token:
         return None
     try:
         async with httpx.AsyncClient(timeout=5.0) as client:
@@ -68,30 +60,65 @@ async def _email_from_userinfo(user: AuthContext) -> str | None:
 
 
 async def resolve_link(user: AuthContext) -> CustomerLink | None:
-    """The caller's customer link, claiming a pending invite on first login.
+    """The caller's customer: from their `onboard.user` and its tenant, else the older link table.
 
-    The email (from the token, else the IdP's /userinfo) is trusted only for
-    that one-time claim (Okta emails are admin-managed); every later request is
-    resolved by `sub`.
+    The person is looked up in `onboard.user` by identity-provider id, then (once, for a first
+    login before the id is recorded) by email. The email, from the token else the IdP's /userinfo,
+    is trusted only for that lookup and the one-time claim of an older `customer_users` invite
+    (Okta emails are admin-managed); every later request is resolved by id.
     """
+    link = await onboard_users.find_customer_link(idp_user_id=user.link_key)
+    if link is not None:
+        return link
     link = await customer_repo.get_link_for_sub(user.link_key)
     if link is None:
         email = user.email or await _email_from_userinfo(user)
         if email:
-            link = await customer_repo.claim_invite(user.link_key, email)
+            link = await onboard_users.find_customer_link(email=email)
+            if link is None:
+                link = await customer_repo.claim_invite(user.link_key, email)
+        if link is None:
+            # Flags only, never the identity or email: which lookup had nothing to go on.
+            logger.info(
+                "customer_link_not_found",
+                has_idp_id=bool(user.idp_user_id),
+                has_email=bool(email),
+                issuer_configured=bool(onboard_users.idp_issuer()),
+            )
     return link
+
+
+async def may_access_customer(customer_id: str | None, user: AuthContext) -> bool:
+    """The one customer-isolation rule: may `user` see `customer_id`? Staff and the unscoped
+    fixture mode may see every customer; anyone else only their own.
+
+    The caller's own customer is read FIRST, even when `customer_id` is None (an identifier nobody
+    holds): an unknown id and another customer's id then cost the same database work, so timing
+    reveals nothing about who holds what. A None id is never allowed (and is not logged).
+    """
+    if not enforcement_enabled() or is_internal(user):
+        return True
+    link = await resolve_link(user)
+    if customer_id is None:
+        return False
+    if link is None or link.customer_code != customer_id:
+        # Ids only (the caller's idp_user_id is already on the log line): the customer asked for.
+        logger.warning(
+            "access_denied",
+            reason="other_customer" if link is not None else "no_customer_link",
+            customer_id=customer_id,
+        )
+        return False
+    return True
 
 
 async def require_customer_access(customer_id: str, user: AuthContext) -> None:
     """404 unless `user` may access `customer_id` (404, not 403: don't confirm existence)."""
-    if not enforcement_enabled() or is_internal(user):
-        return
-    link = await resolve_link(user)
-    if link is None or link.customer_code != customer_id:
+    if not await may_access_customer(customer_id, user):
         raise HTTPException(status_code=404, detail="Customer not found")
 
 
 def require_internal(user: AuthContext) -> None:
     """403 unless the caller is McKesson staff."""
     if enforcement_enabled() and not is_internal(user):
-        raise HTTPException(status_code=403, detail="Forbidden")
+        raise AccessDenied(reason="not_staff")

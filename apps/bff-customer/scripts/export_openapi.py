@@ -18,15 +18,9 @@ from pathlib import Path
 # apps/bff-customer uses package-mode = false, so `app` isn't installed in the venv.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
-# Set dev-mock env BEFORE importing app.main, so create_app's safe-prod
-# guard doesn't trip. setdefault preserves caller-supplied values.
-# DEMO_MODE=true is intentional: /debug/* is registered conditionally on
-# demo mode (see app.main.create_app), so without it the exported spec
-# would silently miss the four debug-controls operations.
-os.environ.setdefault("ENVIRONMENT", "development")
-os.environ.setdefault("MOCK_AUTH", "true")
-os.environ.setdefault("DEMO_MODE", "true")
-os.environ.setdefault("JWT_SECRET", "openapi-export-local-only")
+# Set the local env BEFORE importing app.main, so create_app's start-up checks don't trip.
+# setdefault preserves caller-supplied values.
+os.environ.setdefault("ENVIRONMENT", "local")
 
 from app.main import app  # noqa: E402
 

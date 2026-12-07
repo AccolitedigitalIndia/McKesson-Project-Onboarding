@@ -1,5 +1,5 @@
 import { createRoute, useNavigate } from "@tanstack/react-router";
-import { REQUIREMENT_CATEGORY_LABELS, type RequirementsConfigItem } from "@lasso/api-types";
+import { REQUIREMENT_CATEGORY_LABELS, type RequirementsConfigItem } from "@onboard/api-types";
 import { Route as onboardingLayout, useOnboardingNav } from "./__layout";
 import { useOnboardingDraft } from "../../store/onboardingDraft";
 import { useRequirementsConfig } from "../../hooks/onboarding/useRequirementsConfig";
