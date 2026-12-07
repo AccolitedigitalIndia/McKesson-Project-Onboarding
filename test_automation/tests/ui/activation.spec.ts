@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { type Page } from "@playwright/test";
 import { expect, test } from "../../support/fixtures";
-import { inviteCustomer, resendInvitation } from "../../support/invitation";
+import { inviteCustomer, oktaAccountState, resendInvitation } from "../../support/invitation";
 import { enterCode as enterSigninCode, enterEmail, enterPassword } from "../../support/signin";
 import {
   authData,
@@ -270,6 +270,15 @@ test.describe("activation: a real invitation", () => {
     ).toBeVisible();
   });
 
+  // Okta's own record, read through the invitation service (MPL-344 TC-AC1-17,
+  // TC-AC2-02): opening an old link must not activate the account.
+  test("Okta still holds the account as PROVISIONED before setup", async () => {
+    const state = await oktaAccountState(inbox.email);
+    expect(state.httpStatus).toBe(200);
+    expect(state.status).toBe("PROVISIONED");
+    expect(state.passwordChanged ?? null).toBeNull();
+  });
+
   test("the invitation opens Log In with the invited email locked, and hides the token", async ({
     page,
   }) => {
@@ -321,6 +330,13 @@ test.describe("activation: a real invitation", () => {
   test("the invitation link stops working once the account is active", async ({ page }) => {
     await page.goto(`/activate?token=${encodeURIComponent(token)}`);
     await expect(page).toHaveURL(/\/activate\/(expired|existing)$/, { timeout: 30_000 });
+  });
+
+  test("Okta shows the account ACTIVE, with the password set, once setup finishes", async () => {
+    await expect
+      .poll(async () => (await oktaAccountState(inbox.email)).status, { timeout: 30_000 })
+      .toBe("ACTIVE");
+    expect((await oktaAccountState(inbox.email)).passwordChanged).toBeTruthy();
   });
 
   test("a wrong password at sign-in shows an error and stays on the password step", async ({

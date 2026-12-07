@@ -1,5 +1,12 @@
 import { expect, test } from "@playwright/test";
-import { INVITE, RESEND, invitationApi, post } from "../../support/invitation";
+import {
+  INVITE,
+  RECOVERY_STATE,
+  RESEND,
+  invitationApi,
+  oktaAccountState,
+  post,
+} from "../../support/invitation";
 import {
   environment,
   invitationApiKey,
@@ -126,6 +133,113 @@ test.describe("invitation service: rejected requests (nothing is sent)", () => {
     expect(res.status()).toBe(404);
     await api.dispose();
   });
+
+  test("a request without an API key is refused", async () => {
+    test.skip(!invitationApiKey, "the service runs without an API key (local environment)");
+    const api = await invitationApi("");
+    const res = await post(api, RESEND, { email: newInviteEmail() });
+    expect(res.status()).toBe(401);
+    await api.dispose();
+  });
+
+  // A customer invitation never carries staff attributes (MPL-344 TC-AC1-23).
+  test("an unexpected field such as an AD group is refused", async () => {
+    const api = await invitationApi();
+    const res = await post(api, INVITE, {
+      email: newInviteEmail(),
+      tenant_code: invitationData.customerTenantCode,
+      ad_group: "OnBoard-Staff-Admins",
+    });
+    expect(res.status()).toBe(422);
+    expect(JSON.stringify(await res.json())).toContain("extra_forbidden");
+    await api.dispose();
+  });
+
+  test("a first name longer than 100 characters is rejected", async () => {
+    const api = await invitationApi();
+    const res = await post(api, INVITE, {
+      email: newInviteEmail(),
+      tenant_code: invitationData.customerTenantCode,
+      first_name: "A".repeat(101),
+    });
+    expect(res.status()).toBe(422);
+    expect(JSON.stringify(await res.json())).toContain("first_name");
+    await api.dispose();
+  });
+
+  test("an empty first name is rejected", async () => {
+    const api = await invitationApi();
+    const res = await post(api, INVITE, {
+      email: newInviteEmail(),
+      tenant_code: invitationData.customerTenantCode,
+      first_name: "",
+    });
+    expect(res.status()).toBe(422);
+    await api.dispose();
+  });
+});
+
+// Every response carries x-request-id: the caller's own when it is a safe
+// value (letters, digits, - and _, up to 64), otherwise a generated one
+// (ADR-0005; MPL-344 TC-AC5-11/12). Uses a resend with no invitation (404), so
+// nothing reaches Okta.
+test.describe("invitation service: correlation ID", () => {
+  test.skip(!invitationEnabled, SKIP_NO_SERVICE);
+
+  const resendWith = async (headers: Record<string, string>) => {
+    const api = await invitationApi();
+    const res = await api.post(RESEND, { data: { email: newInviteEmail() }, headers });
+    await api.dispose();
+    return res;
+  };
+
+  test("a correlation ID sent by the caller comes back on the response", async () => {
+    const id = `QA-CORR-${Date.now()}`;
+    const res = await resendWith({ "X-Request-Id": id });
+    expect(res.status()).toBe(404);
+    expect(res.headers()["x-request-id"]).toBe(id);
+  });
+
+  test("without one, each response gets its own generated ID", async () => {
+    const first = (await resendWith({})).headers()["x-request-id"];
+    const second = (await resendWith({})).headers()["x-request-id"];
+    expect(first).toMatch(/^[A-Za-z0-9_-]{1,64}$/);
+    expect(second).toMatch(/^[A-Za-z0-9_-]{1,64}$/);
+    expect(second).not.toBe(first);
+  });
+
+  test("an unsafe value is replaced, not echoed", async () => {
+    const res = await resendWith({ "X-Request-Id": "bad id;inject" });
+    const id = res.headers()["x-request-id"];
+    expect(id).not.toContain("inject");
+    expect(id).toMatch(/^[A-Za-z0-9_-]{1,64}$/);
+  });
+});
+
+// POST /invitationService/recovery-state: Okta's state of an account, read
+// only (MPL-344 TC-AC1-17). It asks Okta, but never creates or changes a user.
+test.describe("invitation service: Okta account state (read only)", () => {
+  test.skip(!invitationEnabled, SKIP_NO_SERVICE);
+
+  test("reading an account state without the API key is refused", async () => {
+    test.skip(!invitationApiKey, "the service runs without an API key (local environment)");
+    const api = await invitationApi("");
+    const res = await post(api, RECOVERY_STATE, { email: newInviteEmail() });
+    expect(res.status()).toBe(401);
+    await api.dispose();
+  });
+
+  test("an address Okta does not know answers 404", async () => {
+    const state = await oktaAccountState(newInviteEmail());
+    expect(state.httpStatus).toBe(404);
+  });
+
+  test("an invalid email is rejected before Okta is asked", async () => {
+    const api = await invitationApi();
+    const res = await post(api, RECOVERY_STATE, { email: invitationData.invalidEmail });
+    expect(res.status()).toBe(422);
+    await api.dispose();
+  });
 });
 
 test.describe("invitation service: sending invitations", () => {
@@ -158,7 +272,77 @@ test.describe("invitation service: sending invitations", () => {
     const api = await invitationApi();
     const res = await post(api, RESEND, { email });
     expect(res.status()).toBe(200);
-    expect(await res.json()).toMatchObject({ email, status: "invited" });
+    const body = await res.json();
+    expect(body).toMatchObject({ email, status: "invited" });
+    // The activation link and token only ever go to the inbox (TC-AC2-12).
+    expect(JSON.stringify(body)).not.toMatch(/token|activation/i);
     await api.dispose();
+  });
+
+  test("Okta holds the invited person as PROVISIONED (created, activation email sent)", async () => {
+    const state = await oktaAccountState(email);
+    expect(state.httpStatus).toBe(200);
+    expect(state.status).toBe("PROVISIONED");
+    expect(state.passwordChanged ?? null).toBeNull();
+  });
+});
+
+// A customer's primary and secondary contact are separate people on the same
+// tenant; re-sends to one never touch the other (MPL-344 TC-AC1-02, AC2-11,
+// AC4-20). Sends 4 emails and creates 2 users in Okta per run.
+test.describe("invitation service: primary and secondary contacts", () => {
+  test.skip(!invitationSendEnabled, SKIP_NO_INVITATION_SEND);
+
+  const address = (role: string) =>
+    testmailEnabled
+      ? newTestmailInbox(`${invitationData.inviteEmailPrefix}-${role}`).email
+      : newInviteEmail();
+  const primary = address("primary");
+  const secondary = address("secondary");
+  let tenantUids: string[] = [];
+
+  test("the primary contact is invited", async () => {
+    const api = await invitationApi();
+    const res = await post(api, INVITE, {
+      email: primary,
+      tenant_code: invitationData.customerTenantCode,
+      is_primary: true,
+    });
+    expect(res.status()).toBe(201);
+    tenantUids = (await res.json()).tenant_uids;
+    await api.dispose();
+  });
+
+  test("the secondary contact is invited as a separate person on the same tenant", async () => {
+    const api = await invitationApi();
+    const res = await post(api, INVITE, {
+      email: secondary,
+      tenant_code: invitationData.customerTenantCode,
+      is_primary: false,
+    });
+    expect(res.status()).toBe(201);
+    const body = await res.json();
+    expect(body).toMatchObject({ email: secondary, status: "invited" });
+    expect(body.tenant_uids).toEqual(tenantUids);
+    await api.dispose();
+  });
+
+  test("two near-simultaneous re-sends both succeed", async () => {
+    const api = await invitationApi();
+    const [a, b] = await Promise.all([
+      post(api, RESEND, { email: secondary }),
+      new Promise((r) => setTimeout(r, 300)).then(() => post(api, RESEND, { email: secondary })),
+    ]);
+    expect(a.status()).toBe(200);
+    expect(b.status()).toBe(200);
+    await api.dispose();
+  });
+
+  test("Okta holds both contacts as their own pending users", async () => {
+    for (const email of [primary, secondary]) {
+      const state = await oktaAccountState(email);
+      expect(state.httpStatus, email).toBe(200);
+      expect(state.status, email).toBe("PROVISIONED");
+    }
   });
 });

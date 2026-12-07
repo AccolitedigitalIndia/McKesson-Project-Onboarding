@@ -54,6 +54,30 @@ export async function inviteCustomer(
   }
 }
 
+// Okta's view of an account (read only): status, when the password last
+// changed, and the Okta user id. 404 when Okta has no user for the address.
+export const RECOVERY_STATE = "/invitationService/recovery-state";
+
+export interface OktaAccountState {
+  httpStatus: number;
+  /** Okta's user status (STAGED, PROVISIONED, ACTIVE, ...); undefined on 404. */
+  status?: string;
+  passwordChanged?: string | null;
+}
+
+/** Reads Okta's state for `email` through the invitation service. */
+export async function oktaAccountState(email: string): Promise<OktaAccountState> {
+  const api = await invitationApi();
+  try {
+    const res = await post(api, RECOVERY_STATE, { email });
+    if (res.status() !== 200) return { httpStatus: res.status() };
+    const body = (await res.json()) as { status: string; password_changed: string | null };
+    return { httpStatus: 200, status: body.status, passwordChanged: body.password_changed };
+  } finally {
+    await api.dispose();
+  }
+}
+
 /** Re-sends the activation email to a pending person. */
 export async function resendInvitation(email: string): Promise<void> {
   const api = await invitationApi();
