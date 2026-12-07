@@ -1,0 +1,71 @@
+# Continuous integration: the repository's own full gate, `pnpm verify` (lint, typecheck and tests for the web and
+# Python code, the migration tests, and the JS and Python builds). Nothing is deployed here.
+#   - on every pull request into dev or main, so a problem shows before the merge
+#   - called by dev-pipeline.yml on every push to dev, which then deploys to dev only if this passes
+# Not covered: Terraform (terraform-plan.yml) and the container images (built by deploy.yml).
+name: ci
+
+on:
+  pull_request:
+    branches: [dev, main]
+  workflow_call:
+
+permissions:
+  contents: read
+
+# A new push to a pull request replaces its still-running check; runs for dev are never cancelled.
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  verify:
+    name: pnpm verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    # A throwaway PostgreSQL for the migration and repository tests, which skip themselves without
+    # TEST_DATABASE_URL and DROP AND RECREATE their tables (so never point it at a real database).
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: mckesson_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d mckesson_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/mckesson_test
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      # pnpm's version comes from "packageManager" in package.json.
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22 # the web image builds on node:22
+          cache: pnpm
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.11"
+
+      # Poetry is the version that wrote the lock files. ruff is the root `lint:python` script's, which runs
+      # `ruff` from the PATH (the lock files hold 0.15 to 0.17; this is the newest).
+      - name: Install Poetry and ruff
+        run: pip install poetry==2.5.1 ruff==0.17.6
+
+      - name: Install JavaScript dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Install Python dependencies (every project)
+        run: pnpm winit:python
+
+      - name: Verify
+        run: pnpm verify

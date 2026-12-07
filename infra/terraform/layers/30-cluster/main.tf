@@ -128,3 +128,19 @@ module "workload_identity" {
     },
   )
 }
+
+module "github_deploy" {
+  source = "../../modules/github-deploy-identity"
+  count  = var.github_deploy == null ? 0 : 1
+
+  name                = format(module.conventions.identity_name_format, "github-deploy")
+  resource_group_name = data.azurerm_resource_group.this.name
+  location            = var.location
+  tags                = local.tags
+
+  repository            = var.github_deploy.repository
+  refs                  = var.github_deploy.refs
+  container_registry_id = data.azurerm_container_registry.this.id
+  cluster_id            = module.aks.id
+  namespace             = var.github_deploy.namespace
+}

@@ -34,3 +34,14 @@ output "workload_identity_client_ids" {
   description = "Client ID per app, for the Helm chart's keyVault.workloadIdentityClientId."
   value       = { for app, m in module.workload_identity : app => m.client_id }
 }
+
+# For GitHub (Settings > Secrets and variables > Actions > Variables). Not secrets: IDs only.
+
+output "github_deploy_variables" {
+  description = "The repository variables .github/workflows/deploy.yml reads for this environment (null when github_deploy is not set). DEPLOY_<ENV>_ENABLED=true is set by hand, last."
+  value = var.github_deploy == null ? null : {
+    AZURE_TENANT_ID                                     = data.azurerm_client_config.current.tenant_id
+    ("AZURE_SUBSCRIPTION_ID_${upper(var.environment)}") = data.azurerm_client_config.current.subscription_id
+    ("DEPLOY_CLIENT_ID_${upper(var.environment)}")      = module.github_deploy[0].client_id
+  }
+}
