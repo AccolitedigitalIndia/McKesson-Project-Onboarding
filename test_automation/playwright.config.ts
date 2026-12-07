@@ -1,5 +1,14 @@
 import { defineConfig, devices } from "@playwright/test";
-import { authData, databaseUrl, dbEnabled, environment, features, urls } from "./support/test-data";
+import {
+  authData,
+  databaseUrl,
+  dbEnabled,
+  environment,
+  features,
+  sessionIdleSeconds,
+  sessionWarningSeconds,
+  urls,
+} from "./support/test-data";
 
 // Staff sign-in hand-off: bff-customer sends staff emails to the staff app's
 // /auth/login (with login_hint), which bff-internal answers.
@@ -84,6 +93,10 @@ export default defineConfig({
               // In-process sessions: allowed only with ENVIRONMENT=local; the
               // default (db) refuses to boot without its keys and a database.
               SESSION_BACKEND: "memory",
+              // AC5 session limits (MPL-347): 5 minutes idle, warning 1 minute
+              // before (the in-memory default is 30 minutes).
+              SESSION_IDLE_SECONDS: String(sessionIdleSeconds),
+              SESSION_WARNING_SECONDS: String(sessionWarningSeconds),
               // Local mock sign-in: every mock user signs in with these values.
               SIGNIN_GATEWAY: "mock",
               MOCK_SIGNIN_PASSWORD: authData.signin.password,

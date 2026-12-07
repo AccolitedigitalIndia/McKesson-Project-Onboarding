@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { authData, databaseUrl, dbEnabled } from "./test-data";
+import { cleanupOktaTestUsers, oktaCleanupConfigured } from "./okta-cleanup";
+import { authData, databaseUrl, dbEnabled, environment } from "./test-data";
 
 // Database mode only (E2E_DB=true): put the data the specs rely on into the
 // database before any test runs. Both steps use the repo's own scripts and
@@ -23,7 +24,27 @@ function poetry(args: string[], env: NodeJS.ProcessEnv): void {
   }
 }
 
-export default function globalSetup(): void {
+// Deployed target only: free Okta user slots before the specs invite anyone.
+// The QA org allows 10 users; support/okta-cleanup.ts removes the suite's own
+// test users once the org reaches OKTA_CLEANUP_AT (default 8). Needs
+// OKTA_ADMIN_API_TOKEN; OKTA_CLEANUP=off skips it. A failed clean-up is
+// reported but does not stop the run.
+async function freeOktaSlots(): Promise<void> {
+  if (environment.startServers || !oktaCleanupConfigured() || process.env.OKTA_CLEANUP === "off") {
+    return;
+  }
+  try {
+    await cleanupOktaTestUsers({
+      apply: true,
+      log: (line) => console.log(`[okta-cleanup] ${line}`),
+    });
+  } catch (err) {
+    console.warn(`[okta-cleanup] skipped: ${(err as Error).message}`);
+  }
+}
+
+export default async function globalSetup(): Promise<void> {
+  await freeOktaSlots();
   if (!dbEnabled) return;
   const env = { ...process.env, DATABASE_URL: databaseUrl() };
   const { apiDemo, linked, pendingInvite } = authData.customer;

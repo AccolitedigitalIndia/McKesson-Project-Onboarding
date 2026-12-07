@@ -166,6 +166,14 @@ if (!process.env.E2E_INVITE_TENANT_CODE && environment.inviteTenantCode) {
   invitationData.customerTenantCode = environment.inviteTenantCode;
 }
 
+// Slow specs (real-time waits of several minutes, e.g. the session timeout) are
+// opt-in: E2E_SLOW=true. Locally the API gets the session limits below
+// (playwright.config.ts); a deployed target uses its own (QA: 300 s idle).
+export const slowEnabled = process.env.E2E_SLOW === "true";
+export const SKIP_NO_SLOW = "slow (waits several minutes in real time): set E2E_SLOW=true";
+export const sessionIdleSeconds = Number(process.env.E2E_SESSION_IDLE_SECONDS ?? 300);
+export const sessionWarningSeconds = Number(process.env.E2E_SESSION_WARNING_SECONDS ?? 60);
+
 // Staff landing-page specs need a staff sign-in: locally the staff mock sign-in
 // (bff-internal with SIGNIN_GATEWAY=mock, started by playwright.config.ts). No
 // deployed environment has the staff app or a staff Okta app yet.

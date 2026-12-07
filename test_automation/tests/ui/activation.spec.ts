@@ -2,7 +2,20 @@ import { randomBytes } from "node:crypto";
 import { type Page } from "@playwright/test";
 import { expect, test } from "../../support/fixtures";
 import { inviteCustomer, oktaAccountState, resendInvitation } from "../../support/invitation";
-import { enterCode as enterSigninCode, enterEmail, enterPassword } from "../../support/signin";
+import {
+  createCustomerWithPasskey,
+  loadPasskeyCustomer,
+  savePasskeyCustomer,
+  signInWithPasskey,
+  type PasskeyCustomer,
+} from "../../support/passkey";
+import {
+  enterCode as enterSigninCode,
+  enterEmail,
+  enterPassword,
+  sessionStatus,
+  signOut,
+} from "../../support/signin";
 import {
   authData,
   features,
@@ -11,6 +24,8 @@ import {
   SKIP_NO_CUSTOMER_SIGNIN,
   SKIP_NO_INVITATION_SEND,
   SKIP_NO_MOCK_SIGNIN,
+  SKIP_NO_SLOW,
+  slowEnabled,
 } from "../../support/test-data";
 import {
   activationLink,
@@ -21,7 +36,12 @@ import {
   waitForEmail,
   type TestmailInbox,
 } from "../../support/testmail";
-import { addVirtualAuthenticator } from "../../support/webauthn";
+import {
+  addPasskeys,
+  addVirtualAuthenticator,
+  getPasskeys,
+  type VirtualPasskey,
+} from "../../support/webauthn";
 
 // Invitation / activation flow (/activate?token=...). Setup is three steps after
 // the invitation's Log In screen: 1 create a password, 2 set up a passkey (the
@@ -76,7 +96,11 @@ async function skipPasskey(page: Page) {
   const cancel = page.getByRole("button", { name: "Cancel" });
   const skip = page.getByRole("button", { name: SKIP_PASSKEY_BUTTON });
   await expect(cancel.or(skip)).toBeVisible({ timeout: 30_000 });
-  if (await cancel.isVisible()) await cancel.click();
+  // The prompt can end by itself (no authenticator, or it timed out), which
+  // removes Cancel: only press it while "Continue without a passkey" is not shown.
+  if (!(await skip.isVisible()) && (await cancel.isVisible())) {
+    await cancel.click({ timeout: 5_000 }).catch(() => {});
+  }
   await expect(skip).toBeVisible({ timeout: 30_000 });
   await skip.click();
 }
@@ -122,6 +146,8 @@ test.describe("activation: mock invitations", () => {
   test.skip(!features.mockSignin, SKIP_NO_MOCK_SIGNIN);
   // pending.invite is one in-memory account: its tests share it, in order.
   test.describe.configure({ mode: "serial" });
+  // The passkey created during setup (virtual authenticator), reused below.
+  let pendingPasskeys: VirtualPasskey[] = [];
 
   test("an expired invitation shows the expired screen", async ({ page }) => {
     await page.goto(`/activate?token=${invites.expired}`);
@@ -205,18 +231,24 @@ test.describe("activation: mock invitations", () => {
     await expect(page).toHaveURL(/\/activate\/second-step$/);
   });
 
-  // Last: it uses up the invitation until the API restarts.
-  test("activating with a password and the emailed code, then signing in", async ({ page }) => {
+  // Last setup: it uses up the invitation until the API restarts. It also
+  // creates a passkey (kept for the passkey sign-in tests below); the
+  // no-passkey route to step 3 is covered above.
+  test("activating with a password, a passkey and the emailed code, then signing in", async ({
+    page,
+  }) => {
     test.setTimeout(90_000);
     const { email, newPassword } = customer.pendingInvite;
+    const authenticator = await addVirtualAuthenticator(page);
     await openInvitation(page, invites.pending);
     await toPasswordStep(page);
     await createPassword(page, newPassword);
-    await skipPasskey(page);
+    // The prompt opens by itself; the virtual authenticator approves it.
     await expect(page).toHaveURL(/\/activate\/second-step$/, { timeout: 30_000 });
     await enterCode(page, signin.code);
     await page.getByRole("button", { name: "Verify and finish" }).click();
     await finishOnReadyScreen(page);
+    pendingPasskeys = await getPasskeys(authenticator);
 
     // The used link no longer starts a setup.
     await page.context().clearCookies();
@@ -227,10 +259,56 @@ test.describe("activation: mock invitations", () => {
     await page.goto("/login");
     await enterEmail(page, email);
     await expect(page).toHaveURL(/\/login\/(password|method)$/, { timeout: 30_000 });
+    if (page.url().endsWith("/login/method")) {
+      await page.getByRole("button", { name: "Log in with your password" }).click();
+    }
     await enterPassword(page, newPassword);
     await expect(page).toHaveURL(/\/login\/verify$/);
     await enterSigninCode(page, signin.code);
     await expect(page).toHaveURL(/\/home$/, { timeout: 30_000 });
+  });
+
+  // MPL-347 E5-02: the passkey set up above, at sign-in (TC-E502-068, 036, 070).
+  test("a customer with a passkey is offered it at sign-in", async ({ page }) => {
+    expect(pendingPasskeys.length, "a passkey from the setup test").toBeGreaterThan(0);
+    const authenticator = await addVirtualAuthenticator(page);
+    await addPasskeys(authenticator, pendingPasskeys);
+    await page.goto("/login");
+    await enterEmail(page, customer.pendingInvite.email);
+    await expect(page).toHaveURL(/\/login\/method$/, { timeout: 30_000 });
+    await expect(page.getByRole("button", { name: "Log in with a passkey" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Log in with your password" })).toBeVisible();
+  });
+
+  // Whether a passkey alone is enough is open (OI-03): the mock asks for the
+  // emailed code after it, the okta_js sign-in does not (MPL-995).
+  test("signing in with the passkey asks for the emailed code, then signs in", async ({ page }) => {
+    const authenticator = await addVirtualAuthenticator(page);
+    await addPasskeys(authenticator, pendingPasskeys);
+    await page.goto("/login");
+    await enterEmail(page, customer.pendingInvite.email);
+    await page.getByRole("button", { name: "Log in with a passkey" }).click();
+    await expect(page).toHaveURL(/\/login\/verify$/, { timeout: 30_000 });
+    await enterSigninCode(page, signin.code);
+    await expect(page).toHaveURL(/\/home$|\/onboarding/, { timeout: 30_000 });
+  });
+
+  test("a refused passkey gives no session and the password still works", async ({ page }) => {
+    // This browser's authenticator refuses (user verification fails).
+    const authenticator = await addVirtualAuthenticator(page, { userVerifies: false });
+    await addPasskeys(authenticator, pendingPasskeys);
+    await page.goto("/login");
+    await enterEmail(page, customer.pendingInvite.email);
+    await page.getByRole("button", { name: "Log in with a passkey" }).click();
+    await expect(
+      page.getByText("The passkey request was cancelled or timed out.", { exact: false }),
+    ).toBeVisible({ timeout: 30_000 });
+    await expect(page).toHaveURL(/\/login\/method$/);
+    await page.getByRole("button", { name: "Log in with your password" }).click();
+    await enterPassword(page, customer.pendingInvite.newPassword);
+    await expect(page).toHaveURL(/\/login\/verify$/);
+    await enterSigninCode(page, signin.code);
+    await expect(page).toHaveURL(/\/home$|\/onboarding/, { timeout: 30_000 });
   });
 });
 
@@ -246,6 +324,18 @@ test.describe("activation: a real invitation", () => {
   let token = "";
   // Meets Okta's default policy (upper, lower, digit, symbol, 8+). Per run, never stored.
   const password = `Qa-${randomBytes(6).toString("hex")}-Zz9!`;
+  const codeOf = (mail: { subject?: string; text?: string }) =>
+    `${mail.subject ?? ""} ${mail.text ?? ""}`.match(/\b(\d{6})\b/)![1]!;
+  // Email and password to the code screen; returns when the code was asked for.
+  async function toCodeScreen(page: Page): Promise<Date> {
+    await page.goto("/login");
+    await enterEmail(page, inbox.email);
+    await expect(page).toHaveURL(/\/login\/password$/, { timeout: 60_000 });
+    const at = new Date();
+    await enterPassword(page, password);
+    await expect(page).toHaveURL(/\/login\/verify$/, { timeout: 30_000 });
+    return at;
+  }
 
   test.beforeAll(async () => {
     test.setTimeout(240_000);
@@ -354,6 +444,14 @@ test.describe("activation: a real invitation", () => {
 
   test("the new customer can sign in with the password they set", async ({ page }) => {
     test.setTimeout(180_000);
+    // MPL-347 TC-E502-002/075: every page load stays on OnBoard; Okta is only
+    // called in the background.
+    const pageLoads: string[] = [];
+    page.on("request", (r) => {
+      if (r.isNavigationRequest() && r.frame() === page.mainFrame()) {
+        pageLoads.push(new URL(r.url()).host);
+      }
+    });
     await page.goto("/login");
     await enterEmail(page, inbox.email);
     await expect(page).toHaveURL(/\/login\/password$/, { timeout: 60_000 });
@@ -363,6 +461,154 @@ test.describe("activation: a real invitation", () => {
     const mail = await waitForEmail(inbox, { receivedAfter: signedInAt });
     await enterSigninCode(page, `${mail.subject} ${mail.text ?? ""}`.match(/\b(\d{6})\b/)![1]!);
     await expect(page).toHaveURL(/\/home$/, { timeout: 30_000 });
+    expect(new Set(pageLoads)).toEqual(new Set([new URL(page.url()).host]));
+  });
+
+  // MPL-347 TC-E502-031, 030: after a re-send only the newest code works, and
+  // a code already used is refused at the next sign-in. Sends 3 code emails.
+  test("after a re-send only the newest code works, and a used code is refused next time", async ({
+    page,
+  }) => {
+    test.setTimeout(300_000);
+    const at = await toCodeScreen(page);
+    const first = codeOf(await waitForEmail(inbox, { receivedAfter: at }));
+    await page.waitForTimeout(31_000);
+    const resentAt = new Date();
+    await page.getByRole("button", { name: "Resend" }).click();
+    const second = codeOf(await waitForEmail(inbox, { receivedAfter: resentAt }));
+    expect(second).not.toBe(first);
+    await enterSigninCode(page, first);
+    await expect(page.getByText("That code isn't right")).toBeVisible({ timeout: 30_000 });
+    await enterSigninCode(page, second);
+    await expect(page).toHaveURL(/\/home$/, { timeout: 30_000 });
+
+    await page.context().clearCookies();
+    const again = await toCodeScreen(page);
+    await enterSigninCode(page, second);
+    await expect(page.getByText("That code isn't right")).toBeVisible({ timeout: 30_000 });
+    await expect(page).toHaveURL(/\/login\/verify$/);
+    await enterSigninCode(page, codeOf(await waitForEmail(inbox, { receivedAfter: again })));
+    await expect(page).toHaveURL(/\/home$/, { timeout: 30_000 });
+  });
+
+  // MPL-347 TC-E502-033: fails today on the okta_js sign-in (MPL-1015).
+  test("three wrong codes end the sign-in attempt", async ({ page }) => {
+    test.fail(
+      true,
+      "MPL-1015 (MPL347-D1): the count stays at 'Attempt 1 of 3' and the code still works",
+    );
+    test.setTimeout(180_000);
+    const at = await toCodeScreen(page);
+    const code = codeOf(await waitForEmail(inbox, { receivedAfter: at }));
+    for (const wrong of ["000000", "000002", "000003"]) {
+      if (!page.url().endsWith("/login/verify")) break;
+      await enterSigninCode(page, wrong);
+      await page.waitForTimeout(2_500);
+    }
+    await expect(page).not.toHaveURL(/\/login\/verify$/, { timeout: 10_000 });
+    if (
+      await page
+        .getByLabel("Digit 1 of 6")
+        .isVisible()
+        .catch(() => false)
+    ) {
+      await enterSigninCode(page, code);
+      await page.waitForTimeout(3_000);
+    }
+    expect(await sessionStatus(page)).toBe(401);
+  });
+
+  // MPL-347 TC-E502-029: slow (5.5 minutes); fails today (MPL-1018: error page).
+  test("an expired code is refused with a way to get a new one", async ({ page }) => {
+    test.skip(!slowEnabled, SKIP_NO_SLOW);
+    test.fail(true, "MPL-1018 (MPL347-D4): goes to /login/error 'We couldn't sign you in'");
+    test.setTimeout(600_000);
+    const at = await toCodeScreen(page);
+    const code = codeOf(await waitForEmail(inbox, { receivedAfter: at }));
+    await page.waitForTimeout(330_000);
+    await enterSigninCode(page, code);
+    await expect(page).toHaveURL(/\/login\/verify$/, { timeout: 15_000 });
+    await expect(page.getByRole("button", { name: "Resend" })).toBeVisible();
+  });
+
+  // MPL-347 TC-E502-049/050: last, because once it is fixed it locks this
+  // customer. Fails today: the QA Okta policy never locks (MPL-1016).
+  test("the fifth wrong password locks the account", async ({ page }) => {
+    test.fail(true, "MPL-1016 (MPL347-D3): QA's Okta password policy does not lock at 5");
+    test.setTimeout(180_000);
+    await page.goto("/login");
+    await enterEmail(page, inbox.email);
+    await expect(page).toHaveURL(/\/login\/password$/, { timeout: 60_000 });
+    for (let i = 1; i <= 5; i++) {
+      if (!page.url().endsWith("/login/password")) break;
+      await enterPassword(page, `${password}-wrong-${i}`);
+      await page.waitForTimeout(2_500);
+    }
+    await expect(
+      page.getByRole("heading", { name: "Your account is temporarily locked" }),
+    ).toBeVisible({ timeout: 15_000 });
+  });
+});
+
+// A real invitation set up with a passkey (MPL-339 E5-01 AC6-09; MPL-347
+// TC-E502-076 on Okta), through support/passkey.ts: a virtual authenticator
+// creates the passkey on OnBoard's setup screens, and a fresh browser holding
+// only that passkey signs in with it.
+//
+// Creates one new customer (one Okta user) per run and saves it under
+// test-output/passkey-customers (git-ignored). To reuse a saved customer
+// instead (no new Okta user), set E2E_PASSKEY_CUSTOMER=<its email>.
+test.describe("activation: a real invitation with a passkey", () => {
+  test.skip(!features.customerSignin, SKIP_NO_CUSTOMER_SIGNIN);
+  test.skip(!invitationSendEnabled, SKIP_NO_INVITATION_SEND);
+  test.skip(!testmailEnabled, SKIP_NO_TESTMAIL);
+  test.describe.configure({ mode: "serial", retries: 0 });
+
+  let customer: PasskeyCustomer;
+
+  test("a customer sets up a passkey during setup (or a saved one is reused)", async ({ page }) => {
+    test.setTimeout(240_000);
+    const saved = process.env.E2E_PASSKEY_CUSTOMER;
+    if (saved) {
+      const found = loadPasskeyCustomer(saved);
+      expect(
+        found,
+        `no saved passkey customer ${saved} in test-output/passkey-customers`,
+      ).toBeTruthy();
+      customer = found!;
+      return;
+    }
+    customer = await createCustomerWithPasskey(page);
+    savePasskeyCustomer(customer);
+  });
+
+  test("the customer signs in with the passkey in a fresh browser", async ({ page }) => {
+    test.setTimeout(180_000);
+    await signInWithPasskey(page, customer);
+    expect(await sessionStatus(page)).toBe(200);
+  });
+
+  // The method screen says "Next, we'll email you a 6-digit code"; on the
+  // okta_js sign-in the passkey alone signs in (MPL-995). Open item OI-03 decides.
+  test("after the passkey the emailed code is asked, as the screen says", async ({ page }) => {
+    test.fail(true, "MPL-995 (MPL339-D16): the passkey alone signs in");
+    test.setTimeout(180_000);
+    expect(await signInWithPasskey(page, customer)).toBe("code-asked");
+  });
+
+  // After signing out, the next sign-in must authenticate again. Fails today:
+  // Okta's session outlives OnBoard's sign-out (MPL-992).
+  test("after signing out, entering the email alone does not sign the customer in", async ({
+    page,
+  }) => {
+    test.fail(true, "MPL-992 (MPL339-D14): sign-out leaves the Okta session open");
+    test.setTimeout(180_000);
+    await signInWithPasskey(page, customer);
+    await signOut(page);
+    await enterEmail(page, customer.email);
+    await page.waitForTimeout(5_000);
+    await expect(page).toHaveURL(/\/login\/(method|password)$/);
+    expect(await sessionStatus(page)).toBe(401);
   });
 });
 
