@@ -56,7 +56,7 @@ class RuleSet:
     _programs: dict[tuple[str, int], tuple[Any, Any]] = field(default_factory=dict)
 
     @classmethod
-    def from_api(cls, url: str = "http://127.0.0.1:8004", actor: str = "alex") -> RuleSet:
+    def from_api(cls, url: str = "http://127.0.0.1:8006", actor: str = "alex") -> RuleSet:
         def get(path: str) -> Any:
             req = urllib.request.Request(
                 url + path, headers={"X-Actor": actor, "X-Actor-Role": "author"}
@@ -87,7 +87,7 @@ class RuleSet:
         return cls(texts, f"seed files in {directory}")
 
     @classmethod
-    def load(cls, url: str = "http://127.0.0.1:8004") -> RuleSet:
+    def load(cls, url: str = "http://127.0.0.1:8006") -> RuleSet:
         try:
             return cls.from_api(url)
         except Exception as exc:  # noqa: BLE001 - any failure to reach the service means: fall back, and say so

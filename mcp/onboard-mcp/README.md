@@ -3,7 +3,7 @@
 MCP server that gives Claude (through the Cowork plugin) a small, constrained set of rule tools. Python, FastAPI, MCP SDK. Protocol: MCP streamable HTTP, JSON-RPC 2.0 over `POST /mcp`, stateless. Port **8005**.
 
 ```
-Cowork plugin -> onboard-mcp (POST /mcp) -> rule service (onboard-rules, :8004)
+Cowork plugin -> onboard-mcp (POST /mcp) -> rule service (onboard-rules, :8006)
                                          -> fact catalog service (GET /catalog; onboard-rules serves it for now)
 ```
 
@@ -29,11 +29,11 @@ Deliberately missing: approve, reject, delete. Those stay with human reviewers, 
 ```
 # 1. rule service
 cd services/onboard-rules && poetry install --no-root
-poetry run uvicorn onboard_rules.main:app --app-dir src --port 8004
+poetry run uvicorn onboard_rules.main:app --app-dir src --port 8006
 
 # 2. this server
 cd mcp/onboard-mcp && poetry install --no-root
-cp .env.example .env     # optional
+cp .env.local .env     # optional
 poetry run uvicorn onboard_mcp.main:app --reload --app-dir src --port 8005   # or: pnpm dev
 ```
 

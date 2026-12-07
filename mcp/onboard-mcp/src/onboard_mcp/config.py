@@ -23,7 +23,7 @@ def _csv(v: str) -> tuple[str, ...]:
 
 @lru_cache
 def get_settings() -> Settings:
-    rules = os.environ.get("ONBOARD_MCP_RULE_SERVICE_URL", "http://127.0.0.1:8004")
+    rules = os.environ.get("ONBOARD_MCP_RULE_SERVICE_URL", "http://127.0.0.1:8006")
     return Settings(
         rule_service_url=rules,
         catalog_service_url=os.environ.get("ONBOARD_MCP_CATALOG_SERVICE_URL", rules),

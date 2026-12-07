@@ -19,7 +19,7 @@ Conditions are CEL expressions, evaluated by CEL (`common-expression-language`).
           | create/update draft, submit ...        | evaluate_rule_text, evaluate_case_all_rules,
           |                                        | verify_rule, verify_rule_text
           v                                        v
-   rule service (:8004)  <---- GET /rules, /rules/{id}/versions ----  rule-engine (this folder)
+   rule service (:8006)  <---- GET /rules, /rules/{id}/versions ----  rule-engine (this folder)
    services/onboard-rules      latest approved version of each rule    |
    (PostgreSQL, approvals)     seed files if the service is down       |
                                                                        v
@@ -187,7 +187,7 @@ It uses only the standard library, binds to 127.0.0.1 and saves nothing. The JSO
 The engine is served to Claude as MCP tools by `mcp/onboard-mcp` (`src/onboard_mcp/engine_tools.py`; the rule-editor plugin carries the commands):
 `list_runnable_rules`, `explain_rule`, `evaluate_rule`, `evaluate_rule_text`,
 `evaluate_case_all_rules`, `verify_rule`, `verify_rule_text`. It reads the rules from `ONBOARD_RULES_URL`
-(default `http://127.0.0.1:8004`) on every call and falls back to the seed files, saying so, if the
+(default `http://127.0.0.1:8006`) on every call and falls back to the seed files, saying so, if the
 service is not reachable.
 
 Use Python 3.12: `pyyaml` has no wheel for 3.15.

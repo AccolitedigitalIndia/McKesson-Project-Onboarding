@@ -47,7 +47,7 @@ Prerequisites: Python 3.11+, Poetry, Docker (for the local Postgres).
 ```bash
 cd services/example-service
 poetry install
-cp .env.example .env            # DATABASE_URL points at the compose Postgres on :5433
+cp .env.local .env            # DATABASE_URL points at the compose Postgres on :5433
 docker compose up -d db         # Postgres 16 (also creates example_service_test)
 poetry run alembic upgrade head
 pnpm dev                        # http://localhost:8002/health, http://localhost:8002/docs
@@ -141,7 +141,7 @@ Example: creating `notification-service`. Run from the repo root.
    | `docker-compose.yml`  | `name:`, image name, DB/user names, `EXAMPLE_SERVICE_*` port variables, host ports (avoid 5433/8002) |
    | `Dockerfile`          | port in `EXPOSE`, `HEALTHCHECK` URL and uvicorn `--port`; image name in the header comment           |
    | `docker/initdb/*.sql` | test database name                                                                                   |
-   | `.env.example`        | `SERVICE_NAME`, `DATABASE_URL`, `TEST_DATABASE_URL`                                                  |
+   | `.env.local`        | `SERVICE_NAME`, `DATABASE_URL`, `TEST_DATABASE_URL`                                                  |
    | `README.md`           | rewrite for the new service                                                                          |
 
    The first two rows are enough for the service to start; the rest keep databases, ports and
@@ -301,12 +301,12 @@ response (secrets masked, emails and names kept) as one JSON blob each to the `o
 container, in the Cold tier, under `okta/yyyy/MM/dd/`. Uploads are queued and happen in the
 background: a storage outage drops records (logged) but never fails an invitation. Auth is the
 running identity (workload identity on AKS, `az login` locally), which needs **Storage Blob Data
-Contributor** on the container; no keys. Settings are in `.env.example`.
+Contributor** on the container; no keys. Settings are in `.env.local`.
 
 ## Run
 
 ```bash
-cp .env.example .env        # USER_SERVICE_URL (default http://localhost:8003)
+cp .env.local .env        # USER_SERVICE_URL (default http://localhost:8003)
 node scripts/db-migrate.js  # from the repo root: the user-service's database
 az login
 pnpm dev                    # http://localhost:8007  (start the user-service on :8003 too)

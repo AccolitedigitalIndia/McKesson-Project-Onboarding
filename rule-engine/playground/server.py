@@ -219,8 +219,8 @@ def main() -> None:
     p.add_argument("--port", type=int, default=8010)
     p.add_argument(
         "--url",
-        default=os.environ.get("ONBOARD_RULES_URL", "http://127.0.0.1:8004"),
-        help="rule service URL (default: $ONBOARD_RULES_URL or http://127.0.0.1:8004)",
+        default=os.environ.get("ONBOARD_RULES_URL", "http://127.0.0.1:8006"),
+        help="rule service URL (default: $ONBOARD_RULES_URL or http://127.0.0.1:8006)",
     )
     p.add_argument(
         "--seed", action="store_true", help="use the seed rule files, not the rule service"

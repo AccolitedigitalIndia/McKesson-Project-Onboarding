@@ -10,7 +10,7 @@ Cowork -> this plugin -> onboard-mcp (mcp/onboard-mcp, POST /mcp) -> onboard-rul
 
 ```powershell
 cd services\onboard-rules; poetry install --no-root
-poetry run uvicorn onboard_rules.main:app --app-dir src --port 8004     # loads 14 sample rules
+poetry run uvicorn onboard_rules.main:app --app-dir src --port 8006     # loads 14 sample rules
 
 cd mcp\onboard-mcp; poetry install --no-root
 poetry run uvicorn onboard_mcp.main:app --app-dir src --port 8005

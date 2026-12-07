@@ -1,6 +1,6 @@
 # Local stack for onboard-rules: Postgres 16 -> migrations -> app.
 #
-#   docker compose up --build            # whole stack, app on http://localhost:8003
+#   docker compose up --build            # whole stack, app on http://localhost:8006
 #   docker compose up -d db              # just Postgres, for `pnpm dev` / tests
 #
 # Credentials below are for this throwaway local database only. Ports are
@@ -45,7 +45,7 @@ services:
       SERVICE_NAME: onboard-rules
       ENVIRONMENT: local
     ports:
-      - "127.0.0.1:${ONBOARD_RULES_PORT:-8003}:8003"
+      - "127.0.0.1:${ONBOARD_RULES_PORT:-8006}:8006"
     depends_on:
       migrate:
         condition: service_completed_successfully

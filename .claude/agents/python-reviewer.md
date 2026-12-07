@@ -67,7 +67,7 @@ If a tool is unavailable, say so and continue with manual review.
 **Security (OWASP lens)**
 - Injection: raw SQL string building, `eval`/`exec`, `subprocess` with `shell=True`, unsafe deserialization.
 - Uploads: validate type, size and filename; no path traversal; never trust client content type.
-- Secrets: nothing hardcoded; `.env.example` updated for new env vars; no tokens, emails or PII in logs (structlog). The app handles healthcare-customer data.
+- Secrets: nothing hardcoded; `.env.local` updated for new env vars; no tokens, emails or PII in logs (structlog). The app handles healthcare-customer data.
 - LLM calls: prompt-injection exposure from user-supplied document text, output validated before use, no sensitive data sent beyond what is needed.
 - CORS, error messages and debug endpoints must not leak internals.
 

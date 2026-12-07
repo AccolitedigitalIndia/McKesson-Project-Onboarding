@@ -31,6 +31,10 @@ apps/bff-internal/.env
 !apps/web-customer/.env.local
 !apps/web-internal/.env.local
 !apps/bff-internal/.env.local
+!.env.local
+!mcp/onboard-mcp/.env.local
+!services/invitation-service/.env.local
+!services/onboard-rules/.env.local
 # Personal mock sign-in identities (local dev only)
 apps/bff-customer/src/app/signin/mock_identities.local.json
 apps/bff-internal/src/app/mock_staff.local.json

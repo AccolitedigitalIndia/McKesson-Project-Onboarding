@@ -66,11 +66,11 @@ tests/integration/               real Postgres via TEST_DATABASE_URL (skipped wh
 
 ```bash
 cd services/onboard-rules
-cp .env.example .env            # DATABASE_URL points at the compose Postgres on :5434
+cp .env.local .env            # DATABASE_URL points at the compose Postgres on :5434
 docker compose up -d db         # Postgres 16 (also creates onboard_rules_test)
 poetry install
 poetry run alembic upgrade head # creates the rules_editor schema and six tables
-pnpm dev                        # http://localhost:8003  (/health, /livez)
+pnpm dev                        # http://localhost:8006  (/health, /livez)
 ```
 
 Migrations need a **direct** database connection, not pgBouncer in transaction mode (the
@@ -103,21 +103,21 @@ shipped.
 
 The sections below describe the rule API (CRUD, drafts, approvals, validation). It lives in the same
 folder as the rules store above but is a separate code base: its own app (`onboard_rules.main:app`),
-port **8004**, and its own database settings (`ONBOARD_RULES_*`). Both are installed by one `poetry install`.
+port **8006**, and its own database settings (`ONBOARD_RULES_*`). Both are installed by one `poetry install`.
 
 
 Rule service: CRUD, drafts, immutable versions, approval workflow, validation and audit trail.
-FastAPI + SQLAlchemy + PostgreSQL (SQLite fallback for local dev). Internal-only: called by the MCP server / BFF over HTTP, port **8004**.
+FastAPI + SQLAlchemy + PostgreSQL (SQLite fallback for local dev). Internal-only: called by the MCP server / BFF over HTTP, port **8006**.
 
 ### Run
 
 ```
 cd services/onboard-rules
 poetry install --no-root
-poetry run uvicorn onboard_rules.main:app --reload --app-dir src --port 8004   # or: pnpm dev
+poetry run uvicorn onboard_rules.main:app --reload --app-dir src --port 8006   # or: pnpm dev
 ```
 
-Docs: http://127.0.0.1:8004/docs. With no database configured it uses `onboard_rules.db` (SQLite) and loads 14 sample rules on first start. For PostgreSQL set `ONBOARD_RULES_DATABASE_URL` (see `.env.example`).
+Docs: http://127.0.0.1:8006/docs. With no database configured it uses `onboard_rules.db` (SQLite) and loads 14 sample rules on first start. For PostgreSQL set `ONBOARD_RULES_DATABASE_URL` (see `.env.local`).
 
 Test: `poetry run pytest`
 
