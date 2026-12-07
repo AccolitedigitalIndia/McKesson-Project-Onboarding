@@ -3,8 +3,9 @@
 The browser only holds an opaque, HttpOnly transaction cookie. Like the session
 store, only a hash of that value is kept, and records expire after the TTL (the
 store's default, or the attempt's own `ttl_seconds`).
-In-memory for now (lost on restart, not shared across replicas); swap for a
-shared store alongside the session store.
+In-memory for now (lost on restart, not shared across replicas: run ONE replica, or a request
+that lands on another one loses its attempt, including a held 3.12 login); swap for a shared
+store alongside the session store. A record that expires or is deleted drops any held sign-in.
 """
 
 from __future__ import annotations
@@ -35,6 +36,8 @@ class Step(StrEnum):
     OKTA_IDX = "okta_idx"  # okta_js transport: the browser is signing in with Okta directly
     # okta_js transport, invitee: opened from an email link, no address known at start
     OKTA_IDX_ACTIVATION = "okta_idx_activation"
+    # okta_js transport, password recovery: the browser runs Okta's reset, the BFF holds the attempt
+    OKTA_IDX_RECOVERY = "okta_idx_recovery"
     # Invitation and activation
     ACTIVATION_SIGNIN = "activation_signin"  # link checked; the Log In screen
     CREATE_PASSWORD = "create_password"  # 2.8, step 1 of 3
@@ -81,6 +84,11 @@ def _hash(value: str) -> str:
     return hashlib.sha256(value.encode("utf-8")).hexdigest()
 
 
+def _discard(txn: SigninTransaction) -> None:
+    """A record leaving the store takes the held sign-in (and its Okta tokens) with it."""
+    txn.held_identity = None
+
+
 class InMemoryTransactionStore:
     def __init__(self, ttl_seconds: int) -> None:
         self._ttl = ttl_seconds
@@ -92,7 +100,7 @@ class InMemoryTransactionStore:
 
     def create(self, txn: SigninTransaction) -> str:
         for key in [k for k, v in self._items.items() if self._expired(v)]:
-            del self._items[key]
+            _discard(self._items.pop(key))
         txn_id = secrets.token_urlsafe(32)
         self._items[_hash(txn_id)] = txn
         return txn_id
@@ -103,9 +111,13 @@ class InMemoryTransactionStore:
         txn = self._items.get(_hash(txn_id))
         if txn is None or self._expired(txn):
             self._items.pop(_hash(txn_id), None)
+            if txn is not None:
+                _discard(txn)
             return None
         return txn
 
     def delete(self, txn_id: str | None) -> None:
         if txn_id:
-            self._items.pop(_hash(txn_id), None)
+            txn = self._items.pop(_hash(txn_id), None)
+            if txn is not None:
+                _discard(txn)

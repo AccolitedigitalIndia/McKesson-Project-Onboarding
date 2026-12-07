@@ -16,6 +16,8 @@ import asyncio
 import random
 import time
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import quote
 
@@ -187,9 +189,9 @@ class OktaUsersApiClient:
             failure=failure,
         )
 
-    async def _request(
+    async def _send(
         self, method: str, url: str, *, safe_to_repeat: bool = True, **kwargs: Any
-    ) -> dict[str, Any]:
+    ) -> Any:
         """Send one call, retrying a rate limit, a 5xx and a transport failure with a back-off.
 
         With ``safe_to_repeat=False`` (calls with a side effect, such as sending an email) only
@@ -279,8 +281,7 @@ class OktaUsersApiClient:
                     status_code=response.status_code,
                     duration_ms=duration_ms,
                 )
-                body = response.json() if response.content else {}
-                return body if isinstance(body, dict) else {}
+                return response.json() if response.content else {}
 
             try:
                 err = response.json()
@@ -340,6 +341,20 @@ class OktaUsersApiClient:
                 request_id=request_id,
             )
 
+    async def _request(
+        self, method: str, url: str, *, safe_to_repeat: bool = True, **kwargs: Any
+    ) -> dict[str, Any]:
+        """`_send` for calls that answer with a JSON object (anything else reads as empty)."""
+        body = await self._send(method, url, safe_to_repeat=safe_to_repeat, **kwargs)
+        return body if isinstance(body, dict) else {}
+
+    async def _request_list(
+        self, method: str, url: str, *, safe_to_repeat: bool = True, **kwargs: Any
+    ) -> list[Any]:
+        """`_send` for calls that answer with a JSON array (anything else reads as empty)."""
+        body = await self._send(method, url, safe_to_repeat=safe_to_repeat, **kwargs)
+        return body if isinstance(body, list) else []
+
     async def _bearer_token(self) -> str | None:
         """The access token for this attempt, or None when the client uses its SSWS default."""
         if self._token_provider is None:
@@ -361,12 +376,21 @@ class OktaUsersApiClient:
                 }
             },
         )
-        return str(body["id"])
+        return _user_id(body)
 
     async def get_user(self, login: str) -> dict[str, Any]:
         """GET /api/v1/users/{login} -> {"id": ..., "status": ...}."""
         body = await self._request("GET", f"/api/v1/users/{quote(login, safe='')}")
-        return {"id": str(body["id"]), "status": str(body.get("status", ""))}
+        return {"id": _user_id(body), "status": str(body.get("status", ""))}
+
+    async def get_user_state(self, login: str) -> UserState:
+        """GET /api/v1/users/{login} -> id, status and when the password last changed."""
+        body = await self._request("GET", f"/api/v1/users/{quote(login, safe='')}")
+        return UserState(
+            id=_user_id(body),
+            status=str(body.get("status", "")),
+            password_changed=_parse_time(body.get("passwordChanged")),
+        )
 
     async def activate_and_send_email(self, user_id: str) -> None:
         """POST /api/v1/users/{id}/lifecycle/activate?sendEmail=true."""
@@ -385,3 +409,115 @@ class OktaUsersApiClient:
             safe_to_repeat=False,  # sends an email and may reissue the activation token
             params={"sendEmail": "true"},
         )
+
+    # --- WebAuthn passkeys (lost-passkey replacement, 3.12) -----------------------------------
+
+    async def list_webauthn_factors(self, user_id: str) -> list[WebAuthnFactor]:
+        """GET /users/{id}/factors, only the passkeys (ACTIVE or still PENDING_ACTIVATION)."""
+        body = await self._request_list("GET", f"/api/v1/users/{quote(user_id, safe='')}/factors")
+        return [
+            WebAuthnFactor(
+                id=str(item["id"]),
+                status=str(item.get("status", "")),
+                credential_id=_credential_id(item),
+            )
+            for item in body
+            if isinstance(item, dict) and item.get("factorType") == "webauthn" and item.get("id")
+        ]
+
+    async def start_webauthn_enrolment(self, user_id: str) -> WebAuthnEnrolment:
+        """POST /users/{id}/factors (webauthn): a pending passkey and its creation options.
+
+        The options go to the browser (navigator.credentials.create). The pending factor stays
+        PENDING_ACTIVATION until `activate_webauthn_enrolment`; `delete_factor` abandons it.
+        """
+        body = await self._request(
+            "POST",
+            f"/api/v1/users/{quote(user_id, safe='')}/factors",
+            safe_to_repeat=False,  # a repeat could leave a second pending factor
+            json={"factorType": "webauthn", "provider": "FIDO"},
+        )
+        activation = (body.get("_embedded") or {}).get("activation")
+        if not body.get("id") or not isinstance(activation, dict):
+            raise OktaError("Okta did not return passkey creation options")
+        factor_id = _user_id(body)
+        log.info("okta_webauthn_enrolment_started", factor_id=factor_id)
+        return WebAuthnEnrolment(factor_id=factor_id, creation_options=activation)
+
+    async def activate_webauthn_enrolment(
+        self, user_id: str, factor_id: str, *, attestation: str, client_data: str
+    ) -> None:
+        """POST /users/{id}/factors/{factorId}/lifecycle/activate with what the browser made.
+
+        `attestation` and `clientData` are the base64 values from the new credential's response.
+        Okta rejects the call (OktaError, 400) when the attestation or the origin is wrong.
+        """
+        await self._request(
+            "POST",
+            f"/api/v1/users/{quote(user_id, safe='')}/factors/{quote(factor_id, safe='')}"
+            "/lifecycle/activate",
+            safe_to_repeat=False,
+            json={"attestation": attestation, "clientData": client_data},
+        )
+        log.info("okta_webauthn_enrolment_activated", factor_id=factor_id)
+
+    async def delete_factor(self, user_id: str, factor_id: str) -> None:
+        """DELETE /users/{id}/factors/{factorId}: removes one factor (a lost passkey, or a
+        pending one that was never activated)."""
+        await self._request(
+            "DELETE",
+            f"/api/v1/users/{quote(user_id, safe='')}/factors/{quote(factor_id, safe='')}",
+            safe_to_repeat=False,  # a repeat after success would answer 404
+        )
+        log.info("okta_factor_deleted", factor_id=factor_id)
+
+
+@dataclass(frozen=True)
+class UserState:
+    """An Okta user's id, status and when the password last changed (timezone aware, or None)."""
+
+    id: str
+    status: str
+    password_changed: datetime | None
+
+
+def _user_id(body: dict[str, Any]) -> str:
+    """The id in an Okta answer; OktaError (not KeyError) when the answer has none."""
+    value = body.get("id")
+    if not value:
+        raise OktaError("Okta answered without an id")
+    return str(value)
+
+
+def _parse_time(value: object) -> datetime | None:
+    """Okta's ISO 8601 timestamp as an aware datetime (no offset means UTC), or None."""
+    if not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError as e:
+        raise OktaError("Okta answered with a timestamp that could not be read") from e
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+
+
+@dataclass(frozen=True)
+class WebAuthnFactor:
+    """A passkey on a user. `credential_id` is Okta's profile.credentialId (None while pending)."""
+
+    id: str
+    status: str
+    credential_id: str | None
+
+
+@dataclass(frozen=True)
+class WebAuthnEnrolment:
+    """A passkey Okta has started to enrol: its factor id and the browser creation options."""
+
+    factor_id: str
+    creation_options: dict[str, Any]
+
+
+def _credential_id(item: dict[str, Any]) -> str | None:
+    profile = item.get("profile")
+    value = profile.get("credentialId") if isinstance(profile, dict) else None
+    return str(value) if value else None

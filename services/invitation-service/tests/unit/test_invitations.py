@@ -443,3 +443,60 @@ def test_a_failed_clear_is_logged_and_the_resend_still_succeeds(
     assert resend(env).status_code == 200
     assert "invitation_bounce_clear_failed" in caplog.text
     assert "a@example.com" not in caplog.text
+
+
+# --- POST /invitationService/recovery-state ------------------------------------------------------
+
+
+def _okta_user(user_status: str = "ACTIVE", password_changed: str | None = None) -> Handler:
+    def handle(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={"id": "00u1", "status": user_status, "passwordChanged": password_changed},
+        )
+
+    return handle
+
+
+def test_recovery_state_returns_status_password_changed_and_sub(env: Env) -> None:
+    env.okta["fn"] = _okta_user("ACTIVE", "2026-12-02T10:00:00.000Z")
+
+    response = env.client.post("/invitationService/recovery-state", json={"email": "a@example.com"})
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "status": "ACTIVE",
+        "password_changed": "2026-12-02T10:00:00Z",
+        "sub": "00u1",
+    }
+
+
+def test_recovery_state_is_404_for_an_address_okta_does_not_know(env: Env) -> None:
+    env.okta["fn"] = lambda request: httpx.Response(
+        404, json={"errorCode": "E0000007", "errorSummary": "Not found"}
+    )
+
+    response = env.client.post("/invitationService/recovery-state", json={"email": "a@example.com"})
+
+    assert response.status_code == 404
+    assert response.json()["detail"] == "No such user"
+
+
+def test_recovery_state_is_502_when_okta_fails(env: Env) -> None:
+    env.okta["fn"] = lambda request: httpx.Response(401, json={"errorCode": "E0000011"})
+
+    response = env.client.post("/invitationService/recovery-state", json={"email": "a@example.com"})
+
+    assert response.status_code == 502
+
+
+def test_recovery_state_requires_the_api_key(make_settings: SettingsFactory) -> None:
+    app = create_app(
+        make_settings(internal_api_key="s3cret"),
+        okta_transport=httpx.MockTransport(lambda request: httpx.Response(200, json={})),
+        user_service_transport=httpx.MockTransport(FakeUserService()),
+    )
+    with TestClient(app) as client:
+        response = client.post("/invitationService/recovery-state", json={"email": "a@example.com"})
+
+    assert response.status_code == 401

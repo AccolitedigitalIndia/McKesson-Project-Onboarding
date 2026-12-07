@@ -42,6 +42,7 @@ from app.logging import get_logger
 from app.signin.audit import audit, email_fingerprint
 from app.signin.config import EnumerationMode, SigninConfig
 from app.signin.gateway import SignedInIdentity
+from app.signin.passkey_replacement import missing_factors
 from app.signin.router import (
     SigninRefusedError,
     SigninState,
@@ -141,6 +142,33 @@ async def start(
     return OktaStartResponse(step="idx", state=state)
 
 
+@router.post("/lost-passkey", status_code=204, dependencies=csrf)
+@limiter.limit("20/minute")  # type: ignore[untyped-decorator]
+@public
+async def lost_passkey(
+    request: Request,
+    response: Response,
+    settings: SettingsDep,
+    signin: SigninState = Depends(get_signin_state),
+) -> None:
+    """3.11: the customer cannot use their passkey and signs in with the password instead.
+
+    Only marks the attempt. After the password and the emailed code, `complete` then offers a
+    new passkey (3.12) instead of starting the session. Nothing changes in Okta here, and the
+    mark alone gives no access: the offer needs a fully verified sign-in.
+    """
+    txn = signin.transactions.get(request.cookies.get(_txn_cookie(settings)))
+    if txn is None or txn.step is not Step.OKTA_IDX:
+        logger.debug("okta_idx_lost_passkey_ignored", reason="no_attempt")
+        return
+    if not getattr(signin.gateway, "can_replace_passkey", False):
+        # Not configured: the sign-in carries on without the offer.
+        logger.debug("okta_idx_lost_passkey_ignored", reason="replacement_not_configured")
+        return
+    txn.lost_passkey = True
+    audit("signin_passkey_lost", email_fp=email_fingerprint(txn.email))
+
+
 @router.post(
     "/activation/start",
     response_model=OktaStartResponse,
@@ -228,6 +256,7 @@ async def complete(
 
     # An activation attempt has no address until the token names one.
     fingerprint = None if activation else email_fingerprint(txn.email)
+    lost_passkey_offer = txn.lost_passkey and not activation
     # Reserve the attempt BEFORE awaiting Okta: a concurrent or repeated request on
     # this attempt finds nothing, so one attempt mints at most one session.
     signin.transactions.delete(txn_id)
@@ -307,6 +336,47 @@ async def complete(
         refresh_token=tokens.refresh_token,
         expires_in=tokens.expires_in,
     )
+    if lost_passkey_offer:
+        # The mark came from a public route: only a token that shows the password AND the emailed
+        # code unlocks the replacement. Otherwise the sign-in finishes normally, without the offer.
+        missing = missing_factors(claims)
+        if missing:
+            lost_passkey_offer = False
+            audit("signin_passkey_replacement_refused", email_fp=fingerprint)
+            logger.warning(
+                "okta_idx_replacement_refused",
+                reason="factors_missing",
+                missing_factors=missing,
+                idp_user_id=idp_user_id,
+            )
+    if lost_passkey_offer and not await onboard_users.may_offer_passkey_replacement(token_email):
+        # Checked here, not only at the email step: that check is skipped in generic mode, lets
+        # a lookup failure through, and ran up to a whole attempt ago.
+        lost_passkey_offer = False
+        audit("signin_passkey_replacement_refused", email_fp=fingerprint)
+        logger.warning(
+            "okta_idx_replacement_refused",
+            reason="account_not_active",
+            idp_user_id=idp_user_id,
+        )
+    if lost_passkey_offer:
+        # Both factors passed after "can't use my passkey" (3.11): hold the identity and offer
+        # a new passkey (3.12) in a new attempt. The session starts after it or "Not now".
+        held = SigninTransaction(
+            email=token_email,
+            step=Step.REPLACE_PASSKEY,
+            created_at=now(),
+            held_identity=identity,
+            gateway_state={"okta_user_id": idp_user_id, "email": token_email},
+            lost_passkey=True,
+            # Shorter than a whole attempt: the Okta tokens are held in memory until it ends.
+            ttl_seconds=signin.config.replace_passkey_ttl_seconds,
+        )
+        held_id = signin.transactions.create(held)
+        _set_txn_cookie(response, settings, held_id, signin.config.replace_passkey_ttl_seconds)
+        audit("signin_passkey_replacement_offered", email_fp=fingerprint)
+        logger.info("okta_idx_replacement_offered", idp_user_id=idp_user_id)
+        return _step(SigninStep.REPLACE_PASSKEY, held)
     method = "okta_idx_activation" if activation else "okta_idx"
     if activation:
         # Sign-up is complete (Okta only returns the code once the sign-in method and the email

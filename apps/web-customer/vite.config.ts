@@ -67,6 +67,14 @@ export default defineConfig(({ mode }) => {
     test: {
       environment: "jsdom",
       globals: true,
+      // Tests run on the app's defaults whatever is in a developer's .env (git-ignored, so CI
+      // never has it): gateway sign-in, no Okta org. A test that needs okta_js says so itself
+      // (vi.stubEnv, or a mocked WEB_ENV).
+      env: {
+        VITE_SIGNIN_TRANSPORT: "gateway",
+        VITE_OKTA_ISSUER: "",
+        VITE_OKTA_CLIENT_ID: "",
+      },
     },
   };
 });

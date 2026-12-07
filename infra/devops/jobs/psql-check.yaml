@@ -45,6 +45,7 @@ spec:
               q "tables" "SELECT table_schema, table_name FROM information_schema.tables WHERE table_schema NOT IN ('pg_catalog','information_schema') ORDER BY 1, 2"
               q "customers (after seed)" "SELECT count(*) AS customers FROM customers"
               q "customer links (after link-user; signed_in = Okta id bound at first sign-in)" "SELECT customer_id, status, okta_sub IS NOT NULL AS signed_in FROM customer_users ORDER BY customer_id"
+              q "tenants (invitations need the customer's tenant_code; see seed_customer_tenants.py)" "SELECT tenant_code, tenant_type FROM onboard.tenant ORDER BY tenant_type, tenant_code"
           securityContext:
             allowPrivilegeEscalation: false
             capabilities: { drop: [ALL] }
