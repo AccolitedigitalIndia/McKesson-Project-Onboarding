@@ -9,6 +9,8 @@ import httpx
 import pytest
 from app import demo_print
 from app.main import create_app
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi.testclient import TestClient
 
 from tests.conftest import SettingsFactory
@@ -132,6 +134,15 @@ def test_nothing_is_printed_by_default(
     assert "OKTA CALL" not in capsys.readouterr().out
 
 
+def _pem() -> str:
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    return key.private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption(),
+    ).decode()
+
+
 def test_the_flag_is_ignored_outside_a_local_environment(
     make_settings: SettingsFactory, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -140,6 +151,9 @@ def test_the_flag_is_ignored_outside_a_local_environment(
         demo_print_okta_response=True,
         environment="production",
         internal_api_key="k",
+        okta_api_token=None,
+        okta_client_id="0oa1",
+        okta_private_key=_pem(),  # the provider checks the key when the app starts
     )
 
     assert "OKTA CALL" not in capsys.readouterr().out
