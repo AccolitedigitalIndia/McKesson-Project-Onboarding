@@ -110,7 +110,8 @@ services:
       # The app needs DPoP off, the okta.users.manage scope granted and a limited admin role (services/invitation-service/README.md).
       KEY_VAULT_URL: https://kv-mckesson-onboard-qa.vault.azure.net/
       OKTA_ORG_URL: https://integrator-9693938.okta.com
-      OKTA_CLIENT_ID: REPLACE-ME # client ID of the API Services app in integrator-9693938 (NOT the customer app's)
+      OKTA_CLIENT_ID: 0oa1aoggfui0Vk3bl698 # the API Services app in integrator-9693938 (NOT the customer app's)
+      OKTA_KEY_ID: XlknRK6NSspWotZCWjsFo-2o9i9Y6_Kep_RlslbLYcY # id of the public key on that app; the private key is in the vault
       OKTA_ARCHIVE_ENABLED: "false"
     secrets:
       - { objectName: qa-invitation-api-key, envName: INTERNAL_API_KEY }
