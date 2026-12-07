@@ -164,7 +164,7 @@ test.describe("a new primary contact is invited, and can ask for a new invitatio
   // [TC-E503-005, 004] The link should stay valid for 72 hours (AC2). Fails
   // today: the email says 7 days (Okta's default).
   test("the activation email says the link is valid for 72 hours", async () => {
-    test.fail(true, "MPL348-D1: the email says 7 days, Okta's default");
+    test.fail(true, "MPL-1022: the email says 7 days, Okta's default");
     expect(emailText).toMatch(/72\s*hours|3\s*days/i);
     expect(emailText).not.toMatch(/7\s*days/i);
   });
@@ -187,12 +187,12 @@ test.describe("a new primary contact is invited, and can ask for a new invitatio
   // [TC-E503-007, 009] An expired or unknown link lets the customer ask for a
   // new invitation; the new link works and the first one stops working.
   // Fails on QA today: the answer is the "We couldn't sign you in" error page
-  // for every address (MPL348-D2).
+  // for every address (MPL-1023).
   test("from the expired page, asking for a new invitation sends one, and the old link stops working", async ({
     page,
   }) => {
     test.skip(!features.customerSignin, SKIP_NO_CUSTOMER_SIGNIN);
-    test.fail(!features.mockSignin, "MPL348-D2: on QA the request ends on the sign-in error page");
+    test.fail(!features.mockSignin, "MPL-1023: on QA the request ends on the sign-in error page");
     test.setTimeout(180_000);
     await page.goto("/activate?token=qaUnknownToken000000000");
     await expect(page).toHaveURL(/\/activate\/expired$/, { timeout: 30_000 });
@@ -218,7 +218,7 @@ test.describe("a new primary contact is invited, and can ask for a new invitatio
     page,
   }) => {
     test.skip(!features.customerSignin, SKIP_NO_CUSTOMER_SIGNIN);
-    test.fail(!features.mockSignin, "MPL348-D2: on QA the request ends on the sign-in error page");
+    test.fail(!features.mockSignin, "MPL-1023: on QA the request ends on the sign-in error page");
     test.setTimeout(90_000);
     await page.goto("/activate/expired");
     await page.getByLabel("Work email address").fill(newInviteEmail());
