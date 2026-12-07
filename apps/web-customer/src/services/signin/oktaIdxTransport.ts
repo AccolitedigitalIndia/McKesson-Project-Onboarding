@@ -113,9 +113,33 @@ async function guarded(run: () => Promise<SigninStepResponse>): Promise<SigninSt
 // Okta limits wrong codes (live run, 2026-12-03: the sixth wrong code in one reset got HTTP 429,
 // key oie.tooManyRequests). auth-js has no 429 handling of its own, so it can reach us as a thrown
 // error carrying the status, or as an answer carrying the key: both become an ApiError 429.
+function statusOf(value: unknown): number | undefined {
+  if (typeof value !== "object" || value === null || !("status" in value)) return undefined;
+  return typeof value.status === "number" ? value.status : undefined;
+}
+
 function thrownStatus(err: unknown): number | undefined {
-  const e = err as { status?: number; xhr?: { status?: number }; resp?: { status?: number } };
-  return e?.status ?? e?.xhr?.status ?? e?.resp?.status;
+  const holder = (key: string): unknown =>
+    typeof err === "object" && err !== null && key in err
+      ? (err as Record<string, unknown>)[key]
+      : undefined;
+  return statusOf(err) ?? statusOf(holder("xhr")) ?? statusOf(holder("resp"));
+}
+
+// Opening an attempt is throttled by Okta too: a 429 here is "too many attempts", not "failed".
+async function startIdx(
+  client: OktaAuth,
+  options: Parameters<OktaAuth["idx"]["start"]>[0],
+): Promise<IdxTransaction> {
+  let tx: IdxTransaction;
+  try {
+    tx = await client.idx.start({ ...options, ...NO_TOKENS });
+  } catch (err) {
+    if (thrownStatus(err) === 429) throw new ApiError(429);
+    throw err;
+  }
+  if (isTooManyRequests(tx)) throw new ApiError(429);
+  return tx;
 }
 
 async function proceed(client: OktaAuth, options: ProceedOptions): Promise<IdxTransaction> {
@@ -226,7 +250,7 @@ export const idxIdentify = (email: string): Promise<SigninStepResponse> =>
     // auth-js keeps the flow of an earlier recovery for the life of the page: start in the default.
     client.idx.setFlow(DEFAULT_FLOW);
     resetActivationChoice();
-    let tx = await client.idx.start({ state: start.state, ...NO_TOKENS });
+    let tx = await startIdx(client, { state: start.state });
     if (currentRemediation(tx) === IDX_REMEDIATION.IDENTIFY) {
       tx = await proceed(client, { step: IDX_REMEDIATION.IDENTIFY, username: email });
     }
@@ -626,10 +650,10 @@ export const idxActivationStart = (token: string): Promise<SigninStepResponse> =
     // sessionStorage) until the flow ends or is cancelled.
     let tx: IdxTransaction;
     try {
-      tx = await client.idx.start({ activationToken: token, state: start.state, ...NO_TOKENS });
+      tx = await startIdx(client, { activationToken: token, state: start.state });
     } catch (err) {
       // Okta's /interact refused the token (HTTP 400): the used/expired link
-      // screen. Any other error (network, CORS, 5xx, 429) stays failed.
+      // screen. A 429 is "too many attempts"; any other error (network, CORS, 5xx) stays failed.
       if (!isActivationTokenRejection(err)) throw err;
       client.idx.clearTransactionMeta();
       resetActivationChoice();
@@ -1014,7 +1038,7 @@ export const idxRecoveryStart = (email: string): Promise<SigninStepResponse> =>
     // A transaction saved for an earlier (or another) user must not be reused.
     client.idx.clearTransactionMeta();
     resetActivationChoice();
-    let tx = await client.idx.start({ flow: RECOVERY_FLOW, state: start.state, ...NO_TOKENS });
+    let tx = await startIdx(client, { flow: RECOVERY_FLOW, state: start.state });
     // Live run (2026-12-02): the recovery flow opens on `identify` (older orgs: `identify-recovery`).
     const first = currentRemediation(tx);
     if (first === IDX_REMEDIATION.IDENTIFY || first === IDX_REMEDIATION.IDENTIFY_RECOVERY) {

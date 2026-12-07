@@ -1037,6 +1037,35 @@ describe("oktaIdxTransport activation", () => {
     await expect(idxActivationStart(ACTIVATION_TOKEN)).resolves.toEqual({ step: "failed" });
   });
 
+  // Okta throttles opening an attempt too: a 429 on start is "too many attempts" (an ApiError
+  // 429 the screens turn into that message), not the generic failed screen.
+  it.each([{ status: 429 }, { xhr: { status: 429 } }, { resp: { status: 429 } }])(
+    "a_429_when_okta_opens_the_attempt_becomes_an_api_429_%o",
+    async (shape) => {
+      const tooMany = () => Object.assign(new Error("Too many requests"), shape);
+      fetchMock.mockResolvedValueOnce(json({ step: "idx", state: ACTIVATION_STATE }));
+      client.idx.start.mockRejectedValueOnce(tooMany());
+      await expect(idxIdentify(EMAIL_ADDRESS)).rejects.toMatchObject({
+        name: "ApiError",
+        status: 429,
+      });
+
+      fetchMock.mockResolvedValueOnce(json({ step: "idx", state: ACTIVATION_STATE }));
+      client.idx.start.mockRejectedValueOnce(tooMany());
+      await expect(idxActivationStart(ACTIVATION_TOKEN)).rejects.toMatchObject({
+        name: "ApiError",
+        status: 429,
+      });
+    },
+  );
+
+  it("a_start_that_fails_without_429_is_still_failed", async () => {
+    fetchMock.mockResolvedValueOnce(json({ step: "idx", state: ACTIVATION_STATE }));
+    client.idx.start.mockRejectedValueOnce(Object.assign(new Error("boom"), { status: 500 }));
+
+    await expect(idxIdentify(EMAIL_ADDRESS)).resolves.toEqual({ step: "failed" });
+  });
+
   it("used_activation_token_maps_to_invitation_expired", async () => {
     startActivationMocks({
       status: "TERMINAL",
@@ -1375,11 +1404,11 @@ describe("oktaIdxTransport activation", () => {
     }
   });
 
+  // A 429 is not here on purpose: it is "too many attempts" (see the 429 tests above).
   it("server_error_on_activation_start_still_maps_to_failed", async () => {
     const rejections: unknown[] = [
       new AuthApiError({ errorSummary: "Unknown error" }, { status: 500 } as never),
       new OAuthError("server_error", "synthetic", { status: 503 } as never),
-      new OAuthError("too_many_requests", "synthetic", { status: 429 } as never),
       new AuthApiError({ errorSummary: "x" }, { status: 401 } as never),
     ];
     for (const rejection of rejections) {

@@ -258,6 +258,15 @@ describe("okta_js password recovery transport", () => {
     },
   );
 
+  it("a_429_when_okta_opens_the_reset_becomes_an_api_429", async () => {
+    fetchMock.mockResolvedValueOnce(json({ step: "idx", state: STATE }));
+    client.idx.start.mockRejectedValueOnce(
+      Object.assign(new Error("Too many requests"), { status: 429 }),
+    );
+
+    await expect(idxRecoveryStart(EMAIL)).rejects.toMatchObject({ name: "ApiError", status: 429 });
+  });
+
   it("a_thrown_error_without_429_still_resolves_to_failed", async () => {
     client.idx.proceed.mockRejectedValueOnce(Object.assign(new Error("boom"), { status: 500 }));
 
