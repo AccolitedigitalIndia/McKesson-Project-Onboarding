@@ -9,7 +9,7 @@ read is kept in memory per signed-in user until an event store exists.
 from __future__ import annotations
 
 import threading
-from collections.abc import Iterable, Sequence
+from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
@@ -50,6 +50,7 @@ def build_notifications(
     me: StaffRecord,
     staff: Sequence[StaffRecord],
     cases: Sequence[CaseRecord],
+    permissions: Collection[str],
     read_ids: Iterable[str] = (),
     now: datetime | None = None,
 ) -> list[StaffNotification]:
@@ -58,7 +59,7 @@ def build_notifications(
     if role is StaffRole.sales_account_manager:
         queue = [c for c in cases if c.archived is None and c.sales_rep_id == me.id]
     else:
-        queue = first_tab_cases(role, cases, me)
+        queue = first_tab_cases(role, cases, me, permissions)
 
     drafts: dict[str, _Draft] = {}
 

@@ -1,6 +1,6 @@
 import type { QueueCase, QueueStaffMember } from "@onboard/api-types";
 import { Button, Drawer, RadioList } from "@onboard/ui";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ACTIONS } from "../../content/queueCopy";
 
 // Team Lead "Assign owner": a drawer, like every side task on the dashboard.
@@ -18,9 +18,14 @@ export function AssignOwnerDrawer({
   onAssign: (c: QueueCase, owner: QueueStaffMember) => void;
   onClose: () => void;
 }) {
-  // The choice lives here, above the form, so the drawer's pinned buttons can read it. Reset
-  // when another case opens, so each case starts from its own current owner.
+  // The choice lives here, above the form, so the drawer's pinned buttons can read it. It
+  // belongs to one case, so another case starts from its own current owner.
   const [choice, setChoice] = useState<{ caseId: string; ownerId: string } | null>(null);
+  // Closing the drawer (Cancel, Escape, the scrim or a save) discards the choice: reopening the
+  // same case starts from its actual owner, not from an abandoned pick.
+  useEffect(() => {
+    if (c === null) setChoice(null);
+  }, [c]);
   const ownerId = c && choice?.caseId === c.id ? choice.ownerId : (c?.owner?.id ?? "");
   const owner = assignees.find((a) => a.id === ownerId);
   return (

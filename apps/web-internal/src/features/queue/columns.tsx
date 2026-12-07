@@ -441,7 +441,7 @@ export const INCOMING_COLUMNS: DataTableColumn<IncomingPractice>[] = [
   },
 ];
 
-const INCOMING_SORT: Record<string, (p: IncomingPractice) => string | number> = {
+export const INCOMING_SORT: Record<string, (p: IncomingPractice) => string | number> = {
   practice: (p) => p.practice.toLowerCase(),
   owner: (p) => p.ownerName ?? "",
   size: (p) => ({ Large: 0, Mid: 1, Small: 2 })[p.size] ?? 3,
@@ -455,7 +455,8 @@ export function sortIncoming(
   key = "arrival",
   dir: "asc" | "desc" = "asc",
 ) {
-  const value = INCOMING_SORT[key] ?? INCOMING_SORT.arrival!;
+  const value =
+    (Object.hasOwn(INCOMING_SORT, key) ? INCOMING_SORT[key] : null) ?? INCOMING_SORT.arrival!;
   const sign = dir === "desc" ? -1 : 1;
   return [...list].sort((a, b) => {
     const x = value(a);

@@ -30,7 +30,7 @@ from app.cases import (
 )
 from app.cases.notifications import NotificationReadStore, build_notifications
 from app.cases.records import CaseRecord, StaffRecord
-from app.cases.rules import ACTION_ROLE, ROLE_TABS, allowed_actions, build_queue, tab_cases
+from app.cases.rules import ACTION_ROLE, allowed_actions, build_queue, visible_cases
 from app.deps import Staff, StaffContext
 from authz_core import requires
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
@@ -60,8 +60,10 @@ def _ms(started: float) -> int:
 
 
 # Permission codes of the matrix (mckesson_db.permission_matrix). Viewing a queue and its
-# notifications needs VIEW_QUEUE; assigning an owner is a reassignment. "Start onboarding" (Sales)
-# and picking up a handoff (MDM) have no code of their own yet: they need VIEW_QUEUE and the role.
+# notifications needs VIEW_QUEUE; the tabs that reach beyond the caller's own cases also need a
+# team or cross-team code (rules.BROAD_VIEW_PERMISSIONS); assigning an owner is a reassignment.
+# "Start onboarding" (Sales) and picking up a handoff (MDM) have no code of their own yet: they
+# need VIEW_QUEUE and the role.
 VIEW_QUEUE = "queue.view_own"
 REASSIGN = "task.reassign"
 
@@ -116,7 +118,13 @@ async def role_queue(staff: Staff, source: Source, role: RoleParam = None) -> Ro
     people, cases, incoming = await source.staff(), await source.cases(), await source.incoming()
     synced = await source.last_synced_at()
     queue = build_queue(
-        role=role, me=me, staff=people, cases=cases, incoming=incoming, last_synced_at=synced
+        role=role,
+        me=me,
+        staff=people,
+        cases=cases,
+        incoming=incoming,
+        last_synced_at=synced,
+        permissions=staff.permissions,
     )
     log.info(
         "staff_queue_viewed",
@@ -125,6 +133,7 @@ async def role_queue(staff: Staff, source: Source, role: RoleParam = None) -> Ro
         staff_id=me.id,
         source=source.name,
         case_count=len(queue.cases),
+        tab_count=len(queue.tabs),
         stale=queue.source.stale,
         duration_ms=_ms(started),
     )
@@ -141,9 +150,9 @@ async def _checked_case(
     role = queue_role(staff, ACTION_ROLE[action])
     me = await _me(source, role, staff)
     cases = await source.cases()
-    # Only cases in the caller's own queue exist for them: anything else is a 404, so a role
+    # Only cases in a tab the caller may see exist for them: anything else is a 404, so a role
     # cannot probe for other people's case ids.
-    visible = {c.id: c for tab in ROLE_TABS[role] for c in tab_cases(tab, cases, me)}
+    visible = visible_cases(role, cases, me, staff.permissions)
     case = visible.get(case_id)
     if case is None:
         log.warning(
@@ -270,6 +279,7 @@ async def notifications(
         me=me,
         staff=await source.staff(),
         cases=await source.cases(),
+        permissions=staff.permissions,
         read_ids=reads.read_ids(str(staff.user_uid)),
     )
     unread = sum(1 for n in items if not n.read)

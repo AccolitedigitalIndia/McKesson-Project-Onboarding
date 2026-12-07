@@ -13,8 +13,9 @@ import {
   SummaryText,
   type DataTableColumn,
   type SummaryTone,
+  Toggletip,
 } from "@onboard/ui";
-import { EXPANDED } from "../../content/queueCopy";
+import { COLUMNS, EXPANDED } from "../../content/queueCopy";
 import { HealthBadge, PriorityValue } from "./columns";
 import { fullMoney, isoDate, plural } from "./format";
 
@@ -108,9 +109,14 @@ export function CaseSummary({
                 <SummaryText>
                   {c.blocker?.text ?? EXPANDED.noBlocker}
                   {c.otherIssues.length > 0 && (
-                    <CountTag active className="ml-2">
-                      +{c.otherIssues.length}
-                    </CountTag>
+                    <span className="ml-2 inline-flex align-middle">
+                      <Toggletip
+                        text={c.otherIssues.join("\n")}
+                        label={COLUMNS.moreIssues(c.otherIssues.length)}
+                      >
+                        <CountTag active>+{c.otherIssues.length}</CountTag>
+                      </Toggletip>
+                    </span>
                   )}
                 </SummaryText>
               </SummaryField>

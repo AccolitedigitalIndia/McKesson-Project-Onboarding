@@ -123,7 +123,9 @@ export function sortCases(
   key?: string,
   dir: SortDirection = "asc",
 ): QueueCase[] {
-  const value = SORT_VALUE[key ?? "priority"] ?? SORT_VALUE.priority!;
+  // Own keys only: a key such as "__proto__" would otherwise find an inherited non-function.
+  const value =
+    (key && Object.hasOwn(SORT_VALUE, key) ? SORT_VALUE[key] : null) ?? SORT_VALUE.priority!;
   const sign = dir === "desc" ? -1 : 1;
   return [...cases].sort((a, b) => {
     const x = value(a);

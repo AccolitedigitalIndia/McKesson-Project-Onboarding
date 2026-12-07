@@ -11,7 +11,7 @@ The web app only summarises and filters what `build_queue` returns; who may act 
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
@@ -123,6 +123,22 @@ ROLE_TABS: dict[StaffRole, tuple[QueueTab, ...]] = {
     StaffRole.gpo_specialist: (QueueTab.gpo_queue,),
     StaffRole.mdm_specialist: (QueueTab.mdm_queue,),
 }
+
+# Tabs that list cases beyond the caller's own work: other owners' cases, the whole team's, or
+# practices not yet assigned. The role alone does not open them: the caller must also hold one of
+# these permission codes in the database (mckesson_db.permission_matrix). Every other tab is the
+# caller's own queue and needs only the route's `queue.view_own`.
+BROAD_TABS: frozenset[QueueTab] = frozenset(
+    {QueueTab.all_onboarding, QueueTab.team_overview, QueueTab.incoming}
+)
+BROAD_VIEW_PERMISSIONS: frozenset[str] = frozenset({"queue.view_team", "case.view_cross_team"})
+
+
+def role_tabs(role: StaffRole, permissions: Collection[str]) -> tuple[QueueTab, ...]:
+    """The tabs of `role` that a caller holding `permissions` may see, in the role's order."""
+    broad = not BROAD_VIEW_PERMISSIONS.isdisjoint(permissions)
+    return tuple(t for t in ROLE_TABS[role] if broad or t not in BROAD_TABS)
+
 
 # The role that may take each dashboard action.
 ACTION_ROLE: dict[CaseAction, StaffRole] = {
@@ -415,9 +431,18 @@ def tab_cases(tab: QueueTab, cases: Sequence[CaseRecord], me: StaffRecord) -> li
 
 
 def first_tab_cases(
-    role: StaffRole, cases: Sequence[CaseRecord], me: StaffRecord
+    role: StaffRole, cases: Sequence[CaseRecord], me: StaffRecord, permissions: Collection[str]
 ) -> list[CaseRecord]:
-    return tab_cases(ROLE_TABS[role][0], cases, me)
+    """The cases of the first tab the caller may see (none if they may see no tab)."""
+    tabs = role_tabs(role, permissions)
+    return tab_cases(tabs[0], cases, me) if tabs else []
+
+
+def visible_cases(
+    role: StaffRole, cases: Sequence[CaseRecord], me: StaffRecord, permissions: Collection[str]
+) -> dict[str, CaseRecord]:
+    """Every case in a tab the caller may see, by id: the only cases that exist for them."""
+    return {c.id: c for tab in role_tabs(role, permissions) for c in tab_cases(tab, cases, me)}
 
 
 # ── the queue ─────────────────────────────────────────────────────────────────────────────────
@@ -485,6 +510,7 @@ def build_queue(
     cases: Sequence[CaseRecord],
     incoming: Sequence[IncomingRecord],
     last_synced_at: datetime | None,
+    permissions: Collection[str],
     now: datetime | None = None,
     stale_after_minutes: int = 60,
 ) -> RoleQueueResponse:
@@ -492,7 +518,9 @@ def build_queue(
     ctx = _Ctx(role=role, me=me, names={s.id: s.name for s in staff})
     tabs: list[QueueTabView] = []
     shown: dict[str, CaseRecord] = {}
-    for tab in ROLE_TABS[role]:
+    allowed = role_tabs(role, permissions)
+    sees_team = not BROAD_VIEW_PERMISSIONS.isdisjoint(permissions)
+    for tab in allowed:
         if tab is QueueTab.incoming:
             tabs.append(QueueTabView(id=tab, case_ids=[i.id for i in incoming]))
             continue
@@ -502,7 +530,7 @@ def build_queue(
             shown.setdefault(c.id, c)
 
     assignees: list[QueueStaffMember] = []
-    if role is StaffRole.onboarding_team_lead:
+    if role is StaffRole.onboarding_team_lead and sees_team:
         assignees = [
             QueueStaffMember(
                 id=s.id,
@@ -537,7 +565,7 @@ def build_queue(
                 )
                 for i in incoming
             ]
-            if QueueTab.incoming in ROLE_TABS[role]
+            if QueueTab.incoming in allowed
             else []
         ),
         assignees=assignees,

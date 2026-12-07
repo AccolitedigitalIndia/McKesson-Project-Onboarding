@@ -26,6 +26,8 @@ interface QueueToolbarProps {
   onClear: () => void;
   /** Incoming has no filters, only search. */
   canFilter: boolean;
+  /** Changes whenever the list is changed from outside the search box (tab, role, a reset). */
+  resetKey: string;
 }
 
 export function QueueToolbar({
@@ -41,12 +43,19 @@ export function QueueToolbar({
   onLeaveArchive,
   onClear,
   canFilter,
+  resetKey,
 }: QueueToolbarProps) {
   const active = activeFilters(filters);
   // Typing stays local; the URL (and the filtered rows) follow 250ms after the last key.
   const [text, setText] = useState(search);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  useEffect(() => setText(search), [search]);
+  // Whatever changes the list from outside (another tab or role, Clear all, Back) drops a search
+  // still waiting to be applied, so an abandoned query is never written into the new view.
+  // `resetKey` covers the changes that leave the applied search as it was (already empty).
+  useEffect(() => {
+    clearTimeout(timer.current);
+    setText(search);
+  }, [search, resetKey]);
   useEffect(() => () => clearTimeout(timer.current), []);
   const onType = (value: string) => {
     setText(value);

@@ -86,13 +86,38 @@ function list(v: unknown, keep: (x: unknown) => string | undefined): string[] | 
 const oneOfList = <T extends string>(v: unknown, options: readonly T[]) =>
   list(v, (x) => oneOf(x, options)) as T[] | undefined;
 
+/** Every column a queue or the Incoming list can be sorted by. A `sort` from the URL that is
+ * not one of these is dropped: the sorters look the key up, so an unknown one (or `__proto__`)
+ * must never reach them. */
+export const SORT_KEYS = [
+  "practice",
+  "priority",
+  "progress",
+  "sla",
+  "age",
+  "blocker",
+  "goLive",
+  "next",
+  "owner",
+  "outcome",
+  "closedOn",
+  "value",
+  "stage",
+  "packets",
+  "issues",
+  "waitingOn",
+  "size",
+  "arrival",
+  "rep",
+] as const;
+
 /** Anything unknown in the URL is dropped, never trusted. */
 export function parseQueueSearch(raw: Record<string, unknown>): QueueSearch {
   const out: QueueSearch = {
     tab: oneOf(raw.tab, QueueTabEnum.options),
     view: oneOf(raw.view, ["list", "cards"] as const),
     q: str(raw.q),
-    sort: str(raw.sort, 40),
+    sort: oneOf(raw.sort, SORT_KEYS),
     dir: oneOf(raw.dir, ["asc", "desc"] as const),
     status: list(raw.status, (x) => str(x)),
     owner: list(raw.owner, (x) => str(x)),

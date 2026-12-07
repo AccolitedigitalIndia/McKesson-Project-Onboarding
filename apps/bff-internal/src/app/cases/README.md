@@ -19,6 +19,15 @@ Protocol and nothing else changes.
 | Which notifications a person has read             | **In memory**, per signed-in user, lost on restart                 | `NotificationReadStore` in `notifications.py`     |
 | The sign-in itself, with the local mock sign-in   | **Mock** staff held in memory (`SIGNIN_GATEWAY=mock`, local only)  | `app/mock/users.py`, `app/mock/federation.py`     |
 
+## Who sees which tab
+
+A queue route needs `queue.view_own`. A tab that lists cases beyond the caller's own work
+("All Onboarding", "Team Overview", "Incoming") also needs `queue.view_team` or
+`case.view_cross_team`, read from the database on that call (`BROAD_TABS` in `rules.py`). The
+role alone does not open it: a tab the caller may not see is not sent, and its cases do not
+exist for them (404 on an action). In the proposed matrix the Onboarding Specialist holds
+neither code, so they get "My Queue" and "Archived" only until the matrix gives them one.
+
 ## Plugging in real data
 
 1. Write a class with the methods of `CaseSource` (`source.py`). It returns the plain records of

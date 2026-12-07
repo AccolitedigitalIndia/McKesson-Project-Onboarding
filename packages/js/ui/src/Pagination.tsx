@@ -2,8 +2,9 @@
 //
 // Pagination (Figma "UI – Dashboard", Table Pagination 2317:59001): a 56px pill under a table:
 // "Showing 1-10 of 24 assigned cases" on the left; on the right the page box ("1 of 3 pages",
-// type a page and press Enter) and the previous / next chevrons, between 0.5px rules. Values
-// from the --pagination-* tokens.
+// type a page and press Enter) and the previous / next chevrons, between 0.5px rules. Under
+// 640px it does not fit on one line: the summary sits on top and the controls in a row under
+// it, with narrower arrow buttons, in a 16px-corner box. Values from the --pagination-* tokens.
 
 import { useEffect, useId, useState } from "react";
 import { Chevron } from "./Chevron";
@@ -25,7 +26,7 @@ export interface PaginationProps {
 }
 
 const NAV =
-  "border-(--pagination-border) text-(--pagination-accent) flex h-full cursor-pointer items-center border-l-[0.5px] px-9 disabled:cursor-not-allowed disabled:opacity-35 focus-visible:outline-2 focus-visible:-outline-offset-4 focus-visible:outline-(--link-focus-ring) last:rounded-r-full";
+  "border-(--pagination-border) text-(--pagination-accent) flex h-full cursor-pointer items-center border-l-[0.5px] px-4 sm:px-9 disabled:cursor-not-allowed disabled:opacity-35 focus-visible:outline-2 focus-visible:-outline-offset-4 focus-visible:outline-(--link-focus-ring) sm:last:rounded-r-full";
 
 export function Pagination({
   page,
@@ -47,15 +48,15 @@ export function Pagination({
     <nav
       aria-label={pageLabel}
       className={cx(
-        "h-(--pagination-height) border-(--pagination-border) text-(--pagination-fg) flex items-center justify-between rounded-full border-[0.5px] pl-6",
+        "sm:h-(--pagination-height) border-(--pagination-border) text-(--pagination-fg) flex flex-col rounded-2xl border-[0.5px] sm:flex-row sm:items-center sm:justify-between sm:rounded-full sm:pl-6",
         className,
       )}
     >
-      <p role="status" className="m-0 text-sm leading-[21px]">
+      <p role="status" className="m-0 px-4 py-3 text-sm leading-[21px] sm:p-0">
         {summary}
       </p>
-      <div className="flex h-full items-center">
-        <div className="border-(--pagination-border) flex h-full items-center gap-2.5 border-l-[0.5px] px-5 text-xs">
+      <div className="border-(--pagination-border) flex h-11 items-center justify-between border-t-[0.5px] sm:h-full sm:justify-start sm:border-t-0">
+        <div className="border-(--pagination-border) flex h-full flex-1 items-center gap-2.5 px-4 text-xs sm:flex-none sm:border-l-[0.5px] sm:px-5">
           <label htmlFor={inputId} className="sr-only">
             {pageLabel}
           </label>

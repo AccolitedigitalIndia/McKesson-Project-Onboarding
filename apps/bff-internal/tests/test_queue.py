@@ -71,12 +71,14 @@ class _Held:
         return self._codes
 
 
-def client_for(email: str, *roles: StaffRole) -> TestClient:
+def client_for(
+    email: str, *roles: StaffRole, permissions: frozenset[str] | None = None
+) -> TestClient:
     """The queue routes behind the real interceptor, for a staff member an administrator gave
     `roles` to. Their permissions are what the matrix (mckesson_db.permission_matrix) says."""
     user_uid = uuid.uuid4()
     groups = tuple(sorted(r.value for r in roles))
-    codes = frozenset().union(*(ROLES[g] for g in groups))
+    codes = frozenset().union(*(ROLES[g] for g in groups)) if permissions is None else permissions
     app = FastAPI(
         docs_url=None,
         redoc_url=None,
@@ -111,7 +113,13 @@ def source() -> MockCaseSource:
     return MockCaseSource(today=TODAY)
 
 
-async def _queue(source: MockCaseSource, role: StaffRole, email: str = "someone@example.test"):
+async def _queue(
+    source: MockCaseSource,
+    role: StaffRole,
+    email: str = "someone@example.test",
+    permissions: frozenset[str] | None = None,
+):
+    """The role's queue for someone holding what the matrix gives that role (or `permissions`)."""
     me = await source.identify(role=role, email=email)
     return build_queue(
         role=role,
@@ -120,13 +128,15 @@ async def _queue(source: MockCaseSource, role: StaffRole, email: str = "someone@
         cases=await source.cases(),
         incoming=await source.incoming(),
         last_synced_at=await source.last_synced_at(),
+        permissions=ROLES[role.value] if permissions is None else permissions,
     )
 
 
 @pytest.mark.parametrize(
     ("role", "tabs"),
     [
-        (StaffRole.onboarding_specialist, ["my_queue", "all_onboarding", "archived"]),
+        # No team or cross-team permission in the matrix: no "All Onboarding".
+        (StaffRole.onboarding_specialist, ["my_queue", "archived"]),
         (StaffRole.onboarding_team_lead, ["team_overview", "incoming"]),
         (StaffRole.sales_account_manager, ["start_onboarding", "pending"]),
         (StaffRole.credit_specialist, ["credit_queue"]),
@@ -140,6 +150,46 @@ async def test_each_role_gets_its_tabs(
     queue = await _queue(source, role)
     assert [t.id.value for t in queue.tabs] == tabs
     assert queue.tabs[0].case_ids, "every role's first tab has cases in the mock"
+
+
+async def test_a_specialist_is_sent_only_their_own_cases(source: MockCaseSource) -> None:
+    queue = await _queue(source, StaffRole.onboarding_specialist, SPECIALIST)
+    me = await source.identify(role=StaffRole.onboarding_specialist, email=SPECIALIST)
+    owners = {c.id: c.owner_id for c in await source.cases()}
+    assert queue.cases, "the mock gives the specialist cases"
+    assert {owners[c.id] for c in queue.cases} == {me.id}
+
+
+@pytest.mark.parametrize("code", ["queue.view_team", "case.view_cross_team"])
+async def test_a_team_permission_opens_all_onboarding(source: MockCaseSource, code: str) -> None:
+    held = ROLES["onboarding.specialist"] | {code}
+    queue = await _queue(source, StaffRole.onboarding_specialist, SPECIALIST, held)
+    assert [t.id.value for t in queue.tabs] == ["my_queue", "all_onboarding", "archived"]
+    me = await source.identify(role=StaffRole.onboarding_specialist, email=SPECIALIST)
+    owners = {c.id: c.owner_id for c in await source.cases()}
+    assert {owners[c.id] for c in queue.cases} - {me.id}, "other owners' cases are included"
+
+
+async def test_a_team_lead_without_team_permissions_sees_no_team_data(
+    source: MockCaseSource,
+) -> None:
+    queue = await _queue(
+        source, StaffRole.onboarding_team_lead, LEAD, frozenset({"queue.view_own"})
+    )
+    assert queue.tabs == [] and queue.cases == [] and queue.incoming == []
+    assert queue.assignees == []
+
+
+def test_a_case_outside_the_callers_tabs_does_not_exist_for_them() -> None:
+    """Assigning needs the Team Lead's tabs: with `task.reassign` but no team permission the
+    case is a 404, not a change."""
+    lead = client_for(LEAD, StaffRole.onboarding_team_lead)
+    case_id = tab(lead.get("/api/queue").json(), "team_overview")[0]
+    held = frozenset({"queue.view_own", "task.reassign"})
+    res = client_for(LEAD, StaffRole.onboarding_team_lead, permissions=held).post(
+        f"/api/cases/{case_id}/assign", json={"ownerId": "stf-sam"}
+    )
+    assert res.status_code == 404
 
 
 async def test_function_queues_hold_only_cases_ready_for_them(source: MockCaseSource) -> None:
@@ -160,7 +210,7 @@ async def test_specialist_sees_own_live_cases_and_their_next_action(source: Mock
     queue = await _queue(source, StaffRole.onboarding_specialist, SPECIALIST)
     assert queue.me.id == "stf-sam"
     assert queue.tabs[0].case_ids == ["c01", "c05", "c02", "c04", "c08", "c06", "c07", "c03"]
-    assert queue.tabs[2].case_ids == ["a01", "a02"]
+    assert queue.tabs[1].case_ids == ["a01", "a02"]
     nxt = {c.id: c.next_action.label for c in queue.cases}
     assert nxt["c03"] == "Retry invitation"
     assert nxt["c07"] == "Re-invite customer"
@@ -169,7 +219,11 @@ async def test_specialist_sees_own_live_cases_and_their_next_action(source: Mock
     assert nxt["c08"] == "Respond to Credit"
     assert nxt["c01"] == "Collect missing documents"
     assert nxt["c04"] == "Follow up with Credit"
-    others = next(c for c in queue.cases if c.id == "c11")
+    assert "c11" not in nxt, "another specialist's case is not sent"
+    # With a team permission the case is there, as someone else's.
+    held = ROLES["onboarding.specialist"] | {"queue.view_team"}
+    team = await _queue(source, StaffRole.onboarding_specialist, SPECIALIST, held)
+    others = next(c for c in team.cases if c.id == "c11")
     assert (others.owner_is_me, others.next_action.owner_label) == (False, "Avery Chen")
 
 
@@ -381,6 +435,29 @@ def test_mock_cases_are_refused_outside_local_dev(monkeypatch: pytest.MonkeyPatc
     monkeypatch.setenv("CASE_SOURCE", "mock")
     with pytest.raises(ConfigError):
         load_case_source()
+
+
+@pytest.mark.parametrize("environment", ["local", "development", "dev", "DEV"])
+def test_mock_cases_are_the_default_in_local_and_dev(
+    monkeypatch: pytest.MonkeyPatch, environment: str
+) -> None:
+    from app.cases import load_case_source
+
+    monkeypatch.setenv("ENVIRONMENT", environment)
+    monkeypatch.delenv("CASE_SOURCE", raising=False)
+    assert load_case_source() is not None
+    reset_case_source()
+    monkeypatch.setenv("CASE_SOURCE", "mock")
+    assert load_case_source() is not None
+
+
+@pytest.mark.parametrize("environment", ["", "qa", "production"])
+def test_no_mock_cases_anywhere_else(monkeypatch: pytest.MonkeyPatch, environment: str) -> None:
+    from app.cases import load_case_source
+
+    monkeypatch.setenv("ENVIRONMENT", environment)
+    monkeypatch.delenv("CASE_SOURCE", raising=False)
+    assert load_case_source() is None
 
 
 def test_unknown_case_source_stops_the_start_up(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -35,14 +35,7 @@ import { clockTime } from "./format";
 import { IncomingCards, QueueCards } from "./QueueCards";
 import { QueueHero } from "./QueueHero";
 import { QueueToolbar } from "./QueueToolbar";
-import {
-  queueData,
-  ROLE_CONFIG,
-  tabConfig,
-  type FilterApply,
-  type QueueRole,
-  type TabConfig,
-} from "./roles";
+import { queueData, ROLE_CONFIG, type FilterApply, type QueueRole, type TabConfig } from "./roles";
 import { activeFilters, FILTER_KEYS, type QueueFilters, type QueueSearch } from "./search";
 
 const route = getRouteApi("/internal/dashboard/$role");
@@ -94,10 +87,18 @@ export function MyQueuePage() {
   const name = access.name || query.data?.me.name || "";
 
   const config = ROLE_CONFIG[role];
-  const tab = tabConfig(role, search.tab);
-  const firstTab = config.tabs[0]!;
-  const archiveTab = config.tabs.find((t) => t.archive);
-  const visibleTabs = config.tabs.filter((t) => !t.archive);
+  // The server sends only the tabs this person's permissions allow (a tab of other people's
+  // cases needs a team permission), so a tab it left out is not offered here either.
+  const tabs = useMemo(() => {
+    if (!query.data) return config.tabs;
+    const sent = new Set(query.data.tabs.map((t) => t.id));
+    const allowed = config.tabs.filter((t) => sent.has(t.id));
+    return allowed.length ? allowed : config.tabs.slice(0, 1);
+  }, [config, query.data]);
+  const firstTab = tabs[0]!;
+  const tab = tabs.find((t) => t.id === search.tab) ?? firstTab;
+  const archiveTab = tabs.find((t) => t.archive);
+  const visibleTabs = tabs.filter((t) => !t.archive);
   const filters = pickFilters(search);
   const view = search.view ?? "list";
   const ageLabel = tab.ageLabel ?? COLUMNS.age;
@@ -128,7 +129,12 @@ export function MyQueuePage() {
       : [];
   const filtered = !!search.q || activeFilters(filters).length > 0;
 
-  function setSearch(patch: Partial<QueueSearch>, replace = true) {
+  // Bumped by every change to the list that does not come from the search box (a tab, Clear
+  // all, a hero card), so the toolbar drops a search it has not applied yet.
+  const [resets, setResets] = useState(0);
+
+  function setSearch(patch: Partial<QueueSearch>, replace = true, fromSearchBox = false) {
+    if (!fromSearchBox && ("tab" in patch || "q" in patch)) setResets((n) => n + 1);
     void navigate({
       ...here,
       search: (prev: QueueSearch) => {
@@ -142,6 +148,7 @@ export function MyQueuePage() {
   }
 
   function apply(a: FilterApply) {
+    setResets((n) => n + 1);
     const target = a.tab ?? (tab.archive ? firstTab.id : tab.id);
     void navigate({
       ...here,
@@ -294,7 +301,8 @@ export function MyQueuePage() {
                 showingArchived={!!tab.archive}
                 canFilter={!tab.incoming}
                 onOpenFilters={() => setFiltersOpen(true)}
-                onSearch={(q) => setSearch({ q: q || undefined })}
+                resetKey={`${role}:${tab.id}:${resets}`}
+                onSearch={(q) => setSearch({ q: q || undefined }, true, true)}
                 onView={(v) => setSearch({ view: v === "list" ? undefined : v })}
                 onRemove={(k, value) => {
                   const v = search[k];

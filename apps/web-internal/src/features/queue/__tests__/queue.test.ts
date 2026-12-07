@@ -1,9 +1,17 @@
 import type { QueueCase, QueueTab, RoleQueueResponse } from "@onboard/api-types";
 import { describe, expect, it } from "vitest";
-import { applyFilters, blockerKey, sortCases, statusOf, surfaceFirst } from "../filters";
+import {
+  applyFilters,
+  blockerKey,
+  SORT_VALUE,
+  sortCases,
+  statusOf,
+  surfaceFirst,
+} from "../filters";
 import { money } from "../format";
 import { queueData, ROLE_CONFIG, tabConfig, type HeroBody, type QueueRole } from "../roles";
-import { parseQueueSearch } from "../search";
+import { INCOMING_SORT, sortIncoming } from "../columns";
+import { parseQueueSearch, SORT_KEYS } from "../search";
 
 function qc(id: string, over: Partial<QueueCase> = {}): QueueCase {
   return {
@@ -209,5 +217,30 @@ describe("URL search", () => {
         q: " ",
       }),
     ).toEqual({ tab: "pending", health: ["at_risk"], blocker: ["credit"] });
+  });
+});
+
+describe("sort from the URL", () => {
+  it("keeps a known column and drops anything else", () => {
+    expect(parseQueueSearch({ sort: "goLive" }).sort).toBe("goLive");
+    for (const sort of ["__proto__", "constructor", "toString", "nope", 5])
+      expect(parseQueueSearch({ sort }).sort).toBeUndefined();
+  });
+
+  it("allows every column the tables can sort by", () => {
+    expect([...SORT_KEYS].sort()).toEqual(
+      [...new Set([...Object.keys(SORT_VALUE), ...Object.keys(INCOMING_SORT)])].sort(),
+    );
+  });
+
+  it("an inherited key falls back to the default order and never throws", () => {
+    const rows = CASES.slice(0, 5);
+    expect(sortCases(rows, "__proto__")).toEqual(sortCases(rows));
+    expect(sortIncoming([], "__proto__")).toEqual([]);
+    const two = [
+      { id: "i1", practice: "B", size: "Mid", expectedArrival: "2027-01-02", salesRep: "R" },
+      { id: "i2", practice: "A", size: "Mid", expectedArrival: "2027-01-01", salesRep: "R" },
+    ].map((p) => ({ ...p, priority: "high" as const, estimatedValue: 1 }));
+    expect(sortIncoming(two, "__proto__").map((p) => p.id)).toEqual(["i2", "i1"]);
   });
 });

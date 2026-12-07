@@ -17,7 +17,6 @@ from app.cases.source import (
     CaseSource,
     StaffNotFoundError,
 )
-from auth_core.oidc import is_development_env
 from auth_core.session_login import ConfigError
 from fastapi import HTTPException
 from onboard_logging import get_logger
@@ -48,6 +47,16 @@ SOURCES: dict[str, Callable[[], CaseSource]] = {"mock": _mock}
 # Sources that hold made-up data: allowed, and the default, only in local and dev.
 LOCAL_ONLY = frozenset({"mock"})
 DEFAULT_LOCAL = "mock"
+# The environments those sources are allowed in. This is this module's own list: the shared
+# `is_development_env` means "local" only (it gates sign-in shortcuts), and the mock cases are
+# also meant for the deployed dev environment.
+MOCK_ENVIRONMENTS = frozenset({"local", "development", "dev"})
+
+
+def _mock_allowed() -> bool:
+    """An unset ENVIRONMENT counts as production, as everywhere else."""
+    return (os.getenv("ENVIRONMENT") or "").strip().lower() in MOCK_ENVIRONMENTS
+
 
 _source: CaseSource | None = None
 _loaded = False
@@ -57,10 +66,10 @@ _reads = NotificationReadStore()
 def _configured_name() -> str | None:
     raw = (os.getenv("CASE_SOURCE") or "").strip().lower()
     if not raw:
-        return DEFAULT_LOCAL if is_development_env() else None
+        return DEFAULT_LOCAL if _mock_allowed() else None
     if raw not in SOURCES:
         raise ConfigError(f"CASE_SOURCE '{raw}' is not one of: {', '.join(sorted(SOURCES))}")
-    if raw in LOCAL_ONLY and not is_development_env():
+    if raw in LOCAL_ONLY and not _mock_allowed():
         raise ConfigError(f"CASE_SOURCE={raw} is only allowed in ENVIRONMENT=local|development|dev")
     return raw
 
