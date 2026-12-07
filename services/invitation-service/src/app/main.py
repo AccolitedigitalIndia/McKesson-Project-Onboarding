@@ -80,6 +80,7 @@ def create_app(
         sink = exchange_sink
         if sink is None and resolved.okta_archive_enabled:
             assert resolved.okta_archive_account_url is not None  # noqa: S101 - validated
+            assert resolved.okta_archive_container is not None  # noqa: S101 - validated
             archive = BlobExchangeArchive(
                 account_url=resolved.okta_archive_account_url,
                 container=resolved.okta_archive_container,
