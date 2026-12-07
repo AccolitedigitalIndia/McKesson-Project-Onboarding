@@ -181,13 +181,11 @@ describe("rendered component classes", () => {
       base: here,
       onDependency: () => {},
     });
-    let previous = compiler.build([]);
-    const unknown: string[] = [];
-    for (const candidate of classes) {
-      const next = compiler.build([candidate]);
-      if (next === previous) unknown.push(candidate);
-      previous = next;
-    }
+    // One build for every class, then a text check: a class is known when Tailwind emits a rule for it.
+    // The selector is the class with every character except letters, digits, "-" and "_" escaped.
+    const escapeClass = (c: string) => c.replace(/[^A-Za-z0-9_-]/g, (ch) => `\\${ch}`);
+    const css = compiler.build([...classes]);
+    const unknown = [...classes].filter((c) => !css.includes(`.${escapeClass(c)}`));
     expect(unknown).toEqual([]);
   });
 });
