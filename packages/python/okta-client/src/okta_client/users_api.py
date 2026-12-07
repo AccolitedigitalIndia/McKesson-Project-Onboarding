@@ -23,6 +23,7 @@ import httpx
 import structlog
 
 from okta_client.exchange_archive import ExchangeSink, record_exchange
+from okta_client.oauth import OktaOAuthTokenProvider, OktaTokenError
 from okta_client.response_log import OktaResponseLog, endpoint_template
 from okta_client.retry import RetryPolicy, is_retryable_status, retry_delay
 
@@ -74,7 +75,10 @@ class OktaUnavailableError(OktaError):
 
 
 class OktaAuthError(OktaError):
-    """401: the API token is missing, wrong or expired. Retrying cannot help; fix the token."""
+    """401, or no access token could be obtained: the credentials are missing, wrong or expired.
+
+    Retrying cannot help; fix the API token, or the service app (client id, key, scopes).
+    """
 
 
 class OktaUsersApiClient:
@@ -88,8 +92,12 @@ class OktaUsersApiClient:
         sleep: Callable[[float], Awaitable[None]] | None = None,
         rng: random.Random | None = None,
         clock: Callable[[], float] | None = None,
+        token_provider: OktaOAuthTokenProvider | None = None,
     ):
         self._http = http
+        # When set, every call carries `Authorization: Bearer <access token>` from this provider
+        # (the OAuth service app). Otherwise the client's own default headers (SSWS) apply.
+        self._token_provider = token_provider
         self._response_log = response_log or OktaResponseLog()
         self._exchange_sink = exchange_sink
         # The last three exist so tests can run the retry logic without really waiting.
@@ -103,28 +111,40 @@ class OktaUsersApiClient:
         cls,
         *,
         org_url: str,
-        api_token: str,
+        api_token: str | None = None,
+        token_provider: OktaOAuthTokenProvider | None = None,
         timeout_seconds: float = 10.0,
         response_log_file: str | None = None,
         exchange_sink: ExchangeSink | None = None,
         transport: httpx.AsyncBaseTransport | None = None,
         retry: RetryPolicy | None = None,
     ) -> OktaUsersApiClient:
-        """Build a client for one Okta org. `api_token` is an SSWS token and is never logged.
+        """Build a client for one Okta org, authenticated with exactly one of two credentials.
+
+        `token_provider` (an OAuth service app, see okta_client.oauth) is the way to run deployed:
+        calls carry a short-lived Bearer access token. `api_token` is a static SSWS token, kept
+        for local development. Neither is ever logged.
 
         `exchange_sink`, when given, receives a masked copy of every request and response.
         """
+        if (api_token is None) == (token_provider is None):
+            raise ValueError("give exactly one of api_token and token_provider")
+        headers = {"Accept": "application/json", "Content-Type": "application/json"}
+        if api_token is not None:
+            headers["Authorization"] = f"SSWS {api_token}"
         http = httpx.AsyncClient(
             base_url=org_url,
-            headers={
-                "Authorization": f"SSWS {api_token}",
-                "Accept": "application/json",
-                "Content-Type": "application/json",
-            },
+            headers=headers,
             timeout=timeout_seconds,
             transport=transport,
         )
-        return cls(http, OktaResponseLog(response_log_file), exchange_sink, retry=retry)
+        return cls(
+            http,
+            OktaResponseLog(response_log_file),
+            exchange_sink,
+            retry=retry,
+            token_provider=token_provider,
+        )
 
     async def aclose(self) -> None:
         await self._http.aclose()
@@ -182,8 +202,43 @@ class OktaUsersApiClient:
         """
         retries_done = 0
         waited = 0.0
+        token_refreshed = False
         while True:
-            request = self._http.build_request(method, url, **kwargs)
+            try:
+                token = await self._bearer_token()
+            except OktaTokenError as exc:
+                # Fetching a token has no side effect on the call, so it is always safe to repeat.
+                if exc.retryable:
+                    delay = self._next_delay(exc.response, retries_done, waited)
+                    if delay is not None:
+                        retries_done += 1
+                        self._log_retry(
+                            method,
+                            url,
+                            retries_done,
+                            delay,
+                            status_code=exc.status_code,
+                            code=exc.code,
+                            failure="token_unavailable",
+                        )
+                        await self._sleep(delay)
+                        waited += delay
+                        continue
+                    raise OktaUnavailableError(
+                        "Okta access token unavailable", status_code=exc.status_code, code=exc.code
+                    ) from exc
+                if exc.status_code is None:
+                    # Okta refused nothing: the key could not be read or the reply was unusable.
+                    raise OktaAuthError(
+                        f"Okta access token could not be obtained: {exc}", code=exc.code
+                    ) from exc
+                raise OktaAuthError(
+                    "Okta refused the service app credentials",
+                    status_code=exc.status_code,
+                    code=exc.code,
+                ) from exc
+            headers = {"Authorization": f"Bearer {token}"} if token is not None else None
+            request = self._http.build_request(method, url, headers=headers, **kwargs)
             started = time.perf_counter()
             try:
                 response = await self._http.send(request)
@@ -254,6 +309,13 @@ class OktaUsersApiClient:
                 raise OktaUserExistsError(
                     "user already exists", status_code=400, code=code, request_id=request_id
                 )
+            if status_code == 401 and self._token_provider is not None and not token_refreshed:
+                # The access token was refused (revoked, or expired earlier than it said). Okta
+                # rejected the call before acting, so asking for a new token and repeating is safe.
+                token_refreshed = True
+                self._token_provider.invalidate(token)
+                log.warning("okta_token_rejected", path=endpoint_template(url))
+                continue
             if is_retryable_status(status_code) and (safe_to_repeat or status_code == 429):
                 delay = self._next_delay(response, retries_done, waited)
                 if delay is not None:
@@ -277,6 +339,12 @@ class OktaUsersApiClient:
                 code=code,
                 request_id=request_id,
             )
+
+    async def _bearer_token(self) -> str | None:
+        """The access token for this attempt, or None when the client uses its SSWS default."""
+        if self._token_provider is None:
+            return None
+        return await self._token_provider.get_token()
 
     async def create_staged_user(self, *, email: str, first_name: str, last_name: str) -> str:
         """POST /api/v1/users?activate=false -> the new user's id (status STAGED)."""
