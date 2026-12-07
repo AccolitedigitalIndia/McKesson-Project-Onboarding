@@ -1,7 +1,15 @@
 import { randomBytes } from "node:crypto";
 import { type Page } from "@playwright/test";
 import { expect, test } from "../../support/fixtures";
-import { inviteCustomer, oktaAccountState, resendInvitation } from "../../support/invitation";
+import {
+  INVITE,
+  RESEND,
+  invitationApi,
+  inviteCustomer,
+  oktaAccountState,
+  post,
+  resendInvitation,
+} from "../../support/invitation";
 import {
   createCustomerWithPasskey,
   loadPasskeyCustomer,
@@ -219,6 +227,8 @@ test.describe("activation: mock invitations", () => {
   });
 
   test("a wrong emailed code shows an error and stays on the code step", async ({ page }) => {
+    // A refusing virtual authenticator: no real Windows / browser passkey dialog opens.
+    await addVirtualAuthenticator(page, { userVerifies: false });
     await openInvitation(page, invites.pending);
     await toPasswordStep(page);
     await createPassword(page, customer.pendingInvite.newPassword);
@@ -399,6 +409,8 @@ test.describe("activation: a real invitation", () => {
 
   test("activating with a password signs the customer in", async ({ page }) => {
     test.setTimeout(180_000);
+    // A refusing virtual authenticator: no real Windows / browser passkey dialog opens.
+    await addVirtualAuthenticator(page, { userVerifies: false });
     await openInvitation(page, token);
     await toPasswordStep(page);
     const passwordSetAt = new Date();
@@ -427,6 +439,29 @@ test.describe("activation: a real invitation", () => {
       .poll(async () => (await oktaAccountState(inbox.email)).status, { timeout: 30_000 })
       .toBe("ACTIVE");
     expect((await oktaAccountState(inbox.email)).passwordChanged).toBeTruthy();
+  });
+
+  // MPL-348 TC-E503-010 (a) and TC-E503-021: once the account is active, a
+  // re-send and a new invitation are both refused, send no email and leave
+  // Okta's account alone.
+  test("a re-send or a new invitation for the active account is refused and sends nothing", async () => {
+    const before = new Date();
+    const api = await invitationApi();
+    const resend = await post(api, RESEND, { email: inbox.email });
+    expect(resend.status()).toBe(409);
+    expect(JSON.stringify(await resend.json())).toContain("already_active");
+    const again = await post(api, INVITE, {
+      email: inbox.email,
+      tenant_code: invitationData.activationTenantCode,
+      is_primary: true,
+    });
+    expect(again.status()).toBe(409);
+    expect(JSON.stringify(await again.json())).toContain("already_active");
+    await api.dispose();
+    expect((await oktaAccountState(inbox.email)).status).toBe("ACTIVE");
+    await expect(waitForEmail(inbox, { receivedAfter: before, timeoutMs: 15_000 })).rejects.toThrow(
+      /No email/,
+    );
   });
 
   test("a wrong password at sign-in shows an error and stays on the password step", async ({
