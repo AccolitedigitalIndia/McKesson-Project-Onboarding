@@ -1,8 +1,10 @@
 # Continuous integration: the repository's own full gate, `pnpm verify` (lint, typecheck and tests for the web and
-# Python code, the migration tests, and the JS and Python builds). Nothing is deployed here.
+# Python code, the migration tests, and the JS and Python builds), plus a build of every container image (without
+# pushing). Nothing is deployed here.
 #   - on every pull request into dev or main, so a problem shows before the merge
 #   - called by dev-pipeline.yml on every push to dev, which then deploys to dev only if this passes
-# Not covered: Terraform (terraform-plan.yml) and the container images (built by deploy.yml).
+#     (the images are built again by deploy.yml there, so this job builds on pull requests only)
+# Not covered: Terraform (terraform-plan.yml).
 name: ci
 
 on:
@@ -69,3 +71,44 @@ jobs:
 
       - name: Verify
         run: pnpm verify
+
+  # The image list is read from the same file deploy.yml uses, so a new image is checked here too.
+  image-plan:
+    name: image list
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    outputs:
+      images: ${{ steps.plan.outputs.images }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - id: plan
+        run: echo "images=$(jq -c . infra/devops/environments/images.json)" >> "$GITHUB_OUTPUT"
+
+  images:
+    name: image ${{ matrix.image }}
+    needs: image-plan
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.image-plan.outputs.images) }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+
+      # Same build arguments as deploy.yml for the web image (the Okta values are empty: this checks that the
+      # image builds, not that it signs in; deploy.yml passes the real ones from the environment's values file).
+      - name: Build (not pushed)
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.dockerfile }}
+          platforms: linux/amd64
+          build-args: |
+            APP=${{ matrix.image }}
+            VITE_API_BASE_URL=/api
+            VITE_SIGNIN_TRANSPORT=okta_js
+          push: false
