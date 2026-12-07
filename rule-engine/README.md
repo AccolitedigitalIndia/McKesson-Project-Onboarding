@@ -39,7 +39,7 @@ Conditions are CEL expressions, evaluated by CEL (`common-expression-language`).
 | Rule service | `services/onboard-rules` | Stores rules, versions and approvals. The engine reads approved versions only, never drafts. |
 | MCP server | `mcp/onboard-mcp` | Gives Claude its tools. Holds no rules and no business logic. Engine tools run the engine in a worker thread. |
 | Engine | this folder, `live/` | Reads each statement, evaluates it with CEL, reports the outcome and the deciding statement. |
-| Tests / CLI | `test_live.py`, `verify.py` | Run the engine without Claude: tests against the seed rules, `verify.py` on a rule file or a stored rule. |
+| Tests / CLI | `tests/test_live.py` (repo root), `verify.py` | Run the engine without Claude: tests against the seed rules, `verify.py` on a rule file or a stored rule. |
 
 **Request flow for a stored rule** (`evaluate_rule monitored-path`)
 
@@ -163,7 +163,7 @@ python -m venv .venv ; .\.venv\Scripts\pip install pyyaml common-expression-lang
 .\.venv\Scripts\python verify.py path\to\rule.md   # a rule file
 .\.venv\Scripts\python verify.py monitored-path    # a rule in the rule service
 .\.venv\Scripts\python verify.py --all             # every rule in the rule service (add --seed for the seed files)
-.\.venv\Scripts\python -m pytest -q                # test_live.py, against the seed rules
+.\.venv\Scripts\python -m pytest -q ..	ests          # ..	ests	est_live.py, against the seed rules
 ```
 
 ## Playground: run a rule from a web page
