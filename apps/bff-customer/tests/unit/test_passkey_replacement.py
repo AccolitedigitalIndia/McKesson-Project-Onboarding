@@ -174,3 +174,45 @@ async def test_malformed_credential_is_refused_before_okta(credential: dict[str,
         await replacer.replace("00u1", "new1", credential, email_fp="f")
 
     assert client.calls == []
+
+
+async def test_a_retry_after_a_partial_removal_finishes_the_cleanup() -> None:
+    client = FakeClient([OLD, OLD2])
+    client.fail["delete:old2"] = OktaError("rate limited", status_code=429)
+    replacer = make(client)
+    with pytest.raises(GatewayError):
+        await replace(replacer)
+    assert {f.id for f in client.factors} == {"new1", "old2"}  # new one active, old2 left
+
+    # The retry reuses the same pending enrolment. Okta now refuses to activate it a second time
+    # (it is already active), which must not stop the old passkeys from being removed.
+    del client.fail["delete:old2"]
+    client.fail["activate"] = OktaError("already active", status_code=400)
+    removed = await replace(replacer)
+
+    assert removed == ["old2"]
+    assert [f.id for f in client.factors] == ["new1"]  # only the new passkey is left
+
+
+async def test_activation_refused_for_a_factor_that_is_not_active_still_fails() -> None:
+    client = FakeClient([OLD])
+    client.fail["activate"] = OktaError("bad attestation", status_code=400)
+    replacer = make(client)
+
+    with pytest.raises(GatewayError):
+        await replace(replacer)
+
+    assert ("delete", "old1") not in client.calls
+    assert [f.id for f in client.factors] == ["old1"]
+
+
+async def test_activation_refused_and_okta_unreadable_fails_and_removes_nothing() -> None:
+    client = FakeClient([OLD])
+    client.fail["activate"] = OktaError("boom", status_code=500)
+    client.fail["list"] = OktaError("down", status_code=503)
+    replacer = make(client)
+
+    with pytest.raises(GatewayError):
+        await replace(replacer)
+
+    assert not any(name == "delete" for name, _ in client.calls)

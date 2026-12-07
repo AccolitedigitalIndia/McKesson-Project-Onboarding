@@ -36,6 +36,8 @@ class Step(StrEnum):
     OKTA_IDX = "okta_idx"  # okta_js transport: the browser is signing in with Okta directly
     # okta_js transport, invitee: opened from an email link, no address known at start
     OKTA_IDX_ACTIVATION = "okta_idx_activation"
+    # okta_js transport, password recovery: the browser runs Okta's reset, the BFF holds the attempt
+    OKTA_IDX_RECOVERY = "okta_idx_recovery"
     # Invitation and activation
     ACTIVATION_SIGNIN = "activation_signin"  # link checked; the Log In screen
     CREATE_PASSWORD = "create_password"  # 2.8, step 1 of 3

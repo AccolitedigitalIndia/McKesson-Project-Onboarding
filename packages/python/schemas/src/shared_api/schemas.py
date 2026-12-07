@@ -702,6 +702,8 @@ class SigninError(StrEnum):
     RESEND_TOO_SOON = "resend_too_soon"
     PASSKEY_FAILED = "passkey_failed"  # the passkey could not be used or created
     PASSWORD_POLICY = "password_policy"  # see failed_rules
+    PASSWORD_REUSED = "password_reused"  # the new password is the current one
+    PASSWORD_REJECTED = "password_rejected"  # a rejection with no copy of ours; see error_message
 
 
 class SigninIdentifyRequest(BaseModel):
@@ -807,6 +809,16 @@ class OktaCompleteRequest(BaseModel):
     code_verifier: str = Field(min_length=43, max_length=128, repr=False)
 
 
+class OktaRecoveryFinishRequest(BaseModel):
+    """okta_js password recovery: closes the reset. `state` is the one /start returned for this
+    attempt; without it any later password change on the account could be claimed by whoever
+    started a reset for that address."""
+
+    model_config = _CAMEL
+
+    state: str = Field(min_length=1, max_length=256)
+
+
 class SigninStepResponse(BaseModel):
     """Every /auth/signin/* call answers with the next step.
 
@@ -839,6 +851,8 @@ class SigninStepResponse(BaseModel):
     customer_name: str | None = None
     # Password policy rules that failed (2.8, 3.8).
     failed_rules: list[str] | None = None
+    # With password_rejected: the identity provider's own text for the rejection.
+    error_message: str | None = Field(default=None, max_length=200)
 
 
 class ErrorDetail(BaseModel):
