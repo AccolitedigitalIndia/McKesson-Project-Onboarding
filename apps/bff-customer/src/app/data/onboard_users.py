@@ -220,6 +220,19 @@ async def has_active_account(email: str) -> bool | None:
     return found
 
 
+async def may_offer_passkey_replacement(email: str) -> bool:
+    """Is this address an active external user, so a lost-passkey replacement may be offered?
+
+    Stricter than `has_active_account`: when the database cannot answer (an error), the answer
+    is no, because the offer deletes every passkey on the account. With no database configured
+    at all there is nothing to check against (a production start-up refuses to run that way), so
+    the answer is yes and the session backend stays the last gate.
+    """
+    if not is_db_enabled():
+        return True
+    return await has_active_account(email) is True
+
+
 # ── Which customer is this person? Answered from `onboard.user` and its tenant. ─────────────────
 #
 # An active external user belongs to one or more tenants (`onboard.user_tenant`). A customer's
