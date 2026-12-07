@@ -7,7 +7,13 @@ from datetime import UTC, datetime
 
 import httpx
 import pytest
-from okta_client.users_api import OktaError, OktaUserExistsError, OktaUsersApiClient, UserState
+from okta_client.users_api import (
+    OktaError,
+    OktaUserExistsError,
+    OktaUsersApiClient,
+    OktaValidationError,
+    UserState,
+)
 
 
 def make_client(transport: httpx.MockTransport) -> OktaUsersApiClient:
@@ -113,3 +119,30 @@ async def test_an_answer_without_an_id_is_an_okta_error_not_a_key_error() -> Non
 
     with pytest.raises(OktaError):
         await make_client(httpx.MockTransport(handle)).get_user_state("a@b.com")
+
+
+async def test_a_profile_validation_error_carries_the_causes() -> None:
+    def handle(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            400,
+            json={
+                "errorCode": "E0000001",
+                "errorSummary": "Api validation failed: firstName",
+                "errorCauses": [
+                    {"errorSummary": "firstName: The field cannot exceed the maximum length"},
+                    {"errorSummary": "lastName: Must not contain HTML"},
+                ],
+            },
+        )
+
+    client = make_client(httpx.MockTransport(handle))
+    with pytest.raises(OktaValidationError) as caught:
+        await client.create_staged_user(email="a@b.com", first_name="A", last_name="B")
+
+    assert caught.value.status_code == 400
+    assert caught.value.code == "E0000001"
+    assert caught.value.causes == [
+        "firstName: The field cannot exceed the maximum length",
+        "lastName: Must not contain HTML",
+    ]
+    assert not isinstance(caught.value, OktaUserExistsError)

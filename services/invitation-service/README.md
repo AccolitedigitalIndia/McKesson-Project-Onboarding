@@ -14,15 +14,18 @@ The customer tenant is **required**, by `tenant_uid` (uid) **or** `tenant_code` 
 
 Inviting an address that is already `invited` sends the email again and keeps the tenant and `is_primary` it already has; if the new request asks for a different tenant (compared only when sent as `tenant_uid`) or `is_primary`, the difference is ignored and a `invitation_resend_changes_ignored` warning is logged.
 
-`first_name` / `last_name` are optional: Okta's default user schema requires them, so they default to the email's local part and `Invitee`.
+`first_name` / `last_name` are optional: Okta's default user schema requires them, so they default to `Test` and `User` (a placeholder for now). When given, each is at most 50 characters (Okta's limit) of letters, spaces and `' - . ,`; anything else is refused with 422 before anything is recorded.
 
 | Status | Meaning                                                                                                        |
 | ------ | -------------------------------------------------------------------------------------------------------------- |
 | 201    | Invitation sent. Body: `{ uid, email, tenant_uids, status: "invited", created_at }`                              |
 | 401    | `X-API-Key` is missing or wrong, or no `INTERNAL_API_KEY` is configured (then every call is refused unless `ENVIRONMENT` is exactly `local`; the service does not start without a non-empty one in any other environment, and an unset `ENVIRONMENT` means production, so local development must set `ENVIRONMENT=local`) |
 | 409    | The person already has an account, or the address belongs to an Okta user in another state                     |
-| 422    | Invalid email; neither or both of `tenant_uid` / `tenant_code`; or the tenant is not a customer tenant          |
-| 502    | Okta or the user-service failed. Send the same request again; it resumes where it stopped                      |
+| 422    | Invalid email or name; neither or both of `tenant_uid` / `tenant_code`; the tenant is not a customer tenant; or Okta refused the profile (`detail.code` `okta_validation_failed`, `detail.causes`) |
+| 502    | `okta_unavailable` (retry), `okta_misconfigured` (this service's Okta credentials or scopes), `okta_request_failed` (anything else); or the user-service failed (retry) |
+| 503    | `okta_rate_limited` (retry later) or `okta_user_limit_reached` (the Okta org is at its licensed active users; not retryable) |
+
+An Okta failure's `detail` is `{ code, message, retryable, reference }`. `retryable` says whether sending the same request again can help (it resumes where it stopped); `reference` is the request id (also the `x-request-id` header) to find the log line, which holds Okta's error code and `okta_request_id`. Okta's own status and text are never passed through.
 
 `GET /health` (readiness: 200 only while the user-service answers its `/ready`) and `GET /livez`.
 

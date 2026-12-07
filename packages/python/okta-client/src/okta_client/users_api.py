@@ -68,6 +68,18 @@ class OktaUserExistsError(OktaError):
     """A user with this login already exists in Okta."""
 
 
+class OktaValidationError(OktaError):
+    """Okta refused the request's content (400 E0000001, for example a profile field too long).
+
+    ``causes`` are Okta's ``errorCauses`` summaries ("firstName: ..."): the field and the rule,
+    for the caller to correct the input. Retrying the same request cannot succeed.
+    """
+
+    def __init__(self, message: str, *, causes: list[str], **kwargs: Any):
+        super().__init__(message, **kwargs)
+        self.causes = causes
+
+
 class OktaRateLimitError(OktaError):
     """Okta kept answering 429 (or asked for a longer wait than the retry budget allows)."""
 
@@ -309,6 +321,14 @@ class OktaUsersApiClient:
             if status_code == 400 and "already exists" in f"{summary} {causes}".lower():
                 raise OktaUserExistsError(
                     "user already exists", status_code=400, code=code, request_id=request_id
+                )
+            if status_code == 400 and code == "E0000001":
+                raise OktaValidationError(
+                    "Okta refused the request's content",
+                    causes=[c for c in cause_list if c],
+                    status_code=400,
+                    code=code,
+                    request_id=request_id,
                 )
             if status_code == 401 and self._token_provider is not None and not token_refreshed:
                 # The access token was refused (revoked, or expired earlier than it said). Okta
