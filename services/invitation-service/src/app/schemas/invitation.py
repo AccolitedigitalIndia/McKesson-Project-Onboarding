@@ -68,5 +68,5 @@ class RecoveryState(BaseModel):
     """What Okta says about the account: used to finish a password reset safely."""
 
     status: str
-    password_changed: str | None
+    password_changed: datetime | None
     sub: str

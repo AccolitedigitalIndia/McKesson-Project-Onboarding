@@ -127,7 +127,7 @@ def load_admin_settings() -> OktaAdminSettings | None:
     if not (org_url and client_id and private_key):
         return None
     if not org_url.startswith("https://"):
-        raise ValueError("OKTA_ADMIN_ORG_URL must be an https:// URL")
+        raise ConfigError("OKTA_ADMIN_ORG_URL must be an https:// URL")
     scopes = tuple(s for s in os.getenv("OKTA_ADMIN_SCOPES", "okta.users.manage").split() if s)
     return OktaAdminSettings(
         org_url=org_url,

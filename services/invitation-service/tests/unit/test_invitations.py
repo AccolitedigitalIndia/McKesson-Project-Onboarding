@@ -466,7 +466,7 @@ def test_recovery_state_returns_status_password_changed_and_sub(env: Env) -> Non
     assert response.status_code == 200
     assert response.json() == {
         "status": "ACTIVE",
-        "password_changed": "2026-12-02T10:00:00.000Z",
+        "password_changed": "2026-12-02T10:00:00Z",
         "sub": "00u1",
     }
 

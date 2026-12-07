@@ -331,7 +331,7 @@ describe("oktaIdxTransport", () => {
 
     await expect(idxState()).resolves.toEqual({
       step: "code",
-      maskedEmail: "a***l@patelophthalmology.com",
+      maskedEmail: "a••••••@patelophthalmology.com",
     });
     // Resume reads the saved transaction; it must not remediate (no new email).
     expect(client.idx.proceed).toHaveBeenCalledWith(

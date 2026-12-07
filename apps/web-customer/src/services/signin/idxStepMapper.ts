@@ -52,7 +52,8 @@ export const IDX_REMEDIATION = {
   ENROLLMENT_DATA: "authenticator-enrollment-data",
   SKIP: "skip",
   // Password recovery (auth-js PasswordRecoveryFlow): the address, then the email code, then the
-  // new password. NOT yet seen live: see docs/recovery-verification.md.
+  // new password. Seen live (2026-12-02): the flow opens on `identify`, then asks for the current
+  // password with a recover action; see docs/recovery-verification.md.
   IDENTIFY_RECOVERY: "identify-recovery",
   RESET_AUTHENTICATOR: "reset-authenticator",
 } as const;
@@ -224,8 +225,8 @@ function mapChallenge(tx: IdxTransaction, errorKeys: string[]): SigninStepRespon
     const profileEmail = authenticator.profile?.email;
     const base: SigninStepResponse = {
       step: "code",
-      // Okta already masks the address on the email authenticator profile.
-      maskedEmail: typeof profileEmail === "string" ? profileEmail : maskEmail(identifier(tx)),
+      // Masked here whatever Okta sends: the profile address is only masked if the org masks it.
+      maskedEmail: maskEmail(typeof profileEmail === "string" ? profileEmail : identifier(tx)),
     };
     return withError(base, errorKeys, [
       ["code_expired", IDX_MESSAGE_KEYS.CODE_EXPIRED],
@@ -377,7 +378,7 @@ function verifyEmailStep(tx: IdxTransaction, errorKeys: string[]): SigninStepRes
   const profileEmail = currentAuthenticator(tx)?.profile?.email;
   const base: SigninStepResponse = {
     step: "enroll_mfa",
-    maskedEmail: typeof profileEmail === "string" ? profileEmail : maskEmail(identifier(tx)),
+    maskedEmail: maskEmail(typeof profileEmail === "string" ? profileEmail : identifier(tx)),
   };
   return withError(base, errorKeys, [
     ["code_expired", IDX_MESSAGE_KEYS.CODE_EXPIRED],
@@ -392,7 +393,7 @@ function secondStep(tx: IdxTransaction, errorKeys: string[]): SigninStepResponse
   const profileEmail = currentAuthenticator(tx)?.profile?.email;
   const base: SigninStepResponse = {
     step: "enroll_mfa",
-    maskedEmail: typeof profileEmail === "string" ? profileEmail : maskEmail(identifier(tx)),
+    maskedEmail: maskEmail(typeof profileEmail === "string" ? profileEmail : identifier(tx)),
   };
   return withError(base, errorKeys, [
     ["code_expired", IDX_MESSAGE_KEYS.CODE_EXPIRED],
@@ -677,7 +678,7 @@ export function mapRecoveryTransaction(tx: IdxTransaction): SigninStepResponse {
       const profileEmail = currentAuthenticator(tx)?.profile?.email;
       const base: SigninStepResponse = {
         step: "reset_sent",
-        maskedEmail: typeof profileEmail === "string" ? profileEmail : maskEmail(identifier(tx)),
+        maskedEmail: maskEmail(typeof profileEmail === "string" ? profileEmail : identifier(tx)),
       };
       return withError(base, errorKeys, [
         ["code_expired", IDX_MESSAGE_KEYS.CODE_EXPIRED],

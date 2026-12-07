@@ -147,7 +147,9 @@ export const postRecoveryPassword = (password: string): Promise<SigninStepRespon
 
 // The emailed code exists only under okta_js: the gateway flow has no code to enter.
 export const postRecoveryCode = (code: string): Promise<SigninStepResponse> =>
-  useOktaJs() ? idx.idxRecoveryCode(code) : Promise.resolve({ step: "failed" });
+  useOktaJs()
+    ? idx.idxRecoveryCode(code)
+    : Promise.reject(new Error("the emailed code is only used with okta_js"));
 
 export const postRecoveryToken = (token: string): Promise<SigninStepResponse> =>
   gateway.postRecoveryToken(token);

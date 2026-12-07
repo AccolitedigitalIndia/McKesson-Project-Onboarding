@@ -68,7 +68,7 @@ describe("signinTransport recovery", () => {
   it("has no emailed code in the gateway transport (that flow uses a link)", async () => {
     transportRef.value = "gateway";
 
-    await expect(transport.postRecoveryCode("123456")).resolves.toEqual({ step: "failed" });
+    await expect(transport.postRecoveryCode("123456")).rejects.toThrow("only used with okta_js");
     expect(idx.idxRecoveryCode).not.toHaveBeenCalled();
   });
 

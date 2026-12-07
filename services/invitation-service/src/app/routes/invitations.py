@@ -339,12 +339,10 @@ async def recovery_state(body: RecoveryStateRequest, request: Request) -> Recove
     log.info(
         "recovery_state_checked",
         outcome="found",
-        okta_status=state["status"],
+        okta_status=state.status,
         duration_ms=round((time.monotonic() - started) * 1000, 1),
     )
-    return RecoveryState(
-        status=state["status"], password_changed=state["password_changed"], sub=state["id"]
-    )
+    return RecoveryState(status=state.status, password_changed=state.password_changed, sub=state.id)
 
 
 async def _deliver_invitation(

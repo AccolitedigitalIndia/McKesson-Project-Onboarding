@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime
 
 import httpx
 import pytest
-from okta_client.users_api import OktaUserExistsError, OktaUsersApiClient
+from okta_client.users_api import OktaError, OktaUserExistsError, OktaUsersApiClient, UserState
 
 
 def make_client(transport: httpx.MockTransport) -> OktaUsersApiClient:
@@ -79,11 +80,11 @@ async def test_get_user_state_returns_status_and_password_changed() -> None:
 
     state = await make_client(httpx.MockTransport(handle)).get_user_state("a@b.com")
 
-    assert state == {
-        "id": "00u1",
-        "status": "ACTIVE",
-        "password_changed": "2026-12-02T10:00:00.000Z",
-    }
+    assert state == UserState(
+        id="00u1",
+        status="ACTIVE",
+        password_changed=datetime(2026, 12, 2, 10, 0, tzinfo=UTC),
+    )
 
 
 async def test_get_user_state_password_changed_is_none_when_okta_sends_null() -> None:
@@ -92,4 +93,23 @@ async def test_get_user_state_password_changed_is_none_when_okta_sends_null() ->
 
     state = await make_client(httpx.MockTransport(handle)).get_user_state("a@b.com")
 
-    assert state["password_changed"] is None
+    assert state.password_changed is None
+
+
+async def test_get_user_state_takes_a_timestamp_without_an_offset_as_utc() -> None:
+    def handle(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200, json={"id": "00u1", "status": "ACTIVE", "passwordChanged": "2026-12-02T10:00:00"}
+        )
+
+    state = await make_client(httpx.MockTransport(handle)).get_user_state("a@b.com")
+
+    assert state.password_changed == datetime(2026, 12, 2, 10, 0, tzinfo=UTC)
+
+
+async def test_an_answer_without_an_id_is_an_okta_error_not_a_key_error() -> None:
+    def handle(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"status": "ACTIVE"})
+
+    with pytest.raises(OktaError):
+        await make_client(httpx.MockTransport(handle)).get_user_state("a@b.com")

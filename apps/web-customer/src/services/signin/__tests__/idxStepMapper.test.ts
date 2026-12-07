@@ -71,15 +71,28 @@ describe("mapIdxTransaction", () => {
     });
   });
 
+  it("an_unmasked_address_from_okta_is_masked_before_it_reaches_the_screen", () => {
+    const result = mapIdxTransaction(
+      tx({
+        step: IDX_REMEDIATION.CHALLENGE_AUTHENTICATOR,
+        authenticator: {
+          key: IDX_AUTHENTICATOR.EMAIL,
+          profile: { email: "amit.patel@patelophthalmology.com" },
+        },
+      }),
+    );
+    expect(result).toEqual({ step: "code", maskedEmail: "a••••••@patelophthalmology.com" });
+  });
+
   it("email_challenge_maps_to_code", () => {
     const result = mapIdxTransaction(
       tx({ step: IDX_REMEDIATION.CHALLENGE_AUTHENTICATOR, authenticator: EMAIL }),
     );
-    expect(result).toEqual({ step: "code", maskedEmail: "a***l@patelophthalmology.com" });
+    expect(result).toEqual({ step: "code", maskedEmail: "a••••••@patelophthalmology.com" });
     expect(result.maxAttempts).toBeUndefined();
 
     // The other shapes auth-js produces for the same challenge must map the same.
-    const expected = { step: "code", maskedEmail: "a***l@patelophthalmology.com" };
+    const expected = { step: "code", maskedEmail: "a••••••@patelophthalmology.com" };
     const base = {
       status: "PENDING",
       messages: [],
@@ -522,14 +535,14 @@ describe("mapActivationTransaction", () => {
     const email = { key: IDX_AUTHENTICATOR.EMAIL, profile: { email: "i***e@example.com" } };
     expect(mapActivationTransaction(enrolling(email))).toEqual({
       step: "enroll_mfa",
-      maskedEmail: "i***e@example.com",
+      maskedEmail: "i••••••@example.com",
     });
     // Okta may challenge (not enrol) an email it already has: same screen.
     expect(
       mapActivationTransaction(
         tx({ step: IDX_REMEDIATION.CHALLENGE_AUTHENTICATOR, authenticator: EMAIL }),
       ),
-    ).toEqual({ step: "enroll_mfa", maskedEmail: "a***l@patelophthalmology.com" });
+    ).toEqual({ step: "enroll_mfa", maskedEmail: "a••••••@patelophthalmology.com" });
     // No masked address on the profile: masked from the identifier.
     expect(mapActivationTransaction(enrolling({ key: IDX_AUTHENTICATOR.EMAIL }))).toEqual({
       step: "enroll_mfa",
@@ -721,7 +734,7 @@ describe("mapActivationTransaction (password and email code)", () => {
     // After the password and passkey the email code is step 3 of 3.
     expect(mapActivationTransaction(enrolling(email), { setupDone: true })).toEqual({
       step: "enroll_mfa",
-      maskedEmail: "i***e@example.com",
+      maskedEmail: "i••••••@example.com",
     });
     // Okta may challenge (not enrol) an email it already has: same screen.
     expect(
@@ -729,7 +742,7 @@ describe("mapActivationTransaction (password and email code)", () => {
         tx({ step: IDX_REMEDIATION.CHALLENGE_AUTHENTICATOR, authenticator: EMAIL }),
         { setupDone: true },
       ),
-    ).toEqual({ step: "enroll_mfa", maskedEmail: "a***l@patelophthalmology.com" });
+    ).toEqual({ step: "enroll_mfa", maskedEmail: "a••••••@patelophthalmology.com" });
     // A password Okta already lists as enrolled counts as set (reload).
     const withPassword = {
       ...enrolling(email),
