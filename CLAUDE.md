@@ -107,6 +107,7 @@ apps/
   bff-customer/   -- FastAPI backend (onboarding, Okta IDX sign-in/activation/recovery, Okta event hook, legal, LLM tool loop, workflow engine in `workflows/`)
   bff-internal/   -- FastAPI backend (internal experience; admin and `me` routes, staff access, health)
 services/
+  example-service/ -- Blueprint for internal-only services behind a BFF: FastAPI + Postgres + Alembic, CI-tested, not deployed (copy it; see services/example-service/README.md)
   user-service/       -- Internal service: users, tenants, roles/permissions in the `onboard` schema (port 8003; runs no migrations)
   invitation-service/ -- Internal service: invites a user via user-service and Okta (no database of its own)
   workflow-worker/    -- Internal service: runs the workflow controller for each onboarding and sends the actions it decides on (structure only so far)

@@ -125,6 +125,7 @@ mckesson/
 │   ├── bff-customer/           #   FastAPI + Python 3.11+ (customer onboarding)
 │   └── bff-internal/           #   FastAPI + Python 3.11+ (internal experience; scaffold)
 ├── services/                   # Internal-only backends behind a BFF (see services/README.md)
+│   └── example-service/        #   Blueprint: FastAPI + Postgres + Alembic (copy it to start a service)
 │   ├── user-service/           #   Users, tenants, roles and permissions
 │   └── invitation-service/     #   Invites a user via user-service + Okta
 ├── packages/                   # Shared packages

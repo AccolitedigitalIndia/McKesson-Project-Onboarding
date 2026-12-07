@@ -117,3 +117,6 @@ apps/bff-customer/eval-results/
 *.flv
 *.mov
 *.wmv
+
+# Local runtime logs (service output)
+logs/

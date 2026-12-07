@@ -15,6 +15,9 @@ CLUSTER=mckesson
 NS=mckesson
 TAG=local
 BACKUP_DIR="$ROOT/infra/k8s/local/.backups/postgres"
+# Separate database for services/example-service on the same Postgres server.
+# db-backup / db-restore cover only $POSTGRES_DB (mckesson), not this one.
+EXAMPLE_SERVICE_DB=example_service
 # Throw-away kubeconfig, regenerated on every run (never touches your host's ~/.kube).
 export KUBECONFIG=/tmp/kubeconfig
 
@@ -207,6 +210,25 @@ cmd_secrets() {
     --from-literal=POSTGRES_USER="$user" --from-literal=POSTGRES_PASSWORD="$pass" --from-literal=POSTGRES_DB="$db"
   local db_url="postgresql://$user:$pass@postgres.$NS.svc.cluster.local:5432/$db"
   # Overrides any localhost DATABASE_URL from your .env (bff-customer-db is listed after it).
+<<<<<<< HEAD
+  apply_secret bff-customer-db \
+    --from-literal=DATABASE_URL="postgresql://$user:$pass@postgres.$NS.svc.cluster.local:5432/$db"
+  # example-service owns a separate database on the same server (see cmd_migrate):
+  # sharing `mckesson` would make both services' Alembic share one alembic_version table.
+  apply_secret example-service-db \
+    --from-literal=DATABASE_URL="postgresql://$user:$pass@postgres.$NS.svc.cluster.local:5432/$EXAMPLE_SERVICE_DB"
+}
+
+run_migrate_job() { # run_migrate_job <job-name>  (Job spec is immutable: delete, re-create, wait)
+  local job=$1
+  run kubectl -n "$NS" delete job "$job" --ignore-not-found
+  run kubectl apply -f "$ROOT/infra/k8s/local/jobs/$job.yaml"
+  if ! kubectl -n "$NS" wait --for=condition=complete "job/$job" --timeout=300s; then
+    kubectl -n "$NS" logs "job/$job" --all-containers --tail=50 || true
+    die "Migration $job failed - see logs above."
+  fi
+  kubectl -n "$NS" logs "job/$job" --tail=20
+=======
   apply_secret bff-customer-db --from-literal=DATABASE_URL="$db_url"
   # The migration Job has a Secret of its own, so it does not depend on any service's.
   apply_secret db-migrate --from-literal=DATABASE_URL="$db_url"
@@ -222,6 +244,7 @@ run_job() {
     die "Job $name failed - see logs above."
   fi
   kubectl -n "$NS" logs "job/$name" --tail=20
+>>>>>>> wf-engine/impl
 }
 
 cmd_migrate() {
@@ -229,11 +252,22 @@ cmd_migrate() {
   # Two steps, in this order: the schema (the db-migrate image, no service code involved), then the
   # demo customers (the bff-customer image, which owns that data).
   run kubectl -n "$NS" rollout status statefulset/postgres --timeout=240s
+<<<<<<< HEAD
+  run_migrate_job bff-customer-migrate
+
+  # example-service: create its database if missing (idempotent; also re-creates it
+  # after the Postgres volume is wiped), then apply its Alembic migrations.
+  run kubectl -n "$NS" exec postgres-0 -- sh -c \
+    "psql -U \"\$POSTGRES_USER\" -d \"\$POSTGRES_DB\" -tAc \"SELECT 1 FROM pg_database WHERE datname = '$EXAMPLE_SERVICE_DB'\" | grep -q 1 \
+     || psql -v ON_ERROR_STOP=1 -U \"\$POSTGRES_USER\" -d \"\$POSTGRES_DB\" -c 'CREATE DATABASE $EXAMPLE_SERVICE_DB'"
+  run_migrate_job example-service-migrate
+=======
   kubectl -n "$NS" get secret db-migrate >/dev/null 2>&1 \
     || die "Secret db-migrate not found. Run: kind-local secrets"
   kubectl -n "$NS" delete job bff-customer-migrate --ignore-not-found >/dev/null  # replaced by the two Jobs below
   run_job db-migrate "$ROOT/infra/k8s/local/jobs/db-migrate.yaml"
   run_job bff-customer-seed "$ROOT/infra/k8s/local/jobs/bff-customer-seed.yaml"
+>>>>>>> wf-engine/impl
 }
 
 cmd_status() {

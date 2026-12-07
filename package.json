@@ -36,7 +36,8 @@
     "db:test": "cd packages/python/db-migrations && poetry run pytest -q",
     "test:session": "cd packages/python/session-core && poetry run pytest -q",
     "test:authz": "cd packages/python/authz-core && poetry run pytest -q",
-    "test:login": "cd packages/python/session-login && poetry run pytest -q",
+    "test:login": "cd packages/python/session-login && poetry run pytest -q"
+,
     "test:wf": "cd packages/python/workflow-engine && poetry run pytest -q"
   },
   "devDependencies": {

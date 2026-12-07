@@ -1,0 +1,54 @@
+# Local stack for the example service: Postgres 16 -> migrations -> app.
+#
+#   docker compose up --build            # whole stack, app on http://localhost:8002
+#   docker compose up -d db              # just Postgres, for `pnpm dev` / tests
+#
+# Credentials below are for this throwaway local database only. Ports are
+# published on loopback only: Postgres and the (unauthenticated) API are not
+# reachable from other machines on your network.
+name: example-service
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: example
+      POSTGRES_PASSWORD: example
+      POSTGRES_DB: example_service
+    ports:
+      - "127.0.0.1:${EXAMPLE_SERVICE_DB_PORT:-5433}:5432"
+    volumes:
+      - db-data:/var/lib/postgresql/data
+      # Creates example_service_test next to the dev database (first start only).
+      - ./docker/initdb:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U example -d example_service"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  migrate:
+    # One image for both roles; built once, reused by `app`.
+    image: mckesson/example-service:local
+    build: .
+    command: ["alembic", "upgrade", "head"]
+    environment:
+      DATABASE_URL: postgresql://example:example@db:5432/example_service
+    depends_on:
+      db:
+        condition: service_healthy
+
+  app:
+    image: mckesson/example-service:local
+    environment:
+      DATABASE_URL: postgresql://example:example@db:5432/example_service
+      SERVICE_NAME: example-service
+      ENVIRONMENT: local
+    ports:
+      - "127.0.0.1:${EXAMPLE_SERVICE_PORT:-8002}:8002"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+volumes:
+  db-data:
