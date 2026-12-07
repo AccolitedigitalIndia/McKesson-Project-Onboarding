@@ -680,6 +680,7 @@ def _to_replace_passkey(
     txn.passkey_failed = False
     # A fresh window for this last step, so a slow code does not leave it seconds to live.
     txn.created_at = now()
+    txn.ttl_seconds = signin.config.replace_passkey_ttl_seconds
     audit("signin_passkey_replacement_offered", email_fp=email_fingerprint(txn.email))
     return _step(SigninStep.REPLACE_PASSKEY, txn)
 
@@ -764,7 +765,21 @@ async def passkey_replace(
             return _current_step(signin.transactions.get(txn_id))
         return _replacement_failed(txn, signin, "passkey_replace", e)
     if moved_on(signin, txn_id, txn, Step.REPLACE_PASSKEY):
-        # "Not now" (or a concurrent replace) already signed this attempt in.
+        # "Not now" cannot sign this attempt in while a replacement is in flight (it is refused
+        # above), so this is an attempt that ended (expired or was removed) while Okta was
+        # swapping the passkeys. The change is done in Okta, so say so in the audit trail; the
+        # customer signs in again. Only when the record is really gone: if it is still there
+        # something else moved it on, and that path audits itself.
+        if result.status is OtpStatus.OK and signin.transactions.get(txn_id) is None:
+            audit(
+                "signin_passkey_replaced",
+                email_fp=email_fingerprint(txn.email),
+                result="ok_not_signed_in",
+            )
+            logger.warning(
+                "signin_passkey_replaced_after_attempt_ended",
+                idp_user_id=str(txn.gateway_state.get("okta_user_id") or "") or None,
+            )
         return _current_step(signin.transactions.get(txn_id))
     txn.gateway_state = result.state  # the challenge is spent either way
     if result.status is not OtpStatus.OK:

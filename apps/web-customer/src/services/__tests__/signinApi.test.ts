@@ -7,6 +7,7 @@ import {
   postActivationStart,
   postCode,
   postIdentify,
+  postOktaLostPasskey,
   postPassword,
 } from "../signinApi";
 
@@ -78,5 +79,17 @@ describe("signinApi", () => {
     expect(err).toBeInstanceOf(ApiError);
     expect((err as ApiError).status).toBe(429);
     expect((err as ApiError).message).not.toContain("stack");
+  });
+
+  it("marks a lost passkey with a body-less 204 and fails on an error status", async () => {
+    fetchMock.mockResolvedValue(new Response(null, { status: 204 }));
+    await expect(postOktaLostPasskey()).resolves.toBeUndefined();
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe("/auth/signin/okta/lost-passkey");
+    expect(init.method).toBe("POST");
+    expect(init.credentials).toBe("include");
+
+    fetchMock.mockResolvedValue(new Response(null, { status: 403 }));
+    await expect(postOktaLostPasskey()).rejects.toBeInstanceOf(ApiError);
   });
 });

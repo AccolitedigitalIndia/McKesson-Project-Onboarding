@@ -25,7 +25,8 @@ from pathlib import Path
 # search cheaply and no-ops rather than raising IndexError on parents[N].
 _here = Path(__file__).resolve()
 # `onboard-schemas`, `auth-core`, `session-core` (ADR-0006), `authz-core` (MPL-351), `session-login`,
-# `mckesson_db` (db-migrations) and `onboard-logging` (ADR-0005) are sibling packages: each is
+# `mckesson_db` (db-migrations), `onboard-logging` (ADR-0005) and `okta-client` (the lost-passkey
+# replacement) are sibling packages: each is
 # found by walking up to the repo root and put on sys.path.
 for _package in (
     "schemas",
@@ -35,6 +36,7 @@ for _package in (
     "session-login",
     "db-migrations",
     "logging",
+    "okta-client",
 ):
     for _parent in _here.parents[: min(6, len(_here.parents))]:
         _candidate = _parent / "packages" / "python" / _package / "src"
