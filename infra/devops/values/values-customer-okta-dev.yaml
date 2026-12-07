@@ -15,7 +15,7 @@
 #     --set global.registry=acrmckessononboarardingdev.azurecr.io --set global.imageTag=<short SHA>
 #
 # The Kubernetes Secret bff-customer-env (created by hand, never in git) must hold:
-#   DATABASE_URL, OKTA_CLIENT_SECRET, SIGNIN_AUDIT_HMAC_KEY,
+#   DATABASE_URL, OKTA_CLIENT_SECRET, OKTA_ADMIN_PRIVATE_KEY, SIGNIN_AUDIT_HMAC_KEY,
 #   OKTA_EVENT_HOOK_SECRET (the Okta event hook's "Authentication secret"; unset = /api/webhooks/okta/events answers 503)
 #
 # The hostname appears in several places and they must all match:
@@ -47,6 +47,13 @@ bffCustomer:
     OIDC_ISSUER: https://integrator-7901579.okta.com/oauth2/default
     OIDC_JWKS_URL: https://integrator-7901579.okta.com/oauth2/default/v1/keys
     OIDC_AUDIENCE: api://default
+    # Lost-passkey replacement (3.12): the API refuses to start without the Okta API service app.
+    # OKTA_ADMIN_PRIVATE_KEY goes in the secret bff-customer-env (never here); the app's admin role
+    # must be limited to the customer group (docs/okta-setup.md 7.2).
+    OKTA_ADMIN_ORG_URL: https://integrator-7901579.okta.com
+    OKTA_ADMIN_CLIENT_ID: REPLACE-ME # client id of the Okta API service app (as invitation-service)
+    # LOST_PASSKEY_REQUIRED_AMR: pwd email # confirm against a real ID token's amr
+    # PASSKEY_REPLACEMENT_DISABLED: "true" # only to run without the offer on purpose
     # STAFF_EMAIL_DOMAINS / STAFF_SIGNIN_URL deliberately unset: no staff hand-off (bff-internal is not deployed).
     # SESSION_BACKEND unset = db: the secret bff-customer-env must also hold SESSION_REFRESH_TOKEN_KEYS,
     # SERVICE_TOKEN_PRIVATE_KEY_PEM and SERVICE_TOKEN_KID (and the db-migrate job must have run).

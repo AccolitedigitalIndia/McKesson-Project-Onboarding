@@ -69,6 +69,7 @@ class FakeOkta:
             "iat": now,
             "exp": now + 600,
             "groups": ["customer"],
+            "amr": ["pwd", "email"],  # password and the emailed code
         }
         claims.update(self.claim_overrides)
         return jwt.encode(claims, self.key, algorithm="RS256", headers={"kid": "k1"})

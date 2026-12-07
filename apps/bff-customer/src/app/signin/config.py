@@ -31,6 +31,10 @@ class SigninConfig:
     # How long an okta_js activation attempt (link opened -> account set up) may take:
     # choosing a method, a compliant password and the emailed code can exceed 10 minutes.
     activation_ttl_seconds: int = 1800
+    # How long the held last step (3.12, a new passkey or "Not now") may stay open after both
+    # factors passed. Shorter than a whole attempt: a signed-in identity with Okta tokens is
+    # held in this process's memory meanwhile, so it should not wait long.
+    replace_passkey_ttl_seconds: int = 300
     # Wrong codes allowed before the attempt is ended (designs: "Attempt 2 of 3").
     max_code_attempts: int = 3
     # Minimum gap between "Resend" requests.
@@ -92,6 +96,7 @@ def load_signin_config() -> SigninConfig:
         enumeration_mode=mode,
         transaction_ttl_seconds=_int("SIGNIN_TRANSACTION_TTL_SECONDS", 600, minimum=60),
         activation_ttl_seconds=_int("SIGNIN_ACTIVATION_TTL_SECONDS", 1800, minimum=60),
+        replace_passkey_ttl_seconds=_int("SIGNIN_REPLACE_PASSKEY_TTL_SECONDS", 300, minimum=60),
         max_code_attempts=_int("SIGNIN_MAX_CODE_ATTEMPTS", 3),
         resend_cooldown_seconds=_int("SIGNIN_RESEND_COOLDOWN_SECONDS", 30, minimum=0),
         reference_prefix=os.getenv("SIGNIN_REFERENCE_PREFIX") or "MCK-AUTH",
