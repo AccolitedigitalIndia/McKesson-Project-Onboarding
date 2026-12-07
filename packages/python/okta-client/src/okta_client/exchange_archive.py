@@ -17,6 +17,7 @@ A sink must never raise into the caller; `record_exchange` also swallows anythin
 from __future__ import annotations
 
 import json
+import os
 from datetime import UTC, datetime
 from typing import Any, Protocol
 
@@ -29,6 +30,9 @@ log = structlog.get_logger(__name__)
 
 SCHEMA_VERSION = 1
 _MAX_BODY_BYTES = 64 * 1024
+# Set on a request (`request.extensions`) once `exchange_capture` has recorded it, so an explicit
+# sink on the client does not store the same call a second time.
+CAPTURED_KEY = "onboard_exchange_captured"
 
 
 class ExchangeSink(Protocol):
@@ -37,7 +41,17 @@ class ExchangeSink(Protocol):
     def submit(self, record: dict[str, Any]) -> None: ...
 
 
-def _body(content: bytes) -> Any:
+def _content(message: httpx.Request | httpx.Response) -> bytes | None:
+    """The body bytes, or None when it is a stream that has not been read (and must stay unread)."""
+    try:
+        return message.content
+    except (httpx.RequestNotRead, httpx.ResponseNotRead):
+        return None
+
+
+def _body(content: bytes | None) -> Any:
+    if content is None:
+        return "(streamed body not stored)"
     if not content:
         return None
     if len(content) > _MAX_BODY_BYTES:
@@ -61,12 +75,13 @@ def build_record(
         "schema": SCHEMA_VERSION,
         "time": datetime.now(UTC).isoformat(timespec="milliseconds"),
         "request_id": request_id,
+        "service": os.getenv("SERVICE_NAME"),  # which service made the call (one shared container)
         "duration_ms": round(duration_ms, 1),
         "request": {
             "method": request.method,
             "url": mask_url(str(request.url)),
             "headers": mask_headers(request.headers),
-            "body": _body(request.content),
+            "body": _body(_content(request)),
         },
         "response": None,
     }
@@ -74,7 +89,7 @@ def build_record(
         record["response"] = {
             "status_code": response.status_code,
             "headers": mask_headers(response.headers),
-            "body": _body(response.content),
+            "body": _body(_content(response)),
         }
     if failure:
         record["failure"] = failure  # e.g. a network error class name
@@ -88,9 +103,14 @@ def record_exchange(
     *,
     duration_ms: float,
     failure: str | None = None,
+    force: bool = False,
 ) -> None:
-    """Build and submit one record. Archiving must never break an Okta call."""
-    if sink is None:
+    """Build and submit one record. Archiving must never break an Okta call.
+
+    A request that `exchange_capture` has already recorded is skipped, so a client that also has an
+    explicit sink does not store the call twice. `force` is for the capture hook's own submit.
+    """
+    if sink is None or (not force and request.extensions.get(CAPTURED_KEY)):
         return
     try:
         sink.submit(build_record(request, response, duration_ms=duration_ms, failure=failure))

@@ -1,4 +1,7 @@
-"""Writes each Okta request/response record to Azure Blob (cold) storage.
+"""Writes each archived request/response record to Azure Blob (cold) storage.
+
+Shared by every service (see `archive_setup`). Needs the `archive` extra: azure-storage-blob,
+azure-identity and aiohttp; `okta_client` itself never imports this module unless the archive is on.
 
 The Okta client calls `submit()` (sync, never blocks) for every Okta call. Records go on a bounded
 queue and one background task uploads them, so an invitation never waits for storage and never
@@ -22,13 +25,13 @@ from contextlib import suppress
 from datetime import UTC, datetime
 from typing import Any, Protocol, cast
 
+import structlog
 from azure.core.exceptions import AzureError
 from azure.identity.aio import DefaultAzureCredential
 from azure.storage.blob import ContentSettings, StandardBlobTier
 from azure.storage.blob.aio import ContainerClient
-from onboard_logging import get_logger
 
-log = get_logger(__name__)
+log = structlog.get_logger(__name__)
 
 _DRAIN_TIMEOUT_SECONDS = 10.0
 

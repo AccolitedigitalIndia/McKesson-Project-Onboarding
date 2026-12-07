@@ -110,3 +110,27 @@ A sink that raises is logged (`okta_exchange_archive_failed`) and ignored; it ne
 poetry install
 poetry run pytest
 ```
+
+## Cold-storage archive of every call (automatic)
+
+A service turns it on with one call at startup and one at shutdown:
+
+```python
+archive = start_exchange_archive_from_env()  # okta_client.archive_setup; None when off
+...
+if archive is not None:
+    await archive.aclose()
+```
+
+From then on every `httpx` call to Okta (`*.okta.com`, `*.oktapreview.com`, `*.okta-emea.com`, the
+hosts of `OKTA_ORG_URL` / `OKTA_ADMIN_ORG_URL` / `OKTA_ISSUER`) and to any host in
+`OKTA_ARCHIVE_EXTRA_HOSTS` is copied, secrets masked, to Azure Blob (Cold tier), by whichever client
+makes it. A new API needs only its host added to that setting. Settings: `OKTA_ARCHIVE_ENABLED`,
+`OKTA_ARCHIVE_ACCOUNT_URL`, `OKTA_ARCHIVE_CONTAINER` (required, no default), `OKTA_ARCHIVE_BLOB_TIER`
+(default Cold), `OKTA_ARCHIVE_QUEUE_SIZE`, `OKTA_ARCHIVE_MASK_PII` (default true: emails, names and phones in bodies are `***`), `OKTA_ARCHIVE_EXTRA_HOSTS`. Each record carries the
+`service` (from `SERVICE_NAME`) that made the call. A service that enables it installs this package
+with the `archive` extra (Azure SDK); it is imported only when the archive is on.
+
+Under the hood: `exchange_capture` (the process-wide `httpx` hook), `blob_archive` (the uploader),
+`archive_setup` (the env-driven starter). A client that also has an explicit `exchange_sink` is not
+recorded twice. Not covered: `requests`/`aiohttp` callers and calls the browser makes to Okta.

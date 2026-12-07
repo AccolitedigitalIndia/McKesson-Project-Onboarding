@@ -13,10 +13,10 @@ import structlog
 import structlog.testing
 from app.config import Settings
 from app.main import create_app
-from app.okta_archive import BlobExchangeArchive, blob_name
 from azure.core.exceptions import ServiceRequestError
 from azure.storage.blob import StandardBlobTier
 from fastapi.testclient import TestClient
+from okta_client.blob_archive import BlobExchangeArchive, blob_name
 from pydantic import ValidationError
 
 from tests.conftest import SettingsFactory
@@ -142,7 +142,7 @@ async def test_the_drop_counter_counts_records_left_at_shutdown(
         async def upload_blob(self, name: str, data: bytes, **kwargs: Any) -> None:
             await asyncio.sleep(3600)
 
-    monkeypatch.setattr("app.okta_archive._DRAIN_TIMEOUT_SECONDS", 0.05)
+    monkeypatch.setattr("okta_client.blob_archive._DRAIN_TIMEOUT_SECONDS", 0.05)
     archive = _archive(StuckContainer())
     archive.start()
     for n in range(3):
@@ -255,3 +255,36 @@ def test_an_invitation_archives_every_okta_call_without_secrets(
     text = json.dumps(sink.records)
     assert "SECRET-ACTIVATION" not in text
     assert "test-token" not in text  # the Okta admin token from make_settings
+
+
+def test_enabled_archive_captures_any_call_to_okta_or_a_listed_host(
+    make_settings: SettingsFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With the archive on, a call by ANY httpx client to Okta's host or a listed host is stored,
+    with no change to the code that makes it; an unlisted host is not."""
+    container = FakeContainer()
+
+    class FakeCredential:
+        async def close(self) -> None: ...
+
+    monkeypatch.setattr("okta_client.blob_archive.DefaultAzureCredential", FakeCredential)
+    monkeypatch.setattr("okta_client.blob_archive.ContainerClient", lambda **kw: container)
+    app = create_app(
+        make_settings(
+            okta_archive_enabled=True,
+            okta_archive_account_url="https://x.blob.core.windows.net",
+            okta_archive_container="okta-exchanges",
+            okta_archive_extra_hosts="api.newvendor.test",
+        ),
+        okta_transport=httpx.MockTransport(lambda r: httpx.Response(200, json={"ok": True})),
+    )
+    original_send = httpx.Client.send
+    with TestClient(app):
+        assert httpx.Client.send is not original_send  # capture is on
+        with httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(200))) as http:
+            http.get("https://okta.test/api/v1/users/me")  # the org host, no pattern needed
+            http.get("https://api.newvendor.test/v1/things")  # a new API, added by setting only
+            http.get("https://unlisted.example/x")
+    assert httpx.Client.send is original_send  # restored on shutdown
+    urls = sorted(b[1]["request"]["url"] for b in container.blobs)
+    assert urls == ["https://api.newvendor.test/v1/things", "https://okta.test/api/v1/users/me"]

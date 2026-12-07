@@ -77,6 +77,12 @@ fails an invitation. Each drop is logged with a running `dropped_total`. Auth is
 running identity (workload identity on AKS, `az login` locally), which needs **Storage Blob Data
 Contributor** on the container; no keys. Settings are in `.env.example`.
 
+The archive is automatic: it hooks `httpx` for the whole process (`okta_client.archive_setup`, shared with bff-customer),
+so every call to Okta is stored, whichever client makes it (the Users API client, the OAuth token
+request, or a client added later). Nothing is passed in per client. To archive another API, add its
+host to `OKTA_ARCHIVE_EXTRA_HOSTS` (comma-separated, `*` wildcards allowed). Calls made with another
+HTTP library (`requests`, `aiohttp`) or by the browser are not covered.
+
 ## Run
 
 ```bash

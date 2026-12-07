@@ -83,6 +83,13 @@ class Settings(BaseSettings):
     okta_archive_container: str | None = None  # required when enabled: no default name
     okta_archive_blob_tier: Literal["Hot", "Cool", "Cold"] = "Cold"
     okta_archive_queue_size: int = Field(default=1000, gt=0)
+    # Mask emails, names and phones in stored bodies (ADR-0005: no personal data in logs). On unless
+    # compliance approves storing them (decision D1).
+    okta_archive_mask_pii: bool = True
+    # Hosts archived besides Okta's own domains (*.okta.com, *.oktapreview.com, *.okta-emea.com) and
+    # OKTA_ORG_URL's host: comma-separated, `*` wildcards allowed. Every httpx call to a listed
+    # host is archived, whichever client makes it, so a new API is covered by adding its host here.
+    okta_archive_extra_hosts: str = ""
     # DEMO ONLY: print a redacted copy of Okta's create-user response to the terminal (see
     # app/demo_print.py). Ignored unless ENVIRONMENT is local.
     demo_print_okta_response: bool = False

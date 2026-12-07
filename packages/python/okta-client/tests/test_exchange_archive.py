@@ -55,7 +55,7 @@ def test_masking_covers_the_known_secret_fields() -> None:
     assert masked["activationUrl"] == MASK
     assert masked["credentials"]["password"] == MASK
     assert masked["credentials"]["recovery_question"]["answer"] == MASK
-    assert masked["profile"] == {"email": "a@b.com"}
+    assert masked["profile"] == {"email": MASK}  # personal data is masked too
 
 
 async def test_request_and_response_are_archived_without_secrets() -> None:
@@ -79,7 +79,8 @@ async def test_request_and_response_are_archived_without_secrets() -> None:
     assert record["request_id"] == "rid-123"
     assert record["request"]["method"] == "POST"
     assert record["request"]["url"] == "https://okta.test/api/v1/users?activate=false"
-    assert record["request"]["body"]["profile"]["email"] == "a@b.com"
+    assert record["request"]["body"]["profile"]["email"] == MASK
+    assert "a@b.com" not in json.dumps(record)
     assert record["request"]["headers"]["authorization"] == MASK
     assert record["response"]["status_code"] == 200
     assert record["response"]["body"]["id"] == "00u1"

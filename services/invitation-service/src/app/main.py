@@ -23,7 +23,14 @@ from contextlib import asynccontextmanager
 import httpx
 from authz_core import assert_routes_declared
 from fastapi import Depends, FastAPI
-from okta_client import ExchangeSink, OktaOAuthTokenProvider, OktaUsersApiClient, RetryPolicy
+from okta_client import (
+    ExchangeSink,
+    OktaOAuthTokenProvider,
+    OktaUsersApiClient,
+    RetryPolicy,
+    parse_host_patterns,
+)
+from okta_client.archive_setup import ExchangeArchiveHandle, archive_hosts, start_exchange_archive
 from onboard_logging import (
     CorrelationMiddleware,
     configure_logging,
@@ -35,7 +42,6 @@ from onboard_logging import (
 from app import __version__, demo_print
 from app.authz import build_interceptor
 from app.config import Settings, get_settings
-from app.okta_archive import BlobExchangeArchive
 from app.routes.health import router as health_router
 from app.routes.invitations import router as invitations_router
 from app.user_service import UserServiceClient
@@ -76,24 +82,28 @@ def create_app(
             ),
         )
         app.state.user_service = user_service
-        archive: BlobExchangeArchive | None = None
+        archive: ExchangeArchiveHandle | None = None
         sink = exchange_sink
         if sink is None and resolved.okta_archive_enabled:
             assert resolved.okta_archive_account_url is not None  # noqa: S101 - validated
             assert resolved.okta_archive_container is not None  # noqa: S101 - validated
-            archive = BlobExchangeArchive(
+            # Archives every httpx call to Okta (and any host added in settings), whichever client
+            # makes it: the Users API client, the token request, or one added later.
+            archive = start_exchange_archive(
                 account_url=resolved.okta_archive_account_url,
                 container=resolved.okta_archive_container,
                 tier=resolved.okta_archive_blob_tier,
                 queue_size=resolved.okta_archive_queue_size,
+                mask_pii=resolved.okta_archive_mask_pii,
+                hosts=archive_hosts(
+                    {},
+                    extra=[
+                        httpx.URL(resolved.okta_org_url).host,
+                        *parse_host_patterns(resolved.okta_archive_extra_hosts),
+                    ],
+                ),
             )
-            archive.start()
-            sink = archive
-            log.info(
-                "okta_archive_enabled",
-                container=resolved.okta_archive_container,
-                tier=resolved.okta_archive_blob_tier,
-            )
+            sink = archive.sink
         token_http: httpx.AsyncClient | None = None
         token_provider: OktaOAuthTokenProvider | None = None
         if resolved.okta_auth_method == "oauth":
