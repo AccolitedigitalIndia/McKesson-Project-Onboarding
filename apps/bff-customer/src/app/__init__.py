@@ -24,7 +24,8 @@ from pathlib import Path
 # a copied-in container path like /app/src/app/__init__.py — fails the
 # search cheaply and no-ops rather than raising IndexError on parents[N].
 _here = Path(__file__).resolve()
-# `onboard-schemas`, `auth-core`, `session-core` (ADR-0006), `authz-core` (MPL-351), `session-login`,
+# `onboard-schemas`, `auth-core`, `session-core` (ADR-0006),...
+# ...`authz-core` (MPL-351), `session-login`,
 # `mckesson_db` (db-migrations), `onboard-logging` (ADR-0005) and `okta-client` (the lost-passkey
 # replacement) are sibling packages: each is
 # found by walking up to the repo root and put on sys.path.
