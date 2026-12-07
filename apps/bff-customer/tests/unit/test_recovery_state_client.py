@@ -6,8 +6,10 @@ from datetime import UTC, datetime
 
 import httpx
 import pytest
+from app.signin import recovery_state_client
+from app.signin.config import SigninConfig
 from app.signin.gateway import GatewayError
-from app.signin.recovery_state_client import _parse
+from app.signin.recovery_state_client import _parse, get_recovery_state
 
 
 def _ok(body: object) -> httpx.Response:
@@ -57,3 +59,79 @@ def test_no_password_change_yet_is_none() -> None:
 def test_a_malformed_answer_is_a_gateway_error(response: httpx.Response) -> None:
     with pytest.raises(GatewayError):
         _parse(response, 1)
+
+
+# --- get_recovery_state: what the invitation service answers --------------------------------------
+
+_REAL_ASYNC_CLIENT = httpx.AsyncClient
+
+
+def _config(*, configured: bool = True) -> SigninConfig:
+    return SigninConfig(
+        invitation_service_url="http://invitations.test" if configured else "",
+        invitation_service_api_key="key" if configured else "",
+    )
+
+
+def _serve(monkeypatch: pytest.MonkeyPatch, handler) -> list[httpx.Request]:  # type: ignore[no-untyped-def]
+    """Route the client's calls to `handler` instead of the network."""
+    seen: list[httpx.Request] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return handler(request)
+
+    monkeypatch.setattr(
+        recovery_state_client.httpx,
+        "AsyncClient",
+        lambda **kw: _REAL_ASYNC_CLIENT(transport=httpx.MockTransport(respond), **kw),
+    )
+    return seen
+
+
+async def test_a_404_means_okta_has_no_such_user(monkeypatch: pytest.MonkeyPatch) -> None:
+    _serve(monkeypatch, lambda r: httpx.Response(404, json={"detail": "No such user"}))
+
+    assert await get_recovery_state(_config(), "a@example.com") is None
+
+
+async def test_a_found_user_is_read_and_the_call_carries_the_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen = _serve(
+        monkeypatch,
+        lambda r: httpx.Response(
+            200, json={"status": "ACTIVE", "password_changed": None, "sub": "00u1"}
+        ),
+    )
+
+    state = await get_recovery_state(_config(), "a@example.com")
+
+    assert state is not None and state.sub == "00u1"
+    assert seen[0].url.path == "/invitationService/recovery-state"
+    assert seen[0].headers["X-API-Key"] == "key"
+
+
+@pytest.mark.parametrize("status_code", [500, 502, 503])
+async def test_a_server_error_is_an_http_error_the_caller_can_retry(
+    monkeypatch: pytest.MonkeyPatch, status_code: int
+) -> None:
+    _serve(monkeypatch, lambda r: httpx.Response(status_code))
+
+    with pytest.raises(httpx.HTTPStatusError):
+        await get_recovery_state(_config(), "a@example.com")
+
+
+async def test_an_unreachable_service_is_an_http_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    def refuse(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("refused", request=request)
+
+    _serve(monkeypatch, refuse)
+
+    with pytest.raises(httpx.ConnectError):
+        await get_recovery_state(_config(), "a@example.com")
+
+
+async def test_a_service_that_is_not_configured_is_a_gateway_error() -> None:
+    with pytest.raises(GatewayError):
+        await get_recovery_state(_config(configured=False), "a@example.com")
