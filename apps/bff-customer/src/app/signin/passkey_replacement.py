@@ -30,11 +30,47 @@ import httpx
 from app.logging import get_logger
 from app.signin.audit import audit
 from app.signin.gateway import GatewayError
+from auth_core.session_login import ConfigError
 from okta_client import OktaError, OktaOAuthTokenProvider, OktaUsersApiClient
 
 logger = get_logger(__name__)
 
 _PENDING = "PENDING_ACTIVATION"
+
+# Sign-in methods the ID token's `amr` claim must list before a lost-passkey offer is made:
+# the password and the emailed code. Okta's exact `amr` values must be confirmed against a real
+# token from the org; set LOST_PASSKEY_REQUIRED_AMR (space or comma separated) to match.
+_DEFAULT_REQUIRED_AMR = ("pwd", "email")
+
+
+def required_amr() -> tuple[str, ...]:
+    """The `amr` values a token must carry for the offer; an empty setting means the default.
+
+    A setting that would weaken the control is refused: the password (`pwd`) and at least one
+    other method (the emailed code) must both be required, so the offer can never rest on a
+    single factor.
+    """
+    raw = tuple(os.getenv("LOST_PASSKEY_REQUIRED_AMR", "").replace(",", " ").split())
+    if not raw:
+        return _DEFAULT_REQUIRED_AMR
+    methods = {m.lower() for m in raw}
+    if "pwd" not in methods or len(methods) < 2:
+        raise ConfigError(
+            "LOST_PASSKEY_REQUIRED_AMR must name the password (pwd) and at least one other "
+            "method (the emailed code); fewer would let one factor unlock a passkey replacement"
+        )
+    return raw
+
+
+def missing_factors(claims: dict[str, Any], required: tuple[str, ...] | None = None) -> list[str]:
+    """The required factors the ID token does not show. Empty: password and code were both used.
+
+    A missing or malformed `amr` counts as every factor missing, so a token that says nothing
+    never unlocks the replacement.
+    """
+    amr = claims.get("amr")
+    used = {str(m).lower() for m in amr} if isinstance(amr, list) else set()
+    return [f for f in (required or required_amr()) if f.lower() not in used]
 
 
 @dataclass(frozen=True)
@@ -42,7 +78,8 @@ class OktaAdminSettings:
     """The Okta service app (private_key_jwt) the BFF uses for the Management API.
 
     A different app from the customer sign-in app (OKTA_CLIENT_ID / OKTA_CLIENT_SECRET). The
-    scope needed is `okta.users.manage`; keep it that narrow.
+    scope needed is `okta.users.manage`; keep it that narrow. The scope covers every user, so the
+    app's admin role must be a custom role limited to the customer group (docs/okta-setup.md).
     """
 
     org_url: str
@@ -56,11 +93,36 @@ class OktaAdminSettings:
     rp_id: str | None = None
 
 
+def replacement_disabled_on_purpose() -> bool:
+    """PASSKEY_REPLACEMENT_DISABLED=true: run without the offer deliberately (no start-up error)."""
+    return os.getenv("PASSKEY_REPLACEMENT_DISABLED", "").strip().lower() == "true"
+
+
+def _is_placeholder(value: str) -> bool:
+    """A value left as a template marker (REPLACE-ME, <client id>, CHANGE-ME), not a real one."""
+    v = value.strip().upper().replace("_", "-")
+    return v.startswith(("REPLACE-ME", "CHANGE-ME", "CHANGEME", "TODO")) or (
+        v.startswith("<") and v.endswith(">")
+    )
+
+
 def load_admin_settings() -> OktaAdminSettings | None:
-    """Read OKTA_ADMIN_*; None when not configured (the lost-passkey offer is then skipped)."""
+    """Read OKTA_ADMIN_*; None when not configured (the lost-passkey offer is then skipped).
+
+    A placeholder counts as not configured, so a values file shipped with REPLACE-ME cannot pass
+    the start-up check and then fail on the first customer.
+    """
     org_url = os.getenv("OKTA_ADMIN_ORG_URL", "").strip().rstrip("/")
     client_id = os.getenv("OKTA_ADMIN_CLIENT_ID", "").strip()
     private_key = os.getenv("OKTA_ADMIN_PRIVATE_KEY", "").strip().replace("\\n", "\n")
+    for name, value in (
+        ("OKTA_ADMIN_ORG_URL", org_url),
+        ("OKTA_ADMIN_CLIENT_ID", client_id),
+        ("OKTA_ADMIN_PRIVATE_KEY", private_key),
+    ):
+        if value and _is_placeholder(value):
+            logger.warning("passkey_replacement_placeholder_value", variable=name)
+            return None
     if not (org_url and client_id and private_key):
         return None
     if not org_url.startswith("https://"):

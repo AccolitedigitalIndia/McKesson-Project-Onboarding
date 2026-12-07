@@ -6,6 +6,7 @@
 
 import { WEB_ENV, type SigninStepResponse } from "@onboard/api-types";
 import * as idx from "./signin/oktaIdxTransport";
+import { ApiError } from "./onboardingApi";
 import * as gateway from "./signinApi";
 
 const useOktaJs = (): boolean => WEB_ENV.signinTransport === "okta_js";
@@ -17,6 +18,8 @@ export const fetchSigninState = async (): Promise<SigninStepResponse> => {
   // No Okta attempt is in progress. After a lost passkey (3.11) the sign-in is finished and the
   // BFF holds it at 3.12 (a new passkey); only that step is read from the BFF, anything else
   // stays "start again at the email".
+  // Cost: one extra BFF read each time the email step is loaded. An error is ignored on purpose
+  // (no held login is the normal case, and the email step is still right if the BFF is down).
   const held = await gateway.fetchSigninState().catch(() => null);
   return held?.step === "replace_passkey" ? held : fromOkta;
 };
@@ -52,7 +55,15 @@ export const postSwitchMethod = (method: "password" | "passkey"): Promise<Signin
 // offers 3.12 below. If the BFF cannot be reached the sign-in still goes on, without the offer.
 export const postPasskeyLost = async (): Promise<SigninStepResponse> => {
   if (!useOktaJs()) return gateway.postPasskeyLost();
-  await gateway.postOktaLostPasskey().catch(() => undefined);
+  await gateway.postOktaLostPasskey().catch((e: unknown) => {
+    // Degraded path: the customer still signs in, but will not be offered a new passkey (3.12).
+    // Dev only, like the Okta step log (import.meta.env.DEV is false in a production build).
+    if (import.meta.env.DEV) {
+      console.warn("lost_passkey_mark_failed", {
+        status: e instanceof ApiError ? e.status : undefined,
+      });
+    }
+  });
   return idx.idxSwitchMethod("password");
 };
 
