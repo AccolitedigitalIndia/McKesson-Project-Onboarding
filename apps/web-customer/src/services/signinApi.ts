@@ -23,11 +23,12 @@ export function signinFetch(path: string, body?: unknown): Promise<SigninStepRes
   return bffRequest(path, body, SigninStepResponseSchema);
 }
 
-async function bffRequest<T>(
+// The shared call: same-origin, cookies on, CSRF by Origin (the browser sets it). A failed status
+// is an ApiError with no server text.
+async function bffFetch(
   path: string,
   body: unknown,
-  schema: { parse: (data: unknown) => T },
-): Promise<T> {
+): Promise<Response> {
   // No body: a read (GET /state). With a body: a step (POST, CSRF-checked by Origin).
   const response = await fetch(path, {
     method: body === undefined ? "GET" : "POST",
@@ -39,6 +40,15 @@ async function bffRequest<T>(
     // 422 (bad input), 429 (rate limited), 403 (origin), 5xx: no server text reaches the UI.
     throw new ApiError(response.status);
   }
+  return response;
+}
+
+async function bffRequest<T>(
+  path: string,
+  body: unknown,
+  schema: { parse: (data: unknown) => T },
+): Promise<T> {
+  const response = await bffFetch(path, body);
   return schema.parse(await response.json());
 }
 
@@ -74,6 +84,12 @@ export async function postCancelSignin(): Promise<void> {
 
 export const postOktaStart = (email: string): Promise<OktaStartResponse> =>
   bffRequest(API_PATHS.signinOktaStart, { email }, OktaStartResponseSchema);
+
+// 3.11: the customer cannot use their passkey. Only marks the attempt on the BFF (204, no body);
+// the password and the emailed code still run in Okta, and the BFF then offers 3.12.
+export async function postOktaLostPasskey(): Promise<void> {
+  await bffFetch(API_PATHS.signinOktaLostPasskey, {});
+}
 
 // Activation (invitation link): no email is known yet, so the body is empty;
 // the activation token goes to auth-js only, never to the BFF.

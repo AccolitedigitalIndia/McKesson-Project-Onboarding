@@ -6,12 +6,23 @@
 
 import { WEB_ENV, type SigninStepResponse } from "@onboard/api-types";
 import * as idx from "./signin/oktaIdxTransport";
+import { ApiError } from "./onboardingApi";
 import * as gateway from "./signinApi";
 
 const useOktaJs = (): boolean => WEB_ENV.signinTransport === "okta_js";
 
-export const fetchSigninState = async (): Promise<SigninStepResponse> =>
-  useOktaJs() ? withLoginStep(await idx.idxState()) : gateway.fetchSigninState();
+export const fetchSigninState = async (): Promise<SigninStepResponse> => {
+  if (!useOktaJs()) return gateway.fetchSigninState();
+  const fromOkta = withLoginStep(await idx.idxState());
+  if (fromOkta.step !== "email") return fromOkta;
+  // No Okta attempt is in progress. After a lost passkey (3.11) the sign-in is finished and the
+  // BFF holds it at 3.12 (a new passkey); only that step is read from the BFF, anything else
+  // stays "start again at the email".
+  // Cost: one extra BFF read each time the email step is loaded. An error is ignored on purpose
+  // (no held login is the normal case, and the email step is still right if the BFF is down).
+  const held = await gateway.fetchSigninState().catch(() => null);
+  return held?.step === "replace_passkey" ? held : fromOkta;
+};
 
 export const postIdentify = (email: string): Promise<SigninStepResponse> =>
   useOktaJs() ? idx.idxIdentify(email) : gateway.postIdentify(email);
@@ -39,13 +50,25 @@ export const postPasskeySignin = (
 export const postSwitchMethod = (method: "password" | "passkey"): Promise<SigninStepResponse> =>
   useOktaJs() ? idx.idxSwitchMethod(method) : gateway.postSwitchMethod(method);
 
-// 3.11 "Can't use your passkey?": the password instead. With okta_js that is all it does: Okta
-// gives the browser no way to replace a passkey during sign-in, so the code signs in directly
-// and the 3.12 offer below never appears (see docs/okta-setup.md).
-export const postPasskeyLost = (): Promise<SigninStepResponse> =>
-  useOktaJs() ? idx.idxSwitchMethod("password") : gateway.postPasskeyLost();
+// 3.11 "Can't use your passkey?": the password instead. With okta_js the BFF is told first (it
+// only marks the attempt), then Okta moves on to the password. After the emailed code the BFF
+// offers 3.12 below. If the BFF cannot be reached the sign-in still goes on, without the offer.
+export const postPasskeyLost = async (): Promise<SigninStepResponse> => {
+  if (!useOktaJs()) return gateway.postPasskeyLost();
+  await gateway.postOktaLostPasskey().catch((e: unknown) => {
+    // Degraded path: the customer still signs in, but will not be offered a new passkey (3.12).
+    // Dev only, like the Okta step log (import.meta.env.DEV is false in a production build).
+    if (import.meta.env.DEV) {
+      console.warn("lost_passkey_mark_failed", {
+        status: e instanceof ApiError ? e.status : undefined,
+      });
+    }
+  });
+  return idx.idxSwitchMethod("password");
+};
 
-// 3.12, gateway transport only: a new passkey that replaces the lost one, or "Not now".
+// 3.12: a new passkey that replaces the lost one, or "Not now". Always the BFF's own routes: it
+// holds the verified sign-in and talks to Okta's Management API (the browser holds no token).
 export const postPasskeyReplaceOptions = gateway.postPasskeyReplaceOptions;
 export const postPasskeyReplace = gateway.postPasskeyReplace;
 export const postPasskeyReplaceSkip = gateway.postPasskeyReplaceSkip;

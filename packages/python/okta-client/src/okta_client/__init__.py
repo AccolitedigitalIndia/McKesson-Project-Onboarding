@@ -11,6 +11,8 @@ from okta_client.users_api import (
     OktaUnavailableError,
     OktaUserExistsError,
     OktaUsersApiClient,
+    WebAuthnEnrolment,
+    WebAuthnFactor,
 )
 
 __all__ = [
@@ -25,4 +27,6 @@ __all__ = [
     "OktaUserExistsError",
     "OktaUsersApiClient",
     "RetryPolicy",
+    "WebAuthnEnrolment",
+    "WebAuthnFactor",
 ]

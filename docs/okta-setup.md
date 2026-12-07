@@ -231,7 +231,43 @@ the mock gateway stands in. Requested Okta changes are in
   password, then the passkey, then the email (`oktaIdxTransport.ts`). It has not yet
   run against a live org with a passkey (Okta's relying-party ID is its own domain,
   so localhost cannot create one).
-- "I can't use my sign-in method" (3.11/3.12) is not in scope yet.
+- "I can't use my sign-in method" (3.11/3.12), `okta_js` transport: the customer signs in with
+  the password and the emailed code, then the BFF offers a new passkey instead of starting the
+  session. Okta's sign-in flow cannot add a second passkey or remove one, so the BFF does it with
+  the Management API (`okta-client`): enrol the new passkey first, then remove every other one and
+  audit the removed credential ids. The browser holds no token and no key. The BFF sends no email:
+  telling the owner is left to Okta's own notification. **Verified live (2026-12-07):** deleting
+  a passkey through the Management API makes Okta email the owner a "security method reset" notice,
+  and a second one when the new method is enrolled. Keep the "Authenticator reset notification
+  email" (Security > General > Notification and reporting emails) turned on in the org, or the owner
+  gets no alert.
+  - **Both factors are checked.** `/lost-passkey` is a public route that only marks the attempt.
+    The offer is made only when the ID token's `amr` claim lists the password and the emailed code
+    (default `pwd` and `email`, set `LOST_PASSKEY_REQUIRED_AMR`, space or comma separated). A token
+    with fewer, or no `amr`, signs in normally without the offer and logs
+    `okta_idx_replacement_refused`. The defaults were accepted by a real org on 2026-12-07 (password
+    plus emailed code gave an offer); the authorization server must return `amr` in the ID token.
+  - **Own Okta API service app** (not the sign-in app, not super admin): `OKTA_ADMIN_ORG_URL`,
+    `OKTA_ADMIN_CLIENT_ID`, `OKTA_ADMIN_PRIVATE_KEY` (from Key Vault when deployed), optional
+    `OKTA_ADMIN_KEY_ID`, `OKTA_ADMIN_SCOPES` (default `okta.users.manage`).
+  - **Limit what the app can touch.** `okta.users.manage` covers every user, staff included, and the
+    scope cannot be narrowed further. Narrow the app's *admin role* instead: assign it a **custom
+    admin role** (Security > Administrators > Roles) with only the user-and-authenticator
+    permissions needed (read users, manage a user's authenticators/factors), applied through a
+    **resource set** containing only the customer group, so a bug or a leaked key cannot reach staff
+    accounts. Do not give it Super Administrator.
+  - **Start-up refuses to run without it.** With `SIGNIN_TRANSPORT=okta_js` and any
+    `ENVIRONMENT` other than `local`, the API does not boot unless the three `OKTA_ADMIN_*`
+    values are set. To run without the offer on purpose, set `PASSKEY_REPLACEMENT_DISABLED=true`
+    (a lost-passkey sign-in then works but skips the new-passkey offer).
+  - **One replica only.** Sign-in attempts, including the signed-in login held at 3.12, live in the
+    memory of one API process. With more than one replica a request that lands on another one
+    loses the held login and the customer signs in again. The held step expires after
+    `SIGNIN_REPLACE_PASSKEY_TTL_SECONDS` (default 300, minimum 60), shorter than a whole attempt,
+    and its Okta tokens are dropped from memory when it ends, expires or is swept.
+  - Run live on 2026-12-07 against the dev org (local BFF, `localhost`, `WEBAUTHN_RP_ID` unset): the
+    new passkey was enrolled and activated and the old ones removed. Not yet run on the deployed
+    site, where the relying-party ID may differ.
 
 ### 7.3 Password recovery (3.6 to 3.10)
 
