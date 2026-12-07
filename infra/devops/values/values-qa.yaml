@@ -44,6 +44,12 @@ bffCustomer:
     OIDC_ISSUER: https://integrator-9693938.okta.com/oauth2/default
     OIDC_JWKS_URL: https://integrator-9693938.okta.com/oauth2/default/v1/keys
     OIDC_AUDIENCE: api://default
+    # Lost-passkey replacement (3.12): the API refuses to start without the Okta API service app, the same
+    # API Services app invitation-service uses (below). Its private key is OKTA_ADMIN_PRIVATE_KEY (Key Vault,
+    # below), never here. Its Okta admin role must be limited to the customer group (docs/okta-setup.md 7.2).
+    OKTA_ADMIN_ORG_URL: https://integrator-9693938.okta.com
+    OKTA_ADMIN_CLIENT_ID: 0oa1aoggfui0Vk3bl698
+    OKTA_ADMIN_KEY_ID: wtdu6HXPNmPzEMJeQL-LXIQThvyMousZHkZ4RcQ4rJM
     # Invite emails through QA's Azure Communication Services (Azure-managed domain, Terraform output).
     ACS_SENDER_ADDRESS: DoNotReply@44a9f698-a520-4663-9de4-20bb5f2e8584.azurecomm.net
     # Bounced invitation emails are recorded through user-service (X-Service-Token = qa-user-service-token).
@@ -85,6 +91,8 @@ keyVault:
     - { objectName: qa-session-refresh-token-keys, envName: SESSION_REFRESH_TOKEN_KEYS }
     - { objectName: qa-service-token-private-key-pem, envName: SERVICE_TOKEN_PRIVATE_KEY_PEM }
     - { objectName: qa-service-token-kid, envName: SERVICE_TOKEN_KID }
+    # The Okta API service app's private key (the same vault entry invitation-service reads) for the lost-passkey flow.
+    - { objectName: BFF-EXT-OKTA-PRIVATE-KEY, envName: OKTA_ADMIN_PRIVATE_KEY }
 
 # Internal-only backends (templates/internal-services.yaml). Each has its own workload identity
 # (infra/terraform envs/qa/workloads.tfvars; client IDs from the 30-cluster output workload_identity_client_ids).
