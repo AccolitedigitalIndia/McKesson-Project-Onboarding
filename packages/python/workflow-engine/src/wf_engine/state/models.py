@@ -32,20 +32,6 @@ class StepInstance:
 
 
 @dataclass(frozen=True)
-class TimerState:
-    """A saved timer. ``source`` says what it watches: ``step:S06:1:3`` (step, run, action position)
-    or ``clock:onboarding_time``. One row per source and kind; a repeating reminder keeps its row
-    and moves ``due_at``."""
-
-    source: str
-    kind: str  # reminder | expiry
-    due_at: datetime
-    fired: int = 0  # how many times it has fired
-    status: str = "pending"  # pending | done | cancelled
-    step_code: str | None = None
-
-
-@dataclass(frozen=True)
 class ClockState:
     """An SLA clock of the onboarding: running from ``started_at`` until ``stopped_at``."""
 
@@ -82,9 +68,7 @@ class OnboardingState:
     unverified_identifiers: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
     # The saved step instances by step code: what the controller has already started or finished.
     step_instances: Mapping[str, StepInstance] = field(default_factory=dict)
-    # The saved timers (every status, so a fired or cancelled one is not made again) and the SLA
-    # clocks by clock key.
-    timers: tuple[TimerState, ...] = ()
+    # The SLA clocks by clock key.
     clocks: Mapping[str, ClockState] = field(default_factory=dict)
 
     def identifier_for(self, account_key: str, id_type: str) -> tuple[str, str] | None:

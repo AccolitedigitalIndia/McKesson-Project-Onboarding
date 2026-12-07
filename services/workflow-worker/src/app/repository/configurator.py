@@ -19,6 +19,7 @@ from typing import Any
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app import sla_rules as slarules
 from app.repository.intake import SYSTEM
 
 # The author of every edit made through the screen (there is no sign-in on the worker yet).
@@ -111,15 +112,7 @@ SELECT jsonb_build_object(
           'position', a.position, 'fires_when', a.fires_when, 'action_type', a.action_type,
           'queue', q.queue_key, 'adapter_operation', ad.adapter_key || '.' || o.operation_key,
           'template', t.template_key, 'audience', au.audience_key, 'params', a.params,
-          'param_schema', o.param_schema,
-          'timers', (
-            SELECT coalesce(jsonb_agg(jsonb_build_object(
-              'kind', tm.kind, 'after', tm.after_interval::text, 'calendar', tc.calendar_key,
-              'repeat_gap', tm.repeat_gap::text, 'max_repeats', tm.max_repeats,
-              'effect', tm.effect, 'params', tm.params) ORDER BY tm.kind), '[]'::jsonb)
-            FROM config.action_timer tm
-            LEFT JOIN config.calendar tc ON tc.uid = tm.calendar_uid
-            WHERE tm.workflow_step_action_uid = a.uid)) ORDER BY a.position), '[]'::jsonb)
+          'param_schema', o.param_schema) ORDER BY a.position), '[]'::jsonb)
         FROM config.workflow_step_action a
         LEFT JOIN config.queue q ON q.uid = a.queue_uid
         LEFT JOIN config.adapter_operation o ON o.uid = a.adapter_operation_uid
@@ -427,18 +420,12 @@ class ConfiguratorRepository:
                 {"workflow_step_uid": new_step},
             ):
                 dep_map[old] = new
-            for old_action, new_action in await self._clone_many(
+            await self._clone_many(
                 "workflow_step_action",
                 "workflow_step_uid = :s",
                 {"s": old_step},
                 {"workflow_step_uid": new_step},
-            ):
-                await self._clone_many(
-                    "action_timer",
-                    "workflow_step_action_uid = :s",
-                    {"s": old_action},
-                    {"workflow_step_action_uid": new_action},
-                )
+            )
             await self._clone_many(
                 "change_response",
                 "workflow_step_uid = :s",
@@ -608,6 +595,156 @@ class ConfiguratorRepository:
                 "o": json.dumps(old, default=str),
                 "n": json.dumps(new, default=str),
             },
+        )
+
+    # ------------------------------------------------------------------ SLA rules
+    async def step_context(self, step_uid: uuid.UUID) -> tuple[str, str] | None:
+        """(the step's code, the status of its version), or None if there is no such step."""
+        row = (
+            await self.session.execute(
+                text(
+                    "SELECT s.code, v.status FROM config.workflow_step s "
+                    "JOIN config.workflow_version v ON v.uid = s.workflow_version_uid "
+                    "WHERE s.uid = :s"
+                ),
+                {"s": step_uid},
+            )
+        ).first()
+        return (str(row[0]), str(row[1])) if row else None
+
+    async def sla_rules(self, step_uid: uuid.UUID) -> dict[str, dict[str, Any]]:
+        """The SLA rules of a step by name, read back from the actions that carry ``rule``."""
+        rows = await self.session.execute(
+            text(
+                "SELECT a.params->>'rule', a.action_type, a.params, q.queue_key, "
+                "t.template_key, au.audience_key "
+                "FROM config.workflow_step_action a "
+                "LEFT JOIN config.queue q ON q.uid = a.queue_uid "
+                "LEFT JOIN config.notification_template t ON t.uid = a.notification_template_uid "
+                "LEFT JOIN config.notification_audience au "
+                "ON au.uid = a.notification_audience_uid "
+                "WHERE a.workflow_step_uid = :s AND a.params ? 'rule' ORDER BY a.position"
+            ),
+            {"s": step_uid},
+        )
+        grouped: dict[str, list[dict[str, Any]]] = {}
+        for name, kind, params, queue, template, audience in rows:
+            grouped.setdefault(name, []).append(
+                {
+                    "action_type": kind,
+                    "params": _loads(params),
+                    "queue": queue,
+                    "template": template,
+                    "audience": audience,
+                }
+            )
+        return {name: slarules.read_back(acts) for name, acts in grouped.items()}
+
+    async def sla_rule_problems(self, rule: slarules.SlaRule) -> list[str]:
+        """What the rule names that does not exist: a calendar, a queue, a template, an audience."""
+        wanted: list[tuple[str, str, str]] = []
+        for stage in (rule.reminder, rule.expiry):
+            if stage is None:
+                continue
+            if stage.calendar:
+                wanted.append(("config.calendar", "calendar_key", stage.calendar))
+            resp = stage.respond
+            if resp.queue:
+                wanted.append(("config.queue", "queue_key", resp.queue))
+            if resp.template:
+                wanted.append(("config.notification_template", "template_key", resp.template))
+            if resp.audience:
+                wanted.append(("config.notification_audience", "audience_key", resp.audience))
+        problems: list[str] = []
+        for table, column, key in sorted(set(wanted)):
+            found = (
+                await self.session.execute(
+                    text(f"SELECT 1 FROM {table} WHERE {column} = :k"), {"k": key}
+                )
+            ).first()
+            if found is None:
+                problems.append(f"no {column.removesuffix('_key').replace('_', ' ')} {key!r}")
+        return problems
+
+    async def put_sla_rule(
+        self, step_uid: uuid.UUID, step_code: str, name: str, rule: slarules.SlaRule
+    ) -> None:
+        """Save the rule: its old actions are removed and the new ones added after the step's
+        others, and the event types it needs are registered. The caller has checked the names
+        (``sla_rule_problems``) and that the version is a draft."""
+        before = (await self.sla_rules(step_uid)).get(name)
+        await self._remove_rule_actions(step_uid, name)
+        position = (
+            await self.session.execute(
+                text(
+                    "SELECT coalesce(max(position), 0) FROM config.workflow_step_action "
+                    "WHERE workflow_step_uid = :s"
+                ),
+                {"s": step_uid},
+            )
+        ).scalar_one()
+        for spec in slarules.expand(step_code, name, rule):
+            position += 1
+            await self.session.execute(
+                text(
+                    "INSERT INTO config.workflow_step_action (created_by, updated_by, "
+                    "workflow_step_uid, position, fires_when, action_type, queue_uid, "
+                    "notification_template_uid, notification_audience_uid, params) "
+                    "VALUES (:sys, :sys, :s, :p, :fw, :at, "
+                    "(SELECT uid FROM config.queue WHERE queue_key = :q), "
+                    "(SELECT uid FROM config.notification_template WHERE template_key = :t), "
+                    "(SELECT uid FROM config.notification_audience WHERE audience_key = :a), "
+                    "CAST(:params AS jsonb))"
+                ),
+                {
+                    "sys": AUTHOR,
+                    "s": step_uid,
+                    "p": position,
+                    "fw": spec["fires_when"],
+                    "at": spec["action_type"],
+                    "q": spec["queue"],
+                    "t": spec["template"],
+                    "a": spec["audience"],
+                    "params": json.dumps(spec["params"]),
+                },
+            )
+        for event_type, description in slarules.events(step_code, name, rule):
+            await self.session.execute(
+                text(
+                    "INSERT INTO config.event_definition (created_by, updated_by, event_type, "
+                    "source_system, topic, correlation_path, status_path, statuses, description) "
+                    "VALUES (:sys, :sys, :e, 'workflow', NULL, '$.onboarding_id', NULL, "
+                    "CAST(NULL AS text[]), :d) "
+                    "ON CONFLICT (event_type) DO UPDATE SET description = EXCLUDED.description, "
+                    "updated_by = EXCLUDED.updated_by"
+                ),
+                {"sys": AUTHOR, "e": event_type, "d": description},
+            )
+        await self._log(
+            "workflow_step_action",
+            step_uid,
+            "update" if before else "insert",
+            {name: before},
+            {name: rule.model_dump()},
+        )
+
+    async def delete_sla_rule(self, step_uid: uuid.UUID, name: str) -> bool:
+        """Remove the rule's actions. False if the step has no such rule. The event types stay
+        registered: an event may already be scheduled, and it is harmless."""
+        before = (await self.sla_rules(step_uid)).get(name)
+        if before is None:
+            return False
+        await self._remove_rule_actions(step_uid, name)
+        await self._log("workflow_step_action", step_uid, "delete", {name: before}, None)
+        return True
+
+    async def _remove_rule_actions(self, step_uid: uuid.UUID, name: str) -> None:
+        await self.session.execute(
+            text(
+                "DELETE FROM config.workflow_step_action "
+                "WHERE workflow_step_uid = :s AND params->>'rule' = :n"
+            ),
+            {"s": step_uid, "n": name},
         )
 
     # ------------------------------------------------------------------ approve, publish

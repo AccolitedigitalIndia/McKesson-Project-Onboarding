@@ -10,10 +10,9 @@ wrote is kept and the events are tried again.
 If it queued actions it signals the action executor (``notify_outbox``), the way the listener
 signals this consumer.
 
-The Decision also carries the timers to save, the SLA clock events and the next wake-up
-(``onboarding_case.next_wake_up``). Nothing polls it: a caller wakes the onboarding
-(``runtime/timers.py``) and the evaluation that follows is the one that fires the timer
-(``wf_engine/timers.py``).
+The Decision also carries the SLA clock events. Time is not a trigger: a ``schedule_event`` action
+becomes a ``runtime.scheduled_event`` (executor/senders/schedule_event.py), and when it is due it
+arrives as an ordinary event (``runtime/scheduled.py``).
 
 Not yet: the onboarding status, steps of the other scopes, a rule
 engine (``NoRules``: a step that depends on a rule stays waiting). Nothing here logs an event, a
@@ -65,8 +64,9 @@ async def evaluate_onboarding(
     if case is None:
         raise LookupError("the onboarding does not exist")
     if case.status != "active":
-        # held, postponed, cancelled or complete: the events are recorded, nothing starts, and no
-        # timer fires. They are looked at again at the first evaluation after it is active again.
+        # held, postponed, cancelled or complete: the events are recorded and nothing
+        # starts. They are looked at again at the first evaluation after it is active again.
+        # it is active again.
         await _mark_processed(session, events)
         log.info(
             "onboarding_evaluation_skipped",
@@ -84,7 +84,7 @@ async def evaluate_onboarding(
     saved = await DecisionWriter(session).save(
         case_uid,
         decision,
-        "event" if events else "timer",
+        "event",
         events[-1].inbox_uid if events else None,
         duration_ms,
     )

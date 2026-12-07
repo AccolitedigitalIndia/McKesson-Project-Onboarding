@@ -74,5 +74,6 @@ def test_the_default_factory_has_the_senders_that_are_written() -> None:
             ActionType.SEND_NOTICE,
             ActionType.CREATE_CREDIT_APPLICATION,
             ActionType.SEND_CREDIT_PACKAGE,
+            ActionType.SCHEDULE_EVENT,
         }
     )

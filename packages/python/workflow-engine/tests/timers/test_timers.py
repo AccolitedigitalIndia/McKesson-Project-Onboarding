@@ -1,4 +1,8 @@
-"""Timers and SLA clocks in evaluate: set, fire, repeat, cancel, and the next wake-up."""
+"""Time as an event: ``schedule_event`` actions and the events an SLA clock schedules.
+
+Nothing in the controller fires on a timer. A step asks for an event to arrive later; when it does
+it is an ordinary event, and the ``on_event`` actions that watch for it respond.
+"""
 
 from __future__ import annotations
 
@@ -6,45 +10,60 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+import pytest
+
 from tests.controller.test_evaluate import START, saved, task
 from tests.mini import mini
 from wf_engine.controller import evaluate
 from wf_engine.decision.models import Decision
 from wf_engine.rules import NoRules
 from wf_engine.snapshot.models import Snapshot
-from wf_engine.snapshot.parse import parse_snapshot
-from wf_engine.state.models import ClockState, OnboardingState, TimerState
+from wf_engine.snapshot.parse import SnapshotError, parse_snapshot
+from wf_engine.state.models import ClockState, OnboardingState
 
 T0 = datetime(2026, 12, 7, 9, 0, tzinfo=UTC)
-SOURCE = "step:S02:1:1"
+
+SENT = "e.invitation.sent"
+REMIND = "e.invitation.reminder_due"
+EXPIRE = "e.invitation.expiry_due"
 
 
-def reminder(**over: Any) -> dict[str, Any]:
-    base = {
-        "kind": "reminder",
-        "after": "14 days",
-        "repeat_gap": "7 days",
-        "max_repeats": 3,
-        "effect": "send_notice",
-        "params": {"template": "nudge", "audience": "customer"},
+def schedule(
+    position: int, event: str, after: str, when: dict[str, Any] | None = None, **over: Any
+) -> dict[str, Any]:
+    params: dict[str, Any] = {"event": event, "after": after, **over}
+    if when is not None:
+        params["when"] = when
+    return {
+        "position": position,
+        "fires_when": "on_event" if when is not None else "on_start",
+        "action_type": "schedule_event",
+        "queue": None,
+        "adapter_operation": None,
+        "template": None,
+        "audience": None,
+        "params": params,
+        "param_schema": None,
     }
-    return {**base, **over}
 
 
-def expiry(**over: Any) -> dict[str, Any]:
-    base = {"kind": "expiry", "after": "30 days", "effect": "escalate_task"}
-    return {**base, **over}
+def on_event(action: dict[str, Any], when: dict[str, Any]) -> dict[str, Any]:
+    return {
+        **action,
+        "fires_when": "on_event",
+        "params": {**action["params"], "when": when},
+    }
 
 
-def snap(timers: list[dict[str, Any]], clock: bool = False) -> Snapshot:
+def raw_snapshot(s02_actions: list[dict[str, Any]], clock: bool = False) -> dict[str, Any]:
     raw = mini()
     raw["data_fields"] += [{"field_key": "a", "data_type": "text", "writer_role": "customer"}]
     for step in raw["steps"]:
         step["actions"] = []
-    s02 = next(s for s in raw["steps"] if s["code"] == "S02")
-    s02["actions"] = [{**task(1, title="Upload"), "timers": timers}]
+    next(s for s in raw["steps"] if s["code"] == "S02")["actions"] = s02_actions
     if clock:
         s01 = next(s for s in raw["steps"] if s["code"] == "S01")
+        s02 = next(s for s in raw["steps"] if s["code"] == "S02")
         s01["clock_events"] = [
             {"fires_when": "on_done", "milestone": "m_start", "clock": "c1", "effect": "start"}
         ]
@@ -61,180 +80,158 @@ def snap(timers: list[dict[str, Any]], clock: bool = False) -> Snapshot:
                 "calendar": None,
             }
         ]
-    return parse_snapshot(raw)
+    return raw
+
+
+def invitation_snapshot() -> Snapshot:
+    """The invitation flow: a reminder task 48 hours after the invitation is sent, and an expiry
+    task 72 hours after that."""
+    return parse_snapshot(
+        raw_snapshot(
+            [
+                schedule(1, REMIND, "48 hours", {"event_seen": SENT}),
+                on_event(task(2, title="Remind"), {"event_seen": REMIND}),
+                schedule(3, EXPIRE, "72 hours", {"event_seen": REMIND}),
+                on_event(task(4, title="Expire"), {"event_seen": EXPIRE}),
+            ]
+        )
+    )
 
 
 def run(s: Snapshot, state: OnboardingState, now: datetime) -> Decision:
     return evaluate(s, state, now, NoRules())
 
 
-def write(decision: Decision, state: OnboardingState) -> OnboardingState:
-    """The state once the decision, its timers and its clocks have been saved."""
-    state = saved(decision, state)
-    rows = {(t.source, t.kind): t for t in state.timers}
-    for c in decision.timer_changes:
-        status = {"cancel": "cancelled", "done": "done"}.get(c.op, "pending")
-        rows[(c.source, c.kind)] = TimerState(
-            c.source, c.kind, c.due_at, c.fired, status, c.step_code
-        )
-    clocks = dict(state.clocks)
-    for cc in decision.clock_changes:
-        cur = clocks.get(cc.clock)
-        if cc.effect == "start":
-            clocks[cc.clock] = ClockState(cc.occurred_at, None, cc.step_code)
-        elif cc.effect == "stop" and cur:
-            clocks[cc.clock] = replace(cur, stopped_at=cc.occurred_at)
-    return replace(state, timers=tuple(rows.values()), clocks=clocks)
+def seen(state: OnboardingState, *events: str) -> OnboardingState:
+    return replace(state, events_seen=state.events_seen | frozenset(events))
 
 
-def timer_actions(d: Decision) -> list[Any]:
-    return [a for a in d.actions if a.fires_when == "on_timer"]
+def by_type(d: Decision, action_type: str) -> list[Any]:
+    return [a for a in d.actions if a.action_type == action_type]
 
 
-DONE = {"a": "1", "b": "2"}
+def test_a_step_that_is_waiting_for_its_event_schedules_nothing() -> None:
+    d = run(invitation_snapshot(), START, T0)
+    assert by_type(d, "schedule_event") == [] and by_type(d, "create_task") == []
 
 
-def test_timers_are_set_when_the_action_is_planned() -> None:
-    s = snap([reminder(), expiry()])
+def test_the_invitation_chain_is_driven_by_events_only() -> None:
+    s = invitation_snapshot()
+    state = saved(run(s, START, T0), START)
+
+    # the invitation is sent: the reminder event is scheduled 48 hours on, no task yet
+    state = seen(state, SENT)
+    d = run(s, state, T0)
+    (reminder,) = by_type(d, "schedule_event")
+    assert reminder.target == REMIND
+    assert reminder.payload["due_at"] == (T0 + timedelta(hours=48)).isoformat()
+    assert by_type(d, "create_task") == []
+
+    # a later evaluation plans it again with the same key (it is queued once)
+    again = by_type(run(s, state, T0 + timedelta(hours=5)), "schedule_event")
+    assert [a.idempotency_key for a in again] == [reminder.idempotency_key]
+
+    # the reminder event arrives: the reminder task is made and the expiry is scheduled 72 hours on
+    state = seen(state, REMIND)
+    t1 = T0 + timedelta(hours=48)
+    d = run(s, state, t1)
+    assert [a.payload["title"] for a in by_type(d, "create_task")] == ["Remind"]
+    expiry = [a for a in by_type(d, "schedule_event") if a.target == EXPIRE]
+    assert [a.payload["due_at"] for a in expiry] == [(t1 + timedelta(hours=72)).isoformat()]
+
+    # the expiry event arrives: the expiry task is made
+    state = seen(state, EXPIRE)
+    d = run(s, state, t1 + timedelta(hours=72))
+    assert sorted(a.payload["title"] for a in by_type(d, "create_task")) == ["Expire", "Remind"]
+
+
+def test_an_event_that_arrives_after_the_step_is_done_does_nothing() -> None:
+    s = invitation_snapshot()
+    state = saved(run(s, START, T0), START)
+    state = replace(state, values={**state.values, "a": "1", "b": "2"})
+    state = saved(run(s, state, T0), state)  # S02 is done now
+    d = run(s, seen(state, SENT, REMIND, EXPIRE), T0 + timedelta(days=9))
+    assert [a for a in d.actions if a.step_code == "S02"] == []
+
+
+def test_the_due_time_is_not_part_of_the_key() -> None:
+    s = invitation_snapshot()
+    state = seen(saved(run(s, START, T0), START), SENT)
+    k1 = by_type(run(s, state, T0), "schedule_event")[0].idempotency_key
+    k2 = by_type(run(s, state, T0 + timedelta(days=3)), "schedule_event")[0].idempotency_key
+    assert k1 == k2
+
+
+def test_a_schedule_event_can_start_with_the_step() -> None:
+    s = parse_snapshot(raw_snapshot([schedule(1, REMIND, "2 days")]))
     d = run(s, START, T0)
-    got = {(c.source, c.kind): c for c in d.timer_changes}
-    assert set(got) == {(SOURCE, "reminder"), (SOURCE, "expiry")}
-    assert all(c.op == "set" for c in got.values())
-    assert got[(SOURCE, "reminder")].due_at == T0 + timedelta(days=14)
-    assert d.next_wake_up == T0 + timedelta(days=14)
-    assert timer_actions(d) == []
-
-
-def test_a_step_without_timers_has_no_wake_up() -> None:
-    d = run(snap([]), START, T0)
-    assert d.timer_changes == () and d.next_wake_up is None
-
-
-def test_a_saved_timer_is_not_set_again() -> None:
-    s = snap([reminder()])
-    state = write(run(s, START, T0), START)
-    d = run(s, state, T0 + timedelta(days=1))
-    assert d.timer_changes == () and d.next_wake_up == T0 + timedelta(days=14)
-
-
-def test_the_reminder_fires_and_repeats() -> None:
-    s = snap([reminder()])
-    state = write(run(s, START, T0), START)
-    now = T0 + timedelta(days=14)
-    d = run(s, state, now)
-    (a,) = timer_actions(d)
-    assert a.idempotency_key == f"timer:{SOURCE}:reminder:1"
-    assert a.action_type == "send_notice" and a.target == "nudge"
-    (c,) = d.timer_changes
-    assert (c.op, c.fired, c.due_at) == ("move", 1, now + timedelta(days=7))
-    assert d.next_wake_up == now + timedelta(days=7)
-
-
-def test_a_second_wake_up_sends_nothing() -> None:
-    s = snap([reminder()])
-    state = write(run(s, START, T0), START)
-    now = T0 + timedelta(days=14)
-    state = write(run(s, state, now), state)
-    again = run(s, state, now)
-    assert timer_actions(again) == [] and again.timer_changes == ()
-
-
-def test_a_late_timer_fires_once() -> None:
-    s = snap([reminder()])
-    state = write(run(s, START, T0), START)
-    now = T0 + timedelta(days=100)  # many gaps missed
-    d = run(s, state, now)
-    assert len(timer_actions(d)) == 1
-    (c,) = d.timer_changes
-    assert c.due_at == now + timedelta(days=7)
-
-
-def test_the_last_repeat_ends_the_reminder() -> None:
-    s = snap([reminder(max_repeats=2)])
-    state = write(run(s, START, T0), START)
-    now = T0 + timedelta(days=14)
-    state = write(run(s, state, now), state)
-    now += timedelta(days=7)
-    d = run(s, state, now)
-    assert len(timer_actions(d)) == 1
-    (c,) = d.timer_changes
-    assert (c.op, c.fired) == ("done", 2)
-    assert d.next_wake_up is None
-
-
-def test_the_expiry_escalates_once() -> None:
-    s = snap([expiry()])
-    state = write(run(s, START, T0), START)
-    d = run(s, state, T0 + timedelta(days=30))
-    (a,) = timer_actions(d)
-    assert a.action_type == "escalate_task" and a.payload["step"] == "S02"
-    state = write(d, state)
-    assert timer_actions(run(s, state, T0 + timedelta(days=60))) == []
-
-
-def test_finishing_the_step_cancels_its_timers() -> None:
-    s = snap([reminder(), expiry()])
-    state = write(run(s, START, T0), START)
-    done = replace(state, values={**START.values, **DONE})
-    d = run(s, done, T0 + timedelta(days=1))
-    assert {c.op for c in d.timer_changes} == {"cancel"}
-    assert d.next_wake_up is None
-    assert timer_actions(run(s, write(d, done), T0 + timedelta(days=60))) == []
-
-
-def test_a_timer_that_comes_due_after_the_step_is_done_does_not_fire() -> None:
-    s = snap([reminder()])
-    state = write(run(s, START, T0), START)
-    done = replace(state, values={**START.values, **DONE})
-    assert timer_actions(run(s, done, T0 + timedelta(days=20))) == []
-
-
-def test_a_restarted_step_does_not_use_the_old_timer() -> None:
-    s = snap([reminder()])
-    state = write(run(s, START, T0), START)
-    inst = dict(state.step_instances)
-    inst["S02"] = replace(inst["S02"], status="waiting", run_no=2)  # run again, not started yet
-    d = run(s, replace(state, step_instances=inst), T0 + timedelta(days=15))
-    assert {(c.source, c.op) for c in d.timer_changes} >= {
-        (SOURCE, "cancel"),
-        ("step:S02:2:1", "set"),
+    (a,) = by_type(d, "schedule_event")
+    assert a.fires_when == "on_start"
+    assert a.payload == {
+        "event_type": REMIND,
+        "after": "2 days",
+        "calendar": None,
+        "due_at": (T0 + timedelta(days=2)).isoformat(),
+        "source_kind": "step_action",
+        "source_name": None,
     }
-    assert timer_actions(d) == []
 
 
-def test_the_clock_starts_and_sets_its_timers() -> None:
-    s = snap([], clock=True)
+def test_an_action_of_an_sla_rule_says_so() -> None:
+    action = schedule(1, REMIND, "2 days")
+    action["params"]["rule"] = "late"
+    s = parse_snapshot(raw_snapshot([action]))
+    (a,) = by_type(run(s, START, T0), "schedule_event")
+    assert (a.payload["source_kind"], a.payload["source_name"]) == ("sla_rule", "late")
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"after": "2 days"},
+        {"event": REMIND},
+        {"event": REMIND, "after": "soon"},
+        {"event": REMIND, "after": "2 months"},
+        {"event": REMIND, "after": "2 days", "unknown": 1},
+    ],
+)
+def test_a_schedule_event_with_a_wrong_shape_is_refused(bad: dict[str, Any]) -> None:
+    action = schedule(1, REMIND, "2 days")
+    action["params"] = bad
+    with pytest.raises(SnapshotError):
+        parse_snapshot(raw_snapshot([action]))
+
+
+# ---- SLA clocks ------------------------------------------------------------------------------
+
+
+def clock_actions(d: Decision) -> dict[str, Any]:
+    return {a.target: a for a in by_type(d, "schedule_event")}
+
+
+def test_a_clock_that_starts_schedules_its_warning_and_its_breach() -> None:
+    s = parse_snapshot(raw_snapshot([task(1, title="Upload")], clock=True))
     d = run(s, START, T0)
-    assert [(c.clock, c.effect, c.step_code) for c in d.clock_changes] == [("c1", "start", "S01")]
-    got = {c.kind: c.due_at for c in d.timer_changes if c.source == "clock:c1"}
-    assert got == {"reminder": T0 + timedelta(days=8), "expiry": T0 + timedelta(days=10)}
-    assert d.next_wake_up == T0 + timedelta(days=8)
+    assert [(c.clock, c.effect) for c in d.clock_changes] == [("c1", "start")]
+    got = clock_actions(d)
+    assert got["workflow.sla.c1.warning"].payload["due_at"] == (T0 + timedelta(days=8)).isoformat()
+    assert got["workflow.sla.c1.breach"].payload["due_at"] == (T0 + timedelta(days=10)).isoformat()
+    assert {(a.payload["source_kind"], a.payload["source_name"]) for a in got.values()} == {
+        ("sla_clock", "c1")
+    }
 
 
-def test_the_clock_warns_then_breaches() -> None:
-    s = snap([], clock=True)
-    state = write(run(s, START, T0), START)
-    warn = run(s, state, T0 + timedelta(days=8))
-    (a,) = timer_actions(warn)
-    assert (a.action_type, a.target) == ("raise_event", "sla_warning")
-    assert a.payload["source"] == "clock:c1"
-    state = write(warn, state)
-    breach = run(s, state, T0 + timedelta(days=10))
-    (b,) = timer_actions(breach)
-    assert b.target == "sla_breach"
+def test_a_running_clock_schedules_nothing_again() -> None:
+    s = parse_snapshot(raw_snapshot([task(1, title="Upload")], clock=True))
+    state = replace(saved(run(s, START, T0), START), clocks={"c1": ClockState(T0, None, "S01")})
+    later = run(s, state, T0 + timedelta(days=2))
+    assert later.clock_changes == () and by_type(later, "schedule_event") == []
 
 
-def test_stopping_the_clock_cancels_its_timers() -> None:
-    s = snap([], clock=True)
-    state = write(run(s, START, T0), START)
-    done = replace(state, values={**START.values, **DONE})
-    d = run(s, done, T0 + timedelta(days=2))
-    assert [c.effect for c in d.clock_changes] == ["stop"]
-    assert {c.op for c in d.timer_changes if c.source == "clock:c1"} == {"cancel"}
-    assert d.next_wake_up is None
-
-
-def test_a_clock_that_runs_is_not_started_twice() -> None:
-    s = snap([], clock=True)
-    state = write(run(s, START, T0), START)
-    assert run(s, state, T0 + timedelta(days=1)).clock_changes == ()
+def test_a_stopped_clock_schedules_nothing() -> None:
+    s = parse_snapshot(raw_snapshot([task(1, title="Upload")], clock=True))
+    state = replace(
+        saved(run(s, START, T0), START),
+        clocks={"c1": ClockState(T0, T0 + timedelta(days=1), "S01")},
+    )
+    assert by_type(run(s, state, T0 + timedelta(days=2)), "schedule_event") == []

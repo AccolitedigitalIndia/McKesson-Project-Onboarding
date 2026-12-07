@@ -2,8 +2,8 @@
 
 The HTTP side: the event listener (POST /events) and the health routes. With
 ``WORKER_CONSUMER_ENABLED=true`` the controller side runs in the same process: it listens for the
-signal the listener sends and scans the inbox table (``runtime/inbox.py``). The timer poller, the
-sweep and the executor will start from here too; they are not written yet.
+signal the listener sends and scans the inbox table (``runtime/inbox.py``). There is no timer
+poller: time arrives as events (``runtime/scheduled.py``). The sweep is not written yet.
 
 Run with ``uvicorn app.main:create_app --factory`` (it reads DATABASE_URL and
 WORKFLOW_WORKER_TOKEN from the environment).
@@ -31,7 +31,7 @@ from app.executor.factory import SenderFactory
 from app.executor.factory import default_factory as default_senders
 from app.executor.outbox import run_executor
 from app.executor.services import ExecutorServices
-from app.routes import configurator, documents, events, health, outbox, tasks, wake
+from app.routes import configurator, documents, events, health, outbox, tasks
 from app.rules import default_rules
 from app.runtime.actions import ActionFactory, default_factory
 from app.runtime.evaluation import evaluate_onboarding
@@ -148,14 +148,12 @@ def create_app(
     app.state.max_payload_bytes = resolved.max_payload_bytes
     app.state.action_factory = action_factory or default_factory()
     app.state.rules = rules
-    app.state.handler = handler
     app.add_middleware(CorrelationMiddleware)
     init_telemetry(app)  # no-op export unless OTEL_EXPORTER_OTLP_ENDPOINT is set
     register_error_handlers(app)
     app.include_router(events.router, dependencies=[Depends(require_service_token)])
     app.include_router(tasks.router, dependencies=[Depends(require_service_token)])
     app.include_router(outbox.router, dependencies=[Depends(require_service_token)])
-    app.include_router(wake.router, dependencies=[Depends(require_service_token)])
     app.include_router(documents.router, dependencies=[Depends(require_service_token)])
     app.include_router(configurator.router, dependencies=[Depends(require_service_token)])
     app.include_router(health.router)

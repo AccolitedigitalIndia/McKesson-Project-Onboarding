@@ -194,7 +194,7 @@ async def test_the_inbox_shows_the_events_of_one_onboarding_or_all(
 
 async def test_the_event_types_list_the_actions_each_one_runs(screen: httpx.AsyncClient) -> None:
     types = {t["event_type"]: t for t in (await screen.get("/test-ui/api/event-types")).json()}
-    assert len(types) == 44
+    assert len(types) == 50
     assert types[CONTACT_DECIDED]["statuses"] == ["approved", "rejected"]
     assert types[CONTACT_DECIDED]["actions"] == ["record_decision"]
     assert types["salesforce.opportunity.secure_voc"]["actions"][:2] == [

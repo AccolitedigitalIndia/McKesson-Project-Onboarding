@@ -10,8 +10,8 @@ The library holds the decisions; this service holds everything around them:
 |---|---|
 | `runtime/inbox.py` | takes an inbox row (`FOR UPDATE SKIP LOCKED`) and locks the onboarding |
 | `runtime/evaluation.py` | one evaluation: load the snapshot and the state, call `evaluate`, write the `Decision` in one transaction |
-| `runtime/claim.py` | also the poller: an onboarding whose `next_wake_up` is due is claimed like one with a new event |
-| `runtime/sweep.py` | `repair_wake_ups`, run at start: gives back a wake-up that went missing (the daily sweep and stuck detection are not built) |
+| `runtime/scheduled.py` | `deliver_due`: raise the scheduled events that are due through the event door (`accept_event`). **There is no poller**: whatever carries the event at its due time calls it |
+| `runtime/sweep.py` | the daily sweep and stuck detection (not built) |
 | `executor/outbox.py` | takes due outbox rows, claims each, sends it, marks it done or failed |
 | `executor/dispatch.py` | by action type: `create_task`, `call_adapter`, `send_notice`, `flag_change` |
 | `repository/` | reads and writes the `config` and `runtime` tables, and converts rows to and from `wf_engine` models |
@@ -327,20 +327,41 @@ finish before it could have started), and left alone once done. A step whose act
 is not `active` records its events and starts nothing. The evaluation never sends an action: it signals the
 executor, which sends them (see "The action executor").
 
-**Timers** (design: `designdocs/wf/SLA_Timers_Proposal.html`). The decision carries the timers to save, the SLA clock
-events and the next wake-up. A timer is a reminder or an expiry on an action of a started step
-(`config.action_timer`, saved per onboarding in `runtime.action_timer`), or the warning and the target of an SLA
-clock that a step started (`runtime.sla_clock_event`). They are saved with the decision and `onboarding_case.next_wake_up`
-is the earliest pending one. When it is due the onboarding is claimed, the controller fires the timer once (a late timer
-fires once, a repeating reminder is next due after the gap, counted from now) and cancels the timers of a step that is
-done. What fires is an ordinary action with the key `timer:<source>:<kind>:<n>`: a notice, a review task, an
-escalation (`escalate_task`) or an event (`raise_event`). The last two have **no sender yet**: their outbox rows stay
-`pending`. Seeded (draft values): a reminder and an expiry on the two customer signing tasks, and the two SLA clocks.
-The Workflow Runner shows the timers and can move time forward.
+**Time as an event** (design: `designdocs/wf/SLA_Timers_Proposal.html`). Nothing in the engine fires on a timer, and
+nothing wakes an onboarding by itself. A step asks for an event to arrive later with a **`schedule_event`** action
+(`params`: `event`, `after`, optional `calendar`, `when`, `only_if`). The executor's `ScheduleEventSender` saves it as a row
+of `runtime.scheduled_event` (type, due time, a dedupe key, and who asked for it: the step instance, `source_kind` `sla_rule`, `sla_clock` or `step_action`, and `source_name`, the rule or the clock). When it is due, `runtime/scheduled.py` (`deliver_due`)
+raises it through the event door (`accept_event`, the same path as an event from outside), and the controller responds to
+it like to any event, through the `on_event` actions that watch for it. An event that arrives after what it was about has
+ended finds no action to run, so nothing has to be cancelled. A repeat is harmless: the row's key is the event's dedupe key.
+Example, seeded on S05 (draft durations): the invitation is sent (`okta.invitation.sent`) -> `schedule_event`
+`workflow.invitation.reminder_due` after 48 hours -> that event arrives -> a reminder task, and `schedule_event`
+`workflow.invitation.expiry_due` after 72 hours -> that event arrives -> an expiry task. The 72 hours count from the reminder
+event arriving (the moment the reminder task is made). An SLA clock that a step starts schedules its own two events,
+`workflow.sla.<clock>.warning` and `.breach` (a step can watch for them; none does yet). Event types are registered in
+`config.event_definition` like any other.
+
+**SLA rules (reminder and expiry on any step, no code change).** An author does not write the actions by hand: the
+Configurator takes one rule (`app/sla_rules.py`) and expands it into the `schedule_event` and response actions of the
+step, and registers the event types (`workflow.timer.<step>_<name>.reminder_due` and `.expiry_due`).
+`PUT /configurator/steps/{id}/sla-rules/{name}` makes or replaces a rule on a step of a draft, `GET .../sla-rules` reads
+the rules back, `DELETE` removes one; publish makes it live. A rule says where it starts counting (the step starting, or
+an event arriving: the completion event of a task or action is how a rule hangs on one action), a **reminder** (after,
+calendar, and what responds: a task for a queue or a notice) and an **expiry** (the same, counted from the start or from
+the reminder event arriving). Names that do not exist (queue, template, audience, calendar) are refused (422); a
+published version is refused (409). The engine knows nothing of rules: the actions carry `rule` and `part` in their
+params, which the controller ignores. S05's invitation flow is such a rule (seed `069_scheduled_events.sql`; a test reads
+it back). Not built: a repeating reminder (a count and a gap), a start on "this action was sent" (the executor does not
+signal the controller when it sends, so a rule starts on an event instead), and a screen for the rules.
+
+**The carrier of a scheduled event is not built.** There is no poller. Locally the Workflow Runner delivers what is due
+on request (`+ days` buttons on the Scheduled events card: they pull the due times closer and call `deliver_due`). In Azure the
+plan is Service Bus scheduled messages: `ScheduleEventSender` publishes one for the due time (`TODO(azure-service-bus)`) and
+its consumer posts the event to `/events` with the same dedupe key.
 
 **Not yet:** the onboarding status, steps of the account, document, value and form scopes,
 the rule engine (`NoRules`: a step that depends on a rule stays waiting), the adapter and notice senders, the
-signature expiry of S13, timers on the internal queues, and a pause of an SLA clock.
+signature expiry of S13, reminders on the internal queues (a queue has no target time), a step that responds to the SLA events, and a pause of an SLA clock.
 
 ## The action executor
 

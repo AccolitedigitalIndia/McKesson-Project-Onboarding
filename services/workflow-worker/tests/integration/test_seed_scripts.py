@@ -637,7 +637,7 @@ async def test_every_action_has_the_target_its_type_needs_and_a_valid_condition(
         "LEFT JOIN config.notification_audience au ON au.uid = a.notification_audience_uid "
         "ORDER BY s.code, a.position",
     )
-    assert len(found) == 48
+    assert len(found) == 52
     errors: list[str] = []
     for code, position, _, kind, queue, operation, template, audience, params in found:
         where = f"{code}#{position}"
@@ -648,6 +648,7 @@ async def test_every_action_has_the_target_its_type_needs_and_a_valid_condition(
             "invite_user": "the primary contact",  # it names nobody: the sender finds them
             "create_credit_application": "salesforce",  # mock senders: no target of their own
             "send_credit_package": "the credit team",
+            "schedule_event": parsed(params).get("event"),  # the event it asks for
         }[kind]
         if not target:
             errors.append(f"{where}: a {kind} without its target")
@@ -659,7 +660,7 @@ async def test_every_action_has_the_target_its_type_needs_and_a_valid_condition(
                 errors += problems(condition, f"{where}.{key}")
                 errors += [f"{where}: {f}" for f in sorted(named(condition)["facts"] - facts)]
     assert errors == []
-    assert {c for c, *_ in found} == set(STEP_CODES) - {"S05", "S14"}
+    assert {c for c, *_ in found} == set(STEP_CODES) - {"S14"}
 
 
 async def test_s11_sends_the_approval_to_the_customer_and_the_denial_to_sales(
@@ -722,7 +723,7 @@ async def test_a_step_part_edited_by_hand_is_restored_by_running_again(
         "(SELECT count(*) FROM config.workflow_step_action), "
         "(SELECT count(*) FROM config.change_response), (SELECT count(*) FROM config.expiry_rule)",
     )
-    assert counts == [(42, 66, 70, 88, 24, 2)], "twice: the child copies the parent, minus S01's 8"
+    assert counts == [(42, 66, 70, 96, 24, 2)], "twice: the child copies the parent, minus S01's 8"
 
 
 # ------------------------------------------------------- events, calendar, parameters, reasons
@@ -740,13 +741,13 @@ def _event_keys(expression: Any) -> set[str]:
     return found
 
 
-async def test_there_are_44_events_and_the_ones_facts_name_exist(seeded: AsyncEngine) -> None:
+async def test_there_are_50_events_and_the_ones_facts_name_exist(seeded: AsyncEngine) -> None:
     found = await rows(
         seeded,
         "SELECT event_type, source_system, correlation_path, status_path, statuses "
         "FROM config.event_definition",
     )
-    assert len(found) == 44
+    assert len(found) == 50
     types = {r[0] for r in found}
     named_by_facts = {e for _, _, expr, _, _ in await _facts(seeded) for e in _event_keys(expr)}
     assert named_by_facts == {
@@ -766,7 +767,7 @@ async def test_there_are_44_events_and_the_ones_facts_name_exist(seeded: AsyncEn
         "onboard.workflow.started",
     }
     assert named_by_facts <= types
-    assert all(re.fullmatch(r"[a-z_]+(\.[a-z_]+){1,2}", t) for t in types)
+    assert all(re.fullmatch(r"[a-z0-9_]+(\.[a-z0-9_]+){1,3}", t) for t in types)
     assert all(r[2].startswith("$.") for r in found), "a correlation path is a JSON path"
     for _, _, _, status_path, statuses in found:
         assert (status_path is None) == (statuses is None)
@@ -1037,21 +1038,18 @@ async def test_publishing_builds_the_snapshot_and_makes_the_version_current(
     ]
     assert len(s13["actions"]) == 5 and s13["change_response"]["freezes_inputs"] is True
     assert snap["parameters"]["reminder_first_gap"] == {"value": "14", "unit": "days"}
-    # the two customer signing tasks carry a reminder and an expiry; no other action has a timer
-    timed = {
-        (st["code"], act["position"]): {t["kind"]: t for t in act["timers"]}
-        for st in snap["steps"]
-        for act in st["actions"]
-        if act["timers"]
-    }
-    assert sorted(timed) == [("S06", 2), ("S13", 4)]
-    reminder = timed[("S13", 4)]["reminder"]
-    assert (reminder["after"], reminder["repeat_gap"], reminder["max_repeats"]) == (
-        "14 days",
-        "7 days",
-        2,
-    )
-    assert timed[("S13", 4)]["expiry"]["effect"] == "create_review_task"
+    # the invitation flow of S05: a reminder and an expiry are events the step asks for, and tasks
+    # that respond to them; no action of the snapshot has a timer of its own
+    s05 = next(s for s in snap["steps"] if s["code"] == "S05")
+    assert [(a["position"], a["action_type"]) for a in s05["actions"]] == [
+        (1, "schedule_event"),
+        (2, "create_task"),
+        (3, "schedule_event"),
+        (4, "create_task"),
+    ]
+    assert all("timers" not in a for st in snap["steps"] for a in st["actions"])
+    assert s05["actions"][0]["params"]["after"] == "48 hours"
+    assert s05["actions"][2]["params"]["after"] == "72 hours"
     assert snap["calendars"][0]["calendar"] == "mckesson_business"
     # the snapshot is self-contained: every fact a step names is in it
     fact_keys = {f["fact_key"] for f in snap["facts"]}

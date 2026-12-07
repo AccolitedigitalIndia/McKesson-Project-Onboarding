@@ -9,6 +9,9 @@ draft can be edited; the database refuses anything else and this API says so (40
 ``GET    /configurator/versions/{id}``                one version, with all its content
 ``POST   /configurator/workflows/{key}/draft``        the open draft, or a new copy
 ``PATCH  /configurator/steps/{id}`` ``/dependencies/{id}`` ``/actions/{id}`` ``/facts/{id}``
+``GET    /configurator/steps/{id}/sla-rules``         the SLA rules of a step (reminder, expiry)
+``PUT    /configurator/steps/{id}/sla-rules/{name}``  make or replace a rule (it becomes actions)
+``DELETE /configurator/steps/{id}/sla-rules/{name}``  remove a rule
 ``POST   /configurator/versions/{id}/validate``       the draft as the controller will read it
 ``POST   /configurator/versions/{id}/approve``        draft -> approved (a second person)
 ``POST   /configurator/versions/{id}/publish``        approved -> published, current
@@ -23,7 +26,7 @@ from __future__ import annotations
 import uuid
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Path
 from onboard_logging import get_logger
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.exc import IntegrityError
@@ -31,6 +34,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from wf_engine.snapshot import SnapshotError, parse_snapshot
 from wf_engine.snapshot.conditions import shape_problems
 
+from app import sla_rules
 from app.db import get_session
 from app.errors import ApiError
 from app.repository.configurator import EDITABLE, ConfiguratorRepository
@@ -186,6 +190,58 @@ async def patch_action(action_id: uuid.UUID, body: ActionPatch, session: Session
 @router.patch("/facts/{fact_id}", response_model=Changed)
 async def patch_fact(fact_id: uuid.UUID, body: FactPatch, session: Session) -> Changed:
     return await _edit(session, "fact_definition", fact_id, body)
+
+
+# ------------------------------------------------------------------ SLA rules
+async def _draft_step(repo: ConfiguratorRepository, step_id: uuid.UUID) -> str:
+    """The code of the step, which must be in a draft version."""
+    found = await repo.step_context(step_id)
+    if found is None:
+        raise ApiError(404, "step_not_found", "No such step")
+    if found[1] != "draft":
+        raise ApiError(409, "version_not_editable", "Only a draft version can be changed")
+    return found[0]
+
+
+@router.get("/steps/{step_id}/sla-rules")
+async def get_sla_rules(step_id: uuid.UUID, session: Session) -> dict[str, dict[str, Any]]:
+    repo = ConfiguratorRepository(session)
+    if await repo.step_context(step_id) is None:
+        raise ApiError(404, "step_not_found", "No such step")
+    return await repo.sla_rules(step_id)
+
+
+@router.put("/steps/{step_id}/sla-rules/{name}", response_model=Changed)
+async def put_sla_rule(
+    step_id: uuid.UUID,
+    name: Annotated[str, Path(pattern=sla_rules.NAME)],
+    body: sla_rules.SlaRule,
+    session: Session,
+) -> Changed:
+    """Make or replace the rule. It becomes actions of the step (and the event types it needs are
+    registered), so the controller needs no change; publish makes it live."""
+    repo = ConfiguratorRepository(session)
+    code = await _draft_step(repo, step_id)
+    problems = await repo.sla_rule_problems(body)
+    if problems:
+        raise ApiError(422, "sla_rule_not_valid", problems[0])
+    await repo.put_sla_rule(step_id, code, name, body)
+    await session.commit()
+    log.info("configurator_sla_rule_saved", step_uid=str(step_id), rule=name)
+    return Changed(id=step_id, changed=[name])
+
+
+@router.delete("/steps/{step_id}/sla-rules/{name}", response_model=Changed)
+async def delete_sla_rule(
+    step_id: uuid.UUID, name: Annotated[str, Path(pattern=sla_rules.NAME)], session: Session
+) -> Changed:
+    repo = ConfiguratorRepository(session)
+    await _draft_step(repo, step_id)
+    if not await repo.delete_sla_rule(step_id, name):
+        raise ApiError(404, "sla_rule_not_found", "The step has no such SLA rule")
+    await session.commit()
+    log.info("configurator_sla_rule_deleted", step_uid=str(step_id), rule=name)
+    return Changed(id=step_id, changed=[name])
 
 
 # ------------------------------------------------------------------ validate, approve, publish

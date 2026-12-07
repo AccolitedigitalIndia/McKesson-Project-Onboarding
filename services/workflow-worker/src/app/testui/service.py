@@ -12,8 +12,6 @@ from wf_engine import documents as wf_documents
 from wf_engine.expectations import Need
 from wf_engine.rules import NoRules, RuleEvaluator
 from wf_engine.snapshot import SnapshotError, parse_snapshot
-from wf_engine.snapshot.models import Snapshot
-from wf_engine.state.models import TimerState
 from wf_engine.steps import StepState, derive_steps
 
 from app.errors import ApiError
@@ -35,10 +33,10 @@ from app.testui.schemas import (
     OutboxItem,
     RequiredDocumentOut,
     SalesforceIdCheck,
+    ScheduledEventOut,
     StartOptions,
     StepInstanceOut,
     StepOut,
-    TimerOut,
     UnservableNeed,
     ValueOut,
     WorkflowDetail,
@@ -93,8 +91,6 @@ async def salesforce_id_check(repo: ViewRepository, sf_id: str) -> SalesforceIdC
 def progress_of(o: OutboxRow) -> str:
     """What has happened to an action, in words. The delivery status alone says little: it is
     ``done`` as soon as the action is handed over, while the task it created may still be open."""
-    if o.status == "pending" and o.action_type in ("escalate_task", "raise_event"):
-        return "no sender yet (not built)"
     if o.status == "pending":
         return "waiting to be sent"
     if o.status == "processing":
@@ -272,8 +268,7 @@ async def workflow_detail(
         snapshot_ok=pinned[1],
         step_instances=instances,
         actions_queued=queued,
-        timers=_timers(loaded.state.timers, snapshot),
-        next_wake_up=await repo.next_wake_up(case_uid),
+        scheduled_events=await _scheduled(repo.session, case_uid),
         identifiers=[
             IdentifierOut(
                 id_type=i.id_type,
@@ -407,48 +402,58 @@ _ONBOARD_SENTENCES = {
 }
 
 
-def _timers(saved: tuple[TimerState, ...], snapshot: Snapshot) -> list[TimerOut]:
-    """The saved timers, each with what it watches in words, soonest first."""
-    names = {s.code: s.name for s in snapshot.steps}
-    out: list[TimerOut] = []
-    for t in saved:
-        parts = t.source.split(":")
-        if parts[0] == "step" and len(parts) == 4:
-            what = f"{parts[1]} {names.get(parts[1], '')}: action {parts[3]}"
-        else:
-            clock = t.source.split(":", 1)[-1].replace("_", " ")
-            what = f"SLA clock {clock}"
-            kind = "warning" if t.kind == "reminder" else "target"
-            what += f" ({kind})"
-        out.append(
-            TimerOut(what=what, kind=t.kind, due_at=t.due_at, fire_count=t.fired, status=t.status)
+async def _scheduled(session: AsyncSession, case_uid: uuid.UUID) -> list[ScheduledEventOut]:
+    """The events scheduled for later: the ones still to come first, soonest first."""
+    rows = await session.execute(
+        text(
+            "SELECT e.event_type, e.due_at, e.status, e.delivered_at, st.code, st.name, "
+            "e.source_kind, e.source_name "
+            "FROM runtime.scheduled_event e "
+            "LEFT JOIN runtime.workflow_step_instance i ON i.uid = e.workflow_step_instance_uid "
+            "LEFT JOIN config.workflow_step st ON st.uid = i.workflow_step_uid "
+            "WHERE e.onboarding_case_uid = :c "
+            "ORDER BY (e.status = 'delivered'), e.due_at, e.event_type"
+        ),
+        {"c": case_uid},
+    )
+    return [
+        ScheduledEventOut(
+            event_type=r[0],
+            due_at=r[1],
+            status=r[2],
+            delivered_at=r[3],
+            scheduled_by=_scheduled_by(r[4], r[5], r[6], r[7]),
         )
-    return sorted(out, key=lambda o: (o.status != "pending", o.due_at))
+        for r in rows
+    ]
+
+
+def _scheduled_by(code: str | None, name: str | None, kind: str, source: str | None) -> str:
+    """Who asked for the event, from what is stamped on the row: "S01 Onboarding started: started
+    the SLA clock onboarding_time", "S05 Customer access: SLA rule invitation"."""
+    step = f"{code} {name}" if code else "no step"
+    if kind == "sla_clock":
+        return f"{step}: started the SLA clock {source}"
+    if kind == "sla_rule":
+        return f"{step}: SLA rule {source}"
+    return f"{step}: a schedule_event action"
 
 
 async def move_time(session: AsyncSession, case_uid: uuid.UUID, days: int) -> int:
-    """Dev only: as if ``days`` days had passed for this onboarding's timers. Every pending due time
-    (and the wake-up) is pulled back. The caller then wakes the onboarding (``wake_onboarding``),
-    and the controller fires what is due the way it would have. Nothing is faked in the controller:
-    it is only given a later time. Returns how many timers moved."""
+    """Dev only: as if ``days`` days had passed for this onboarding's scheduled events. Every event
+    still to come is pulled ``days`` closer. The caller then delivers what is due
+    (``runtime.scheduled.deliver_due``): the events arrive through the event door and the controller
+    responds to them. Nothing is faked in the controller. Returns how many events moved."""
     moved = (
         await session.execute(
             text(
-                "UPDATE runtime.action_timer SET due_at = due_at - make_interval(days => :d), "
-                "updated_by = :sys WHERE onboarding_case_uid = :c AND status = 'pending' "
+                "UPDATE runtime.scheduled_event SET due_at = due_at - make_interval(days => :d), "
+                "updated_by = :sys WHERE onboarding_case_uid = :c AND status = 'scheduled' "
                 "RETURNING uid"
             ),
             {"d": days, "c": case_uid, "sys": SYSTEM},
         )
     ).all()
-    await session.execute(
-        text(
-            "UPDATE runtime.onboarding_case SET "
-            "next_wake_up = next_wake_up - make_interval(days => :d), updated_by = :sys "
-            "WHERE uid = :c AND next_wake_up IS NOT NULL"
-        ),
-        {"d": days, "c": case_uid, "sys": SYSTEM},
-    )
     await session.commit()
     return len(moved)
 
@@ -471,10 +476,8 @@ def describe_action(action_type: str, what: str | None, goes_to: str | None) -> 
         return "Create the credit application in Salesforce"
     if action_type == "send_credit_package":
         return "Build the credit package and send it to the credit team"
-    if action_type == "escalate_task":
-        return f"Raise the escalation level of the open task of step {what}"
-    if action_type == "raise_event":
-        return f"Record the event {what} for this onboarding"
+    if action_type == "schedule_event":
+        return f"Ask for the event {what} to arrive later"
     return f"{action_type}: {what}" if what else action_type
 
 

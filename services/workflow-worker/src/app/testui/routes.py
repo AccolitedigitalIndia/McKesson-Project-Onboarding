@@ -19,7 +19,7 @@ from app.adapters.simulated import has_a_hin
 from app.db import get_session
 from app.errors import ApiError
 from app.repository.view import ViewRepository
-from app.runtime.timers import wake_onboarding
+from app.runtime.scheduled import deliver_due
 from app.tenant_code import tenant_code_for
 from app.testui import service
 from app.testui.schemas import (
@@ -71,15 +71,16 @@ async def workflow(onboarding_id: uuid.UUID, session: Session, request: Request)
 async def move_time(
     onboarding_id: uuid.UUID, body: MoveTime, session: Session, request: Request
 ) -> dict[str, int]:
-    """Dev only: pull this onboarding's timers ``days`` days closer, so a reminder or an expiry can
-    be seen without waiting, then wake the onboarding: the controller fires what is due."""
+    """Dev only: pull this onboarding's scheduled events ``days`` days closer, then deliver the ones
+    that are due, so a reminder or an expiry can be seen without waiting. They arrive through the
+    event door like any other event, and the controller responds."""
     if await ViewRepository(session).workflow(onboarding_id) is None:
         raise ApiError(404, "onboarding_not_found", "No such onboarding")
-    moved = await service.move_time(session, onboarding_id, body.days)
-    await wake_onboarding(
-        request.app.state.session_factory, request.app.state.handler, onboarding_id
+    moved = await service.move_time(session, onboarding_id, body.days)  # commits
+    delivered = await deliver_due(
+        request.app.state.session_factory, request.app.state.action_factory, case_uid=onboarding_id
     )
-    return {"timers_moved": moved}
+    return {"events_moved": moved, "events_delivered": delivered}
 
 
 @api.get("/event-types", response_model=list[EventType])

@@ -34,20 +34,6 @@ class Dependency(_Model):
     expiry: Expiry | None = None
 
 
-class Timer(_Model):
-    """A reminder or an expiry on an action, set when it starts (see ``wf_engine.timers``)."""
-
-    kind: Literal["reminder", "expiry"]
-    after: str  # an interval, from when the action starts
-    calendar: str | None = None  # None: wall-clock time
-    repeat_gap: str | None = None  # a reminder only: how long between repeats
-    max_repeats: int | None = None  # a reminder only: how many times at most (the first counts)
-    effect: Literal[
-        "send_notice", "notify_assignee", "escalate_task", "create_review_task", "raise_event"
-    ]
-    params: dict[str, Any] = Field(default_factory=dict)
-
-
 class Action(_Model):
     position: int
     fires_when: str
@@ -59,8 +45,6 @@ class Action(_Model):
     params: dict[str, Any]
     # The JSON schema of the adapter operation (call_adapter only): inputs are checked against it.
     param_schema: dict[str, Any] | None = None
-    # The reminders and expiries of this action. No timer: no SLA on the action.
-    timers: list[Timer] = Field(default_factory=list)
 
 
 class ChangeResponse(_Model):

@@ -37,7 +37,7 @@ MODULES = [
     "app.runtime.actions.records",
     "app.runtime.inbox",
     "app.runtime.evaluation",
-    "app.runtime.timers",
+    "app.runtime.scheduled",
     "app.runtime.sweep",
     "app.executor",
     "app.executor.outbox",

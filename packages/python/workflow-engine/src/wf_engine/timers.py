@@ -1,26 +1,17 @@
-"""Timers: reminders and expiries, and the SLA clocks that use the same machinery.
+"""SLA clocks: when one starts or stops, and the two events it schedules.
 
 Design: ``designdocs/wf/SLA_Timers_Proposal.html``. Pure: ``now`` is passed in, nothing is saved.
-``plan`` returns what the worker saves in the same transaction as the rest of the decision.
 
-**Where a timer comes from**
+Time enters the engine only as an event. A running clock does not wait and nothing fires when it
+runs out: when a clock starts, the engine plans two ``schedule_event`` actions (see actions.py), one
+for the warning at ``warn_after`` and one for the breach at the target, both counted on the
+target's calendar from the moment the clock started. When a scheduled event arrives it is an
+ordinary event, and the controller responds to it the way it responds to any other: through the
+``on_event`` actions of the steps that watch for it. An event for a clock that has stopped finds
+nothing to do.
 
-* an action of an open step that has ``timers`` (a reminder, an expiry): set once, the first
-  time the action is planned while its step is open. Source ``step:<code>:<run>:<position>``;
-* an SLA clock that runs: a reminder at ``warn_after`` and an expiry at the target, both counted
-  on the target's calendar from the moment the clock started. Source ``clock:<clock key>``.
-
-There is one saved row per source and kind, in every status, so a timer that has fired or been
-cancelled is not made again.
-
-**When it ends**: a timer is cancelled when what it watches is no longer open: the step is done
-or has run again, the clock has stopped. It is checked when the timer comes due and at every
-evaluation, so a step that finishes cancels its timers at once.
-
-**Firing**: a due timer plans one ordinary action (a notice, a task, an escalation, an event)
-with the key ``timer:<source>:<kind>:<n>``, so a retry or a second wake-up queues it once. A late
-timer fires once, not once for each missed gap: a repeating reminder is next due ``repeat_gap``
-after ``now``.
+The same applies to the reminders and expiries of a step (an invitation reminder after 48 hours, an
+expiry 72 hours after that): they are ``schedule_event`` actions of the step, in the configuration.
 
 An SLA clock is started or stopped by the step events in the snapshot (``clock_events``). A
 ``pause`` is recorded as an event but does not stop the clock yet: when it should pause is an open
@@ -33,31 +24,26 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 
-from wf_engine.actions import PlannedAction, _fill
-from wf_engine.clock import due_at
-from wf_engine.condition_eval import EvalContext
-from wf_engine.decision.models import ClockChange, StepChange, StepResult, TimerChange
-from wf_engine.snapshot.models import Calendar, Snapshot, Step, Timer
-from wf_engine.state.models import ClockState, OnboardingState, TimerState
+from wf_engine.actions import PlannedAction
+from wf_engine.clock import due_at, find_calendar
+from wf_engine.decision.models import ClockChange, StepChange
+from wf_engine.snapshot.models import Snapshot
+from wf_engine.state.models import ClockState, OnboardingState
 
 OPEN = ("started", "needs_attention")
 
 
+def sla_event(clock: str, kind: str) -> str:
+    """The type of the event an SLA clock schedules (``kind``: warning or breach). One type per
+    clock, so a step can watch for the clock it cares about; each is registered in
+    config.event_definition."""
+    return f"workflow.sla.{clock}.{kind}"
+
+
 @dataclass(frozen=True)
-class TimerPlan:
-    timer_changes: tuple[TimerChange, ...]
+class ClockPlan:
     clock_changes: tuple[ClockChange, ...]
     actions: tuple[PlannedAction, ...]
-    next_wake_up: datetime | None
-
-
-def _calendar(snapshot: Snapshot, name: str | None) -> Calendar | None:
-    if name is None:
-        return None
-    for cal in snapshot.calendars:
-        if cal.calendar == name:
-            return cal
-    raise KeyError(f"calendar {name!r} is not in the snapshot")
 
 
 def _clock_changes(
@@ -97,195 +83,45 @@ def _apply_clocks(
     return counted
 
 
-def _step_timers(step: Step, position: int, kind: str) -> Timer | None:
-    for action in step.actions:
-        if action.position == position:
-            for t in action.timers:
-                if t.kind == kind:
-                    return t
-    return None
-
-
-def _source_parts(source: str) -> tuple[str, int, int] | None:
-    """``step:S06:1:3`` -> (S06, 1, 3); None for a clock source."""
-    parts = source.split(":")
-    if parts[0] != "step" or len(parts) != 4:
-        return None
-    return parts[1], int(parts[2]), int(parts[3])
-
-
-def _effect_action(
-    timer: Timer,
-    source: str,
-    fired: int,
-    step_code: str,
-    position: int,
-    ctx: EvalContext,
+def _schedule(
+    clock: str, started: datetime, kind: str, event: str, due: datetime, step_code: str
 ) -> PlannedAction:
-    key = f"timer:{source}:{timer.kind}:{fired}"
-    params = timer.params
-    effect = timer.effect
-    if effect in ("send_notice", "notify_assignee"):
-        filled, missing = _fill(params.get("variables", {}), ctx)
-        audience = "assignee" if effect == "notify_assignee" else params.get("audience")
-        payload = {"template": params.get("template"), "audience": audience, "variables": filled}
-        return PlannedAction(
-            step_code, position, "on_timer", "send_notice",
-            str(params.get("template")), payload, missing, key,
-        )  # fmt: skip
-    if effect == "create_review_task":
-        filled, missing = _fill(params.get("context", {}), ctx)
-        queue = str(params.get("queue"))
-        payload = {
-            "queue": queue,
-            "title": params.get("title") or "Review an overdue item",
-            "context": filled,
-            "step": step_code,
-        }
-        return PlannedAction(
-            step_code, position, "on_timer", "create_task", queue, payload, missing, key
-        )
-    if effect == "escalate_task":
-        payload = {"step": step_code, "position": position, "raise_level_by": 1}
-        return PlannedAction(
-            step_code, position, "on_timer", "escalate_task", step_code, payload, (), key
-        )
-    payload = {"event": params.get("event"), "source": source}
-    return PlannedAction(
-        step_code, position, "on_timer", "raise_event", str(params.get("event")), payload, (), key
-    )
-
-
-def _clock_timer(kind: str, clock: str) -> Timer:
-    event = "sla_warning" if kind == "reminder" else "sla_breach"
-    return Timer(
-        kind="reminder" if kind == "reminder" else "expiry",
-        after="0 seconds",
-        effect="raise_event",
-        params={"event": event, "clock": clock},
-    )
+    # The key holds the moment the clock started, so a clock that runs again is scheduled again.
+    key = f"clock:{clock}:{started.isoformat()}:{kind}"
+    payload = {
+        "event_type": event,
+        "after": None,
+        "calendar": None,
+        "due_at": due.isoformat(),
+        "source_kind": "sla_clock",
+        "source_name": clock,
+    }
+    return PlannedAction(step_code, 0, "on_clock", "schedule_event", event, payload, (), key)
 
 
 def plan(
-    snapshot: Snapshot,
-    state: OnboardingState,
-    now: datetime,
-    ctx: EvalContext,
-    results: Sequence[StepResult],
-    changes: Sequence[StepChange],
-    planned: Sequence[PlannedAction],
-) -> TimerPlan:
-    """Clock events, timers to set, move, finish or cancel, the actions that fall due, and the next
-    wake-up. ``planned`` is what the controller plans now (inputs present), ``results`` where each
-    step stands after this evaluation."""
-    open_runs: dict[str, int] = {}
-    for r in results:
-        if r.saved_status in OPEN:
-            saved = state.step_instances.get(r.code)
-            open_runs[r.code] = saved.run_no if saved else 1
-
-    # ---- clocks
+    snapshot: Snapshot, state: OnboardingState, now: datetime, changes: Sequence[StepChange]
+) -> ClockPlan:
+    """The clock events this evaluation writes and, for every clock that starts now, the two events
+    it schedules. They are planned once, at the start: they are saved in the same transaction as the
+    clock event, so there is nothing to look for later."""
     clocks = dict(state.clocks)
     clock_changes = _apply_clocks(clocks, _clock_changes(snapshot, changes, now))
-
-    # ---- the timers, as a working copy by (source, kind)
-    rows: dict[tuple[str, str], TimerState] = {(t.source, t.kind): t for t in state.timers}
-    out: dict[tuple[str, str], TimerChange] = {}
-
-    def put(op: str, row: TimerState, due: datetime | None, fired: int) -> None:
-        out[(row.source, row.kind)] = TimerChange(
-            op,  # type: ignore[arg-type]
-            row.source, row.kind, due or row.due_at, fired, row.step_code,
-        )  # fmt: skip
-        if op == "cancel":
-            rows[(row.source, row.kind)] = TimerState(
-                row.source, row.kind, row.due_at, row.fired, "cancelled", row.step_code
-            )
-        elif op == "done":
-            rows[(row.source, row.kind)] = TimerState(
-                row.source, row.kind, row.due_at, fired, "done", row.step_code
-            )
-        else:
-            assert due is not None
-            rows[(row.source, row.kind)] = TimerState(
-                row.source, row.kind, due, fired, "pending", row.step_code
-            )
-
-    def new(source: str, kind: str, due: datetime, step_code: str | None) -> None:
-        if (source, kind) not in rows:
-            put("set", TimerState(source, kind, due, 0, "pending", step_code), due, 0)
-
-    # timers of SLA clocks
-    for clock, cs in clocks.items():
-        target = next((t for t in snapshot.sla_targets if t.clock == clock), None)
+    actions: list[PlannedAction] = []
+    for cc in clock_changes:
+        if cc.effect != "start":
+            continue
+        target = next((t for t in snapshot.sla_targets if t.clock == cc.clock), None)
         if target is None:
             continue
-        cal = _calendar(snapshot, target.calendar if target.business_hours else None)
-        if cs.stopped_at is None:
-            if target.warn_after:
-                new(
-                    f"clock:{clock}",
-                    "reminder",
-                    due_at(cs.started_at, target.warn_after, cal),
-                    cs.step_code,
-                )
-            new(f"clock:{clock}", "expiry", due_at(cs.started_at, target.target, cal), cs.step_code)
-
-    # timers of actions of open steps
-    steps = {s.code: s for s in snapshot.steps}
-    for p in planned:
-        if p.missing or p.step_code not in open_runs or p.fires_when == "on_done":
-            continue
-        step = steps[p.step_code]
-        action = next((a for a in step.actions if a.position == p.position), None)
-        if action is None:
-            continue
-        for t in action.timers:
-            source = f"step:{p.step_code}:{open_runs[p.step_code]}:{p.position}"
-            new(source, t.kind, due_at(now, t.after, _calendar(snapshot, t.calendar)), p.step_code)
-
-    # cancel what no longer has anything to watch
-    for row in list(rows.values()):
-        if row.status != "pending":
-            continue
-        parts = _source_parts(row.source)
-        if parts is not None:
-            alive = open_runs.get(parts[0]) == parts[1]
-        else:
-            watched = clocks.get(row.source.split(":", 1)[1])
-            alive = watched is not None and watched.stopped_at is None
-        if not alive:
-            put("cancel", row, None, row.fired)
-
-    # fire what is due
-    actions: list[PlannedAction] = []
-    for row in sorted(rows.values(), key=lambda r: (r.due_at, r.source, r.kind)):
-        if row.status != "pending" or row.due_at > now:
-            continue
-        fired = row.fired + 1
-        parts = _source_parts(row.source)
-        if parts is not None:
-            code, _run, position = parts
-            timer = _step_timers(steps[code], position, row.kind)
-            if timer is None:
-                put("cancel", row, None, row.fired)
-                continue
-            actions.append(_effect_action(timer, row.source, fired, code, position, ctx))
-            gap = timer.repeat_gap if row.kind == "reminder" else None
-            more = gap is not None and (timer.max_repeats is None or fired < timer.max_repeats)
-            if more:
-                assert gap is not None
-                put("move", row, due_at(now, gap, _calendar(snapshot, timer.calendar)), fired)
-            else:
-                put("done", row, None, fired)
-        else:
-            clock = row.source.split(":", 1)[1]
-            cs = clocks[clock]
-            timer = _clock_timer(row.kind, clock)
-            actions.append(_effect_action(timer, row.source, fired, cs.step_code or "", 0, ctx))
-            put("done", row, None, fired)
-
-    pending = [r.due_at for r in rows.values() if r.status == "pending"]
-    return TimerPlan(
-        tuple(out.values()), tuple(clock_changes), tuple(actions), min(pending) if pending else None
-    )
+        cal = find_calendar(snapshot.calendars, target.calendar if target.business_hours else None)
+        if target.warn_after:
+            due = due_at(cc.occurred_at, target.warn_after, cal)
+            warning = sla_event(cc.clock, "warning")
+            actions.append(
+                _schedule(cc.clock, cc.occurred_at, "warning", warning, due, cc.step_code)
+            )
+        due = due_at(cc.occurred_at, target.target, cal)
+        breach = sla_event(cc.clock, "breach")
+        actions.append(_schedule(cc.clock, cc.occurred_at, "breach", breach, due, cc.step_code))
+    return ClockPlan(tuple(clock_changes), tuple(actions))

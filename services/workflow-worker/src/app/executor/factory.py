@@ -64,6 +64,7 @@ def default_factory() -> SenderFactory:
     from app.executor.senders.credit_package import SendCreditPackageSender
     from app.executor.senders.invite import InviteUserSender
     from app.executor.senders.notice import SendNoticeSender
+    from app.executor.senders.schedule_event import ScheduleEventSender
     from app.executor.senders.task import CreateTaskSender
 
     return SenderFactory(
@@ -74,5 +75,6 @@ def default_factory() -> SenderFactory:
             SendNoticeSender,
             CreateCreditApplicationSender,
             SendCreditPackageSender,
+            ScheduleEventSender,
         ]
     )

@@ -17,7 +17,6 @@ from __future__ import annotations
 import json
 import uuid
 from dataclasses import dataclass
-from datetime import datetime
 from typing import Any
 
 from sqlalchemy import text
@@ -86,8 +85,6 @@ class DecisionWriter:
             if await self._queue(case_uid, tenant_uid, instances.get(planned.step_code), planned):
                 queued.add(planned.idempotency_key)
         await self._write_clock_events(case_uid, tenant_uid, instances, decision)
-        await self._write_timers(case_uid, tenant_uid, decision)
-        await self.set_next_wake_up(case_uid, decision.next_wake_up)
         await self._log(
             case_uid,
             tenant_uid,
@@ -129,45 +126,6 @@ class DecisionWriter:
                     "m": cc.milestone,
                 },
             )
-
-    async def _write_timers(
-        self, case_uid: uuid.UUID, tenant_uid: uuid.UUID, decision: Decision
-    ) -> None:
-        """Each change is the whole row: a timer is made, moved (a reminder that repeats), done or
-        cancelled. A done or cancelled row stays, so the timer is not made again."""
-        status = {"set": "pending", "move": "pending", "done": "done", "cancel": "cancelled"}
-        for tc in decision.timer_changes:
-            await self.session.execute(
-                text(
-                    "INSERT INTO runtime.action_timer (created_by, updated_by, tenant_uid, "
-                    "onboarding_case_uid, source, kind, due_at, fire_count, status) "
-                    "VALUES (:sys, :sys, :t, :c, :source, :kind, :due, :n, :status) "
-                    "ON CONFLICT (onboarding_case_uid, source, kind) DO UPDATE SET "
-                    "due_at = EXCLUDED.due_at, fire_count = EXCLUDED.fire_count, "
-                    "status = EXCLUDED.status, updated_by = EXCLUDED.updated_by"
-                ),
-                {
-                    "sys": SYSTEM,
-                    "t": tenant_uid,
-                    "c": case_uid,
-                    "source": tc.source,
-                    "kind": tc.kind,
-                    "due": tc.due_at,
-                    "n": tc.fired,
-                    "status": status[tc.op],
-                },
-            )
-
-    async def set_next_wake_up(self, case_uid: uuid.UUID, wake_up: datetime | None) -> None:
-        """The earliest pending timer, or none. Also what stops a due wake-up from being claimed
-        again once the evaluation has dealt with it."""
-        await self.session.execute(
-            text(
-                "UPDATE runtime.onboarding_case SET next_wake_up = :w, updated_by = :sys "
-                "WHERE uid = :c AND next_wake_up IS DISTINCT FROM :w"
-            ),
-            {"w": wake_up, "sys": SYSTEM, "c": case_uid},
-        )
 
     async def _account_of_the_run(
         self, case_uid: uuid.UUID, tenant_uid: uuid.UUID, step_uid: uuid.UUID

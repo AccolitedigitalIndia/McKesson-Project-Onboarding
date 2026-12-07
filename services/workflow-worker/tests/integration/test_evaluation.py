@@ -203,6 +203,9 @@ async def test_the_first_evaluation_saves_the_steps_and_queues_their_actions(
         ("S01", "call_adapter", "onboard.create_user", "pending"),
         ("S01", "call_adapter", "onboard.record_start_identifiers", "pending"),
         ("S01", "call_adapter", "onboard.record_start_values", "pending"),
+        # S01 done starts the onboarding clock, which asks for its warning and breach events
+        ("S01", "schedule_event", None, "pending"),
+        ("S01", "schedule_event", None, "pending"),
         ("S02", "call_adapter", "hibcc.lookup", "pending"),
         ("S02", "call_adapter", "lexisnexis.lookup", "pending"),
         ("S02", "call_adapter", "npi.lookup", "pending"),
@@ -261,7 +264,7 @@ async def test_a_second_evaluation_of_the_same_state_writes_no_step_and_queues_n
         f"WHERE onboarding_case_uid = '{case}'",
     )
     # (the two rows share a transaction, hence a timestamp: compare without relying on order)
-    assert sorted(logs, key=lambda r: r[1]) == [("event", 0), ("event", 8)], (
+    assert sorted(logs, key=lambda r: r[1]) == [("event", 0), ("event", 10)], (
         "one log per evaluation"
     )
 
@@ -338,7 +341,7 @@ async def test_the_contact_approval_starts_the_invitation_and_s21_finishes_when_
     assert status["S21"] == "started", "approved, but S21 waits for the invitation to be sent"
     assert "S05" not in status, "customer access also needs the launch"
     queued = await outbox(db, case)
-    assert len(queued) == 9, "S01's four, S02's three, and S21's task and invitation"
+    assert len(queued) == 11, "S01's four and its two clock events, S02's three, S21's two"
     assert ("S21", "invite_user", None, "pending") in queued
     sent = event("okta.invitation.sent", {"onboarding_id": case})
     assert (await post(client, sent)).status_code == 202
@@ -400,7 +403,7 @@ async def test_two_onboardings_with_the_same_inputs_each_get_their_own_actions(
     first, second = await begin(client, "006-ctl-8"), await begin(client, "006-ctl-9")
     await evaluate(db, first)
     await evaluate(db, second)
-    assert len(await outbox(db, first)) == 8 and len(await outbox(db, second)) == 8
+    assert len(await outbox(db, first)) == 10 and len(await outbox(db, second)) == 10
 
 
 async def test_the_launch_starts_s04_an_account_scope_step_and_queues_its_actions(

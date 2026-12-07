@@ -175,8 +175,8 @@
         <ul>
           <li>The upload, the virus scan and the document check are <b>simulated</b>, and which documents a step needs is a <b>mock</b> of <code>required_documents</code>. The Workflows tab says so where it shows them.</li>
           <li>Some adapter operations, such as the lookups, are simulated.</li>
-          <li><b>Timers</b> work for the two customer signing tasks (a reminder and an expiry) and the two SLA clocks (a warning and a breach). The Timers card shows them; its <i>+ days</i> buttons move time forward. The notices and tasks they make are queued, but the escalation and the SLA event have no sender yet. The no-activity reminder, the recheck, the signature expiry and the daily sweep are not built, so they cannot be tried here.</li>
-          <li>Apart from <i>Fire</i>, <i>Start</i> and the <i>+ days</i> buttons of the Timers card, this screen only reads. The <i>+ days</i> buttons pull the timers of one onboarding closer (dev only): the controller is given a later time, nothing else is faked.</li>
+          <li><b>Time</b> arrives as events. A step can ask for an event to come later (<code>schedule_event</code>): after the invitation is sent, a reminder event 48 hours on, and when that arrives an expiry event 72 hours after it. An SLA clock asks for a warning and a breach event the same way. The Scheduled events card lists them; its <i>+ days</i> buttons move time forward and deliver what is due, through the event door. The controller then responds with its ordinary actions. Nothing polls for due events: the carrier is not built (Azure Service Bus is the plan), so here the buttons deliver them. The SLA events have no step that responds yet; the signature expiry and the daily sweep are not built.</li>
+          <li>Apart from <i>Fire</i>, <i>Start</i> and the <i>+ days</i> buttons of the Scheduled events card, this screen only reads. The <i>+ days</i> buttons pull the scheduled events of one onboarding closer (dev only) and deliver what is due; nothing else is faked.</li>
         </ul>
       </div>
 
@@ -367,18 +367,17 @@ function stepsCard(d) {
   return card;
 }
 function timersCard(d) {
-  const card = el("div", { class: "card" }, el("h2", {}, "Timers"));
-  if (!d.timers.length) {
-    card.append(el("div", { class: "mute" }, "No timer yet. A timer is set when an action that has a reminder or an expiry starts, or when an SLA clock starts."));
+  const card = el("div", { class: "card" }, el("h2", {}, "Scheduled events"));
+  if (!d.scheduled_events.length) {
+    card.append(el("div", { class: "mute" }, "No event is scheduled. A step schedules one when it asks for a reminder or an expiry, and an SLA clock schedules a warning and a breach when it starts."));
     return card;
   }
-  card.append(el("div", { class: "mute" }, "Next wake-up: ", d.next_wake_up ? when(d.next_wake_up) : "none",
-    ". The controller is woken then and fires the timers that are due."));
-  card.append(table(["Watches", "Kind", "Due", "Fired", "Status"],
-    d.timers.map((t) => [t.what, t.kind, when(t.due_at), t.fire_count, t.status])));
+  card.append(el("div", { class: "mute" }, "Time is not a trigger. These events arrive at their due time through the same door as every other event, and the controller responds to them."));
+  card.append(table(["Event", "Scheduled by", "Due", "Status"],
+    d.scheduled_events.map((t) => [t.event_type, t.scheduled_by || "", when(t.due_at), t.status === "delivered" ? "arrived " + when(t.delivered_at) : "waiting"])));
   const row = el("div", { class: "row", style: "margin-top:8px" }, el("span", { class: "mute" }, "Dev only: as if time had passed"));
-  for (const days of [1, 8, 15, 30]) {
-    row.append(el("button", { class: "plain", title: "Pulls every pending timer of this onboarding " + days + " day(s) closer and wakes the controller",
+  for (const days of [1, 2, 3, 8, 15, 30]) {
+    row.append(el("button", { class: "plain", title: "Pulls every waiting event of this onboarding " + days + " day(s) closer and delivers the ones that are due",
       on: { click: async () => {
         try {
           await call("/test-ui/api/workflows/" + d.onboarding_id + "/move-time", { method: "POST", body: JSON.stringify({ days }) });

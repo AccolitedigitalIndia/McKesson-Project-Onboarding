@@ -24,7 +24,21 @@ action type               params                                       payload
 ``invite_user``           (none)                                       ``what``, ``goes_to``
 ``create_credit_application``  (none)                                  ``what``, ``goes_to``
 ``send_credit_package``   (none)                                       ``what``, ``goes_to``
+``schedule_event``        ``event`` (an event type), ``after`` (an     ``event_type``, ``after``,
+                          interval), optional ``calendar``, ``data``   ``calendar``, ``due_at``,
+                                                                       ``data``
 ========================  ===========================================  ==========================
+
+``schedule_event`` is how time enters the engine (designdocs/wf/SLA_Timers_Proposal.html): it does
+not wait or fire anything. It asks for an event of type ``event`` to arrive ``after`` the moment the
+action is planned, counted on the ``calendar`` (working time) or on the wall clock. When the event
+arrives it is an ordinary event: the controller reads it and responds through the ``on_event``
+actions that watch for it. ``due_at`` is in the payload but not in the key, so the action is queued
+once, with the due time of the first evaluation that planned it.
+
+Any of ``create_task``, ``send_notice`` and ``schedule_event`` may carry ``rule`` and ``part``
+(text): they say the action belongs to an SLA rule of the configurator (``app/sla_rules.py``) and
+which part of it. The controller ignores them.
 
 An ``on_event`` action fires once its ``when`` condition (the format of a dependency) is true while
 its step runs; no other action takes ``when``.
@@ -44,25 +58,27 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
 
+from wf_engine.clock import IntervalError, due_at, find_calendar, parse_interval
 from wf_engine.condition_eval import EvalContext
 from wf_engine.snapshot.conditions import shape_problems
-from wf_engine.snapshot.models import Action, Step
+from wf_engine.snapshot.models import Action, Calendar, Step
 
 CASE_ATTRIBUTES = ("onboarding_id", "opportunity_id", "tenant_name", "customer_type")
 _MAPPING_KEY = {"call_adapter": "inputs", "create_task": "context", "send_notice": "variables"}
 _ALLOWED = {
     "call_adapter": {"inputs", "only_if", "when", "fields"},
-    "create_task": {"title", "context", "on_complete", "only_if", "when"},
-    "send_notice": {"variables", "only_if", "when"},
+    "create_task": {"title", "context", "on_complete", "only_if", "when", "rule", "part"},
+    "send_notice": {"variables", "only_if", "when", "rule", "part"},
     "invite_user": {"only_if", "when"},
     "create_credit_application": {"only_if", "when"},
     "send_credit_package": {"only_if", "when"},
+    "schedule_event": {"event", "after", "calendar", "data", "only_if", "when", "rule", "part"},
 }
 
 
@@ -79,6 +95,27 @@ def _source_problems(src: Any, field_keys: set[str]) -> list[str]:
     if kind == "value":
         return []
     return [f"unknown source {kind!r}"]
+
+
+def _schedule_problems(params: Mapping[str, Any]) -> list[str]:
+    problems: list[str] = []
+    event = params.get("event")
+    if not isinstance(event, str) or not event:
+        problems.append("schedule_event needs 'event', the type of the event to arrive")
+    after = params.get("after")
+    if not isinstance(after, str):
+        problems.append("schedule_event needs 'after', an interval such as '48 hours'")
+    else:
+        try:
+            parse_interval(after)
+        except IntervalError as e:
+            problems.append(f"after: {e}")
+    calendar = params.get("calendar")
+    if calendar is not None and not isinstance(calendar, str):
+        problems.append("calendar is the name of a calendar")
+    if not isinstance(params.get("data", {}), dict):
+        problems.append("data must be an object")
+    return problems
 
 
 def params_problems(action: Action, field_keys: set[str]) -> list[str]:
@@ -111,6 +148,11 @@ def params_problems(action: Action, field_keys: set[str]) -> list[str]:
             'on_complete is {"event": an event type, optional "status": text, "data": object}, '
             "for a task"
         )
+    for marker in ("rule", "part"):
+        if marker in action.params and not isinstance(action.params[marker], str):
+            problems.append(f"{marker} must be text")
+    if action.action_type == "schedule_event":
+        problems += _schedule_problems(action.params)
     fields = action.params.get("fields")
     if fields is not None:
         listed = isinstance(fields, list) and fields and all(isinstance(f, str) for f in fields)
@@ -191,14 +233,25 @@ def _fill(mapping: Mapping[str, Any], ctx: EvalContext) -> tuple[dict[str, Any],
 
 
 def _key(step: Step, action: Action, run_no: int, payload: dict[str, Any]) -> str:
+    # ``due_at`` is when the event is due, worked out from ``now``: it is not part of what the
+    # action is, so it stays out of the key
+    hashed = {k: v for k, v in payload.items() if k != "due_at"}
     digest = hashlib.sha256(
-        json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
+        json.dumps(hashed, sort_keys=True, separators=(",", ":")).encode()
     ).hexdigest()[:16]
     return f"{step.code}:{run_no}:{action.fires_when}:{action.position}:{digest}"
 
 
-def plan_actions(step: Step, ctx: EvalContext, run_no: int, fires_when: str) -> list[PlannedAction]:
-    """The actions of the step that fire now, with their payloads."""
+def plan_actions(
+    step: Step,
+    ctx: EvalContext,
+    run_no: int,
+    fires_when: str,
+    now: datetime | None = None,
+    calendars: Sequence[Calendar] = (),
+) -> list[PlannedAction]:
+    """The actions of the step that fire now, with their payloads. ``now`` and ``calendars`` are
+    needed only by a ``schedule_event`` action, to work out when its event is due."""
     planned: list[PlannedAction] = []
     for action in step.actions:
         if action.fires_when != fires_when:
@@ -240,6 +293,26 @@ def plan_actions(step: Step, ctx: EvalContext, run_no: int, fires_when: str) -> 
             # payload names the action only
             target = "salesforce"
             payload = {"what": "Create the credit application", "goes_to": "Salesforce"}
+        elif action.action_type == "schedule_event":
+            if now is None:
+                raise ValueError("planning a schedule_event action needs now")
+            event_type = str(action.params["event"])
+            calendar = action.params.get("calendar")
+            target = event_type
+            payload = {
+                "event_type": event_type,
+                "after": action.params["after"],
+                "calendar": calendar,
+                "due_at": due_at(
+                    now, action.params["after"], find_calendar(calendars, calendar)
+                ).isoformat(),
+            }
+            if action.params.get("data"):
+                payload["data"] = action.params["data"]
+            # who asked: an SLA rule of the Configurator, or a schedule_event written by hand
+            rule = action.params.get("rule")
+            payload["source_kind"] = "sla_rule" if rule else "step_action"
+            payload["source_name"] = rule
         elif action.action_type == "send_credit_package":
             target = "credit_team"
             payload = {"what": "Build and send the credit package", "goes_to": "credit team"}

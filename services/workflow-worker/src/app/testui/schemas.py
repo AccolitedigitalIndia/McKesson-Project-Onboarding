@@ -183,18 +183,18 @@ class WorkflowDetail(BaseModel):
     expected_events: list[ExpectedEvent]
     unservable: list[UnservableNeed]
     required_documents: list[RequiredDocumentOut] = Field(default_factory=list)
-    timers: list[TimerOut] = Field(default_factory=list)
-    next_wake_up: datetime | None = None
+    scheduled_events: list[ScheduledEventOut] = Field(default_factory=list)
 
 
-class TimerOut(BaseModel):
-    """A saved timer: a reminder or an expiry, on an action of a step or on an SLA clock."""
+class ScheduledEventOut(BaseModel):
+    """An event that is to arrive later (a reminder, an expiry, an SLA warning), and if it has."""
 
-    what: str  # what it watches, in words
-    kind: str  # reminder | expiry
+    event_type: str
     due_at: datetime
-    fire_count: int
-    status: str  # pending | done | cancelled
+    status: str  # scheduled | delivered
+    delivered_at: datetime | None = None
+    # the step whose action asked for it, and why: an SLA clock it started or an SLA rule
+    scheduled_by: str | None = None
 
 
 class MoveTime(BaseModel):

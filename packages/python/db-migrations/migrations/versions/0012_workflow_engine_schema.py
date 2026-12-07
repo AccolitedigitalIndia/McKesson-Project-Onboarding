@@ -5,7 +5,7 @@ The workflow-engine schema: the ``config`` schema (what authors configure) and t
 schema (what happens to each onboarding).
 
 Designed on the Schema design tab of designdocs/wf/Event_Driven_Workflow_Model.html and checked
-with the review in WF_Schema_Review.docx. 39 tables in ``config``, 18 in ``runtime``, and the guard
+with the review in WF_Schema_Review.docx. 38 tables in ``config``, 18 in ``runtime``, and the guard
 triggers.
 
 Conventions, as in ``onboard``: every table has uid, created_at, updated_at, created_by, updated_by
@@ -779,8 +779,8 @@ CREATE TABLE config.workflow_step_action (
   CONSTRAINT workflow_step_action_notification_template_uid_fk FOREIGN KEY (notification_template_uid) REFERENCES config.notification_template (uid),
   CONSTRAINT workflow_step_action_notification_audience_uid_fk FOREIGN KEY (notification_audience_uid) REFERENCES config.notification_audience (uid),
   CONSTRAINT workflow_step_action_fires_when_ck CHECK (fires_when IN ('on_start', 'on_done', 'on_event')),
-  CONSTRAINT workflow_step_action_action_type_ck CHECK (action_type IN ('create_task', 'call_adapter', 'send_notice', 'invite_user', 'create_credit_application', 'send_credit_package', 'flag_change', 'escalate_task', 'raise_event')),
-  CONSTRAINT workflow_step_action_action_type_ck2 CHECK (action_type NOT IN ('flag_change', 'escalate_task', 'raise_event')),
+  CONSTRAINT workflow_step_action_action_type_ck CHECK (action_type IN ('create_task', 'call_adapter', 'send_notice', 'invite_user', 'create_credit_application', 'send_credit_package', 'flag_change', 'schedule_event')),
+  CONSTRAINT workflow_step_action_action_type_ck2 CHECK (action_type <> 'flag_change'),
   CONSTRAINT workflow_step_action_action_type_ck3 CHECK (action_type <> 'create_task' OR queue_uid IS NOT NULL),
   CONSTRAINT workflow_step_action_action_type_ck4 CHECK (action_type <> 'call_adapter' OR adapter_operation_uid IS NOT NULL),
   CONSTRAINT workflow_step_action_action_type_ck5 CHECK (action_type <> 'send_notice' OR notification_template_uid IS NOT NULL),
@@ -879,39 +879,6 @@ CREATE TABLE config.workflow_step_clock_event (
   CONSTRAINT workflow_step_clock_event_effect_ck CHECK (effect IN ('start', 'pause', 'stop')),
   CONSTRAINT workflow_step_clock_event_step_when_milestone_uk UNIQUE (workflow_step_uid, fires_when, sla_milestone_uid),
   CONSTRAINT workflow_step_clock_event_retention_days_ck CHECK (retention_days IS NULL OR retention_days > 0)
-)
-""",
-    r"""
--- a reminder or an expiry on an action (designdocs/wf/SLA_Timers_Proposal.html). An action with no row has no SLA.
-CREATE TABLE config.action_timer (
-  uid                            uuid NOT NULL DEFAULT gen_random_uuid(),
-  created_at                     timestamptz NOT NULL DEFAULT now(),
-  updated_at                     timestamptz NOT NULL DEFAULT now(),
-  created_by                     uuid NOT NULL,
-  updated_by                     uuid NOT NULL,
-  retention_days                 integer,
-  workflow_step_action_uid       uuid NOT NULL,
-  kind                           text NOT NULL,
-  after_interval                 interval NOT NULL,
-  calendar_uid                   uuid,
-  repeat_gap                     interval,
-  max_repeats                    integer,
-  effect                         text NOT NULL,
-  params                         jsonb NOT NULL DEFAULT '{}',
-  CONSTRAINT action_timer_pk PRIMARY KEY (uid),
-  CONSTRAINT action_timer_created_by_fk FOREIGN KEY (created_by) REFERENCES onboard."user" (uid),
-  CONSTRAINT action_timer_updated_by_fk FOREIGN KEY (updated_by) REFERENCES onboard."user" (uid),
-  CONSTRAINT action_timer_workflow_step_action_uid_fk FOREIGN KEY (workflow_step_action_uid) REFERENCES config.workflow_step_action (uid),
-  CONSTRAINT action_timer_calendar_uid_fk FOREIGN KEY (calendar_uid) REFERENCES config.calendar (uid),
-  CONSTRAINT action_timer_action_kind_uk UNIQUE (workflow_step_action_uid, kind),
-  CONSTRAINT action_timer_kind_ck CHECK (kind IN ('reminder', 'expiry')),
-  CONSTRAINT action_timer_effect_ck CHECK (effect IN ('send_notice', 'notify_assignee', 'escalate_task', 'create_review_task', 'raise_event')),
-  CONSTRAINT action_timer_effect_ck2 CHECK ((kind = 'reminder' AND effect IN ('send_notice', 'notify_assignee')) OR (kind = 'expiry' AND effect IN ('escalate_task', 'create_review_task', 'raise_event'))),
-  CONSTRAINT action_timer_after_interval_ck CHECK (after_interval >= interval '0'),
-  CONSTRAINT action_timer_repeat_ck CHECK (kind = 'reminder' OR (repeat_gap IS NULL AND max_repeats IS NULL)),
-  CONSTRAINT action_timer_repeat_ck2 CHECK (repeat_gap IS NULL OR repeat_gap > interval '0'),
-  CONSTRAINT action_timer_max_repeats_ck CHECK (max_repeats IS NULL OR (max_repeats > 0 AND (max_repeats = 1 OR repeat_gap IS NOT NULL))),
-  CONSTRAINT action_timer_retention_days_ck CHECK (retention_days IS NULL OR retention_days > 0)
 )
 """,
     r"""
@@ -1252,7 +1219,7 @@ CREATE TABLE runtime.outbox_action (
   CONSTRAINT outbox_action_notification_template_uid_fk FOREIGN KEY (notification_template_uid) REFERENCES config.notification_template (uid),
   CONSTRAINT outbox_action_notification_audience_uid_fk FOREIGN KEY (notification_audience_uid) REFERENCES config.notification_audience (uid),
   CONSTRAINT outbox_action_idempotency_key_uk UNIQUE (idempotency_key),
-  CONSTRAINT outbox_action_action_type_ck CHECK (action_type IN ('create_task', 'call_adapter', 'send_notice', 'invite_user', 'create_credit_application', 'send_credit_package', 'flag_change', 'escalate_task', 'raise_event')),
+  CONSTRAINT outbox_action_action_type_ck CHECK (action_type IN ('create_task', 'call_adapter', 'send_notice', 'invite_user', 'create_credit_application', 'send_credit_package', 'flag_change', 'schedule_event')),
   CONSTRAINT outbox_action_status_ck CHECK (status IN ('pending', 'processing', 'sent', 'done', 'failed', 'dead_letter')),
   CONSTRAINT outbox_action_action_type_ck2 CHECK (action_type <> 'call_adapter' OR adapter_operation_uid IS NOT NULL),
   CONSTRAINT outbox_action_action_type_ck3 CHECK (action_type <> 'create_task' OR queue_uid IS NOT NULL),
@@ -1377,10 +1344,13 @@ CREATE TABLE runtime.sla_clock_event (
 )
 """,
     r"""
--- one row per live timer of an onboarding (designdocs/wf/SLA_Timers_Proposal.html). source says what it watches:
--- 'step:<code>:<run>:<position>' for an action of a step, 'clock:<clock key>' for an SLA clock. A repeating reminder keeps its
--- row: due_at moves and fire_count goes up. A done or cancelled row stays, so the timer is not made again.
-CREATE TABLE runtime.action_timer (
+-- an event that is to arrive later (designdocs/wf/SLA_Timers_Proposal.html): the engine planned a schedule_event action, its sender
+-- saved this row. When due_at has come the event is delivered through the event door (an Azure Service Bus scheduled message is the
+-- intended carrier; until it is connected the Workflow Runner delivers it). Nothing here fires anything: the event arrives like any other
+-- and the controller responds to it. dedupe_key is the key of the event when it is delivered, so it is counted once.
+-- Who asked for it is kept on the row: the step instance, and source_kind / source_name (an SLA clock or an SLA rule, by name; a
+-- step_action is a schedule_event action written by hand).
+CREATE TABLE runtime.scheduled_event (
   uid                            uuid NOT NULL DEFAULT gen_random_uuid(),
   created_at                     timestamptz NOT NULL DEFAULT now(),
   updated_at                     timestamptz NOT NULL DEFAULT now(),
@@ -1389,22 +1359,28 @@ CREATE TABLE runtime.action_timer (
   retention_days                 integer,
   tenant_uid                     uuid NOT NULL,
   onboarding_case_uid            uuid NOT NULL,
-  source                         text NOT NULL,
-  kind                           text NOT NULL,
+  event_type                     text NOT NULL,
   due_at                         timestamptz NOT NULL,
-  fire_count                     integer NOT NULL DEFAULT 0,
-  status                         text NOT NULL DEFAULT 'pending',
-  CONSTRAINT action_timer_pk PRIMARY KEY (uid),
-  CONSTRAINT action_timer_created_by_fk FOREIGN KEY (created_by) REFERENCES onboard."user" (uid),
-  CONSTRAINT action_timer_updated_by_fk FOREIGN KEY (updated_by) REFERENCES onboard."user" (uid),
-  CONSTRAINT action_timer_onboarding_case_uid_fk FOREIGN KEY (onboarding_case_uid) REFERENCES runtime.onboarding_case (uid),
-  CONSTRAINT action_timer_tenant_uid_fk FOREIGN KEY (tenant_uid) REFERENCES onboard.tenant (uid),
-  CONSTRAINT action_timer_case_tenant_fk FOREIGN KEY (onboarding_case_uid, tenant_uid) REFERENCES runtime.onboarding_case (uid, tenant_uid),
-  CONSTRAINT action_timer_case_source_kind_uk UNIQUE (onboarding_case_uid, source, kind),
-  CONSTRAINT action_timer_kind_ck CHECK (kind IN ('reminder', 'expiry')),
-  CONSTRAINT action_timer_status_ck CHECK (status IN ('pending', 'done', 'cancelled')),
-  CONSTRAINT action_timer_fire_count_ck CHECK (fire_count >= 0),
-  CONSTRAINT action_timer_retention_days_ck CHECK (retention_days IS NULL OR retention_days > 0)
+  dedupe_key                     text NOT NULL,
+  data                           jsonb NOT NULL DEFAULT '{}',
+  workflow_step_instance_uid     uuid,
+  source_kind                    text NOT NULL,
+  source_name                    text,
+  status                         text NOT NULL DEFAULT 'scheduled',
+  delivered_at                   timestamptz,
+  CONSTRAINT scheduled_event_pk PRIMARY KEY (uid),
+  CONSTRAINT scheduled_event_created_by_fk FOREIGN KEY (created_by) REFERENCES onboard."user" (uid),
+  CONSTRAINT scheduled_event_updated_by_fk FOREIGN KEY (updated_by) REFERENCES onboard."user" (uid),
+  CONSTRAINT scheduled_event_onboarding_case_uid_fk FOREIGN KEY (onboarding_case_uid) REFERENCES runtime.onboarding_case (uid),
+  CONSTRAINT scheduled_event_tenant_uid_fk FOREIGN KEY (tenant_uid) REFERENCES onboard.tenant (uid),
+  CONSTRAINT scheduled_event_case_tenant_fk FOREIGN KEY (onboarding_case_uid, tenant_uid) REFERENCES runtime.onboarding_case (uid, tenant_uid),
+  CONSTRAINT scheduled_event_workflow_step_instance_uid_fk FOREIGN KEY (workflow_step_instance_uid) REFERENCES runtime.workflow_step_instance (uid),
+  CONSTRAINT scheduled_event_dedupe_key_uk UNIQUE (dedupe_key),
+  CONSTRAINT scheduled_event_source_kind_ck CHECK (source_kind IN ('step_action', 'sla_rule', 'sla_clock')),
+  CONSTRAINT scheduled_event_source_name_ck CHECK (source_kind = 'step_action' OR source_name IS NOT NULL),
+  CONSTRAINT scheduled_event_status_ck CHECK (status IN ('scheduled', 'delivered')),
+  CONSTRAINT scheduled_event_delivered_ck CHECK ((status = 'delivered') = (delivered_at IS NOT NULL)),
+  CONSTRAINT scheduled_event_retention_days_ck CHECK (retention_days IS NULL OR retention_days > 0)
 )
 """,
     r"""
@@ -1671,7 +1647,7 @@ CREATE INDEX outbox_action_case ON runtime.outbox_action (onboarding_case_uid)
 CREATE INDEX sla_clock_event_case ON runtime.sla_clock_event (onboarding_case_uid, sla_milestone_uid, occurred_at)
 """,
     r"""
-CREATE INDEX action_timer_pending ON runtime.action_timer (onboarding_case_uid) WHERE status = 'pending'
+CREATE INDEX scheduled_event_due ON runtime.scheduled_event (due_at) WHERE status = 'scheduled'
 """,
     r"""
 CREATE INDEX evaluation_log_onboarding ON runtime.evaluation_log (onboarding_case_uid, evaluated_at DESC)
@@ -1756,7 +1732,7 @@ CREATE UNIQUE INDEX onboarding_case_one_per_site ON runtime.onboarding_case (sit
 CREATE INDEX sla_clock_event_tenant ON runtime.sla_clock_event (tenant_uid)
 """,
     r"""
-CREATE INDEX action_timer_tenant ON runtime.action_timer (tenant_uid)
+CREATE INDEX scheduled_event_tenant ON runtime.scheduled_event (tenant_uid)
 """,
     r"""
 CREATE INDEX evaluation_log_tenant ON runtime.evaluation_log (tenant_uid)
@@ -1801,9 +1777,6 @@ BEGIN
         v := (r ->> 'workflow_version_uid')::uuid;
     ELSIF TG_ARGV[0] = 'step' THEN
         SELECT s.workflow_version_uid INTO v FROM config.workflow_step s WHERE s.uid = (r ->> 'workflow_step_uid')::uuid;
-    ELSIF TG_ARGV[0] = 'action' THEN
-        SELECT s.workflow_version_uid INTO v FROM config.workflow_step_action a JOIN config.workflow_step s ON s.uid = a.workflow_step_uid
-         WHERE a.uid = (r ->> 'workflow_step_action_uid')::uuid;
     ELSE
         SELECT s.workflow_version_uid INTO v FROM config.dependency d JOIN config.workflow_step s ON s.uid = d.workflow_step_uid
          WHERE d.uid = (r ->> 'dependency_uid')::uuid;
@@ -1958,9 +1931,6 @@ CREATE TRIGGER change_response_set_updated_at BEFORE UPDATE ON config.change_res
 CREATE TRIGGER expiry_rule_set_updated_at BEFORE UPDATE ON config.expiry_rule FOR EACH ROW EXECUTE FUNCTION onboard.set_updated_at()
 """,
     r"""
-CREATE TRIGGER action_timer_config_set_updated_at BEFORE UPDATE ON config.action_timer FOR EACH ROW EXECUTE FUNCTION onboard.set_updated_at()
-""",
-    r"""
 CREATE TRIGGER workflow_step_clock_event_set_updated_at BEFORE UPDATE ON config.workflow_step_clock_event FOR EACH ROW EXECUTE FUNCTION onboard.set_updated_at()
 """,
     r"""
@@ -2057,7 +2027,7 @@ CREATE TRIGGER workflow_step_input_record_set_updated_at BEFORE UPDATE ON runtim
 CREATE TRIGGER event_inbox_set_updated_at BEFORE UPDATE ON runtime.event_inbox FOR EACH ROW EXECUTE FUNCTION onboard.set_updated_at()
 """,
     r"""
-CREATE TRIGGER action_timer_runtime_set_updated_at BEFORE UPDATE ON runtime.action_timer FOR EACH ROW EXECUTE FUNCTION onboard.set_updated_at()
+CREATE TRIGGER scheduled_event_set_updated_at BEFORE UPDATE ON runtime.scheduled_event FOR EACH ROW EXECUTE FUNCTION onboard.set_updated_at()
 """,
     r"""
 CREATE TRIGGER outbox_action_set_updated_at BEFORE UPDATE ON runtime.outbox_action FOR EACH ROW EXECUTE FUNCTION onboard.set_updated_at()
@@ -2106,9 +2076,6 @@ CREATE TRIGGER change_response_guard_version BEFORE INSERT OR UPDATE OR DELETE O
 """,
     r"""
 CREATE TRIGGER workflow_step_clock_event_guard_version BEFORE INSERT OR UPDATE OR DELETE ON config.workflow_step_clock_event FOR EACH ROW EXECUTE FUNCTION config.guard_version_content('step', 'draft')
-""",
-    r"""
-CREATE TRIGGER action_timer_guard_version BEFORE INSERT OR UPDATE OR DELETE ON config.action_timer FOR EACH ROW EXECUTE FUNCTION config.guard_version_content('action', 'draft')
 """,
     r"""
 CREATE TRIGGER expiry_rule_guard_version BEFORE INSERT OR UPDATE OR DELETE ON config.expiry_rule FOR EACH ROW EXECUTE FUNCTION config.guard_version_content('dependency', 'draft')

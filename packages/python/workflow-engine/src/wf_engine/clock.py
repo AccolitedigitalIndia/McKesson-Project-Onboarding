@@ -24,6 +24,7 @@ written in days is a number of working days whatever the opening hours are.
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from datetime import UTC, date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
@@ -133,3 +134,13 @@ def due_at(start: datetime, after: str, calendar: Calendar | None) -> datetime:
     if calendar is None:
         return start + delta
     return add_working_time(start, delta, calendar)
+
+
+def find_calendar(calendars: Sequence[Calendar], name: str | None) -> Calendar | None:
+    """The named calendar of the snapshot; None for no name (wall-clock time)."""
+    if name is None:
+        return None
+    for cal in calendars:
+        if cal.calendar == name:
+            return cal
+    raise KeyError(f"calendar {name!r} is not in the snapshot")
