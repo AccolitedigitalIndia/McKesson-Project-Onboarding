@@ -120,3 +120,8 @@ apps/bff-customer/eval-results/
 
 # Local runtime logs (service output)
 logs/
+
+# Lost-passkey design and live-check notes: local only, not pushed (architect)
+docs/superpowers/specs/2026-12-04-lost-passkey-okta-design.md
+docs/testing/lost-passkey-live-check.md
+
