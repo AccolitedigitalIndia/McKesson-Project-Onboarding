@@ -28,6 +28,12 @@ logger = get_logger(__name__)
 
 
 def _gateway_from_env(cfg: SigninConfig) -> IdentityGateway | None:
+    if os.getenv("SIGNIN_GATEWAY", "").strip().lower() == "mock":
+        # Local only (MockGateway.from_env refuses anything but ENVIRONMENT=local).
+        from app.mock.gateway import MockGateway
+
+        logger.warning("mock_signin_enabled", reason="SIGNIN_GATEWAY=mock (local only)")
+        return MockGateway.from_env()
     if cfg.transport == "okta_js":
         # The browser drives Okta (okta-auth-js); the gateway is only a stand-in so the
         # attempt state exists. The gateway-driven routes fail into the 3.14 screen, except the

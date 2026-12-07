@@ -6,7 +6,8 @@ Okta group and are not scoped.
 
 Enforcement is active only when a database is configured (that is where the
 links live). With no DATABASE_URL the in-memory fixture mode keeps its old, unscoped
-behavior so local development and the test-suite work.
+behavior so local development and the test-suite work. The local mock sign-in
+(`app.mock.users`) keeps enforcement on, with its users' customers held in memory.
 """
 
 from __future__ import annotations
@@ -19,6 +20,7 @@ from app.data import customer_repo, onboard_users
 from app.data.customer_repo import CustomerLink
 from app.db.engine import is_db_enabled
 from app.logging import get_logger
+from app.mock import users as mock_users
 from auth_core.oidc import internal_groups, is_internal  # noqa: F401 (re-exported)
 from fastapi import HTTPException
 from onboard_logging import AccessDenied
@@ -27,7 +29,7 @@ logger = get_logger(__name__)
 
 
 def enforcement_enabled() -> bool:
-    return is_db_enabled()
+    return is_db_enabled() or mock_users.enabled()
 
 
 async def _email_from_userinfo(user: AuthContext) -> str | None:
@@ -66,7 +68,18 @@ async def resolve_link(user: AuthContext) -> CustomerLink | None:
     login before the id is recorded) by email. The email, from the token else the IdP's /userinfo,
     is trusted only for that lookup and the one-time claim of an older `customer_users` invite
     (Okta emails are admin-managed); every later request is resolved by id.
+
+    A local mock user (`app.mock.users`) is answered from memory, with no database lookup.
     """
+    mock = mock_users.by_email(user.email)
+    if mock is not None:
+        link = mock_users.customer_link(mock)
+        logger.info(
+            "customer_link_resolved",
+            source="mock_users",
+            customer_code=link.customer_code if link else None,
+        )
+        return link
     link = await onboard_users.find_customer_link(idp_user_id=user.link_key)
     if link is not None:
         return link
