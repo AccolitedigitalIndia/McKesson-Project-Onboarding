@@ -412,3 +412,45 @@ def test_an_empty_required_factor_setting_uses_the_default(
     monkeypatch.setenv("LOST_PASSKEY_REQUIRED_AMR", "  ,  ")
 
     assert required_amr() == ("pwd", "email")
+
+
+# ── The active-account check right before the offer ─────────────────────────────────────────────
+
+
+def test_an_account_that_is_not_active_gets_no_offer(
+    client: TestClient,
+    replacer: FakeReplacer,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    from app.data import onboard_users
+
+    async def refuse(email: str) -> bool:
+        return False
+
+    monkeypatch.setattr(onboard_users, "may_offer_passkey_replacement", refuse)
+
+    resp = lost_then_complete(client)
+
+    # Both factors passed, but the offer (which removes every passkey) is never made: the
+    # sign-in goes on as a normal one, and the session backend decides about the account.
+    assert resp.json()["step"] != "replace_passkey"
+    assert replacer.started == []
+    assert "account_not_active" in caplog.text
+
+
+def test_an_active_account_still_gets_the_offer(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.data import onboard_users
+
+    asked: list[str] = []
+
+    async def allow(email: str) -> bool:
+        asked.append(email)
+        return True
+
+    monkeypatch.setattr(onboard_users, "may_offer_passkey_replacement", allow)
+
+    assert lost_then_complete(client).json()["step"] == "replace_passkey"
+    assert asked == [USER]

@@ -10,6 +10,7 @@
 import {
   API_PATHS,
   OktaCompleteRequestSchema,
+  OktaRecoveryFinishRequestSchema,
   OktaStartResponseSchema,
   SigninStepResponseSchema,
   type OktaCompleteRequest,
@@ -28,11 +29,14 @@ export function signinFetch(path: string, body?: unknown): Promise<SigninStepRes
 async function bffFetch(
   path: string,
   body: unknown,
+  { keepalive = false }: { keepalive?: boolean } = {},
 ): Promise<Response> {
   // No body: a read (GET /state). With a body: a step (POST, CSRF-checked by Origin).
   const response = await fetch(path, {
     method: body === undefined ? "GET" : "POST",
     credentials: "include",
+    // Lets the request finish even if the page closes right after sending it.
+    ...(keepalive ? { keepalive: true } : {}),
     headers: body === undefined ? undefined : { "Content-Type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
@@ -47,8 +51,9 @@ async function bffRequest<T>(
   path: string,
   body: unknown,
   schema: { parse: (data: unknown) => T },
+  options: { keepalive?: boolean } = {},
 ): Promise<T> {
-  const response = await bffFetch(path, body);
+  const response = await bffFetch(path, body, options);
   return schema.parse(await response.json());
 }
 
@@ -99,6 +104,22 @@ export const postOktaActivationStart = (): Promise<OktaStartResponse> =>
 // Interaction code + PKCE verifier only; the BFF redeems them, never the browser.
 export const postOktaComplete = (body: OktaCompleteRequest): Promise<SigninStepResponse> =>
   signinFetch(API_PATHS.signinOktaComplete, OktaCompleteRequestSchema.parse(body));
+
+// Password recovery under okta_js: the BFF opens the attempt, and closes it after Okta has reset
+// the password (it ends the user's sessions). Okta's own steps run in the browser.
+export const postOktaRecoveryStart = (email: string): Promise<OktaStartResponse> =>
+  bffRequest(API_PATHS.recoveryOktaStart, { email }, OktaStartResponseSchema);
+
+// Keepalive: this call ends the user's old sessions and runs right after Okta accepts the new
+// password, so it must survive a tab that closes at that moment. The `state` is the one /start
+// returned for this attempt. The caller may retry: a transient failure (503) keeps the attempt.
+export const postOktaRecoveryFinish = (state: string): Promise<SigninStepResponse> =>
+  bffRequest(
+    API_PATHS.recoveryOktaFinish,
+    OktaRecoveryFinishRequestSchema.parse({ state }),
+    SigninStepResponseSchema,
+    { keepalive: true },
+  );
 
 // --- Phase 3 -----------------------------------------------------------------
 

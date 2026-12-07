@@ -186,6 +186,7 @@ def test_every_route_is_declared(make_settings: SettingsFactory) -> None:
         "/livez": "public",
         "/invitationService": "trusted_service",
         "/invitationService/resend": "trusted_service",
+        "/invitationService/recovery-state": "trusted_service",
     }
     assert_routes_declared(app)
 
