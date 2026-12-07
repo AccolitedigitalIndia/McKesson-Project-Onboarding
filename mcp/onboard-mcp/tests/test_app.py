@@ -13,7 +13,9 @@ from .test_tools import ALEX, Fake
 
 HEADERS = {"Accept": "application/json, text/event-stream", "Content-Type": "application/json"}
 TOOLS = {"list_rules", "get_rule", "get_fact_catalog", "create_rule_draft", "update_rule_draft",
-         "validate_rule", "submit_for_approval", "get_pending_approvals"}
+         "validate_rule", "submit_for_approval", "get_pending_approvals",
+         "list_runnable_rules", "explain_rule", "evaluate_rule", "evaluate_rule_text",
+         "evaluate_case_all_rules", "verify_rule", "verify_rule_text"}
 SETTINGS = Settings("http://127.0.0.1:1", "http://127.0.0.1:1", 1.0, "", "author", ())
 
 
@@ -72,3 +74,17 @@ def test_unknown_host_is_refused(client) -> None:
 def test_health_reports_unreachable_rule_service(client) -> None:
     r = client.get("/health")
     assert r.status_code == 503 and r.json()["rule_service"] == "unreachable"
+
+
+def test_engine_tool_decides_a_case(client) -> None:
+    # the rule service is unreachable here, so the engine falls back to the seed rules and says so
+    r = rpc(client, "tools/call", {"name": "evaluate_rule", "arguments": {
+        "rule_id": "monitored-path",
+        "facts": {"annual_spend": "$20,000,001", "health_system": "No"}}})
+    assert r.status_code == 200
+    result = r.json()["result"]
+    assert not result.get("isError")
+    out = result["structuredContent"]
+    assert out["status"] == "decided"
+    assert "Monitored" in str(out)
+    assert "seed files" in out["source"]

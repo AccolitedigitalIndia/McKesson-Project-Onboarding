@@ -9,6 +9,9 @@ python = "^3.11"
 fastapi = {extras = ["standard"], version = ">=0.115"}
 uvicorn = {extras = ["standard"], version = ">=0.34"}
 mcp = ">=1.10,<2"
+# the rule engine (rule-engine/) the evaluate/verify tools run
+pyyaml = ">=6.0"
+common-expression-language = ">=0.5"
 
 [tool.poetry.group.dev.dependencies]
 ruff = ">=0.9"

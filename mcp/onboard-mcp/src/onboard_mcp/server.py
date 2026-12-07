@@ -9,6 +9,7 @@ from mcp.server.fastmcp import FastMCP
 from mcp.server.transport_security import TransportSecuritySettings
 
 from .config import Settings
+from .engine_tools import register_engine_tools
 from .tools import OnboardTools
 
 INSTRUCTIONS = """\
@@ -90,4 +91,5 @@ def build_mcp(tools: OnboardTools, settings: Settings) -> FastMCP:
         """The review queue: rules submitted and waiting for a reviewer."""
         return await tools.get_pending_approvals(page, page_size)
 
+    register_engine_tools(mcp, settings)
     return mcp
