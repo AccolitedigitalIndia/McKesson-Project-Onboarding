@@ -40,6 +40,8 @@ export const SigninErrorEnum = z.enum([
   "resend_too_soon",
   "passkey_failed",
   "password_policy",
+  "password_reused",
+  "password_rejected",
 ]);
 export type SigninError = z.infer<typeof SigninErrorEnum>;
 
@@ -75,6 +77,8 @@ export const SigninStepResponseSchema = z.object({
   lostPasskey: z.boolean().nullish(),
   customerName: z.string().nullish(),
   failedRules: z.array(z.string()).nullish(),
+  // With password_rejected: the identity provider's own text for a rejection we have no copy for.
+  errorMessage: z.string().max(200).nullish(),
 });
 export type SigninStepResponse = z.infer<typeof SigninStepResponseSchema>;
 
@@ -98,6 +102,11 @@ export const OktaCompleteRequestSchema = z.object({
   codeVerifier: z.string().min(43).max(128),
 });
 export type OktaCompleteRequest = z.infer<typeof OktaCompleteRequestSchema>;
+
+export const OktaRecoveryFinishRequestSchema = z.object({
+  state: z.string().min(1).max(256),
+});
+export type OktaRecoveryFinishRequest = z.infer<typeof OktaRecoveryFinishRequestSchema>;
 
 export const SigninPasskeyRequestSchema = z.object({
   credential: z.record(z.unknown()),

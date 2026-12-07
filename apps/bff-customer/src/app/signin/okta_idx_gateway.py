@@ -85,6 +85,9 @@ Phase 3 (activation, passkeys, recovery), same IDX conversation style:
     (needs an API token with user-management scope; server side only).
 
   start_recovery / check_recovery_token / reset_password
+    NOT USED under SIGNIN_TRANSPORT=okta_js: there the browser runs Okta's recovery and
+    the BFF only opens and closes the attempt (okta_js_recovery_router.py). Only the
+    SIGNIN_TRANSPORT=gateway (link) flow would call these.
     IDX "recover" remediation (or POST /api/v1/authn/recovery/password with
     factorType EMAIL), introspect with the recovery token, then
     "reset-authenticator" with the new password. Always answer 3.7 whether
@@ -100,17 +103,23 @@ hard-coded.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
+from app.signin.audit import email_fingerprint
 from app.signin.gateway import (
     ActivationStart,
+    GatewayError,
     IdentifyResult,
     OtpResult,
+    OtpStatus,
     PasskeyOptions,
     PasswordResult,
     PasswordSetResult,
     RecoveryCheck,
 )
+
+if TYPE_CHECKING:
+    from app.signin.passkey_replacement import PasskeyReplacer
 
 
 class OktaIdxNotImplementedError(NotImplementedError):
@@ -122,6 +131,15 @@ class OktaIdxNotImplementedError(NotImplementedError):
 
 class OktaIdxGateway:
     name = "okta"
+
+    def __init__(self, passkey_replacer: PasskeyReplacer | None = None) -> None:
+        # Only the lost-passkey replacement (3.12) is implemented, through the Management API.
+        # None (OKTA_ADMIN_* not set) leaves it unimplemented: the sign-in then skips the offer.
+        self._passkey_replacer = passkey_replacer
+
+    @property
+    def can_replace_passkey(self) -> bool:
+        return self._passkey_replacer is not None
 
     async def identify(self, email: str) -> IdentifyResult:
         raise OktaIdxNotImplementedError("identify")
@@ -144,10 +162,34 @@ class OktaIdxGateway:
         raise OktaIdxNotImplementedError("verify_passkey_signin")
 
     async def passkey_replacement_options(self, state: dict[str, Any]) -> PasskeyOptions:
-        raise OktaIdxNotImplementedError("passkey_replacement_options")
+        """3.12: start a pending passkey for the user held in `state` (set by the sign-in
+        route only after both factors passed) and return the browser's creation options."""
+        if self._passkey_replacer is None:
+            raise OktaIdxNotImplementedError("passkey_replacement_options")
+        user_id = str(state.get("okta_user_id") or "")
+        if not user_id:
+            raise GatewayError("passkey replacement before both factors")
+        factor_id, options = await self._passkey_replacer.start(user_id)
+        return PasskeyOptions(options=options, state={**state, "factor_id": factor_id})
 
     async def replace_passkey(self, state: dict[str, Any], credential: dict[str, Any]) -> OtpResult:
-        raise OktaIdxNotImplementedError("replace_passkey")
+        """3.12: activate the new passkey, then remove every other one (see passkey_replacement)."""
+        if self._passkey_replacer is None:
+            raise OktaIdxNotImplementedError("replace_passkey")
+        user_id = str(state.get("okta_user_id") or "")
+        factor_id = str(state.get("factor_id") or "")
+        email = str(state.get("email") or "")
+        if not (user_id and factor_id and email):
+            # No options were requested first (or no attempt): nothing to activate.
+            return OtpResult(status=OtpStatus.INVALID, state=state)
+        await self._passkey_replacer.replace(
+            user_id,
+            factor_id,
+            credential,
+            email_fp=email_fingerprint(email),
+        )
+        # The pending passkey is spent; a retry asks for fresh options.
+        return OtpResult(status=OtpStatus.OK, state={**state, "factor_id": ""})
 
     async def resend_invitation(self, state: dict[str, Any]) -> None:
         raise OktaIdxNotImplementedError("resend_invitation")

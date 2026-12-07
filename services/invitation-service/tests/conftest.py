@@ -31,7 +31,7 @@ def _isolate_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[No
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(
         "app.config.load_okta_secrets",
-        lambda: {"okta_org_url": "https://okta.test", "okta_api_token": "test-token"},
+        lambda method: {"okta_org_url": "https://okta.test", "okta_api_token": "test-token"},
     )
     # Tests are stdout-only: never append to the repo's logs/onboard_logs.txt (ADR-0005).
     monkeypatch.setenv("LOG_TO_FILE", "false")
@@ -49,11 +49,17 @@ def make_settings() -> SettingsFactory:
         values: dict[str, object] = {
             "okta_org_url": "https://okta.test",
             "okta_api_token": "test-token",
+            "environment": "local",  # the default is production, which is strict
             "user_service_url": "http://user-service.test",
             "log_format": "pretty",
-            "environment": "local",  # the default is production; a laptop sets local explicitly
         }
         values.update(overrides)
+        # A static SSWS token is only accepted in local/dev: a deployed-style environment gets the
+        # OAuth service app unless the test sets its own credentials.
+        environment = str(values["environment"]).strip().lower()
+        has_own_credentials = {"okta_client_id", "okta_private_key"} & overrides.keys()
+        if environment not in {"local", "dev", "development"} and not has_own_credentials:
+            values.update(okta_api_token=None, okta_client_id="0oa1", okta_private_key="PEM")
         return Settings(_env_file=None, **values)  # type: ignore[arg-type]
 
     return factory

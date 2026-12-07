@@ -47,10 +47,14 @@ def test_api_key_required_when_configured(make_settings: SettingsFactory) -> Non
     assert wrong.status_code == 401
 
 
+# Outside local environments the service must use the OAuth service app, not a static token.
+SERVICE_APP = {"okta_api_token": None, "okta_client_id": "0oa1", "okta_private_key": "PEM"}
+
+
 def test_api_key_is_required_outside_local_environments(make_settings: SettingsFactory) -> None:
     with pytest.raises(ValidationError, match="INTERNAL_API_KEY"):
-        make_settings(environment="production")
-    assert make_settings(environment="production", internal_api_key="k")
+        make_settings(environment="production", **SERVICE_APP)
+    assert make_settings(environment="production", internal_api_key="k", **SERVICE_APP)
     assert make_settings(environment="local")  # only an explicit local run may be open
     with pytest.raises(ValidationError, match="INTERNAL_API_KEY"):
         make_settings(environment="dev")  # was allowed before: dev may be a deployed environment

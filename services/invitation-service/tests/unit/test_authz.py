@@ -186,6 +186,7 @@ def test_every_route_is_declared(make_settings: SettingsFactory) -> None:
         "/livez": "public",
         "/invitationService": "trusted_service",
         "/invitationService/resend": "trusted_service",
+        "/invitationService/recovery-state": "trusted_service",
     }
     assert_routes_declared(app)
 
@@ -246,7 +247,12 @@ def test_start_up_refuses_outside_local_without_a_key(make_settings: SettingsFac
 def test_default_settings_are_not_keyless_open() -> None:
     # A deployment that sets neither ENVIRONMENT nor INTERNAL_API_KEY must not run open.
     with pytest.raises(ValidationError, match="INTERNAL_API_KEY"):
-        Settings(_env_file=None, okta_org_url="https://okta.test", okta_api_token="t")
+        Settings(
+            _env_file=None,
+            okta_org_url="https://okta.test",
+            okta_client_id="0oa1",
+            okta_private_key="PEM",
+        )
     unvalidated = Settings.model_construct(okta_org_url="https://okta.test")
     assert unvalidated.environment == "production"
     assert unvalidated.api_key_open is False

@@ -48,7 +48,18 @@ The email's wording is Okta's **User Activation** template (Okta Admin → Custo
 
 ## Okta credentials
 
-`OKTA_ORG_URL` and `OKTA_API_TOKEN` come **only** from Azure Key Vault, secrets `BFF-EXT-OKTA-API-URL` and `BFF-EXT-OKTA-API-TOKEN` (vault `KEY_VAULT_URL`, default the dev vault). They are never read from the environment or `.env`; a missing secret stops the service at startup. Sign in with `az login` locally; deployed, use a managed identity with `Key Vault Secrets User`.
+Only the Okta **secret** comes from Azure Key Vault (vault `KEY_VAULT_URL`, default the dev vault): the OAuth private key, or, for the local-only static token method, the token and org URL. Non-secret settings (`OKTA_ORG_URL`, `OKTA_CLIENT_ID`, `OKTA_KEY_ID`) are plain configuration in the environment. The secrets are never read from the environment or `.env` (except the local shortcut below); a missing required secret stops the service at startup. Sign in with `az login` locally; deployed, use a managed identity with `Key Vault Secrets User`.
+
+The service authenticates to Okta one of two ways (there is no setting for it: `oauth` when `OKTA_CLIENT_ID` is set or `ENVIRONMENT` is not local/development/dev, otherwise `ssws`):
+
+| Method | Secrets read | Use |
+| --- | --- | --- |
+| `oauth` | `BFF-EXT-OKTA-PRIVATE-KEY` only; `OKTA_ORG_URL`, `OKTA_CLIENT_ID` and the optional `OKTA_KEY_ID` are plain configuration | **Deployed.** An Okta API service app with a private key. The service signs a short-lived client assertion, trades it at `<org>/oauth2/v1/token` for an access token limited to the granted scopes (default `okta.users.manage`, set `OKTA_SCOPES`), and sends it as `Authorization: Bearer`. The token is cached and refreshed shortly before it expires. |
+| `ssws` | `BFF-EXT-OKTA-API-URL`, `BFF-EXT-OKTA-API-TOKEN` | **Local development only.** A static admin API token. The service refuses it when `ENVIRONMENT` is anything but local/development/dev. |
+
+Okta setup for `oauth` (once per org): Applications > Create App Integration > **API Services**; client authentication **Public key / Private key** (add the key, note its id); **DPoP off**; grant the Okta API scope(s) on the app; give the app a limited admin role (not Super Admin). Store the private key (a PEM, or the JWK JSON Okta shows when it generates the key; a JWK's `kid` is used when no key id is set) in Key Vault as `BFF-EXT-OKTA-PRIVATE-KEY`; set `OKTA_ORG_URL` and `OKTA_CLIENT_ID` (and `OKTA_KEY_ID` when the app has more than one key) in the environment. `OKTA_SIGNING_ALG` defaults to `RS256`.
+
+Local shortcut (temporary, until Azure access): `OKTA_PRIVATE_KEY` (a PEM with `\n` for line breaks, or the JWK on **one line**: a multi-line value in `.env` is cut at the first line) or `OKTA_API_TOKEN` in the git-ignored `.env` skips Key Vault.
 
 ## Okta response log
 
@@ -75,3 +86,16 @@ pnpm dev                    # http://localhost:8007  (start the user-service on 
 ```bash
 poetry run pytest           # no database needed: the user-service and Okta are mocked
 ```
+
+## Password reset state (`POST /invitationService/recovery-state`)
+
+Read-only: answers an address's Okta status, when its password last changed, and the Okta user id
+(`sub`). It is used by `bff-customer` to close a password reset.
+
+Security notes:
+
+- It is protected only by the shared `INVITATION_SERVICE_API_KEY`, and it is **not rate limited**
+  here. It must be reachable from the BFF only (internal network), never from the internet.
+- It answers 404 for an address Okta does not know and 200 with the account state otherwise, so
+  anyone holding the key can tell which addresses have accounts. The BFF's own `/auth/recovery/okta/start`
+  gives the same kind of answer in `EXPLICIT` enumeration mode (existing behaviour).

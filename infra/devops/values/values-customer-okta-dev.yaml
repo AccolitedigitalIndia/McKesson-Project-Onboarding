@@ -57,6 +57,12 @@ bffCustomer:
     # INVITATION_SERVICE_URL unset, as in QA: the API accepts only an https URL (plain http is allowed only with
     # ENVIRONMENT=local, and dev is a deployed environment), and invitation-service is cluster-internal (plain
     # http). Until then "request a new invitation" shows the failure screen.
+    # Lost-passkey replacement (#35, 3.12) is OFF on dev: without OKTA_ADMIN_* the API refuses to start unless this
+    # is "true". It needs an Okta API Services app in integrator-5878844 (client ID, key, and its private key in the
+    # dev vault as OKTA_ADMIN_PRIVATE_KEY, admin role limited to the customer group: docs/okta-setup.md 7.2). When
+    # that exists, add OKTA_ADMIN_ORG_URL / OKTA_ADMIN_CLIENT_ID / OKTA_ADMIN_KEY_ID here and remove this line.
+    # Passkey sign-in itself is not affected.
+    PASSKEY_REPLACEMENT_DISABLED: "true"
     # STAFF_EMAIL_DOMAINS / STAFF_SIGNIN_URL deliberately unset: no staff hand-off (bff-internal is not deployed).
     # SESSION_BACKEND unset = db: bff-customer-env (from Key Vault, below) must also hold SESSION_REFRESH_TOKEN_KEYS,
     # SERVICE_TOKEN_PRIVATE_KEY_PEM and SERVICE_TOKEN_KID, and the db-migrate job must have run.

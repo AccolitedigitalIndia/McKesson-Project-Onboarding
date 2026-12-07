@@ -51,6 +51,7 @@ COPY --chown=onboard:onboard packages/python/session-core/src ./shared-py-src
 COPY --chown=onboard:onboard packages/python/authz-core/src ./shared-py-src
 COPY --chown=onboard:onboard packages/python/session-login/src ./shared-py-src
 COPY --chown=onboard:onboard packages/python/db-migrations/src ./shared-py-src
+COPY --chown=onboard:onboard packages/python/okta-client/src ./shared-py-src
 COPY --chown=onboard:onboard packages/python/logging/src ./shared-logging-src
 
 # Seed/link scripts (`python scripts/seed_customers.py`, `scripts/link_user.py`), run by the

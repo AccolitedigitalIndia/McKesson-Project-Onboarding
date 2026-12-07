@@ -10,6 +10,7 @@
 import {
   API_PATHS,
   OktaCompleteRequestSchema,
+  OktaRecoveryFinishRequestSchema,
   OktaStartResponseSchema,
   SigninStepResponseSchema,
   type OktaCompleteRequest,
@@ -23,15 +24,19 @@ export function signinFetch(path: string, body?: unknown): Promise<SigninStepRes
   return bffRequest(path, body, SigninStepResponseSchema);
 }
 
-async function bffRequest<T>(
+// The shared call: same-origin, cookies on, CSRF by Origin (the browser sets it). A failed status
+// is an ApiError with no server text.
+async function bffFetch(
   path: string,
   body: unknown,
-  schema: { parse: (data: unknown) => T },
-): Promise<T> {
+  { keepalive = false }: { keepalive?: boolean } = {},
+): Promise<Response> {
   // No body: a read (GET /state). With a body: a step (POST, CSRF-checked by Origin).
   const response = await fetch(path, {
     method: body === undefined ? "GET" : "POST",
     credentials: "include",
+    // Lets the request finish even if the page closes right after sending it.
+    ...(keepalive ? { keepalive: true } : {}),
     headers: body === undefined ? undefined : { "Content-Type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
@@ -39,6 +44,16 @@ async function bffRequest<T>(
     // 422 (bad input), 429 (rate limited), 403 (origin), 5xx: no server text reaches the UI.
     throw new ApiError(response.status);
   }
+  return response;
+}
+
+async function bffRequest<T>(
+  path: string,
+  body: unknown,
+  schema: { parse: (data: unknown) => T },
+  options: { keepalive?: boolean } = {},
+): Promise<T> {
+  const response = await bffFetch(path, body, options);
   return schema.parse(await response.json());
 }
 
@@ -75,6 +90,12 @@ export async function postCancelSignin(): Promise<void> {
 export const postOktaStart = (email: string): Promise<OktaStartResponse> =>
   bffRequest(API_PATHS.signinOktaStart, { email }, OktaStartResponseSchema);
 
+// 3.11: the customer cannot use their passkey. Only marks the attempt on the BFF (204, no body);
+// the password and the emailed code still run in Okta, and the BFF then offers 3.12.
+export async function postOktaLostPasskey(): Promise<void> {
+  await bffFetch(API_PATHS.signinOktaLostPasskey, {});
+}
+
 // Activation (invitation link): no email is known yet, so the body is empty;
 // the activation token goes to auth-js only, never to the BFF.
 export const postOktaActivationStart = (): Promise<OktaStartResponse> =>
@@ -83,6 +104,22 @@ export const postOktaActivationStart = (): Promise<OktaStartResponse> =>
 // Interaction code + PKCE verifier only; the BFF redeems them, never the browser.
 export const postOktaComplete = (body: OktaCompleteRequest): Promise<SigninStepResponse> =>
   signinFetch(API_PATHS.signinOktaComplete, OktaCompleteRequestSchema.parse(body));
+
+// Password recovery under okta_js: the BFF opens the attempt, and closes it after Okta has reset
+// the password (it ends the user's sessions). Okta's own steps run in the browser.
+export const postOktaRecoveryStart = (email: string): Promise<OktaStartResponse> =>
+  bffRequest(API_PATHS.recoveryOktaStart, { email }, OktaStartResponseSchema);
+
+// Keepalive: this call ends the user's old sessions and runs right after Okta accepts the new
+// password, so it must survive a tab that closes at that moment. The `state` is the one /start
+// returned for this attempt. The caller may retry: a transient failure (503) keeps the attempt.
+export const postOktaRecoveryFinish = (state: string): Promise<SigninStepResponse> =>
+  bffRequest(
+    API_PATHS.recoveryOktaFinish,
+    OktaRecoveryFinishRequestSchema.parse({ state }),
+    SigninStepResponseSchema,
+    { keepalive: true },
+  );
 
 // --- Phase 3 -----------------------------------------------------------------
 

@@ -52,6 +52,7 @@ pythonpath = [
   "../../packages/python/session-login/tests",
   "../../packages/python/db-migrations/src",
   "../../packages/python/logging/src",
+  "../../packages/python/okta-client/src",
 ]
 testpaths = ["tests"]
 asyncio_mode = "auto"

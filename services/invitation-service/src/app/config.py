@@ -1,7 +1,11 @@
 """Service settings, read from environment variables (and an optional `.env`).
 
-`OKTA_ORG_URL` and `OKTA_API_TOKEN` are required and come only from Azure Key Vault (see
-`app.keyvault`): a missing value fails at startup, not on the first request.
+The Okta org URL and the credentials for its Management API are required, and a missing value
+fails at startup, not on the first request. Only the secret comes from Azure Key Vault (see
+`app.keyvault`): the OAuth private key, or the static token and URL in local development. The org
+URL, client id and key id are plain configuration. Deployed, the service authenticates as an OAuth
+service app (client id + private key); a static SSWS API token is accepted only in local,
+development and dev.
 """
 
 from __future__ import annotations
@@ -13,9 +17,10 @@ from typing import Literal
 from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from app.keyvault import load_okta_secrets
+from app.keyvault import OPEN_ENVIRONMENTS, load_okta_secrets
 
-_OPEN_ENVIRONMENTS = frozenset({"local"})
+# Where a static SSWS token is accepted. Keyless and demo print use KEYLESS_ENVIRONMENTS instead.
+_OPEN_ENVIRONMENTS = OPEN_ENVIRONMENTS
 # The only environment where a request without an API key configured is let through (a laptop).
 # "dev" / "development" may be a deployed environment, so there the missing key refuses every call.
 KEYLESS_ENVIRONMENTS = frozenset({"local"})
@@ -34,8 +39,9 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     service_name: str = "invitation-service"
-    # No default to `local`: a deployment that forgets ENVIRONMENT must not run keyless-open. Local
-    # development sets ENVIRONMENT=local explicitly.
+    # Unset means production (ADR-0007): a deployment that forgets it gets the strict rules and
+    # must not run keyless-open. Local development sets ENVIRONMENT=local explicitly (see
+    # .env.example).
     environment: str = "production"
     log_level: str = "info"
     log_format: Literal["json", "pretty"] = "json"
@@ -48,10 +54,19 @@ class Settings(BaseSettings):
     # USER_SERVICE_TOKENS); sent as X-Service-Token.
     user_service_token: SecretStr | None = None
 
-    # Okta management API. The SSWS API token is never committed; both values come from Key Vault.
-    # SecretStr keeps secrets out of reprs, logs and tracebacks.
+    # Okta management API. No credential is ever committed; the secret (the private key, or the
+    # static token) comes from Key Vault, the org URL and client id from the environment. SecretStr
+    # keeps secrets out of reprs, logs and tracebacks. Exactly one credential set is required:
+    #  * OAuth service app (deployed): client id + private key (PEM), optional key id (`kid`),
+    #    scopes and signing algorithm. The app needs DPoP off and the scopes granted in Okta.
+    #  * SSWS API token (local development only).
     okta_org_url: str
-    okta_api_token: SecretStr
+    okta_api_token: SecretStr | None = None
+    okta_client_id: str | None = None
+    okta_private_key: SecretStr | None = None
+    okta_key_id: str | None = None
+    okta_scopes: str = "okta.users.manage"
+    okta_signing_alg: Literal["RS256", "RS384", "RS512", "ES256", "ES384", "ES512"] = "RS256"
     okta_timeout_seconds: float = Field(default=10.0, gt=0)
     # Retries when Okta rate-limits (429), answers 5xx or times out, with a back-off. The total
     # wait is capped because a person is waiting on the invitation request.
@@ -88,9 +103,44 @@ class Settings(BaseSettings):
         )
 
     @property
+    def okta_auth_method(self) -> Literal["oauth", "ssws"]:
+        return "oauth" if self.okta_client_id else "ssws"
+
+    @property
+    def okta_scope_list(self) -> list[str]:
+        return self.okta_scopes.replace(",", " ").split()
+
+    @model_validator(mode="after")
+    def _one_okta_credential(self) -> Settings:
+        has_oauth = bool(self.okta_client_id) or self.okta_private_key is not None
+        if has_oauth and self.okta_api_token is not None:
+            raise ValueError("set the OAuth service app or OKTA_API_TOKEN, not both")
+        if has_oauth:
+            if not self.okta_client_id or self.okta_private_key is None:
+                raise ValueError("OKTA_CLIENT_ID and OKTA_PRIVATE_KEY are both required")
+            if not self.okta_scope_list:
+                raise ValueError("OKTA_SCOPES must name at least one scope")
+            # A key pasted into a one-line variable carries a literal backslash-n per line break.
+            pem = self.okta_private_key.get_secret_value().strip()
+            if "\\n" in pem:
+                self.okta_private_key = SecretStr(pem.replace("\\n", "\n"))
+        elif self.okta_api_token is None:
+            raise ValueError("Okta credentials are missing: OAuth service app or OKTA_API_TOKEN")
+        elif normalised_environment(self.environment) not in _OPEN_ENVIRONMENTS:
+            # A static admin token must not run outside local development.
+            raise ValueError(
+                "a static OKTA_API_TOKEN is only allowed when ENVIRONMENT is one of "
+                f"{', '.join(sorted(_OPEN_ENVIRONMENTS))}; use the OAuth service app"
+            )
+        return self
+
+    @property
     def demo_print_enabled(self) -> bool:
         """The demo terminal print is on only when asked for AND running in a local environment."""
-        return self.demo_print_okta_response and self.environment.lower() in _OPEN_ENVIRONMENTS
+        return (
+            self.demo_print_okta_response
+            and normalised_environment(self.environment) in KEYLESS_ENVIRONMENTS
+        )
 
     @model_validator(mode="after")
     def _api_key_outside_local(self) -> Settings:
@@ -133,13 +183,29 @@ class Settings(BaseSettings):
 
 @lru_cache
 def get_settings() -> Settings:
-    # Okta URL + token come only from Azure Key Vault (explicit init values win,
-    # and a missing secret raises) -- never from the environment or `.env`.
-    # TEMPORARY (until Azure access): if OKTA_ORG_URL and OKTA_API_TOKEN are set in the
-    # gitignored `.env`, use them and skip Key Vault. DO NOT COMMIT; revert before merging.
-    if os.environ.get("OKTA_API_TOKEN") or _dotenv_has("OKTA_API_TOKEN"):
+    # Only the Okta secret (the OAuth private key, or the SSWS token + URL locally) comes from
+    # Azure Key Vault; the org URL, client id and key id are plain configuration read from the
+    # environment or `.env`. Explicit init values win and a missing secret raises.
+    # Local shortcut (until Azure access): a static OKTA_API_TOKEN, or OKTA_PRIVATE_KEY, in the
+    # gitignored `.env` skips Key Vault. Only in the open environments; anywhere else (including
+    # an unset ENVIRONMENT, which means production) the secret must come from Key Vault.
+    open_environment = _is_open_environment()
+    if open_environment and (_is_set("OKTA_API_TOKEN") or _is_set("OKTA_PRIVATE_KEY")):
         return Settings()
-    return Settings(**load_okta_secrets())  # type: ignore[arg-type]
+    # One rule picks the method (there is no setting for it): the OAuth service app when a client
+    # id is configured or when running anywhere but a local environment, else the local SSWS token.
+    method = "oauth" if _is_set("OKTA_CLIENT_ID") or not open_environment else "ssws"
+    return Settings(**load_okta_secrets(method))  # type: ignore[arg-type]
+
+
+def _is_open_environment() -> bool:
+    """True when ENVIRONMENT (env var, else `.env`) names an open environment; unset is not."""
+    value = os.environ.get("ENVIRONMENT", "").strip() or _dotenv_value("ENVIRONMENT")
+    return value.lower() in _OPEN_ENVIRONMENTS
+
+
+def _is_set(name: str) -> bool:
+    return bool(os.environ.get(name)) or _dotenv_has(name)
 
 
 def _dotenv_has(name: str) -> bool:
@@ -148,3 +214,15 @@ def _dotenv_has(name: str) -> bool:
             return any(line.split("=", 1)[0].strip() == name for line in fh if "=" in line)
     except OSError:
         return False
+
+
+def _dotenv_value(name: str) -> str:
+    try:
+        with open(".env", encoding="utf-8") as fh:
+            for line in fh:
+                key, sep, value = line.partition("=")
+                if sep and key.strip() == name:
+                    return value.strip().strip("\"'")
+    except OSError:
+        pass
+    return ""
