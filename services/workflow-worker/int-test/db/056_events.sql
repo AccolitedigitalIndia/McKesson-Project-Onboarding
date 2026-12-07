@@ -6,8 +6,8 @@
 -- README). From a definition it reads only event_type, source_system and statuses. The rest describes the SOURCE message and is
 -- for the transformer between the integration layer and the listener, which is not written: topic, correlation_path and
 -- status_path. They are PLACEHOLDERS: the design gives the events and their sources, not the message formats.
--- Not here: E32 to E36 (reminder, SLA warning, signature expiry, recheck, daily sweep) are timers the controller sets, not
--- events that arrive. Their gaps are in 047_config_parameters.sql. E27 (first order) is "not defined in the stage catalog".
+-- Not here: E32 to E36 (reminder, SLA warning, signature expiry, recheck, daily sweep) are scheduled events the worker raises
+-- itself when they are due. The built ones (S05 invitation, the SLA clocks) are defined in 069_scheduled_events.sql. E27 (first order) is "not defined in the stage catalog".
 
 INSERT INTO config.event_definition
   (created_by, updated_by, event_type, source_system, topic, correlation_path, status_path, statuses, description)
