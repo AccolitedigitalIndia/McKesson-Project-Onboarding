@@ -6,6 +6,7 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
+import { placeToggletip } from "../src/Toggletip";
 import {
   DataTable,
   Drawer,
@@ -193,5 +194,30 @@ describe("small controls", () => {
     expect(
       screen.getByRole("progressbar", { name: "Credit progress" }).getAttribute("aria-valuenow"),
     ).toBe("100");
+  });
+});
+
+describe("Toggletip placement", () => {
+  const viewport = { width: 800, height: 600 };
+  const note = { width: 280, height: 70 };
+  const at = (top: number, left = 400) => ({ top, bottom: top + 20, left, width: 20 });
+
+  it("goes under the button when it fits there", () => {
+    expect(placeToggletip(at(100), note, viewport)).toEqual({ top: 128, left: 270 });
+  });
+
+  it("flips above the button when it would run past the bottom", () => {
+    // The button ends at 580 of 600: under it the note would cover 588 to 658.
+    expect(placeToggletip(at(560), note, viewport).top).toBe(560 - 8 - 70);
+  });
+
+  it("stays under when there is no room above either", () => {
+    const short = { width: 800, height: 90 };
+    expect(placeToggletip(at(40), note, short).top).toBe(68);
+  });
+
+  it("is kept inside the sides of the viewport", () => {
+    expect(placeToggletip(at(100, 0), note, viewport).left).toBe(8);
+    expect(placeToggletip(at(100, 780), note, viewport).left).toBe(800 - 280 - 8);
   });
 });

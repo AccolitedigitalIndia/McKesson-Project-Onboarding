@@ -3,7 +3,8 @@
 // Toggletip: an info button that shows a short note when clicked (not on hover, so it works by
 // touch and keyboard). The note sits in a live region next to the button, so screen readers
 // read it when it opens; Escape, a second click or a click elsewhere closes it. It is placed
-// with `position: fixed` from the button's position, so a scrolling table cannot clip it.
+// with `position: fixed` from the button's position, so a scrolling table cannot clip it: under
+// the button, or above it when there is no room under it and there is room above.
 // Values from the --toggletip-* tokens. Also used for the "+2" more-issues button.
 
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
@@ -22,6 +23,26 @@ export interface ToggletipProps {
   className?: string;
 }
 
+const GAP = 8; // between the button and the note, and between the note and the viewport's edge
+
+/** Where the note goes (viewport coordinates): centred on the button and kept inside the
+ * viewport's sides; under the button, or above it when it would run past the bottom and fits
+ * above. With room in neither place it stays under, where the page can still be scrolled to. */
+export function placeToggletip(
+  button: { top: number; bottom: number; left: number; width: number },
+  note: { width: number; height: number },
+  viewport: { width: number; height: number },
+): { top: number; left: number } {
+  const left = Math.max(
+    GAP,
+    Math.min(button.left + button.width / 2 - note.width / 2, viewport.width - note.width - GAP),
+  );
+  const below = button.bottom + GAP;
+  const above = button.top - GAP - note.height;
+  const overflows = below + note.height > viewport.height - GAP;
+  return { top: overflows && above >= GAP ? above : below, left };
+}
+
 export function Toggletip({
   text,
   label = "More information",
@@ -37,13 +58,14 @@ export function Toggletip({
 
   useLayoutEffect(() => {
     if (!open || !button.current) return;
-    const r = button.current.getBoundingClientRect();
-    const width = note.current?.offsetWidth ?? 280;
-    const left = Math.max(
-      8,
-      Math.min(r.left + r.width / 2 - width / 2, window.innerWidth - width - 8),
+    // The note is already in the page (hidden until placed), so its real size is known.
+    setPos(
+      placeToggletip(
+        button.current.getBoundingClientRect(),
+        { width: note.current?.offsetWidth ?? 280, height: note.current?.offsetHeight ?? 0 },
+        { width: window.innerWidth, height: window.innerHeight },
+      ),
     );
-    setPos({ top: r.bottom + 8, left });
   }, [open]);
 
   useEffect(() => {
