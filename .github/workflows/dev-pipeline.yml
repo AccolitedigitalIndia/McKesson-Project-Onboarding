@@ -22,6 +22,10 @@ permissions:
 jobs:
   ci:
     uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+      security-events: write # CodeQL in ci.yml uploads its results; a called workflow cannot ask for more than this
+      actions: read
 
   deploy:
     needs: ci

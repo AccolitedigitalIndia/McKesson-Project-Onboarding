@@ -18,7 +18,8 @@ infra/devops/
   environments/          one <env>.conf per environment the pipeline deploys to (registry, cluster, namespace,
                          values file), and images.json (the images the pipeline builds)
   scripts/run-job.sh     run one of those Jobs against a registry and tag, wait, print its logs (CI and laptop)
-  docs/                  build-deploy-pipeline.md (CI and deploys); tls-certificate-dev.md (issue and renew the dev
+  docs/                  build-deploy-pipeline.md (CI and deploys); pr-quality-gates.md (PR checks, rulesets,
+                         CODEOWNERS); tls-certificate-dev.md (issue and renew the dev
                          HTTPS certificate for mck.dev-bounteous.com); internal-services-dev.md (Key Vault,
                          workload identities, user-service and invitation-service on dev)
 ```

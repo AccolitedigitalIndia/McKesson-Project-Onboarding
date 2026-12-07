@@ -4,6 +4,9 @@
 #   - on every pull request into dev or main, so a problem shows before the merge
 #   - called by dev-pipeline.yml on every push to dev, which then deploys to dev only if this passes
 #     (the images are built again by deploy.yml there, so this job builds on pull requests only)
+# Security scans (CodeQL on the code, dependency review on what a pull request adds) run once the repository
+# variable SECURITY_SCAN_ENABLED is "true": on a private repository they need GitHub Advanced Security, so they
+# stay skipped (a skipped required check passes) until that is confirmed. See infra/devops/docs/pr-quality-gates.md.
 # Not covered: Terraform (terraform-plan.yml).
 name: ci
 
@@ -112,3 +115,44 @@ jobs:
             VITE_API_BASE_URL=/api
             VITE_SIGNIN_TRANSPORT=okta_js
           push: false
+
+  # Static analysis of the code. Runs on pull requests and on pushes to dev: the results for dev are the baseline
+  # a pull request's new alerts are compared with. "none" build mode: no build needed for these languages.
+  codeql:
+    name: CodeQL (${{ matrix.language }})
+    if: vars.SECURITY_SCAN_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      security-events: write # upload the results to the repository's code scanning
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [javascript-typescript, python]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: github/codeql-action/init@74c1aea9df7c0f02e9b7bfe4a8935abf2e5e3aa6 # v3
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+
+      - uses: github/codeql-action/analyze@74c1aea9df7c0f02e9b7bfe4a8935abf2e5e3aa6 # v3
+        with:
+          category: /language:${{ matrix.language }}
+
+  # Fails a pull request that adds a dependency with a known high or critical vulnerability.
+  dependency-review:
+    name: dependency review
+    if: github.event_name == 'pull_request' && vars.SECURITY_SCAN_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: actions/dependency-review-action@2031cfc080254a8a887f58cffee85186f0e49e48 # v4.9.0
+        with:
+          fail-on-severity: high
