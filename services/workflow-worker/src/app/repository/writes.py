@@ -22,7 +22,7 @@ from typing import Any
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 from wf_engine.actions import PlannedAction
-from wf_engine.decision.models import Decision
+from wf_engine.decision.models import Decision, StatusChange
 
 from app.repository.intake import SYSTEM
 
@@ -84,7 +84,14 @@ class DecisionWriter:
         for planned in decision.actions:
             if await self._queue(case_uid, tenant_uid, instances.get(planned.step_code), planned):
                 queued.add(planned.idempotency_key)
+        for planned in decision.skipped:
+            # came due while on hold: kept as done, never sent, so the resume does not plan it again
+            await self._queue(
+                case_uid, tenant_uid, instances.get(planned.step_code), planned, skipped=True
+            )
         await self._write_clock_events(case_uid, tenant_uid, instances, decision)
+        if decision.status_change is not None:
+            await self.apply_status(case_uid, tenant_uid, decision.status_change)
         await self._log(
             case_uid,
             tenant_uid,
@@ -96,6 +103,58 @@ class DecisionWriter:
             duration_ms,
         )
         return Saved(len(decision.changes), len(queued), len(decision.held))
+
+    async def apply_status(
+        self, case_uid: uuid.UUID, tenant_uid: uuid.UUID, change: StatusChange
+    ) -> None:
+        """Move the onboarding to the new status and keep the move in the history.
+
+        The reason and who asked come from the current ``case_status`` decision, which the event
+        recorded. Cancelling ends the onboarding (completed_at); resuming clears the reason.
+        """
+        asked = (
+            await self.session.execute(
+                text(
+                    "SELECT details ->> 'reason', decided_by FROM runtime.onboarding_case_decision "
+                    "WHERE onboarding_case_uid = :c AND kind = 'case_status' "
+                    "AND onboarding_case_account_uid IS NULL AND is_current"
+                ),
+                {"c": case_uid},
+            )
+        ).first()
+        reason_key, decided_by = (asked[0], asked[1]) if asked else (None, "controller")
+        scope = {"on_hold": "hold", "cancelled": "cancel"}.get(change.status)
+        reason_uid = None
+        if scope is not None and reason_key is not None:
+            reason_uid = await self._one(
+                "SELECT uid FROM config.reason_code WHERE scope = :s AND code_key = :k",
+                {"s": scope, "k": reason_key},
+            )
+        await self.session.execute(
+            text(
+                "UPDATE runtime.onboarding_case SET status = :s, reason_code_uid = :r, "
+                "completed_at = CASE WHEN :s IN ('cancelled', 'complete') THEN now() "
+                "ELSE completed_at END, "
+                "updated_by = :sys WHERE uid = :c"
+            ),
+            {"s": change.status, "r": reason_uid, "c": case_uid, "sys": SYSTEM},
+        )
+        await self.session.execute(
+            text(
+                "INSERT INTO runtime.onboarding_status_history (created_by, tenant_uid, "
+                "onboarding_case_uid, from_status, to_status, reason_code_uid, changed_by) "
+                "VALUES (:sys, :t, :c, :f, :s, :r, :by)"
+            ),
+            {
+                "sys": SYSTEM,
+                "t": tenant_uid,
+                "c": case_uid,
+                "f": change.previous,
+                "s": change.status,
+                "r": reason_uid,
+                "by": decided_by,
+            },
+        )
 
     async def _write_clock_events(
         self,
@@ -253,6 +312,7 @@ class DecisionWriter:
         tenant_uid: uuid.UUID,
         instance_uid: uuid.UUID | None,
         planned: PlannedAction,
+        skipped: bool = False,
     ) -> bool:
         target = await self._target(planned)
         payload = {**planned.payload, "onboarding_id": str(case_uid)}
@@ -261,9 +321,9 @@ class DecisionWriter:
                 "INSERT INTO runtime.outbox_action (created_by, updated_by, tenant_uid, "
                 "onboarding_case_uid, workflow_step_instance_uid, action_type, "
                 "adapter_operation_uid, queue_uid, notification_template_uid, "
-                "notification_audience_uid, payload, idempotency_key) "
+                "notification_audience_uid, payload, idempotency_key, status, last_error) "
                 "VALUES (:sys, :sys, :t, :c, :i, :type, :op, :queue, :tpl, :aud, "
-                "CAST(:payload AS jsonb), :key) "
+                "CAST(:payload AS jsonb), :key, :status, :err) "
                 "ON CONFLICT (idempotency_key) DO NOTHING RETURNING uid"
             ),
             {
@@ -274,6 +334,10 @@ class DecisionWriter:
                 "type": planned.action_type,
                 "payload": json.dumps(payload, default=str),
                 "key": f"{case_uid}:{planned.idempotency_key}",
+                "status": "done" if skipped else "pending",
+                "err": "Not sent: it came due while the onboarding was on hold"
+                if skipped
+                else None,
                 **target,
             },
         )

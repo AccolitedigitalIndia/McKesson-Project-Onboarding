@@ -63,6 +63,7 @@ async def task_titles(conn: AsyncConnection, case: str) -> list[str]:
         "SELECT payload->>'title' FROM runtime.outbox_action "
         f"WHERE onboarding_case_uid = '{case}' AND action_type = 'create_task' "
         "AND payload->>'queue' = 'onboarding_specialist' "
+        "AND last_error IS DISTINCT FROM 'Not sent: it came due while the onboarding was on hold' "
         "AND (payload->>'title' LIKE 'Remind the customer%' "
         "OR payload->>'title' LIKE 'The invitation has expired%')",
     )
@@ -221,3 +222,63 @@ async def test_the_onboarding_clock_schedules_its_warning_and_its_breach(
         ("workflow.sla.onboarding_time.warning",),
     ]
     await settle(db, case)  # no step responds to them yet: the controller reads and moves on
+
+
+async def hold(client: httpx.AsyncClient, conn: AsyncConnection, case: str) -> None:  # noqa: F811
+    held = event(
+        "command_center.onboarding.held",
+        {"onboarding_id": case},
+        actor="a.b",
+        reason="awaiting_customer",
+    )
+    assert (await post(client, held)).status_code == 202
+    await settle(conn, case)
+    assert await one(conn, f"SELECT status FROM runtime.onboarding_case WHERE uid = '{case}'") == (
+        "on_hold"
+    )
+
+
+async def test_a_reminder_that_comes_due_during_a_hold_is_dropped_not_sent_after_the_resume(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+) -> None:
+    case = await at_s05(client, db, "006-timer-hold-1")
+    await hold(client, db, case)
+    await move_time_forward(db, case, 3)
+    assert await deliver(db, case) == 1
+    await settle(db, case)
+    assert await task_titles(db, case) == [], "nothing is sent while the onboarding is on hold"
+
+    resumed = event("command_center.onboarding.resumed", {"onboarding_id": case}, actor="a.b")
+    assert (await post(client, resumed)).status_code == 202
+    await settle(db, case)
+    assert await one(db, f"SELECT status FROM runtime.onboarding_case WHERE uid = '{case}'") == (
+        "active"
+    )
+    assert await task_titles(db, case) == [], "the late reminder is not sent after the resume"
+    assert (
+        await one(
+            db,
+            "SELECT count(*) FROM runtime.outbox_action "
+            f"WHERE onboarding_case_uid = '{case}' AND status = 'done' AND sent_at IS NULL "
+            "AND last_error LIKE 'Not sent%'",
+        )
+        == 1
+    ), "it is recorded as dropped"
+
+
+async def test_an_expiry_that_comes_due_during_a_hold_is_still_answered(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+) -> None:
+    case = await at_s05(client, db, "006-timer-hold-2")
+    await move_time_forward(db, case, 3)
+    assert await deliver(db, case) == 1
+    await settle(db, case)  # the reminder task is made and the expiry is scheduled
+    assert EXPIRY in await scheduled(db, case)
+
+    await hold(client, db, case)
+    await move_time_forward(db, case, 4)
+    assert await deliver(db, case) == 1
+    await settle(db, case)
+    assert "The invitation has expired: decide what to do" in await task_titles(db, case)

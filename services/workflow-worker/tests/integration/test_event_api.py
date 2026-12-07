@@ -1005,6 +1005,15 @@ async def test_a_root_onboarding_is_never_given_the_child_workflow(
     )
     assert used == await version_of(db, "provider_solutions")
     assert used != await version_of(db, "provider_site")
+    # Phase 1: a parent-only onboarding names no parent and no site (the Phase 2 columns stay null)
+    assert (
+        await one(
+            db,
+            "SELECT parent_onboarding_case_uid IS NULL AND site_account_uid IS NULL "
+            "FROM runtime.onboarding_case WHERE opportunity_id = '006-child-lookup-1'",
+        )
+        is True
+    )
 
 
 async def test_the_lookup_gives_a_child_the_child_workflow_and_a_root_the_parent_one(

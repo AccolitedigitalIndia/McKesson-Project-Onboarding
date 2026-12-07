@@ -56,11 +56,11 @@ x AS (
     ('customer_access', 1, 'on_event', 'schedule_event', NULL,
      '{"event": "workflow.timer.s05_invitation.reminder_due", "after": "48 hours", "when": {"event_seen": "okta.invitation.sent"}, "rule": "invitation", "part": "reminder_schedule"}'),
     ('customer_access', 2, 'on_event', 'create_task', 'onboarding_specialist',
-     '{"title": "Remind the customer to sign in: the invitation was sent 48 hours ago", "when": {"event_seen": "workflow.timer.s05_invitation.reminder_due"}, "context": {"Customer": {"case": "tenant_name"}, "Opportunity": {"case": "opportunity_id"}}, "rule": "invitation", "part": "reminder_response"}'),
+     '{"title": "Remind the customer to sign in: the invitation was sent 48 hours ago", "when": {"event_seen": "workflow.timer.s05_invitation.reminder_due"}, "context": {"Customer": {"case": "tenant_name"}, "Opportunity": {"case": "opportunity_id"}}, "rule": "invitation", "part": "reminder_response", "while_held": "skip"}'),
     ('customer_access', 3, 'on_event', 'schedule_event', NULL,
      '{"event": "workflow.timer.s05_invitation.expiry_due", "after": "72 hours", "when": {"event_seen": "workflow.timer.s05_invitation.reminder_due"}, "rule": "invitation", "part": "expiry_schedule"}'),
     ('customer_access', 4, 'on_event', 'create_task', 'onboarding_specialist',
-     '{"title": "The invitation has expired: decide what to do", "when": {"event_seen": "workflow.timer.s05_invitation.expiry_due"}, "context": {"Customer": {"case": "tenant_name"}, "Opportunity": {"case": "opportunity_id"}}, "rule": "invitation", "part": "expiry_response"}')
+     '{"title": "The invitation has expired: decide what to do", "when": {"event_seen": "workflow.timer.s05_invitation.expiry_due"}, "context": {"Customer": {"case": "tenant_name"}, "Opportunity": {"case": "opportunity_id"}}, "rule": "invitation", "part": "expiry_response", "while_held": "run"}')
   ) AS a(step_key, position, fires_when, action_type, queue_key, params)
     ON a.step_key = s.step_key
   LEFT JOIN config.queue q ON q.queue_key = a.queue_key

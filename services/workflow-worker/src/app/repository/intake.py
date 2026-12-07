@@ -602,8 +602,20 @@ class IntakeRepository:
         ).first()
         return found is not None
 
+    async def reason_code_exists(self, scope: str, code_key: str) -> bool:
+        found = await self.session.execute(
+            text("SELECT 1 FROM config.reason_code WHERE scope = :s AND code_key = :k"),
+            {"s": scope, "k": code_key},
+        )
+        return found.first() is not None
+
     async def record_decision(
-        self, case: CaseRef, kind: str, outcome: str, decided_by: str
+        self,
+        case: CaseRef,
+        kind: str,
+        outcome: str,
+        decided_by: str,
+        details: dict[str, str] | None = None,
     ) -> bool:
         """Record a decision about the onboarding as a new version. False if it is the current one.
 
@@ -633,8 +645,8 @@ class IntakeRepository:
         await self.session.execute(
             text(
                 "INSERT INTO runtime.onboarding_case_decision (created_by, updated_by, tenant_uid, "
-                "onboarding_case_uid, kind, version_no, outcome, decided_by) "
-                "VALUES (:sys, :sys, :t, :c, :k, :n, :o, :by)"
+                "onboarding_case_uid, kind, version_no, outcome, decided_by, details) "
+                "VALUES (:sys, :sys, :t, :c, :k, :n, :o, :by, CAST(:d AS jsonb))"
             ),
             {
                 "sys": SYSTEM,
@@ -644,6 +656,7 @@ class IntakeRepository:
                 "n": (current[1] + 1) if current is not None else 1,
                 "o": outcome,
                 "by": decided_by,
+                "d": json.dumps(details or {}),
             },
         )
         return True

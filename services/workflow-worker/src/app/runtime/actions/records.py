@@ -85,6 +85,9 @@ class RecordDecisionParams(BaseModel):
     kind: str = Field(pattern=KEY, max_length=60)
     outcome: str | None = Field(default=None, pattern=KEY, max_length=60)
     outcome_from: Literal["status"] | None = None
+    # Hold and cancel: the event must carry a reason code of this scope (``reason``), which is kept
+    # with the decision. Left out: no reason is asked for.
+    reason_scope: Literal["hold", "cancel"] | None = None
 
     @model_validator(mode="after")
     def _one_source(self) -> Self:
@@ -110,8 +113,21 @@ class RecordDecision(ActionExecutor):
             raise ApiError(
                 422, "status_required", "This event type records its status as the outcome"
             )
+        details: dict[str, str] | None = None
+        scope = self.params.reason_scope
+        if scope is not None:
+            reason = ctx.event.reason
+            if reason is None:
+                raise ApiError(422, "reason_required", f"This event needs a {scope} reason")
+            if not await ctx.repo.reason_code_exists(scope, reason):
+                raise ApiError(422, "unknown_reason", f"No {scope} reason {reason!r}")
+            details = {"reason": reason}
         await ctx.repo.record_decision(
-            case, self.params.kind, outcome, ctx.event.actor or ctx.definition.source_system
+            case,
+            self.params.kind,
+            outcome,
+            ctx.event.actor or ctx.definition.source_system,
+            details,
         )
 
 

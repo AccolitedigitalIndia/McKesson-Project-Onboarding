@@ -114,6 +114,8 @@ def _respond(
 ) -> tuple[str, dict[str, Any], dict[str, str | None]]:
     """(action type, params, the keys the row refers to)."""
     when = {"event_seen": when_type}
+    # while the onboarding is on hold: an expiry still gets its response, a reminder is dropped
+    held = "run" if part == "expiry_response" else "skip"
     if resp.kind == "task":
         params = {
             "title": resp.title,
@@ -124,9 +126,10 @@ def _respond(
             },
             "rule": name,
             "part": part,
+            "while_held": held,
         }
         return "create_task", params, {"queue": resp.queue, "template": None, "audience": None}
-    params = {"variables": {}, "when": when, "rule": name, "part": part}
+    params = {"variables": {}, "when": when, "rule": name, "part": part, "while_held": held}
     return (
         "send_notice",
         params,

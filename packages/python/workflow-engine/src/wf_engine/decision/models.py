@@ -51,6 +51,14 @@ class ClockChange:
 
 
 @dataclass(frozen=True)
+class StatusChange:
+    """The onboarding moves to a new status (hold, resume, cancel)."""
+
+    previous: str
+    status: str
+
+
+@dataclass(frozen=True)
 class Decision:
     evaluated_at: datetime
     facts: dict[str, bool]
@@ -58,8 +66,16 @@ class Decision:
     changes: tuple[StepChange, ...] = ()
     actions: tuple[PlannedAction, ...] = ()  # to queue now
     held: tuple[PlannedAction, ...] = field(default=())  # not queued: an input has no value yet
+    # Came due while on hold and are dropped, not queued late (while_held "skip").
+    # The worker records them as skipped so that the resume does not plan them again.
+    skipped: tuple[PlannedAction, ...] = field(default=())
     clock_changes: tuple[ClockChange, ...] = ()
+    status_change: StatusChange | None = None
+    # A requested status the controller did not apply, with the reason (for the log).
+    status_ignored: str | None = None
 
     @property
     def is_empty(self) -> bool:
-        return not (self.changes or self.actions or self.clock_changes)
+        return not (
+            self.changes or self.actions or self.skipped or self.clock_changes or self.status_change
+        )

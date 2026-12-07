@@ -360,6 +360,7 @@ class ViewRepository:
             decisions={d.kind: d.outcome for d in decisions},
             events_seen=frozenset(events),
             clocks=clocks,
+            case_status=case.status if case else "active",
         )
         return LoadedState(state, values, decisions, events)
 

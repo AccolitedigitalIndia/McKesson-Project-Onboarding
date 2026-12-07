@@ -70,6 +70,9 @@ class OnboardingState:
     step_instances: Mapping[str, StepInstance] = field(default_factory=dict)
     # The SLA clocks by clock key.
     clocks: Mapping[str, ClockState] = field(default_factory=dict)
+    # The status of the onboarding now: active, on_hold, postponed, cancelled or complete. A request
+    # to change it is the current ``case_status`` decision (see case_status.py).
+    case_status: str = "active"
 
     def identifier_for(self, account_key: str, id_type: str) -> tuple[str, str] | None:
         """The number to use for a child site: its own verified one, else the customer's.

@@ -245,6 +245,7 @@ def test_the_input_format_is_published_in_the_openapi_document(client: TestClien
         "tenant",
         "contact",
         "actor",
+        "reason",
         "values",
         "identifiers",
         "account",

@@ -16,6 +16,7 @@ the listener only checks it and stores it. So nothing here depends on how a sour
       "tenant": {"name": "Patel Ophthalmology"},           # start events: the customer's new tenant
       "contact": {"email": "..."},                         # start events: the primary user
       "actor": "s.shah",                                   # who did it at the source (a decision)
+      "reason": "awaiting_customer",                       # why: hold and cancel (a reason code)
       "values": {"specialty": "ophthalmology"},            # data field key -> value
       "identifiers": {"hin": "HIN0001"},                   # the customer numbers: type -> value
       "data": {}                                           # anything else the source sent
@@ -136,6 +137,9 @@ class EventIn(BaseModel):
     contact: Contact | None = None
     # Who did it at the source (a staff member's user key), for an event that records a decision.
     actor: str | None = Field(default=None, min_length=1, max_length=200)
+    # Why, as a reason code key (config.reason_code): required by an event that holds or cancels
+    # the onboarding (its record_decision has a ``reason_scope``), ignored by the others.
+    reason: str | None = Field(default=None, pattern=KEY, max_length=60)
     # data field key -> value. A start event writes them as version 1 of the onboarding's values.
     values: dict[str, Any] = Field(default_factory=dict)
     # The numbers the customer is known by (a HIN), type -> value. The type is a TenantIdType.

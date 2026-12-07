@@ -43,6 +43,11 @@ which part of it. The controller ignores them.
 An ``on_event`` action fires once its ``when`` condition (the format of a dependency) is true while
 its step runs; no other action takes ``when``.
 
+An ``on_event`` action may say what to do while the onboarding is on hold, with ``while_held``:
+``"run"`` (still respond: an expiry), ``"skip"`` (drop it: a reminder that came due during the hold
+is not sent late, after the resume). Left out, the action waits and is planned at the first
+evaluation after the resume. See ``evaluate_held`` in controller.py.
+
 Any action may also have ``only_if``: a condition over facts. The action is planned only if it is
 true. For an adapter operation that has a ``param_schema`` in the snapshot, ``inputs`` must name
 every required property and, if the schema forbids others, nothing else.
@@ -71,6 +76,7 @@ from wf_engine.snapshot.models import Action, Calendar, Step
 
 CASE_ATTRIBUTES = ("onboarding_id", "opportunity_id", "tenant_name", "customer_type")
 _MAPPING_KEY = {"call_adapter": "inputs", "create_task": "context", "send_notice": "variables"}
+WHILE_HELD = ("run", "skip")
 _ALLOWED = {
     "call_adapter": {"inputs", "only_if", "when", "fields"},
     "create_task": {"title", "context", "on_complete", "only_if", "when", "rule", "part"},
@@ -80,6 +86,7 @@ _ALLOWED = {
     "send_credit_package": {"only_if", "when"},
     "schedule_event": {"event", "after", "calendar", "data", "only_if", "when", "rule", "part"},
 }
+_ALLOWED = {kind: {*params, "while_held"} for kind, params in _ALLOWED.items()}
 
 
 def _source_problems(src: Any, field_keys: set[str]) -> list[str]:
@@ -134,6 +141,9 @@ def params_problems(action: Action, field_keys: set[str]) -> list[str]:
     only_if = action.params.get("only_if")
     if only_if is not None:
         problems += [f"only_if: {p}" for p in shape_problems(only_if)]
+    while_held = action.params.get("while_held")
+    if while_held is not None and (while_held not in WHILE_HELD or action.fires_when != "on_event"):
+        problems.append(f"while_held is one of {', '.join(WHILE_HELD)}, on an on_event action")
     on_complete = action.params.get("on_complete")
     if on_complete is not None and not (
         action.action_type == "create_task"
@@ -193,6 +203,7 @@ class PlannedAction:
     payload: dict[str, Any]
     missing: tuple[str, ...]  # inputs whose source has no value yet
     idempotency_key: str
+    while_held: str | None = None  # run, skip, or None (wait for the resume): see WHILE_HELD
 
 
 def _plain(value: Any) -> Any:
@@ -333,6 +344,7 @@ def plan_actions(
                 payload,
                 missing,
                 _key(step, action, run_no, payload),
+                action.params.get("while_held"),
             )
         )
     return planned

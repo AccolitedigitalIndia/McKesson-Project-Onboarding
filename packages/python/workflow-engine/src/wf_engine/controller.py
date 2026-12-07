@@ -29,7 +29,14 @@ from datetime import datetime
 
 from wf_engine import documents, timers, values
 from wf_engine.actions import PlannedAction, plan_actions
-from wf_engine.decision.models import Decision, StepChange, StepResult, StepStatusName
+from wf_engine.case_status import plan_status
+from wf_engine.decision.models import (
+    Decision,
+    StatusChange,
+    StepChange,
+    StepResult,
+    StepStatusName,
+)
 from wf_engine.rules import RuleEvaluator
 from wf_engine.snapshot.models import Snapshot
 from wf_engine.state.models import OnboardingState
@@ -42,11 +49,72 @@ from wf_engine.steps import StepState, derive_steps
 HANDLED_SCOPES = ("onboarding", "account", "form")
 
 
+def evaluate_held(
+    snapshot: Snapshot, state: OnboardingState, now: datetime, rules: RuleEvaluator
+) -> Decision:
+    """An onboarding on hold: nothing starts, nothing finishes, no clock moves. Only the
+    ``on_event`` actions of the steps that are running are looked at, and each says what to do
+    (``while_held``): ``run`` is planned (an expiry still gets its response), ``skip`` is recorded
+    as dropped (a reminder is not sent late after the resume), and the rest waits for the resume."""
+    evaluation = derive_steps(snapshot, state, rules)
+    ctx = evaluation.ctx
+    run: list[PlannedAction] = []
+    skipped: list[PlannedAction] = []
+    for step in snapshot.steps:
+        saved = state.step_instances.get(step.code)
+        if not (
+            step.scope in HANDLED_SCOPES
+            and step.enabled
+            and saved is not None
+            and saved.status in ("started", "needs_attention")
+        ):
+            continue
+        for planned in plan_actions(step, ctx, saved.run_no, "on_event", now, snapshot.calendars):
+            if planned.missing:
+                continue
+            if planned.while_held == "run":
+                run.append(planned)
+            elif planned.while_held == "skip":
+                skipped.append(planned)
+    return Decision(
+        evaluated_at=now,
+        facts=evaluation.facts,
+        step_results=tuple(
+            StepResult(
+                step.code,
+                status.state.value,
+                inst.status if (inst := state.step_instances.get(step.code)) else None,
+            )
+            for step, status in zip(snapshot.steps, evaluation.steps, strict=True)
+        ),
+        actions=tuple(run),
+        skipped=tuple(skipped),
+    )
+
+
 def evaluate(
     snapshot: Snapshot, state: OnboardingState, now: datetime, rules: RuleEvaluator
 ) -> Decision:
     evaluation = derive_steps(snapshot, state, rules)
     ctx = evaluation.ctx
+
+    # Hold and cancel: the status moves and nothing else is decided, as for any onboarding that is
+    # not active (nothing new starts). The request is applied before anything is planned.
+    status_change, status_ignored = plan_status(state)
+    if status_change is not None and status_change.status != "active":
+        return Decision(
+            evaluated_at=now,
+            facts=evaluation.facts,
+            step_results=tuple(
+                StepResult(
+                    step.code,
+                    status.state.value,
+                    inst.status if (inst := state.step_instances.get(step.code)) else None,
+                )
+                for step, status in zip(snapshot.steps, evaluation.steps, strict=True)
+            ),
+            status_change=status_change,
+        )
     changes: list[StepChange] = []
     actions: list[PlannedAction] = []
     held: list[PlannedAction] = []
@@ -102,6 +170,16 @@ def evaluate(
     timed = timers.plan(snapshot, state, now, changes)
     actions += timed.actions
 
+    # Complete: every enabled step that runs as a step is done (S20 alone is not enough). Final.
+    if status_change is None and state.case_status == "active":
+        running = [
+            r
+            for r, s in zip(results, snapshot.steps, strict=True)
+            if s.enabled and s.scope in HANDLED_SCOPES
+        ]
+        if running and all(r.saved_status == "done" for r in running):
+            status_change = StatusChange("active", "complete")
+
     return Decision(
         evaluated_at=now,
         facts=evaluation.facts,
@@ -110,4 +188,6 @@ def evaluate(
         actions=tuple(actions),
         held=tuple(held),
         clock_changes=timed.clock_changes,
+        status_change=status_change,
+        status_ignored=status_ignored,
     )

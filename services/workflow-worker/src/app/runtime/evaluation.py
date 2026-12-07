@@ -14,7 +14,10 @@ The Decision also carries the SLA clock events. Time is not a trigger: a ``sched
 becomes a ``runtime.scheduled_event`` (executor/senders/schedule_event.py), and when it is due it
 arrives as an ordinary event (``runtime/scheduled.py``).
 
-Not yet: the onboarding status, steps of the other scopes, a rule
+An onboarding on hold is evaluated only for the actions that say ``while_held`` (see
+``evaluate_held``); one that is cancelled, complete or postponed is not evaluated.
+
+Not yet: postponed, steps of the other scopes, a rule
 engine (``NoRules``: a step that depends on a rule stays waiting). Nothing here logs an event, a
 value or a payload: ids and counts only (ADR-0005).
 """
@@ -28,13 +31,14 @@ from datetime import UTC, datetime
 from onboard_logging import get_logger
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
-from wf_engine.controller import evaluate
+from wf_engine.case_status import plan_status
+from wf_engine.controller import evaluate, evaluate_held
 from wf_engine.rules import NoRules, RuleEvaluator
 
 from app.executor.outbox import notify_outbox
 from app.repository.intake import SYSTEM
 from app.repository.snapshots import load_snapshot
-from app.repository.view import ViewRepository
+from app.repository.view import LoadedState, ViewRepository
 from app.repository.writes import DecisionWriter
 from app.runtime.claim import PendingEvent
 
@@ -52,6 +56,35 @@ async def _mark_processed(session: AsyncSession, events: list[PendingEvent]) -> 
         )
 
 
+async def _evaluate_held(
+    session: AsyncSession,
+    case_uid: uuid.UUID,
+    events: list[PendingEvent],
+    loaded: LoadedState,
+    rules: RuleEvaluator | None,
+    started: float,
+) -> None:
+    """An onboarding on hold: only the actions that say what to do while held (an expiry's
+    response runs, a reminder that came due is dropped). Nothing starts or finishes."""
+    snapshot = await load_snapshot(ViewRepository(session), case_uid)
+    decision = evaluate_held(snapshot, loaded.state, datetime.now(UTC), rules or NoRules())
+    duration_ms = round((time.perf_counter() - started) * 1000)
+    saved = await DecisionWriter(session).save(
+        case_uid, decision, "event", events[-1].inbox_uid if events else None, duration_ms
+    )
+    await _mark_processed(session, events)
+    if saved.actions_queued:
+        await notify_outbox(session)
+    log.info(
+        "onboarding_decided_while_held",
+        onboarding_case_uid=str(case_uid),
+        events=len(events),
+        actions_queued=saved.actions_queued,
+        actions_skipped=len(decision.skipped),
+        duration_ms=duration_ms,
+    )
+
+
 async def evaluate_onboarding(
     session: AsyncSession,
     case_uid: uuid.UUID,
@@ -63,23 +96,46 @@ async def evaluate_onboarding(
     case = await repo.workflow(case_uid)
     if case is None:
         raise LookupError("the onboarding does not exist")
-    if case.status != "active":
-        # held, postponed, cancelled or complete: the events are recorded and nothing
-        # starts. They are looked at again at the first evaluation after it is active again.
-        # it is active again.
-        await _mark_processed(session, events)
-        log.info(
-            "onboarding_evaluation_skipped",
-            onboarding_case_uid=str(case_uid),
-            status=case.status,
-            events=len(events),
-        )
-        return
-    snapshot = await load_snapshot(repo, case_uid)
     loaded = await repo.state(case_uid)
+    if case.status != "active":
+        # held, postponed, cancelled or complete: nothing starts. The one thing that can happen
+        # is a request to change the status (resume, cancel), which is applied here, because the
+        # controller is not run for an onboarding that is not active. Anything else is recorded
+        # and looked at again at the first evaluation after it is active again.
+        change, ignored = plan_status(loaded.state)
+        if ignored:
+            log.info("case_status_request_ignored", onboarding_case_uid=str(case_uid), why=ignored)
+        if change is not None:
+            await DecisionWriter(session).apply_status(case_uid, case.tenant_uid, change)
+            log.info(
+                "case_status_changed",
+                onboarding_case_uid=str(case_uid),
+                previous=change.previous,
+                status=change.status,
+            )
+        if change is None and case.status == "on_hold":
+            await _evaluate_held(session, case_uid, events, loaded, rules, started)
+            return
+        if change is None or change.status != "active":
+            await _mark_processed(session, events)
+            log.info(
+                "onboarding_evaluation_skipped",
+                onboarding_case_uid=str(case_uid),
+                status=change.status if change else case.status,
+                events=len(events),
+            )
+            return
+        loaded = await repo.state(case_uid)  # now active: carry on and evaluate it
+    snapshot = await load_snapshot(repo, case_uid)
     # TODO(rules-engine): NoRules is a stub that answers False for every rule, and WORKER_RULES=mock
     # a mock of one rule. Pass the real rules engine here (see wf_engine/rules.py).
     decision = evaluate(snapshot, loaded.state, datetime.now(UTC), rules or NoRules())
+    if decision.status_ignored:
+        log.info(
+            "case_status_request_ignored",
+            onboarding_case_uid=str(case_uid),
+            why=decision.status_ignored,
+        )
     duration_ms = round((time.perf_counter() - started) * 1000)
     saved = await DecisionWriter(session).save(
         case_uid,
