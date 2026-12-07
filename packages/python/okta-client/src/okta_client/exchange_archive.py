@@ -4,11 +4,12 @@
 masked (see `redaction`), and hands it to an `ExchangeSink`. The invitation-service's sink writes
 it to Azure Blob (cold) storage; this package knows nothing about Azure.
 
-What is stored: method, full URL, headers, JSON bodies, status, duration and the request id of the
+What is stored: method, URL, headers, JSON bodies, status, duration and the request id of the
 caller (read from the structlog context that `onboard_logging` binds). What is never stored: the
 Authorization header (the Okta admin token), cookies, and any field holding a token, a password or
-an activation link. Those are `***`. The record does contain the invitee's email and name, because
-they are in Okta's request and response bodies and in the URL of a user lookup.
+an activation link. Those are `***`. The URL is masked too (`redaction.mask_url`): the login of a
+user lookup is `{login}` and query values other than flags and paging are `***`. The record still
+contains the invitee's email and name, because they are in Okta's request and response bodies.
 
 A sink must never raise into the caller; `record_exchange` also swallows anything it throws.
 """
@@ -22,7 +23,7 @@ from typing import Any, Protocol
 import httpx
 import structlog
 
-from okta_client.redaction import mask_headers, mask_json
+from okta_client.redaction import mask_headers, mask_json, mask_url
 
 log = structlog.get_logger(__name__)
 
@@ -63,7 +64,7 @@ def build_record(
         "duration_ms": round(duration_ms, 1),
         "request": {
             "method": request.method,
-            "url": str(request.url),
+            "url": mask_url(str(request.url)),
             "headers": mask_headers(request.headers),
             "body": _body(request.content),
         },

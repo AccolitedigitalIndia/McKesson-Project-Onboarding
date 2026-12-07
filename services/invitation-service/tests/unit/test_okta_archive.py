@@ -9,6 +9,8 @@ from typing import Any
 
 import httpx
 import pytest
+import structlog
+import structlog.testing
 from app.config import Settings
 from app.main import create_app
 from app.okta_archive import BlobExchangeArchive, blob_name
@@ -52,6 +54,23 @@ def test_blob_name_is_dated_and_safe() -> None:
     assert blob_name({}, now).startswith("okta/2026/11/23/090507123-no-request-")
 
 
+def test_blob_name_uses_the_records_own_call_time() -> None:
+    later = datetime(2026, 12, 1, 23, 59, 59, 999000, tzinfo=UTC)
+    name = blob_name({"request_id": "r1", "time": "2026-11-23T09:05:07.123+00:00"}, later)
+    assert name.startswith("okta/2026/11/23/090507123-r1-")
+    naive = blob_name({"request_id": "r1", "time": "2026-11-23T09:05:07.123"}, later)
+    assert naive.startswith("okta/2026/11/23/090507123-r1-")
+    other_zone = blob_name({"time": "2026-11-23T01:30:00.000-05:00"}, later)
+    assert other_zone.startswith("okta/2026/11/23/063000000-no-request-")  # stored as UTC
+
+
+@pytest.mark.parametrize("bad", [None, "", "garbage", 123, "2026-13-45T99:00:00"])
+def test_blob_name_falls_back_when_time_is_missing_or_bad(bad: Any) -> None:
+    now = datetime(2026, 11, 23, 9, 5, 7, 123456, tzinfo=UTC)
+    record = {"request_id": "r1"} if bad is None else {"request_id": "r1", "time": bad}
+    assert blob_name(record, now).startswith("okta/2026/11/23/090507123-r1-")
+
+
 async def test_records_are_uploaded_as_cold_json_and_drained_on_close() -> None:
     container = FakeContainer()
     archive = _archive(container)
@@ -90,6 +109,81 @@ async def test_a_full_queue_drops_records_instead_of_blocking() -> None:
     assert [b[1]["n"] for b in container.blobs] == [1]
 
 
+async def test_the_drop_counter_counts_a_full_queue() -> None:
+    archive = _archive(FakeContainer(), queue_size=1)  # not started: nothing drains the queue
+    for n in range(3):
+        archive.submit({"n": n})
+    assert archive.dropped == 2
+
+
+async def test_the_drop_counter_counts_failed_uploads() -> None:
+    archive = _archive(FakeContainer(fail=True))
+    archive.start()
+    archive.submit({"n": 1})
+    archive.submit({"n": 2})
+    await archive.aclose()
+    assert archive.dropped == 2
+
+
+async def test_nothing_is_counted_as_dropped_when_everything_uploads() -> None:
+    container = FakeContainer()
+    archive = _archive(container)
+    archive.start()
+    archive.submit({"n": 1})
+    await archive.aclose()
+    assert len(container.blobs) == 1
+    assert archive.dropped == 0
+
+
+async def test_the_drop_counter_counts_records_left_at_shutdown(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class StuckContainer(FakeContainer):
+        async def upload_blob(self, name: str, data: bytes, **kwargs: Any) -> None:
+            await asyncio.sleep(3600)
+
+    monkeypatch.setattr("app.okta_archive._DRAIN_TIMEOUT_SECONDS", 0.05)
+    archive = _archive(StuckContainer())
+    archive.start()
+    for n in range(3):
+        archive.submit({"n": n})
+    await archive.aclose()
+    assert archive.dropped == 3  # one in flight, two still queued
+
+
+async def test_a_warning_reports_the_running_drop_total() -> None:
+    archive = _archive(FakeContainer(), queue_size=1)
+    with structlog.testing.capture_logs() as logs:  # the events, whatever the renderer is
+        for n in range(3):
+            archive.submit({"n": n})
+    dropped = [e for e in logs if e["event"] == "okta_archive_dropped"]
+    assert [(e["reason"], e["dropped_total"]) for e in dropped] == [
+        ("queue_full", 1),
+        ("queue_full", 2),
+    ]
+
+
+def test_enabling_the_archive_requires_a_container(make_settings: SettingsFactory) -> None:
+    url = "https://x.blob.core.windows.net"
+    for missing in (None, "", "   "):
+        with pytest.raises(ValidationError, match="OKTA_ARCHIVE_CONTAINER"):
+            make_settings(
+                okta_archive_enabled=True,
+                okta_archive_account_url=url,
+                okta_archive_container=missing,
+            )
+    ok = make_settings(
+        okta_archive_enabled=True, okta_archive_account_url=url, okta_archive_container=" audit "
+    )
+    assert ok.okta_archive_container == "audit"
+
+
+def test_the_archive_needs_no_container_while_it_is_off(make_settings: SettingsFactory) -> None:
+    off = make_settings()
+    assert off.okta_archive_enabled is False
+    assert off.okta_archive_container is None
+
+
 def test_enabling_the_archive_requires_an_https_account_url(
     make_settings: SettingsFactory,
 ) -> None:
@@ -97,7 +191,11 @@ def test_enabling_the_archive_requires_an_https_account_url(
         make_settings(okta_archive_enabled=True)
     with pytest.raises(ValidationError, match="OKTA_ARCHIVE_ACCOUNT_URL"):
         make_settings(okta_archive_enabled=True, okta_archive_account_url="http://x")
-    ok = make_settings(okta_archive_enabled=True, okta_archive_account_url="https://x.blob/")
+    ok = make_settings(
+        okta_archive_enabled=True,
+        okta_archive_account_url="https://x.blob/",
+        okta_archive_container="okta-exchanges",
+    )
     assert ok.okta_archive_account_url == "https://x.blob"
     assert make_settings().okta_archive_enabled is False  # off by default
     assert isinstance(ok, Settings)

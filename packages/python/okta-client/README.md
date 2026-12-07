@@ -69,10 +69,13 @@ JSON-lines file. Never logged: the API token, bodies, activation links, user ids
 ## Exchange archive (audit copy of request and response)
 
 Pass `exchange_sink=` to `from_config` (any object with `submit(record: dict) -> None`) and it
-receives one record per Okta call: method, full URL, headers, JSON bodies, status, duration, the
+receives one record per Okta call: method, URL, headers, JSON bodies, status, duration, the
 caller's `request_id` and, when Okta was unreachable, the error class. Secrets are masked (`***`)
 by `okta_client.redaction`: the Authorization header, cookies, and any token, password,
-activation-link or recovery-answer field. The record still contains the invitee's email and name.
+activation-link or recovery-answer field. The URL is masked by `mask_url`: the login after
+`/users/` becomes `{login}` (an Okta id stays) and every query value except `activate`, `sendEmail`,
+`limit` and `after` is `***`; `Location` and `Link` headers get the same treatment.
+The record still contains the invitee's email and name, because they are in the bodies.
 A sink that raises is logged (`okta_exchange_archive_failed`) and ignored; it never fails a call.
 `services/invitation-service` ships a sink that writes the records to Azure Blob cold storage.
 
