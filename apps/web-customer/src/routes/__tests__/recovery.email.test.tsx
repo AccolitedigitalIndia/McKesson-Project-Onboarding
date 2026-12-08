@@ -1,0 +1,68 @@
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { EMAIL_SCREEN } from "../../content/signinCopy";
+import { ApiError } from "../../services/onboardingApi";
+
+// The email step of the password reset (3.6): the route, the form and the step-action hook are
+// real; the router, the layout and the transport call are replaced.
+const goToStep = vi.fn();
+const recover = vi.fn();
+const postRecoveryStart = vi.fn();
+
+vi.mock("@tanstack/react-router", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@tanstack/react-router")>()),
+  useNavigate: () => vi.fn(),
+}));
+vi.mock("../../hooks/signin/useSignin", () => ({
+  SIGNIN_STATE_KEY: ["signin", "state"],
+  useGoToStep: () => ({ goToStep, recover }),
+}));
+vi.mock("../../components/signin/SignInLayout", () => ({
+  SignInLayout: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
+}));
+vi.mock("../../services/signinTransport", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../services/signinTransport")>()),
+  postRecoveryStart: (email: string) => postRecoveryStart(email),
+}));
+
+import { ForgotPasswordRoute } from "../recovery";
+
+const ForgotPassword = ForgotPasswordRoute.options.component as () => React.JSX.Element;
+
+function submit(email: string) {
+  render(<ForgotPassword />);
+  const input = document.getElementById("reset-email") as HTMLInputElement;
+  fireEvent.change(input, { target: { value: email } });
+  fireEvent.submit(input.closest("form") as HTMLFormElement);
+}
+
+describe("Forgot password email step (3.6)", () => {
+  beforeEach(() => {
+    goToStep.mockReset();
+    recover.mockReset();
+    postRecoveryStart.mockReset();
+  });
+
+  // A reserved domain passes the page's own check; the backend refuses it with 422.
+  it.each(["qa-not-a-user@example.invalid", "someone@clinic.test"])(
+    "shows the invalid-email message next to the field when the backend refuses %s (422)",
+    async (email) => {
+      postRecoveryStart.mockRejectedValue(new ApiError(422));
+
+      submit(email);
+
+      await waitFor(() => expect(screen.getByText(EMAIL_SCREEN.invalidEmail)).toBeTruthy());
+      expect(recover).not.toHaveBeenCalled();
+      expect(goToStep).not.toHaveBeenCalled();
+    },
+  );
+
+  it("still asks the server where the attempt is after any other failure", async () => {
+    postRecoveryStart.mockRejectedValue(new ApiError(500));
+
+    submit("a@clinic.example");
+
+    await waitFor(() => expect(recover).toHaveBeenCalled());
+    expect(screen.queryByText(EMAIL_SCREEN.invalidEmail)).toBeNull();
+  });
+});

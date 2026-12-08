@@ -53,7 +53,10 @@ function ResetRequestForm({
     if (!SigninIdentifyRequestSchema.shape.email.safeParse(email.trim()).success) {
       return setError(EMAIL_SCREEN.invalidEmail);
     }
-    const outcome = await run(() => postRecoveryStart(email.trim()));
+    // 422: the backend refused the address (for example a reserved domain such as .invalid that
+    // the check above accepts): say so next to the field, not on the failure page.
+    const outcome = await run(() => postRecoveryStart(email.trim()), [422]);
+    if (outcome?.kind === "inline") return setError(EMAIL_SCREEN.invalidEmail);
     if (outcome?.kind === "rate_limited") return setError(RATE_LIMITED);
     if (outcome?.kind === "result") await goToStep(outcome.result);
   }

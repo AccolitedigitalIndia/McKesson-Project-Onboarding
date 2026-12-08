@@ -87,6 +87,15 @@ afterEach(() => {
 });
 
 describe("okta_js password recovery transport", () => {
+  it("a_422_on_start_for_a_reserved_domain_is_an_api_422_not_failed", async () => {
+    fetchMock.mockResolvedValueOnce(json({ detail: "validation error" }, 422));
+
+    await expect(idxRecoveryStart("someone@example.invalid")).rejects.toMatchObject({
+      name: "ApiError",
+      status: 422,
+    });
+  });
+
   it("start_opens_the_bff_attempt_then_runs_okta_recovery_and_returns_reset_sent", async () => {
     fetchMock.mockResolvedValueOnce(json({ step: "idx", state: STATE }));
     client.idx.start.mockResolvedValueOnce(identifyRecoveryTx());

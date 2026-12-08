@@ -95,13 +95,17 @@ function logUnhandledStep(context: string, tx: IdxTransaction): void {
   });
 }
 
-async function guarded(run: () => Promise<SigninStepResponse>): Promise<SigninStepResponse> {
+async function guarded(
+  run: () => Promise<SigninStepResponse>,
+  // Statuses the caller's screen shows itself. Too many attempts is not a failure: the screens
+  // show "Too many attempts" for it (useStepAction and the login screens read an ApiError 429).
+  // Everything else: failed.
+  rethrow: readonly number[] = [429],
+): Promise<SigninStepResponse> {
   try {
     return await run();
   } catch (err) {
-    // Too many attempts is not a failure: the screens show "Too many attempts" for it
-    // (useStepAction and the login screens read an ApiError 429). Everything else: failed.
-    if (err instanceof ApiError && err.status === 429) throw err;
+    if (err instanceof ApiError && rethrow.includes(err.status)) throw err;
     devWarn("okta_idx_call_failed", {
       error: err instanceof Error ? err.name : typeof err,
       status: thrownStatus(err),
@@ -245,6 +249,9 @@ export const idxState = (): Promise<SigninStepResponse> =>
       : settle(client, tx);
   });
 
+// A 422 from /auth/signin/okta/start means the backend refused the email's form (for example a
+// reserved domain such as .invalid, which the page's own check accepts): the email screen shows
+// "Enter a valid email address." next to the field, not the failure page.
 export const idxIdentify = (email: string): Promise<SigninStepResponse> =>
   guarded(async () => {
     const start = await postOktaStart(email);
@@ -266,7 +273,7 @@ export const idxIdentify = (email: string): Promise<SigninStepResponse> =>
       tx = await proceed(client, { step: IDX_REMEDIATION.IDENTIFY, username: email });
     }
     return settle(client, tx);
-  });
+  }, [429, 422]);
 
 export const idxPassword = (password: string): Promise<SigninStepResponse> =>
   guarded(async () => {
@@ -1077,7 +1084,7 @@ export const idxRecoveryStart = (email: string): Promise<SigninStepResponse> =>
       tx = await proceed(client, { actions: [RECOVER_ACTION] });
     }
     return settleRecovery(client, tx);
-  });
+  }, [429, 422]);
 
 export const idxRecoveryCode = (code: string): Promise<SigninStepResponse> =>
   guarded(async () => {
