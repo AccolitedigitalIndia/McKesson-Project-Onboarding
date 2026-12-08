@@ -7,13 +7,13 @@ from collections.abc import AsyncIterator
 
 import pytest
 import pytest_asyncio
-from mckesson_db.access import load_permission_codes
-from mckesson_db.constants import INTERNAL_TENANT_UID
+from mckesson_db.access import load_permission_codes, load_staff_access, load_staff_tenants
+from mckesson_db.constants import INTERNAL_TENANT_UID, PROVIDER_SOLUTIONS_TENANT_UID
 from mckesson_db.permission_matrix import ROLES
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
 
-from tests.helpers import new_tenant, new_user, scalar
+from tests.helpers import link_tenant, new_tenant, new_user, scalar
 
 INTERNAL_TENANT = str(INTERNAL_TENANT_UID)
 
@@ -112,3 +112,76 @@ async def test_an_external_user_with_no_addon_info_has_no_permission(
 async def test_unknown_user_returns_empty(session: AsyncSession) -> None:
     assert await load_permission_codes(session, uuid.uuid4(), "internal") == frozenset()
     assert await load_permission_codes(session, uuid.uuid4(), "external") == frozenset()
+
+
+async def give_role(conn: AsyncConnection, uid: str, role: str, tenant: str) -> None:
+    await conn.execute(
+        text(
+            "INSERT INTO onboard.user_group (user_uid, group_uid, tenant_uid) "
+            "SELECT :u, uid, :t FROM onboard.auth_group WHERE group_name = :g"
+        ),
+        {"u": uid, "t": tenant, "g": role},
+    )
+
+
+async def test_roles_in_two_internal_tenants_are_added_together(
+    conn: AsyncConnection, session: AsyncSession
+) -> None:
+    ps = str(PROVIDER_SOLUTIONS_TENANT_UID)
+    uid = await staff_with_roles(conn, "credit.specialist")
+    await link_tenant(conn, uid, ps)
+    await give_role(conn, uid, "onboarding.specialist", ps)
+    assert await codes(session, uid, "internal") == (
+        ROLES["credit.specialist"] | ROLES["onboarding.specialist"]
+    )
+    both = [INTERNAL_TENANT_UID, PROVIDER_SOLUTIONS_TENANT_UID]
+    access = await load_staff_access(session, uuid.UUID(uid), both)
+    assert access.groups == ("credit.specialist", "onboarding.specialist")
+
+
+async def test_access_can_still_be_read_for_one_tenant(
+    conn: AsyncConnection, session: AsyncSession
+) -> None:
+    ps = str(PROVIDER_SOLUTIONS_TENANT_UID)
+    uid = await staff_with_roles(conn, "credit.specialist")
+    await link_tenant(conn, uid, ps)
+    await give_role(conn, uid, "onboarding.specialist", ps)
+    only_ps = await load_staff_access(session, uuid.UUID(uid), PROVIDER_SOLUTIONS_TENANT_UID)
+    assert only_ps.groups == ("onboarding.specialist",)
+
+
+async def test_no_tenants_means_no_access(conn: AsyncConnection, session: AsyncSession) -> None:
+    uid = await staff_with_roles(conn, "credit.specialist")
+    assert (await load_staff_access(session, uuid.UUID(uid), [])).permissions == ()
+
+
+async def test_a_disabled_internal_tenant_grants_nothing(
+    conn: AsyncConnection, session: AsyncSession
+) -> None:
+    other = str(
+        await scalar(
+            conn,
+            "INSERT INTO onboard.tenant (tenant_code, tenant_type, name) "
+            "VALUES ('OTHER','internal','Other') RETURNING uid",
+        )
+    )
+    uid = await staff_with_roles(conn, "credit.specialist")
+    await link_tenant(conn, uid, other)
+    await give_role(conn, uid, "onboarding.specialist", other)
+    assert ROLES["onboarding.specialist"] <= await codes(session, uid, "internal")
+    await conn.execute(
+        text("UPDATE onboard.tenant SET status = 'disabled' WHERE uid = :t"), {"t": other}
+    )
+    assert await codes(session, uid, "internal") == ROLES["credit.specialist"]
+
+
+async def test_load_staff_tenants_lists_active_internal_tenants_by_code(
+    conn: AsyncConnection, session: AsyncSession
+) -> None:
+    uid = await staff_with_roles(conn, "credit.specialist")
+    await link_tenant(conn, uid, str(PROVIDER_SOLUTIONS_TENANT_UID))
+    tenants = await load_staff_tenants(session, uuid.UUID(uid))
+    assert [(t.code, t.name) for t in tenants] == [
+        ("MCKESSON", "McKesson"),
+        ("PS", "Provider Solutions"),
+    ]

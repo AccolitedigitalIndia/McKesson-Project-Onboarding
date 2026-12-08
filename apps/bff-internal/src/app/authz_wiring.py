@@ -17,7 +17,8 @@ staff session cookie, one ``backend.authenticate`` per request. On top of it:
 * the row's email and name are read here, for this request only, and left on ``request.state`` for
   ``/me/access`` and ``/api/access`` (``STAFF_ROW_STATE``): no second lookup of the person.
 
-``Caller.tenant_uids`` is empty on this BFF (staff roles are in the internal tenant only).
+``Caller.tenant_uids`` is empty on this BFF: the staff member's tenants are read from the database
+per request (``app.deps.current_staff``, ADR-0008), and their roles are added together over them.
 Logging follows ADR-0005: ids and a reason, never the email, a token or a cookie.
 """
 

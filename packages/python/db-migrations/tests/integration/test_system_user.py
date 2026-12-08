@@ -14,6 +14,8 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from tests.helpers import (
+    OLD_ROOT_TENANT,
+    PS_TENANT,
     INTERNAL_TENANT,
     SYSTEM_USER,
     alembic,
@@ -48,7 +50,7 @@ async def test_the_system_user_is_seeded(conn: AsyncConnection) -> None:
     )
 
 
-async def test_the_system_user_belongs_to_the_internal_tenant_and_only_that(
+async def test_the_system_user_belongs_to_the_internal_tenants_and_no_other(
     conn: AsyncConnection,
 ) -> None:
     tenants = [
@@ -58,7 +60,8 @@ async def test_the_system_user_belongs_to_the_internal_tenant_and_only_that(
             {"u": SYSTEM_USER},
         )
     ]
-    assert tenants == [INTERNAL_TENANT]
+    # McKesson and, since MTIS_0001 copied the staff across, Provider Solutions.
+    assert sorted(tenants) == sorted([INTERNAL_TENANT, PS_TENANT])
 
 
 async def test_nothing_else_may_take_the_system_email(conn: AsyncConnection) -> None:
@@ -84,7 +87,7 @@ async def test_the_system_user_exists_as_soon_as_the_tables_do(engine: AsyncEngi
                 "SELECT tenant_uid::text FROM onboard.\"user\" WHERE uid = :u AND status = 'disabled'",
                 u=SYSTEM_USER,
             )
-            == INTERNAL_TENANT
+            == OLD_ROOT_TENANT  # McKesson's uid until MTIS_0001 moved it
         )
     alembic("upgrade", "head")
     async with engine.connect() as c:
@@ -92,7 +95,7 @@ async def test_the_system_user_exists_as_soon_as_the_tables_do(engine: AsyncEngi
             await scalar(
                 c, "SELECT count(*) FROM onboard.user_tenant WHERE user_uid = :u", u=SYSTEM_USER
             )
-            == 1
+            == 2  # McKesson and Provider Solutions
         )
 
 
