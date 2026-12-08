@@ -26,6 +26,21 @@ class FactorResetError(Exception):
     """The reset could not be done now: the hook answers 5xx and Okta redelivers the event."""
 
 
+def _is_retryable(response: httpx.Response) -> bool:
+    """Whether sending the reset again can help.
+
+    The invitation-service says so itself in `detail.retryable` when Okta failed (a bad Okta
+    credential is a 502 that no redelivery cures). Without that field the status decides.
+    """
+    try:
+        detail = response.json().get("detail")
+    except (ValueError, AttributeError):
+        detail = None
+    if isinstance(detail, dict) and isinstance(detail.get("retryable"), bool):
+        return detail["retryable"]
+    return response.status_code >= 500 or response.status_code in _RETRYABLE_4XX
+
+
 async def reset_factors(okta_user_id: str, *, event_id: str) -> bool:
     """Reset every factor of this Okta account. True when done.
 
@@ -66,7 +81,7 @@ async def reset_factors(okta_user_id: str, *, event_id: str) -> bool:
         )
         return False
     if not response.is_success:
-        retryable = response.status_code >= 500 or response.status_code in _RETRYABLE_4XX
+        retryable = _is_retryable(response)
         log.error(
             "okta_factor_reset_failed",
             event_id=event_id,

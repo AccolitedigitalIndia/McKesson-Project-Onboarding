@@ -63,6 +63,29 @@ async def test_an_answer_a_retry_can_change_raises(
         await factor_reset.reset_factors("00uX", event_id="e1")
 
 
+def _okta_failure(status_code: int, code: str, retryable: bool) -> httpx.Response:
+    detail = {"code": code, "message": "m", "retryable": retryable, "reference": "r"}
+    return httpx.Response(status_code, json={"detail": detail})
+
+
+async def test_a_502_the_service_calls_not_retryable_is_skipped(
+    configured: list[httpx.Request], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """okta_misconfigured is a 502, but redelivery cannot cure it: no retry loop."""
+    answer(monkeypatch, configured, _okta_failure(502, "okta_misconfigured", False))
+
+    assert await factor_reset.reset_factors("00uX", event_id="e1") is False
+
+
+async def test_a_502_the_service_calls_retryable_raises(
+    configured: list[httpx.Request], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    answer(monkeypatch, configured, _okta_failure(502, "okta_unavailable", True))
+
+    with pytest.raises(factor_reset.FactorResetError):
+        await factor_reset.reset_factors("00uX", event_id="e1")
+
+
 async def test_without_the_invitation_service_nothing_is_sent(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
