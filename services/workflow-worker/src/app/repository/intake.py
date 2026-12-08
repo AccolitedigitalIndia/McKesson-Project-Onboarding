@@ -13,7 +13,7 @@ from datetime import date
 from decimal import Decimal
 from typing import Any
 
-from mckesson_db.constants import SYSTEM_USER_UID
+from mckesson_db.constants import PROVIDER_SOLUTIONS_TENANT_UID, SYSTEM_USER_UID
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -22,6 +22,9 @@ from app.channels import INBOX_CHANNEL
 from app.errors import ApiError
 
 SYSTEM = str(SYSTEM_USER_UID)
+# TODO: phase 1 has one internal tenant that works every case, Provider Solutions. Take the owner
+# from a rule (the customer type, a queue) once another internal group takes cases (ADR-0008).
+OWNING_TENANT = str(PROVIDER_SOLUTIONS_TENANT_UID)
 
 
 @dataclass(frozen=True)
@@ -375,6 +378,15 @@ class IntakeRepository:
         ).first()
         return CaseRef(row[0], row[1]) if row else None
 
+    async def case_owner(self, case_uid: uuid.UUID) -> uuid.UUID | None:
+        """The internal tenant that owns the case (ADR-0008)."""
+        return (
+            await self.session.execute(
+                text("SELECT owning_tenant_uid FROM runtime.onboarding_case WHERE uid = :u"),
+                {"u": case_uid},
+            )
+        ).scalar_one_or_none()
+
     async def case_by_external_ref(self, system: str, external_id: str) -> CaseRef | None:
         row = (
             await self.session.execute(
@@ -399,13 +411,14 @@ class IntakeRepository:
             await self.session.execute(
                 text(
                     "INSERT INTO runtime.onboarding_case (created_by, updated_by, tenant_uid, "
-                    "opportunity_id, customer_type_uid, workflow_version_uid) "
-                    "VALUES (:sys, :sys, :t, :o, :ct, :v) "
+                    "owning_tenant_uid, opportunity_id, customer_type_uid, workflow_version_uid) "
+                    "VALUES (:sys, :sys, :t, :own, :o, :ct, :v) "
                     "ON CONFLICT (opportunity_id) DO NOTHING RETURNING uid"
                 ),
                 {
                     "sys": SYSTEM,
                     "t": tenant_uid,
+                    "own": OWNING_TENANT,
                     "o": opportunity_id,
                     "ct": customer_type_uid,
                     "v": version_uid,

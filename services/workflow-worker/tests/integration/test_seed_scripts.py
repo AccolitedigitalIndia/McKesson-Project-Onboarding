@@ -43,7 +43,8 @@ STEP_CODES = [f"S{n:02d}" for n in range(1, 22)]  # S21 Contact approval is show
 FREEZE_POINTS = {"S04", "S11", "S12", "S13", "S15"}
 SYSTEM_USER = "ffffffff-ffff-ffff-ffff-ffffffffffff"
 DEV_APPROVER = "00000000-0000-0000-0002-000000000001"
-INTERNAL_TENANT = "00000000-0000-0000-0000-000000000001"
+INTERNAL_TENANT = "00000000-0000-0000-0000-000000010000"  # McKesson, the super tenant
+PS_TENANT = "00000000-0000-0000-0000-000000020000"  # Provider Solutions
 
 STAGE_RULES = {
     "intake_requirements",
@@ -276,15 +277,19 @@ async def test_the_workflow_has_a_draft_first_version_written_by_the_system_user
     assert found == [("provider", 1, "draft", SYSTEM_USER, SYSTEM_USER)]
 
 
-async def test_the_dev_approver_is_an_internal_user_in_the_internal_tenant(
+async def test_the_dev_approver_is_an_internal_user_in_mckesson_and_provider_solutions(
     seeded: AsyncEngine,
 ) -> None:
     found = await rows(
         seeded,
         'SELECT u.user_type, u.status, ut.tenant_uid::text FROM onboard."user" u '
-        f"JOIN onboard.user_tenant ut ON ut.user_uid = u.uid WHERE u.uid = '{DEV_APPROVER}'",
+        f"JOIN onboard.user_tenant ut ON ut.user_uid = u.uid WHERE u.uid = '{DEV_APPROVER}' "
+        "ORDER BY ut.tenant_uid",
     )
-    assert found == [("internal", "active", INTERNAL_TENANT)]
+    assert found == [
+        ("internal", "active", INTERNAL_TENANT),
+        ("internal", "active", PS_TENANT),
+    ]
 
 
 async def test_the_34_rules_and_lists_exist(seeded: AsyncEngine) -> None:

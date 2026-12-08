@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
+from mckesson_db.access import TenantScope
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -44,13 +45,15 @@ class TaskRow:
     # The outbox row that made the task (an adapter call, for a task that stands in for an outside
     # system: see ``HumanTask`` in adapters/base.py). None for a task made some other way.
     outbox_action_uid: uuid.UUID | None = None
+    # The internal tenant that owns the case (ADR-0008): who may see the task.
+    owning_tenant_uid: uuid.UUID | None = None
 
 
 _SELECT = (
     "SELECT t.uid, t.tenant_uid, t.onboarding_case_uid, c.opportunity_id, s.code, q.queue_key, "
     "t.title, t.context, t.status, t.priority, t.due_at, t.completion_event_type, t.outcome, "
     "t.completed_by, t.completed_at, t.created_at, t.completion_event_status, "
-    "t.completion_event_data, t.outbox_action_uid FROM runtime.task t "
+    "t.completion_event_data, t.outbox_action_uid, c.owning_tenant_uid FROM runtime.task t "
     "JOIN runtime.onboarding_case c ON c.uid = t.onboarding_case_uid "
     "JOIN config.queue q ON q.uid = t.queue_uid "
     "LEFT JOIN runtime.workflow_step_instance i ON i.uid = t.workflow_step_instance_uid "
@@ -80,6 +83,7 @@ def _row(r: Any) -> TaskRow:
         completion_event_status=r[16],
         completion_event_data=json.loads(r[17]) if isinstance(r[17], str) else r[17],
         outbox_action_uid=r[18],
+        owning_tenant_uid=r[19],
     )
 
 
@@ -217,10 +221,19 @@ class TaskRepository:
         return _row(row) if row else None
 
     async def find(
-        self, case_uid: uuid.UUID | None, status: str | None, limit: int = 100
+        self,
+        case_uid: uuid.UUID | None,
+        status: str | None,
+        scope: TenantScope,
+        limit: int = 100,
     ) -> list[TaskRow]:
+        """Tasks of the cases ``scope`` may see. The scope is required: an empty one finds nothing
+        (it is never read as "no filter")."""
         where: list[str] = []
         params: dict[str, Any] = {"n": limit}
+        if not scope.everything:
+            where.append("c.owning_tenant_uid = ANY(CAST(:own AS uuid[]))")
+            params["own"] = sorted(scope.tenant_uids)
         if case_uid is not None:
             where.append("t.onboarding_case_uid = :c")
             params["c"] = case_uid

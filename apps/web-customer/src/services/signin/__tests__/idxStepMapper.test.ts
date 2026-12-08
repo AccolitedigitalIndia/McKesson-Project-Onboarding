@@ -71,15 +71,28 @@ describe("mapIdxTransaction", () => {
     });
   });
 
+  it("an_unmasked_address_from_okta_is_masked_before_it_reaches_the_screen", () => {
+    const result = mapIdxTransaction(
+      tx({
+        step: IDX_REMEDIATION.CHALLENGE_AUTHENTICATOR,
+        authenticator: {
+          key: IDX_AUTHENTICATOR.EMAIL,
+          profile: { email: "amit.patel@patelophthalmology.com" },
+        },
+      }),
+    );
+    expect(result).toEqual({ step: "code", maskedEmail: "a••••••@patelophthalmology.com" });
+  });
+
   it("email_challenge_maps_to_code", () => {
     const result = mapIdxTransaction(
       tx({ step: IDX_REMEDIATION.CHALLENGE_AUTHENTICATOR, authenticator: EMAIL }),
     );
-    expect(result).toEqual({ step: "code", maskedEmail: "a***l@patelophthalmology.com" });
+    expect(result).toEqual({ step: "code", maskedEmail: "a••••••@patelophthalmology.com" });
     expect(result.maxAttempts).toBeUndefined();
 
     // The other shapes auth-js produces for the same challenge must map the same.
-    const expected = { step: "code", maskedEmail: "a***l@patelophthalmology.com" };
+    const expected = { step: "code", maskedEmail: "a••••••@patelophthalmology.com" };
     const base = {
       status: "PENDING",
       messages: [],
@@ -522,14 +535,14 @@ describe("mapActivationTransaction", () => {
     const email = { key: IDX_AUTHENTICATOR.EMAIL, profile: { email: "i***e@example.com" } };
     expect(mapActivationTransaction(enrolling(email))).toEqual({
       step: "enroll_mfa",
-      maskedEmail: "i***e@example.com",
+      maskedEmail: "i••••••@example.com",
     });
     // Okta may challenge (not enrol) an email it already has: same screen.
     expect(
       mapActivationTransaction(
         tx({ step: IDX_REMEDIATION.CHALLENGE_AUTHENTICATOR, authenticator: EMAIL }),
       ),
-    ).toEqual({ step: "enroll_mfa", maskedEmail: "a***l@patelophthalmology.com" });
+    ).toEqual({ step: "enroll_mfa", maskedEmail: "a••••••@patelophthalmology.com" });
     // No masked address on the profile: masked from the identifier.
     expect(mapActivationTransaction(enrolling({ key: IDX_AUTHENTICATOR.EMAIL }))).toEqual({
       step: "enroll_mfa",
@@ -697,9 +710,22 @@ describe("mapActivationTransaction (password and email code)", () => {
         enrolling(passwordAuthenticator, [errorMessage(IDX_MESSAGE_KEYS.PASSWORD_POLICY[0])]),
       ),
     ).toEqual({ step: "create_password", error: "password_policy", failedRules: [] });
-    // An error we do not know on the password: failed, not a silent retry.
+    // An error we do not know on the password: Okta's own text, on the same screen.
     expect(
       mapActivationTransaction(enrolling(passwordAuthenticator, [errorMessage("x.unknown")])),
+    ).toEqual({
+      step: "create_password",
+      error: "password_rejected",
+      errorMessage: "server text",
+    });
+    // An unknown error with no text to show: failed, not a silent retry.
+    expect(
+      mapActivationTransaction(
+        enrolling(passwordAuthenticator, [
+          { class: "ERROR", i18n: { key: "x.unknown" } },
+          { class: "ERROR", message: "   ", i18n: { key: "x.other" } },
+        ]),
+      ),
     ).toEqual({ step: "failed" });
   });
 
@@ -708,7 +734,7 @@ describe("mapActivationTransaction (password and email code)", () => {
     // After the password and passkey the email code is step 3 of 3.
     expect(mapActivationTransaction(enrolling(email), { setupDone: true })).toEqual({
       step: "enroll_mfa",
-      maskedEmail: "i***e@example.com",
+      maskedEmail: "i••••••@example.com",
     });
     // Okta may challenge (not enrol) an email it already has: same screen.
     expect(
@@ -716,7 +742,7 @@ describe("mapActivationTransaction (password and email code)", () => {
         tx({ step: IDX_REMEDIATION.CHALLENGE_AUTHENTICATOR, authenticator: EMAIL }),
         { setupDone: true },
       ),
-    ).toEqual({ step: "enroll_mfa", maskedEmail: "a***l@patelophthalmology.com" });
+    ).toEqual({ step: "enroll_mfa", maskedEmail: "a••••••@patelophthalmology.com" });
     // A password Okta already lists as enrolled counts as set (reload).
     const withPassword = {
       ...enrolling(email),
@@ -798,15 +824,18 @@ describe("mapActivationTransaction (password path, fix round 1)", () => {
     }) as unknown as IdxTransaction;
   const active = [IDX_AUTHENTICATOR.PASSWORD, IDX_AUTHENTICATOR.EMAIL];
 
-  it("password_rejection_with_unknown_or_prototype_keys_fails_closed", () => {
+  it("password_rejection_with_unknown_or_prototype_keys_shows_oktas_text_not_a_rule", () => {
     const password = { key: IDX_AUTHENTICATOR.PASSWORD };
-    // Object prototype names are not Okta rule keys.
+    const shown = {
+      step: "create_password",
+      error: "password_rejected",
+      errorMessage: "server text",
+    };
+    // Object prototype names are not Okta rule keys: never read as a policy rule.
     for (const key of ["constructor", "toString", "__proto__", "hasOwnProperty"]) {
-      expect(mapActivationTransaction(enrolling(password, [errorMessage(key)]))).toEqual({
-        step: "failed",
-      });
+      expect(mapActivationTransaction(enrolling(password, [errorMessage(key)]))).toEqual(shown);
     }
-    // A policy key next to an error we do not know: failed (fail closed).
+    // A policy key next to an error we do not know: the unknown one's text is shown.
     expect(
       mapActivationTransaction(
         enrolling(password, [
@@ -814,7 +843,25 @@ describe("mapActivationTransaction (password path, fix round 1)", () => {
           errorMessage("x.unknown"),
         ]),
       ),
-    ).toEqual({ step: "failed" });
+    ).toEqual(shown);
+  });
+
+  it.each([
+    ["a policy error", IDX_MESSAGE_KEYS.PASSWORD_POLICY[0]],
+    ["an error we do not know", "x.unknown"],
+  ])("used_too_recently_wins_next_to_%s", (_label, other) => {
+    const password = { key: IDX_AUTHENTICATOR.PASSWORD };
+    for (const reused of IDX_MESSAGE_KEYS.PASSWORD_REUSED) {
+      expect(
+        mapActivationTransaction(enrolling(password, [errorMessage(other), errorMessage(reused)])),
+      ).toEqual({ step: "create_password", error: "password_reused" });
+    }
+  });
+
+  it("an_overlong_okta_text_is_cut_to_200_characters", () => {
+    const long = { class: "ERROR", message: "x".repeat(500), i18n: { key: "x.unknown" } };
+    const result = mapActivationTransaction(enrolling({ key: IDX_AUTHENTICATOR.PASSWORD }, [long]));
+    expect(result.errorMessage).toHaveLength(200);
   });
 
   it("on_enrolment_only_for_enrolment_steps_never_sign_in_steps", () => {

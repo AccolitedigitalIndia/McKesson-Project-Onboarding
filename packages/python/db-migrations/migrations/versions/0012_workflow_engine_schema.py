@@ -40,13 +40,13 @@ Not here: SQLAlchemy models (``alembic check`` compares only the ``onboard`` sch
 everything in them; it leaves the ``btree_gist`` extension, which other objects may use.
 
 Revision ID: 0012
-Revises: 0011
+Revises: MTIS_0001
 """
 
 from alembic import op
 
 revision = "0012"
-down_revision = "0011"
+down_revision = "MTIS_0001"
 branch_labels = None
 depends_on = None
 

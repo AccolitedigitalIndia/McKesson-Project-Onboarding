@@ -264,7 +264,8 @@ function el(tag, props, ...kids) {
   return n;
 }
 async function call(path, opts = {}) {
-  const headers = { "X-Service-Token": tokenBox.value, ...(opts.body ? { "Content-Type": "application/json" } : {}) };
+  // The runner is a dev tool: it acts for the McKesson (super) tenant, so it sees every case (ADR-0008).
+  const headers = { "X-Service-Token": tokenBox.value, "X-Tenant-Scope": "00000000-0000-0000-0000-000000010000", ...(opts.body ? { "Content-Type": "application/json" } : {}) };
   const r = await fetch(path, { ...opts, headers });
   const body = await r.json().catch(() => null);
   if (!r.ok) throw Object.assign(new Error((body && body.error && body.error.message) || r.statusText), { status: r.status, body });

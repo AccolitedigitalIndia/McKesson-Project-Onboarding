@@ -14,9 +14,9 @@
 #     -f infra/devops/values/values-customer-okta-dev.yaml \
 #     --set global.registry=acrmckessononboarardingdev.azurecr.io --set global.imageTag=<short SHA>
 #
-# The Kubernetes Secret bff-customer-env (created by hand, never in git) must hold:
-#   DATABASE_URL, OKTA_CLIENT_SECRET, OKTA_ADMIN_PRIVATE_KEY, SIGNIN_AUDIT_HMAC_KEY,
-#   OKTA_EVENT_HOOK_SECRET (the Okta event hook's "Authentication secret"; unset = /api/webhooks/okta/events answers 503)
+# Secrets come from Key Vault kv-mckesson-dev01 (see keyVault and services below), as in QA. Each app has its
+# own workload identity (id-<app>-dev, created by hand: dev is not built by Terraform yet). Setup and order:
+# infra/devops/docs/internal-services-dev.md.
 #
 # The hostname appears in several places and they must all match:
 #   - ingress.singleHost below, and the TLS certificate's name
@@ -40,35 +40,92 @@ bffCustomer:
     SIGNIN_TRANSPORT: okta_js
     WEB_ORIGIN: https://mck.dev-bounteous.com
     COOKIE_SECURE: "true"
-    OKTA_ISSUER: https://integrator-7901579.okta.com/oauth2/default
-    OKTA_CLIENT_ID: 0oa1abqwahrC8sDde698 # Okta app "Mckesson" in integrator-7901579
+    # Okta org integrator-5878844: its FIDO2 (WebAuthn) authenticator has the relying party ID
+    # mck.dev-bounteous.com, which passkeys need (they only work on the site their RP ID names).
+    # The web image bakes the same issuer and client ID (VITE_OKTA_ISSUER, VITE_OKTA_CLIENT_ID): change
+    # them together, then rebuild web-customer. The client secret is OKTA_CLIENT_SECRET in bff-customer-env.
+    OKTA_ISSUER: https://integrator-5878844.okta.com/oauth2/default
+    OKTA_CLIENT_ID: 0oa1a1ihkvoqcAX54698 # the customer app in integrator-5878844 (secret: dev-okta-client-secret)
     OKTA_REDIRECT_URI: https://mck.dev-bounteous.com/auth/callback
     # Bearer-token verification (same Okta authorization server).
-    OIDC_ISSUER: https://integrator-7901579.okta.com/oauth2/default
-    OIDC_JWKS_URL: https://integrator-7901579.okta.com/oauth2/default/v1/keys
-    OIDC_AUDIENCE: api://default
-    # Lost-passkey replacement (3.12): the API refuses to start without the Okta API service app.
-    # OKTA_ADMIN_PRIVATE_KEY goes in the secret bff-customer-env (never here); the app's admin role
-    # must be limited to the customer group (docs/okta-setup.md 7.2).
-    OKTA_ADMIN_ORG_URL: https://integrator-7901579.okta.com
-    OKTA_ADMIN_CLIENT_ID: REPLACE-ME # client id of the Okta API service app (as invitation-service)
-    # LOST_PASSKEY_REQUIRED_AMR: pwd email # confirm against a real ID token's amr
-    # PASSKEY_REPLACEMENT_DISABLED: "true" # only to run without the offer on purpose
+    OIDC_ISSUER: https://integrator-5878844.okta.com/oauth2/default
+    OIDC_JWKS_URL: https://integrator-5878844.okta.com/oauth2/default/v1/keys
+    OIDC_AUDIENCE: api://default # the default authorization server's audience; change if his differs
+    # Bounced invitation emails are recorded through user-service (X-Service-Token = dev-user-service-token).
+    # Dev has no ACS email service yet (ACS_* unset), so nothing bounces until one exists.
+    USER_SERVICE_URL: http://user-service:8003
+    # INVITATION_SERVICE_URL unset, as in QA: the API accepts only an https URL (plain http is allowed only with
+    # ENVIRONMENT=local, and dev is a deployed environment), and invitation-service is cluster-internal (plain
+    # http). Until then "request a new invitation" shows the failure screen.
+    # Lost-passkey replacement (#35, 3.12) is OFF on dev: without OKTA_ADMIN_* the API refuses to start unless this
+    # is "true". It needs an Okta API Services app in integrator-5878844 (client ID, key, and its private key in the
+    # dev vault as OKTA_ADMIN_PRIVATE_KEY, admin role limited to the customer group: docs/okta-setup.md 7.2). When
+    # that exists, add OKTA_ADMIN_ORG_URL / OKTA_ADMIN_CLIENT_ID / OKTA_ADMIN_KEY_ID here and remove this line.
+    # Passkey sign-in itself is not affected.
+    PASSKEY_REPLACEMENT_DISABLED: "true"
     # STAFF_EMAIL_DOMAINS / STAFF_SIGNIN_URL deliberately unset: no staff hand-off (bff-internal is not deployed).
-    # SESSION_BACKEND unset = db: the secret bff-customer-env must also hold SESSION_REFRESH_TOKEN_KEYS,
-    # SERVICE_TOKEN_PRIVATE_KEY_PEM and SERVICE_TOKEN_KID (and the db-migrate job must have run).
-  existingSecret: bff-customer-env
+    # SESSION_BACKEND unset = db: bff-customer-env (from Key Vault, below) must also hold SESSION_REFRESH_TOKEN_KEYS,
+    # SERVICE_TOKEN_PRIVATE_KEY_PEM and SERVICE_TOKEN_KID, and the db-migrate job must have run.
 
 ingress:
   name: onboarding
   singleHost: mck.dev-bounteous.com
   tls:
     enabled: true
-    secretName: onboarding-tls # created by hand from the Let's Encrypt files (until then: the old self-signed one)
+    secretName: onboarding-tls # Let's Encrypt, created by hand (infra/devops/docs/tls-certificate-dev.md)
+  # /invitationService is public on this host for the dev team, as in QA: X-API-Key (dev-invitation-api-key)
+  # and a per-caller rate limit, no IP allowlist. Anyone with the key can create Okta users and send emails.
+  invitationService:
+    enabled: true
 
+# Secrets from kv-mckesson-dev01, read by bff-customer's workload identity (id-bff-customer-dev) and synced
+# into the Kubernetes Secret bff-customer-env. Names only here; the values are put in the vault by hand.
 keyVault:
-  enabled: false
+  enabled: true
+  name: kv-mckesson-dev01
+  tenantId: 9d343c00-4814-47eb-abcd-e3a0761d628b
+  workloadIdentityClientId: 42de75f3-c6c6-4ac9-b9b4-01a86782802d # id-bff-customer-dev
+  syncedSecretName: bff-customer-env
+  secrets:
+    - { objectName: dev-database-url, envName: DATABASE_URL }
+    - { objectName: dev-okta-client-secret, envName: OKTA_CLIENT_SECRET }
+    - { objectName: dev-signin-audit-hmac-key, envName: SIGNIN_AUDIT_HMAC_KEY }
+    - { objectName: dev-user-service-token, envName: USER_SERVICE_TOKEN }
+    - { objectName: dev-invitation-api-key, envName: INVITATION_SERVICE_API_KEY }
+    # Okta event hook (/api/webhooks/okta/events): the hook's "Authentication secret". Unset = the route answers 503.
+    - { objectName: dev-okta-event-hook-secret, envName: OKTA_EVENT_HOOK_SECRET }
+    # Sessions in the database (SESSION_BACKEND unset = db): refresh-token encryption and service-token signing.
+    - { objectName: dev-session-refresh-token-keys, envName: SESSION_REFRESH_TOKEN_KEYS }
+    - { objectName: dev-service-token-private-key-pem, envName: SERVICE_TOKEN_PRIVATE_KEY_PEM }
+    - { objectName: dev-service-token-kid, envName: SERVICE_TOKEN_KID }
 
-# OFF: migrations run as a one-off Job from the db-migrate image (infra/devops/jobs/db-migrate.yaml).
+# Internal-only backends (templates/internal-services.yaml), each with its own workload identity.
+# bff-customer calls both (see USER_SERVICE_URL and INVITATION_SERVICE_URL above).
+services:
+  user-service:
+    enabled: true
+    workloadIdentityClientId: aa2e350c-82a4-4589-be85-c04d473efa48 # id-user-service-dev
+    secrets:
+      - { objectName: dev-database-url, envName: DATABASE_URL }
+      # One key per caller, JSON: {"bff-customer": <dev-user-service-token>, "invitation-service": <dev-invitation-user-service-token>}
+      - { objectName: dev-user-service-tokens, envName: USER_SERVICE_TOKENS }
+  invitation-service:
+    enabled: true
+    workloadIdentityClientId: d6cff25e-6776-4036-99be-4cd8a8d01410 # id-invitation-service-dev
+    config:
+      LOG_FORMAT: json
+      SERVICE_NAME: invitation-service
+      USER_SERVICE_URL: http://user-service:8003
+      # Its Okta Management API credentials: read at startup from this vault, secrets BFF-EXT-OKTA-API-URL and
+      # BFF-EXT-OKTA-API-TOKEN (names fixed in the code), with its workload identity. They must belong to the
+      # same Okta org as OKTA_ISSUER above. Local runs of invitation-service read the same two secrets.
+      KEY_VAULT_URL: https://kv-mckesson-dev01.vault.azure.net/
+      OKTA_ARCHIVE_ENABLED: "false"
+    secrets:
+      - { objectName: dev-invitation-api-key, envName: INTERNAL_API_KEY }
+      - { objectName: dev-invitation-user-service-token, envName: USER_SERVICE_TOKEN } # its own key, not bff-customer's
+
+# OFF: migrations run as a one-off Job from the db-migrate image (infra/devops/jobs/db-migrate.yaml), once the
+# API pod is up (its Key Vault mount creates bff-customer-env, which the Job reads).
 migration:
   enabled: false

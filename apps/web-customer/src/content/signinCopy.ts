@@ -335,6 +335,8 @@ export const CREATE_PASSWORD_SCREEN = {
   // Not in the wireframes (added):
   mismatch: "The passwords don't match.",
   policy: "Your password doesn't meet all the requirements below.",
+  rejected: "That password wasn't accepted. Choose a different one.",
+  reused: "You've used this password too recently. Choose a different one.",
   met: "met",
   notMet: "not met",
 } as const;
@@ -403,6 +405,16 @@ export const RESET_SENT_SCREEN = {
   // Not in the wireframes (added):
   tooSoon: (seconds: number) => `You can request another link in ${seconds} seconds.`,
   back: "Back to sign in",
+} as const;
+
+// 3.7 under okta_js: Okta emails a code instead of a link (not in the wireframes).
+export const RESET_CODE_SCREEN = {
+  title: "Check your email",
+  sentTo: (masked: string) =>
+    masked
+      ? `If an account matches, we sent a 6-digit code to ${masked}. Enter it to reset your password.`
+      : "If an account matches, we sent a 6-digit code to your email. Enter it to reset your password.",
+  submit: "Continue",
 } as const;
 
 export const SET_NEW_PASSWORD_SCREEN = {

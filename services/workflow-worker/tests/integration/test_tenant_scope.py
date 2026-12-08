@@ -1,0 +1,159 @@
+"""Which cases and tasks a caller's tenants may reach (ADR-0008, stage 2).
+
+A BFF sends the caller's tenants in ``X-Tenant-Scope``; the worker applies ``tenant_scope``: a
+member of the super tenant sees every case, anyone else the cases their tenants own, and no
+tenants (or no header) means nothing. Uses the fixtures of ``test_event_api``: a published
+workflow, each test in a rolled-back savepoint.
+"""
+
+from __future__ import annotations
+
+import uuid
+
+import httpx
+from sqlalchemy.ext.asyncio import AsyncConnection
+
+from tests.integration.test_evaluation import begin
+from tests.integration.test_event_api import (  # noqa: F401  (fixtures)
+    SUPER_SCOPE,
+    build_client,
+    client,
+    db,
+    event,
+    post,
+    published,
+)
+from tests.integration.test_tasks import CONTACT_DECIDED, approve_body, make_task
+
+PS = "00000000-0000-0000-0000-000000020000"  # Provider Solutions, owns the cases of phase 1
+SES = "00000000-0000-0000-0000-000000030000"  # another internal tenant
+
+
+async def two_cases(api: httpx.AsyncClient, conn: AsyncConnection) -> tuple[str, str, str, str]:
+    """A Provider Solutions case and an SES case, each with an open task: case, task, case, task."""
+    ps_case, ses_case = await begin(api, "006-scope-ps"), await begin(api, "006-scope-ses")
+    await conn.exec_driver_sql(
+        f"UPDATE runtime.onboarding_case SET owning_tenant_uid = '{SES}' WHERE uid = '{ses_case}'"
+    )
+    return (
+        ps_case,
+        await make_task(conn, ps_case, event_type=CONTACT_DECIDED),
+        ses_case,
+        await make_task(conn, ses_case, event_type=CONTACT_DECIDED),
+    )
+
+
+def open_ids(response: httpx.Response) -> set[str]:
+    assert response.status_code == 200, response.text
+    return {t["task_id"] for t in response.json()}
+
+
+async def test_a_case_is_owned_by_provider_solutions_when_it_starts(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+) -> None:
+    case = await begin(client, "006-scope-owner")
+    owner = (
+        await db.exec_driver_sql(
+            f"SELECT owning_tenant_uid::text FROM runtime.onboarding_case WHERE uid = '{case}'"
+        )
+    ).scalar_one()
+    assert owner == PS
+
+
+async def test_a_caller_sees_only_the_tasks_of_the_cases_their_tenants_own(
+    db: AsyncConnection,  # noqa: F811
+) -> None:
+    async with build_client(db) as admin:
+        _, ps_task, _, ses_task = await two_cases(admin, db)
+    async with build_client(db, scope=PS) as ps_user:
+        assert open_ids(await ps_user.get("/tasks")) >= {ps_task}
+        assert ses_task not in open_ids(await ps_user.get("/tasks"))
+    async with build_client(db, scope=SES) as ses_user:
+        assert ses_task in open_ids(await ses_user.get("/tasks"))
+        assert ps_task not in open_ids(await ses_user.get("/tasks"))
+    async with build_client(db, scope=f"{PS},{SES}") as both:  # one person in two tenants
+        assert {ps_task, ses_task} <= open_ids(await both.get("/tasks"))
+
+
+async def test_a_member_of_the_super_tenant_sees_every_tenants_tasks(
+    db: AsyncConnection,  # noqa: F811
+) -> None:
+    async with build_client(db) as admin:
+        _, ps_task, _, ses_task = await two_cases(admin, db)
+        assert {ps_task, ses_task} <= open_ids(await admin.get("/tasks"))
+    async with build_client(db, scope=f"{PS},{SUPER_SCOPE}") as also_in_ps:
+        assert {ps_task, ses_task} <= open_ids(await also_in_ps.get("/tasks"))
+
+
+async def test_no_scope_means_no_tasks_never_all_of_them(
+    db: AsyncConnection,  # noqa: F811
+) -> None:
+    async with build_client(db) as admin:
+        await two_cases(admin, db)
+    for scope in (None, ""):  # no header at all, and an empty list of tenants
+        async with build_client(db, scope=scope) as nobody:
+            assert open_ids(await nobody.get("/tasks")) == set()
+    async with build_client(db, scope="00000000-0000-0000-0000-0000000000aa") as stranger:
+        assert open_ids(await stranger.get("/tasks")) == set()  # a tenant that owns nothing
+
+
+async def test_a_malformed_scope_is_refused_without_echoing_it(
+    db: AsyncConnection,  # noqa: F811
+) -> None:
+    async with build_client(db, scope="not-a-uuid") as caller:
+        response = await caller.get("/tasks")
+    assert response.status_code == 400
+    assert "not-a-uuid" not in response.text
+
+
+async def test_a_task_of_another_tenant_cannot_be_approved_and_looks_missing(
+    db: AsyncConnection,  # noqa: F811
+) -> None:
+    async with build_client(db) as admin:
+        _, ps_task, _, ses_task = await two_cases(admin, db)
+    async with build_client(db, scope=PS) as ps_user:
+        refused = await ps_user.post(f"/tasks/{ses_task}/approve", json=approve_body())
+        missing = await ps_user.post(f"/tasks/{uuid.uuid4()}/approve", json=approve_body())
+        # the same answer as for a task that does not exist: another tenant's is not revealed
+        assert refused.status_code == missing.status_code == 404
+        assert refused.json()["error"]["code"] == missing.json()["error"]["code"]
+        approved = await ps_user.post(f"/tasks/{ps_task}/approve", json=approve_body())
+        assert approved.status_code == 200
+    async with build_client(db) as admin:  # the refused approval changed nothing
+        still_open = (await admin.get("/tasks", params={"status": "open"})).json()
+        assert ses_task in {t["task_id"] for t in still_open}
+    async with build_client(db, scope=None) as nobody:
+        assert (
+            await nobody.post(f"/tasks/{ses_task}/approve", json=approve_body())
+        ).status_code == 404
+
+
+async def test_an_event_about_a_case_of_another_tenant_is_refused(
+    db: AsyncConnection,  # noqa: F811
+) -> None:
+    async with build_client(db) as admin:
+        ps_case, _, ses_case, _ = await two_cases(admin, db)
+
+    def validated(subject: dict[str, str]) -> dict[str, object]:
+        return event("onboard.records.validated", subject, status="passed")
+
+    async with build_client(db, scope=PS) as ps_user:
+        assert (await post(ps_user, validated({"onboarding_id": ses_case}))).status_code == 404
+        by_opportunity = validated({"opportunity_id": "006-scope-ses"})
+        assert (await post(ps_user, by_opportunity)).status_code == 404
+        assert (await post(ps_user, validated({"onboarding_id": ps_case}))).status_code in (
+            200,
+            202,
+        )
+
+
+async def test_a_system_caller_with_no_person_behind_it_is_not_scoped(
+    db: AsyncConnection,  # noqa: F811
+) -> None:
+    async with build_client(db) as admin:
+        _, _, ses_case, _ = await two_cases(admin, db)
+    async with build_client(db, scope=None) as system:  # Salesforce, Okta: the token, no scope
+        validated = event("onboard.records.validated", {"onboarding_id": ses_case}, status="passed")
+        sent = await post(system, validated)
+    assert sent.status_code in (200, 202)

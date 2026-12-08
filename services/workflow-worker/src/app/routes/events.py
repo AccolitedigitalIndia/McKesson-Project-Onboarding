@@ -5,16 +5,40 @@ from __future__ import annotations
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Request, Response
+from mckesson_db.access import TenantScope
+from onboard_logging import get_logger
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_session
+from app.deps import optional_scope
 from app.errors import ApiError
 from app.repository.intake import IntakeRepository
 from app.runtime.actions import ActionFactory
 from app.runtime.intake import accept_event
 from app.schemas import EventAccepted, EventIn
 
+log = get_logger(__name__)
 router = APIRouter(tags=["events"])
+
+
+async def _check_scope(repo: IntakeRepository, body: EventIn, scope: TenantScope) -> None:
+    """A person's event about a case is accepted only when their tenants may see the case. 404, the
+    answer for a case that does not exist too. An event that starts a case has no case yet."""
+    subject = body.subject
+    if subject.onboarding_id is not None:
+        case = await repo.case_by_uid(subject.onboarding_id)
+    elif subject.opportunity_id is not None:
+        case = await repo.case_by_opportunity(subject.opportunity_id)
+    elif subject.external_ref is not None:
+        case = await repo.case_by_external_ref(subject.external_ref.system, subject.external_ref.id)
+    else:
+        return
+    if case is None:
+        return  # nothing to protect; the door answers as it always did
+    owner = await repo.case_owner(case.uid)
+    if owner is None or not scope.allows(owner):
+        log.warning("access_denied", reason="event_case_out_of_scope", event_type=body.event_type)
+        raise ApiError(404, "onboarding_not_found", "No such onboarding")
 
 
 @router.post(
@@ -28,6 +52,7 @@ async def post_event(
     request: Request,
     response: Response,
     session: Annotated[AsyncSession, Depends(get_session)],
+    scope: Annotated[TenantScope | None, Depends(optional_scope)],
 ) -> EventAccepted:
     """Accept an event in the canonical format and store it for the workflow controller.
 
@@ -40,7 +65,10 @@ async def post_event(
     if len(body.model_dump_json()) > limit:
         raise ApiError(413, "payload_too_large", f"The event is larger than {limit} bytes")
     factory: ActionFactory = request.app.state.action_factory
-    accepted = await accept_event(IntakeRepository(session), body, factory)
+    repo = IntakeRepository(session)
+    if scope is not None:  # a person's event, forwarded by a BFF; a system caller sends no scope
+        await _check_scope(repo, body, scope)
+    accepted = await accept_event(repo, body, factory)
     if accepted.duplicate:
         response.status_code = 200
     return EventAccepted(

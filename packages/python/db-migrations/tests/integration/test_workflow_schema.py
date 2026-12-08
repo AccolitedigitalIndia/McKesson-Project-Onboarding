@@ -118,7 +118,7 @@ async def test_downgrading_0012_removes_both_schemas_and_upgrading_brings_them_b
 ) -> None:
     await wipe_database()
     alembic("upgrade", "head")
-    alembic("downgrade", "0011")
+    alembic("downgrade", "MTIS_0001")
     async with engine.connect() as c:
         assert (
             await scalar(
@@ -126,8 +126,8 @@ async def test_downgrading_0012_removes_both_schemas_and_upgrading_brings_them_b
             )
             == 0
         )
-        assert await scalar(c, "SELECT version_num FROM alembic_version") == "0011"
-        assert await scalar(c, "SELECT count(*) FROM onboard.tenant") == 2  # the rest is untouched
+        assert await scalar(c, "SELECT version_num FROM alembic_version") == "MTIS_0001"
+        assert await scalar(c, "SELECT count(*) FROM onboard.tenant") == 4  # the rest is untouched
     alembic("upgrade", "head")
     async with engine.connect() as c:
         assert (
@@ -136,7 +136,7 @@ async def test_downgrading_0012_removes_both_schemas_and_upgrading_brings_them_b
             )
             == 2
         )
-        assert await scalar(c, "SELECT version_num FROM alembic_version") == "0012"
+        assert await scalar(c, "SELECT version_num FROM alembic_version") == "0013"
 
 
 @pytest.mark.parametrize(
@@ -192,3 +192,30 @@ def test_every_python_enum_is_used_by_a_column() -> None:
         if issubclass(cls, StrEnum) and cls is not StrEnum
     }
     assert defined == {values for _, _, values, _ in ENUM_COLUMNS}
+
+
+async def test_0013_adds_the_owning_tenant_and_the_downgrade_removes_it(
+    engine: AsyncEngine,
+) -> None:
+    column = (
+        "SELECT count(*) FROM information_schema.columns WHERE table_schema = 'runtime' "
+        "AND table_name = 'onboarding_case' AND column_name = 'owning_tenant_uid'"
+    )
+    await wipe_database()
+    alembic("upgrade", "head")
+    async with engine.connect() as c:
+        assert await scalar(c, column) == 1
+        assert (
+            await scalar(
+                c, "SELECT is_nullable FROM information_schema.columns WHERE table_schema = 'runtime' "
+                "AND table_name = 'onboarding_case' AND column_name = 'owning_tenant_uid'"
+            )
+            == "NO"
+        )
+    alembic("downgrade", "0012")
+    async with engine.connect() as c:
+        assert await scalar(c, column) == 0
+        assert await scalar(c, "SELECT to_regclass('runtime.onboarding_case') IS NOT NULL") is True
+    alembic("upgrade", "head")
+    async with engine.connect() as c:
+        assert await scalar(c, column) == 1

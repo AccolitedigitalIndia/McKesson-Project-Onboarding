@@ -236,6 +236,19 @@ async def test_removed_tenant_is_dropped_from_caller(rig: Rig) -> None:
     assert (await rig.resolve(token)).tenant_uids == {OTHER_TENANT}
 
 
+async def test_a_staff_member_removed_from_a_tenant_loses_it_before_the_token_expires(
+    rig: Rig,
+) -> None:
+    rig.set_session(user_type="internal")
+    token = rig.token(tenant_uids=(TENANT, OTHER_TENANT))
+    rig.lookup.tenants[USER] = {TENANT, OTHER_TENANT}
+    assert (await rig.resolve(token)).tenant_uids == {TENANT, OTHER_TENANT}
+    rig.lookup.tenants[USER] = {OTHER_TENANT}  # an admin removes TENANT
+    assert (await rig.resolve(token)).tenant_uids == {OTHER_TENANT}
+    rig.lookup.tenants[USER] = set()  # staff with no tenant are not refused, they just see nothing
+    assert (await rig.resolve(token)).tenant_uids == frozenset()
+
+
 async def test_a_tenant_the_token_does_not_name_is_never_added(rig: Rig) -> None:
     rig.lookup.tenants[USER] = {TENANT, OTHER_TENANT}
     caller = await rig.resolve(rig.token(tenant_uids=(TENANT,)))

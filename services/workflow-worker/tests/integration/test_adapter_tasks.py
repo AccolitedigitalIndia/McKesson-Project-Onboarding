@@ -54,7 +54,11 @@ def client_of(world: World) -> httpx.AsyncClient:
             yield s
 
     app.dependency_overrides[get_session] = session
-    return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test")
+    return httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app),
+        base_url="http://test",
+        headers={"X-Tenant-Scope": "00000000-0000-0000-0000-000000010000"},  # the super tenant
+    )
 
 
 async def run(world: World, mode: str = "manual") -> Any:
