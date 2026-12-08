@@ -19,7 +19,8 @@ the requested tenant is linked instead (user-service POST /users/{uid}/tenants),
 and no email. Already a member: nothing changes (200, `outcome` already_linked). Linked: 200,
 `outcome` linked, and the user's `tenant_uids` hold every tenant. Any external user may have
 several tenants (primary or not); a disabled one is refused (409 `account_disabled`). A pending
-(`invited`) user asked for the tenant they already have is a re-send, as below.
+(`invited`) user asked for the tenant they already have is a re-send, as below, whether the tenant
+was sent as a uid or as a code.
 
 The user row turns `active` later, on the person's first sign-in to the customer app
 (bff-customer, GET /me).
@@ -28,7 +29,7 @@ This service never touches the database; `onboard.user` belongs to the user-serv
 person first means a bad tenant is rejected (422) before anything is sent to Okta. If an Okta call
 then fails, the user stays `invited` and the answer is 502; sending the same request again resumes:
 it finds the `invited` user and the Okta user the failed attempt created (STAGED: activate it;
-PROVISIONED: re-send the email). An address that already has an account answers 409.
+PROVISIONED: re-send the email). A disabled account answers 409.
 
 Auth: a trusted internal caller only (`@trusted_service`): the shared interceptor needs
 `X-API-Key` to equal INTERNAL_API_KEY; with no key configured every call is refused, except when
@@ -238,7 +239,13 @@ async def _handle_existing(
                 fields=["is_primary"],
             )
         return existing, "created"
-    return await _link_tenant(users, existing, body)
+    linked, outcome = await _link_tenant(users, existing, body)
+    if existing.status == INVITED and outcome == "already_linked":
+        # The same request sent by tenant_code (a code cannot be compared above): the user-service
+        # said they already belong to it, so this too is a re-send, not a no-op.
+        log.info("invitation_resend_requested", user_uid=str(existing.uid))
+        return existing, "created"
+    return linked, outcome
 
 
 async def _record_invited(

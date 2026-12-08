@@ -335,6 +335,38 @@ def test_an_existing_member_sent_by_code_is_reported_as_already_linked(env: Env)
     assert env.okta_calls == []
 
 
+def test_a_pending_user_re_sent_by_tenant_code_gets_the_email_again(env: Env) -> None:
+    # The first invite by code failed at Okta (502); the same request is retried. The code cannot be
+    # compared with the user's tenants here, so the user-service answers already_member.
+    env.users.existing = user_json(status="invited", tenant=TENANT)
+    env.users.add_tenant_response = httpx.Response(
+        409, json={"code": "already_member", "message": "x"}
+    )
+    env.okta["fn"] = okta_user_exists("PROVISIONED")
+
+    response = env.invite(tenant_code="PATEL_OPHTHALMOLOGY")
+
+    assert response.status_code == 201
+    assert response.json()["outcome"] == "created"
+    assert any(c.url.path.endswith("/lifecycle/reactivate") for c in env.okta_calls)
+
+
+def test_a_pending_user_retried_by_code_after_an_okta_failure_is_activated(env: Env) -> None:
+    env.okta["fn"] = lambda _: httpx.Response(500, json={}, headers={"retry-after": "0"})
+    assert env.invite(tenant_code="PATEL_OPHTHALMOLOGY").status_code == 502  # user stays invited
+
+    env.users.existing = user_json(status="invited", tenant=TENANT)
+    env.users.add_tenant_response = httpx.Response(
+        409, json={"code": "already_member", "message": "x"}
+    )
+    env.okta["fn"] = okta_ok()
+
+    response = env.invite(tenant_code="PATEL_OPHTHALMOLOGY")
+
+    assert response.status_code == 201
+    assert any(c.url.path.endswith("/lifecycle/activate") for c in env.okta_calls)
+
+
 def test_a_non_primary_user_can_get_a_second_tenant(env: Env) -> None:
     env.users.existing = user_json(status="active", tenant=TENANT)  # is_primary is not set
 
