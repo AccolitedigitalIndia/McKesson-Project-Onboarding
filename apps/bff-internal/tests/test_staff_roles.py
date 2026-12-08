@@ -17,12 +17,14 @@ from app.main import app
 from app.routes.admin import ADMIN_PERMISSION, get_user_service_client
 from httpx import AsyncClient
 from login_support import _user
+from shared_api.schemas import StaffAccess, TenantRef
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from tests.support import COOKIE, ORIGIN, WEB_ORIGIN, memory_session, settings
 
-INTERNAL_TENANT = "00000000-0000-0000-0000-000000000001"
+INTERNAL_TENANT = "00000000-0000-0000-0000-000000010000"
+PS_TENANT = "00000000-0000-0000-0000-000000020000"  # Provider Solutions (migration MTIS_0001)
 EMAIL = "specialist@mckesson.com"
 USER_BY_EMAIL = 'SELECT uid FROM onboard."user" WHERE lower(email) = lower(:e)'
 DISABLE_ALL = "UPDATE onboard.\"user\" SET status = 'disabled'"
@@ -50,7 +52,9 @@ async def _user_uid(engine: AsyncEngine, email: str = EMAIL) -> str:
         return str((await c.execute(text(USER_BY_EMAIL), {"e": email})).scalar_one())
 
 
-async def _assign(engine: AsyncEngine, email: str, group: str) -> None:
+async def _assign(
+    engine: AsyncEngine, email: str, group: str, tenant: str = INTERNAL_TENANT
+) -> None:
     async with engine.begin() as c:
         await c.execute(
             text(
@@ -58,7 +62,7 @@ async def _assign(engine: AsyncEngine, email: str, group: str) -> None:
                 'SELECT u.uid, g.uid, :t FROM onboard."user" u, onboard.auth_group g '
                 "WHERE lower(u.email) = lower(:e) AND g.group_name = :g"
             ),
-            {"e": email, "g": group, "t": INTERNAL_TENANT},
+            {"e": email, "g": group, "t": tenant},
         )
 
 
@@ -347,3 +351,115 @@ async def test_a_cookie_call_without_the_right_origin_is_refused(
     assert (await client.get("/health")).status_code == 200  # a public route needs no session
     assert len(upstream) == 2
     assert WEB_ORIGIN == ORIGIN["origin"]
+
+
+async def _join(engine: AsyncEngine, email: str, tenant: str) -> None:
+    async with engine.begin() as c:
+        await c.execute(
+            text(
+                "INSERT INTO onboard.user_tenant (user_uid, tenant_uid) "
+                'SELECT uid, :t FROM onboard."user" WHERE lower(email) = lower(:e)'
+            ),
+            {"e": email, "t": tenant},
+        )
+
+
+async def _leave(engine: AsyncEngine, email: str, tenant: str) -> None:
+    async with engine.begin() as c:
+        await c.execute(
+            text(
+                "DELETE FROM onboard.user_tenant WHERE tenant_uid = :t AND user_uid = "
+                '(SELECT uid FROM onboard."user" WHERE lower(email) = lower(:e))'
+            ),
+            {"e": email, "t": tenant},
+        )
+
+
+async def test_access_lists_the_staff_members_tenants_and_the_super_flag(
+    client: AsyncClient, engine: AsyncEngine, sign_in: Callable[..., None]
+) -> None:
+    """A member of the McKesson (super) tenant is flagged; a Provider Solutions member alone is not."""
+    await provision(engine)
+    sign_in()
+    me = (await client.get("/me/access")).json()
+    assert me["tenants"] == [{"code": "MCKESSON", "name": "McKesson"}]
+    assert me["is_super"] is True
+
+    await _join(engine, EMAIL, PS_TENANT)
+    await _leave(engine, EMAIL, INTERNAL_TENANT)
+    for path in ("/me/access", "/api/access"):
+        body = (await client.get(path)).json()
+        assert body["tenants"] == [{"code": "PS", "name": "Provider Solutions"}], path
+        assert body["is_super"] is False, path
+
+
+async def test_the_access_responses_match_the_shared_models(
+    client: AsyncClient, engine: AsyncEngine, sign_in: Callable[..., None]
+) -> None:
+    """bff-internal builds these responses without importing onboard-schemas, so check them against
+    it here: a field added on one side only fails this test (and the Zod schema mirrors the model)."""
+    await provision(engine)
+    sign_in()
+    await _join(engine, EMAIL, PS_TENANT)
+    body = (await client.get("/api/access")).json()
+    parsed = StaffAccess.model_validate(body)
+    assert set(body) == set(StaffAccess.model_fields)  # nothing extra, nothing missing
+    assert {t.code for t in parsed.tenants} == {"MCKESSON", "PS"}
+    me = (await client.get("/me/access")).json()
+    assert [TenantRef.model_validate(t) for t in me["tenants"]] == parsed.tenants
+
+
+async def test_roles_in_two_tenants_are_added_together(
+    client: AsyncClient, engine: AsyncEngine, sign_in: Callable[..., None]
+) -> None:
+    await provision(engine)
+    sign_in()
+    await _join(engine, EMAIL, PS_TENANT)
+    await _assign(engine, EMAIL, "TeamLead", INTERNAL_TENANT)
+    await _assign(engine, EMAIL, "Admin", PS_TENANT)
+    body = (await client.get("/me/access")).json()
+    assert body["groups"] == ["Admin", "TeamLead"]
+    assert [t["code"] for t in body["tenants"]] == ["MCKESSON", "PS"]
+    assert body["is_super"] is True
+
+
+async def test_only_an_admin_can_add_a_user_to_a_tenant(
+    client: AsyncClient,
+    engine: AsyncEngine,
+    sign_in: Callable[..., None],
+    upstream: list[httpx.Request],
+) -> None:
+    """Adding a member to a tenant, the super tenant included, needs ``roles.manage``."""
+    uid = "22222222-2222-2222-2222-222222222222"
+    body = {"tenant_uid": INTERNAL_TENANT}
+    await provision(engine)
+    sign_in()
+    denied = await client.post(f"/admin/users/{uid}/tenants", json=body, headers=ORIGIN)
+    assert denied.status_code == 403
+    assert upstream == []  # nothing reached the service
+
+    await _make_admin(engine)
+    allowed = await client.post(f"/admin/users/{uid}/tenants", json=body, headers=ORIGIN)
+    assert allowed.status_code == 201  # the fake service's answer
+    (sent,) = upstream
+    assert sent.method == "POST" and str(sent.url) == f"http://user-service.test/users/{uid}/tenants"
+    assert sent.headers["x-actor-uid"] == await _user_uid(engine)  # who did it, for the audit
+
+
+async def test_only_adding_and_removing_a_membership_can_be_reached(
+    client: AsyncClient,
+    engine: AsyncEngine,
+    sign_in: Callable[..., None],
+    upstream: list[httpx.Request],
+) -> None:
+    sign_in()
+    await provision(engine)
+    await _make_admin(engine)
+    uid, tenant = "22222222-2222-2222-2222-222222222222", INTERNAL_TENANT
+    assert (await client.get(f"/admin/users/{uid}/tenants")).status_code == 404
+    assert (await client.put(f"/admin/users/{uid}/tenants", headers=ORIGIN)).status_code == 404
+    assert (await client.post(f"/admin/users/{uid}/tenants/{tenant}", headers=ORIGIN)).status_code == 404
+    assert (await client.get(f"/admin/users/{uid}/tenants/{tenant}")).status_code == 404
+    assert upstream == []
+    assert (await client.delete(f"/admin/users/{uid}/tenants/{tenant}", headers=ORIGIN)).status_code == 201
+    assert len(upstream) == 1 and upstream[0].method == "DELETE"

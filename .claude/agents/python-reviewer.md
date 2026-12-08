@@ -47,6 +47,19 @@ If a tool is unavailable, say so and continue with manual review.
 - Every route that touches a customer or onboarding session must enforce ownership/authorization. A new route with no auth dependency is a blocker.
 - Customers are bound to Okta users via `customer_users` using the Okta uid, not the access-token `sub`.
 
+**Tenant isolation (ADR-0008; a hole here is a Blocker)**
+- A user may reach only the data of the tenants they belong to; a member of the super tenant (`SUPER_TENANT_UID`, McKesson) sees every tenant; no tenants means nothing. The one rule is `mckesson_db.access.tenant_scope` / `TenantScope.allows`. Any new or changed route, query, service call, export, search, count, aggregate, cache, event handler or background job that reads or changes tenant-owned data (cases, tasks, customers, documents, decisions, values, users, invitations, sessions) must be limited to the caller's tenants. Flag every way around it:
+  - a fetch, update or delete by id with no tenant check (an IDOR); a foreign tenant's row must look like it does not exist (404, per the ownership convention), and a list, count or search with no tenant filter;
+  - a `tenant_uid`, customer id or user id taken from the request body, query or path and trusted without checking the caller is a member (or may act for it);
+  - an empty tenant set read as "no filter" (for example `if tenant_uids:` wrapped around the WHERE clause); empty must return nothing;
+  - `is_super`, a role label or any client-visible flag used as the authorization decision, or being in the super tenant treated as permission to act (it is visibility only; roles and permission codes still decide what the person may do);
+  - the token's `tenant_uids` or a cached tenant list used where the caller's current memberships are needed (use the narrowed `Caller.tenant_uids` or a fresh `load_staff_tenants`);
+  - a join, subquery, child table (documents, decisions, values, tasks, status history), raw SQL, bulk update or `ON CONFLICT` path that drops the tenant predicate the parent query had;
+  - a trusted-service or admin endpoint that accepts a tenant or user id and acts on it without verifying the calling service or admin may do so;
+  - in-memory dicts or caches keyed without the tenant; logs, error messages or response bodies that reveal that another tenant's record exists.
+- New tenant-owned data needs a tenant column and a foreign key to `onboard.tenant`; a new table without one needs a stated reason.
+- Tests are required for each such route: a user in tenant A cannot read or change tenant B's resource, a user with no tenant sees nothing, and a super-tenant member sees all but still needs the permission to act.
+
 **Contracts**
 - Request/response models come from `onboard-schemas`. Do not redefine shapes inline in routes.
 - Pydantic ↔ Zod must stay in sync (`scripts/codegen/generate-ts-contracts.ts`). If `shared_api/schemas.py` changes, check `packages/js/api-types/src/schemas/` and flag drift.

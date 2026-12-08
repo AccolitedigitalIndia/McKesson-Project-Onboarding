@@ -88,7 +88,7 @@ pytestmark = pytest.mark.skipif(
 )
 
 MIGRATIONS = Path(__file__).resolve().parents[2] / "db-migrations"
-INTERNAL_TENANT = "00000000-0000-0000-0000-000000000001"
+INTERNAL_TENANT = "00000000-0000-0000-0000-000000010000"
 UNASSIGNED = "00000000-0000-0000-0000-000000000002"  # a reserved, active external tenant
 ISSUER = "https://idp.example/oauth2/default"
 AUDIENCE = "api://default"

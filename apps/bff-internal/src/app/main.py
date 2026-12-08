@@ -7,6 +7,7 @@ import httpx
 from app.authz_wiring import COOKIE_NAME, build_interceptor
 from app.db.engine import check_db_configuration, dispose_engine, get_sessionmaker
 from app.deps import Staff
+from app.mock import users as mock_staff
 from app.routes import admin, me
 from auth_core.oidc import is_development_env
 from auth_core.session_login import (
@@ -103,6 +104,12 @@ def create_app(
             only_user_type=UserType.INTERNAL.value,
         ),
     )
+    if mock_staff.enabled():
+        # LOCAL ONLY (app.mock): the mock staff sign-in. Registered first so its /auth/login wins.
+        from app.mock.federation import build_mock_federation_router
+
+        log.warning("mock_signin_enabled", reason="SIGNIN_GATEWAY=mock (local only)")
+        app.include_router(build_mock_federation_router())
     # A sign-in refused for want of a role lands on the staff app's "role being set up" page.
     app.include_router(build_auth_router(login_event="staff_login", role_pending_redirect=True))
     app.include_router(me.router)
@@ -124,6 +131,8 @@ def create_app(
             "permissions": list(staff.permissions),
             "name": staff.name,
             "email": staff.email,
+            "tenants": [{"code": t.code, "name": t.name} for t in staff.tenants],
+            "is_super": staff.is_super,
         }
 
     @app.get("/api/admin/settings")

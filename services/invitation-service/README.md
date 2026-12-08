@@ -95,3 +95,16 @@ pnpm dev                    # http://localhost:8007  (start the user-service on 
 ```bash
 poetry run pytest           # no database needed: the user-service and Okta are mocked
 ```
+
+## Password reset state (`POST /invitationService/recovery-state`)
+
+Read-only: answers an address's Okta status, when its password last changed, and the Okta user id
+(`sub`). It is used by `bff-customer` to close a password reset.
+
+Security notes:
+
+- It is protected only by the shared `INVITATION_SERVICE_API_KEY`, and it is **not rate limited**
+  here. It must be reachable from the BFF only (internal network), never from the internet.
+- It answers 404 for an address Okta does not know and 200 with the account state otherwise, so
+  anyone holding the key can tell which addresses have accounts. The BFF's own `/auth/recovery/okta/start`
+  gives the same kind of answer in `EXPLICIT` enumeration mode (existing behaviour).

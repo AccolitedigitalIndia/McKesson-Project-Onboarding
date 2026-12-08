@@ -5,7 +5,8 @@
   permissions (``auth_group_permission`` -> ``auth_permission``). Nothing comes from the sign-in
   token (Okta sends staff no groups), so a sign-in writes nothing and the permissions are read from
   the database on every call: a role removed in the admin screen stops working at once. The
-  access is read through ``mckesson_db.access.load_staff_access`` in the internal tenant.
+  access is read through ``mckesson_db.access.load_staff_access`` over all the internal tenants
+  the user belongs to (ADR-0008).
 * **External users:** their role is ``primary`` or ``secondary`` (``user_addon_info.is_primary``)
   and the matrix groups of those names carry the permissions. The role is read on every call, so a
   change applies at once.

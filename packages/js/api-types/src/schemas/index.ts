@@ -123,6 +123,7 @@ export {
   ActivationStartRequestSchema,
   NewPasswordRequestSchema,
   OktaCompleteRequestSchema,
+  OktaRecoveryFinishRequestSchema,
   OktaStartRequestSchema,
   OktaStartResponseSchema,
   PASSWORD_RULES,
@@ -132,6 +133,7 @@ export {
   type ActivationStartRequest,
   type NewPasswordRequest,
   type OktaCompleteRequest,
+  type OktaRecoveryFinishRequest,
   type OktaStartRequest,
   type OktaStartResponse,
   type PasswordRuleId,
@@ -157,9 +159,11 @@ export {
   STAFF_ROLES,
   StaffAccessSchema,
   StaffAccessStatusEnum,
+  TenantRefSchema,
   type AdminSettings,
   type StaffAccess,
   type StaffAccessStatus,
+  type TenantRef,
 } from "./staff.js";
 
 export {

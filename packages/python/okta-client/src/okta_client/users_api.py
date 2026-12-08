@@ -17,6 +17,7 @@ import random
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import quote
 
@@ -375,12 +376,21 @@ class OktaUsersApiClient:
                 }
             },
         )
-        return str(body["id"])
+        return _user_id(body)
 
     async def get_user(self, login: str) -> dict[str, Any]:
         """GET /api/v1/users/{login} -> {"id": ..., "status": ...}."""
         body = await self._request("GET", f"/api/v1/users/{quote(login, safe='')}")
-        return {"id": str(body["id"]), "status": str(body.get("status", ""))}
+        return {"id": _user_id(body), "status": str(body.get("status", ""))}
+
+    async def get_user_state(self, login: str) -> UserState:
+        """GET /api/v1/users/{login} -> id, status and when the password last changed."""
+        body = await self._request("GET", f"/api/v1/users/{quote(login, safe='')}")
+        return UserState(
+            id=_user_id(body),
+            status=str(body.get("status", "")),
+            password_changed=_parse_time(body.get("passwordChanged")),
+        )
 
     async def activate_and_send_email(self, user_id: str) -> None:
         """POST /api/v1/users/{id}/lifecycle/activate?sendEmail=true."""
@@ -430,7 +440,7 @@ class OktaUsersApiClient:
         activation = (body.get("_embedded") or {}).get("activation")
         if not body.get("id") or not isinstance(activation, dict):
             raise OktaError("Okta did not return passkey creation options")
-        factor_id = str(body["id"])
+        factor_id = _user_id(body)
         log.info("okta_webauthn_enrolment_started", factor_id=factor_id)
         return WebAuthnEnrolment(factor_id=factor_id, creation_options=activation)
 
@@ -460,6 +470,34 @@ class OktaUsersApiClient:
             safe_to_repeat=False,  # a repeat after success would answer 404
         )
         log.info("okta_factor_deleted", factor_id=factor_id)
+
+
+@dataclass(frozen=True)
+class UserState:
+    """An Okta user's id, status and when the password last changed (timezone aware, or None)."""
+
+    id: str
+    status: str
+    password_changed: datetime | None
+
+
+def _user_id(body: dict[str, Any]) -> str:
+    """The id in an Okta answer; OktaError (not KeyError) when the answer has none."""
+    value = body.get("id")
+    if not value:
+        raise OktaError("Okta answered without an id")
+    return str(value)
+
+
+def _parse_time(value: object) -> datetime | None:
+    """Okta's ISO 8601 timestamp as an aware datetime (no offset means UTC), or None."""
+    if not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError as e:
+        raise OktaError("Okta answered with a timestamp that could not be read") from e
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
 
 
 @dataclass(frozen=True)

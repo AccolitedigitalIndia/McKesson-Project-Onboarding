@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 import httpx
@@ -525,37 +526,60 @@ def test_a_stale_activation_attempt_cannot_change_an_active_account() -> None:
     )
 
 
+class _Gate:
+    """Holds one provider call until the test lets it go, so a race is ordered by events and not by
+    sleeps (a sleep-based race fails on a slow machine)."""
+
+    def __init__(self) -> None:
+        self.entered = asyncio.Event()
+        self.release = asyncio.Event()
+
+    async def wait_entered(self) -> None:
+        await asyncio.wait_for(self.entered.wait(), timeout=10)
+
+    def open(self) -> None:
+        self.release.set()
+
+
 class _DelayedMock(ScriptedGateway):
-    """Answers passkey options and skips after a set delay, like a slow network.
+    """A gateway whose slow provider calls can be held and released by the test.
 
-    `skip_delays` gives each skip call's delay in order (later calls: none)."""
+    `hold(name)` makes the next call of that name (``options``, ``skip``, ``signin_options``,
+    ``password``) wait at the provider until the returned gate is opened. The activation
+    password-set and invitation-revoke calls still use a plain delay."""
 
-    def __init__(self, options_delay: float = 0.0, skip_delays: tuple[float, ...] = ()) -> None:
+    def __init__(self) -> None:
         super().__init__(password=PASSWORD, code=CODE, lockout_threshold=3)
-        self.options_delay = options_delay
         self.options_fail = False
-        # Sign-in (3.1, 3.3): delays for the password check and passkey options.
-        self.password_delay = 0.0
-        self.signin_options_delay = 0.0
         self.signin_options_fail = False
-        self.skip_delays = list(skip_delays)
+        self._gates: dict[str, _Gate] = {}
         # Activation: the password-set and invitation-revoke calls, slow, and how often each ran.
         self.set_password_delay = 0.0
         self.set_password_calls = 0
         self.revoke_delay = 0.0
 
+    def hold(self, name: str) -> _Gate:
+        gate = self._gates[name] = _Gate()
+        return gate
+
+    async def _held(self, name: str) -> None:
+        gate = self._gates.pop(name, None)  # only the first call is held
+        if gate is not None:
+            gate.entered.set()
+            await gate.release.wait()
+
     async def passkey_registration_options(self, state: dict[str, Any]) -> PasskeyOptions:
-        await asyncio.sleep(self.options_delay)
+        await self._held("options")
         if self.options_fail:
             raise GatewayError("provider timed out")
         return await super().passkey_registration_options(state)
 
     async def skip_passkey(self, state: dict[str, Any]) -> dict[str, Any]:
-        await asyncio.sleep(self.skip_delays.pop(0) if self.skip_delays else 0)
+        await self._held("skip")
         return await super().skip_passkey(state)
 
     async def verify_password(self, state: dict[str, Any], password: str) -> PasswordResult:
-        await asyncio.sleep(self.password_delay)
+        await self._held("password")
         return await super().verify_password(state, password)
 
     async def set_initial_password(self, state: dict[str, Any], password: str) -> PasswordSetResult:
@@ -568,7 +592,7 @@ class _DelayedMock(ScriptedGateway):
         await super().revoke_invitation(state)
 
     async def passkey_signin_options(self, state: dict[str, Any]) -> PasskeyOptions:
-        await asyncio.sleep(self.signin_options_delay)
+        await self._held("signin_options")
         if self.signin_options_fail:
             raise GatewayError("provider timed out")
         return await super().passkey_signin_options(state)
@@ -595,17 +619,47 @@ def _at_once(client: TestClient, *calls: tuple[float, str, object | None]) -> li
     return asyncio.run(run())
 
 
+def _scenario(
+    client: TestClient,
+    steps: Callable[[Callable[..., Awaitable[dict[str, Any]]]], Awaitable[Any]],
+) -> Any:
+    """Run `steps(call)` on client's attempt in one event loop. `call(path, body)` posts and
+    returns the JSON; every call and the whole scenario time out, so a broken guard fails fast."""
+    cookie = client.cookies.get(TXN_COOKIE)
+    assert cookie is not None
+
+    async def run() -> Any:
+        transport = httpx.ASGITransport(app=client.app)  # type: ignore[arg-type]
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://testserver", cookies={TXN_COOKIE: cookie}
+        ) as ac:
+
+            async def call(path: str, body: object | None = None) -> dict[str, Any]:
+                resp = await asyncio.wait_for(
+                    ac.post(path, json=body or {}, headers=ORIGIN), timeout=10
+                )
+                return dict(resp.json())
+
+            return await asyncio.wait_for(steps(call), timeout=30)
+
+    return asyncio.run(run())
+
+
 def test_late_passkey_options_cannot_pull_the_code_step_back() -> None:
     gateway = _DelayedMock()
     client, _ = _make_client(gateway=gateway)
     activate_to_passkey(client)
-    gateway.options_delay = 0.2
-    # A refresh asks for options; the skip lands while that call is in flight.
-    late, skipped = _at_once(
-        client,
-        (0, "/auth/activation/passkey/options", None),
-        (0.05, "/auth/activation/passkey/skip", None),
-    )
+    options = gateway.hold("options")
+
+    async def steps(call: Callable[..., Awaitable[dict[str, Any]]]) -> tuple[Any, Any]:
+        # A refresh asks for options; the skip lands while that call is in flight.
+        refresh = asyncio.create_task(call("/auth/activation/passkey/options"))
+        await options.wait_entered()
+        skipped = await call("/auth/activation/passkey/skip")
+        options.open()
+        return await refresh, skipped
+
+    late, skipped = _scenario(client, steps)
     assert skipped["step"] == "enroll_mfa"
     assert late["step"] == "enroll_mfa"
     assert client.get("/auth/signin/state").json()["step"] == "enroll_mfa"
@@ -616,31 +670,43 @@ def test_a_late_failing_options_call_keeps_the_progressed_attempt() -> None:
     gateway = _DelayedMock()
     client, _ = _make_client(gateway=gateway)
     activate_to_passkey(client)
-    gateway.options_delay, gateway.options_fail = 0.2, True
-    # The options call fails at the provider after a skip has reached the code:
-    # the stale failure must not end the attempt that moved on.
-    late, skipped = _at_once(
-        client,
-        (0, "/auth/activation/passkey/options", None),
-        (0.05, "/auth/activation/passkey/skip", None),
-    )
+    gateway.options_fail = True
+    options = gateway.hold("options")
+
+    async def steps(call: Callable[..., Awaitable[dict[str, Any]]]) -> tuple[Any, Any]:
+        # The options call fails at the provider after a skip has reached the code:
+        # the stale failure must not end the attempt that moved on.
+        refresh = asyncio.create_task(call("/auth/activation/passkey/options"))
+        await options.wait_entered()
+        skipped = await call("/auth/activation/passkey/skip")
+        options.open()
+        return await refresh, skipped
+
+    late, skipped = _scenario(client, steps)
     assert skipped["step"] == "enroll_mfa"
     assert late["step"] == "enroll_mfa"
     assert post(client, "/auth/activation/mfa", {"code": CODE})["step"] == "account_ready"
 
 
 def test_a_late_second_skip_cannot_reset_the_code_attempts() -> None:
-    client, _ = _make_client(gateway=_DelayedMock(skip_delays=(0.05, 0.3)))
+    gateway = _DelayedMock()
+    client, _ = _make_client(gateway=gateway)
     activate_to_passkey(client)
-    # Two skips both in flight: the duplicate is refused while the first waits on the provider
-    # (it answers with the step it found), the first reaches the code and a wrong code is
-    # tried. The duplicate never reaches the provider, so it cannot reset the attempts.
-    first, second, wrong = _at_once(
-        client,
-        (0, "/auth/activation/passkey/skip", None),
-        (0.01, "/auth/activation/passkey/skip", None),
-        (0.1, "/auth/activation/mfa", {"code": "000000"}),
-    )
+    skip = gateway.hold("skip")
+
+    async def steps(call: Callable[..., Awaitable[dict[str, Any]]]) -> tuple[Any, Any, Any]:
+        first = asyncio.create_task(call("/auth/activation/passkey/skip"))
+        await skip.wait_entered()
+        # The duplicate arrives while the first waits on the provider: it is refused with the
+        # step it found and never reaches the provider, so it cannot reset the attempts. (If the
+        # guard were gone it would block here, and the call timeout would fail the test.)
+        second = await call("/auth/activation/passkey/skip")
+        skip.open()
+        answered = await first
+        # The first reached the code; a wrong code is the first attempt.
+        return answered, second, await call("/auth/activation/mfa", {"code": "000000"})
+
+    first, second, wrong = _scenario(client, steps)
     assert (first["step"], second["step"]) == ("enroll_mfa", "create_passkey")
     assert wrong["attempt"] == 1
     # The attempt still counts: the next wrong code is the second, not the first.
@@ -662,17 +728,20 @@ def _signin_at_passkey_choice() -> tuple[TestClient, _DelayedMock, str]:
 
 def test_late_signin_passkey_options_cannot_break_the_code() -> None:
     client, gateway, challenge = _signin_at_passkey_choice()
-    gateway.signin_options_delay = 0.2
     # A refresh asks for options; the passkey reaches the code meanwhile.
-    late, signed = _at_once(
-        client,
-        (0, "/auth/signin/passkey/options", None),
-        (
-            0.05,
+    options = gateway.hold("signin_options")
+
+    async def steps(call: Callable[..., Awaitable[dict[str, Any]]]) -> tuple[Any, Any]:
+        refresh = asyncio.create_task(call("/auth/signin/passkey/options"))
+        await options.wait_entered()
+        signed = await call(
             "/auth/signin/passkey",
             {"credential": credential(challenge, "webauthn.get", "cred-xyz")},
-        ),
-    )
+        )
+        options.open()
+        return await refresh, signed
+
+    late, signed = _scenario(client, steps)
     assert (signed["step"], late["step"]) == ("code", "code")
     # The late options did not overwrite the verified state: the code works.
     assert code(client)["step"] == "done"
@@ -680,16 +749,20 @@ def test_late_signin_passkey_options_cannot_break_the_code() -> None:
 
 def test_a_late_failing_signin_options_call_keeps_the_progressed_attempt() -> None:
     client, gateway, challenge = _signin_at_passkey_choice()
-    gateway.signin_options_delay, gateway.signin_options_fail = 0.2, True
-    late, signed = _at_once(
-        client,
-        (0, "/auth/signin/passkey/options", None),
-        (
-            0.05,
+    gateway.signin_options_fail = True
+    options = gateway.hold("signin_options")
+
+    async def steps(call: Callable[..., Awaitable[dict[str, Any]]]) -> tuple[Any, Any]:
+        refresh = asyncio.create_task(call("/auth/signin/passkey/options"))
+        await options.wait_entered()
+        signed = await call(
             "/auth/signin/passkey",
             {"credential": credential(challenge, "webauthn.get", "cred-xyz")},
-        ),
-    )
+        )
+        options.open()
+        return await refresh, signed
+
+    late, signed = _scenario(client, steps)
     assert (signed["step"], late["step"]) == ("code", "code")
     assert code(client)["step"] == "done"
 
@@ -697,20 +770,23 @@ def test_a_late_failing_signin_options_call_keeps_the_progressed_attempt() -> No
 def test_a_late_password_cannot_reset_the_code_attempts() -> None:
     client, gateway, challenge = _signin_at_passkey_choice()
     post(client, "/auth/signin/method", {"method": "password"})
-    gateway.password_delay = 0.3
-    # The password is in flight when the customer switches back, signs in
-    # with the passkey and tries a wrong code; then the password answers.
-    late, _switched, signed, wrong = _at_once(
-        client,
-        (0, "/auth/signin/password", {"password": NEW_PASSWORD}),
-        (0.02, "/auth/signin/method", {"method": "passkey"}),
-        (
-            0.05,
+    password = gateway.hold("password")
+
+    async def steps(call: Callable[..., Awaitable[dict[str, Any]]]) -> tuple[Any, ...]:
+        # The password is in flight when the customer switches back, signs in
+        # with the passkey and tries a wrong code; then the password answers.
+        pending = asyncio.create_task(call("/auth/signin/password", {"password": NEW_PASSWORD}))
+        await password.wait_entered()
+        switched = await call("/auth/signin/method", {"method": "passkey"})
+        signed = await call(
             "/auth/signin/passkey",
             {"credential": credential(challenge, "webauthn.get", "cred-xyz")},
-        ),
-        (0.1, "/auth/signin/code", {"code": "000000"}),
-    )
+        )
+        wrong = await call("/auth/signin/code", {"code": "000000"})
+        password.open()
+        return await pending, switched, signed, wrong
+
+    late, _switched, signed, wrong = _scenario(client, steps)
     assert signed["step"] == "code"
     assert wrong["attempt"] == 1
     assert late["step"] == "code"

@@ -34,7 +34,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from tests.support import COOKIE, WEB_ORIGIN, settings
 
-INTERNAL_TENANT = "00000000-0000-0000-0000-000000000001"
+INTERNAL_TENANT = "00000000-0000-0000-0000-000000010000"
 
 
 async def load_matrix(engine: AsyncEngine, extra: dict[str, frozenset[str]] | None = None) -> None:

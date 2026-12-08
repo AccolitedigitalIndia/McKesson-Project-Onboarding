@@ -36,7 +36,7 @@ from session_core.tokens import KeySet, ServiceTokenIssuer, ServiceTokenVerifier
 
 pytestmark = pytest.mark.integration
 
-INTERNAL_TENANT = uuid.UUID("00000000-0000-0000-0000-000000000001")
+INTERNAL_TENANT = uuid.UUID("00000000-0000-0000-0000-000000010000")
 NOW = datetime.now(UTC)
 
 
@@ -81,6 +81,16 @@ async def make_user(
         )
     )
     members = tenants or ((INTERNAL_TENANT,) if user_type == "internal" else ())
+    if user_type == "external" and len(members) > 1:
+        # Only a primary external user can belong to several tenants (migration MTIS_0001), so
+        # the Okta details row that holds the flag goes in before the memberships.
+        await sql(
+            db,
+            "INSERT INTO onboard.user_addon_info (user_uid, okta_login, is_primary) "
+            "VALUES (:u, :l, true) RETURNING uid",
+            u=uid,
+            l=f"{uid}@example.test",
+        )
     for tenant in members:
         await sql(
             db,
@@ -402,13 +412,7 @@ async def test_an_external_user_signs_in_with_their_tenants_and_their_role(
 ) -> None:
     await make_matrix(db)
     first, second = await make_tenant(db, "FIRST"), await make_tenant(db, "SECOND")
-    user = await make_user(db, "external", (first, second))
-    await sql(
-        db,
-        "INSERT INTO onboard.user_addon_info (user_uid, okta_login, is_primary) "
-        "VALUES (:u, 'login', true) RETURNING uid",
-        u=user.uid,
-    )
+    user = await make_user(db, "external", (first, second))  # primary: it has two tenants
     service, public = service_for(db)
     issued = await service.login(okta(set()), user)
     view = await service.authenticate(issued.secret)
