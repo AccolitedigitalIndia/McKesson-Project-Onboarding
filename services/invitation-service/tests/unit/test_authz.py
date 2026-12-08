@@ -187,6 +187,7 @@ def test_every_route_is_declared(make_settings: SettingsFactory) -> None:
         "/invitationService": "trusted_service",
         "/invitationService/resend": "trusted_service",
         "/invitationService/recovery-state": "trusted_service",
+        "/invitationService/reset-factors": "trusted_service",
     }
     assert_routes_declared(app)
 

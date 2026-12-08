@@ -1,0 +1,72 @@
+"""The factor-reset call to the invitation-service (MPL344-D1): what each answer means."""
+
+from __future__ import annotations
+
+import json
+
+import httpx
+import pytest
+from app.okta_events import factor_reset
+
+_RealAsyncClient = httpx.AsyncClient
+
+
+@pytest.fixture
+def configured(monkeypatch: pytest.MonkeyPatch) -> list[httpx.Request]:
+    monkeypatch.setenv("INVITATION_SERVICE_URL", "http://invitation.test")
+    monkeypatch.setenv("INVITATION_SERVICE_API_KEY", "key-for-tests")
+    return []
+
+
+def answer(
+    monkeypatch: pytest.MonkeyPatch, seen: list[httpx.Request], response: httpx.Response
+) -> None:
+    def handle(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return response
+
+    monkeypatch.setattr(
+        factor_reset.httpx,
+        "AsyncClient",
+        lambda **kw: _RealAsyncClient(transport=httpx.MockTransport(handle), **kw),
+    )
+
+
+async def test_a_reset_posts_the_okta_id_with_the_key(
+    configured: list[httpx.Request], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    answer(monkeypatch, configured, httpx.Response(204))
+
+    assert await factor_reset.reset_factors("00uX", event_id="e1") is True
+    [request] = configured
+    assert str(request.url) == "http://invitation.test/invitationService/reset-factors"
+    assert request.headers["X-API-Key"] == "key-for-tests"
+    assert json.loads(request.content) == {"okta_user_id": "00uX"}
+
+
+@pytest.mark.parametrize("status_code", [404, 401, 422])
+async def test_an_answer_a_retry_cannot_change_is_skipped(
+    configured: list[httpx.Request], monkeypatch: pytest.MonkeyPatch, status_code: int
+) -> None:
+    answer(monkeypatch, configured, httpx.Response(status_code, json={}))
+
+    assert await factor_reset.reset_factors("00uX", event_id="e1") is False
+
+
+@pytest.mark.parametrize("status_code", [500, 502, 503, 408, 429])
+async def test_an_answer_a_retry_can_change_raises(
+    configured: list[httpx.Request], monkeypatch: pytest.MonkeyPatch, status_code: int
+) -> None:
+    answer(monkeypatch, configured, httpx.Response(status_code, json={}))
+
+    with pytest.raises(factor_reset.FactorResetError):
+        await factor_reset.reset_factors("00uX", event_id="e1")
+
+
+async def test_without_the_invitation_service_nothing_is_sent(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("INVITATION_SERVICE_URL", "")
+    monkeypatch.setenv("INVITATION_SERVICE_API_KEY", "")
+
+    assert await factor_reset.reset_factors("00uX", event_id="e1") is False

@@ -184,6 +184,14 @@ async function settle(client: OktaAuth, tx: IdxTransaction): Promise<SigninStepR
       });
       continue;
     }
+    if (onEnrolment(tx)) {
+      // Okta asks for a sign-in method to be set up during a sign-in: an account whose factors
+      // were reset (reactivated after a deactivate, MPL344-D1) has only its email left. The
+      // activation screens do that set-up (password, then passkey); their steps read the saved
+      // transaction only, so they carry on from here. No passkey options (settle also serves
+      // state reads, and they hold the user's name): the passkey screen asks for them itself.
+      return settleActivation(client, tx, { autoSteps, passkeyOptions: false });
+    }
     if (remediation !== IDX_REMEDIATION.SELECT_AUTHENTICATOR || passkeyFirst(tx)) {
       return mapIdxTransaction(tx);
     }

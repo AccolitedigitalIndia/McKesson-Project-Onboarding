@@ -57,6 +57,28 @@ async def test_activate_sends_email() -> None:
     assert seen[0].url.params["sendEmail"] == "true"
 
 
+async def test_reset_factors_posts_the_lifecycle_call() -> None:
+    seen: list[httpx.Request] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json={})
+
+    await make_client(httpx.MockTransport(handle)).reset_factors("00u1")
+
+    assert seen[0].method == "POST"
+    assert seen[0].url.path == "/api/v1/users/00u1/lifecycle/reset_factors"
+
+
+async def test_reset_factors_maps_an_unknown_user_to_a_404_okta_error() -> None:
+    def handle(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(404, json={"errorCode": "E0000007", "errorSummary": "Not found"})
+
+    with pytest.raises(OktaError) as caught:
+        await make_client(httpx.MockTransport(handle)).reset_factors("00uGONE")
+    assert caught.value.status_code == 404
+
+
 async def test_existing_login_maps_to_user_exists() -> None:
     def handle(_: httpx.Request) -> httpx.Response:
         return httpx.Response(

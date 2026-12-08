@@ -1312,10 +1312,11 @@ describe("oktaIdxTransport activation", () => {
         .every((o) => o.autoRemediate === false),
     ).toBe(true);
 
-    // A sign-in transaction is read as before (an enrolment there fails closed).
+    // A sign-in transaction on an enrolment (an account whose factors were reset, MPL344-D1) is
+    // handed to the same set-up screens.
     client.idx.getSavedTransactionMeta.mockReturnValue({ state: STATE });
     client.idx.proceed.mockResolvedValueOnce(enrollPasswordTx());
-    await expect(idxState()).resolves.toEqual({ step: "failed" });
+    await expect(idxState()).resolves.toEqual({ step: "create_password" });
   });
 
   it("activation_is_detected_before_the_saved_transaction_is_read", async () => {
@@ -2405,5 +2406,52 @@ describe("invited email for the Log In step", () => {
     await startToPassword({ ...chooseTx(), context: {} } as unknown as IdxTransaction);
 
     expect(idxActivationEmail()).toBeUndefined();
+  });
+});
+
+// MPL344-D1: an account reactivated after a deactivate has its factors reset (only the email is
+// left). Its next sign-in: the email code, then Okta asks for a sign-in method to be set up, on
+// the activation screens (password, then passkey), without an activation token.
+describe("oktaIdxTransport set-up during sign-in", () => {
+  afterEach(async () => {
+    await idxCancel();
+    client.idx.getSavedTransactionMeta.mockReset();
+  });
+
+  it("sign_in_that_okta_turns_into_a_set_up_goes_to_the_activation_screens", async () => {
+    fetchMock.mockResolvedValueOnce(json({ step: "idx", state: STATE }));
+    client.idx.start.mockResolvedValueOnce(identifyTx());
+    client.idx.proceed
+      .mockResolvedValueOnce(codeTx()) // identify: only the email is left, code sent
+      .mockResolvedValueOnce(chooseTx([IDX_AUTHENTICATOR.PASSWORD, IDX_AUTHENTICATOR.WEBAUTHN]))
+      .mockResolvedValueOnce(enrollPasswordTx()); // the password chosen for the user
+
+    await expect(idxIdentify(EMAIL_ADDRESS)).resolves.toMatchObject({ step: "code" });
+    await expect(idxCode("123456")).resolves.toEqual({ step: "create_password" });
+    expect(proceedCalls().at(-1)).toEqual(selectedEnrol(IDX_AUTHENTICATOR.PASSWORD));
+
+    // The activation password screen carries on from the saved sign-in transaction.
+    client.idx.proceed
+      .mockResolvedValueOnce(enrollPasswordTx()) // read the saved transaction
+      .mockResolvedValueOnce(enrollPasskeyTx()); // password accepted: the passkey next
+    await expect(idxActivationPassword("correct horse battery")).resolves.toMatchObject({
+      step: "create_passkey",
+    });
+  });
+
+  it("set_up_reached_from_sign_in_sends_no_passkey_options", async () => {
+    // A sign-in transaction already on the passkey enrolment (after a reload): the screen asks
+    // for the options itself; the state never carries them (they hold the user's name).
+    client.idx.getSavedTransactionMeta.mockReturnValue({ state: STATE });
+    client.idx.proceed.mockResolvedValueOnce(enrollPasskeyTx());
+
+    await expect(idxState()).resolves.toEqual({ step: "create_passkey" });
+  });
+
+  it("a_reload_during_the_set_up_stays_on_the_set_up", async () => {
+    client.idx.getSavedTransactionMeta.mockReturnValue({ state: STATE }); // no activation token
+    client.idx.proceed.mockResolvedValueOnce(enrollPasswordTx());
+
+    await expect(idxState()).resolves.toEqual({ step: "create_password" });
   });
 });

@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import uuid
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from typing import NamedTuple
 
-from mckesson_db.constants import SyncState, UserStatus, UserType
-from mckesson_db.models import Tenant, User, UserAddonInfo, UserTenant
+from mckesson_db.constants import OktaStatusEventOutcome, SyncState, UserStatus, UserType
+from mckesson_db.models import Tenant, User, UserAddonInfo, UserOktaStatusEvent, UserTenant
 from sqlalchemy import ColumnElement, Select, delete, func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -40,6 +42,72 @@ class StatusResult(NamedTuple):
 class BounceResult(NamedTuple):
     user: User | None
     outcome: BounceOutcome
+
+
+@dataclass(frozen=True)
+class OktaEventEffect:
+    """What an Okta lifecycle event means for the OnBoard user."""
+
+    okta_status: str | None  # Okta's status after the event
+    status: UserStatus
+    # A deleted Okta user: forget its id (and dates), so a new invitation creates a new one.
+    forget_okta_user: bool = False
+    # Clear `okta_activated_at`: the person sets their account up again (a deactivated user's
+    # factors are reset), and the next activation records the new time.
+    forget_activation: bool = False
+    # The event does not tell the outcome: follow Okta's status read by the caller
+    # (`OKTA_STATUS_TO_USER_STATUS`). `okta_status` and `status` above are then unused.
+    follows_okta_status: bool = False
+
+
+# Okta's user status -> the OnBoard user status. Pending user action (never finished, or
+# reactivated and still to choose a password) is `invited`; RECOVERY, PASSWORD_EXPIRED and
+# LOCKED_OUT are not mapped (Open Question Q5): the user keeps their status.
+OKTA_STATUS_TO_USER_STATUS: dict[str, UserStatus] = {
+    "STAGED": UserStatus.INVITED,
+    "PROVISIONED": UserStatus.INVITED,
+    "ACTIVE": UserStatus.ACTIVE,
+    "SUSPENDED": UserStatus.DISABLED,
+    "DEPROVISIONED": UserStatus.DISABLED,
+}
+
+
+# MPL344-D1. An Okta delete puts the user back to `invited`, so the person can be invited again
+# (the invitation-service only re-invites an `invited` user).
+#
+# `user.lifecycle.activate` ends in PROVISIONED (a new invitation, or a reactivation: Okta's
+# deactivate removes the password but keeps the passkey and email factors) or in ACTIVE, both seen
+# live on 2026-12-08. `user.account.update_password` can be the step that makes a reactivated user
+# ACTIVE. For both the user follows Okta's real status. A new invitee also becomes `active` when
+# their sign-up completes in bff-customer (`activate_on_signup`).
+OKTA_EVENT_EFFECTS: dict[str, OktaEventEffect] = {
+    "user.lifecycle.activate": OktaEventEffect(None, UserStatus.INVITED, follows_okta_status=True),
+    "user.account.update_password": OktaEventEffect(
+        None, UserStatus.ACTIVE, follows_okta_status=True
+    ),
+    "user.lifecycle.unsuspend": OktaEventEffect("ACTIVE", UserStatus.ACTIVE),
+    "user.lifecycle.suspend": OktaEventEffect("SUSPENDED", UserStatus.DISABLED),
+    # bff-customer also resets the person's Okta factors: a reactivation is a fresh set-up.
+    "user.lifecycle.deactivate": OktaEventEffect(
+        "DEPROVISIONED", UserStatus.DISABLED, forget_activation=True
+    ),
+    "user.lifecycle.delete.initiated": OktaEventEffect(
+        None, UserStatus.INVITED, forget_okta_user=True
+    ),
+}
+
+
+class OktaEventResult(NamedTuple):
+    """``user`` is ``None`` when no external user has (or had) that Okta id.
+
+    ``status_before`` is the user's status before this call (equal to ``user.status`` unless the
+    event was applied). ``duplicate``: the event id was already processed; nothing was written.
+    """
+
+    user: User | None
+    outcome: OktaStatusEventOutcome | None
+    status_before: UserStatus | None
+    duplicate: bool
 
 
 class UserRepository:
@@ -206,6 +274,133 @@ class UserRepository:
             # Nothing to write: commit only to release the row lock, and return a fresh read.
             return StatusResult(await self._commit_and_load(uid), False)
         return StatusResult(await self._apply(user, {"status": status}, actor), True)
+
+    async def apply_okta_status_event(
+        self,
+        *,
+        okta_user_id: str,
+        okta_event_id: str,
+        event_type: str,
+        occurred_at: datetime | None,
+        okta_status: str | None = None,
+        actor: uuid.UUID | None,
+    ) -> OktaEventResult:
+        """Apply one Okta lifecycle event to the external user with that Okta id, and keep it.
+
+        * A redelivered event (same ``okta_event_id``) writes nothing (``duplicate``).
+        * The user follows the newest event by Okta's time: an event older than one already
+          applied is recorded as ``superseded`` and changes nothing. So is an event about an Okta
+          account the user no longer has (deleted, then possibly re-invited with a new one).
+        * Otherwise the status and ``okta_status`` take the event's effect (``applied``, or
+          ``unchanged`` when the user already was in that state). For an event that follows
+          Okta's status (activate, password change), ``okta_status`` is the status the caller read
+          and the user status is mapped from it (``OKTA_STATUS_TO_USER_STATUS``).
+
+        The user row is locked first, so two events for one user are applied one after the other.
+        Without ``occurred_at`` the time of the call is used.
+        """
+        effect = OKTA_EVENT_EFFECTS[event_type]  # the schema allows only these types
+        seen = await self._seen_okta_event(okta_event_id)
+        if seen is not None:
+            return seen
+
+        user = await self._session.scalar(
+            self._select()
+            .join(UserAddonInfo, UserAddonInfo.user_uid == User.uid)
+            .where(UserAddonInfo.okta_user_id == okta_user_id)
+            .with_for_update(of=User)
+        )
+        current_account = user is not None
+        if user is None:
+            # An Okta id the user had before (since deleted): the event is history only.
+            earlier = await self._session.scalar(
+                select(UserOktaStatusEvent.user_uid)
+                .where(UserOktaStatusEvent.okta_user_id == okta_user_id)
+                .limit(1)
+            )
+            if earlier is not None:
+                user = await self._session.scalar(
+                    self._select().where(User.uid == earlier).with_for_update(of=User)
+                )
+        if user is None or user.addon_info is None:
+            await self._session.rollback()  # nothing was written
+            return OktaEventResult(None, None, None, False)
+
+        when = occurred_at if occurred_at is not None else datetime.now(UTC)
+        newest = await self._session.scalar(
+            select(func.max(UserOktaStatusEvent.occurred_at)).where(
+                UserOktaStatusEvent.user_uid == user.uid,
+                UserOktaStatusEvent.outcome != OktaStatusEventOutcome.SUPERSEDED,
+            )
+        )
+        before = UserStatus(user.status)
+        addon = user.addon_info
+        if effect.follows_okta_status:
+            new_okta_status = okta_status
+            status = OKTA_STATUS_TO_USER_STATUS.get(okta_status or "", before)
+        else:
+            new_okta_status = effect.okta_status
+            status = effect.status
+        if not current_account or (newest is not None and when < newest):
+            outcome = OktaStatusEventOutcome.SUPERSEDED
+        else:
+            changed = before != status or addon.okta_status != new_okta_status
+            if effect.forget_okta_user:
+                changed = True  # the Okta id itself goes
+                addon.okta_user_id = None
+                addon.okta_created_at = None
+                addon.okta_activated_at = None
+            elif effect.forget_activation:
+                changed = changed or addon.okta_activated_at is not None
+                addon.okta_activated_at = None
+            elif status is UserStatus.ACTIVE and addon.okta_activated_at is None:
+                addon.okta_activated_at = when
+            user.status = status
+            addon.okta_status = new_okta_status
+            addon.last_synced_at = func.now()
+            if actor is not None:
+                user.updated_by = actor
+                addon.updated_by = actor
+            outcome = (
+                OktaStatusEventOutcome.APPLIED if changed else OktaStatusEventOutcome.UNCHANGED
+            )
+        self._session.add(
+            UserOktaStatusEvent(
+                user_uid=user.uid,
+                okta_event_id=okta_event_id,
+                event_type=event_type,
+                okta_user_id=okta_user_id,
+                occurred_at=when,
+                okta_status=new_okta_status,
+                status_before=before,
+                status_after=UserStatus(user.status),
+                outcome=outcome,
+                created_by=actor,
+                updated_by=actor,
+            )
+        )
+        try:
+            await self._session.flush()
+        except IntegrityError:
+            # The same event delivered twice at once: the other delivery wrote it first.
+            await self._session.rollback()
+            seen = await self._seen_okta_event(okta_event_id)
+            if seen is None:
+                raise
+            return seen
+        return OktaEventResult(await self._commit_and_load(user.uid), outcome, before, False)
+
+    async def _seen_okta_event(self, okta_event_id: str) -> OktaEventResult | None:
+        """The result of an event already processed, or ``None``."""
+        row = await self._session.scalar(
+            select(UserOktaStatusEvent).where(UserOktaStatusEvent.okta_event_id == okta_event_id)
+        )
+        if row is None:
+            return None
+        outcome = OktaStatusEventOutcome(row.outcome)
+        before = UserStatus(row.status_before)
+        await self._session.commit()  # ends the read transaction
+        return OktaEventResult(await self.get(row.user_uid), outcome, before, True)
 
     async def add_tenant(
         self, uid: uuid.UUID, tenant_uid: uuid.UUID, actor: uuid.UUID | None

@@ -88,7 +88,7 @@ def test_events_are_acknowledged_and_counted() -> None:
 
 
 def test_no_event_changes_user_data(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Sign-up activates the user in this app, not an Okta event: the hook only logs."""
+    """A password set is not an activation (sign-up completion or `user.lifecycle.activate` is)."""
     assert not hasattr(onboard_users, "activate_by_okta_user_id")
     with TestClient(app) as client:
         response = client.post(URL, json=_batch(PASSWORD_EVENT), headers={"Authorization": SECRET})

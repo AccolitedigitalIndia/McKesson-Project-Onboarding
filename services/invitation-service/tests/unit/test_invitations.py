@@ -666,3 +666,62 @@ def test_each_okta_failure_has_its_own_status_and_code(
     assert detail["reference"] == response.headers["x-request-id"]
     # Okta's own text never reaches the caller.
     assert "errorSummary" not in response.text and okta_code not in response.text
+
+
+def test_recovery_state_by_okta_user_id_reads_that_user(env: Env) -> None:
+    env.okta["fn"] = _okta_user("PROVISIONED")
+
+    response = env.client.post(
+        "/invitationService/recovery-state", json={"okta_user_id": "00uABC123"}
+    )
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "PROVISIONED"
+    assert env.okta_calls[-1].url.path == "/api/v1/users/00uABC123"
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {},
+        {"email": "a@example.com", "okta_user_id": "00uABC"},
+        {"okta_user_id": "../users"},
+        {"okta_user_id": ""},
+    ],
+)
+def test_recovery_state_needs_exactly_one_valid_key(env: Env, body: dict[str, Any]) -> None:
+    response = env.client.post("/invitationService/recovery-state", json=body)
+
+    assert response.status_code == 422
+    assert env.okta_calls == []
+
+
+def test_reset_factors_resets_every_factor_of_that_okta_user(env: Env) -> None:
+    env.okta["fn"] = lambda _: httpx.Response(200, json={})
+
+    response = env.client.post("/invitationService/reset-factors", json={"okta_user_id": "00uABC1"})
+
+    assert response.status_code == 204
+    assert [(c.method, c.url.path) for c in env.okta_calls] == [
+        ("POST", "/api/v1/users/00uABC1/lifecycle/reset_factors")
+    ]
+
+
+def test_reset_factors_for_an_okta_user_that_is_gone_is_404(env: Env) -> None:
+    env.okta["fn"] = lambda _: httpx.Response(
+        404, json={"errorCode": "E0000007", "errorSummary": "Not found"}
+    )
+
+    response = env.client.post("/invitationService/reset-factors", json={"okta_user_id": "00uGONE"})
+
+    assert response.status_code == 404
+
+
+@pytest.mark.parametrize(
+    "body", [{}, {"okta_user_id": "../users"}, {"okta_user_id": "00u1", "x": 1}]
+)
+def test_reset_factors_needs_one_valid_okta_id(env: Env, body: dict[str, Any]) -> None:
+    response = env.client.post("/invitationService/reset-factors", json=body)
+
+    assert response.status_code == 422
+    assert env.okta_calls == []

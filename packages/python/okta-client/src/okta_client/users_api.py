@@ -430,6 +430,15 @@ class OktaUsersApiClient:
             params={"sendEmail": "true"},
         )
 
+    async def reset_factors(self, user_id: str) -> None:
+        """POST /api/v1/users/{id}/lifecycle/reset_factors: removes every enrolled factor
+        (passkey, email, ...), so the person sets them all up again. Safe to repeat: a user with
+        nothing enrolled is reset to the same state."""
+        await self._request(
+            "POST", f"/api/v1/users/{quote(user_id, safe='')}/lifecycle/reset_factors"
+        )
+        log.info("okta_factors_reset", okta_user_id=user_id)
+
     # --- WebAuthn passkeys (lost-passkey replacement, 3.12) -----------------------------------
 
     async def list_webauthn_factors(self, user_id: str) -> list[WebAuthnFactor]:

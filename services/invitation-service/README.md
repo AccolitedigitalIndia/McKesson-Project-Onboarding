@@ -90,10 +90,23 @@ pnpm dev                    # http://localhost:8007  (start the user-service on 
 poetry run pytest           # no database needed: the user-service and Okta are mocked
 ```
 
+## Factor reset on reactivation (`POST /invitationService/reset-factors`)
+
+Body `{okta_user_id}`; 204 when done, 404 when Okta has no such user, Okta failures as for the
+other routes. Removes every factor enrolled for that Okta account (Okta's
+`lifecycle/reset_factors`). `bff-customer` calls it from its Okta event hook when a
+deactivated customer is reactivated (MPL344-D1): Okta's deactivate removes the password but keeps
+the passkey and email factors, so without the reset the person would get their old passkey back.
+It cannot be done at deactivate: Okta answers 404 to every factor call on a deactivated user.
+After it, the reactivation is a fresh set-up through the normal activation screens. Safe to repeat. Needs the
+Okta service app scope `okta.users.manage`. Same protection as below: the shared key only.
+
 ## Password reset state (`POST /invitationService/recovery-state`)
 
-Read-only: answers an address's Okta status, when its password last changed, and the Okta user id
-(`sub`). It is used by `bff-customer` to close a password reset.
+Read-only: answers an account's Okta status, when its password last changed, and the Okta user id
+(`sub`). The body names the account by `email` or by `okta_user_id`, exactly one (422 otherwise).
+`bff-customer` uses it by email to close a password reset, and by Okta id in its Okta event hook,
+to read the real status after an activation or a password change (MPL344-D1).
 
 Security notes:
 

@@ -61,6 +61,7 @@ from okta_client import (
 from onboard_logging import get_logger
 
 from app.schemas.invitation import (
+    FactorResetRequest,
     InvitationCreate,
     InvitationRead,
     InvitationResend,
@@ -414,7 +415,7 @@ async def resend_invitation(body: InvitationResend, request: Request) -> UserRec
     "/recovery-state",
     response_model=RecoveryState,
     responses={
-        404: {"description": "Okta has no user for this address"},
+        404: {"description": "Okta has no user for this address or id"},
         502: {
             "description": "Okta failed: detail.code okta_unavailable (retry), "
             "okta_misconfigured or okta_request_failed"
@@ -424,15 +425,17 @@ async def resend_invitation(body: InvitationResend, request: Request) -> UserRec
 )
 @trusted_service
 async def recovery_state(body: RecoveryStateRequest, request: Request) -> RecoveryState:
-    """Okta's view of an account, for the BFF to close a password reset.
+    """Okta's view of an account, by email or by Okta user id. Read only.
 
-    Read only. The BFF uses `password_changed` to tell a finished reset from someone who only
-    asked for one, and `status` to notice an account a reset left frozen. `sub` is the Okta user id.
+    The BFF uses it to close a password reset (`password_changed` tells a finished reset from
+    someone who only asked for one; `status` notices an account a reset left frozen), and its
+    Okta event hook reads the real status after an activation or a password change (MPL344-D1).
+    `sub` is the Okta user id.
     """
     okta = _okta(request)
     started = time.monotonic()
     try:
-        state = await okta.get_user_state(str(body.email))
+        state = await okta.get_user_state(body.login)
     except OktaError as exc:
         if exc.status_code == status.HTTP_404_NOT_FOUND:
             log.info("recovery_state_checked", outcome="not_found")
@@ -445,6 +448,43 @@ async def recovery_state(body: RecoveryStateRequest, request: Request) -> Recove
         duration_ms=round((time.monotonic() - started) * 1000, 1),
     )
     return RecoveryState(status=state.status, password_changed=state.password_changed, sub=state.id)
+
+
+@router.post(
+    "/reset-factors",
+    status_code=status.HTTP_204_NO_CONTENT,
+    responses={
+        404: {"description": "Okta has no user with this id"},
+        502: {
+            "description": "Okta failed: detail.code okta_unavailable (retry), "
+            "okta_misconfigured or okta_request_failed"
+        },
+        503: {"description": "Okta is rate limiting: detail.code okta_rate_limited (retry later)"},
+    },
+)
+@trusted_service
+async def reset_factors(body: FactorResetRequest, request: Request) -> None:
+    """Remove every factor (passkey, email, ...) enrolled for this Okta account (MPL344-D1).
+
+    bff-customer's Okta event hook calls it when a customer is deactivated: Okta removes the
+    password then but keeps the factors, so a reactivated person would get their old passkey back.
+    After the reset they set everything up again through the normal activation. Safe to repeat.
+    """
+    okta = _okta(request)
+    started = time.monotonic()
+    try:
+        await okta.reset_factors(body.okta_user_id)
+    except OktaError as exc:
+        if exc.status_code == status.HTTP_404_NOT_FOUND:
+            log.info("okta_factors_reset", okta_user_id=body.okta_user_id, outcome="not_found")
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "No such user") from exc
+        raise _okta_failed("okta_factor_reset_failed", exc) from exc
+    log.info(
+        "okta_factors_reset",
+        okta_user_id=body.okta_user_id,
+        outcome="reset",
+        duration_ms=round((time.monotonic() - started) * 1000, 1),
+    )
 
 
 async def _deliver_invitation(

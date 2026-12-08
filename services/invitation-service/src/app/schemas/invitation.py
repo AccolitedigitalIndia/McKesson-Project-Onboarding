@@ -92,12 +92,38 @@ class InvitationRead(BaseModel):
     created_at: datetime
 
 
+# An Okta user id (00u...): letters and digits only, so it is safe in Okta's URL path.
+OktaUserId = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9]{1,64}$")]
+
+
 class RecoveryStateRequest(BaseModel):
-    """Body of POST /invitationService/recovery-state: the address that asked for a reset."""
+    """Body of POST /invitationService/recovery-state: the account, by `email` (the address that
+    asked for a reset) OR by `okta_user_id` (bff-customer's Okta event hook, MPL344-D1).
+    Exactly one is required."""
 
     model_config = ConfigDict(extra="forbid")
 
-    email: EmailStr
+    email: EmailStr | None = None
+    okta_user_id: OktaUserId | None = None
+
+    @model_validator(mode="after")
+    def _one_key(self) -> Self:
+        if (self.email is None) == (self.okta_user_id is None):
+            raise ValueError("send email or okta_user_id, exactly one")
+        return self
+
+    @property
+    def login(self) -> str:
+        """What Okta's GET /api/v1/users/{login} takes: the id or the login (email)."""
+        return str(self.okta_user_id if self.okta_user_id is not None else self.email)
+
+
+class FactorResetRequest(BaseModel):
+    """Body of POST /invitationService/reset-factors: the Okta account whose factors go."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    okta_user_id: OktaUserId
 
 
 class RecoveryState(BaseModel):
