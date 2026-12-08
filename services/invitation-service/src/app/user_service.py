@@ -21,7 +21,7 @@ from datetime import datetime
 from typing import Any
 
 import httpx
-from onboard_logging import get_logger
+from onboard_logging import correlation_headers, get_logger
 from pydantic import BaseModel, ConfigDict
 
 log = get_logger(__name__)
@@ -102,6 +102,8 @@ class UserServiceClient:
         # Logged: method, path (never the query string or body: they hold the email), status and
         # duration. The path is a fixed route, so it carries no PII.
         started = time.perf_counter()
+        # The caller's correlation ID goes on, so the user-service logs this request under it.
+        kwargs["headers"] = {**correlation_headers(), **kwargs.get("headers", {})}
         try:
             response = await self._http.request(method, url, **kwargs)
         except httpx.HTTPError as exc:

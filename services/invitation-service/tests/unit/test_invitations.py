@@ -9,8 +9,11 @@ from typing import Any
 
 import httpx
 import pytest
+import structlog
 from app.main import create_app
 from fastapi.testclient import TestClient
+from structlog.contextvars import merge_contextvars
+from structlog.testing import capture_logs
 
 from tests.conftest import SettingsFactory
 
@@ -666,6 +669,126 @@ def test_each_okta_failure_has_its_own_status_and_code(
     assert detail["reference"] == response.headers["x-request-id"]
     # Okta's own text never reaches the caller.
     assert "errorSummary" not in response.text and okta_code not in response.text
+
+
+# --- the failure line: its level (MPL344-D6) and the correlation ID it keeps (MPL344-D4) ---
+
+CORRELATION_ID = "QA-CORR-0001"
+
+
+@pytest.fixture
+def failure_logs(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[Any]]:
+    """The log entries of the route module, with the bound correlation ID merged in.
+
+    The shared logging setup caches each logger on first use, which hides it from `capture_logs`
+    after the first test; a fresh logger for the route module is not cached yet.
+    """
+    from app.routes import invitations
+
+    monkeypatch.setattr(invitations, "log", structlog.get_logger("app.routes.invitations"))
+    with capture_logs(processors=[merge_contextvars]) as logs:
+        yield logs
+
+
+def okta_answers(status_code: int, error_code: str, *, causes: bool = False) -> Handler:
+    """Okta answers every call with this error and its own request id (no retry wait)."""
+    body: dict[str, Any] = {"errorCode": error_code, "errorSummary": "x", "errorCauses": []}
+    if causes:
+        body["errorCauses"] = [{"errorSummary": "login: Username must be in the form of an email"}]
+    return lambda _: httpx.Response(
+        status_code, json=body, headers={"retry-after": "0", "x-okta-request-id": "okta-req-42"}
+    )
+
+
+@pytest.mark.parametrize(
+    ("scenario", "expected_level", "expected_outcome"),
+    [
+        ("unavailable", "error", "okta_unavailable"),
+        ("refused_credentials", "error", "okta_misconfigured"),
+        ("forbidden", "error", "okta_misconfigured"),
+        ("rate_limited", "error", "okta_rate_limited"),
+        ("user_limit", "error", "okta_user_limit_reached"),
+        ("validation", "warning", "okta_validation_failed"),
+        ("not_found", "warning", "okta_request_failed"),
+    ],
+)
+def test_the_final_okta_failure_line_has_the_right_level_and_keeps_the_correlation_id(
+    env: Env, failure_logs: list[Any], scenario: str, expected_level: str, expected_outcome: str
+) -> None:
+    env.okta["fn"] = {
+        "unavailable": okta_answers(500, "E0000009"),
+        "refused_credentials": okta_answers(401, "E0000011"),
+        "forbidden": okta_answers(403, "E0000006"),
+        "rate_limited": okta_answers(429, "E0000047"),
+        "user_limit": okta_fails_at(
+            "/lifecycle/activate", 403, "user_activation_failure_due_to_limit"
+        ),
+        "validation": okta_answers(400, "E0000001", causes=True),
+        "not_found": okta_answers(404, "E0000007"),
+    }[scenario]
+
+    logs = failure_logs
+    response = env.client.post(
+        "/invitationService",
+        json={"email": "a@example.com", "tenant_uid": TENANT},
+        headers={"X-Request-Id": CORRELATION_ID},
+    )
+
+    assert response.headers["x-request-id"] == CORRELATION_ID
+    [line] = [entry for entry in logs if entry.get("outcome") == expected_outcome]
+    assert line["log_level"] == expected_level
+    # Found by the correlation ID the caller was given; Okta's id is in its own field.
+    assert line["request_id"] == CORRELATION_ID
+    if scenario != "user_limit":
+        assert line["okta_request_id"] == "okta-req-42"
+    assert "a@example.com" not in repr(logs)
+
+
+def test_an_exhausted_retry_line_keeps_the_correlation_id_though_okta_sent_no_request_id(
+    env: Env, failure_logs: list[Any]
+) -> None:
+    env.okta["fn"] = okta_rate_limited_then_ok(1000)  # 429 with no x-okta-request-id
+    logs = failure_logs
+
+    env.client.post(
+        "/invitationService",
+        json={"email": "a@example.com", "tenant_uid": TENANT},
+        headers={"X-Request-Id": CORRELATION_ID},
+    )
+
+    [line] = [entry for entry in logs if entry.get("outcome") == "okta_rate_limited"]
+    assert line["log_level"] == "error"
+    assert line["request_id"] == CORRELATION_ID  # not None, not Okta's
+    assert line["okta_request_id"] is None
+
+
+# --- the correlation ID goes on to the user-service and to Okta (MPL344-D5) --------------------
+
+
+def test_the_correlation_id_is_sent_on_to_the_user_service_and_to_okta_including_retries(
+    env: Env,
+) -> None:
+    env.okta["fn"] = okta_rate_limited_then_ok(2)  # two 429s, then the create works
+
+    response = env.client.post(
+        "/invitationService",
+        json={"email": "a@example.com", "tenant_uid": TENANT},
+        headers={"X-Request-Id": CORRELATION_ID},
+    )
+
+    assert response.status_code == 201
+    assert response.headers["x-request-id"] == CORRELATION_ID
+    assert len(env.users.calls) >= 3  # lookup, create, record the Okta id
+    assert len(env.okta_calls) >= 4  # two 429s, the create, the activation
+    for call in [*env.users.calls, *env.okta_calls]:
+        assert call.headers["x-request-id"] == CORRELATION_ID
+
+
+def test_a_generated_correlation_id_is_the_one_sent_on(env: Env) -> None:
+    response = env.invite()
+
+    sent = {c.headers["x-request-id"] for c in [*env.users.calls, *env.okta_calls]}
+    assert sent == {response.headers["x-request-id"]}
 
 
 def test_recovery_state_by_okta_user_id_reads_that_user(env: Env) -> None:

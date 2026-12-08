@@ -95,6 +95,17 @@ class OktaAuthError(OktaError):
     """
 
 
+def _correlation_headers() -> dict[str, str]:
+    """The caller's correlation ID as `X-Request-ID`, so Okta's system log and ours can be matched.
+
+    Same rule as `onboard_logging.correlation_headers` (this package does not depend on it): the
+    `request_id` the correlation middleware bound. Empty outside a request. Okta ignores the
+    header; its own id comes back as `x-okta-request-id` and is logged separately.
+    """
+    request_id = structlog.contextvars.get_contextvars().get("request_id")
+    return {"X-Request-ID": request_id} if isinstance(request_id, str) and request_id else {}
+
+
 class OktaUsersApiClient:
     def __init__(
         self,
@@ -255,7 +266,9 @@ class OktaUsersApiClient:
             provider = self._token_provider
             dpop = token is not None and provider is not None and provider.dpop_enabled
             scheme = "DPoP" if dpop else "Bearer"
-            headers = {"Authorization": f"{scheme} {token}"} if token is not None else None
+            headers = _correlation_headers()
+            if token is not None:
+                headers["Authorization"] = f"{scheme} {token}"
             request = self._http.build_request(method, url, headers=headers, **kwargs)
             if dpop:
                 assert token is not None and provider is not None  # noqa: S101
