@@ -7,7 +7,7 @@ import uuid
 from datetime import datetime
 from typing import Annotated, Self
 
-from mckesson_db import INTERNAL_TENANT_UID
+from mckesson_db import PROVIDER_SOLUTIONS_TENANT_UID
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 GroupName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
@@ -154,8 +154,9 @@ class UserGroupCreate(BaseModel):
 
     user_uid: uuid.UUID
     group_uid: uuid.UUID
-    # Staff belong to the McKesson tenant only, so that is the default.
-    tenant_uid: uuid.UUID = INTERNAL_TENANT_UID
+    # A role is held in one tenant of the staff member. TODO: phase 1 staff sit in Provider
+    # Solutions, so that is the default; make it configurable with the default tenant of new staff.
+    tenant_uid: uuid.UUID = PROVIDER_SOLUTIONS_TENANT_UID
 
 
 class UserGroupOut(_Audited):
@@ -172,9 +173,10 @@ class UserGroupPage(_Page):
 
 
 class AccessOut(BaseModel):
-    """What a staff member can do in a tenant: active roles and the permissions they carry."""
+    """What a staff member can do: active roles and the permissions they carry, in one tenant
+    (``tenant_uid`` set) or added together over every internal tenant they belong to (``None``)."""
 
     user_uid: uuid.UUID
-    tenant_uid: uuid.UUID
+    tenant_uid: uuid.UUID | None
     groups: list[str]
     permissions: list[str]

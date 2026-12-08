@@ -8,21 +8,27 @@ from sqlalchemy import CheckConstraint, String, Text, UniqueConstraint, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from mckesson_db.base import Base, StandardColumns, one_of, retention_days_check
-from mckesson_db.constants import INTERNAL_TENANT_UID, SCHEMA, TenantStatus, TenantType
+from mckesson_db.constants import (
+    RESERVED_INTERNAL_TENANT_UIDS,
+    SCHEMA,
+    TenantStatus,
+    TenantType,
+)
 
 if TYPE_CHECKING:
     from mckesson_db.models.user import User
     from mckesson_db.models.user_tenant import UserTenant
 
-_INTERNAL = f"'{INTERNAL_TENANT_UID}'"
+_RESERVED = ", ".join(f"'{u}'" for u in RESERVED_INTERNAL_TENANT_UIDS)
 
 
 class Tenant(StandardColumns, Base):
-    """An organisation: McKesson itself (the one internal tenant) or one customer (external).
+    """An organisation: an internal one (McKesson itself, or a group inside it) or one customer.
 
-    The uid ``INTERNAL_TENANT_UID`` is reserved for McKesson. The database enforces that it is the
-    only internal tenant, that it is never disabled, and that it is never deleted or renumbered
-    (a trigger, see migration 0003).
+    Internal tenants are McKesson (the super tenant), Provider Solutions and SES; more can be added.
+    The reserved uids in ``RESERVED_INTERNAL_TENANT_UIDS`` are always internal and always active, and
+    are never deleted or renumbered (a trigger, see migrations 0003 and MTIS_0001). A member of
+    the McKesson tenant sees the data of every tenant.
     """
 
     __tablename__ = "tenant"
@@ -53,8 +59,10 @@ class Tenant(StandardColumns, Base):
         CheckConstraint(one_of("tenant_type", TenantType), name="type"),
         CheckConstraint(one_of("status", TenantStatus), name="status"),
         retention_days_check(),
-        # The reserved uid is always the internal tenant, and nothing else can be internal.
-        CheckConstraint(f"(uid = {_INTERNAL}) = (tenant_type = 'internal')", name="reserved_uid"),
-        # The internal tenant can never be disabled.
-        CheckConstraint(f"uid <> {_INTERNAL} OR status = 'active'", name="internal_active"),
+        # The reserved uids are always internal tenants.
+        CheckConstraint(
+            f"uid NOT IN ({_RESERVED}) OR tenant_type = 'internal'", name="reserved_uid"
+        ),
+        # The reserved internal tenants can never be disabled.
+        CheckConstraint(f"uid NOT IN ({_RESERVED}) OR status = 'active'", name="internal_active"),
     )

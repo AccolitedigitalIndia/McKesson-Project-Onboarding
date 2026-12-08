@@ -159,9 +159,11 @@ export {
   STAFF_ROLES,
   StaffAccessSchema,
   StaffAccessStatusEnum,
+  TenantRefSchema,
   type AdminSettings,
   type StaffAccess,
   type StaffAccessStatus,
+  type TenantRef,
 } from "./staff.js";
 
 export {
