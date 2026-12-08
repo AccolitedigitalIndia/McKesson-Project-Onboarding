@@ -33,6 +33,8 @@ import {
   SKIP_NO_INVITATION_SEND,
   SKIP_NO_MOCK_SIGNIN,
   SKIP_NO_SLOW,
+  SKIP_PASSKEY_OUT_OF_SCOPE,
+  passkeysInScope,
   slowEnabled,
 } from "../../support/test-data";
 import {
@@ -100,7 +102,10 @@ async function createPassword(page: Page, password: string, confirm = password) 
 // Chromium) leaves the prompt waiting ("Waiting for your device...", Cancel);
 // one that has none at all says so. Either way "Continue without a passkey".
 async function skipPasskey(page: Page) {
-  await expect(page).toHaveURL(/\/activate\/passkey$/, { timeout: 60_000 });
+  // Passkeys are out of scope for Phase 1: if the build no longer shows the passkey
+  // step, there is nothing to skip.
+  await expect(page).toHaveURL(/\/activate\/(passkey|second-step|ready)$/, { timeout: 60_000 });
+  if (!page.url().endsWith("/activate/passkey")) return;
   const cancel = page.getByRole("button", { name: "Cancel" });
   const skip = page.getByRole("button", { name: SKIP_PASSKEY_BUTTON });
   await expect(cancel.or(skip)).toBeVisible({ timeout: 30_000 });
@@ -206,6 +211,7 @@ test.describe("activation: mock invitations", () => {
   test("a cancelled passkey prompt offers to try again or continue without one", async ({
     page,
   }) => {
+    test.skip(!passkeysInScope, SKIP_PASSKEY_OUT_OF_SCOPE);
     await addVirtualAuthenticator(page, { userVerifies: false });
     await openInvitation(page, invites.pending);
     await toPasswordStep(page);
@@ -217,6 +223,7 @@ test.describe("activation: mock invitations", () => {
   });
 
   test("creating a passkey moves on to the emailed code", async ({ page }) => {
+    test.skip(!passkeysInScope, SKIP_PASSKEY_OUT_OF_SCOPE);
     await addVirtualAuthenticator(page);
     await openInvitation(page, invites.pending);
     await toPasswordStep(page);
@@ -244,21 +251,22 @@ test.describe("activation: mock invitations", () => {
   // Last setup: it uses up the invitation until the API restarts. It also
   // creates a passkey (kept for the passkey sign-in tests below); the
   // no-passkey route to step 3 is covered above.
-  test("activating with a password, a passkey and the emailed code, then signing in", async ({
-    page,
-  }) => {
+  test("activating with a password and the emailed code, then signing in", async ({ page }) => {
     test.setTimeout(90_000);
     const { email, newPassword } = customer.pendingInvite;
-    const authenticator = await addVirtualAuthenticator(page);
+    // Passkeys are out of scope for Phase 1: the authenticator refuses, so no real
+    // device dialog opens and the setup goes on without one. With E2E_PASSKEY=true it
+    // approves and the passkey is kept for the passkey sign-in tests.
+    const authenticator = await addVirtualAuthenticator(page, { userVerifies: passkeysInScope });
     await openInvitation(page, invites.pending);
     await toPasswordStep(page);
     await createPassword(page, newPassword);
-    // The prompt opens by itself; the virtual authenticator approves it.
+    await skipPasskey(page);
     await expect(page).toHaveURL(/\/activate\/second-step$/, { timeout: 30_000 });
     await enterCode(page, signin.code);
     await page.getByRole("button", { name: "Verify and finish" }).click();
     await finishOnReadyScreen(page);
-    pendingPasskeys = await getPasskeys(authenticator);
+    if (passkeysInScope) pendingPasskeys = await getPasskeys(authenticator);
 
     // The used link no longer starts a setup.
     await page.context().clearCookies();
@@ -280,6 +288,7 @@ test.describe("activation: mock invitations", () => {
 
   // MPL-347 E5-02: the passkey set up above, at sign-in (TC-E502-068, 036, 070).
   test("a customer with a passkey is offered it at sign-in", async ({ page }) => {
+    test.skip(!passkeysInScope, SKIP_PASSKEY_OUT_OF_SCOPE);
     expect(pendingPasskeys.length, "a passkey from the setup test").toBeGreaterThan(0);
     const authenticator = await addVirtualAuthenticator(page);
     await addPasskeys(authenticator, pendingPasskeys);
@@ -293,6 +302,7 @@ test.describe("activation: mock invitations", () => {
   // Whether a passkey alone is enough is open (OI-03): the mock asks for the
   // emailed code after it, the okta_js sign-in does not (MPL-995).
   test("signing in with the passkey asks for the emailed code, then signs in", async ({ page }) => {
+    test.skip(!passkeysInScope, SKIP_PASSKEY_OUT_OF_SCOPE);
     const authenticator = await addVirtualAuthenticator(page);
     await addPasskeys(authenticator, pendingPasskeys);
     await page.goto("/login");
@@ -304,6 +314,7 @@ test.describe("activation: mock invitations", () => {
   });
 
   test("a refused passkey gives no session and the password still works", async ({ page }) => {
+    test.skip(!passkeysInScope, SKIP_PASSKEY_OUT_OF_SCOPE);
     // This browser's authenticator refuses (user verification fails).
     const authenticator = await addVirtualAuthenticator(page, { userVerifies: false });
     await addPasskeys(authenticator, pendingPasskeys);
@@ -594,6 +605,7 @@ test.describe("activation: a real invitation", () => {
 // test-output/passkey-customers (git-ignored). To reuse a saved customer
 // instead (no new Okta user), set E2E_PASSKEY_CUSTOMER=<its email>.
 test.describe("activation: a real invitation with a passkey", () => {
+    test.skip(!passkeysInScope, SKIP_PASSKEY_OUT_OF_SCOPE);
   test.skip(!features.customerSignin, SKIP_NO_CUSTOMER_SIGNIN);
   test.skip(!invitationSendEnabled, SKIP_NO_INVITATION_SEND);
   test.skip(!testmailEnabled, SKIP_NO_TESTMAIL);

@@ -169,6 +169,14 @@ if (!process.env.E2E_INVITE_TENANT_CODE && environment.inviteTenantCode) {
 // Slow specs (real-time waits of several minutes, e.g. the session timeout) are
 // opt-in: E2E_SLOW=true. Locally the API gets the session limits below
 // (playwright.config.ts); a deployed target uses its own (QA: 300 s idle).
+// Passkeys are out of scope for the Phase 1 release: every test about passkey
+// functionality (creating one at setup, signing in with one, a refused one) is skipped
+// unless E2E_PASSKEY=true. The setup and sign-in flows themselves still run: where a
+// passkey step is still shown, the tests continue without a passkey.
+export const passkeysInScope = process.env.E2E_PASSKEY === "true";
+export const SKIP_PASSKEY_OUT_OF_SCOPE =
+  "passkey is out of scope for the Phase 1 release: set E2E_PASSKEY=true to run it";
+
 export const slowEnabled = process.env.E2E_SLOW === "true";
 export const SKIP_NO_SLOW = "slow (waits several minutes in real time): set E2E_SLOW=true";
 export const sessionIdleSeconds = Number(process.env.E2E_SESSION_IDLE_SECONDS ?? 300);
