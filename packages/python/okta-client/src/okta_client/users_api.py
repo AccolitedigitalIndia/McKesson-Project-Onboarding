@@ -217,6 +217,7 @@ class OktaUsersApiClient:
         retries_done = 0
         waited = 0.0
         token_refreshed = False
+        nonce_retried = False
         while True:
             try:
                 token = await self._bearer_token()
@@ -251,8 +252,15 @@ class OktaUsersApiClient:
                     status_code=exc.status_code,
                     code=exc.code,
                 ) from exc
-            headers = {"Authorization": f"Bearer {token}"} if token is not None else None
+            provider = self._token_provider
+            dpop = token is not None and provider is not None and provider.dpop_enabled
+            scheme = "DPoP" if dpop else "Bearer"
+            headers = {"Authorization": f"{scheme} {token}"} if token is not None else None
             request = self._http.build_request(method, url, headers=headers, **kwargs)
+            if dpop:
+                assert token is not None and provider is not None  # noqa: S101
+                # The proof names the exact URL, so it is signed once the request is built.
+                request.headers["DPoP"] = provider.dpop_proof(method, str(request.url), token)
             started = time.perf_counter()
             try:
                 response = await self._http.send(request)
@@ -330,6 +338,19 @@ class OktaUsersApiClient:
                     code=code,
                     request_id=request_id,
                 )
+            if (
+                dpop
+                and self._token_provider is not None
+                and status_code in (400, 401)
+                and not nonce_retried
+                and response.headers.get("dpop-nonce")
+                and "use_dpop_nonce" in response.headers.get("www-authenticate", "")
+            ):
+                # The resource server wants its nonce in the proof; it did nothing, so repeat.
+                nonce_retried = True
+                self._token_provider.remember_nonce(response.headers.get("dpop-nonce"))
+                log.warning("okta_dpop_nonce_requested", path=endpoint_template(url))
+                continue
             if status_code == 401 and self._token_provider is not None and not token_refreshed:
                 # The access token was refused (revoked, or expired earlier than it said). Okta
                 # rejected the call before acting, so asking for a new token and repeating is safe.
