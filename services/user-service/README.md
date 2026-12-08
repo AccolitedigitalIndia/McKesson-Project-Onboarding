@@ -98,6 +98,18 @@ The shared `authz-core` interceptor runs before every route (`app/guard.py`; `se
 - `@requires("...")`: a call made for a signed-in user with the signed token a BFF mints per call; the permission
   is read from the database on that call. No route uses it yet.
 
+### Callers and what each can do
+
+Each caller's key admits only the routes below (`@trusted_service_for`); any other route is a 403 `service_not_allowed`. The routes that change an external user's status or Okta details are the sensitive ones.
+
+| Caller               | Routes it may call                                                                                                             |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `bff-customer`       | `POST /users/okta-status-events`, `POST /users/invitation-bounces`                                                              |
+| `invitation-service` | `POST /users`, `GET /users`, `PATCH /users/{uid}/okta`, `DELETE /users/{uid}/invitation-bounce`                                 |
+| `bff-internal`       | the rest of `/users` (`GET /users/{uid}`, `GET /users/inactive`, `PATCH`, `DELETE`, `/enable`, tenants), `/auth-*`, `/user-groups` |
+
+**`bff-customer` can change any external user's status.** Before MPL344-D1 its key could only record an email bounce. `POST /users/okta-status-events` now lets it set any external user to `invited`, `active` or `disabled` (and clear their Okta id) for the Okta id it sends. The service does not check that the event came from Okta: it trusts the caller, and `bff-customer` accepts the call only from Okta's event hook, behind the hook secret. So the `bff-customer` key (`USER_SERVICE_TOKENS["bff-customer"]`) must be handled as a key that can disable or re-invite customers, and the hook secret (`OKTA_EVENT_HOOK_SECRET`) protects the same power from the other side. Every applied, duplicate and superseded event is kept in `onboard.user_okta_status_event`, so a change can be traced to the Okta event id.
+
 A route that declares nothing is refused (403) and the service does not start (`assert_routes_declared`). `/docs`,
 `/redoc` and `/openapi.json` sit outside the guard, so they are off unless `ENABLE_DOCS=true`.
 
