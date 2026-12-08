@@ -4,6 +4,7 @@ says."""
 from __future__ import annotations
 
 from mckesson_db.permission_matrix import ACTIONS, ROLES
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from tests.helpers import alembic, column, scalar
@@ -122,4 +123,73 @@ async def test_downgrading_0012_puts_the_credit_team_lead_back(engine: AsyncEngi
                 == 0
             )
     finally:
+        alembic("upgrade", "head")
+
+
+_INTERNAL_TENANT = "00000000-0000-0000-0000-000000000001"
+
+
+async def test_upgrading_0012_keeps_a_held_credit_team_lead_inactive_and_says_so(
+    engine: AsyncEngine,
+) -> None:
+    """A person who holds the retired role keeps the row (inactive, no permissions) and the
+    upgrade's output says how many people that is."""
+    email = "holder.0012@example.com"
+    alembic("downgrade", "0011")
+    try:
+        async with engine.begin() as c:
+            await c.execute(
+                text(
+                    'INSERT INTO onboard."user" (user_type, email, display_name) '
+                    "VALUES ('internal', :e, 'Holder')"
+                ),
+                {"e": email},
+            )
+            await c.execute(
+                text(
+                    "INSERT INTO onboard.user_tenant (user_uid, tenant_uid) "
+                    'SELECT uid, :t FROM onboard."user" WHERE email = :e'
+                ),
+                {"e": email, "t": _INTERNAL_TENANT},
+            )
+            await c.execute(
+                text(
+                    "INSERT INTO onboard.user_group (user_uid, group_uid, tenant_uid) "
+                    'SELECT u.uid, g.uid, :t FROM onboard."user" u, onboard.auth_group g '
+                    "WHERE u.email = :e AND g.group_name = 'credit.team_lead'"
+                ),
+                {"e": email, "t": _INTERNAL_TENANT},
+            )
+        output = alembic("upgrade", "head")
+        assert "role_retired_with_holders role=credit.team_lead holders=1" in output
+        assert email not in output
+        async with engine.connect() as c:
+            assert (
+                await scalar(
+                    c,
+                    "SELECT is_active FROM onboard.auth_group "
+                    "WHERE group_name = 'credit.team_lead'",
+                )
+                is False
+            )
+            assert await column(c, _CODES_OF_ROLE, g="credit.team_lead") == []
+    finally:
+        # Leave the database as the other tests expect it: nobody holds the role, no row for it.
+        async with engine.begin() as c:
+            await c.execute(
+                text(
+                    "DELETE FROM onboard.user_group WHERE user_uid IN "
+                    '(SELECT uid FROM onboard."user" WHERE email = :e)'
+                ),
+                {"e": email},
+            )
+            await c.execute(
+                text(
+                    "DELETE FROM onboard.user_tenant WHERE user_uid IN "
+                    '(SELECT uid FROM onboard."user" WHERE email = :e)'
+                ),
+                {"e": email},
+            )
+            await c.execute(text('DELETE FROM onboard."user" WHERE email = :e'), {"e": email})
+        alembic("downgrade", "0011")
         alembic("upgrade", "head")

@@ -574,7 +574,9 @@ def build_queue(
                 1
                 for c in cases
                 if c.credit.decision is CreditDecision.declined
-                and (c.credit.decided_days_ago or 0) <= DECLINES_WINDOW_DAYS
+                # A decline with no date is not counted as recent.
+                and c.credit.decided_days_ago is not None
+                and c.credit.decided_days_ago <= DECLINES_WINDOW_DAYS
             )
             if role is StaffRole.credit_specialist
             else 0

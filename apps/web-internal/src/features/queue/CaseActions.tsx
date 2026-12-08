@@ -3,29 +3,33 @@ import { ArrowForwardGlyph, Button, ButtonLink, IconButtonLink } from "@onboard/
 import { ACTIONS, EXPANDED, QUEUE } from "../../content/queueCopy";
 import type { QueueRole } from "./roles";
 
-// What a role does with a case from the queue: "Start Onboarding" (a link to the page where
-// onboarding is started), "Pick up" (done in place), and the link to the case. Assigning an owner lives in the Owner column.
+// What a role does with a case from the queue: "Start Onboarding", "Pick up" (both done in
+// place) and the link to the case. Assigning an owner lives in the Owner column.
 
 export interface CaseActionHandlers {
   /** The role whose dashboard this is: it decides which actions a case offers. */
   role: QueueRole;
   onPickUp: (c: QueueCase) => void;
+  /** Sales / Account Manager: release a reviewed case to customer intake. */
+  onRelease: (c: QueueCase) => void;
   busyId: string | null;
   /** Any action in flight: every action button waits, so no result is lost. */
   pending: boolean;
 }
 
-/** "Start Onboarding" (Figma "UI – Dashboard" list, 2305:53729): a link to the page where
- * onboarding is started for the customer. Shown to the Sales / Account Manager on a case that
- * is ready for them to release (`release` in `c.actions`, decided by the server), and to the
- * Onboarding Specialist and the Onboarding Team Lead on a case that has not started. No other
- * role has it. Nothing is started from the dashboard itself. */
-const STARTS_ONBOARDING: readonly QueueRole[] = ["onboarding.specialist", "onboarding.team_lead"];
+/** "Start Onboarding" (Figma "UI – Dashboard" list, 2305:53729) is one of two things:
+ *
+ * - For the Sales / Account Manager, on a case ready for them to release (`release` in
+ *   `c.actions`, decided by the server): a button that releases the case to customer intake.
+ * - For the Onboarding Specialist and the Onboarding Team Lead, on a case that has not
+ *   started: a link to the page where onboarding is started for the customer.
+ *
+ * No other role has it. */
+const OPENS_START_PAGE: readonly QueueRole[] = ["onboarding.specialist", "onboarding.team_lead"];
 
-function startsOnboarding(c: QueueCase, role: QueueRole): boolean {
-  if (c.actions.includes("release")) return true;
-  return c.status === "not_started" && STARTS_ONBOARDING.includes(role);
-}
+const releases = (c: QueueCase) => c.actions.includes("release");
+const opensStartPage = (c: QueueCase, role: QueueRole) =>
+  c.status === "not_started" && OPENS_START_PAGE.includes(role);
 
 /** The main button for a case, if the caller has one (else null). */
 export function PrimaryAction({
@@ -45,7 +49,13 @@ export function PrimaryAction({
         {busy ? ACTIONS.working : ACTIONS.pickUp}
       </Button>
     );
-  if (startsOnboarding(c, handlers.role))
+  if (releases(c))
+    return (
+      <Button variant={variant} disabled={handlers.pending} onClick={() => handlers.onRelease(c)}>
+        {busy ? ACTIONS.working : ACTIONS.startOnboarding}
+      </Button>
+    );
+  if (opensStartPage(c, handlers.role))
     return (
       <ButtonLink variant={variant} to="/internal/cases/$caseId/start" params={{ caseId: c.id }}>
         {ACTIONS.startOnboarding}
@@ -79,7 +89,8 @@ export function RowActions({ c }: { c: QueueCase }) {
  * neither. A function, not a component: the table draws its white fade over the row's end only when
  * this returns something, so a row with no action keeps its arrow clear and clickable. */
 export function rowCallToAction(c: QueueCase, handlers: CaseActionHandlers) {
-  if (!c.actions.includes("pick_up_handoff") && !startsOnboarding(c, handlers.role)) return null;
+  if (!c.actions.includes("pick_up_handoff") && !releases(c) && !opensStartPage(c, handlers.role))
+    return null;
   return <PrimaryAction c={c} handlers={handlers} />;
 }
 

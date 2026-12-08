@@ -22,7 +22,7 @@ import { getRouteApi, useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { InternalTopNav } from "../../components/InternalTopNav";
 import { ACTIONS, COLUMNS, QUEUE, TAB_LABELS } from "../../content/queueCopy";
-import { forgetAccess } from "../../lib/access";
+import { forgetAccess, loadAccess } from "../../lib/access";
 import { QueueApiError, useCaseAction, useRoleQueue } from "../../lib/queueApi";
 import { DetailsLink, RowActions, rowCallToAction, type CaseActionHandlers } from "./CaseActions";
 import { AssignOwnerDrawer } from "./CaseDialogs";
@@ -57,7 +57,14 @@ interface Notice {
   text: string;
 }
 
+/** One dashboard per role: switching role starts a fresh page, so nothing of the other role's
+ * (open rows, a notice, an open drawer, the page number) carries over. */
 export function MyQueuePage() {
+  const { role }: { role: QueueRole } = route.useRouteContext();
+  return <RoleQueuePage key={role} />;
+}
+
+function RoleQueuePage() {
   // The route has already checked that the address names a role this person holds.
   const { access, role }: { access: StaffAccess; role: QueueRole } = route.useRouteContext();
   const search = route.useSearch();
@@ -71,19 +78,36 @@ export function MyQueuePage() {
   const action = useCaseAction();
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
-  const [page, setPage] = useState(1);
+  const [paging, setPaging] = useState({ list: "", page: 1 });
   const [assignCase, setAssignCase] = useState<QueueCase | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
 
   const data = useMemo(() => (query.data ? queueData(query.data) : null), [query.data]);
-  // Back to page 1 whenever what is listed changes (not for the List / Cards switch).
+  // Back to page 1 whenever what is listed changes (not for the List / Cards switch). The page
+  // number is kept with the list it belongs to, so a new list starts at 1 with no extra render.
   const listKey = JSON.stringify({ ...search, view: undefined });
-  useEffect(() => setPage(1), [listKey]);
+  const page = paging.list === listKey ? paging.page : 1;
+  const setPage = (p: number) => setPaging({ list: listKey, page: p });
+  // A 403 from the queue: re-read access once for that error. If the role is gone, the landing
+  // rule sends the person where they now belong. If they still hold it (no staff record, a
+  // missing permission), going anywhere would only come back here, so the page stays and shows
+  // the failure with its support reference.
+  const handled403 = useRef(0);
+  const errorAt = query.errorUpdatedAt;
+  const forbidden = query.error?.status === 403;
   useEffect(() => {
-    if (query.error?.status !== 403) return;
-    forgetAccess(); // a role was removed: re-read access and land on the right screen
-    void navigate({ to: "/" });
-  }, [query.error, navigate]);
+    if (!forbidden || handled403.current === errorAt) return;
+    handled403.current = errorAt;
+    let current = true;
+    void loadAccess({ fresh: true })
+      .then((fresh) => {
+        if (current && !queueRolesOf(fresh).includes(role)) void navigate({ to: "/" });
+      })
+      .catch(() => {}); // access could not be re-read: the queue's own error is on the page
+    return () => {
+      current = false;
+    };
+  }, [forbidden, errorAt, role, navigate]);
   const name = access.name || query.data?.me.name || "";
 
   const config = ROLE_CONFIG[role];
@@ -171,6 +195,19 @@ export function MyQueuePage() {
 
   function report(err: unknown, fallback = ACTIONS.failed) {
     const e = err instanceof QueueApiError ? err : null;
+    if (e?.status === 403) {
+      // Refused: say so (with the reference) and re-read access and the queue. If the role is
+      // gone, the queue's own 403 handling takes the person where they now belong.
+      forgetAccess();
+      void query.refetch();
+      setNotice({
+        type: "error",
+        text: e.reference
+          ? `${ACTIONS.notPermitted} ${QUEUE.reference(e.reference)}`
+          : ACTIONS.notPermitted,
+      });
+      return;
+    }
     const text =
       e?.status === 409
         ? ACTIONS.notAllowed
@@ -184,6 +221,14 @@ export function MyQueuePage() {
     role,
     busyId: action.isPending ? (action.variables?.caseId ?? null) : null,
     pending: action.isPending,
+    onRelease: (c) =>
+      action.mutate(
+        { kind: "release", caseId: c.id },
+        {
+          onSuccess: () => setNotice({ type: "success", text: ACTIONS.released(c.practice) }),
+          onError: (e) => report(e),
+        },
+      ),
     onPickUp: (c) =>
       action.mutate(
         { kind: "pickup", caseId: c.id },
@@ -263,7 +308,9 @@ export function MyQueuePage() {
               onChange={(id) =>
                 setSearch(
                   { ...emptyFilters(), q: undefined, tab: id === firstTab.id ? undefined : id },
-                  false,
+                  // Replaces the history entry: the arrow keys move through the tabs, and each
+                  // step must not become a page to go Back through.
+                  true,
                 )
               }
               items={visibleTabs.map((t) => ({

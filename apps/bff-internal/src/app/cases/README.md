@@ -28,6 +28,18 @@ role alone does not open it: a tab the caller may not see is not sent, and its c
 exist for them (404 on an action). In the proposed matrix the Onboarding Specialist holds
 neither code, so they get "My Queue" and "Archived" only until the matrix gives them one.
 
+## Limits of the mock
+
+- **One copy per process.** Assign, release and pick up change the mock held in memory, and
+  which notifications a person has read is held in memory too. With several instances (or a
+  serverless host that starts new ones) a change made on one is not seen on another, and all of
+  it is lost on a restart. This goes away with a real source and a table for read state.
+- **Personas.** With `ENVIRONMENT=local`, someone who holds a role but is not in the fixture
+  acts as that role's persona. In a deployed environment that is off (403 `no_staff_record`)
+  unless `CASE_MOCK_PERSONAS=true`.
+- **Notification ids** are `role:case:kind`, so a condition that clears and comes back shows
+  as already read. A real source should give each occurrence its own id.
+
 ## Plugging in real data
 
 1. Write a class with the methods of `CaseSource` (`source.py`). It returns the plain records of

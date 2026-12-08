@@ -53,10 +53,28 @@ class CaseSource(Protocol):
         Raises `StaffNotFoundError` when there is none."""
         ...
 
-    async def assign_owner(self, case_id: str, owner_id: str, *, actor_id: str) -> CaseRecord: ...
+    # The three actions below change a case. The route checks the caller and the case first, but
+    # the case can change between that check and the call, so every implementation MUST re-check
+    # its preconditions itself, atomically with the change (one lock, one transaction or one
+    # conditional update), and raise `CaseActionRefusedError(reason)` when they no longer hold or
+    # `CaseNotFoundError` when the case is gone. The route turns those into 409 and 404.
 
-    async def release(self, case_id: str, *, actor_id: str) -> CaseRecord:
-        """Sales "Start onboarding": release a reviewed case to customer intake."""
+    async def assign_owner(self, case_id: str, owner_id: str, *, actor_id: str) -> CaseRecord:
+        """Team Lead: set or change the owner.
+
+        Preconditions: the case is live (open and in onboarding), else `not_live`; `owner_id`
+        is an Onboarding Specialist, else `unknown_assignee`."""
         ...
 
-    async def pick_up_handoff(self, case_id: str, *, actor_id: str) -> CaseRecord: ...
+    async def release(self, case_id: str, *, actor_id: str) -> CaseRecord:
+        """Sales "Start onboarding": release a reviewed case to customer intake.
+
+        Preconditions: the case is ready for review, else `not_ready_for_review`; it has no
+        open release issue, else `release_issues_open`."""
+        ...
+
+    async def pick_up_handoff(self, case_id: str, *, actor_id: str) -> CaseRecord:
+        """MDM: take a handoff that is waiting to be picked up.
+
+        Precondition: the handoff is ready and nobody has picked it up; else refused."""
+        ...

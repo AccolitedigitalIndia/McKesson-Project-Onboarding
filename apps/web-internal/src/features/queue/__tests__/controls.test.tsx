@@ -1,7 +1,9 @@
 import type { QueueCase, QueueStaffMember } from "@onboard/api-types";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AssignOwnerDrawer } from "../CaseDialogs";
+import { useUserActive } from "../../../hooks/useUserActive";
+import { PrimaryAction, type CaseActionHandlers } from "../CaseActions";
 import { QueueToolbar } from "../QueueToolbar";
 
 // The assign-owner drawer forgets an abandoned choice, and the toolbar never applies a search
@@ -73,6 +75,19 @@ describe("QueueToolbar search", () => {
     expect(onSearch).toHaveBeenCalledExactlyOnceWith("whit");
   });
 
+  it("does not overwrite what was typed while its own search was being applied", () => {
+    vi.useFakeTimers();
+    const onSearch = vi.fn();
+    const view = render(toolbar({ search: "", resetKey: "a", onSearch }));
+    type("ab");
+    act(() => void vi.advanceTimersByTime(250)); // "ab" is sent
+    type("abc"); // typed before the applied search comes back
+    view.rerender(toolbar({ search: "ab", resetKey: "a", onSearch })); // the echo of "ab"
+    expect((screen.getByRole("searchbox") as HTMLInputElement).value).toBe("abc");
+    act(() => void vi.advanceTimersByTime(250));
+    expect(onSearch).toHaveBeenLastCalledWith("abc");
+  });
+
   it("drops a waiting search when the list changes from outside", () => {
     vi.useFakeTimers();
     const onSearch = vi.fn();
@@ -83,5 +98,48 @@ describe("QueueToolbar search", () => {
     act(() => void vi.advanceTimersByTime(1000));
     expect(onSearch).not.toHaveBeenCalled();
     expect((screen.getByRole("searchbox") as HTMLInputElement).value).toBe("");
+  });
+});
+
+describe("useUserActive", () => {
+  it("goes idle after the window with no use, and active again on use", () => {
+    vi.useFakeTimers();
+    const { result } = renderHook(() => useUserActive(60_000));
+    expect(result.current).toBe(true);
+    act(() => void vi.advanceTimersByTime(59_000));
+    act(() => void fireEvent.keyDown(document.body, { key: "a" })); // use restarts the window
+    act(() => void vi.advanceTimersByTime(59_000));
+    expect(result.current).toBe(true);
+    act(() => void vi.advanceTimersByTime(1_000));
+    expect(result.current).toBe(false);
+    act(() => void fireEvent.pointerDown(document.body));
+    expect(result.current).toBe(true);
+  });
+});
+
+describe("Start Onboarding", () => {
+  const handlers = (role: CaseActionHandlers["role"], onRelease = vi.fn()): CaseActionHandlers => ({
+    role,
+    onRelease,
+    onPickUp: vi.fn(),
+    busyId: null,
+    pending: false,
+  });
+  const aCase = (over: Partial<QueueCase>) =>
+    ({ id: "c1", practice: "Whitfield", status: "in_progress", actions: [], ...over }) as QueueCase;
+
+  it("releases the case for Sales, in place", () => {
+    const onRelease = vi.fn();
+    const c = aCase({ status: "ready_for_review", actions: ["release"] });
+    render(<PrimaryAction c={c} handlers={handlers("sales.account_manager", onRelease)} />);
+    fireEvent.click(screen.getByRole("button", { name: "Start Onboarding" }));
+    expect(onRelease).toHaveBeenCalledExactlyOnceWith(c);
+  });
+
+  it("is not offered to a role with nothing to start", () => {
+    const { container } = render(
+      <PrimaryAction c={aCase({ status: "not_started" })} handlers={handlers("gpo.specialist")} />,
+    );
+    expect(container.textContent).toBe("");
   });
 });

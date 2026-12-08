@@ -146,8 +146,10 @@ export const ACTIONS = {
   working: "Saving…",
   assigned: (practice: string, owner: string) => `${practice} is now assigned to ${owner}.`,
   pickedUp: (practice: string) => `You picked up the handoff for ${practice}.`,
+  released: (practice: string) => `Onboarding has started for ${practice}.`,
   failed: "That didn't work. Refresh the queue and try again.",
   notAllowed: "This case changed since you loaded it. The queue has been refreshed.",
+  notPermitted: "You don't have permission to do that.",
   dismiss: "Dismiss",
 } as const;
 
@@ -206,6 +208,7 @@ export const NOTIFICATIONS_COPY = {
   empty: "No notifications yet.",
   caughtUp: "You're all caught up.",
   loadFailed: "We couldn't load your notifications.",
+  markFailed: "We couldn't mark that as read. Try again.",
   close: "Close notifications",
   ago: (hours: number) =>
     hours < 1

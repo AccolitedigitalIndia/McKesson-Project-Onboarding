@@ -460,6 +460,43 @@ def test_no_mock_cases_anywhere_else(monkeypatch: pytest.MonkeyPatch, environmen
     assert load_case_source() is None
 
 
+def test_assigning_a_case_that_closed_meanwhile_is_refused_by_the_source() -> None:
+    """The source re-checks inside its lock: a case that stopped being live after the route
+    looked at it is refused, not changed."""
+    import asyncio
+
+    from app.cases.source import CaseActionRefusedError
+
+    source = MockCaseSource(today=TODAY)
+    closed = next(c for c in source._cases if c.status.value == "ready_for_review")
+    with pytest.raises(CaseActionRefusedError, match="not_live"):
+        asyncio.run(source.assign_owner(closed.id, "stf-sam", actor_id="stf-lee"))
+    assert closed.owner_id != "stf-sam" or closed.owner_id is None
+
+
+@pytest.mark.parametrize(
+    ("environment", "flag", "expected"),
+    [
+        ("local", None, 200),
+        ("dev", None, 403),  # a real person in deployed dev is not given a made-up colleague
+        ("dev", "true", 200),
+        ("local", "false", 403),
+    ],
+)
+def test_someone_not_in_the_mock_gets_a_persona_only_where_allowed(
+    monkeypatch: pytest.MonkeyPatch, environment: str, flag: str | None, expected: int
+) -> None:
+    monkeypatch.setenv("ENVIRONMENT", environment)
+    if flag is None:
+        monkeypatch.delenv("CASE_MOCK_PERSONAS", raising=False)
+    else:
+        monkeypatch.setenv("CASE_MOCK_PERSONAS", flag)
+    res = client_for("not.in.fixture@mckesson.example", StaffRole.gpo_specialist).get("/api/queue")
+    assert res.status_code == expected
+    if expected == 403:
+        assert res.json()["detail"] == "no_staff_record"
+
+
 def test_unknown_case_source_stops_the_start_up(monkeypatch: pytest.MonkeyPatch) -> None:
     from app.cases import load_case_source
 

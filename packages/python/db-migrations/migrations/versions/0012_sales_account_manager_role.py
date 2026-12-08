@@ -13,6 +13,11 @@ Credit / Underwriting Team Lead is not, so the matrix of 0011 (still PROPOSED) c
   because an inactive role counts for nothing. Nobody is moved to another role: an administrator
   reassigns them.
 
+  Anyone who still holds ``credit.team_lead`` loses every permission it gave them (including the
+  customer list in the customer API) until an administrator gives them another role. The upgrade
+  counts those people and logs a WARNING with the number (never who), so a run that locks staff
+  out says so in its output. It does not stop: the role is retired on purpose.
+
 Every statement is guarded, so it is safe to run on a database that already holds some of it.
 
 Downgrade puts ``credit.team_lead`` back (active, with the permissions 0011 gave it) and removes
@@ -25,8 +30,12 @@ Revision ID: 0012
 Revises: 0011
 """
 
+import logging
+
 import sqlalchemy as sa
 from alembic import op
+
+log = logging.getLogger("alembic.runtime.migration")
 
 revision = "0012"
 down_revision = "0011"
@@ -80,8 +89,23 @@ def _add(bind: sa.Connection, roles: dict[str, tuple[str, list[str]]]) -> None:
             bind.execute(sa.text(_ADD_MAPPING), {"n": name, "c": code})
 
 
+_COUNT_HOLDERS = (
+    "SELECT count(DISTINCT ug.user_uid) FROM onboard.user_group ug "
+    "JOIN onboard.auth_group g ON g.uid = ug.group_uid WHERE g.group_name = :n"
+)
+
+
 def _remove(bind: sa.Connection, roles: dict[str, tuple[str, list[str]]]) -> None:
     for name in roles:
+        holders = bind.execute(sa.text(_COUNT_HOLDERS), {"n": name}).scalar() or 0
+        if holders:
+            # Ids and emails are never logged: the number is enough to act on.
+            log.warning(
+                "role_retired_with_holders role=%s holders=%d: they keep the role, inactive and "
+                "with no permissions, until an administrator gives them another one",
+                name,
+                holders,
+            )
         bind.execute(sa.text(_DELETE_MAPPINGS), {"n": name})
         # A role somebody still holds keeps its row, inactive and with no permissions.
         bind.execute(

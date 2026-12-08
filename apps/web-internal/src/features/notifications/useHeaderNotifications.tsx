@@ -42,18 +42,8 @@ export function useHeaderNotifications(role: StaffRole | null): HeaderNotificati
       const t = e.target as Node;
       if (!panel.current?.contains(t) && !bell.current?.contains(t)) setOpen(false);
     };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        setOpen(false);
-        bell.current?.focus();
-      }
-    };
     document.addEventListener("mousedown", onPointer);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("mousedown", onPointer);
-      document.removeEventListener("keydown", onKey);
-    };
+    return () => document.removeEventListener("mousedown", onPointer);
   }, [open]);
 
   const items = query.data?.items ?? [];
@@ -108,7 +98,21 @@ export function useHeaderNotifications(role: StaffRole | null): HeaderNotificati
     buttonRef: bell,
     onClick: () => setOpen((o) => !o),
     panel: (
-      <div ref={panel}>
+      <div
+        ref={panel}
+        // Escape closes the panel only when the key is pressed inside it: a drawer or a note
+        // open on top handles its own Escape. Tabbing out of the panel closes it too.
+        onKeyDown={(e) => {
+          if (e.key !== "Escape") return;
+          e.stopPropagation();
+          close();
+        }}
+        onBlur={(e) => {
+          const next = e.relatedTarget as Node | null;
+          if (next && !e.currentTarget.contains(next) && !bell.current?.contains(next))
+            close(false);
+        }}
+      >
         <NotificationsPanel
           title={COPY.title}
           closeLabel={COPY.close}
@@ -132,6 +136,11 @@ export function useHeaderNotifications(role: StaffRole | null): HeaderNotificati
             </p>
           }
         />
+        {markRead.isError && (
+          <p role="alert" className="m-0 px-6 pb-4 text-sm leading-6">
+            {COPY.markFailed}
+          </p>
+        )}
       </div>
     ),
   };

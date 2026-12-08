@@ -52,7 +52,15 @@ export function QueueToolbar({
   // Whatever changes the list from outside (another tab or role, Clear all, Back) drops a search
   // still waiting to be applied, so an abandoned query is never written into the new view.
   // `resetKey` covers the changes that leave the applied search as it was (already empty).
+  // The applied search coming back as what this box just sent is only an echo: it must not
+  // overwrite what has been typed since.
+  const sent = useRef<string | null>(null);
+  const lastReset = useRef(resetKey);
   useEffect(() => {
+    const echo = sent.current === search && lastReset.current === resetKey;
+    sent.current = null;
+    lastReset.current = resetKey;
+    if (echo) return;
     clearTimeout(timer.current);
     setText(search);
   }, [search, resetKey]);
@@ -60,7 +68,10 @@ export function QueueToolbar({
   const onType = (value: string) => {
     setText(value);
     clearTimeout(timer.current);
-    timer.current = setTimeout(() => onSearch(value), 250);
+    timer.current = setTimeout(() => {
+      sent.current = value;
+      onSearch(value);
+    }, 250);
   };
   return (
     <div>

@@ -68,7 +68,9 @@ const FLAGS: readonly QueueFlag[] = [
 ];
 
 function str(v: unknown, max = 120): string | undefined {
-  return typeof v === "string" && v.trim() && v.length <= max ? v : undefined;
+  // The router JSON-parses search values, so an id or a name made of digits arrives as a number.
+  const text = typeof v === "number" && Number.isFinite(v) ? String(v) : v;
+  return typeof text === "string" && text.trim() && text.length <= max ? text : undefined;
 }
 
 function oneOf<T extends string>(v: unknown, options: readonly T[]): T | undefined {

@@ -167,3 +167,77 @@ describe("dashboard routes", () => {
     expect(container.textContent).toContain(NOT_FOUND.title);
   });
 });
+
+describe("a 403 from the queue", () => {
+  let container: HTMLDivElement;
+  let root: Root;
+
+  beforeEach(() => {
+    vi.spyOn(authProvider, "isAuthenticated").mockReturnValue(true);
+    vi.stubGlobal("scrollTo", vi.fn());
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+    queryClient.clear();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  /** Opens the GPO dashboard with a queue that answers 403; `after` is what access says once
+   * it is read again. Returns where the person ends up and how often each was asked. */
+  async function open(after: string[]) {
+    const calls = { access: 0, queue: 0 };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.startsWith("/api/access"))
+          return Response.json(access(++calls.access === 1 ? ["gpo.specialist"] : after));
+        if (url.startsWith("/api/queue")) {
+          calls.queue++;
+          return Response.json(
+            {
+              detail: "no_staff_record",
+              error: { code: "forbidden", message: "", reference: "REF-1" },
+            },
+            { status: 403 },
+          );
+        }
+        return new Response("{}", { status: 503 });
+      }),
+    );
+    const router = createRouter({
+      routeTree,
+      history: createMemoryHistory({ initialEntries: ["/internal/dashboard/gpo-specialist"] }),
+    });
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={queryClient}>
+          <RouterProvider router={router} />
+        </QueryClientProvider>,
+      );
+      await router.load();
+    });
+    for (let i = 0; i < 5; i++)
+      await act(async () => void (await new Promise((r) => setTimeout(r, 20))));
+    return { path: router.state.location.pathname, calls };
+  }
+
+  it("stays on the dashboard with the reference when the role is still held", async () => {
+    const { path, calls } = await open(["gpo.specialist"]);
+    expect(path).toBe("/internal/dashboard/gpo-specialist");
+    expect(container.textContent).toContain("REF-1");
+    expect(calls.queue).toBe(1); // no loop: the queue is not asked again and again
+    expect(calls.access).toBeLessThanOrEqual(2);
+  });
+
+  it("goes to the person's new landing when the role is gone", async () => {
+    const { path } = await open(["mdm.specialist"]);
+    expect(path).toBe("/internal/dashboard/mdm-specialist");
+  });
+});

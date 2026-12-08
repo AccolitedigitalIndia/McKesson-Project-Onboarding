@@ -37,6 +37,7 @@ from app.cases.records import (
     MdmInfo,
     StaffRecord,
 )
+from app.cases.rules import is_live
 from app.cases.source import CaseActionRefusedError, CaseNotFoundError, StaffNotFoundError
 from onboard_logging import get_logger
 from shared_api import (
@@ -140,7 +141,16 @@ def _case(raw: dict[str, Any], today: date) -> CaseRecord:
 class MockCaseSource:
     name = "mock"
 
-    def __init__(self, fixture: Path = FIXTURE, *, today: date | None = None) -> None:
+    def __init__(
+        self,
+        fixture: Path = FIXTURE,
+        *,
+        today: date | None = None,
+        persona_fallback: bool = True,
+    ) -> None:
+        # Someone who holds a role but is not in the fixture acts as that role's persona, so the
+        # dashboard has data for them. Off, they have no staff record (the API answers 403).
+        self._persona_fallback = persona_fallback
         raw = json.loads(fixture.read_text(encoding="utf-8"))
         day = today or datetime.now(UTC).date()
         self._staff = [
@@ -190,7 +200,7 @@ class MockCaseSource:
         for s in self._staff:
             if s.email.lower() == wanted and role in s.roles:
                 return s
-        persona = self._personas.get(role)
+        persona = self._personas.get(role) if self._persona_fallback else None
         if persona is None:
             raise StaffNotFoundError(role.value)
         log.info("mock_case_persona_used", role=role.value, persona_id=persona.id)
@@ -205,6 +215,10 @@ class MockCaseSource:
     async def assign_owner(self, case_id: str, owner_id: str, *, actor_id: str) -> CaseRecord:
         async with self._lock:
             case = self._find(case_id)
+            # Checked again here, inside the lock: the case may have closed since the route
+            # looked at it.
+            if not is_live(case):
+                raise CaseActionRefusedError("not_live")
             owner = self._by_id.get(owner_id)
             if owner is None or StaffRole.onboarding_specialist not in owner.roles:
                 raise CaseActionRefusedError("unknown_assignee")

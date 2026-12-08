@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { QueueApiError, useCaseAction, useRoleQueue } from "../queueApi";
+import { QueueApiError, UNREADABLE_RESPONSE, useCaseAction, useRoleQueue } from "../queueApi";
 
 function wrapper() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -39,12 +39,21 @@ describe("queue API", () => {
     expect(result.current.error?.reference).toBe("MCK-1234");
   });
 
-  it("turns a network failure or a bad body into status 0", async () => {
-    vi.stubGlobal("fetch", respond(200, { not: "a queue" }));
+  it("a body that does not match the contract is not mistaken for a network failure", async () => {
+    const fetchMock = respond(200, { not: "a queue" });
+    vi.stubGlobal("fetch", fetchMock);
     const { result } = renderHook(() => useRoleQueue("gpo.specialist"), { wrapper: wrapper() });
     await waitFor(() => expect(result.current.isError).toBe(true), { timeout: 6000 });
-    expect(result.current.error?.status).toBe(0);
+    expect(result.current.error?.status).toBe(UNREADABLE_RESPONSE);
+    expect(fetchMock).toHaveBeenCalledTimes(1); // not retried: asking again changes nothing
   });
+
+  it("turns a network failure into status 0", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("offline")));
+    const { result } = renderHook(() => useRoleQueue("gpo.specialist"), { wrapper: wrapper() });
+    await waitFor(() => expect(result.current.isError).toBe(true), { timeout: 8000 });
+    expect(result.current.error?.status).toBe(0);
+  }, 10_000);
 
   it("does not ask without a role", () => {
     const fetchMock = vi.fn();

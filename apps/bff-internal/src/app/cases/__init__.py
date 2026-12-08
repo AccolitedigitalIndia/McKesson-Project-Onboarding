@@ -34,10 +34,24 @@ __all__ = [
 ]
 
 
+def _persona_fallback() -> bool:
+    """Whether a signed-in person who is not in the mock fixture acts as their role's persona.
+
+    On in ENVIRONMENT=local (the mock sign-in's people are not all in the fixture). In a deployed
+    environment a real person would otherwise act as a made-up colleague, so there it is off
+    unless CASE_MOCK_PERSONAS=true says so; off, they get 403 `no_staff_record`."""
+    explicit = (os.getenv("CASE_MOCK_PERSONAS") or "").strip().lower()
+    if explicit:
+        return explicit in {"1", "true", "yes"}
+    return (os.getenv("ENVIRONMENT") or "").strip().lower() == "local"
+
+
 def _mock() -> CaseSource:
     from app.cases.mock_source import MockCaseSource
 
-    return MockCaseSource()
+    fallback = _persona_fallback()
+    log.info("mock_case_personas", enabled=fallback)
+    return MockCaseSource(persona_fallback=fallback)
 
 
 # CASE_SOURCE value -> how to build that source. A real source (the case/workflow service, the
