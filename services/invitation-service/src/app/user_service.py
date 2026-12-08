@@ -6,6 +6,7 @@ existing one, by calling the user-service's HTTP API:
 * `GET  /users?email=&user_type=external` — is this address already a user, and in what status?
 * `POST /users` (status `invited`) — create the external user. The user-service enforces the rules
   (the tenant must be a customer tenant; one external user per email) and answers 422 / 409.
+* `POST /users/{uid}/tenants` — link an existing user to one more customer tenant (no invitation).
 * `DELETE /users/{uid}/invitation-bounce` — forget a bounced invitation email (a new one was sent).
 * `GET  /ready` — is the user-service (and its database) up? Used by this service's `/health`.
 
@@ -71,6 +72,14 @@ class InvalidTenantError(UserServiceError):
 
 class UserExistsError(UserServiceError):
     """An external user with this email already exists."""
+
+
+class AlreadyMemberError(UserServiceError):
+    """The user already belongs to that tenant."""
+
+
+class NotPrimaryError(UserServiceError):
+    """Only a primary external user can belong to more than one tenant."""
 
 
 class UserServiceClient:
@@ -179,6 +188,35 @@ class UserServiceClient:
             raise InvalidTenantError("tenant is not a customer tenant", status_code=422, code=code)
         if response.status_code == 409 and code == "email_conflict":
             raise UserExistsError("user already exists", status_code=409, code=code)
+        raise UserServiceError(
+            f"User service returned HTTP {response.status_code}",
+            status_code=response.status_code,
+            code=code,
+        )
+
+    async def add_tenant(
+        self,
+        user_uid: uuid.UUID,
+        *,
+        tenant_uid: uuid.UUID | None = None,
+        tenant_code: str | None = None,
+    ) -> UserRecord:
+        """Link an existing user to one more tenant, given by uid or by code. Returns the user."""
+        tenant = (
+            {"tenant_uid": str(tenant_uid)}
+            if tenant_uid is not None
+            else {"tenant_code": tenant_code}
+        )
+        response = await self._send("POST", f"/users/{user_uid}/tenants", json=tenant)
+        if response.status_code == 200:
+            return UserRecord.model_validate(response.json())
+        code = self._code(response)
+        if response.status_code == 422 and code in ("tenant_mismatch", "tenant_not_found"):
+            raise InvalidTenantError("tenant is not a customer tenant", status_code=422, code=code)
+        if response.status_code == 409 and code == "already_member":
+            raise AlreadyMemberError("already a member", status_code=409, code=code)
+        if response.status_code == 409 and code == "not_primary":
+            raise NotPrimaryError("not a primary user", status_code=409, code=code)
         raise UserServiceError(
             f"User service returned HTTP {response.status_code}",
             status_code=response.status_code,

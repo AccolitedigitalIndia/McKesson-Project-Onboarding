@@ -36,6 +36,21 @@ async def test_add_tenant_gives_the_user_both_tenants(
     assert fetched.json()["tenant_uids"] == [first, second]
 
 
+async def test_add_tenant_by_tenant_code_gives_the_user_both_tenants(
+    client: httpx.AsyncClient, new_tenant: NewTenant
+) -> None:
+    first, second = await new_tenant(), await new_tenant("SECOND_SITE")
+    user = await create(client, primary(first))
+    response = await client.post(
+        f"/users/{user['uid']}/tenants", json={"tenant_code": "SECOND_SITE"}
+    )
+    assert response.status_code == 200
+    assert response.json()["tenant_uids"] == [first, second]
+    unknown = await client.post(f"/users/{user['uid']}/tenants", json={"tenant_code": "NO_SUCH"})
+    assert unknown.status_code == 422
+    assert unknown.json()["code"] == "tenant_not_found"
+
+
 async def test_add_tenant_records_the_actor(
     client: httpx.AsyncClient, new_tenant: NewTenant, database_url: str
 ) -> None:

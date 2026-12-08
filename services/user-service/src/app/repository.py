@@ -52,8 +52,11 @@ class UserRepository:
             return data.tenant_uid
         if data.tenant_code is None:  # the schema guarantees one of the two
             raise ValueError("tenant_uid or tenant_code is required")
+        return await self.tenant_uid_for_code(data.tenant_code)
+
+    async def tenant_uid_for_code(self, tenant_code: str) -> uuid.UUID:
         uid = await self._session.scalar(
-            select(Tenant.uid).where(Tenant.tenant_code == data.tenant_code)
+            select(Tenant.uid).where(Tenant.tenant_code == tenant_code)
         )
         if uid is None:
             raise ApiError(422, "tenant_not_found", "No tenant has that tenant_code")

@@ -91,6 +91,10 @@ class UserService:
             log.info("user_status_changed", user_uid=uid, new_status=status, duration_ms=watch.ms)
         return user
 
+    async def tenant_uid_for_code(self, tenant_code: str) -> uuid.UUID:
+        """The uid of the tenant with this code (422 `tenant_not_found` if there is none)."""
+        return await self._repo.tenant_uid_for_code(tenant_code)
+
     async def add_tenant(
         self, uid: uuid.UUID, tenant_uid: uuid.UUID, actor: uuid.UUID | None
     ) -> User | None:

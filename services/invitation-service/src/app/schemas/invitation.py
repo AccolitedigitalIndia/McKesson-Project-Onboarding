@@ -54,6 +54,10 @@ class InvitationRead(BaseModel):
     tenant_uids: list[uuid.UUID]
     status: Literal["invited", "active", "disabled"]
     created_at: datetime
+    # What the call did: `created` a new invited user (an Okta invitation went out), `linked` an
+    # existing user to the requested tenant (no invitation), or `already_linked` (nothing changed).
+    # A re-send to a pending user is reported as `created`.
+    outcome: Literal["created", "linked", "already_linked"] = "created"
 
 
 class RecoveryStateRequest(BaseModel):
