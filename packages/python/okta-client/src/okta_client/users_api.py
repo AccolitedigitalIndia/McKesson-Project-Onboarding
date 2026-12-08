@@ -253,7 +253,12 @@ class OktaUsersApiClient:
                     code=exc.code,
                 ) from exc
             provider = self._token_provider
-            dpop = token is not None and provider is not None and provider.dpop_enabled
+            # getattr: a token provider written before DPoP existed has no `dpop_enabled`.
+            dpop = (
+                token is not None
+                and provider is not None
+                and bool(getattr(provider, "dpop_enabled", False))
+            )
             scheme = "DPoP" if dpop else "Bearer"
             headers = {"Authorization": f"{scheme} {token}"} if token is not None else None
             request = self._http.build_request(method, url, headers=headers, **kwargs)
@@ -341,7 +346,7 @@ class OktaUsersApiClient:
             if (
                 dpop
                 and self._token_provider is not None
-                and status_code in (400, 401)
+                and status_code == 401  # RFC 9449 9: a resource server challenges with 401
                 and not nonce_retried
                 and response.headers.get("dpop-nonce")
                 and "use_dpop_nonce" in response.headers.get("www-authenticate", "")
