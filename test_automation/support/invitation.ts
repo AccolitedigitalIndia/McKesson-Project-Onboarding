@@ -1,4 +1,5 @@
 import { request, type APIRequestContext, type APIResponse } from "@playwright/test";
+import { withFreedSlot } from "./okta-slots";
 import { environment, invitationApiKey, invitationData, urls } from "./test-data";
 
 // Calls to the invitation service (services/invitation-service): invite a
@@ -42,16 +43,21 @@ export async function inviteCustomer(
   email: string,
   tenantCode = invitationData.customerTenantCode,
 ): Promise<{ uid: string; email: string; status: string }> {
-  const api = await invitationApi();
-  try {
-    const res = await post(api, INVITE, { email, tenant_code: tenantCode, is_primary: true });
-    if (res.status() !== 201) {
-      throw new Error(`invitation for a new address answered ${res.status()}: ${await res.text()}`);
+  // A full Okta org (10 users on QA) answers 502: free the slots with the clean-up and try again.
+  return withFreedSlot(async () => {
+    const api = await invitationApi();
+    try {
+      const res = await post(api, INVITE, { email, tenant_code: tenantCode, is_primary: true });
+      if (res.status() !== 201) {
+        throw new Error(
+          `invitation for a new address answered ${res.status()}: ${await res.text()}`,
+        );
+      }
+      return await res.json();
+    } finally {
+      await api.dispose();
     }
-    return await res.json();
-  } finally {
-    await api.dispose();
-  }
+  });
 }
 
 // Okta's view of an account (read only): status, when the password last

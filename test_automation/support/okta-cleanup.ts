@@ -52,6 +52,12 @@ interface OktaUser {
 export interface CleanupOptions {
   apply: boolean;
   force?: boolean;
+  /**
+   * Keep test users created less than this many minutes ago. Used by the clean-up that runs
+   * in the middle of a suite run (support/okta-slots.ts), so it never removes the customer
+   * another spec is still using. Before a run starts nothing is in use: leave it unset.
+   */
+  keepNewerThanMinutes?: number;
   log?: (line: string) => void;
 }
 
@@ -207,6 +213,11 @@ export async function cleanupOktaTestUsers(options: CleanupOptions): Promise<Cle
     }
     if (!patterns.some((p) => p.test(login))) {
       result.skipped.push({ login, reason: "not a test address" });
+      continue;
+    }
+    const keepMs = (options.keepNewerThanMinutes ?? 0) * 60_000;
+    if (keepMs > 0 && Date.now() - Date.parse(user.created) < keepMs) {
+      result.skipped.push({ login, reason: "created a moment ago (may be in use by this run)" });
       continue;
     }
     if (await hasAdminRole(user.id)) {
