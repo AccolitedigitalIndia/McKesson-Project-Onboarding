@@ -81,18 +81,20 @@ async def _user(
                 {"e": email, "s": status},
             )
         ).scalar_one()
+        # Only a primary external user can belong to several tenants (migration MTIS_0001), so
+        # the Okta details row, which holds the flag, goes in before the memberships.
+        await conn.execute(
+            text(
+                "INSERT INTO onboard.user_addon_info (user_uid, okta_login, okta_user_id, is_primary) "
+                "VALUES (:u, :e, :o, :p)"
+            ),
+            {"u": uid, "e": email, "o": idp_user_id, "p": len(tenant_uids) > 1},
+        )
         for tenant_uid in tenant_uids:
             await conn.execute(
                 text("INSERT INTO onboard.user_tenant (user_uid, tenant_uid) VALUES (:u, :t)"),
                 {"u": uid, "t": tenant_uid},
             )
-        await conn.execute(
-            text(
-                "INSERT INTO onboard.user_addon_info (user_uid, okta_login, okta_user_id) "
-                "VALUES (:u, :e, :o)"
-            ),
-            {"u": uid, "e": email, "o": idp_user_id},
-        )
 
 
 async def test_an_active_user_is_linked_to_their_tenants_customer_by_idp_id(tenant: str) -> None:

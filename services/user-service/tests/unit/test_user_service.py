@@ -14,7 +14,7 @@ from typing import Any
 from unittest.mock import create_autospec
 
 import pytest
-from mckesson_db.constants import UserStatus
+from mckesson_db.constants import SUPER_TENANT_UID, UserStatus
 
 from app.errors import InactiveDaysRequiredError
 from app.repository import BounceOutcome, BounceResult, StatusResult, UserRepository
@@ -285,3 +285,28 @@ async def test_with_no_days_and_no_configured_window_nothing_is_guessed(repo: An
     with pytest.raises(InactiveDaysRequiredError):
         await with_default(repo, None).list_inactive(days=None, user_type=None, limit=50, offset=0)
     repo.list_inactive.assert_not_called()
+
+
+async def test_super_tenant_grants_and_removals_are_logged_with_the_actor(
+    service: UserService, repo: Any, logs: list[dict[str, Any]]
+) -> None:
+    actor = uuid.UUID("00000000-0000-0000-0000-0000000000aa")
+    repo.add_tenant.return_value = make_user()
+    repo.remove_tenant.return_value = True
+    await service.add_tenant(UID, SUPER_TENANT_UID, actor)
+    await service.remove_tenant(UID, SUPER_TENANT_UID, actor)
+    flagged = [e for e in events(logs, timed=False) if e["event"].startswith("super_tenant_member_")]
+    assert flagged == [
+        {
+            "event": "super_tenant_member_added",
+            "user_uid": UID,
+            "tenant_uid": SUPER_TENANT_UID,
+            "actor_uid": actor,
+        },
+        {
+            "event": "super_tenant_member_removed",
+            "user_uid": UID,
+            "tenant_uid": SUPER_TENANT_UID,
+            "actor_uid": actor,
+        },
+    ]

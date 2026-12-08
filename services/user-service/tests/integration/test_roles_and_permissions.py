@@ -6,12 +6,12 @@ import uuid
 from collections.abc import Awaitable, Callable
 
 import httpx
-from mckesson_db import INTERNAL_TENANT_UID
+from mckesson_db import PROVIDER_SOLUTIONS_TENANT_UID
 
 from tests.integration.test_create_get import external, internal
 
 NewTenant = Callable[..., Awaitable[str]]
-INTERNAL = str(INTERNAL_TENANT_UID)
+INTERNAL = str(PROVIDER_SOLUTIONS_TENANT_UID)  # where new staff are placed
 
 
 def unique(prefix: str) -> str:
@@ -181,7 +181,7 @@ async def test_assign_list_and_revoke(client: httpx.AsyncClient) -> None:
     created = await client.post("/user-groups", json={"user_uid": user, "group_uid": group["uid"]})
     assert created.status_code == 201
     body = created.json()
-    assert body["tenant_uid"] == INTERNAL  # staff default to the McKesson tenant
+    assert body["tenant_uid"] == INTERNAL  # staff default to Provider Solutions
     assert created.headers["location"] == f"/user-groups/{body['uid']}"
 
     assert (await client.get(f"/user-groups/{body['uid']}")).json()["group_uid"] == group["uid"]
@@ -275,3 +275,34 @@ async def test_the_actor_is_recorded(client: httpx.AsyncClient) -> None:
         headers={"x-actor-uid": str(uuid.uuid4())},
     )
     assert bad.status_code == 422 and bad.json()["code"] == "invalid_actor"
+
+
+async def test_access_without_a_tenant_is_the_union_and_with_one_is_that_tenants_roles(
+    client: httpx.AsyncClient,
+) -> None:
+    from mckesson_db import PROVIDER_SOLUTIONS_TENANT_UID, SES_TENANT_UID
+
+    ps, ses = str(PROVIDER_SOLUTIONS_TENANT_UID), str(SES_TENANT_UID)
+    staff = await new_staff(client)  # placed in Provider Solutions
+    joined = await client.post(f"/users/{staff}/tenants", json={"tenant_uid": ses})
+    assert joined.status_code == 200
+    in_ps, in_ses = await new_group(client), await new_group(client)
+    for group, tenant in ((in_ps, ps), (in_ses, ses)):
+        response = await client.post(
+            "/user-groups",
+            json={"user_uid": staff, "group_uid": group["uid"], "tenant_uid": tenant},
+        )
+        assert response.status_code == 201
+
+    both = (await client.get(f"/users/{staff}/access")).json()
+    assert both["tenant_uid"] is None
+    assert both["groups"] == sorted([in_ps["group_name"], in_ses["group_name"]])
+    only_ps = (await client.get(f"/users/{staff}/access", params={"tenant_uid": ps})).json()
+    assert only_ps["groups"] == [in_ps["group_name"]]
+    only_ses = (await client.get(f"/users/{staff}/access", params={"tenant_uid": ses})).json()
+    assert only_ses["groups"] == [in_ses["group_name"]]
+    # A tenant the user is not in grants nothing (and is not an error).
+    elsewhere = (
+        await client.get(f"/users/{staff}/access", params={"tenant_uid": str(uuid.uuid4())})
+    ).json()
+    assert elsewhere["groups"] == [] and elsewhere["permissions"] == []

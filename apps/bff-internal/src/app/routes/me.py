@@ -10,10 +10,18 @@ from pydantic import BaseModel
 router = APIRouter(prefix="/me", tags=["me"])
 
 
+class TenantOut(BaseModel):
+    code: str
+    name: str
+
+
 class AccessResponse(BaseModel):
     user_uid: str
     groups: list[str]
     permissions: list[str]
+    # The internal tenants the person belongs to, and whether one of them is the super tenant.
+    tenants: list[TenantOut]
+    is_super: bool
 
 
 @router.get("/access", response_model=AccessResponse)
@@ -25,4 +33,6 @@ async def my_access(staff: Staff) -> AccessResponse:
         user_uid=str(staff.user_uid),
         groups=list(staff.groups),
         permissions=list(staff.permissions),
+        tenants=[TenantOut(code=t.code, name=t.name) for t in staff.tenants],
+        is_super=staff.is_super,
     )

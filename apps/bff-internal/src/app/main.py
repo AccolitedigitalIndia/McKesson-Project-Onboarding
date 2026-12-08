@@ -131,6 +131,8 @@ def create_app(
             "permissions": list(staff.permissions),
             "name": staff.name,
             "email": staff.email,
+            "tenants": [{"code": t.code, "name": t.name} for t in staff.tenants],
+            "is_super": staff.is_super,
         }
 
     @app.get("/api/admin/settings")

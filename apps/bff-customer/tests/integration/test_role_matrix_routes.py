@@ -330,7 +330,7 @@ async def _add_role(user_uid: str, role: str) -> None:
         await conn.execute(
             text(
                 "INSERT INTO onboard.user_group (user_uid, group_uid, tenant_uid) "
-                "SELECT :u, g.uid, '00000000-0000-0000-0000-000000000001' "
+                "SELECT :u, g.uid, '00000000-0000-0000-0000-000000010000' "
                 "FROM onboard.auth_group g WHERE g.group_name = :g"
             ),
             {"u": user_uid, "g": role},
