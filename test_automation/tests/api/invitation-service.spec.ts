@@ -117,15 +117,17 @@ test.describe("invitation service: rejected requests (nothing is sent)", () => {
     await api.dispose();
   });
 
-  test("the internal McKesson tenant cannot be invited to (staff are not invited)", async () => {
-    const api = await invitationApi();
-    const res = await post(api, INVITE, {
-      email: newInviteEmail(),
-      tenant_code: invitationData.internalTenantCode,
+  // Staff are not invited: no internal tenant takes a customer invitation. McKesson, Provider
+  // Solutions (PS) and SES are the reserved internal tenants (ADR-0008); where a tenant does not
+  // exist yet (an older database) the answer is the same 422.
+  for (const code of [invitationData.internalTenantCode, "PS", "SES"]) {
+    test(`the internal tenant ${code} cannot be invited to (staff are not invited)`, async () => {
+      const api = await invitationApi();
+      const res = await post(api, INVITE, { email: newInviteEmail(), tenant_code: code });
+      expect(res.status()).toBe(422);
+      await api.dispose();
     });
-    expect(res.status()).toBe(422);
-    await api.dispose();
-  });
+  }
 
   test("resending to an address with no invitation answers 404", async () => {
     const api = await invitationApi();

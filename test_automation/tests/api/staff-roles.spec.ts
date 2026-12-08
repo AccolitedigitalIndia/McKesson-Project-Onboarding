@@ -24,7 +24,11 @@ const ORIGIN = process.env.E2E_STAFF_WEB_ORIGIN ?? "http://localhost:5184";
 const USER_SERVICE = process.env.E2E_USER_SERVICE_URL ?? "http://127.0.0.1:8013";
 const KEY_BFF = process.env.E2E_USER_SERVICE_TOKEN_BFF_INTERNAL ?? "";
 const KEY_INVITE = process.env.E2E_USER_SERVICE_TOKEN_INVITATION ?? "";
-const MCKESSON_TENANT = "00000000-0000-0000-0000-000000000001";
+// Tenants (ADR-0008, migration MTIS_0001): McKesson is the super tenant, Provider Solutions is where
+// new staff start, SES is reserved with no members; UNASSIGNED is the customers' placeholder.
+const SUPER_TENANT = "00000000-0000-0000-0000-000000010000";
+const PS_TENANT = "00000000-0000-0000-0000-000000020000";
+const SES_TENANT = "00000000-0000-0000-0000-000000030000";
 const UNASSIGNED_TENANT = "00000000-0000-0000-0000-000000000002";
 
 const tag = () => randomBytes(3).toString("hex");
@@ -77,12 +81,20 @@ async function assign(userUid: string, groupUid: string, tenantUid?: string) {
     data: { user_uid: userUid, group_uid: groupUid, ...(tenantUid ? { tenant_uid: tenantUid } : {}) },
   });
 }
-async function access(userUid: string, tenantUid = MCKESSON_TENANT): Promise<Json> {
-  const res = await admin.get(`/admin/users/${userUid}/access?tenant_uid=${tenantUid}`);
+// Without a tenant, the roles and permissions are added together over every internal tenant the person
+// belongs to; with one, only what they hold there.
+async function access(userUid: string, tenantUid?: string): Promise<Json> {
+  const res = await admin.get(`/admin/users/${userUid}/access${tenantUid ? `?tenant_uid=${tenantUid}` : ""}`);
   expect(res.status()).toBe(200);
   return body(res);
 }
 const sorted = (a: string[]) => [...a].sort();
+// The tenants a person belongs to (their user record in the user-service).
+async function tenantsOf(userUid: string): Promise<string[]> {
+  const res = await us.get(`/users/${userUid}`);
+  expect(res.status()).toBe(200);
+  return sorted(((await body(res)).tenant_uids as string[]) ?? []);
+}
 
 test.describe("staff roles and permissions (MPL-350 / MPL-954)", () => {
   test.skip(!enabled, "needs the local staff stack: set E2E_STAFF_ROLES=true (see the top of this file)");
@@ -110,6 +122,8 @@ test.describe("staff roles and permissions (MPL-350 / MPL-954)", () => {
     await setPermissions(roleY.uid, [p2.uid]);
     const staff = await newStaff();
     expect(await access(staff.uid)).toMatchObject({ groups: [], permissions: [] });
+    // New staff start in Provider Solutions only (not in the super tenant).
+    expect(await tenantsOf(staff.uid)).toEqual([PS_TENANT]);
     const a = await assign(staff.uid, roleX.uid);
     expect(a.status()).toBe(201);
     const x = await access(staff.uid);
@@ -379,7 +393,7 @@ test.describe("staff roles and permissions (MPL-350 / MPL-954)", () => {
 
   // ---- 8. Role assignment -------------------------------------------------------------------------
 
-  test("[TC-058, 059, 060] a role is assigned in the staff member's company, more than one is allowed, and removal ends access at once", async () => {
+  test("[TC-058, 059, 060] a role is assigned in the staff member's tenant (Provider Solutions by default), more than one is allowed, and removal ends access at once", async () => {
     const [pa, pb] = [await newPermission(), await newPermission()];
     const [r1, r2] = [await newRole(), await newRole()];
     await setPermissions(r1.uid, [pa.uid]);
@@ -387,7 +401,7 @@ test.describe("staff roles and permissions (MPL-350 / MPL-954)", () => {
     const staff = await newStaff();
     const a1 = await assign(staff.uid, r1.uid);
     expect(a1.status()).toBe(201);
-    expect(await body(a1)).toMatchObject({ user_uid: staff.uid, group_uid: r1.uid, tenant_uid: MCKESSON_TENANT });
+    expect(await body(a1)).toMatchObject({ user_uid: staff.uid, group_uid: r1.uid, tenant_uid: PS_TENANT });
     const a2 = await assign(staff.uid, r2.uid);
     expect(a2.status()).toBe(201);
     const both = await access(staff.uid);
@@ -416,28 +430,65 @@ test.describe("staff roles and permissions (MPL-350 / MPL-954)", () => {
   test("[TC-062] a role cannot be given in a company the person does not belong to", async () => {
     const role = await newRole();
     const staff = await newStaff();
-    const res = await assign(staff.uid, role.uid, UNASSIGNED_TENANT);
-    expect(res.status()).toBeGreaterThanOrEqual(400);
-    expect(res.status()).toBeLessThan(500);
+    // SES is an internal tenant the new staff member is not in; UNASSIGNED is a customer tenant.
+    for (const tenant of [SES_TENANT, UNASSIGNED_TENANT]) {
+      const res = await assign(staff.uid, role.uid, tenant);
+      expect(res.status(), tenant).toBeGreaterThanOrEqual(400);
+      expect(res.status(), tenant).toBeLessThan(500);
+    }
     expect(((await body(await admin.get(`/admin/user-groups?user_uid=${staff.uid}`))).items as Json[]).length).toBe(0);
   });
 
-  test("[TC-063, 064] the same role twice in one company is refused; in a second company they belong to it is allowed", async () => {
+  test("[TC-063, 064] the same role twice in one tenant is refused; in a second tenant they belong to it is allowed", async () => {
+    const [p1, p2] = [await newPermission(), await newPermission()];
     const role = await newRole();
+    await setPermissions(role.uid, [p1.uid]);
     const staff = await newStaff();
     expect((await assign(staff.uid, role.uid)).status()).toBe(201);
     const dup = await assign(staff.uid, role.uid);
     expect(dup.status()).toBe(409);
     expect(((await body(await admin.get(`/admin/user-groups?user_uid=${staff.uid}`))).items as Json[]).length).toBe(1);
-    // A second company: add the tenant to the person (through the user-service), then assign there.
-    const link = await us.post(`/users/${staff.uid}/tenants`, { data: { tenant_uid: UNASSIGNED_TENANT } });
-    test.info().annotations.push({ type: "add tenant to staff", description: String(link.status()) });
-    if (link.status() === 200 || link.status() === 201) {
-      const second = await assign(staff.uid, role.uid, UNASSIGNED_TENANT);
-      expect(second.status()).toBe(201);
-    } else {
-      expect(link.status()).toBeLessThan(500);
-    }
+    // A second internal tenant: an administrator adds the person to SES (through the staff app), then assigns there.
+    const join = await admin.post(`/admin/users/${staff.uid}/tenants`, { data: { tenant_uid: SES_TENANT } });
+    expect(join.status()).toBe(200);
+    const second = await assign(staff.uid, role.uid, SES_TENANT);
+    expect(second.status()).toBe(201);
+    // Roles are added together over the tenants; each tenant also answers for itself.
+    await setPermissions(role.uid, [p1.uid, p2.uid]);
+    expect(sorted((await access(staff.uid)).permissions)).toEqual(sorted([p1.code, p2.code]));
+    expect(sorted((await access(staff.uid, SES_TENANT)).permissions)).toEqual(sorted([p1.code, p2.code]));
+    expect(await tenantsOf(staff.uid)).toEqual(sorted([PS_TENANT, SES_TENANT]));
+  });
+
+  test("[ADR-0008] an administrator adds a staff member to the super tenant and removes them; membership gives no role", async () => {
+    const staff = await newStaff();
+    expect(await tenantsOf(staff.uid)).not.toContain(SUPER_TENANT);
+    const add = await admin.post(`/admin/users/${staff.uid}/tenants`, { data: { tenant_uid: SUPER_TENANT } });
+    expect(add.status()).toBe(200);
+    expect(await tenantsOf(staff.uid)).toEqual(sorted([PS_TENANT, SUPER_TENANT]));
+    // Viewing is not acting: being in the super tenant gives no role or permission.
+    expect(await access(staff.uid)).toMatchObject({ groups: [], permissions: [] });
+    expect((await admin.delete(`/admin/users/${staff.uid}/tenants/${SUPER_TENANT}`)).status()).toBe(204);
+    expect(await tenantsOf(staff.uid)).toEqual([PS_TENANT]);
+    // A staff member without roles.manage cannot add anyone to a tenant; the proxy offers no read of memberships.
+    const denied = await specialist.post(`/admin/users/${staff.uid}/tenants`, { data: { tenant_uid: SUPER_TENANT } });
+    expect(denied.status()).toBe(403);
+    expect((await admin.get(`/admin/users/${staff.uid}/tenants`)).status()).toBe(404);
+  });
+
+  test("[ADR-0008] a staff member cannot join a customer tenant", async () => {
+    const staff = await newStaff();
+    const res = await admin.post(`/admin/users/${staff.uid}/tenants`, { data: { tenant_uid: UNASSIGNED_TENANT } });
+    expect(res.status()).toBeGreaterThanOrEqual(400);
+    expect(res.status()).toBeLessThan(500);
+    expect(await tenantsOf(staff.uid)).toEqual([PS_TENANT]);
+  });
+
+  test("[ADR-0008] the signed-in staff member's own access names their tenants and whether they are in the super tenant", async () => {
+    const me = await body(await admin.get("/me/access"));
+    expect(Array.isArray(me.tenants)).toBe(true);
+    expect(typeof me.is_super).toBe("boolean");
+    for (const t of me.tenants as Json[]) expect(Object.keys(t).sort()).toEqual(["code", "name"]);
   });
 
   test("[TC-065, 066] giving an inactive role, or a role to a disabled staff member, is recorded", async () => {
@@ -536,6 +587,7 @@ test.describe("staff roles and permissions (MPL-350 / MPL-954)", () => {
     expect((await bare.get("/admin/not-a-resource")).status()).toBeGreaterThanOrEqual(401);
     // The admin pass-through reaches only roles, permissions, assignments and a user's access.
     expect((await admin.get("/admin/users")).status()).toBe(404);
+    expect((await admin.get("/admin/users/00000000-0000-4000-8000-000000000001/tenants")).status()).toBe(404);
     expect((await admin.get("/admin/users/00000000-0000-4000-8000-000000000001")).status()).toBe(404);
     expect((await admin.get("/admin/auth-groups/../users")).status()).toBeGreaterThanOrEqual(400);
     await bare.dispose();
@@ -627,12 +679,16 @@ test.describe("staff roles and permissions (MPL-350 / MPL-954)", () => {
   // ---- 13. Seed data --------------------------------------------------------------------------------
 
   test("[TC-089] the seeded roles and permissions are present", async () => {
-    const roles = ((await body(await admin.get("/admin/auth-groups?limit=100"))).items as Json[]).map((r) => r.group_name);
-    const perms = ((await body(await admin.get("/admin/auth-permissions?limit=100"))).items as Json[]).map((p) => p.code);
-    for (const r of ["portal.admin", "onboarding.specialist", "onboarding.team_lead"]) expect(roles).toContain(r);
-    for (const p of ["roles.manage", "onboarding.view", "invitation.resend"]) expect(perms).toContain(p);
-    const admins = await admin.get("/admin/user-groups?limit=100");
-    expect(admins.status()).toBe(200);
+    // Looked up by name: earlier runs leave many test roles and permissions on the list.
+    for (const r of ["portal.admin", "onboarding.specialist", "onboarding.team_lead"]) {
+      const items = (await body(await admin.get(`/admin/auth-groups?q=${r}&limit=100`))).items as Json[];
+      expect(items.map((x) => x.group_name), r).toContain(r);
+    }
+    for (const c of ["roles.manage", "onboarding.view", "invitation.resend"]) {
+      const items = (await body(await admin.get(`/admin/auth-permissions?q=${c}&limit=100`))).items as Json[];
+      expect(items.map((x) => x.code), c).toContain(c);
+    }
+    expect((await admin.get("/admin/user-groups?limit=100")).status()).toBe(200);
   });
 });
 

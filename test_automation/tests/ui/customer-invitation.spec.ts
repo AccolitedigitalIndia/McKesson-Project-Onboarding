@@ -68,6 +68,8 @@ test.describe("invitation requests that are refused send nothing", () => {
     ],
     ["a practice code that does not exist", { tenant_code: invitationData.unknownTenantCode }],
     ["the McKesson internal tenant", { tenant_code: invitationData.internalTenantCode }],
+    ["the Provider Solutions internal tenant", { tenant_code: "PS" }],
+    ["the SES internal tenant", { tenant_code: "SES" }],
   ];
   for (const [name, tenant] of cases) {
     test(`refused with ${name}, and Okta has no account`, async () => {
