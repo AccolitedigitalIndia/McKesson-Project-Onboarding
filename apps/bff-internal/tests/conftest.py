@@ -67,7 +67,7 @@ def _async_url() -> str:
 async def _wipe() -> None:
     engine = create_async_engine(_async_url())
     async with engine.begin() as c:
-        # the workflow schemas (migration 0012) reference onboard, so they go first
+        # the workflow schemas (migration WFE_0001) reference onboard, so they go first
         await c.execute(text("DROP SCHEMA IF EXISTS runtime CASCADE"))
         await c.execute(text("DROP SCHEMA IF EXISTS config CASCADE"))
         await c.execute(text("DROP SCHEMA IF EXISTS onboard CASCADE"))

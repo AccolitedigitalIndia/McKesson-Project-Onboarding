@@ -47,7 +47,7 @@
   internal tenants are in use.
 - **Existing staff stay in the McKesson tenant**, so they are all super users. Nobody was removed from it,
   because no environment has staff beyond the administrators. Revisit before real staff are added.
-- **Stage 2 (worker).** Migration `0013` adds `runtime.onboarding_case.owning_tenant_uid` (NOT NULL,
+- **Stage 2 (worker).** Migration `WFE_0002` adds `runtime.onboarding_case.owning_tenant_uid` (NOT NULL,
   an internal tenant, set to Provider Solutions at intake with a `TODO`). The worker is internal:
   only a BFF holding the shared service token reaches it, and the BFF works out the person's tenants
   from the database on every request and sends them in `X-Tenant-Scope` (comma-separated uuids). The

@@ -14,7 +14,8 @@ SCHEMA = "onboard"
 # McKesson is the super tenant: a member of it sees the data of every tenant (what a member may DO
 # still comes from their roles). Migration 0003 seeded it as ...000001; migration MTIS_0001 moves it
 # to this uid. The database refuses to delete, renumber or disable it. The migrations hold their own
-# copy of these literals on purpose: migrations are frozen snapshots and never import application code.
+# copy of these literals on purpose: migrations are frozen snapshots and never import application
+# code.
 # New code: use SUPER_TENANT_UID where the meaning is "sees every tenant"; INTERNAL_TENANT_UID is
 # the same value under its older name (the McKesson tenant).
 INTERNAL_TENANT_UID = uuid.UUID("00000000-0000-0000-0000-000000010000")

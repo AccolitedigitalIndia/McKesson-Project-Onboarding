@@ -378,7 +378,7 @@ async def _leave(engine: AsyncEngine, email: str, tenant: str) -> None:
 async def test_access_lists_the_staff_members_tenants_and_the_super_flag(
     client: AsyncClient, engine: AsyncEngine, sign_in: Callable[..., None]
 ) -> None:
-    """A member of the McKesson (super) tenant is flagged; a Provider Solutions member alone is not."""
+    """A McKesson (super) tenant member is flagged; a Provider Solutions member alone is not."""
     await provision(engine)
     sign_in()
     me = (await client.get("/me/access")).json()
@@ -397,7 +397,7 @@ async def test_the_access_responses_match_the_shared_models(
     client: AsyncClient, engine: AsyncEngine, sign_in: Callable[..., None]
 ) -> None:
     """bff-internal builds these responses without importing onboard-schemas, so check them against
-    it here: a field added on one side only fails this test (and the Zod schema mirrors the model)."""
+    it here: a field added on one side only fails this test (the Zod schema mirrors the model)."""
     await provision(engine)
     sign_in()
     await _join(engine, EMAIL, PS_TENANT)
@@ -458,8 +458,10 @@ async def test_only_adding_and_removing_a_membership_can_be_reached(
     uid, tenant = "22222222-2222-2222-2222-222222222222", INTERNAL_TENANT
     assert (await client.get(f"/admin/users/{uid}/tenants")).status_code == 404
     assert (await client.put(f"/admin/users/{uid}/tenants", headers=ORIGIN)).status_code == 404
-    assert (await client.post(f"/admin/users/{uid}/tenants/{tenant}", headers=ORIGIN)).status_code == 404
+    posted = await client.post(f"/admin/users/{uid}/tenants/{tenant}", headers=ORIGIN)
+    assert posted.status_code == 404
     assert (await client.get(f"/admin/users/{uid}/tenants/{tenant}")).status_code == 404
     assert upstream == []
-    assert (await client.delete(f"/admin/users/{uid}/tenants/{tenant}", headers=ORIGIN)).status_code == 201
+    deleted = await client.delete(f"/admin/users/{uid}/tenants/{tenant}", headers=ORIGIN)
+    assert deleted.status_code == 201
     assert len(upstream) == 1 and upstream[0].method == "DELETE"

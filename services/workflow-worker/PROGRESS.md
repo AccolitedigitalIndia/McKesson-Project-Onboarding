@@ -114,7 +114,7 @@ The engine: `cd packages/python/workflow-engine; poetry run python -m pytest tes
 
 ## Where things are
 
-- Engine `packages/python/workflow-engine`; schema `packages/python/db-migrations` (`0012` edited in place; renumbered from 0010 on the dev merge); worker `services/workflow-worker`.
+- Engine `packages/python/workflow-engine`; schema `packages/python/db-migrations` (migrations `WFE_0001`, the workflow schema, and `WFE_0002`, the case's owning tenant; the `WFE_` prefix keeps them from colliding with other branches, as `MTIS_` does; they follow `MTIS_0001`); worker `services/workflow-worker`.
 - New this stretch: `adapters/onboarding.py`, `mocks.py`, `runtime/actions/restart.py`, seeds `071_onboarding_entities.sql`,
   `071_s21_contact_invitation.sql`, `071_step_descriptions.sql`, tests `test_s01_chain.py`, `test_child_s01.py`, `test_step_descriptions.py`,
   `test_setup_failure_task.py`, `unit/test_mocks.py`, `unit/test_onboarding_operations.py`.

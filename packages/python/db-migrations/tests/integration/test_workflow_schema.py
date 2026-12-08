@@ -1,5 +1,5 @@
 # ruff: noqa: E501
-"""The workflow-engine schema (migration 0012): the ``config`` and ``runtime`` schemas.
+"""The workflow-engine schema (migration WFE_0001): the ``config`` and ``runtime`` schemas.
 
 ``workflow_schema_checks.sql`` holds one check per rule the schema enforces: a statement that must
 succeed (``t.ok``) or must be rejected (``t.bad``), for example "an approved workflow version cannot
@@ -113,7 +113,7 @@ async def test_btree_gist_is_not_installed_into_the_workflow_schemas(engine: Asy
         )
 
 
-async def test_downgrading_0012_removes_both_schemas_and_upgrading_brings_them_back(
+async def test_downgrading_wfe_0001_removes_both_schemas_and_upgrading_brings_them_back(
     engine: AsyncEngine,
 ) -> None:
     await wipe_database()
@@ -136,7 +136,7 @@ async def test_downgrading_0012_removes_both_schemas_and_upgrading_brings_them_b
             )
             == 2
         )
-        assert await scalar(c, "SELECT version_num FROM alembic_version") == "0013"
+        assert await scalar(c, "SELECT version_num FROM alembic_version") == "WFE_0002"
 
 
 @pytest.mark.parametrize(
@@ -194,7 +194,7 @@ def test_every_python_enum_is_used_by_a_column() -> None:
     assert defined == {values for _, _, values, _ in ENUM_COLUMNS}
 
 
-async def test_0013_adds_the_owning_tenant_and_the_downgrade_removes_it(
+async def test_wfe_0002_adds_the_owning_tenant_and_the_downgrade_removes_it(
     engine: AsyncEngine,
 ) -> None:
     column = (
@@ -212,7 +212,7 @@ async def test_0013_adds_the_owning_tenant_and_the_downgrade_removes_it(
             )
             == "NO"
         )
-    alembic("downgrade", "0012")
+    alembic("downgrade", "WFE_0001")
     async with engine.connect() as c:
         assert await scalar(c, column) == 0
         assert await scalar(c, "SELECT to_regclass('runtime.onboarding_case') IS NOT NULL") is True

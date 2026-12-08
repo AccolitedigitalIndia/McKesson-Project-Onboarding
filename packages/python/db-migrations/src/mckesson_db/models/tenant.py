@@ -26,8 +26,8 @@ class Tenant(StandardColumns, Base):
     """An organisation: an internal one (McKesson itself, or a group inside it) or one customer.
 
     Internal tenants are McKesson (the super tenant), Provider Solutions and SES; more can be added.
-    The reserved uids in ``RESERVED_INTERNAL_TENANT_UIDS`` are always internal and always active, and
-    are never deleted or renumbered (a trigger, see migrations 0003 and MTIS_0001). A member of
+    The reserved uids in ``RESERVED_INTERNAL_TENANT_UIDS`` are always internal and always active,
+    and are never deleted or renumbered (a trigger, see migrations 0003 and MTIS_0001). A member of
     the McKesson tenant sees the data of every tenant.
     """
 

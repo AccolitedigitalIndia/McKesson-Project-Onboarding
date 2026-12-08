@@ -30,14 +30,14 @@ case in phase 1.
 
 The downgrade drops the trigger, the index and the column. Which tenant owned a case is lost.
 
-Revision ID: 0013
-Revises: 0012
+Revision ID: WFE_0002
+Revises: WFE_0001
 """
 
 from alembic import op
 
-revision = "0013"
-down_revision = "0012"
+revision = "WFE_0002"
+down_revision = "WFE_0001"
 branch_labels = None
 depends_on = None
 

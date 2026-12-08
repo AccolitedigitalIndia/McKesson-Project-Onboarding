@@ -14,9 +14,9 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from tests.helpers import (
+    INTERNAL_TENANT,
     OLD_ROOT_TENANT,
     PS_TENANT,
-    INTERNAL_TENANT,
     SYSTEM_USER,
     alembic,
     must_fail,

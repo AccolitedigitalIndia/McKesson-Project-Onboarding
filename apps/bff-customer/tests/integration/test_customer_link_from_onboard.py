@@ -85,7 +85,8 @@ async def _user(
         # the Okta details row, which holds the flag, goes in before the memberships.
         await conn.execute(
             text(
-                "INSERT INTO onboard.user_addon_info (user_uid, okta_login, okta_user_id, is_primary) "
+                "INSERT INTO onboard.user_addon_info "
+                "(user_uid, okta_login, okta_user_id, is_primary) "
                 "VALUES (:u, :e, :o, :p)"
             ),
             {"u": uid, "e": email, "o": idp_user_id, "p": len(tenant_uids) > 1},

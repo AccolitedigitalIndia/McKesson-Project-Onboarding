@@ -39,13 +39,13 @@ Not here: SQLAlchemy models (``alembic check`` compares only the ``onboard`` sch
 ``alembic_options.py`` in the db-migrations package), and the system user. The downgrade drops both schemas and
 everything in them; it leaves the ``btree_gist`` extension, which other objects may use.
 
-Revision ID: 0012
+Revision ID: WFE_0001
 Revises: MTIS_0001
 """
 
 from alembic import op
 
-revision = "0012"
+revision = "WFE_0001"
 down_revision = "MTIS_0001"
 branch_labels = None
 depends_on = None

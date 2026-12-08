@@ -1,4 +1,4 @@
--- Checks for the workflow-engine schema (migration 0012): constraints, triggers and guards.
+-- Checks for the workflow-engine schema (migration WFE_0001): constraints, triggers and guards.
 -- Run by tests/integration/test_workflow_schema.py, statement by statement, inside one transaction that is rolled back.
 -- t.ok(label, stmt) must succeed. t.bad(label, stmt, text) must be rejected, with `text` in the error. Results go to t.results.
 DROP SCHEMA IF EXISTS t CASCADE;

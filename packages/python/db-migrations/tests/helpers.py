@@ -94,7 +94,7 @@ async def wipe_database() -> None:
     assert_throwaway_database(sync_url())
     engine = create_async_engine(async_url())
     async with engine.begin() as c:
-        # the workflow engine schemas (migration 0012) go first: they point at onboard.user
+        # the workflow engine schemas (migration WFE_0001) go first: they point at onboard.user
         await c.execute(text("DROP SCHEMA IF EXISTS runtime CASCADE"))
         await c.execute(text("DROP SCHEMA IF EXISTS config CASCADE"))
         await c.execute(text("DROP SCHEMA IF EXISTS onboard CASCADE"))

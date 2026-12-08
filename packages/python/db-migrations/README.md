@@ -113,6 +113,8 @@ migrations/
     0009_user_session.py                user_session (sessions of users of any type)
     0011_permission_matrix.py           permission matrix of Epic E5 (proposed): staff roles, customer roles, permission codes
     MTIS_0001_internal_tenants.py       more than one internal tenant: Provider Solutions (PS) and SES, staff copied into PS, only a primary external user in several tenants
+    WFE_0001_workflow_engine_schema.py  the workflow engine: the config and runtime schemas (follows MTIS_0001)
+    WFE_0002_case_owning_tenant.py      runtime.onboarding_case.owning_tenant_uid: the internal tenant that owns a case
 tests/
   unit/                                 no database needed
   integration/                          needs PostgreSQL 16 (see Tests)

@@ -144,7 +144,7 @@ async def test_the_downgrade_refuses_while_a_user_is_only_in_provider_solutions(
         assert "Cannot downgrade MTIS_0001" in result.stdout + result.stderr
         async with engine.connect() as c:  # nothing was deleted, and the schema is still at head
             # The refusal rolls the whole downgrade back, the steps above MTIS_0001 included.
-            assert await scalar(c, "SELECT version_num FROM alembic_version") == "0013"
+            assert await scalar(c, "SELECT version_num FROM alembic_version") == "WFE_0002"
             assert await scalar(c, "SELECT count(*) FROM onboard.user_tenant WHERE user_uid = :u", u=uid) == 1
     finally:
         async with engine.begin() as c:
