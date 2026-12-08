@@ -8,6 +8,7 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass, field
 from enum import StrEnum
+from urllib.parse import urlparse
 
 from auth_core.session_login import ConfigError
 from auth_core.session_login.settings import absolute_url
@@ -77,9 +78,20 @@ def _staff_signin_url() -> str:
     return absolute_url("STAFF_SIGNIN_URL", value) if value else ""
 
 
+def _is_in_cluster_http(value: str) -> bool:
+    # A Kubernetes Service name (no dots, or *.svc[.cluster.local]) never leaves the cluster,
+    # so plain http is accepted for it; any other host still has to be https.
+    parsed = urlparse(value)
+    host = parsed.hostname or ""
+    in_cluster = "." not in host or host.endswith((".svc", ".svc.cluster.local"))
+    return parsed.scheme == "http" and bool(host) and in_cluster and not parsed.fragment
+
+
 def _invitation_service_url() -> str:
     value = os.getenv("INVITATION_SERVICE_URL", "").strip().rstrip("/")
-    return absolute_url("INVITATION_SERVICE_URL", value) if value else ""
+    if not value or _is_in_cluster_http(value):
+        return value
+    return absolute_url("INVITATION_SERVICE_URL", value)
 
 
 def load_signin_config() -> SigninConfig:
