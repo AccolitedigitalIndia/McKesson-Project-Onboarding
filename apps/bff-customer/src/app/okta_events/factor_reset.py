@@ -34,10 +34,12 @@ def _is_retryable(response: httpx.Response) -> bool:
     """
     try:
         detail = response.json().get("detail")
-    except (ValueError, AttributeError):
+    except (ValueError, AttributeError):  # not JSON, or JSON that is a list or a string
         detail = None
-    if isinstance(detail, dict) and isinstance(detail.get("retryable"), bool):
-        return detail["retryable"]
+    if isinstance(detail, dict):
+        retryable = detail.get("retryable")
+        if isinstance(retryable, bool):
+            return retryable
     return response.status_code >= 500 or response.status_code in _RETRYABLE_4XX
 
 
@@ -46,7 +48,8 @@ async def reset_factors(okta_user_id: str, *, event_id: str) -> bool:
 
     False, logged, when it cannot be done and a retry would not help: the invitation-service is
     not configured (ERROR), Okta has no such user (INFO), or the request is refused (ERROR).
-    Raises FactorResetError when a retry can help (unreachable, timeout, 5xx, 408, 429).
+    Raises FactorResetError when a retry can help: unreachable, timeout, or an answer the
+    invitation-service marks `detail.retryable` (without it: 5xx, 408, 429).
     """
     config = load_signin_config()
     if not config.invitation_service_url or not config.invitation_service_api_key:
