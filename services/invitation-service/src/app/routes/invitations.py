@@ -17,8 +17,8 @@ Sequence for one email address:
 An address that already has a user (invited or active) is not invited again: step 1 finds it and
 the requested tenant is linked instead (user-service POST /users/{uid}/tenants), with no Okta call
 and no email. Already a member: nothing changes (200, `outcome` already_linked). Linked: 200,
-`outcome` linked, and the user's `tenant_uids` hold every tenant. A non-primary user cannot have a
-second tenant (409 `not_primary`); a disabled one is refused (409 `account_disabled`). A pending
+`outcome` linked, and the user's `tenant_uids` hold every tenant. Any external user may have
+several tenants (primary or not); a disabled one is refused (409 `account_disabled`). A pending
 (`invited`) user asked for the tenant they already have is a re-send, as below.
 
 The user row turns `active` later, on the person's first sign-in to the customer app
@@ -59,7 +59,6 @@ from app.schemas.invitation import (
 from app.user_service import (
     AlreadyMemberError,
     InvalidTenantError,
-    NotPrimaryError,
     UserExistsError,
     UserRecord,
     UserServiceClient,
@@ -185,9 +184,8 @@ async def _link_tenant(
 ) -> tuple[UserRecord, Outcome]:
     """Give an existing person the requested tenant. No Okta call and no email.
 
-    Already a member: nothing is written. A person who is not a primary user cannot have a second
-    tenant (the database refuses): that answers 409 `not_primary`. `is_primary` in the request is
-    ignored for an existing person.
+    Already a member: nothing is written. `is_primary` in the request is ignored for an existing
+    person.
     """
     if body.tenant_uid is not None and body.tenant_uid in existing.tenant_uids:
         log.info(
@@ -207,20 +205,6 @@ async def _link_tenant(
     except InvalidTenantError:
         log.warning("invitation_rejected", reason="invalid_tenant", **_tenant_log_fields(body))
         raise HTTPException(422, "tenant is not an active customer tenant") from None
-    except NotPrimaryError:
-        log.info(
-            "invitation_rejected",
-            reason="not_primary_user",
-            user_uid=str(existing.uid),
-            **_tenant_log_fields(body),
-        )
-        raise HTTPException(
-            status.HTTP_409_CONFLICT,
-            {
-                "code": "not_primary",
-                "message": "Only a primary contact can belong to more than one tenant",
-            },
-        ) from None
     except UserServiceError as exc:
         raise _user_service_failed("user_tenant_link_failed", exc) from exc
     log.info(
@@ -319,8 +303,8 @@ async def _record_invited(
             "(`outcome` linked) or already was (`already_linked`). No invitation is sent."
         },
         409: {
-            "description": "`not_primary` (a non-primary contact cannot have a second tenant), "
-            "`account_disabled`, or the address is an active Okta user with no user record"
+            "description": "`account_disabled`, or the address is an active Okta user with no "
+            "user record"
         },
         502: {"description": "Okta or the user service failed; retry the same request"},
     },

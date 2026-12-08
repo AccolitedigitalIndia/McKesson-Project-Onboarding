@@ -53,7 +53,7 @@ async def test_a_database_already_at_0002_upgrades_without_losing_data(engine: A
             await scalar(c, "SELECT legal_name FROM customers WHERE customer_code = 'cust-keep'")
             == "Keep Me"
         )
-        assert await scalar(c, "SELECT version_num FROM alembic_version") == "MTIS_0001"
+        assert await scalar(c, "SELECT version_num FROM alembic_version") == "MPL971_0001"
         assert await scalar(c, "SELECT count(*) FROM onboard.tenant") == 4
     async with engine.begin() as c:
         await c.execute(text("DELETE FROM customers WHERE customer_code = 'cust-keep'"))
@@ -66,14 +66,14 @@ def test_there_is_exactly_one_head() -> None:
 
     config = Config(str(MODULE_ROOT / "alembic.ini"))
     config.set_main_option("script_location", str(MODULE_ROOT / "migrations"))
-    assert ScriptDirectory.from_config(config).get_heads() == ["MTIS_0001"]
+    assert ScriptDirectory.from_config(config).get_heads() == ["MPL971_0001"]
 
 
 async def test_upgrading_twice_changes_nothing(engine: AsyncEngine) -> None:
     alembic("upgrade", "head")
     alembic("upgrade", "head")
     async with engine.connect() as c:
-        assert await scalar(c, "SELECT version_num FROM alembic_version") == "MTIS_0001"
+        assert await scalar(c, "SELECT version_num FROM alembic_version") == "MPL971_0001"
         assert await scalar(c, "SELECT count(*) FROM onboard.tenant") == 4
 
 
@@ -90,7 +90,7 @@ async def test_every_migration_can_be_undone_and_redone(engine: AsyncEngine) -> 
         )
     alembic("upgrade", "head")
     async with engine.connect() as c:
-        assert await scalar(c, "SELECT version_num FROM alembic_version") == "MTIS_0001"
+        assert await scalar(c, "SELECT version_num FROM alembic_version") == "MPL971_0001"
 
 
 async def test_concurrent_upgrades_are_serialised_by_the_advisory_lock(engine: AsyncEngine) -> None:
@@ -118,7 +118,7 @@ async def test_concurrent_upgrades_are_serialised_by_the_advisory_lock(engine: A
                 run.kill()
     assert [run.returncode for run in runs] == [0, 0, 0], "\n---\n".join(outputs)
     async with engine.connect() as c:
-        assert await scalar(c, "SELECT version_num FROM alembic_version") == "MTIS_0001"
+        assert await scalar(c, "SELECT version_num FROM alembic_version") == "MPL971_0001"
         assert await scalar(c, "SELECT count(*) FROM onboard.tenant") == 4
 
 
@@ -149,7 +149,7 @@ async def test_a_stuck_lock_makes_a_run_fail_instead_of_hanging(engine: AsyncEng
     assert elapsed < 60, f"took {elapsed:.0f}s: the timeout did not stop it"
     alembic("upgrade", "head")  # and once the lock is free the same run succeeds
     async with engine.connect() as c:
-        assert await scalar(c, "SELECT version_num FROM alembic_version") == "MTIS_0001"
+        assert await scalar(c, "SELECT version_num FROM alembic_version") == "MPL971_0001"
 
 
 async def test_downgrading_0004_refuses_while_users_are_invited(engine: AsyncEngine) -> None:
@@ -177,7 +177,7 @@ async def test_downgrading_0004_refuses_while_users_are_invited(engine: AsyncEng
         assert result.returncode != 0
         assert "Cannot downgrade 0004" in result.stdout + result.stderr
         async with engine.connect() as c:  # nothing was deleted, and the schema is still at head
-            assert await scalar(c, "SELECT version_num FROM alembic_version") == "MTIS_0001"
+            assert await scalar(c, "SELECT version_num FROM alembic_version") == "MPL971_0001"
             assert (
                 await scalar(
                     c, f"SELECT count(*) FROM onboard.\"user\" WHERE uid <> '{SYSTEM_USER}'"
@@ -377,7 +377,7 @@ async def test_downgrading_0005_refuses_when_a_user_has_no_tenant_or_several(
             assert result.returncode != 0, case
             assert "Cannot downgrade 0005" in result.stdout + result.stderr, case
             async with engine.connect() as c:  # nothing changed (the run is one transaction)
-                assert await scalar(c, "SELECT version_num FROM alembic_version") == "MTIS_0001"
+                assert await scalar(c, "SELECT version_num FROM alembic_version") == "MPL971_0001"
     finally:
         async with engine.begin() as c:
             await c.execute(text(DELETE_OTHER_USERS))
@@ -419,7 +419,7 @@ async def test_a_database_that_applied_the_okta_and_idp_changes_under_their_old_
         )
     alembic("upgrade", "head")
     async with engine.connect() as c:
-        assert await scalar(c, "SELECT version_num FROM alembic_version") == "MTIS_0001"
+        assert await scalar(c, "SELECT version_num FROM alembic_version") == "MPL971_0001"
         assert (
             await scalar(
                 c, "SELECT tenant_uid::text FROM onboard.user_tenant WHERE user_uid = :u", u=uid

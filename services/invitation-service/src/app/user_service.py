@@ -78,10 +78,6 @@ class AlreadyMemberError(UserServiceError):
     """The user already belongs to that tenant."""
 
 
-class NotPrimaryError(UserServiceError):
-    """Only a primary external user can belong to more than one tenant."""
-
-
 class UserServiceClient:
     def __init__(self, http: httpx.AsyncClient) -> None:
         self._http = http
@@ -215,8 +211,6 @@ class UserServiceClient:
             raise InvalidTenantError("tenant is not a customer tenant", status_code=422, code=code)
         if response.status_code == 409 and code == "already_member":
             raise AlreadyMemberError("already a member", status_code=409, code=code)
-        if response.status_code == 409 and code == "not_primary":
-            raise NotPrimaryError("not a primary user", status_code=409, code=code)
         raise UserServiceError(
             f"User service returned HTTP {response.status_code}",
             status_code=response.status_code,

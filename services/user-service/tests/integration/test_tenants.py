@@ -16,7 +16,7 @@ PS = str(PROVIDER_SOLUTIONS_TENANT_UID)  # where new staff are placed
 
 
 def primary(tenant: str, email: str = "buyer@acme.com") -> dict[str, object]:
-    """Only a primary external user can belong to several tenants (migration MTIS_0001)."""
+    """An external primary user (the contact who leads an onboarding)."""
     return {**external(tenant, email), "is_primary": True}
 
 
@@ -211,15 +211,14 @@ async def test_removed_tenant_no_longer_lists_the_user(
     assert (await client.get("/users", params={"tenant_uid": second})).json()["total"] == 1
 
 
-async def test_a_non_primary_external_user_cannot_get_a_second_tenant(
+async def test_a_non_primary_external_user_can_get_a_second_tenant(
     client: httpx.AsyncClient, new_tenant: NewTenant
 ) -> None:
     first, second = await new_tenant(), await new_tenant()
     user = await create(client, external(first))
     response = await client.post(f"/users/{user['uid']}/tenants", json={"tenant_uid": second})
-    assert response.status_code == 409
-    assert response.json()["code"] == "not_primary"
-    assert (await client.get(f"/users/{user['uid']}")).json()["tenant_uids"] == [first]
+    assert response.status_code == 200
+    assert (await client.get(f"/users/{user['uid']}")).json()["tenant_uids"] == [first, second]
 
 
 async def test_an_internal_user_can_belong_to_several_internal_tenants(

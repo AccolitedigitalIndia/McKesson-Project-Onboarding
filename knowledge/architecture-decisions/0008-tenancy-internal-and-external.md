@@ -23,9 +23,11 @@
    Provider Solutions (`...020000`, code `PS`, owns the cases of phase 1 and is the default home of new
    staff) and SES (`...030000`, reserved, no members yet). The database refuses to delete, renumber or
    disable them. More internal tenants can be added.
-3. **D3: only a primary external user can belong to several tenants.** A trigger on `user_tenant`
-   refuses a second tenant for a non-primary external user; the `UNASSIGNED` placeholder does not count.
-   A trigger on `user_addon_info` refuses to clear `is_primary` while the user has several tenants.
+3. **D3: any external user can belong to several customer tenants.** *(Changed by MPL-971, migration
+   `MPL971_0001`; it replaces the original rule "only a primary external user", which two triggers
+   enforced and the owner agreed to drop.)* A contact who already has an account is linked to a further
+   customer tenant when they are invited for another site, with no new user and no invitation email.
+   `is_primary` stays as the flag of who leads an onboarding; it no longer limits tenants.
 4. **D4: the visibility rule.** A member of the super tenant sees every tenant. Another internal user
    sees the cases whose owning tenant is one of theirs. An external user sees the cases of the customer
    tenants they belong to. No tenants means nothing is visible, never "no filter".

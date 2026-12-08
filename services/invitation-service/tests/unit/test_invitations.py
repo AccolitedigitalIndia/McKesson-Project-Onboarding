@@ -335,16 +335,14 @@ def test_an_existing_member_sent_by_code_is_reported_as_already_linked(env: Env)
     assert env.okta_calls == []
 
 
-def test_a_non_primary_user_cannot_get_a_second_tenant(env: Env) -> None:
-    env.users.existing = user_json(status="active", tenant=TENANT)
-    env.users.add_tenant_response = httpx.Response(
-        409, json={"code": "not_primary", "message": "x"}
-    )
+def test_a_non_primary_user_can_get_a_second_tenant(env: Env) -> None:
+    env.users.existing = user_json(status="active", tenant=TENANT)  # is_primary is not set
 
-    response = env.invite(tenant_uid=NEW_TENANT)
+    response = env.invite(tenant_uid=NEW_TENANT, is_primary=False)
 
-    assert response.status_code == 409
-    assert response.json()["detail"]["code"] == "not_primary"
+    assert response.status_code == 200
+    assert response.json()["outcome"] == "linked"
+    assert response.json()["tenant_uids"] == [TENANT, NEW_TENANT]
     assert env.okta_calls == []
 
 

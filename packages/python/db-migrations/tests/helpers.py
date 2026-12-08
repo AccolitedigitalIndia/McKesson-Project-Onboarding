@@ -148,8 +148,7 @@ async def new_user(
 async def set_primary(
     conn: AsyncConnection, user_uid: str, primary: bool = True, login: str = "x@example.com"
 ) -> None:
-    """Give an external user their Okta details row, with is_primary set (migration MTIS_0001:
-    only a primary external user can belong to several tenants)."""
+    """Give an external user their Okta details row, with is_primary set."""
     await conn.execute(
         text(
             "INSERT INTO onboard.user_addon_info (user_uid, okta_login, is_primary) "
