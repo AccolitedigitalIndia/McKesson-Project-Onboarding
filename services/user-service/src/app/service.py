@@ -12,7 +12,7 @@ from __future__ import annotations
 import uuid
 from datetime import UTC, datetime
 
-from mckesson_db.constants import UserStatus, UserType
+from mckesson_db.constants import SUPER_TENANT_UID, UserStatus, UserType
 from mckesson_db.models import User
 from onboard_logging import get_logger
 
@@ -98,13 +98,31 @@ class UserService:
         user = await self._repo.add_tenant(uid, tenant_uid, actor)
         if user is not None:
             log.info("tenant_added", user_uid=uid, tenant_uid=tenant_uid, duration_ms=watch.ms)
+            if tenant_uid == SUPER_TENANT_UID:
+                # A member of the super tenant sees the data of every tenant: say so in its own
+                # event, with who did it, so an audit can find every such grant.
+                log.warning(
+                    "super_tenant_member_added",
+                    user_uid=uid,
+                    tenant_uid=tenant_uid,
+                    actor_uid=actor,
+                )
         return user
 
-    async def remove_tenant(self, uid: uuid.UUID, tenant_uid: uuid.UUID) -> bool:
+    async def remove_tenant(
+        self, uid: uuid.UUID, tenant_uid: uuid.UUID, actor: uuid.UUID | None = None
+    ) -> bool:
         watch = Stopwatch()
         removed = await self._repo.remove_tenant(uid, tenant_uid)
         if removed:
             log.info("tenant_removed", user_uid=uid, tenant_uid=tenant_uid, duration_ms=watch.ms)
+            if tenant_uid == SUPER_TENANT_UID:
+                log.warning(
+                    "super_tenant_member_removed",
+                    user_uid=uid,
+                    tenant_uid=tenant_uid,
+                    actor_uid=actor,
+                )
         return removed
 
     async def record_invitation_bounce(

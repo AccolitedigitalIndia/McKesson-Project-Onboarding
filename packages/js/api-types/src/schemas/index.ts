@@ -163,10 +163,12 @@ export {
   StaffAccessStatusEnum,
   StaffRoleEnum,
   staffRolesIn,
+  TenantRefSchema,
   type AdminSettings,
   type StaffAccess,
   type StaffAccessStatus,
   type StaffRole,
+  type TenantRef,
 } from "./staff.js";
 
 export {

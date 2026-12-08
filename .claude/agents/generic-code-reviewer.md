@@ -23,6 +23,8 @@ You will evaluate code and categorize feedback into the following severity level
   - Any potential for SQL injection, XSS, CSRF, or other common vulnerabilities.
   - Improper handling of secrets, hardcoded credentials, or exposed API keys.
   - Insecure dependencies or use of deprecated cryptographic functions.
+- **Cross-tenant data access (ADR-0008)**:
+  - Any code path that lets a user read, change, list, count, search, export or infer the data of a tenant they do not belong to. Look for: lookups by id with no tenant check, tenant or customer ids trusted from the request, an empty tenant list treated as "no filter", the super-tenant flag used as permission (it grants visibility only), queries or joins that lose the tenant condition, caches or logs that mix tenants. The rule lives in `mckesson_db.access.tenant_scope`; new code should use it, not a copy. Require a test that a user in tenant A cannot reach tenant B's resource.
 - **Critical Logic Bugs**:
   - Code that demonstrably fails to meet the acceptance criteria of the ticket.
   - Race conditions, deadlocks, or unhandled promise rejections.

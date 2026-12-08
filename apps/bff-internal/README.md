@@ -33,11 +33,11 @@ users; add the row yourself, for example:
 INSERT INTO onboard."user" (user_type, email, display_name)
 VALUES ('internal', 'admin@mckesson.example', 'Alex Admin');
 INSERT INTO onboard.user_tenant (user_uid, tenant_uid)
-SELECT uid, '00000000-0000-0000-0000-000000000001' FROM onboard."user"
+SELECT uid, '00000000-0000-0000-0000-000000010000' FROM onboard."user"
  WHERE email = 'admin@mckesson.example';
 -- ... and a role (one of the matrix roles migration 0011 seeds, e.g. portal.admin)
 INSERT INTO onboard.user_group (user_uid, group_uid, tenant_uid)
-SELECT u.uid, g.uid, '00000000-0000-0000-0000-000000000001'
+SELECT u.uid, g.uid, '00000000-0000-0000-0000-000000010000'
   FROM onboard."user" u, onboard.auth_group g
  WHERE u.email = 'admin@mckesson.example' AND g.group_name = 'portal.admin';
 ```

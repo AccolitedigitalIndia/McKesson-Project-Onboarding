@@ -26,8 +26,12 @@ Downgrade puts ``credit.team_lead`` back (active, with the permissions 0011 gave
 The readable source is the permission_matrix module of the models package; a test keeps that
 module equal to 0011's frozen copy with this change applied.
 
+This runs after MTIS_0001 (internal tenants), which was merged first and is already applied where
+dev is deployed. MTIS_0001 copies each staff member's roles into Provider Solutions, so a person
+who held ``credit.team_lead`` holds it in both tenants; the count below is of people, not rows.
+
 Revision ID: 0012
-Revises: 0011
+Revises: MTIS_0001
 """
 
 import logging
@@ -38,7 +42,7 @@ from alembic import op
 log = logging.getLogger("alembic.runtime.migration")
 
 revision = "0012"
-down_revision = "0011"
+down_revision = "MTIS_0001"
 branch_labels = None
 depends_on = None
 

@@ -69,7 +69,14 @@ const SCREEN_FOR: Record<AccessStatus, "/internal/dashboard" | "/no-access" | "/
 // but this person is not active, pre-provisioned staff. That is the "no access" screen, so a guard
 // that gets a 403 sees the same answer as an explicit "no_app_access" (and /no-access itself,
 // which also loads access, renders instead of redirecting to itself).
-const REFUSED: StaffAccess = { status: "no_app_access", roles: [], name: "", email: "" };
+const REFUSED: StaffAccess = {
+  status: "no_app_access",
+  roles: [],
+  name: "",
+  email: "",
+  tenants: [],
+  is_super: false,
+};
 
 // Loads the caller's access for a guard; a dead session goes back to sign-in, a refused one is
 // "no access".

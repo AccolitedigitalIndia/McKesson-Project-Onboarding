@@ -47,6 +47,7 @@ pythonpath = [
   "../../packages/python/session-login/tests",
   "../../packages/python/db-migrations/src",
   "../../packages/python/logging/src",
+  # Only the tests import the shared response models, to check the live responses against them.
   "../../packages/python/schemas/src",
 ]
 testpaths = ["tests"]

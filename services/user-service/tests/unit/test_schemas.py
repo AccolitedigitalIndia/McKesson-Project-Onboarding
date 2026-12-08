@@ -3,7 +3,7 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
-from mckesson_db import INTERNAL_TENANT_UID
+from mckesson_db import PROVIDER_SOLUTIONS_TENANT_UID
 from pydantic import ValidationError
 
 from app.schemas import AddonInfoOut, TenantLinkCreate, UserCreate, UserOut, UserUpdate
@@ -13,7 +13,7 @@ TENANT = uuid.uuid4()
 
 def test_internal_defaults_tenant() -> None:
     user = UserCreate(user_type="internal", email="a@mckesson.com", display_name="A")
-    assert user.tenant_uid == INTERNAL_TENANT_UID
+    assert user.tenant_uid == PROVIDER_SOLUTIONS_TENANT_UID
 
 
 def test_external_requires_tenant() -> None:

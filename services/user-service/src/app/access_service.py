@@ -210,6 +210,6 @@ class AccessService:
     # --- effective access --------------------------------------------------------------------
 
     async def access(
-        self, uid: uuid.UUID, tenant_uid: uuid.UUID
+        self, uid: uuid.UUID, tenant_uid: uuid.UUID | None
     ) -> tuple[list[str], list[str]] | None:
         return await self._repo.access(uid, tenant_uid)

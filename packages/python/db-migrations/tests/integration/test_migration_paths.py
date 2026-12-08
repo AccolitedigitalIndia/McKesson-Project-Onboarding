@@ -15,6 +15,9 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from tests.helpers import (
     DELETE_OTHER_USERS,
     MODULE_ROOT,
+    OLD_ROOT_TENANT,
+    PS_TENANT,
+    ROOT_TENANT,
     SYSTEM_USER,
     alembic,
     link_tenant,
@@ -30,7 +33,7 @@ async def test_downgrade_removes_the_schema_and_upgrade_restores_it(engine: Asyn
         assert await scalar(c, "SELECT count(*) FROM pg_namespace WHERE nspname = 'onboard'") == 0
     alembic("upgrade", "head")
     async with engine.connect() as c:
-        assert await scalar(c, "SELECT count(*) FROM onboard.tenant") == 2
+        assert await scalar(c, "SELECT count(*) FROM onboard.tenant") == 4
 
 
 async def test_a_database_already_at_0002_upgrades_without_losing_data(engine: AsyncEngine) -> None:
@@ -51,7 +54,7 @@ async def test_a_database_already_at_0002_upgrades_without_losing_data(engine: A
             == "Keep Me"
         )
         assert await scalar(c, "SELECT version_num FROM alembic_version") == "0012"
-        assert await scalar(c, "SELECT count(*) FROM onboard.tenant") == 2
+        assert await scalar(c, "SELECT count(*) FROM onboard.tenant") == 4
     async with engine.begin() as c:
         await c.execute(text("DELETE FROM customers WHERE customer_code = 'cust-keep'"))
 
@@ -71,7 +74,7 @@ async def test_upgrading_twice_changes_nothing(engine: AsyncEngine) -> None:
     alembic("upgrade", "head")
     async with engine.connect() as c:
         assert await scalar(c, "SELECT version_num FROM alembic_version") == "0012"
-        assert await scalar(c, "SELECT count(*) FROM onboard.tenant") == 2
+        assert await scalar(c, "SELECT count(*) FROM onboard.tenant") == 4
 
 
 async def test_every_migration_can_be_undone_and_redone(engine: AsyncEngine) -> None:
@@ -116,7 +119,7 @@ async def test_concurrent_upgrades_are_serialised_by_the_advisory_lock(engine: A
     assert [run.returncode for run in runs] == [0, 0, 0], "\n---\n".join(outputs)
     async with engine.connect() as c:
         assert await scalar(c, "SELECT version_num FROM alembic_version") == "0012"
-        assert await scalar(c, "SELECT count(*) FROM onboard.tenant") == 2
+        assert await scalar(c, "SELECT count(*) FROM onboard.tenant") == 4
 
 
 async def test_a_stuck_lock_makes_a_run_fail_instead_of_hanging(engine: AsyncEngine) -> None:
@@ -271,7 +274,7 @@ def _alembic_result(*args: str) -> subprocess.CompletedProcess[str]:
 async def test_0005_gives_every_existing_user_a_membership_and_drops_the_column(
     engine: AsyncEngine,
 ) -> None:
-    internal = "00000000-0000-0000-0000-000000000001"
+    internal = OLD_ROOT_TENANT  # McKesson before MTIS_0001
     await wipe_database()
     alembic("upgrade", "0004")
     one = await _user_at_0004(engine, "one@example.com", internal)
@@ -286,7 +289,10 @@ async def test_0005_gives_every_existing_user_a_membership_and_drops_the_column(
                 )
             )
         ).all()
-        assert sorted(rows) == sorted([(one, internal), (two, internal)])
+        # McKesson moved to its new uid (MTIS_0001) and the staff also joined Provider Solutions.
+        assert sorted(rows) == sorted(
+            [(u, t) for u in (one, two) for t in (ROOT_TENANT, PS_TENANT)]
+        )
         assert (
             await scalar(
                 c,
@@ -300,7 +306,7 @@ async def test_0005_gives_every_existing_user_a_membership_and_drops_the_column(
 
 
 async def test_downgrading_0005_puts_the_tenant_back_on_the_user(engine: AsyncEngine) -> None:
-    internal = "00000000-0000-0000-0000-000000000001"
+    internal = OLD_ROOT_TENANT  # McKesson before MTIS_0001
     await wipe_database()
     alembic("upgrade", "0004")
     uid = await _user_at_0004(engine, "back@example.com", internal)
@@ -319,7 +325,7 @@ async def test_downgrading_0005_puts_the_tenant_back_on_the_user(engine: AsyncEn
             await scalar(
                 c, f"SELECT count(*) FROM onboard.user_tenant WHERE user_uid <> '{SYSTEM_USER}'"
             )
-            == 1
+            == 2  # McKesson and Provider Solutions
         )
     async with engine.begin() as c:
         await c.execute(text(DELETE_OTHER_USERS))
@@ -328,7 +334,7 @@ async def test_downgrading_0005_puts_the_tenant_back_on_the_user(engine: AsyncEn
 async def test_downgrading_0005_refuses_when_a_user_has_no_tenant_or_several(
     engine: AsyncEngine,
 ) -> None:
-    internal = "00000000-0000-0000-0000-000000000001"
+    internal = ROOT_TENANT  # the database is at head here: McKesson has its new uid
     unassigned = "00000000-0000-0000-0000-000000000002"
     await wipe_database()
     alembic("upgrade", "head")

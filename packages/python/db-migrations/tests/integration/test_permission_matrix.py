@@ -7,7 +7,7 @@ from mckesson_db.permission_matrix import ACTIONS, ROLES
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
-from tests.helpers import alembic, column, scalar
+from tests.helpers import ROOT_TENANT, alembic, column, scalar
 
 _CODES_OF_ROLE = (
     "SELECT p.code FROM onboard.auth_permission p "
@@ -100,7 +100,8 @@ async def test_sales_replaces_the_credit_team_lead(conn: AsyncConnection) -> Non
 
 
 async def test_downgrading_0012_puts_the_credit_team_lead_back(engine: AsyncEngine) -> None:
-    alembic("downgrade", "0011")
+    """Back to MTIS_0001, the revision 0012 follows: only 0012 is undone."""
+    alembic("downgrade", "MTIS_0001")
     try:
         async with engine.connect() as c:
             assert await scalar(
@@ -126,7 +127,8 @@ async def test_downgrading_0012_puts_the_credit_team_lead_back(engine: AsyncEngi
         alembic("upgrade", "head")
 
 
-_INTERNAL_TENANT = "00000000-0000-0000-0000-000000000001"
+# McKesson, the super tenant (its uid since MTIS_0001, which 0012 follows).
+_INTERNAL_TENANT = ROOT_TENANT
 
 
 async def test_upgrading_0012_keeps_a_held_credit_team_lead_inactive_and_says_so(
@@ -135,7 +137,7 @@ async def test_upgrading_0012_keeps_a_held_credit_team_lead_inactive_and_says_so
     """A person who holds the retired role keeps the row (inactive, no permissions) and the
     upgrade's output says how many people that is."""
     email = "holder.0012@example.com"
-    alembic("downgrade", "0011")
+    alembic("downgrade", "MTIS_0001")
     try:
         async with engine.begin() as c:
             await c.execute(
@@ -191,5 +193,5 @@ async def test_upgrading_0012_keeps_a_held_credit_team_lead_inactive_and_says_so
                 {"e": email},
             )
             await c.execute(text('DELETE FROM onboard."user" WHERE email = :e'), {"e": email})
-        alembic("downgrade", "0011")
+        alembic("downgrade", "MTIS_0001")
         alembic("upgrade", "head")

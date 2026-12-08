@@ -199,10 +199,12 @@ async def add_tenant(
 
 @router.delete("/{uid}/tenants/{tenant_uid}", status_code=204)
 @trusted_service_for(BFF_INTERNAL)
-async def remove_tenant(uid: uuid.UUID, tenant_uid: uuid.UUID, service: Service) -> Response:
+async def remove_tenant(
+    uid: uuid.UUID, tenant_uid: uuid.UUID, service: Service, actor: Actor
+) -> Response:
     """Remove a membership. A user always keeps at least one tenant (409 `last_tenant`)."""
     try:
-        removed = await service.remove_tenant(uid, tenant_uid)
+        removed = await service.remove_tenant(uid, tenant_uid, actor)
     except LastTenantError:
         raise ApiError(409, "last_tenant", "A user must belong to at least one tenant") from None
     if not removed:

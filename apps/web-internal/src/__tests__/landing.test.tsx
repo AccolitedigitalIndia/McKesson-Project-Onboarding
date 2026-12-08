@@ -20,6 +20,8 @@ const access = (roles: string[]) => ({
   roles,
   name: "Staff Person",
   email: "staff@mckesson.example",
+  tenants: [],
+  is_super: false,
 });
 
 describe("where a role lands", () => {
