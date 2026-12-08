@@ -14,6 +14,11 @@ bffCustomer:
     WEB_APP_URL: https://app.REPLACE-ME
     # TODO once the auth provider is decided: OIDC_ISSUER, OIDC_JWKS_URL, OIDC_AUDIENCE
     # TODO: ACS_SENDER_ADDRESS, INTERNAL_GROUPS
+    # Okta archive (okta_client.archive_setup): off until the container and the identity's role exist;
+    # then ENABLED "true" plus OKTA_ARCHIVE_ACCOUNT_URL and OKTA_ARCHIVE_CONTAINER.
+    OKTA_ARCHIVE_ENABLED: "false"
+    OKTA_ARCHIVE_BLOB_TIER: Cold
+    OKTA_ARCHIVE_MASK_PII: "true"
 
 ingress:
   name: onboarding

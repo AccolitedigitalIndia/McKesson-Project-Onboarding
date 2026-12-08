@@ -49,6 +49,15 @@ bffCustomer:
     USER_SERVICE_URL: http://user-service:8003
     # INVITATION_SERVICE_URL unset: the API accepts only an https URL, and invitation-service is cluster-internal
     # (plain http). Until then "request a new invitation" shows the failure screen.
+    # Okta archive (okta_client.archive_setup): every httpx call to Okta, masked, to Cold blob storage.
+    # Stays off until Terraform creates the container (envs/qa/data.tfvars: containers = []) and both
+    # workload identities hold Storage Blob Data Contributor on it. Then set ENABLED "true" and
+    # fill ACCOUNT_URL (the storage module's blob endpoint output) and CONTAINER.
+    OKTA_ARCHIVE_ENABLED: "false"
+    # OKTA_ARCHIVE_ACCOUNT_URL: https://<account>.blob.core.windows.net
+    # OKTA_ARCHIVE_CONTAINER: <container created by Terraform>
+    OKTA_ARCHIVE_BLOB_TIER: Cold
+    OKTA_ARCHIVE_MASK_PII: "true"
     # STAFF_EMAIL_DOMAINS / STAFF_SIGNIN_URL deliberately unset: no staff hand-off (bff-internal is not deployed).
 
 ingress:
@@ -100,7 +109,15 @@ services:
       # Its Okta Management API credentials: read at startup from this vault, secrets BFF-EXT-OKTA-API-URL and
       # BFF-EXT-OKTA-API-TOKEN (names fixed in the code), with its workload identity.
       KEY_VAULT_URL: https://kv-mckesson-onboard-qa.vault.azure.net/
+      # Okta archive (okta_client.archive_setup): every httpx call to Okta, masked, to Cold blob storage.
+      # Stays off until Terraform creates the container (envs/qa/data.tfvars: containers = []) and both
+      # workload identities hold Storage Blob Data Contributor on it. Then set ENABLED "true" and
+      # fill ACCOUNT_URL (the storage module's blob endpoint output) and CONTAINER.
       OKTA_ARCHIVE_ENABLED: "false"
+      # OKTA_ARCHIVE_ACCOUNT_URL: https://<account>.blob.core.windows.net
+      # OKTA_ARCHIVE_CONTAINER: <container created by Terraform>
+      OKTA_ARCHIVE_BLOB_TIER: Cold
+      OKTA_ARCHIVE_MASK_PII: "true"
     secrets:
       - { objectName: qa-invitation-api-key, envName: INTERNAL_API_KEY }
       - { objectName: qa-user-service-token, envName: USER_SERVICE_TOKEN }

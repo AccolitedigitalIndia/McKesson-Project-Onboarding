@@ -75,7 +75,7 @@ the path is `{login}`, and query values other than flags and paging are `***`); 
 kept. Uploads are queued and happen in the background: a storage outage drops records but never
 fails an invitation. Each drop is logged with a running `dropped_total`. Auth is the
 running identity (workload identity on AKS, `az login` locally), which needs **Storage Blob Data
-Contributor** on the container; no keys. Settings are in `.env.example`.
+Contributor** on the container; no keys. Settings are in `.env.local` (and `.env.dev`).
 
 The archive is automatic: it hooks `httpx` for the whole process (`okta_client.archive_setup`, shared with bff-customer),
 so every call to Okta is stored, whichever client makes it (the Users API client, the OAuth token
@@ -86,7 +86,7 @@ HTTP library (`requests`, `aiohttp`) or by the browser are not covered.
 ## Run
 
 ```bash
-cp .env.example .env        # USER_SERVICE_URL (default http://localhost:8003)
+cp .env.local .env        # USER_SERVICE_URL (default http://localhost:8003)
 node scripts/db-migrate.js  # from the repo root: the user-service's database
 az login
 pnpm dev                    # http://localhost:8007  (start the user-service on :8003 too)
