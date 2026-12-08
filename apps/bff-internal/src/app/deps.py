@@ -12,8 +12,14 @@ from app.db.engine import get_sessionmaker, is_db_enabled
 from app.mock import users as mock_staff
 from authz_core import Caller, get_caller
 from fastapi import Depends, HTTPException, Request
-from mckesson_db import INTERNAL_TENANT_UID
-from mckesson_db.access import load_staff_access
+from mckesson_db.access import (
+    StaffAccess,
+    TenantInfo,
+    TenantScope,
+    load_staff_access,
+    load_staff_tenants,
+    tenant_scope,
+)
 from onboard_logging import get_logger
 from session_login.wiring import route_of, run_lookup
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -53,9 +59,27 @@ class StaffContext:
     name: str
     groups: tuple[str, ...]
     permissions: tuple[str, ...]
+    # The active internal tenants the person belongs to (Provider Solutions, SES, ...).
+    tenants: tuple[TenantInfo, ...] = ()
 
     def has(self, permission: str) -> bool:
         return permission in self.permissions
+
+    @property
+    def tenant_uids(self) -> frozenset[uuid.UUID]:
+        return frozenset(t.uid for t in self.tenants)
+
+    @property
+    def scope(self) -> TenantScope:
+        """Which tenants' data the person may see (``mckesson_db.access.tenant_scope``: the one
+        rule, shared with the services). No tenants means nothing."""
+        return tenant_scope(self.tenant_uids)
+
+    @property
+    def is_super(self) -> bool:
+        """A member of the super tenant sees the data of every tenant. Viewing only: what the
+        person may do still comes from ``groups`` and ``permissions``."""
+        return self.scope.everything
 
 
 async def current_staff(
@@ -87,8 +111,13 @@ async def current_staff(
     path, method = route_of(request)
     # Like every permission read, bounded and fail-closed: a store failure is a 503, never a 500
     # and never an allow.
-    access = await run_lookup(
-        lambda: load_staff_access(db, user_uid, INTERNAL_TENANT_UID),
+    async def read_access() -> tuple[tuple[TenantInfo, ...], StaffAccess]:
+        # A staff member's roles are added together over every internal tenant they belong to.
+        tenants = await load_staff_tenants(db, user_uid)
+        return tenants, await load_staff_access(db, user_uid, [t.uid for t in tenants])
+
+    tenants, access = await run_lookup(
+        read_access,
         timeout=LOOKUP_TIMEOUT_SECONDS,
         error_event="staff_access_lookup_failed",
         reason="staff_access_lookup_failed",
@@ -101,6 +130,7 @@ async def current_staff(
         name=row.display_name,
         groups=access.groups,
         permissions=access.permissions,
+        tenants=tenants,
     )
 
 

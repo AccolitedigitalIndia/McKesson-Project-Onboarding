@@ -116,7 +116,9 @@ class FakeRepository:
         user.addon_info.invitation_bounce_event_id = None
         return user
 
-    async def remove_tenant(self, uid: uuid.UUID, tenant_uid: uuid.UUID) -> bool:
+    async def remove_tenant(
+        self, uid: uuid.UUID, tenant_uid: uuid.UUID, actor: uuid.UUID | None = None
+    ) -> bool:
         user = self.users.get(uid)
         if user is None:
             return False

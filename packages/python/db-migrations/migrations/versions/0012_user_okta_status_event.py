@@ -11,13 +11,13 @@ kept as ``superseded``), and the OnBoard status before and after, which makes th
 of Okta-driven transitions. No personal data: ids, types, statuses and times only.
 
 Revision ID: 0012
-Revises: 0011
+Revises: MTIS_0001
 """
 
 from alembic import op
 
 revision = "0012"
-down_revision = "0011"
+down_revision = "MTIS_0001"
 branch_labels = None
 depends_on = None
 

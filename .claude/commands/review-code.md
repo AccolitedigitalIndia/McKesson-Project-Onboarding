@@ -19,7 +19,7 @@ Review code in this repo using the project's review agents. Arguments: $ARGUMENT
 2. Pick agents:
    - `--react-only`, `--python-only` or `--generic-only` runs just that agent.
    - Otherwise run `generic-code-reviewer` always, `react-reviewer` only if frontend files changed (or `--full`), and `python-reviewer` only if Python files changed (or `--full`).
-3. Launch the chosen agents **in parallel in a single message** with the Agent tool. In each prompt, list the changed files in that agent's scope (or state "full codebase review" for `--full`) and tell it to follow its own instructions and output format.
+3. Launch the chosen agents **in parallel in a single message** with the Agent tool. In each prompt, list the changed files in that agent's scope (or state "full codebase review" for `--full`) and tell it to follow its own instructions and output format, and to check **tenant isolation** (ADR-0008) on every change: any code that lets a user reach another tenant's data is a Blocker.
 4. When all agents finish, merge their reports into one summary:
    - Findings grouped Blockers → Should fix → Nits, each tagged with the agent that raised it and `file:line`.
    - Duplicate findings merged.

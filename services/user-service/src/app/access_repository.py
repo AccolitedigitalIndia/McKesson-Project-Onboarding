@@ -10,7 +10,7 @@ from __future__ import annotations
 import uuid
 from typing import NamedTuple, TypeVar
 
-from mckesson_db.access import load_staff_access
+from mckesson_db.access import load_staff_access, load_staff_tenants
 from mckesson_db.models import (
     AuthGroup,
     AuthGroupPermission,
@@ -336,13 +336,18 @@ class AccessRepository:
     # --- effective access --------------------------------------------------------------------
 
     async def access(
-        self, user_uid: uuid.UUID, tenant_uid: uuid.UUID
+        self, user_uid: uuid.UUID, tenant_uid: uuid.UUID | None
     ) -> tuple[list[str], list[str]] | None:
-        """(active role names, active permission codes) of a staff member in a tenant, or ``None``
-        if the user does not exist. Inactive roles and permissions count for nothing."""
+        """(active role names, active permission codes) of a staff member in a tenant (or added
+        together over every internal tenant they belong to when ``tenant_uid`` is ``None``), or
+        ``None`` if the user does not exist. Inactive roles and permissions count for nothing."""
         if await self._session.scalar(select(User.uid).where(User.uid == user_uid)) is None:
             return None
-        access = await load_staff_access(self._session, user_uid, tenant_uid)
+        if tenant_uid is None:
+            tenants = [t.uid for t in await load_staff_tenants(self._session, user_uid)]
+            access = await load_staff_access(self._session, user_uid, tenants)
+        else:
+            access = await load_staff_access(self._session, user_uid, tenant_uid)
         return list(access.groups), list(access.permissions)
 
     # --- shared ------------------------------------------------------------------------------

@@ -77,6 +77,10 @@ If a tool is unavailable, say so and continue with manual review.
 **Tests**
 - New logic and components need tests. Prefer queries by role/label, and test behaviour rather than implementation. Mock at the network or service boundary, not inside components. No reliance on test order or real timers and network.
 
+## Tenant isolation (ADR-0008)
+
+- The browser never decides which tenant's data a user may see: the API enforces it. Flag any client code that filters other tenants' data out of a response it already received, sends a `tenant_uid` or customer id it should not choose, or treats `is_super` or a role label from `/api/access` as authorization rather than display. Flag cached query keys that omit the active customer or tenant, so one tenant's data could be shown under another.
+
 ## Output format
 
 Group findings by severity, each with `file:line`, the problem, why it matters, and a concrete fix:

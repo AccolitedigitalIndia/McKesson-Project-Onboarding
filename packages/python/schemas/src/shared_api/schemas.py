@@ -871,6 +871,32 @@ class ErrorEnvelope(BaseModel):
     error: ErrorDetail
 
 
+class TenantRef(BaseModel):
+    """An internal tenant a staff member belongs to (bff-internal /api/access and /me/access)."""
+
+    code: str
+    name: str
+
+
+class StaffAccess(BaseModel):
+    """bff-internal ``GET /api/access``: which staff screen applies and the tenants in scope.
+
+    bff-internal builds this response without importing this package (it ships without it), so
+    ``apps/bff-internal/tests`` validates the live response against this model: that is what keeps
+    the two, and the Zod ``StaffAccessSchema``, from drifting. ``is_super`` is for display only;
+    the services enforce visibility with ``mckesson_db.access.tenant_scope``.
+    """
+
+    status: str
+    roles: list[str]
+    groups: list[str]
+    permissions: list[str]
+    name: str
+    email: str
+    tenants: list[TenantRef]
+    is_super: bool
+
+
 class LegalDocumentSlugEnum(StrEnum):
     """The legal documents the portal shows on its own pages (/legal/<slug>)."""
 

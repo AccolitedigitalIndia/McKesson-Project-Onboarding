@@ -6,7 +6,7 @@ import uuid
 from datetime import datetime
 from typing import Annotated, Literal, Self
 
-from mckesson_db import INTERNAL_TENANT_UID
+from mckesson_db import PROVIDER_SOLUTIONS_TENANT_UID
 from mckesson_db.constants import OktaStatusEventOutcome, UserStatus, UserType
 from pydantic import (
     AwareDatetime,
@@ -31,7 +31,7 @@ class UserCreate(BaseModel):
 
     user_type: UserType
     # An external user names its tenant by uid OR by code (exactly one); the repository resolves
-    # the code. An internal user takes neither and is placed on the McKesson tenant.
+    # the code. An internal user takes neither and is placed on the Provider Solutions tenant.
     tenant_uid: uuid.UUID | None = None
     tenant_code: TenantCode | None = None
     # Stored on user_addon_info, so only an external user can be primary.
@@ -63,7 +63,9 @@ class UserCreate(BaseModel):
             if self.is_primary:
                 raise ValueError("only an external user can be primary")
             if self.tenant_uid is None:
-                self.tenant_uid = INTERNAL_TENANT_UID
+                # TODO: phase 1 has one internal group that owns cases and holds the staff. Make the
+                # default tenant of new staff configurable when more internal tenants are in use.
+                self.tenant_uid = PROVIDER_SOLUTIONS_TENANT_UID
         return self
 
 

@@ -58,8 +58,11 @@ Admin = Annotated[Caller, Depends(get_caller)]
 Client = Annotated[httpx.AsyncClient, Depends(get_user_service_client)]
 
 
-def _allowed(path: str) -> bool:
-    """Only the role resources, and ``users/<uuid>/access``.
+def _allowed(path: str, method: str = "GET") -> bool:
+    """Only the role resources, ``users/<uuid>/access``, and a user's tenant memberships:
+    ``POST users/<uuid>/tenants`` adds one and ``DELETE users/<uuid>/tenants/<uuid>`` removes one.
+    Everyone who reaches this proxy holds ``roles.manage``, so only an administrator can add a
+    user to a tenant, the super tenant (McKesson) included.
 
     Every segment must be plain letters, digits and hyphens, so ``..``, ``.``, empty segments and
     anything that could add a query or fragment (the path arrives already decoded) are refused:
@@ -70,18 +73,24 @@ def _allowed(path: str) -> bool:
         return False
     if segments[0] in _RESOURCES:
         return True
+    if segments[0] != "users" or len(segments) < 3 or not _UUID.fullmatch(segments[1]):
+        return False
+    if len(segments) == 3 and segments[2] == "access":
+        return True
+    if len(segments) == 3 and segments[2] == "tenants":
+        return method == "POST"
     return (
-        len(segments) == 3
-        and segments[0] == "users"
-        and bool(_UUID.fullmatch(segments[1]))
-        and segments[2] == "access"
+        len(segments) == 4
+        and segments[2] == "tenants"
+        and bool(_UUID.fullmatch(segments[3]))
+        and method == "DELETE"
     )
 
 
 @router.api_route("/{path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"])
 @requires(ADMIN_PERMISSION)
 async def forward(path: str, request: Request, admin: Admin, client: Client) -> Response:
-    if not _allowed(path):
+    if not _allowed(path, request.method):
         raise HTTPException(status_code=404, detail="Not found")
     if not set(request.query_params) <= _QUERY_PARAMS:
         raise HTTPException(status_code=422, detail="Unknown query parameter")

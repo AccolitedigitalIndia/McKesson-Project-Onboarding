@@ -5,7 +5,7 @@ from __future__ import annotations
 import uuid
 
 import pytest
-from mckesson_db import INTERNAL_TENANT_UID
+from mckesson_db import PROVIDER_SOLUTIONS_TENANT_UID
 from pydantic import ValidationError
 
 from app.schemas import OktaDetailsUpdate, UserCreate
@@ -39,8 +39,8 @@ def test_external_needs_exactly_one_valid_tenant(extra: dict[str, str]) -> None:
         UserCreate(user_type="external", **BASE, **extra)
 
 
-def test_internal_defaults_to_the_mckesson_tenant() -> None:
-    assert UserCreate(user_type="internal", **BASE).tenant_uid == INTERNAL_TENANT_UID
+def test_internal_defaults_to_the_provider_solutions_tenant() -> None:
+    assert UserCreate(user_type="internal", **BASE).tenant_uid == PROVIDER_SOLUTIONS_TENANT_UID
 
 
 def test_internal_cannot_have_a_tenant_code_or_be_primary() -> None:

@@ -27,7 +27,7 @@ pytestmark = pytest.mark.skipif(
 )
 
 UNASSIGNED = "00000000-0000-0000-0000-000000000002"  # a reserved external tenant
-MCKESSON = "00000000-0000-0000-0000-000000000001"  # the reserved internal tenant
+MCKESSON = "00000000-0000-0000-0000-000000010000"  # the reserved internal tenant
 
 
 async def _user(
