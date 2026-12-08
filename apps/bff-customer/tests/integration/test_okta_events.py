@@ -87,11 +87,20 @@ def test_events_are_acknowledged_and_counted() -> None:
     assert response.json() == {"received": 2}
 
 
-def test_no_event_changes_user_data(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A password set is not an activation (sign-up completion or `user.lifecycle.activate` is)."""
+def test_a_password_event_without_the_services_is_acknowledged_and_changes_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`update_password` runs through the lifecycle processor, which needs the invitation-service
+    (Okta's real status) and the user-service. With neither configured it is skipped (logged as an
+    ERROR) and the hook still answers 200; the behaviour with them is in
+    test_okta_lifecycle_events.py.
+    """
+    for name in ("INVITATION_SERVICE_URL", "INVITATION_SERVICE_API_KEY", "USER_SERVICE_TOKEN"):
+        monkeypatch.delenv(name, raising=False)
     assert not hasattr(onboard_users, "activate_by_okta_user_id")
     with TestClient(app) as client:
         response = client.post(URL, json=_batch(PASSWORD_EVENT), headers={"Authorization": SECRET})
+    assert response.status_code == 200
     assert response.json() == {"received": 1}
 
 

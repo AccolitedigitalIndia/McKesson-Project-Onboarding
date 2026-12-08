@@ -123,8 +123,10 @@ services:
       # TODO (MPL339-D2): the service now refuses a static token unless ENVIRONMENT=local, so dev must
       # move to the OAuth service app before this release: add OKTA_ORG_URL, OKTA_CLIENT_ID and
       # OKTA_KEY_ID here (copy values-qa.yaml) and put the key in BFF-EXT-OKTA-PRIVATE-KEY.
-      # DPoP is on in dev (off only locally); the Okta app must have "Require DPoP header" on.
-      OKTA_DPOP_ENABLED: "true"
+      # DPoP: dev is meant to run with it on (off only locally). Add this line together with the OAuth
+      # values above, and turn on "Require DPoP header" on the Okta app; without the OAuth service app
+      # the service refuses to start with it ("OKTA_DPOP_ENABLED needs the OAuth service app").
+      # OKTA_DPOP_ENABLED: "true"
       KEY_VAULT_URL: https://kv-mckesson-dev01.vault.azure.net/
       OKTA_ARCHIVE_ENABLED: "false"
     secrets:

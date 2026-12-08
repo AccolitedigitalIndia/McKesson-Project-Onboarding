@@ -63,6 +63,57 @@ async def test_an_answer_a_retry_can_change_raises(
         await factor_reset.reset_factors("00uX", event_id="e1")
 
 
+def _okta_failure(status_code: int, code: str, retryable: bool) -> httpx.Response:
+    detail = {"code": code, "message": "m", "retryable": retryable, "reference": "r"}
+    return httpx.Response(status_code, json={"detail": detail})
+
+
+async def test_a_502_the_service_calls_not_retryable_is_skipped(
+    configured: list[httpx.Request], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """okta_misconfigured is a 502, but redelivery cannot cure it: no retry loop."""
+    answer(monkeypatch, configured, _okta_failure(502, "okta_misconfigured", False))
+
+    assert await factor_reset.reset_factors("00uX", event_id="e1") is False
+
+
+async def test_a_502_the_service_calls_retryable_raises(
+    configured: list[httpx.Request], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    answer(monkeypatch, configured, _okta_failure(502, "okta_unavailable", True))
+
+    with pytest.raises(factor_reset.FactorResetError):
+        await factor_reset.reset_factors("00uX", event_id="e1")
+
+
+async def test_a_503_rate_limit_the_service_calls_retryable_raises(
+    configured: list[httpx.Request], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    answer(monkeypatch, configured, _okta_failure(503, "okta_rate_limited", True))
+
+    with pytest.raises(factor_reset.FactorResetError):
+        await factor_reset.reset_factors("00uX", event_id="e1")
+
+
+@pytest.mark.parametrize(
+    ("response", "expected"),
+    [
+        (httpx.Response(502, content=b"<html>bad gateway</html>"), True),  # not JSON
+        (httpx.Response(502, json=["a"]), True),  # a list
+        (httpx.Response(500, json={"detail": "boom"}), True),  # FastAPI's plain string
+        (httpx.Response(401, json={"detail": "no"}), False),
+        (httpx.Response(502, json={"detail": {"retryable": "false"}}), True),  # not a bool
+        (httpx.Response(429, json={"detail": {}}), True),
+        (httpx.Response(502, json={"detail": {"retryable": False}}), False),
+        (httpx.Response(400, json={"detail": {"retryable": True}}), True),
+    ],
+)
+def test_is_retryable_reads_the_flag_or_falls_back_to_the_status(
+    response: httpx.Response, expected: bool
+) -> None:
+    assert factor_reset._is_retryable(response) is expected
+
+
 async def test_without_the_invitation_service_nothing_is_sent(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

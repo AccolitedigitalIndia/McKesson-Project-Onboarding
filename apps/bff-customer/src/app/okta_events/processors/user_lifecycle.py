@@ -222,6 +222,8 @@ async def _send_to_user_service(event: OktaEvent, okta_status: str | None) -> di
         )
         return None
     if not response.is_success:
+        # The user-service does not send `detail.retryable` (the invitation-service does, see
+        # factor_reset._is_retryable): the status decides here.
         retryable = response.status_code >= 500 or response.status_code in _RETRYABLE_4XX
         log.error(
             "okta_status_event_not_recorded",
