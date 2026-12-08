@@ -1,0 +1,56 @@
+{{- if .Values.webInternal.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web-internal
+  labels:
+    app.kubernetes.io/name: web-internal
+    {{- include "onboarding.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.webInternal.replicas }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: web-internal
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: web-internal
+        {{- include "onboarding.labels" . | nindent 8 }}
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 101 # nginx-unprivileged
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: web
+          image: {{ include "onboarding.image" (list . .Values.webInternal) | quote }}
+          imagePullPolicy: IfNotPresent
+          ports:
+            - { name: http, containerPort: {{ .Values.webInternal.containerPort }} }
+          readinessProbe:
+            httpGet: { path: /, port: http }
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: { path: /, port: http }
+            initialDelaySeconds: 10
+            periodSeconds: 15
+          resources:
+            {{- toYaml .Values.webInternal.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: { drop: [ALL] }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: web-internal
+  labels:
+    app.kubernetes.io/name: web-internal
+    {{- include "onboarding.labels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: web-internal
+  ports:
+    - { name: http, port: {{ .Values.webInternal.servicePort }}, targetPort: http }
+{{- end }}

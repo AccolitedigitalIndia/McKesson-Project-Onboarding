@@ -26,6 +26,11 @@ infra/devops/
   (`ingress.singleHost`) where `/auth/*` and `/api/*` (prefix stripped) go to the API and everything else to the
   web app, like the Vite dev proxy. The cookie sign-in (Okta) needs the single-host layout: the sign-in screens
   call `/auth/*` on the web app's own origin. Build the web image with `VITE_API_BASE_URL=/api` for it.
+- **Staff app** (off by default): `bff-internal` is an entry in `services` (Key Vault + its own workload identity, like
+  `user-service`), `webInternal` is the SPA, and `internalIngress` gives them their own hostname (`/auth` and `/api`
+  go to `bff-internal` unchanged, the rest to `web-internal`). Turn it on by layering
+  `values/values-staff-dev.yaml` after the customer values file; it still holds `REPLACE-ME` markers (hostname,
+  workload identity client ID, staff Okta client ID), so the chart refuses to render until they are filled in.
 - Registry and image tag are never in git: the pipeline passes `global.registry` and `global.imageTag`
   (the short commit SHA).
 - Secrets are never in git. Either a pre-existing Kubernetes Secret (`bffCustomer.existingSecret`, used in dev

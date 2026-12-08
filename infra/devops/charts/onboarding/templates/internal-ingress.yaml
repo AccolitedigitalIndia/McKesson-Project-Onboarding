@@ -1,0 +1,50 @@
+{{- if .Values.internalIngress.enabled }}
+{{- /*
+Staff app: one hostname for web-internal and bff-internal (same-origin, so the session cookie reaches the API).
+  /auth/*  -> bff-internal, path unchanged
+  /api/*   -> bff-internal, path unchanged (bff-internal's routes start with /api; do NOT strip it
+              the way the customer ingress does for bff-customer)
+  /*       -> web-internal
+*/}}
+{{- $host := required "internalIngress.host is required" .Values.internalIngress.host }}
+{{- $bff := index .Values.services "bff-internal" }}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ .Values.internalIngress.name }}
+  labels:
+    {{- include "onboarding.labels" . | nindent 4 }}
+  {{- with .Values.internalIngress.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  ingressClassName: {{ .Values.internalIngress.className }}
+  {{- if .Values.internalIngress.tls.enabled }}
+  tls:
+    - hosts: [{{ $host | quote }}]
+      secretName: {{ required "internalIngress.tls.secretName is required when TLS is enabled" .Values.internalIngress.tls.secretName }}
+  {{- end }}
+  rules:
+    - host: {{ $host | quote }}
+      http:
+        paths:
+          - path: /auth
+            pathType: Prefix
+            backend:
+              service:
+                name: bff-internal
+                port: { number: {{ $bff.port }} }
+          - path: /api
+            pathType: Prefix
+            backend:
+              service:
+                name: bff-internal
+                port: { number: {{ $bff.port }} }
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: web-internal
+                port: { number: {{ .Values.webInternal.servicePort }} }
+{{- end }}
