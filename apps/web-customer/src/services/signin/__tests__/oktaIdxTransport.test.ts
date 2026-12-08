@@ -218,7 +218,10 @@ describe("oktaIdxTransport", () => {
       .mockResolvedValueOnce(successTx()); // code accepted
 
     await expect(idxIdentify(EMAIL_ADDRESS)).resolves.toMatchObject({ step: "password" });
-    expect(client.idx.start).toHaveBeenCalledWith(expect.objectContaining({ state: STATE }));
+    // max_age "0": a live Okta session (left by any earlier Okta sign-in) must not skip the factors.
+    expect(client.idx.start).toHaveBeenCalledWith(
+      expect.objectContaining({ state: STATE, maxAge: "0" }),
+    );
     expect(client.idx.proceed).toHaveBeenNthCalledWith(
       1,
       expect.objectContaining({ step: IDX_REMEDIATION.IDENTIFY, username: EMAIL_ADDRESS }),
@@ -974,6 +977,7 @@ describe("oktaIdxTransport activation", () => {
   it("activation_token_starts_flow_and_selects_the_password_first", async () => {
     await expect(startToPassword()).resolves.toEqual({ step: "create_password" });
 
+    // Exactly these: no maxAge (max_age is for sign-in only, D14).
     expect(client.idx.start).toHaveBeenCalledWith({
       activationToken: ACTIVATION_TOKEN,
       state: ACTIVATION_STATE,

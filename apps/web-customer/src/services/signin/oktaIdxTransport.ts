@@ -258,7 +258,10 @@ export const idxIdentify = (email: string): Promise<SigninStepResponse> =>
     // auth-js keeps the flow of an earlier recovery for the life of the page: start in the default.
     client.idx.setFlow(DEFAULT_FLOW);
     resetActivationChoice();
-    let tx = await startIdx(client, { state: start.state });
+    // max_age "0": Okta authenticates again even when its own session (left by any earlier Okta
+    // sign-in; it cannot be closed from the browser) is still alive. Sign-in only. A string:
+    // auth-js drops a falsy maxAge.
+    let tx = await startIdx(client, { state: start.state, maxAge: "0" });
     if (currentRemediation(tx) === IDX_REMEDIATION.IDENTIFY) {
       tx = await proceed(client, { step: IDX_REMEDIATION.IDENTIFY, username: email });
     }

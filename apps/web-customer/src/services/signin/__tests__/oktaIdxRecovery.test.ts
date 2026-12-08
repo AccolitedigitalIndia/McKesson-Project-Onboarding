@@ -100,6 +100,10 @@ describe("okta_js password recovery transport", () => {
     expect(client.idx.start).toHaveBeenCalledWith(
       expect.objectContaining({ flow: "recoverPassword", state: STATE }),
     );
+    // max_age is for sign-in only (D14): a recovery starts without it.
+    expect(client.idx.start).toHaveBeenCalledWith(
+      expect.not.objectContaining({ maxAge: expect.anything() }),
+    );
     expect(result.step).toBe("reset_sent");
   });
 
