@@ -31,7 +31,10 @@ Role type: which roles are for staff and which for customer contacts, and the fi
 The downgrade drops the column and deletes the three new roles when nobody holds them (a held one
 stays). It cannot restore what the upgrade changed: the deleted permission mappings, the deleted
 roles, and the roles it deactivated stay as they are (migration 0011 holds the earlier matrix: run
-``alembic downgrade 0011`` then ``upgrade`` again only on a database you can rebuild).
+``alembic downgrade 0011`` then ``upgrade`` again only on a database you can rebuild). Known edge
+case: if an administrator had already created a role with one of the three new names, the upgrade
+adopts it (sets its type) and the downgrade cannot tell it from one this migration created, so it
+deletes it when nobody holds it.
 
 The revision id has the ROLE prefix so it never collides with a revision of another branch. If
 another branch is merged first, point ``down_revision`` at that branch's head (a one-line change).
@@ -125,6 +128,7 @@ $$
 """
     )
     op.execute(
+        # Only the target of user_group_role_fk below (a foreign key needs a unique key to point at).
         "ALTER TABLE onboard.auth_group ADD CONSTRAINT auth_group_uid_role_type_uk "
         "UNIQUE (uid, role_type)"
     )
@@ -157,5 +161,5 @@ def downgrade() -> None:
             ),
             {"n": name},
         )
-    op.execute("ALTER TABLE onboard.auth_group DROP CONSTRAINT auth_group_role_type_ck")
-    op.execute("ALTER TABLE onboard.auth_group DROP COLUMN role_type")
+    op.execute("ALTER TABLE onboard.auth_group DROP CONSTRAINT IF EXISTS auth_group_role_type_ck")
+    op.execute("ALTER TABLE onboard.auth_group DROP COLUMN IF EXISTS role_type")

@@ -8,8 +8,10 @@ no longer a role. They get the set credit.team_lead held: queue.view_own, queue.
 signoff.business_unit, task.reassign, validation.override and case.view_cross_team.
 
 Only these three roles are changed; every other role keeps what it holds (after ROLE_0001 that is
-nothing). The permissions must already exist (migration 0011 created them): a missing one stops the
-migration. The insert is guarded (``ON CONFLICT DO NOTHING``), so running it twice changes nothing.
+nothing). The permissions (created by migration 0011) and the three roles (created by ROLE_0001)
+must exist, and the roles must be active: a missing one stops the migration with a message naming
+it, so it cannot pass without doing its job. The insert is guarded (``ON CONFLICT DO NOTHING``),
+so running it twice changes nothing.
 
 The downgrade removes exactly these mappings.
 
@@ -41,12 +43,31 @@ _CODES = [
 
 def upgrade() -> None:
     bind = op.get_bind()
-    for code in _CODES:
-        found = bind.execute(
-            sa.text("SELECT 1 FROM onboard.auth_permission WHERE code = :c"), {"c": code}
-        ).first()
-        if found is None:
-            raise RuntimeError(f"Cannot apply ROLE_0002: the permission {code} does not exist.")
+    # Stop, naming what is missing, instead of mapping nothing: a permission or role that an
+    # administrator removed would otherwise make this migration pass without doing its job.
+    roles = ", ".join(f"'{r}'" for r in _ROLES)
+    codes = ", ".join(f"'{c}'" for c in _CODES)
+    op.execute(
+        f"""
+DO $$
+DECLARE missing text;
+BEGIN
+  SELECT string_agg(c, ', ') INTO missing FROM unnest(ARRAY[{codes}]) AS c
+  WHERE NOT EXISTS (SELECT 1 FROM onboard.auth_permission p WHERE p.code = c);
+  IF missing IS NOT NULL THEN
+    RAISE EXCEPTION 'Cannot apply ROLE_0002: missing permission(s): %', missing;
+  END IF;
+  SELECT string_agg(r, ', ') INTO missing FROM unnest(ARRAY[{roles}]) AS r
+  WHERE NOT EXISTS (
+    SELECT 1 FROM onboard.auth_group g WHERE g.group_name = r AND g.is_active
+  );
+  IF missing IS NOT NULL THEN
+    RAISE EXCEPTION 'Cannot apply ROLE_0002: missing or inactive role(s): %', missing;
+  END IF;
+END
+$$
+"""
+    )
     for role in _ROLES:
         for code in _CODES:
             bind.execute(

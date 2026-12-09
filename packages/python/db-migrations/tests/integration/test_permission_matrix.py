@@ -11,7 +11,11 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from tests.helpers import alembic, column, scalar
 
-_ADDED_AFTER_0011 = {"sales.account_manager", "customer_success.specialist", "technology.specialist"}
+_ADDED_AFTER_0011 = {
+    "sales.account_manager",
+    "customer_success.specialist",
+    "technology.specialist",
+}
 _CODES_OF_ROLE = (
     "SELECT p.code FROM onboard.auth_permission p "
     "JOIN onboard.auth_group_permission gp ON gp.permission_uid = p.uid "

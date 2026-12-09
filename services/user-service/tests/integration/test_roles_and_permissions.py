@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Awaitable, Callable
+from typing import Any
 
 import httpx
 from mckesson_db import PROVIDER_SOLUTIONS_TENANT_UID
@@ -329,7 +330,9 @@ async def test_a_role_needs_a_valid_type(client: httpx.AsyncClient) -> None:
     assert (await client.delete(f"/auth-groups/{created.json()['uid']}")).status_code == 204
 
 
-async def test_a_customer_contact_role_cannot_be_given_to_staff(client: httpx.AsyncClient) -> None:
+async def test_a_customer_contact_role_cannot_be_given_to_staff(
+    client: httpx.AsyncClient, logs: list[dict[str, Any]]
+) -> None:
     staff = await new_staff(client)
     created = await client.post(
         "/auth-groups", json={"group_name": unique("t.contact"), "role_type": "external"}
@@ -339,4 +342,17 @@ async def test_a_customer_contact_role_cannot_be_given_to_staff(client: httpx.As
     refused = await client.post("/user-groups", json={"user_uid": staff, "group_uid": group["uid"]})
     assert refused.status_code == 422 and refused.json()["code"] == "role_not_for_staff"
     assert (await client.get("/user-groups", params={"user_uid": staff})).json()["total"] == 0
+    # the refusal is logged by id and reason, never by name or email
+    entry = next(e for e in logs if e["event"] == "role_assignment_refused")
+    assert entry["reason"] == "role_not_for_staff"
+    assert str(entry["user_uid"]) == staff and str(entry["group_uid"]) == group["uid"]
     assert (await client.delete(f"/auth-groups/{group['uid']}")).status_code == 204
+
+
+async def test_the_type_of_a_role_cannot_be_changed_through_the_api(
+    client: httpx.AsyncClient,
+) -> None:
+    group = await new_group(client)
+    patched = await client.patch(f"/auth-groups/{group['uid']}", json={"role_type": "external"})
+    assert patched.status_code == 422
+    assert (await client.get(f"/auth-groups/{group['uid']}")).json()["role_type"] == "internal"

@@ -13,6 +13,7 @@ from typing import Annotated
 
 from authz_core import trusted_service_for
 from fastapi import APIRouter, Depends, Query, Response
+from onboard_logging import get_logger
 from sqlalchemy.exc import IntegrityError
 
 from app.access_schemas import (
@@ -37,6 +38,8 @@ from app.access_service import AccessService
 from app.callers import BFF_INTERNAL
 from app.deps import get_access_service, get_actor_uid
 from app.errors import ApiError, map_integrity_error
+
+log = get_logger(__name__)
 
 Actor = Annotated[uuid.UUID | None, Depends(get_actor_uid)]
 Service = Annotated[AccessService, Depends(get_access_service)]
@@ -253,7 +256,15 @@ async def assign_role(
     try:
         row = await service.assign(body.user_uid, body.group_uid, body.tenant_uid, actor)
     except IntegrityError as exc:
-        raise map_integrity_error(exc) from exc
+        error = map_integrity_error(exc)
+        log.warning(
+            "role_assignment_refused",
+            reason=error.code,
+            user_uid=body.user_uid,
+            group_uid=body.group_uid,
+            tenant_uid=body.tenant_uid,
+        )
+        raise error from exc
     response.headers["Location"] = f"/user-groups/{row.uid}"
     return row
 

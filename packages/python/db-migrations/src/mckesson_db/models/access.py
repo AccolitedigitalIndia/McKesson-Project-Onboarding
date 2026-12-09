@@ -107,9 +107,12 @@ class UserGroup(StandardColumns, Base):
 
     Staff only: the composite foreign key pins ``user_type`` to internal, and another pins the role
     to an internal one (``role_type``), so a customer-contact role cannot be given to staff. The
-    (user, tenant) pair
-    must be a ``user_tenant`` membership. Roles are assigned by an admin in the portal; nothing here
-    comes from the sign-in token. A group that is still assigned cannot be deleted.
+    (user, tenant) pair must be a ``user_tenant`` membership. Roles are assigned by an admin in the
+    portal; nothing here comes from the sign-in token. A group that is still assigned cannot be
+    deleted.
+
+    ``user_type`` and ``role_type`` are constants (always ``internal``) that only exist to be the
+    other half of those foreign keys: nothing should write them.
     """
 
     __tablename__ = "user_group"
@@ -149,7 +152,9 @@ class UserGroup(StandardColumns, Base):
             name="user_group_membership_fk",
             ondelete="CASCADE",
         ),
-        # No cascade: a group that is still assigned cannot be deleted, deactivate it instead.
+        # No cascade: a group that is still assigned cannot be deleted, deactivate it instead. Kept
+        # next to user_group_role_fk because it is the one that reports an unknown role (the API
+        # answers role_not_found); both fire, and this one is checked first.
         ForeignKeyConstraint(
             ["group_uid"], [f"{SCHEMA}.auth_group.uid"], name="user_group_group_fk"
         ),

@@ -1,6 +1,9 @@
 # ruff: noqa: E501
 """Migration ROLE_0001: every role has a type, the role list is final, and no role holds a permission."""
 
+# These tests downgrade and upgrade the shared test database (and restore head afterwards), so they
+# need a throwaway database and a serial run; do not run them in parallel.
+
 from __future__ import annotations
 
 import os
@@ -73,7 +76,7 @@ async def test_no_other_role_holds_a_permission_but_the_permissions_remain(
 ) -> None:
     """ROLE_0001 emptied every role; only the three roles of ROLE_0002 hold anything since."""
     assert await scalar(conn, _OTHER_MAPPINGS) == 0
-    assert await scalar(conn, "SELECT count(*) FROM onboard.auth_permission") > 0
+    assert await scalar(conn, "SELECT count(*) FROM onboard.auth_permission") != 0
 
 
 async def test_every_role_is_active(conn: AsyncConnection) -> None:
@@ -321,3 +324,44 @@ async def test_the_upgrade_stops_when_staff_hold_an_external_role(engine: AsyncE
                 text("DELETE FROM onboard.\"user\" WHERE email = 'bad-hold@example.com'")
             )
         alembic("upgrade", "head")
+
+
+async def test_downgrading_keeps_a_new_role_that_someone_holds(engine: AsyncEngine) -> None:
+    """The three new roles are deleted on a downgrade only when nobody holds them."""
+    email = "holds-new@example.com"
+    async with engine.begin() as c:
+        user = await new_user(c, "internal", INTERNAL_TENANT, email)
+        await c.execute(
+            text(
+                "INSERT INTO onboard.user_group (user_uid, group_uid, tenant_uid) "
+                "SELECT :u, uid, :t FROM onboard.auth_group WHERE group_name = 'sales.account_manager'"
+            ),
+            {"u": user, "t": INTERNAL_TENANT},
+        )
+    try:
+        alembic("downgrade", "MPL971_0001")
+        async with engine.connect() as c:
+            rows = await column(
+                c,
+                "SELECT group_name FROM onboard.auth_group WHERE group_name IN "
+                "('sales.account_manager', 'customer_success.specialist', 'technology.specialist')",
+            )
+        assert rows == ["sales.account_manager"]  # the held one stays; the unheld two are gone
+    finally:
+        alembic("upgrade", "head")
+        async with engine.begin() as c:
+            await c.execute(
+                text(
+                    "DELETE FROM onboard.user_group WHERE user_uid IN "
+                    '(SELECT uid FROM onboard."user" WHERE email = :e)'
+                ),
+                {"e": email},
+            )
+            await c.execute(
+                text(
+                    "DELETE FROM onboard.user_tenant WHERE user_uid IN "
+                    '(SELECT uid FROM onboard."user" WHERE email = :e)'
+                ),
+                {"e": email},
+            )
+            await c.execute(text('DELETE FROM onboard."user" WHERE email = :e'), {"e": email})
