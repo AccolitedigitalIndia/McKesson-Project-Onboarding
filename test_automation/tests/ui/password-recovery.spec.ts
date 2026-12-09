@@ -62,8 +62,6 @@ async function roomForRequests(count = 1): Promise<void> {
   }
 }
 const noteRequest = () => starts.push(Date.now());
-const DEFECT_EMAIL_LINK =
-  "MPL349-D2: the link in Okta's reset email opens Okta's hosted page (same cause as MPL-1013)";
 // POST /auth/recovery/okta/start answers {"step":"not_found"} and the page shows nothing.
 const DEFECT_NOT_FOUND =
   "MPL349-D1: an address with no account gets no message on the forgot-password page (the API says not_found)";
@@ -71,7 +69,9 @@ const real = () => features.customerSignin && !features.mockSignin;
 
 test.describe("password recovery: screens that need no account", () => {
   // [TC-13]
-  test("an invalid email is stopped on the page and nothing is sent", async ({ page }) => {
+  test("[MPL349-TC-13] an invalid email is stopped on the page and nothing is sent", async ({
+    page,
+  }) => {
     const sent: string[] = [];
     page.on("request", (r) => {
       if (/recovery/i.test(r.url())) sent.push(r.url());
@@ -93,7 +93,7 @@ test.describe("password recovery: screens that need no account", () => {
     ["an unknown token", "qaTamperedResetToken0000000000"],
     ["a truncated token", "q"],
   ] as const) {
-    test(`${name} shows a safe screen with no password form, and hides the token`, async ({
+    test(`[MPL349-TC-15] ${name} shows a safe screen with no password form, and hides the token`, async ({
       page,
     }) => {
       await page.goto(`/reset-password?token=${token}`);
@@ -125,14 +125,16 @@ test.describe("password recovery: screens that need no account", () => {
   }
 
   // [TC-36] MPL-347 found footer links at 4.02:1 on the Log In screen (MPL-1019); checked here too.
-  test("text has enough contrast on the forgot-password screen", async ({ page }) => {
+  test("[MPL349-TC-36] text has enough contrast on the forgot-password screen", async ({
+    page,
+  }) => {
     await page.goto("/forgot-password");
     const found = contrastOnly(await axeViolations(page));
     expect(found, JSON.stringify(found)).toEqual([]);
   });
 
   // [TC-36] Keyboard only: type the address and press Enter.
-  test("the request can be made with the keyboard alone", async ({ page }) => {
+  test("[MPL349-TC-36] the request can be made with the keyboard alone", async ({ page }) => {
     await page.goto("/forgot-password");
     await page.keyboard.press("Tab");
     await expect(page.getByLabel("Email address")).toBeFocused();
@@ -144,7 +146,7 @@ test.describe("password recovery: screens that need no account", () => {
   });
 
   // [TC-37] A phone viewport: no sideways scrolling and the form is usable.
-  test("the forgot-password screen fits a phone viewport", async ({ page }) => {
+  test("[MPL349-TC-37] the forgot-password screen fits a phone viewport", async ({ page }) => {
     await page.setViewportSize({ width: 375, height: 667 });
     await page.goto("/forgot-password");
     await expect(page.getByLabel("Email address")).toBeVisible();
@@ -173,7 +175,7 @@ test.describe("password recovery: addresses with no customer account", () => {
     return (await page.locator("main, body").first().innerText()).replace(/\s+/g, " ");
   }
 
-  test("an address Okta does not know gets the same screen as a customer and no email", async ({
+  test("[MPL349-TC-12] an address Okta does not know gets the same screen as a customer and no email", async ({
     page,
   }) => {
     test.fail(true, DEFECT_NOT_FOUND);
@@ -189,7 +191,7 @@ test.describe("password recovery: addresses with no customer account", () => {
     );
   });
 
-  test("a staff address on the customer reset gets the neutral screen and no email", async ({
+  test("[MPL349-TC-38] a staff address on the customer reset gets the neutral screen and no email", async ({
     page,
   }) => {
     test.fail(true, DEFECT_NOT_FOUND);
@@ -259,7 +261,7 @@ test.describe("password recovery: a real customer", () => {
   });
 
   // [TC-01] On the password screen: visible, reachable with Tab, opens the flow.
-  test("Forgot password is on the password screen and works from the keyboard", async ({
+  test("[MPL349-TC-01] Forgot password is on the password screen and works from the keyboard", async ({
     page,
   }) => {
     await page.goto("/login");
@@ -282,7 +284,7 @@ test.describe("password recovery: a real customer", () => {
   });
 
   // [TC-02, 03, 12] A customer: confirmation on screen, an Okta email, no secrets in it.
-  test("a customer gets the confirmation screen and an Okta reset email with no secrets", async ({
+  test("[MPL349-TC-02, 03, 12] a customer gets the confirmation screen and an Okta reset email with no secrets", async ({
     page,
   }) => {
     const at = await requestReset(page, c.email);
@@ -306,18 +308,18 @@ test.describe("password recovery: a real customer", () => {
     for (const l of links) expect(l, "every link is https").toMatch(/^https:\/\//);
   });
 
-  // [TC-02] The email's own link, as a customer would click it.
-  test("the link in the reset email opens OnBoard, not a page of Okta's", async ({ page }) => {
-    test.fail(true, DEFECT_EMAIL_LINK);
+  // [TC-02] The email's own link. MPL-1030 (the link opens Okta's hosted page) was Rejected on
+  // 9 Dec 2026: links are not configurable on the free Okta, so the emailed code is the OnBoard
+  // path. The link must still be an https link on the Okta org's own domain and carry a token.
+  test("[MPL349-TC-02] the link in the reset email is an https Okta link with a token", async () => {
     const link = (resetMail.text ?? "").match(/https:\/\/\S+\/email\/verify\/\S+/)?.[0];
     expect(link, "the reset link is in the email").toBeTruthy();
-    await page.goto(link!, { waitUntil: "domcontentloaded" });
-    await page.waitForLoadState("networkidle").catch(() => {});
-    expect(new URL(page.url()).host, `landed on ${new URL(page.url()).origin}`).toBe(web);
+    expect(new URL(link!).host).toMatch(/okta\.com$/);
+    expect(new URL(link!).pathname.split("/").pop()!.length).toBeGreaterThan(10);
   });
 
   // [TC-16, 18, 22] A reset that is requested and not completed leaves the account as it was.
-  test("an unfinished reset leaves the account ACTIVE and the old password working", async ({
+  test("[MPL349-TC-16, 18, 22] an unfinished reset leaves the account ACTIVE and the old password working", async ({
     page,
   }) => {
     test.setTimeout(180_000);
@@ -329,7 +331,7 @@ test.describe("password recovery: a real customer", () => {
 
   // [TC-17] Six requests in a row: five are answered and the account stays usable; the sixth
   // is stopped by the request limit with its own message (not a silent failure).
-  test("repeated reset requests do not freeze the account; the limit answers with a message", async ({
+  test("[MPL349-TC-17] repeated reset requests do not freeze the account; the limit answers with a message", async ({
     page,
   }) => {
     test.setTimeout(300_000);
@@ -359,7 +361,7 @@ test.describe("password recovery: a real customer", () => {
   });
 
   // [TC-14] Upper case, and spaces around the address.
-  test("the address in capitals, and with spaces around it, still finds the account", async ({
+  test("[MPL349-TC-14] the address in capitals, and with spaces around it, still finds the account", async ({
     page,
   }) => {
     test.setTimeout(180_000);
@@ -371,7 +373,7 @@ test.describe("password recovery: a real customer", () => {
   });
 
   // [TC-20] Four failed sign-ins, then a reset request, then a good sign-in.
-  test("a reset request after four failed sign-ins does not lock the account", async ({
+  test("[MPL349-TC-20] a reset request after four failed sign-ins does not lock the account", async ({
     page,
   }) => {
     test.setTimeout(240_000);
@@ -392,7 +394,7 @@ test.describe("password recovery: a real customer", () => {
   });
 
   // [TC-24, 29] Wrong email code at sign-in, and where the code goes.
-  test("a wrong sign-in code is refused, the screen shows only a masked address, a right one works", async ({
+  test("[MPL349-TC-24, 29] a wrong sign-in code is refused, the screen shows only a masked address, a right one works", async ({
     page,
   }) => {
     test.setTimeout(180_000);
@@ -409,7 +411,7 @@ test.describe("password recovery: a real customer", () => {
   });
 
   // [TC-11, 08, 04, 36] Two requests: only the newest code works. Then the policy, then the reset.
-  test("only the newest reset code works; the new password must meet the policy", async ({
+  test("[MPL349-TC-04, 08, 11, 36] only the newest reset code works; the new password must meet the policy", async ({
     page,
   }) => {
     test.setTimeout(300_000);
@@ -447,20 +449,22 @@ test.describe("password recovery: a real customer", () => {
     const fresh = newPassword();
     await setNewPassword(page, fresh);
     await expect(page).toHaveURL(/\/reset-password\/done$/, { timeout: 60_000 });
-    await expect(page.getByRole("heading", { name: "Your password has been updated" })).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Your password has been updated" }),
+    ).toBeVisible();
     current = fresh;
     usedCode = codeB;
   });
 
   // [TC-19] An account in a normal state after a completed reset.
-  test("after a completed reset the account is ACTIVE with a new password date", async () => {
+  test("[MPL349-TC-19] after a completed reset the account is ACTIVE with a new password date", async () => {
     const state = await oktaAccountState(c.email);
     expect(state.status).toBe("ACTIVE");
     expect(state.passwordChanged).toBeTruthy();
   });
 
   // [TC-05, 06, 23] MFA after the reset: the new password alone does not sign in.
-  test("signing in with the new password asks for the second factor, then signs in", async ({
+  test("[MPL349-TC-05, 06, 23] signing in with the new password asks for the second factor, then signs in", async ({
     page,
   }) => {
     test.setTimeout(180_000);
@@ -477,7 +481,7 @@ test.describe("password recovery: a real customer", () => {
   });
 
   // [TC-07] The old password.
-  test("the old password no longer signs in", async ({ page }) => {
+  test("[MPL349-TC-07] the old password no longer signs in", async ({ page }) => {
     await page.goto("/login");
     await enterEmail(page, c.email);
     await expect(page).toHaveURL(/\/login\/password$/, { timeout: 60_000 });
@@ -490,7 +494,7 @@ test.describe("password recovery: a real customer", () => {
   });
 
   // [TC-09, 08] A code that was used cannot start another reset; the old password is refused.
-  test("a reset code that was used is refused, and the current password cannot be set again", async ({
+  test("[MPL349-TC-08, 09] a reset code that was used is refused, and the current password cannot be set again", async ({
     page,
   }) => {
     test.setTimeout(240_000);
@@ -508,7 +512,9 @@ test.describe("password recovery: a real customer", () => {
   });
 
   // [TC-10, 18] Slow: the reset email says its link and code last 5 minutes.
-  test("an expired reset code is refused with a way to ask for a new one", async ({ page }) => {
+  test("[MPL349-TC-10, 18] an expired reset code is refused with a way to ask for a new one", async ({
+    page,
+  }) => {
     test.skip(!slowEnabled, SKIP_NO_SLOW);
     test.setTimeout(600_000);
     const at = await requestReset(page, c.email);
@@ -524,6 +530,86 @@ test.describe("password recovery: a real customer", () => {
     await page.context().clearCookies();
     await signInReal(page, c, current);
   });
+
+  // [TC-21] A locked account: the reset must not leave a dead end. Okta locks the account after
+  // six wrong passwords (MPL-1016: OnBoard still says "That password isn't right" and then ends on
+  // the error page). The reset by emailed code is the way out: after it the new password signs in.
+  test("[MPL349-TC-21] a reset for a locked account unlocks it, or shows the unlock path", async ({
+    page,
+  }) => {
+    test.fail(
+      true,
+      "MPL349-D3 (related to MPL-1016): for a locked account the reset request ends on /login/error 'We couldn't sign you in', Contact support is disabled: a dead end",
+    );
+    test.setTimeout(420_000);
+    for (let i = 0; i < 6; i++) {
+      await page.context().clearCookies();
+      await page.goto("/login");
+      await enterEmail(page, c.email);
+      await page.waitForURL(/\/login\/(password|error)/, { timeout: 60_000 }).catch(() => {});
+      if (!/\/login\/password$/.test(page.url())) break; // already locked at the email step
+      await enterPassword(page, `Wrong-${i}-Pass!9x`);
+      await page.waitForTimeout(1_500);
+    }
+    await expect
+      .poll(async () => (await oktaAccountState(c.email)).status, { timeout: 30_000 })
+      .toMatch(/LOCKED_OUT|ACTIVE/);
+    test.info().annotations.push({
+      type: "Okta status before the reset",
+      description: String((await oktaAccountState(c.email)).status),
+    });
+    await page.context().clearCookies();
+    await toNewPasswordScreen(page);
+    const fresh = newPassword();
+    await setNewPassword(page, fresh);
+    await expect(page).toHaveURL(/\/reset-password\/done$/, { timeout: 60_000 });
+    current = fresh;
+    expect((await oktaAccountState(c.email)).status).toBe("ACTIVE");
+    await page.context().clearCookies();
+    await signInReal(page, c, current);
+  });
+});
+
+// Cases that cannot be automated yet: each waits on a decision or a build that is not there.
+// They show as skipped with the reason, so every workbook case is in the suite.
+test.describe("password recovery: waiting on decisions", () => {
+  const waiting: [string, string, string][] = [
+    [
+      "TC-30",
+      "a lost passkey: sign in with the password and the emailed code, then add a passkey",
+      "passkeys are out of scope for the Phase 1 release",
+    ],
+    [
+      "TC-31",
+      "a help option is offered when recovery cannot be completed",
+      "the help contact path and the screen are not confirmed (MPL-349 open question 1)",
+    ],
+    [
+      "TC-32",
+      "choosing help routes the case to the McKesson support group through the ServiceNow category",
+      "support group, ServiceNow category and link are unconfirmed (open question 1)",
+    ],
+    [
+      "TC-33",
+      "the help hand-off does not expose a password, token or code",
+      "blocked with the help hand-off design",
+    ],
+    [
+      "TC-34",
+      "a help link failure shows a friendly error with another way to get in touch",
+      "blocked with the help hand-off design",
+    ],
+    [
+      "TC-35",
+      "each row of the account recovery table matches the screen text and the outcome",
+      "the account recovery table is not in the ticket (open question 2)",
+    ],
+  ];
+  for (const [id, title, why] of waiting) {
+    test(`[MPL349-${id}] ${title}`, async () => {
+      test.fixme(true, why);
+    });
+  }
 });
 
 // Local mock sign-in: the reset is a link, and the screens the mock shows.
@@ -531,7 +617,9 @@ test.describe("password recovery: mock sign-in", () => {
   test.skip(!features.mockSignin, SKIP_NO_MOCK_SIGNIN);
 
   // [TC-12] The same screen for a known and an unknown address.
-  test("a known and an unknown address get the same confirmation text", async ({ page }) => {
+  test("[MPL349-TC-12] a known and an unknown address get the same confirmation text", async ({
+    page,
+  }) => {
     const texts: string[] = [];
     for (const email of [authData.customer.linked.email, authData.customer.unknown.email]) {
       await page.goto("/forgot-password");

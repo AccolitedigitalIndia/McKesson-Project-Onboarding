@@ -514,7 +514,7 @@ test.describe("activation: a real invitation", () => {
 
   // MPL-347 TC-E502-031, 030: after a re-send only the newest code works, and
   // a code already used is refused at the next sign-in. Sends 3 code emails.
-  test("after a re-send only the newest code works, and a used code is refused next time", async ({
+  test("[MPL349-TC-26, 27] after a re-send only the newest code works, and a used code is refused next time", async ({
     page,
   }) => {
     test.setTimeout(300_000);
@@ -540,7 +540,7 @@ test.describe("activation: a real invitation", () => {
   });
 
   // MPL-347 TC-E502-033: fails today on the okta_js sign-in (MPL-1015).
-  test("three wrong codes end the sign-in attempt", async ({ page }) => {
+  test("[MPL349-TC-28] three wrong codes end the sign-in attempt", async ({ page }) => {
     test.fail(
       true,
       "MPL-1015 (MPL347-D1): the count stays at 'Attempt 1 of 3' and the code still works",
@@ -567,7 +567,9 @@ test.describe("activation: a real invitation", () => {
   });
 
   // MPL-347 TC-E502-029: slow (5.5 minutes). MPL-1018 (error page) no longer reproduces on QA (8 Dec 2026).
-  test("an expired code is refused with a way to get a new one", async ({ page }) => {
+  test("[MPL349-TC-25] an expired code is refused with a way to get a new one", async ({
+    page,
+  }) => {
     test.skip(!slowEnabled, SKIP_NO_SLOW);
     test.setTimeout(600_000);
     const at = await toCodeScreen(page);

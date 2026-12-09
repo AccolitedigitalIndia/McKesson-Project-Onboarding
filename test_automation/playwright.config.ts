@@ -40,6 +40,7 @@ export default defineConfig({
   expect: { timeout: 10_000 },
   reporter: [
     ["list"],
+    ["json", { outputFile: "test-output/results.json" }],
     ["html", { open: "never" }],
     ["allure-playwright", { resultsDir: "allure-results", detail: true, suiteTitle: true }],
   ],
