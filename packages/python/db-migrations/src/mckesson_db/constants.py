@@ -70,7 +70,7 @@ class UserType(StrEnum):
 
 
 class RoleType(StrEnum):
-    """Who may hold a role (``auth_group.role_type``). A role with no type (NULL) is for neither."""
+    """Who may hold a role (``auth_group.role_type``, required)."""
 
     INTERNAL = "internal"
     EXTERNAL = "external"

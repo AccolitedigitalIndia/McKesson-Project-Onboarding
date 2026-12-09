@@ -114,10 +114,16 @@ class AccessRepository:
     # --- groups (roles) ----------------------------------------------------------------------
 
     async def create_group(
-        self, group_name: str, description: str | None, is_active: bool, actor: uuid.UUID | None
+        self,
+        group_name: str,
+        role_type: str,
+        description: str | None,
+        is_active: bool,
+        actor: uuid.UUID | None,
     ) -> AuthGroup:
         row = AuthGroup(
             group_name=group_name,
+            role_type=role_type,
             description=description,
             is_active=is_active,
             created_by=actor,

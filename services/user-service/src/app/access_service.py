@@ -68,10 +68,15 @@ class AccessService:
     # --- groups (roles) ----------------------------------------------------------------------
 
     async def create_group(
-        self, group_name: str, description: str | None, is_active: bool, actor: uuid.UUID | None
+        self,
+        group_name: str,
+        role_type: str,
+        description: str | None,
+        is_active: bool,
+        actor: uuid.UUID | None,
     ) -> AuthGroup:
         watch = Stopwatch()
-        row = await self._repo.create_group(group_name, description, is_active, actor)
+        row = await self._repo.create_group(group_name, role_type, description, is_active, actor)
         log.info("group_created", group_uid=row.uid, duration_ms=watch.ms)
         return row
 

@@ -139,7 +139,8 @@ async def make_matrix(db: AsyncSession) -> None:
     ):
         await sql(
             db,
-            "INSERT INTO onboard.auth_group (group_name, is_active) VALUES (:n, :a) RETURNING uid",
+            "INSERT INTO onboard.auth_group (group_name, role_type, is_active) "
+            "VALUES (:n, 'internal', :a) RETURNING uid",
             n=name,
             a=active,
         )
@@ -493,7 +494,12 @@ async def test_overlapping_sign_ins_of_one_user_take_turns_and_leave_one_session
     import asyncio
 
     async with engine.begin() as c:
-        await c.execute(text("INSERT INTO onboard.auth_group (group_name) VALUES ('Racers')"))
+        await c.execute(
+            text(
+                "INSERT INTO onboard.auth_group (group_name, role_type) "
+                "VALUES ('Racers', 'internal')"
+            )
+        )
         await c.execute(text("INSERT INTO onboard.auth_permission (code) VALUES ('race.view')"))
         await c.execute(
             text(

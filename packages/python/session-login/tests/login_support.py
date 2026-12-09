@@ -146,7 +146,12 @@ async def db(migrated: str, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[No
 async def _seed_matrix(conn: Any) -> None:
     for group in ("onboarding:admin", "ReadOnly", "primary", "secondary"):
         await conn.execute(
-            text("INSERT INTO onboard.auth_group (group_name) VALUES (:g)"), {"g": group}
+            text(
+                "INSERT INTO onboard.auth_group (group_name, role_type) VALUES "
+                "(:g, CASE WHEN :g IN ('primary', 'secondary') "
+                "THEN 'external' ELSE 'internal' END)"
+            ),
+            {"g": group},
         )
     for code in ("case.view", "user.manage"):
         await conn.execute(

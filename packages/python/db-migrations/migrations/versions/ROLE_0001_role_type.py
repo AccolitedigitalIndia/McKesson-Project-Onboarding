@@ -1,9 +1,10 @@
+# ruff: noqa: E501
 """Database migration (Alembic), not a test: applies this schema and data change to the real database.
 
 Role type: which roles are for staff and which for customer contacts, and the final role list
 
-* New column ``onboard.auth_group.role_type`` (``internal`` or ``external``; NULL means neither),
-  with ``auth_group_role_type_ck``.
+* New column ``onboard.auth_group.role_type`` (``internal`` or ``external``, NOT NULL, no default:
+  a role must say who may hold it), with ``auth_group_role_type_ck``.
 * The final role list is set: the nine internal roles (onboarding.specialist, onboarding.team_lead,
   credit.specialist, mdm.specialist, gpo.specialist, sales.account_manager,
   customer_success.specialist, technology.specialist, portal.admin) and the two external ones
@@ -16,7 +17,8 @@ Role type: which roles are for staff and which for customer contacts, and the fi
   that is mapped again.
 * Roles that are not in the list (credit.team_lead, onboarding.reviewer, onboarding.viewer) are
   deleted when nobody holds them. One that somebody still holds is kept but deactivated
-  (``is_active`` false), because deleting it would fail and would take the holder's role away.
+  (``is_active`` false), because deleting it would fail and would take the holder's role away. It
+  is typed ``internal``, because only staff hold roles through ``user_group``.
 
 The downgrade drops the column and deletes the three new roles when nobody holds them. It cannot
 restore the permission mappings or the roles that were deleted (migration 0011 holds the earlier
@@ -85,6 +87,10 @@ def upgrade() -> None:
         sa.text("UPDATE onboard.auth_group SET is_active = false WHERE group_name <> ALL(:keep)"),
         {"keep": keep},
     )
+    # What is left without a type (a held role that is not in the list, or one an administrator
+    # created) is a staff role: customer contacts hold only primary and secondary.
+    op.execute("UPDATE onboard.auth_group SET role_type = 'internal' WHERE role_type IS NULL")
+    op.execute("ALTER TABLE onboard.auth_group ALTER COLUMN role_type SET NOT NULL")
 
 
 def downgrade() -> None:

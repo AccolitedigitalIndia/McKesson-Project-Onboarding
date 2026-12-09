@@ -281,7 +281,7 @@
         },
         "body": {
           "mode": "raw",
-          "raw": "{\n  \"group_name\": \"{{group_name}}\"\n}"
+          "raw": "{\n  \"group_name\": \"{{group_name}}\",\n  \"role_type\": \"internal\"\n}"
         }
       },
       "event": [
@@ -319,7 +319,7 @@
         },
         "body": {
           "mode": "raw",
-          "raw": "{\n  \"group_name\": \"{{group_name}}\"\n}"
+          "raw": "{\n  \"group_name\": \"{{group_name}}\",\n  \"role_type\": \"internal\"\n}"
         }
       },
       "event": [

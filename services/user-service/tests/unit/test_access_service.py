@@ -43,7 +43,7 @@ async def test_creating_a_permission_and_a_group_is_logged_by_id(
     repo.create_group.return_value = SimpleNamespace(uid=OTHER)
 
     await service.create_permission("t.read", "secret words", True, None)
-    await service.create_group("t.role", "secret words", True, None)
+    await service.create_group("t.role", "internal", "secret words", True, None)
 
     assert events(logs) == [
         {"event": "permission_created", "permission_uid": UID},

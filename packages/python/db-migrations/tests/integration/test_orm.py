@@ -132,7 +132,7 @@ async def test_relationships_load_when_asked_and_refuse_to_load_silently(
 
 
 async def test_groups_reach_their_permissions(session: AsyncSession) -> None:
-    group = AuthGroup(group_name="onboarding:admin")
+    group = AuthGroup(group_name="onboarding:admin", role_type="internal")
     permission = AuthPermission(code="case.view_all")
     group.group_permissions.append(AuthGroupPermission(permission=permission))
     session.add(group)
@@ -157,7 +157,7 @@ async def test_groups_reach_their_permissions(session: AsyncSession) -> None:
 async def test_deleting_a_group_removes_its_mappings(session: AsyncSession) -> None:
     mappings_before = await count(session, AuthGroupPermission)  # seeded roles carry some
     permissions_before = await count(session, AuthPermission)
-    group = AuthGroup(group_name="g")
+    group = AuthGroup(group_name="g", role_type="internal")
     group.group_permissions.append(AuthGroupPermission(permission=AuthPermission(code="a.b")))
     session.add(group)
     await session.flush()
@@ -193,7 +193,7 @@ async def test_deleting_a_user_removes_okta_details_and_direct_grants(
         UserGroup(
             user_uid=internal.uid,
             tenant_uid=INTERNAL_TENANT_UID,
-            group=AuthGroup(group_name="t.role"),
+            group=AuthGroup(group_name="t.role", role_type="internal"),
         )
     )
     await session.flush()
@@ -325,7 +325,9 @@ async def test_okta_details_and_direct_grants_go_through_the_same_rule(
         display_name="E",
     )
     external.group_grants.append(
-        UserGroup(tenant_uid=customer.uid, group=AuthGroup(group_name="t.role"))
+        UserGroup(
+            tenant_uid=customer.uid, group=AuthGroup(group_name="t.role", role_type="internal")
+        )
     )
 
     for user, constraint in (

@@ -24,7 +24,10 @@ INACTIVE_PERMISSIONS = {"case.legacy"}
 async def seed_permission_matrix(conn: AsyncConnection) -> None:
     for group in MATRIX:
         await conn.execute(
-            text("INSERT INTO onboard.auth_group (group_name, is_active) VALUES (:n, :a)"),
+            text(
+                "INSERT INTO onboard.auth_group (group_name, role_type, is_active) "
+                "VALUES (:n, 'internal', :a)"
+            ),
             {"n": group, "a": group not in INACTIVE_GROUPS},
         )
     for code in sorted({c for codes in MATRIX.values() for c in codes}):

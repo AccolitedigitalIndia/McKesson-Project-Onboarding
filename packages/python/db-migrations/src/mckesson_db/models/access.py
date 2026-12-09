@@ -28,13 +28,13 @@ if TYPE_CHECKING:
 class AuthGroup(StandardColumns, Base):
     """A role the portal knows about, created and changed by an admin in the portal (the sign-in
     token carries no groups). ``group_name`` is unique. ``role_type`` says whether the role is for
-    staff (``internal``) or customer contacts (``external``); NULL means neither."""
+    staff (``internal``) or customer contacts (``external``); it is required."""
 
     __tablename__ = "auth_group"
 
     group_name: Mapped[str] = mapped_column(Text)
     description: Mapped[str | None] = mapped_column(Text)
-    role_type: Mapped[str | None] = mapped_column(Text)
+    role_type: Mapped[str] = mapped_column(Text)
     is_active: Mapped[bool] = mapped_column(Boolean, server_default=text("true"))
 
     group_permissions: Mapped[list[AuthGroupPermission]] = relationship(

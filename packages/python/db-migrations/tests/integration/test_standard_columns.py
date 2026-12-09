@@ -162,7 +162,7 @@ async def test_updated_at_moves_on_update(engine: AsyncEngine) -> None:
 async def test_a_user_who_created_rows_cannot_be_deleted(conn: AsyncConnection) -> None:
     author = await new_user(conn, "internal", INTERNAL_TENANT, "author@example.com")
     await conn.execute(
-        text("INSERT INTO onboard.auth_group (group_name, created_by) VALUES ('g', :a)"),
+        text("INSERT INTO onboard.auth_group (group_name, role_type, created_by) VALUES ('g', 'internal', :a)"),
         {"a": author},
     )
     await must_fail(

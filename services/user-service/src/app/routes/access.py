@@ -127,7 +127,9 @@ async def create_group(
     body: GroupCreate, service: Service, actor: Actor, response: Response
 ) -> object:
     try:
-        row = await service.create_group(body.group_name, body.description, body.is_active, actor)
+        row = await service.create_group(
+            body.group_name, body.role_type, body.description, body.is_active, actor
+        )
     except IntegrityError as exc:
         raise map_integrity_error(exc) from exc
     response.headers["Location"] = f"/auth-groups/{row.uid}"
