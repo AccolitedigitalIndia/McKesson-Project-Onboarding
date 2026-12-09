@@ -72,7 +72,13 @@ OKTA_STATUS_TO_USER_STATUS: dict[str, UserStatus] = {
 }
 
 
-# MPL344-D1. An Okta delete puts the user back to `invited`, so the person can be invited again
+# MPL344-D1. DECISION (PR 46): for an external user's status, Okta is the source of truth. An Okta
+# event is applied whatever the user's status was and whoever caused it, so an unsuspend, an
+# activate or a password change can bring back a user an OnBoard administrator disabled, and a
+# password set during an invitation can make the invitee `active` before sign-up completes (Okta's
+# real status says ACTIVE then). Recording who disabled a user, so that Okta cannot undo a staff
+# decision, is a separate follow-up (it needs a new field and a rule); nothing here guards against it.
+# An Okta delete puts the user back to `invited`, so the person can be invited again
 # (the invitation-service only re-invites an `invited` user).
 #
 # `user.lifecycle.activate` ends in PROVISIONED (a new invitation, or a reactivation: Okta's
