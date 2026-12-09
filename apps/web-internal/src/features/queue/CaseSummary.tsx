@@ -9,7 +9,9 @@ import {
   SummaryColumn,
   SummaryColumns,
   SummaryField,
+  SummaryPair,
   SummaryPanel,
+  SummaryStack,
   SummaryText,
   type DataTableColumn,
   type SummaryTone,
@@ -88,9 +90,9 @@ export function CaseSummary({
         </SummaryColumns>
       </SummaryCard>
 
-      <div className="flex flex-col gap-4">
+      <SummaryStack>
         {c.status === "declined" && <Alert type="error">{EXPANDED.declineTitle}</Alert>}
-        <div className="grid grid-cols-2 gap-4">
+        <SummaryPair>
           <SummaryCard size="sm">
             <SummaryField label={EXPANDED.queueTime}>
               {c.daysInQueue <= 0 ? EXPANDED.underADay : plural(c.daysInQueue, "day", "days")}
@@ -101,8 +103,8 @@ export function CaseSummary({
               {c.nextActionDate ? isoDate(c.nextActionDate) : NONE}
             </SummaryField>
           </SummaryCard>
-        </div>
-        <SummaryCard size="sm">
+        </SummaryPair>
+        <SummaryCard size="sm" fill>
           <SummaryColumns>
             <SummaryColumn>
               <SummaryField label={EXPANDED.blocker}>
@@ -132,7 +134,7 @@ export function CaseSummary({
           </SummaryColumns>
         </SummaryCard>
         {extra.length > 0 && (
-          <div className="grid grid-cols-2 gap-4">
+          <SummaryPair>
             {extra.map((col) => (
               <SummaryCard key={col.key} size="sm">
                 <SummaryField label={col.header}>
@@ -140,9 +142,9 @@ export function CaseSummary({
                 </SummaryField>
               </SummaryCard>
             ))}
-          </div>
+          </SummaryPair>
         )}
-      </div>
+      </SummaryStack>
     </SummaryPanel>
   );
 }

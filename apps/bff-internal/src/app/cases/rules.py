@@ -147,6 +147,14 @@ ACTION_ROLE: dict[CaseAction, StaffRole] = {
     CaseAction.pick_up_handoff: StaffRole.mdm_specialist,
 }
 
+# The permission code each dashboard action needs (the matrix; the action routes declare the same
+# codes). An action whose code the caller does not hold is not offered.
+ACTION_PERMISSION: dict[CaseAction, str] = {
+    CaseAction.assign_owner: "task.reassign",
+    CaseAction.release: "case.release",
+    CaseAction.pick_up_handoff: "case.pickup_handoff",
+}
+
 STALLED_AFTER_HOURS = 24
 DECLINES_WINDOW_DAYS = 30  # Credit's "Declines This Month"
 
@@ -243,6 +251,7 @@ class _Ctx:
     role: StaffRole
     me: StaffRecord
     names: dict[str, str]
+    permissions: frozenset[str]
 
     def owner_name(self, c: CaseRecord) -> str:
         return self.names.get(c.owner_id or "", "Unassigned")
@@ -498,7 +507,11 @@ def to_queue_case(c: CaseRecord, ctx: _Ctx) -> QueueCase:
         ),
         outcome=archived,
         closed_on=c.closed_on,
-        actions=allowed_actions(c, ctx.role, ctx.me),
+        actions=[
+            a
+            for a in allowed_actions(c, ctx.role, ctx.me)
+            if ACTION_PERMISSION[a] in ctx.permissions
+        ],
     )
 
 
@@ -515,7 +528,7 @@ def build_queue(
     stale_after_minutes: int = 60,
 ) -> RoleQueueResponse:
     now = now or datetime.now(UTC)
-    ctx = _Ctx(role=role, me=me, names={s.id: s.name for s in staff})
+    ctx = queue_context(role, me, staff, permissions)
     tabs: list[QueueTabView] = []
     shown: dict[str, CaseRecord] = {}
     allowed = role_tabs(role, permissions)
@@ -585,5 +598,15 @@ def build_queue(
     )
 
 
-def queue_context(role: StaffRole, me: StaffRecord, staff: Sequence[StaffRecord]) -> _Ctx:
-    return _Ctx(role=role, me=me, names={s.id: s.name for s in staff})
+def queue_context(
+    role: StaffRole,
+    me: StaffRecord,
+    staff: Sequence[StaffRecord],
+    permissions: Collection[str],
+) -> _Ctx:
+    return _Ctx(
+        role=role,
+        me=me,
+        names={s.id: s.name for s in staff},
+        permissions=frozenset(permissions),
+    )

@@ -62,10 +62,12 @@ def _ms(started: float) -> int:
 # Permission codes of the matrix (mckesson_db.permission_matrix). Viewing a queue and its
 # notifications needs VIEW_QUEUE; the tabs that reach beyond the caller's own cases also need a
 # team or cross-team code (rules.BROAD_VIEW_PERMISSIONS); assigning an owner is a reassignment.
-# "Start onboarding" (Sales) and picking up a handoff (MDM) have no code of their own yet: they
-# need VIEW_QUEUE and the role.
+# "Start onboarding" and picking up a handoff each have their own code (migration CCD_0002), on
+# top of VIEW_QUEUE. The role rules then decide which role may act, and on which case.
 VIEW_QUEUE = "queue.view_own"
 REASSIGN = "task.reassign"
+RELEASE = "case.release"
+PICK_UP = "case.pickup_handoff"
 
 
 def queue_roles(staff: StaffContext) -> list[StaffRole]:
@@ -106,6 +108,16 @@ async def _me(source: CaseSource, role: StaffRole, staff: StaffContext) -> Staff
         )
         raise HTTPException(status_code=403, detail="no_staff_record") from None
     log.debug("case_source_called", op="identify", source=source.name, duration_ms=_ms(started))
+    if me.email.strip().lower() != staff.email.strip().lower():
+        # The source answered with a stand-in (the mock's persona for the role), not the caller's
+        # own record: say who is acting as whom. Ids only, never the email.
+        log.info(
+            "staff_persona_used",
+            user_id=str(staff.user_uid),
+            role=role.value,
+            staff_id=me.id,
+            source=source.name,
+        )
     return me
 
 
@@ -223,7 +235,7 @@ async def assign_owner(
 
 
 @router.post("/cases/{case_id}/release", response_model=CaseActionResult)
-@requires(VIEW_QUEUE)
+@requires(VIEW_QUEUE, RELEASE)
 async def release_case(case_id: str, staff: Staff, source: Source) -> CaseActionResult:
     action = CaseAction.release
     case, me = await _checked_case(action, case_id, staff, source)
@@ -244,7 +256,7 @@ async def release_case(case_id: str, staff: Staff, source: Source) -> CaseAction
 
 
 @router.post("/cases/{case_id}/pickup", response_model=CaseActionResult)
-@requires(VIEW_QUEUE)
+@requires(VIEW_QUEUE, PICK_UP)
 async def pick_up_handoff(case_id: str, staff: Staff, source: Source) -> CaseActionResult:
     action = CaseAction.pick_up_handoff
     case, me = await _checked_case(action, case_id, staff, source)

@@ -4,7 +4,9 @@
 // an H4 title with a round 32px close button, 24px padding, buttons pinned to the bottom). Built like Modal on the native
 // <dialog> with showModal(): the page behind is inert, focus stays inside and returns to where it
 // was. Escape, the close button or a click on the scrim ask the parent to close it (onClose);
-// the parent owns `open`. Values from the --drawer-* tokens.
+// the parent owns `open`. While it is open the page behind does not scroll, and a drawer removed
+// while open closes its dialog first, so the page is never left inert. Values from the
+// --drawer-* tokens.
 
 import { useEffect, useId, useRef, type MouseEvent, type ReactNode } from "react";
 import { cx } from "./cx";
@@ -45,6 +47,26 @@ export function Drawer({
       if (typeof dialog.close === "function") dialog.close();
       else dialog.removeAttribute("open");
     }
+  }, [open]);
+
+  // Removed while open (the parent unmounts it): close the dialog, so focus goes back and the
+  // page is usable again.
+  useEffect(() => {
+    const dialog = ref.current;
+    return () => {
+      if (dialog?.open && typeof dialog.close === "function") dialog.close();
+    };
+  }, []);
+
+  // The page behind stays where it is while the drawer is open.
+  useEffect(() => {
+    if (!open) return;
+    const root = document.documentElement;
+    const before = root.style.overflow;
+    root.style.overflow = "hidden";
+    return () => {
+      root.style.overflow = before;
+    };
   }, [open]);
 
   function onClick(event: MouseEvent<HTMLDialogElement>) {

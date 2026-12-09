@@ -22,6 +22,7 @@ from fastapi.testclient import TestClient
 from mckesson_db.constants import UserType
 from mckesson_db.permission_matrix import ROLES
 from shared_api import QUEUE_STAFF_ROLES, QueueTab, StaffRole
+from structlog.testing import capture_logs
 
 TODAY = date(2026, 12, 4)
 
@@ -340,6 +341,13 @@ def test_sales_releases_a_reviewed_case() -> None:
     assert case(queue, "c14")["status"] == "not_started"
 
 
+async def test_releasing_a_case_does_not_invite_the_customer(source: MockCaseSource) -> None:
+    """The invitation belongs to a later step of the workflow (S05), not to the release."""
+    before = next(c for c in await source.cases() if c.id == "c14").access
+    released = await source.release("c14", actor_id="stf-max")
+    assert released.access == before
+
+
 def test_mdm_picks_up_a_handoff_once() -> None:
     client = client_for(MDM, StaffRole.mdm_specialist)
     assert client.post("/api/cases/c06/pickup").status_code == 200
@@ -358,12 +366,21 @@ def test_sales_cannot_act_on_another_reps_case() -> None:
 
 def test_every_queue_route_declares_a_permission_the_matrix_knows() -> None:
     """Deny by default: each route names a code, and every role with a queue holds the code that
-    opens it (Sales included, since migration 0012)."""
+    opens it (Sales included, since migration CCD_0001). Releasing and picking up need their own
+    code, held by the role that takes the action (migration CCD_0002)."""
     codes = {
-        declaration_of(route.endpoint).codes[0]  # type: ignore[union-attr]
+        code
         for route in queue_routes.router.routes
+        for code in declaration_of(route.endpoint).codes  # type: ignore[union-attr]
     }
-    assert codes == {queue_routes.VIEW_QUEUE, queue_routes.REASSIGN}
+    assert codes == {
+        queue_routes.VIEW_QUEUE,
+        queue_routes.REASSIGN,
+        queue_routes.RELEASE,
+        queue_routes.PICK_UP,
+    }
+    assert queue_routes.RELEASE in ROLES[StaffRole.sales_account_manager.value]
+    assert queue_routes.PICK_UP in ROLES[StaffRole.mdm_specialist.value]
     for role in QUEUE_STAFF_ROLES:
         assert queue_routes.VIEW_QUEUE in ROLES[role.value], role
     assert queue_routes.REASSIGN in ROLES[StaffRole.onboarding_team_lead.value]
@@ -509,3 +526,43 @@ def test_no_case_source_outside_dev_is_503(monkeypatch: pytest.MonkeyPatch) -> N
     monkeypatch.setenv("ENVIRONMENT", "production")
     res = client_for(SPECIALIST, StaffRole.onboarding_specialist).get("/api/queue")
     assert res.status_code == 503
+
+
+async def test_an_action_is_not_offered_without_its_permission_code(
+    source: MockCaseSource,
+) -> None:
+    """Sales with the queue but not `case.release`: the case is listed, "Start onboarding" is not
+    offered, and the route refuses."""
+    only_queue = frozenset({"queue.view_own"})
+    queue = await _queue(source, StaffRole.sales_account_manager, SALES, only_queue)
+    assert queue.cases and all(c.actions == [] for c in queue.cases)
+    res = client_for(SALES, StaffRole.sales_account_manager, permissions=only_queue).post(
+        "/api/cases/c14/release"
+    )
+    assert res.status_code == 403
+
+
+def test_picking_up_a_handoff_needs_its_permission_code() -> None:
+    held = frozenset({"queue.view_own", "signoff.business_unit"})
+    res = client_for(MDM, StaffRole.mdm_specialist, permissions=held).post("/api/cases/c06/pickup")
+    assert res.status_code == 403
+
+
+def test_acting_as_a_persona_is_logged_with_the_real_user_id(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Ids only: who is acting, and as which fixture person. Never the email."""
+    monkeypatch.setenv("ENVIRONMENT", "local")
+    monkeypatch.delenv("CASE_MOCK_PERSONAS", raising=False)
+    email = "not.in.fixture@mckesson.example"
+    with capture_logs() as logs:
+        res = client_for(email, StaffRole.gpo_specialist).get("/api/queue")
+    assert res.status_code == 200
+    used = [entry for entry in logs if entry["event"] == "staff_persona_used"]
+    assert len(used) == 1
+    assert used[0]["user_id"] and used[0]["staff_id"] and used[0]["role"] == "gpo.specialist"
+    assert email not in str(used[0])
+
+    with capture_logs() as logs:
+        client_for(SALES, StaffRole.sales_account_manager).get("/api/queue")
+    assert not [entry for entry in logs if entry["event"] == "staff_persona_used"]

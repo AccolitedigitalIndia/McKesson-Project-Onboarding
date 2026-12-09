@@ -602,7 +602,7 @@
   --table-expanded-border: var(--color-mck-blue-40);
   --table-expanded-toggle-bg: var(--color-mck-white);
   --table-toggle-bg: var(--color-mck-blue-10); /* the row's expand button: 8px corners, 8 padding */
-  --table-cta-fade: linear-gradient(270deg, var(--color-mck-white) 0%, rgb(255 255 255 / 0.6) 67%);
+  --table-cta-fade: linear-gradient(90deg, rgb(255 255 255 / 0) 0, var(--color-mck-white) 24px);
 
   /* Summary panel: what opens under a table row (2340:19822). White cards on the open row's
      Blue · 10: a 16px-corner card of fields in columns, 12px-corner cards beside it, and a white

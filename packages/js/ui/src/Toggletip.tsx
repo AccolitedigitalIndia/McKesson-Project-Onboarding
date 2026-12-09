@@ -100,7 +100,6 @@ export function Toggletip({
         type="button"
         aria-label={label}
         aria-expanded={open}
-        aria-controls={open ? id : undefined}
         onClick={() => setOpen((v) => !v)}
         className={cx(
           "inline-flex cursor-pointer items-center justify-center rounded-full",

@@ -31,7 +31,7 @@ export const STAFF_ROLES = {
 
 // McKesson staff roles with a Command Center dashboard, plus the portal administrator. The value
 // is the role's name in the portal's own tables (onboard.auth_group.group_name, seeded by the
-// permission matrix: migrations 0011 and 0012); an administrator assigns them, and GET /api/access
+// permission matrix: migrations 0011 and CCD_0001); an administrator assigns them, and GET /api/access
 // lists the ones a staff member holds in `roles`. Mirrors StaffRole in onboard-schemas
 // (shared_api/schemas.py). Show STAFF_ROLE_LABELS to people, never the key.
 // Listed in STAFF_ROLE_ORDER: the first one a person holds is the dashboard they land on.

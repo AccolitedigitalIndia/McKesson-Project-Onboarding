@@ -55,7 +55,7 @@ def build_notifications(
     now: datetime | None = None,
 ) -> list[StaffNotification]:
     now = now or datetime.now(UTC)
-    ctx = queue_context(role, me, staff)
+    ctx = queue_context(role, me, staff, permissions)
     if role is StaffRole.sales_account_manager:
         queue = [c for c in cases if c.archived is None and c.sales_rep_id == me.id]
     else:

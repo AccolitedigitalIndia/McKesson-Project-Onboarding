@@ -28,6 +28,21 @@ role alone does not open it: a tab the caller may not see is not sent, and its c
 exist for them (404 on an action). In the proposed matrix the Onboarding Specialist holds
 neither code, so they get "My Queue" and "Archived" only until the matrix gives them one.
 
+## Who may take an action
+
+Each dashboard action needs its own code as well as `queue.view_own` (`ACTION_PERMISSION` in
+`rules.py`; the routes declare the same codes): assigning an owner `task.reassign`, "Start
+onboarding" `case.release`, picking up a handoff `case.pickup_handoff` (the last two are seeded by
+migration `CCD_0002`). An action whose code the caller does not hold is not offered on the
+dashboard, and calling its route is a 403. The role rules then decide which case it applies to.
+
+Today the role that takes each action is fixed here (`ACTION_ROLE`): Sales / Account Manager
+releases, the MDM Specialist picks up. In the workflow design these are tasks the engine raises
+into a queue, and the queue names the roles that work it (`queue.roles`), so the role is
+configuration, not code. When the engine-backed case source replaces the mock, `ACTION_ROLE` and
+the holders of these two codes should be read from the task's queue. The design gives the launch
+confirmation to Sales Ops, a role that does not exist in the matrix yet.
+
 ## Limits of the mock
 
 - **One copy per process.** Assign, release and pick up change the mock held in memory, and

@@ -5,6 +5,8 @@
 //
 //   <SummaryPanel>                 the cards area (20px sides) and, under it, the band
 //     <SummaryCard>                a white card; `size="sm"` has 12px corners
+//     <SummaryStack>               cards one under another, as tall as the card beside them;
+//                                  the card marked `fill` takes the height that is left
 //       <SummaryColumns>           columns of fields with a hairline between them
 //         <SummaryColumn>          fields stacked, first at the top and last at the bottom
 //           <SummaryField label>   a label (S Regular, Gray · 60) over its value (L Semibold)
@@ -56,17 +58,21 @@ export function SummaryPanel({
 export function SummaryCard({
   children,
   size = "md",
+  fill = false,
   className,
 }: {
   children: ReactNode;
   /** "md" 16px corners (the main card), "sm" 12px. */
   size?: "md" | "sm";
+  /** In a <SummaryStack>: take the height the other cards leave. */
+  fill?: boolean;
   className?: string;
 }) {
   return (
     <div
       className={cx(
         "bg-(--summary-card-bg) p-5",
+        fill && "flex-1",
         size === "md" ? "rounded-(--summary-card-radius)" : "rounded-(--summary-card-radius-sm)",
         className,
       )}
@@ -74,6 +80,17 @@ export function SummaryCard({
       {children}
     </div>
   );
+}
+
+/** Cards one under another (16px apart), as tall as the card beside them in the panel: give one
+ * card `fill` and both halves of the panel end on the same line. */
+export function SummaryStack({ children, className }: { children: ReactNode; className?: string }) {
+  return <div className={cx("flex h-full flex-col gap-4", className)}>{children}</div>;
+}
+
+/** Two cards side by side in a <SummaryStack> (16px apart). */
+export function SummaryPair({ children, className }: { children: ReactNode; className?: string }) {
+  return <div className={cx("grid grid-cols-2 gap-4", className)}>{children}</div>;
 }
 
 /** Columns of fields with a 0.5px Light Blue · 40 rule between them. */

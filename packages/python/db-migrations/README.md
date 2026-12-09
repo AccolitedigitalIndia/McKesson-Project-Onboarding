@@ -113,7 +113,8 @@ migrations/
     0009_user_session.py                user_session (sessions of users of any type)
     0011_permission_matrix.py           permission matrix of Epic E5 (proposed): staff roles, customer roles, permission codes
     MTIS_0001_internal_tenants.py       more than one internal tenant: Provider Solutions (PS) and SES, staff copied into PS, only a primary external user in several tenants
-    0012_sales_account_manager_role.py  Sales / Account Manager replaces Credit / Underwriting Team Lead in the matrix
+    CCD_0001_sales_account_manager_role.py  Sales / Account Manager replaces Credit / Underwriting Team Lead in the matrix
+    CCD_0002_case_action_permissions.py     permission codes for the Command Center's release and pick-up actions
 tests/
   unit/                                 no database needed
   integration/                          needs PostgreSQL 16 (see Tests)

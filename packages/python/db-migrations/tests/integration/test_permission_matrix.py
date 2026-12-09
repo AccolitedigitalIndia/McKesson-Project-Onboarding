@@ -1,5 +1,5 @@
-"""Migrations 0011 and 0012 seed the permission matrix; the database holds what the matrix module
-says."""
+"""Migrations 0011, CCD_0001 and CCD_0002 seed the permission matrix; the database holds what the
+matrix module says."""
 
 from __future__ import annotations
 
@@ -85,12 +85,15 @@ async def test_running_the_seed_twice_changes_nothing(engine: AsyncEngine) -> No
 
 
 async def test_sales_replaces_the_credit_team_lead(conn: AsyncConnection) -> None:
-    """0012 (MPL-943): Sales / Account Manager exists and is active; the Credit Team Lead is
+    """CCD_0001 (MPL-943): Sales / Account Manager exists and is active; the Credit Team Lead is
     gone."""
     assert await scalar(
         conn, "SELECT is_active FROM onboard.auth_group WHERE group_name = 'sales.account_manager'"
     )
-    assert set(await column(conn, _CODES_OF_ROLE, g="sales.account_manager")) == {"queue.view_own"}
+    assert set(await column(conn, _CODES_OF_ROLE, g="sales.account_manager")) == {
+        "queue.view_own",
+        "case.release",
+    }
     assert (
         await scalar(
             conn, "SELECT count(*) FROM onboard.auth_group WHERE group_name = 'credit.team_lead'"
@@ -99,8 +102,8 @@ async def test_sales_replaces_the_credit_team_lead(conn: AsyncConnection) -> Non
     )
 
 
-async def test_downgrading_0012_puts_the_credit_team_lead_back(engine: AsyncEngine) -> None:
-    """Back to MTIS_0001, the revision 0012 follows: only 0012 is undone."""
+async def test_downgrading_ccd_0001_puts_the_credit_team_lead_back(engine: AsyncEngine) -> None:
+    """Back to MTIS_0001, the revision CCD_0001 follows: CCD_0002 and CCD_0001 are undone."""
     alembic("downgrade", "MTIS_0001")
     try:
         async with engine.connect() as c:
@@ -127,16 +130,16 @@ async def test_downgrading_0012_puts_the_credit_team_lead_back(engine: AsyncEngi
         alembic("upgrade", "head")
 
 
-# McKesson, the super tenant (its uid since MTIS_0001, which 0012 follows).
+# McKesson, the super tenant (its uid since MTIS_0001, which CCD_0001 follows).
 _INTERNAL_TENANT = ROOT_TENANT
 
 
-async def test_upgrading_0012_keeps_a_held_credit_team_lead_inactive_and_says_so(
+async def test_upgrading_ccd_0001_keeps_a_held_credit_team_lead_inactive_and_says_so(
     engine: AsyncEngine,
 ) -> None:
     """A person who holds the retired role keeps the row (inactive, no permissions) and the
     upgrade's output says how many people that is."""
-    email = "holder.0012@example.com"
+    email = "holder.ccd0001@example.com"
     alembic("downgrade", "MTIS_0001")
     try:
         async with engine.begin() as c:
@@ -194,4 +197,30 @@ async def test_upgrading_0012_keeps_a_held_credit_team_lead_inactive_and_says_so
             )
             await c.execute(text('DELETE FROM onboard."user" WHERE email = :e'), {"e": email})
         alembic("downgrade", "MTIS_0001")
+        alembic("upgrade", "head")
+
+
+async def test_downgrading_ccd_0002_removes_only_the_two_case_action_codes(
+    engine: AsyncEngine,
+) -> None:
+    """Back to CCD_0001: the codes and their mappings go, the roles keep everything else."""
+    alembic("downgrade", "CCD_0001")
+    try:
+        async with engine.connect() as c:
+            assert (
+                await scalar(
+                    c,
+                    "SELECT count(*) FROM onboard.auth_permission "
+                    "WHERE code IN ('case.release', 'case.pickup_handoff')",
+                )
+                == 0
+            )
+            assert set(await column(c, _CODES_OF_ROLE, g="sales.account_manager")) == {
+                "queue.view_own"
+            }
+            assert set(await column(c, _CODES_OF_ROLE, g="mdm.specialist")) == {
+                "queue.view_own",
+                "signoff.business_unit",
+            }
+    finally:
         alembic("upgrade", "head")

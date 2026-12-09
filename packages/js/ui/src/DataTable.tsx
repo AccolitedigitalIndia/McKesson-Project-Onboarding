@@ -111,10 +111,11 @@ export interface DataTableProps<T> {
   rowAction?: (row: T) => ReactNode;
   /** The last cell's width, the same in every row so the columns line up (default 28px). */
   rowActionWidth?: string;
-  /** A call to action over the row's end, on a white fade (Figma: "Start Onboarding"). It
-   * replaces nothing: the row's cells stay in the table for screen readers. Return null (not a
-   * component that renders nothing) for a row with no call to action: any element gets the fade,
-   * which would cover that row's last cells. */
+  /** A call to action at the row's end, on white (Figma: "Start Onboarding"). It replaces
+   * nothing: the row's cells stay in the table for screen readers. A cell it only partly covers
+   * makes room, so its text wraps beside the button and never runs under it; a cell with too
+   * little room left, or fully behind it, is covered. Return null (not a component that renders
+   * nothing) for a row with no call to action: any element covers that row's last cells. */
   rowOverlay?: (row: T) => ReactNode;
   /** Below this width the table scrolls sideways (default: what the visible columns need). */
   minWidth?: number;
@@ -127,6 +128,24 @@ function ChevronUpGlyph() {
   return <ChevronDownGlyph className="rotate-180" />;
 }
 const GAP = 16;
+/** A cell partly behind a row's call to action keeps its text if at least this much is left. */
+const MIN_CELL_ROOM = 48;
+
+/** Makes room in the cells a row's call to action partly covers, so text wraps beside it. */
+function makeRoomForCallsToAction(root: HTMLElement) {
+  const cellsOf = (el: Element) =>
+    Array.from(el.querySelectorAll<HTMLElement>("[data-table-cell]"));
+  for (const cell of cellsOf(root)) cell.style.paddingRight = "";
+  for (const cta of Array.from(root.querySelectorAll<HTMLElement>("[data-table-cta]"))) {
+    const edge = cta.getBoundingClientRect().left;
+    for (const cell of cta.parentElement ? cellsOf(cta.parentElement) : []) {
+      const box = cell.getBoundingClientRect();
+      const covered = box.right - edge;
+      if (covered > 0 && box.width - covered >= MIN_CELL_ROOM)
+        cell.style.paddingRight = `${Math.ceil(covered)}px`;
+    }
+  }
+}
 
 /** The smallest width a grid track takes: "120px" -> 120, "minmax(175px, 1fr)" -> 175. */
 function trackPx(track: string): number {
@@ -158,6 +177,11 @@ export function DataTable<T>({
     return () => ro.disconnect();
   }, []);
 
+  // After every render: rows, columns and the calls to action can all have changed.
+  useLayoutEffect(() => {
+    if (wrap.current) makeRoomForCallsToAction(wrap.current);
+  });
+
   const extra = (expansion ? 32 + GAP : 0) + (rowAction ? trackPx(rowActionWidth) + GAP : 0) + 36;
   const need = (cols: DataTableColumn<T>[]) =>
     cols.reduce((sum, c) => sum + trackPx(c.width), 0) + (cols.length - 1) * GAP + extra;
@@ -178,6 +202,9 @@ export function DataTable<T>({
     .filter(Boolean)
     .join(" ");
   const grid = { gridTemplateColumns: tracks };
+  // An open row has fewer cells than the header has columns: its cells say how many they span,
+  // so a screen reader still counts the row as part of the same table.
+  const columnCount = (expansion ? 1 : 0) + visible.length + (rowAction ? 1 : 0);
   const overlays = new Map<string, ReactNode>();
   if (rowOverlay)
     for (const row of rows) {
@@ -187,6 +214,7 @@ export function DataTable<T>({
           rowKey(row),
           <span
             role="cell"
+            data-table-cta
             className="bg-(image:--table-cta-fade) absolute inset-y-0 right-0 flex items-center pl-6 pr-5"
           >
             {content}
@@ -267,7 +295,11 @@ export function DataTable<T>({
                     role="row"
                     className="flex items-center justify-between gap-4 px-5 pb-5 pt-3.5"
                   >
-                    <span role="cell" className="flex min-w-0 items-center gap-3">
+                    <span
+                      role="cell"
+                      aria-colspan={expansion.action ? columnCount - 1 : columnCount}
+                      className="flex min-w-0 items-center gap-3"
+                    >
                       <IconButton
                         shape="squareLight"
                         icon={ChevronUpGlyph}
@@ -282,7 +314,9 @@ export function DataTable<T>({
                     {expansion.action && <span role="cell">{expansion.action(row)}</span>}
                   </div>
                   <div role="row">
-                    <div role="cell">{expansion.render(row, hidden)}</div>
+                    <div role="cell" aria-colspan={columnCount}>
+                      {expansion.render(row, hidden)}
+                    </div>
                   </div>
                 </div>
               );
@@ -301,7 +335,7 @@ export function DataTable<T>({
                     </span>
                   )}
                   {visible.map((col) => (
-                    <span key={col.key} role="cell" className={CELL}>
+                    <span key={col.key} role="cell" data-table-cell className={CELL}>
                       {col.cell(row)}
                     </span>
                   ))}
@@ -310,7 +344,9 @@ export function DataTable<T>({
                 </div>
                 {open && expansion && (
                   <div role="row" className="bg-(--table-expanded-bg) p-5">
-                    <div role="cell">{expansion.render(row, hidden)}</div>
+                    <div role="cell" aria-colspan={columnCount}>
+                      {expansion.render(row, hidden)}
+                    </div>
                   </div>
                 )}
               </div>

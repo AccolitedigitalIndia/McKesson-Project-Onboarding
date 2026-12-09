@@ -58,6 +58,9 @@ describe("Toggletip", () => {
     expect(screen.queryByText("Days with the current team.")).toBeNull();
     fireEvent.click(button);
     expect(button.getAttribute("aria-expanded")).toBe("true");
+    // The visible note is hidden from assistive tech (the live region reads it), so the button
+    // must not point at it.
+    expect(button.hasAttribute("aria-controls")).toBe(false);
     expect(screen.getByRole("status").textContent).toBe("Days with the current team.");
     expect(screen.getAllByText("Days with the current team.")).toHaveLength(2);
     fireEvent.keyDown(document, { key: "Escape" });
@@ -129,6 +132,9 @@ describe("DataTable", () => {
     expect(screen.getByText("Whitfield Cardiology")).toBeTruthy();
     expect(screen.getByRole("button", { name: "View Full Details" })).toBeTruthy();
     expect(screen.getByText("Details for Whitfield Cardiology")).toBeTruthy();
+    // The header has two columns (the toggle and Practice): the open row's cells span them.
+    const spans = screen.getAllByRole("cell").map((cell) => cell.getAttribute("aria-colspan"));
+    expect(spans).toEqual(["1", null, "2"]);
     fireEvent.click(screen.getByRole("button", { name: "Collapse Whitfield Cardiology" }));
     expect(onToggle).toHaveBeenCalledWith(rows[0]);
   });
@@ -145,6 +151,30 @@ describe("Drawer", () => {
     expect(screen.getByRole("dialog", { name: "Filters" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
     expect(onClose).toHaveBeenCalled();
+  });
+
+  it("stops the page behind from scrolling while it is open, and gives it back", () => {
+    const { rerender, unmount } = render(
+      <Drawer open={false} onClose={() => {}} title="Filters" />,
+    );
+    expect(document.documentElement.style.overflow).toBe("");
+    rerender(<Drawer open onClose={() => {}} title="Filters" />);
+    expect(document.documentElement.style.overflow).toBe("hidden");
+    rerender(<Drawer open={false} onClose={() => {}} title="Filters" />);
+    expect(document.documentElement.style.overflow).toBe("");
+    rerender(<Drawer open onClose={() => {}} title="Filters" />);
+    unmount();
+    expect(document.documentElement.style.overflow).toBe("");
+  });
+
+  it("closes its dialog when it is removed while open", () => {
+    const { unmount } = render(<Drawer open onClose={() => {}} title="Filters" />);
+    const dialog = screen.getByRole("dialog", { name: "Filters" }) as HTMLDialogElement;
+    const close = vi.fn();
+    Object.defineProperty(dialog, "open", { value: true, configurable: true });
+    dialog.close = close;
+    unmount();
+    expect(close).toHaveBeenCalled();
   });
 });
 

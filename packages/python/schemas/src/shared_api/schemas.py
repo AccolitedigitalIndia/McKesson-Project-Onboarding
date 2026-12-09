@@ -945,7 +945,7 @@ class StaffRole(StrEnum):
     """A McKesson staff role in the internal app. Mirrors `StaffRoleEnum` in @onboard/api-types.
 
     The value is the role's name in the portal's own tables (`onboard.auth_group.group_name`,
-    seeded by the permission matrix: migrations 0011 and 0012, `mckesson_db.permission_matrix`).
+    seeded by the permission matrix: migrations 0011 and CCD_0001, `mckesson_db.permission_matrix`).
     An administrator gives a staff member their roles there; nothing comes from Okta groups.
     Show `STAFF_ROLE_LABELS` to people, never the key.
     """

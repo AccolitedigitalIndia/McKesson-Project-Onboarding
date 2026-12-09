@@ -240,7 +240,8 @@ class MockCaseSource:
             case.days_in_queue = 0
             case.waiting_party = WaitingOnParty.mckesson
             case.waiting_team = WorkFunction.onboarding
-            case.access = CustomerAccess(InvitationState.sent, AccountState.not_activated)
+            # Releasing does not invite the customer: in the workflow design the invitation is
+            # sent by a later step (S05 Customer access), so `case.access` is left as it was.
             return copy.deepcopy(case)
 
     async def pick_up_handoff(self, case_id: str, *, actor_id: str) -> CaseRecord:
