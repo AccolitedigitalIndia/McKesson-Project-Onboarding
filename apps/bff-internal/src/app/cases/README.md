@@ -40,8 +40,9 @@ Today the role that takes each action is fixed here (`ACTION_ROLE`): Sales / Acc
 releases, the MDM Specialist picks up. In the workflow design these are tasks the engine raises
 into a queue, and the queue names the roles that work it (`queue.roles`), so the role is
 configuration, not code. When the engine-backed case source replaces the mock, `ACTION_ROLE` and
-the holders of these two codes should be read from the task's queue. The design gives the launch
-confirmation to Sales Ops, a role that does not exist in the matrix yet.
+the holders of these two codes should be read from the task's queue. The launch confirmation
+belongs to Sales / Account Manager (`sales.account_manager`): where the workflow design names
+Sales Ops for that task, its queue maps to this role.
 
 ## Limits of the mock
 
