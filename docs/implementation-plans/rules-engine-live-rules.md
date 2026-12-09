@@ -41,8 +41,8 @@ The fact keys, the `{"rule_satisfied": ...}` expressions (`int-test/db/030_facts
 ### 3.1 The rules (version 2)
 
 Version 1 of each rule is a skeleton and an approved version cannot change, so the drafts are **version 2**, in
-`services/workflow-worker/int-test/db/026_rule_versions.sql`, in the rule file format (`services/onboard-rules/FORMAT.md`).
-`0705_pins_and_assignment.sql` pins version 2 of the nine (it takes the latest approved version before publish).
+`services/workflow-worker/int-test/db/025_reqfacts_rule_versions.sql`, in the rule file format (`services/onboard-rules/FORMAT.md`).
+`070_reqfacts_pins_and_assignment.sql` pins version 2 of the nine (it takes the latest approved version before publish).
 
 | Rule | What the draft says |
 |---|---|
@@ -76,7 +76,7 @@ needs `effective_date`). Ids in the markup now use hyphens (`id: sap-account-req
 
 - `services/onboard-rules/src/onboard_rules/domain/catalog/outcomes.yaml`: `required_values`, `required_signed_forms`,
   `gpo_enrollment_required`, `declaration_decision`.
-- `int-test/db/041_data_fields.sql`: the same four as `rule_engine` fields (96 fields in all).
+- `int-test/db/040_reqfacts_data_fields.sql`: the same four as `rule_engine` fields (96 fields in all).
 
 ### 3.4 The `live` rules mode in the workflow worker
 

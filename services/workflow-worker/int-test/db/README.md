@@ -39,11 +39,11 @@ for f in services/workflow-worker/int-test/db/*.sql; do psql "$DATABASE_URL" -v 
 | `010_workflow.sql` | the workflow `provider_solutions` and its version 1, a draft |
 | `015_customer_types.sql` | the **5 customer types** (the application's archetypes) |
 | `020_rules.sql` | the **34 rules and lists** (the rule rows) |
-| `026_rule_versions.sql` | version 1 of each, with its **markup**, approved |
+| `025_reqfacts_rule_versions.sql` | version 1 of each, with its **markup**, approved |
 | `030_facts.sql` | the **39 facts** of the stage catalog (start and done conditions of the 20 steps) |
 | `035_facts_from_sample_rules.sql` | the **22 facts** that follow from the outcomes of the 11 sample rules |
 | `036_facts_from_poc_rules.sql` | the **22 facts** that follow from the outcomes of the 12 Rules Editor rules |
-| `041_data_fields.sql` | the **91 data fields**: inputs and outcomes (including `legal_name`, `address` and `npi`, which the S02 lookups send) |
+| `040_reqfacts_data_fields.sql` | the **91 data fields**: inputs and outcomes (including `legal_name`, `address` and `npi`, which the S02 lookups send) |
 | `045_document_types.sql` | the **14 document types** the facts and rules name |
 | `046_calendars.sql` | the business calendar `mckesson_business` (Mon-Fri 08:00-17:00, Eastern, 8 holidays) |
 | `047_config_parameters.sql` | the **10 settings** the timers, the controller and the executor read (reminder gaps 14 and 21 days, SLA warning at 80 percent, inbox and outbox attempt limits, ...) |
@@ -58,7 +58,7 @@ for f in services/workflow-worker/int-test/db/*.sql; do psql "$DATABASE_URL" -v 
 | `064_change_responses_and_expiry.sql` | the **12 change responses** (5 freeze points) and the **S13 expiry rule** |
 | `066_actions.sql` | the **30 actions** (task, adapter call, notice). S02 and S21 have `params` that fill their payload (see `wf_engine/actions.py`): the lookups take `inputs` from data fields, the S21 task a title and a context of contact email, tenant, opportunity and customer type |
 | `068_sla.sql` | **2 clocks**, **4 milestones**, **2 targets** (draft), and the **4 step clock events** |
-| `0705_pins_and_assignment.sql` | the pins (34 rule versions, 2 SLA targets) and the workflow's assignment to provider scope |
+| `070_reqfacts_pins_and_assignment.sql` | the pins (34 rule versions, 2 SLA targets) and the workflow's assignment to provider scope |
 | `071_step_descriptions.sql` | The **full descriptions** of the steps this build changed or gave stand-ins (S01, S02, S03, S04, S05, S06, S07, S08, S09, S10, S12, S13, S15, S16, S20, S21), as the Configurator tab shows them: what starts the step, what finishes it, and which parts are mocks or stand-in tasks. The other steps keep the design page's text. The child workflow's own S01 and S02 text is in `072`. A test checks every step has all four parts and that a step with a mock says so |
 | `071_s21_contact_invitation.sql` | **S21 is "Contact approval & Invitation"**: done when the contact is approved AND the event `okta.invitation.sent` has arrived (fact `invitation_sent`). The `invite_user` action now fires when the contact is approved (`on_event`) instead of when the step is done. Runs before 072, so the child workflow has it |
 | `071_onboarding_entities.sql` | **S01's eight actions**, the last of them the validation of the records the others created (a failure makes a staff task; completing it restarts S01): the `onboard` adapter (8 operations), the 9 `onboard.*` events (one of them, `onboard.setup.restarted`, runs the prerequisite action `restart_step`), 9 facts, S01 done and S02 starting when `records_validated`. Each action is an `on_event` action: it fires once its `when` condition is true. Runs before 072, so the child workflow has them. Transitional: the start event still makes the records at intake, so the actions find them made |
@@ -78,7 +78,7 @@ for f in services/workflow-worker/int-test/db/*.sql; do psql "$DATABASE_URL" -v 
 The POC calls its inputs **facts** (`est_drug_spend`, `annual_spend`, `license_state`). In this schema
 they are **data fields**, and a **fact** is a true or false statement about an onboarding. So:
 
-- a POC fact is a row in `041_data_fields.sql`;
+- a POC fact is a row in `040_reqfacts_data_fields.sql`;
 - a POC outcome (`enhanced_docs_required`, `credit_application`, `path`) is also a data field, written
   by the rule engine (`writer_role` is `rule_engine`);
 - a true/false fact that depends on an outcome is in `035_` or `036_`, for example
