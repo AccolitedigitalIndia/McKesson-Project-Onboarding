@@ -5,7 +5,13 @@ from __future__ import annotations
 from collections.abc import Iterator
 
 import pytest
-from okta_client.redaction import MASK, mask_json, pii_masking_enabled, set_pii_masking
+from okta_client.redaction import (
+    MASK,
+    mask_headers,
+    mask_json,
+    pii_masking_enabled,
+    set_pii_masking,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -57,3 +63,11 @@ def test_the_switch_turns_it_off() -> None:
     assert mask_json(PROFILE)["profile"]["email"] == "dr.patel@example.com"
     set_pii_masking(True)
     assert mask_json(PROFILE)["profile"]["email"] == MASK
+
+
+def test_a_dpop_proof_header_is_masked_but_the_nonce_is_not() -> None:
+    """The proof's `htu` is the full request URL (it can hold a login); the nonce is harmless."""
+    masked = mask_headers(
+        {"DPoP": "eyJ.htu=https://x/users/dr.patel@example.com.sig", "DPoP-Nonce": "n-1"}
+    )
+    assert masked == {"DPoP": MASK, "DPoP-Nonce": "n-1"}

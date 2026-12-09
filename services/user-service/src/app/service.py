@@ -18,7 +18,7 @@ from onboard_logging import get_logger
 
 from app.audit import Stopwatch, changed_fields
 from app.errors import InactiveDaysRequiredError
-from app.repository import BounceOutcome, UserRepository
+from app.repository import BounceOutcome, OktaEventResult, UserRepository
 from app.schemas import InactiveUserReport, InactiveUserReportItem, UserCreate, UserOut
 
 log = get_logger(__name__)
@@ -91,6 +91,18 @@ class UserService:
             log.info("user_status_changed", user_uid=uid, new_status=status, duration_ms=watch.ms)
         return user
 
+    async def tenant_uid_for_code(
+        self, tenant_code: str, *, create: bool = False, actor: uuid.UUID | None = None
+    ) -> uuid.UUID:
+        """The uid of the tenant with this code; with `create`, a missing one is made."""
+        watch = Stopwatch()
+        tenant_uid, created = await self._repo.tenant_uid_for_code(
+            tenant_code, create=create, actor=actor
+        )
+        if created:
+            log.info("tenant_created", tenant_uid=tenant_uid, duration_ms=watch.ms)
+        return tenant_uid
+
     async def add_tenant(
         self, uid: uuid.UUID, tenant_uid: uuid.UUID, actor: uuid.UUID | None
     ) -> User | None:
@@ -154,6 +166,72 @@ class UserService:
             duration_ms=watch.ms,
         )
         return user
+
+    async def apply_okta_status_event(
+        self,
+        *,
+        okta_user_id: str,
+        okta_event_id: str,
+        event_type: str,
+        occurred_at: datetime,
+        okta_status: str | None = None,
+        actor: uuid.UUID | None,
+    ) -> OktaEventResult:
+        """An Okta lifecycle event for the user with that Okta id (bff-customer's event hook).
+
+        Ids, types and statuses are logged; never the email or name.
+        """
+        watch = Stopwatch()
+        result = await self._repo.apply_okta_status_event(
+            okta_user_id=okta_user_id,
+            okta_event_id=okta_event_id,
+            event_type=event_type,
+            occurred_at=occurred_at,
+            okta_status=okta_status,
+            actor=actor,
+        )
+        if result.user is None:
+            log.info(
+                "okta_status_event_unmatched",
+                event_type=event_type,
+                event_id=okta_event_id,
+                okta_user_id=okta_user_id,
+                duration_ms=watch.ms,
+            )
+            return result
+        log.info(
+            "okta_status_event_processed",
+            user_uid=result.user.uid,
+            event_type=event_type,
+            event_id=okta_event_id,
+            okta_status=okta_status,
+            outcome=result.outcome,
+            duplicate=result.duplicate,
+            status_before=result.status_before,
+            status_after=result.user.status,
+            duration_ms=watch.ms,
+        )
+        if not result.duplicate and result.status_before != result.user.status:
+            log.info(
+                "user_status_changed",
+                user_uid=result.user.uid,
+                new_status=result.user.status,
+                source="okta",
+                duration_ms=watch.ms,
+            )
+        return result
+
+    async def mark_okta_factors_reset(self, okta_event_id: str) -> bool:
+        """The factor reset of an Okta event was done (bff-customer): a redelivery skips it."""
+        watch = Stopwatch()
+        found = await self._repo.mark_okta_factors_reset(okta_event_id)
+        log.info(
+            "okta_factors_reset_recorded",
+            event_id=okta_event_id,
+            found=found,
+            duration_ms=watch.ms,
+        )
+        return found
 
     async def clear_invitation_bounce(self, uid: uuid.UUID, actor: uuid.UUID | None) -> User | None:
         watch = Stopwatch()

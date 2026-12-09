@@ -246,7 +246,7 @@ def test_an_invitation_archives_every_okta_call_without_secrets(
             json={"email": "dr.patel@example.com", "tenant_code": "PATEL_OPHTHALMOLOGY"},
         )
 
-    assert response.status_code == 201, response.text
+    assert response.status_code == 202, response.text
     assert [r["request"]["url"].split("?")[0].rsplit("/", 1)[-1] for r in sink.records] == [
         "users",
         "activate",

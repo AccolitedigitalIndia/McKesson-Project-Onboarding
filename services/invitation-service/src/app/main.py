@@ -122,8 +122,13 @@ def create_app(
                 scopes=resolved.okta_scope_list,
                 key_id=resolved.okta_key_id,
                 algorithm=resolved.okta_signing_alg,
+                dpop=resolved.okta_dpop_enabled,
             )
-        log.info("okta_auth_configured", method=resolved.okta_auth_method)
+        log.info(
+            "okta_auth_configured",
+            method=resolved.okta_auth_method,
+            dpop=resolved.okta_dpop_enabled,
+        )
         okta = OktaUsersApiClient.from_config(
             org_url=resolved.okta_org_url,
             api_token=(

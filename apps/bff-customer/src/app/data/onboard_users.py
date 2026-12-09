@@ -97,6 +97,9 @@ _END_SESSIONS_BY_OKTA_ID = text(
 )
 
 
+_END_SESSIONS_BY_USER_UID = text("DELETE FROM onboard.user_session WHERE user_uid = :user_uid")
+
+
 def idp_issuer() -> str:
     """The IdP issuer: OIDC_ISSUER (Bearer path), else OKTA_ISSUER (cookie-session login)."""
     return (os.getenv("OIDC_ISSUER") or os.getenv("OKTA_ISSUER") or "").strip()
@@ -305,4 +308,17 @@ async def end_sessions_for_okta_user(okta_user_id: str) -> int:
         return 0
     async with get_sessionmaker()() as session, session.begin():
         result = await session.execute(_END_SESSIONS_BY_OKTA_ID, {"okta_user_id": okta_user_id})
+        return int(result.rowcount or 0)  # type: ignore[attr-defined]
+
+
+async def end_sessions_for_user(user_uid: str) -> int:
+    """End every database session of this OnBoard user (Okta took their access away).
+
+    Raises on a database error, like `end_sessions_for_okta_user`: the Okta event is then
+    redelivered. Returns 0 without a database.
+    """
+    if not is_db_enabled() or not user_uid:
+        return 0
+    async with get_sessionmaker()() as session, session.begin():
+        result = await session.execute(_END_SESSIONS_BY_USER_UID, {"user_uid": user_uid})
         return int(result.rowcount or 0)  # type: ignore[attr-defined]

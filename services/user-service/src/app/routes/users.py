@@ -20,6 +20,8 @@ from app.schemas import (
     InactiveUserReport,
     InvitationBounceCreate,
     OktaDetailsUpdate,
+    OktaStatusEventCreate,
+    OktaStatusEventResult,
     TenantLinkCreate,
     UserCreate,
     UserList,
@@ -66,6 +68,49 @@ async def record_invitation_bounce(
     if user is None:
         raise ApiError(404, "no_invitation", "No pending invitation for that email")
     return user
+
+
+@router.post("/okta-status-events", response_model=OktaStatusEventResult)
+@trusted_service_for(BFF_CUSTOMER)
+async def apply_okta_status_event(
+    body: OktaStatusEventCreate, service: Service, actor: Actor
+) -> object:
+    """Apply an Okta lifecycle event (activate, suspend, unsuspend, deactivate, delete, password
+    change) to the external user with that Okta id, and keep it in the user's history (MPL344-D1).
+
+    activate and the password change carry ``okta_status``, Okta's status read by the caller: the
+    user follows it (STAGED / PROVISIONED -> invited, ACTIVE -> active, SUSPENDED / DEPROVISIONED
+    -> disabled). A redelivered event changes nothing (``duplicate``); an event older than one
+    already applied is kept as ``superseded``. 404 ``not_found`` when no external user has (or had)
+    that Okta id: the caller logs it and moves on.
+    """
+    result = await service.apply_okta_status_event(
+        okta_user_id=body.okta_user_id,
+        okta_event_id=body.okta_event_id,
+        event_type=body.event_type,
+        occurred_at=body.occurred_at,
+        okta_status=body.okta_status,
+        actor=actor,
+    )
+    if result.user is None:
+        raise ApiError(404, "not_found", "No external user with that Okta id")
+    return {
+        "outcome": result.outcome,
+        "duplicate": result.duplicate,
+        "status_before": result.status_before,
+        "factors_reset_at": result.factors_reset_at,
+        "user": result.user,
+    }
+
+
+@router.post("/okta-status-events/{okta_event_id}/factors-reset", status_code=204)
+@trusted_service_for(BFF_CUSTOMER)
+async def record_okta_factors_reset(okta_event_id: str, service: Service) -> None:
+    """Record that the factor reset of a reactivation (an activate event) has been done, so a
+    redelivery of that event does not reset again and wipe a passkey set up since. Repeating it
+    changes nothing. 404 ``not_found`` for an unknown event id."""
+    if not await service.mark_okta_factors_reset(okta_event_id):
+        raise ApiError(404, "not_found", "No Okta event with that id")
 
 
 @router.get("/inactive", response_model=InactiveUserReport)
@@ -183,13 +228,24 @@ async def enable_user(uid: uuid.UUID, service: Service, actor: Actor) -> object:
 
 
 @router.post("/{uid}/tenants", response_model=UserOut)
-@trusted_service_for(BFF_INTERNAL)
+@trusted_service_for(BFF_INTERNAL, INVITATION_SERVICE)
 async def add_tenant(
     uid: uuid.UUID, body: TenantLinkCreate, service: Service, actor: Actor
 ) -> object:
-    """Make the user a member of one more tenant (409 `already_member` if they already are)."""
+    """Make the user a member of one more tenant (409 `already_member` if they already are).
+
+    The tenant is named by uid or by tenant code. With `create_tenant` a code no tenant has yet
+    creates a customer tenant. The invitation-service uses this when an address that already has an
+    account is invited to another tenant (no invitation is sent).
+    """
+    tenant_uid = body.tenant_uid
+    if tenant_uid is None:
+        assert body.tenant_code is not None  # the schema guarantees one of the two
+        tenant_uid = await service.tenant_uid_for_code(
+            body.tenant_code, create=body.create_tenant, actor=actor
+        )
     try:
-        user = await service.add_tenant(uid, body.tenant_uid, actor)
+        user = await service.add_tenant(uid, tenant_uid, actor)
     except IntegrityError as exc:
         raise map_integrity_error(exc) from exc
     if user is None:

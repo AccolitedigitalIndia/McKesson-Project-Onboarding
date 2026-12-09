@@ -28,7 +28,10 @@ _SECRET_PARTS = (
     "assertion",  # client_assertion (a signed JWT)
     "passcode",
 )
-_SECRET_NAMES = frozenset({"code"})  # an OAuth authorization code; `errorCode` must stay readable
+# Exact names (after dropping `-` and `_`), not substrings: `code` is an OAuth authorization code
+# (`errorCode` must stay readable); `dpop` is a signed proof whose `htu` is the full request URL, so
+# it can carry a login (`DPoP-Nonce` is the server's nonce and stays readable).
+_SECRET_NAMES = frozenset({"code", "dpop"})
 
 
 # Personal data in Okta bodies (profile fields). Masked in stored bodies while `mask_pii` is on.
