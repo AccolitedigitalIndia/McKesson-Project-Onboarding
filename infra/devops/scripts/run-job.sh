@@ -3,7 +3,7 @@
 # delete the previous run (a Job's spec is immutable), apply, wait until it completes or fails, print its logs.
 # The finished Job is left in place so its logs can be read later; the next run deletes it first.
 #
-# Used by .github/workflows/build-deploy-qa.yml. Works the same from a laptop (bash or Git Bash) with a
+# Used by .github/workflows/deploy.yml. Works the same from a laptop (bash or Git Bash) with a
 # kubeconfig for the cluster:
 #   infra/devops/scripts/run-job.sh infra/devops/jobs/db-migrate.yaml bounteous-mack-onboard-qa \
 #     acrmckessononboardingqa.azurecr.io "$(git rev-parse --short HEAD)"
@@ -32,7 +32,10 @@ kubectl -n "$ns" apply -f - <<<"$manifest"
 deadline=$((SECONDS + timeout))
 state=""
 while [ $SECONDS -lt $deadline ]; do
-  conditions=$(kubectl -n "$ns" get job "$name" -o jsonpath='{range .status.conditions[?(@.status=="True")]}{.type}{" "}{end}')
+  # A failed read (API server hiccup, token refresh) must not end the script under set -e: the Job keeps running,
+  # so try again on the next round and still print logs at the end.
+  conditions=$(kubectl -n "$ns" get job "$name" -o jsonpath='{range .status.conditions[?(@.status=="True")]}{.type}{" "}{end}') ||
+    conditions=""
   case " $conditions " in
     *" Complete "*) state=complete; break ;;
     *" Failed "*) state=failed; break ;;
@@ -40,7 +43,9 @@ while [ $SECONDS -lt $deadline ]; do
   sleep 5
 done
 
-kubectl -n "$ns" logs "job/$name" --all-containers --tail=-1 || true
+# Every pod of the Job, not only one (logs job/<name> picks a single pod, which hides a failed first attempt when
+# the Job retries), each line prefixed with its pod.
+kubectl -n "$ns" logs -l "job-name=$name" --all-containers --prefix --tail=-1 || true
 if [ "$state" = complete ]; then
   echo "job/$name completed"
   exit 0
