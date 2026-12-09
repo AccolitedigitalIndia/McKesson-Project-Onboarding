@@ -148,9 +148,22 @@ class TenantLinkOut(BaseModel):
 
 
 class TenantLinkCreate(BaseModel):
+    """The tenant to add: by uid OR by tenant code (exactly one)."""
+
     model_config = ConfigDict(extra="forbid")
 
-    tenant_uid: uuid.UUID
+    tenant_uid: uuid.UUID | None = None
+    tenant_code: TenantCode | None = None
+    # Create the customer tenant when no tenant has this code (needs `tenant_code`).
+    create_tenant: bool = False
+
+    @model_validator(mode="after")
+    def _one_tenant(self) -> Self:
+        if (self.tenant_uid is None) == (self.tenant_code is None):
+            raise ValueError("send exactly one of tenant_uid or tenant_code")
+        if self.create_tenant and self.tenant_code is None:
+            raise ValueError("create_tenant needs a tenant_code")
+        return self
 
 
 class UserOut(BaseModel):

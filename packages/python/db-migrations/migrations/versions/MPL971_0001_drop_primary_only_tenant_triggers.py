@@ -13,7 +13,7 @@ MTIS_0001 added two triggers that shared the constraint name ``user_tenant_prima
 A customer contact can work for several sites (a primary contact adding another site, MPL-971), and
 an administrator may need to give any contact a further tenant, primary or not, so the first trigger
 is removed on the owner's decision. The second only existed to keep the first one true, so it goes
-with it. Who may give a contact a tenant is unchanged: only an administrator (ADR-0008 D6). ``is_primary`` stays what it
+with it. Who may give a contact a tenant is in ADR-0008 (D3, D6). ``is_primary`` stays what it
 was: a flag on ``user_addon_info`` that says who leads an onboarding. It no longer limits tenants.
 
 Nothing else changes: ``user_tenant_check_type`` (a user belongs to tenants of its own type) and the

@@ -26,12 +26,12 @@
 3. **D3: any external user can belong to several customer tenants.** *(Changed by MPL-971, migration
    `MPL971_0001`; it replaces the original rule "only a primary external user", which two triggers
    enforced and the owner agreed to drop.)* Giving an existing contact a further customer tenant (a new
-   site) is still only done by an administrator (D6). The invitation-service never links: for an
-   address that already has an account it sends nothing, except that a pending user who has no working
-   invitation (the email bounced, or Okta never sent one), or who is invited again for the tenant they
-   were invited to, is sent the invitation again. It answers the same 202 `accepted` for every address,
-   so whoever asked cannot learn who has an account; only the calling service is told, in the
-   `X-Address-Had-Account` header, and it must not pass that on.
+   site) is done by an administrator (D6) or by an invitation for that tenant: when the address
+   already has an account (pending or active), the invitation-service gives that user the tenant
+   (`POST /users/{uid}/tenants`; a tenant code no tenant has yet creates the customer tenant) and sends
+   no email. Asking for a tenant the user already has is a 409 `already_member`. A new address and a
+   linked one both get 202 `accepted` with no detail in the body; only the calling service is told,
+   in the `X-Address-Had-Account` header, and it must not pass that on.
    `is_primary` stays as the flag of who leads an onboarding. It is **per user, not per tenant**:
    a contact is the lead everywhere or nowhere, so "lead at site A, ordinary contact at site B" is not
    expressed. The database no longer stops a tenant having several primary users, nor a multi-tenant
@@ -44,8 +44,9 @@
 5. **D5: viewing is not acting.** Being in the super tenant gives visibility only. What a person may do
    comes from their roles, read on every call (ADR-0007). A staff member's roles are added together over
    every internal tenant they belong to.
-6. **D6: only an administrator adds a member.** The admin proxy of `bff-internal` (`roles.manage`) is the
-   only way to add or remove a membership. Adding or removing a member of the super tenant is logged by
+6. **D6: an administrator adds or removes a member.** The admin proxy of `bff-internal` (`roles.manage`)
+   adds or removes any membership; the invitation-service adds a customer tenant to an existing
+   external user it is asked to invite (D3), and cannot remove one. Adding or removing a member of the super tenant is logged by
    `user-service` as `super_tenant_member_added` / `super_tenant_member_removed`, with the actor.
 7. **D7: the tenants come from the database.** The staff access responses list the person's tenants
    (`code`, `name`) and `is_super`. No code compares a tenant name to a string.
