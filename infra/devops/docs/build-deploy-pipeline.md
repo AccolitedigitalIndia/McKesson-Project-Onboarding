@@ -34,7 +34,9 @@ of `dev`, or with `image_tag` set to redeploy a tag that is already in QA's regi
 3. **deploy**: check every image exists for the tag, run the `db-migrate` Job, `helm upgrade --install onboarding ...
    --set global.registry=... --set global.imageTag=<tag> --wait`, optionally seed, then `GET /api/health` and `/`
    through the public ingress. With Key Vault the Secret `bff-customer-env` is created by the API pod, so on a first
-   install the migration runs after the release instead.
+   install the migration runs after the release instead. One deploy per environment runs at a time; a push-triggered
+   deploy whose commit is no longer the tip of `dev` when its turn comes is skipped (the newer push's run deploys), so
+   a slow build of an older commit never overwrites a newer one.
 
 The release passes no per-component tags, so the first run for an environment replaces any set by hand (QA currently
 runs `web-customer:okta-9693938`). The Jobs run through [`scripts/run-job.sh`](../scripts/run-job.sh), which also

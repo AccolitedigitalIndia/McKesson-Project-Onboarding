@@ -237,17 +237,45 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
+      # Only this job is serialised; the builds of two pushes run side by side. So a push-triggered deploy goes ahead
+      # only if its commit is still the tip of the branch, checked here while the job holds the lock: otherwise an
+      # older commit whose build finished last would deploy over the newer one. The newer push's run deploys
+      # instead. Manual runs (QA, a chosen image_tag) always deploy what was asked for.
+      - name: Still the newest commit
+        id: current
+        env:
+          BUILT_HERE: ${{ needs.prepare.outputs.build }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" != push ] || [ "$BUILT_HERE" != true ]; then
+            echo "deploy=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          head=$(git ls-remote origin "$GITHUB_REF" | cut -f1)
+          if [ -z "$head" ]; then
+            echo "::error::Could not read the tip of $GITHUB_REF."
+            exit 1
+          fi
+          if [ "$head" = "$GITHUB_SHA" ]; then
+            echo "deploy=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Not deploying ${GITHUB_SHA::7}: $GITHUB_REF has moved on to ${head::7}, whose own run deploys it."
+            echo "deploy=false" >> "$GITHUB_OUTPUT"
+          fi
+
       # The same major version as the laptop installs: Helm 4 releases use server-side apply, and mixing Helm 3
       # and 4 on one release invites field-manager conflicts.
       - uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4
+        if: steps.current.outputs.deploy == 'true'
         with:
           version: v4.1.4
 
       - uses: azure/use-kubelogin@76597ae0fcbaace21b05e13a2cbf8daee2c6e820 # v1
+        if: steps.current.outputs.deploy == 'true'
         with:
           kubelogin-version: v0.2.22 # pinned: bump on purpose
 
       - uses: azure/login@7184910d9eb2b1c5e48f7073824a90609bb9b6d6 # v2
+        if: steps.current.outputs.deploy == 'true'
         with:
           client-id: ${{ vars[format('DEPLOY_CLIENT_ID_{0}', needs.prepare.outputs.suffix)] }}
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
@@ -256,12 +284,14 @@ jobs:
       # Local accounts are off on a cluster with Entra ID + Azure RBAC, so kubectl signs in through kubelogin with
       # the az session. The first kubectl call fetches the cluster token while the GitHub token is still fresh.
       - name: Cluster credentials
+        if: steps.current.outputs.deploy == 'true'
         run: |
           az aks get-credentials -g "$RESOURCE_GROUP" -n "$CLUSTER" --overwrite-existing --only-show-errors
           kubelogin convert-kubeconfig -l azurecli
           kubectl -n "$NAMESPACE" get deployments
 
       - name: Images exist for the tag
+        if: steps.current.outputs.deploy == 'true'
         run: |
           missing=0
           for image in $IMAGES; do
@@ -277,7 +307,7 @@ jobs:
       # runs after the release instead.
       - name: Migrate the database (before the release)
         id: migrate_first
-        if: inputs.migrate
+        if: steps.current.outputs.deploy == 'true' && inputs.migrate
         run: |
           if kubectl -n "$NAMESPACE" get secret bff-customer-env >/dev/null 2>&1; then
             bash infra/devops/scripts/run-job.sh infra/devops/jobs/db-migrate.yaml "$NAMESPACE" "$REGISTRY" "$TAG"
@@ -290,6 +320,7 @@ jobs:
       # No --atomic: with one replica the old pod keeps serving until the new one is ready, and a failed release
       # stays in place to be inspected (the failure step below prints its state). Roll back with helm rollback.
       - name: Helm release
+        if: steps.current.outputs.deploy == 'true'
         run: |
           helm upgrade --install "$RELEASE" "$CHART" -n "$NAMESPACE" \
             -f "$VALUES_FILE" \
@@ -297,15 +328,16 @@ jobs:
             --wait --timeout 10m
 
       - name: Migrate the database (first install)
-        if: inputs.migrate && steps.migrate_first.outputs.done == 'false'
+        if: steps.current.outputs.deploy == 'true' && inputs.migrate && steps.migrate_first.outputs.done == 'false'
         run: bash infra/devops/scripts/run-job.sh infra/devops/jobs/db-migrate.yaml "$NAMESPACE" "$REGISTRY" "$TAG"
 
       - name: Seed customers
-        if: inputs.seed_customers
+        if: steps.current.outputs.deploy == 'true' && inputs.seed_customers
         run: bash infra/devops/scripts/run-job.sh infra/devops/jobs/seed-customers.yaml "$NAMESPACE" "$REGISTRY" "$TAG"
 
       # Through the public ingress. -k only while the environment's certificate is self-signed (SMOKE_INSECURE).
       - name: Smoke test
+        if: steps.current.outputs.deploy == 'true'
         run: |
           host=$(yq -e '.ingress.singleHost' "$VALUES_FILE")
           opts=(-fsS --retry 6 --retry-delay 5 --retry-all-errors --max-time 10 -o /dev/null)
@@ -324,6 +356,10 @@ jobs:
       - name: Run summary
         if: always()
         run: |
+          if [ "${{ steps.current.outputs.deploy }}" = false ]; then
+            echo "### $ENVIRONMENT deploy: \`$TAG\` skipped (a newer commit's run deploys)" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           {
             echo "### $ENVIRONMENT deploy: \`$TAG\` (${{ job.status }})"
             echo
