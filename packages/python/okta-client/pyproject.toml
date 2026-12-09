@@ -9,6 +9,14 @@ dependencies = [
   "structlog>=24.0",
 ]
 
+[project.optional-dependencies]
+# The cold-storage archive (blob_archive). Only services that switch it on need these.
+archive = [
+  "azure-storage-blob>=12.24",
+  "azure-identity>=1.16",
+  "aiohttp>=3.9",  # the async Azure SDK clients need it
+]
+
 [tool.poetry]
 packages = [{ include = "okta_client", from = "src" }]
 

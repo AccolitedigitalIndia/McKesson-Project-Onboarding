@@ -37,7 +37,7 @@ def _body_text(content: bytes) -> str:
     if not content:
         return "(empty)"
     try:
-        return json.dumps(mask_json(json.loads(content)), indent=2)
+        return json.dumps(mask_json(json.loads(content), pii=False), indent=2)  # demo: show names
     except ValueError:
         return f"(non-JSON body, {len(content)} bytes, not shown)"
 
