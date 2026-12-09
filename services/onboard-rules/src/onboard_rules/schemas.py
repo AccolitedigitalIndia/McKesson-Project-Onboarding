@@ -9,6 +9,9 @@ from pydantic import BaseModel, Field
 
 T = TypeVar("T")
 
+# A rule file is a few kilobytes; this stops a request from making the parser read megabytes.
+MAX_RULE_CHARS = 200_000
+
 
 class Page(BaseModel, Generic[T]):
     items: list[T]
@@ -36,7 +39,9 @@ class ValidationResult(BaseModel):
 
 
 class ValidateRequest(BaseModel):
-    content: str = Field(description="The whole rule file (markdown with a header)")
+    content: str = Field(
+        max_length=MAX_RULE_CHARS, description="The whole rule file (markdown with a header)"
+    )
     rule_id: str | None = Field(
         default=None, description="Existing rule being edited; leave out for a new rule"
     )
@@ -46,11 +51,14 @@ class ValidateRequest(BaseModel):
 
 
 class RuleCreate(BaseModel):
-    content: str = Field(description="The whole rule file. Its header id/name name the rule.")
+    content: str = Field(
+        max_length=MAX_RULE_CHARS,
+        description="The whole rule file. Its header id/name name the rule.",
+    )
 
 
 class RuleUpdate(BaseModel):
-    content: str
+    content: str = Field(max_length=MAX_RULE_CHARS)
     note: str = Field(default="", description="What was asked for / why, kept in the audit trail")
 
 

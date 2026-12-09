@@ -44,7 +44,10 @@ def get_settings() -> Settings:
     # the project uses psycopg 3; a bare postgresql:// would look for psycopg2
     if url.startswith("postgresql://"):
         url = url.replace("postgresql://", "postgresql+psycopg://", 1)
+    # The sample rules are pre-approved under an arbitrary internal user, so they are loaded only on
+    # a developer's machine (ENVIRONMENT=local; an unset value counts as production, ADR-0007).
+    local = os.environ.get("ENVIRONMENT", "").strip().lower() == "local"
     return Settings(
         database_url=url,
-        seed_on_start=_truthy(os.environ.get("ONBOARD_RULES_SEED_ON_START", "true")),
+        seed_on_start=local and _truthy(os.environ.get("ONBOARD_RULES_SEED_ON_START", "true")),
     )
