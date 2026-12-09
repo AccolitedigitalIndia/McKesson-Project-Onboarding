@@ -29,18 +29,25 @@ function EmailScreen() {
   const { goToStep } = useGoToStep();
   const navigate = useNavigate();
   const [notFound, setNotFound] = useState(false);
+  // The backend refused the address (422), for example a reserved domain the page's own check accepts.
+  const [refused, setRefused] = useState(false);
   const [rateLimited, setRateLimited] = useState(false);
 
   const form = useForm({
     defaultValues: { email: "" },
     onSubmit: async ({ value }) => {
       setRateLimited(false);
+      setRefused(false);
       let result;
       try {
         result = await identify.mutateAsync(value.email.trim());
       } catch (err) {
         if (err instanceof ApiError && err.status === 429) {
           setRateLimited(true);
+          return;
+        }
+        if (err instanceof ApiError && err.status === 422) {
+          setRefused(true);
           return;
         }
         await navigate({ to: "/login/error", search: { ref: undefined } });
@@ -87,9 +94,11 @@ function EmailScreen() {
                 const fieldError = field.state.meta.errors[0];
                 const errorText = fieldError
                   ? String(fieldError)
-                  : notFound
-                    ? NOT_FOUND_SCREEN.error
-                    : undefined;
+                  : refused
+                    ? EMAIL_SCREEN.invalidEmail
+                    : notFound
+                      ? NOT_FOUND_SCREEN.error
+                      : undefined;
                 return (
                   <div className="flex flex-col gap-4">
                     <TextField
@@ -103,6 +112,7 @@ function EmailScreen() {
                       onChange={(e) => {
                         field.handleChange(e.target.value);
                         if (notFound) setNotFound(false);
+                        if (refused) setRefused(false);
                       }}
                       onBlur={field.handleBlur}
                       errorText={errorText}

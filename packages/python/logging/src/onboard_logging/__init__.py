@@ -15,7 +15,12 @@ from onboard_logging.errors import (
     error_envelope,
 )
 from onboard_logging.masking import REDACTED, mask_text, scrub
-from onboard_logging.middleware import REQUEST_ID_HEADER, CorrelationMiddleware, bind_user_context
+from onboard_logging.middleware import (
+    REQUEST_ID_HEADER,
+    CorrelationMiddleware,
+    bind_user_context,
+    correlation_headers,
+)
 from onboard_logging.telemetry import init_telemetry
 
 __all__ = [
@@ -31,6 +36,7 @@ __all__ = [
     "bind_user_context",
     "clear_request_context",
     "configure_logging",
+    "correlation_headers",
     "error_envelope",
     "get_logger",
     "init_telemetry",

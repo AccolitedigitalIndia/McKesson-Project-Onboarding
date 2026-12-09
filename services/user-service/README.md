@@ -14,6 +14,8 @@ using the shared `mckesson_db` models. A BFF calls it; never a browser. It runs 
 | GET    | `/users/{uid}`        | one user (external users include `addon_info`)                                                     |
 | PATCH  | `/users/{uid}`        | change `display_name`, `email`, `status` only                                                      |
 | PATCH  | `/users/{uid}/okta`   | record `okta_user_id`, `okta_status`, `okta_created_at` (external users; 404 otherwise)            |
+| POST   | `/users/okta-status-events` | an Okta lifecycle event for the user with that Okta id (`bff-customer` only); see below |
+| POST   | `/users/okta-status-events/{okta_event_id}/factors-reset` | record that the factor reset of that event was done (`bff-customer` only) |
 | DELETE | `/users/{uid}`        | soft delete (`status = 'disabled'`), idempotent, 204                                               |
 | POST   | `/users/{uid}/enable` | back to `active`                                                                                   |
 | POST   | `/users/{uid}/tenants` | body `{"tenant_uid"}`: add a tenant (200, the user); 409 `already_member`                         |
@@ -46,6 +48,24 @@ using the shared `mckesson_db` models. A BFF calls it; never a browser. It runs 
 - **Okta details:** `PATCH /users/{uid}/okta` changes only the fields sent and stamps
   `last_synced_at`; `sync_state` is untouched (it turns `synced` on the first sign-in). An Okta id
   already linked to another user is 409 `okta_id_conflict`.
+- **Okta lifecycle events (MPL344-D1), Okta is the source of truth for status:** an event is applied whatever the user's status was and whoever caused it. So an unsuspend, activate or password change can re-enable a user an OnBoard administrator disabled, and a password set during an invitation can make the invitee `active` before sign-up completes. Recording who disabled a user (so Okta cannot undo a staff decision) is a follow-up, not built. `POST /users/okta-status-events` with `okta_user_id`,
+  `okta_event_id`, `event_type` and `occurred_at` (Okta's `published` time). unsuspend makes the
+  user `active`, suspend and deactivate `disabled` (deactivate also clears `okta_activated_at`:
+  bff-customer resets the person's Okta factors when they are reactivated, so that activation is a
+  new set-up and records a new time), and `user.lifecycle.delete.initiated` puts the
+  user back to `invited` with the Okta id (and its dates) cleared, so a new invitation creates a
+  new Okta user. `user.lifecycle.activate` and `user.account.update_password` do not tell the
+  outcome (activate ends in PROVISIONED or ACTIVE; a password change can be what makes a
+  reactivated user ACTIVE), so they also carry `okta_status`, Okta's status read by the caller
+  (required for these two, 422 for the others), and the user follows it: `STAGED` / `PROVISIONED`
+  -> `invited` (pending user action), `ACTIVE` -> `active`, `SUSPENDED` / `DEPROVISIONED` ->
+  `disabled`; any other status is recorded and the user status kept. A new invitee also becomes
+  `active` when bff-customer completes their sign-up. `okta_status` follows. Every event is kept in
+  `onboard.user_okta_status_event`; a redelivered event id writes nothing (`duplicate: true`), and an
+  event older than one already applied, or about an Okta account the user no longer has, is kept as
+  `superseded` without changing the user. `occurred_at` is required (422 without it). The answer is `{outcome, duplicate, status_before, factors_reset_at, user}`; `POST /users/okta-status-events/{okta_event_id}/factors-reset` (`bff-customer` only, 204) records that the factor reset of a reactivation was done, so a late redelivery does not reset again;
+  404 `not_found` when no external user has (or had) the Okta id. Lock-out and password expiry are
+  not accepted (422) until Open Question Q5 is answered.
 - **Status:** `DELETE` and `/enable` are the intended way to change status (no write when already
   there). `PATCH` also accepts `status`, but prefer the two routes.
 - **Inactivity report:** `GET /users/inactive` counts from `last_login_at`, or from `created_at` for a user
@@ -78,6 +98,18 @@ The shared `authz-core` interceptor runs before every route (`app/guard.py`; `se
   (`invitation-service`, or `bff-internal`'s `/admin/*`) holding the shared `X-Service-Token`; there is no user.
 - `@requires("...")`: a call made for a signed-in user with the signed token a BFF mints per call; the permission
   is read from the database on that call. No route uses it yet.
+
+### Callers and what each can do
+
+Each caller's key admits only the routes below (`@trusted_service_for`); any other route is a 403 `service_not_allowed`. The routes that change an external user's status or Okta details are the sensitive ones.
+
+| Caller               | Routes it may call                                                                                                             |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `bff-customer`       | `POST /users/okta-status-events` (and its `/factors-reset`), `POST /users/invitation-bounces`                                                              |
+| `invitation-service` | `POST /users`, `GET /users`, `PATCH /users/{uid}/okta`, `DELETE /users/{uid}/invitation-bounce`                                 |
+| `bff-internal`       | the rest of `/users` (`GET /users/{uid}`, `GET /users/inactive`, `PATCH`, `DELETE`, `/enable`, tenants), `/auth-*`, `/user-groups` |
+
+**`bff-customer` can change any external user's status.** Before MPL344-D1 its key could only record an email bounce. `POST /users/okta-status-events` now lets it set any external user to `invited`, `active` or `disabled` (and clear their Okta id) for the Okta id it sends. The service does not check that the event came from Okta: it trusts the caller, and `bff-customer` accepts the call only from Okta's event hook, behind the hook secret. So the `bff-customer` key (`USER_SERVICE_TOKENS["bff-customer"]`) must be handled as a key that can disable or re-invite customers, and the hook secret (`OKTA_EVENT_HOOK_SECRET`) protects the same power from the other side. Every applied, duplicate and superseded event is kept in `onboard.user_okta_status_event`, so a change can be traced to the Okta event id.
 
 A route that declares nothing is refused (403) and the service does not start (`assert_routes_declared`). `/docs`,
 `/redoc` and `/openapi.json` sit outside the guard, so they are off unless `ENABLE_DOCS=true`.

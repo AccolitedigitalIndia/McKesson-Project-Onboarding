@@ -8,6 +8,6 @@ from __future__ import annotations
 
 BFF_INTERNAL = "bff-internal"  # the staff app's admin pass-through (roles, permissions, access)
 INVITATION_SERVICE = "invitation-service"  # invites a customer user and records the Okta id
-BFF_CUSTOMER = "bff-customer"  # records an invitation email bounce Okta reported
+BFF_CUSTOMER = "bff-customer"  # records what Okta reports: email bounces, lifecycle events
 
 KNOWN_CALLERS = frozenset({BFF_INTERNAL, INVITATION_SERVICE, BFF_CUSTOMER})

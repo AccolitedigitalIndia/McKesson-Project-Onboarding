@@ -1,5 +1,6 @@
 import type { IdxTransaction } from "@okta/okta-auth-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ApiError } from "../../onboardingApi";
 import { IDX_AUTHENTICATOR, IDX_MESSAGE_KEYS, IDX_REMEDIATION } from "../idxStepMapper";
 
 // auth-js is replaced by a fake client; fetch is stubbed. Nothing reaches Okta or the BFF.
@@ -87,6 +88,24 @@ afterEach(() => {
 });
 
 describe("okta_js password recovery transport", () => {
+  it("a_422_on_start_for_a_reserved_domain_is_an_api_422_not_failed", async () => {
+    fetchMock.mockResolvedValueOnce(json({ detail: "validation error" }, 422));
+
+    await expect(idxRecoveryStart("someone@example.invalid")).rejects.toMatchObject({
+      name: "ApiError",
+      status: 422,
+    });
+  });
+
+  it("a_422_after_the_start_is_failed_not_an_invalid_email", async () => {
+    fetchMock.mockResolvedValueOnce(json({ step: "idx", state: STATE }));
+    client.idx.start.mockRejectedValueOnce(new ApiError(422));
+
+    expect(await idxRecoveryStart("a@clinic.example")).toEqual(
+      expect.objectContaining({ step: "failed" }),
+    );
+  });
+
   it("start_opens_the_bff_attempt_then_runs_okta_recovery_and_returns_reset_sent", async () => {
     fetchMock.mockResolvedValueOnce(json({ step: "idx", state: STATE }));
     client.idx.start.mockResolvedValueOnce(identifyRecoveryTx());
@@ -99,6 +118,10 @@ describe("okta_js password recovery transport", () => {
     expect(calls("/auth/recovery/okta/start")).toHaveLength(1);
     expect(client.idx.start).toHaveBeenCalledWith(
       expect.objectContaining({ flow: "recoverPassword", state: STATE }),
+    );
+    // max_age is for sign-in only (D14): a recovery starts without it.
+    expect(client.idx.start).toHaveBeenCalledWith(
+      expect.not.objectContaining({ maxAge: expect.anything() }),
     );
     expect(result.step).toBe("reset_sent");
   });

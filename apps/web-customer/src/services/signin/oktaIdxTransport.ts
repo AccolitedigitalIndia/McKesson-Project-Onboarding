@@ -95,13 +95,17 @@ function logUnhandledStep(context: string, tx: IdxTransaction): void {
   });
 }
 
-async function guarded(run: () => Promise<SigninStepResponse>): Promise<SigninStepResponse> {
+async function guarded(
+  run: () => Promise<SigninStepResponse>,
+  // Statuses the caller's screen shows itself. Too many attempts is not a failure: the screens
+  // show "Too many attempts" for it (useStepAction and the login screens read an ApiError 429).
+  // Everything else: failed.
+  rethrow: readonly number[] = [429],
+): Promise<SigninStepResponse> {
   try {
     return await run();
   } catch (err) {
-    // Too many attempts is not a failure: the screens show "Too many attempts" for it
-    // (useStepAction and the login screens read an ApiError 429). Everything else: failed.
-    if (err instanceof ApiError && err.status === 429) throw err;
+    if (err instanceof ApiError && rethrow.includes(err.status)) throw err;
     devWarn("okta_idx_call_failed", {
       error: err instanceof Error ? err.name : typeof err,
       status: thrownStatus(err),
@@ -184,6 +188,14 @@ async function settle(client: OktaAuth, tx: IdxTransaction): Promise<SigninStepR
       });
       continue;
     }
+    if (onEnrolment(tx)) {
+      // Okta asks for a sign-in method to be set up during a sign-in: an account whose factors
+      // were reset (reactivated after a deactivate, MPL344-D1) has only its email left. The
+      // activation screens do that set-up (password, then passkey); their steps read the saved
+      // transaction only, so they carry on from here. No passkey options (settle also serves
+      // state reads, and they hold the user's name): the passkey screen asks for them itself.
+      return settleActivation(client, tx, { autoSteps, passkeyOptions: false });
+    }
     if (remediation !== IDX_REMEDIATION.SELECT_AUTHENTICATOR || passkeyFirst(tx)) {
       return mapIdxTransaction(tx);
     }
@@ -237,25 +249,40 @@ export const idxState = (): Promise<SigninStepResponse> =>
       : settle(client, tx);
   });
 
+// A 422 from /auth/signin/okta/start means the backend refused the email's form (for example a
+// reserved domain such as .invalid, which the page's own check accepts): the email screen shows
+// "Enter a valid email address." next to the field, not the failure page.
 export const idxIdentify = (email: string): Promise<SigninStepResponse> =>
   guarded(async () => {
     const start = await postOktaStart(email);
-    if (start.step === "staff") return { step: "staff", redirectTo: start.redirectTo };
-    if (start.step === "not_found") return { step: "not_found" };
-    if (!start.state) return failed();
-    const client = getOktaAuthClient();
-    // A transaction saved for an earlier (or another) user must not be reused,
-    // nor the memory of an earlier activation attempt.
-    client.idx.clearTransactionMeta();
-    // auth-js keeps the flow of an earlier recovery for the life of the page: start in the default.
-    client.idx.setFlow(DEFAULT_FLOW);
-    resetActivationChoice();
-    let tx = await startIdx(client, { state: start.state });
-    if (currentRemediation(tx) === IDX_REMEDIATION.IDENTIFY) {
-      tx = await proceed(client, { step: IDX_REMEDIATION.IDENTIFY, username: email });
-    }
-    return settle(client, tx);
-  });
+    // Only the start call above may answer 422 "the email's form is refused". Anything after it
+    // is a failure of its own: an inner guard turns a later 422 into `failed` (429 still passes).
+    return guarded(() => identifyAfterStart(email, start));
+  }, [429, 422]);
+
+async function identifyAfterStart(
+  email: string,
+  start: Awaited<ReturnType<typeof postOktaStart>>,
+): Promise<SigninStepResponse> {
+  if (start.step === "staff") return { step: "staff", redirectTo: start.redirectTo };
+  if (start.step === "not_found") return { step: "not_found" };
+  if (!start.state) return failed();
+  const client = getOktaAuthClient();
+  // A transaction saved for an earlier (or another) user must not be reused,
+  // nor the memory of an earlier activation attempt.
+  client.idx.clearTransactionMeta();
+  // auth-js keeps the flow of an earlier recovery for the life of the page: start in the default.
+  client.idx.setFlow(DEFAULT_FLOW);
+  resetActivationChoice();
+  // max_age "0": Okta authenticates again even when its own session (left by any earlier Okta
+  // sign-in; it cannot be closed from the browser) is still alive. Sign-in only. A string:
+  // auth-js drops a falsy maxAge.
+  let tx = await startIdx(client, { state: start.state, maxAge: "0" });
+  if (currentRemediation(tx) === IDX_REMEDIATION.IDENTIFY) {
+    tx = await proceed(client, { step: IDX_REMEDIATION.IDENTIFY, username: email });
+  }
+  return settle(client, tx);
+}
 
 export const idxPassword = (password: string): Promise<SigninStepResponse> =>
   guarded(async () => {
@@ -1031,42 +1058,50 @@ async function settleRecovery(client: OktaAuth, tx: IdxTransaction): Promise<Sig
 export const idxRecoveryStart = (email: string): Promise<SigninStepResponse> =>
   guarded(async () => {
     const start = await postOktaRecoveryStart(email);
-    if (start.step === "staff") return { step: "staff", redirectTo: start.redirectTo };
-    if (start.step === "not_found") return { step: "not_found" };
-    if (!start.state) return failed();
-    const client = getOktaAuthClient();
-    // A transaction saved for an earlier (or another) user must not be reused.
-    client.idx.clearTransactionMeta();
-    resetActivationChoice();
-    let tx = await startIdx(client, { flow: RECOVERY_FLOW, state: start.state });
-    // Live run (2026-12-02): the recovery flow opens on `identify` (older orgs: `identify-recovery`).
-    const first = currentRemediation(tx);
-    if (first === IDX_REMEDIATION.IDENTIFY || first === IDX_REMEDIATION.IDENTIFY_RECOVERY) {
-      tx = await proceed(client, { step: first, username: email });
-    }
-    // An org with passkeys first asks which method to use (Passkeys or Password, no email; live
-    // run 2026-12-05). The reset starts from the password challenge, so choose Password.
-    if (
-      currentRemediation(tx) === IDX_REMEDIATION.SELECT_AUTHENTICATOR &&
-      offeredAuthenticatorKeys(tx).includes(IDX_AUTHENTICATOR.PASSWORD)
-    ) {
-      tx = await proceed(client, {
-        step: IDX_REMEDIATION.SELECT_AUTHENTICATOR,
-        authenticator: IDX_AUTHENTICATOR.PASSWORD,
-      });
-    }
-    // Then Okta asks for the CURRENT password and offers the "forgot it" action: take it. That
-    // moves Okta on to the email (confirm the method, then the code).
-    if (
-      currentRemediation(tx) === IDX_REMEDIATION.CHALLENGE_AUTHENTICATOR &&
-      tx.actions?.[RECOVER_ACTION]
-    ) {
-      // Through proceed, not by calling the action: that way the answer is a transaction and the
-      // saved one moves on too (calling it directly leaves the saved transaction one step behind).
-      tx = await proceed(client, { actions: [RECOVER_ACTION] });
-    }
-    return settleRecovery(client, tx);
-  });
+    // As in idxIdentify: only the start call may answer 422; a later one is a failure.
+    return guarded(() => recoveryAfterStart(email, start));
+  }, [429, 422]);
+
+async function recoveryAfterStart(
+  email: string,
+  start: Awaited<ReturnType<typeof postOktaRecoveryStart>>,
+): Promise<SigninStepResponse> {
+  if (start.step === "staff") return { step: "staff", redirectTo: start.redirectTo };
+  if (start.step === "not_found") return { step: "not_found" };
+  if (!start.state) return failed();
+  const client = getOktaAuthClient();
+  // A transaction saved for an earlier (or another) user must not be reused.
+  client.idx.clearTransactionMeta();
+  resetActivationChoice();
+  let tx = await startIdx(client, { flow: RECOVERY_FLOW, state: start.state });
+  // Live run (2026-12-02): the recovery flow opens on `identify` (older orgs: `identify-recovery`).
+  const first = currentRemediation(tx);
+  if (first === IDX_REMEDIATION.IDENTIFY || first === IDX_REMEDIATION.IDENTIFY_RECOVERY) {
+    tx = await proceed(client, { step: first, username: email });
+  }
+  // An org with passkeys first asks which method to use (Passkeys or Password, no email; live
+  // run 2026-12-05). The reset starts from the password challenge, so choose Password.
+  if (
+    currentRemediation(tx) === IDX_REMEDIATION.SELECT_AUTHENTICATOR &&
+    offeredAuthenticatorKeys(tx).includes(IDX_AUTHENTICATOR.PASSWORD)
+  ) {
+    tx = await proceed(client, {
+      step: IDX_REMEDIATION.SELECT_AUTHENTICATOR,
+      authenticator: IDX_AUTHENTICATOR.PASSWORD,
+    });
+  }
+  // Then Okta asks for the CURRENT password and offers the "forgot it" action: take it. That
+  // moves Okta on to the email (confirm the method, then the code).
+  if (
+    currentRemediation(tx) === IDX_REMEDIATION.CHALLENGE_AUTHENTICATOR &&
+    tx.actions?.[RECOVER_ACTION]
+  ) {
+    // Through proceed, not by calling the action: that way the answer is a transaction and the
+    // saved one moves on too (calling it directly leaves the saved transaction one step behind).
+    tx = await proceed(client, { actions: [RECOVER_ACTION] });
+  }
+  return settleRecovery(client, tx);
+}
 
 export const idxRecoveryCode = (code: string): Promise<SigninStepResponse> =>
   guarded(async () => {

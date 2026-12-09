@@ -75,6 +75,14 @@ class UserStatus(StrEnum):
     DISABLED = "disabled"
 
 
+class OktaStatusEventOutcome(StrEnum):
+    """What one Okta lifecycle event did to the user (``user_okta_status_event.outcome``)."""
+
+    APPLIED = "applied"  # the user's status or Okta details changed
+    UNCHANGED = "unchanged"  # the newest event, but the user already was in that state
+    SUPERSEDED = "superseded"  # older than an event already processed: kept, not applied
+
+
 class SyncState(StrEnum):
     """Where an external user's Okta account stands relative to the portal's record."""
 
