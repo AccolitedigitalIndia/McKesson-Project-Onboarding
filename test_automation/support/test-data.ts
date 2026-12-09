@@ -139,6 +139,10 @@ export const urls = {
 
 // What the target offers (see 'features' in environments.json).
 export const features = environment.features;
+// E2E_SIGNIN_V2=true: the target's web app and BFF carry dev's 9 Dec sign-in fixes (a reserved-domain
+// email gets "Enter a valid email address." on the page, MPL-1002; every sign-in asks Okta to
+// authenticate again with max_age 0, MPL-992). Until then those two specs are expected to fail.
+export const signinV2 = process.env.E2E_SIGNIN_V2 === "true";
 export const SKIP_NO_CUSTOMER_SIGNIN = `needs an identity provider behind the customer sign-in, which E2E_ENV=${environment.name} does not have`;
 export const SKIP_NO_MOCK_SIGNIN = `needs the local mock sign-in (SIGNIN_GATEWAY=mock, ENVIRONMENT=local only), which E2E_ENV=${environment.name} does not have`;
 export const SKIP_NO_MOCK_AUTH =
@@ -158,6 +162,12 @@ export const invitationEnabled =
   (!environment.startServers && !!environment.invitation && !!invitationApiKey);
 export const invitationSendEnabled =
   invitationEnabled && process.env.E2E_INVITATION_SEND === "true";
+// E2E_INVITATION_V2=true: the target runs dev's MPL-971 / MPL344-D2 invitation service (202
+// "accepted", names limited to 50 letters, reset-factors, recovery-state by Okta id). Set it
+// once QA is redeployed with that code; without it those specs are skipped.
+export const invitationV2 = invitationEnabled && process.env.E2E_INVITATION_V2 === "true";
+export const SKIP_NO_INVITATION_V2 =
+  "needs the invitation service with dev's MPL-971 / MPL344-D2 change: set E2E_INVITATION_V2=true once QA runs it";
 export const SKIP_NO_INVITATION_SEND =
   "creates real users in Okta: set E2E_INVITATION_SEND=true (and E2E_INVITATION_API_KEY on a deployed target)";
 

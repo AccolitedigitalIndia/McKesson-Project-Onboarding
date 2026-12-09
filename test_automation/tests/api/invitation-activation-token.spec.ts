@@ -8,6 +8,7 @@ import {
   testmailEnabled,
   waitForEmail,
 } from "../../support/testmail";
+import { INVITE_ACCEPTED, expectInvitationBody } from "../../support/invitation";
 import {
   environment,
   invitationApiKey,
@@ -68,11 +69,9 @@ test.describe("invitation: activation token from the Okta email", () => {
       api.post(INVITE, {
         data: { email, tenant_code: invitationData.activationTenantCode, is_primary: true },
       }));
-    expect(res.status(), await res.text()).toBe(201);
+    expect(INVITE_ACCEPTED, await res.text()).toContain(res.status());
     const invited = await res.json();
-    expect(invited).toMatchObject({ email, status: "invited" });
-    expect(invited.uid).toBeTruthy();
-    expect(invited.tenant_uids).toHaveLength(1);
+    expectInvitationBody(res.status(), invited, email);
     await api.dispose();
 
     const message = await test.step("wait for the Okta activation email", () =>
@@ -85,12 +84,12 @@ test.describe("invitation: activation token from the Okta email", () => {
     const result = {
       environment: environment.name,
       email,
-      uid: invited.uid,
+      uid: invited.uid ?? null, // the 202 answer carries no uid
       tenantCode: invitationData.activationTenantCode,
       token,
       activationUrl,
       emailLink: link,
-      createdAt: invited.created_at,
+      createdAt: invited.created_at ?? new Date().toISOString(),
     };
     // Not test-results/: Playwright empties that folder at the start of every run.
     mkdirSync(OUTPUT_DIR, { recursive: true });

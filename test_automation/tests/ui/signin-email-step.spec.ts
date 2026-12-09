@@ -4,6 +4,7 @@ import { enterEmail } from "../../support/signin";
 import {
   authData,
   features,
+  signinV2,
   SKIP_NO_CUSTOMER_SIGNIN,
   SKIP_NO_MOCK_SIGNIN,
   SKIP_NO_STAFF_HANDOFF,
@@ -91,16 +92,23 @@ test.describe("sign-in email step: routing", () => {
     });
   }
 
-  // [MPL-339 AC6-06] A reserved domain (.invalid) should get the same "not
-  // found" message on the sign-in page, not the error page. Fails today on
-  // both the okta_js sign-in and the mock (MPL-1002).
-  test("an address on a reserved domain gets the not-found message, not the error page", async ({
+  // [MPL-339 AC6-06] A reserved domain (.invalid) stays on the sign-in page with a message, not the
+  // error page. Dev's 9 Dec fix (MPL-1002) shows "Enter a valid email address." next to the field;
+  // the not-found screen is also fine. Fails until the target runs that build (E2E_SIGNIN_V2).
+  test("an address on a reserved domain gets a message on the sign-in page, not the error page", async ({
     page,
   }) => {
-    test.fail(true, "MPL-1002 (MPL339-D13): shows /login/error (okta_js and the mock)");
+    test.fail(
+      !signinV2,
+      "MPL-1002 (MPL339-D13): shows /login/error until dev's 9 Dec web build is deployed",
+    );
     await page.goto("/login");
     await enterEmail(page, "qa-not-a-user@example.invalid");
-    await expect(page.getByRole("heading", { name: NOT_FOUND })).toBeVisible({ timeout: 15_000 });
+    await expect(
+      page.getByText(new RegExp(`${NOT_FOUND}|Enter a valid email address`)),
+    ).toBeVisible({
+      timeout: 15_000,
+    });
     await expect(page).toHaveURL(/\/login$/);
   });
 });

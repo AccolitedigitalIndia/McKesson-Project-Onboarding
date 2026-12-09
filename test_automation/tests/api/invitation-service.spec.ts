@@ -1,8 +1,10 @@
 import { expect, test } from "@playwright/test";
 import {
   INVITE,
+  INVITE_ACCEPTED,
   RECOVERY_STATE,
   RESEND,
+  expectInvitationBody,
   invitationApi,
   oktaAccountState,
   post,
@@ -13,8 +15,10 @@ import {
   invitationData,
   invitationEnabled,
   invitationSendEnabled,
+  invitationV2,
   newInviteEmail,
   SKIP_NO_INVITATION_SEND,
+  SKIP_NO_INVITATION_V2,
 } from "../../support/test-data";
 import { newTestmailInbox, testmailEnabled } from "../../support/testmail";
 
@@ -255,18 +259,25 @@ test.describe("invitation service: sending invitations", () => {
   test("inviting a new address records them as invited", async () => {
     const api = await invitationApi();
     const res = await post(api, INVITE, { email, tenant_code: invitationData.customerTenantCode });
-    expect(res.status()).toBe(201);
+    expect(INVITE_ACCEPTED).toContain(res.status());
     const body = await res.json();
-    expect(body).toMatchObject({ email, status: "invited" });
-    expect(body.tenant_uids).toHaveLength(1);
+    expectInvitationBody(res.status(), body, email);
+    if (res.status() === 201) expect(body.tenant_uids).toHaveLength(1);
     await api.dispose();
   });
 
-  test("inviting the same address again re-sends the email and keeps them invited", async () => {
+  // Before MPL-971 the same address was invited again (the email re-sent, 200/201). Now an address
+  // that already has the tenant answers 409 `already_member` and no email goes out.
+  test("inviting the same address for the same tenant again keeps them invited", async () => {
     const api = await invitationApi();
     const res = await post(api, INVITE, { email, tenant_code: invitationData.customerTenantCode });
-    expect([200, 201]).toContain(res.status());
-    expect(await res.json()).toMatchObject({ email, status: "invited" });
+    if (invitationV2) expect(res.status()).toBe(409);
+    if (res.status() === 409) {
+      expect(JSON.stringify(await res.json())).toContain("already_member");
+    } else {
+      expect([200, 201]).toContain(res.status());
+      expect(await res.json()).toMatchObject({ email, status: "invited" });
+    }
     await api.dispose();
   });
 
@@ -310,8 +321,8 @@ test.describe("invitation service: primary and secondary contacts", () => {
       tenant_code: invitationData.customerTenantCode,
       is_primary: true,
     });
-    expect(res.status()).toBe(201);
-    tenantUids = (await res.json()).tenant_uids;
+    expect(INVITE_ACCEPTED).toContain(res.status());
+    tenantUids = (await res.json()).tenant_uids ?? [];
     await api.dispose();
   });
 
@@ -322,10 +333,10 @@ test.describe("invitation service: primary and secondary contacts", () => {
       tenant_code: invitationData.customerTenantCode,
       is_primary: false,
     });
-    expect(res.status()).toBe(201);
+    expect(INVITE_ACCEPTED).toContain(res.status());
     const body = await res.json();
-    expect(body).toMatchObject({ email: secondary, status: "invited" });
-    expect(body.tenant_uids).toEqual(tenantUids);
+    expectInvitationBody(res.status(), body, secondary);
+    if (res.status() === 201) expect(body.tenant_uids).toEqual(tenantUids);
     await api.dispose();
   });
 
@@ -346,5 +357,100 @@ test.describe("invitation service: primary and secondary contacts", () => {
       expect(state.httpStatus, email).toBe(200);
       expect(state.status, email).toBe("PROVISIONED");
     }
+  });
+});
+
+// Dev's MPL-971 / MPL344-D2 / MPL344-D1 change to the invitation service. These specs need the
+// service to run that code (E2E_INVITATION_V2=true); none of them creates an Okta user.
+const RESET_FACTORS = "/invitationService/reset-factors";
+
+test.describe("invitation service: names Okta would refuse (MPL344-D2)", () => {
+  test.skip(!invitationV2, SKIP_NO_INVITATION_V2);
+
+  for (const [label, value] of [
+    ["longer than 50 characters", "A".repeat(51)],
+    ["with a digit", "Ann3"],
+    ["with markup", "<b>Ann</b>"],
+    ["with a new line", "Ann\nLee"],
+    ["with no letter", "-- --"],
+  ] as const) {
+    test(`a first name ${label} is refused before anything is sent to Okta`, async () => {
+      const api = await invitationApi();
+      const res = await post(api, INVITE, {
+        email: newInviteEmail(),
+        tenant_code: invitationData.customerTenantCode,
+        first_name: value,
+      });
+      expect(res.status()).toBe(422);
+      expect(JSON.stringify(await res.json())).toContain("first_name");
+      await api.dispose();
+    });
+  }
+
+  for (const name of ["O'Brien", "Mary-Jane", "Zoë Müller", "St. John, Jr."]) {
+    test(`the name "${name}" passes the name check`, async () => {
+      // A valid name with an invalid tenant: 422 about the tenant, not about the name.
+      const api = await invitationApi();
+      const res = await post(api, INVITE, {
+        email: newInviteEmail(),
+        tenant_code: "ZZ_NO_SUCH_TENANT",
+        first_name: name,
+        last_name: name,
+      });
+      expect(JSON.stringify(await res.json())).not.toContain("first_name");
+      await api.dispose();
+    });
+  }
+});
+
+test.describe("invitation service: recovery-state and reset-factors take an Okta user id", () => {
+  test.skip(!invitationV2, SKIP_NO_INVITATION_V2);
+
+  test("recovery-state with both an email and an Okta user id is refused", async () => {
+    const api = await invitationApi();
+    const res = await post(api, RECOVERY_STATE, {
+      email: invitationData.invalidEmail,
+      okta_user_id: "00uAAAAAAAAAAAAAAAAA",
+    });
+    expect(res.status()).toBe(422);
+    await api.dispose();
+  });
+
+  test("recovery-state with neither is refused", async () => {
+    const api = await invitationApi();
+    expect((await post(api, RECOVERY_STATE, {})).status()).toBe(422);
+    await api.dispose();
+  });
+
+  test("an Okta user id with a path in it is refused", async () => {
+    const api = await invitationApi();
+    expect((await post(api, RECOVERY_STATE, { okta_user_id: "../users" })).status()).toBe(422);
+    expect((await post(api, RESET_FACTORS, { okta_user_id: "00u/../x" })).status()).toBe(422);
+    await api.dispose();
+  });
+
+  test("an Okta user id Okta does not know answers 404", async () => {
+    const api = await invitationApi();
+    expect(
+      (await post(api, RECOVERY_STATE, { okta_user_id: "00uZZZZZZZZZZZZZZZZZ" })).status(),
+    ).toBe(404);
+    expect(
+      (await post(api, RESET_FACTORS, { okta_user_id: "00uZZZZZZZZZZZZZZZZZ" })).status(),
+    ).toBe(404);
+    await api.dispose();
+  });
+
+  test("reset-factors without the API key is refused, and with an unexpected field is refused", async () => {
+    const anon = await invitationApi("");
+    const refused = await post(anon, RESET_FACTORS, { okta_user_id: "00uZZZZZZZZZZZZZZZZZ" });
+    expect([401, 403]).toContain(refused.status());
+    await anon.dispose();
+    const api = await invitationApi();
+    const extra = await post(api, RESET_FACTORS, {
+      okta_user_id: "00uZZZZZZZZZZZZZZZZZ",
+      email: "a@b.co",
+    });
+    expect(extra.status()).toBe(422);
+    await api.dispose();
   });
 });

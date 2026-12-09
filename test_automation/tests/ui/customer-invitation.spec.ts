@@ -1,7 +1,9 @@
 import { expect, test } from "../../support/fixtures";
 import {
   INVITE,
+  INVITE_ACCEPTED,
   RESEND,
+  expectInvitationBody,
   invitationApi,
   oktaAccountState,
   post,
@@ -136,14 +138,17 @@ test.describe("a new primary contact is invited, and can ask for a new invitatio
       first_name: "Qa",
       last_name: "Contact",
     });
-    expect(res.status()).toBe(201);
+    expect(INVITE_ACCEPTED).toContain(res.status());
     invited = await res.json();
+    expectInvitationBody(res.status(), invited, inbox.email);
     await api.dispose();
     const mail = await waitForEmail(inbox, { receivedAfter: sentAt });
-    test.info().annotations.push(
-      { type: "email subject", description: mail.subject ?? "" },
-      { type: "email sender", description: (mail.from ?? "").replace(/<.*>/, "<address>") },
-    );
+    test
+      .info()
+      .annotations.push(
+        { type: "email subject", description: mail.subject ?? "" },
+        { type: "email sender", description: (mail.from ?? "").replace(/<.*>/, "<address>") },
+      );
     const link = activationLink(mail);
     emailLink = link;
     emailText = `${mail.subject ?? ""} ${mail.text ?? ""}`;
@@ -154,8 +159,11 @@ test.describe("a new primary contact is invited, and can ask for a new invitatio
   // [TC-E503-001] The person is recorded as invited on the practice; Okta holds
   // a new account waiting to be activated; the activation email arrived.
   test("the contact is recorded as invited on the practice, and Okta holds a pending account", async () => {
-    expect(invited).toMatchObject({ email: inbox.email, status: "invited" });
-    expect(invited.tenant_uids as string[]).toHaveLength(1);
+    // The new API (202) says nothing about the person: Okta's PROVISIONED state below is the proof.
+    if (invited.status !== "accepted") {
+      expect(invited).toMatchObject({ email: inbox.email, status: "invited" });
+      expect(invited.tenant_uids as string[]).toHaveLength(1);
+    }
     const state = await oktaAccountState(inbox.email);
     expect(state.httpStatus).toBe(200);
     expect(state.status).toBe("PROVISIONED");
@@ -188,13 +196,12 @@ test.describe("a new primary contact is invited, and can ask for a new invitatio
 
   // [TC-E503-007, 009] An expired or unknown link lets the customer ask for a
   // new invitation; the new link works and the first one stops working.
-  // Fails on QA today: the answer is the "We couldn't sign you in" error page
-  // for every address (MPL-1023).
+  // MPL-1023 (the answer was the "We couldn't sign you in" error page) no longer
+  // reproduces on QA (8 Dec 2026).
   test("from the expired page, asking for a new invitation sends one, and the old link stops working", async ({
     page,
   }) => {
     test.skip(!features.customerSignin, SKIP_NO_CUSTOMER_SIGNIN);
-    test.fail(!features.mockSignin, "MPL-1023: on QA the request ends on the sign-in error page");
     test.setTimeout(180_000);
     await page.goto("/activate?token=qaUnknownToken000000000");
     await expect(page).toHaveURL(/\/activate\/expired$/, { timeout: 30_000 });
@@ -220,7 +227,6 @@ test.describe("a new primary contact is invited, and can ask for a new invitatio
     page,
   }) => {
     test.skip(!features.customerSignin, SKIP_NO_CUSTOMER_SIGNIN);
-    test.fail(!features.mockSignin, "MPL-1023: on QA the request ends on the sign-in error page");
     test.setTimeout(90_000);
     await page.goto("/activate/expired");
     await page.getByLabel("Work email address").fill(newInviteEmail());

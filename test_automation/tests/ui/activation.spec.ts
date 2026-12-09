@@ -27,6 +27,7 @@ import {
 import {
   authData,
   features,
+  signinV2,
   invitationData,
   invitationSendEnabled,
   SKIP_NO_CUSTOMER_SIGNIN,
@@ -467,7 +468,8 @@ test.describe("activation: a real invitation", () => {
       is_primary: true,
     });
     expect(again.status()).toBe(409);
-    expect(JSON.stringify(await again.json())).toContain("already_active");
+    // `already_active` before MPL-971; now the account has the tenant already: `already_member`.
+    expect(JSON.stringify(await again.json())).toMatch(/already_active|already_member/);
     await api.dispose();
     expect((await oktaAccountState(inbox.email)).status).toBe("ACTIVE");
     await expect(waitForEmail(inbox, { receivedAfter: before, timeoutMs: 15_000 })).rejects.toThrow(
@@ -564,10 +566,9 @@ test.describe("activation: a real invitation", () => {
     expect(await sessionStatus(page)).toBe(401);
   });
 
-  // MPL-347 TC-E502-029: slow (5.5 minutes); fails today (MPL-1018: error page).
+  // MPL-347 TC-E502-029: slow (5.5 minutes). MPL-1018 (error page) no longer reproduces on QA (8 Dec 2026).
   test("an expired code is refused with a way to get a new one", async ({ page }) => {
     test.skip(!slowEnabled, SKIP_NO_SLOW);
-    test.fail(true, "MPL-1018 (MPL347-D4): goes to /login/error 'We couldn't sign you in'");
     test.setTimeout(600_000);
     const at = await toCodeScreen(page);
     const code = codeOf(await waitForEmail(inbox, { receivedAfter: at }));
@@ -605,7 +606,7 @@ test.describe("activation: a real invitation", () => {
 // test-output/passkey-customers (git-ignored). To reuse a saved customer
 // instead (no new Okta user), set E2E_PASSKEY_CUSTOMER=<its email>.
 test.describe("activation: a real invitation with a passkey", () => {
-    test.skip(!passkeysInScope, SKIP_PASSKEY_OUT_OF_SCOPE);
+  test.skip(!passkeysInScope, SKIP_PASSKEY_OUT_OF_SCOPE);
   test.skip(!features.customerSignin, SKIP_NO_CUSTOMER_SIGNIN);
   test.skip(!invitationSendEnabled, SKIP_NO_INVITATION_SEND);
   test.skip(!testmailEnabled, SKIP_NO_TESTMAIL);
@@ -648,7 +649,10 @@ test.describe("activation: a real invitation with a passkey", () => {
   test("after signing out, entering the email alone does not sign the customer in", async ({
     page,
   }) => {
-    test.fail(true, "MPL-992 (MPL339-D14): sign-out leaves the Okta session open");
+    test.fail(
+      !signinV2,
+      "MPL-992 (MPL339-D14): sign-out leaves the Okta session open until dev's 9 Dec sign-in build (max_age 0) is deployed",
+    );
     test.setTimeout(180_000);
     await signInWithPasskey(page, customer);
     await signOut(page);

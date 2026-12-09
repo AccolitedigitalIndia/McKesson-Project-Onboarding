@@ -20,9 +20,7 @@ let lastCheck = 0;
 let lastFree = Number.POSITIVE_INFINITY;
 
 function enabled(): boolean {
-  return (
-    !environment.startServers && oktaCleanupConfigured() && process.env.OKTA_CLEANUP !== "off"
-  );
+  return !environment.startServers && oktaCleanupConfigured() && process.env.OKTA_CLEANUP !== "off";
 }
 
 /**
@@ -66,7 +64,9 @@ export async function ensureOktaSlot(needed = 1, { force = false } = {}): Promis
 
 /** True when an error or answer says Okta refused because the org has no free user slot. */
 export function looksLikeOktaFull(text: string): boolean {
-  return /\b502\b|Okta request failed|E0000(?:2|3)\d\d|user limit|licen[cs]e/i.test(text);
+  return /\b502\b|Okta request failed|okta_request_failed|okta_unavailable|E0000(?:2|3)\d\d|user limit|licen[cs]e/i.test(
+    text,
+  );
 }
 
 /**

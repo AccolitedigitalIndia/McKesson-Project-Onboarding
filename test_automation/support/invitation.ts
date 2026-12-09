@@ -11,6 +11,31 @@ import { environment, invitationApiKey, invitationData, urls } from "./test-data
 // is a pause, not a failure of the service, so it is retried here.
 
 export const INVITE = "/invitationService";
+
+/**
+ * What POST /invitationService answers when it takes an invitation. Until dev's MPL-971 change (QA
+ * before its redeploy) it answered 201 with the user; since then it answers 202
+ * {"status": "accepted"} and tells nothing about the person. Both are accepted here.
+ */
+export const INVITE_ACCEPTED = [201, 202];
+
+/** Checks the body of an accepted invitation, whichever API version answered. */
+export function expectInvitationBody(
+  status: number,
+  body: Record<string, unknown>,
+  email: string,
+): void {
+  if (status === 202) {
+    // The new answer is the same for every address and carries nothing about the person.
+    if (JSON.stringify(body) !== JSON.stringify({ status: "accepted" })) {
+      throw new Error(`202 body should be {"status":"accepted"}: ${JSON.stringify(body)}`);
+    }
+    return;
+  }
+  if (body.email !== email || body.status !== "invited") {
+    throw new Error(`201 body should be the invited user: ${JSON.stringify(body)}`);
+  }
+}
 export const RESEND = "/invitationService/resend";
 
 export async function invitationApi(apiKey: string = invitationApiKey): Promise<APIRequestContext> {
@@ -42,13 +67,13 @@ export async function post(
 export async function inviteCustomer(
   email: string,
   tenantCode = invitationData.customerTenantCode,
-): Promise<{ uid: string; email: string; status: string }> {
+): Promise<Record<string, unknown>> {
   // A full Okta org (10 users on QA) answers 502: free the slots with the clean-up and try again.
   return withFreedSlot(async () => {
     const api = await invitationApi();
     try {
       const res = await post(api, INVITE, { email, tenant_code: tenantCode, is_primary: true });
-      if (res.status() !== 201) {
+      if (!INVITE_ACCEPTED.includes(res.status())) {
         throw new Error(
           `invitation for a new address answered ${res.status()}: ${await res.text()}`,
         );
