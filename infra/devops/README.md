@@ -29,8 +29,10 @@ infra/devops/
 - **Staff app** (off by default): `bff-internal` is an entry in `services` (Key Vault + its own workload identity, like
   `user-service`), `webInternal` is the SPA, and `internalIngress` gives them their own hostname (`/auth` and `/api`
   go to `bff-internal` unchanged, the rest to `web-internal`). Turn it on by layering
-  `values/values-staff-dev.yaml` after the customer values file; it still holds `REPLACE-ME` markers (hostname,
-  workload identity client ID, staff Okta client ID), so the chart refuses to render until they are filled in.
+  `values/values-staff-dev.yaml` after the customer values file. The overlay is filled in (no `REPLACE-ME` left), so
+  layering it deploys the staff app. It needs the `dev-staff-*` Key Vault secrets and `id-bff-internal-dev` to exist,
+  and the host stays unreachable until its DNS record, TLS secret and Okta redirect URI exist. On dev it is installed as
+  its own release (`onboarding-staff`, with the customer services switched off), so it cannot hold up the customer release.
 - Registry and image tag are never in git: the pipeline passes `global.registry` and `global.imageTag`
   (the short commit SHA).
 - Secrets are never in git. Either a pre-existing Kubernetes Secret (`bffCustomer.existingSecret`, used in dev
