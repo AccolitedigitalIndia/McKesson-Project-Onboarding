@@ -60,7 +60,8 @@ bffCustomer:
     # Lost-passkey replacement (#35, 3.12) is OFF on dev: without OKTA_ADMIN_* the API refuses to start unless this
     # is "true". It needs an Okta API Services app in integrator-5878844 (client ID, key, and its private key in the
     # dev vault as OKTA_ADMIN_PRIVATE_KEY, admin role limited to the customer group: docs/okta-setup.md 7.2). When
-    # that exists, add OKTA_ADMIN_ORG_URL / OKTA_ADMIN_CLIENT_ID / OKTA_ADMIN_KEY_ID here and remove this line.
+    # that exists, add OKTA_ADMIN_ORG_URL / OKTA_ADMIN_CLIENT_ID / OKTA_ADMIN_KEY_ID here, plus
+    # OKTA_ADMIN_DPOP_ENABLED: "true" (DPoP is on in dev), and remove this line.
     # Passkey sign-in itself is not affected.
     PASSKEY_REPLACEMENT_DISABLED: "true"
     # STAFF_EMAIL_DOMAINS / STAFF_SIGNIN_URL deliberately unset: no staff hand-off (bff-internal is not deployed).
@@ -119,6 +120,13 @@ services:
       # Its Okta Management API credentials: read at startup from this vault, secrets BFF-EXT-OKTA-API-URL and
       # BFF-EXT-OKTA-API-TOKEN (names fixed in the code), with its workload identity. They must belong to the
       # same Okta org as OKTA_ISSUER above. Local runs of invitation-service read the same two secrets.
+      # TODO (MPL339-D2): the service now refuses a static token unless ENVIRONMENT=local, so dev must
+      # move to the OAuth service app before this release: add OKTA_ORG_URL, OKTA_CLIENT_ID and
+      # OKTA_KEY_ID here (copy values-qa.yaml) and put the key in BFF-EXT-OKTA-PRIVATE-KEY.
+      # DPoP: dev is meant to run with it on (off only locally). Add this line together with the OAuth
+      # values above, and turn on "Require DPoP header" on the Okta app; without the OAuth service app
+      # the service refuses to start with it ("OKTA_DPOP_ENABLED needs the OAuth service app").
+      # OKTA_DPOP_ENABLED: "true"
       KEY_VAULT_URL: https://kv-mckesson-dev01.vault.azure.net/
       OKTA_ARCHIVE_ENABLED: "false"
     secrets:

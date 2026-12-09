@@ -81,6 +81,8 @@ class OktaAdminSettings:
     A different app from the customer sign-in app (OKTA_CLIENT_ID / OKTA_CLIENT_SECRET). The
     scope needed is `okta.users.manage`; keep it that narrow. The scope covers every user, so the
     app's admin role must be a custom role limited to the customer group (docs/okta-setup.md).
+    `dpop` (OKTA_ADMIN_DPOP_ENABLED, default false) sender-constrains its access token (RFC 9449);
+    it must equal the app's "Require DPoP header" setting in Okta.
     """
 
     org_url: str
@@ -92,6 +94,7 @@ class OktaAdminSettings:
     # Okta's creation options carry only an RP name, so the browser would use the page's own host,
     # which differs when the app runs on a subdomain. Set, it is added to the options.
     rp_id: str | None = None
+    dpop: bool = False
 
 
 def replacement_disabled_on_purpose() -> bool:
@@ -134,6 +137,7 @@ def load_admin_settings() -> OktaAdminSettings | None:
         client_id=client_id,
         private_key=private_key,
         key_id=os.getenv("OKTA_ADMIN_KEY_ID", "").strip() or None,
+        dpop=os.getenv("OKTA_ADMIN_DPOP_ENABLED", "").strip().lower() in ("1", "true", "yes", "on"),
         scopes=scopes or ("okta.users.manage",),
         rp_id=os.getenv("WEBAUTHN_RP_ID", "").strip().lower() or None,
     )
@@ -148,6 +152,7 @@ def build_okta_client(settings: OktaAdminSettings) -> OktaUsersApiClient:
         private_key=settings.private_key,
         scopes=settings.scopes,
         key_id=settings.key_id,
+        dpop=settings.dpop,
     )
     return OktaUsersApiClient.from_config(org_url=settings.org_url, token_provider=provider)
 

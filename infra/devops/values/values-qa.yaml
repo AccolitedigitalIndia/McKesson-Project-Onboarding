@@ -50,6 +50,8 @@ bffCustomer:
     OKTA_ADMIN_ORG_URL: https://integrator-9693938.okta.com
     OKTA_ADMIN_CLIENT_ID: 0oa1aoggfui0Vk3bl698
     OKTA_ADMIN_KEY_ID: wtdu6HXPNmPzEMJeQL-LXIQThvyMousZHkZ4RcQ4rJM
+    # DPoP on (QA and dev on, local off). Must equal the API Services app's "Require DPoP header" setting.
+    OKTA_ADMIN_DPOP_ENABLED: "true"
     # Invite emails through QA's Azure Communication Services (Azure-managed domain, Terraform output).
     ACS_SENDER_ADDRESS: DoNotReply@44a9f698-a520-4663-9de4-20bb5f2e8584.azurecomm.net
     # Bounced invitation emails are recorded through user-service (X-Service-Token = qa-user-service-token).
@@ -120,6 +122,7 @@ services:
       OKTA_ORG_URL: https://integrator-9693938.okta.com
       OKTA_CLIENT_ID: 0oa1aoggfui0Vk3bl698 # the API Services app in integrator-9693938 (NOT the customer app's)
       OKTA_KEY_ID: wtdu6HXPNmPzEMJeQL-LXIQThvyMousZHkZ4RcQ4rJM # id of the public key on that app; the private key is in the vault
+      OKTA_DPOP_ENABLED: "true" # must equal the app's "Require DPoP header" setting in Okta
       OKTA_ARCHIVE_ENABLED: "false"
     secrets:
       - { objectName: qa-invitation-api-key, envName: INTERNAL_API_KEY }

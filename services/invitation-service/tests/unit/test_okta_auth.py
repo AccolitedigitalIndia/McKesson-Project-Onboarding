@@ -90,18 +90,19 @@ def test_a_static_token_is_refused_in_any_deployed_looking_environment(environme
 
 
 @pytest.mark.parametrize("environment", ["dev", " DEV ", "Development"])
-def test_a_static_token_is_accepted_in_dev_with_an_api_key(environment: str) -> None:
-    assert settings(okta_api_token="t", environment=environment, internal_api_key="k")
+def test_a_static_token_is_refused_in_dev_and_development(environment: str) -> None:
+    # MPL339-D2: dev is a deployed environment, so the OAuth service app is the only method there.
+    with pytest.raises(ValidationError, match="only allowed when ENVIRONMENT"):
+        settings(okta_api_token="t", environment=environment, internal_api_key="k")
 
 
-def test_dev_with_a_static_token_still_needs_an_api_key() -> None:
-    with pytest.raises(ValidationError, match="INTERNAL_API_KEY"):
-        settings(okta_api_token="t", environment="dev")
+def test_a_static_token_is_accepted_in_local() -> None:
+    assert settings(okta_api_token="t", environment="local")
 
 
 @pytest.mark.parametrize(
     ("environment", "expected"),
-    [("local", True), (" LOCAL ", True), ("dev", False), ("Dev", False), ("development", False)],
+    [("local", True), (" LOCAL ", True)],
 )
 def test_the_demo_print_is_local_only(environment: str, expected: bool) -> None:
     s = settings(
@@ -302,7 +303,7 @@ def _deployed_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setenv("OKTA_PRIVATE_KEY", "PEM-FROM-ENV")  # must be ignored when deployed
 
 
-@pytest.mark.parametrize("environment", ["production", "staging", None])
+@pytest.mark.parametrize("environment", ["production", "staging", "dev", "development", None])
 def test_a_private_key_in_the_environment_is_ignored_outside_local(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, environment: str | None
 ) -> None:
@@ -336,7 +337,8 @@ def test_an_unset_environment_means_production() -> None:
     ("environment", "client_id", "expected"),
     [
         ("local", None, "ssws"),
-        ("dev", None, "ssws"),
+        ("dev", None, "oauth"),
+        ("development", None, "oauth"),
         ("local", "0oaSERVICE", "oauth"),  # a client id means the OAuth service app
         ("production", None, "oauth"),
         ("staging", None, "oauth"),
@@ -377,3 +379,13 @@ def test_environment_set_only_in_dotenv_picks_the_method_too(
     _, reads = _get_settings_with_vault(monkeypatch)
 
     assert reads == ["ssws"]  # not "oauth": .env is read the same way everywhere
+
+
+def test_dpop_needs_the_oauth_service_app() -> None:
+    with pytest.raises(ValidationError, match="OKTA_DPOP_ENABLED needs the OAuth"):
+        settings(okta_api_token="t", okta_dpop_enabled=True)
+
+
+def test_dpop_is_off_by_default_and_can_be_switched_on_for_oauth() -> None:
+    assert settings(**OAUTH).okta_dpop_enabled is False
+    assert settings(okta_dpop_enabled=True, **OAUTH).okta_dpop_enabled is True

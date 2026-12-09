@@ -193,6 +193,27 @@ describe("oktaIdxTransport", () => {
     expect(client.idx.start).not.toHaveBeenCalled();
   });
 
+  // A reserved domain (.invalid, .test) passes the page's own check but the backend answers 422:
+  // the email screen shows "Enter a valid email address.", not the failure page.
+  it.each(["qa-not-a-user@example.invalid", "someone@clinic.test"])(
+    "a_422_on_start_for_%s_is_an_api_422_not_failed",
+    async (email) => {
+      fetchMock.mockResolvedValueOnce(json({ detail: "validation error" }, 422));
+
+      await expect(idxIdentify(email)).rejects.toMatchObject({ name: "ApiError", status: 422 });
+
+      expect(getOktaAuthClient).not.toHaveBeenCalled();
+    },
+  );
+
+  it("a_500_on_start_is_still_failed", async () => {
+    fetchMock.mockResolvedValueOnce(json({ detail: "boom" }, 500));
+
+    expect(await idxIdentify("a@clinic.example")).toEqual(
+      expect.objectContaining({ step: "failed" }),
+    );
+  });
+
   it("clears_saved_transaction_before_identify", async () => {
     fetchMock.mockResolvedValueOnce(json({ step: "idx", state: STATE }));
     client.idx.start.mockResolvedValueOnce(identifyTx());
