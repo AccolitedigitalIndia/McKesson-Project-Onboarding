@@ -52,7 +52,12 @@ def _clock_changes(
     out: list[ClockChange] = []
     for ch in changes:
         events = []
-        if ch.status == "started" or (ch.status == "done" and ch.previous not in OPEN):
+        # A step that first becomes needs_attention (never "started") also starts its clock, so a
+        # later stop finds a clock that ran.
+        if (
+            ch.status == "started"
+            or (ch.status in ("needs_attention", "done") and ch.previous not in OPEN)
+        ):
             events.append("on_start")
         if ch.status == "done":
             events.append("on_done")

@@ -80,7 +80,10 @@ def required(
 def _planned(
     step: str, position: int, kind: str, target: str, payload: dict[str, Any], key: str
 ) -> PlannedAction:
-    digest = hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()[:8]
+    # Hash only what identifies the request (the queue or operation), not the steps that need the
+    # document: a document two steps need is asked for once. The key already holds the type and version.
+    identity = {"queue": payload.get("queue"), "operation": payload.get("operation")}
+    digest = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()[:8]
     return PlannedAction(step, position, "on_start", kind, target, payload, (), f"{key}:{digest}")
 
 

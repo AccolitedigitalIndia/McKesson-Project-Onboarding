@@ -278,6 +278,10 @@ def _fill(mapping: Mapping[str, Any], ctx: EvalContext) -> tuple[dict[str, Any],
 def _key(step: Step, action: Action, run_no: int, payload: dict[str, Any]) -> str:
     # ``due_at`` is when the event is due, worked out from ``now``: it is not part of what the
     # action is, so it stays out of the key
+    if action.fires_when == "on_event":
+        # An on_event action fires once per run: its payload is filled from values that can change
+        # afterwards (a customer edits a field), and a new payload must not fire it again.
+        return f"{step.code}:{run_no}:{action.fires_when}:{action.position}"
     hashed = {k: v for k, v in payload.items() if k != "due_at"}
     digest = hashlib.sha256(
         json.dumps(hashed, sort_keys=True, separators=(",", ":")).encode()
