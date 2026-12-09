@@ -20,7 +20,11 @@ which applies them to the external user with that Okta id and keeps them as the 
   sign-up completes in this app (`activate_on_signup`).
 
 The user follows the newest event by Okta's time, and a redelivered event changes nothing (the
-user-service checks both). A user who loses access through the event has their sessions ended here.
+user-service checks both). An event without a usable `published` time cannot be placed in that
+order, so it is logged (`okta_event_occurred_at_missing`) and skipped. The factor reset of a
+reactivation is recorded on the event once done (`factors_reset_at`), so a redelivery, however
+late (a replay from Okta's console), does not wipe a passkey the person has set up since.
+A user who loses access through the event has their sessions ended here.
 
 Lock-out and password expiry (`user.account.lock`, `user.account.expire_password`) are not handled:
 Open Question Q5.
@@ -80,7 +84,7 @@ class OktaStatusEventError(Exception):
 
 
 def _occurred_at(published: str | None) -> str | None:
-    """Okta's `published` time as ISO 8601 with its offset, or None (the user-service uses now)."""
+    """Okta's `published` time as ISO 8601 with its offset, or None when missing or unusable."""
     if not published:
         return None
     try:
@@ -98,6 +102,9 @@ class UserLifecycleProcessor:
 
     async def process(self, event: OktaEvent) -> EventResult:
         if event.result != "SUCCESS" or not event.okta_user_id or not event.event_id:
+            return EventResult.NOOP
+        if _occurred_at(event.published) is None:
+            log.error("okta_event_occurred_at_missing", event_id=event.event_id)
             return EventResult.NOOP
         okta_status: str | None = None
         if event.event_type in NEEDS_OKTA_STATUS:
@@ -132,14 +139,61 @@ class UserLifecycleProcessor:
             and data.get("outcome") == _APPLIED
             and data.get("status_before") == _DISABLED
             and user.get("status") in (_INVITED, _ACTIVE)
+            and not data.get("factors_reset_at")
         ):
             try:
-                await factor_reset.reset_factors(str(event.okta_user_id), event_id=event.event_id)
+                done = await factor_reset.reset_factors(
+                    str(event.okta_user_id), event_id=event.event_id
+                )
             except factor_reset.FactorResetError as e:
                 raise OktaStatusEventError("factor reset failed") from e
+            if done:
+                await _record_factors_reset(event)
+            else:
+                # Not retryable (not configured, refused, or Okta has no such user): the
+                # reactivated person may keep their old passkey. An ERROR so it can be alerted on.
+                log.error(
+                    "okta_factor_reset_skipped",
+                    event_id=event.event_id,
+                    okta_user_id=event.okta_user_id,
+                )
         if data.get("duplicate") or data.get("outcome") != _APPLIED:
             return EventResult.NOOP
         return EventResult.APPLIED
+
+
+async def _record_factors_reset(event: OktaEvent) -> None:
+    """Tell the user-service the reset is done, so a redelivery does not repeat it.
+
+    A failure is logged and swallowed: the reset itself succeeded, and raising would make Okta
+    redeliver an event whose only remaining effect is a repeat of the reset.
+    """
+    token = os.getenv("USER_SERVICE_TOKEN", "").strip()
+    started = time.perf_counter()
+    try:
+        async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
+            response = await client.post(
+                f"{user_service_url()}/users/okta-status-events/{event.event_id}/factors-reset",
+                headers={"X-Service-Token": token},
+            )
+        ok = response.is_success
+        status_code: int | None = response.status_code
+    except httpx.HTTPError as e:
+        ok, status_code = False, None
+        log.error(
+            "okta_factors_reset_not_recorded",
+            event_id=event.event_id,
+            reason="unreachable",
+            error_type=type(e).__name__,
+        )
+    if status_code is not None and not ok:
+        log.error(
+            "okta_factors_reset_not_recorded",
+            event_id=event.event_id,
+            reason="bad_status",
+            status_code=status_code,
+            duration_ms=round((time.perf_counter() - started) * 1000),
+        )
 
 
 async def _read_okta_status(event: OktaEvent) -> str | None:
@@ -191,8 +245,10 @@ async def _send_to_user_service(event: OktaEvent, okta_status: str | None) -> di
         "event_type": event.event_type,
     }
     occurred_at = _occurred_at(event.published)
-    if occurred_at is not None:
-        body["occurred_at"] = occurred_at
+    if occurred_at is None:  # `process` has already refused such an event
+        log.error("okta_event_occurred_at_missing", event_id=event.event_id)
+        return None
+    body["occurred_at"] = occurred_at
     if okta_status is not None:
         body["okta_status"] = okta_status
     started = time.perf_counter()

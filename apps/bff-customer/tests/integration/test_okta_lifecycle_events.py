@@ -54,6 +54,7 @@ def user_service_answer(
     before: str = "invited",
     after: str = "active",
     duplicate: bool = False,
+    factors_reset_at: str | None = None,
 ) -> httpx.Response:
     return httpx.Response(
         200,
@@ -61,6 +62,7 @@ def user_service_answer(
             "outcome": outcome,
             "duplicate": duplicate,
             "status_before": before,
+            "factors_reset_at": factors_reset_at,
             "user": {"uid": "11111111-1111-1111-1111-111111111111", "status": after},
         },
     )
@@ -84,13 +86,15 @@ def env(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
         "okta_status": "PROVISIONED",
         "resets": [],
         "reset_error": None,
+        "reset_result": True,
+        "marked": [],
     }
 
     async def reset(okta_user_id: str, *, event_id: str) -> bool:
         state["resets"].append(okta_user_id)
         if state["reset_error"] is not None:
             raise state["reset_error"]
-        return True
+        return bool(state["reset_result"])
 
     monkeypatch.setattr(factor_reset, "reset_factors", reset)
 
@@ -104,6 +108,9 @@ def env(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     monkeypatch.setattr(recovery_state_client, "get_account_state_by_okta_id", read_status)
 
     def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/factors-reset"):
+            state["marked"].append(request.url.path.split("/")[-2])
+            return httpx.Response(204)
         state["calls"].append(request)
         response: httpx.Response = state["handler"](request)
         return response
@@ -355,12 +362,62 @@ def test_a_reactivation_resets_the_okta_factors(env: dict[str, Any], after: str)
     assert env["resets"] == ["00uTARGET"]
 
 
-def test_a_redelivered_reactivation_resets_again(env: dict[str, Any]) -> None:
+def test_a_redelivered_reactivation_resets_again_when_the_first_reset_was_not_recorded(
+    env: dict[str, Any],
+) -> None:
     # The first delivery failed at the reset: the redelivery carries its outcome and retries.
     env["handler"] = lambda _: user_service_answer("applied", "disabled", "invited", duplicate=True)
 
-    assert post(lifecycle("user.lifecycle.activate")).status_code == 200
+    assert post(lifecycle("user.lifecycle.activate", "evt-9")).status_code == 200
     assert env["resets"] == ["00uTARGET"]
+    assert env["marked"] == ["evt-9"]
+
+
+def test_a_redelivery_after_the_reset_was_recorded_does_not_wipe_a_new_passkey(
+    env: dict[str, Any],
+) -> None:
+    # A late replay (Okta's console) of a reactivation whose reset is already done: the person
+    # has set up a new passkey since, so it must not be reset again.
+    env["handler"] = lambda _: user_service_answer(
+        "applied", "disabled", "active", duplicate=True, factors_reset_at="2026-12-07T14:31:00Z"
+    )
+
+    assert post(lifecycle("user.lifecycle.activate")).status_code == 200
+    assert env["resets"] == []
+    assert env["marked"] == []
+
+
+def test_a_done_reset_is_recorded_on_the_event(env: dict[str, Any]) -> None:
+    env["handler"] = lambda _: user_service_answer("applied", "disabled", "invited")
+
+    assert post(lifecycle("user.lifecycle.activate", "evt-7")).status_code == 200
+    assert env["marked"] == ["evt-7"]
+
+
+def test_a_reset_that_cannot_be_done_is_logged_as_an_error_and_not_recorded(
+    env: dict[str, Any], caplog: pytest.LogCaptureFixture
+) -> None:
+    # Not configured, refused, or no such Okta user: a retry would not help, but the person may
+    # keep their old passkey, so it is an ERROR that can be alerted on.
+    env["handler"] = lambda _: user_service_answer("applied", "disabled", "invited")
+    env["reset_result"] = False
+
+    assert post(lifecycle("user.lifecycle.activate", "evt-8")).status_code == 200
+    assert env["marked"] == []
+    assert any(
+        r.levelname == "ERROR" and "okta_factor_reset_skipped" in r.getMessage()
+        for r in caplog.records
+    )
+
+
+def test_an_event_without_a_published_time_is_skipped_not_dated_now(env: dict[str, Any]) -> None:
+    # Without Okta's time the event cannot be placed in order; dating it now could supersede
+    # genuinely newer events.
+    event = lifecycle("user.lifecycle.suspend")
+    del event["published"]
+
+    assert post(event).status_code == 200
+    assert env["calls"] == []
 
 
 @pytest.mark.parametrize(

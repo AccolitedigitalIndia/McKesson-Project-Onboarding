@@ -45,6 +45,9 @@ class UserOktaStatusEvent(StandardColumns, Base):
     status_before: Mapped[str] = mapped_column(Text)
     status_after: Mapped[str] = mapped_column(Text)
     outcome: Mapped[str] = mapped_column(Text)
+    # Set once the factor reset of a reactivation has been done (bff-customer): a redelivery of the
+    # event then does not reset again, which would wipe a passkey the person has set up since.
+    factors_reset_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     __table_args__ = (
         UniqueConstraint("okta_event_id", name="user_okta_status_event_okta_event_id_uk"),
