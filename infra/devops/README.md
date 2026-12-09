@@ -11,7 +11,7 @@ infra/devops/
   values/                non-secret, per-environment values: values-internal-dev.yaml (Bounteous internal
                          dev cluster, used first); values-customer-okta-dev.yaml (customer app with real
                          Okta sign-in, single host + HTTPS, namespace bounteous-mack-onboard-dev);
-                         values-dev.yaml (client dev), values-qa.yaml and values-prod.yaml are SKELETONS
+                         values-dev.yaml (client dev), values-customer-okta-qa.yaml and values-prod.yaml are SKELETONS
                          (see below)
   jobs/                  one-off Jobs run with kubectl: db-migrate, seed-customers, link-user, psql-check
                          (image tag __TAG__ and email __EMAIL__ filled in at apply time; see each file)
@@ -49,7 +49,7 @@ infra/devops/
 
 ## Skeleton environments
 
-`values-dev.yaml` (client dev), `values-qa.yaml` and `values-prod.yaml` hold the intended shape (real auth, TLS, Key
+`values-dev.yaml` (client dev), `values-customer-okta-qa.yaml` and `values-prod.yaml` hold the intended shape (real auth, TLS, Key
 Vault secrets, migration job) with `REPLACE-ME` markers where real values are unknown: hostnames, Key Vault name,
 tenant ID and workload identity client ID. The chart **refuses to render** while any marker remains, so a skeleton
 cannot be deployed by accident. Fill them in when each environment exists; the `helm-lint` step keeps checking them

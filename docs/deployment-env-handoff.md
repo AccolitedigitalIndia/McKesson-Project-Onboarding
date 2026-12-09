@@ -141,7 +141,7 @@ The hostname appears in many places, and a mismatch in any one breaks sign-in:
 - `values-customer-okta-dev.yaml`: filled in for the Bounteous dev cluster (`onboard.4.187.181.218.nip.io`,
   self-signed certificate). The closest to "deployed" in the repo.
 - `values-internal-dev.yaml`: older; has `MOCK_AUTH: "true"` and `http://` hosts.
-- `values-dev.yaml`, `values-qa.yaml`, `values-prod.yaml`: skeletons with `REPLACE-ME` markers. The chart refuses
+- `values-dev.yaml`, `values-customer-okta-qa.yaml`, `values-prod.yaml`: skeletons with `REPLACE-ME` markers. The chart refuses
   to render until every one is filled in (hostnames, Key Vault name, tenant ID, workload identity client ID).
   They also omit the Okta, `WEB_ORIGIN` and sign-in settings from section 2, which need adding.
 - The `nip.io` hostname and self-signed certificate are placeholders for a real client environment.

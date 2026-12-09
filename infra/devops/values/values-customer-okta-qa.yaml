@@ -8,7 +8,7 @@
 #
 # Registry and image tag come from --set (tag = short commit SHA), never from here:
 #   helm upgrade --install onboarding infra/devops/charts/onboarding -n bounteous-mack-onboard-qa \
-#     -f infra/devops/values/values-qa.yaml \
+#     -f infra/devops/values/values-customer-okta-qa.yaml \
 #     --set global.registry=acrmckessononboardingqa.azurecr.io --set global.imageTag=<short SHA>
 #
 # The hostname appears in several places and they must all match:
