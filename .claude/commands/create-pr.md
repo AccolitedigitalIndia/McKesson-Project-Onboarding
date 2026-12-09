@@ -7,12 +7,13 @@ Commit and push the current changes, then create a pull request for the current 
 
 Flags: `--ticket <ID>` (ticket number, e.g. `--ticket MPL-351`; `--ticket=MPL-351` also works), `--no-ticket` (PR has no ticket number), `--draft` (open as draft), `--base <branch>` (override the base). Any other text is extra context for the description.
 
-Use `gh` for GitHub and `git` for everything else. Never merge, force-push, amend, or edit files in the repo. Run the steps in order.
+Use `gh` for GitHub and `git` for everything else. Never merge, force-push, amend, or edit files in the repo. The one allowed edit is renaming a new migration to the right revision id, and only after the user says yes (see the Migration check). Run the steps in order.
 
 ## 1. Preflight
 
 1. `git branch --show-current` → `HEAD_BRANCH`. If empty (detached HEAD), stop and say so.
-2. Run `gh pr view --json url,state,baseRefName 2>$null` (or `2>/dev/null` in bash). If an open PR already exists for this branch, print its URL and stop; offer to update the description instead (new commits still get pushed only if the user asks).
+2. Run `gh auth status`. If `gh` is missing or not signed in, stop with a clear message (install it / run `gh auth login`) before anything is committed.
+3. Run `gh pr view --json url,state,baseRefName` (add `2>$null` in PowerShell or `2>/dev/null` in bash to hide the "no PR" message). If an open PR already exists for this branch, print its URL and stop; offer to update the description instead (new commits still get pushed only if the user asks).
 
 ## 2. Find the base branch
 
@@ -20,16 +21,16 @@ Use the first that applies:
 
 1. `--base <branch>` in the arguments.
 2. `git config branch.<HEAD_BRANCH>.vscode-merge-base` or `branch.<HEAD_BRANCH>.gh-merge-base` (strip the `origin/` prefix) — this records the branch the current branch was created from.
-3. The closest remote ancestor: for each `origin/*` branch other than `HEAD_BRANCH`, count `git rev-list --count <ref>..HEAD`; pick the smallest count (ties: prefer `dev`). Only consider branches where `git merge-base --is-ancestor $(git merge-base <ref> HEAD) HEAD` holds.
+3. The closest ancestor among a short candidate list only: `origin/dev` plus the head branches of open PRs (`gh pr list --state open --json headRefName`), excluding `HEAD_BRANCH`. Do not scan every `origin/*` branch. For each candidate count `git rev-list --count <ref>..HEAD` and pick the smallest (ties: prefer `dev`).
 4. Fall back to `dev` (the repo's default branch — **not** `main`).
 
 `git fetch origin <BASE>` first so the comparison is current. State the chosen base and how it was found in one line. If the choice came from step 3 or 4 and is not obviously right, confirm with the user before continuing.
 
-If `HEAD_BRANCH == BASE` (for example you are on `dev`), stop: never commit PR work onto the base branch. Ask the user for a new branch name, then `git switch -c <name>` (this carries the uncommitted changes along) and redo this step.
+If `HEAD_BRANCH == BASE`, or `HEAD_BRANCH` is `dev`, `main`, `master`, or any other protected or release branch (whatever the base is, e.g. `/create-pr --base main` while on `dev`), stop: never commit or push PR work onto a long-lived branch. Ask the user for a new branch name, then `git switch -c <name>` (this carries the uncommitted changes along) and redo this step.
 
 ## 3. Ticket number
 
-Every PR title carries a ticket ID, unless `--no-ticket` was passed. Look for the ticket in this order: an explicit `--ticket <ID>` (it wins over everything else; it must match `^[A-Z]+-\d+$`, otherwise stop and say the format is wrong, e.g. `MPL-351`), then `MPL-\d+` (also `MTIS-\d+`, `WFE-\d+`) in the arguments, the branch name, then commit subjects/bodies in `origin/<BASE>..HEAD`. Never invent one.
+Every PR title carries a ticket ID, unless `--no-ticket` was passed. Look for the ticket in this order: an explicit `--ticket <ID>` (it wins over everything else; it must match `^[A-Z]+-\d+$`, otherwise stop and say the format is wrong, e.g. `MPL-351`), then `MPL-\d+` (also `MTIS-\d+`, `WFE-\d+`) in the arguments, then the branch name, then the branch's own commit subjects/bodies (`git log --no-merges origin/<BASE>..HEAD`; merge commits can carry other people's tickets). Never invent one.
 
 - `--ticket <ID>` → use it as `TICKET`; skip the rest of this step. If `--no-ticket` is also given, stop and ask which one was meant.
 - `--no-ticket` → no ticket. Skip the rest of this step; the title has no `[…]` prefix and "Related" says "Ticket: none".
@@ -40,17 +41,18 @@ Every PR title carries a ticket ID, unless `--no-ticket` was passed. Look for th
 ## 4. Commit and push the current changes
 
 1. `git status --porcelain`. Ignore untracked `.claude/worktrees/`. If nothing else is changed, skip to the push check at the end of this step.
-2. Review what would be committed (`git diff HEAD` and the content of untracked files). **Do not stage** anything that looks like a secret or local-only: `.env*`, `*.pem`, `*.key`, `credentials*`, `.claude/settings.local.json`, `logs/`, `node_modules/`, build output, or files containing tokens/keys. List any such files and ask the user; if the user agrees, leave them uncommitted.
-3. Stage the remaining files **by explicit path** (never `git add -A` / `git add .`).
-4. If a new migration is among them, apply the **Migration check** (section 5) first so a wrongly named revision is fixed before it is committed.
-5. Write the commit message from the actual diff, in the repo's style:
+2. Review what would be committed (`git diff HEAD` and the content of untracked files). **Do not stage** secrets or local-only files: `*.pem`, `*.key`, `credentials*`, `.claude/settings.local.json`, `logs/`, `node_modules/`, build output, any file whose content holds a real token, key or password, and any `.env` / `.env.*` file that git ignores (`git check-ignore`). Tracked or allowlisted env files (such as `apps/*/.env.local` and `.env.example` placeholders) are normal changes: check their content for real secrets, and commit them if clean. List anything left out.
+3. **Confirm the file list with the user before the first commit**: show every path to be committed (grouped by area) and wait for a yes. If more than about 40 files, or any generated/large file, local experiment or unrelated work in progress is among them, ask which paths belong in this PR instead of assuming.
+4. Stage only the confirmed files **by explicit path** (never `git add -A` / `git add .`).
+5. If a new migration is among them, run the **Migration check** (section 5) first, so a wrongly named revision is fixed before it is committed.
+6. Write the commit message from the actual diff, in the repo's style:
    - Subject: `[TICKET] <scope>: <imperative summary>` (no `[TICKET]` with `--no-ticket`), under 72 chars, scope like `workflow-engine:` / `onboard-rules:` / `claude:`.
    - Body: a few lines saying what changed and why, grouped by area when it spans several. Mention ADR numbers if relevant. No secrets, PII or PHI.
    - If the changes are unrelated, make several focused commits instead of one.
    - End with the attribution line given in the session context (`Co-Authored-By: …`).
    Commit with `git commit` using a heredoc/`-F` file for the message. Never use `--no-verify`; if a hook fails, fix the cause (or report it and stop) and make a **new** commit rather than amending.
-6. Push: `git push -u origin <HEAD_BRANCH>` if there is no upstream or the branch is ahead of it (plain push, never `--force`). If rejected, report why and stop.
-7. If, after this, there are no commits in `origin/<BASE>..HEAD`, stop and say there is nothing to open a PR for.
+7. Push: `git push -u origin <HEAD_BRANCH>` if there is no upstream or the branch is ahead of it (plain push, never `--force`). If rejected, report why and stop.
+8. If, after this, there are no commits in `origin/<BASE>..HEAD`, stop and say there is nothing to open a PR for.
 
 ## 5. Gather the change
 
@@ -64,10 +66,11 @@ Run, against `origin/<BASE>...HEAD`:
 
 If the diff adds or changes files under `packages/python/db-migrations/migrations/versions/`, check each **new** file (`git diff origin/<BASE>...HEAD --name-status` → `A`):
 
-- With a ticket: the file name and its `revision` id must start with the ticket prefix, in the repo's existing style: ticket without the dash, then `_NNNN` (ticket `MPL-971` → `MPL971_0001_<slug>.py`, `revision = "MPL971_0001"`; the existing `WFE_0001`, `MTIS_0001`, `OKTA_0001` follow the same idea). Plain numeric ids (`0012`) collide when two branches pick the same number, which is why a prefix is required.
-- With `--no-ticket`: the id still needs a unique non-numeric prefix. If it is plain numeric, ask the user for a prefix (workstream or ticket) before continuing.
-- `down_revision` must point at the real current head. Run `grep -rE "^(revision|down_revision)" packages/python/db-migrations/migrations/versions` and confirm there is exactly one head and that this migration doesn't fork the chain.
-- If a new migration has a plain numeric id or the wrong prefix, **stop and tell the user** which file and the id it should have. Offer to rename it (file, `revision`, the docstring header, and any `down_revision` or test that references it), but make no change without a yes. Do not rewrite migrations already on `<BASE>`.
+Do these in order:
+
+1. **Head first.** Run `grep -rE "^(revision|down_revision)" packages/python/db-migrations/migrations/versions` and work out the current head(s). There must be exactly one head once this migration is added, and the migration's `down_revision` must be the head on `<BASE>`; if it forks the chain, stop and tell the user.
+2. **Then the id.** A new revision id and file name must use a unique, non-numeric prefix, preferably the ticket without the dash followed by `_NNNN` (ticket `MPL-971` → `MPL971_0001_<slug>.py`, `revision = "MPL971_0001"`). Existing ids are not all ticket-based (`WFE_0001`, `MTIS_0001`, `OKTA_0001` are workstream prefixes), so any unique non-numeric prefix is acceptable, but it must not reuse an existing id. Plain numeric ids (`0012`) collide when two branches pick the same number, which is why a prefix is required. With `--no-ticket`, ask the user for a prefix.
+3. If a new migration has a plain numeric id or a clashing one, **stop and tell the user** which file and the id it should have. Offer to rename it (file, `revision`, the docstring header, and any `down_revision` or test that references it); this rename is the only edit this command may make, and only after a yes. Do not rewrite migrations already on `<BASE>`.
 
 Mention each new revision id and its `down_revision` in the "Database / migrations" section.
 
@@ -100,7 +103,7 @@ Mention each new revision id and its `down_revision` in the "Database / migratio
 <Ticket-prefixed Alembic revision id(s) and their `down_revision`, upgrade/downgrade safety, backfill, ordering with other migrations — or "None".>
 
 ## Testing
-- [ ] `pnpm check` (lint + typecheck + test)
+- [ ] `pnpm verify` (lint, typecheck, tests, migration tests, builds)
 - [ ] `pnpm lint:python` / `pnpm test:authz` / `pnpm test:login` / `pnpm db:test` as relevant
 - <What was actually run and its result; new tests added; manual verification. Do not tick a box you did not run.>
 
@@ -122,7 +125,15 @@ End the description with this exact line:
 Write the body to a temp file in the scratchpad directory and create the PR (draft if `--draft` was passed):
 
 ```bash
+# bash / Git Bash (use forward slashes in the path)
 gh pr create --base <BASE> --head <HEAD_BRANCH> --title "<title>" --body-file <scratchpad>/pr-body.md [--draft]
 ```
+
+```powershell
+# PowerShell (single quotes keep `[`, `]` and `$` in the title literal)
+gh pr create --base <BASE> --head <HEAD_BRANCH> --title '<title>' --body-file '<scratchpad>\pr-body.md' [--draft]
+```
+
+Use whichever matches the shell you are running in. Always pass the body with `--body-file`, never inline.
 
 Print the PR URL, the base used, the title, and the commit(s) made in step 4. Do not request reviewers, add labels, or merge unless asked.
