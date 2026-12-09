@@ -15,7 +15,14 @@
 // table scrolls sideways inside its card. Values from the --table-* tokens.
 // <CellText> is the text of a cell that is not the default Navy: muted, or an error (a late date).
 
-import { useLayoutEffect, useRef, useState, type ComponentType, type ReactNode } from "react";
+import {
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ComponentType,
+  type ReactNode,
+} from "react";
 import { IconButton } from "./Controls";
 import { Toggletip } from "./Toggletip";
 import { cx } from "./cx";
@@ -177,10 +184,14 @@ export function DataTable<T>({
     return () => ro.disconnect();
   }, []);
 
-  // After every render: rows, columns and the calls to action can all have changed.
+  // After every render of a table that has calls to action: rows, columns and the calls
+  // themselves can all have changed. A table without them does no layout work here.
+  const hasCalls = rowOverlay !== undefined;
   useLayoutEffect(() => {
-    if (wrap.current) makeRoomForCallsToAction(wrap.current);
+    if (hasCalls && wrap.current) makeRoomForCallsToAction(wrap.current);
   });
+  const tableId = useId();
+  const detailsId = (key: string) => `${tableId}-details-${key}`;
 
   const extra = (expansion ? 32 + GAP : 0) + (rowAction ? trackPx(rowActionWidth) + GAP : 0) + 36;
   const need = (cols: DataTableColumn<T>[]) =>
@@ -305,6 +316,7 @@ export function DataTable<T>({
                         icon={ChevronUpGlyph}
                         label={`Collapse ${expansion.label(row)}`}
                         aria-expanded
+                        aria-controls={detailsId(key)}
                         onClick={() => expansion.onToggle(row)}
                       />
                       <span className="text-(--table-fg) truncate text-base font-semibold leading-6">
@@ -313,7 +325,7 @@ export function DataTable<T>({
                     </span>
                     {expansion.action && <span role="cell">{expansion.action(row)}</span>}
                   </div>
-                  <div role="row">
+                  <div role="row" id={detailsId(key)}>
                     <div role="cell" aria-colspan={columnCount}>
                       {expansion.render(row, hidden)}
                     </div>
@@ -330,6 +342,7 @@ export function DataTable<T>({
                         icon={open ? ChevronUpGlyph : ChevronDownGlyph}
                         label={`${open ? "Collapse" : "Expand"} ${expansion.label(row)}`}
                         aria-expanded={open}
+                        aria-controls={open ? detailsId(key) : undefined}
                         onClick={() => expansion.onToggle(row)}
                       />
                     </span>
@@ -343,7 +356,7 @@ export function DataTable<T>({
                   {overlays.get(key)}
                 </div>
                 {open && expansion && (
-                  <div role="row" className="bg-(--table-expanded-bg) p-5">
+                  <div role="row" id={detailsId(key)} className="bg-(--table-expanded-bg) p-5">
                     <div role="cell" aria-colspan={columnCount}>
                       {expansion.render(row, hidden)}
                     </div>

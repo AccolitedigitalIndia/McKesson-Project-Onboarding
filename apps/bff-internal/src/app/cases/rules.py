@@ -252,6 +252,8 @@ class _Ctx:
     me: StaffRecord
     names: dict[str, str]
     permissions: frozenset[str]
+    # The Onboarding Specialists the caller can see: who a case may be assigned to.
+    specialists: tuple[StaffRecord, ...] = ()
 
     def owner_name(self, c: CaseRecord) -> str:
         return self.names.get(c.owner_id or "", "Unassigned")
@@ -464,10 +466,12 @@ def to_queue_case(c: CaseRecord, ctx: _Ctx) -> QueueCase:
         else None
     )
     archived = c.archived or (CaseOutcome.declined if c.status is CaseStatus.declined else None)
+    actions = [
+        a for a in allowed_actions(c, ctx.role, ctx.me) if ACTION_PERMISSION[a] in ctx.permissions
+    ]
     return QueueCase(
         id=c.id,
         case_number=c.number,
-        tenant_id=str(c.tenant_uid),
         practice=c.practice,
         specialty=c.specialty,
         priority=c.priority,
@@ -508,11 +512,13 @@ def to_queue_case(c: CaseRecord, ctx: _Ctx) -> QueueCase:
         ),
         outcome=archived,
         closed_on=c.closed_on,
-        actions=[
-            a
-            for a in allowed_actions(c, ctx.role, ctx.me)
-            if ACTION_PERMISSION[a] in ctx.permissions
-        ],
+        actions=actions,
+        # A case is assigned inside the tenant that owns it (the source enforces the same).
+        assignee_ids=(
+            [s.id for s in ctx.specialists if s.tenant_uid == c.tenant_uid]
+            if CaseAction.assign_owner in actions
+            else []
+        ),
     )
 
 
@@ -550,7 +556,6 @@ def build_queue(
                 id=s.id,
                 name=s.name,
                 open_cases=sum(1 for c in cases if c.owner_id == s.id and is_live(c)),
-                tenant_id=str(s.tenant_uid),
             )
             for s in staff
             if StaffRole.onboarding_specialist in s.roles
@@ -611,4 +616,5 @@ def queue_context(
         me=me,
         names={s.id: s.name for s in staff},
         permissions=frozenset(permissions),
+        specialists=tuple(s for s in staff if StaffRole.onboarding_specialist in s.roles),
     )

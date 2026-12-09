@@ -136,6 +136,10 @@ describe("DataTable", () => {
     // The header has two columns (the toggle and Practice): the open row's cells span them.
     const spans = screen.getAllByRole("cell").map((cell) => cell.getAttribute("aria-colspan"));
     expect(spans).toEqual(["1", null, "2"]);
+    // The toggle names the row it opened.
+    const toggle = screen.getByRole("button", { name: "Collapse Whitfield Cardiology" });
+    const details = document.getElementById(toggle.getAttribute("aria-controls") ?? "");
+    expect(details?.textContent).toBe("Details for Whitfield Cardiology");
     fireEvent.click(screen.getByRole("button", { name: "Collapse Whitfield Cardiology" }));
     expect(onToggle).toHaveBeenCalledWith(rows[0]);
   });

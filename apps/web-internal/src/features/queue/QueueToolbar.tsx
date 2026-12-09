@@ -8,7 +8,7 @@ import {
 } from "@onboard/ui";
 import { useEffect, useRef, useState } from "react";
 import { QUEUE } from "../../content/queueCopy";
-import { chipLabel } from "./filters";
+import { chipLabel, type FilterNames } from "./filters";
 import { activeFilters, filterCount, type QueueFilters, type QueueView } from "./search";
 
 interface QueueToolbarProps {
@@ -16,6 +16,8 @@ interface QueueToolbarProps {
   search: string;
   view: QueueView;
   ageLabel: string;
+  /** The text of the status, owner and customer filter values (which are keys and ids). */
+  names?: FilterNames;
   showingArchived: boolean;
   onOpenFilters: () => void;
   onSearch: (q: string) => void;
@@ -35,6 +37,7 @@ export function QueueToolbar({
   search,
   view,
   ageLabel,
+  names,
   showingArchived,
   onOpenFilters,
   onSearch,
@@ -115,7 +118,7 @@ export function QueueToolbar({
             const values = Array.isArray(v) ? v : [String(v)];
             return values.map((value) => (
               <FilterChip key={`${k}:${value}`} onRemove={() => onRemove(k, value)}>
-                {chipLabel(k, value, ageLabel)}
+                {chipLabel(k, value, ageLabel, names)}
               </FilterChip>
             ));
           })}

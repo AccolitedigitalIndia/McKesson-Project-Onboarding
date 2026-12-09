@@ -10,11 +10,11 @@ can grant or withdraw the action without changing a role's queue:
 * ``case.release`` is added and given to ``sales.account_manager``.
 * ``case.pickup_handoff`` is added and given to ``mdm.specialist``.
 
-The holders are the roles that take these actions on the dashboard. The launch confirmation
-belongs to Sales / Account Manager (``sales.account_manager``): where the workflow design names
-Sales Ops for that task, its queue maps to this role. The matrix is still PROPOSED. When the
-workflow engine raises these as tasks, the role comes from the task's queue, and whoever
-integrates it may rename these codes to match the engine's. Nothing else reads them.
+The holders are the roles that take these actions on the dashboard today: a stand-in. The
+matrix is still PROPOSED and the workflow design is still being agreed. In it a task's role is
+set in the configurator, so when the workflow engine raises these as tasks the holder comes
+from the task's role, and whoever integrates it may move, rename or drop these codes. Nothing
+else reads them.
 
 Every statement is guarded, so it is safe to run on a database that already holds some of it (for
 example if another migration seeded the same code first).

@@ -46,6 +46,7 @@ import {
   type StaffAccess,
 } from "./lib/access";
 import { STAFF_LINKS } from "./lib/config";
+import { setSessionExpiredHandler } from "./lib/queryClient";
 import { useAdminSettings } from "./lib/staffApi";
 import { MyQueuePage, NoQueuePage } from "./features/queue/MyQueuePage";
 import { landingFor, queueRolesOf, roleFromSlug } from "./features/queue/landing";
@@ -418,6 +419,9 @@ export const router = createRouter({
   routeTree,
   defaultErrorComponent: ({ reset }) => <ErrorScreen reset={reset} />,
 });
+
+// A 401 on any call (see lib/queryClient): the cached data is already gone; go to sign-in.
+setSessionExpiredHandler(() => void router.navigate({ to: "/login" }));
 
 declare module "@tanstack/react-router" {
   interface Register {

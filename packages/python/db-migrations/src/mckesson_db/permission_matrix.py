@@ -15,10 +15,9 @@ Nothing here is signed off yet.
   dashboard for Sales and none for a Credit Team Lead. ``credit.team_lead`` no longer exists.
 * Two actions are not in the document's grid (migration CCD_0002, MPL-943): ``case.release``
   ("Start onboarding", held by Sales / Account Manager) and ``case.pickup_handoff`` (held by the
-  MDM Specialist). The launch confirmation belongs to Sales / Account Manager: where the workflow
-  design names Sales Ops for that task, its queue maps to ``sales.account_manager``. When the
-  workflow engine raises these as tasks the role comes from the task's queue, and the two codes
-  may be renamed at integration to match the engine's.
+  MDM Specialist). The holders are a stand-in: in the workflow design, still being agreed, a
+  task's role is set in the configurator. When the workflow engine raises these as tasks the
+  holder comes from the task's role, and the two codes may move, be renamed or be dropped.
 * ``portal.admin`` is the document's Admin. It already exists (migration 0008) and keeps the
   permissions that migration gave it (``onboarding.*``, ``rules.edit``); 0011 only adds to it.
 * Customer contacts: the document says a customer's role (primary, signer, financial) does not

@@ -263,12 +263,21 @@ class MockCaseSource:
                 raise CaseActionRefusedError("not_ready_for_review")
             if case.release_issues:
                 raise CaseActionRefusedError("release_issues_open")
+            # Whose case it is, checked again here with the change: the rep of this case, working
+            # in the tenant that owns it.
+            actor = self._by_id.get(actor_id)
+            if (
+                actor is None
+                or case.sales_rep_id != actor.id
+                or actor.tenant_uid != case.tenant_uid
+            ):
+                raise CaseActionRefusedError("not_your_case")
             case.status = CaseStatus.not_started
             case.days_in_queue = 0
             case.waiting_party = WaitingOnParty.mckesson
             case.waiting_team = WorkFunction.onboarding
-            # Releasing does not invite the customer: in the workflow design the invitation is
-            # sent by a later step (S05 Customer access), so `case.access` is left as it was.
+            # The mock leaves `case.access` as it was: what the launch does to the customer's
+            # invitation is the workflow's to decide, not this source's.
             return copy.deepcopy(case)
 
     async def pick_up_handoff(self, case_id: str, *, actor_id: str) -> CaseRecord:
@@ -276,6 +285,15 @@ class MockCaseSource:
             case = self._find(case_id)
             if not case.mdm.ready or case.mdm.handoff is not Handoff.awaiting_pickup:
                 raise CaseActionRefusedError("not_awaiting_pickup")
+            # Who may take it, checked again here with the change: an MDM Specialist working in
+            # the tenant that owns the case.
+            actor = self._by_id.get(actor_id)
+            if (
+                actor is None
+                or StaffRole.mdm_specialist not in actor.roles
+                or actor.tenant_uid != case.tenant_uid
+            ):
+                raise CaseActionRefusedError("not_permitted")
             case.mdm.handoff = Handoff.picked_up
             case.mdm.owner_id = actor_id
             return copy.deepcopy(case)

@@ -1,5 +1,5 @@
 import type { QueueCase, QueueStaffMember } from "@onboard/api-types";
-import { Button, Drawer, RadioList } from "@onboard/ui";
+import { Alert, Button, Drawer, RadioList, SummaryText } from "@onboard/ui";
 import { useEffect, useState } from "react";
 import { ACTIONS } from "../../content/queueCopy";
 
@@ -9,12 +9,15 @@ export function AssignOwnerDrawer({
   c,
   assignees,
   busy,
+  error,
   onAssign,
   onClose,
 }: {
   c: QueueCase | null;
   assignees: QueueStaffMember[];
   busy: boolean;
+  /** Why the last save failed, when the drawer stayed open for another try. */
+  error?: string | null;
   onAssign: (c: QueueCase, owner: QueueStaffMember) => void;
   onClose: () => void;
 }) {
@@ -27,12 +30,9 @@ export function AssignOwnerDrawer({
     if (c === null) setChoice(null);
   }, [c]);
   const ownerId = c && choice?.caseId === c.id ? choice.ownerId : (c?.owner?.id ?? "");
-  // A case is assigned inside the tenant that owns it: someone who sees several tenants is
-  // offered only that tenant's specialists (the server refuses any other). A record with no
-  // tenant on it is not filtered out here; the server still decides.
-  const candidates = assignees.filter(
-    (a) => !c?.tenantId || !a.tenantId || a.tenantId === c.tenantId,
-  );
+  // The server says who this case may be assigned to (`assigneeIds`); the drawer only shows
+  // those people, with the open-case counts from the queue's assignee list.
+  const candidates = c ? assignees.filter((a) => c.assigneeIds.includes(a.id)) : [];
   const owner = candidates.find((a) => a.id === ownerId);
   return (
     <Drawer
@@ -57,7 +57,13 @@ export function AssignOwnerDrawer({
         )
       }
     >
-      {c && (
+      {c && error && (
+        <div className="mb-4">
+          <Alert type="error">{error}</Alert>
+        </div>
+      )}
+      {c && candidates.length === 0 && <SummaryText>{ACTIONS.assignNone}</SummaryText>}
+      {c && candidates.length > 0 && (
         <RadioList
           legend={ACTIONS.assignLegend}
           name="assign-owner"

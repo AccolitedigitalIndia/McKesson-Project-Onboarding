@@ -140,6 +140,8 @@ export const ACTIONS = {
   assignBody: (practice: string) =>
     `Choose the specialist who will run the onboarding for ${practice}.`,
   assignLegend: "Specialist",
+  assignNone: "No specialist is available for this case.",
+  assignFailed: "The owner wasn't changed. Try again.",
   assignSave: "Assign owner",
   assignCancel: "Cancel",
   assignOpenCases: (n: number) => `${n} open ${n === 1 ? "case" : "cases"}`,
@@ -148,7 +150,8 @@ export const ACTIONS = {
   pickedUp: (practice: string) => `You picked up the handoff for ${practice}.`,
   released: (practice: string) => `Onboarding has started for ${practice}.`,
   failed: "That didn't work. Refresh the queue and try again.",
-  notAllowed: "This case changed since you loaded it. The queue has been refreshed.",
+  notAllowed:
+    "Someone else changed this case before you did, so nothing was changed. The queue has been refreshed.",
   notPermitted: "You don't have permission to do that.",
   dismiss: "Dismiss",
 } as const;

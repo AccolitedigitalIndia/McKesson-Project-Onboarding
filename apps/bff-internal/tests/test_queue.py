@@ -287,12 +287,7 @@ def test_queue_defaults_to_the_primary_role() -> None:
     assert res.status_code == 200
     body = res.json()
     assert body["role"] == "onboarding.specialist"
-    assert body["me"] == {
-        "id": "stf-sam",
-        "name": "Sam Specialist",
-        "openCases": None,
-        "tenantId": None,  # only the assignee list says which tenant someone works in
-    }
+    assert body["me"] == {"id": "stf-sam", "name": "Sam Specialist", "openCases": None}
     first = case(body, "c01")
     assert first["nextAction"] == {
         "label": "Collect missing documents",
@@ -366,7 +361,7 @@ def test_sales_releases_a_reviewed_case() -> None:
 
 
 async def test_releasing_a_case_does_not_invite_the_customer(source: MockCaseSource) -> None:
-    """The invitation belongs to a later step of the workflow (S05), not to the release."""
+    """What the launch does to the invitation is the workflow's to decide, not the mock's."""
     before = next(c for c in await source.cases() if c.id == "c14").access
     released = await source.release("c14", actor_id="stf-max")
     assert released.access == before
@@ -657,9 +652,58 @@ def test_the_mock_sign_in_staff_work_in_provider_solutions() -> None:
     assert MOCK_STAFF_TENANT.uid == PROVIDER_SOLUTIONS_TENANT_UID
 
 
-def test_cases_and_assignees_say_which_tenant_they_belong_to() -> None:
-    """The assign drawer offers a case only its own tenant's specialists, so both carry it."""
+def test_the_server_says_who_each_case_may_be_assigned_to() -> None:
+    """The assign drawer shows what the server allows: the specialists of the case's tenant, on
+    cases the caller may assign, and nobody on a queue that cannot assign."""
     queue = client_for(LEAD, StaffRole.onboarding_team_lead).get("/api/queue").json()
-    ps = str(PROVIDER_SOLUTIONS_TENANT_UID)
-    assert queue["cases"] and {c["tenantId"] for c in queue["cases"]} == {ps}
-    assert queue["assignees"] and {a["tenantId"] for a in queue["assignees"]} == {ps}
+    everyone = {a["id"] for a in queue["assignees"]}
+    assignable = [c for c in queue["cases"] if "assign_owner" in c["actions"]]
+    assert assignable and all(set(c["assigneeIds"]) == everyone for c in assignable)
+    assert all(c["assigneeIds"] == [] for c in queue["cases"] if "assign_owner" not in c["actions"])
+    mine = client_for(SPECIALIST, StaffRole.onboarding_specialist).get("/api/queue").json()
+    assert all(c["assigneeIds"] == [] for c in mine["cases"])
+
+
+async def test_a_specialist_in_another_tenant_is_not_offered_for_the_case(
+    source: MockCaseSource,
+) -> None:
+    lee = await source.identify(role=StaffRole.onboarding_team_lead, email=LEAD)
+    staff = [
+        dataclasses.replace(s, tenant_uid=SES_TENANT_UID) if s.id == "stf-sam" else s
+        for s in await source.staff()
+    ]
+    queue = build_queue(
+        role=StaffRole.onboarding_team_lead,
+        me=lee,
+        staff=staff,
+        cases=await source.cases(),
+        incoming=await source.incoming(),
+        last_synced_at=await source.last_synced_at(),
+        permissions=ROLES[StaffRole.onboarding_team_lead.value],
+    )
+    offered = {i for c in queue.cases for i in c.assignee_ids}
+    assert offered and "stf-sam" not in offered
+
+
+async def test_release_and_pick_up_check_the_actor_again_inside_the_source(
+    source: MockCaseSource,
+) -> None:
+    """The route has checked the caller; the source repeats it with the change."""
+    with pytest.raises(CaseActionRefusedError) as not_rep:
+        await source.release("c14", actor_id="stf-sam")  # not this case's sales rep
+    assert not_rep.value.reason == "not_your_case"
+    with pytest.raises(CaseActionRefusedError) as not_mdm:
+        await source.pick_up_handoff("c06", actor_id="stf-sam")  # not an MDM Specialist
+    assert not_mdm.value.reason == "not_permitted"
+
+
+def test_seeing_every_tenant_is_not_permission_to_act() -> None:
+    """A member of the super tenant sees every tenant's cases; what they may do still comes from
+    their permissions."""
+    held = frozenset({"queue.view_own", "queue.view_team"})
+    lead = client_for(LEAD, StaffRole.onboarding_team_lead, permissions=held, tenants=(MCKESSON,))
+    queue = lead.get("/api/queue").json()
+    assert queue["cases"] and all(c["actions"] == [] for c in queue["cases"])
+    case_id = queue["cases"][0]["id"]
+    res = lead.post(f"/api/cases/{case_id}/assign", json={"ownerId": "stf-sam"})
+    assert res.status_code == 403

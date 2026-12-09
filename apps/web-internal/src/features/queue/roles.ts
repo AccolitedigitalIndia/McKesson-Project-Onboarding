@@ -248,7 +248,7 @@ function valueCard(list: QueueCase[], title: string, footer: string): HeroCardMo
   };
 }
 
-/** A card of counts by stage: `stages` pairs the stage's name in the data (also the Status
+/** A card of counts by stage: `stages` pairs the stage's key in the data (also the Status
  * filter's value) with the label shown. Stages with no cases are left out. */
 function stageCard(
   title: string,
@@ -256,7 +256,7 @@ function stageCard(
   list: QueueCase[],
   stages: [stage: string, label: string][],
 ): HeroCardModel {
-  const count = (o: string) => list.filter((c) => c.stage?.label === o).length;
+  const count = (o: string) => list.filter((c) => c.stage?.key === o).length;
   return {
     title,
     info,
@@ -431,9 +431,9 @@ export const ROLE_CONFIG: Record<
             "New: credit information and documents are complete and nobody has started. In-process: under review. Follow up: you asked Onboarding for more information.",
             q,
             [
-              ["New", "New"],
-              ["In process", "In-process"],
-              ["Follow-up required", "Follow up"],
+              ["new", "New"],
+              ["in_process", "In-process"],
+              ["follow_up", "Follow up"],
             ],
           ),
           breakdownCard(q, { lateOnly: true }),
@@ -486,10 +486,10 @@ export const ROLE_CONFIG: Record<
             "Cases with the minimum enrollment data, by where enrollment stands. Onboarding means you asked Onboarding for more information.",
             q,
             [
-              ["Not started", "New"],
-              ["In progress", "In-process"],
-              ["Submitted", "Submitted"],
-              ["Waiting on Onboarding", "Onboarding"],
+              ["not_started", "New"],
+              ["in_progress", "In-process"],
+              ["submitted", "Submitted"],
+              ["rfi", "Onboarding"],
             ],
           ),
           breakdownCard(q, { lateOnly: true }),
@@ -563,7 +563,7 @@ export const ROLE_CONFIG: Record<
                 {
                   label: "Declined Credit",
                   count: dec,
-                  apply: { tab: "pending", filters: { status: ["Credit Declined"] } },
+                  apply: { tab: "pending", filters: { status: ["declined"] } },
                 },
                 {
                   label: "Blocked",
@@ -623,10 +623,10 @@ export const ROLE_CONFIG: Record<
             "Customers whose account setup is finished and whose data package has been sent to MDM, by where the handoff stands.",
             open,
             [
-              ["Awaiting pickup", "Waiting for Pickup"],
-              ["Picked up", "In-process"],
-              ["Waiting on Onboarding", "Waiting on Onboarding"],
-              ["Returned to Onboarding", "Returned to Onboarding"],
+              ["awaiting_pickup", "Waiting for Pickup"],
+              ["picked_up", "In-process"],
+              ["rfi", "Waiting on Onboarding"],
+              ["returned", "Returned to Onboarding"],
             ],
           ),
           breakdownCard(open, { lateOnly: true }),

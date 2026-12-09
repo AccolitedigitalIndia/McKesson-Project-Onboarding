@@ -3,11 +3,16 @@ import { describe, expect, it } from "vitest";
 import {
   applyFilters,
   blockerKey,
+  chipLabel,
+  filterGroups,
+  filterNames,
+  NO_OWNER,
   SORT_VALUE,
   sortCases,
   statusOf,
   surfaceFirst,
 } from "../filters";
+import { FILTERS } from "../../../content/queueCopy";
 import { money } from "../format";
 import { queueData, ROLE_CONFIG, tabConfig, type HeroBody, type QueueRole } from "../roles";
 import { INCOMING_SORT, sortIncoming } from "../columns";
@@ -46,6 +51,7 @@ function qc(id: string, over: Partial<QueueCase> = {}): QueueCase {
     outcome: null,
     closedOn: null,
     actions: [],
+    assigneeIds: [],
     ...over,
   };
 }
@@ -166,7 +172,7 @@ describe("hero numbers lead to the cases behind them", () => {
     expect(body.rows[1]).toMatchObject({
       label: "Declined Credit",
       count: 1,
-      apply: { tab: "pending", filters: { status: ["Credit Declined"] } },
+      apply: { tab: "pending", filters: { status: ["declined"] } },
     });
   });
 });
@@ -186,6 +192,49 @@ describe("filters", () => {
       ),
     ).toEqual(["a", "b", "c"]);
     expect(blockerKey(qc("x", { stalled: true }))).toBe("stalled");
+  });
+
+  it("matches on keys and ids, never on the text shown", () => {
+    const sam = { id: "stf-sam", name: "Sam Lee" };
+    const other = { id: "stf-sam-2", name: "Sam Lee" }; // two people, one name
+    const list = [
+      qc("p", { owner: sam, practice: "Northside" }),
+      qc("q", { owner: other, practice: "Northside" }),
+      qc("r", { owner: null }),
+    ];
+    expect(applyFilters(list, { owner: ["stf-sam"] }, ctx).map((c) => c.id)).toEqual(["p"]);
+    expect(applyFilters(list, { owner: [NO_OWNER] }, ctx).map((c) => c.id)).toEqual(["r"]);
+    expect(applyFilters(list, { owner: ["Sam Lee"] }, ctx)).toEqual([]);
+    expect(applyFilters(list, { customer: ["q"] }, ctx).map((c) => c.id)).toEqual(["q"]);
+    const j = CASES.find((c) => c.id === "j")!;
+    const staged = { usesStage: true, archive: false };
+    expect(applyFilters([j], { status: [j.stage!.key] }, staged)).toEqual([j]);
+    expect(applyFilters([j], { status: [j.stage!.label] }, staged)).toEqual([]);
+    expect(applyFilters([j], { status: [j.status] }, ctx)).toEqual([j]);
+  });
+
+  it("names the chosen keys and ids on the chips and in the drawer", () => {
+    const sam = { id: "stf-sam", name: "Sam Lee" };
+    const list = [qc("p", { owner: sam, practice: "Northside" }), qc("r", { owner: null })];
+    const names = filterNames(list, ctx);
+    expect(chipLabel("owner", "stf-sam", "Queue Time", names)).toBe(`${FILTERS.owner}: Sam Lee`);
+    expect(chipLabel("customer", "p", "Queue Time", names)).toBe(`${FILTERS.customer}: Northside`);
+    expect(chipLabel("status", list[0]!.status, "Queue Time", names)).toContain(
+      statusOf(list[0]!, ctx),
+    );
+    const groups = filterGroups(list, {
+      ...ctx,
+      hasOwner: true,
+      hasBlocker: false,
+      ageLabel: "Age",
+    });
+    const owners = groups.find((g) => g.key === "owner")!.options;
+    expect(owners).toEqual(
+      expect.arrayContaining([
+        { value: "stf-sam", label: "Sam Lee" },
+        { value: NO_OWNER, label: names.owner[NO_OWNER] },
+      ]),
+    );
   });
 
   it("uses the function's stage as the status for Credit, GPO and MDM", () => {

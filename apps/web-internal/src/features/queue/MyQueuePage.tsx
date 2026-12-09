@@ -29,7 +29,14 @@ import { AssignOwnerDrawer } from "./CaseDialogs";
 import { CaseSummary } from "./CaseSummary";
 import { buildColumn, INCOMING_COLUMNS, sortIncoming } from "./columns";
 import { FilterDrawer } from "./FilterDrawer";
-import { applyFilters, searchCases, sortCases, surfaceFirst, type StatusContext } from "./filters";
+import {
+  applyFilters,
+  filterNames,
+  searchCases,
+  sortCases,
+  surfaceFirst,
+  type StatusContext,
+} from "./filters";
 import { queueRolesOf, roleSlug } from "./landing";
 import { clockTime } from "./format";
 import { IncomingCards, QueueCards } from "./QueueCards";
@@ -80,6 +87,7 @@ function RoleQueuePage() {
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [paging, setPaging] = useState({ list: "", page: 1 });
   const [assignCase, setAssignCase] = useState<QueueCase | null>(null);
+  const [assignError, setAssignError] = useState<string | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
 
   const data = useMemo(() => (query.data ? queueData(query.data) : null), [query.data]);
@@ -240,6 +248,7 @@ function RoleQueuePage() {
   };
 
   function onAssign(c: QueueCase, owner: QueueStaffMember) {
+    setAssignError(null);
     action.mutate(
       { kind: "assign", caseId: c.id, ownerId: owner.id },
       {
@@ -248,8 +257,20 @@ function RoleQueuePage() {
           setNotice({ type: "success", text: ACTIONS.assigned(c.practice, owner.name) });
         },
         onError: (e) => {
-          setAssignCase(null);
-          report(e);
+          // The case changed, or the caller may no longer do this: nothing to retry, so close
+          // and say why. Anything else (the network, the server) keeps the drawer and the
+          // choice for another try.
+          const status = e instanceof QueueApiError ? e.status : 0;
+          if (status === 403 || status === 404 || status === 409) {
+            setAssignCase(null);
+            report(e);
+          } else {
+            setAssignError(
+              e instanceof QueueApiError && e.reference
+                ? `${ACTIONS.assignFailed} ${QUEUE.reference(e.reference)}`
+                : ACTIONS.assignFailed,
+            );
+          }
         },
       },
     );
@@ -345,6 +366,7 @@ function RoleQueuePage() {
                 search={search.q ?? ""}
                 view={view}
                 ageLabel={ageLabel}
+                names={filterNames(base, statusCtx)}
                 showingArchived={!!tab.archive}
                 canFilter={!tab.incoming}
                 onOpenFilters={() => setFiltersOpen(true)}
@@ -509,8 +531,12 @@ function RoleQueuePage() {
         c={assignCase}
         assignees={query.data?.assignees ?? []}
         busy={action.isPending}
+        error={assignError}
         onAssign={onAssign}
-        onClose={() => setAssignCase(null)}
+        onClose={() => {
+          setAssignCase(null);
+          setAssignError(null);
+        }}
       />
     </AppPage>
   );

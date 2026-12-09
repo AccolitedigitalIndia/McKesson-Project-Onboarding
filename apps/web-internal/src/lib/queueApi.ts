@@ -152,8 +152,16 @@ export const MARK_READ_MAX = 100;
 export function useMarkNotificationsRead(role: StaffRole | null) {
   const client = useQueryClient();
   return useMutation<unknown, QueueApiError, string[]>({
-    mutationFn: (ids) =>
-      postJson(API_PATHS.staffNotificationsRead, { ids: ids.slice(0, MARK_READ_MAX) }, (v) => v),
+    // Every id is sent, in calls of at most MARK_READ_MAX: "mark all read" never leaves the
+    // rest unread without saying so.
+    mutationFn: async (ids) => {
+      for (let i = 0; i < ids.length; i += MARK_READ_MAX)
+        await postJson(
+          API_PATHS.staffNotificationsRead,
+          { ids: ids.slice(i, i + MARK_READ_MAX) },
+          (v) => v,
+        );
+    },
     onSettled: () => {
       if (role) void client.invalidateQueries({ queryKey: queueKeys.notifications(role) });
     },

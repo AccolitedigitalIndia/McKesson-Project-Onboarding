@@ -50,12 +50,12 @@ migration `CCD_0002`). An action whose code the caller does not hold is not offe
 dashboard, and calling its route is a 403. The role rules then decide which case it applies to.
 
 Today the role that takes each action is fixed here (`ACTION_ROLE`): Sales / Account Manager
-releases, the MDM Specialist picks up. In the workflow design these are tasks the engine raises
-into a queue, and the queue names the roles that work it (`queue.roles`), so the role is
-configuration, not code. When the engine-backed case source replaces the mock, `ACTION_ROLE` and
-the holders of these two codes should be read from the task's queue. The launch confirmation
-belongs to Sales / Account Manager (`sales.account_manager`): where the workflow design names
-Sales Ops for that task, its queue maps to this role.
+launches onboarding, the MDM Specialist picks up. This is a stand-in. In the workflow design a
+task's role is set in the configurator, so the role is configuration, not code: when the
+engine-backed case source replaces the mock, `ACTION_ROLE` and the holders of these two codes
+should come from the task's role. The workflow design is still being agreed; whether a
+specialist may pick up work at all, and what a specialist sees of the team's work, are decided
+there and may change these rules.
 
 ## Limits of the mock
 

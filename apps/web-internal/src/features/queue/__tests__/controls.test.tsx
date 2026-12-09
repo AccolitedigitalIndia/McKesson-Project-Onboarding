@@ -18,7 +18,12 @@ const assignees: QueueStaffMember[] = [
   { id: "sam", name: "Sam Specialist", openCases: 3 },
   { id: "avery", name: "Avery Chen", openCases: 1 },
 ];
-const theCase = { id: "c1", practice: "Whitfield", owner: { id: "sam", name: "Sam Specialist" } };
+const theCase = {
+  id: "c1",
+  practice: "Whitfield",
+  owner: { id: "sam", name: "Sam Specialist" },
+  assigneeIds: ["sam", "avery"],
+};
 
 function checked(): string | undefined {
   return document.querySelector<HTMLInputElement>('input[type="radio"]:checked')?.value;
@@ -44,16 +49,11 @@ describe("AssignOwnerDrawer", () => {
     expect(checked()).toBe("sam");
   });
 
-  it("offers only the specialists of the case's tenant", () => {
-    const ps = "00000000-0000-0000-0000-000000020000";
-    const ses = "00000000-0000-0000-0000-000000030000";
+  it("offers only the people the server allows for the case", () => {
     render(
       <AssignOwnerDrawer
-        c={{ ...theCase, tenantId: ps } as QueueCase}
-        assignees={[
-          { id: "sam", name: "Sam Specialist", openCases: 3, tenantId: ps },
-          { id: "avery", name: "Avery Chen", openCases: 1, tenantId: ses },
-        ]}
+        c={{ ...theCase, assigneeIds: ["sam"] } as QueueCase}
+        assignees={assignees}
         busy={false}
         onAssign={() => {}}
         onClose={() => {}}
@@ -61,6 +61,22 @@ describe("AssignOwnerDrawer", () => {
     );
     const offered = [...document.querySelectorAll<HTMLInputElement>('input[type="radio"]')];
     expect(offered.map((radio) => radio.value)).toEqual(["sam"]);
+  });
+
+  it("says so when nobody can take the case, and shows why a save failed", () => {
+    render(
+      <AssignOwnerDrawer
+        c={{ ...theCase, assigneeIds: [] as string[] } as QueueCase}
+        assignees={assignees}
+        busy={false}
+        error="The owner wasn't changed. Try again."
+        onAssign={() => {}}
+        onClose={() => {}}
+      />,
+    );
+    expect(document.querySelectorAll('input[type="radio"]')).toHaveLength(0);
+    expect(screen.getByText("No specialist is available for this case.")).toBeTruthy();
+    expect(screen.getByRole("alert").textContent).toContain("The owner wasn't changed");
   });
 });
 

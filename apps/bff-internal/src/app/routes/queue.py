@@ -34,7 +34,13 @@ from app.cases import (
 )
 from app.cases.notifications import NotificationReadStore, build_notifications
 from app.cases.records import CaseRecord, StaffRecord
-from app.cases.rules import ACTION_ROLE, allowed_actions, build_queue, visible_cases
+from app.cases.rules import (
+    ACTION_PERMISSION,
+    ACTION_ROLE,
+    allowed_actions,
+    build_queue,
+    visible_cases,
+)
 from app.deps import Staff, StaffContext
 from authz_core import requires
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
@@ -69,9 +75,10 @@ def _ms(started: float) -> int:
 # "Start onboarding" and picking up a handoff each have their own code (migration CCD_0002), on
 # top of VIEW_QUEUE. The role rules then decide which role may act, and on which case.
 VIEW_QUEUE = "queue.view_own"
-REASSIGN = "task.reassign"
-RELEASE = "case.release"
-PICK_UP = "case.pickup_handoff"
+# One copy of each action's code: the rules own it, the routes declare it.
+REASSIGN = ACTION_PERMISSION[CaseAction.assign_owner]
+RELEASE = ACTION_PERMISSION[CaseAction.release]
+PICK_UP = ACTION_PERMISSION[CaseAction.pick_up_handoff]
 
 
 class _Owned(Protocol):

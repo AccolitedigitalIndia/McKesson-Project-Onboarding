@@ -12,6 +12,10 @@ import type { AgeBucket, ListFilterKey, QueueFilters, QueueFlag, SortDirection }
 
 // Filtering, search and sorting for the queue. Pure functions over the cases the BFF sent, so
 // the hero counts and the rows they lead to always agree.
+//
+// A filter's value is always a key or an id (a stage key, a status, an owner's id, a case id),
+// never the text shown: two people with one name stay two owners, and rewording a label changes
+// no filter, no hero count and no shared link. The text comes from `filterNames`.
 
 export interface StatusContext {
   /** Credit, GPO and MDM filter by their own stage ("In process"), others by case status. */
@@ -20,13 +24,44 @@ export interface StatusContext {
   archive: boolean;
 }
 
+/** The status shown for a case. */
 export function statusOf(c: QueueCase, ctx: StatusContext): string {
   if (ctx.usesStage && c.stage) return c.stage.label;
   if (ctx.archive && c.outcome) return CASE_OUTCOME_LABELS[c.outcome];
   return CASE_STATUS_LABELS[c.status];
 }
 
+/** The Status filter's value for a case: its stage key, its outcome or its status. */
+export function statusKey(c: QueueCase, ctx: StatusContext): string {
+  if (ctx.usesStage && c.stage) return c.stage.key;
+  if (ctx.archive && c.outcome) return c.outcome;
+  return c.status;
+}
+
 export const ownerName = (c: QueueCase) => c.owner?.name ?? COLUMNS.unassigned;
+
+/** The Owner filter's value for a case with no owner. */
+export const NO_OWNER = "unassigned";
+
+/** The Owner filter's value for a case: the owner's id. */
+export const ownerKey = (c: QueueCase) => c.owner?.id ?? NO_OWNER;
+
+/** The text of the filter values that are ids or keys, read from the cases they came from. */
+export interface FilterNames {
+  status: Record<string, string>;
+  owner: Record<string, string>;
+  customer: Record<string, string>;
+}
+
+export function filterNames(cases: QueueCase[], ctx: StatusContext): FilterNames {
+  const names: FilterNames = { status: {}, owner: {}, customer: {} };
+  for (const c of cases) {
+    names.status[statusKey(c, ctx)] = statusOf(c, ctx);
+    names.owner[ownerKey(c)] = ownerName(c);
+    names.customer[c.id] = c.practice;
+  }
+  return names;
+}
 
 export function ageOf(days: number): AgeBucket {
   return days < 3 ? "lt3" : days <= 7 ? "3to7" : "gt7";
@@ -64,14 +99,14 @@ const any = <T>(chosen: readonly T[] | undefined, value: T) =>
 
 export function matches(c: QueueCase, f: QueueFilters, ctx: StatusContext): boolean {
   return (
-    any(f.status, statusOf(c, ctx)) &&
-    any(f.owner, ownerName(c)) &&
+    any(f.status, statusKey(c, ctx)) &&
+    any(f.owner, ownerKey(c)) &&
     any(f.age, ageOf(c.daysInQueue)) &&
     any(f.health, c.health) &&
     any<string>(f.blocker, blockerKey(c)) &&
     any<string>(f.waiting, c.waitingOn.party) &&
     any(f.priority, c.priority) &&
-    any(f.customer, c.practice) &&
+    any(f.customer, c.id) &&
     (!f.flag || FLAG_TESTS[f.flag](c))
   );
 }
@@ -157,21 +192,23 @@ export function filterGroups(
   ctx: StatusContext & { hasOwner: boolean; hasBlocker: boolean; ageLabel: string },
 ): FilterGroup[] {
   const groups: FilterGroup[] = [];
-  const statuses = uniq(base.map((c) => statusOf(c, ctx)));
+  const names = filterNames(base, ctx);
+  const named = (of: Record<string, string>, keys: string[]) =>
+    keys.map((value) => ({ value, label: of[value] ?? value }));
   groups.push({
     key: "status",
     legend: FILTERS.status,
     allLabel: FILTERS.allStatuses,
-    options: statuses.map((s) => ({ value: s, label: s })),
+    options: named(names.status, uniq(base.map((c) => statusKey(c, ctx)))),
   });
   if (ctx.hasOwner) {
-    const owners = uniq(base.map(ownerName));
+    const owners = uniq(base.map(ownerKey));
     if (owners.length > 1)
       groups.push({
         key: "owner",
         legend: FILTERS.owner,
         allLabel: FILTERS.allOwners,
-        options: owners.map((o) => ({ value: o, label: o })),
+        options: named(names.owner, owners),
       });
   }
   if (!ctx.archive) {
@@ -220,20 +257,26 @@ export function filterGroups(
     key: "customer",
     legend: FILTERS.customer,
     allLabel: FILTERS.allCustomers,
-    options: uniq(base.map((c) => c.practice))
-      .sort()
-      .map((p) => ({ value: p, label: p })),
+    options: [...base]
+      .sort((a, b) => a.practice.localeCompare(b.practice))
+      .map((c) => ({ value: c.id, label: c.practice })),
   });
   return groups;
 }
 
-/** The label of an applied filter, for its chip. */
-export function chipLabel(key: keyof QueueFilters, value: string, ageLabel: string): string {
+/** The label of an applied filter, for its chip. `names` gives the text of a status, owner or
+ * customer value; without it (a value no case on screen has) the value itself is shown. */
+export function chipLabel(
+  key: keyof QueueFilters,
+  value: string,
+  ageLabel: string,
+  names?: FilterNames,
+): string {
   switch (key) {
     case "status":
-      return `${FILTERS.status}: ${value}`;
+      return `${FILTERS.status}: ${names?.status[value] ?? value}`;
     case "owner":
-      return `${FILTERS.owner}: ${value}`;
+      return `${FILTERS.owner}: ${names?.owner[value] ?? value}`;
     case "age":
       return `${ageLabel}: ${FILTERS.ageBuckets[value as AgeBucket] ?? value}`;
     case "health":
@@ -245,7 +288,7 @@ export function chipLabel(key: keyof QueueFilters, value: string, ageLabel: stri
     case "priority":
       return `${FILTERS.priority}: ${CASE_PRIORITY_LABELS[value as keyof typeof CASE_PRIORITY_LABELS] ?? value}`;
     case "customer":
-      return `${FILTERS.customer}: ${value}`;
+      return `${FILTERS.customer}: ${names?.customer[value] ?? value}`;
     case "flag":
       return FILTERS.flags[value as QueueFlag] ?? value;
   }
