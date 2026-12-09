@@ -28,6 +28,20 @@ from tests.helpers import (
 )
 
 
+def _script_head() -> str:
+    """The newest migration, read from the migration files so a branch that adds one does not edit this test."""
+    from alembic.config import Config
+    from alembic.script import ScriptDirectory
+
+    config = Config(str(MODULE_ROOT / "alembic.ini"))
+    config.set_main_option("script_location", str(MODULE_ROOT / "migrations"))
+    return ScriptDirectory.from_config(config).get_current_head() or ""
+
+
+# The newest migration: a database at head reports it in alembic_version.
+HEAD = _script_head()
+
+
 async def test_downgrade_removes_the_schema_and_upgrade_restores_it(engine: AsyncEngine) -> None:
     alembic("downgrade", "0002")
     async with engine.connect() as c:

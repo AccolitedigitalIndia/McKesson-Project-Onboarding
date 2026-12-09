@@ -184,7 +184,7 @@ def test_invite_records_an_invited_user_through_the_user_service_then_emails(env
             "tenant_uid": TENANT,
             "is_primary": False,
             "email": "Dr.Patel@example.com",
-            "display_name": "Dr.Patel Invitee",
+            "display_name": "Test User",
             "status": "invited",
         }
     ]
@@ -449,9 +449,12 @@ def test_a_rate_limited_okta_is_retried_and_the_invitation_still_succeeds(env: E
     assert len(creates) == 3  # two 429s, then the create
 
 
-def test_an_okta_that_stays_rate_limited_answers_502_after_the_retries(env: Env) -> None:
+def test_an_okta_that_stays_rate_limited_answers_503_after_the_retries(env: Env) -> None:
     env.okta["fn"] = okta_rate_limited_then_ok(1000)
-    assert env.invite().status_code == 502
+    response = env.invite()
+    assert response.status_code == 503
+    assert response.json()["detail"]["code"] == "okta_rate_limited"
+    assert response.json()["detail"]["retryable"] is True
     assert len(env.okta_calls) == 4  # the first try and 3 retries, then it gives up
     assert not any(c.url.path.endswith("/lifecycle/activate") for c in env.okta_calls)
 
@@ -633,3 +636,225 @@ def test_recovery_state_requires_the_api_key(make_settings: SettingsFactory) -> 
         response = client.post("/invitationService/recovery-state", json={"email": "a@example.com"})
 
     assert response.status_code == 401
+
+
+# --- MPL344-D2: names Okta would refuse are refused here (422), before anything is recorded ---
+
+
+def assert_nothing_ran(env: Env) -> None:
+    assert env.users.calls == []
+    assert env.okta_calls == []
+
+
+@pytest.mark.parametrize("field", ["first_name", "last_name"])
+def test_a_name_over_okta_s_50_characters_is_refused_and_nothing_runs(env: Env, field: str) -> None:
+    response = env.invite(**{field: "F" * 51})
+
+    assert response.status_code == 422
+    assert response.json()["detail"][0]["loc"] == ["body", field]
+    assert_nothing_ran(env)
+
+
+def test_a_name_of_50_characters_is_accepted(env: Env) -> None:
+    assert env.invite(first_name="F" * 50, last_name="L" * 50).status_code == 202
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("first_name", "<script>alert(1)</script>"),
+        ("last_name", "${7*7} ' OR 1=1 -- ../../etc/passwd"),
+        ("first_name", "<b>Amit</b>"),
+        ("last_name", "Patel\n"),
+        ("first_name", "   "),
+        ("last_name", "'-."),
+    ],
+)
+def test_a_name_with_characters_okta_refuses_is_rejected_and_nothing_runs(
+    env: Env, field: str, value: str
+) -> None:
+    response = env.invite(**{field: value})
+
+    assert response.status_code == 422
+    error = response.json()["detail"][0]
+    assert error["loc"] == ["body", field]
+    assert "not allowed" in error["msg"] or "letter" in error["msg"]
+    assert_nothing_ran(env)
+
+
+@pytest.mark.parametrize(
+    ("first", "last"),
+    [("Amit", "Patel"), ("José", "Núñez"), ("Mary-Jane", "O'Brien"), ("Anne", "St. John, Jr.")],
+)
+def test_ordinary_names_are_accepted_and_sent_to_okta_as_given(
+    env: Env, first: str, last: str
+) -> None:
+    assert env.invite(first_name=first, last_name=last).status_code == 202
+
+    create = next(c for c in env.okta_calls if c.url.path == "/api/v1/users")
+    profile = json.loads(create.content)["profile"]
+    assert (profile["firstName"], profile["lastName"]) == (first, last)
+
+
+def test_names_left_out_default_to_test_user_in_okta(env: Env) -> None:
+    assert env.invite().status_code == 202
+
+    create = next(c for c in env.okta_calls if c.url.path == "/api/v1/users")
+    profile = json.loads(create.content)["profile"]
+    assert (profile["firstName"], profile["lastName"]) == ("Test", "User")
+    assert env.users.creates()[0]["display_name"] == "Test User"
+
+
+def test_only_the_name_left_out_takes_the_default(env: Env) -> None:
+    assert env.invite(first_name="Amit").status_code == 202
+
+    create = next(c for c in env.okta_calls if c.url.path == "/api/v1/users")
+    profile = json.loads(create.content)["profile"]
+    assert (profile["firstName"], profile["lastName"]) == ("Amit", "User")
+
+
+def test_an_okta_profile_validation_error_is_a_422_naming_the_causes_not_a_502(
+    env: Env,
+) -> None:
+    def refuse_profile(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            400,
+            json={
+                "errorCode": "E0000001",
+                "errorSummary": "Api validation failed: login",
+                "errorCauses": [
+                    {"errorSummary": "login: Username must be in the form of an email"}
+                ],
+            },
+        )
+
+    env.okta["fn"] = refuse_profile
+
+    response = env.invite()
+
+    assert response.status_code == 422
+    detail = response.json()["detail"]
+    assert detail["code"] == "okta_validation_failed"
+    assert detail["retryable"] is False
+    assert detail["causes"] == ["login: Username must be in the form of an email"]
+    assert detail["reference"] == response.headers["x-request-id"]
+    # A single call: a validation error is not retried.
+    assert len(env.okta_calls) == 1
+
+
+# --- each kind of Okta failure has its own status and code, and a reference to quote ---------
+
+
+def okta_fails_at(path_suffix: str, status_code: int, error_code: str) -> Handler:
+    """Okta works until the call whose path ends with `path_suffix`, which answers this error."""
+    working = okta_ok()
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith(path_suffix):
+            return httpx.Response(
+                status_code,
+                json={"errorCode": error_code, "errorSummary": "x", "errorCauses": []},
+                headers={"retry-after": "0"},
+            )
+        return working(request)
+
+    return handle
+
+
+@pytest.mark.parametrize(
+    ("path_suffix", "okta_status", "okta_code", "status", "code", "retryable"),
+    [
+        ("/api/v1/users", 500, "E0000009", 502, "okta_unavailable", True),
+        ("/api/v1/users", 401, "E0000011", 502, "okta_misconfigured", False),
+        ("/api/v1/users", 403, "E0000006", 502, "okta_misconfigured", False),
+        (
+            "/lifecycle/activate",
+            403,
+            "user_activation_failure_due_to_limit",
+            503,
+            "okta_user_limit_reached",
+            False,
+        ),
+        ("/api/v1/users", 404, "E0000007", 502, "okta_request_failed", False),
+    ],
+)
+def test_each_okta_failure_has_its_own_status_and_code(
+    env: Env,
+    path_suffix: str,
+    okta_status: int,
+    okta_code: str,
+    status: int,
+    code: str,
+    retryable: bool,
+) -> None:
+    env.okta["fn"] = okta_fails_at(path_suffix, okta_status, okta_code)
+
+    response = env.invite()
+
+    assert response.status_code == status
+    detail = response.json()["detail"]
+    assert detail["code"] == code
+    assert detail["retryable"] is retryable
+    assert detail["message"]
+    assert detail["reference"] == response.headers["x-request-id"]
+    # Okta's own text never reaches the caller.
+    assert "errorSummary" not in response.text and okta_code not in response.text
+
+
+def test_recovery_state_by_okta_user_id_reads_that_user(env: Env) -> None:
+    env.okta["fn"] = _okta_user("PROVISIONED")
+
+    response = env.client.post(
+        "/invitationService/recovery-state", json={"okta_user_id": "00uABC123"}
+    )
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "PROVISIONED"
+    assert env.okta_calls[-1].url.path == "/api/v1/users/00uABC123"
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {},
+        {"email": "a@example.com", "okta_user_id": "00uABC"},
+        {"okta_user_id": "../users"},
+        {"okta_user_id": ""},
+    ],
+)
+def test_recovery_state_needs_exactly_one_valid_key(env: Env, body: dict[str, Any]) -> None:
+    response = env.client.post("/invitationService/recovery-state", json=body)
+
+    assert response.status_code == 422
+    assert env.okta_calls == []
+
+
+def test_reset_factors_resets_every_factor_of_that_okta_user(env: Env) -> None:
+    env.okta["fn"] = lambda _: httpx.Response(200, json={})
+
+    response = env.client.post("/invitationService/reset-factors", json={"okta_user_id": "00uABC1"})
+
+    assert response.status_code == 204
+    assert [(c.method, c.url.path) for c in env.okta_calls] == [
+        ("POST", "/api/v1/users/00uABC1/lifecycle/reset_factors")
+    ]
+
+
+def test_reset_factors_for_an_okta_user_that_is_gone_is_404(env: Env) -> None:
+    env.okta["fn"] = lambda _: httpx.Response(
+        404, json={"errorCode": "E0000007", "errorSummary": "Not found"}
+    )
+
+    response = env.client.post("/invitationService/reset-factors", json={"okta_user_id": "00uGONE"})
+
+    assert response.status_code == 404
+
+
+@pytest.mark.parametrize(
+    "body", [{}, {"okta_user_id": "../users"}, {"okta_user_id": "00u1", "x": 1}]
+)
+def test_reset_factors_needs_one_valid_okta_id(env: Env, body: dict[str, Any]) -> None:
+    response = env.client.post("/invitationService/reset-factors", json=body)
+
+    assert response.status_code == 422
+    assert env.okta_calls == []

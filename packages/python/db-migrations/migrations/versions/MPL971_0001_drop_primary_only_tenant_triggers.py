@@ -26,13 +26,13 @@ every later update of those rows, so fix the data first (remove the extra tenant
 primary).
 
 Revision ID: MPL971_0001
-Revises: MTIS_0001
+Revises: OKTA_0002
 """
 
 from alembic import op
 
 revision = "MPL971_0001"
-down_revision = "MTIS_0001"
+down_revision = "OKTA_0002"
 branch_labels = None
 depends_on = None
 

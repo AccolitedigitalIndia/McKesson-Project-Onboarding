@@ -8,7 +8,11 @@ contacted: only the start-up guard runs.
 from __future__ import annotations
 
 import pytest
-from app.boot_checks import assert_customer_isolation_configured
+from app.boot_checks import (
+    OKTA_LIFECYCLE_ENV,
+    assert_customer_isolation_configured,
+    check_okta_lifecycle_configured,
+)
 from app.main import create_app
 
 _DSN = (
@@ -55,3 +59,29 @@ def test_isolation_boot_check_applies_in_a_deployed_dev(
         assert_customer_isolation_configured()
     monkeypatch.setenv("DATABASE_URL", _DSN)
     assert_customer_isolation_configured()
+
+
+def test_okta_lifecycle_check_names_what_is_missing(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    for name in OKTA_LIFECYCLE_ENV:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("USER_SERVICE_TOKEN", "t")
+    assert check_okta_lifecycle_configured() == [
+        "INVITATION_SERVICE_URL",
+        "INVITATION_SERVICE_API_KEY",
+    ]
+    assert "okta_lifecycle_config_missing" in caplog.text
+
+
+def test_okta_lifecycle_check_is_silent_when_configured_or_local(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    for name in OKTA_LIFECYCLE_ENV:
+        monkeypatch.setenv(name, "x")
+    assert check_okta_lifecycle_configured() == []
+    monkeypatch.setenv("ENVIRONMENT", "local")
+    monkeypatch.setenv("USER_SERVICE_TOKEN", "")
+    assert check_okta_lifecycle_configured() == []

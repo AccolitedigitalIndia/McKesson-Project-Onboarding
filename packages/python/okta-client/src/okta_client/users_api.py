@@ -68,6 +68,18 @@ class OktaUserExistsError(OktaError):
     """A user with this login already exists in Okta."""
 
 
+class OktaValidationError(OktaError):
+    """Okta refused the request's content (400 E0000001, for example a profile field too long).
+
+    ``causes`` are Okta's ``errorCauses`` summaries ("firstName: ..."): the field and the rule,
+    for the caller to correct the input. Retrying the same request cannot succeed.
+    """
+
+    def __init__(self, message: str, *, causes: list[str], **kwargs: Any):
+        super().__init__(message, **kwargs)
+        self.causes = causes
+
+
 class OktaRateLimitError(OktaError):
     """Okta kept answering 429 (or asked for a longer wait than the retry budget allows)."""
 
@@ -205,6 +217,7 @@ class OktaUsersApiClient:
         retries_done = 0
         waited = 0.0
         token_refreshed = False
+        nonce_retried = False
         while True:
             try:
                 token = await self._bearer_token()
@@ -239,8 +252,20 @@ class OktaUsersApiClient:
                     status_code=exc.status_code,
                     code=exc.code,
                 ) from exc
-            headers = {"Authorization": f"Bearer {token}"} if token is not None else None
+            provider = self._token_provider
+            # Set only when this call carries a DPoP proof (a token and a provider with DPoP on).
+            proof_provider = (
+                provider
+                if token is not None and provider is not None and provider.dpop_enabled
+                else None
+            )
+            dpop = proof_provider is not None
+            scheme = "DPoP" if dpop else "Bearer"
+            headers = {"Authorization": f"{scheme} {token}"} if token is not None else None
             request = self._http.build_request(method, url, headers=headers, **kwargs)
+            if proof_provider is not None and token is not None:
+                # The proof names the exact URL, so it is signed once the request is built.
+                request.headers["DPoP"] = proof_provider.dpop_proof(method, str(request.url), token)
             started = time.perf_counter()
             try:
                 response = await self._http.send(request)
@@ -274,6 +299,10 @@ class OktaUsersApiClient:
 
             duration_ms = (time.perf_counter() - started) * 1000
             record_exchange(self._exchange_sink, request, response, duration_ms=duration_ms)
+            if proof_provider is not None:
+                # A server may rotate its nonce on any answer, a success included (RFC 9449 8.2):
+                # keep the newest so the next proof does not cost a challenge round trip.
+                proof_provider.remember_nonce(response.headers.get("dpop-nonce"))
             if response.is_success:
                 self._response_log.record(
                     method=method,
@@ -309,6 +338,41 @@ class OktaUsersApiClient:
             if status_code == 400 and "already exists" in f"{summary} {causes}".lower():
                 raise OktaUserExistsError(
                     "user already exists", status_code=400, code=code, request_id=request_id
+                )
+            if status_code == 400 and code == "E0000001":
+                raise OktaValidationError(
+                    "Okta refused the request's content",
+                    causes=[c for c in cause_list if c],
+                    status_code=400,
+                    code=code,
+                    request_id=request_id,
+                )
+            if (
+                dpop
+                and self._token_provider is not None
+                and status_code == 401  # RFC 9449 9: a resource server challenges with 401
+                and not nonce_retried
+                and response.headers.get("dpop-nonce")
+                and "use_dpop_nonce" in response.headers.get("www-authenticate", "")
+            ):
+                # The resource server wants its nonce in the proof; it did nothing, so repeat.
+                nonce_retried = True
+                self._token_provider.remember_nonce(response.headers.get("dpop-nonce"))
+                log.warning("okta_dpop_nonce_requested", path=endpoint_template(url))
+                continue
+            if (
+                status_code == 401
+                and dpop
+                and 'error="invalid_dpop_proof"' in response.headers.get("www-authenticate", "")
+            ):
+                # The proof was refused (a clock that is off, a malformed proof), not the token:
+                # a new token would not help, so do not throw a good one away.
+                log.error("okta_dpop_proof_rejected", path=endpoint_template(url))
+                raise OktaAuthError(
+                    "Okta refused the DPoP proof",
+                    status_code=401,
+                    code="invalid_dpop_proof",
+                    request_id=request_id,
                 )
             if status_code == 401 and self._token_provider is not None and not token_refreshed:
                 # The access token was refused (revoked, or expired earlier than it said). Okta
@@ -409,6 +473,15 @@ class OktaUsersApiClient:
             safe_to_repeat=False,  # sends an email and may reissue the activation token
             params={"sendEmail": "true"},
         )
+
+    async def reset_factors(self, user_id: str) -> None:
+        """POST /api/v1/users/{id}/lifecycle/reset_factors: removes every enrolled factor
+        (passkey, email, ...), so the person sets them all up again. Safe to repeat: a user with
+        nothing enrolled is reset to the same state."""
+        await self._request(
+            "POST", f"/api/v1/users/{quote(user_id, safe='')}/lifecycle/reset_factors"
+        )
+        log.info("okta_factors_reset", okta_user_id=user_id)
 
     # --- WebAuthn passkeys (lost-passkey replacement, 3.12) -----------------------------------
 
