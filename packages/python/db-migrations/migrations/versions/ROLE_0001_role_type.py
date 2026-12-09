@@ -37,14 +37,14 @@ The revision id has the ROLE prefix so it never collides with a revision of anot
 another branch is merged first, point ``down_revision`` at that branch's head (a one-line change).
 
 Revision ID: ROLE_0001
-Revises: OKTA_0002
+Revises: MPL971_0001
 """
 
 import sqlalchemy as sa
 from alembic import op
 
 revision = "ROLE_0001"
-down_revision = "OKTA_0002"
+down_revision = "MPL971_0001"
 branch_labels = None
 depends_on = None
 

@@ -106,7 +106,7 @@ async def test_the_column_is_not_null(conn: AsyncConnection) -> None:
 
 
 async def test_downgrading_drops_the_column_and_the_new_roles(engine: AsyncEngine) -> None:
-    alembic("downgrade", "OKTA_0002")
+    alembic("downgrade", "MPL971_0001")
     try:
         async with engine.connect() as c:
             assert (
@@ -145,7 +145,7 @@ async def test_upgrading_a_database_with_roles_in_use(engine: AsyncEngine) -> No
     but deactivated, an unheld removed role is deleted, a role an administrator had deactivated
     stays deactivated, and every permission mapping goes."""
     alembic(
-        "downgrade", "OKTA_0002"
+        "downgrade", "MPL971_0001"
     )  # the schema before role_type (the roles are the migrated ones)
     held = "legacy.held"
     try:
@@ -275,8 +275,8 @@ async def test_the_type_of_a_role_that_someone_holds_cannot_change(conn: AsyncCo
 
 
 async def test_the_upgrade_stops_when_staff_hold_an_external_role(engine: AsyncEngine) -> None:
-    """It names the problem and applies nothing: the database stays at OKTA_0002."""
-    alembic("downgrade", "OKTA_0002")
+    """It names the problem and applies nothing: the database stays at MPL971_0001."""
+    alembic("downgrade", "MPL971_0001")
     try:
         async with engine.begin() as c:
             user = await new_user(c, "internal", INTERNAL_TENANT, "bad-hold@example.com")
@@ -297,7 +297,7 @@ async def test_the_upgrade_stops_when_staff_hold_an_external_role(engine: AsyncE
         assert result.returncode != 0
         assert "a staff member holds an external role" in result.stdout + result.stderr
         async with engine.connect() as c:
-            assert await scalar(c, "SELECT version_num FROM alembic_version") == "OKTA_0002"
+            assert await scalar(c, "SELECT version_num FROM alembic_version") == "MPL971_0001"
             assert not await column(
                 c,
                 "SELECT 1 FROM information_schema.columns WHERE table_schema = 'onboard' "
