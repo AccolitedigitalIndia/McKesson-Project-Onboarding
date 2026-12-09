@@ -58,8 +58,16 @@ function ResetRequestForm({
     const outcome = await run(() => postRecoveryStart(email.trim()), [422]);
     if (outcome?.kind === "inline") return setError(EMAIL_SCREEN.invalidEmail);
     if (outcome?.kind === "rate_limited") return setError(RATE_LIMITED);
-    if (outcome?.kind === "result") await goToStep(outcome.result);
+    if (outcome?.kind === "result") {
+      // No active account for that address: say so next to the field (the page used to stay silent).
+      if (outcome.result.step === "not_found") return setError(FORGOT_PASSWORD_SCREEN.notFound);
+      await goToStep(outcome.result);
+    }
   }
+
+  // Errors that belong to the email field; anything else (rate limit) is an alert above the button.
+  const fieldError =
+    error === EMAIL_SCREEN.invalidEmail || error === FORGOT_PASSWORD_SCREEN.notFound;
 
   return (
     <form
@@ -79,9 +87,9 @@ function ResetRequestForm({
         placeholder={EMAIL_SCREEN.emailPlaceholder}
         value={email}
         onChange={(e) => setEmail(e.target.value)}
-        errorText={error === EMAIL_SCREEN.invalidEmail ? error : undefined}
+        errorText={fieldError ? error : undefined}
       />
-      {error && error !== EMAIL_SCREEN.invalidEmail && <Alert>{error}</Alert>}
+      {error && !fieldError && <Alert>{error}</Alert>}
       <Button fullWidth type="submit" aria-disabled={pending}>
         {submitLabel}
       </Button>
