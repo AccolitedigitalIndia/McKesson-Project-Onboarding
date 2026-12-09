@@ -467,6 +467,7 @@ def to_queue_case(c: CaseRecord, ctx: _Ctx) -> QueueCase:
     return QueueCase(
         id=c.id,
         case_number=c.number,
+        tenant_id=str(c.tenant_uid),
         practice=c.practice,
         specialty=c.specialty,
         priority=c.priority,
@@ -549,6 +550,7 @@ def build_queue(
                 id=s.id,
                 name=s.name,
                 open_cases=sum(1 for c in cases if c.owner_id == s.id and is_live(c)),
+                tenant_id=str(s.tenant_uid),
             )
             for s in staff
             if StaffRole.onboarding_specialist in s.roles

@@ -43,6 +43,25 @@ describe("AssignOwnerDrawer", () => {
     view.rerender(drawer(theCase)); // the same case again
     expect(checked()).toBe("sam");
   });
+
+  it("offers only the specialists of the case's tenant", () => {
+    const ps = "00000000-0000-0000-0000-000000020000";
+    const ses = "00000000-0000-0000-0000-000000030000";
+    render(
+      <AssignOwnerDrawer
+        c={{ ...theCase, tenantId: ps } as QueueCase}
+        assignees={[
+          { id: "sam", name: "Sam Specialist", openCases: 3, tenantId: ps },
+          { id: "avery", name: "Avery Chen", openCases: 1, tenantId: ses },
+        ]}
+        busy={false}
+        onAssign={() => {}}
+        onClose={() => {}}
+      />,
+    );
+    const offered = [...document.querySelectorAll<HTMLInputElement>('input[type="radio"]')];
+    expect(offered.map((radio) => radio.value)).toEqual(["sam"]);
+  });
 });
 
 describe("QueueToolbar search", () => {

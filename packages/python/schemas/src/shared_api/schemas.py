@@ -1077,6 +1077,9 @@ class QueueStaffMember(BaseModel):
     id: str
     name: str
     open_cases: int | None = None
+    # The internal tenant the person works in (its uid), on the Team Lead's assignee list: a
+    # case is assigned inside the tenant that owns it.
+    tenant_id: str | None = None
 
 
 class CaseBlocker(BaseModel):
@@ -1148,6 +1151,8 @@ class QueueCase(BaseModel):
 
     id: str
     case_number: str
+    # The internal tenant that owns the case (its uid).
+    tenant_id: str | None = None
     practice: str
     specialty: str
     priority: CasePriority

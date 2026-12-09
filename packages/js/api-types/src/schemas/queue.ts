@@ -123,6 +123,8 @@ export const QueueStaffMemberSchema = z.object({
   id: z.string(),
   name: z.string(),
   openCases: z.number().int().nullable().optional(),
+  // The internal tenant the person works in (its uid), on the Team Lead's assignee list.
+  tenantId: z.string().nullable().optional(),
 });
 export type QueueStaffMember = z.infer<typeof QueueStaffMemberSchema>;
 
@@ -175,6 +177,8 @@ const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 export const QueueCaseSchema = z.object({
   id: z.string(),
   caseNumber: z.string(),
+  // The internal tenant that owns the case (its uid).
+  tenantId: z.string().nullable().optional(),
   practice: z.string(),
   specialty: z.string(),
   priority: CasePriorityEnum,

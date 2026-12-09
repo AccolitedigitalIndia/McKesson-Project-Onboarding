@@ -287,7 +287,12 @@ def test_queue_defaults_to_the_primary_role() -> None:
     assert res.status_code == 200
     body = res.json()
     assert body["role"] == "onboarding.specialist"
-    assert body["me"] == {"id": "stf-sam", "name": "Sam Specialist", "openCases": None}
+    assert body["me"] == {
+        "id": "stf-sam",
+        "name": "Sam Specialist",
+        "openCases": None,
+        "tenantId": None,  # only the assignee list says which tenant someone works in
+    }
     first = case(body, "c01")
     assert first["nextAction"] == {
         "label": "Collect missing documents",
@@ -650,3 +655,11 @@ def test_the_mock_sign_in_staff_work_in_provider_solutions() -> None:
     from app.deps import MOCK_STAFF_TENANT
 
     assert MOCK_STAFF_TENANT.uid == PROVIDER_SOLUTIONS_TENANT_UID
+
+
+def test_cases_and_assignees_say_which_tenant_they_belong_to() -> None:
+    """The assign drawer offers a case only its own tenant's specialists, so both carry it."""
+    queue = client_for(LEAD, StaffRole.onboarding_team_lead).get("/api/queue").json()
+    ps = str(PROVIDER_SOLUTIONS_TENANT_UID)
+    assert queue["cases"] and {c["tenantId"] for c in queue["cases"]} == {ps}
+    assert queue["assignees"] and {a["tenantId"] for a in queue["assignees"]} == {ps}

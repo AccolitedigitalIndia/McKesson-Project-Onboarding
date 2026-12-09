@@ -27,7 +27,13 @@ export function AssignOwnerDrawer({
     if (c === null) setChoice(null);
   }, [c]);
   const ownerId = c && choice?.caseId === c.id ? choice.ownerId : (c?.owner?.id ?? "");
-  const owner = assignees.find((a) => a.id === ownerId);
+  // A case is assigned inside the tenant that owns it: someone who sees several tenants is
+  // offered only that tenant's specialists (the server refuses any other). A record with no
+  // tenant on it is not filtered out here; the server still decides.
+  const candidates = assignees.filter(
+    (a) => !c?.tenantId || !a.tenantId || a.tenantId === c.tenantId,
+  );
+  const owner = candidates.find((a) => a.id === ownerId);
   return (
     <Drawer
       open={c !== null}
@@ -58,7 +64,7 @@ export function AssignOwnerDrawer({
           value={ownerId}
           onChange={(id) => setChoice({ caseId: c.id, ownerId: id })}
           divider={false}
-          options={assignees.map((a) => ({
+          options={candidates.map((a) => ({
             value: a.id,
             label: `${a.name} · ${ACTIONS.assignOpenCases(a.openCases ?? 0)}`,
           }))}
