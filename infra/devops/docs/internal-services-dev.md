@@ -178,10 +178,22 @@ cannot read its two Okta secrets (look for that in `kubectl -n $ns logs deploy/i
 
 - `bff-customer` calls `user-service` for bounced invitation emails (needs an ACS email service, which dev
   does not have yet).
-- `bff-customer` would call `invitation-service` when a customer asks for a new invitation (an expired
-  activation link), but `INVITATION_SERVICE_URL` is unset: the API refuses plain http outside
-  `ENVIRONMENT=local` (dev included, and it stops at startup), and the service is cluster-internal http. Until
-  it has an https address, that request shows the failure screen.
+- `bff-customer` calls `invitation-service` when a customer asks for a new invitation (an expired activation
+  link) and to close a password reset, at `INVITATION_SERVICE_URL=http://invitation-service:8007` with the shared
+  key `INVITATION_SERVICE_API_KEY`. The API accepts plain http only for invitation-service's own Service name
+  (`invitation-service`, or `invitation-service.<namespace>.svc` / `.svc.cluster.local`) and a URL with nothing but
+  scheme, host and port: no credentials, path or query. Any other host, including `localhost` and other dot-free
+  names, must be https outside `ENVIRONMENT=local`. The qualified form is accepted for any one-label namespace;
+  the short name only resolves in the pod's own namespace, so use it to keep the call there.
+  - **The shared key therefore travels unencrypted between pods**, the same model as `USER_SERVICE_URL`
+    (`http://user-service:8003`). The https rule existed to keep a key off the wire; plain http inside the cluster
+    is a conscious trade-off, acceptable only if little can reach `invitation-service` and read that traffic.
+  - **That restriction is not in place yet.** The Terraform-built clusters run Calico (`network_policy = "calico"`
+    in `modules/aks`), but no NetworkPolicy object exists in the chart or in `infra/devops/cluster`, so today any
+    pod in the cluster can reach `invitation-service`, and the API key is its only protection. Whether the current
+    dev cluster has a policy engine at all has not been checked. Planned (a separate change): only `bff-customer`
+    and the ingress controller reach `invitation-service`, and only `bff-customer` and `invitation-service` reach
+    `user-service`. The ingress controller must stay allowed, because of the public route below.
 - The dev team calls it through the public route below.
 - The staff app (`bff-internal`) does not call `invitation-service` yet, and is not deployed.
 
