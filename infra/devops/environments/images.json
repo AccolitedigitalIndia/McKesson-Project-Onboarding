@@ -1,13 +1,13 @@
 [
   {
-    "image": "web-customer", 
-    "dockerfile": "infra/docker/web.Dockerfile", 
-    "context": "." 
+    "image": "web-customer",
+    "dockerfile": "infra/docker/web.Dockerfile",
+    "context": "."
   },
   {
-    "image": "bff-customer", 
-    "dockerfile": "apps/bff-customer/Dockerfile", 
-    "context": "." 
+    "image": "bff-customer",
+    "dockerfile": "apps/bff-customer/Dockerfile",
+    "context": "."
   },
   {
     "image": "db-migrate",
