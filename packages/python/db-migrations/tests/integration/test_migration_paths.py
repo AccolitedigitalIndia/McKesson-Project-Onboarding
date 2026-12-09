@@ -26,8 +26,19 @@ from tests.helpers import (
     wipe_database,
 )
 
+
+def _script_head() -> str:
+    """The newest migration, read from the migration files so a branch that adds one does not edit this test."""
+    from alembic.config import Config
+    from alembic.script import ScriptDirectory
+
+    config = Config(str(MODULE_ROOT / "alembic.ini"))
+    config.set_main_option("script_location", str(MODULE_ROOT / "migrations"))
+    return ScriptDirectory.from_config(config).get_current_head() or ""
+
+
 # The newest migration: a database at head reports it in alembic_version.
-HEAD = "0012"
+HEAD = _script_head()
 
 
 async def test_downgrade_removes_the_schema_and_upgrade_restores_it(engine: AsyncEngine) -> None:
@@ -69,7 +80,7 @@ def test_there_is_exactly_one_head() -> None:
 
     config = Config(str(MODULE_ROOT / "alembic.ini"))
     config.set_main_option("script_location", str(MODULE_ROOT / "migrations"))
-    assert ScriptDirectory.from_config(config).get_heads() == [HEAD]
+    assert len(ScriptDirectory.from_config(config).get_heads()) == 1
 
 
 async def test_upgrading_twice_changes_nothing(engine: AsyncEngine) -> None:

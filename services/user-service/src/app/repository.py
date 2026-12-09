@@ -72,7 +72,14 @@ OKTA_STATUS_TO_USER_STATUS: dict[str, UserStatus] = {
 }
 
 
-# MPL344-D1. An Okta delete puts the user back to `invited`, so the person can be invited again
+# MPL344-D1. DECISION (PR 46): for an external user's status, Okta is the source of truth. An Okta
+# event is applied whatever the user's status was and whoever caused it, so an unsuspend, an
+# activate or a password change can bring back a user an OnBoard administrator disabled, and a
+# password set during an invitation can make the invitee `active` before sign-up completes (Okta's
+# real status says ACTIVE then). Recording who disabled a user, so that Okta cannot undo a staff
+# decision, is a separate follow-up (it needs a new field and a rule); nothing here guards
+# against it.
+# An Okta delete puts the user back to `invited`, so the person can be invited again
 # (the invitation-service only re-invites an `invited` user).
 #
 # `user.lifecycle.activate` ends in PROVISIONED (a new invitation, or a reactivation: Okta's
@@ -108,6 +115,8 @@ class OktaEventResult(NamedTuple):
     outcome: OktaStatusEventOutcome | None
     status_before: UserStatus | None
     duplicate: bool
+    # When the factor reset of this event was done (None: not yet); see `mark_okta_factors_reset`.
+    factors_reset_at: datetime | None = None
 
 
 class UserRepository:
@@ -281,7 +290,7 @@ class UserRepository:
         okta_user_id: str,
         okta_event_id: str,
         event_type: str,
-        occurred_at: datetime | None,
+        occurred_at: datetime,
         okta_status: str | None = None,
         actor: uuid.UUID | None,
     ) -> OktaEventResult:
@@ -297,7 +306,9 @@ class UserRepository:
           and the user status is mapped from it (``OKTA_STATUS_TO_USER_STATUS``).
 
         The user row is locked first, so two events for one user are applied one after the other.
-        Without ``occurred_at`` the time of the call is used.
+        ``occurred_at`` is Okta's ``published`` time and is required: an event without one would
+        take the time of the call and could supersede genuinely newer events. Only an external
+        user is ever matched.
         """
         effect = OKTA_EVENT_EFFECTS[event_type]  # the schema allows only these types
         seen = await self._seen_okta_event(okta_event_id)
@@ -307,7 +318,10 @@ class UserRepository:
         user = await self._session.scalar(
             self._select()
             .join(UserAddonInfo, UserAddonInfo.user_uid == User.uid)
-            .where(UserAddonInfo.okta_user_id == okta_user_id)
+            .where(
+                UserAddonInfo.okta_user_id == okta_user_id,
+                User.user_type == UserType.EXTERNAL,
+            )
             .with_for_update(of=User)
         )
         current_account = user is not None
@@ -320,13 +334,15 @@ class UserRepository:
             )
             if earlier is not None:
                 user = await self._session.scalar(
-                    self._select().where(User.uid == earlier).with_for_update(of=User)
+                    self._select()
+                    .where(User.uid == earlier, User.user_type == UserType.EXTERNAL)
+                    .with_for_update(of=User)
                 )
         if user is None or user.addon_info is None:
             await self._session.rollback()  # nothing was written
             return OktaEventResult(None, None, None, False)
 
-        when = occurred_at if occurred_at is not None else datetime.now(UTC)
+        when = occurred_at
         newest = await self._session.scalar(
             select(func.max(UserOktaStatusEvent.occurred_at)).where(
                 UserOktaStatusEvent.user_uid == user.uid,
@@ -400,7 +416,33 @@ class UserRepository:
         outcome = OktaStatusEventOutcome(row.outcome)
         before = UserStatus(row.status_before)
         await self._session.commit()  # ends the read transaction
-        return OktaEventResult(await self.get(row.user_uid), outcome, before, True)
+        return OktaEventResult(
+            await self.get(row.user_uid), outcome, before, True, row.factors_reset_at
+        )
+
+    async def mark_okta_factors_reset(self, okta_event_id: str) -> bool:
+        """Record that the factor reset of this event was done.
+
+        ``False`` for an unknown event, and for one that is not an applied ``activate`` (only a
+        reactivation is ever reset, so the mark cannot land on any other event). Safe to repeat:
+        the first time stays.
+        """
+        row = await self._session.scalar(
+            select(UserOktaStatusEvent)
+            .where(
+                UserOktaStatusEvent.okta_event_id == okta_event_id,
+                UserOktaStatusEvent.event_type == "user.lifecycle.activate",
+                UserOktaStatusEvent.outcome == OktaStatusEventOutcome.APPLIED,
+            )
+            .with_for_update()
+        )
+        if row is None:
+            await self._session.rollback()
+            return False
+        if row.factors_reset_at is None:
+            row.factors_reset_at = datetime.now(UTC)
+        await self._session.commit()
+        return True
 
     async def add_tenant(
         self, uid: uuid.UUID, tenant_uid: uuid.UUID, actor: uuid.UUID | None

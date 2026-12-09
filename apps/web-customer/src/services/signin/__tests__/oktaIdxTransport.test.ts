@@ -1,5 +1,6 @@
 import { AuthApiError, OAuthError, type IdxTransaction } from "@okta/okta-auth-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ApiError } from "../../onboardingApi";
 import {
   IDX_AUTHENTICATOR,
   IDX_MESSAGE_KEYS,
@@ -205,6 +206,44 @@ describe("oktaIdxTransport", () => {
       expect(getOktaAuthClient).not.toHaveBeenCalled();
     },
   );
+
+  // Only the start call may answer 422 "the email is refused": a 422 from anything after it is a
+  // failure of its own, not an invalid address.
+  it("a_422_after_the_start_is_failed_not_an_invalid_email", async () => {
+    fetchMock.mockResolvedValueOnce(json({ step: "idx", state: STATE }));
+    client.idx.start.mockRejectedValueOnce(new ApiError(422));
+
+    expect(await idxIdentify(EMAIL_ADDRESS)).toEqual(expect.objectContaining({ step: "failed" }));
+  });
+
+  it("a_429_after_the_start_is_still_too_many_attempts", async () => {
+    fetchMock.mockResolvedValueOnce(json({ step: "idx", state: STATE }));
+    client.idx.start.mockRejectedValueOnce(new ApiError(429));
+
+    await expect(idxIdentify(EMAIL_ADDRESS)).rejects.toMatchObject({ status: 429 });
+  });
+
+  // An account whose sign-in methods were reset (a reactivation) is asked to set one up while
+  // signing in: the activation screens take over, and cancelling from there is the usual cancel.
+  it("a_sign_in_that_lands_on_an_enrolment_goes_to_the_password_set_up_and_can_be_cancelled", async () => {
+    fetchMock.mockResolvedValueOnce(json({ step: "idx", state: STATE }));
+    client.idx.start.mockResolvedValueOnce(identifyTx());
+    client.idx.proceed.mockResolvedValueOnce(chooseTx([IDX_AUTHENTICATOR.PASSWORD]));
+    client.idx.proceed.mockResolvedValue(
+      enrollingTx({ key: IDX_AUTHENTICATOR.PASSWORD }, [], [IDX_AUTHENTICATOR.PASSWORD]),
+    );
+
+    const result = await idxIdentify(EMAIL_ADDRESS);
+
+    expect(result.step).not.toBe("failed");
+    expect(result.step).toBe("create_password");
+
+    client.idx.cancel.mockResolvedValueOnce(undefined);
+    fetchMock.mockResolvedValue(json({}));
+    await expect(idxCancel()).resolves.toBeUndefined();
+    expect(client.idx.cancel).toHaveBeenCalled();
+    expect(client.idx.clearTransactionMeta).toHaveBeenCalled();
+  });
 
   it("a_500_on_start_is_still_failed", async () => {
     fetchMock.mockResolvedValueOnce(json({ detail: "boom" }, 500));

@@ -264,21 +264,21 @@ class OktaUsersApiClient:
                     code=exc.code,
                 ) from exc
             provider = self._token_provider
-            # getattr: a token provider written before DPoP existed has no `dpop_enabled`.
-            dpop = (
-                token is not None
-                and provider is not None
-                and bool(getattr(provider, "dpop_enabled", False))
+            # Set only when this call carries a DPoP proof (a token and a provider with DPoP on).
+            proof_provider = (
+                provider
+                if token is not None and provider is not None and provider.dpop_enabled
+                else None
             )
+            dpop = proof_provider is not None
             scheme = "DPoP" if dpop else "Bearer"
             headers = _correlation_headers()
             if token is not None:
                 headers["Authorization"] = f"{scheme} {token}"
             request = self._http.build_request(method, url, headers=headers, **kwargs)
-            if dpop:
-                assert token is not None and provider is not None  # noqa: S101
+            if proof_provider is not None and token is not None:
                 # The proof names the exact URL, so it is signed once the request is built.
-                request.headers["DPoP"] = provider.dpop_proof(method, str(request.url), token)
+                request.headers["DPoP"] = proof_provider.dpop_proof(method, str(request.url), token)
             started = time.perf_counter()
             try:
                 response = await self._http.send(request)
@@ -312,6 +312,10 @@ class OktaUsersApiClient:
 
             duration_ms = (time.perf_counter() - started) * 1000
             record_exchange(self._exchange_sink, request, response, duration_ms=duration_ms)
+            if proof_provider is not None:
+                # A server may rotate its nonce on any answer, a success included (RFC 9449 8.2):
+                # keep the newest so the next proof does not cost a challenge round trip.
+                proof_provider.remember_nonce(response.headers.get("dpop-nonce"))
             if response.is_success:
                 self._response_log.record(
                     method=method,
@@ -369,6 +373,20 @@ class OktaUsersApiClient:
                 self._token_provider.remember_nonce(response.headers.get("dpop-nonce"))
                 log.warning("okta_dpop_nonce_requested", path=endpoint_template(url))
                 continue
+            if (
+                status_code == 401
+                and dpop
+                and 'error="invalid_dpop_proof"' in response.headers.get("www-authenticate", "")
+            ):
+                # The proof was refused (a clock that is off, a malformed proof), not the token:
+                # a new token would not help, so do not throw a good one away.
+                log.error("okta_dpop_proof_rejected", path=endpoint_template(url))
+                raise OktaAuthError(
+                    "Okta refused the DPoP proof",
+                    status_code=401,
+                    code="invalid_dpop_proof",
+                    request_id=request_id,
+                )
             if status_code == 401 and self._token_provider is not None and not token_refreshed:
                 # The access token was refused (revoked, or expired earlier than it said). Okta
                 # rejected the call before acting, so asking for a new token and repeating is safe.

@@ -357,3 +357,63 @@ async def test_deactivate_clears_the_activation_time_and_the_next_set_up_records
     ).json()
     assert back["user"]["status"] == "active"
     assert back["user"]["addon_info"]["okta_activated_at"].startswith("2026-12-07T12:00:00")
+
+
+async def test_an_event_without_a_published_time_is_422_and_records_nothing(
+    client: httpx.AsyncClient, new_tenant: Any, database_url: str
+) -> None:
+    # Without Okta's time the event cannot be placed in order, and dating it now could supersede
+    # newer events.
+    uid = await invited_with_okta_id(client, await new_tenant())
+
+    response = await client.post(
+        "/users/okta-status-events",
+        json={
+            "okta_user_id": OKTA_ID,
+            "okta_event_id": "e1",
+            "event_type": "user.lifecycle.suspend",
+        },
+    )
+
+    assert response.status_code == 422
+    assert await history(database_url, uid) == []
+
+
+async def test_the_factor_reset_is_recorded_once_and_a_redelivery_reports_it(
+    client: httpx.AsyncClient, new_tenant: Any
+) -> None:
+    await active_with_okta_id(client, await new_tenant())
+    await send(client, "user.lifecycle.deactivate", "e1", "2026-12-07T10:00:00Z")
+    first = (
+        await send(client, "user.lifecycle.activate", "e2", "2026-12-07T11:00:00Z", "PROVISIONED")
+    ).json()
+    assert first["factors_reset_at"] is None
+
+    marked = await client.post("/users/okta-status-events/e2/factors-reset")
+    assert marked.status_code == 204
+    again = await client.post("/users/okta-status-events/e2/factors-reset")  # safe to repeat
+    assert again.status_code == 204
+
+    redelivered = (
+        await send(client, "user.lifecycle.activate", "e2", "2026-12-07T11:00:00Z", "PROVISIONED")
+    ).json()
+    assert redelivered["duplicate"] is True
+    assert redelivered["factors_reset_at"] is not None
+
+
+async def test_the_reset_can_only_be_recorded_on_an_applied_activate(
+    client: httpx.AsyncClient, new_tenant: Any
+) -> None:
+    await active_with_okta_id(client, await new_tenant())
+    await send(client, "user.lifecycle.suspend", "e-suspend", "2026-12-07T10:00:00Z")
+
+    response = await client.post("/users/okta-status-events/e-suspend/factors-reset")
+
+    assert response.status_code == 404
+
+
+async def test_recording_the_reset_of_an_unknown_event_is_404(client: httpx.AsyncClient) -> None:
+    response = await client.post("/users/okta-status-events/never-seen/factors-reset")
+
+    assert response.status_code == 404
+    assert response.json()["code"] == "not_found"

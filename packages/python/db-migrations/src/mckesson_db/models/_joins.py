@@ -10,6 +10,4 @@ USER_ADDON_INFO = (
     "and_(User.uid == foreign(UserAddonInfo.user_uid), User.user_type == UserAddonInfo.user_type)"
 )
 
-USER_GROUPS = (
-    "and_(User.uid == foreign(UserGroup.user_uid), User.user_type == UserGroup.user_type)"
-)
+USER_GROUPS = "and_(User.uid == foreign(UserGroup.user_uid), User.user_type == UserGroup.user_type)"

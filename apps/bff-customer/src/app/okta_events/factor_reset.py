@@ -44,10 +44,11 @@ def _is_retryable(response: httpx.Response) -> bool:
 
 
 async def reset_factors(okta_user_id: str, *, event_id: str) -> bool:
-    """Reset every factor of this Okta account. True when done.
+    """Reset every factor of this Okta account. True when there is nothing left to reset.
 
-    False, logged, when it cannot be done and a retry would not help: the invitation-service is
-    not configured (ERROR), Okta has no such user (INFO), or the request is refused (ERROR).
+    True also when Okta has no such user (INFO): the account is gone, so no old passkey can come
+    back. False, logged as an ERROR, when it cannot be done and a retry would not help: the
+    invitation-service is not configured, or the request is refused.
     Raises FactorResetError when a retry can help: unreachable, timeout, or an answer the
     invitation-service marks `detail.retryable` (without it: 5xx, 408, 429).
     """
@@ -82,7 +83,7 @@ async def reset_factors(okta_user_id: str, *, event_id: str) -> bool:
             outcome="not_found",
             duration_ms=duration_ms,
         )
-        return False
+        return True
     if not response.is_success:
         retryable = _is_retryable(response)
         log.error(

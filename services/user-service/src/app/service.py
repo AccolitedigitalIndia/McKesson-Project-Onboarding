@@ -161,7 +161,7 @@ class UserService:
         okta_user_id: str,
         okta_event_id: str,
         event_type: str,
-        occurred_at: datetime | None,
+        occurred_at: datetime,
         okta_status: str | None = None,
         actor: uuid.UUID | None,
     ) -> OktaEventResult:
@@ -208,6 +208,18 @@ class UserService:
                 duration_ms=watch.ms,
             )
         return result
+
+    async def mark_okta_factors_reset(self, okta_event_id: str) -> bool:
+        """The factor reset of an Okta event was done (bff-customer): a redelivery skips it."""
+        watch = Stopwatch()
+        found = await self._repo.mark_okta_factors_reset(okta_event_id)
+        log.info(
+            "okta_factors_reset_recorded",
+            event_id=okta_event_id,
+            found=found,
+            duration_ms=watch.ms,
+        )
+        return found
 
     async def clear_invitation_bounce(self, uid: uuid.UUID, actor: uuid.UUID | None) -> User | None:
         watch = Stopwatch()

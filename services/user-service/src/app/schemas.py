@@ -251,9 +251,9 @@ class OktaStatusEventCreate(BaseModel):
     okta_user_id: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
     okta_event_id: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
     event_type: OktaLifecycleEventType
-    # Okta's `published` time, with its timezone (a naive time is a 422); the time of the call when
-    # Okta did not send one.
-    occurred_at: AwareDatetime | None = None
+    # Okta's `published` time, with its timezone (a naive or missing time is a 422): the user
+    # follows the newest event by this time, so an event without one cannot be placed.
+    occurred_at: AwareDatetime
     okta_status: OktaUserStatus | None = None
 
     @model_validator(mode="after")
@@ -273,4 +273,6 @@ class OktaStatusEventResult(BaseModel):
     outcome: OktaStatusEventOutcome
     duplicate: bool
     status_before: UserStatus  # the user's status before the event (``user.status`` is after)
+    # When this event's factor reset was done; None until bff-customer records it.
+    factors_reset_at: AwareDatetime | None = None
     user: UserOut

@@ -10,13 +10,13 @@ Okta's ``published`` time (the user's state follows the newest event by that tim
 kept as ``superseded``), and the OnBoard status before and after, which makes the table the history
 of Okta-driven transitions. No personal data: ids, types, statuses and times only.
 
-Revision ID: 0012
+Revision ID: OKTA_0001
 Revises: MTIS_0001
 """
 
 from alembic import op
 
-revision = "0012"
+revision = "OKTA_0001"
 down_revision = "MTIS_0001"
 branch_labels = None
 depends_on = None

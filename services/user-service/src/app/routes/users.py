@@ -98,8 +98,19 @@ async def apply_okta_status_event(
         "outcome": result.outcome,
         "duplicate": result.duplicate,
         "status_before": result.status_before,
+        "factors_reset_at": result.factors_reset_at,
         "user": result.user,
     }
+
+
+@router.post("/okta-status-events/{okta_event_id}/factors-reset", status_code=204)
+@trusted_service_for(BFF_CUSTOMER)
+async def record_okta_factors_reset(okta_event_id: str, service: Service) -> None:
+    """Record that the factor reset of a reactivation (an activate event) has been done, so a
+    redelivery of that event does not reset again and wipe a passkey set up since. Repeating it
+    changes nothing. 404 ``not_found`` for an unknown event id."""
+    if not await service.mark_okta_factors_reset(okta_event_id):
+        raise ApiError(404, "not_found", "No Okta event with that id")
 
 
 @router.get("/inactive", response_model=InactiveUserReport)
