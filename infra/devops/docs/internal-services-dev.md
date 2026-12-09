@@ -182,6 +182,15 @@ cannot read its two Okta secrets (look for that in `kubectl -n $ns logs deploy/i
   link) and to close a password reset, at `INVITATION_SERVICE_URL=http://invitation-service:8007` with the shared
   key `INVITATION_SERVICE_API_KEY`. The API accepts plain http only for an in-cluster Service name (no dots, or
   `*.svc` / `*.svc.cluster.local`); any other host must be https outside `ENVIRONMENT=local`.
+  - **The shared key therefore travels unencrypted between pods**, the same model as `USER_SERVICE_URL`
+    (`http://user-service:8003`). The https rule existed to keep a key off the wire; plain http inside the cluster
+    is a conscious trade-off, acceptable only if little can reach `invitation-service` and read that traffic.
+  - **That restriction is not in place yet.** The Terraform-built clusters run Calico (`network_policy = "calico"`
+    in `modules/aks`), but no NetworkPolicy object exists in the chart or in `infra/devops/cluster`, so today any
+    pod in the cluster can reach `invitation-service`, and the API key is its only protection. Whether the current
+    dev cluster has a policy engine at all has not been checked. Planned (a separate change): only `bff-customer`
+    and the ingress controller reach `invitation-service`, and only `bff-customer` and `invitation-service` reach
+    `user-service`. The ingress controller must stay allowed, because of the public route below.
 - The dev team calls it through the public route below.
 - The staff app (`bff-internal`) does not call `invitation-service` yet, and is not deployed.
 
