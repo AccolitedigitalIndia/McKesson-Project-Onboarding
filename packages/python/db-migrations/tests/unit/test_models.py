@@ -24,6 +24,7 @@ EXPECTED_TABLES = {
     "user",
     "user_addon_info",
     "user_group",
+    "user_okta_status_event",
     "user_session",
     "user_tenant",
 }
@@ -144,8 +145,8 @@ def test_repr_never_exposes_personal_data_or_touches_the_database() -> None:
 
 def test_the_reserved_tenant_uid_matches_the_migration() -> None:
     """The migration keeps its own copy of the literal (it must not import application code)."""
-    source = (VERSIONS / "0003_onboard_user_auth_schema.py").read_text(encoding="utf-8")
-    match = re.search(r'_INTERNAL_TENANT_UID = "([0-9a-f-]{36})"', source)
+    source = (VERSIONS / "MTIS_0001_internal_tenants.py").read_text(encoding="utf-8")
+    match = re.search(r'(?m)^_ROOT = "([0-9a-f-]{36})"', source)
     assert match and uuid.UUID(match.group(1)) == INTERNAL_TENANT_UID
 
 

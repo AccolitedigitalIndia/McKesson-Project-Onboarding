@@ -6,6 +6,7 @@ from mckesson_db.models.access import (
     AuthPermission,
     UserGroup,
 )
+from mckesson_db.models.okta_status_event import UserOktaStatusEvent
 from mckesson_db.models.session import UserSession
 from mckesson_db.models.tenant import Tenant
 from mckesson_db.models.user import User, UserAddonInfo
@@ -19,6 +20,7 @@ __all__ = [
     "User",
     "UserAddonInfo",
     "UserGroup",
+    "UserOktaStatusEvent",
     "UserSession",
     "UserTenant",
 ]

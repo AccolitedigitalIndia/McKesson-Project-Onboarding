@@ -8,6 +8,7 @@ import {
   postCode,
   postIdentify,
   postOktaLostPasskey,
+  postOktaRecoveryFinish,
   postPassword,
 } from "../signinApi";
 
@@ -34,6 +35,30 @@ describe("signinApi", () => {
     expect(init.credentials).toBe("include");
     expect(JSON.stringify(init.headers ?? {})).not.toContain("Authorization");
     expect(JSON.parse(String(init.body))).toEqual({ email: "demo@example.com" });
+  });
+
+  // The reset's closing call must survive a tab that closes right after Okta accepts the new
+  // password (otherwise the user's old sessions are not ended). Only that call is keepalive.
+  it("sends the reset's finish call with keepalive, and no other step", async () => {
+    respond({ step: "password_updated" });
+    await postOktaRecoveryFinish("state-1");
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe("/auth/recovery/okta/finish");
+    expect(init.keepalive).toBe(true);
+    expect(init.credentials).toBe("include");
+    expect(init.method).toBe("POST");
+    expect(JSON.parse(String(init.body))).toEqual({ state: "state-1" });
+
+    fetchMock.mockClear();
+    respond({ step: "password" });
+    await postIdentify("demo@example.com");
+    expect((fetchMock.mock.calls[0] as [string, RequestInit])[1].keepalive).toBeUndefined();
+  });
+
+  it("does not retry inside the api call (the transport decides)", async () => {
+    fetchMock.mockRejectedValue(new TypeError("network"));
+    await expect(postOktaRecoveryFinish("state-1")).rejects.toThrow("network");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it("opens an invitation on the Log In step, with the invited email", async () => {

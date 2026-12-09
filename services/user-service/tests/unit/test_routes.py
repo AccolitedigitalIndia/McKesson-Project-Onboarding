@@ -116,7 +116,9 @@ class FakeRepository:
         user.addon_info.invitation_bounce_event_id = None
         return user
 
-    async def remove_tenant(self, uid: uuid.UUID, tenant_uid: uuid.UUID) -> bool:
+    async def remove_tenant(
+        self, uid: uuid.UUID, tenant_uid: uuid.UUID, actor: uuid.UUID | None = None
+    ) -> bool:
         user = self.users.get(uid)
         if user is None:
             return False
@@ -249,7 +251,17 @@ def test_add_tenant_unknown_user_is_404(client: TestClient) -> None:
     assert response.status_code == 404
 
 
-@pytest.mark.parametrize("body", [{}, {"tenant_uid": "nope"}, {"tenant_uid": None}])
+@pytest.mark.parametrize(
+    "body",
+    [
+        {},
+        {"tenant_uid": "nope"},
+        {"tenant_uid": None},
+        {"tenant_uid": str(uuid.uuid4()), "tenant_code": "SITE_ONE"},  # both
+        {"tenant_code": "not a code"},
+        {"tenant_uid": str(uuid.uuid4()), "create_tenant": True},  # a uid cannot create a tenant
+    ],
+)
 def test_add_tenant_bad_body_is_422(client: TestClient, body: dict[str, Any]) -> None:
     assert client.post(f"/users/{uuid.uuid4()}/tenants", json=body).status_code == 422
 

@@ -17,7 +17,8 @@ staff session cookie, one ``backend.authenticate`` per request. On top of it:
 * the row's email and name are read here, for this request only, and left on ``request.state`` for
   ``/me/access`` and ``/api/access`` (``STAFF_ROW_STATE``): no second lookup of the person.
 
-``Caller.tenant_uids`` is empty on this BFF (staff roles are in the internal tenant only).
+``Caller.tenant_uids`` is empty on this BFF: the staff member's tenants are read from the database
+per request (``app.deps.current_staff``, ADR-0008), and their roles are added together over them.
 Logging follows ADR-0005: ids and a reason, never the email, a token or a cookie.
 """
 
@@ -28,6 +29,7 @@ import uuid
 from dataclasses import dataclass
 
 from app.db.engine import get_sessionmaker
+from app.mock import users as mock_staff
 from auth_core.session_login import require_same_origin
 from authz_core import Caller, Interceptor
 from fastapi import HTTPException, Request
@@ -64,12 +66,19 @@ class StaffRow:
 
 
 async def user_uids_by_email(email: str, user_type: str, idp_user_id: str = "") -> list[uuid.UUID]:
-    """The active rows of this type with this email, on this app's engine (reads only)."""
+    """The active rows of this type with this email, on this app's engine (reads only).
+    A local mock staff member (``app.mock.users``) is answered from memory, no row."""
+    mock = mock_staff.by_email(email) if user_type == UserType.INTERNAL.value else None
+    if mock is not None:
+        return [mock.uid]
     return await identity_rows.user_uids_by_email(get_sessionmaker(), email, user_type, idp_user_id)
 
 
 async def staff_row_for(user_uid: uuid.UUID) -> tuple[str, str, str, str] | None:
     """(user_type, status, email, display_name) of this row, or None."""
+    mock = mock_staff.by_uid(user_uid)
+    if mock is not None:  # a local mock staff member: an active internal "row" in memory
+        return (UserType.INTERNAL.value, UserStatus.ACTIVE.value, mock.email, mock.name)
     async with get_sessionmaker()() as db:  # reads only: closing the session releases it
         row = (await db.execute(_STAFF_ROW, {"uid": user_uid})).first()
     if row is None:
@@ -79,10 +88,17 @@ async def staff_row_for(user_uid: uuid.UUID) -> tuple[str, str, str, str] | None
 
 class AppPermissionSource(_AppPermissionSource):
     """The shared ``session_login.wiring.AppPermissionSource`` on this app's engine, taken at each
-    call (``DATABASE_URL`` is read when the engine is first created)."""
+    call (``DATABASE_URL`` is read when the engine is first created). A local mock staff member's
+    codes come from memory (``app.mock.users``)."""
 
     def __init__(self) -> None:
         super().__init__(get_sessionmaker)
+
+    async def codes_for(self, caller: Caller) -> frozenset[str] | None:
+        mock = mock_staff.by_uid(caller.user_uid)
+        if mock is not None:
+            return mock_staff.permission_codes(mock)
+        return await super().codes_for(caller)
 
 
 class StaffCallerResolver:

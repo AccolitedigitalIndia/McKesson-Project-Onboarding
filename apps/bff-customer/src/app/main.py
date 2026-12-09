@@ -7,7 +7,7 @@ from typing import Any
 
 from app.auth import is_development_env
 from app.authz_wiring import build_interceptor
-from app.boot_checks import assert_customer_isolation_configured
+from app.boot_checks import assert_customer_isolation_configured, check_okta_lifecycle_configured
 from app.db.engine import dispose_engine, get_sessionmaker
 from app.limiter import limiter
 from app.logging import configure_logging, get_logger
@@ -30,6 +30,7 @@ from authz_core import assert_routes_declared, mark_public
 from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.openapi.utils import get_openapi
+from okta_client.archive_setup import start_exchange_archive_from_env
 from onboard_logging import (
     CorrelationMiddleware,
     init_telemetry,
@@ -64,13 +65,22 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # Server-side Okta login (cookie session). A no-op when no OKTA_* variables are
     # set, so Bearer-only deployments (the Supabase bridge) are unaffected.
     await init_session_login(app)
-    yield
+    # Cold-storage archive of every request and response to Okta (and any host listed in
+    # OKTA_ARCHIVE_EXTRA_HOSTS), by any client. Off unless OKTA_ARCHIVE_ENABLED=true; a bad setting
+    # stops the boot. See okta_client/archive_setup.py.
+    archive = start_exchange_archive_from_env()
+    try:
+        yield
+    finally:
+        if archive is not None:
+            await archive.aclose()
     await dispose_engine()
     log.info("shutdown")
 
 
 def create_app() -> FastAPI:
     assert_customer_isolation_configured()
+    check_okta_lifecycle_configured()
 
     # /docs, /redoc, /openapi.json are attack surface in prod — they
     # enumerate every route and payload shape. Gate them behind

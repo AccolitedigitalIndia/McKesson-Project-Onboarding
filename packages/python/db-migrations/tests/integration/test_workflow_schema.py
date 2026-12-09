@@ -1,5 +1,5 @@
 # ruff: noqa: E501
-"""The workflow-engine schema (migration 0012): the ``config`` and ``runtime`` schemas.
+"""The workflow-engine schema (migration WFE_0001): the ``config`` and ``runtime`` schemas.
 
 ``workflow_schema_checks.sql`` holds one check per rule the schema enforces: a statement that must
 succeed (``t.ok``) or must be rejected (``t.bad``), for example "an approved workflow version cannot
@@ -18,7 +18,7 @@ import pytest
 from mckesson_db.workflow_constants import ENUM_COLUMNS
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, create_async_engine
 
-from tests.helpers import alembic, async_url, scalar, wipe_database
+from tests.helpers import HEAD, alembic, async_url, scalar, wipe_database
 
 SCRIPT = Path(__file__).with_name("workflow_schema_checks.sql")
 LABELS = re.findall(r"t\.(?:ok|bad)\('([A-Z]\d+[a-z]? [^']+)'", SCRIPT.read_text(encoding="utf-8"))
@@ -113,12 +113,12 @@ async def test_btree_gist_is_not_installed_into_the_workflow_schemas(engine: Asy
         )
 
 
-async def test_downgrading_0012_removes_both_schemas_and_upgrading_brings_them_back(
+async def test_downgrading_wfe_0001_removes_both_schemas_and_upgrading_brings_them_back(
     engine: AsyncEngine,
 ) -> None:
     await wipe_database()
     alembic("upgrade", "head")
-    alembic("downgrade", "0011")
+    alembic("downgrade", "MPL971_0001")
     async with engine.connect() as c:
         assert (
             await scalar(
@@ -126,8 +126,8 @@ async def test_downgrading_0012_removes_both_schemas_and_upgrading_brings_them_b
             )
             == 0
         )
-        assert await scalar(c, "SELECT version_num FROM alembic_version") == "0011"
-        assert await scalar(c, "SELECT count(*) FROM onboard.tenant") == 2  # the rest is untouched
+        assert await scalar(c, "SELECT version_num FROM alembic_version") == "MPL971_0001"
+        assert await scalar(c, "SELECT count(*) FROM onboard.tenant") == 4  # the rest is untouched
     alembic("upgrade", "head")
     async with engine.connect() as c:
         assert (
@@ -136,7 +136,7 @@ async def test_downgrading_0012_removes_both_schemas_and_upgrading_brings_them_b
             )
             == 2
         )
-        assert await scalar(c, "SELECT version_num FROM alembic_version") == "0012"
+        assert await scalar(c, "SELECT version_num FROM alembic_version") == HEAD
 
 
 @pytest.mark.parametrize(

@@ -32,6 +32,7 @@ from typing import Any
 
 from app.auth import AUTH_CONTEXT_STATE, get_auth_context
 from app.db.engine import get_sessionmaker
+from app.mock import users as mock_users
 from auth_core.oidc import AuthContext
 from auth_core.session_login import require_same_origin
 from authz_core import Caller, Interceptor
@@ -50,7 +51,12 @@ _FALLBACK_COOKIE_NAME = "bff_customer_session"
 async def user_uids_by_email(email: str, user_type: str, idp_user_id: str = "") -> list[uuid.UUID]:
     """The active ``onboard.user`` rows of this type with this email (at most two are read), on
     this app's engine. Reads only; a database error (or no database configured) propagates and is
-    answered 503. The rules are shared with the staff BFF (``session_login.identity_rows``)."""
+    answered 503. The rules are shared with the staff BFF (``session_login.identity_rows``).
+
+    Local mock sign-in (``app.mock.users``): a mock customer is answered from memory, no row."""
+    mock = mock_users.by_email(email) if user_type == mock_users.EXTERNAL else None
+    if mock is not None:
+        return [mock.uid]
     return await identity_rows.user_uids_by_email(get_sessionmaker(), email, user_type, idp_user_id)
 
 
@@ -58,10 +64,16 @@ class AppPermissionSource(_AppPermissionSource):
     """The shared ``session_login.wiring.AppPermissionSource`` on this app's engine, taken at each
     call: the engine is created on first use (``DATABASE_URL`` is read then) and replaced after
     ``dispose_engine``. With no database configured the lookup fails, and the interceptor answers
-    503."""
+    503. A local mock user's codes come from memory (``app.mock.users``)."""
 
     def __init__(self) -> None:
         super().__init__(get_sessionmaker)
+
+    async def codes_for(self, caller: Caller) -> frozenset[str] | None:
+        mock = mock_users.by_uid(caller.user_uid)
+        if mock is not None:
+            return mock_users.permission_codes(mock)
+        return await super().codes_for(caller)
 
 
 class _Seen(CookieSeen):

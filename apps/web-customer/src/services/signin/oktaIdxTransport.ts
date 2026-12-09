@@ -22,10 +22,13 @@ import {
   type ProceedOptions,
 } from "@okta/okta-auth-js";
 import { getOktaAuthClient } from "../../lib/signin/oktaAuthClient";
+import { ApiError } from "../onboardingApi";
 import {
   postCancelSignin,
   postOktaActivationStart,
   postOktaComplete,
+  postOktaRecoveryFinish,
+  postOktaRecoveryStart,
   postOktaStart,
 } from "../signinApi";
 import {
@@ -35,14 +38,18 @@ import {
   IDX_STATUS,
   challengedAuthenticatorKey,
   currentRemediation,
+  errorMessageKeys,
   emailCodeRemediation,
   emailEnrolled,
   enrollingAuthenticatorKey,
   activationEmail,
   hasIdxError,
   isActivationTokenRejection,
+  isSessionExpired,
+  isTooManyRequests,
   mapActivationTransaction,
   mapIdxTransaction,
+  mapRecoveryTransaction,
   offeredAuthenticatorKeys,
   onEnrolment,
   passkeyActivationData,
@@ -68,16 +75,87 @@ const MAX_AUTO_STEPS = 3;
 
 const failed = (): SigninStepResponse => ({ step: "failed" });
 
-async function guarded(run: () => Promise<SigninStepResponse>): Promise<SigninStepResponse> {
+// Dev only (import.meta.env.DEV, false in a production build): nothing reaches a deployed user's
+// console. Same switch as the dev routes and the 503 hint.
+function devWarn(event: string, fields: Record<string, unknown>): void {
+  if (import.meta.env.DEV) console.warn(event, fields);
+}
+
+// Why a step ended on the generic "couldn't sign you in" screen. Okta decides the next step from
+// the org's settings (authenticators, policies), so a changed org shows up here first. Only
+// names go in: the step, the status, the offered authenticator keys and Okta's message keys.
+// Never the email, a code, a token or a state handle.
+function logUnhandledStep(context: string, tx: IdxTransaction): void {
+  devWarn("okta_idx_unhandled_step", {
+    context,
+    status: String(tx.status),
+    remediation: currentRemediation(tx),
+    offeredAuthenticators: offeredAuthenticatorKeys(tx),
+    messageKeys: errorMessageKeys(tx.messages),
+  });
+}
+
+async function guarded(
+  run: () => Promise<SigninStepResponse>,
+  // Statuses the caller's screen shows itself. Too many attempts is not a failure: the screens
+  // show "Too many attempts" for it (useStepAction and the login screens read an ApiError 429).
+  // Everything else: failed.
+  rethrow: readonly number[] = [429],
+): Promise<SigninStepResponse> {
   try {
     return await run();
-  } catch {
+  } catch (err) {
+    if (err instanceof ApiError && rethrow.includes(err.status)) throw err;
+    devWarn("okta_idx_call_failed", {
+      error: err instanceof Error ? err.name : typeof err,
+      status: thrownStatus(err),
+    });
     return failed();
   }
 }
 
-function proceed(client: OktaAuth, options: ProceedOptions): Promise<IdxTransaction> {
-  return client.idx.proceed({ ...options, ...NO_TOKENS });
+// Okta limits wrong codes (live run, 2026-12-03: the sixth wrong code in one reset got HTTP 429,
+// key oie.tooManyRequests). auth-js has no 429 handling of its own, so it can reach us as a thrown
+// error carrying the status, or as an answer carrying the key: both become an ApiError 429.
+function statusOf(value: unknown): number | undefined {
+  if (typeof value !== "object" || value === null || !("status" in value)) return undefined;
+  return typeof value.status === "number" ? value.status : undefined;
+}
+
+function thrownStatus(err: unknown): number | undefined {
+  const holder = (key: string): unknown =>
+    typeof err === "object" && err !== null && key in err
+      ? (err as Record<string, unknown>)[key]
+      : undefined;
+  return statusOf(err) ?? statusOf(holder("xhr")) ?? statusOf(holder("resp"));
+}
+
+// Opening an attempt is throttled by Okta too: a 429 here is "too many attempts", not "failed".
+async function startIdx(
+  client: OktaAuth,
+  options: Parameters<OktaAuth["idx"]["start"]>[0],
+): Promise<IdxTransaction> {
+  let tx: IdxTransaction;
+  try {
+    tx = await client.idx.start({ ...options, ...NO_TOKENS });
+  } catch (err) {
+    if (thrownStatus(err) === 429) throw new ApiError(429);
+    throw err;
+  }
+  if (isTooManyRequests(tx)) throw new ApiError(429);
+  return tx;
+}
+
+async function proceed(client: OktaAuth, options: ProceedOptions): Promise<IdxTransaction> {
+  let tx: IdxTransaction;
+  try {
+    tx = await client.idx.proceed({ ...options, ...NO_TOKENS });
+  } catch (err) {
+    if (thrownStatus(err) === 429) throw new ApiError(429);
+    throw err;
+  }
+  if (isTooManyRequests(tx)) throw new ApiError(429);
+  return tx;
 }
 
 // Turns an IDX transaction into the next screen: completes a finished attempt
@@ -100,12 +178,23 @@ async function settle(client: OktaAuth, tx: IdxTransaction): Promise<SigninStepR
       const isEmail =
         data?.authenticatorKey === IDX_AUTHENTICATOR.EMAIL &&
         data.methodTypes.includes(IDX_METHOD.EMAIL);
-      if (!isEmail || autoSteps >= MAX_AUTO_STEPS) return failed();
+      if (!isEmail || autoSteps >= MAX_AUTO_STEPS) {
+        logUnhandledStep("signin_verification_data", tx);
+        return failed();
+      }
       tx = await proceed(client, {
         step: IDX_REMEDIATION.VERIFICATION_DATA,
         methodType: IDX_METHOD.EMAIL,
       });
       continue;
+    }
+    if (onEnrolment(tx)) {
+      // Okta asks for a sign-in method to be set up during a sign-in: an account whose factors
+      // were reset (reactivated after a deactivate, MPL344-D1) has only its email left. The
+      // activation screens do that set-up (password, then passkey); their steps read the saved
+      // transaction only, so they carry on from here. No passkey options (settle also serves
+      // state reads, and they hold the user's name): the passkey screen asks for them itself.
+      return settleActivation(client, tx, { autoSteps, passkeyOptions: false });
     }
     if (remediation !== IDX_REMEDIATION.SELECT_AUTHENTICATOR || passkeyFirst(tx)) {
       return mapIdxTransaction(tx);
@@ -148,8 +237,11 @@ export const idxState = (): Promise<SigninStepResponse> =>
     // in its own transaction meta) is read as an activation. Checked before
     // the read: auth-js clears the saved meta itself after a terminal success
     // or a cancel.
-    const isActivation = !!client.idx.getSavedTransactionMeta()?.activationToken;
+    const meta = client.idx.getSavedTransactionMeta();
+    const isActivation = !!meta?.activationToken;
+    const isRecovery = meta?.flow === RECOVERY_FLOW;
     const tx = await readSaved(client);
+    if (isRecovery) return settleRecovery(client, tx);
     // No passkey options on a state read (they hold the user's name): the passkey
     // screen asks for them itself.
     return isActivation
@@ -157,23 +249,40 @@ export const idxState = (): Promise<SigninStepResponse> =>
       : settle(client, tx);
   });
 
+// A 422 from /auth/signin/okta/start means the backend refused the email's form (for example a
+// reserved domain such as .invalid, which the page's own check accepts): the email screen shows
+// "Enter a valid email address." next to the field, not the failure page.
 export const idxIdentify = (email: string): Promise<SigninStepResponse> =>
   guarded(async () => {
     const start = await postOktaStart(email);
-    if (start.step === "staff") return { step: "staff", redirectTo: start.redirectTo };
-    if (start.step === "not_found") return { step: "not_found" };
-    if (!start.state) return failed();
-    const client = getOktaAuthClient();
-    // A transaction saved for an earlier (or another) user must not be reused,
-    // nor the memory of an earlier activation attempt.
-    client.idx.clearTransactionMeta();
-    resetActivationChoice();
-    let tx = await client.idx.start({ state: start.state, ...NO_TOKENS });
-    if (currentRemediation(tx) === IDX_REMEDIATION.IDENTIFY) {
-      tx = await proceed(client, { step: IDX_REMEDIATION.IDENTIFY, username: email });
-    }
-    return settle(client, tx);
-  });
+    // Only the start call above may answer 422 "the email's form is refused". Anything after it
+    // is a failure of its own: an inner guard turns a later 422 into `failed` (429 still passes).
+    return guarded(() => identifyAfterStart(email, start));
+  }, [429, 422]);
+
+async function identifyAfterStart(
+  email: string,
+  start: Awaited<ReturnType<typeof postOktaStart>>,
+): Promise<SigninStepResponse> {
+  if (start.step === "staff") return { step: "staff", redirectTo: start.redirectTo };
+  if (start.step === "not_found") return { step: "not_found" };
+  if (!start.state) return failed();
+  const client = getOktaAuthClient();
+  // A transaction saved for an earlier (or another) user must not be reused,
+  // nor the memory of an earlier activation attempt.
+  client.idx.clearTransactionMeta();
+  // auth-js keeps the flow of an earlier recovery for the life of the page: start in the default.
+  client.idx.setFlow(DEFAULT_FLOW);
+  resetActivationChoice();
+  // max_age "0": Okta authenticates again even when its own session (left by any earlier Okta
+  // sign-in; it cannot be closed from the browser) is still alive. Sign-in only. A string:
+  // auth-js drops a falsy maxAge.
+  let tx = await startIdx(client, { state: start.state, maxAge: "0" });
+  if (currentRemediation(tx) === IDX_REMEDIATION.IDENTIFY) {
+    tx = await proceed(client, { step: IDX_REMEDIATION.IDENTIFY, username: email });
+  }
+  return settle(client, tx);
+}
 
 export const idxPassword = (password: string): Promise<SigninStepResponse> =>
   guarded(async () => {
@@ -561,15 +670,17 @@ export const idxActivationStart = (token: string): Promise<SigninStepResponse> =
     const client = getOktaAuthClient();
     // A transaction saved for an earlier link or another user must not be reused.
     client.idx.clearTransactionMeta();
+    // auth-js keeps the flow of an earlier recovery for the life of the page: start in the default.
+    client.idx.setFlow(DEFAULT_FLOW);
     // The token goes to auth-js only (its /interact call); this module does
     // not keep it. auth-js itself keeps it in its saved transaction meta (in
     // sessionStorage) until the flow ends or is cancelled.
     let tx: IdxTransaction;
     try {
-      tx = await client.idx.start({ activationToken: token, state: start.state, ...NO_TOKENS });
+      tx = await startIdx(client, { activationToken: token, state: start.state });
     } catch (err) {
       // Okta's /interact refused the token (HTTP 400): the used/expired link
-      // screen. Any other error (network, CORS, 5xx, 429) stays failed.
+      // screen. A 429 is "too many attempts"; any other error (network, CORS, 5xx) stays failed.
       if (!isActivationTokenRejection(err)) throw err;
       client.idx.clearTransactionMeta();
       resetActivationChoice();
@@ -848,4 +959,178 @@ export const idxActivationPasskey = (
       activationChoice.passkeyFailed = false;
     }
     return settleActivation(client, tx, { skipWhenEmailEnrolled: true });
+  });
+
+// --- Password recovery (3.6 to 3.10) -----------------------------------------------------------
+//
+// Okta emails a code; the customer enters it, then sets the new password. The reset never signs
+// the user in: the interaction code is NOT redeemed, the transaction is dropped, and the BFF is
+// told (finish), which ends the user's sessions. The next sign-in therefore asks for the
+// password and the emailed code (MFA).
+
+const RECOVERY_FLOW = "recoverPassword";
+// auth-js keeps the last flow for the life of the page, even after the transaction is cleared
+// (live run, 2026-12-02): anything that starts a sign-in or an activation must set this first.
+const DEFAULT_FLOW = "default";
+// Okta's action on the current-password challenge that starts the reset (live run, 2026-12-02).
+const RECOVER_ACTION = "currentAuthenticatorEnrollment-recover";
+
+// A recovery is over (done, expired, or left): drop the transaction AND the flow, so the next
+// sign-in in this page is not saved, or read back, as a recovery.
+function endRecovery(client: OktaAuth): void {
+  client.idx.clearTransactionMeta();
+  client.idx.setFlow(DEFAULT_FLOW);
+}
+
+// Close the reset at the BFF. The password is already changed at Okta when this runs, so a
+// failed call (network, 503) must not turn into the failed screen: retry once, then show
+// "password updated" (the next sign-in ends any other session anyway, ADR-0006).
+async function finishRecovery(state: string | undefined): Promise<SigninStepResponse> {
+  if (!state) return { step: "password_updated" };
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await postOktaRecoveryFinish(state);
+    } catch (e) {
+      if (attempt >= 1) {
+        devWarn("okta_recovery_finish_failed", { error: e instanceof Error ? e.name : "unknown" });
+        return { step: "password_updated" };
+      }
+    }
+  }
+}
+
+async function settleRecovery(client: OktaAuth, tx: IdxTransaction): Promise<SigninStepResponse> {
+  for (let autoSteps = 0; ; autoSteps++) {
+    if (isSessionExpired(tx)) {
+      // The reset ran out of time at Okta, whatever the status says: nothing to resume.
+      endRecovery(client);
+      return { step: "reset_expired" };
+    }
+    if (String(tx.status) === IDX_STATUS.SUCCESS) {
+      // Reset done. Never resume from, or redeem, this transaction.
+      const state = tx.meta?.state ?? client.idx.getSavedTransactionMeta()?.state;
+      endRecovery(client);
+      return finishRecovery(state);
+    }
+    if (String(tx.status) !== IDX_STATUS.PENDING) {
+      endRecovery(client);
+      const ended = mapRecoveryTransaction(tx);
+      if (ended.step === "failed") logUnhandledStep("recovery_ended", tx);
+      return ended;
+    }
+    const remediation = currentRemediation(tx);
+    if (remediation === IDX_REMEDIATION.VERIFICATION_DATA) {
+      const data = verificationData(tx);
+      const isEmail =
+        data?.authenticatorKey === IDX_AUTHENTICATOR.EMAIL &&
+        data.methodTypes.includes(IDX_METHOD.EMAIL);
+      if (!isEmail || autoSteps >= MAX_AUTO_STEPS) {
+        logUnhandledStep("recovery_verification_data", tx);
+        return failed();
+      }
+      tx = await proceed(client, {
+        step: IDX_REMEDIATION.VERIFICATION_DATA,
+        methodType: IDX_METHOD.EMAIL,
+      });
+      continue;
+    }
+    if (remediation === IDX_REMEDIATION.SELECT_AUTHENTICATOR) {
+      // Recovery goes through the email; any other offer is not answered for the user.
+      if (
+        !offeredAuthenticatorKeys(tx).includes(IDX_AUTHENTICATOR.EMAIL) ||
+        autoSteps >= MAX_AUTO_STEPS
+      ) {
+        logUnhandledStep("recovery_select_authenticator", tx);
+        return failed();
+      }
+      tx = await proceed(client, {
+        step: IDX_REMEDIATION.SELECT_AUTHENTICATOR,
+        authenticator: IDX_AUTHENTICATOR.EMAIL,
+      });
+      continue;
+    }
+    const mapped = mapRecoveryTransaction(tx);
+    if (mapped.step === "failed") logUnhandledStep("recovery_step", tx);
+    return mapped;
+  }
+}
+
+export const idxRecoveryStart = (email: string): Promise<SigninStepResponse> =>
+  guarded(async () => {
+    const start = await postOktaRecoveryStart(email);
+    // As in idxIdentify: only the start call may answer 422; a later one is a failure.
+    return guarded(() => recoveryAfterStart(email, start));
+  }, [429, 422]);
+
+async function recoveryAfterStart(
+  email: string,
+  start: Awaited<ReturnType<typeof postOktaRecoveryStart>>,
+): Promise<SigninStepResponse> {
+  if (start.step === "staff") return { step: "staff", redirectTo: start.redirectTo };
+  if (start.step === "not_found") return { step: "not_found" };
+  if (!start.state) return failed();
+  const client = getOktaAuthClient();
+  // A transaction saved for an earlier (or another) user must not be reused.
+  client.idx.clearTransactionMeta();
+  resetActivationChoice();
+  let tx = await startIdx(client, { flow: RECOVERY_FLOW, state: start.state });
+  // Live run (2026-12-02): the recovery flow opens on `identify` (older orgs: `identify-recovery`).
+  const first = currentRemediation(tx);
+  if (first === IDX_REMEDIATION.IDENTIFY || first === IDX_REMEDIATION.IDENTIFY_RECOVERY) {
+    tx = await proceed(client, { step: first, username: email });
+  }
+  // An org with passkeys first asks which method to use (Passkeys or Password, no email; live
+  // run 2026-12-05). The reset starts from the password challenge, so choose Password.
+  if (
+    currentRemediation(tx) === IDX_REMEDIATION.SELECT_AUTHENTICATOR &&
+    offeredAuthenticatorKeys(tx).includes(IDX_AUTHENTICATOR.PASSWORD)
+  ) {
+    tx = await proceed(client, {
+      step: IDX_REMEDIATION.SELECT_AUTHENTICATOR,
+      authenticator: IDX_AUTHENTICATOR.PASSWORD,
+    });
+  }
+  // Then Okta asks for the CURRENT password and offers the "forgot it" action: take it. That
+  // moves Okta on to the email (confirm the method, then the code).
+  if (
+    currentRemediation(tx) === IDX_REMEDIATION.CHALLENGE_AUTHENTICATOR &&
+    tx.actions?.[RECOVER_ACTION]
+  ) {
+    // Through proceed, not by calling the action: that way the answer is a transaction and the
+    // saved one moves on too (calling it directly leaves the saved transaction one step behind).
+    tx = await proceed(client, { actions: [RECOVER_ACTION] });
+  }
+  return settleRecovery(client, tx);
+}
+
+export const idxRecoveryCode = (code: string): Promise<SigninStepResponse> =>
+  guarded(async () => {
+    const client = getOktaAuthClient();
+    return settleRecovery(
+      client,
+      await proceed(client, {
+        step: IDX_REMEDIATION.CHALLENGE_AUTHENTICATOR,
+        verificationCode: code,
+      }),
+    );
+  });
+
+export const idxRecoveryResend = (): Promise<SigninStepResponse> =>
+  guarded(async () => {
+    const client = getOktaAuthClient();
+    return settleRecovery(client, await proceed(client, { resend: true }));
+  });
+
+export const idxRecoveryPassword = (password: string): Promise<SigninStepResponse> =>
+  guarded(async () => {
+    const client = getOktaAuthClient();
+    const tx = await proceed(client, { step: IDX_REMEDIATION.RESET_AUTHENTICATOR, password });
+    // Okta took the password (no error message): the reset is done, whatever it asks next. Close
+    // it at the BFF now; /finish re-checks Okta, and the transaction is never resumed or redeemed.
+    if (!hasIdxError(tx) && String(tx.status) !== IDX_STATUS.TERMINAL) {
+      const state = tx.meta?.state ?? client.idx.getSavedTransactionMeta()?.state;
+      endRecovery(client);
+      return finishRecovery(state);
+    }
+    return settleRecovery(client, tx);
   });

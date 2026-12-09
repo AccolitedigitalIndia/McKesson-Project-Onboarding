@@ -51,6 +51,11 @@ export const IDX_REMEDIATION = {
   // whether it offers an optional authenticator with a skip afterwards.
   ENROLLMENT_DATA: "authenticator-enrollment-data",
   SKIP: "skip",
+  // Password recovery (auth-js PasswordRecoveryFlow): the address, then the email code, then the
+  // new password. Seen live (2026-12-02): the flow opens on `identify`, then asks for the current
+  // password with a recover action; see docs/recovery-verification.md.
+  IDENTIFY_RECOVERY: "identify-recovery",
+  RESET_AUTHENTICATOR: "reset-authenticator",
 } as const;
 
 /** `methodType` values for authenticator-verification-data. */
@@ -104,6 +109,17 @@ export const IDX_MESSAGE_KEYS = {
   // auth-js SDK; the Okta sign-in widget's key. Any other error on the
   // password enrolment fails closed.
   PASSWORD_POLICY: ["password.passwordRequirementsNotMet"],
+  // The new password was used before. CONFIRMED live (2026-12-03), both HTTP 401
+  // on /idp/idx/challenge/answer: password.current ("Password cannot be your
+  // current password") and password.inHistory ("Password has been used too
+  // recently", an older password within the policy's history).
+  PASSWORD_REUSED: ["password.current", "password.inHistory"],
+  // Too many wrong codes. CONFIRMED live (2026-12-03): the sixth wrong code in one reset got
+  // HTTP 429 with this key. Okta's limit is about 5 tries, and it does not say so in its answers.
+  TOO_MANY_REQUESTS: ["oie.tooManyRequests"],
+  // The Okta session behind the sign-in or reset ran out (a few minutes). CONFIRMED live
+  // (2026-12-03): HTTP 401, "The session has expired.", no remediation.
+  SESSION_EXPIRED: ["idx.session.expired"],
   // A rejected NEW passkey (enroll-authenticator for webauthn answered again
   // with an error) deliberately has no key list: the keys are not in the
   // auth-js SDK and no passkey has been enrolled live yet (Okta's RP ID is its
@@ -209,8 +225,8 @@ function mapChallenge(tx: IdxTransaction, errorKeys: string[]): SigninStepRespon
     const profileEmail = authenticator.profile?.email;
     const base: SigninStepResponse = {
       step: "code",
-      // Okta already masks the address on the email authenticator profile.
-      maskedEmail: typeof profileEmail === "string" ? profileEmail : maskEmail(identifier(tx)),
+      // Masked here whatever Okta sends: the profile address is only masked if the org masks it.
+      maskedEmail: maskEmail(typeof profileEmail === "string" ? profileEmail : identifier(tx)),
     };
     return withError(base, errorKeys, [
       ["code_expired", IDX_MESSAGE_KEYS.CODE_EXPIRED],
@@ -334,7 +350,7 @@ export function mapActivationTransaction(
     case IDX_REMEDIATION.ENROLL_AUTHENTICATOR:
       if (key === IDX_AUTHENTICATOR.EMAIL) return verifyEmailStep(tx, errorKeys);
       if (key === IDX_AUTHENTICATOR.PASSWORD && errorKeys.length) {
-        return passwordRejected(errorKeys);
+        return passwordRejected(tx);
       }
       if (key === IDX_AUTHENTICATOR.WEBAUTHN && errorKeys.length) return passkeyRejected();
       if (errorKeys.length) return { ...FAILED };
@@ -362,7 +378,7 @@ function verifyEmailStep(tx: IdxTransaction, errorKeys: string[]): SigninStepRes
   const profileEmail = currentAuthenticator(tx)?.profile?.email;
   const base: SigninStepResponse = {
     step: "enroll_mfa",
-    maskedEmail: typeof profileEmail === "string" ? profileEmail : maskEmail(identifier(tx)),
+    maskedEmail: maskEmail(typeof profileEmail === "string" ? profileEmail : identifier(tx)),
   };
   return withError(base, errorKeys, [
     ["code_expired", IDX_MESSAGE_KEYS.CODE_EXPIRED],
@@ -377,7 +393,7 @@ function secondStep(tx: IdxTransaction, errorKeys: string[]): SigninStepResponse
   const profileEmail = currentAuthenticator(tx)?.profile?.email;
   const base: SigninStepResponse = {
     step: "enroll_mfa",
-    maskedEmail: typeof profileEmail === "string" ? profileEmail : maskEmail(identifier(tx)),
+    maskedEmail: maskEmail(typeof profileEmail === "string" ? profileEmail : identifier(tx)),
   };
   return withError(base, errorKeys, [
     ["code_expired", IDX_MESSAGE_KEYS.CODE_EXPIRED],
@@ -386,16 +402,33 @@ function secondStep(tx: IdxTransaction, errorKeys: string[]): SigninStepResponse
 }
 
 // Okta's password policy said no: stay on the password screen with the rules
-// Okta named (in the screen's order), none when it named none. Any error key
-// that is not a policy key (alone or next to one): failed.
-function passwordRejected(errorKeys: string[]): SigninStepResponse {
+// Okta named (in the screen's order), none when it named none. An error key we
+// do not know (alone or next to a known one): stay on the screen and show
+// Okta's own text for it; only when Okta sent no text is it failed.
+function passwordRejected(
+  tx: IdxTransaction,
+  step: "create_password" | "set_new_password" = "create_password",
+): SigninStepResponse {
+  const errorKeys = errorMessageKeys(tx.messages);
+  // "Used too recently" is the message the user needs, so it wins over any
+  // other error Okta sends next to it.
+  if (errorKeys.some((key) => includes(IDX_MESSAGE_KEYS.PASSWORD_REUSED, key))) {
+    return { step, error: "password_reused" };
+  }
   const isRuleKey = (key: string) => Object.hasOwn(IDX_PASSWORD_RULE_KEYS, key);
   const isPolicy = (key: string) =>
     includes(IDX_MESSAGE_KEYS.PASSWORD_POLICY, key) || isRuleKey(key);
-  if (!errorKeys.every(isPolicy)) return { ...FAILED };
+  const isKnown = (key: string) => isPolicy(key) || includes(IDX_MESSAGE_KEYS.PASSWORD_REUSED, key);
+  if (!errorKeys.every(isPolicy)) {
+    // Okta's text for the first error we do not know. Shown as plain text.
+    const unknownText = errorTexts(tx.messages, (key) => !isKnown(key))[0];
+    return unknownText
+      ? { step, error: "password_rejected", errorMessage: unknownText }
+      : { ...FAILED };
+  }
   const named = new Set(errorKeys.filter(isRuleKey).map((key) => IDX_PASSWORD_RULE_KEYS[key]));
   return {
-    step: "create_password",
+    step,
     error: "password_policy",
     failedRules: PASSWORD_RULES.map((rule) => rule.id).filter((id) => named.has(id)),
   };
@@ -570,7 +603,33 @@ export function hasIdxError(tx: IdxTransaction): boolean {
   return errorMessageKeys(tx.messages).length > 0;
 }
 
-function errorMessageKeys(messages: IdxMessage[] | undefined): string[] {
+/** The Okta session ran out (live run, 2026-12-03: HTTP 401, idx.session.expired). */
+export function isSessionExpired(tx: IdxTransaction): boolean {
+  return errorMessageKeys(tx.messages).some((key) =>
+    includes(IDX_MESSAGE_KEYS.SESSION_EXPIRED, key),
+  );
+}
+
+/** Okta refused for too many attempts (live run, 2026-12-03: HTTP 429, oie.tooManyRequests). */
+export function isTooManyRequests(tx: IdxTransaction): boolean {
+  return errorMessageKeys(tx.messages).some((key) =>
+    includes(IDX_MESSAGE_KEYS.TOO_MANY_REQUESTS, key),
+  );
+}
+
+// Longest Okta text we show on a screen.
+const MAX_ERROR_TEXT = 200;
+
+/** Okta's readable text for the error messages whose key passes `pick`; blank ones skipped. */
+function errorTexts(messages: IdxMessage[] | undefined, pick: (key: string) => boolean): string[] {
+  return (messages ?? [])
+    .filter((message) => message.class === IDX_ERROR_CLASS && pick(message.i18n?.key ?? ""))
+    .map((message) => (typeof message.message === "string" ? message.message.trim() : ""))
+    .filter((text) => text.length > 0)
+    .map((text) => text.slice(0, MAX_ERROR_TEXT));
+}
+
+export function errorMessageKeys(messages: IdxMessage[] | undefined): string[] {
   return (messages ?? [])
     .filter((message) => message.class === IDX_ERROR_CLASS)
     .map((message) => message.i18n?.key ?? "");
@@ -599,4 +658,38 @@ function maskEmail(email: string | undefined): string | undefined {
 
 function includes(list: readonly string[], key: string): boolean {
   return list.includes(key);
+}
+
+/**
+ * The screen for a password-recovery transaction: the emailed code (3.7), the new password (3.8),
+ * or the expired screen (3.9). Anything else, or an error this does not know, fails closed.
+ */
+export function mapRecoveryTransaction(tx: IdxTransaction): SigninStepResponse {
+  const errorKeys = errorMessageKeys(tx.messages);
+  if (String(tx.status) !== IDX_STATUS.PENDING) {
+    // Ended: an expired code or attempt (or a lockout, which has its own screen at sign-in).
+    return errorKeys.some((key) => includes(IDX_MESSAGE_KEYS.CODE_EXPIRED, key))
+      ? { step: "reset_expired" }
+      : { ...FAILED };
+  }
+  switch (currentRemediation(tx)) {
+    case IDX_REMEDIATION.CHALLENGE_AUTHENTICATOR: {
+      if (currentAuthenticator(tx)?.key !== IDX_AUTHENTICATOR.EMAIL) return { ...FAILED };
+      const profileEmail = currentAuthenticator(tx)?.profile?.email;
+      const base: SigninStepResponse = {
+        step: "reset_sent",
+        maskedEmail: maskEmail(typeof profileEmail === "string" ? profileEmail : identifier(tx)),
+      };
+      return withError(base, errorKeys, [
+        ["code_expired", IDX_MESSAGE_KEYS.CODE_EXPIRED],
+        ["invalid_code", IDX_MESSAGE_KEYS.INVALID_CODE],
+      ]);
+    }
+    case IDX_REMEDIATION.RESET_AUTHENTICATOR:
+      return errorKeys.length
+        ? passwordRejected(tx, "set_new_password")
+        : { step: "set_new_password" };
+    default:
+      return { ...FAILED };
+  }
 }

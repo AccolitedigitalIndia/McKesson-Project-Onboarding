@@ -10,7 +10,7 @@ file. Run it from ``services/workflow-worker`` with ``poetry run``.
 ``seed`` applies the scripts in ``int-test/db`` and publishes version 1. A published version cannot
 be changed, so seeding a database that is already seeded is refused: use ``reset``.
 
-``reset`` drops migration 0012 (the workflow schema, so every onboarding, task, inbox and outbox row
+``reset`` drops migration WFE_0001 (the workflow schema, so every onboarding, task, inbox and outbox row
 goes), removes the customers the worker made (``OPP_`` tenants and their pending users), applies the
 migrations again and seeds. It changes nothing else of the database. It refuses a database that is
 not on this machine unless ``--allow-remote`` is given, and it needs ``--yes``.
@@ -50,7 +50,7 @@ def alembic(url: str, *args: str) -> None:
         [sys.executable, "-m", "alembic", "-c", str(MIGRATIONS / "alembic.ini"), *args],
         check=True,
         cwd=MIGRATIONS,
-        env={**os.environ, "DATABASE_URL": url},
+        env={**os.environ, "DATABASE_URL": url, "WFE_ALLOW_DESTRUCTIVE_DOWNGRADE": "1"},
     )
 
 
@@ -178,7 +178,7 @@ def main() -> None:
     if not args.yes:
         sys.exit(f"reset would wipe every onboarding in {target}. Run again with --yes.")
     print(f"resetting {target}")
-    alembic(url, "downgrade", "0011")
+    alembic(url, "downgrade", "MPL971_0001")
     asyncio.run(wipe_customers(url))
     alembic(url, "upgrade", "head")
     asyncio.run(seed(url))

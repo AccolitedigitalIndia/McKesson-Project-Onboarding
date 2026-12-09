@@ -72,6 +72,9 @@ export const API_PATHS = {
   recoveryResend: "/auth/recovery/resend",
   recoveryToken: "/auth/recovery/token",
   recoveryPassword: "/auth/recovery/password",
+  // okta_js transport: the browser runs Okta's recovery; the BFF opens and closes the attempt.
+  recoveryOktaStart: "/auth/recovery/okta/start",
+  recoveryOktaFinish: "/auth/recovery/okta/finish",
   // Shared sign-in page: which login (staff or customer) does this email use?
   authRoute: "/auth/route",
   // Legal documents (terms, privacy) shown in the portal; public, no sign-in.

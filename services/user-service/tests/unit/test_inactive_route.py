@@ -81,3 +81,20 @@ def test_only_the_admin_service_may_call_it() -> None:
 
     assert client.get("/users/inactive").status_code == 401
     assert client.get("/users/inactive", headers=other).status_code == 403
+
+
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [
+        ("post", "/users/okta-status-events"),
+        ("post", "/users/okta-status-events/evt-1/factors-reset"),
+    ],
+)
+def test_only_bff_customer_may_send_okta_status_events(method: str, path: str) -> None:
+    client = TestClient(create_app(make_settings()))
+    other = {"x-service-token": TEST_SERVICE_TOKENS[INVITATION_SERVICE]}
+    admin = {"x-service-token": TEST_SERVICE_TOKENS[BFF_INTERNAL]}
+
+    assert getattr(client, method)(path).status_code == 401
+    assert getattr(client, method)(path, headers=other).status_code == 403
+    assert getattr(client, method)(path, headers=admin).status_code == 403

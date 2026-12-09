@@ -38,6 +38,7 @@ apps/bff-internal/.env
 # Personal mock sign-in identities (local dev only)
 apps/bff-customer/src/app/signin/mock_identities.local.json
 apps/bff-internal/src/app/mock_staff.local.json
+!services/invitation-service/.env.dev
 services/example-service/.env
 
 # Infrastructure environment

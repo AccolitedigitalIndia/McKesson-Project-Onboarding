@@ -36,6 +36,7 @@ from okta_client import OktaError, OktaOAuthTokenProvider, OktaUsersApiClient
 logger = get_logger(__name__)
 
 _PENDING = "PENDING_ACTIVATION"
+_ACTIVE = "ACTIVE"
 
 # Sign-in methods the ID token's `amr` claim must list before a lost-passkey offer is made:
 # the password and the emailed code. Okta's exact `amr` values must be confirmed against a real
@@ -80,6 +81,8 @@ class OktaAdminSettings:
     A different app from the customer sign-in app (OKTA_CLIENT_ID / OKTA_CLIENT_SECRET). The
     scope needed is `okta.users.manage`; keep it that narrow. The scope covers every user, so the
     app's admin role must be a custom role limited to the customer group (docs/okta-setup.md).
+    `dpop` (OKTA_ADMIN_DPOP_ENABLED, default false) sender-constrains its access token (RFC 9449);
+    it must equal the app's "Require DPoP header" setting in Okta.
     """
 
     org_url: str
@@ -91,6 +94,7 @@ class OktaAdminSettings:
     # Okta's creation options carry only an RP name, so the browser would use the page's own host,
     # which differs when the app runs on a subdomain. Set, it is added to the options.
     rp_id: str | None = None
+    dpop: bool = False
 
 
 def replacement_disabled_on_purpose() -> bool:
@@ -126,13 +130,14 @@ def load_admin_settings() -> OktaAdminSettings | None:
     if not (org_url and client_id and private_key):
         return None
     if not org_url.startswith("https://"):
-        raise ValueError("OKTA_ADMIN_ORG_URL must be an https:// URL")
+        raise ConfigError("OKTA_ADMIN_ORG_URL must be an https:// URL")
     scopes = tuple(s for s in os.getenv("OKTA_ADMIN_SCOPES", "okta.users.manage").split() if s)
     return OktaAdminSettings(
         org_url=org_url,
         client_id=client_id,
         private_key=private_key,
         key_id=os.getenv("OKTA_ADMIN_KEY_ID", "").strip() or None,
+        dpop=os.getenv("OKTA_ADMIN_DPOP_ENABLED", "").strip().lower() in ("1", "true", "yes", "on"),
         scopes=scopes or ("okta.users.manage",),
         rp_id=os.getenv("WEBAUTHN_RP_ID", "").strip().lower() or None,
     )
@@ -147,6 +152,7 @@ def build_okta_client(settings: OktaAdminSettings) -> OktaUsersApiClient:
         private_key=settings.private_key,
         scopes=settings.scopes,
         key_id=settings.key_id,
+        dpop=settings.dpop,
     )
     return OktaUsersApiClient.from_config(org_url=settings.org_url, token_provider=provider)
 
@@ -197,6 +203,14 @@ class PasskeyReplacer:
             options = {**options, "rp": {**(options.get("rp") or {}), "id": self._rp_id}}
         return enrolment.factor_id, options
 
+    async def _is_active(self, okta_user_id: str, factor_id: str) -> bool:
+        """Is this enrolment already an active passkey? False when Okta cannot be asked."""
+        try:
+            factors = await self._client.list_webauthn_factors(okta_user_id)
+        except OktaError:
+            return False
+        return any(f.id == factor_id and f.status == _ACTIVE for f in factors)
+
     async def replace(
         self,
         okta_user_id: str,
@@ -221,14 +235,19 @@ class PasskeyReplacer:
                 okta_user_id, factor_id, attestation=attestation, client_data=client_data
             )
         except OktaError as e:
-            logger.error(
-                "passkey_replacement_failed",
-                stage="activate",
-                error_type=type(e).__name__,
-                status_code=e.status_code,
-                idp_user_id=okta_user_id,
-            )
-            raise GatewayError("Okta refused the new passkey") from e
+            # A retry after step 3 failed finds the passkey already active, and Okta refuses to
+            # activate it twice. That is not a failure of the new passkey: go on to remove the
+            # old ones. Any other refusal changes nothing and fails the step.
+            if not await self._is_active(okta_user_id, factor_id):
+                logger.error(
+                    "passkey_replacement_failed",
+                    stage="activate",
+                    error_type=type(e).__name__,
+                    status_code=e.status_code,
+                    idp_user_id=okta_user_id,
+                )
+                raise GatewayError("Okta refused the new passkey") from e
+            logger.warning("passkey_replacement_resumed", idp_user_id=okta_user_id)
 
         removed: list[str] = []
         try:

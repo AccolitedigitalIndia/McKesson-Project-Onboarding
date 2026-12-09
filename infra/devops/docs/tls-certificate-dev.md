@@ -11,6 +11,7 @@ automated yet: a person runs it, and IT adds one DNS record each time.
 | DNS | Zone `dev-bounteous.com` in AWS Route 53, managed by Bounteous IT. A record `mck` points at `4.187.181.218` |
 | Ingress IP | `4.187.181.218`: AKS-managed, Static, on the `kubernetes` load balancer in the cluster's `MC_` resource group (service `app-routing-system/nginx`). Not the other IP in that group, `98.70.223.254`, which is outbound only |
 | Certificate | Let's Encrypt, 90 days, DNS-01 validation (a TXT record IT adds by hand) |
+| Current certificate | Issued 2 Dec 2026, **expires 2 Mar 2027**: renew from about 31 Dec 2026. Update this row at each renewal |
 | Where it lives | Kubernetes TLS Secret `onboarding-tls` in namespace `bounteous-mack-onboard-dev` (cluster `aks-mckesson-onboarding-dev`). Created by hand, not by Helm, so `helm upgrade` never touches it |
 
 ## Renew (or issue) the certificate

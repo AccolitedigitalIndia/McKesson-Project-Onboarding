@@ -349,6 +349,16 @@ async def complete(
                 missing_factors=missing,
                 idp_user_id=idp_user_id,
             )
+    if lost_passkey_offer and not await onboard_users.may_offer_passkey_replacement(token_email):
+        # Checked here, not only at the email step: that check is skipped in generic mode, lets
+        # a lookup failure through, and ran up to a whole attempt ago.
+        lost_passkey_offer = False
+        audit("signin_passkey_replacement_refused", email_fp=fingerprint)
+        logger.warning(
+            "okta_idx_replacement_refused",
+            reason="account_not_active",
+            idp_user_id=idp_user_id,
+        )
     if lost_passkey_offer:
         # Both factors passed after "can't use my passkey" (3.11): hold the identity and offer
         # a new passkey (3.12) in a new attempt. The session starts after it or "Not now".

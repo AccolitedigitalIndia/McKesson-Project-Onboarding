@@ -6,10 +6,10 @@ import uuid
 from collections.abc import Awaitable, Callable
 
 import httpx
-from mckesson_db import INTERNAL_TENANT_UID
+from mckesson_db import PROVIDER_SOLUTIONS_TENANT_UID
 
 NewTenant = Callable[..., Awaitable[str]]
-INTERNAL = str(INTERNAL_TENANT_UID)
+INTERNAL = str(PROVIDER_SOLUTIONS_TENANT_UID)  # where new staff are placed
 
 
 def internal(email: str = "staff@mckesson.com") -> dict[str, str]:
@@ -20,7 +20,9 @@ def external(tenant: str, email: str = "buyer@acme.com") -> dict[str, str]:
     return {"user_type": "external", "tenant_uid": tenant, "email": email, "display_name": "Buyer"}
 
 
-async def test_create_internal_defaults_to_mckesson_tenant(client: httpx.AsyncClient) -> None:
+async def test_create_internal_defaults_to_provider_solutions_tenant(
+    client: httpx.AsyncClient,
+) -> None:
     response = await client.post("/users", json=internal())
     assert response.status_code == 201
     body = response.json()

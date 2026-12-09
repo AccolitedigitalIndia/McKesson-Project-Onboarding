@@ -38,15 +38,19 @@ is a Python change plus a migration that replaces the CHECK.
 Not here: SQLAlchemy models (``alembic check`` compares only the ``onboard`` schema, see
 ``alembic_options.py`` in the db-migrations package), and the system user. The downgrade drops both schemas and
 everything in them; it leaves the ``btree_gist`` extension, which other objects may use.
+The downgrade is for development only: it refuses while ``runtime.onboarding_case`` or
+``config.workflow_version`` has rows, unless ``WFE_ALLOW_DESTRUCTIVE_DOWNGRADE=1`` is set.
 
-Revision ID: 0012
-Revises: 0011
+Revision ID: WFE_0001
+Revises: MPL971_0001
 """
+
+import os
 
 from alembic import op
 
-revision = "0012"
-down_revision = "0011"
+revision = "WFE_0001"
+down_revision = "MPL971_0001"
 branch_labels = None
 depends_on = None
 
@@ -2119,6 +2123,22 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    # Dropping the schemas deletes every onboarding case, outbox row and published workflow snapshot,
+    # so refuse when there is data, unless the caller sets the override (dev databases only).
+    if os.environ.get("WFE_ALLOW_DESTRUCTIVE_DOWNGRADE") != "1":
+        op.execute(
+            """
+            DO $$
+            BEGIN
+              IF EXISTS (SELECT 1 FROM runtime.onboarding_case)
+                 OR EXISTS (SELECT 1 FROM config.workflow_version) THEN
+                RAISE EXCEPTION
+                  'Cannot downgrade WFE_0001: onboarding cases or workflow versions exist and would be deleted. '
+                  'Set WFE_ALLOW_DESTRUCTIVE_DOWNGRADE=1 to drop them (development databases only).';
+              END IF;
+            END $$
+            """
+        )
     # The schemas take their tables, types, functions and triggers with them. btree_gist stays.
     op.execute("DROP SCHEMA runtime CASCADE")
     op.execute("DROP SCHEMA config CASCADE")

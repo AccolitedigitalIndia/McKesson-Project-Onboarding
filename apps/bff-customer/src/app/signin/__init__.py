@@ -10,6 +10,7 @@ from app.signin.activation_router import build_activation_router
 from app.signin.config import SigninConfig, ensure_okta_js_compatible, load_signin_config
 from app.signin.gateway import IdentityGateway
 from app.signin.okta_idx_gateway import OktaIdxGateway
+from app.signin.okta_js_recovery_router import build_okta_js_recovery_router
 from app.signin.okta_js_router import build_okta_js_router
 from app.signin.passkey_replacement import (
     PasskeyReplacer,
@@ -28,6 +29,12 @@ logger = get_logger(__name__)
 
 
 def _gateway_from_env(cfg: SigninConfig) -> IdentityGateway | None:
+    if os.getenv("SIGNIN_GATEWAY", "").strip().lower() == "mock":
+        # Local only (MockGateway.from_env refuses anything but ENVIRONMENT=local).
+        from app.mock.gateway import MockGateway
+
+        logger.warning("mock_signin_enabled", reason="SIGNIN_GATEWAY=mock (local only)")
+        return MockGateway.from_env()
     if cfg.transport == "okta_js":
         # The browser drives Okta (okta-auth-js); the gateway is only a stand-in so the
         # attempt state exists. The gateway-driven routes fail into the 3.14 screen, except the
@@ -96,6 +103,7 @@ def install_signin(
     app.include_router(build_signin_router())
     if cfg.transport == "okta_js":
         app.include_router(build_okta_js_router())
+        app.include_router(build_okta_js_recovery_router())
     app.include_router(build_activation_router())
     app.include_router(build_recovery_router())
 

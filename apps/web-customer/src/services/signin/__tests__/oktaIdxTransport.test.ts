@@ -1,5 +1,6 @@
 import { AuthApiError, OAuthError, type IdxTransaction } from "@okta/okta-auth-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ApiError } from "../../onboardingApi";
 import {
   IDX_AUTHENTICATOR,
   IDX_MESSAGE_KEYS,
@@ -18,6 +19,7 @@ const client = vi.hoisted(() => ({
     canProceed: vi.fn(),
     clearTransactionMeta: vi.fn(),
     getSavedTransactionMeta: vi.fn(),
+    setFlow: vi.fn(),
   },
   token: { exchangeCodeForTokens: vi.fn(), getWithoutPrompt: vi.fn() },
   tokenManager: { setTokens: vi.fn(), add: vi.fn() },
@@ -192,6 +194,65 @@ describe("oktaIdxTransport", () => {
     expect(client.idx.start).not.toHaveBeenCalled();
   });
 
+  // A reserved domain (.invalid, .test) passes the page's own check but the backend answers 422:
+  // the email screen shows "Enter a valid email address.", not the failure page.
+  it.each(["qa-not-a-user@example.invalid", "someone@clinic.test"])(
+    "a_422_on_start_for_%s_is_an_api_422_not_failed",
+    async (email) => {
+      fetchMock.mockResolvedValueOnce(json({ detail: "validation error" }, 422));
+
+      await expect(idxIdentify(email)).rejects.toMatchObject({ name: "ApiError", status: 422 });
+
+      expect(getOktaAuthClient).not.toHaveBeenCalled();
+    },
+  );
+
+  // Only the start call may answer 422 "the email is refused": a 422 from anything after it is a
+  // failure of its own, not an invalid address.
+  it("a_422_after_the_start_is_failed_not_an_invalid_email", async () => {
+    fetchMock.mockResolvedValueOnce(json({ step: "idx", state: STATE }));
+    client.idx.start.mockRejectedValueOnce(new ApiError(422));
+
+    expect(await idxIdentify(EMAIL_ADDRESS)).toEqual(expect.objectContaining({ step: "failed" }));
+  });
+
+  it("a_429_after_the_start_is_still_too_many_attempts", async () => {
+    fetchMock.mockResolvedValueOnce(json({ step: "idx", state: STATE }));
+    client.idx.start.mockRejectedValueOnce(new ApiError(429));
+
+    await expect(idxIdentify(EMAIL_ADDRESS)).rejects.toMatchObject({ status: 429 });
+  });
+
+  // An account whose sign-in methods were reset (a reactivation) is asked to set one up while
+  // signing in: the activation screens take over, and cancelling from there is the usual cancel.
+  it("a_sign_in_that_lands_on_an_enrolment_goes_to_the_password_set_up_and_can_be_cancelled", async () => {
+    fetchMock.mockResolvedValueOnce(json({ step: "idx", state: STATE }));
+    client.idx.start.mockResolvedValueOnce(identifyTx());
+    client.idx.proceed.mockResolvedValueOnce(chooseTx([IDX_AUTHENTICATOR.PASSWORD]));
+    client.idx.proceed.mockResolvedValue(
+      enrollingTx({ key: IDX_AUTHENTICATOR.PASSWORD }, [], [IDX_AUTHENTICATOR.PASSWORD]),
+    );
+
+    const result = await idxIdentify(EMAIL_ADDRESS);
+
+    expect(result.step).not.toBe("failed");
+    expect(result.step).toBe("create_password");
+
+    client.idx.cancel.mockResolvedValueOnce(undefined);
+    fetchMock.mockResolvedValue(json({}));
+    await expect(idxCancel()).resolves.toBeUndefined();
+    expect(client.idx.cancel).toHaveBeenCalled();
+    expect(client.idx.clearTransactionMeta).toHaveBeenCalled();
+  });
+
+  it("a_500_on_start_is_still_failed", async () => {
+    fetchMock.mockResolvedValueOnce(json({ detail: "boom" }, 500));
+
+    expect(await idxIdentify("a@clinic.example")).toEqual(
+      expect.objectContaining({ step: "failed" }),
+    );
+  });
+
   it("clears_saved_transaction_before_identify", async () => {
     fetchMock.mockResolvedValueOnce(json({ step: "idx", state: STATE }));
     client.idx.start.mockResolvedValueOnce(identifyTx());
@@ -217,7 +278,10 @@ describe("oktaIdxTransport", () => {
       .mockResolvedValueOnce(successTx()); // code accepted
 
     await expect(idxIdentify(EMAIL_ADDRESS)).resolves.toMatchObject({ step: "password" });
-    expect(client.idx.start).toHaveBeenCalledWith(expect.objectContaining({ state: STATE }));
+    // max_age "0": a live Okta session (left by any earlier Okta sign-in) must not skip the factors.
+    expect(client.idx.start).toHaveBeenCalledWith(
+      expect.objectContaining({ state: STATE, maxAge: "0" }),
+    );
     expect(client.idx.proceed).toHaveBeenNthCalledWith(
       1,
       expect.objectContaining({ step: IDX_REMEDIATION.IDENTIFY, username: EMAIL_ADDRESS }),
@@ -330,7 +394,7 @@ describe("oktaIdxTransport", () => {
 
     await expect(idxState()).resolves.toEqual({
       step: "code",
-      maskedEmail: "a***l@patelophthalmology.com",
+      maskedEmail: "a••••••@patelophthalmology.com",
     });
     // Resume reads the saved transaction; it must not remediate (no new email).
     expect(client.idx.proceed).toHaveBeenCalledWith(
@@ -973,6 +1037,7 @@ describe("oktaIdxTransport activation", () => {
   it("activation_token_starts_flow_and_selects_the_password_first", async () => {
     await expect(startToPassword()).resolves.toEqual({ step: "create_password" });
 
+    // Exactly these: no maxAge (max_age is for sign-in only, D14).
     expect(client.idx.start).toHaveBeenCalledWith({
       activationToken: ACTIVATION_TOKEN,
       state: ACTIVATION_STATE,
@@ -1034,6 +1099,35 @@ describe("oktaIdxTransport activation", () => {
     fetchMock.mockResolvedValueOnce(json({ step: "idx", state: ACTIVATION_STATE }));
     client.idx.start.mockRejectedValueOnce(new Error("AuthApiError"));
     await expect(idxActivationStart(ACTIVATION_TOKEN)).resolves.toEqual({ step: "failed" });
+  });
+
+  // Okta throttles opening an attempt too: a 429 on start is "too many attempts" (an ApiError
+  // 429 the screens turn into that message), not the generic failed screen.
+  it.each([{ status: 429 }, { xhr: { status: 429 } }, { resp: { status: 429 } }])(
+    "a_429_when_okta_opens_the_attempt_becomes_an_api_429_%o",
+    async (shape) => {
+      const tooMany = () => Object.assign(new Error("Too many requests"), shape);
+      fetchMock.mockResolvedValueOnce(json({ step: "idx", state: ACTIVATION_STATE }));
+      client.idx.start.mockRejectedValueOnce(tooMany());
+      await expect(idxIdentify(EMAIL_ADDRESS)).rejects.toMatchObject({
+        name: "ApiError",
+        status: 429,
+      });
+
+      fetchMock.mockResolvedValueOnce(json({ step: "idx", state: ACTIVATION_STATE }));
+      client.idx.start.mockRejectedValueOnce(tooMany());
+      await expect(idxActivationStart(ACTIVATION_TOKEN)).rejects.toMatchObject({
+        name: "ApiError",
+        status: 429,
+      });
+    },
+  );
+
+  it("a_start_that_fails_without_429_is_still_failed", async () => {
+    fetchMock.mockResolvedValueOnce(json({ step: "idx", state: ACTIVATION_STATE }));
+    client.idx.start.mockRejectedValueOnce(Object.assign(new Error("boom"), { status: 500 }));
+
+    await expect(idxIdentify(EMAIL_ADDRESS)).resolves.toEqual({ step: "failed" });
   });
 
   it("used_activation_token_maps_to_invitation_expired", async () => {
@@ -1282,10 +1376,11 @@ describe("oktaIdxTransport activation", () => {
         .every((o) => o.autoRemediate === false),
     ).toBe(true);
 
-    // A sign-in transaction is read as before (an enrolment there fails closed).
+    // A sign-in transaction on an enrolment (an account whose factors were reset, MPL344-D1) is
+    // handed to the same set-up screens.
     client.idx.getSavedTransactionMeta.mockReturnValue({ state: STATE });
     client.idx.proceed.mockResolvedValueOnce(enrollPasswordTx());
-    await expect(idxState()).resolves.toEqual({ step: "failed" });
+    await expect(idxState()).resolves.toEqual({ step: "create_password" });
   });
 
   it("activation_is_detected_before_the_saved_transaction_is_read", async () => {
@@ -1374,11 +1469,11 @@ describe("oktaIdxTransport activation", () => {
     }
   });
 
+  // A 429 is not here on purpose: it is "too many attempts" (see the 429 tests above).
   it("server_error_on_activation_start_still_maps_to_failed", async () => {
     const rejections: unknown[] = [
       new AuthApiError({ errorSummary: "Unknown error" }, { status: 500 } as never),
       new OAuthError("server_error", "synthetic", { status: 503 } as never),
-      new OAuthError("too_many_requests", "synthetic", { status: 429 } as never),
       new AuthApiError({ errorSummary: "x" }, { status: 401 } as never),
     ];
     for (const rejection of rejections) {
@@ -1612,11 +1707,15 @@ describe("oktaIdxTransport activation password, passkey, code", () => {
       failedRules: [],
     });
 
-    // An error we do not know: failed.
+    // An error we do not know: Okta's own text on the same screen.
     client.idx.proceed
       .mockResolvedValueOnce(enrollPasswordTx())
       .mockResolvedValueOnce(passwordRejectedTx(["x.unknown"]));
-    await expect(idxActivationPassword(NEW_PASSWORD)).resolves.toEqual({ step: "failed" });
+    await expect(idxActivationPassword(NEW_PASSWORD)).resolves.toEqual({
+      step: "create_password",
+      error: "password_rejected",
+      errorMessage: "x",
+    });
   });
 
   it("correct_email_code_completes_and_returns_account_ready", async () => {
@@ -2371,5 +2470,52 @@ describe("invited email for the Log In step", () => {
     await startToPassword({ ...chooseTx(), context: {} } as unknown as IdxTransaction);
 
     expect(idxActivationEmail()).toBeUndefined();
+  });
+});
+
+// MPL344-D1: an account reactivated after a deactivate has its factors reset (only the email is
+// left). Its next sign-in: the email code, then Okta asks for a sign-in method to be set up, on
+// the activation screens (password, then passkey), without an activation token.
+describe("oktaIdxTransport set-up during sign-in", () => {
+  afterEach(async () => {
+    await idxCancel();
+    client.idx.getSavedTransactionMeta.mockReset();
+  });
+
+  it("sign_in_that_okta_turns_into_a_set_up_goes_to_the_activation_screens", async () => {
+    fetchMock.mockResolvedValueOnce(json({ step: "idx", state: STATE }));
+    client.idx.start.mockResolvedValueOnce(identifyTx());
+    client.idx.proceed
+      .mockResolvedValueOnce(codeTx()) // identify: only the email is left, code sent
+      .mockResolvedValueOnce(chooseTx([IDX_AUTHENTICATOR.PASSWORD, IDX_AUTHENTICATOR.WEBAUTHN]))
+      .mockResolvedValueOnce(enrollPasswordTx()); // the password chosen for the user
+
+    await expect(idxIdentify(EMAIL_ADDRESS)).resolves.toMatchObject({ step: "code" });
+    await expect(idxCode("123456")).resolves.toEqual({ step: "create_password" });
+    expect(proceedCalls().at(-1)).toEqual(selectedEnrol(IDX_AUTHENTICATOR.PASSWORD));
+
+    // The activation password screen carries on from the saved sign-in transaction.
+    client.idx.proceed
+      .mockResolvedValueOnce(enrollPasswordTx()) // read the saved transaction
+      .mockResolvedValueOnce(enrollPasskeyTx()); // password accepted: the passkey next
+    await expect(idxActivationPassword("correct horse battery")).resolves.toMatchObject({
+      step: "create_passkey",
+    });
+  });
+
+  it("set_up_reached_from_sign_in_sends_no_passkey_options", async () => {
+    // A sign-in transaction already on the passkey enrolment (after a reload): the screen asks
+    // for the options itself; the state never carries them (they hold the user's name).
+    client.idx.getSavedTransactionMeta.mockReturnValue({ state: STATE });
+    client.idx.proceed.mockResolvedValueOnce(enrollPasskeyTx());
+
+    await expect(idxState()).resolves.toEqual({ step: "create_passkey" });
+  });
+
+  it("a_reload_during_the_set_up_stays_on_the_set_up", async () => {
+    client.idx.getSavedTransactionMeta.mockReturnValue({ state: STATE }); // no activation token
+    client.idx.proceed.mockResolvedValueOnce(enrollPasswordTx());
+
+    await expect(idxState()).resolves.toEqual({ step: "create_password" });
   });
 });

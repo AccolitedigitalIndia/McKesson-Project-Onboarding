@@ -140,7 +140,7 @@ one; a new **kind** of action is the one thing that needs a release.
 Files: `tenant.py` (`CreateTenant`, `CreateUser`), `onboarding.py` (`CreateOnboarding`, `AddExternalRef`), `records.py`
 (`RecordValues`, `RecordDecision`).
 
-**To add a kind of action:** (1) add it to `EventActionType` and to the table's CHECK (migration 0012);
+**To add a kind of action:** (1) add it to `EventActionType` and to the table's CHECK (migration WFE_0001);
 (2) write a class that sets `action_type` and `params_model` and implements `execute`; (3) list it in
 `default_factory`. Nothing else changes: the runner, the listener and the table are untouched. A test shows it: a
 stub `create_account` is refused by the default app and runs in one built with it registered.

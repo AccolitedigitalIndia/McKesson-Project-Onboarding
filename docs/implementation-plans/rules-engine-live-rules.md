@@ -135,7 +135,7 @@ for the `live` module (the engine is outside the service).
 
 ## 5. Verified by hand (local)
 
-Database `onboard_rules` on localhost reset and re-seeded: alembic 0012; 43 rule versions, every `expression` with the same
+Database `onboard_rules` on localhost reset and re-seeded: alembic WFE_0001; 43 rule versions, every `expression` with the same
 key set; `provider_solutions` and `provider_site` published with 34 pins, version 2 of the nine. The rule service (port 8006)
 lists 34 rules without error, with the nine at version 2; the worker (port 8004, `WORKER_RULES=live`) is ready.
 
