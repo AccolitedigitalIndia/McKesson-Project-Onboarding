@@ -432,6 +432,14 @@ The "Needed for" column says why.</p>
   <tr><td>E34</td><td>Step 5 and 6 gates (G-050, G-051, G-052): the catalogue column <code>blocks_order_lift</code>; Step 6 starts when every blocking team is green and the data facts hold; a <code>pricing_loaded</code> fact set by the E04 event from Salesforce (a new event definition) and its own flag, with no task; the Credit task without pricing; the MDM preconditions (E23) with the shell-account exception.</td><td>Steps 5 and 6</td><td>E22, E23</td></tr>
   <tr><td>E35</td><td>Order block and first order (G-068, G-069, G-076): the lift task for the MDM Specialist (a role parameter), which calls a <code>salesforce.unlock_account</code> adapter instead of SAP; at the first order, record CE-11, stop the onboarding clock and start a 10 day support clock; at its end record CE-12, raise the hand-over task for Sales and Account Management and close the case.</td><td>Steps 6 and 7</td><td>E24</td></tr>
   <tr><td>E36</td><td>Case summary permission (G-059, G-086): a new read-only permission for a case summary (status and each team's flag), added to the permission matrix and its seed migration, an endpoint behind <code>@requires</code> that returns only those fields, and the grant to roles such as Sales and Sales Ops once the customer names them. The full case stays with the owner and the team lead.</td><td>Visibility (decided)</td><td>E20</td></tr>
+  <tr><td>E37</td><td>Start and enrichment (G-002, G-006, G-007, G-008, G-012, G-013): a start filter (new customers only) and the opportunity id as the idempotency key; a completeness check with a hold and a Sales Ops override task; a timeout and retry for each lookup, with the outcome failed and the case marked not enriched; the discrepancy list as case data, with the confidence threshold as a parameter; an E02 edit event that stores a delta; the enrichment-complete Acknowledge task. Seed and adapter work, no engine change.</td><td>Step 1</td><td>E29</td></tr>
+  <tr><td>E38</td><td>Launch, invitation and sign-in (G-014, G-018, G-019, G-022, G-023): the per-field review result stored on the case; the business-email and free-domain check before the invite call; the seven invitation states published as case data; a resend that invalidates the old link (invitation-service); the E05 sign-in event as a fact that unlocks Step 3, and a Postpone status. Approval details are kept by the audit (E44).</td><td>Steps 2 and 3</td><td>E31, E32</td></tr>
+  <tr><td>E39</td><td>Intake (G-026, G-027, G-029, G-031): segment, credit form type and document set written to the case from the intake answers, and Step 4 reading them; the validations as adapter calls (LexisNexis and format checks) with a blocker task and an attestation hold; the source kept for each prefilled value and a review task on a correction; a 3 day no-activity clock with the two reminder tasks.</td><td>Step 3</td><td>E25</td></tr>
+  <tr><td>E40</td><td>Documents (G-033, G-035, G-036, G-042, G-043, G-044): outbound catalogue rows with their own start rule and a frozen form version; the <code>credit_package_complete</code> fact; the Regulatory Reviewer role on licence rows and a decision log; the state-to-label table for the status page; a third option on the lead's task, replace one document; an "I do not have this" outcome on the upload task and the specialist task behind it.</td><td>Step 4</td><td>E33</td></tr>
+  <tr><td>E41</td><td>Team tasks (G-046, G-047, G-049, G-053, G-056, G-060, G-061, G-063, G-064, G-070): the GPO task split in two with their own flags and preconditions; the Credit precondition; the third lead option, Return to onboarding; credit outcome fields and the extra actions, E20, and a version check; the E03 account number into a data field; an exception-type list and routing table; a per-manufacturer case table fed by Salesforce responses; a Customer Center ticket adapter; Technology tasks per service; the Customer Success activation and training result fields.</td><td>Step 5</td><td>E22, E23, E34</td></tr>
+  <tr><td>E42</td><td>Order block and first order (G-066, G-067, G-071, G-072, G-074, G-075, G-077, G-080): a server-side check on the lift action that refuses with a list and is idempotent; the test-order task and the go-live date field; the Ready to order state and its link; SAP-wins and the E18 rejection task; the Transportation placeholder; an idempotency key on FIRST_ORDER_PLACED.</td><td>Steps 6 and 7</td><td>E35</td></tr>
+  <tr><td>E43</td><td>Engine work (G-090, G-091): the pause of a clock. <code>wf_engine/timers.py</code> records a pause but does not stop the clock, so the pause rules must be written and the clock stopped and resumed; a case-level onboarding clock; and the hold. <code>case_status.py</code> already has <code>on_hold</code> and resume, but holding the clocks and refusing new tasks while on hold is not built. This is the only item of this group that changes the engine library.</td><td>Clocks and hold (decided)</td><td>E24</td></tr>
+  <tr><td>E44</td><td>Audit and reporting (G-019, G-082, G-087): an append-only record of every task action, transition, override and adapter call, with a time-ordered export; check first what the engine's decision and event records already keep, and whether they cannot be edited. The success-measure tag on events for the dashboards.</td><td>Audit (decided)</td><td>E8</td></tr>
 </table>
 
 </div>
@@ -457,6 +465,8 @@ decision made so far. Nothing beyond Step 1 is built.
 
 ## Step 1: ON SVOC
 
+- Start: only an opportunity of a new customer starts a case, and the opportunity id is the key, so a repeated Secure VOC event does not create a second case. An opportunity of an existing customer raises a task for the team lead until that path is decided. [decided, G-007]
+- Before anything else the opportunity's mandatory fields are checked (the list is configuration). If a field is missing the case is held and a task for Sales Ops names the missing fields. Sales Ops may override, with a reason. [decided, G-008]
 - Create the required entities.
 - Data augmentation (system triggered, the four lookups run in parallel)
   - NPI lookup `[OPEN G7: logic]`
@@ -469,6 +479,9 @@ decision made so far. Nothing beyond Step 1 is built.
         - At expiry a task is raised for the team lead (`onboarding.team_lead`) to decide. `[OPEN G7: what the HIN expiry decides]`
   - LexisNexis `[OPEN G7: logic]`
   - Each lookup's result is recorded as its own fact (verified, inconclusive, failed, unavailable). A failed identity check or an invalid NPI always raises a task for the onboarding specialist, whatever the score, and the PAR auto-advance below does not apply until it is resolved. [decided, G-009]
+- Each lookup has a timeout (default 60 seconds) and a retry. A source that still fails gets the outcome failed, the case is marked not enriched and goes to the below-PAR review task, so a case never waits for a source for ever. [decided, G-006]
+- The comparison of what the customer gave with what the lookups returned is stored as a discrepancy list: each field with its source, a confidence and, for a long name, a proposed short SAP name. A value below the confidence threshold is hidden from the customer. The threshold is a parameter, and Legal sets its value. [decided, G-002]
+- When every lookup has returned or timed out, a read-only task (Acknowledge) goes to Sales Ops. [decided, G-013]
 - Augmentation score, computed when the NPI, D&amp;B, HIBCC and LexisNexis lookups have returned (or timed out). It does not wait for the HIN: a case without a HIN is scored with a placeholder HIN and continues, and the HIN request above runs alongside. The HIN gates only what needs it (the GPO enrollment task and, as decided, the MDM task in Step 5). [decided, G-001] `[OPEN G7: score logic]`
   - Satisfied (at or above PAR): start Steps 2 to 5. PAR is read from the catalogue, a configurable value (a default and one per customer type). [decided]
   - Not satisfied (below PAR): a user task for the reviewer role (a parameter, the Sales Ops role for the pilot) with four outcomes. The workflow resumes by the action. [decided, G-005]
@@ -481,19 +494,25 @@ decision made so far. Nothing beyond Step 1 is built.
   for the answer before Steps 2 to 5 start. [decided] The task carries an SLA like every task, and a breach is also shown in the Admin view. [decided]
   - Once the case has an owner, every later task of the Onboarding role on this case is assigned to the owner. Tasks of other teams go to
     their own team queues. The Step 2 tasks are the exception: the case ready notification goes only to the team lead, not to the owner, and the launch and contact approval goes to the launch approver role (Sales Ops for the pilot). [decided, G-017]
+- Opportunity edits after the start arrive as an event (E02). The change is stored and shown to the specialist. Before launch the score is computed again, after launch only the change is shown. [decided, G-012]
 
 ## Step 2: Case ready and approval (starts when Step 1 is done)
 
 - Case ready notification with the augmentation score: user task for the team lead (`onboarding.team_lead`) only, read only (Acknowledge). [decided]
 - Launch and contact approval: one user task for the launch approver role, a parameter set to the Sales Ops role for the pilot (CT-01), to approve the case and the primary contact together. It is raised only when the primary contact's email is known. The team lead keeps the assignment of the case owner. [decided, G-016, G-017]
+  - Before the invitation each prefilled field is accepted or corrected by a person, and the result is stored per field. A licence field is always checked by a person. [decided, G-018]
+  - The contact's email is checked first: it must be a business address (a blocklist of free domains is configuration) and must not be a duplicate. An invalid address stops the invitation and the specialist sees the reason. [decided, G-022]
   - Approve: a call to Salesforce (a mock at first) creates the Salesforce Project and one Onboarding Account per site, then the user invitation is triggered, which sends the Okta invitation. [decided, G-017]
   - Decline and cancel the case: terminate (raises the cancel event). No invitation has been sent, so there is nothing to revoke.
+  - Who approved, when, and the outcome are kept on the task, and the case shows that the invitation link was sent. [decided, G-019]
 - The invitation is valid for 72 hours (the activation window). [decided]
   - After 48 hours without activation: a reminder task for the team lead (`onboarding.team_lead`), who reaches out to the user. [decided]
   - At 72 hours (expiry): a user task for the team lead with two actions, Resend the invitation (the expected choice) or Terminate the case (raises the cancel event). The expired link also offers the customer a "Request a new invitation" action. Expiry alone does not end the case. [decided, G-024]
   - Okta reports a bounce as an event to the workflow engine: a task for the team lead to send the invitation again by hand. [decided]
   - The same rules apply to a secondary user&#x27;s invitation. [decided]
   - The invitation is sent by calling the invitation service (`invite`). The service manages duplicate users, so the workflow does not check whether the person already exists. If the call fails, a user task for the team lead is raised with the root cause. [decided]
+  - The case shows the invitation state (for example sent, delivered, bounced, activated, expired), and the status page reads it. After a bounce the address is corrected in Salesforce before the invitation is sent again, and sending again makes the old link stop working. [decided, G-023]
+  - The customer's sign-in is an event (E05, sign-in completed) that unlocks the Step 3 tasks. The customer may Postpone and come back later. The intake is tailored by the customer type from the catalogue. The password and the email one-time code are Okta's, not the workflow's. [decided, G-014]
 
 ## Step 3: Customer setup (starts with Step 2)
 
@@ -502,12 +521,17 @@ decision made so far. Nothing beyond Step 1 is built.
   completes when the form is submitted. [decided]
   - Intake form submitted: classify the fields by data group (DATA_GROUP_FOR_TEAMS) and capture them. Each team gets its part with its task. [decided]
   - The form is required: no team task is raised before it is submitted. [decided]
+  - The answers to "Your situation" set the segment, the credit form type and the document set on the case (the segment name is not shown to the customer). Step 4 reads them, so the document list is fixed once those answers are in. [decided, G-026]
+  - Each value is checked as it is entered and at submission: format rules (GLN, DBA), the LexisNexis address and licence match, and conflicts between sources. A conflict blocks the field and raises a review task; a mismatch between licence and ship-to holds the case until an attestation is given. Which checks run is configuration. [decided, G-027]
+  - A prefilled value keeps its source. If the customer corrects it, the old and the new value are kept and a review task is raised for the specialist (switchable per field). [decided, G-029]
+  - After 3 days with no customer activity a reminder task is raised for the customer and a read-only task for the team lead. [decided, G-031]
 
 ## Step 4: Documents (starts with Step 2)
 
 - Decide the documents required, from the document catalogue by customer type. [decided]
 - For each required document:
   - Upload task for the primary user. It can be delegated, always to a secondary user, and any task can be delegated. [decided]
+    - I do not have this: the customer can say so on the upload task. A task for the specialist is raised with three choices: ask for an alternative document, waive the document with a reason (the team lead approves), or terminate the case. [decided, G-044]
     - Task responded.
       - Upload checks, run at upload and before any approval: [decided, G-040]
         - System task: virus scan (the tool sits behind an adapter). A file with a virus is refused and the upload task continues.
@@ -527,49 +551,63 @@ decision made so far. Nothing beyond Step 1 is built.
         - Rejected by the primary user: manual review task for internal staff, the role chosen by document type from the catalogue.
           Outcomes: Resend document upload, or Terminate the workflow. [decided]
   - Resend limit, reminder and expiry come from the catalogue row. [decided] At the limit a task goes to the team lead (`onboarding.team_lead`) with two actions: Terminate the case, or Restart the upload with a reason (a new count of resends starts). [decided]
-  - A document that is uploaded again (after a rejection or a restart) runs through validation, classification and extraction again. Once a document is approved and its data is sent to the teams it is final: the upload task is single-use, so the customer cannot replace it. If a team finds a problem it acts Fail, and the team lead Terminates the case or Restarts the team task. [decided]
+  - A document that is uploaded again (after a rejection or a restart) runs through validation, classification and extraction again. Once a document is approved and its data is sent to the teams it is final: the upload task is single-use, so the customer cannot replace it. If a team finds a problem it acts Fail, and the team lead Terminates the case, Restarts the team task, or asks for one replacement document for that slot only (a new upload link, the old file archived). [decided, G-043]
   - A document never uploaded: at expiry a task for the team lead (`onboarding.team_lead`) with two actions, Terminate the case or Restart the upload task with a reason. [decided]
+  - A GPO enrollment form or a manufacturer declaration is not uploaded by the customer: it is an outbound row in the catalogue, with its own start rule, generated by OnBoard from the form version frozen when the case starts, and sent for signature (see `signing_mode`). [decided, G-033]
+  - The credit package is complete when the documents the segment requires are in. The signature is collected through DocuSign, and only then does the Credit task become available. [decided, G-035]
+  - A licence document has the Regulatory Reviewer as its reviewer role. The decision is logged with the reviewer, the evidence and the time, and the team lead cannot verify a licence. [decided, G-036]
 
 ## Step 5: Team review (starts with Step 2; each team task starts when that team&#x27;s data is ready)
 
 A team is notified as soon as its data is ready, not all at once. The teams and the documents behind each come from the catalogue. [decided] `[OPEN G1: the role of Accounts, Transportation and Sales in the workflow, with product]`
 
 - Onboarding: on any exception, a task for the team lead with two actions: Terminate the case, or Restart the task with a reason. [decided]
-- Technology: a user task for `${UserRole_INT}` with the documents and the data group for that team, with the actions Pass and Fail.
-- GPO: user tasks for `${UserRole_INT}`, with Pass and Fail: the GPO package (downloadable from the system) and the Manufacturer
-  Declaration (`[OPEN]` where it is configured).
+  - The exception task carries a type (from a list in configuration), and a routing table maps each type to the handling role. A task with no progress for 24 hours raises a read-only task for the team lead (it uses the untouched clock). [decided, G-060]
+- Technology: one user task for `${UserRole_INT}` for each service in scope (for example Lynx, RetinaOS, IKM; the list is configuration), raised when the Technology Agreement is signed, with the documents and the data group for that team and the actions Pass and Fail. It does not block. [decided, G-064]
+- GPO: two user tasks for `${UserRole_INT}`, each with Pass and Fail and its own green flag: [decided, G-046]
+  - GPO enrollment: raised on the minimum data, with the account number and the HIN as preconditions. The package is signed through DocuSign.
+  - Manufacturer Declaration: tracked per manufacturer as a row (submission, response, rejection code); each response read from Salesforce raises a read-only task for the customer. [decided, G-061]
 - Credit: a user task for `${UserRole_INT}`. Pricing is not part of this task: approved pricing arrives as an event (E04, from Salesforce), which sets the `pricing_loaded` fact and its own flag, with no task. [decided, G-052]
+  - It is raised only when the credit package is complete and the credit application is signed. [decided, G-047]
+  - The task records the credit limit, the payment terms, the payment method and the risk category as its result. Besides Pass and Fail it can Return to onboarding with a reason or Request more information (a task for the specialist). Saving raises E20, and a version check refuses a save made on stale data. [decided, G-053]
   - Approved, yes: a read-only task (notification) for `${UserRole_EXT}`, and the case&#x27;s `credit_flag` is set to YES.
   - Declined: counts as Fail, so Credit&#x27;s flag stays red and the case&#x27;s `credit_flag` is set to NO. A task for the Sales Ops team is raised, with two actions. [decided]
     - Terminate the case: the case is terminated with the reason credit declined (raises the cancel event).
     - Continue: Sales Ops overrides the decline, Credit&#x27;s flag turns green with `credit_flag` still NO, and the override is recorded.
     - Like every task, it carries the SLA from the SLA setting. [decided]
 - MDM: a user task to review and create the SAP account, with Pass and Fail. It is raised only when the prerequisites hold: [decided]
+  - When MDM acts Pass, the SAP account number returns by event E03 (through Salesforce) into the account number field of the case. SAP wins when a value disagrees. In the first release MDM works in this task. [decided, G-056]
   - The Credit flag is green (credit approved, or a decline that Sales Ops continued).
   - Pricing is loaded (`pricing_loaded`), and the information is collected. A shell account is the exception to these two. [decided, G-051]
   - The HIN is present: a configurable precondition, off by default as in RL-43 (MDM to confirm). `[OPEN G7: the case may have passed Step 1 without a HIN, through Approve with Exception or the HIN expiry]`
-- CustomerSuccess: a user task to start the customer&#x27;s training, with Pass and Fail. On Pass, `teamTraining_flag` is YES: it is the Customer Success green flag, not a second flag. [decided]
+- Customer Center access: the customer's request creates a ticket for the Customer Center team (a call to an adapter, a mock at first), and the case shows its status. It is held until the signed paperwork is in. [decided, G-063]
+- CustomerSuccess: a user task to start the customer&#x27;s training, with Pass and Fail. On Pass, `teamTraining_flag` is YES: it is the Customer Success green flag, not a second flag. The task records the activation (E24) and the training session as its result, and the status page shows both. [decided, G-070]
 - Each required team raises its green flag: once the data is classified and sent to the team, the flag turns green when the user acts Pass
   on the team&#x27;s task. [decided]
 - A team task has two actions, Pass and Fail. Fail raises a task for the general team lead (`onboarding.team_lead`), and the team&#x27;s flag stays red. [decided]
-  - The lead chooses one of two actions: [decided]
+  - The lead chooses one of three actions: [decided]
     - Terminate the case.
     - Restart the task: a new task is raised for the team. The lead must give a reason, and the reason is shown on the new task. The flag stays red until Pass.
+    - Return to onboarding: a task for the specialist asks the customer for the missing information. The lead must give a reason. [decided, G-049]
 - Start Step 6 when every team the catalogue marks `blocks_order_lift` is green and the data conditions hold (credit, pricing, GLN, licence, groupings). Technology and Customer Success do not block. [decided, G-050]
 
 ## Step 6: Order block (starts when every blocking team is green)
 
 - User task for the MDM Specialist (a parameter): after confirming the account record is complete, see the summary and lift the order block. The Onboarding Specialist sees the result. [decided, G-069]
-  - Lifted: a user task for `${UserRole_EXT}` to place the first order, no outcome.
+  - The lift is checked on the server: it is refused, with the list of what is missing, unless the dimensions, the HIN, the pricing and the credit are complete. A second Confirm changes nothing (one unlock, one E17). [decided, G-072]
+  - Lifted: a user task for the Onboarding Specialist to place and cancel a test order of $0.01 and to set the go-live date. A later change of that date is shown as changed. [decided, G-067, G-080]
+    - Test order done: the status is Ready to order and the page shows the ordering link (its target is configuration). A read-only task (CUSTOMER_READY) goes to the Account Manager, and a task for `${UserRole_EXT}` asks the customer to place the first order, no outcome. [decided, G-067, G-071]
 - The order block is set in SAP. Lifting it is a call to Salesforce (`salesforce.unlock_account`, a mock at first), which updates SAP. OnBoard never calls SAP directly. [decided, G-068]
+- When a value from SAP differs from the one requested, the SAP value stays and the difference is flagged to an owner by a task. A master data rejection (E18) raises a task for MDM and the case stays blocked. [decided, G-074]
+- Transportation is a placeholder: it creates nothing and blocks nothing. [decided, G-075]
+- The pricing_loaded fact (set by E04) is part of the gate that starts this step. [decided, G-066]
 
 ## Step 7: First order (event FIRST_ORDER_PLACED)
 
 - System task: set the case status to Onboarding_success, record CE-11, stop the onboarding clock and start the support clock (10 days, configurable). [decided, G-076]
 - At the end of the support period: record CE-12, raise a read-only task for Sales and Account Management (the hand-over), and close the case. [decided, G-076]
-- User task for the Account Manager: CUSTOMER_READY notification, read only (Acknowledge). [decided]
 - The FIRST_ORDER_PLACED event arrives through the same channel as the SVOC event. Which system raises it does not matter. It carries the SAP
-  account number. [decided]
+  account number. A repeated event is ignored: it is keyed by the case and the account number, and the source is Salesforce. [decided, G-077]
 - If no first order arrives within the SLA, a read-only task (notification) is raised for the team lead (`onboarding.team_lead`). The SLA is configured
   in the configurator. [decided]
 
@@ -579,6 +617,11 @@ A team is notified as soon as its data is ready, not all at once. The teams and 
 - **Notifications are tasks:** everything a user must be told is a read-only task (Acknowledge), and the only channel is the user&#x27;s queue. [decided]
 - **Delegation:** to a secondary user only. Any task can be delegated except an approval, which only the primary user gives unless the catalogue row sets `approval_delegable`, and "Invite secondary users", which only the primary user does. [decided] The primary user always keeps sight of a delegated task, and can take it back or move it to another secondary user. [decided]
 - **No child workflows** for documents or teams. The work is done inside one workflow. [decided]
+- **Audit:** every task action, transition, override and adapter call is stored in an append-only record that nobody can edit or delete, with a time-ordered export for Compliance. A published workflow version keeps its history. [decided, G-082]
+- **Reporting:** a step that matches a success measure (step done, first order and so on) stores a success-measure event, which the dashboards read. [decided, G-087]
+- **Status page:** the workflow publishes the case state, and a table in configuration maps each state to the label the customer sees. The page updates within 5 minutes of a change. [decided, G-042]
+- **Clocks:** a case has an onboarding clock, from the start of the case to the first order. A clock can be paused with a reason while the case waits for the customer, and a paused clock does not count against a team. [decided, G-090]
+- **Hold:** a case can be put on hold with a reason, without terminating it. Clocks pause, no new task is raised and customer notices wait. Sales Ops or the team lead releases it. [decided, G-091]
 - **Roles:** the role and user type of a task are set on its action in the configurator, and the engine puts the task in that role's team queue, so the UI needs no logic to route it. [decided] The internal roles are Onboarding Specialist, Onboarding Team Lead, Credit / Underwriting, MDM Specialist, GPO Specialist, Sales / Account Manager (may include sales operations), Customer Success Specialist, Technology Specialist and Admin. The external roles are Primary and Secondary. The role of each task is not fixed in this definition: it is set on the action through the configurator, so the roles shown in the steps are placeholders. Specialists cannot take a task. A task for a role goes to that role's team queue, the general team lead (the Onboarding Team Lead, one for all teams) assigns it to a specialist, and the specialist sees only the tasks assigned to them. Team leads can reassign, and see untouched tasks and SLA risk. There is no automatic release. Tasks for Primary users are visible to every Primary user of the customer. [decided] **Case owner:** a case is assigned as a whole to an Onboarding Specialist by the Onboarding Team Lead, after Step 1; the other teams work on tasks only. Queues list tasks, not cases. The case is visible, in full, only to the owner and the Onboarding Team Lead: they see every data group, every document and the progress of every function. A team sees only its own tasks, with the DATA_GROUP_FOR_TEAMS sent to it and its documents. Visibility is a permission, not hard-coded: other roles (for example Sales and Sales Ops) can be granted a read-only case summary (status and the teams' flags) through the permission matrix. Which fields each role sees is for the customer to say. [decided, G-059, G-086] Untouched and SLA risk come from the SLA clock configured per task. When the assignee loses the role, the task goes back to the unassigned queue. A specialist can return a task with a reason (the SLA keeps running). Each team is one role for now. [decided]
 - **SLA:** one global SLA setting, overridden at step or action level (most specific wins, "no SLA" allowed), set in the configurator. [decided] The reminders of document uploads (catalogue), the HIN task and the invitation reminder and expiry are defaults that a task or step can override. Default values for the build are in the engineering section. Product tunes them in production.
 - **Sites and archetypes:** the workflow runs once per site. [decided] v2 is an improved version of the existing workflow (v1), not a new customer type: v1 is dropped once the client accepts v2. [decided] In phase 1 each site is an independent run, with its own invitation, intake form and documents. What the sites of one customer share is phase 2: a step or action will be able to be derived from the parent site by configuration. [decided]
