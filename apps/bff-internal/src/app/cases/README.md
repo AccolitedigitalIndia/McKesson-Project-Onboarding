@@ -28,6 +28,19 @@ role alone does not open it: a tab the caller may not see is not sent, and its c
 exist for them (404 on an action). In the proposed matrix the Onboarding Specialist holds
 neither code, so they get "My Queue" and "Archived" only until the matrix gives them one.
 
+## Which tenant's cases
+
+Tenancy (ADR-0008): every case, incoming practice and staff record carries the internal tenant
+it belongs to (`tenant_uid`). The routes keep only the records the caller's tenants allow
+(`in_scope` in `routes/queue.py`, the shared `tenant_scope` rule) before any role rule or action
+sees them, so a case in another tenant does not exist for the caller (404) whatever their role.
+A member of the super tenant sees every tenant's; someone with no tenant sees nothing. A case
+can only be assigned to a specialist in the tenant that owns it.
+
+In the mock everything belongs to Provider Solutions, which owns the cases of phase 1 (a
+fixture record may say `"tenant": "SES"`), and the mock sign-in staff work in Provider
+Solutions. A real source must set `tenant_uid` from the case system.
+
 ## Who may take an action
 
 Each dashboard action needs its own code as well as `queue.view_own` (`ACTION_PERMISSION` in

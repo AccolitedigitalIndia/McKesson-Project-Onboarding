@@ -3,6 +3,7 @@ and notifications."""
 
 from __future__ import annotations
 
+import dataclasses
 import uuid
 from collections.abc import Iterator
 from datetime import date
@@ -11,6 +12,7 @@ import pytest
 from app.cases import reset_case_source
 from app.cases.mock_source import MockCaseSource
 from app.cases.rules import build_queue, tab_cases
+from app.cases.source import CaseActionRefusedError
 from app.deps import StaffContext, current_staff
 from app.main import app as real_app
 from app.routes import queue as queue_routes
@@ -19,7 +21,13 @@ from authz_core import Caller, Interceptor, assert_routes_declared, declaration_
 from authz_core.audit import _entries
 from fastapi import Depends, FastAPI, Request
 from fastapi.testclient import TestClient
-from mckesson_db.constants import UserType
+from mckesson_db.access import TenantInfo
+from mckesson_db.constants import (
+    PROVIDER_SOLUTIONS_TENANT_UID,
+    SES_TENANT_UID,
+    SUPER_TENANT_UID,
+    UserType,
+)
 from mckesson_db.permission_matrix import ROLES
 from shared_api import QUEUE_STAFF_ROLES, QueueTab, StaffRole
 from structlog.testing import capture_logs
@@ -72,11 +80,21 @@ class _Held:
         return self._codes
 
 
+PS = TenantInfo(uid=PROVIDER_SOLUTIONS_TENANT_UID, code="PS", name="Provider Solutions")
+SES = TenantInfo(uid=SES_TENANT_UID, code="SES", name="SES")
+MCKESSON = TenantInfo(uid=SUPER_TENANT_UID, code="MCK", name="McKesson")
+
+
 def client_for(
-    email: str, *roles: StaffRole, permissions: frozenset[str] | None = None
+    email: str,
+    *roles: StaffRole,
+    permissions: frozenset[str] | None = None,
+    tenants: tuple[TenantInfo, ...] = (PS,),
 ) -> TestClient:
     """The queue routes behind the real interceptor, for a staff member an administrator gave
-    `roles` to. Their permissions are what the matrix (mckesson_db.permission_matrix) says."""
+    `roles` to. Their permissions are what the matrix (mckesson_db.permission_matrix) says, and
+    they work in Provider Solutions, the tenant that owns the mock cases, unless `tenants` says
+    otherwise."""
     user_uid = uuid.uuid4()
     groups = tuple(sorted(r.value for r in roles))
     codes = frozenset().union(*(ROLES[g] for g in groups)) if permissions is None else permissions
@@ -94,6 +112,7 @@ def client_for(
         name="Staff Person",
         groups=groups,
         permissions=tuple(sorted(codes)),
+        tenants=tenants,
     )
     return TestClient(app, follow_redirects=False)
 
@@ -566,3 +585,68 @@ def test_acting_as_a_persona_is_logged_with_the_real_user_id(
     with capture_logs() as logs:
         client_for(SALES, StaffRole.sales_account_manager).get("/api/queue")
     assert not [entry for entry in logs if entry["event"] == "staff_persona_used"]
+
+
+# ── tenancy (ADR-0008) ────────────────────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("tenants", [(), (SES,)])
+def test_staff_outside_the_cases_tenant_see_none_of_them(tenants: tuple[TenantInfo, ...]) -> None:
+    """The mock cases belong to Provider Solutions. A Team Lead with no tenant, or in another
+    one, holds the role and every permission and still sees nothing: no cases, no incoming
+    practices, nobody to assign to."""
+    lead = client_for(LEAD, StaffRole.onboarding_team_lead, tenants=tenants)
+    queue = lead.get("/api/queue").json()
+    assert queue["cases"] == [] and queue["incoming"] == [] and queue["assignees"] == []
+    assert all(t["caseIds"] == [] for t in queue["tabs"])
+    assert lead.get("/api/notifications").json()["items"] == []
+
+
+def test_a_case_in_another_tenant_cannot_be_changed() -> None:
+    """For someone outside its tenant the case does not exist: 404, and nothing changes."""
+    in_ps = client_for(LEAD, StaffRole.onboarding_team_lead)
+    case_id = tab(in_ps.get("/api/queue").json(), "team_overview")[0]
+    owner_before = case(in_ps.get("/api/queue").json(), case_id)["owner"]
+    in_ses = client_for(LEAD, StaffRole.onboarding_team_lead, tenants=(SES,))
+    res = in_ses.post(f"/api/cases/{case_id}/assign", json={"ownerId": "stf-sam"})
+    assert res.status_code == 404
+    assert (
+        client_for(SALES, StaffRole.sales_account_manager, tenants=(SES,))
+        .post("/api/cases/c14/release")
+        .status_code
+        == 404
+    )
+    assert (
+        client_for(MDM, StaffRole.mdm_specialist, tenants=(SES,))
+        .post("/api/cases/c06/pickup")
+        .status_code
+        == 404
+    )
+    assert case(in_ps.get("/api/queue").json(), case_id)["owner"] == owner_before
+
+
+def test_a_member_of_the_super_tenant_sees_every_tenants_cases() -> None:
+    in_ps = client_for(LEAD, StaffRole.onboarding_team_lead).get("/api/queue").json()
+    in_super = client_for(LEAD, StaffRole.onboarding_team_lead, tenants=(MCKESSON,))
+    assert {c["id"] for c in in_super.get("/api/queue").json()["cases"]} == {
+        c["id"] for c in in_ps["cases"]
+    }
+
+
+async def test_a_case_cannot_be_assigned_to_someone_in_another_tenant(
+    source: MockCaseSource,
+) -> None:
+    """A case is worked inside the tenant that owns it, even when the caller sees both."""
+    sam = next(s for s in await source.staff() if s.id == "stf-sam")
+    source._by_id["stf-sam"] = dataclasses.replace(sam, tenant_uid=SES_TENANT_UID)
+    live = next(c for c in await source.cases() if c.owner_id != "stf-sam" and c.archived is None)
+    with pytest.raises(CaseActionRefusedError) as refused:
+        await source.assign_owner(live.id, "stf-sam", actor_id="stf-lee")
+    assert refused.value.reason == "unknown_assignee"
+
+
+def test_the_mock_sign_in_staff_work_in_provider_solutions() -> None:
+    """Without a tenant the local mock staff would see an empty dashboard."""
+    from app.deps import MOCK_STAFF_TENANT
+
+    assert MOCK_STAFF_TENANT.uid == PROVIDER_SOLUTIONS_TENANT_UID

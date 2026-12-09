@@ -11,14 +11,18 @@ Access (MPL-351): the shared interceptor has already verified the staff member a
 each route declares, read from the portal's own tables on this call. A staff member's roles are
 the role names an administrator gave them there (`StaffContext.groups`); a queue can only be
 viewed by someone who holds its role, and the portal administrator has no queue. Every action is
-then checked against the role rules before the case source is asked to change it. The Origin
+then checked against the role rules before the case source is asked to change it. Tenancy
+(ADR-0008): a caller sees and acts on the cases, incoming practices and colleagues of their own
+internal tenants only (`in_scope`); a member of the super tenant sees every tenant's. The Origin
 check on state-changing calls is done by the staff resolver for every non-public route.
 """
 
 from __future__ import annotations
 
 import time
-from typing import Annotated
+import uuid
+from collections.abc import Sequence
+from typing import Annotated, Protocol, TypeVar
 
 from app.cases import (
     CaseActionRefusedError,
@@ -68,6 +72,23 @@ VIEW_QUEUE = "queue.view_own"
 REASSIGN = "task.reassign"
 RELEASE = "case.release"
 PICK_UP = "case.pickup_handoff"
+
+
+class _Owned(Protocol):
+    @property
+    def tenant_uid(self) -> uuid.UUID: ...
+
+
+_T = TypeVar("_T", bound=_Owned)
+
+
+def in_scope(staff: StaffContext, records: Sequence[_T]) -> list[_T]:
+    """The records the caller's tenants let them see (ADR-0008): those of the tenants they belong
+    to, or all of them for a member of the super tenant. No tenants means nothing. Every list a
+    case source returns goes through this before a rule or an action looks at it, so a case in
+    another tenant does not exist for the caller (404), whatever their role."""
+    scope = staff.scope
+    return [r for r in records if scope.allows(r.tenant_uid)]
 
 
 def queue_roles(staff: StaffContext) -> list[StaffRole]:
@@ -127,7 +148,9 @@ async def role_queue(staff: Staff, source: Source, role: RoleParam = None) -> Ro
     role = queue_role(staff, role)
     started = time.perf_counter()
     me = await _me(source, role, staff)
-    people, cases, incoming = await source.staff(), await source.cases(), await source.incoming()
+    people = in_scope(staff, await source.staff())
+    cases = in_scope(staff, await source.cases())
+    incoming = in_scope(staff, await source.incoming())
     synced = await source.last_synced_at()
     queue = build_queue(
         role=role,
@@ -161,9 +184,9 @@ async def _checked_case(
     """The case, if the caller holds the action's role and the rules allow it right now."""
     role = queue_role(staff, ACTION_ROLE[action])
     me = await _me(source, role, staff)
-    cases = await source.cases()
-    # Only cases in a tab the caller may see exist for them: anything else is a 404, so a role
-    # cannot probe for other people's case ids.
+    cases = in_scope(staff, await source.cases())
+    # Only cases of the caller's tenants, in a tab the caller may see, exist for them: anything
+    # else is a 404, so a role cannot probe for other people's case ids.
     visible = visible_cases(role, cases, me, staff.permissions)
     case = visible.get(case_id)
     if case is None:
@@ -289,8 +312,8 @@ async def notifications(
     items = build_notifications(
         role=role,
         me=me,
-        staff=await source.staff(),
-        cases=await source.cases(),
+        staff=in_scope(staff, await source.staff()),
+        cases=in_scope(staff, await source.cases()),
         permissions=staff.permissions,
         read_ids=reads.read_ids(str(staff.user_uid)),
     )

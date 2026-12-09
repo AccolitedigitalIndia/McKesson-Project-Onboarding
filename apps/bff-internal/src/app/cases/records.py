@@ -7,10 +7,12 @@ here is sent to the browser as is.
 
 from __future__ import annotations
 
+import uuid
 from dataclasses import dataclass, field
 from datetime import date
 from enum import StrEnum
 
+from mckesson_db.constants import PROVIDER_SOLUTIONS_TENANT_UID
 from shared_api import (
     CaseHealth,
     CaseOutcome,
@@ -75,6 +77,9 @@ class StaffRecord:
     name: str
     email: str  # matched to the signed-in user; never logged
     roles: tuple[StaffRole, ...]
+    # The internal tenant the person works in (ADR-0008). Provider Solutions holds the staff and
+    # owns the cases of phase 1, so it is the default until a source says otherwise.
+    tenant_uid: uuid.UUID = PROVIDER_SOLUTIONS_TENANT_UID
 
 
 @dataclass(frozen=True)
@@ -165,6 +170,9 @@ class CaseRecord:
     # When the next action on the case is due (the source says; None when nothing is dated).
     next_action_due: date | None = None
     closed_on: date | None = None
+    # The internal tenant that owns the case (ADR-0008): only its members, and members of the
+    # super tenant, may see or change it.
+    tenant_uid: uuid.UUID = PROVIDER_SOLUTIONS_TENANT_UID
 
 
 @dataclass(frozen=True)
@@ -177,3 +185,5 @@ class IncomingRecord:
     sales_rep_id: str
     priority: CasePriority
     estimated_value: float
+    # The internal tenant the opportunity belongs to (ADR-0008).
+    tenant_uid: uuid.UUID = PROVIDER_SOLUTIONS_TENANT_UID

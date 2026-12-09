@@ -53,6 +53,10 @@ class CaseSource(Protocol):
         Raises `StaffNotFoundError` when there is none."""
         ...
 
+    # Tenancy (ADR-0008): every case, incoming practice and staff record carries the internal
+    # tenant it belongs to (`tenant_uid`). A source returns all of them; the routes keep only
+    # those the caller's tenants allow before any rule or action sees them.
+
     # The three actions below change a case. The route checks the caller and the case first, but
     # the case can change between that check and the call, so every implementation MUST re-check
     # its preconditions itself, atomically with the change (one lock, one transaction or one
@@ -63,7 +67,7 @@ class CaseSource(Protocol):
         """Team Lead: set or change the owner.
 
         Preconditions: the case is live (open and in onboarding), else `not_live`; `owner_id`
-        is an Onboarding Specialist, else `unknown_assignee`."""
+        is an Onboarding Specialist in the tenant that owns the case, else `unknown_assignee`."""
         ...
 
     async def release(self, case_id: str, *, actor_id: str) -> CaseRecord:

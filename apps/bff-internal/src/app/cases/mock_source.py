@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import copy
 import json
+import uuid
 from collections.abc import Sequence
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -39,6 +40,12 @@ from app.cases.records import (
 )
 from app.cases.rules import is_live
 from app.cases.source import CaseActionRefusedError, CaseNotFoundError, StaffNotFoundError
+from mckesson_db.constants import (
+    PROVIDER_SOLUTIONS_TENANT_CODE,
+    PROVIDER_SOLUTIONS_TENANT_UID,
+    SES_TENANT_CODE,
+    SES_TENANT_UID,
+)
 from onboard_logging import get_logger
 from shared_api import (
     CaseHealth,
@@ -67,6 +74,18 @@ def _next_action_due(today: date, issues: list[dict[str, Any]]) -> date | None:
     return min(due) if due else None
 
 
+# Fixture tenant codes. A record with no "tenant" belongs to Provider Solutions, which owns the
+# cases of phase 1 (ADR-0008).
+_TENANTS = {
+    PROVIDER_SOLUTIONS_TENANT_CODE: PROVIDER_SOLUTIONS_TENANT_UID,
+    SES_TENANT_CODE: SES_TENANT_UID,
+}
+
+
+def _tenant(raw: dict[str, Any]) -> uuid.UUID:
+    return _TENANTS[raw.get("tenant", PROVIDER_SOLUTIONS_TENANT_CODE)]
+
+
 def _case(raw: dict[str, Any], today: date) -> CaseRecord:
     waiting = raw["waiting"]
     blocker = raw.get("blocker")
@@ -76,6 +95,7 @@ def _case(raw: dict[str, Any], today: date) -> CaseRecord:
     mdm = raw.get("mdm", {})
     closed = raw.get("closedDaysAgo")
     return CaseRecord(
+        tenant_uid=_tenant(raw),
         id=raw["id"],
         number=raw["number"],
         practice=raw["practice"],
@@ -159,6 +179,7 @@ class MockCaseSource:
                 name=s["name"],
                 email=s["email"],
                 roles=tuple(StaffRole(r) for r in s["roles"]),
+                tenant_uid=_tenant(s),
             )
             for s in raw["staff"]
         ]
@@ -175,6 +196,7 @@ class MockCaseSource:
                 sales_rep_id=i["salesRepId"],
                 priority=CasePriority(i["priority"]),
                 estimated_value=float(i["estimatedValue"]),
+                tenant_uid=_tenant(i),
             )
             for i in raw.get("incoming", [])
         ]
@@ -220,7 +242,12 @@ class MockCaseSource:
             if not is_live(case):
                 raise CaseActionRefusedError("not_live")
             owner = self._by_id.get(owner_id)
-            if owner is None or StaffRole.onboarding_specialist not in owner.roles:
+            if (
+                owner is None
+                or StaffRole.onboarding_specialist not in owner.roles
+                # A case is worked inside the tenant that owns it.
+                or owner.tenant_uid != case.tenant_uid
+            ):
                 raise CaseActionRefusedError("unknown_assignee")
             case.owner_id = owner.id
             case.reassigned = False
