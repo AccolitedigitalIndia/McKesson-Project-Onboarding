@@ -91,7 +91,10 @@ def build_client(
     db: AsyncConnection, action_factory: ActionFactory | None = None, **settings: Any
 ) -> httpx.AsyncClient:
     app = create_app(
-        Settings(database_url="postgresql://unused@localhost/none", **settings),
+        Settings(
+            database_url="postgresql://unused@localhost/none",
+            **{"allow_unauthenticated": settings.get("service_token") is None, **settings},
+        ),
         action_factory=action_factory,
     )
 

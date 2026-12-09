@@ -47,7 +47,7 @@ ADDRESS = {"line1": "1 Main St", "city": "Austin", "state": "TX", "zip": "78701"
 
 
 def client_of(world: World) -> httpx.AsyncClient:
-    app = create_app(Settings(database_url="postgresql://unused@localhost/none"))
+    app = create_app(Settings(database_url="postgresql://unused@localhost/none", allow_unauthenticated=True))
 
     async def session():  # type: ignore[no-untyped-def]
         async with world.sessions() as s:

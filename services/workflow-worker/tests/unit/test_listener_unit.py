@@ -224,7 +224,7 @@ def test_a_422_from_our_own_validators_says_what_they_say(client: TestClient) ->
 
 def test_an_event_over_the_limit_is_refused() -> None:
     settings = Settings(
-        database_url="postgresql://x@localhost:1/none", service_token=None, max_payload_bytes=50
+        database_url="postgresql://x@localhost:1/none", service_token=None, allow_unauthenticated=True, max_payload_bytes=50
     )
     with TestClient(create_app(settings)) as test_client:
         response = test_client.post("/events", json=envelope(data={"blob": "x" * 200}))
@@ -286,3 +286,10 @@ def test_the_same_opportunity_gives_the_same_code_and_two_opportunities_two_code
 def test_a_tenant_code_starts_with_the_readable_part_of_the_opportunity() -> None:
     assert tenant_code_for("006-4411").startswith("OPP_006_4411_")
     assert len(tenant_code_for("006-4411-" * 20)) == 25
+
+
+def test_a_worker_with_no_service_token_refuses_every_protected_route() -> None:
+    """Fail closed (ADR-0007): an unset key refuses the call, it does not let it in."""
+    settings = Settings(database_url="postgresql://x@localhost:1/none")
+    with TestClient(create_app(settings)) as test_client:
+        assert test_client.post("/events", json=envelope(data={})).status_code == 401

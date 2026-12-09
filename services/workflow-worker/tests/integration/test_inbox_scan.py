@@ -382,6 +382,7 @@ async def test_an_event_posted_to_the_api_makes_the_controller_scan(
     settings = Settings(
         database_url=database_url,
         service_token=None,
+        allow_unauthenticated=True,
         consumer_enabled=True,
         fallback_scan_seconds=60,
     )

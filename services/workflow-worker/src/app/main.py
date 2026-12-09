@@ -145,6 +145,7 @@ def create_app(
 
     app = FastAPI(title="Workflow Worker", version=__version__, lifespan=lifespan)
     app.state.service_token = resolved.service_token
+    app.state.allow_unauthenticated = resolved.allow_unauthenticated
     app.state.max_payload_bytes = resolved.max_payload_bytes
     app.state.action_factory = action_factory or default_factory()
     app.state.rules = rules

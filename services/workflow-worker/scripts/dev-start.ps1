@@ -45,6 +45,7 @@ if (Get-NetTCPConnection -State Listen -LocalPort $Port -ErrorAction SilentlyCon
 }
 
 if (-not $env:WORKFLOW_WORKER_TOKEN) { $env:WORKFLOW_WORKER_TOKEN = 'dev-token-0123456789-abcdefgh' }
+if (-not $env:ENVIRONMENT) { $env:ENVIRONMENT = 'local' }
 if (-not $env:WORKER_TEST_UI) { $env:WORKER_TEST_UI = 'true' }
 if ($NoConsumer) {
     $env:WORKER_CONSUMER_ENABLED = 'false'

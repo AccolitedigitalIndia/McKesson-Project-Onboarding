@@ -45,6 +45,7 @@ if port_in_use; then
 fi
 
 export WORKFLOW_WORKER_TOKEN="${WORKFLOW_WORKER_TOKEN:-dev-token-0123456789-abcdefgh}"
+export ENVIRONMENT="${ENVIRONMENT:-local}"
 export WORKER_TEST_UI="${WORKER_TEST_UI:-true}"
 export WORKER_CONSUMER_ENABLED="${WORKER_CONSUMER_ENABLED:-$CONSUMER}"
 [ "$CONSUMER" = false ] && export WORKER_CONSUMER_ENABLED=false

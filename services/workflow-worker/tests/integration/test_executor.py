@@ -427,6 +427,7 @@ async def test_the_app_runs_the_executor_when_it_is_switched_on(
     settings = Settings(
         database_url=database_url,
         service_token=None,
+        allow_unauthenticated=True,
         executor_enabled=True,
         executor_fallback_scan_seconds=60,
     )

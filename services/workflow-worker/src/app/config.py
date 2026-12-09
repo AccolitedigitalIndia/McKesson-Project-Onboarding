@@ -18,9 +18,11 @@ DEFAULT_FALLBACK_SCAN_SECONDS = 30.0
 class Settings:
     database_url: str
     pool_size: int = 5
-    # Shared secret the caller sends in X-Service-Token. get_settings() always sets it; only code
-    # that builds Settings by hand (tests) can leave it None, which turns the check off.
+    # Shared secret the caller sends in X-Service-Token. get_settings() always sets it.
     service_token: str | None = None
+    # Only code that builds Settings by hand (tests) sets this. With no token and this False, every
+    # protected route answers 401: an unset key refuses the call (ADR-0007), it never lets it in.
+    allow_unauthenticated: bool = False
     max_payload_bytes: int = DEFAULT_MAX_PAYLOAD_BYTES
     # The controller side. Off by default: the evaluation it would run is not written yet, and a
     # consumer without it would count every event as a failure.
@@ -91,7 +93,7 @@ def get_settings() -> Settings:
             f"WORKFLOW_WORKER_TOKEN is required (at least {MIN_TOKEN_LENGTH} characters): "
             "the service has no sign-in of its own and refuses to start unprotected"
         )
-    return Settings(
+    settings = Settings(
         database_url=url,
         pool_size=_whole_number("DB_POOL_SIZE", "5"),
         service_token=token,
@@ -109,3 +111,27 @@ def get_settings() -> Settings:
         adapters_mode=_choice("WORKER_ADAPTERS", "off", ("off", "simulated", "manual")),
         rules_mode=_choice("WORKER_RULES", "off", ("off", "mock", "live")),
     )
+    _refuse_dev_modes_outside_local(settings)
+    return settings
+
+
+def _refuse_dev_modes_outside_local(settings: Settings) -> None:
+    """The test UI, the simulated adapters, the mock rules and the known dev token are for a
+    developer's machine. Anywhere else (an unset ENVIRONMENT counts as production, ADR-0007) they
+    would serve unprotected tools or report success for calls that were never made."""
+    if os.environ.get("ENVIRONMENT", "").strip().lower() == "local":
+        return
+    dev_modes = [
+        name
+        for name, on in (
+            ("WORKER_TEST_UI=true", settings.test_ui_enabled),
+            ("WORKER_ADAPTERS=simulated", settings.adapters_mode == "simulated"),
+            ("WORKER_RULES=mock", settings.rules_mode == "mock"),
+            ("the dev token", settings.service_token == "dev-token-0123456789-abcdefgh"),
+        )
+        if on
+    ]
+    if dev_modes:
+        raise RuntimeError(
+            f"{', '.join(dev_modes)} only with ENVIRONMENT=local (unset counts as production)"
+        )
