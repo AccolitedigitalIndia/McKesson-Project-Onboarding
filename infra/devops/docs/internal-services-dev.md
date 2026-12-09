@@ -180,8 +180,11 @@ cannot read its two Okta secrets (look for that in `kubectl -n $ns logs deploy/i
   does not have yet).
 - `bff-customer` calls `invitation-service` when a customer asks for a new invitation (an expired activation
   link) and to close a password reset, at `INVITATION_SERVICE_URL=http://invitation-service:8007` with the shared
-  key `INVITATION_SERVICE_API_KEY`. The API accepts plain http only for an in-cluster Service name (no dots, or
-  `*.svc` / `*.svc.cluster.local`); any other host must be https outside `ENVIRONMENT=local`.
+  key `INVITATION_SERVICE_API_KEY`. The API accepts plain http only for invitation-service's own Service name
+  (`invitation-service`, or `invitation-service.<namespace>.svc` / `.svc.cluster.local`) and a URL with nothing but
+  scheme, host and port: no credentials, path or query. Any other host, including `localhost` and other dot-free
+  names, must be https outside `ENVIRONMENT=local`. The qualified form is accepted for any one-label namespace;
+  the short name only resolves in the pod's own namespace, so use it to keep the call there.
   - **The shared key therefore travels unencrypted between pods**, the same model as `USER_SERVICE_URL`
     (`http://user-service:8003`). The https rule existed to keep a key off the wire; plain http inside the cluster
     is a conscious trade-off, acceptable only if little can reach `invitation-service` and read that traffic.

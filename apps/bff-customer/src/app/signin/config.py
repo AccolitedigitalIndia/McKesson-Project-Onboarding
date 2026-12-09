@@ -6,6 +6,7 @@ See apps/bff-customer/.env.local for the variables and their defaults.
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass, field
 from enum import StrEnum
 from urllib.parse import urlparse
@@ -78,13 +79,32 @@ def _staff_signin_url() -> str:
     return absolute_url("STAFF_SIGNIN_URL", value) if value else ""
 
 
+# The one host plain http is accepted for: invitation-service's own Kubernetes Service (the name
+# is fixed by the chart), by its short name or its qualified form
+# <service>.<namespace>.svc[.cluster.local]. Not any dot-free name: "localhost", or a single-label
+# name that a node's DNS search domain resolves outside the cluster, is not a Service. A qualified
+# name is accepted for any one-label namespace (the namespace is not pinned); a deployment that
+# wants to pin it uses the short name, which only resolves in the pod's own namespace.
+_IN_CLUSTER_HOST = re.compile(
+    r"invitation-service(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?\.svc(\.cluster\.local)?)?"
+)
+
+
 def _is_in_cluster_http(value: str) -> bool:
-    # A Kubernetes Service name (no dots, or *.svc[.cluster.local]) never leaves the cluster,
-    # so plain http is accepted for it; any other host still has to be https.
+    # Plain http only for invitation-service's Service name and nothing else in the URL: no
+    # credentials (they end up in logs and in an HTTP client's debug output), path, query or
+    # fragment. Any other host still has to be https (absolute_url).
     parsed = urlparse(value)
-    host = parsed.hostname or ""
-    in_cluster = "." not in host or host.endswith((".svc", ".svc.cluster.local"))
-    return parsed.scheme == "http" and bool(host) and in_cluster and not parsed.fragment
+    try:
+        _ = parsed.port  # raises ValueError for a non-numeric or out-of-range port
+    except ValueError:
+        return False
+    return (
+        parsed.scheme == "http"
+        and _IN_CLUSTER_HOST.fullmatch(parsed.hostname or "") is not None
+        and "@" not in parsed.netloc
+        and not (parsed.path or parsed.params or parsed.query or parsed.fragment)
+    )
 
 
 def _invitation_service_url() -> str:
