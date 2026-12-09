@@ -48,7 +48,6 @@ async def test_one_tenant_can_have_several_users(conn: AsyncConnection) -> None:
 async def test_the_same_membership_cannot_be_recorded_twice(conn: AsyncConnection) -> None:
     tenant = await new_tenant(conn)
     uid = await new_user(conn, "external", tenant)
-    await set_primary(conn, uid)
     await must_fail(
         conn,
         "INSERT INTO onboard.user_tenant (user_uid, tenant_uid) VALUES (:u, :t)",
@@ -60,7 +59,6 @@ async def test_the_same_membership_cannot_be_recorded_twice(conn: AsyncConnectio
 
 async def test_an_external_user_cannot_join_the_internal_tenant(conn: AsyncConnection) -> None:
     uid = await new_user(conn, "external", await new_tenant(conn))
-    await set_primary(conn, uid)
     await must_fail(
         conn,
         "INSERT INTO onboard.user_tenant (user_uid, tenant_uid) VALUES (:u, :t)",
@@ -153,7 +151,6 @@ async def test_a_tenant_with_members_cannot_be_deleted(conn: AsyncConnection) ->
 async def test_a_membership_needs_a_real_user_and_tenant(conn: AsyncConnection) -> None:
     tenant = await new_tenant(conn)
     uid = await new_user(conn, "external", tenant)
-    await set_primary(conn, uid)
     await must_fail(
         conn,
         "INSERT INTO onboard.user_tenant (user_uid, tenant_uid) VALUES (gen_random_uuid(), :t)",
@@ -240,6 +237,22 @@ async def test_the_unassigned_placeholder_does_not_count_as_a_tenant(conn: Async
     )
 
 
+async def test_several_primary_users_can_share_a_tenant(conn: AsyncConnection) -> None:
+    """is_primary is a flag of the user, not a seat of the tenant: nothing limits it to one."""
+    tenant = await new_tenant(conn, "SHARED")
+    for email in ("lead1@example.com", "lead2@example.com", "lead3@example.com"):
+        uid = await new_user(conn, "external", tenant, email)
+        await set_primary(conn, uid, primary=True, login=email)
+    count = await scalar(
+        conn,
+        "SELECT count(*) FROM onboard.user_addon_info a "
+        "JOIN onboard.user_tenant ut ON ut.user_uid = a.user_uid "
+        "WHERE ut.tenant_uid = :t AND a.is_primary",
+        t=tenant,
+    )
+    assert count == 3
+
+
 async def test_a_user_with_several_tenants_can_be_made_non_primary(
     conn: AsyncConnection,
 ) -> None:
@@ -257,7 +270,6 @@ async def test_a_user_with_several_tenants_can_be_made_non_primary(
         )
         is False
     )
-
 
 
 async def test_a_primary_user_with_one_tenant_can_be_demoted(conn: AsyncConnection) -> None:

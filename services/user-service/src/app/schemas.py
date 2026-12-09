@@ -148,18 +148,9 @@ class TenantLinkOut(BaseModel):
 
 
 class TenantLinkCreate(BaseModel):
-    """The tenant to add: by uid OR by tenant code (exactly one)."""
-
     model_config = ConfigDict(extra="forbid")
 
-    tenant_uid: uuid.UUID | None = None
-    tenant_code: TenantCode | None = None
-
-    @model_validator(mode="after")
-    def _one_tenant(self) -> Self:
-        if (self.tenant_uid is None) == (self.tenant_code is None):
-            raise ValueError("send exactly one of tenant_uid or tenant_code")
-        return self
+    tenant_uid: uuid.UUID
 
 
 class UserOut(BaseModel):

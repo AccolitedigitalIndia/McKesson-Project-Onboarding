@@ -44,6 +44,17 @@ class InvitationResend(BaseModel):
     email: EmailStr
 
 
+class InvitationResult(BaseModel):
+    """The answer to POST /invitationService: one outcome for every address.
+
+    It says nothing about the person (not whether they exist, their uid, status or tenants), so a
+    caller cannot use it to look people up. The calling service alone is told whether the address
+    already had an account, in the `X-Address-Had-Account` header; it must not pass that on.
+    """
+
+    status: Literal["accepted"] = "accepted"
+
+
 class InvitationRead(BaseModel):
     """The `onboard.user` row the invitation created. `status` is `invited` until sign-up."""
 
@@ -54,10 +65,6 @@ class InvitationRead(BaseModel):
     tenant_uids: list[uuid.UUID]
     status: Literal["invited", "active", "disabled"]
     created_at: datetime
-    # What the call did: `created` a new invited user (an Okta invitation went out), `linked` an
-    # existing user to the requested tenant (no invitation), or `already_linked` (nothing changed).
-    # A re-send to a pending user is reported as `created`.
-    outcome: Literal["created", "linked", "already_linked"] = "created"
 
 
 class RecoveryStateRequest(BaseModel):

@@ -14,13 +14,16 @@ Sequence for one email address:
   4c. user-service: DELETE /users/{uid}/invitation-bounce, only when Okta had reported the previous
       invitation email as bounced (MPL-348; a failure is only logged)
 
-An address that already has a user (invited or active) is not invited again: step 1 finds it and
-the requested tenant is linked instead (user-service POST /users/{uid}/tenants), with no Okta call
-and no email. Already a member: nothing changes (200, `outcome` already_linked). Linked: 200,
-`outcome` linked, and the user's `tenant_uids` hold every tenant. Any external user may have
-several tenants (primary or not); a disabled one is refused (409 `account_disabled`). A pending
-(`invited`) user asked for the tenant they already have is a re-send, as below, whether the tenant
-was sent as a uid or as a code.
+An address that already has a user is not invited again, and is never given another tenant here:
+only an administrator adds a person to a tenant, through the staff app (ADR-0008 D6). A pending
+(`invited`) user asked for the tenant they already have, or who has no working invitation (the email
+bounced, or Okta never sent one: no Okta user yet, or only STAGED), is sent it again; any other
+existing user, and a disabled one, is left alone.
+
+The answer is always 202 `{"status": "accepted"}`, so whoever asked cannot learn who has an account,
+their status or their other tenants. The calling service alone is told whether the address already
+had an account, in the `X-Address-Had-Account` header (`true`/`false`); it must not pass that on.
+What happened is logged (`action`: created, resent, already_member, not_linked, ignored).
 
 The user row turns `active` later, on the person's first sign-in to the customer app
 (bff-customer, GET /me).
@@ -29,7 +32,7 @@ This service never touches the database; `onboard.user` belongs to the user-serv
 person first means a bad tenant is rejected (422) before anything is sent to Okta. If an Okta call
 then fails, the user stays `invited` and the answer is 502; sending the same request again resumes:
 it finds the `invited` user and the Okta user the failed attempt created (STAGED: activate it;
-PROVISIONED: re-send the email). A disabled account answers 409.
+PROVISIONED: re-send the email).
 
 Auth: a trusted internal caller only (`@trusted_service`): the shared interceptor needs
 `X-API-Key` to equal INTERNAL_API_KEY; with no key configured every call is refused, except when
@@ -54,11 +57,11 @@ from app.schemas.invitation import (
     InvitationCreate,
     InvitationRead,
     InvitationResend,
+    InvitationResult,
     RecoveryState,
     RecoveryStateRequest,
 )
 from app.user_service import (
-    AlreadyMemberError,
     InvalidTenantError,
     UserExistsError,
     UserRecord,
@@ -72,7 +75,13 @@ INVITED = "invited"
 ACTIVE = "active"
 ALREADY_ACTIVE = "already_active"
 
-Outcome = Literal["created", "linked", "already_linked"]
+# What a call did for the address. It goes to the log only: the caller gets the same answer for
+# every one of them, so the endpoint cannot be used to ask who already has an account.
+Action = Literal["created", "resent", "already_member", "not_linked", "ignored"]
+# Told to the calling service only (never in the body): did this address already have an account?
+# The caller must not pass it on to the person who asked.
+HAD_ACCOUNT_HEADER = "x-address-had-account"
+DELIVERS = ("created", "resent")  # the actions that send the person an Okta email
 
 
 router = APIRouter(prefix="/invitationService", tags=["invitations"])
@@ -112,17 +121,6 @@ def _user_service(request: Request) -> UserServiceClient:
 def _names(body: InvitationCreate) -> tuple[str, str]:
     local_part = str(body.email).split("@", 1)[0]
     return body.first_name or local_part, body.last_name or "Invitee"
-
-
-def _read(user: UserRecord, outcome: Outcome) -> InvitationRead:
-    return InvitationRead(
-        uid=user.uid,
-        email=user.email,
-        tenant_uids=user.tenant_uids,
-        status=user.status,
-        created_at=user.created_at,
-        outcome=outcome,
-    )
 
 
 def _already_active() -> HTTPException:
@@ -180,57 +178,22 @@ async def _record_okta_details(
         )
 
 
-async def _link_tenant(
-    users: UserServiceClient, existing: UserRecord, body: InvitationCreate
-) -> tuple[UserRecord, Outcome]:
-    """Give an existing person the requested tenant. No Okta call and no email.
+def _handle_existing(existing: UserRecord, body: InvitationCreate) -> tuple[UserRecord, Action]:
+    """What to do for an address that already has a user.
 
-    Already a member: nothing is written. `is_primary` in the request is ignored for an existing
-    person.
+    This service never gives an existing person another tenant: only an administrator does, through
+    the staff app (ADR-0008 D6). The most it does for one is send a pending person their invitation
+    again. Everything it does not do is logged, and the caller is told nothing different.
     """
-    if body.tenant_uid is not None and body.tenant_uid in existing.tenant_uids:
-        log.info(
-            "user_tenant_already_linked", user_uid=str(existing.uid), **_tenant_log_fields(body)
-        )
-        return existing, "already_linked"
-    try:
-        linked = await users.add_tenant(
-            existing.uid, tenant_uid=body.tenant_uid, tenant_code=body.tenant_code
-        )
-    except AlreadyMemberError:
-        # Sent as a code, so it could not be compared above.
-        log.info(
-            "user_tenant_already_linked", user_uid=str(existing.uid), **_tenant_log_fields(body)
-        )
-        return existing, "already_linked"
-    except InvalidTenantError:
-        log.warning("invitation_rejected", reason="invalid_tenant", **_tenant_log_fields(body))
-        raise HTTPException(422, "tenant is not an active customer tenant") from None
-    except UserServiceError as exc:
-        raise _user_service_failed("user_tenant_link_failed", exc) from exc
-    log.info(
-        "user_tenant_linked",
-        user_uid=str(existing.uid),
-        tenant_uids=[str(t) for t in linked.tenant_uids],
-        **_tenant_log_fields(body),
-    )
-    return linked, "linked"
-
-
-async def _handle_existing(
-    users: UserServiceClient, existing: UserRecord, body: InvitationCreate
-) -> tuple[UserRecord, Outcome]:
-    """What to do for an address that already has a user."""
     if existing.status not in (INVITED, ACTIVE):
-        log.info("invitation_rejected", reason="account_disabled", user_uid=str(existing.uid))
-        raise HTTPException(
-            status.HTTP_409_CONFLICT,
-            {"code": "account_disabled", "message": "This account is not active"},
-        )
-    # A pending person asked for the tenant they were invited to: this is a re-send (also how a
-    # request that failed at Okta is retried).
-    same_tenant = body.tenant_uid is not None and body.tenant_uid in existing.tenant_uids
-    if existing.status == INVITED and same_tenant:
+        # A different answer would say that this address has a (switched-off) account.
+        log.info("invitation_ignored", reason="account_disabled", user_uid=str(existing.uid))
+        return existing, "ignored"
+    other_tenant = body.tenant_uid is not None and body.tenant_uid not in existing.tenant_uids
+    if existing.status == INVITED and (not other_tenant or existing.invitation_unreachable):
+        # A pending person asked for the tenant they were invited to (also how a request that
+        # failed at Okta is retried), or who has no working invitation at all (the email bounced,
+        # or Okta never sent one): send the invitation again.
         log.info("invitation_resend_requested", user_uid=str(existing.uid))
         if "is_primary" in body.model_fields_set and body.is_primary != existing.is_primary:
             log.warning(
@@ -238,19 +201,21 @@ async def _handle_existing(
                 user_uid=str(existing.uid),
                 fields=["is_primary"],
             )
-        return existing, "created"
-    linked, outcome = await _link_tenant(users, existing, body)
-    if existing.status == INVITED and outcome == "already_linked":
-        # The same request sent by tenant_code (a code cannot be compared above): the user-service
-        # said they already belong to it, so this too is a re-send, not a no-op.
-        log.info("invitation_resend_requested", user_uid=str(existing.uid))
-        return existing, "created"
-    return linked, outcome
+        return existing, "resent"
+    action: Action = "not_linked" if other_tenant else "already_member"
+    log.info(
+        "existing_user_not_linked",
+        action=action,
+        user_uid=str(existing.uid),
+        user_status=existing.status,
+        **_tenant_log_fields(body),
+    )
+    return existing, action
 
 
 async def _record_invited(
     users: UserServiceClient, *, body: InvitationCreate, email: str, display_name: str
-) -> tuple[UserRecord, Outcome]:
+) -> tuple[UserRecord, Action]:
     """The person for this address: a new `invited` one, a pending one (re-send), or one that
     already has an account (linked to the requested tenant)."""
     try:
@@ -263,7 +228,7 @@ async def _record_invited(
         user_status=existing.status if existing else None,
     )
     if existing is not None:
-        return await _handle_existing(users, existing, body)
+        return _handle_existing(existing, body)
     try:
         created = await users.create_invited(
             email=email,
@@ -289,37 +254,41 @@ async def _record_invited(
         except UserServiceError as exc:
             raise _user_service_failed("user_lookup_failed", exc) from exc
         if concurrent is None:
-            log.info("invitation_rejected", reason="already_has_account")
-            raise _already_active() from None
-        return await _handle_existing(users, concurrent, body)
+            # The user-service said the address exists, then could not find it: not an account the
+            # person should be sent to sign in to. Say so and let the caller retry.
+            log.warning("invitation_race_unresolved")
+            raise HTTPException(
+                status.HTTP_502_BAD_GATEWAY, "User service is not consistent yet; retry"
+            ) from None
+        return _handle_existing(concurrent, body)
     except UserServiceError as exc:
         raise _user_service_failed("user_create_failed", exc) from exc
 
 
 @router.post(
     "",
-    response_model=InvitationRead,
-    status_code=status.HTTP_201_CREATED,
+    response_model=InvitationResult,
+    status_code=status.HTTP_202_ACCEPTED,
     responses={
         422: {
             "description": "Invalid email; neither or both of tenant_uid / tenant_code; or the "
             "tenant does not exist or is not a customer tenant"
         },
-        200: {
-            "description": "The address already has an account: the tenant was linked "
-            "(`outcome` linked) or already was (`already_linked`). No invitation is sent."
-        },
-        409: {
-            "description": "`account_disabled`, or the address is an active Okta user with no "
-            "user record"
-        },
+        409: {"description": "The address is an active Okta user that has no user record"},
         502: {"description": "Okta or the user service failed; retry the same request"},
     },
 )
 @trusted_service
 async def create_invitation(
     body: InvitationCreate, request: Request, response: Response
-) -> InvitationRead:
+) -> InvitationResult:
+    """Invite a person to a customer tenant.
+
+    Always 202 `accepted`, whatever the address: the body says nothing about the person. An address
+    that already has an account is never given the tenant here (an administrator does that, in the
+    staff app); the calling service learns that from the `X-Address-Had-Account` header (`true` or
+    `false`) and must not pass it on. What really happened is in the log (`action`).
+    """
     okta = _okta(request)
     users = _user_service(request)
     email = str(body.email)
@@ -327,29 +296,36 @@ async def create_invitation(
     started = time.monotonic()
 
     async with _one_at_a_time(email):
-        user, outcome = await _record_invited(
+        user, action = await _record_invited(
             users,
             body=body,
             email=email,
             display_name=f"{first_name} {last_name}".strip(),
         )
-        if outcome != "created":
+        if action not in DELIVERS:
             # An existing person: the tenant is linked (or already was). Nothing goes to Okta.
-            response.status_code = status.HTTP_200_OK
-            return _read(user, outcome)
+            log.info(
+                "invitation_not_sent",
+                action=action,
+                duration_ms=round((time.monotonic() - started) * 1000, 1),
+            )
+            response.headers[HAD_ACCOUNT_HEADER] = "true"
+            return InvitationResult()
         okta_user_id, resend = await _deliver_invitation(
             okta, users, user, email=email, first_name=first_name, last_name=last_name
         )
 
     log.info(
         "invitation_sent",
+        action=action,
         user_uid=str(user.uid),
         tenant_uids=[str(t) for t in user.tenant_uids],
         okta_user_id=okta_user_id,
         okta_resend=resend,
         duration_ms=round((time.monotonic() - started) * 1000, 1),
     )
-    return _read(user, "created")
+    response.headers[HAD_ACCOUNT_HEADER] = "true" if action == "resent" else "false"
+    return InvitationResult()
 
 
 @router.post(

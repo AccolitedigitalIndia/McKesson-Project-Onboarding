@@ -41,7 +41,7 @@ class FakeUserService:
         self.create_response: httpx.Response | None = None
         self.okta_response: httpx.Response | None = None
         self.clear_bounce_response: httpx.Response | None = None
-        self.add_tenant_response: httpx.Response | None = None
+        self.appears_on_conflict: dict[str, Any] | None = None
         self.calls: list[httpx.Request] = []
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
@@ -51,20 +51,14 @@ class FakeUserService:
             return httpx.Response(200, json={"items": items, "total": len(items)})
         if request.method == "POST" and request.url.path == "/users":
             if self.create_response is not None:
+                if self.appears_on_conflict is not None:
+                    self.existing = self.appears_on_conflict  # the other request's user
                 return self.create_response
             body = json.loads(request.content)
             # A tenant sent as a code is resolved by the real user-service; here it is TENANT.
             return httpx.Response(
                 201, json=user_json(body["email"], body["status"], body.get("tenant_uid", TENANT))
             )
-        if request.method == "POST" and request.url.path.endswith("/tenants"):
-            if self.add_tenant_response is not None:
-                return self.add_tenant_response
-            body = json.loads(request.content)
-            user = dict(self.existing or user_json())
-            # A tenant sent as a code is resolved by the real user-service; here it is NEW_TENANT.
-            user["tenant_uids"] = [*user["tenant_uids"], body.get("tenant_uid", NEW_TENANT)]
-            return httpx.Response(200, json=user)
         if request.method == "PATCH" and request.url.path.endswith("/okta"):
             if self.okta_response is not None:
                 return self.okta_response
@@ -87,12 +81,9 @@ class FakeUserService:
             if c.method == "POST" and c.url.path == "/users"
         ]
 
-    def tenant_links(self) -> list[dict[str, Any]]:
-        return [
-            json.loads(c.content)
-            for c in self.calls
-            if c.method == "POST" and c.url.path.endswith("/tenants")
-        ]
+    def tenant_calls(self) -> list[str]:
+        """Every call that would give someone a tenant. This service never makes one."""
+        return [c.url.path for c in self.calls if "/tenants" in c.url.path]
 
     def okta_updates(self) -> list[dict[str, Any]]:
         return [json.loads(c.content) for c in self.calls if c.method == "PATCH"]
@@ -169,10 +160,9 @@ def env(make_settings: SettingsFactory) -> Iterator[Env]:
 def test_invite_records_an_invited_user_through_the_user_service_then_emails(env: Env) -> None:
     response = env.invite(email="Dr.Patel@Example.com")
 
-    assert response.status_code == 201
-    body = response.json()
-    assert body["status"] == "invited"
-    assert body["tenant_uids"] == [TENANT]
+    assert response.status_code == 202
+    assert response.json() == {"status": "accepted"}
+    assert not had_account(response)
     assert env.users.creates() == [
         {
             "user_type": "external",
@@ -192,21 +182,21 @@ def test_invite_records_an_invited_user_through_the_user_service_then_emails(env
 
 def test_the_requested_tenant_is_passed_to_the_user_service(env: Env) -> None:
     tenant = str(uuid.uuid4())
-    assert env.invite(tenant_uid=tenant).status_code == 201
+    assert env.invite(tenant_uid=tenant).status_code == 202
     assert env.users.creates()[0]["tenant_uid"] == tenant
 
 
 def test_a_tenant_code_is_passed_to_the_user_service_instead_of_a_uid(env: Env) -> None:
     response = env.invite(tenant_code="PATEL_OPHTHALMOLOGY")
-    assert response.status_code == 201
+    assert response.status_code == 202
     sent = env.users.creates()[0]
     assert sent["tenant_code"] == "PATEL_OPHTHALMOLOGY"
     assert "tenant_uid" not in sent
 
 
 def test_is_primary_defaults_to_false_and_is_passed_through(env: Env) -> None:
-    assert env.invite().status_code == 201
-    assert env.invite(email="b@example.com", is_primary=True).status_code == 201
+    assert env.invite().status_code == 202
+    assert env.invite(email="b@example.com", is_primary=True).status_code == 202
     assert [c["is_primary"] for c in env.users.creates()] == [False, True]
 
 
@@ -238,7 +228,7 @@ def test_an_unknown_tenant_code_is_rejected_before_anything_is_sent_to_okta(env:
 
 
 def test_okta_id_and_status_are_recorded_on_the_user(env: Env) -> None:
-    assert env.invite().status_code == 201
+    assert env.invite().status_code == 202
     first, second = env.users.okta_updates()
     assert first["okta_user_id"] == "00u1"
     assert first["okta_status"] == "STAGED"
@@ -260,11 +250,10 @@ def test_a_resend_to_an_invited_user_for_the_same_tenant_ignores_is_primary(env:
 
     response = env.invite(tenant_uid=TENANT, is_primary=True)
 
-    assert response.status_code == 201
-    assert response.json()["tenant_uids"] == [TENANT]
-    assert response.json()["outcome"] == "created"
+    assert response.status_code == 202
     assert env.users.creates() == []
-    assert env.users.tenant_links() == []
+    assert env.users.tenant_calls() == []
+    assert any(c.url.path.endswith("/lifecycle/reactivate") for c in env.okta_calls)
 
 
 def test_an_invalid_tenant_is_rejected_before_anything_is_sent_to_okta(env: Env) -> None:
@@ -276,78 +265,132 @@ def test_an_invalid_tenant_is_rejected_before_anything_is_sent_to_okta(env: Env)
     assert env.okta_calls == []
 
 
-def test_an_existing_user_already_in_the_tenant_changes_nothing(env: Env) -> None:
+ACCEPTED = {"status": "accepted"}
+
+
+def had_account(response: httpx.Response) -> bool:
+    """What the calling service is told (and must not pass on): did the address have an account?"""
+    return response.headers["x-address-had-account"] == "true"
+
+
+def pending_user_json(okta_status: str | None, tenant: str = TENANT) -> dict[str, Any]:
+    """A pending user whose Okta account is in this state (None: no Okta user yet)."""
+    return {
+        **user_json(status="invited", tenant=tenant),
+        "addon_info": {"is_primary": False, "okta_status": okta_status},
+    }
+
+
+def assert_nothing_given_nothing_sent(env: Env) -> None:
+    """The service neither gave the person a tenant nor sent anything to Okta."""
+    assert env.users.tenant_calls() == []
+    assert env.users.creates() == []
+    assert env.okta_calls == []
+
+
+def test_an_active_user_already_in_the_tenant_is_reported_as_existing(env: Env) -> None:
     env.users.existing = user_json(status="active", tenant=TENANT)
 
     response = env.invite(tenant_uid=TENANT)
 
-    assert response.status_code == 200
-    assert response.json()["outcome"] == "already_linked"
-    assert response.json()["tenant_uids"] == [TENANT]
-    assert env.users.creates() == []
-    assert env.users.tenant_links() == []
-    assert env.okta_calls == []
+    assert (response.status_code, response.json()) == (202, ACCEPTED)
+    assert had_account(response)
+    assert_nothing_given_nothing_sent(env)
 
 
-def test_an_existing_user_gets_a_second_tenant_and_no_invitation(env: Env) -> None:
+def test_an_active_user_asked_for_another_tenant_is_not_given_it(env: Env) -> None:
+    """Only an administrator adds a person to a tenant: this service reports the person exists."""
     env.users.existing = user_json(status="active", tenant=TENANT)
 
     response = env.invite(tenant_uid=NEW_TENANT)
 
-    assert response.status_code == 200
-    assert response.json()["outcome"] == "linked"
-    assert response.json()["tenant_uids"] == [TENANT, NEW_TENANT]  # both come back
-    assert env.users.tenant_links() == [{"tenant_uid": NEW_TENANT}]
-    assert env.users.creates() == []
-    assert env.okta_calls == []
+    assert (response.status_code, response.json()) == (202, ACCEPTED)
+    assert had_account(response)
+    assert_nothing_given_nothing_sent(env)
 
 
-def test_an_invited_user_asked_for_another_tenant_is_linked_and_not_re_sent(env: Env) -> None:
-    env.users.existing = user_json(status="invited", tenant=TENANT)
-
-    response = env.invite(tenant_uid=NEW_TENANT)
-
-    assert response.status_code == 200
-    assert response.json()["outcome"] == "linked"
-    assert env.okta_calls == []
-
-
-def test_an_existing_user_can_be_linked_by_tenant_code(env: Env) -> None:
+def test_an_active_user_asked_for_a_tenant_by_code_is_not_given_it(env: Env) -> None:
     env.users.existing = user_json(status="active", tenant=TENANT)
 
     response = env.invite(tenant_code="SECOND_SITE")
 
-    assert response.status_code == 200
-    assert response.json()["outcome"] == "linked"
-    assert env.users.tenant_links() == [{"tenant_code": "SECOND_SITE"}]
+    assert (response.status_code, response.json()) == (202, ACCEPTED)
+    assert had_account(response)
+    assert_nothing_given_nothing_sent(env)
 
 
-def test_an_existing_member_sent_by_code_is_reported_as_already_linked(env: Env) -> None:
-    env.users.existing = user_json(status="active", tenant=TENANT)
-    env.users.add_tenant_response = httpx.Response(
-        409, json={"code": "already_member", "message": "x"}
-    )
+def test_a_non_primary_user_is_not_given_a_second_tenant_either(env: Env) -> None:
+    env.users.existing = user_json(status="active", tenant=TENANT)  # is_primary is not set
 
-    response = env.invite(tenant_code="PATEL_OPHTHALMOLOGY")
+    response = env.invite(tenant_uid=NEW_TENANT, is_primary=False)
 
-    assert response.status_code == 200
-    assert response.json()["outcome"] == "already_linked"
-    assert env.okta_calls == []
+    assert (response.status_code, response.json()) == (202, ACCEPTED)
+    assert had_account(response)
+    assert_nothing_given_nothing_sent(env)
 
 
-def test_a_pending_user_re_sent_by_tenant_code_gets_the_email_again(env: Env) -> None:
-    # The first invite by code failed at Okta (502); the same request is retried. The code cannot be
-    # compared with the user's tenants here, so the user-service answers already_member.
-    env.users.existing = user_json(status="invited", tenant=TENANT)
-    env.users.add_tenant_response = httpx.Response(
-        409, json={"code": "already_member", "message": "x"}
-    )
+def test_a_pending_user_with_a_working_invitation_asked_for_another_tenant_is_left_alone(
+    env: Env,
+) -> None:
+    env.users.existing = pending_user_json("PROVISIONED")  # the first email went out
+
+    response = env.invite(tenant_uid=NEW_TENANT)
+
+    assert (response.status_code, response.json()) == (202, ACCEPTED)
+    assert had_account(response)
+    assert_nothing_given_nothing_sent(env)
+
+
+def test_a_pending_user_who_already_signed_in_to_okta_is_left_alone(env: Env) -> None:
+    env.users.existing = pending_user_json("ACTIVE")
+
+    response = env.invite(tenant_uid=NEW_TENANT)
+
+    assert (response.status_code, response.json()) == (202, ACCEPTED)
+    assert had_account(response)
+    assert_nothing_given_nothing_sent(env)
+
+
+@pytest.mark.parametrize("okta_status", [None, "STAGED"])
+def test_a_pending_user_who_was_never_emailed_is_sent_the_invitation(
+    env: Env, okta_status: str | None
+) -> None:
+    # The first invite failed at Okta (no Okta user, or one created but never activated). The
+    # tenant asked for does not matter: the person is unreachable until an email goes out.
+    env.users.existing = pending_user_json(okta_status)
+    env.okta["fn"] = okta_ok(okta_status or "STAGED")
+
+    response = env.invite(tenant_uid=NEW_TENANT)
+
+    assert (response.status_code, response.json()) == (202, ACCEPTED)
+    assert had_account(response)
+    assert env.users.tenant_calls() == []  # still no tenant given
+    assert any(c.url.path.endswith("/lifecycle/activate") for c in env.okta_calls)
+
+
+def test_a_pending_user_whose_first_email_bounced_is_sent_the_invitation(env: Env) -> None:
+    env.users.existing = bounced_user_json()
+    env.okta["fn"] = okta_user_exists("PROVISIONED")
+
+    response = env.invite(tenant_uid=NEW_TENANT)
+
+    assert (response.status_code, response.json()) == (202, ACCEPTED)
+    assert had_account(response)
+    assert env.users.tenant_calls() == []
+    assert any(c.url.path.endswith("/lifecycle/reactivate") for c in env.okta_calls)
+    assert env.users.bounce_clears() == [f"/users/{env.users.existing['uid']}/invitation-bounce"]
+
+
+def test_a_pending_user_asked_for_again_by_tenant_code_is_sent_the_invitation(env: Env) -> None:
+    # The first invite by code failed at Okta (502); the same request is retried. A code cannot be
+    # compared with the user's tenants here, so a pending user is treated as the one invited.
+    env.users.existing = pending_user_json("PROVISIONED")
     env.okta["fn"] = okta_user_exists("PROVISIONED")
 
     response = env.invite(tenant_code="PATEL_OPHTHALMOLOGY")
 
-    assert response.status_code == 201
-    assert response.json()["outcome"] == "created"
+    assert (response.status_code, response.json()) == (202, ACCEPTED)
+    assert had_account(response)
     assert any(c.url.path.endswith("/lifecycle/reactivate") for c in env.okta_calls)
 
 
@@ -356,50 +399,67 @@ def test_a_pending_user_retried_by_code_after_an_okta_failure_is_activated(env: 
     assert env.invite(tenant_code="PATEL_OPHTHALMOLOGY").status_code == 502  # user stays invited
 
     env.users.existing = user_json(status="invited", tenant=TENANT)
-    env.users.add_tenant_response = httpx.Response(
-        409, json={"code": "already_member", "message": "x"}
-    )
     env.okta["fn"] = okta_ok()
 
     response = env.invite(tenant_code="PATEL_OPHTHALMOLOGY")
 
-    assert response.status_code == 201
+    assert (response.status_code, response.json()) == (202, ACCEPTED)
+    assert had_account(response)
     assert any(c.url.path.endswith("/lifecycle/activate") for c in env.okta_calls)
 
 
-def test_a_non_primary_user_can_get_a_second_tenant(env: Env) -> None:
-    env.users.existing = user_json(status="active", tenant=TENANT)  # is_primary is not set
-
-    response = env.invite(tenant_uid=NEW_TENANT, is_primary=False)
-
-    assert response.status_code == 200
-    assert response.json()["outcome"] == "linked"
-    assert response.json()["tenant_uids"] == [TENANT, NEW_TENANT]
-    assert env.okta_calls == []
-
-
-def test_linking_to_a_tenant_that_is_not_a_customer_tenant_is_422(env: Env) -> None:
-    env.users.existing = user_json(status="active", tenant=TENANT)
-    env.users.add_tenant_response = httpx.Response(
-        422, json={"code": "tenant_mismatch", "message": "x"}
-    )
-    assert env.invite(tenant_uid=NEW_TENANT).status_code == 422
-
-
-def test_a_user_service_failure_while_linking_answers_502(env: Env) -> None:
-    env.users.existing = user_json(status="active", tenant=TENANT)
-    env.users.add_tenant_response = httpx.Response(500, json={"code": "internal_error"})
-    assert env.invite(tenant_uid=NEW_TENANT).status_code == 502
-
-
-def test_a_disabled_user_is_not_linked(env: Env) -> None:
+def test_a_disabled_user_is_left_alone_and_reported_as_existing(env: Env) -> None:
     env.users.existing = user_json(status="disabled", tenant=TENANT)
 
     response = env.invite(tenant_uid=NEW_TENANT)
 
-    assert response.status_code == 409
-    assert response.json()["detail"]["code"] == "account_disabled"
-    assert env.users.tenant_links() == []
+    assert (response.status_code, response.json()) == (202, ACCEPTED)
+    assert had_account(response)
+    assert_nothing_given_nothing_sent(env)
+
+
+def test_the_answer_is_the_same_for_every_kind_of_address(env: Env) -> None:
+    """One outcome in the body: no uid, status or tenants, and nothing to tell a new address, a
+    pending person and an active or disabled one apart. Only the calling service is told, in a
+    header, whether the address had an account."""
+    cases: list[tuple[dict[str, Any] | None, bool]] = [
+        (None, False),  # a new address
+        (user_json(status="invited", tenant=TENANT), True),  # pending: sent again
+        (pending_user_json("PROVISIONED", NEW_TENANT), True),  # pending, working invitation
+        (user_json(status="active", tenant=TENANT), True),
+        (user_json(status="active", tenant=NEW_TENANT), True),
+        (user_json(status="disabled", tenant=NEW_TENANT), True),
+    ]
+    answers = set()
+    for existing, had in cases:
+        env.users.existing = existing
+        env.okta["fn"] = okta_user_exists("PROVISIONED") if existing else okta_ok()
+        response = env.invite(tenant_uid=TENANT)
+        answers.add((response.status_code, response.text))
+        assert had_account(response) is had, existing
+    assert answers == {(202, '{"status":"accepted"}')}  # one outcome for all of them
+
+
+def test_a_request_that_loses_the_race_to_create_is_handled_as_an_existing_user(env: Env) -> None:
+    # Our lookup finds nobody, our create is refused (the other request won), then they are there.
+    env.users.create_response = httpx.Response(409, json={"code": "email_conflict", "message": "x"})
+    env.users.appears_on_conflict = user_json(status="active", tenant=TENANT)
+
+    response = env.invite(tenant_uid=NEW_TENANT)
+
+    assert (response.status_code, response.json()) == (202, ACCEPTED)
+    assert had_account(response)
+    assert env.users.tenant_calls() == []
+    assert env.okta_calls == []
+
+
+def test_a_race_whose_winner_cannot_be_found_asks_the_caller_to_retry(env: Env) -> None:
+    env.users.create_response = httpx.Response(409, json={"code": "email_conflict", "message": "x"})
+
+    response = env.invite()
+
+    assert response.status_code == 502  # not a "go and sign in" answer: the account is not visible
+    assert env.okta_calls == []
 
 
 def test_inviting_an_invited_address_again_resends_without_creating_another_user(
@@ -408,7 +468,7 @@ def test_inviting_an_invited_address_again_resends_without_creating_another_user
     env.users.existing = user_json(status="invited")
     env.okta["fn"] = okta_user_exists("PROVISIONED")
 
-    assert env.invite().status_code == 201
+    assert env.invite().status_code == 202
 
     assert env.users.creates() == []
     assert any(c.url.path.endswith("/lifecycle/reactivate") for c in env.okta_calls)
@@ -441,7 +501,7 @@ def okta_rate_limited_then_ok(times: int) -> Handler:
 def test_a_rate_limited_okta_is_retried_and_the_invitation_still_succeeds(env: Env) -> None:
     env.okta["fn"] = okta_rate_limited_then_ok(2)
     response = env.invite()
-    assert response.status_code == 201
+    assert response.status_code == 202
     creates = [c for c in env.okta_calls if c.method == "POST" and c.url.path == "/api/v1/users"]
     assert len(creates) == 3  # two 429s, then the create
 
@@ -517,7 +577,11 @@ def test_a_user_service_failure_answers_502_and_nothing_reaches_okta(env: Env) -
 def bounced_user_json() -> dict[str, Any]:
     return {
         **user_json(status="invited"),
-        "addon_info": {"is_primary": False, "invitation_bounced_at": "2026-12-01T10:12:01Z"},
+        "addon_info": {
+            "is_primary": False,
+            "okta_status": "PROVISIONED",  # the email went out, then bounced
+            "invitation_bounced_at": "2026-12-01T10:12:01Z",
+        },
     }
 
 
@@ -536,7 +600,7 @@ def test_inviting_a_bounced_address_again_clears_the_bounce(env: Env) -> None:
     env.users.existing = bounced_user_json()
     env.okta["fn"] = okta_user_exists("PROVISIONED")
 
-    assert env.invite().status_code == 201
+    assert env.invite().status_code == 202
     assert len(env.users.bounce_clears()) == 1
 
 
@@ -545,7 +609,7 @@ def test_a_send_without_a_recorded_bounce_does_not_call_the_clear(env: Env) -> N
     env.okta["fn"] = okta_user_exists("PROVISIONED")
 
     assert resend(env).status_code == 200
-    assert env.invite(email="new@example.com").status_code in (201, 409)
+    assert env.invite(email="new@example.com").status_code in (202, 409)
     assert env.users.bounce_clears() == []
 
 

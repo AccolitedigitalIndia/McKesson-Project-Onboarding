@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from tests.helpers import (
     DELETE_OTHER_USERS,
+    HEAD,
     INTERNAL_TENANT,
     MODULE_ROOT,
     OLD_ROOT_TENANT,
@@ -143,7 +144,7 @@ async def test_the_downgrade_refuses_while_a_user_is_only_in_provider_solutions(
         assert result.returncode != 0
         assert "Cannot downgrade MTIS_0001" in result.stdout + result.stderr
         async with engine.connect() as c:  # nothing was deleted, and the schema is still at head
-            assert await scalar(c, "SELECT version_num FROM alembic_version") == "MPL971_0001"
+            assert await scalar(c, "SELECT version_num FROM alembic_version") == HEAD
             assert await scalar(c, "SELECT count(*) FROM onboard.user_tenant WHERE user_uid = :u", u=uid) == 1
     finally:
         async with engine.begin() as c:

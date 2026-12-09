@@ -36,21 +36,6 @@ async def test_add_tenant_gives_the_user_both_tenants(
     assert fetched.json()["tenant_uids"] == [first, second]
 
 
-async def test_add_tenant_by_tenant_code_gives_the_user_both_tenants(
-    client: httpx.AsyncClient, new_tenant: NewTenant
-) -> None:
-    first, second = await new_tenant(), await new_tenant("SECOND_SITE")
-    user = await create(client, primary(first))
-    response = await client.post(
-        f"/users/{user['uid']}/tenants", json={"tenant_code": "SECOND_SITE"}
-    )
-    assert response.status_code == 200
-    assert response.json()["tenant_uids"] == [first, second]
-    unknown = await client.post(f"/users/{user['uid']}/tenants", json={"tenant_code": "NO_SUCH"})
-    assert unknown.status_code == 422
-    assert unknown.json()["code"] == "tenant_not_found"
-
-
 async def test_add_tenant_records_the_actor(
     client: httpx.AsyncClient, new_tenant: NewTenant, database_url: str
 ) -> None:
@@ -214,6 +199,7 @@ async def test_removed_tenant_no_longer_lists_the_user(
 async def test_a_non_primary_external_user_can_get_a_second_tenant(
     client: httpx.AsyncClient, new_tenant: NewTenant
 ) -> None:
+    """The administrator may give any customer a second tenant (MPL971_0001 dropped the rule)."""
     first, second = await new_tenant(), await new_tenant()
     user = await create(client, external(first))
     response = await client.post(f"/users/{user['uid']}/tenants", json={"tenant_uid": second})

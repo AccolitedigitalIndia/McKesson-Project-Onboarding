@@ -42,10 +42,6 @@ class FakeUser:
 class FakeRepository:
     users: dict[uuid.UUID, FakeUser] = field(default_factory=dict)
     last_actor: uuid.UUID | None = None
-    codes: dict[str, uuid.UUID] = field(default_factory=dict)
-
-    async def tenant_uid_for_code(self, tenant_code: str) -> uuid.UUID:
-        return self.codes[tenant_code]
 
     async def create(self, data: UserCreate, actor: uuid.UUID | None) -> FakeUser:
         assert data.tenant_uid is not None
@@ -255,27 +251,7 @@ def test_add_tenant_unknown_user_is_404(client: TestClient) -> None:
     assert response.status_code == 404
 
 
-def test_add_tenant_by_tenant_code_looks_the_code_up(
-    client: TestClient, repo: FakeRepository
-) -> None:
-    user = client.post("/users", json=BODY).json()
-    other = uuid.uuid4()
-    repo.codes = {"SECOND_SITE": other}
-    response = client.post(f"/users/{user['uid']}/tenants", json={"tenant_code": "SECOND_SITE"})
-    assert response.status_code == 200
-    assert response.json()["tenant_uids"][-1] == str(other)
-
-
-@pytest.mark.parametrize(
-    "body",
-    [
-        {},
-        {"tenant_uid": "nope"},
-        {"tenant_uid": None},
-        {"tenant_uid": str(uuid.uuid4()), "tenant_code": "SECOND_SITE"},  # both
-        {"tenant_code": "not a code"},
-    ],
-)
+@pytest.mark.parametrize("body", [{}, {"tenant_uid": "nope"}, {"tenant_uid": None}])
 def test_add_tenant_bad_body_is_422(client: TestClient, body: dict[str, Any]) -> None:
     assert client.post(f"/users/{uuid.uuid4()}/tenants", json=body).status_code == 422
 

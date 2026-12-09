@@ -10,17 +10,20 @@ MTIS_0001 added two triggers that shared the constraint name ``user_tenant_prima
 * ``user_addon_info_protect_primary`` (on ``user_addon_info``) refused to clear ``is_primary`` while
   the user had several tenants.
 
-The invitation flow now links an existing contact to a further customer tenant (a contact adding
-another site), whoever they are, so the first trigger is removed on the owner's decision. The
-second only existed to keep the first one true, so it goes with it. ``is_primary`` stays what it
+A customer contact can work for several sites (a primary contact adding another site, MPL-971), and
+an administrator may need to give any contact a further tenant, primary or not, so the first trigger
+is removed on the owner's decision. The second only existed to keep the first one true, so it goes
+with it. Who may give a contact a tenant is unchanged: only an administrator (ADR-0008 D6). ``is_primary`` stays what it
 was: a flag on ``user_addon_info`` that says who leads an onboarding. It no longer limits tenants.
 
 Nothing else changes: ``user_tenant_check_type`` (a user belongs to tenants of its own type) and the
 unique pair (``user_tenant_pair_uk``) still hold. Existing rows are untouched.
 
-The downgrade puts both triggers back, exactly as MTIS_0001 created them. As then, existing rows are
-not checked: a database that now holds a non-primary user with two tenants downgrades fine, and
-the rule applies only to new rows after that.
+The downgrade puts both triggers back, exactly as MTIS_0001 created them. It refuses to run while a
+customer user who is not primary (no ``user_addon_info`` row counts as not primary) belongs to more
+than one tenant (the ``UNASSIGNED`` placeholder does not count): the restored rule would reject
+every later update of those rows, so fix the data first (remove the extra tenants, or make the user
+primary).
 
 Revision ID: MPL971_0001
 Revises: MTIS_0001
@@ -46,6 +49,30 @@ _UPGRADE = [
 # The two triggers as MTIS_0001 created them (a user with no user_addon_info row counts as not
 # primary; UNASSIGNED, where invited users wait, is not counted).
 _DOWNGRADE = [
+    # Stop first if the data already breaks the rule that comes back (as 0004, 0005 and MTIS_0001
+    # do for theirs): a trigger does not check the rows that exist, only the next write to them.
+    f"""
+DO $$
+BEGIN
+  IF EXISTS (
+    SELECT 1
+    FROM onboard.user_tenant ut
+    JOIN onboard."user" u ON u.uid = ut.user_uid
+    WHERE u.user_type = 'external'
+      AND ut.tenant_uid <> '{_UNASSIGNED}'
+      AND NOT COALESCE(
+        (SELECT a.is_primary FROM onboard.user_addon_info a WHERE a.user_uid = ut.user_uid), false
+      )
+    GROUP BY ut.user_uid
+    HAVING count(*) > 1
+  ) THEN
+    RAISE EXCEPTION
+      'Cannot downgrade MPL971_0001: some customer users who are not primary belong to several '
+      'tenants. Remove the extra tenants, or make those users primary, first.';
+  END IF;
+END
+$$
+""",
     f"""
 CREATE FUNCTION onboard.user_tenant_check_primary() RETURNS trigger
 LANGUAGE plpgsql AS $$

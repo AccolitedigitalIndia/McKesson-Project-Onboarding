@@ -25,9 +25,18 @@
    disable them. More internal tenants can be added.
 3. **D3: any external user can belong to several customer tenants.** *(Changed by MPL-971, migration
    `MPL971_0001`; it replaces the original rule "only a primary external user", which two triggers
-   enforced and the owner agreed to drop.)* A contact who already has an account is linked to a further
-   customer tenant when they are invited for another site, with no new user and no invitation email.
-   `is_primary` stays as the flag of who leads an onboarding; it no longer limits tenants.
+   enforced and the owner agreed to drop.)* Giving an existing contact a further customer tenant (a new
+   site) is still only done by an administrator (D6). The invitation-service never links: for an
+   address that already has an account it sends nothing, except that a pending user who has no working
+   invitation (the email bounced, or Okta never sent one), or who is invited again for the tenant they
+   were invited to, is sent the invitation again. It answers the same 202 `accepted` for every address,
+   so whoever asked cannot learn who has an account; only the calling service is told, in the
+   `X-Address-Had-Account` header, and it must not pass that on.
+   `is_primary` stays as the flag of who leads an onboarding. It is **per user, not per tenant**:
+   a contact is the lead everywhere or nowhere, so "lead at site A, ordinary contact at site B" is not
+   expressed. The database no longer stops a tenant having several primary users, nor a multi-tenant
+   user from being demoted. An external user with **no** `user_addon_info` row holds no permissions
+   (`load_permission_codes`), whatever their tenants. A per-tenant flag is an open item (section 3).
 4. **D4: the visibility rule.** A member of the super tenant sees every tenant. Another internal user
    sees the cases whose owning tenant is one of theirs. An external user sees the cases of the customer
    tenants they belong to. No tenants means nothing is visible, never "no filter".
@@ -50,5 +59,11 @@
   because no environment has staff beyond the administrators. Revisit before real staff are added.
 - **Stage 2.** `runtime.onboarding_case.owning_tenant_uid`, the worker's task and case queries, the
   worker's way of knowing the caller's tenants, and the event door.
+- **`is_primary` is per user.** Confirm with the owner that this is intended for contacts with several
+  tenants, or move the flag onto `user_tenant`. Until then a multi-site contact is primary at every site.
+- **Linking a contact to a second site is manual.** Only an administrator (`roles.manage`, through the
+  `bff-internal` admin proxy) can do it, and that proxy does not check that the administrator belongs to
+  the tenant being given. If "a primary contact adds a site" has to happen without an administrator, it
+  needs a staff-side flow in `bff-internal` that checks the requester's tenant scope first.
 - **`bff-customer`** still resolves one customer per user (the oldest membership). A primary user in
   several customer tenants needs a list and an active-customer choice.
