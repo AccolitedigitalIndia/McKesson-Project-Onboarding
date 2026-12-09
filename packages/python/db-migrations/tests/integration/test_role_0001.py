@@ -59,8 +59,20 @@ async def test_the_roles_left_out_of_the_list_are_gone(conn: AsyncConnection) ->
         )
 
 
-async def test_no_role_holds_a_permission_but_the_permissions_remain(conn: AsyncConnection) -> None:
-    assert await scalar(conn, "SELECT count(*) FROM onboard.auth_group_permission") == 0
+_MAPPED_BY_ROLE_0002 = (
+    "('sales.account_manager', 'customer_success.specialist', 'technology.specialist')"
+)
+_OTHER_MAPPINGS = (
+    "SELECT count(*) FROM onboard.auth_group_permission gp JOIN onboard.auth_group g "
+    f"ON g.uid = gp.group_uid WHERE g.group_name NOT IN {_MAPPED_BY_ROLE_0002}"
+)
+
+
+async def test_no_other_role_holds_a_permission_but_the_permissions_remain(
+    conn: AsyncConnection,
+) -> None:
+    """ROLE_0001 emptied every role; only the three roles of ROLE_0002 hold anything since."""
+    assert await scalar(conn, _OTHER_MAPPINGS) == 0
     assert await scalar(conn, "SELECT count(*) FROM onboard.auth_permission") > 0
 
 
@@ -184,7 +196,7 @@ async def test_upgrading_a_database_with_roles_in_use(engine: AsyncEngine) -> No
                 False,
             )  # stays as the administrator left it
             assert rows["primary"] == ("external", True)
-            assert await scalar(c, "SELECT count(*) FROM onboard.auth_group_permission") == 0
+            assert await scalar(c, _OTHER_MAPPINGS) == 0
     finally:
         alembic("upgrade", "head")
         async with engine.begin() as c:

@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from tests.helpers import alembic, column, scalar
 
+_ADDED_AFTER_0011 = {"sales.account_manager", "customer_success.specialist", "technology.specialist"}
 _CODES_OF_ROLE = (
     "SELECT p.code FROM onboard.auth_permission p "
     "JOIN onboard.auth_group_permission gp ON gp.permission_uid = p.uid "
@@ -42,6 +43,8 @@ async def test_every_permission_of_the_matrix_exists_and_is_active(
 
 async def test_every_role_carries_what_the_matrix_says(at_0011: AsyncConnection) -> None:
     for role, codes in ROLES.items():
+        if role in _ADDED_AFTER_0011:
+            continue  # ROLE_0001 created these; they do not exist at 0011
         held = set(await column(at_0011, _CODES_OF_ROLE, g=role))
         # portal.admin also keeps what 0008 gave it, so it may hold more than the matrix adds.
         assert codes <= held, f"{role} is missing {sorted(codes - held)}"

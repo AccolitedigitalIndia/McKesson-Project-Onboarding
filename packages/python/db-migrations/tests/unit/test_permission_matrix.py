@@ -13,7 +13,15 @@ MIGRATION = (
     Path(__file__).resolve().parents[2] / "migrations" / "versions" / "0011_permission_matrix.py"
 )
 
-# Roles added by ROLE_0001 after the grid: no permission is mapped to them yet.
+# Roles added by ROLE_0001 after the grid; ROLE_0002 maps the former credit.team_lead set to them.
+FORMER_CREDIT_TEAM_LEAD = {
+    "queue.view_own",
+    "queue.view_team",
+    "signoff.business_unit",
+    "task.reassign",
+    "validation.override",
+    "case.view_cross_team",
+}
 NEW_ROLES = {"sales.account_manager", "customer_success.specialist", "technology.specialist"}
 
 # The document's grid, transcribed: action -> the grid roles that may do it.
@@ -52,10 +60,11 @@ def test_the_migration_holds_the_same_permissions_as_the_matrix_module() -> None
 def test_the_migration_holds_the_same_roles_as_the_matrix_module() -> None:
     frozen = {name: (desc, frozenset(codes)) for name, (desc, codes) in _migration()._ROLES.items()}
     # 0011 seeded credit.team_lead, which ROLE_0001 removes and the module no longer has; the roles
-    # ROLE_0001 adds are not in 0011 and have no permissions yet. Everything else is identical.
+    # ROLE_0001 adds are not in 0011 and hold the former credit.team_lead set. Everything else is
+    # identical.
     assert set(frozen) - set(ROLES) == {"credit.team_lead"}
     assert set(ROLES) - set(frozen) == NEW_ROLES
-    assert all(not ROLES[name] for name in NEW_ROLES)
+    assert all(ROLES[name] == FORMER_CREDIT_TEAM_LEAD for name in NEW_ROLES)
     assert {n: v for n, v in frozen.items() if n in ROLES} == {
         name: (ROLE_DESCRIPTIONS[name], ROLES[name]) for name in frozen if name in ROLES
     }
@@ -86,3 +95,14 @@ def test_staff_roles_never_hold_the_customer_permission() -> None:
 def test_customers_hold_no_staff_permission() -> None:
     staff_codes = set(ACTIONS) - {"wizard.access"}
     assert not (ROLES["primary"] | ROLES["secondary"]) & staff_codes
+
+
+def test_migration_role_0002_holds_the_same_set_as_the_matrix_module() -> None:
+    path = MIGRATION.with_name("ROLE_0002_team_lead_permissions.py")
+    spec = importlib.util.spec_from_file_location("migration_role_0002", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    assert set(module._ROLES) == NEW_ROLES
+    for role in module._ROLES:
+        assert set(module._CODES) == ROLES[role]

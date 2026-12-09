@@ -3,16 +3,18 @@
 This is the single readable definition of the PROPOSED matrix for the current role list. Migration
 0011 seeded a frozen copy of an earlier version (migrations never import application code), and a
 test compares the two. Migration ROLE_0001 then removed every permission mapping and the role
-credit.team_lead, so the database holds no mapping until one is applied; the role x action tests of
-the services read the matrix from here and grant it themselves.
+credit.team_lead; ROLE_0002 then mapped the former credit.team_lead set to the three roles it added.
+Every other role holds nothing in the database until a mapping is applied; the role x action tests
+of the services read the matrix from here and grant it themselves.
 
 STATUS: PROPOSED. The requirement document says the matrix is "to be confirmed with function leads".
 Nothing here is signed off yet.
 
 * The roles of the document's grid keep their permissions. Roles it leaves out (Regulatory,
   and the MDM / GPO Team Leads) are NOT invented: until the function leads confirm them they hold
-  nothing, and a role that holds nothing is denied everything (deny by default). The same goes for
-  sales.account_manager, customer_success.specialist and technology.specialist, added by ROLE_0001.
+  nothing, and a role that holds nothing is denied everything (deny by default). ROLE_0001 added
+  sales.account_manager, customer_success.specialist and technology.specialist, which hold what the
+  former credit.team_lead held (ROLE_0002).
 * ``portal.admin`` is the document's Admin. It already exists (migration 0008) and keeps the
   permissions that migration gave it (``onboarding.*``, ``rules.edit``); 0011 only adds to it.
 * Customer contacts: the document says a customer's role (primary, signer, financial) does not
@@ -38,6 +40,19 @@ ACTIONS: dict[str, str] = {
     "wizard.access": "Use the customer onboarding wizard (own customer only)",
 }
 
+# What the credit.team_lead role held (it is no longer a role): given to the three roles with no
+# team lead of their own.
+_FORMER_CREDIT_TEAM_LEAD: frozenset[str] = frozenset(
+    {
+        "queue.view_own",
+        "queue.view_team",
+        "signoff.business_unit",
+        "task.reassign",
+        "validation.override",
+        "case.view_cross_team",
+    }
+)
+
 # role (auth_group.group_name) -> permission codes added by migration 0011
 ROLES: dict[str, frozenset[str]] = {
     "onboarding.specialist": frozenset(
@@ -59,11 +74,11 @@ ROLES: dict[str, frozenset[str]] = {
     "credit.specialist": frozenset({"queue.view_own", "signoff.business_unit"}),
     "mdm.specialist": frozenset({"queue.view_own", "signoff.business_unit"}),
     "gpo.specialist": frozenset({"queue.view_own", "signoff.business_unit"}),
-    # Added after the document's grid (ROLE_0001): no permission is mapped to them yet, so they
-    # are denied everything until the function leads confirm what they may do.
-    "sales.account_manager": frozenset(),
-    "customer_success.specialist": frozenset(),
-    "technology.specialist": frozenset(),
+    # Added after the document's grid (ROLE_0001, mapped by ROLE_0002): they have no team lead of
+    # their own, so they hold what the former credit.team_lead role held.
+    "sales.account_manager": _FORMER_CREDIT_TEAM_LEAD,
+    "customer_success.specialist": _FORMER_CREDIT_TEAM_LEAD,
+    "technology.specialist": _FORMER_CREDIT_TEAM_LEAD,
     # The document's Admin. Exists since 0008; these are what 0011 adds to it.
     "portal.admin": frozenset(
         {

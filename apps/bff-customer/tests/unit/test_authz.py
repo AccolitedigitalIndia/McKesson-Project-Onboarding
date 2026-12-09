@@ -255,12 +255,16 @@ def test_every_permission_code_a_route_names_is_in_the_matrix(real_app: FastAPI)
 
 
 # What each role may reach, worked out from the matrix by hand (not from the decorators).
-# a role with no permission reaches nothing that needs one
-_STAFF = {r for r in ROLES if r not in ("primary", "secondary") and ROLES[r]}
+_STAFF = {r for r in ROLES if r not in ("primary", "secondary")}
 _CUSTOMER = {"primary", "secondary"}
-_EVERYONE = {r for r in ROLES if ROLES[r]}  # every role that holds something
+NEW_ROLES = {"sales.account_manager", "customer_success.specialist", "technology.specialist"}
+_EVERYONE = set(ROLES)
 EXPECTED: dict[tuple[str, str], set[str]] = {
-    ("GET", "/customers"): {"onboarding.team_lead", "portal.admin"},
+    ("GET", "/customers"): {
+        "onboarding.team_lead",
+        "portal.admin",
+        *NEW_ROLES,  # they hold the former credit.team_lead set (ROLE_0002)
+    },
     ("GET", "/customer/cust-1"): _EVERYONE,
     ("GET", "/insights/cust-1"): _EVERYONE,
     ("GET", "/validation/cust-1"): _EVERYONE,
@@ -278,7 +282,7 @@ EXPECTED: dict[tuple[str, str], set[str]] = {
 }
 
 
-@pytest.mark.parametrize("role", sorted(r for r in ROLES if ROLES[r]))
+@pytest.mark.parametrize("role", sorted(ROLES))
 @pytest.mark.parametrize(("method", "path"), sorted(EXPECTED))
 def test_each_role_of_the_matrix_reaches_exactly_the_routes_it_should(
     real_app: FastAPI,

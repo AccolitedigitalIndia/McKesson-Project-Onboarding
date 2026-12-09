@@ -240,8 +240,7 @@ async def _mismatches(app: FastAPI, cookie: str, held: frozenset[str]) -> list[s
 
 
 @pytest.mark.asyncio
-# A role that holds no permission gets no session (deny by default): nothing to test on its routes.
-@pytest.mark.parametrize("role", sorted(r for r in ROLES if ROLES[r]))
+@pytest.mark.parametrize("role", sorted(ROLES))
 async def test_role_matrix_every_role_every_route(
     app_with_db_sessions: FastAPI,
     backend: SessionCoreBackend,  # noqa: F811
@@ -526,14 +525,15 @@ async def _call_with(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("role", sorted(r for r in ROLES if not ROLES[r]))
 async def test_a_role_with_no_permission_gets_no_session(
     app_with_db_sessions: FastAPI,
     backend: SessionCoreBackend,  # noqa: F811
     okta: FakeOkta,  # noqa: F811
-    role: str,
 ) -> None:
-    await _load_matrix()
+    """Deny by default: a role that holds nothing gets no session. No real role is like that now,
+    so the test uses one of its own."""
+    role = "test.no_permission"
+    await _load_matrix({role: frozenset()})
     email = f"{role}@mck.test"
     await _user(email=email, role=role)
     with pytest.raises(LoginRefused, match=REFUSED_NO_ROLE):
