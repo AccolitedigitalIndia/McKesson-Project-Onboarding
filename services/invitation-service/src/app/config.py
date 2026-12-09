@@ -84,9 +84,16 @@ class Settings(BaseSettings):
     # pod's managed identity (Storage Blob Data Contributor on the container), never a key.
     okta_archive_enabled: bool = False
     okta_archive_account_url: str | None = None  # https://<account>.blob.core.windows.net
-    okta_archive_container: str = "okta-audit-local"
+    okta_archive_container: str | None = None  # required when enabled: no default name
     okta_archive_blob_tier: Literal["Hot", "Cool", "Cold"] = "Cold"
     okta_archive_queue_size: int = Field(default=1000, gt=0)
+    # Mask emails, names and phones in stored bodies (ADR-0005: no personal data in logs). On unless
+    # compliance approves storing them (decision D1).
+    okta_archive_mask_pii: bool = True
+    # Hosts archived besides Okta's own domains (*.okta.com, *.oktapreview.com, *.okta-emea.com) and
+    # OKTA_ORG_URL's host: comma-separated, `*` wildcards allowed. Every httpx call to a listed
+    # host is archived, whichever client makes it, so a new API is covered by adding its host here.
+    okta_archive_extra_hosts: str = ""
     # DEMO ONLY: print a redacted copy of Okta's create-user response to the terminal (see
     # app/demo_print.py). Ignored unless ENVIRONMENT is local.
     demo_print_okta_response: bool = False
@@ -168,6 +175,13 @@ class Settings(BaseSettings):
                     "OKTA_ARCHIVE_ACCOUNT_URL must be an https:// URL when OKTA_ARCHIVE_ENABLED"
                 )
             self.okta_archive_account_url = url
+            container = (self.okta_archive_container or "").strip()
+            if not container:
+                raise ValueError(
+                    "OKTA_ARCHIVE_CONTAINER must be set when OKTA_ARCHIVE_ENABLED "
+                    "(the container the archive writes to)"
+                )
+            self.okta_archive_container = container
         return self
 
     @field_validator("okta_org_url")

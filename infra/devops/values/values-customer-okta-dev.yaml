@@ -54,9 +54,11 @@ bffCustomer:
     # Bounced invitation emails are recorded through user-service (X-Service-Token = dev-user-service-token).
     # Dev has no ACS email service yet (ACS_* unset), so nothing bounces until one exists.
     USER_SERVICE_URL: http://user-service:8003
-    # INVITATION_SERVICE_URL unset, as in QA: the API accepts only an https URL (plain http is allowed only with
-    # ENVIRONMENT=local, and dev is a deployed environment), and invitation-service is cluster-internal (plain
-    # http). Until then "request a new invitation" shows the failure screen.
+    # invitation-service by its in-cluster Service name (plain http, accepted only for that name: the key travels
+    # unencrypted and no NetworkPolicy limits who can reach it yet, see internal-services-dev.md). Used for
+    # "request a new invitation" and to close a password reset. The key is INVITATION_SERVICE_API_KEY (below,
+    # the same vault entry invitation-service checks as INTERNAL_API_KEY: rotating it changes both).
+    INVITATION_SERVICE_URL: http://invitation-service:8007
     # Lost-passkey replacement (#35, 3.12) is OFF on dev: without OKTA_ADMIN_* the API refuses to start unless this
     # is "true". It needs an Okta API Services app in integrator-5878844 (client ID, key, and its private key in the
     # dev vault as OKTA_ADMIN_PRIVATE_KEY, admin role limited to the customer group: docs/okta-setup.md 7.2). When
