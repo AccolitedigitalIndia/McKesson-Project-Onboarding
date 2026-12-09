@@ -13,7 +13,7 @@ from collections.abc import AsyncIterator
 from dataclasses import dataclass
 
 import pytest_asyncio
-from mckesson_db import normalize_url
+from mckesson_db import PROVIDER_SOLUTIONS_TENANT_UID, normalize_url
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -42,8 +42,10 @@ class World:
         async with self.engine.begin() as conn:
             await conn.exec_driver_sql(
                 "INSERT INTO runtime.onboarding_case (uid, created_by, updated_by, tenant_uid, "
-                "opportunity_id, customer_type_uid, workflow_version_uid, status, next_wake_up) "
-                f"VALUES ('{uid}', '{SYSTEM}', '{SYSTEM}', '{self.tenant}', 'claim-{uid}', "
+                "owning_tenant_uid, opportunity_id, customer_type_uid, workflow_version_uid, "
+                "status, next_wake_up) "
+                f"VALUES ('{uid}', '{SYSTEM}', '{SYSTEM}', '{self.tenant}', "
+                f"'{PROVIDER_SOLUTIONS_TENANT_UID}', 'claim-{uid}', "
                 f"'{self.customer_type}', '{self.version}', '{status}', {wake_sql})"
             )
         self.created.append(uid)

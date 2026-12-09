@@ -209,6 +209,11 @@ EXPECTED_PUBLIC = {
     ("POST", "/auth/signin/password"),
     ("POST", "/auth/signin/passkey"),
     ("POST", "/auth/signin/passkey/options"),
+    # Lost passkey (3.11 / 3.12): before sign-in, so public like the rest of the sign-in flow.
+    ("POST", "/auth/signin/passkey/lost"),
+    ("POST", "/auth/signin/passkey/replace"),
+    ("POST", "/auth/signin/passkey/replace/options"),
+    ("POST", "/auth/signin/passkey/replace/skip"),
     ("POST", "/auth/signin/code"),
     ("POST", "/auth/signin/code/resend"),
     ("POST", "/auth/signin/cancel"),

@@ -523,6 +523,14 @@ Salesforce, document AI and value-check operations. A row for any of them waits.
 
 ## Tasks
 
+**Who sees a task (ADR-0008).** The caller's tenants come in the `X-Tenant-Scope` header (comma-separated
+tenant ids), sent by the BFF that has already signed the person in. `GET /tasks` and
+`POST /tasks/{id}/approve` use only the tasks of cases whose `owning_tenant_uid` is one of those tenants; a
+member of the McKesson (super) tenant sees every case. **No header, or an empty one, means no tasks.** A task
+outside the scope answers 404, like one that does not exist. `POST /events` checks the same scope when the
+header is present (a person's event about a case outside it is a 404) and does not scope a system caller
+that sends none. A header that is not a list of uuids is a 400. The runner page sends the super tenant.
+
 A **task** is a work item a person does, in `runtime.task`. The `create_task` actions of a step are queued as outbox
 rows; **the executor** (`CreateTaskSender`) turns each into a task, so a task appears moments after the
 controller queued it.

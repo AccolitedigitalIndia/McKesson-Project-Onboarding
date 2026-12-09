@@ -87,9 +87,19 @@ async def db(published: AsyncConnection) -> AsyncIterator[AsyncConnection]:
         await savepoint.rollback()
 
 
+# The McKesson (super) tenant: a caller in it sees every case. The shared test client is one, so
+# the tests of the routes do not each name a scope; test_tenant_scope.py tests the scoping itself.
+SUPER_SCOPE = "00000000-0000-0000-0000-000000010000"
+
+
 def build_client(
-    db: AsyncConnection, action_factory: ActionFactory | None = None, **settings: Any
+    db: AsyncConnection,
+    action_factory: ActionFactory | None = None,
+    scope: str | None = SUPER_SCOPE,
+    **settings: Any,
 ) -> httpx.AsyncClient:
+    """A client of the app over ``db``. ``scope`` is sent as ``X-Tenant-Scope`` (None: no header,
+    which is how a system caller and a caller that forgot it look)."""
     app = create_app(
         Settings(
             database_url="postgresql://unused@localhost/none",
@@ -107,7 +117,11 @@ def build_client(
                 raise
 
     app.dependency_overrides[get_session] = session
-    return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test")
+    return httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app),
+        base_url="http://test",
+        headers={} if scope is None else {"X-Tenant-Scope": scope},
+    )
 
 
 @pytest_asyncio.fixture

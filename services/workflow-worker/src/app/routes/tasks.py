@@ -15,6 +15,7 @@ from datetime import datetime
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Query, Request
+from mckesson_db.access import TenantScope
 from onboard_logging import get_logger
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -22,6 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.adapters.base import ADAPTER_QUEUE, AdapterContext
 from app.adapters.factory import default_adapters
 from app.db import get_session
+from app.deps import required_scope
 from app.errors import ApiError
 from app.executor.base import PermanentFailure
 from app.repository.intake import IntakeRepository
@@ -35,6 +37,7 @@ router = APIRouter(tags=["tasks"])
 
 OUTCOME_APPROVED = "approved"
 Session = Annotated[AsyncSession, Depends(get_session)]
+Scope = Annotated[TenantScope, Depends(required_scope)]
 
 
 class AnswerOption(BaseModel):
@@ -49,6 +52,9 @@ class TaskOut(BaseModel):
     opportunity_id: str
     step: str | None
     queue: str
+    # who the task is for, when its action says so: a role key, and "internal" or "external"
+    role: str | None = None
+    user_type: str | None = None
     title: str
     context: dict[str, Any]
     status: str
@@ -161,6 +167,8 @@ def _out(
         opportunity_id=t.opportunity_id,
         step=t.step_code,
         queue=t.queue_key,
+        role=t.for_role,
+        user_type=t.for_user_type,
         title=t.title,
         context=t.context,
         status=t.status,
@@ -177,10 +185,13 @@ def _out(
 @router.get("/tasks", response_model=list[TaskOut])
 async def list_tasks(
     session: Session,
+    scope: Scope,
     onboarding_id: Annotated[uuid.UUID | None, Query()] = None,
     status: Annotated[str | None, Query(pattern="^(open|in_progress|done|cancelled)$")] = "open",
 ) -> list[TaskOut]:
-    """Tasks, highest priority first. ``status`` is ``open`` (open or in progress) by default."""
+    """Tasks, highest priority first. ``status`` is ``open`` (open or in progress) by default.
+    Only the tasks of cases the caller's tenants own (``X-Tenant-Scope``, ADR-0008); no scope,
+    none."""
     return [
         _out(
             t,
@@ -188,20 +199,23 @@ async def list_tasks(
             await _asks_values(session, t.completion_event_type),
             await _options(session, t),
         )
-        for t in await TaskRepository(session).find(onboarding_id, status)
+        for t in await TaskRepository(session).find(onboarding_id, status, scope)
     ]
 
 
 @router.post("/tasks/{task_id}/approve", response_model=Approved)
 async def approve_task(
-    task_id: uuid.UUID, body: ApproveIn, request: Request, session: Session
+    task_id: uuid.UUID, body: ApproveIn, request: Request, session: Session, scope: Scope
 ) -> Approved:
-    """Approve a task. 404: no such task. 409: it is already done or cancelled. Anything the
+    """Approve a task. 404: no such task, or one the caller's tenants may not see (the same answer,
+    so another tenant's task is not revealed). 409: it is already done or cancelled. Anything the
     completion event is refused for (an event type that does not take ``approved``) refuses the
     approval too, and nothing is kept."""
     repo = TaskRepository(session)
     task = await repo.get(task_id, lock=True)
-    if task is None:
+    if task is None or task.owning_tenant_uid is None or not scope.allows(task.owning_tenant_uid):
+        if task is not None:
+            log.warning("access_denied", reason="task_out_of_scope", task_id=str(task_id))
         raise ApiError(404, "task_not_found", "No such task")
     if task.status not in OPEN_STATUSES:
         raise ApiError(409, "task_not_open", f"The task is already {task.status}")

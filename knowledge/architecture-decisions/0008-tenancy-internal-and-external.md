@@ -1,7 +1,8 @@
 # ADR-0008: Tenancy for internal staff and external customers
 
 - **Status:** Proposed. Stage 1 (the tenant model, branch `MultiTenancyForInternalStaff`, to merge into `dev`) is built but not yet merged; stage 2 (cases and tasks carry
-  an owning tenant, and the worker filters by it, on `wf-engine/impl`) is not.
+  an owning tenant, and the worker filters by it, on `wf-engine/impl`) is built for the worker's
+  task routes and event door; the engine-backed case list for My Queue (needs PR 40) is not.
 - **Date:** 2026-12-08
 - **Scope:** who belongs to which tenant, and which tenants' data a caller may see. **Out of scope:**
   what a caller may do (roles and permission codes, ADR-0007) and the customer web app's choice of an
@@ -58,8 +59,18 @@
   internal tenants are in use.
 - **Existing staff stay in the McKesson tenant**, so they are all super users. Nobody was removed from it,
   because no environment has staff beyond the administrators. Revisit before real staff are added.
-- **Stage 2.** `runtime.onboarding_case.owning_tenant_uid`, the worker's task and case queries, the
-  worker's way of knowing the caller's tenants, and the event door.
+- **Stage 2 (worker).** Migration `WFE_0002` adds `runtime.onboarding_case.owning_tenant_uid` (NOT NULL,
+  an internal tenant, set to Provider Solutions at intake with a `TODO`). The worker is internal:
+  only a BFF holding the shared service token reaches it, and the BFF works out the person's tenants
+  from the database on every request and sends them in `X-Tenant-Scope` (comma-separated uuids). The
+  worker applies `tenant_scope` to them: `GET /tasks` lists the tasks of cases the tenants own;
+  `POST /tasks/{id}/approve` answers 404 for a task outside the scope (the same as for a missing one);
+  `POST /events` refuses (404) a person's event about a case outside the scope, while a system caller
+  (Salesforce, Okta) sends no scope and is not scoped. **No header means no tasks, never all of
+  them.** The header is trusted like the token: it is not a signed claim, so the worker must stay
+  unreachable from outside. Not yet scoped: `POST /documents/upload`, `POST /outbox/{id}/retry` and
+  the test runner's own API (a dev tool, which sends the super tenant). The `bff-internal` client
+  that sends the header arrives with the engine-backed case list (item 21, after PR 40).
 - **`is_primary` is per user.** Confirm with the owner that this is intended for contacts with several
   tenants, or move the flag onto `user_tenant`. Until then a multi-site contact is primary at every site.
 - **Linking a contact to a second site is manual.** Only an administrator (`roles.manage`, through the

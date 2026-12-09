@@ -264,8 +264,9 @@ function el(tag, props, ...kids) {
   return n;
 }
 async function call(path, opts = {}) {
-  const headers = { "X-Service-Token": tokenBox.value, ...(opts.body ? { "Content-Type": "application/json" } : {}) };
-  const r = await fetch(path, { ...opts, headers });
+  // The runner is a dev tool: it acts for the McKesson (super) tenant, so it sees every case (ADR-0008).
+  const headers = { "X-Service-Token": tokenBox.value, "X-Tenant-Scope": "00000000-0000-0000-0000-000000010000", ...(opts.body ? { "Content-Type": "application/json" } : {}) };
+  const r = await fetch((window.WF_API_BASE || "") + path, { ...opts, headers });
   const body = await r.json().catch(() => null);
   if (!r.ok) throw Object.assign(new Error((body && body.error && body.error.message) || r.statusText), { status: r.status, body });
   return { status: r.status, body };
@@ -659,7 +660,9 @@ async function loadStartOptions() {
     startEvent = body.event_type;
     $("stEvent").textContent = startEvent ? "event: " + startEvent : "no start event is configured";
     $("stType").replaceChildren(...body.customer_types.map((c) => el("option", { value: c }, c)));
-    if (body.customer_types.includes("independent_pharmacy")) $("stType").value = "independent_pharmacy";
+    // workflow v2 is the one being built: it is preselected; the other types still run the 21-step workflow
+    const preferred = ["wf_v2", "independent_pharmacy"].find((t) => body.customer_types.includes(t));
+    if (preferred) $("stType").value = preferred;
   } catch (e) {
     $("stType").replaceChildren(el("option", { value: "" }, "(not loaded)"));
     $("stEvent").textContent = "could not load: " + e.message + (e.status === 401 ? " - enter the service token above" : " - is the worker up to date?");

@@ -8,7 +8,7 @@ from app.authz_wiring import COOKIE_NAME, build_interceptor
 from app.db.engine import check_db_configuration, dispose_engine, get_sessionmaker
 from app.deps import Staff
 from app.mock import users as mock_staff
-from app.routes import admin, me
+from app.routes import admin, me, wf_runner, workflow
 from auth_core.oidc import is_development_env
 from auth_core.session_login import (
     SessionStore,
@@ -114,6 +114,9 @@ def create_app(
     app.include_router(build_auth_router(login_event="staff_login", role_pending_redirect=True))
     app.include_router(me.router)
     app.include_router(admin.router)
+    app.include_router(workflow.router)
+    if wf_runner.enabled():  # a dev and demo tool: off unless WF_RUNNER_UI=true
+        app.include_router(wf_runner.router)
 
     @app.get("/api/access")
     @authenticated

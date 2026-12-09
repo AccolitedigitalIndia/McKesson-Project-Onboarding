@@ -11,17 +11,21 @@ import uuid
 from typing import Annotated
 
 from fastapi import APIRouter, Depends
+from mckesson_db.access import TenantScope
 from onboard_logging import get_logger
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_session
+from app.deps import required_scope
 from app.errors import ApiError
+from app.repository.intake import IntakeRepository
 from app.repository.outbox import OutboxRepository
 
 log = get_logger(__name__)
 router = APIRouter(tags=["outbox"])
 Session = Annotated[AsyncSession, Depends(get_session)]
+Scope = Annotated[TenantScope, Depends(required_scope)]
 
 
 class Retried(BaseModel):
@@ -31,10 +35,16 @@ class Retried(BaseModel):
 
 
 @router.post("/outbox/{action_id}/retry", response_model=Retried)
-async def retry_action(action_id: uuid.UUID, session: Session) -> Retried:
+async def retry_action(action_id: uuid.UUID, session: Session, scope: Scope) -> Retried:
     repo = OutboxRepository(session)
     action = await repo.get(action_id)
-    if action is None:
+    owner = (
+        await IntakeRepository(session).case_owner(action.onboarding_case_uid) if action else None
+    )
+    if action is None or owner is None or not scope.allows(owner):
+        # the same answer for an action that is not there and one the caller's tenants may not see
+        if action is not None:
+            log.warning("access_denied", reason="action_out_of_scope", outbox_uid=str(action_id))
         raise ApiError(404, "action_not_found", "No such action")
     if action.status != "dead_letter":
         raise ApiError(409, "action_not_dead_letter", f"The action is {action.status}")

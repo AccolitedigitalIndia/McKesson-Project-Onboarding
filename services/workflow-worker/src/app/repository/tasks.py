@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
+from mckesson_db.access import TenantScope
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -44,13 +45,19 @@ class TaskRow:
     # The outbox row that made the task (an adapter call, for a task that stands in for an outside
     # system: see ``HumanTask`` in adapters/base.py). None for a task made some other way.
     outbox_action_uid: uuid.UUID | None = None
+    # The internal tenant that owns the case (ADR-0008): who may see the task.
+    owning_tenant_uid: uuid.UUID | None = None
+    # Who the task is for, when its action said so: a role key and "internal" or "external".
+    for_role: str | None = None
+    for_user_type: str | None = None
 
 
 _SELECT = (
     "SELECT t.uid, t.tenant_uid, t.onboarding_case_uid, c.opportunity_id, s.code, q.queue_key, "
     "t.title, t.context, t.status, t.priority, t.due_at, t.completion_event_type, t.outcome, "
     "t.completed_by, t.completed_at, t.created_at, t.completion_event_status, "
-    "t.completion_event_data, t.outbox_action_uid FROM runtime.task t "
+    "t.completion_event_data, t.outbox_action_uid, c.owning_tenant_uid, t.for_role, "
+    "t.for_user_type FROM runtime.task t "
     "JOIN runtime.onboarding_case c ON c.uid = t.onboarding_case_uid "
     "JOIN config.queue q ON q.uid = t.queue_uid "
     "LEFT JOIN runtime.workflow_step_instance i ON i.uid = t.workflow_step_instance_uid "
@@ -80,6 +87,9 @@ def _row(r: Any) -> TaskRow:
         completion_event_status=r[16],
         completion_event_data=json.loads(r[17]) if isinstance(r[17], str) else r[17],
         outbox_action_uid=r[18],
+        owning_tenant_uid=r[19],
+        for_role=r[20],
+        for_user_type=r[21],
     )
 
 
@@ -100,6 +110,8 @@ class TaskRepository:
         completion_event_status: str | None = None,
         completion_event_data: dict[str, Any] | None = None,
         due_at: datetime | None = None,
+        for_role: str | None = None,
+        for_user_type: str | None = None,
     ) -> uuid.UUID:
         """A task in a queue, for an onboarding. The tenant and the priority are taken from the
         onboarding and the queue. Raises ``LookupError`` if either does not exist."""
@@ -119,9 +131,10 @@ class TaskRepository:
                 "INSERT INTO runtime.task (created_by, updated_by, tenant_uid, "
                 "onboarding_case_uid, workflow_step_instance_uid, outbox_action_uid, queue_uid, "
                 "title, context, completion_event_type, completion_event_status, "
-                "completion_event_data, priority, due_at) "
+                "completion_event_data, priority, due_at, for_role, for_user_type) "
                 "VALUES (:sys, :sys, :t, :c, :i, :o, :q, "
-                ":title, CAST(:ctx AS jsonb), :ev, :evs, CAST(:evd AS jsonb), :p, :due) "
+                ":title, CAST(:ctx AS jsonb), :ev, :evs, CAST(:evd AS jsonb), :p, :due, "
+                ":role, :utype) "
                 "RETURNING uid"
             ),
             {
@@ -138,6 +151,8 @@ class TaskRepository:
                 "evd": json.dumps(completion_event_data or {}),
                 "p": max(int(row[2]), 1),
                 "due": due_at,
+                "role": for_role,
+                "utype": for_user_type,
             },
         )
         uid: uuid.UUID = created.scalar_one()
@@ -217,10 +232,19 @@ class TaskRepository:
         return _row(row) if row else None
 
     async def find(
-        self, case_uid: uuid.UUID | None, status: str | None, limit: int = 100
+        self,
+        case_uid: uuid.UUID | None,
+        status: str | None,
+        scope: TenantScope,
+        limit: int = 100,
     ) -> list[TaskRow]:
+        """Tasks of the cases ``scope`` may see. The scope is required: an empty one finds nothing
+        (it is never read as "no filter")."""
         where: list[str] = []
         params: dict[str, Any] = {"n": limit}
+        if not scope.everything:
+            where.append("c.owning_tenant_uid = ANY(CAST(:own AS uuid[]))")
+            params["own"] = sorted(scope.tenant_uids)
         if case_uid is not None:
             where.append("t.onboarding_case_uid = :c")
             params["c"] = case_uid

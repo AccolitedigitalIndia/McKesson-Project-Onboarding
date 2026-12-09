@@ -154,6 +154,8 @@ async def test_the_permission_routes_refuse_the_wrong_staff_member(
         for method, path in ROUTES:
             if (method, path) == ("GET", "/api/access") or path == "/me/access":
                 continue
+            if path.startswith(("/workflow", "/wf-runner")):
+                continue  # queue and task permissions, not roles.manage: test_authz_matrix.py
             with capture_logs() as logs:
                 response = await client.request(method, path, json={} if method != "GET" else None)
             assert response.status_code == 403, (method, path)

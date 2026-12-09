@@ -93,12 +93,23 @@ def test_every_staff_route_is_declared() -> None:
     declared = {(c.template, c.method): (c.kind, c.codes) for c in _calls(app, with_public=True)}
     public = ("public", ())
     admin = ("all", (ADMIN_PERMISSION,))
+    view = ("any", ("queue.view_own", "queue.view_team", "case.view_cross_team"))
+    act = (
+        "any",
+        ("document.review", "signoff.business_unit", "task.reassign", "validation.override"),
+    )
+    retry = ("any", ("task.reassign", "validation.override"))
     expected: dict[tuple[str, str], tuple[str, tuple[str, ...]]] = {
         ("/health", "GET"): public,
         ("/me/access", "GET"): ("authenticated", ()),
         ("/api/access", "GET"): ("authenticated", ()),
         ("/api/admin/settings", "GET"): admin,
     }
+    expected[("/workflow/tasks", "GET")] = view
+    expected[("/workflow/tasks/{task_id}/approve", "POST")] = act
+    expected[("/workflow/outbox/{action_id}/retry", "POST")] = retry
+    for method in ("DELETE", "GET", "PATCH", "POST", "PUT"):
+        expected[("/workflow/configurator/{path:path}", method)] = ("all", ("configurator.access",))
     for method in ("DELETE", "GET", "PATCH", "POST", "PUT"):
         expected[("/admin/{path:path}", method)] = admin
     for path in ("/auth/login", "/auth/callback", "/auth/session", "/auth/me"):

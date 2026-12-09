@@ -20,6 +20,23 @@ The staff (internal) BFF: the sign-in for McKesson staff and the routes the staf
   a route that declares nothing. Okta groups decide nothing (`STAFF_ACCESS_GROUPS` and
   `STAFF_ROLE_GROUPS` no longer exist).
 
+## Workflow runner (`/workflow`)
+
+A gated pass-through to `services/workflow-worker`: `GET /workflow/tasks`, `POST /workflow/tasks/{id}/approve`,
+`POST /workflow/outbox/{id}/retry` and `/workflow/configurator/**` (`configurator.access`). Set
+`WORKFLOW_WORKER_URL` and `WORKFLOW_WORKER_TOKEN` (the worker's own token); unset means 503. The
+person's tenants are read from the database on every call and sent as `X-Tenant-Scope` (a header
+from the browser is never forwarded); `actor` on an approval is the signed-in person. The worker's
+mock document upload, event door and test page are not exposed. Permission pairings are proposed,
+pending product confirmation.
+
+### The runner page (`/wf-runner`)
+
+With `WF_RUNNER_UI=true` here and `WORKER_TEST_UI=true` on the worker, sign in as an administrator
+(`roles.manage`) and open `/wf-runner` on this service: it serves the worker's own runner page and
+carries its calls through `/wf-runner/api/**` (no token to paste; your tenants are added here). A
+dev and demo tool: off by default, the routes do not exist without the flag.
+
 ## Local development
 
 Staff sign in through Okta (the server-side flow in `auth-core`); there is no local stand-in for it.
