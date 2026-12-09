@@ -11,6 +11,8 @@ resource "azurerm_user_assigned_identity" "this" {
 
 # One per git ref. GitHub Environments are not available on the repository, so the ref IS the gate: a pull
 # request or any other branch gets a token with a different subject, which Entra ID refuses.
+# Azure rejects concurrent federated-credential writes on one identity, and for_each creates them in parallel: with
+# more than one ref, apply with -parallelism=1 (README). Every environment uses one ref today.
 resource "azurerm_federated_identity_credential" "this" {
   for_each = toset(var.refs)
 

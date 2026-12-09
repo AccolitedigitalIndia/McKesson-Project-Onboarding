@@ -79,6 +79,9 @@ Also needed: a Kubernetes Secret named in `bffCustomer.existingSecret` must exis
 - The pipeline's Azure identities, role assignments and repository variables, per environment
   ([docs/build-deploy-pipeline.md](docs/build-deploy-pipeline.md), "One-time setup"): the deploys skip every run
   until then (CI needs none of it).
+- Branch protection on `dev` (required review and the `pnpm verify` check, [docs/pr-quality-gates.md](docs/pr-quality-gates.md)):
+  a **prerequisite** for turning on any deploy, because the deploy identities trust the branch and a manual deploy
+  does not run CI.
 - Stage and prod in the pipeline: they need a values file, an `environments/<env>.conf` and a protected `main`.
 - QA and prod values files, TLS and real DNS names, Key Vault wiring, a database for the API.
 - Manifest schema validation (kubeconform) and a policy check in CI.

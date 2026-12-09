@@ -33,6 +33,11 @@ pull request for a reason unrelated to the code.
 
 ## 2. The ruleset, with approvals (repository admin)
 
+**This is a prerequisite for turning on any deploy** (`DEPLOY_<ENV>_ENABLED`). The deploy identities trust the `dev`
+branch, not a person: whatever reaches `dev` can deploy dev, and a manual `deploy` run (QA) does not run CI first.
+The ruleset is what keeps unreviewed or red commits off `dev` ([build-deploy-pipeline.md](build-deploy-pipeline.md),
+"Why each environment trusts only one branch").
+
 **Settings > Rules > Rulesets > New ruleset > New branch ruleset.** Make one for `dev` now and one for `main`
 before stage or prod exists (or one ruleset whose target lists both).
 

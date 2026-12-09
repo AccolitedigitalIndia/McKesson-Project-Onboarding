@@ -77,8 +77,14 @@ identity. Instead, each environment has its own Azure identity whose federated c
 
 Pull requests (`...:pull_request`) and other branches get no Azure token, even if they edit a workflow, and
 `ALLOWED_REF` in the `.conf` file turns that into a clear error. So **whoever can merge to `dev` can deploy dev, and
-whoever can run workflows on `dev` can deploy QA**; for prod, who can merge to `main`. Protect `main` (required
-review, no direct pushes) before prod exists, and consider making the check `pnpm verify` required on `dev`.
+whoever can run workflows on `dev` can deploy QA**; for prod, who can merge to `main`.
+
+A manual `deploy` run does not run CI first, so it can deploy a commit whose CI failed, and any workflow file on `dev`
+that asks for `id-token: write` can sign in as the identity. **Branch protection on `dev` is therefore a prerequisite
+for turning any deploy on**: required review and the required check `pnpm verify` keep unreviewed or red commits off
+the branch (section 4 below, and [pr-quality-gates.md](pr-quality-gates.md)). Protect `main` the same way before
+stage or prod exists. `.github/CODEOWNERS` is a commented template, so `.github/` and `infra/` have no enforced
+reviewer until its owners are filled in.
 
 ## One-time setup (not done yet)
 
@@ -143,7 +149,7 @@ repository's admin role). Variables, not secrets: these are IDs, and variables s
 | `AZURE_TENANT_ID` | from `github_deploy_variables` (shared by all environments and `terraform-plan.yml`) |
 | `AZURE_SUBSCRIPTION_ID_<ENV>` | from `github_deploy_variables` |
 | `DEPLOY_CLIENT_ID_<ENV>` | from `github_deploy_variables` |
-| `DEPLOY_<ENV>_ENABLED` | `true`, **last**: until then that environment's deploys skip |
+| `DEPLOY_<ENV>_ENABLED` | `true`, **last**: until then that environment's deploys skip. **Dev: not before the cluster rebuild cutover** (dev's identity has rights only on `aks-mckesson-onboarding-dev-01`, while `dev.conf` still names the current cluster, so every push to `dev` would fail with a 403) |
 
 ### 3. First run
 

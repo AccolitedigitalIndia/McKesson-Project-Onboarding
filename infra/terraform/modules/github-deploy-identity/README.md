@@ -21,6 +21,10 @@ For one environment it creates:
 It cannot read Key Vault secrets, touch the database, other namespaces, the cluster's settings or the Terraform
 state. Output: the client ID, for the GitHub repository variable `DEPLOY_CLIENT_ID_<ENV>`.
 
+**More than one ref:** Azure refuses concurrent writes of federated credentials on the same identity, and Terraform
+creates them in parallel, so an apply with two or more refs can fail at random with a conflict. Apply the layer with
+`-parallelism=1` when adding or changing refs (or re-run the apply). Every environment uses one ref today.
+
 If the GitHub organisation customises the OIDC subject claim, the subject format differs and sign-in fails with
 `AADSTS70021` (no matching federated identity record); check with
 `gh api repos/<owner>/<name>/actions/oidc/customization/sub`.
