@@ -23,6 +23,7 @@ import httpx
 import pytest
 from app.main import create_app
 from auth_core.session_login import InMemorySessionStore, TokenSet
+from auth_core.session_login.backend import REFUSED_NO_ROLE, LoginRefused
 from authz_core import declaration_of
 from authz_core.audit import _entries
 from fastapi import FastAPI
@@ -148,7 +149,10 @@ async def _mismatches(app: FastAPI, cookie: str, held: frozenset[str]) -> list[s
     return wrong
 
 
-STAFF_ROLES = sorted(r for r in ROLES if r not in ("primary", "secondary"))
+_STAFF_ROLES = [r for r in ROLES if r not in ("primary", "secondary")]
+# A role that holds no permission gets no session (deny by default): no routes to test.
+STAFF_ROLES = sorted(r for r in _STAFF_ROLES if ROLES[r])
+NO_PERMISSION_ROLES = sorted(r for r in _STAFF_ROLES if not ROLES[r])
 
 
 @pytest.mark.parametrize("role", STAFF_ROLES)
@@ -164,6 +168,21 @@ async def test_role_matrix_every_role_every_staff_route(
     await _user(email=email, role=role)
     cookie = await sign_in_staff(staff_backend, okta, email)
     assert await _mismatches(db_app, cookie, ROLES[role]) == []
+
+
+@pytest.mark.parametrize("role", NO_PERMISSION_ROLES)
+async def test_a_role_with_no_permission_gets_no_session(
+    db_app: FastAPI,
+    staff_backend: SessionCoreBackend,
+    okta: FakeOkta,
+    engine: AsyncEngine,
+    role: str,
+) -> None:
+    await load_matrix(engine)
+    email = f"{role}@mck.test"
+    await _user(email=email, role=role)
+    with pytest.raises(LoginRefused, match=REFUSED_NO_ROLE):
+        await sign_in_staff(staff_backend, okta, email)
 
 
 async def test_the_matrix_decides_both_ways_for_the_admin_routes(

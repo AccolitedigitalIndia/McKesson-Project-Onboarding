@@ -20,6 +20,11 @@ Role type: which roles are for staff and which for customer contacts, and the fi
   one of those three that somebody still holds) is kept but deactivated (``is_active`` false), so
   nothing an administrator made is deleted and no holder loses a role row. It is typed ``internal``,
   because only staff hold roles through ``user_group``.
+* A role is given to staff only if it is internal: ``user_group`` gets a ``role_type`` column pinned
+  to ``internal`` and a composite foreign key ``(group_uid, role_type)`` to ``auth_group``, like
+  ``(user_uid, user_type)`` already pins the user. An external role (primary, secondary) cannot be
+  given to staff, and a role that someone holds cannot change type. The migration stops if a staff
+  member already holds an external role.
 * A listed role keeps its ``is_active`` value: a role an administrator deactivated stays
   deactivated.
 
@@ -99,10 +104,51 @@ def upgrade() -> None:
     # created) is a staff role: customer contacts hold only primary and secondary.
     op.execute("UPDATE onboard.auth_group SET role_type = 'internal' WHERE role_type IS NULL")
     op.execute("ALTER TABLE onboard.auth_group ALTER COLUMN role_type SET NOT NULL")
+    # A role is given to staff through user_group, so the database pins that to internal roles: the
+    # composite foreign key (group_uid, role_type) only accepts a role whose type is internal, the
+    # same way (user_uid, user_type) already pins the user. It also means a held role's type cannot
+    # be changed. A staff member who holds an external role today stops the migration (nothing is
+    # half-applied), because there is no right way to guess what to do with that assignment.
+    op.execute(
+        """
+DO $$
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM onboard.user_group ug JOIN onboard.auth_group g ON g.uid = ug.group_uid
+    WHERE g.role_type <> 'internal'
+  ) THEN
+    RAISE EXCEPTION
+      'Cannot apply ROLE_0001: a staff member holds an external role (primary or secondary). Remove that assignment first.';
+  END IF;
+END
+$$
+"""
+    )
+    op.execute(
+        "ALTER TABLE onboard.auth_group ADD CONSTRAINT auth_group_uid_role_type_uk "
+        "UNIQUE (uid, role_type)"
+    )
+    op.execute(
+        "ALTER TABLE onboard.user_group ADD COLUMN role_type text NOT NULL DEFAULT 'internal'"
+    )
+    op.execute(
+        "ALTER TABLE onboard.user_group ADD CONSTRAINT user_group_role_type_ck "
+        "CHECK (role_type = 'internal')"
+    )
+    op.execute(
+        "ALTER TABLE onboard.user_group ADD CONSTRAINT user_group_role_fk "
+        "FOREIGN KEY (group_uid, role_type) REFERENCES onboard.auth_group (uid, role_type)"
+    )
 
 
 def downgrade() -> None:
     bind = op.get_bind()
+    op.execute("ALTER TABLE onboard.user_group DROP CONSTRAINT IF EXISTS user_group_role_fk")
+    op.execute("ALTER TABLE onboard.user_group DROP CONSTRAINT IF EXISTS user_group_role_type_ck")
+    op.execute("ALTER TABLE onboard.user_group DROP COLUMN IF EXISTS role_type")
+    op.execute(
+        "ALTER TABLE onboard.auth_group DROP CONSTRAINT IF EXISTS auth_group_uid_role_type_uk"
+    )
     for name in _NEW_ROLES:
         bind.execute(
             sa.text(

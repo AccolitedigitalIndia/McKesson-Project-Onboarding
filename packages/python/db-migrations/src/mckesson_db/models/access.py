@@ -46,6 +46,8 @@ class AuthGroup(StandardColumns, Base):
 
     __table_args__ = (
         UniqueConstraint("group_name", name="auth_group_name_uk"),
+        # Lets user_group point at (uid, role_type): only an internal role is given to staff.
+        UniqueConstraint("uid", "role_type", name="auth_group_uid_role_type_uk"),
         CheckConstraint(one_of("role_type", RoleType), name="role_type"),
         retention_days_check(),
     )
@@ -103,7 +105,9 @@ class AuthGroupPermission(StandardColumns, Base):
 class UserGroup(StandardColumns, Base):
     """A role (``auth_group``) one staff member holds in one tenant.
 
-    Staff only: the composite foreign key pins ``user_type`` to internal. The (user, tenant) pair
+    Staff only: the composite foreign key pins ``user_type`` to internal, and another pins the role
+    to an internal one (``role_type``), so a customer-contact role cannot be given to staff. The
+    (user, tenant) pair
     must be a ``user_tenant`` membership. Roles are assigned by an admin in the portal; nothing here
     comes from the sign-in token. A group that is still assigned cannot be deleted.
     """
@@ -114,17 +118,24 @@ class UserGroup(StandardColumns, Base):
     group_uid: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
     tenant_uid: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
     user_type: Mapped[str] = mapped_column(Text, server_default=text("'internal'"))
+    role_type: Mapped[str] = mapped_column(Text, server_default=text("'internal'"))
 
     user: Mapped[User] = relationship(
         back_populates="group_grants",
         lazy="raise",
         primaryjoin=USER_GROUPS,
     )
-    group: Mapped[AuthGroup] = relationship(lazy="raise")
+    # Two foreign keys point at auth_group (group_fk and the typed role_fk): join on the uid alone.
+    group: Mapped[AuthGroup] = relationship(
+        lazy="raise",
+        primaryjoin="UserGroup.group_uid == AuthGroup.uid",
+        foreign_keys="[UserGroup.group_uid]",
+    )
 
     __table_args__ = (
         UniqueConstraint("user_uid", "group_uid", "tenant_uid", name="user_group_triple_uk"),
         CheckConstraint("user_type = 'internal'", name="type"),
+        CheckConstraint("role_type = 'internal'", name="role_type"),
         retention_days_check(),
         ForeignKeyConstraint(
             ["user_uid", "user_type"],
@@ -141,6 +152,12 @@ class UserGroup(StandardColumns, Base):
         # No cascade: a group that is still assigned cannot be deleted, deactivate it instead.
         ForeignKeyConstraint(
             ["group_uid"], [f"{SCHEMA}.auth_group.uid"], name="user_group_group_fk"
+        ),
+        # An internal role only: an external role (primary, secondary) cannot be given to staff.
+        ForeignKeyConstraint(
+            ["group_uid", "role_type"],
+            [f"{SCHEMA}.auth_group.uid", f"{SCHEMA}.auth_group.role_type"],
+            name="user_group_role_fk",
         ),
         Index("user_group_group_idx", "group_uid"),
         Index("user_group_tenant_idx", "tenant_uid"),

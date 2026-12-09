@@ -26,6 +26,7 @@ import pytest_asyncio
 from app.db.engine import get_engine
 from app.main import create_app
 from auth_core.session_login import TokenSet
+from auth_core.session_login.backend import REFUSED_NO_ROLE, LoginRefused
 from auth_core.session_login.sessions import Session
 from authz_core import declaration_of
 from fastapi import FastAPI
@@ -239,7 +240,8 @@ async def _mismatches(app: FastAPI, cookie: str, held: frozenset[str]) -> list[s
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("role", sorted(ROLES))
+# A role that holds no permission gets no session (deny by default): nothing to test on its routes.
+@pytest.mark.parametrize("role", sorted(r for r in ROLES if ROLES[r]))
 async def test_role_matrix_every_role_every_route(
     app_with_db_sessions: FastAPI,
     backend: SessionCoreBackend,  # noqa: F811
@@ -521,3 +523,18 @@ async def _call_with(
         response = await client.request(call[0], call[1], headers=headers, **kwargs)
     reasons = tuple(str(e.get("reason")) for e in logs if e["event"] == "access_denied")
     return Outcome(response.status_code, reasons)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("role", sorted(r for r in ROLES if not ROLES[r]))
+async def test_a_role_with_no_permission_gets_no_session(
+    app_with_db_sessions: FastAPI,
+    backend: SessionCoreBackend,  # noqa: F811
+    okta: FakeOkta,  # noqa: F811
+    role: str,
+) -> None:
+    await _load_matrix()
+    email = f"{role}@mck.test"
+    await _user(email=email, role=role)
+    with pytest.raises(LoginRefused, match=REFUSED_NO_ROLE):
+        await _sign_in_staff(backend, okta, email)

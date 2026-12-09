@@ -248,7 +248,8 @@ async def assign_role(
     body: UserGroupCreate, service: Service, actor: Actor, response: Response
 ) -> object:
     """Give a staff member a role. 409 ``already_assigned`` for a repeat; 422 for an external
-    user, a user who is not in the tenant, or an unknown role."""
+    user, a user who is not in the tenant, an unknown role, or a customer-contact role
+    (``role_not_for_staff``)."""
     try:
         row = await service.assign(body.user_uid, body.group_uid, body.tenant_uid, actor)
     except IntegrityError as exc:

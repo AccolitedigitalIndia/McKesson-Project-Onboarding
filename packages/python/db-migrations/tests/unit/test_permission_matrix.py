@@ -13,24 +13,26 @@ MIGRATION = (
     Path(__file__).resolve().parents[2] / "migrations" / "versions" / "0011_permission_matrix.py"
 )
 
+# Roles added by ROLE_0001 after the grid: no permission is mapped to them yet.
+NEW_ROLES = {"sales.account_manager", "customer_success.specialist", "technology.specialist"}
+
 # The document's grid, transcribed: action -> the grid roles that may do it.
 GRID: dict[str, set[str]] = {
     "queue.view_own": set(GRID_ROLES),
-    "queue.view_team": {"onboarding.team_lead", "credit.team_lead", "portal.admin"},
+    "queue.view_team": {"onboarding.team_lead", "portal.admin"},
     "document.review": {"onboarding.specialist", "onboarding.team_lead"},
     "signoff.business_unit": {
         "credit.specialist",
-        "credit.team_lead",
         "mdm.specialist",
         "gpo.specialist",
     },
-    "task.reassign": {"onboarding.team_lead", "credit.team_lead", "portal.admin"},
+    "task.reassign": {"onboarding.team_lead", "portal.admin"},
     "envelope.void_request": {"onboarding.specialist", "onboarding.team_lead"},
     "envelope.void_approve": {"onboarding.team_lead", "portal.admin"},
-    "validation.override": {"onboarding.team_lead", "credit.team_lead", "portal.admin"},
+    "validation.override": {"onboarding.team_lead", "portal.admin"},
     "configurator.access": {"portal.admin"},
     "roles.manage": {"portal.admin"},
-    "case.view_cross_team": {"onboarding.team_lead", "credit.team_lead", "portal.admin"},
+    "case.view_cross_team": {"onboarding.team_lead", "portal.admin"},
     "invitation.resend": {"onboarding.specialist", "onboarding.team_lead", "portal.admin"},
 }
 
@@ -49,7 +51,14 @@ def test_the_migration_holds_the_same_permissions_as_the_matrix_module() -> None
 
 def test_the_migration_holds_the_same_roles_as_the_matrix_module() -> None:
     frozen = {name: (desc, frozenset(codes)) for name, (desc, codes) in _migration()._ROLES.items()}
-    assert frozen == {name: (ROLE_DESCRIPTIONS[name], codes) for name, codes in ROLES.items()}
+    # 0011 seeded credit.team_lead, which ROLE_0001 removes and the module no longer has; the roles
+    # ROLE_0001 adds are not in 0011 and have no permissions yet. Everything else is identical.
+    assert set(frozen) - set(ROLES) == {"credit.team_lead"}
+    assert set(ROLES) - set(frozen) == NEW_ROLES
+    assert all(not ROLES[name] for name in NEW_ROLES)
+    assert {n: v for n, v in frozen.items() if n in ROLES} == {
+        name: (ROLE_DESCRIPTIONS[name], ROLES[name]) for name in frozen if name in ROLES
+    }
 
 
 def test_every_role_holds_only_known_permissions() -> None:

@@ -1,15 +1,18 @@
 """The permission matrix: which role may do which action (Epic E5, page 5 of the requirement doc).
 
-This is the single readable definition. Migration 0011 seeds a frozen copy of it (migrations never
-import application code), and a test keeps the two identical, so changing the matrix means changing
-both on purpose. The role x action tests of the services read it from here.
+This is the single readable definition of the PROPOSED matrix for the current role list. Migration
+0011 seeded a frozen copy of an earlier version (migrations never import application code), and a
+test compares the two. Migration ROLE_0001 then removed every permission mapping and the role
+credit.team_lead, so the database holds no mapping until one is applied; the role x action tests of
+the services read the matrix from here and grant it themselves.
 
 STATUS: PROPOSED. The requirement document says the matrix is "to be confirmed with function leads".
 Nothing here is signed off yet.
 
-* Only the roles in the document's grid are defined. Roles the document leaves out (Regulatory,
+* The roles of the document's grid keep their permissions. Roles it leaves out (Regulatory,
   and the MDM / GPO Team Leads) are NOT invented: until the function leads confirm them they hold
-  nothing, and a role that holds nothing is denied everything (deny by default).
+  nothing, and a role that holds nothing is denied everything (deny by default). The same goes for
+  sales.account_manager, customer_success.specialist and technology.specialist, added by ROLE_0001.
 * ``portal.admin`` is the document's Admin. It already exists (migration 0008) and keeps the
   permissions that migration gave it (``onboarding.*``, ``rules.edit``); 0011 only adds to it.
 * Customer contacts: the document says a customer's role (primary, signer, financial) does not
@@ -54,18 +57,13 @@ ROLES: dict[str, frozenset[str]] = {
         }
     ),
     "credit.specialist": frozenset({"queue.view_own", "signoff.business_unit"}),
-    "credit.team_lead": frozenset(
-        {
-            "queue.view_own",
-            "queue.view_team",
-            "signoff.business_unit",
-            "task.reassign",
-            "validation.override",
-            "case.view_cross_team",
-        }
-    ),
     "mdm.specialist": frozenset({"queue.view_own", "signoff.business_unit"}),
     "gpo.specialist": frozenset({"queue.view_own", "signoff.business_unit"}),
+    # Added after the document's grid (ROLE_0001): no permission is mapped to them yet, so they
+    # are denied everything until the function leads confirm what they may do.
+    "sales.account_manager": frozenset(),
+    "customer_success.specialist": frozenset(),
+    "technology.specialist": frozenset(),
     # The document's Admin. Exists since 0008; these are what 0011 adds to it.
     "portal.admin": frozenset(
         {
@@ -89,9 +87,11 @@ ROLE_DESCRIPTIONS: dict[str, str] = {
     "onboarding.specialist": "Onboarding Specialist",
     "onboarding.team_lead": "Onboarding Team Lead",
     "credit.specialist": "Credit / Underwriting Specialist",
-    "credit.team_lead": "Credit / Underwriting Team Lead",
     "mdm.specialist": "MDM Specialist",
     "gpo.specialist": "GPO Specialist",
+    "sales.account_manager": "Sales Account Manager",
+    "customer_success.specialist": "Customer Success Specialist",
+    "technology.specialist": "Technology Specialist",
     "portal.admin": "Portal administrator",
     "primary": "Customer contact (primary)",
     "secondary": "Customer contact (secondary)",
@@ -102,7 +102,6 @@ GRID_ROLES: tuple[str, ...] = (
     "onboarding.specialist",
     "onboarding.team_lead",
     "credit.specialist",
-    "credit.team_lead",
     "mdm.specialist",
     "gpo.specialist",
     "portal.admin",

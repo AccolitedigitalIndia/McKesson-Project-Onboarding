@@ -327,3 +327,16 @@ async def test_a_role_needs_a_valid_type(client: httpx.AsyncClient) -> None:
     )
     assert created.status_code == 201 and created.json()["role_type"] == "external"
     assert (await client.delete(f"/auth-groups/{created.json()['uid']}")).status_code == 204
+
+
+async def test_a_customer_contact_role_cannot_be_given_to_staff(client: httpx.AsyncClient) -> None:
+    staff = await new_staff(client)
+    created = await client.post(
+        "/auth-groups", json={"group_name": unique("t.contact"), "role_type": "external"}
+    )
+    assert created.status_code == 201, created.text
+    group = created.json()
+    refused = await client.post("/user-groups", json={"user_uid": staff, "group_uid": group["uid"]})
+    assert refused.status_code == 422 and refused.json()["code"] == "role_not_for_staff"
+    assert (await client.get("/user-groups", params={"user_uid": staff})).json()["total"] == 0
+    assert (await client.delete(f"/auth-groups/{group['uid']}")).status_code == 204

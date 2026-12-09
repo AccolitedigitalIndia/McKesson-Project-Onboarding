@@ -3,11 +3,24 @@
 
 from __future__ import annotations
 
+import os
+import subprocess
+import sys
+
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
-from tests.helpers import INTERNAL_TENANT, alembic, column, must_fail, new_user, scalar
+from tests.helpers import (
+    INTERNAL_TENANT,
+    MODULE_ROOT,
+    alembic,
+    column,
+    must_fail,
+    new_user,
+    scalar,
+    sync_url,
+)
 
 INTERNAL = {
     "onboarding.specialist",
@@ -198,3 +211,101 @@ async def test_upgrading_a_database_with_roles_in_use(engine: AsyncEngine) -> No
                 )
             )
             await c.execute(text("DELETE FROM onboard.auth_permission WHERE code = 't.code'"))
+
+
+async def test_an_external_role_cannot_be_given_to_staff(conn: AsyncConnection) -> None:
+    user = await new_user(conn, "internal", INTERNAL_TENANT, "staff-ext@example.com")
+    await must_fail(
+        conn,
+        "INSERT INTO onboard.user_group (user_uid, group_uid, tenant_uid) "
+        "SELECT :u, uid, :t FROM onboard.auth_group WHERE group_name = 'primary'",
+        "user_group_role_fk",
+        u=user,
+        t=INTERNAL_TENANT,
+    )
+
+
+async def test_an_internal_role_can_be_given_to_staff(conn: AsyncConnection) -> None:
+    user = await new_user(conn, "internal", INTERNAL_TENANT, "staff-int@example.com")
+    await conn.execute(
+        text(
+            "INSERT INTO onboard.user_group (user_uid, group_uid, tenant_uid) "
+            "SELECT :u, uid, :t FROM onboard.auth_group WHERE group_name = 'credit.specialist'"
+        ),
+        {"u": user, "t": INTERNAL_TENANT},
+    )
+    assert (
+        await scalar(conn, "SELECT count(*) FROM onboard.user_group WHERE user_uid = :u", u=user)
+        == 1
+    )
+
+
+async def test_the_type_of_a_role_that_someone_holds_cannot_change(conn: AsyncConnection) -> None:
+    user = await new_user(conn, "internal", INTERNAL_TENANT, "staff-hold@example.com")
+    await conn.execute(
+        text(
+            "INSERT INTO onboard.user_group (user_uid, group_uid, tenant_uid) "
+            "SELECT :u, uid, :t FROM onboard.auth_group WHERE group_name = 'credit.specialist'"
+        ),
+        {"u": user, "t": INTERNAL_TENANT},
+    )
+    await must_fail(
+        conn,
+        "UPDATE onboard.auth_group SET role_type = 'external' WHERE group_name = 'credit.specialist'",
+        "user_group_role_fk",
+    )
+    # a role nobody holds can change type
+    await conn.execute(
+        text(
+            "UPDATE onboard.auth_group SET role_type = 'external' WHERE group_name = 'gpo.specialist'"
+        )
+    )
+
+
+async def test_the_upgrade_stops_when_staff_hold_an_external_role(engine: AsyncEngine) -> None:
+    """It names the problem and applies nothing: the database stays at OKTA_0002."""
+    alembic("downgrade", "OKTA_0002")
+    try:
+        async with engine.begin() as c:
+            user = await new_user(c, "internal", INTERNAL_TENANT, "bad-hold@example.com")
+            await c.execute(
+                text(
+                    "INSERT INTO onboard.user_group (user_uid, group_uid, tenant_uid) "
+                    "SELECT :u, uid, :t FROM onboard.auth_group WHERE group_name = 'primary'"
+                ),
+                {"u": user, "t": INTERNAL_TENANT},
+            )
+        result = subprocess.run(
+            [sys.executable, "-m", "alembic", "-c", "alembic.ini", "upgrade", "head"],
+            cwd=MODULE_ROOT,
+            env={**os.environ, "DATABASE_URL": sync_url()},
+            capture_output=True,
+            text=True,
+        )
+        assert result.returncode != 0
+        assert "a staff member holds an external role" in result.stdout + result.stderr
+        async with engine.connect() as c:
+            assert await scalar(c, "SELECT version_num FROM alembic_version") == "OKTA_0002"
+            assert not await column(
+                c,
+                "SELECT 1 FROM information_schema.columns WHERE table_schema = 'onboard' "
+                "AND table_name = 'auth_group' AND column_name = 'role_type'",
+            )
+    finally:
+        async with engine.begin() as c:
+            await c.execute(
+                text(
+                    "DELETE FROM onboard.user_group WHERE user_uid IN "
+                    "(SELECT uid FROM onboard.\"user\" WHERE email = 'bad-hold@example.com')"
+                )
+            )
+            await c.execute(
+                text(
+                    "DELETE FROM onboard.user_tenant WHERE user_uid IN "
+                    "(SELECT uid FROM onboard.\"user\" WHERE email = 'bad-hold@example.com')"
+                )
+            )
+            await c.execute(
+                text("DELETE FROM onboard.\"user\" WHERE email = 'bad-hold@example.com'")
+            )
+        alembic("upgrade", "head")
