@@ -11,6 +11,7 @@ import {
   DataTable,
   Drawer,
   FilterChip,
+  Pagination,
   ProgressBar,
   RadioList,
   SegmentedControl,
@@ -175,6 +176,20 @@ describe("Drawer", () => {
     dialog.close = close;
     unmount();
     expect(close).toHaveBeenCalled();
+  });
+});
+
+describe("Pagination", () => {
+  it("shows the page it went to when the typed page is out of range", () => {
+    const onPageChange = vi.fn();
+    render(
+      <Pagination page={3} pageCount={3} onPageChange={onPageChange} summary="Showing 21-24" />,
+    );
+    const box = screen.getByRole("textbox", { name: "Page" }) as HTMLInputElement;
+    fireEvent.change(box, { target: { value: "99" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect(onPageChange).toHaveBeenCalledWith(3);
+    expect(box.value).toBe("3");
   });
 });
 

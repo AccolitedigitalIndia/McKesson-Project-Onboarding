@@ -42,7 +42,16 @@ export function Pagination({
   const inputId = useId();
   const [draft, setDraft] = useState(String(page));
   useEffect(() => setDraft(String(page)), [page]);
-  const go = (p: number) => onPageChange(Math.min(Math.max(1, p), Math.max(1, pageCount)));
+  const clamp = (p: number) => Math.min(Math.max(1, p), Math.max(1, pageCount));
+  const go = (p: number) => onPageChange(clamp(p));
+  /** The typed page, brought into range. The box shows where it went: a number past the last
+   * page that lands on the current page would otherwise stay in the box, since `page` did not
+   * change. */
+  const submit = () => {
+    const target = clamp(Number(draft));
+    setDraft(String(target));
+    onPageChange(target);
+  };
 
   return (
     <nav
@@ -67,7 +76,7 @@ export function Pagination({
             onChange={(e) => setDraft(e.target.value.replace(/\D/g, "").slice(0, 4))}
             onBlur={() => setDraft(String(page))}
             onKeyDown={(e) => {
-              if (e.key === "Enter" && draft) go(Number(draft));
+              if (e.key === "Enter" && draft) submit();
             }}
             className="border-(--pagination-accent) text-(--pagination-accent) focus-visible:outline-(--link-focus-ring) size-[30px] rounded-md border text-center text-xs outline-none focus-visible:outline-2 focus-visible:outline-offset-2"
           />

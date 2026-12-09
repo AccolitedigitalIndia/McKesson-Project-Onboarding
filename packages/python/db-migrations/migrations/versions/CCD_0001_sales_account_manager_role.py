@@ -103,8 +103,11 @@ _COUNT_HOLDERS = (
 
 
 def _remove(bind: sa.Connection, roles: dict[str, tuple[str, list[str]]]) -> None:
+    # Emitting SQL (`alembic upgrade --sql`) runs no query, so there is nothing to count: the
+    # script's reader checks for holders with _COUNT_HOLDERS before applying it.
+    offline = op.get_context().as_sql
     for name in roles:
-        holders = bind.execute(sa.text(_COUNT_HOLDERS), {"n": name}).scalar() or 0
+        holders = 0 if offline else bind.execute(sa.text(_COUNT_HOLDERS), {"n": name}).scalar() or 0
         if holders:
             # Ids and emails are never logged: the number is enough to act on.
             log.warning(
