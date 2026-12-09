@@ -7,7 +7,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
-from tests.helpers import alembic, column, must_fail, scalar
+from tests.helpers import INTERNAL_TENANT, alembic, column, must_fail, new_user, scalar
 
 INTERNAL = {
     "onboarding.specialist",
@@ -25,19 +25,25 @@ REMOVED = ("credit.team_lead", "onboarding.reviewer", "onboarding.viewer")
 
 
 async def _types(conn: AsyncConnection) -> dict[str, str]:
-    rows = await conn.execute(
-        text("SELECT group_name, role_type FROM onboard.auth_group")
-    )
+    rows = await conn.execute(text("SELECT group_name, role_type FROM onboard.auth_group"))
     return {name: role_type for name, role_type in rows}
 
 
 async def test_the_role_list_is_final_and_every_role_has_its_type(conn: AsyncConnection) -> None:
-    assert await _types(conn) == {**dict.fromkeys(INTERNAL, "internal"), **dict.fromkeys(EXTERNAL, "external")}
+    assert await _types(conn) == {
+        **dict.fromkeys(INTERNAL, "internal"),
+        **dict.fromkeys(EXTERNAL, "external"),
+    }
 
 
 async def test_the_roles_left_out_of_the_list_are_gone(conn: AsyncConnection) -> None:
     for role in REMOVED:
-        assert await scalar(conn, "SELECT count(*) FROM onboard.auth_group WHERE group_name = :g", g=role) == 0
+        assert (
+            await scalar(
+                conn, "SELECT count(*) FROM onboard.auth_group WHERE group_name = :g", g=role
+            )
+            == 0
+        )
 
 
 async def test_no_role_holds_a_permission_but_the_permissions_remain(conn: AsyncConnection) -> None:
@@ -86,12 +92,109 @@ async def test_downgrading_drops_the_column_and_the_new_roles(engine: AsyncEngin
                 )
                 == []
             )
-            for role in ("sales.account_manager", "customer_success.specialist", "technology.specialist"):
-                assert await scalar(c, "SELECT count(*) FROM onboard.auth_group WHERE group_name = :g", g=role) == 0
+            for role in (
+                "sales.account_manager",
+                "customer_success.specialist",
+                "technology.specialist",
+            ):
+                assert (
+                    await scalar(
+                        c, "SELECT count(*) FROM onboard.auth_group WHERE group_name = :g", g=role
+                    )
+                    == 0
+                )
     finally:
         alembic("upgrade", "head")
 
 
 @pytest.mark.parametrize("role", sorted(INTERNAL | EXTERNAL))
 async def test_each_listed_role_exists_once(conn: AsyncConnection, role: str) -> None:
-    assert await scalar(conn, "SELECT count(*) FROM onboard.auth_group WHERE group_name = :g", g=role) == 1
+    assert (
+        await scalar(conn, "SELECT count(*) FROM onboard.auth_group WHERE group_name = :g", g=role)
+        == 1
+    )
+
+
+async def test_upgrading_a_database_with_roles_in_use(engine: AsyncEngine) -> None:
+    """The upgrade on data: a held role outside the list and an administrator's own role are kept
+    but deactivated, an unheld removed role is deleted, a role an administrator had deactivated
+    stays deactivated, and every permission mapping goes."""
+    alembic(
+        "downgrade", "OKTA_0002"
+    )  # the schema before role_type (the roles are the migrated ones)
+    held = "legacy.held"
+    try:
+        async with engine.begin() as c:
+            for name in (held, "admin.made", "credit.team_lead"):
+                await c.execute(
+                    text("INSERT INTO onboard.auth_group (group_name) VALUES (:n)"), {"n": name}
+                )
+            await c.execute(
+                text(
+                    "UPDATE onboard.auth_group SET is_active = false WHERE group_name = 'mdm.specialist'"
+                )
+            )
+            await c.execute(
+                text(
+                    "INSERT INTO onboard.auth_permission (code) VALUES ('t.code') "
+                    "ON CONFLICT (code) DO NOTHING"
+                )
+            )
+            await c.execute(
+                text(
+                    "INSERT INTO onboard.auth_group_permission (group_uid, permission_uid) "
+                    "SELECT g.uid, p.uid FROM onboard.auth_group g, onboard.auth_permission p "
+                    "WHERE g.group_name = 'primary' AND p.code = 't.code'"
+                )
+            )
+            user = await new_user(c, "internal", INTERNAL_TENANT, "held@example.com")
+            await c.execute(
+                text(
+                    "INSERT INTO onboard.user_group (user_uid, group_uid, tenant_uid) "
+                    "SELECT :u, uid, :t FROM onboard.auth_group WHERE group_name = :g"
+                ),
+                {"u": user, "t": INTERNAL_TENANT, "g": held},
+            )
+        alembic("upgrade", "head")
+        async with engine.connect() as c:
+            rows = {
+                n: (t, a)
+                for n, t, a in await c.execute(
+                    text("SELECT group_name, role_type, is_active FROM onboard.auth_group")
+                )
+            }
+            assert rows[held] == ("internal", False)
+            assert rows["admin.made"] == ("internal", False)
+            assert "credit.team_lead" not in rows
+            assert rows["mdm.specialist"] == (
+                "internal",
+                False,
+            )  # stays as the administrator left it
+            assert rows["primary"] == ("external", True)
+            assert await scalar(c, "SELECT count(*) FROM onboard.auth_group_permission") == 0
+    finally:
+        alembic("upgrade", "head")
+        async with engine.begin() as c:
+            await c.execute(
+                text(
+                    "DELETE FROM onboard.user_group WHERE tenant_uid = :t AND user_uid IN (SELECT uid FROM onboard.\"user\" WHERE email = 'held@example.com')"
+                ),
+                {"t": INTERNAL_TENANT},
+            )
+            await c.execute(
+                text(
+                    "DELETE FROM onboard.user_tenant WHERE user_uid IN (SELECT uid FROM onboard.\"user\" WHERE email = 'held@example.com')"
+                )
+            )
+            await c.execute(text("DELETE FROM onboard.\"user\" WHERE email = 'held@example.com'"))
+            await c.execute(
+                text(
+                    "DELETE FROM onboard.auth_group WHERE group_name IN ('legacy.held', 'admin.made')"
+                )
+            )
+            await c.execute(
+                text(
+                    "UPDATE onboard.auth_group SET is_active = true WHERE group_name = 'mdm.specialist'"
+                )
+            )
+            await c.execute(text("DELETE FROM onboard.auth_permission WHERE code = 't.code'"))

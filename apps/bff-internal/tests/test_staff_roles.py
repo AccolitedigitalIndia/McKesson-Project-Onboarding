@@ -447,7 +447,9 @@ async def test_only_an_admin_can_add_a_user_to_a_tenant(
     allowed = await client.post(f"/admin/users/{uid}/tenants", json=body, headers=ORIGIN)
     assert allowed.status_code == 201  # the fake service's answer
     (sent,) = upstream
-    assert sent.method == "POST" and str(sent.url) == f"http://user-service.test/users/{uid}/tenants"
+    assert (
+        sent.method == "POST" and str(sent.url) == f"http://user-service.test/users/{uid}/tenants"
+    )
     assert sent.headers["x-actor-uid"] == await _user_uid(engine)  # who did it, for the audit
 
 
@@ -463,8 +465,12 @@ async def test_only_adding_and_removing_a_membership_can_be_reached(
     uid, tenant = "22222222-2222-2222-2222-222222222222", INTERNAL_TENANT
     assert (await client.get(f"/admin/users/{uid}/tenants")).status_code == 404
     assert (await client.put(f"/admin/users/{uid}/tenants", headers=ORIGIN)).status_code == 404
-    assert (await client.post(f"/admin/users/{uid}/tenants/{tenant}", headers=ORIGIN)).status_code == 404
+    assert (
+        await client.post(f"/admin/users/{uid}/tenants/{tenant}", headers=ORIGIN)
+    ).status_code == 404
     assert (await client.get(f"/admin/users/{uid}/tenants/{tenant}")).status_code == 404
     assert upstream == []
-    assert (await client.delete(f"/admin/users/{uid}/tenants/{tenant}", headers=ORIGIN)).status_code == 201
+    assert (
+        await client.delete(f"/admin/users/{uid}/tenants/{tenant}", headers=ORIGIN)
+    ).status_code == 201
     assert len(upstream) == 1 and upstream[0].method == "DELETE"

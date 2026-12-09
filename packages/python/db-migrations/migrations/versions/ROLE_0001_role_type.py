@@ -15,14 +15,18 @@ Role type: which roles are for staff and which for customer contacts, and the fi
   holds nothing, and a role that holds nothing is denied everything (deny by default). That includes
   ``portal.admin``: it no longer holds ``roles.manage``, so nobody can open the admin screen until
   that is mapped again.
-* Roles that are not in the list (credit.team_lead, onboarding.reviewer, onboarding.viewer) are
-  deleted when nobody holds them. One that somebody still holds is kept but deactivated
-  (``is_active`` false), because deleting it would fail and would take the holder's role away. It
-  is typed ``internal``, because only staff hold roles through ``user_group``.
+* Three roles are removed: credit.team_lead, onboarding.reviewer and onboarding.viewer are deleted
+  when nobody holds them. Any other role that is not in the list (one an administrator created, or
+  one of those three that somebody still holds) is kept but deactivated (``is_active`` false), so
+  nothing an administrator made is deleted and no holder loses a role row. It is typed ``internal``,
+  because only staff hold roles through ``user_group``.
+* A listed role keeps its ``is_active`` value: a role an administrator deactivated stays
+  deactivated.
 
-The downgrade drops the column and deletes the three new roles when nobody holds them. It cannot
-restore the permission mappings or the roles that were deleted (migration 0011 holds the earlier
-matrix: run ``alembic downgrade 0011`` then ``upgrade`` again only on a database you can rebuild).
+The downgrade drops the column and deletes the three new roles when nobody holds them (a held one
+stays). It cannot restore what the upgrade changed: the deleted permission mappings, the deleted
+roles, and the roles it deactivated stay as they are (migration 0011 holds the earlier matrix: run
+``alembic downgrade 0011`` then ``upgrade`` again only on a database you can rebuild).
 
 The revision id has the ROLE prefix so it never collides with a revision of another branch. If
 another branch is merged first, point ``down_revision`` at that branch's head (a one-line change).
@@ -57,6 +61,10 @@ _ROLES = {
 # Roles that did not exist before this migration: the only ones the downgrade may remove.
 _NEW_ROLES = ["sales.account_manager", "customer_success.specialist", "technology.specialist"]
 
+# The only roles the upgrade may delete (when nobody holds them). Any other role outside the list
+# is deactivated, never deleted.
+_REMOVED_ROLES = ["credit.team_lead", "onboarding.reviewer", "onboarding.viewer"]
+
 
 def upgrade() -> None:
     bind = op.get_bind()
@@ -70,7 +78,7 @@ def upgrade() -> None:
             sa.text(
                 "INSERT INTO onboard.auth_group (group_name, description, role_type) "
                 "VALUES (:n, :d, :t) ON CONFLICT (group_name) DO UPDATE "
-                "SET role_type = EXCLUDED.role_type, is_active = true"
+                "SET role_type = EXCLUDED.role_type"
             ),
             {"n": name, "d": description, "t": role_type},
         )
@@ -78,10 +86,10 @@ def upgrade() -> None:
     keep = sorted(_ROLES)
     bind.execute(
         sa.text(
-            "DELETE FROM onboard.auth_group WHERE group_name <> ALL(:keep) AND NOT EXISTS "
+            "DELETE FROM onboard.auth_group WHERE group_name = ANY(:removed) AND NOT EXISTS "
             "(SELECT 1 FROM onboard.user_group ug WHERE ug.group_uid = auth_group.uid)"
         ),
-        {"keep": keep},
+        {"removed": _REMOVED_ROLES},
     )
     bind.execute(
         sa.text("UPDATE onboard.auth_group SET is_active = false WHERE group_name <> ALL(:keep)"),

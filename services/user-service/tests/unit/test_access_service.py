@@ -13,6 +13,7 @@ from typing import Any
 from unittest.mock import create_autospec
 
 import pytest
+from mckesson_db.constants import RoleType
 
 from app.access_repository import AccessRepository, PermissionSetResult, RevokedAssignment
 from app.access_service import AccessService
@@ -43,11 +44,11 @@ async def test_creating_a_permission_and_a_group_is_logged_by_id(
     repo.create_group.return_value = SimpleNamespace(uid=OTHER)
 
     await service.create_permission("t.read", "secret words", True, None)
-    await service.create_group("t.role", "internal", "secret words", True, None)
+    await service.create_group("t.role", RoleType.INTERNAL, "secret words", True, None)
 
     assert events(logs) == [
         {"event": "permission_created", "permission_uid": UID},
-        {"event": "group_created", "group_uid": OTHER},
+        {"event": "group_created", "group_uid": OTHER, "role_type": "internal"},
     ]
     assert "secret words" not in repr(logs)
 

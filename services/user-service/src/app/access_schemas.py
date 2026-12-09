@@ -109,7 +109,7 @@ class GroupUpdate(BaseModel):
 
 class GroupOut(_Audited):
     group_name: str
-    role_type: str
+    role_type: RoleType
     description: str | None
     is_active: bool
 

@@ -11,6 +11,7 @@ import uuid
 from typing import NamedTuple, TypeVar
 
 from mckesson_db.access import load_staff_access, load_staff_tenants
+from mckesson_db.constants import RoleType
 from mckesson_db.models import (
     AuthGroup,
     AuthGroupPermission,
@@ -116,7 +117,7 @@ class AccessRepository:
     async def create_group(
         self,
         group_name: str,
-        role_type: str,
+        role_type: RoleType,
         description: str | None,
         is_active: bool,
         actor: uuid.UUID | None,

@@ -10,7 +10,7 @@ from urllib.parse import urlsplit
 
 import pytest
 from mckesson_db.constants import INTERNAL_TENANT_UID, SYSTEM_USER_UID
-from mckesson_db.permission_matrix import ACTIONS, ROLE_DESCRIPTIONS, ROLES
+from mckesson_db.permission_matrix import ACTIONS, ROLE_DESCRIPTIONS, ROLES, role_type_of
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncConnection, create_async_engine
@@ -210,7 +210,7 @@ async def grant_matrix(conn: AsyncConnection) -> None:
             {
                 "n": role,
                 "d": ROLE_DESCRIPTIONS.get(role),
-                "t": "external" if role in ("primary", "secondary") else "internal",
+                "t": role_type_of(role),
             },
         )
         for code in codes:

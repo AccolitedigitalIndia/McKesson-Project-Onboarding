@@ -70,10 +70,10 @@ async def test_downgrading_0011_removes_what_it_added_and_keeps_0008s_roles(
 ) -> None:
     # Start from 0008's seed: ROLE_0001 emptied the mappings 0008 made, and a downgrade cannot
     # bring them back.
-    alembic("downgrade", "0007")
-    alembic("upgrade", "0011")
-    alembic("downgrade", "0010")
     try:
+        alembic("downgrade", "0007")
+        alembic("upgrade", "0011")
+        alembic("downgrade", "0010")
         async with engine.connect() as c:
             for role in ROLES:
                 if role == "portal.admin":
@@ -97,9 +97,9 @@ async def test_downgrading_0011_removes_what_it_added_and_keeps_0008s_roles(
 
 
 async def test_running_the_seed_twice_changes_nothing(engine: AsyncEngine) -> None:
-    alembic("downgrade", "0007")
-    alembic("upgrade", "0011")
     try:
+        alembic("downgrade", "0007")
+        alembic("upgrade", "0011")
         async with engine.connect() as c:
             before = await scalar(c, "SELECT count(*) FROM onboard.auth_group_permission")
         alembic("downgrade", "0010")

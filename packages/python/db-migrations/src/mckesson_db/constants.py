@@ -70,7 +70,11 @@ class UserType(StrEnum):
 
 
 class RoleType(StrEnum):
-    """Who may hold a role (``auth_group.role_type``, required)."""
+    """Who may hold a role (``auth_group.role_type``, required).
+
+    The external roles are the customer contacts (``primary`` and ``secondary``); every other role
+    is internal.
+    """
 
     INTERNAL = "internal"
     EXTERNAL = "external"

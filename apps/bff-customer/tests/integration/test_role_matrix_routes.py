@@ -30,7 +30,7 @@ from auth_core.session_login.sessions import Session
 from authz_core import declaration_of
 from fastapi import FastAPI
 from fastapi.routing import APIRoute
-from mckesson_db.permission_matrix import ACTIONS, ROLES
+from mckesson_db.permission_matrix import ACTIONS, ROLES, role_type_of
 from session_login.backend import SessionCoreBackend
 from sqlalchemy import text
 from structlog.testing import capture_logs
@@ -76,12 +76,8 @@ async def _load_matrix(extra: dict[str, frozenset[str]] | None = None) -> None:
             )
         for role, codes in {**ROLES, **(extra or {})}.items():
             await conn.execute(
-                text(
-                    "INSERT INTO onboard.auth_group (group_name, role_type) VALUES "
-                    "(:g, CASE WHEN :g IN ('primary', 'secondary') "
-                    "THEN 'external' ELSE 'internal' END)"
-                ),
-                {"g": role},
+                text("INSERT INTO onboard.auth_group (group_name, role_type) VALUES (:g, :t)"),
+                {"g": role, "t": role_type_of(role)},
             )
             for code in codes:
                 await conn.execute(

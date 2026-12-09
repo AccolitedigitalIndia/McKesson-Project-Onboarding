@@ -107,3 +107,11 @@ GRID_ROLES: tuple[str, ...] = (
     "gpo.specialist",
     "portal.admin",
 )
+
+# The customer-contact roles: the only external roles. Every other role is for staff.
+EXTERNAL_ROLES: frozenset[str] = frozenset({"primary", "secondary"})
+
+
+def role_type_of(role: str) -> str:
+    """``auth_group.role_type`` for a role of this matrix (``external`` or ``internal``)."""
+    return "external" if role in EXTERNAL_ROLES else "internal"
