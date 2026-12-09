@@ -22,7 +22,7 @@
 #   - ingress.singleHost below, and the TLS certificate's name
 #   - CORS_ORIGINS / WEB_APP_URL / WEB_ORIGIN / OKTA_REDIRECT_URI below
 #   - Okta: the app's sign-in redirect URI and a Trusted Origin (CORS + Redirect)
-# The web image is built with VITE_API_BASE_URL=/api, VITE_AUTH_PROVIDER=bff, VITE_SIGNIN_TRANSPORT=okta_js,
+# The web image is built with VITE_API_BASE_URL=/api, VITE_SIGNIN_TRANSPORT=okta_js,
 # VITE_OKTA_ISSUER = OKTA_ISSUER and VITE_OKTA_CLIENT_ID = OKTA_CLIENT_ID below.
 global:
   environment: dev

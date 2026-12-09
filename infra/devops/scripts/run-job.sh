@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# Run one of the one-off Jobs in infra/devops/jobs/ and wait for it: point its image at <registry>:<tag>,
+# delete the previous run (a Job's spec is immutable), apply, wait until it completes or fails, print its logs.
+# The finished Job is left in place so its logs can be read later; the next run deletes it first.
+#
+# Used by .github/workflows/deploy.yml. Works the same from a laptop (bash or Git Bash) with a
+# kubeconfig for the cluster:
+#   infra/devops/scripts/run-job.sh infra/devops/jobs/db-migrate.yaml bounteous-mack-onboard-qa \
+#     acrmckessononboardingqa.azurecr.io "$(git rev-parse --short HEAD)"
+#
+# Not for link-user.yaml: it also needs a person's email (__EMAIL__), which is never passed through CI.
+set -euo pipefail
+
+if [ $# -lt 4 ]; then
+  echo "usage: $0 <job file> <namespace> <registry> <tag> [timeout seconds, default 660]" >&2
+  exit 2
+fi
+file=$1 ns=$2 registry=$3 tag=$4 timeout=${5:-660} # the Jobs stop themselves after 600 s (activeDeadlineSeconds)
+
+# The files name the dev registry and the placeholder tag: image: <registry>/<image>:__TAG__
+manifest=$(sed -E "s#(image: *)[^/ ]+/([a-z0-9-]+):__TAG__#\1${registry}/\2:${tag}#" "$file")
+if grep -q -E '__[A-Z]+__' <<<"$manifest"; then
+  echo "error: $file still has a placeholder after filling in the registry and tag" >&2
+  exit 2
+fi
+name=$(kubectl create --dry-run=client -o jsonpath='{.metadata.name}' -f - <<<"$manifest")
+
+# foreground: the previous run's pods are gone before the new Job starts.
+kubectl -n "$ns" delete job "$name" --ignore-not-found --cascade=foreground --wait=true
+kubectl -n "$ns" apply -f - <<<"$manifest"
+
+deadline=$((SECONDS + timeout))
+state=""
+while [ $SECONDS -lt $deadline ]; do
+  # A failed read (API server hiccup, token refresh) must not end the script under set -e: the Job keeps running,
+  # so try again on the next round and still print logs at the end.
+  conditions=$(kubectl -n "$ns" get job "$name" -o jsonpath='{range .status.conditions[?(@.status=="True")]}{.type}{" "}{end}') ||
+    conditions=""
+  case " $conditions " in
+    *" Complete "*) state=complete; break ;;
+    *" Failed "*) state=failed; break ;;
+  esac
+  sleep 5
+done
+
+# Every pod of the Job, not only one (logs job/<name> picks a single pod, which hides a failed first attempt when
+# the Job retries), each line prefixed with its pod.
+kubectl -n "$ns" logs -l "job-name=$name" --all-containers --prefix --tail=-1 || true
+if [ "$state" = complete ]; then
+  echo "job/$name completed"
+  exit 0
+fi
+echo "error: job/$name ${state:-did not finish within ${timeout}s}" >&2
+kubectl -n "$ns" describe job "$name" || true
+kubectl -n "$ns" get pods -l "job-name=$name" -o wide || true
+exit 1

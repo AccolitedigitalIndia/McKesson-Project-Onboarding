@@ -1,0 +1,37 @@
+# Every push to dev: run CI, then (if it passes) build and deploy to the dev environment.
+# QA, and later stage and prod, are deployed on purpose: run "deploy" by hand from the Actions tab
+# (QA from dev; stage and prod from main once they exist). See infra/devops/docs/build-deploy-pipeline.md.
+#
+# The CI job always runs. The deploy job is skipped until the repository variable DEPLOY_DEV_ENABLED is "true".
+name: dev-pipeline
+
+on:
+  push:
+    branches: [dev]
+    # Nothing to build or test: documentation, and Terraform (checked by terraform-plan.yml and applied by hand).
+    paths-ignore:
+      - "**/*.md"
+      - "knowledge/**"
+      - "docs/**"
+      - "infra/terraform/**"
+      - ".github/workflows/terraform-*.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+      security-events: write # CodeQL in ci.yml uploads its results; a called workflow cannot ask for more than this
+      actions: read
+
+  deploy:
+    needs: ci
+    uses: ./.github/workflows/deploy.yml
+    with:
+      environment: dev
+    permissions:
+      contents: read
+      id-token: write # a called workflow cannot ask for more than its caller grants

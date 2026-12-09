@@ -1,0 +1,39 @@
+# Who must review which part of the repository. GitHub requests their review on a pull request that touches
+# the path, and (with "Require review from Code Owners" in the branch ruleset) blocks the merge until one of
+# them approves. The last matching rule wins.
+#
+# NOT ACTIVE YET: every rule below is commented out because the owners' GitHub usernames are not in the repository
+# (git history has display names only). To turn it on:
+#   1. Replace each @handle with a real GitHub username, or a team as @AccolitedigitalIndia/<team-slug>.
+#      Everyone listed needs write access to the repository, or GitHub ignores the line and flags it.
+#   2. Uncomment the lines you want. Keep a default "*" rule so no file is without a reviewer.
+#   3. Check the file on GitHub: the file view shows "Valid" or lists the broken lines.
+#   4. In the ruleset, turn on "Require review from Code Owners" (infra/devops/docs/pr-quality-gates.md).
+#
+# Starting point, following the lanes in CLAUDE.md. Adjust to how the team really reviews.
+
+# Default: anything not matched below.
+# *                                  @owner-default
+
+# Platform and delivery (lane P0): pipelines, Helm, Terraform, Docker. A bad change here can deploy or break an environment.
+# /.github/                          @owner-platform
+# /infra/                            @owner-platform
+# /scripts/                          @owner-platform
+# **/Dockerfile                      @owner-platform
+
+# Backend (lanes B1, L1, I1): the APIs, services and shared Python packages.
+# /apps/bff-customer/                @owner-backend
+# /apps/bff-internal/                @owner-backend @owner-internal
+# /services/                         @owner-backend
+# /packages/python/                  @owner-backend
+
+# Frontend (lanes U1, F1, M1).
+# /apps/web-customer/                @owner-frontend
+# /apps/web-internal/                @owner-internal
+# /packages/js/                      @owner-frontend
+
+# Authentication, sessions and authorization: security-sensitive, ask for a second pair of eyes.
+# /packages/python/session-core/     @owner-backend @owner-security
+# /packages/python/session-login/    @owner-backend @owner-security
+# /packages/python/authz-core/       @owner-backend @owner-security
+# /apps/bff-customer/src/app/auth.py @owner-backend @owner-security
