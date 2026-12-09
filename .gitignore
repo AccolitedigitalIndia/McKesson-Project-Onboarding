@@ -28,7 +28,8 @@ htmlcov/
 !apps/*/.env.dev
 !apps/*/.env.local
 !apps/web-internal/.env.development
-
+!services/invitation-service/.env.dev
+!services/invitation-service/.env.local
 # Infrastructure environment
 .envrc
 

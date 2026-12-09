@@ -35,7 +35,7 @@
 4. **Permissions.** *(Amended after the portal-roles change on `demo`: Okta sends staff no groups, so
    a sign-in no longer writes permissions and there is no role refresh.)* A staff member's
    permissions are the roles an admin assigned in the portal (`user_group`, read through
-   `mckesson_db.access.load_staff_access` in the internal tenant) and the permissions those roles
+   `mckesson_db.access.load_staff_access`, over all the internal tenants the user belongs to, ADR-0008) and the permissions those roles
    carry. An external user's permissions come from their role (`primary` or `secondary`,
    `user_addon_info.is_primary`) through the matrix groups of those names. Both are read from the
    database on every call, so a change applies at once. An external user must belong to an active

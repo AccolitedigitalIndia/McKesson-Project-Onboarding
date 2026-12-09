@@ -182,8 +182,10 @@ class ServiceTokenResolver:
             async with asyncio.timeout(self._lookup_timeout), self._lookup() as lookup:
                 view = await lookup.session(claims.session_uid)
                 problem = self._problem(view, claims.user_uid)
-                if problem is None and view is not None and view.user_type != UserType.INTERNAL:
-                    # Narrow, never widen: only tenants the token names AND the user has now.
+                if problem is None and view is not None:
+                    # Narrow, never widen: only tenants the token names AND the user has now, for
+                    # staff too (ADR-0008): a member removed from the super tenant stops seeing
+                    # everything at once, not when the token expires.
                     tenants = tenants & await lookup.tenant_uids(view.user_uid)
         except Exception as exc:  # fail closed on anything, a timeout included
             # Type only: the message can carry SQL parameters.

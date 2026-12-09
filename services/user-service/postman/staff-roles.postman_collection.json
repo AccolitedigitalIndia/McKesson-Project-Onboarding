@@ -475,7 +475,7 @@
             "exec": [
               "pm.test('status is 201', () => pm.response.to.have.status(201));",
               "pm.collectionVariables.set('jane_uid', pm.response.json().uid);",
-              "pm.test('McKesson tenant', () => pm.expect(pm.response.json().tenant_uids).to.eql(['00000000-0000-0000-0000-000000000001']));"
+              "pm.test('Provider Solutions tenant', () => pm.expect(pm.response.json().tenant_uids).to.eql(['00000000-0000-0000-0000-000000020000']));"
             ]
           }
         }
@@ -593,7 +593,7 @@
             "type": "text/javascript",
             "exec": [
               "pm.test('status is 201', () => pm.response.to.have.status(201));",
-              "pm.test('McKesson tenant by default', () => pm.expect(pm.response.json().tenant_uid).to.eql('00000000-0000-0000-0000-000000000001'));",
+              "pm.test('Provider Solutions tenant by default', () => pm.expect(pm.response.json().tenant_uid).to.eql('00000000-0000-0000-0000-000000020000'));",
               "pm.collectionVariables.set('assignment_uid', pm.response.json().uid);"
             ]
           }

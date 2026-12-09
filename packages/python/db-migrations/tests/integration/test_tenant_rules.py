@@ -10,17 +10,21 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from tests.helpers import (
+    set_primary,
     INTERNAL_TENANT,
+    PS_TENANT,
+    SES_TENANT,
     TABLES,
     UNASSIGNED_TENANT,
     column,
     must_fail,
     new_tenant,
     new_user,
+    scalar,
 )
 
 
-async def test_seven_tables_and_the_internal_tenant_are_created(conn: AsyncConnection) -> None:
+async def test_nine_tables_and_the_reserved_tenants_are_created(conn: AsyncConnection) -> None:
     assert await column(
         conn,
         "SELECT table_name FROM information_schema.tables WHERE table_schema = 'onboard' ORDER BY 1",
@@ -34,6 +38,8 @@ async def test_seven_tables_and_the_internal_tenant_are_created(conn: AsyncConne
     ).all()
     assert [tuple(r) for r in row] == [
         (INTERNAL_TENANT, "MCKESSON", "internal", "McKesson", "active", None),
+        (PS_TENANT, "PS", "internal", "Provider Solutions", "active", None),
+        (SES_TENANT, "SES", "internal", "SES", "active", None),
         (UNASSIGNED_TENANT, "UNASSIGNED", "external", "Unassigned (invited users)", "active", None),
     ]
 
@@ -44,12 +50,13 @@ async def test_customer_tenants_get_generated_uids(conn: AsyncConnection) -> Non
     assert uuid.UUID(a).version == 4
 
 
-async def test_second_internal_tenant_is_rejected(conn: AsyncConnection) -> None:
-    await must_fail(
+async def test_more_internal_tenants_can_be_added(conn: AsyncConnection) -> None:
+    uid = await scalar(
         conn,
-        "INSERT INTO onboard.tenant (tenant_code, tenant_type, name) VALUES ('OTHER','internal','Other')",
-        "tenant_reserved_uid_ck",
+        "INSERT INTO onboard.tenant (tenant_code, tenant_type, name) "
+        "VALUES ('OTHER','internal','Other') RETURNING uid",
     )
+    assert uid is not None
 
 
 async def test_customer_tenant_cannot_take_the_reserved_uid(conn: AsyncConnection) -> None:
@@ -64,6 +71,7 @@ async def test_customer_tenant_cannot_take_the_reserved_uid(conn: AsyncConnectio
 async def test_external_user_in_the_internal_tenant_is_rejected(conn: AsyncConnection) -> None:
     await new_tenant(conn)  # unrelated, only checks nothing else interferes
     uid = await new_user(conn, "external", await new_tenant(conn, "OTHERX"), "a@example.com")
+    await set_primary(conn, uid)  # so the primary-only rule does not answer first
     await must_fail(
         conn,
         f"INSERT INTO onboard.user_tenant (user_uid, tenant_uid) VALUES (:u, '{INTERNAL_TENANT}')",
@@ -84,27 +92,43 @@ async def test_internal_user_in_a_customer_tenant_is_rejected(conn: AsyncConnect
     )
 
 
-async def test_disabling_the_internal_tenant_is_rejected(conn: AsyncConnection) -> None:
+@pytest.mark.parametrize("uid", [INTERNAL_TENANT, PS_TENANT, SES_TENANT])
+async def test_reserved_internal_tenants_are_protected(conn: AsyncConnection, uid: str) -> None:
     await must_fail(
         conn,
-        f"UPDATE onboard.tenant SET status = 'disabled' WHERE uid = '{INTERNAL_TENANT}'",
+        f"UPDATE onboard.tenant SET status = 'disabled' WHERE uid = '{uid}'",
         "tenant_internal_active_ck",
     )
-
-
-async def test_deleting_the_internal_tenant_is_rejected(conn: AsyncConnection) -> None:
+    await must_fail(
+        conn, f"DELETE FROM onboard.tenant WHERE uid = '{uid}'", "cannot be deleted or renumbered"
+    )
     await must_fail(
         conn,
-        f"DELETE FROM onboard.tenant WHERE uid = '{INTERNAL_TENANT}'",
+        f"UPDATE onboard.tenant SET uid = gen_random_uuid() WHERE uid = '{uid}'",
         "cannot be deleted or renumbered",
     )
 
 
-async def test_renumbering_the_internal_tenant_is_rejected(conn: AsyncConnection) -> None:
+@pytest.mark.parametrize("uid", [PS_TENANT, SES_TENANT])
+async def test_a_customer_tenant_cannot_take_a_reserved_internal_uid(
+    conn: AsyncConnection, uid: str
+) -> None:
     await must_fail(
         conn,
-        f"UPDATE onboard.tenant SET uid = gen_random_uuid() WHERE uid = '{INTERNAL_TENANT}'",
-        "cannot be deleted or renumbered",
+        "INSERT INTO onboard.tenant (uid, tenant_code, tenant_type, name) "
+        f"VALUES ('{uid}', 'FAKE', 'external', 'Fake')",
+        "tenant_reserved_uid_ck",
+    )
+
+
+async def test_the_reserved_tenants_are_seeded_once(conn: AsyncConnection) -> None:
+    assert (
+        await scalar(
+            conn,
+            "SELECT count(*) FROM onboard.tenant WHERE tenant_type = 'internal' "
+            f"AND uid IN ('{INTERNAL_TENANT}', '{PS_TENANT}', '{SES_TENANT}')",
+        )
+        == 3
     )
 
 

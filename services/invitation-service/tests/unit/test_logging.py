@@ -92,12 +92,18 @@ def _invite(
 def test_invitation_emits_its_business_events(make_settings: SettingsFactory) -> None:
     response, lines, _ = _invite(make_settings)
 
-    assert response.status_code == 201
+    assert response.status_code == 202
     events = [x["event"] for x in lines]
     assert "invited_user_recorded" in events
     assert "user_service_call_completed" in events
     sent = next(x for x in lines if x["event"] == "invitation_sent")
-    assert sent["user_uid"] == response.json()["uid"]
+    # The response says nothing about the person; the log has the id.
+    assert response.json() == {"status": "accepted"}
+    assert (
+        sent["user_uid"]
+        == next(x for x in lines if x["event"] == "invited_user_recorded")["user_uid"]
+    )
+    assert sent["action"] == "created"
     assert isinstance(sent["duration_ms"], float)
     calls = [x for x in lines if x["event"] == "user_service_call_completed"]
     assert {c["method"] for c in calls} == {"GET", "POST", "PATCH"}
@@ -111,8 +117,8 @@ def test_the_story_of_one_invitation_is_in_the_log_with_ids_only(
 ) -> None:
     response, lines, raw = _invite(make_settings)
 
-    uid = response.json()["uid"]
     by_event = {x["event"]: x for x in lines}
+    uid = by_event["invited_user_recorded"]["user_uid"]
     # What the user-service lookup found (nobody yet), without saying who it looked for.
     assert by_event["user_lookup_completed"]["found"] is False
     # The Okta side, by id: the user was staged, then activation (the email) was requested.
@@ -142,7 +148,7 @@ def test_every_response_carries_a_request_id_and_log_lines_share_it(
     assert request_id
     completed = next(x for x in lines if x["event"] == "request_completed")
     assert completed["request_id"] == request_id
-    assert completed["status_code"] == 201
+    assert completed["status_code"] == 202
 
 
 def test_no_log_line_contains_the_invitee_email(make_settings: SettingsFactory) -> None:

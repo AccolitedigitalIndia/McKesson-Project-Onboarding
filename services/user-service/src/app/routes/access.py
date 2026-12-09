@@ -13,7 +13,6 @@ from typing import Annotated
 
 from authz_core import trusted_service_for
 from fastapi import APIRouter, Depends, Query, Response
-from mckesson_db import INTERNAL_TENANT_UID
 from sqlalchemy.exc import IntegrityError
 
 from app.access_schemas import (
@@ -297,9 +296,10 @@ access_router = APIRouter(prefix="/users", tags=["role assignments"])
 @access_router.get("/{uid}/access", response_model=AccessOut)
 @trusted_service_for(BFF_INTERNAL)
 async def get_access(
-    uid: uuid.UUID, service: Service, tenant_uid: uuid.UUID = INTERNAL_TENANT_UID
+    uid: uuid.UUID, service: Service, tenant_uid: uuid.UUID | None = None
 ) -> object:
-    """What the staff member can do: active roles and the active permissions they carry."""
+    """What the staff member can do: active roles and the active permissions they carry, in the
+    tenant asked for, or added together over every internal tenant they belong to."""
     result = await service.access(uid, tenant_uid)
     if result is None:
         raise _not_found("User")

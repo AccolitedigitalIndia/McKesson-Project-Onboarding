@@ -68,6 +68,32 @@ ingress:
     rateLimitRps: 2 # requests per second per caller IP
     allowedSourceRanges: [] # optional CIDRs (e.g. a VPN's egress range); empty = any IP
 
+webInternal:
+  enabled: false
+  image:
+    repository: web-internal
+    tag: ""
+  replicas: 1
+  containerPort: 8080 # nginx-unprivileged (infra/docker/web.Dockerfile, APP=web-internal)
+  servicePort: 80
+  resources:
+    requests: { cpu: 25m, memory: 32Mi }
+    limits: { memory: 128Mi }
+
+# Staff app ingress (templates/internal-ingress.yaml): its own hostname, like the customer app has its own.
+# /auth and /api go to bff-internal UNCHANGED (its routes already start with /api, unlike bff-customer's),
+# everything else to web-internal. Needs webInternal and services.bff-internal enabled.
+internalIngress:
+  enabled: false
+  name: onboarding-internal
+  className: webapprouting.kubernetes.azure.com
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-body-size: 25m
+  host: ""
+  tls:
+    enabled: false
+    secretName: ""
+
 # Key Vault integration through the Secrets Store CSI driver and workload identity.
 # When enabled, the listed Key Vault secrets are synced into a Kubernetes Secret
 # (bffCustomer.secretName) at pod start and loaded as environment variables.
@@ -116,6 +142,23 @@ services:
     resources:
       requests: { cpu: 50m, memory: 128Mi }
       limits: { memory: 384Mi }
+  # Staff API. Reached through internalIngress (/auth and /api), not by the other services.
+  bff-internal:
+    enabled: false
+    image:
+      repository: bff-internal
+      tag: ""
+    port: 8001
+    readinessPath: /health
+    livenessPath: /health
+    workloadIdentityClientId: ""
+    config:
+      LOG_FORMAT: json
+      SERVICE_NAME: bff-internal
+    secrets: [] # - { objectName: dev-database-url, envName: DATABASE_URL }
+    resources:
+      requests: { cpu: 100m, memory: 192Mi }
+      limits: { memory: 512Mi }
 
 # Alembic migration as a Helm hook (pre-install / pre-upgrade). Needs DATABASE_URL in the secret.
 migration:

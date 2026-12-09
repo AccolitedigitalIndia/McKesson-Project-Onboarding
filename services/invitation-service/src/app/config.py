@@ -4,8 +4,9 @@ The Okta org URL and the credentials for its Management API are required, and a 
 fails at startup, not on the first request. Only the secret comes from Azure Key Vault (see
 `app.keyvault`): the OAuth private key, or the static token and URL in local development. The org
 URL, client id and key id are plain configuration. Deployed, the service authenticates as an OAuth
-service app (client id + private key); a static SSWS API token is accepted only in local,
-development and dev.
+service app (client id + private key), optionally with DPoP; a static SSWS API token, or a
+credential in an environment variable instead of Key Vault, is accepted only when ENVIRONMENT is
+local (dev is deployed).
 """
 
 from __future__ import annotations
@@ -58,7 +59,8 @@ class Settings(BaseSettings):
     # static token) comes from Key Vault, the org URL and client id from the environment. SecretStr
     # keeps secrets out of reprs, logs and tracebacks. Exactly one credential set is required:
     #  * OAuth service app (deployed): client id + private key (PEM), optional key id (`kid`),
-    #    scopes and signing algorithm. The app needs DPoP off and the scopes granted in Okta.
+    #    scopes and signing algorithm. The scopes must be granted in Okta, and the app's "Require
+    #    DPoP header" setting must equal OKTA_DPOP_ENABLED.
     #  * SSWS API token (local development only).
     okta_org_url: str
     okta_api_token: SecretStr | None = None
@@ -66,6 +68,8 @@ class Settings(BaseSettings):
     okta_private_key: SecretStr | None = None
     okta_key_id: str | None = None
     okta_scopes: str = "okta.users.manage"
+    # Sender-constrain the OAuth access token (RFC 9449). Off by default; OAuth service app only.
+    okta_dpop_enabled: bool = False
     okta_signing_alg: Literal["RS256", "RS384", "RS512", "ES256", "ES384", "ES512"] = "RS256"
     okta_timeout_seconds: float = Field(default=10.0, gt=0)
     # Retries when Okta rate-limits (429), answers 5xx or times out, with a back-off. The total
@@ -80,9 +84,16 @@ class Settings(BaseSettings):
     # pod's managed identity (Storage Blob Data Contributor on the container), never a key.
     okta_archive_enabled: bool = False
     okta_archive_account_url: str | None = None  # https://<account>.blob.core.windows.net
-    okta_archive_container: str = "okta-audit-local"
+    okta_archive_container: str | None = None  # required when enabled: no default name
     okta_archive_blob_tier: Literal["Hot", "Cool", "Cold"] = "Cold"
     okta_archive_queue_size: int = Field(default=1000, gt=0)
+    # Mask emails, names and phones in stored bodies (ADR-0005: no personal data in logs). On unless
+    # compliance approves storing them (decision D1).
+    okta_archive_mask_pii: bool = True
+    # Hosts archived besides Okta's own domains (*.okta.com, *.oktapreview.com, *.okta-emea.com) and
+    # OKTA_ORG_URL's host: comma-separated, `*` wildcards allowed. Every httpx call to a listed
+    # host is archived, whichever client makes it, so a new API is covered by adding its host here.
+    okta_archive_extra_hosts: str = ""
     # DEMO ONLY: print a redacted copy of Okta's create-user response to the terminal (see
     # app/demo_print.py). Ignored unless ENVIRONMENT is local.
     demo_print_okta_response: bool = False
@@ -113,6 +124,8 @@ class Settings(BaseSettings):
     @model_validator(mode="after")
     def _one_okta_credential(self) -> Settings:
         has_oauth = bool(self.okta_client_id) or self.okta_private_key is not None
+        if self.okta_dpop_enabled and not has_oauth:
+            raise ValueError("OKTA_DPOP_ENABLED needs the OAuth service app, not a static token")
         if has_oauth and self.okta_api_token is not None:
             raise ValueError("set the OAuth service app or OKTA_API_TOKEN, not both")
         if has_oauth:
@@ -162,6 +175,13 @@ class Settings(BaseSettings):
                     "OKTA_ARCHIVE_ACCOUNT_URL must be an https:// URL when OKTA_ARCHIVE_ENABLED"
                 )
             self.okta_archive_account_url = url
+            container = (self.okta_archive_container or "").strip()
+            if not container:
+                raise ValueError(
+                    "OKTA_ARCHIVE_CONTAINER must be set when OKTA_ARCHIVE_ENABLED "
+                    "(the container the archive writes to)"
+                )
+            self.okta_archive_container = container
         return self
 
     @field_validator("okta_org_url")

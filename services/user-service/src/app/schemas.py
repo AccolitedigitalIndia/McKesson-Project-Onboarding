@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from typing import Annotated, Self
+from typing import Annotated, Literal, Self
 
-from mckesson_db import INTERNAL_TENANT_UID
-from mckesson_db.constants import UserStatus, UserType
+from mckesson_db import PROVIDER_SOLUTIONS_TENANT_UID
+from mckesson_db.constants import OktaStatusEventOutcome, UserStatus, UserType
 from pydantic import (
     AwareDatetime,
     BaseModel,
@@ -31,7 +31,7 @@ class UserCreate(BaseModel):
 
     user_type: UserType
     # An external user names its tenant by uid OR by code (exactly one); the repository resolves
-    # the code. An internal user takes neither and is placed on the McKesson tenant.
+    # the code. An internal user takes neither and is placed on the Provider Solutions tenant.
     tenant_uid: uuid.UUID | None = None
     tenant_code: TenantCode | None = None
     # Stored on user_addon_info, so only an external user can be primary.
@@ -63,7 +63,9 @@ class UserCreate(BaseModel):
             if self.is_primary:
                 raise ValueError("only an external user can be primary")
             if self.tenant_uid is None:
-                self.tenant_uid = INTERNAL_TENANT_UID
+                # TODO: phase 1 has one internal group that owns cases and holds the staff. Make the
+                # default tenant of new staff configurable when more internal tenants are in use.
+                self.tenant_uid = PROVIDER_SOLUTIONS_TENANT_UID
         return self
 
 
@@ -146,9 +148,22 @@ class TenantLinkOut(BaseModel):
 
 
 class TenantLinkCreate(BaseModel):
+    """The tenant to add: by uid OR by tenant code (exactly one)."""
+
     model_config = ConfigDict(extra="forbid")
 
-    tenant_uid: uuid.UUID
+    tenant_uid: uuid.UUID | None = None
+    tenant_code: TenantCode | None = None
+    # Create the customer tenant when no tenant has this code (needs `tenant_code`).
+    create_tenant: bool = False
+
+    @model_validator(mode="after")
+    def _one_tenant(self) -> Self:
+        if (self.tenant_uid is None) == (self.tenant_code is None):
+            raise ValueError("send exactly one of tenant_uid or tenant_code")
+        if self.create_tenant and self.tenant_code is None:
+            raise ValueError("create_tenant needs a tenant_code")
+        return self
 
 
 class UserOut(BaseModel):
@@ -206,3 +221,71 @@ class InactiveUserReport(BaseModel):
     total: int
     limit: int
     offset: int
+
+
+# The Okta lifecycle events bff-customer's event hook forwards (MPL344-D1). Lock-out and password
+# expiry are not among them (Open Question Q5).
+OktaLifecycleEventType = Literal[
+    "user.lifecycle.activate",
+    "user.lifecycle.suspend",
+    "user.lifecycle.unsuspend",
+    "user.lifecycle.deactivate",
+    "user.lifecycle.delete.initiated",
+    "user.account.update_password",
+]
+
+# The events whose outcome the event type does not tell: activate leaves the user PROVISIONED (a
+# new invitation, or a reactivation that kept a passkey) or ACTIVE; a password change can be the
+# step that makes a PROVISIONED user ACTIVE. For these the caller reads Okta's status and sends it.
+OKTA_EVENTS_NEEDING_STATUS = frozenset({"user.lifecycle.activate", "user.account.update_password"})
+
+# Okta's user statuses (https://developer.okta.com/docs/reference/api/users/#user-status).
+OktaUserStatus = Literal[
+    "STAGED",
+    "PROVISIONED",
+    "ACTIVE",
+    "RECOVERY",
+    "PASSWORD_EXPIRED",
+    "LOCKED_OUT",
+    "SUSPENDED",
+    "DEPROVISIONED",
+]
+
+
+class OktaStatusEventCreate(BaseModel):
+    """One Okta lifecycle event about the external user with ``okta_user_id``.
+
+    ``okta_status`` is Okta's status read after the event: required for the events in
+    ``OKTA_EVENTS_NEEDING_STATUS``, not accepted for the others (their outcome is fixed).
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    okta_user_id: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+    okta_event_id: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+    event_type: OktaLifecycleEventType
+    # Okta's `published` time, with its timezone (a naive or missing time is a 422): the user
+    # follows the newest event by this time, so an event without one cannot be placed.
+    occurred_at: AwareDatetime
+    okta_status: OktaUserStatus | None = None
+
+    @model_validator(mode="after")
+    def _status_when_needed(self) -> Self:
+        needs = self.event_type in OKTA_EVENTS_NEEDING_STATUS
+        if needs and self.okta_status is None:
+            raise ValueError(f"okta_status is required for {self.event_type}")
+        if not needs and self.okta_status is not None:
+            raise ValueError(f"okta_status is not accepted for {self.event_type}")
+        return self
+
+
+class OktaStatusEventResult(BaseModel):
+    """What the event did. ``duplicate``: Okta redelivered an event already processed (nothing was
+    written; ``outcome`` is what the first delivery did)."""
+
+    outcome: OktaStatusEventOutcome
+    duplicate: bool
+    status_before: UserStatus  # the user's status before the event (``user.status`` is after)
+    # When this event's factor reset was done; None until bff-customer records it.
+    factors_reset_at: AwareDatetime | None = None
+    user: UserOut

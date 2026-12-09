@@ -55,6 +55,7 @@ Things the models do on purpose:
 
 - The composite-key relationships (Okta details, grants) join on the uid and never copy `user_type` between rows, so a user whose type does not match is rejected by the database instead of being rewritten to match.
 - Migration 0003 seeds two reserved rows: the internal tenant (McKesson) and the **system user**, who work the system does itself (background jobs, timers, integrations, the workflow engine) is recorded against, so a table that requires `created_by` and `updated_by` has a user to point at. Its uid is the maximum UUID (`ffffffff-ffff-ffff-ffff-ffffffffffff`, RFC 9562 "Max UUID", which `gen_random_uuid()` can never produce); it is internal, `disabled` (it can never sign in and is never offered as an assignee), a member of the internal tenant, and its email is `workflow-engine@system.invalid` (`.invalid` never resolves). `constants.SYSTEM_USER_UID` is the same value. A database that had already run 0003 before this seed was added does not get it from Alembic: insert it by hand (see the migration for the values).
+- An Okta lifecycle event (activate, suspend, unsuspend, deactivate, delete) applied to an external user is a row in `onboard.user_okta_status_event`: Okta's event uuid (unique, so a redelivery is not applied twice), Okta's time (`occurred_at`; the user follows the newest event, an older one is kept as `superseded`), and the OnBoard status before and after. It is the user's history of Okta-driven transitions and is deleted with the user. Ids and statuses only, no personal data.
 - A signed-in session is a row in `onboard.user_session`, for a user of any type: only the SHA-256 of the cookie secret is stored (`token_hash`, unique), the Okta refresh token is stored encrypted by the application (`idp_refresh_token_enc`), and the row is deleted when the session ends or the user is deleted. It holds no groups, no permissions and no tenant: those are read from `user_permission` and `user_tenant` on every call. The library that uses it is `packages/python/session-core` (ADR-0006).
 - A user belongs to one or more tenants through `onboard.user_tenant` (`User.tenant_links` / `Tenant.user_links` are the writable side, `User.tenants` / `Tenant.users` read-only shortcuts). The user's type must equal the tenant's type: a trigger (`user_tenant_check_type`) rejects a mismatch, and two more refuse to change a user's or tenant's type while memberships exist. The database does not require a user to have a tenant; the service that creates the user creates the first membership in the same transaction.
 - Relationships use `lazy="raise"`. An unloaded relationship is an error, not a hidden query (which would crash in async code): load what you need with `selectinload`.
@@ -98,6 +99,7 @@ src/mckesson_db/
     user.py                             user, user_addon_info
     user_tenant.py                      user_tenant (which tenants a user belongs to)
     session.py                          user_session (signed-in sessions)
+    okta_status_event.py                user_okta_status_event (Okta lifecycle events per user)
     access.py                           auth_group, auth_permission, auth_group_permission, user_group
 migrations/
   env.py                                async engine, models as the comparison target, advisory lock
@@ -112,6 +114,10 @@ migrations/
     0008_user_group.py                  user_group replaces user_permission (staff roles assigned in the portal)
     0009_user_session.py                user_session (sessions of users of any type)
     0011_permission_matrix.py           permission matrix of Epic E5 (proposed): staff roles, customer roles, permission codes
+    MTIS_0001_internal_tenants.py       more than one internal tenant: Provider Solutions (PS) and SES, staff copied into PS (its "only a primary external user in several tenants" rule was dropped by MPL971_0001)
+    OKTA_0001_user_okta_status_event.py user_okta_status_event: Okta lifecycle events applied to a user (MPL344-D1)
+    OKTA_0002_user_okta_status_event_factors_reset.py  factors_reset_at: when a reactivation's factor reset was done
+    MPL971_0001_drop_primary_only_tenant_triggers.py  any external user may belong to several tenants (drops the MTIS_0001 primary-only triggers; its downgrade refuses while a non-primary customer has several tenants)
 tests/
   unit/                                 no database needed
   integration/                          needs PostgreSQL 16 (see Tests)
