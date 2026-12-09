@@ -2,7 +2,7 @@
 --   * 9 rules the stage-catalog facts name (skeletons: McKesson has not supplied what they require)
 --   * 11 draft rules of the HTML sample (Sample_Rules_Onboarding.html)
 --   * 12 rules and 2 lists of the Rules Editor POC branch (origin/RuleEditor-POC, services/onboard-rules)
--- Only the rule is created here. What a rule says is in its rule version (025_rule_versions.sql), in the markup header: the POC
+-- Only the rule is created here. What a rule says is in its rule version (026_rule_versions.sql), in the markup header: the POC
 -- kind (decision rule, data requirement, data validation, list), the owner, the effective date, and the fields it uses and produces.
 -- kind here is the coarse category of the schema. It is `decision` for the POC rules and lists, whatever their POC kind, because the
 -- schema's kinds do not match the POC's. The 9 skeletons carry placeholder kinds and owners.

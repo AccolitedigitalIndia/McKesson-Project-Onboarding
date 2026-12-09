@@ -1,6 +1,6 @@
 """The live rules: the 9 rule facts of the Model design tab, answered by the pinned rule versions.
 
-The rule text is read from the seed (int-test/db/025_rule_versions.sql) exactly as it is pinned:
+The rule text is read from the seed (int-test/db/026_rule_versions.sql) exactly as it is pinned:
 version 2 of the 9 stage-catalog rules, and the POC rule required_documents with its list.
 """
 
@@ -38,7 +38,7 @@ SIGNED = DocumentState(signed=True, scan_status="clean", validation_status="pass
 
 def _markups() -> dict[tuple[str, int], str]:
     """Every rule markup of the seed, by (rule key, version). A later insert is a later version."""
-    sql = (SCRIPTS_DIR / "025_rule_versions.sql").read_text(encoding="utf-8")
+    sql = (SCRIPTS_DIR / "026_rule_versions.sql").read_text(encoding="utf-8")
     found: dict[tuple[str, int], str] = {}
     for m in re.finditer(r"\('([a-z0-9_]+)',\s*'(---\n.*?)'\)", sql, re.S):
         text = m.group(2).replace("''", "'")
