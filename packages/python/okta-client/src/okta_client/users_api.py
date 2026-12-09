@@ -407,6 +407,11 @@ class OktaUsersApiClient:
                 error_class: type[OktaError] = (
                     OktaRateLimitError if status_code == 429 else OktaUnavailableError
                 )
+            elif is_retryable_status(status_code):
+                # A 5xx (or 429) on a call that must not be repeated (activate and reactivate send
+                # an email): one attempt, correctly, but it is still an Okta outage and is
+                # classified like one (MPL344-D11).
+                error_class = OktaRateLimitError if status_code == 429 else OktaUnavailableError
             elif status_code == 401:
                 error_class = OktaAuthError
             else:
