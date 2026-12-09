@@ -228,13 +228,24 @@ async def enable_user(uid: uuid.UUID, service: Service, actor: Actor) -> object:
 
 
 @router.post("/{uid}/tenants", response_model=UserOut)
-@trusted_service_for(BFF_INTERNAL)
+@trusted_service_for(BFF_INTERNAL, INVITATION_SERVICE)
 async def add_tenant(
     uid: uuid.UUID, body: TenantLinkCreate, service: Service, actor: Actor
 ) -> object:
-    """Make the user a member of one more tenant (409 `already_member` if they already are)."""
+    """Make the user a member of one more tenant (409 `already_member` if they already are).
+
+    The tenant is named by uid or by tenant code. With `create_tenant` a code no tenant has yet
+    creates a customer tenant. The invitation-service uses this when an address that already has an
+    account is invited to another tenant (no invitation is sent).
+    """
+    tenant_uid = body.tenant_uid
+    if tenant_uid is None:
+        assert body.tenant_code is not None  # the schema guarantees one of the two
+        tenant_uid = await service.tenant_uid_for_code(
+            body.tenant_code, create=body.create_tenant, actor=actor
+        )
     try:
-        user = await service.add_tenant(uid, body.tenant_uid, actor)
+        user = await service.add_tenant(uid, tenant_uid, actor)
     except IntegrityError as exc:
         raise map_integrity_error(exc) from exc
     if user is None:

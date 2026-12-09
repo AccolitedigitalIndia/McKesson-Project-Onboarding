@@ -114,9 +114,10 @@ migrations/
     0008_user_group.py                  user_group replaces user_permission (staff roles assigned in the portal)
     0009_user_session.py                user_session (sessions of users of any type)
     0011_permission_matrix.py           permission matrix of Epic E5 (proposed): staff roles, customer roles, permission codes
-    MTIS_0001_internal_tenants.py       more than one internal tenant: Provider Solutions (PS) and SES, staff copied into PS, only a primary external user in several tenants
+    MTIS_0001_internal_tenants.py       more than one internal tenant: Provider Solutions (PS) and SES, staff copied into PS (its "only a primary external user in several tenants" rule was dropped by MPL971_0001)
     OKTA_0001_user_okta_status_event.py user_okta_status_event: Okta lifecycle events applied to a user (MPL344-D1)
     OKTA_0002_user_okta_status_event_factors_reset.py  factors_reset_at: when a reactivation's factor reset was done
+    MPL971_0001_drop_primary_only_tenant_triggers.py  any external user may belong to several tenants (drops the MTIS_0001 primary-only triggers; its downgrade refuses while a non-primary customer has several tenants)
 tests/
   unit/                                 no database needed
   integration/                          needs PostgreSQL 16 (see Tests)

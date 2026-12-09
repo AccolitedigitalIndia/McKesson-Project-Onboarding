@@ -46,6 +46,9 @@ INVITATION_ROUTES = [
     ("POST", "/users"),
     ("PATCH", f"/users/{UID}/okta"),
     ("DELETE", f"/users/{UID}/invitation-bounce"),
+    # An address that already has an account is given the tenant it is invited to (shared with
+    # the admin service; removing a tenant stays the admin service's alone).
+    ("POST", f"/users/{UID}/tenants"),
 ]
 BOUNCE_ROUTES = [("POST", "/users/invitation-bounces")]
 # The destructive ones Sree listed: the admin service only.
@@ -55,7 +58,7 @@ ADMIN_ONLY = [
     ("POST", f"/auth-groups/{UID}/permissions"),
     ("POST", "/user-groups"),
     ("DELETE", f"/users/{UID}"),
-    ("POST", f"/users/{UID}/tenants"),
+    ("DELETE", f"/users/{UID}/tenants/{UID}"),
     # The inactivity report (deactivation review) is the staff app's, so the admin service only.
     ("GET", "/users/inactive"),
 ]

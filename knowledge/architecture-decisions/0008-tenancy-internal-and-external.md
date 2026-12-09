@@ -23,9 +23,20 @@
    Provider Solutions (`...020000`, code `PS`, owns the cases of phase 1 and is the default home of new
    staff) and SES (`...030000`, reserved, no members yet). The database refuses to delete, renumber or
    disable them. More internal tenants can be added.
-3. **D3: only a primary external user can belong to several tenants.** A trigger on `user_tenant`
-   refuses a second tenant for a non-primary external user; the `UNASSIGNED` placeholder does not count.
-   A trigger on `user_addon_info` refuses to clear `is_primary` while the user has several tenants.
+3. **D3: any external user can belong to several customer tenants.** *(Changed by MPL-971, migration
+   `MPL971_0001`; it replaces the original rule "only a primary external user", which two triggers
+   enforced and the owner agreed to drop.)* Giving an existing contact a further customer tenant (a new
+   site) is done by an administrator (D6) or by an invitation for that tenant: when the address
+   already has an account (pending or active), the invitation-service gives that user the tenant
+   (`POST /users/{uid}/tenants`; a tenant code no tenant has yet creates the customer tenant) and sends
+   no email. Asking for a tenant the user already has is a 409 `already_member`. A new address and a
+   linked one both get 202 `accepted` with no detail in the body; only the calling service is told,
+   in the `X-Address-Had-Account` header, and it must not pass that on.
+   `is_primary` stays as the flag of who leads an onboarding. It is **per user, not per tenant**:
+   a contact is the lead everywhere or nowhere, so "lead at site A, ordinary contact at site B" is not
+   expressed. The database no longer stops a tenant having several primary users, nor a multi-tenant
+   user from being demoted. An external user with **no** `user_addon_info` row holds no permissions
+   (`load_permission_codes`), whatever their tenants. A per-tenant flag is an open item (section 3).
 4. **D4: the visibility rule.** A member of the super tenant sees every tenant. Another internal user
    sees the cases whose owning tenant is one of theirs. An external user sees the cases of the customer
    tenants they belong to. No tenants means nothing is visible, never "no filter".
@@ -33,8 +44,9 @@
 5. **D5: viewing is not acting.** Being in the super tenant gives visibility only. What a person may do
    comes from their roles, read on every call (ADR-0007). A staff member's roles are added together over
    every internal tenant they belong to.
-6. **D6: only an administrator adds a member.** The admin proxy of `bff-internal` (`roles.manage`) is the
-   only way to add or remove a membership. Adding or removing a member of the super tenant is logged by
+6. **D6: an administrator adds or removes a member.** The admin proxy of `bff-internal` (`roles.manage`)
+   adds or removes any membership; the invitation-service adds a customer tenant to an existing
+   external user it is asked to invite (D3), and cannot remove one. Adding or removing a member of the super tenant is logged by
    `user-service` as `super_tenant_member_added` / `super_tenant_member_removed`, with the actor.
 7. **D7: the tenants come from the database.** The staff access responses list the person's tenants
    (`code`, `name`) and `is_super`. No code compares a tenant name to a string.
@@ -48,5 +60,11 @@
   because no environment has staff beyond the administrators. Revisit before real staff are added.
 - **Stage 2.** `runtime.onboarding_case.owning_tenant_uid`, the worker's task and case queries, the
   worker's way of knowing the caller's tenants, and the event door.
+- **`is_primary` is per user.** Confirm with the owner that this is intended for contacts with several
+  tenants, or move the flag onto `user_tenant`. Until then a multi-site contact is primary at every site.
+- **Linking a contact to a second site is manual.** Only an administrator (`roles.manage`, through the
+  `bff-internal` admin proxy) can do it, and that proxy does not check that the administrator belongs to
+  the tenant being given. If "a primary contact adds a site" has to happen without an administrator, it
+  needs a staff-side flow in `bff-internal` that checks the requester's tenant scope first.
 - **`bff-customer`** still resolves one customer per user (the oldest membership). A primary user in
   several customer tenants needs a list and an active-customer choice.

@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from tests.helpers import (
     DELETE_OTHER_USERS,
+    HEAD,
     INTERNAL_TENANT,
     MODULE_ROOT,
     OLD_ROOT_TENANT,

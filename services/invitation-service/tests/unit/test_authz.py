@@ -88,7 +88,7 @@ def test_no_key_configured_is_open_only_for_an_explicit_local_run(
 ) -> None:
     # The behaviour kept for a developer laptop: environment `local`, no key.
     with TestClient(_working_app(make_settings, environment="local")) as client:
-        assert client.post("/invitationService", json=BODY).status_code == 201
+        assert client.post("/invitationService", json=BODY).status_code == 202
 
 
 def test_an_empty_key_counts_as_no_key(make_settings: SettingsFactory) -> None:
@@ -118,7 +118,7 @@ def test_wrong_key_401(make_settings: SettingsFactory) -> None:
 def test_right_key_200(make_settings: SettingsFactory) -> None:
     with TestClient(_working_app(make_settings, internal_api_key=KEY)) as client:
         response = client.post("/invitationService", json=BODY, headers={"X-API-Key": KEY})
-    assert response.status_code == 201  # the invitation was created: the key opened the route
+    assert response.status_code == 202  # the invitation was created: the key opened the route
 
 
 @pytest.mark.parametrize(
@@ -170,7 +170,7 @@ def test_a_trusted_route_needs_no_user(make_settings: SettingsFactory) -> None:
     # The key alone is enough: no cookie, no token, no user header.
     with TestClient(_working_app(make_settings, internal_api_key=KEY)) as client:
         response = client.post("/invitationService", json=BODY, headers={"X-API-Key": KEY})
-    assert response.status_code == 201
+    assert response.status_code == 202
 
 
 def test_every_route_is_declared(make_settings: SettingsFactory) -> None:
