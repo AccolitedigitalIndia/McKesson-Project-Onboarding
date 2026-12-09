@@ -18,6 +18,7 @@ import time
 import uuid
 from collections.abc import Iterable
 
+import structlog
 from opentelemetry import trace
 from starlette.datastructures import Headers, MutableHeaders
 from starlette.responses import JSONResponse
@@ -34,6 +35,17 @@ TRACE_RESPONSE_HEADER = "traceresponse"
 _REQUEST_ID_RE = re.compile(r"^[a-zA-Z0-9\-_]{1,64}$")
 # W3C traceparent: version-traceid-parentid-flags. All-zero trace/parent IDs are invalid.
 _TRACEPARENT_RE = re.compile(r"^[0-9a-f]{2}-([0-9a-f]{32})-([0-9a-f]{16})-[0-9a-f]{2}$")
+
+
+def correlation_headers() -> dict[str, str]:
+    """`X-Request-ID` for an outbound call, from the correlation ID bound to this request.
+
+    Add it to every call to another OnBoard service so one request can be followed across
+    services by its ID (the receiving side's `CorrelationMiddleware` adopts it). Empty outside a
+    request. The bound value was validated on the way in, so it is safe to send as a header.
+    """
+    request_id = structlog.contextvars.get_contextvars().get("request_id")
+    return {REQUEST_ID_HEADER: request_id} if isinstance(request_id, str) and request_id else {}
 
 
 def resolve_correlation(headers: Headers) -> tuple[str, str | None]:

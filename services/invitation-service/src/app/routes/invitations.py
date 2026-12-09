@@ -205,18 +205,35 @@ def _classify(exc: OktaError) -> _OktaFailure:
     return OKTA_REQUEST_FAILED
 
 
+# Failures that need someone's attention (ADR-0005): Okta is down or limiting us (after the
+# retries), our credentials are refused, or the org is out of licences. The rest (a profile Okta
+# refuses, an unknown user, any other client error) is the caller's: WARNING.
+_NEEDS_ATTENTION = frozenset(
+    {
+        OKTA_RATE_LIMITED.code,
+        OKTA_UNAVAILABLE.code,
+        OKTA_MISCONFIGURED.code,
+        OKTA_USER_LIMIT_REACHED.code,
+    }
+)
+
+
 def _okta_failed(event: str, exc: OktaError) -> HTTPException:
     failure = _classify(exc)
     # error_type tells a rate limit from an outage or a bad token; okta_request_id is what Okta
-    # support asks for. None of them holds personal data.
-    log.warning(
-        event,
-        status_code=exc.status_code,
-        code=exc.code,
-        error_type=type(exc).__name__,
-        okta_request_id=exc.request_id,
-        outcome=failure.code,
-    )
+    # support asks for. None of them holds personal data. Okta's id has its own field: `request_id`
+    # is the correlation ID the middleware binds, and must not be replaced on this line.
+    fields: dict[str, Any] = {
+        "status_code": exc.status_code,
+        "code": exc.code,
+        "error_type": type(exc).__name__,
+        "okta_request_id": exc.request_id,
+        "outcome": failure.code,
+    }
+    if failure.code in _NEEDS_ATTENTION:
+        log.error(event, exc_info=exc, **fields)
+    else:
+        log.warning(event, **fields)
     detail: dict[str, Any] = {
         "code": failure.code,
         "message": failure.message,

@@ -17,9 +17,14 @@ never logged, only names.
 from __future__ import annotations
 
 import os
+import time
+from urllib.parse import urlsplit
 
 from azure.identity import DefaultAzureCredential
 from azure.keyvault.secrets import SecretClient
+from onboard_logging import get_logger
+
+log = get_logger(__name__)
 
 # Dev vault; override with KEY_VAULT_URL.
 DEFAULT_VAULT_URL = "https://kv-mckesson-dev01.vault.azure.net"
@@ -34,6 +39,12 @@ SSWS_SECRETS: dict[str, str] = {
     "BFF-EXT-OKTA-API-TOKEN": "okta_api_token",
 }
 OAUTH_SECRETS: dict[str, str] = {"BFF-EXT-OKTA-PRIVATE-KEY": "okta_private_key"}
+
+
+def _vault_name(vault_url: str) -> str:
+    """`kv-mckesson-onboard-qa` from `https://kv-mckesson-onboard-qa.vault.azure.net`."""
+    host = urlsplit(vault_url).hostname or vault_url
+    return host.split(".", 1)[0]
 
 
 class KeyVaultError(RuntimeError):
@@ -51,17 +62,49 @@ def load_okta_secrets(method: str, vault_url: str | None = None) -> dict[str, st
     client = SecretClient(vault_url=vault_url, credential=DefaultAzureCredential())
     oauth = method == "oauth"
 
+    vault = _vault_name(vault_url)
     found: dict[str, str] = {}
     problems: list[str] = []
     for secret_name, field in (OAUTH_SECRETS if oauth else SSWS_SECRETS).items():
+        # One line per read (ADR-0005, every outbound call): the vault, the secret's name, how long
+        # it took and the outcome. Never the value; on failure the error class says permission
+        # denied versus unreachable versus wrong name.
+        started = time.perf_counter()
         try:
             value = (client.get_secret(secret_name).value or "").strip()
         except Exception as exc:  # missing secret, 403, network...
+            log.error(
+                "okta_secret_load_failed",
+                vault=vault,
+                secret_name=secret_name,
+                method=method,
+                error_type=type(exc).__name__,
+                duration_ms=round((time.perf_counter() - started) * 1000, 1),
+                outcome="failed",
+            )
             problems.append(f"{secret_name} ({type(exc).__name__})")
             continue
+        duration_ms = round((time.perf_counter() - started) * 1000, 1)
         if value:
             found[field] = value
+            log.info(
+                "okta_secret_loaded",
+                vault=vault,
+                secret_name=secret_name,
+                method=method,
+                duration_ms=duration_ms,
+                outcome="ok",
+            )
         else:
+            log.error(
+                "okta_secret_load_failed",
+                vault=vault,
+                secret_name=secret_name,
+                method=method,
+                error_type="EmptySecret",
+                duration_ms=duration_ms,
+                outcome="empty",
+            )
             problems.append(f"{secret_name} (empty)")
 
     if problems:
