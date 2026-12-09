@@ -24,6 +24,7 @@ EXPECTED_TABLES = {
     "user",
     "user_addon_info",
     "user_group",
+    "user_okta_status_event",
     "user_session",
     "user_tenant",
 }

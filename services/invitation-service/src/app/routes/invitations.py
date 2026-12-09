@@ -18,10 +18,18 @@ The user row turns `active` later, on the person's first sign-in to the customer
 (bff-customer, GET /me).
 
 This service never touches the database; `onboard.user` belongs to the user-service. Recording the
-person first means a bad tenant is rejected (422) before anything is sent to Okta. If an Okta call
-then fails, the user stays `invited` and the answer is 502; sending the same request again resumes:
-it finds the `invited` user and the Okta user the failed attempt created (STAGED: activate it;
-PROVISIONED: re-send the email). An address that already has an account answers 409.
+person first means a bad tenant is rejected (422) before anything is sent to Okta. Names Okta would
+refuse (over 50 characters, markup, digits) are refused (422) before step 1 (MPL344-D2).
+
+An Okta failure answers a status and a `detail` of `{code, message, retryable, reference}`
+(`reference` is this request's id, also the `x-request-id` header): 422
+`okta_validation_failed` (Okta refused the profile; `detail.causes`), 503 `okta_rate_limited`
+(retryable), 502 `okta_unavailable` (retryable), 502 `okta_misconfigured` (this service's
+credentials or scopes), 503 `okta_user_limit_reached` (the org's licensed active users) or 502
+`okta_request_failed` (anything else). The user stays `invited`; when `retryable`, sending the
+same request again resumes: it finds the `invited` user and the Okta user the
+failed attempt created (STAGED: activate it; PROVISIONED: re-send the email). An address that
+already has an account answers 409.
 
 Auth: a trusted internal caller only (`@trusted_service`): the shared interceptor needs
 `X-API-Key` to equal INTERNAL_API_KEY; with no key configured every call is refused, except when
@@ -34,15 +42,26 @@ import asyncio
 import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
+import structlog
 from authz_core import trusted_service
 from fastapi import APIRouter, HTTPException, Request, status
-from okta_client import OktaError, OktaUserExistsError, OktaUsersApiClient
+from okta_client import (
+    OktaAuthError,
+    OktaError,
+    OktaRateLimitError,
+    OktaUnavailableError,
+    OktaUserExistsError,
+    OktaUsersApiClient,
+    OktaValidationError,
+)
 from onboard_logging import get_logger
 
 from app.schemas.invitation import (
+    FactorResetRequest,
     InvitationCreate,
     InvitationRead,
     InvitationResend,
@@ -60,6 +79,9 @@ from app.user_service import (
 log = get_logger(__name__)
 
 INVITED = "invited"
+# Okta's names for a person invited without them (both are required in Okta's profile).
+DEFAULT_FIRST_NAME = "Test"
+DEFAULT_LAST_NAME = "User"
 ALREADY_ACTIVE = "already_active"
 
 
@@ -98,8 +120,8 @@ def _user_service(request: Request) -> UserServiceClient:
 
 
 def _names(body: InvitationCreate) -> tuple[str, str]:
-    local_part = str(body.email).split("@", 1)[0]
-    return body.first_name or local_part, body.last_name or "Invitee"
+    # Okta requires both names; a name the request leaves out is a placeholder for now.
+    return body.first_name or DEFAULT_FIRST_NAME, body.last_name or DEFAULT_LAST_NAME
 
 
 def _already_active() -> HTTPException:
@@ -114,17 +136,76 @@ def _already_active() -> HTTPException:
     )
 
 
+# What the caller gets when Okta fails: a status and a code per kind of failure, whether sending
+# the same request again can help, and the reference (this request's id) to quote to support.
+# Okta's own status is never passed through: its 401/403 are about this service's credentials or
+# the Okta org, not about the caller. Okta's text stays in the logs.
+@dataclass(frozen=True)
+class _OktaFailure:
+    status: int
+    code: str
+    message: str
+    retryable: bool
+
+
+OKTA_VALIDATION_FAILED = _OktaFailure(
+    422, "okta_validation_failed", "Okta refused the user's profile", False
+)
+OKTA_RATE_LIMITED = _OktaFailure(
+    503, "okta_rate_limited", "Okta is limiting requests; try again in a minute", True
+)
+OKTA_UNAVAILABLE = _OktaFailure(
+    502, "okta_unavailable", "Okta could not be reached; try again", True
+)
+OKTA_MISCONFIGURED = _OktaFailure(
+    502, "okta_misconfigured", "Okta refused this service's credentials", False
+)
+OKTA_USER_LIMIT_REACHED = _OktaFailure(
+    503, "okta_user_limit_reached", "The Okta org has reached its limit of active users", False
+)
+OKTA_REQUEST_FAILED = _OktaFailure(502, "okta_request_failed", "Okta request failed", False)
+
+# Okta's errorCode when activating a user would pass the org's licensed number of active users.
+_OKTA_USER_LIMIT_CODE = "user_activation_failure_due_to_limit"
+
+
+def _classify(exc: OktaError) -> _OktaFailure:
+    if isinstance(exc, OktaValidationError):
+        # The input is wrong, not Okta: the caller corrects it (Okta's causes name the field).
+        return OKTA_VALIDATION_FAILED
+    if isinstance(exc, OktaRateLimitError):
+        return OKTA_RATE_LIMITED
+    if isinstance(exc, OktaUnavailableError):
+        return OKTA_UNAVAILABLE
+    if exc.code == _OKTA_USER_LIMIT_CODE:
+        return OKTA_USER_LIMIT_REACHED
+    if isinstance(exc, OktaAuthError) or exc.status_code == status.HTTP_403_FORBIDDEN:
+        # A bad or expired credential, or a service app without the scope or admin role.
+        return OKTA_MISCONFIGURED
+    return OKTA_REQUEST_FAILED
+
+
 def _okta_failed(event: str, exc: OktaError) -> HTTPException:
-    # error_type tells a rate limit from an outage or a bad token; request_id is what Okta support
-    # asks for. Neither holds personal data.
+    failure = _classify(exc)
+    # error_type tells a rate limit from an outage or a bad token; okta_request_id is what Okta
+    # support asks for. None of them holds personal data.
     log.warning(
         event,
         status_code=exc.status_code,
         code=exc.code,
         error_type=type(exc).__name__,
-        request_id=exc.request_id,
+        okta_request_id=exc.request_id,
+        outcome=failure.code,
     )
-    return HTTPException(status.HTTP_502_BAD_GATEWAY, "Okta request failed")
+    detail: dict[str, Any] = {
+        "code": failure.code,
+        "message": failure.message,
+        "retryable": failure.retryable,
+        "reference": structlog.contextvars.get_contextvars().get("request_id"),
+    }
+    if isinstance(exc, OktaValidationError):
+        detail["causes"] = exc.causes
+    return HTTPException(failure.status, detail)
 
 
 def _user_service_failed(event: str, exc: UserServiceError) -> HTTPException:
@@ -227,11 +308,21 @@ async def _record_invited(
     status_code=status.HTTP_201_CREATED,
     responses={
         422: {
-            "description": "Invalid email; neither or both of tenant_uid / tenant_code; or the "
-            "tenant does not exist or is not a customer tenant"
+            "description": "Invalid email; a first or last name over 50 characters or with "
+            "characters other than letters and ' - . , and spaces; neither or both of "
+            "tenant_uid / tenant_code; the tenant does not exist or is not a customer tenant; "
+            "or Okta refused the profile (detail.code `okta_validation_failed`, detail.causes)"
         },
         409: {"description": "Already signed up, or the address already exists in Okta"},
-        502: {"description": "Okta or the user service failed; retry the same request"},
+        502: {
+            "description": "Okta failed (detail.code okta_unavailable, okta_misconfigured or "
+            "okta_request_failed; detail.retryable says whether to send it again) or the user "
+            "service failed (retry)"
+        },
+        503: {
+            "description": "Okta is rate limiting (okta_rate_limited, retry later) or the Okta "
+            "org is at its active-user limit (okta_user_limit_reached, not retryable)"
+        },
     },
 )
 @trusted_service
@@ -273,7 +364,15 @@ async def create_invitation(body: InvitationCreate, request: Request) -> UserRec
             "description": "Already active: detail.code is `already_active`, send the person to "
             "the sign-in page"
         },
-        502: {"description": "Okta or the user service failed; retry the same request"},
+        502: {
+            "description": "Okta failed (detail.code okta_unavailable, okta_misconfigured or "
+            "okta_request_failed; detail.retryable says whether to send it again) or the user "
+            "service failed (retry)"
+        },
+        503: {
+            "description": "Okta is rate limiting (okta_rate_limited, retry later) or the Okta "
+            "org is at its active-user limit (okta_user_limit_reached, not retryable)"
+        },
     },
 )
 @trusted_service
@@ -285,7 +384,7 @@ async def resend_invitation(body: InvitationResend, request: Request) -> UserRec
     okta = _okta(request)
     users = _user_service(request)
     email = str(body.email)
-    first_name, last_name = email.split("@", 1)[0], "Invitee"
+    first_name, last_name = DEFAULT_FIRST_NAME, DEFAULT_LAST_NAME
     started = time.monotonic()
 
     async with _one_at_a_time(email):
@@ -316,21 +415,27 @@ async def resend_invitation(body: InvitationResend, request: Request) -> UserRec
     "/recovery-state",
     response_model=RecoveryState,
     responses={
-        404: {"description": "Okta has no user for this address"},
-        502: {"description": "Okta failed; retry the same request"},
+        404: {"description": "Okta has no user for this address or id"},
+        502: {
+            "description": "Okta failed: detail.code okta_unavailable (retry), "
+            "okta_misconfigured or okta_request_failed"
+        },
+        503: {"description": "Okta is rate limiting: detail.code okta_rate_limited (retry later)"},
     },
 )
 @trusted_service
 async def recovery_state(body: RecoveryStateRequest, request: Request) -> RecoveryState:
-    """Okta's view of an account, for the BFF to close a password reset.
+    """Okta's view of an account, by email or by Okta user id. Read only.
 
-    Read only. The BFF uses `password_changed` to tell a finished reset from someone who only
-    asked for one, and `status` to notice an account a reset left frozen. `sub` is the Okta user id.
+    The BFF uses it to close a password reset (`password_changed` tells a finished reset from
+    someone who only asked for one; `status` notices an account a reset left frozen), and its
+    Okta event hook reads the real status after an activation or a password change (MPL344-D1).
+    `sub` is the Okta user id.
     """
     okta = _okta(request)
     started = time.monotonic()
     try:
-        state = await okta.get_user_state(str(body.email))
+        state = await okta.get_user_state(body.login)
     except OktaError as exc:
         if exc.status_code == status.HTTP_404_NOT_FOUND:
             log.info("recovery_state_checked", outcome="not_found")
@@ -343,6 +448,43 @@ async def recovery_state(body: RecoveryStateRequest, request: Request) -> Recove
         duration_ms=round((time.monotonic() - started) * 1000, 1),
     )
     return RecoveryState(status=state.status, password_changed=state.password_changed, sub=state.id)
+
+
+@router.post(
+    "/reset-factors",
+    status_code=status.HTTP_204_NO_CONTENT,
+    responses={
+        404: {"description": "Okta has no user with this id"},
+        502: {
+            "description": "Okta failed: detail.code okta_unavailable (retry), "
+            "okta_misconfigured or okta_request_failed"
+        },
+        503: {"description": "Okta is rate limiting: detail.code okta_rate_limited (retry later)"},
+    },
+)
+@trusted_service
+async def reset_factors(body: FactorResetRequest, request: Request) -> None:
+    """Remove every factor (passkey, email, ...) enrolled for this Okta account (MPL344-D1).
+
+    bff-customer's Okta event hook calls it when a customer is deactivated: Okta removes the
+    password then but keeps the factors, so a reactivated person would get their old passkey back.
+    After the reset they set everything up again through the normal activation. Safe to repeat.
+    """
+    okta = _okta(request)
+    started = time.monotonic()
+    try:
+        await okta.reset_factors(body.okta_user_id)
+    except OktaError as exc:
+        if exc.status_code == status.HTTP_404_NOT_FOUND:
+            log.info("okta_factors_reset", okta_user_id=body.okta_user_id, outcome="not_found")
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "No such user") from exc
+        raise _okta_failed("okta_factor_reset_failed", exc) from exc
+    log.info(
+        "okta_factors_reset",
+        okta_user_id=body.okta_user_id,
+        outcome="reset",
+        duration_ms=round((time.monotonic() - started) * 1000, 1),
+    )
 
 
 async def _deliver_invitation(

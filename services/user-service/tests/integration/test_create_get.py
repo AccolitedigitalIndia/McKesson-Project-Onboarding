@@ -20,7 +20,9 @@ def external(tenant: str, email: str = "buyer@acme.com") -> dict[str, str]:
     return {"user_type": "external", "tenant_uid": tenant, "email": email, "display_name": "Buyer"}
 
 
-async def test_create_internal_defaults_to_provider_solutions_tenant(client: httpx.AsyncClient) -> None:
+async def test_create_internal_defaults_to_provider_solutions_tenant(
+    client: httpx.AsyncClient,
+) -> None:
     response = await client.post("/users", json=internal())
     assert response.status_code == 201
     body = response.json()

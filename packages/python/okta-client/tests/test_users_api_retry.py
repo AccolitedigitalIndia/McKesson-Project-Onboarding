@@ -329,6 +329,8 @@ async def test_a_custom_policy_is_respected() -> None:
 class StubTokens:
     """A token provider that fails with the scripted errors, then hands out a token."""
 
+    dpop_enabled = False
+
     def __init__(self, *errors: OktaTokenError) -> None:
         self.errors = list(errors)
         self.fetches = 0

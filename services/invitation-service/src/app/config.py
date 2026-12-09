@@ -4,8 +4,9 @@ The Okta org URL and the credentials for its Management API are required, and a 
 fails at startup, not on the first request. Only the secret comes from Azure Key Vault (see
 `app.keyvault`): the OAuth private key, or the static token and URL in local development. The org
 URL, client id and key id are plain configuration. Deployed, the service authenticates as an OAuth
-service app (client id + private key); a static SSWS API token is accepted only in local,
-development and dev.
+service app (client id + private key), optionally with DPoP; a static SSWS API token, or a
+credential in an environment variable instead of Key Vault, is accepted only when ENVIRONMENT is
+local (dev is deployed).
 """
 
 from __future__ import annotations
@@ -58,7 +59,8 @@ class Settings(BaseSettings):
     # static token) comes from Key Vault, the org URL and client id from the environment. SecretStr
     # keeps secrets out of reprs, logs and tracebacks. Exactly one credential set is required:
     #  * OAuth service app (deployed): client id + private key (PEM), optional key id (`kid`),
-    #    scopes and signing algorithm. The app needs DPoP off and the scopes granted in Okta.
+    #    scopes and signing algorithm. The scopes must be granted in Okta, and the app's "Require
+    #    DPoP header" setting must equal OKTA_DPOP_ENABLED.
     #  * SSWS API token (local development only).
     okta_org_url: str
     okta_api_token: SecretStr | None = None
@@ -66,6 +68,8 @@ class Settings(BaseSettings):
     okta_private_key: SecretStr | None = None
     okta_key_id: str | None = None
     okta_scopes: str = "okta.users.manage"
+    # Sender-constrain the OAuth access token (RFC 9449). Off by default; OAuth service app only.
+    okta_dpop_enabled: bool = False
     okta_signing_alg: Literal["RS256", "RS384", "RS512", "ES256", "ES384", "ES512"] = "RS256"
     okta_timeout_seconds: float = Field(default=10.0, gt=0)
     # Retries when Okta rate-limits (429), answers 5xx or times out, with a back-off. The total
@@ -113,6 +117,8 @@ class Settings(BaseSettings):
     @model_validator(mode="after")
     def _one_okta_credential(self) -> Settings:
         has_oauth = bool(self.okta_client_id) or self.okta_private_key is not None
+        if self.okta_dpop_enabled and not has_oauth:
+            raise ValueError("OKTA_DPOP_ENABLED needs the OAuth service app, not a static token")
         if has_oauth and self.okta_api_token is not None:
             raise ValueError("set the OAuth service app or OKTA_API_TOKEN, not both")
         if has_oauth:

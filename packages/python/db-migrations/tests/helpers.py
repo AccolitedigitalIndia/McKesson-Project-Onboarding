@@ -38,6 +38,7 @@ TABLES = [
     "user_tenant",
     "user_group",
     "user_session",
+    "user_okta_status_event",
 ]
 
 
