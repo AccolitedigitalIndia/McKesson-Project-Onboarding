@@ -8,7 +8,13 @@ from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from typing import NamedTuple
 
-from mckesson_db.constants import OktaStatusEventOutcome, SyncState, UserStatus, UserType
+from mckesson_db.constants import (
+    OktaStatusEventOutcome,
+    SyncState,
+    TenantType,
+    UserStatus,
+    UserType,
+)
 from mckesson_db.models import Tenant, User, UserAddonInfo, UserOktaStatusEvent, UserTenant
 from sqlalchemy import ColumnElement, Select, delete, func, select
 from sqlalchemy.exc import IntegrityError
@@ -283,6 +289,39 @@ class UserRepository:
             # Nothing to write: commit only to release the row lock, and return a fresh read.
             return StatusResult(await self._commit_and_load(uid), False)
         return StatusResult(await self._apply(user, {"status": status}, actor), True)
+
+    async def tenant_uid_for_code(
+        self, tenant_code: str, *, create: bool, actor: uuid.UUID | None
+    ) -> tuple[uuid.UUID, bool]:
+        """The uid of the tenant with this code, and whether this call created it.
+
+        With `create` a missing tenant is made (an active customer tenant named after its code);
+        without it a missing tenant is a 422. The row is flushed, not committed: it is committed
+        with the membership that needs it, so a refused membership leaves no tenant behind.
+        """
+        find = select(Tenant.uid).where(Tenant.tenant_code == tenant_code)
+        uid = await self._session.scalar(find)
+        if uid is not None:
+            return uid, False
+        if not create:
+            raise ApiError(422, "tenant_not_found", "No tenant has that tenant_code")
+        tenant = Tenant(
+            tenant_code=tenant_code,
+            tenant_type=TenantType.EXTERNAL,
+            name=tenant_code,
+            created_by=actor,
+            updated_by=actor,
+        )
+        try:
+            async with self._session.begin_nested():
+                self._session.add(tenant)
+        except IntegrityError:
+            # A simultaneous request made it first: use theirs.
+            uid = await self._session.scalar(find)
+            if uid is None:
+                raise
+            return uid, False
+        return tenant.uid, True
 
     async def apply_okta_status_event(
         self,

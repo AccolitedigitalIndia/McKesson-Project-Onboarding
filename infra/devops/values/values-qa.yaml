@@ -58,6 +58,15 @@ bffCustomer:
     USER_SERVICE_URL: http://user-service:8003
     # INVITATION_SERVICE_URL unset: the API accepts only an https URL, and invitation-service is cluster-internal
     # (plain http). Until then "request a new invitation" shows the failure screen.
+    # Okta archive (okta_client.archive_setup): every httpx call to Okta, masked, to Cold blob storage.
+    # Stays off until Terraform creates the container (envs/qa/data.tfvars: containers = []) and both
+    # workload identities hold Storage Blob Data Contributor on it. Then set ENABLED "true" and
+    # fill ACCOUNT_URL (the storage module's blob endpoint output) and CONTAINER.
+    OKTA_ARCHIVE_ENABLED: "false"
+    # OKTA_ARCHIVE_ACCOUNT_URL: https://<account>.blob.core.windows.net
+    # OKTA_ARCHIVE_CONTAINER: <container created by Terraform>
+    OKTA_ARCHIVE_BLOB_TIER: Cold
+    OKTA_ARCHIVE_MASK_PII: "true"
     # STAFF_EMAIL_DOMAINS / STAFF_SIGNIN_URL deliberately unset: no staff hand-off (bff-internal is not deployed).
 
 ingress:
@@ -123,7 +132,15 @@ services:
       OKTA_CLIENT_ID: 0oa1aoggfui0Vk3bl698 # the API Services app in integrator-9693938 (NOT the customer app's)
       OKTA_KEY_ID: wtdu6HXPNmPzEMJeQL-LXIQThvyMousZHkZ4RcQ4rJM # id of the public key on that app; the private key is in the vault
       OKTA_DPOP_ENABLED: "true" # must equal the app's "Require DPoP header" setting in Okta
+      # Okta archive (okta_client.archive_setup): every httpx call to Okta, masked, to Cold blob storage.
+      # Stays off until Terraform creates the container (envs/qa/data.tfvars: containers = []) and both
+      # workload identities hold Storage Blob Data Contributor on it. Then set ENABLED "true" and
+      # fill ACCOUNT_URL (the storage module's blob endpoint output) and CONTAINER.
       OKTA_ARCHIVE_ENABLED: "false"
+      # OKTA_ARCHIVE_ACCOUNT_URL: https://<account>.blob.core.windows.net
+      # OKTA_ARCHIVE_CONTAINER: <container created by Terraform>
+      OKTA_ARCHIVE_BLOB_TIER: Cold
+      OKTA_ARCHIVE_MASK_PII: "true"
     secrets:
       - { objectName: qa-invitation-api-key, envName: INTERNAL_API_KEY }
       # Its own key at user-service, not bff-customer's.

@@ -94,10 +94,13 @@ JSON-lines file. Never logged: the API token, bodies, activation links, user ids
 ## Exchange archive (audit copy of request and response)
 
 Pass `exchange_sink=` to `from_config` (any object with `submit(record: dict) -> None`) and it
-receives one record per Okta call: method, full URL, headers, JSON bodies, status, duration, the
+receives one record per Okta call: method, URL, headers, JSON bodies, status, duration, the
 caller's `request_id` and, when Okta was unreachable, the error class. Secrets are masked (`***`)
 by `okta_client.redaction`: the Authorization header, cookies, and any token, password,
-activation-link or recovery-answer field. The record still contains the invitee's email and name.
+activation-link or recovery-answer field. The URL is masked by `mask_url`: the login after
+`/users/` becomes `{login}` (an Okta id stays) and every query value except `activate`, `sendEmail`,
+`limit` and `after` is `***`; `Location` and `Link` headers get the same treatment.
+The record still contains the invitee's email and name, because they are in the bodies.
 A sink that raises is logged (`okta_exchange_archive_failed`) and ignored; it never fails a call.
 `services/invitation-service` ships a sink that writes the records to Azure Blob cold storage.
 
@@ -107,3 +110,27 @@ A sink that raises is logged (`okta_exchange_archive_failed`) and ignored; it ne
 poetry install
 poetry run pytest
 ```
+
+## Cold-storage archive of every call (automatic)
+
+A service turns it on with one call at startup and one at shutdown:
+
+```python
+archive = start_exchange_archive_from_env()  # okta_client.archive_setup; None when off
+...
+if archive is not None:
+    await archive.aclose()
+```
+
+From then on every `httpx` call to Okta (`*.okta.com`, `*.oktapreview.com`, `*.okta-emea.com`, the
+hosts of `OKTA_ORG_URL` / `OKTA_ADMIN_ORG_URL` / `OKTA_ISSUER`) and to any host in
+`OKTA_ARCHIVE_EXTRA_HOSTS` is copied, secrets masked, to Azure Blob (Cold tier), by whichever client
+makes it. A new API needs only its host added to that setting. Settings: `OKTA_ARCHIVE_ENABLED`,
+`OKTA_ARCHIVE_ACCOUNT_URL`, `OKTA_ARCHIVE_CONTAINER` (required, no default), `OKTA_ARCHIVE_BLOB_TIER`
+(default Cold), `OKTA_ARCHIVE_QUEUE_SIZE`, `OKTA_ARCHIVE_MASK_PII` (default true: emails, names and phones in bodies are `***`), `OKTA_ARCHIVE_EXTRA_HOSTS`. Each record carries the
+`service` (from `SERVICE_NAME`) that made the call. A service that enables it installs this package
+with the `archive` extra (Azure SDK); it is imported only when the archive is on.
+
+Under the hood: `exchange_capture` (the process-wide `httpx` hook), `blob_archive` (the uploader),
+`archive_setup` (the env-driven starter). A client that also has an explicit `exchange_sink` is not
+recorded twice. Not covered: `requests`/`aiohttp` callers and calls the browser makes to Okta.

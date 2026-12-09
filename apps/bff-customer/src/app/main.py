@@ -30,6 +30,7 @@ from authz_core import assert_routes_declared, mark_public
 from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.openapi.utils import get_openapi
+from okta_client.archive_setup import start_exchange_archive_from_env
 from onboard_logging import (
     CorrelationMiddleware,
     init_telemetry,
@@ -64,7 +65,15 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # Server-side Okta login (cookie session). A no-op when no OKTA_* variables are
     # set, so Bearer-only deployments (the Supabase bridge) are unaffected.
     await init_session_login(app)
-    yield
+    # Cold-storage archive of every request and response to Okta (and any host listed in
+    # OKTA_ARCHIVE_EXTRA_HOSTS), by any client. Off unless OKTA_ARCHIVE_ENABLED=true; a bad setting
+    # stops the boot. See okta_client/archive_setup.py.
+    archive = start_exchange_archive_from_env()
+    try:
+        yield
+    finally:
+        if archive is not None:
+            await archive.aclose()
     await dispose_engine()
     log.info("shutdown")
 

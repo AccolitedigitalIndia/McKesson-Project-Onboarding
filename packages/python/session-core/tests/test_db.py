@@ -82,8 +82,8 @@ async def make_user(
     )
     members = tenants or ((INTERNAL_TENANT,) if user_type == "internal" else ())
     if user_type == "external" and len(members) > 1:
-        # Only a primary external user can belong to several tenants (migration MTIS_0001), so
-        # the Okta details row that holds the flag goes in before the memberships.
+        # The Okta details row holds the is_primary flag, and without it an external user has no
+        # permissions.
         await sql(
             db,
             "INSERT INTO onboard.user_addon_info (user_uid, okta_login, is_primary) "

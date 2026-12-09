@@ -1,14 +1,19 @@
-"""Writes each Okta request/response record to Azure Blob (cold) storage.
+"""Writes each archived request/response record to Azure Blob (cold) storage.
+
+Shared by every service (see `archive_setup`). Needs the `archive` extra: azure-storage-blob,
+azure-identity and aiohttp; `okta_client` itself never imports this module unless the archive is on.
 
 The Okta client calls `submit()` (sync, never blocks) for every Okta call. Records go on a bounded
 queue and one background task uploads them, so an invitation never waits for storage and never
 fails because of it. If storage is slow or down the queue fills and further records are dropped
 (`okta_archive_dropped`); an upload that fails is logged (`okta_archive_write_failed`) and skipped.
-There is no retry beyond the SDK's own.
+There is no retry beyond the SDK's own. Every lost record, whichever way, is counted in `dropped`
+and each warning carries the running `dropped_total`, so the loss can be measured.
 
 Auth is `DefaultAzureCredential` (managed identity / workload identity on AKS, `az login` locally);
 there are no keys or connection strings. The identity needs `Storage Blob Data Contributor` on the
-container. Blob names: `okta/{yyyy}/{MM}/{dd}/{HHmmssSSS}-{request_id}-{random}.json`.
+container. Blob names: `okta/{yyyy}/{MM}/{dd}/{HHmmssSSS}-{request_id}-{random}.json`, dated by
+the time of the Okta call (the record's own `time`), not by when the upload happened.
 """
 
 from __future__ import annotations
@@ -20,13 +25,13 @@ from contextlib import suppress
 from datetime import UTC, datetime
 from typing import Any, Protocol, cast
 
+import structlog
 from azure.core.exceptions import AzureError
 from azure.identity.aio import DefaultAzureCredential
 from azure.storage.blob import ContentSettings, StandardBlobTier
 from azure.storage.blob.aio import ContainerClient
-from onboard_logging import get_logger
 
-log = get_logger(__name__)
+log = structlog.get_logger(__name__)
 
 _DRAIN_TIMEOUT_SECONDS = 10.0
 
@@ -39,8 +44,21 @@ class BlobContainer(Protocol):
     async def close(self) -> None: ...
 
 
+def _call_time(record: dict[str, Any]) -> datetime | None:
+    """The record's own call time as UTC, or None when it is missing or not a valid timestamp."""
+    raw = record.get("time")
+    if not isinstance(raw, str):
+        return None
+    try:
+        parsed = datetime.fromisoformat(raw)
+    except ValueError:
+        return None
+    return parsed.astimezone(UTC) if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+
+
 def blob_name(record: dict[str, Any], now: datetime | None = None) -> str:
-    now = now or datetime.now(UTC)
+    """The blob's name. Dated by the call time in the record; `now` is only the fallback."""
+    now = _call_time(record) or now or datetime.now(UTC)
     request_id = str(record.get("request_id") or "no-request")
     # request ids are UUIDs / trace ids; keep the blob name safe whatever a caller sent
     safe = "".join(c for c in request_id if c.isalnum() or c == "-")[:64] or "no-request"
@@ -65,6 +83,13 @@ class BlobExchangeArchive:
         self._container = container_client
         self._credential: DefaultAzureCredential | None = None
         self._worker: asyncio.Task[None] | None = None
+        self._dropped = 0  # records lost so far: a full queue, a failed upload, a shutdown timeout
+        self._pending = 0  # records submitted and not yet uploaded or given up on
+
+    @property
+    def dropped(self) -> int:
+        """How many records have been lost so far, for any reason."""
+        return self._dropped
 
     def start(self) -> None:
         """Open the storage client and start the uploader. Call from inside the running loop."""
@@ -84,7 +109,10 @@ class BlobExchangeArchive:
         try:
             self._queue.put_nowait(record)
         except asyncio.QueueFull:
-            log.warning("okta_archive_dropped", reason="queue_full")
+            self._dropped += 1
+            log.warning("okta_archive_dropped", reason="queue_full", dropped_total=self._dropped)
+        else:
+            self._pending += 1
 
     async def _run(self) -> None:
         assert self._container is not None  # noqa: S101 - set by start()
@@ -100,10 +128,21 @@ class BlobExchangeArchive:
                 )
             except (AzureError, OSError) as exc:
                 # Class name only: SDK messages can include the account URL and request headers.
-                log.warning("okta_archive_write_failed", error=type(exc).__name__)
+                self._dropped += 1
+                log.warning(
+                    "okta_archive_write_failed",
+                    error=type(exc).__name__,
+                    dropped_total=self._dropped,
+                )
             except Exception as exc:  # noqa: BLE001 - the uploader must outlive any one record
-                log.warning("okta_archive_write_failed", error=type(exc).__name__)
+                self._dropped += 1
+                log.warning(
+                    "okta_archive_write_failed",
+                    error=type(exc).__name__,
+                    dropped_total=self._dropped,
+                )
             finally:
+                self._pending -= 1
                 self._queue.task_done()
 
     async def aclose(self) -> None:
@@ -112,8 +151,13 @@ class BlobExchangeArchive:
             try:
                 await asyncio.wait_for(self._queue.join(), timeout=_DRAIN_TIMEOUT_SECONDS)
             except TimeoutError:
+                # What is queued, plus the one being uploaded, will not be written.
+                self._dropped += self._pending
                 log.warning(
-                    "okta_archive_dropped", reason="shutdown_timeout", pending=self._queue.qsize()
+                    "okta_archive_dropped",
+                    reason="shutdown_timeout",
+                    pending=self._pending,
+                    dropped_total=self._dropped,
                 )
             self._worker.cancel()
             with suppress(asyncio.CancelledError):

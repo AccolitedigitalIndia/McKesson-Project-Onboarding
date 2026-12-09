@@ -115,6 +115,34 @@ async def test_an_external_user_with_no_addon_info_has_no_permission(
     assert await codes(session, uid, "external") == frozenset()
 
 
+async def test_a_customer_with_several_tenants_and_no_addon_info_has_no_permission(
+    conn: AsyncConnection, session: AsyncSession
+) -> None:
+    """Any customer may have several tenants (MPL971_0001), but the flag that decides their role
+    is per user and lives on user_addon_info: with no row they hold nothing, on every tenant."""
+    first, second = await new_tenant(conn, "SITE_A"), await new_tenant(conn, "SITE_B")
+    uid = await new_user(conn, "external", first, "multi@example.com")
+    await link_tenant(conn, uid, second)
+    assert await codes(session, uid, "external") == frozenset()
+
+
+async def test_a_customer_with_several_tenants_has_one_role_on_all_of_them(
+    conn: AsyncConnection, session: AsyncSession
+) -> None:
+    """is_primary is per user, not per tenant: a secondary contact is secondary at every site."""
+    first, second = await new_tenant(conn, "SITE_A"), await new_tenant(conn, "SITE_B")
+    uid = await new_user(conn, "external", first, "multi@example.com")
+    await link_tenant(conn, uid, second)
+    await conn.execute(
+        text(
+            "INSERT INTO onboard.user_addon_info (user_uid, okta_login, is_primary) "
+            "VALUES (:u, 'multi@example.com', false)"
+        ),
+        {"u": uid},
+    )
+    assert await codes(session, uid, "external") == ROLES["secondary"]
+
+
 async def test_unknown_user_returns_empty(session: AsyncSession) -> None:
     assert await load_permission_codes(session, uuid.uuid4(), "internal") == frozenset()
     assert await load_permission_codes(session, uuid.uuid4(), "external") == frozenset()

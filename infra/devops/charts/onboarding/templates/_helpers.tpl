@@ -66,6 +66,17 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | quote }}
 {{- end -}}
 {{- end -}}
 {{- end -}}
+{{- if .Values.internalIngress.enabled -}}
+{{- if not .Values.webInternal.enabled -}}
+{{- fail "internalIngress.enabled needs webInternal.enabled" -}}
+{{- end -}}
+{{- if not (dig "bff-internal" "enabled" false .Values.services) -}}
+{{- fail "internalIngress.enabled needs services.bff-internal.enabled" -}}
+{{- end -}}
+{{- if and .Values.ingress.singleHost (eq .Values.internalIngress.host .Values.ingress.singleHost) -}}
+{{- fail "internalIngress.host must differ from ingress.singleHost (both apps serve / and /auth)" -}}
+{{- end -}}
+{{- end -}}
 {{- if and .Values.migration.enabled (not (include "onboarding.bffSecretName" .)) -}}
 {{- fail "migration.enabled requires a secret that provides DATABASE_URL (keyVault.enabled or bffCustomer.existingSecret)" -}}
 {{- end -}}
