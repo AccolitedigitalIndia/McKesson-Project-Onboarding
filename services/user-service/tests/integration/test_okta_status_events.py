@@ -401,6 +401,17 @@ async def test_the_factor_reset_is_recorded_once_and_a_redelivery_reports_it(
     assert redelivered["factors_reset_at"] is not None
 
 
+async def test_the_reset_can_only_be_recorded_on_an_applied_activate(
+    client: httpx.AsyncClient, new_tenant: Any
+) -> None:
+    await active_with_okta_id(client, await new_tenant())
+    await send(client, "user.lifecycle.suspend", "e-suspend", "2026-12-07T10:00:00Z")
+
+    response = await client.post("/users/okta-status-events/e-suspend/factors-reset")
+
+    assert response.status_code == 404
+
+
 async def test_recording_the_reset_of_an_unknown_event_is_404(client: httpx.AsyncClient) -> None:
     response = await client.post("/users/okta-status-events/never-seen/factors-reset")
 

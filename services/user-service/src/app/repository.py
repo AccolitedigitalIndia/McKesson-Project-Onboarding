@@ -77,7 +77,8 @@ OKTA_STATUS_TO_USER_STATUS: dict[str, UserStatus] = {
 # activate or a password change can bring back a user an OnBoard administrator disabled, and a
 # password set during an invitation can make the invitee `active` before sign-up completes (Okta's
 # real status says ACTIVE then). Recording who disabled a user, so that Okta cannot undo a staff
-# decision, is a separate follow-up (it needs a new field and a rule); nothing here guards against it.
+# decision, is a separate follow-up (it needs a new field and a rule); nothing here guards
+# against it.
 # An Okta delete puts the user back to `invited`, so the person can be invited again
 # (the invitation-service only re-invites an `invited` user).
 #
@@ -420,13 +421,19 @@ class UserRepository:
         )
 
     async def mark_okta_factors_reset(self, okta_event_id: str) -> bool:
-        """Record that the factor reset of this event was done; ``False`` for an unknown event.
+        """Record that the factor reset of this event was done.
 
-        Safe to repeat: the first time stays.
+        ``False`` for an unknown event, and for one that is not an applied ``activate`` (only a
+        reactivation is ever reset, so the mark cannot land on any other event). Safe to repeat:
+        the first time stays.
         """
         row = await self._session.scalar(
             select(UserOktaStatusEvent)
-            .where(UserOktaStatusEvent.okta_event_id == okta_event_id)
+            .where(
+                UserOktaStatusEvent.okta_event_id == okta_event_id,
+                UserOktaStatusEvent.event_type == "user.lifecycle.activate",
+                UserOktaStatusEvent.outcome == OktaStatusEventOutcome.APPLIED,
+            )
             .with_for_update()
         )
         if row is None:

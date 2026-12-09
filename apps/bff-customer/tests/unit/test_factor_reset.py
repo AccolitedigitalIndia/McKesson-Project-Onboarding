@@ -44,7 +44,15 @@ async def test_a_reset_posts_the_okta_id_with_the_key(
     assert json.loads(request.content) == {"okta_user_id": "00uX"}
 
 
-@pytest.mark.parametrize("status_code", [404, 401, 422])
+async def test_an_okta_account_that_is_gone_has_nothing_to_reset(
+    configured: list[httpx.Request], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    answer(monkeypatch, configured, httpx.Response(404, json={}))
+
+    assert await factor_reset.reset_factors("00uX", event_id="e1") is True
+
+
+@pytest.mark.parametrize("status_code", [401, 422])
 async def test_an_answer_a_retry_cannot_change_is_skipped(
     configured: list[httpx.Request], monkeypatch: pytest.MonkeyPatch, status_code: int
 ) -> None:

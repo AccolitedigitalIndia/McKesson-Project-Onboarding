@@ -8,8 +8,7 @@ bff-customer's Okta event hook receives ``user.lifecycle.activate`` / ``suspend`
 that Okta id. One row per event: Okta's event uuid (unique, so a redelivery is not applied twice),
 Okta's ``published`` time (the user's state follows the newest event by that time; an older one is
 kept as ``superseded``), and the OnBoard status before and after, which makes the table the history
-of Okta-driven transitions. ``factors_reset_at`` is set once the reactivation's factor reset
-has been done, so a late redelivery does not wipe a passkey the person has since set up. No personal data: ids, types, statuses and times only.
+of Okta-driven transitions. No personal data: ids, types, statuses and times only.
 
 Revision ID: OKTA_0001
 Revises: MTIS_0001
@@ -35,7 +34,6 @@ CREATE TABLE onboard.user_okta_status_event (
   status_before   text NOT NULL,
   status_after    text NOT NULL,
   outcome         text NOT NULL,
-  factors_reset_at timestamptz,
   created_at      timestamptz NOT NULL DEFAULT now(),
   updated_at      timestamptz NOT NULL DEFAULT now(),
   created_by      uuid,

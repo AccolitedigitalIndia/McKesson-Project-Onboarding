@@ -103,7 +103,8 @@ class UserLifecycleProcessor:
     async def process(self, event: OktaEvent) -> EventResult:
         if event.result != "SUCCESS" or not event.okta_user_id or not event.event_id:
             return EventResult.NOOP
-        if _occurred_at(event.published) is None:
+        occurred_at = _occurred_at(event.published)
+        if occurred_at is None:
             log.error("okta_event_occurred_at_missing", event_id=event.event_id)
             return EventResult.NOOP
         okta_status: str | None = None
@@ -111,7 +112,7 @@ class UserLifecycleProcessor:
             okta_status = await _read_okta_status(event)
             if okta_status is None:  # Okta has no such user, or no way to ask (already logged)
                 return EventResult.NOOP
-        data = await _send_to_user_service(event, okta_status)
+        data = await _send_to_user_service(event, okta_status, occurred_at)
         if data is None:  # unknown Okta id, or a permanent refusal (already logged)
             return EventResult.NOOP
         user = data.get("user") or {}
@@ -166,7 +167,10 @@ async def _record_factors_reset(event: OktaEvent) -> None:
     """Tell the user-service the reset is done, so a redelivery does not repeat it.
 
     A failure is logged and swallowed: the reset itself succeeded, and raising would make Okta
-    redeliver an event whose only remaining effect is a repeat of the reset.
+    redeliver an event whose only remaining effect is a repeat of the reset. The cost is that a
+    redelivery after such a failure resets again (a rare double failure: the record call, right
+    after the reset call that worked). Two concurrent deliveries of one event can also both reset
+    before either records: a narrow window that is accepted.
     """
     token = os.getenv("USER_SERVICE_TOKEN", "").strip()
     started = time.perf_counter()
@@ -176,23 +180,25 @@ async def _record_factors_reset(event: OktaEvent) -> None:
                 f"{user_service_url()}/users/okta-status-events/{event.event_id}/factors-reset",
                 headers={"X-Service-Token": token},
             )
-        ok = response.is_success
-        status_code: int | None = response.status_code
     except httpx.HTTPError as e:
-        ok, status_code = False, None
         log.error(
             "okta_factors_reset_not_recorded",
             event_id=event.event_id,
             reason="unreachable",
             error_type=type(e).__name__,
+            duration_ms=round((time.perf_counter() - started) * 1000),
         )
-    if status_code is not None and not ok:
+        return
+    duration_ms = round((time.perf_counter() - started) * 1000)
+    if response.is_success:
+        log.info("okta_factors_reset_recorded", event_id=event.event_id, duration_ms=duration_ms)
+    else:
         log.error(
             "okta_factors_reset_not_recorded",
             event_id=event.event_id,
             reason="bad_status",
-            status_code=status_code,
-            duration_ms=round((time.perf_counter() - started) * 1000),
+            status_code=response.status_code,
+            duration_ms=duration_ms,
         )
 
 
@@ -225,7 +231,9 @@ async def _read_okta_status(event: OktaEvent) -> str | None:
     return state.status
 
 
-async def _send_to_user_service(event: OktaEvent, okta_status: str | None) -> dict[str, Any] | None:
+async def _send_to_user_service(
+    event: OktaEvent, okta_status: str | None, occurred_at: str
+) -> dict[str, Any] | None:
     """The user-service's answer; None for an unknown Okta id or a permanent failure.
 
     A failure a redelivery can cure (unreachable, timeout, 5xx, 408, 429) raises, so the hook
@@ -243,12 +251,8 @@ async def _send_to_user_service(event: OktaEvent, okta_status: str | None) -> di
         "okta_user_id": str(event.okta_user_id),
         "okta_event_id": str(event.event_id),
         "event_type": event.event_type,
+        "occurred_at": occurred_at,
     }
-    occurred_at = _occurred_at(event.published)
-    if occurred_at is None:  # `process` has already refused such an event
-        log.error("okta_event_occurred_at_missing", event_id=event.event_id)
-        return None
-    body["occurred_at"] = occurred_at
     if okta_status is not None:
         body["okta_status"] = okta_status
     started = time.perf_counter()

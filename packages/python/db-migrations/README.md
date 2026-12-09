@@ -116,6 +116,7 @@ migrations/
     0011_permission_matrix.py           permission matrix of Epic E5 (proposed): staff roles, customer roles, permission codes
     MTIS_0001_internal_tenants.py       more than one internal tenant: Provider Solutions (PS) and SES, staff copied into PS, only a primary external user in several tenants
     OKTA_0001_user_okta_status_event.py user_okta_status_event: Okta lifecycle events applied to a user (MPL344-D1)
+    OKTA_0002_user_okta_status_event_factors_reset.py  factors_reset_at: when a reactivation's factor reset was done
 tests/
   unit/                                 no database needed
   integration/                          needs PostgreSQL 16 (see Tests)
