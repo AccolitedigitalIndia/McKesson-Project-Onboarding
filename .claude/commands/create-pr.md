@@ -1,11 +1,11 @@
 ---
 description: Commit and push current changes, then open a GitHub PR against the branch it was cut from, with a project-specific description
-argument-hint: "[--no-ticket] [--draft] [--base <branch>] [extra context for the description]"
+argument-hint: "[--ticket MPL-###] [--no-ticket] [--draft] [--base <branch>] [extra context for the description]"
 ---
 
 Commit and push the current changes, then create a pull request for the current branch. Arguments: $ARGUMENTS
 
-Flags: `--no-ticket` (PR has no ticket number), `--draft` (open as draft), `--base <branch>` (override the base). Any other text is extra context for the description.
+Flags: `--ticket <ID>` (ticket number, e.g. `--ticket MPL-351`; `--ticket=MPL-351` also works), `--no-ticket` (PR has no ticket number), `--draft` (open as draft), `--base <branch>` (override the base). Any other text is extra context for the description.
 
 Use `gh` for GitHub and `git` for everything else. Never merge, force-push, amend, or edit files in the repo. Run the steps in order.
 
@@ -29,12 +29,13 @@ If `HEAD_BRANCH == BASE` (for example you are on `dev`), stop: never commit PR w
 
 ## 3. Ticket number
 
-Every PR title carries a ticket ID, unless `--no-ticket` was passed. Look for `MPL-\d+` (also `MTIS-\d+`, `WFE-\d+`) in this order: the arguments, the branch name, then commit subjects/bodies in `origin/<BASE>..HEAD`. Never invent one.
+Every PR title carries a ticket ID, unless `--no-ticket` was passed. Look for the ticket in this order: an explicit `--ticket <ID>` (it wins over everything else; it must match `^[A-Z]+-\d+$`, otherwise stop and say the format is wrong, e.g. `MPL-351`), then `MPL-\d+` (also `MTIS-\d+`, `WFE-\d+`) in the arguments, the branch name, then commit subjects/bodies in `origin/<BASE>..HEAD`. Never invent one.
 
+- `--ticket <ID>` → use it as `TICKET`; skip the rest of this step. If `--no-ticket` is also given, stop and ask which one was meant.
 - `--no-ticket` → no ticket. Skip the rest of this step; the title has no `[…]` prefix and "Related" says "Ticket: none".
 - Exactly one found → use it as `TICKET`.
 - Several found → ask which one is the PR's primary ticket (the rest go under "Related").
-- None found → **ask the user** for the ticket number (e.g. `MPL-351`) and tell them they can re-run with `--no-ticket` if there isn't one. Wait for the answer before committing or pushing anything. Accept only a value matching `^[A-Z]+-\d+$`.
+- None found → **ask the user** for the ticket number (e.g. `MPL-351`) and tell them they can re-run with `--ticket MPL-###` to supply it, or `--no-ticket` if there isn't one. Wait for the answer before committing or pushing anything. Accept only a value matching `^[A-Z]+-\d+$`.
 
 ## 4. Commit and push the current changes
 
