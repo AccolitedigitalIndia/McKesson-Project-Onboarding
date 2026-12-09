@@ -138,7 +138,9 @@ test.describe("activation: invitation links", () => {
     ).toBeVisible();
   });
 
-  test("an unknown token shows the expired screen", async ({ page }) => {
+  test("[MPL347-TC-83] [MPL348-TC-6] an unknown token shows the expired screen", async ({
+    page,
+  }) => {
     test.skip(!features.customerSignin, SKIP_NO_CUSTOMER_SIGNIN);
     await page.goto("/activate?token=qaUnknownToken000000000");
     await expect(page).toHaveURL(/\/activate\/expired$/, { timeout: 30_000 });
@@ -163,7 +165,9 @@ test.describe("activation: mock invitations", () => {
   // The passkey created during setup (virtual authenticator), reused below.
   let pendingPasskeys: VirtualPasskey[] = [];
 
-  test("an expired invitation shows the expired screen", async ({ page }) => {
+  test("[MPL347-TC-83] [MPL348-TC-6] an expired invitation shows the expired screen", async ({
+    page,
+  }) => {
     await page.goto(`/activate?token=${invites.expired}`);
     await expect(page).toHaveURL(/\/activate\/expired$/, { timeout: 30_000 });
     await expect(
@@ -171,7 +175,7 @@ test.describe("activation: mock invitations", () => {
     ).toBeVisible();
   });
 
-  test("an invitation for an active account offers sign-in", async ({ page }) => {
+  test("[MPL347-TC-84] an invitation for an active account offers sign-in", async ({ page }) => {
     await page.goto(`/activate?token=${invites.existingAccount}`);
     await expect(page).toHaveURL(/\/activate\/existing$/, { timeout: 30_000 });
     await expect(
@@ -182,7 +186,9 @@ test.describe("activation: mock invitations", () => {
     ).toBeVisible();
   });
 
-  test("the invitation opens Log In with the invited email locked", async ({ page }) => {
+  test("[MPL347-TC-79, 80] the invitation opens Log In with the invited email locked", async ({
+    page,
+  }) => {
     await openInvitation(page, invites.pending);
     const email = page.getByLabel("Email address");
     await expect(email).toHaveValue(customer.pendingInvite.email);
@@ -190,7 +196,7 @@ test.describe("activation: mock invitations", () => {
     expect(page.url()).not.toContain(invites.pending);
   });
 
-  test("a password that breaks the rules is rejected", async ({ page }) => {
+  test("[MPL347-TC-81] a password that breaks the rules is rejected", async ({ page }) => {
     await openInvitation(page, invites.pending);
     await toPasswordStep(page);
     await createPassword(page, "short");
@@ -200,7 +206,7 @@ test.describe("activation: mock invitations", () => {
     await expect(page).toHaveURL(/\/activate\/password$/);
   });
 
-  test("mismatched passwords are rejected", async ({ page }) => {
+  test("[MPL347-TC-81] mismatched passwords are rejected", async ({ page }) => {
     await openInvitation(page, invites.pending);
     await toPasswordStep(page);
     const { newPassword } = customer.pendingInvite;
@@ -234,7 +240,9 @@ test.describe("activation: mock invitations", () => {
     await expect(page.getByText("Step 3 of 3")).toBeVisible();
   });
 
-  test("a wrong emailed code shows an error and stays on the code step", async ({ page }) => {
+  test("[MPL347-TC-82] a wrong emailed code shows an error and stays on the code step", async ({
+    page,
+  }) => {
     // A refusing virtual authenticator: no real Windows / browser passkey dialog opens.
     await addVirtualAuthenticator(page, { userVerifies: false });
     await openInvitation(page, invites.pending);
@@ -252,7 +260,9 @@ test.describe("activation: mock invitations", () => {
   // Last setup: it uses up the invitation until the API restarts. It also
   // creates a passkey (kept for the passkey sign-in tests below); the
   // no-passkey route to step 3 is covered above.
-  test("activating with a password and the emailed code, then signing in", async ({ page }) => {
+  test("[MPL347-TC-77, 80, 82] activating with a password and the emailed code, then signing in", async ({
+    page,
+  }) => {
     test.setTimeout(90_000);
     const { email, newPassword } = customer.pendingInvite;
     // Passkeys are out of scope for Phase 1: the authenticator refuses, so no real
@@ -374,7 +384,9 @@ test.describe("activation: a real invitation", () => {
     expect(token).not.toBe(firstToken);
   });
 
-  test("an earlier invitation link stops working once a new one is sent", async ({ page }) => {
+  test("[MPL348-TC-9] an earlier invitation link stops working once a new one is sent", async ({
+    page,
+  }) => {
     await page.goto(`/activate?token=${encodeURIComponent(firstToken)}`);
     await expect(page).toHaveURL(/\/activate\/expired$/, { timeout: 30_000 });
     await expect(
@@ -419,7 +431,10 @@ test.describe("activation: a real invitation", () => {
     await expect(page).toHaveURL(/\/activate\/password$/);
   });
 
-  test("activating with a password signs the customer in", async ({ page }) => {
+  // Set by the next test: did setup ask for the emailed second step (step 3)?
+  let secondStepAsked = false;
+
+  test("[MPL348-TC-4] activating with a password signs the customer in", async ({ page }) => {
     test.setTimeout(180_000);
     // A refusing virtual authenticator: no real Windows / browser passkey dialog opens.
     await addVirtualAuthenticator(page, { userVerifies: false });
@@ -431,7 +446,11 @@ test.describe("activation: a real invitation", () => {
     // An org that asks for the emailed code shows step 3; QA goes straight to
     // "You're all set" (it counts the invitation email as the proof, MPL347-D2).
     await expect(page).toHaveURL(/\/activate\/(second-step|ready)$/, { timeout: 60_000 });
-    if (page.url().endsWith("/activate/second-step")) {
+    secondStepAsked = page.url().endsWith("/activate/second-step");
+    test
+      .info()
+      .annotations.push({ type: "second step asked", description: String(secondStepAsked) });
+    if (secondStepAsked) {
       const mail = await waitForEmail(inbox, { receivedAfter: passwordSetAt });
       await enterCode(page, `${mail.subject} ${mail.text ?? ""}`.match(/\b(\d{6})\b/)![1]!);
       await page.getByRole("button", { name: "Verify and finish" }).click();
@@ -441,12 +460,19 @@ test.describe("activation: a real invitation", () => {
     await finishOnReadyScreen(page);
   });
 
+  // [TC-E503-004] AC2: setup must enrol the email second step and it cannot be skipped.
+  // QA goes straight to "You're all set" after the password (MPL-1017, To Do).
+  test("[MPL348-TC-4] setup asks for the emailed second step before the account is active", async () => {
+    test.fail(true, "MPL-1017 (MPL347-D2): setup finishes without the emailed second step");
+    expect(secondStepAsked).toBe(true);
+  });
+
   test("the invitation link stops working once the account is active", async ({ page }) => {
     await page.goto(`/activate?token=${encodeURIComponent(token)}`);
     await expect(page).toHaveURL(/\/activate\/(expired|existing)$/, { timeout: 30_000 });
   });
 
-  test("Okta shows the account ACTIVE, with the password set, once setup finishes", async () => {
+  test("[MPL348-TC-4] Okta shows the account ACTIVE, with the password set, once setup finishes", async () => {
     await expect
       .poll(async () => (await oktaAccountState(inbox.email)).status, { timeout: 30_000 })
       .toBe("ACTIVE");
@@ -456,7 +482,7 @@ test.describe("activation: a real invitation", () => {
   // MPL-348 TC-E503-010 (a) and TC-E503-021: once the account is active, a
   // re-send and a new invitation are both refused, send no email and leave
   // Okta's account alone.
-  test("a re-send or a new invitation for the active account is refused and sends nothing", async () => {
+  test("[MPL348-TC-10, 21] a re-send or a new invitation for the active account is refused and sends nothing", async () => {
     const before = new Date();
     const api = await invitationApi();
     const resend = await post(api, RESEND, { email: inbox.email });
@@ -514,7 +540,7 @@ test.describe("activation: a real invitation", () => {
 
   // MPL-347 TC-E502-031, 030: after a re-send only the newest code works, and
   // a code already used is refused at the next sign-in. Sends 3 code emails.
-  test("[MPL349-TC-26, 27] after a re-send only the newest code works, and a used code is refused next time", async ({
+  test("[MPL347-TC-30, 31] [MPL349-TC-26, 27] after a re-send only the newest code works, and a used code is refused next time", async ({
     page,
   }) => {
     test.setTimeout(300_000);
@@ -567,7 +593,7 @@ test.describe("activation: a real invitation", () => {
   });
 
   // MPL-347 TC-E502-029: slow (5.5 minutes). MPL-1018 (error page) no longer reproduces on QA (8 Dec 2026).
-  test("[MPL349-TC-25] an expired code is refused with a way to get a new one", async ({
+  test("[MPL347-TC-29] [MPL349-TC-25] an expired code is refused with a way to get a new one", async ({
     page,
   }) => {
     test.skip(!slowEnabled, SKIP_NO_SLOW);
@@ -582,7 +608,7 @@ test.describe("activation: a real invitation", () => {
 
   // MPL-347 TC-E502-049/050: last, because once it is fixed it locks this
   // customer. Fails today: the QA Okta policy never locks (MPL-1016).
-  test("the fifth wrong password locks the account", async ({ page }) => {
+  test("[MPL347-TC-49, 50] the fifth wrong password locks the account", async ({ page }) => {
     test.fail(true, "MPL-1016 (MPL347-D3): QA's Okta password policy does not lock at 5");
     test.setTimeout(180_000);
     await page.goto("/login");

@@ -5,8 +5,9 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 //   PLAYWRIGHT_JSON_OUTPUT_NAME=test-output/results.json npx playwright test tests/ui/password-recovery.spec.ts --reporter=list,json
 //   (a plain `npx playwright test` with no --reporter writes it too: the config has the json reporter)
 //   npm run report:tc -- MPL349 1-38                            (ticket, then the workbook's case numbers)
+//   RESULTS_JSON=test-output/results.json,test-output/results-local.json npm run report:tc -- MPL348 1-25
 //
-// A test belongs to a workbook case when its title starts with a tag such as
+// A test belongs to a workbook case when its title holds a tag such as
 // "[MPL349-TC-12]" or "[MPL349-TC-02, 03, 12]". The report lists every case of the workbook, so a
 // case with no automated test shows as "Not automated". Written to test-output/tc-<ticket>.md.
 
@@ -24,8 +25,11 @@ function specs(s: Suite): Spec[] {
   return [...(s.specs ?? []), ...(s.suites ?? []).flatMap(specs)];
 }
 
-const json = JSON.parse(readFileSync(file, "utf8")) as { suites: Suite[] };
-const tag = new RegExp(`^\\[${ticket}-TC-([\\d, ]+)\\]`);
+// RESULTS_JSON may list several run files, separated by commas (a QA run and a local run).
+const suites = file
+  .split(",")
+  .flatMap((f) => (JSON.parse(readFileSync(f.trim(), "utf8")) as { suites: Suite[] }).suites);
+const tag = new RegExp(`\\[${ticket}-TC-([\\d, ]+)\\]\\s*`);
 const rank = [
   "Fail",
   "Known defect (expected failure)",
@@ -43,7 +47,7 @@ function outcome(t: Spec["tests"][number]): string {
   return "Pass";
 }
 
-for (const spec of json.suites.flatMap(specs)) {
+for (const spec of suites.flatMap(specs)) {
   const m = spec.title.match(tag);
   if (!m) continue;
   const ids = m[1]!.split(",").map((x) => Number(x.trim()));
@@ -51,7 +55,7 @@ for (const spec of json.suites.flatMap(specs)) {
   for (const id of ids) {
     const cur = byCase.get(id) ?? { result: "Not automated", tests: [] };
     if (rank.indexOf(result) < rank.indexOf(cur.result)) cur.result = result;
-    cur.tests.push(spec.title.replace(tag, "").trim());
+    cur.tests.push(spec.title.replace(/\[[A-Z]+\d+-TC-[\d, ]+\]\s*/g, "").trim());
     byCase.set(id, cur);
   }
 }

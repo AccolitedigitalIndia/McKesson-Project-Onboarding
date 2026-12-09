@@ -72,7 +72,7 @@ test.describe("invitation service: health", () => {
 test.describe("invitation service: rejected requests (nothing is sent)", () => {
   test.skip(!invitationEnabled, SKIP_NO_SERVICE);
 
-  test("a wrong API key is refused", async () => {
+  test("[MPL348-TC-22] a wrong API key is refused", async () => {
     test.skip(!invitationApiKey, "the service runs without an API key (local environment)");
     const api = await invitationApi("wrong-key");
     const res = await post(api, INVITE, {
@@ -83,7 +83,7 @@ test.describe("invitation service: rejected requests (nothing is sent)", () => {
     await api.dispose();
   });
 
-  test("an invalid email is rejected", async () => {
+  test("[MPL348-TC-2] an invalid email is rejected", async () => {
     const api = await invitationApi();
     const res = await post(api, INVITE, {
       email: invitationData.invalidEmail,
@@ -93,14 +93,14 @@ test.describe("invitation service: rejected requests (nothing is sent)", () => {
     await api.dispose();
   });
 
-  test("an invitation without a tenant is rejected", async () => {
+  test("[MPL348-TC-2] an invitation without a tenant is rejected", async () => {
     const api = await invitationApi();
     const res = await post(api, INVITE, { email: newInviteEmail() });
     expect(res.status()).toBe(422);
     await api.dispose();
   });
 
-  test("an invitation with both a tenant uid and a tenant code is rejected", async () => {
+  test("[MPL348-TC-2] an invitation with both a tenant uid and a tenant code is rejected", async () => {
     const api = await invitationApi();
     const res = await post(api, INVITE, {
       email: newInviteEmail(),
@@ -111,7 +111,7 @@ test.describe("invitation service: rejected requests (nothing is sent)", () => {
     await api.dispose();
   });
 
-  test("an unknown tenant code is rejected", async () => {
+  test("[MPL348-TC-2] an unknown tenant code is rejected", async () => {
     const api = await invitationApi();
     const res = await post(api, INVITE, {
       email: newInviteEmail(),
@@ -125,7 +125,7 @@ test.describe("invitation service: rejected requests (nothing is sent)", () => {
   // Solutions (PS) and SES are the reserved internal tenants (ADR-0008); where a tenant does not
   // exist yet (an older database) the answer is the same 422.
   for (const code of [invitationData.internalTenantCode, "PS", "SES"]) {
-    test(`the internal tenant ${code} cannot be invited to (staff are not invited)`, async () => {
+    test(`[MPL348-TC-2] the internal tenant ${code} cannot be invited to (staff are not invited)`, async () => {
       const api = await invitationApi();
       const res = await post(api, INVITE, { email: newInviteEmail(), tenant_code: code });
       expect(res.status()).toBe(422);
@@ -133,14 +133,14 @@ test.describe("invitation service: rejected requests (nothing is sent)", () => {
     });
   }
 
-  test("resending to an address with no invitation answers 404", async () => {
+  test("[MPL348-TC-10] resending to an address with no invitation answers 404", async () => {
     const api = await invitationApi();
     const res = await post(api, RESEND, { email: newInviteEmail() });
     expect(res.status()).toBe(404);
     await api.dispose();
   });
 
-  test("a request without an API key is refused", async () => {
+  test("[MPL348-TC-22] a request without an API key is refused", async () => {
     test.skip(!invitationApiKey, "the service runs without an API key (local environment)");
     const api = await invitationApi("");
     const res = await post(api, RESEND, { email: newInviteEmail() });
@@ -256,7 +256,7 @@ test.describe("invitation service: sending invitations", () => {
     ? newTestmailInbox(invitationData.inviteEmailPrefix).email
     : newInviteEmail();
 
-  test("inviting a new address records them as invited", async () => {
+  test("[MPL348-TC-1] inviting a new address records them as invited", async () => {
     const api = await invitationApi();
     const res = await post(api, INVITE, { email, tenant_code: invitationData.customerTenantCode });
     expect(INVITE_ACCEPTED).toContain(res.status());
@@ -268,7 +268,7 @@ test.describe("invitation service: sending invitations", () => {
 
   // Before MPL-971 the same address was invited again (the email re-sent, 200/201). Now an address
   // that already has the tenant answers 409 `already_member` and no email goes out.
-  test("inviting the same address for the same tenant again keeps them invited", async () => {
+  test("[MPL348-TC-21] inviting the same address for the same tenant again keeps them invited", async () => {
     const api = await invitationApi();
     const res = await post(api, INVITE, { email, tenant_code: invitationData.customerTenantCode });
     if (invitationV2) expect(res.status()).toBe(409);
@@ -281,7 +281,7 @@ test.describe("invitation service: sending invitations", () => {
     await api.dispose();
   });
 
-  test("resending to a pending invitation sends a new email", async () => {
+  test("[MPL348-TC-9] resending to a pending invitation sends a new email", async () => {
     const api = await invitationApi();
     const res = await post(api, RESEND, { email });
     expect(res.status()).toBe(200);
@@ -314,7 +314,7 @@ test.describe("invitation service: primary and secondary contacts", () => {
   const secondary = address("secondary");
   let tenantUids: string[] = [];
 
-  test("the primary contact is invited", async () => {
+  test("[MPL348-TC-1] the primary contact is invited", async () => {
     const api = await invitationApi();
     const res = await post(api, INVITE, {
       email: primary,

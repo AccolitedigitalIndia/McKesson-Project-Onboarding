@@ -77,7 +77,7 @@ test.describe("session timeout (mock, real time)", () => {
   test.skip(!features.mockSignin || !environment.startServers, SKIP_NO_MOCK_SIGNIN);
   test.setTimeout((IDLE * 2 + 180) * 1000);
 
-  test(`idle ${IDLE}s / warning ${WARN}s: warning, expiry, stay signed in, sign out, copied cookie, two tabs`, async ({
+  test(`[MPL347-TC-39, 40, 42, 44, 45, 61, 71] idle ${IDLE}s / warning ${WARN}s: warning, expiry, stay signed in, sign out, copied cookie, two tabs`, async ({
     browser,
   }) => {
     const warnAt = IDLE - WARN;
@@ -110,7 +110,9 @@ test.describe("session timeout (mock, real time)", () => {
         );
         const status = await b.page.locator('[role="status"]').allInnerTexts();
         await b.page.keyboard.press("Enter"); // Stay logged in, by keyboard
-        await expect(b.page.getByRole("heading", { name: WARNING })).toBeHidden({ timeout: 15_000 });
+        await expect(b.page.getByRole("heading", { name: WARNING })).toBeHidden({
+          timeout: 15_000,
+        });
         const stayedAt = secs(b.t0);
         const next = await whenShown(b.page, WARNING, b.t0, stayedAt + IDLE + 10);
         await b.page

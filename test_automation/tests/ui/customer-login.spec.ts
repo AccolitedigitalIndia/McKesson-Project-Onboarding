@@ -53,7 +53,9 @@ test.describe("customer login: email step", () => {
 test.describe("customer login: password and code steps", () => {
   test.skip(!features.mockSignin, SKIP_NO_MOCK_SIGNIN);
 
-  test("wrong password shows an error and stays on the password step", async ({ page }) => {
+  test("[MPL347-TC-26] wrong password shows an error and stays on the password step", async ({
+    page,
+  }) => {
     await page.goto("/login");
     await enterEmail(page, customer.linked.email);
     await expect(page).toHaveURL(/\/login\/password$/);
@@ -65,7 +67,9 @@ test.describe("customer login: password and code steps", () => {
     await expect(page).toHaveURL(/\/login\/password$/);
   });
 
-  test("wrong email code shows an error and stays on the code step", async ({ page }) => {
+  test("[MPL347-TC-28] wrong email code shows an error and stays on the code step", async ({
+    page,
+  }) => {
     await page.goto("/login");
     await enterEmail(page, customer.linked.email);
     await enterPassword(page, signin.password);

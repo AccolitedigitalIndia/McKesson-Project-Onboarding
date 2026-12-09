@@ -29,7 +29,7 @@ test.describe("sign-in: password and code (mock)", () => {
   test.skip(!features.mockSignin, SKIP_NO_MOCK_SIGNIN);
 
   // [TC-E502-022] The session is a server session behind an HttpOnly cookie.
-  test("a full sign-in gives a server session behind an HttpOnly cookie", async ({
+  test("[MPL347-TC-11, 22] a full sign-in gives a server session behind an HttpOnly cookie", async ({
     page,
     context,
   }) => {
@@ -44,13 +44,13 @@ test.describe("sign-in: password and code (mock)", () => {
   });
 
   // [TC-E502-023] Username is the email address, in any letter case.
-  test("the email in capitals signs in to the same account", async ({ page }) => {
+  test("[MPL347-TC-23] the email in capitals signs in to the same account", async ({ page }) => {
     await signInAsCustomer(page, customer.linked.email.toUpperCase());
     await expect(page).toHaveURL(/\/home$/);
   });
 
   // [TC-E502-024] Fails today: Log In is disabled with no message (MPL-1021).
-  test("an empty password is stopped with a message", async ({ page }) => {
+  test("[MPL347-TC-24] an empty password is stopped with a message", async ({ page }) => {
     test.fail(true, "MPL-1021 (MPL347-D7): Log In is disabled, no message");
     await page.goto("/login");
     await enterEmail(page, customer.linked.email);
@@ -60,7 +60,7 @@ test.describe("sign-in: password and code (mock)", () => {
   });
 
   // [TC-E502-024] The code screen cannot be reached without the password.
-  test("the code screen cannot be opened directly", async ({ page }) => {
+  test("[MPL347-TC-24] the code screen cannot be opened directly", async ({ page }) => {
     await page.goto("/login");
     await enterEmail(page, customer.linked.email);
     await expect(page).toHaveURL(/\/login\/password$/);
@@ -69,7 +69,10 @@ test.describe("sign-in: password and code (mock)", () => {
   });
 
   // [TC-E502-025] A correct password alone never gives a session.
-  test("after the password and before the code there is no session", async ({ page, context }) => {
+  test("[MPL347-TC-25] after the password and before the code there is no session", async ({
+    page,
+    context,
+  }) => {
     await toCodeScreen(page);
     expect(await sessionStatus(page)).toBe(401);
     const tab = await context.newPage();
@@ -82,7 +85,9 @@ test.describe("sign-in: password and code (mock)", () => {
   });
 
   // [TC-E502-032] The code is asked for at every sign-in.
-  test("after signing out, the next sign-in asks for the code again", async ({ page }) => {
+  test("[MPL347-TC-32] after signing out, the next sign-in asks for the code again", async ({
+    page,
+  }) => {
     await signInAsCustomer(page, customer.linked.email);
     await expect(page).toHaveURL(/\/home$/);
     await signOut(page);
@@ -93,7 +98,7 @@ test.describe("sign-in: password and code (mock)", () => {
   // [TC-E502-028, 033] The count goes up; the third wrong code ends the attempt
   // and the correct code no longer works. (The okta_js sign-in on QA never
   // ends the attempt: MPL-1015, checked in activation.spec.ts.)
-  test("three wrong codes end the attempt and the correct code is then refused", async ({
+  test("[MPL347-TC-28, 33] three wrong codes end the attempt and the correct code is then refused", async ({
     page,
   }) => {
     await toCodeScreen(page);
@@ -115,7 +120,7 @@ test.describe("sign-in: password and code (mock)", () => {
   });
 
   // [TC-E502-037, 038] No skip, no other method, no SMS or voice.
-  test("the code screen offers no way to skip the code and no SMS or voice", async ({
+  test("[MPL347-TC-37, 38] the code screen offers no way to skip the code and no SMS or voice", async ({
     page,
     context,
   }) => {

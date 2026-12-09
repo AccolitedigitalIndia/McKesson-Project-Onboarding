@@ -21,7 +21,7 @@ test.describe("sign-in lockout (mock)", () => {
   test.describe.configure({ mode: "serial" });
 
   // [TC-E502-048] Four failures do not lock.
-  test("four wrong passwords do not lock the account", async ({ page }) => {
+  test("[MPL347-TC-48] four wrong passwords do not lock the account", async ({ page }) => {
     await page.goto("/login");
     await enterEmail(page, LOCK_EMAIL);
     await expect(page, "restart the API: the spare account is already locked").toHaveURL(
@@ -39,7 +39,9 @@ test.describe("sign-in lockout (mock)", () => {
   });
 
   // [TC-E502-049] The fifth failure locks and shows the unlock path.
-  test("the fifth wrong password locks the account and shows how to unlock", async ({ page }) => {
+  test("[MPL347-TC-49] the fifth wrong password locks the account and shows how to unlock", async ({
+    page,
+  }) => {
     await page.goto("/login");
     await enterEmail(page, LOCK_EMAIL);
     await expect(page).toHaveURL(/\/login\/password$/);
@@ -58,7 +60,9 @@ test.describe("sign-in lockout (mock)", () => {
   });
 
   // [TC-E502-050, 073] Locked: told at the email step, no password, no session.
-  test("a locked account is told at the email step and gets no session", async ({ page }) => {
+  test("[MPL347-TC-50, 73] a locked account is told at the email step and gets no session", async ({
+    page,
+  }) => {
     await page.goto("/login");
     await enterEmail(page, LOCK_EMAIL);
     await expect(page.getByRole("heading", { name: LOCKED })).toBeVisible({ timeout: 15_000 });
@@ -71,14 +75,18 @@ test.describe("sign-in lockout: the locked screen (mock)", () => {
   test.skip(!features.mockSignin, SKIP_NO_MOCK_SIGNIN);
 
   // [TC-E502-073]
-  test("a user locked in Okta sees the locked message at the email step", async ({ page }) => {
+  test("[MPL347-TC-73] a user locked in Okta sees the locked message at the email step", async ({
+    page,
+  }) => {
     await page.goto("/login");
     await enterEmail(page, LOCKED_USER);
     await expect(page.getByRole("heading", { name: LOCKED })).toBeVisible({ timeout: 15_000 });
   });
 
   // [TC-E502-074] Reset works; Contact support waits for a contact (OI-17).
-  test("Reset your password on the locked screen opens the reset screen", async ({ page }) => {
+  test("[MPL347-TC-74] Reset your password on the locked screen opens the reset screen", async ({
+    page,
+  }) => {
     await page.goto("/login");
     await enterEmail(page, LOCKED_USER);
     await expect(page.getByRole("heading", { name: LOCKED })).toBeVisible({ timeout: 15_000 });

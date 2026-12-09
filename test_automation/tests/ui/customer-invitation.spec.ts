@@ -17,7 +17,6 @@ import {
   newInviteEmail,
   SKIP_NO_CUSTOMER_SIGNIN,
   SKIP_NO_INVITATION_SEND,
-  urls,
 } from "../../support/test-data";
 import {
   activationLink,
@@ -45,7 +44,7 @@ test.describe("invitation requests that are refused send nothing", () => {
 
   // [TC-E503-002] (a) no domain, (b) a space. The checks before Okta refuse them.
   for (const email of ["amit.patel", "amit patel@example.com"]) {
-    test(`a bad email is refused: ${JSON.stringify(email)}`, async () => {
+    test(`[MPL348-TC-2] a bad email is refused: ${JSON.stringify(email)}`, async () => {
       const api = await invitationApi();
       const res = await post(api, INVITE, {
         email,
@@ -74,7 +73,7 @@ test.describe("invitation requests that are refused send nothing", () => {
     ["the SES internal tenant", { tenant_code: "SES" }],
   ];
   for (const [name, tenant] of cases) {
-    test(`refused with ${name}, and Okta has no account`, async () => {
+    test(`[MPL348-TC-2] refused with ${name}, and Okta has no account`, async () => {
       const email = newInviteEmail();
       const api = await invitationApi();
       const res = await post(api, INVITE, { email, is_primary: true, ...tenant });
@@ -86,7 +85,7 @@ test.describe("invitation requests that are refused send nothing", () => {
   }
 
   // [TC-E503-010 b] Never invited: no invitation to re-send.
-  test("a re-send for an address never invited is refused", async () => {
+  test("[MPL348-TC-10] a re-send for an address never invited is refused", async () => {
     const email = newInviteEmail();
     const api = await invitationApi();
     const res = await post(api, RESEND, { email });
@@ -96,7 +95,7 @@ test.describe("invitation requests that are refused send nothing", () => {
   });
 
   // [TC-E503-022] Needs a service key outside local.
-  test("invitation and re-send requests without the right key are refused", async () => {
+  test("[MPL348-TC-22] invitation and re-send requests without the right key are refused", async () => {
     test.skip(!invitationApiKey, "the service runs without an API key (local environment)");
     for (const key of ["", "wrong-key"]) {
       const api = await invitationApi(key);
@@ -158,7 +157,7 @@ test.describe("a new primary contact is invited, and can ask for a new invitatio
 
   // [TC-E503-001] The person is recorded as invited on the practice; Okta holds
   // a new account waiting to be activated; the activation email arrived.
-  test("the contact is recorded as invited on the practice, and Okta holds a pending account", async () => {
+  test("[MPL348-TC-1] the contact is recorded as invited on the practice, and Okta holds a pending account", async () => {
     // The new API (202) says nothing about the person: Okta's PROVISIONED state below is the proof.
     if (invited.status !== "accepted") {
       expect(invited).toMatchObject({ email: inbox.email, status: "invited" });
@@ -173,21 +172,25 @@ test.describe("a new primary contact is invited, and can ask for a new invitatio
 
   // [TC-E503-005, 004] The link should stay valid for 72 hours (AC2). Fails
   // today: the email says 7 days (Okta's default).
-  test("the activation email says the link is valid for 72 hours", async () => {
+  test("[MPL348-TC-5] the activation email says the link is valid for 72 hours", async () => {
     test.fail(true, "MPL-1022: the email says 7 days, Okta's default");
     expect(emailText).toMatch(/72\s*hours|3\s*days/i);
     expect(emailText).not.toMatch(/7\s*days/i);
   });
 
-  // [TC-E503-001, 004] OI-06: the emailed link should open OnBoard's own page.
-  // Fails today: it opens Okta's hosted page (MPL-1013).
-  test("the emailed link points at OnBoard, not at Okta's own page", async () => {
-    test.fail(true, "MPL-1013 (MPL344-D9): the link opens Okta's hosted page");
-    expect(new URL(emailLink).origin).toBe(new URL(urls.web).origin);
+  // [TC-E503-001, 004] The emailed link. MPL-1013 (the link opens Okta's hosted page) was
+  // Rejected on 8 Dec 2026: the free Okta cannot change the link, so the link must be an
+  // https link on the Okta org's own domain that carries a token (OnBoard's own setup page
+  // is reached with that token, see the next test).
+  test("[MPL348-TC-1] the emailed link is an https Okta link with a token", async () => {
+    const link = new URL(emailLink);
+    expect(link.protocol).toBe("https:");
+    expect(link.host).toMatch(/okta\.com$/);
+    expect(firstToken.length).toBeGreaterThan(10);
   });
 
   // [TC-E503-001] The token from the email opens OnBoard's setup page.
-  test("the emailed link opens OnBoard's setup page", async ({ page }) => {
+  test("[MPL348-TC-4] the emailed link opens OnBoard's setup page", async ({ page }) => {
     test.skip(!features.customerSignin, SKIP_NO_CUSTOMER_SIGNIN);
     await page.goto(`/activate?token=${encodeURIComponent(firstToken)}`);
     await expect(page).toHaveURL(/\/activate\/login$/, { timeout: 30_000 });
@@ -198,7 +201,7 @@ test.describe("a new primary contact is invited, and can ask for a new invitatio
   // new invitation; the new link works and the first one stops working.
   // MPL-1023 (the answer was the "We couldn't sign you in" error page) no longer
   // reproduces on QA (8 Dec 2026).
-  test("from the expired page, asking for a new invitation sends one, and the old link stops working", async ({
+  test("[MPL348-TC-7, 9] from the expired page, asking for a new invitation sends one, and the old link stops working", async ({
     page,
   }) => {
     test.skip(!features.customerSignin, SKIP_NO_CUSTOMER_SIGNIN);
@@ -223,7 +226,7 @@ test.describe("a new primary contact is invited, and can ask for a new invitatio
 
   // [TC-E503-007] Asking again for an address that has no pending invitation
   // answers the same as for one that has (no way to find out who is invited).
-  test("asking for a new invitation for an unknown address looks the same and sends nothing", async ({
+  test("[MPL348-TC-7] asking for a new invitation for an unknown address looks the same and sends nothing", async ({
     page,
   }) => {
     test.skip(!features.customerSignin, SKIP_NO_CUSTOMER_SIGNIN);
@@ -242,7 +245,9 @@ test.describe("a new primary contact is invited, and can ask for a new invitatio
 test.describe("the expired invitation page (mock)", () => {
   test.skip(!features.mockSignin, "needs the local mock sign-in");
 
-  test("an expired link shows the expired page and never starts setup", async ({ page }) => {
+  test("[MPL348-TC-6] an expired link shows the expired page and never starts setup", async ({
+    page,
+  }) => {
     await page.goto("/activate?token=dev-invite-expired");
     await expect(page).toHaveURL(/\/activate\/expired$/, { timeout: 30_000 });
     await expect(
@@ -253,7 +258,7 @@ test.describe("the expired invitation page (mock)", () => {
     await expect(page).not.toHaveURL(/\/activate\/password$/, { timeout: 15_000 });
   });
 
-  test("the expired page can be used with the keyboard alone", async ({ page }) => {
+  test("[MPL348-TC-25] the expired page can be used with the keyboard alone", async ({ page }) => {
     await page.goto("/activate?token=dev-invite-expired");
     await expect(page).toHaveURL(/\/activate\/expired$/, { timeout: 30_000 });
     await expect(page).toHaveTitle(/.+/);
@@ -280,7 +285,9 @@ test.describe("the expired invitation page (mock)", () => {
     });
   });
 
-  test("the page names its message and its field for a screen reader", async ({ page }) => {
+  test("[MPL348-TC-25] the page names its message and its field for a screen reader", async ({
+    page,
+  }) => {
     await page.goto("/activate?token=dev-invite-expired");
     await expect(page).toHaveURL(/\/activate\/expired$/, { timeout: 30_000 });
     await expect(page.getByRole("heading", { level: 1 })).toHaveCount(1);

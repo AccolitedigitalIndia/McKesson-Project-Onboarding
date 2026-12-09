@@ -111,7 +111,7 @@ const SCREENS: { name: string; mock: boolean; open: (page: Page) => Promise<void
 test.describe("sign-in accessibility: axe scan", () => {
   for (const screen of SCREENS) {
     // [TC-E502-054] Colour contrast is checked separately below (MPL-1019).
-    test(`no serious or critical WCAG violations other than contrast: ${screen.name}`, async ({
+    test(`[MPL347-TC-54] ${screen.name === "invitation expired" ? "[MPL348-TC-25] " : ""}no serious or critical WCAG violations other than contrast: ${screen.name}`, async ({
       page,
     }) => {
       test.skip(screen.mock && !features.mockSignin, SKIP_NO_MOCK_SIGNIN);
@@ -122,7 +122,7 @@ test.describe("sign-in accessibility: axe scan", () => {
   }
 
   // [TC-E502-054, 058] Fails today: footer links 4.02:1 (MPL-1019).
-  test("text has enough contrast on the Log In screen", async ({ page }) => {
+  test("[MPL347-TC-54, 58] text has enough contrast on the Log In screen", async ({ page }) => {
     test.fail(true, "MPL-1019 (MPL347-D5): footer links #007bc7 on #e8f4fa = 4.02:1");
     await page.goto("/login");
     const contrast = (await axeViolations(page)).filter((v) => v.id === "color-contrast");
@@ -134,7 +134,7 @@ test.describe("sign-in accessibility: reflow and text spacing", () => {
   // [TC-E502-059] No sideways scrolling at 320 px, at 200% (640 px of 1280)
   // and with WCAG 1.4.12 text spacing.
   for (const screen of SCREENS) {
-    test(`no sideways scrolling at 320 px, 200% zoom and wider text spacing: ${screen.name}`, async ({
+    test(`[MPL347-TC-59] ${screen.name === "invitation expired" ? "[MPL348-TC-25] " : ""}no sideways scrolling at 320 px, 200% zoom and wider text spacing: ${screen.name}`, async ({
       page,
     }) => {
       test.skip(screen.mock && !features.mockSignin, SKIP_NO_MOCK_SIGNIN);
@@ -160,7 +160,7 @@ test.describe("sign-in accessibility: keyboard and autofill (mock)", () => {
   test.skip(!features.mockSignin, SKIP_NO_MOCK_SIGNIN);
 
   // [TC-E502-060]
-  test("fields declare their purpose for autofill", async ({ page }) => {
+  test("[MPL347-TC-60] fields declare their purpose for autofill", async ({ page }) => {
     await page.goto("/login");
     await expect(page.getByLabel("Email address")).toHaveAttribute("autocomplete", "username");
     await enterEmail(page, customer.linked.email);
@@ -174,7 +174,7 @@ test.describe("sign-in accessibility: keyboard and autofill (mock)", () => {
   });
 
   // [TC-E502-055] Type and Enter only, start to finish.
-  test("a customer signs in with the keyboard alone", async ({ page }) => {
+  test("[MPL347-TC-55] a customer signs in with the keyboard alone", async ({ page }) => {
     await page.goto("/login");
     await page.getByLabel("Email address").focus();
     await page.keyboard.type(customer.linked.email);

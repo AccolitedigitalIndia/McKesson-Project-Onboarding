@@ -38,7 +38,7 @@ test.describe("sign-in email step: checked on the page", () => {
     `${"a".repeat(243)}@example.com`, // 255 characters
   ];
   for (const value of invalid) {
-    test(`an invalid address is stopped on the page: ${value.length > 40 ? "255 characters" : value}`, async ({
+    test(`[MPL347-TC-16] an invalid address is stopped on the page: ${value.length > 40 ? "255 characters" : value}`, async ({
       page,
     }) => {
       const signinCalls: string[] = [];
@@ -58,7 +58,7 @@ test.describe("sign-in email step: checked on the page", () => {
   }
 
   // [TC-E502-001] One page for staff and customers: no choice to make first.
-  test("the page has one email field and Continue, with no staff or customer choice", async ({
+  test("[MPL347-TC-1] the page has one email field and Continue, with no staff or customer choice", async ({
     page,
   }) => {
     await page.goto("/login");
@@ -79,7 +79,9 @@ test.describe("sign-in email step: routing", () => {
     `asha.rao@evil${staff.emailDomain}`,
     `${staff.emailDomain}@evil.example`,
   ]) {
-    test(`a look-alike staff domain is treated as a customer: ${email}`, async ({ page }) => {
+    test(`[MPL347-TC-14] a look-alike staff domain is treated as a customer: ${email}`, async ({
+      page,
+    }) => {
       let handedOff = false;
       page.on("request", (r) => {
         if (r.isNavigationRequest() && r.url().includes(STAFF_HOST)) handedOff = true;
@@ -95,7 +97,7 @@ test.describe("sign-in email step: routing", () => {
   // [MPL-339 AC6-06] A reserved domain (.invalid) stays on the sign-in page with a message, not the
   // error page. Dev's 9 Dec fix (MPL-1002) shows "Enter a valid email address." next to the field;
   // the not-found screen is also fine. Fails until the target runs that build (E2E_SIGNIN_V2).
-  test("an address on a reserved domain gets a message on the sign-in page, not the error page", async ({
+  test("[MPL347-TC-16] an address on a reserved domain gets a message on the sign-in page, not the error page", async ({
     page,
   }) => {
     test.fail(
@@ -117,7 +119,7 @@ test.describe("sign-in email step: mock sign-in", () => {
   test.skip(!features.mockSignin, SKIP_NO_MOCK_SIGNIN);
 
   // [TC-E502-004] One identify request, the password screen opens once.
-  test("Continue cannot be submitted twice", async ({ page }) => {
+  test("[MPL347-TC-4] Continue cannot be submitted twice", async ({ page }) => {
     const identify: string[] = [];
     page.on("request", (r) => {
       if (r.method() === "POST" && r.url().endsWith("/auth/signin/identify"))
@@ -133,7 +135,9 @@ test.describe("sign-in email step: mock sign-in", () => {
   });
 
   // [TC-E502-069] The error keeps her on /login; a corrected address goes on.
-  test("an unknown address can be corrected on the same screen", async ({ page }) => {
+  test("[MPL347-TC-69] an unknown address can be corrected on the same screen", async ({
+    page,
+  }) => {
     await page.goto("/login");
     await enterEmail(page, customer.unknown.email);
     await expect(page.getByRole("heading", { name: NOT_FOUND })).toBeVisible();
@@ -146,7 +150,7 @@ test.describe("sign-in email step: mock sign-in", () => {
 
   // [TC-E502-021] Back from the hand-off leaves a usable page; a refresh on
   // the password screen keeps a working screen.
-  test("back from the staff hand-off and a refresh on the password screen leave a working page", async ({
+  test("[MPL347-TC-21] back from the staff hand-off and a refresh on the password screen leave a working page", async ({
     page,
   }) => {
     test.skip(!features.staffHandOff, SKIP_NO_STAFF_HANDOFF);
