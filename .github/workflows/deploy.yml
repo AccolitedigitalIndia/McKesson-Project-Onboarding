@@ -327,8 +327,14 @@ jobs:
             --set global.registry="$REGISTRY" --set global.imageTag="$TAG" \
             --wait --timeout 10m
 
+      # First install only. Runs even if the release step failed: the readiness probes do not need the schema
+      # (bff-customer /health answers without the database, user-service /ready is SELECT 1), so a failed release
+      # has another cause, and the Secret the Job reads may exist by then. Skipped when the run was cancelled, and
+      # when an earlier step failed before the check above (migrate_first then has no output).
       - name: Migrate the database (first install)
-        if: steps.current.outputs.deploy == 'true' && inputs.migrate && steps.migrate_first.outputs.done == 'false'
+        if: >-
+          !cancelled() && steps.current.outputs.deploy == 'true' && inputs.migrate &&
+          steps.migrate_first.outputs.done == 'false'
         run: bash infra/devops/scripts/run-job.sh infra/devops/jobs/db-migrate.yaml "$NAMESPACE" "$REGISTRY" "$TAG"
 
       - name: Seed customers

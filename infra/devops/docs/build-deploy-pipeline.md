@@ -34,7 +34,10 @@ of `dev`, or with `image_tag` set to redeploy a tag that is already in QA's regi
 3. **deploy**: check every image exists for the tag, run the `db-migrate` Job, `helm upgrade --install onboarding ...
    --set global.registry=... --set global.imageTag=<tag> --wait`, optionally seed, then `GET /api/health` and `/`
    through the public ingress. With Key Vault the Secret `bff-customer-env` is created by the API pod, so on a first
-   install the migration runs after the release instead. One deploy per environment runs at a time; a push-triggered
+   install the migration runs after the release instead. That works because no readiness probe needs the schema
+   (bff-customer's `/health` does not touch the database, user-service's `/ready` is `SELECT 1`, invitation-service
+   waits for user-service), so the release becomes ready before the migration; keep it that way, or a first install
+   cannot complete. The post-release migration runs even if the release step failed. One deploy per environment runs at a time; a push-triggered
    deploy whose commit is no longer the tip of `dev` when its turn comes is skipped (the newer push's run deploys), so
    a slow build of an older commit never overwrites a newer one.
 
