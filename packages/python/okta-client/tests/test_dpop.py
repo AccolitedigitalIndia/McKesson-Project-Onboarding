@@ -161,3 +161,102 @@ async def test_dpop_off_but_a_dpop_token_issued_is_refused(pem: str) -> None:
 
     with pytest.raises(OktaTokenError, match="must match"):
         await provider(okta, pem, dpop=False).get_token()
+
+
+async def test_a_nonce_sent_on_a_success_is_used_by_the_next_proof(pem: str) -> None:
+    # A server may rotate its nonce on any answer; keeping it saves the challenge round trip.
+    okta = FakeOkta()
+    users = client(okta, provider(okta, pem))
+    original = okta.handle
+
+    def rotating(request: httpx.Request) -> httpx.Response:
+        response = original(request)
+        if request.url.path != "/oauth2/v1/token":
+            return httpx.Response(200, json={"id": "00u1"}, headers={"dpop-nonce": "n-rot"})
+        return response
+
+    users = OktaUsersApiClient(
+        httpx.AsyncClient(base_url=ORG, transport=httpx.MockTransport(rotating)),
+        token_provider=provider(okta, pem),
+    )
+    await users.get_user("a@b.com")
+    await users.get_user("a@b.com")
+
+    assert "nonce" not in claims(okta.api_requests[0].headers["dpop"])
+    assert claims(okta.api_requests[1].headers["dpop"])["nonce"] == "n-rot"
+    assert len(okta.api_requests) == 2  # no challenge round trip
+
+
+async def test_a_second_nonce_challenge_is_not_retried_again(pem: str) -> None:
+    okta = FakeOkta()
+    tokens = provider(okta, pem)
+
+    def always_challenged(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/oauth2/v1/token":
+            return okta.handle(request)
+        okta.api_requests.append(request)
+        return httpx.Response(
+            401,
+            headers={"dpop-nonce": "n-x", "www-authenticate": 'DPoP error="use_dpop_nonce"'},
+        )
+
+    users = OktaUsersApiClient(
+        httpx.AsyncClient(base_url=ORG, transport=httpx.MockTransport(always_challenged)),
+        token_provider=tokens,
+    )
+    with pytest.raises(OktaAuthError):
+        await users.get_user("a@b.com")
+
+    # One challenge answered, then the ordinary 401 path (one new token), then it gives up.
+    assert len(okta.api_requests) <= 3
+
+
+async def test_a_rejected_proof_does_not_throw_away_the_token(pem: str) -> None:
+    # `invalid_dpop_proof` (for example a clock that is off) is not a bad token: asking Okta for a
+    # new one would not help.
+    okta = FakeOkta()
+
+    def bad_proof(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/oauth2/v1/token":
+            return okta.handle(request)
+        okta.api_requests.append(request)
+        return httpx.Response(401, headers={"www-authenticate": 'DPoP error="invalid_dpop_proof"'})
+
+    users = OktaUsersApiClient(
+        httpx.AsyncClient(base_url=ORG, transport=httpx.MockTransport(bad_proof)),
+        token_provider=provider(okta, pem),
+    )
+    with pytest.raises(OktaAuthError) as raised:
+        await users.get_user("a@b.com")
+
+    assert raised.value.code == "invalid_dpop_proof"
+    assert len(okta.api_requests) == 1  # not repeated
+    assert len(okta.token_proofs) == 1  # no second token request
+
+
+def test_a_proof_has_the_claims_and_header_rfc_9449_asks_for() -> None:
+    from okta_client.dpop import DPoPKey
+
+    key = DPoPKey()
+    token = "access-token"
+    proof = key.proof(
+        method="get", url="https://Okta.test/api/v1/users/x?q=1#frag", access_token=token
+    )
+
+    header = jwt.get_unverified_header(proof)
+    assert header["typ"] == "dpop+jwt" and header["alg"] == "ES256"
+    assert set(header["jwk"]) == {"kty", "crv", "x", "y"}  # the public half only, no "d"
+    body = jwt.decode(
+        proof,
+        jwt.PyJWK(header["jwk"]).key,  # the signature verifies against the embedded key
+        algorithms=["ES256"],
+        options={"verify_iat": False},
+    )
+    assert body["htm"] == "GET"  # upper-cased
+    assert body["htu"] == "https://Okta.test/api/v1/users/x"  # no query, no fragment
+    digest = hashlib.sha256(token.encode()).digest()
+    assert body["ath"] == base64.urlsafe_b64encode(digest).rstrip(b"=").decode()
+    assert "nonce" not in body
+    assert key.proof(method="GET", url="https://okta.test/x") != key.proof(
+        method="GET", url="https://okta.test/x"
+    )  # a new jti each time

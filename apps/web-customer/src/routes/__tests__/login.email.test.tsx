@@ -57,6 +57,18 @@ describe("Sign-in email step (0.1)", () => {
     expect(goToStep).not.toHaveBeenCalled();
   });
 
+  it("clears the refused message as soon as the address is edited", async () => {
+    mutateAsync.mockRejectedValue(new ApiError(422));
+    submit("qa-not-a-user@example.invalid");
+    await waitFor(() => expect(screen.getByText(EMAIL_SCREEN.invalidEmail)).toBeTruthy());
+
+    fireEvent.change(document.getElementById("email") as HTMLInputElement, {
+      target: { value: "qa-not-a-user@example.invali" },
+    });
+
+    expect(screen.queryByText(EMAIL_SCREEN.invalidEmail)).toBeNull();
+  });
+
   it("still sends any other failure to the error page", async () => {
     mutateAsync.mockRejectedValue(new ApiError(500));
 

@@ -1,5 +1,6 @@
 import type { IdxTransaction } from "@okta/okta-auth-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ApiError } from "../../onboardingApi";
 import { IDX_AUTHENTICATOR, IDX_MESSAGE_KEYS, IDX_REMEDIATION } from "../idxStepMapper";
 
 // auth-js is replaced by a fake client; fetch is stubbed. Nothing reaches Okta or the BFF.
@@ -94,6 +95,15 @@ describe("okta_js password recovery transport", () => {
       name: "ApiError",
       status: 422,
     });
+  });
+
+  it("a_422_after_the_start_is_failed_not_an_invalid_email", async () => {
+    fetchMock.mockResolvedValueOnce(json({ step: "idx", state: STATE }));
+    client.idx.start.mockRejectedValueOnce(new ApiError(422));
+
+    expect(await idxRecoveryStart("a@clinic.example")).toEqual(
+      expect.objectContaining({ step: "failed" }),
+    );
   });
 
   it("start_opens_the_bff_attempt_then_runs_okta_recovery_and_returns_reset_sent", async () => {
