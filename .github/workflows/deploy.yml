@@ -40,7 +40,7 @@ on:
         options: [dev, qa]
         required: true
       image_tag:
-        description: "Deploy this existing tag (short SHA) without building. Empty = build this commit."
+        description: "Deploy this existing tag (commit SHA; only its first 7 characters are used) without building, with this commit's chart and values. Empty = build this commit."
         type: string
         default: ""
       migrate:
@@ -117,7 +117,8 @@ jobs:
               echo "::error::image_tag must be a commit SHA (7 to 40 hex characters), got: $INPUT_TAG"
               exit 1
             fi
-            tag=$INPUT_TAG build=false
+            # Images are tagged with the 7-character short SHA (below), so a full SHA is cut to match.
+            tag=${INPUT_TAG::7} build=false
           else
             tag=${GITHUB_SHA::7} build=true
           fi

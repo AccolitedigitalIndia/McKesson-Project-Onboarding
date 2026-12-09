@@ -40,8 +40,14 @@ The release passes no per-component tags, so the first run for an environment re
 runs `web-customer:okta-9693938`). The Jobs run through [`scripts/run-job.sh`](../scripts/run-job.sh), which also
 works from a laptop. `link-user` stays manual: it takes a person's email, which is never passed through CI.
 
-Manual inputs: `image_tag` (deploy an existing tag without building), `migrate` (untick it to roll back to an older
-build, whose `alembic upgrade head` does not know the database's newer revision), `seed_customers`.
+Manual inputs: `image_tag` (deploy an existing tag without building; a full SHA is accepted and cut to the 7 characters
+the images are tagged with), `migrate` (untick it to roll back to an older build, whose `alembic upgrade head` does
+not know the database's newer revision), `seed_customers`.
+
+An `image_tag` run deploys the old images with the chart and values of the commit the run is started from, not the
+ones they were released with. To undo a release exactly (images, chart and values together), use
+`helm -n <namespace> rollback onboarding [revision]`. Tags are short SHAs and a rebuild of the same commit pushes the
+same tag again, so nothing is pinned by image digest.
 
 ## CI
 
@@ -166,9 +172,10 @@ or higher, and until then anyone with write access can push to `dev` directly, w
 ## When a run fails
 
 - **Helm release failed**: the old pod keeps serving (one replica, rolling update). The step "Cluster state (on
-  failure)" prints pods and events. Fix and push, or roll back: run `deploy` with an older `image_tag` and `migrate`
-  unticked, or `helm -n <namespace> rollback onboarding`. Either way the database stays on the newer schema, so this
-  only works while migrations are backward compatible.
+  failure)" prints pods and events. Fix and push, or roll back: `helm -n <namespace> rollback onboarding` (exact:
+  the previous release's images, chart and values), or run `deploy` with an older `image_tag` and `migrate` unticked
+  (old images, current chart and values). Either way the database stays on the newer schema, so this only works while
+  migrations are backward compatible.
 - **`another operation (install/upgrade/rollback) is in progress`**: a run was cancelled half-way through a
   release. `helm -n <namespace> history onboarding`, then `helm rollback` to the last deployed revision.
 - **Migration failed**: the release did not run, so the old version is still live against the unchanged schema
