@@ -1,0 +1,634 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>WF V2 Gaps</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { --ink:#1b2430; --mute:#5b6675; --line:#d9dee5; --bg:#f6f8fa; --ok:#1f7a3d; --warn:#9a6700; --bad:#b42318; --info:#0b5cad; }
+  * { box-sizing: border-box; }
+  body { font: 15px/1.5 -apple-system, "Segoe UI", Roboto, Arial, sans-serif; color: var(--ink); margin: 0; background: #fff; }
+  main { max-width: 1040px; margin: 0 auto; padding: 32px 24px 64px; }
+  h1 { font-size: 26px; margin: 0 0 4px; }
+  h2 { font-size: 19px; margin: 36px 0 8px; padding-top: 12px; border-top: 1px solid var(--line); }
+  h3 { font-size: 15px; margin: 20px 0 6px; }
+  p { margin: 6px 0 10px; }
+  .sub { color: var(--mute); margin-bottom: 18px; }
+  table { border-collapse: collapse; width: 100%; margin: 10px 0 18px; font-size: 14px; }
+  th, td { text-align: left; vertical-align: top; padding: 7px 10px; border: 1px solid var(--line); }
+  th { background: var(--bg); font-weight: 600; }
+  code { background: var(--bg); padding: 1px 5px; border-radius: 4px; font-size: 13px; }
+  .tag { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 12px; font-weight: 600; white-space: nowrap; }
+  .blocker { background: #fdeceb; color: var(--bad); }
+  .gap { background: #fff4d6; color: var(--warn); }
+  .open { background: #e8eef6; color: var(--info); }
+  .note { background: var(--bg); border-left: 4px solid var(--info); padding: 10px 14px; margin: 12px 0; }
+  .guess { background: #fff4d6; border-left: 4px solid var(--warn); padding: 10px 14px; margin: 12px 0; }
+  .tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); margin: 14px 0 20px; }
+  .tabs button { font: inherit; border: 1px solid var(--line); border-bottom: none; background: var(--bg); color: var(--mute); padding: 8px 16px; border-radius: 6px 6px 0 0; cursor: pointer; }
+  .tabs button[aria-selected="true"] { background: #fff; color: var(--ink); font-weight: 600; position: relative; top: 1px; }
+  .panel[hidden] { display: none; }
+  pre.md { background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 14px 18px; font-size: 13px; line-height: 1.5; white-space: pre-wrap; word-wrap: break-word; }
+  .copy { font: inherit; font-size: 13px; padding: 5px 12px; border: 1px solid var(--line); border-radius: 6px; background: #fff; cursor: pointer; }
+  ul, ol { margin: 6px 0 12px 22px; padding: 0; }
+  li { margin: 3px 0; }
+  td.id { white-space: nowrap; font-weight: 600; }
+</style>
+</head>
+<body>
+<main>
+
+<div class="tabs" role="tablist">
+  <button role="tab" id="t-gaps" aria-selected="true" aria-controls="tab-gaps">Gaps</button>
+  <button role="tab" id="t-md" aria-selected="false" aria-controls="tab-md">Workflow definition (markdown)</button>
+</div>
+
+<div id="tab-gaps" class="panel" role="tabpanel" aria-labelledby="t-gaps">
+
+<h1>WF V2 Gaps</h1>
+<p class="sub">Review of the product team's five-step onboarding definition, 9 December 2026, branch <code>wf-engine/impl</code>.
+Written for the product team and the engineers who build the workflow. Nothing here has been built yet: Step 1 (ON SVOC)
+exists in the engine as <code>onboarding_v2</code>, with Step 2 as a placeholder.</p>
+
+<div class="note">
+  <b>In short.</b> Most of the draft is now decided: the order of the steps, the negative paths, delegation, the document catalogue and
+  mocks for the external systems. One item is still open (section 1): whether documents may go to an external AI model. The detail questions are in section 2, and the open items by
+  step are in section 5. The engine work for the per-document and per-team tasks is a build task, not a question.
+</div>
+
+<h2>1. Blocking gaps</h2>
+<p>Only the items that are still open and need an answer are kept here. The decided ones are in the markdown tab, and their
+follow-up questions are in section 2.</p>
+
+<table>
+  <tr><th>#</th><th>Where</th><th>The gap</th><th>What we need from product</th></tr>
+  <tr>
+    <td class="id">B6 <span class="tag gap">open, with product</span></td><td>Step 4</td>
+    <td>May customer documents go to an external AI model, and under which conditions?</td>
+    <td>A decision. Until then the AI step runs as a mock that sends nothing out.</td>
+  </tr>
+</table>
+
+<h2>2. Open questions for product and the customer</h2>
+<p>Only questions that someone outside engineering has to answer are kept here. Decided points are in the markdown tab, and the
+build work is in section 7. "Assumption" is how I read it so far, to be confirmed.</p>
+
+<table>
+  <tr><th>#</th><th>Step</th><th>Questions</th><th>Assumption to confirm</th></tr>
+  <tr>
+    <td class="id">G1 <span class="tag gap">with product</span></td><td>5</td>
+    <td>Accounts, Transportation and Sales have no task in the workflow. What is the role of each of these teams in the workflow?</td>
+    <td>None.</td>
+  </tr>
+  <tr>
+    <td class="id">G7 <span class="tag gap">with the customer team</span></td><td>1</td>
+    <td>What is the logic of each lookup (NPI, D&amp;B, HIBCC, LexisNexis) and of the augmentation score? What does the 20-day HIN expiry do?</td>
+    <td>The HIN-expiry task goes to the same role to decide.</td>
+  </tr>
+  <tr>
+    <td class="id">G16 <span class="tag gap">with the customer team</span></td><td>4</td>
+    <td><ul>
+      <li>The primary user approving their own upload is "for now". Is there a date or a ticket to revisit it?</li>
+    </ul></td>
+    <td>Not a blocker: the rule stays until the customer team gives a date or a ticket.</td>
+  </tr>
+</table>
+
+<h3>Roles and where each task goes (proposed)</h3>
+<p>Product's list gives eight <b>internal</b> roles, and the Admin role makes nine. The <b>external</b> roles, for now, are Primary and Secondary. The last column is only an
+example of where each role could be used. The role of each task is not part of the workflow definition: it is set on the action
+through the configurator, so the roles in the draft are placeholders.</p>
+<table>
+  <tr><th>Role</th><th>User type</th><th>Matrix key</th><th>Status in the code</th><th>Example use</th></tr>
+  <tr><td>Onboarding Specialist</td><td>Internal</td><td><code>onboarding.specialist</code></td><td>Exists</td>
+      <td>HIN request and its reminder; sign-in reminder (Step 2); escalations; the "Onboarding" team's exceptions; lift the order block (Step 6)</td></tr>
+  <tr><td>Onboarding Team Lead</td><td>Internal</td><td><code>onboarding.team_lead</code></td><td>Exists</td>
+      <td>For example the review below PAR, or the approval to launch (Step 2). Chosen in the configurator</td></tr>
+  <tr><td>Credit / Underwriting</td><td>Internal</td><td><code>credit.specialist</code></td><td>Exists. The matrix also has <code>credit.team_lead</code>, which the open change MPL-943 removes</td>
+      <td>For example the Pricing/Credit review (Step 5). Pricing is covered by this role. A separate Pricing role would have to be added to the matrix</td></tr>
+  <tr><td>MDM Specialist</td><td>Internal</td><td><code>mdm.specialist</code></td><td>Exists</td><td>Review and create the SAP account (Step 5)</td></tr>
+  <tr><td>GPO Specialist</td><td>Internal</td><td><code>gpo.specialist</code></td><td>Exists</td><td>GPO package, Manufacturer Declaration (Step 5)</td></tr>
+  <tr><td>Sales / Account Manager</td><td>Internal</td><td><code>sales.account_manager</code></td><td>Not on this branch: added by the open change MPL-943</td>
+      <td>For example the credit-declined notification and the CUSTOMER_READY notification (Step 7). One role: product says it may include sales operations as well. Chosen in the configurator</td></tr>
+  <tr><td>Customer Success Specialist</td><td>Internal</td><td><code>customer_success.specialist</code> (proposed)</td><td>Not in the matrix: it has to be added</td>
+      <td>Start the customer's training, which sets <code>teamTraining_flag</code> (Step 5)</td></tr>
+  <tr><td>Technology Specialist</td><td>Internal</td><td><code>technology.specialist</code> (proposed)</td><td>Not in the matrix: it has to be added</td>
+      <td>The Technology review of the documents and data (Step 5)</td></tr>
+  <tr><td>Admin</td><td>Internal</td><td><code>portal.admin</code></td><td>Exists, since migration 0008</td>
+      <td>Manages roles and uses the configurator, where the role of each task is set. Also reassigns tasks, and sees the queue and cases of every team</td></tr>
+  <tr><td>Primary</td><td>External</td><td><code>primary</code></td><td>Exists, but it is not an assigned role: it is derived from the user's <code>is_primary</code> flag</td>
+      <td>The intake form, "Invite secondary users", document upload and approval (Steps 3, 4), the first order (Step 6)</td></tr>
+  <tr><td>Secondary</td><td>External</td><td><code>secondary</code></td><td>Exists, derived the same way (a customer user who is not primary)</td>
+      <td>Only by delegation: the assignee of a delegated task (Steps 3, 4)</td></tr>
+</table>
+<p><b>Still open on roles:</b></p>
+<ul>
+        <li><b>Review of a rejected document:</b> the role comes from the catalogue by document type, so each catalogue row must name one of the
+      internal roles, with Onboarding Specialist as the likely fallback.</li>
+  <li><b>Sales / Account Manager</b> does not exist on this branch until MPL-943 is merged, so a task for it cannot be published before then.</li>
+</ul>
+
+<h2>3. The document catalogue</h2>
+<p>Product will provide a document catalogue table. The workflow reads it at run time to know which documents a case needs, which
+teams care about each one, who reviews it, and how long to wait. It is the answer to the "for each document" and "which teams"
+questions (G1) and to the reminders (default SLA values, section 7). The table below is the expected shape. The last column says where
+each column comes from: <span class="tag open">product</span> was stated by product, <span class="tag gap">suggested</span> is
+my proposal and needs a yes or no.</p>
+
+<table>
+  <tr><th>#</th><th>Column</th><th>Values</th><th>What the workflow uses it for</th><th>From</th></tr>
+  <tr><td>1</td><td><code>doc_type</code></td><td>Key, for example <code>dea_registration</code></td>
+      <td>The <code>${docType}</code> of the draft. Part of the key.</td><td><span class="tag open">product</span></td></tr>
+  <tr><td>2</td><td><code>customer_type</code></td><td>Key (<code>healthcare_network</code>, <code>gpo</code>, <code>independent_pharmacy</code>, <code>ltc_facility</code>, <code>other</code>, ...)</td>
+      <td>Which customer type the row applies to. The same document type can have a different row per customer type. Part of the key.</td><td><span class="tag open">product</span></td></tr>
+  <tr><td>3</td><td><code>requirement</code></td><td><code>required</code>, <code>optional</code>, <code>conditional</code></td>
+      <td>Which documents a case must have (<code>${RE}</code>). Only <code>required</code> ones hold a team back.</td><td><span class="tag open">product</span></td></tr>
+  <tr><td>4</td><td><code>condition</code></td><td>A rule, only for <code>conditional</code> (for example "credit requested")</td>
+      <td>When a conditional document applies. The rule language is still to be chosen.</td><td><span class="tag gap">suggested</span></td></tr>
+  <tr><td>5</td><td><code>teams</code></td><td>List of team keys (Technology, GPO, MDM, Pricing/Credit, CustomerSuccess, Onboarding, ...)</td>
+      <td>Which teams get data from this document, so which team tasks it feeds. A team is notified once all its documents are ready.</td><td><span class="tag open">product</span></td></tr>
+  <tr><td>6</td><td><code>data_group</code> (per team)</td><td>Group key per team, or a field-to-group mapping</td>
+      <td>Which part of the extracted data goes to which team (<code>DATA_GROUP_FOR_TEAMS</code>). At least per document in the first version.</td><td><span class="tag open">product</span></td></tr>
+  <tr><td>7</td><td><code>review_role</code>, <code>review_fallback_role</code></td><td>Role keys (internal)</td>
+      <td>Who gets the manual review task when a document is rejected, and who gets it when no role is set.</td><td><span class="tag open">product</span></td></tr>
+  <tr><td>8</td><td><code>signature_required</code></td><td>Yes or no</td>
+      <td>Whether the DocuSign validation applies to this document type. Which types are marked is for product to fill in.</td><td><span class="tag gap">suggested</span></td></tr>
+  <tr><td>9</td><td><code>ai_classification</code></td><td>Yes or no</td>
+      <td>Whether the AI classification runs ("if configured against that doc_type"). When No, the flow goes straight to the document data classification. Which types are marked is for product to fill in.</td><td><span class="tag open">product</span></td></tr>
+  <tr><td>10</td><td><code>extraction_fields</code></td><td>List of fields mapped to this document type</td>
+      <td>Which data fields the extraction tries to capture, and under which data group.</td><td><span class="tag open">product</span></td></tr>
+  <tr><td>11</td><td><code>delegable</code>, <code>approval_delegable</code></td><td>Yes or no (defaults: yes, no)</td>
+      <td>Whether the upload task may be delegated (default yes), and whether the approval may be delegated (default no: only the primary user approves).</td><td><span class="tag gap">suggested</span></td></tr>
+  <tr><td>12</td><td><code>max_resends</code></td><td>A number, with a default</td>
+      <td>The limit on "Resend document upload". After it, the case cannot loop again: a task goes to the team lead (Terminate, or Restart the upload with a reason, which starts a new count).</td><td><span class="tag open">product</span></td></tr>
+  <tr><td>13</td><td><code>reminder_after_days</code>, <code>expiry_after_days</code>, <code>reminder_role</code></td><td>Numbers, and a role key</td>
+      <td>The reminder and expiry for the upload task, and who is reminded. The delay comes from this row, not from the workflow.</td><td><span class="tag open">product</span></td></tr>
+  <tr><td>14</td><td><code>expiry_action</code></td><td>Default <code>lead_decides</code> (decided); a row may use <code>terminate_case</code></td>
+      <td>What happens at expiry when a document never arrives. The default is a task for the team lead (Terminate or Restart the upload).</td><td><span class="tag open">decided</span></td></tr>
+  <tr><td>15</td><td><code>team_reminder_after_days</code>, <code>team_expiry_after_days</code> (per team)</td><td>Numbers</td>
+      <td>Whether the team review tasks also get a reminder and expiry from the catalogue.</td><td><span class="tag gap">suggested</span></td></tr>
+  <tr><td>16</td><td><code>active</code>, <code>valid_from</code></td><td>Flag and date</td>
+      <td>Lets a row be retired without deleting it, so older cases still make sense.</td><td><span class="tag gap">suggested</span></td></tr>
+</table>
+
+<h3>The PAR value (a second small table)</h3>
+<p>PAR is not about a document, so it does not belong in a document row. It is set in the same catalogue, as a small configurable table that
+the Step 1 score is compared with. This is decided; the key is my assumption.</p>
+<table>
+  <tr><th>Column</th><th>Meaning</th></tr>
+  <tr><td><code>customer_type</code></td><td>The archetype the value applies to, or empty for the default value (the same "global, then override" idea as the SLA)</td></tr>
+  <tr><td><code>par_value</code></td><td>The score to reach. At or above it the case goes on, below it the review task is raised</td></tr>
+  <tr><td><code>active</code>, <code>valid_from</code></td><td>Retire or change a value without deleting it. The case keeps the value it started with</td></tr>
+</table>
+
+<h3>An illustrative row</h3>
+<p>The values below are made up to show the shape. They are not real requirements.</p>
+<table>
+  <tr><th>Column</th><th>Value</th></tr>
+  <tr><td><code>doc_type</code></td><td><code>dea_registration</code></td></tr>
+  <tr><td><code>customer_type</code></td><td><code>independent_pharmacy</code></td></tr>
+  <tr><td><code>requirement</code></td><td><code>required</code></td></tr>
+  <tr><td><code>teams</code></td><td>Onboarding, Technology, Pricing/Credit</td></tr>
+  <tr><td><code>data_group</code></td><td>Onboarding: identity; Technology: none; Pricing/Credit: licensing</td></tr>
+  <tr><td><code>review_role</code> / fallback</td><td>(a role to be named) / (a role to be named)</td></tr>
+  <tr><td><code>signature_required</code>, <code>ai_classification</code></td><td>No, yes</td></tr>
+  <tr><td><code>max_resends</code></td><td>3</td></tr>
+  <tr><td><code>reminder_after_days</code> / <code>expiry_after_days</code></td><td>5 / 15</td></tr>
+  <tr><td><code>expiry_action</code></td><td><code>lead_decides</code></td></tr>
+</table>
+
+<div class="note">
+  <b>How the workflow uses it.</b> When Step 4 starts, the required documents for the case's customer type are <b>copied onto the
+  case</b>, so a later change to the catalogue does not change a case that is already running (a published workflow is frozen, the
+  catalogue is editable data). Each copied document gets its own upload task, and the delays for its reminder and expiry come from
+  its row. A team's task is raised when every document listed for that team is ready, and the case waits for the green flag of every
+  team that received a task.
+</div>
+
+<h3>Open questions about the catalogue</h3>
+<ul>
+  <li><b>Data group per field or per document?</b> The first version can start per document, but a document can hold data for
+      several teams.</li>
+  <li><b>Who owns the table and where is it edited?</b> The draft does not say whether product maintains it, and through which screen.</li>
+  <li><b>Condition rules (column 4):</b> which conditions exist (credit requested, GPO member, others)?</li>
+  <li><b>Manufacturer Declaration and the GPO package</b> are mentioned as "TBD where to configure". They may be catalogue rows with
+      a direction (a document <i>from</i> McKesson, not uploaded by the customer). Is the catalogue meant to hold those too?</li>
+</ul>
+
+<h2>4. Terms that need one meaning</h2>
+<table>
+  <tr><th>Term in the draft</th><th>Problem</th></tr>
+  <tr><td><code>${UserRole_INT}</code>, <code>${UserRole_EXT}</code>, "Primary User", "External User", "(Sales}"</td>
+      <td>Roles, user types and teams are mixed. In the engine a task has a role and a user type (internal or external); the draft
+          needs the same pair for every task.</td></tr>
+  <tr><td>"No outcome"</td>
+      <td>Does completing the task still count as a signal (so later steps can wait for it), or is it informational and never awaited?</td></tr>
+  <tr><td><code>${RE}</code></td>
+      <td>Taken to be the requirements engine that decides the required documents. Confirm, and say what feeds it (archetype, GPO, credit request).</td></tr>
+  <tr><td><code>${SLA_Timer}</code></td>
+      <td>Taken as 10 days for the reminder and 20 days for the expiry. Confirm that the same values apply here.</td></tr>
+  <tr><td>"Case flag green"</td>
+      <td>Decided: a flag per required team, green on Pass (see section 7). <code>credit_flag</code> and <code>teamTraining_flag</code> are the Credit and Customer Success flags.</td></tr>
+  <tr><td><code>LCA[DATA_GROUP_FOR_TEAMS]</code></td>
+      <td>Decided: it means &quot;let's call it as DATA_GROUP_FOR_TEAMS&quot;, the part of the data that goes to each team. The mapping is the catalogue column data_group.</td></tr>
+</table>
+
+<h2>5. Open items by step</h2>
+<table>
+  <tr><th>Step</th><th>Open items</th><th>Waiting on</th></tr>
+  <tr><td>1 ON SVOC</td><td>G7 lookup and score logic, HIN expiry; Deny is decided; D&amp;B and the other lookups stay mocks until contracted</td><td>Product</td></tr>
+  <tr><td>2 Approval and invitation</td><td>None. Decided</td><td>-</td></tr>
+  <tr><td>3 Customer setup</td><td>None. Decided</td><td>-</td></tr>
+  <tr><td>4 Documents</td><td>Catalogue (product provides the table and the open questions in section 3); B6 the AI model decision; <b>engine work</b></td><td>Product, engineering</td></tr>
+  <tr><td>5 Team review</td><td>G1 the role of Accounts, Transportation and Sales; <b>engine work</b></td><td>Product, engineering</td></tr>
+  <tr><td>6 Order block</td><td>the exact SAP call for lifting the block (mock first)</td><td>Product</td></tr>
+  <tr><td>7 First order</td><td>None. Decided</td><td>-</td></tr>
+  <tr><td>All steps</td><td>product to confirm the default SLA values in section 7</td><td>Product</td></tr>
+</table>
+
+<h2>6. Suggested way forward</h2>
+<ol>
+  <li><b>Task catalogue.</b> One row per task with: role and user type, allowed outcomes (including the negative ones), SLA, and the next
+      step for each outcome. It answers G1 and G16 together. I can draft it from the text for the product team to fill in.</li>
+  <li><b>Step 2 next.</b> It is small, and the invitation rules are decided. Nothing is open in Step 2.</li>
+  <li><b>Step 3 next, then Steps 4 and 5,</b> with simulated DocuSign, AI classification and SAP, once G16 is answered.</li>
+  <li><b>Steps 6 and 7 last.</b></li>
+</ol>
+
+<div class="guess">
+  <b>Assumptions made in this review.</b> <code>${RE}</code> is the requirements engine; <code>${SLA_Timer}</code> keeps the 10-day and 20-day
+  values; Steps 3 to 5 have no child workflows (the engine's lack of a for-each over documents is my reading and has not been
+  checked against the code); the engine's role and user type
+  on a task (added with the <code>create_task</code> change) are the model for every <code>${UserRole_*}</code> in the draft.
+</div>
+
+<h2>7. Engineering work (build tasks, not questions)</h2>
+<p>Nothing in this list is started. Each item is something engineering has to build or change once the matching decision is final.
+The "Needed for" column says why.</p>
+
+<h3>Decided design: task routing and assignment (the input to E2, E3, E6, E16 and E17)</h3>
+<ul>
+  <li>The role and user type of a task are set on its action in the configurator, and the engine puts the task in that role's team queue.
+      The UI needs no logic of its own to route a task.</li>
+  <li><b>Internal tasks:</b> specialists cannot take a task themselves. The team lead of the role's team sees the queue and assigns the task
+      to a specialist. A specialist sees only the tasks assigned to them.</li>
+  <li><b>Team leads</b> can reassign a task at any time, even when it is assigned, and can see which tasks their specialists have not
+      touched and whether they put the SLA at risk. There is no automatic release.</li>
+  <li><b>Customer tasks for Primary users</b> are always visible to every Primary user of the customer, with no assignment.</li>
+  <li><b>Delegation</b> is always to a secondary user, and any task can be delegated. A delegated task has a named assignee, which overrides
+      the role routing.</li>
+  <li><b>Green flags and Step 6.</b> A team's flag turns green when its user acts Pass on the team's task, after the data is classified and sent
+      to that team. Step 6 starts when every required team (the teams that received a task, from the document catalogue) is green. A declined credit
+      counts as Fail: Credit's flag stays red, <code>credit_flag</code> = NO, and a task for the Sales Ops team is raised with two actions,
+      Terminate the case (reason: credit declined) and Continue (an override that turns Credit's flag green and is recorded in the audit trail).</li>
+  <li><b>Customer Success flag.</b> <code>teamTraining_flag</code> is the Customer Success team's green flag (set on Pass), not a second flag.</li>
+  <li><b>MDM prerequisites.</b> The MDM task (review and create the SAP account) is raised only when the Credit flag is green (approved, or a declined
+      credit that Sales Ops continued) and the HIN is present, in addition to the MDM data being ready. Until then the task waits.</li>
+  <li><b>Fail on a team task.</b> Every team task has Pass and Fail. Fail raises a task for the general team lead with two actions: Terminate the case, or Restart the task. A restart needs
+      a reason, which is shown on the new task. The team's flag stays red until a Pass. [decided]</li>
+  <li><b>Who assigns for the other teams.</b> There are no team lead roles per team. A single general team lead, which is the Onboarding Team Lead (<code>onboarding.team_lead</code>), decides the assignment of the
+      tasks of every team (Credit, MDM, GPO, Customer Success, Technology and the rest), sees all the team queues, and also receives the task
+      raised by a Fail on a team task. [decided]</li>
+  <li><b>Return a task.</b> A specialist can return an assigned task to the lead. A reason is required. The task goes back to the unassigned queue, where every
+      general team lead sees it again and assigns it. The SLA clock is not restarted by a return: it keeps running from when the task was
+      raised. [decided]</li>
+  <li><b>Finding an assigned task to reassign</b> is a UI decision (an "assigned" view or through the case). The back end supports it for now:
+      the task list can return the assigned tasks of every team to a team lead, with assignee, last activity and SLA state, next to the unassigned
+      queue. [decided]</li>
+  <li><b>One role per team.</b> For now each team is exactly one role (Credit, MDM, GPO, Customer Success, Technology and Sales each have one
+      specialist role). [decided for now]</li>
+  <li><b>Untouched tasks and SLA risk.</b> Both come from an SLA clock that is configured per task in the configurator (the hours or days to
+      respond, and the "untouched" threshold). The team lead's view flags a task as untouched or at risk from these settings, so no value is
+      fixed in code. The values themselves are for product to fill in as they are decided (see the default values below). [decided]
+      <b>Structure:</b> one global SLA setting, which a step can override and an action can override again. The most specific value wins (action,
+      then step, then the catalogue row for a document upload, then global), and a step or action can also be set to "no SLA". The reminder and
+      expiry of a document upload (catalogue) and the invitation reminder (48 hours) and expiry (72 hours) are defaults that a task or a step can override. [decided]</li>
+  <li><b>FIRST_ORDER_PLACED.</b> It arrives through the same event channel as the SVOC event, from any system, and carries the SAP account number,
+      which is how the case is found. [decided]</li>
+  <li><b>Order block and no first order.</b> The order block is set in SAP, so lifting it (Step 6) is a call to SAP, mocked at first. When no
+      first order arrives within the SLA, a read-only task goes to the team lead. The SLA is set in the configurator like every other task
+      SLA, and the clock is assumed to start when the "place the first order" task is raised. [decided]</li>
+  <li><b>The intake form.</b> It is a form in the customer portal, and its submission completes the task. It is required before any team task is
+      raised. After the submit, its fields are classified by data group and each team receives its part with its task. [decided]</li>
+  <li><b>Termination.</b> The cancel event cancels every open task. The case becomes <b>terminated</b> with a reason code (rejected, expired, credit
+      declined, document limit reached, terminated by a person) and a text, and a person who terminates must give the reason in a UI prompt.
+      A pending invitation is revoked through the invitation service. Nothing is hard-deleted: users created for the case that never activated
+      are deactivated, the tenant is kept (for audit and for a new Secure VOC to find), and completed tasks stay completed. A terminated case is never
+      reopened: a new Secure VOC starts a new case. [decided, the records and revoke rules are the best practice you asked me to choose]</li>
+  <li><b>No customer task in Step 1.</b> The "additional details" task of the draft is dropped. The customer has no account or invitation yet in Step 1,
+      and the details are collected by the intake form in Step 3. [decided]</li>
+  <li><b>The case and its status.</b> The case is visible only to the Onboarding Team Lead and the Onboarding Specialist, and to no one else. The
+      other teams see only their own tasks. At the end of Step 7 the case status is set to <code>Onboarding_success</code>. [decided]</li>
+  <li><b>Terminating a site.</b> A run belongs to one site. Terminating a child site ends only that site, not its parent or its sibling sites.
+      Terminating a parent site ends its child sites. [decided]</li>
+  <li><b>Delegation.</b> Only secondary users can be delegates. Any task can be delegated except an approval (unless the catalogue allows it) and "Invite
+      secondary users". The primary user always sees a delegated task and can take it back or move it to another secondary user. The delegate's access ends
+      when the task is done. [decided]</li>
+  <li><b>The resend limit.</b> When a document reaches <code>max_resends</code>, a task goes to the team lead with two actions: Terminate the case, or
+      Restart the upload with a reason, which starts a new count of resends. A person can therefore raise the limit for one case. [decided]</li>
+  <li><b>A document never uploaded.</b> At its expiry (from the catalogue row) a task goes to the team lead with two actions: Terminate the case, or
+      Restart the upload task with a reason. [decided]</li>
+  <li><b>Assigning the case.</b> The task "Assign the case" is the last item of Step 1, and Steps 2 to 5 wait for it. That costs the customer nothing, because
+      no one can act before the invitation, which comes from the launch approval of Step 2. Every later task of the Onboarding specialist role goes to the owner, but the Step 2 tasks (case ready, launch approval) go only to the team lead. The task has
+      an SLA, and a breach is shown to the Admin as well as the lead. The lead (or Admin) can change the owner later, and the open Onboarding tasks
+      move to the new owner. Only Onboarding has a case owner, and the owner reads other teams' tasks but does not act on them. [decided]</li>
+  <li><b>Documents are final once sent.</b> The upload task is single-use, so a customer cannot replace a document after it is approved. A new upload
+      happens only when the flow asks for one before the teams have data (rejection, restart, manual verification). After that a team that finds a problem
+      acts Fail, and the lead decides (Terminate or Restart). [decided]</li>
+  <li><b>An exception.</b> Any exception (a failed DocuSign or AI classification in Step 4, an exception in Onboarding in Step 5) is a task for the team
+      lead with two actions: Terminate the case, or Restart the task with a reason that is shown on the new task. There is no "resume with an exception"
+      action. (This is different from "Approve with Exception" in Step 1.) [decided]</li>
+  <li><b>Approve with Exception.</b> The reviewer must give a reason. The exception and its reason are stored on the case and shown on the later tasks,
+      for example the case ready notification in Step 2. [decided]</li>
+  <li><b>Invitation bounce and expiry.</b> The invitation is valid for 72 hours. At 48 hours a reminder task goes to the team lead. At 72 hours the
+      lead gets a task to Resend or Terminate the case. An Okta bounce arrives as an event and raises a task for the lead to resend by hand.
+      Secondary users follow the same rules. [decided]</li>
+  <li><b>Calling the invitation service.</b> The engine sends an invitation by calling the invitation service (<code>invite</code>). Duplicate users
+      and the link to a new tenant are the service's job, so the engine does not check for an existing user. If the call fails, a user task for the team
+      lead is raised with the root cause. [decided]</li>
+  <li><b>Sites, phase 1 and phase 2.</b> In phase 1 each site is an independent run: nothing is shared with the customer's other sites, and the invitation
+      service already copes with a user who exists. In phase 2 the setting is configuration: a step or an action says "derive from the parent site", and the
+      run uses the parent's result instead of doing the work again. The engine already has the building blocks: steps have a scope, and a data field has an
+      <code>inherit</code> flag (a child does not read a field from its parent when it is off). What is missing is a parent link on the case and the same
+      setting on a step or action. [decided: phase 2]</li>
+  <li><b>Sites and v1.</b> The workflow runs once per site. v2 is an improved version of v1, not an extra customer type, and v1 is dropped when the
+      client accepts v2. Until then both run. [decided]</li>
+  <li><b>Notifications are tasks.</b> Everything a user must be told (case ready, the credit result for the customer, the Sales Ops intimation,
+      CUSTOMER_READY) is a read-only task, and the only channel is the user's queue. There is no email or in-app message for now. The invitation
+      email is sent by Okta and is not part of this. [decided]</li>
+  <li><b>Telling a specialist about an assignment.</b> The task appearing in their queue is the notification. For the case owner: the case is
+      created in Step 1 (ON SVOC), the lead assigns it, and the engine then raises the owner's tasks (Step 2 onward) to them. [decided]</li>
+  <li><b>The unassigned queue is for team leads only.</b> A specialist sees nothing about unassigned tasks, not even a count. [decided]</li>
+  <li><b>Several general team leads.</b> Every person who holds the role sees the queue of unassigned tasks and can assign. Once a task is
+      assigned it leaves that queue for all of them. [decided]</li>
+  <li>When the assignee loses the role, the task goes back to the unassigned queue and the team lead reassigns it. [decided]</li>
+  <li><b>Two levels of assignment.</b> A <b>task</b> is assigned to one person (the rules above). A <b>case</b> has an <b>owner</b>, and only for
+      Onboarding: after Step 1 (ON SVOC) the engine raises a task "Assign the case" for the Onboarding Team Lead and waits for it. The lead
+      assigns the whole case to an Onboarding Specialist by hand. [decided] The other teams work on the tasks of the case that match their
+      role, and have no case owner.</li>
+  <li><b>Queues are made of tasks, never of cases.</b> A case cannot hold what it waits on, only a task can. "Cases I own" is a second view
+      for the Onboarding Specialist, built from the case owner, and it is not a queue of work.</li>
+  <li><b>Visibility.</b> The Onboarding Specialist who owns a case and the Onboarding Team Lead see the full case: its details, its status,
+      every data group, every document and the progress of every other function. A team sees only the DATA_GROUP_FOR_TEAMS sent to it and the
+      documents behind that group. [decided] The other teams see only their own tasks.</li>
+</ul>
+<h3>Default SLA values (chosen for the build; product tunes them in production)</h3>
+<p>These are working defaults so the engine can be built and tested. They are set in the configurator and can change without a release.</p>
+<table>
+  <tr><th>Setting</th><th>Default</th><th>Note</th></tr>
+  <tr><td>Global SLA</td><td>2 business days to respond</td><td>Applies to every task that has no override and is not set to "no SLA"</td></tr>
+  <tr><td>Calendar</td><td>Business hours, Monday to Friday, 08:00 to 18:00 US Eastern</td><td>Customer tasks use the same calendar. The calendar is data, one calendar for now</td></tr>
+  <tr><td>"At risk"</td><td>75% of the SLA used</td><td>Shown in the team lead's view</td></tr>
+  <tr><td>"Untouched"</td><td>Assigned, with no activity for 1 business day</td><td>Shown in the team lead's view</td></tr>
+  <tr><td>At a breach</td><td>The task is flagged overdue, and one read-only task is raised for the team lead</td><td>Once per task, no repeat, and nothing happens automatically (no termination)</td></tr>
+  <tr><td>Assign the case (team lead)</td><td>4 business hours</td><td>Override at action level</td></tr>
+  <tr><td>Review below PAR</td><td>1 business day</td><td>Override</td></tr>
+  <tr><td>Approval to launch (Step 2)</td><td>1 business day</td><td>Override</td></tr>
+  <tr><td>Intake form (customer)</td><td>5 business days</td><td>A breach tells the lead, so staff can reach out to the customer</td></tr>
+  <tr><td>Team review tasks (Pass and Fail)</td><td>Global (2 business days)</td><td>No override</td></tr>
+  <tr><td>Sales Ops task after a declined credit</td><td>Global (2 business days)</td><td>A breach does not terminate or continue the case</td></tr>
+  <tr><td>Invitation (primary and secondary)</td><td>Reminder at 48 hours, expiry at 72 hours</td><td>Calendar hours, from when the invitation is sent. Both tasks go to the team lead. A resend starts a new 72 hours (assumed)</td></tr>
+  <tr><td>First order</td><td>30 calendar days</td><td>Clock starts when the "place the first order" task is raised. Calendar days, because the customer decides when to order</td></tr>
+  <tr><td>Read-only notification tasks</td><td>No SLA</td><td>Set to "no SLA" at step level</td></tr>
+  <tr><td>Document uploads, the HIN task, the sign-in expiry</td><td>Their own reminders and expiries</td><td>From the catalogue, 10 and 20 days, and the invitation rules above. Each is a default that a task or step can override</td></tr>
+</table>
+
+<table>
+  <tr><th>#</th><th>Work</th><th>Needed for</th><th>Depends on</th></tr>
+  <tr><td>E1</td><td>Replace the placeholder role keys in the v2 seed with the matrix keys (<code>onboarding.specialist</code>, ...) and <code>primary</code> and <code>secondary</code> for external tasks.</td><td>Step 1 tasks</td><td>None: any valid key will do, the real roles are set in the configurator</td></tr>
+  <tr><td>E2</td><td>Filter the task list on the server by role, user type and assignment, so a task lands in the right queue without any UI logic: an unassigned task is seen by the team leads (all of them) and leaves their queue once assigned, an assigned task by its assignee and the team leads.</td><td>Task routing (decided)</td><td>E1</td></tr>
+  <tr><td>E3</td><td>Route external tasks by the derived roles: <code>primary</code> and <code>secondary</code> come from <code>user_addon_info.is_primary</code>, not from assigned roles, so the routing has to use the same rule. A customer user with no <code>user_addon_info</code> row has neither role and would see nothing.</td><td>Steps 3 and 4</td><td>E2</td></tr>
+  <tr><td>E4</td><td>Let the configurator edit the role and user type of a task action.</td><td>Task routing (decided)</td><td>E1</td></tr>
+  <tr><td>E5</td><td>Make publishing a version refuse an unknown role.</td><td>Task routing (decided)</td><td>E1</td></tr>
+  <tr><td>E6</td><td>Assignment by team leads (there is no self-claim): a team lead assigns or reassigns a task to a specialist with the role, a specialist sees only the tasks assigned to them, a specialist can return an assigned task with a mandatory reason (it goes back to the unassigned queue, the reason and the return are recorded in the audit trail, and the SLA clock keeps running), and a task goes back to the queue when its assignee loses the role. The assigner is always <code>onboarding.team_lead</code>, so no rule links a role to a team lead.</td><td>Task routing (decided)</td><td>E2</td>
+  </tr>
+  <tr><td>E7</td><td>Delegation: an assignee on a task, secondary users only, the approval of a document is not delegable (only the primary user approves) unless the catalogue row says <code>approval_delegable</code>, and neither is "Invite secondary users" (a non-delegable flag on the task action in the configurator), the primary user's right to see, take back or move a delegated task, and a record of who delegated, who is the assignee and who acted (approvals are part of the audit trail). A delegation is impossible while no secondary user exists, so the task stays with the primary user.</td><td>Delegation (decided), G16</td><td>None</td></tr>
+  <tr><td>E8</td><td>For-each over the catalogue (one upload task per required document), one task per team whose data is ready, a fact that waits for every required team, timer delays that come from the catalogue row, and a copy of the required documents on the case.</td><td>Steps 4 and 5</td><td>E9. Not sized, not checked against the engine code</td></tr>
+  <tr><td>E9</td><td>The document catalogue table and the code that reads it, and the PAR table next to it (one default value and one per customer type), copied onto the case when Step 1 starts.</td><td>Steps 4 and 5</td><td>Product's table and its open questions</td></tr>
+  <tr><td>E10</td><td>The cancel event that cancels every open task, a terminal case status (terminated) with a reason code and text, revoking the pending invitation through the invitation service, deactivating the users and keeping the tenant (see the termination rule), and refusing to reopen.</td><td>Termination (decided)</td><td>None</td></tr>
+  <tr><td>E11</td><td>Mocks for DocuSign, AI classification, SAP and the FIRST_ORDER_PLACED event. D&amp;B already has one.</td><td>Steps 4, 5, 6, 7</td><td>None (mocks first is decided)</td></tr>
+  <tr><td>E12</td><td>A read-only task type for notifications: the user sees it in their queue and clears it with one Acknowledge action (no outcome, no flag). No other channel for now.</td><td>Notifications are tasks (decided)</td><td>E2</td></tr>
+  <tr><td>E13</td><td>Merge order of the open database changes. <code>sales.account_manager</code> arrives with MPL-943, and other branches also add migrations that start from the same revision.</td><td>(Sales / Account Manager)</td><td>The team's merge order</td></tr>
+  <tr><td>E14</td><td>Close the first-order task by itself when the FIRST_ORDER_PLACED event arrives (on the same event channel as the SVOC event, matched to the case by SAP account number), and the same for any task waiting on an event.</td><td>Steps 6 and 7</td><td>None. The case needs the SAP account number stored when MDM creates the account (Step 5), because the event finds the case by it</td></tr>
+  <tr><td>E15</td><td>Add the Customer Success Specialist and Technology Specialist roles to the permission matrix (a migration, like MPL-943 does for Sales / Account Manager), with their permissions.</td><td>Step 5</td><td>The permissions for each role, from the function leads</td></tr>
+  <tr><td>E16</td><td>The back end for the team lead view (the screen is a UI decision): the tasks of every team, assigned or not, with the ones nobody has touched and the ones at risk of missing their SLA, and the right to reassign. When a person loses a role, their assigned tasks go back to the queue.</td><td>Task routing (decided)</td><td>E6, E24 (the SLA setting)</td></tr>
+  <tr><td>E17</td><td>Customer tasks for Primary users are visible to every Primary user of the customer with no claim, so two of them may act on the same task at once. The task must complete once only, and the second user gets a clear message.</td><td>Steps 3, 4, 6</td><td>E3</td></tr>
+  <tr><td>E18</td><td><code>onboarding.team_lead</code> is the general team lead, so no new role is needed. The matrix already gives it <code>queue.view_team</code>, <code>task.reassign</code> and <code>case.view_cross_team</code>. Check that these cover the queues of every team and a first assignment (not only a reassignment), and that the task list filter (E2) uses them. <code>credit.team_lead</code> is not needed, so its removal in MPL-943 is consistent.</td><td>Task routing (decided)</td><td>None</td></tr>
+  <tr><td>E19</td><td>"Assign the case" task: raised by the engine when Step 1 finishes, for the Onboarding Team Lead, with the specialist as the answer. Completing it sets the case owner (a field on the case, written by the engine and recorded in the audit trail) and the workflow continues. Reassigning the owner later is a second action for the lead and Admin, and the open Onboarding tasks move to the new owner. A breach of the task's SLA also shows in the Admin view.</td><td>Assigning the case (decided)</td><td>E2, E6</td></tr>
+  <tr><td>E20</td><td>Case owner on the case: a column or table with the owner, who assigned and when, plus a "cases I own" read and a full-case read (details, status, progress by function) allowed for the owner and the Onboarding team leads, filtered by tenant scope. Other roles keep the task-only view.</td><td>Assigning the case (decided)</td><td>E19</td></tr>
+  <tr><td>E21</td><td>Queue contract and UI on tasks: the queue lists tasks (task id, case id, role, user type, assignee, due), and the case view shows each function's progress. The current dashboard (PR 40) models cases and needs this change.</td><td>Assigning the case (decided), PR 40</td><td>E2, E20</td></tr>
+  <tr><td>E22</td><td>Per-team green flags: a flag per required team, set when the team's task completes with Pass (and the data is already distributed), and a Step 6 start condition that waits for all required flags. The required teams come from the tasks raised for the case. The credit decline path sets <code>credit_flag</code> = NO, leaves the flag red and creates the Sales Ops task with the actions Terminate (ends the case, reason credit declined) and Continue (sets the flag green, with the override in the audit trail). A Fail creates a task for the general team lead with the actions Terminate and Restart the task (a restart needs a reason, shown on the new task, and the old task stays on record) and leaves the flag red.</td><td>Green flags (decided)</td><td>E8, E9</td></tr>
+  <tr><td>E23</td><td>A task precondition in the engine: a team task can wait on conditions on the case (here <code>credit_flag</code> green and HIN present for the MDM task) and is raised, or becomes active, only when they all hold. The conditions are data in the configurator, not code. Check how the engine already holds a task back (Step 5 starts a task when the team's data is ready).</td><td>MDM prerequisites (decided), G7</td><td>E8, E22</td></tr>
+  <tr><td>E24</td><td>An SLA setting in the configurator with three levels (global, step, action; most specific wins; "no SLA" allowed): due time (and optional warning and "untouched" thresholds, with a business-hours calendar if product wants one), started when the task is raised and not restarted by a return or a reassignment. The engine stores the due time on the task, and the task list returns it with the untouched and at-risk state for the team lead's view. PR 43 (<code>wf-engine/impl</code>) already has SLA clocks, milestones and targets (<code>config.sla_clock</code>, <code>sla_target</code>, calendars) driven by step movement, not by a task, and nothing delivers the scheduled events outside the test UI. So this is rework to a per-task clock plus a production timer carrier, not a new start.</td><td>SLA setting (decided)</td><td>E8, E16</td></tr>
+  <tr><td>E25</td><td>The intake form as a precondition: a team task is raised only after the form is submitted (in addition to its documents and any other conditions), and the submitted fields are split by data group onto the team tasks. The API must also validate the mandatory fields on submit, not only the UI, because the UI check can be bypassed.</td><td>Intake form (decided)</td><td>E9, E23</td></tr>
+  <tr><td>E26</td><td>One run per site, and v1 to v2: start one run for each site of the customer, and publish v2 as a new version of the existing onboarding workflow (so the case keeps being pinned to the version it started on) instead of a new customer type or archetype. Keep v1 selectable until the client accepts v2, then retire it (its seeds, the 21-step flow and the child-workflow pieces).</td><td>Sites and v1 (decided)</td><td>E13, E28 (phase 2)</td></tr>
+  <tr><td>E27</td><td>Invitation clock and Okta events: an invitation timer (reminder at 48 hours, expiry at 72 hours, restarted by a resend), the task for the lead with Resend or Terminate, and delivery of the Okta bounce event to the engine. The call to the invitation service (<code>invite</code>) and the task for the lead with the root cause when it fails. CLAUDE.md says Okta events and email bounces are handled in the BFF today, so this moves them to the engine.</td><td>Invitation rules (decided)</td><td>E24, E10</td></tr>
+  <tr><td>E28</td><td>Phase 2, not built now: a parent link on the case (the parent site's case), and a configurator setting on a step or action, "derive from the parent site" (reuse its result, documents, users and flags), built on the existing <code>inherit</code> flag of data fields and the step scope. Phase 1 only has to avoid hard-coding "one customer, one run": keep the parent link nullable, and PR 43's model of a child site as data in one run has to be reconciled with one run per site.</td><td>Sites (phase 2)</td><td>E26</td></tr>
+</table>
+
+</div>
+
+<div id="tab-md" class="panel" role="tabpanel" aria-labelledby="t-md" hidden>
+<h1>Workflow definition (markdown)</h1>
+<p class="sub">The complete definition of workflow v2 in seven steps, with every decision so far. Copy it as markdown.</p>
+<p><button class="copy" id="copy-md" type="button">Copy markdown</button> <span id="copy-state" class="sub"></span></p>
+<pre class="md" id="md-text"># Onboarding Workflow v2: definition
+
+Draft of 9 December 2026, branch `wf-engine/impl`. This is the product team&#x27;s five-step text, restated as seven steps with every
+decision made so far. Nothing beyond Step 1 is built.
+
+**How to read it**
+
+- `[decided]` was settled with product. `[OPEN Gn]` or `[OPEN Bn]` is a question that is still open (see the Gaps tab, same ids).
+- `${UserRole_INT}` is an internal role and `${UserRole_EXT}` an external (customer) role. The real role names are not fixed yet.
+- External systems (D&amp;B, HIBCC, LexisNexis, DocuSign, AI classification, SAP, the ordering system) start as mocks. The real
+  integration is done when each system is available. [decided]
+- Steps 3, 4 and 5 start together with Step 2, when Step 1 finishes. Their tasks are active from the start, and a customer user
+  must be signed in to see them. [decided]
+- Step 5 does not wait for Step 4 to end: a team&#x27;s task starts as soon as that team&#x27;s data is ready. [decided]
+
+## Step 1: ON SVOC
+
+- Create the required entities.
+- Data augmentation (system triggered, the four lookups run in parallel)
+  - NPI lookup `[OPEN G7: logic]`
+  - D&amp;B (mock, not contracted) `[OPEN G7: logic]`
+  - HIBCC `[OPEN G7: logic]`
+    - HIN present
+      - Yes: persist it.
+      - No: task for the HIN request with HIBCC, for `${UserRole_INT}`.
+        - Reminder task after 10 days, expiry after 20 days, only while there is still no HIN. [decided]
+        - `[OPEN G7: what the 20-day expiry does]`
+  - LexisNexis `[OPEN G7: logic]`
+- Augmentation score, computed when all the data is in, including the HIN. `[OPEN G7: score logic]`
+  - Satisfied (at or above PAR): start Steps 2 to 5. PAR is read from the catalogue, a configurable value (a default and one per customer type). [decided]
+  - Not satisfied (below PAR): a user task for `${UserRole_INT}` with three outcomes. The workflow resumes by the action. [decided]
+    - Approve: start Steps 2 to 5.
+    - Approve with Exception: start Steps 2 to 5. The reviewer must give a reason, and the exception and its reason are shown on the later tasks (for example the case ready notification in Step 2). [decided]
+    - Deny: terminate the case (reason: rejected). [decided]
+- Assign the case (once the case is approved to go on, that is satisfied or Approve / Approve with Exception): a user task for the
+  Onboarding Team Lead, in the Onboarding team queue. The lead picks the Onboarding Specialist who owns the case, and the workflow waits
+  for the answer before Steps 2 to 5 start. [decided] The task carries an SLA like every task, and a breach is also shown in the Admin view. [decided]
+  - Once the case has an owner, every later task of the Onboarding role on this case is assigned to the owner. Tasks of other teams go to
+    their own team queues. The Step 2 tasks (case ready, launch approval) are the exception: they go only to the team lead, not to the owner. [decided]
+
+## Step 2: Case ready and approval (starts when Step 1 is done)
+
+- Case ready notification with the augmentation score: user task for the team lead (`onboarding.team_lead`) only, read only (Acknowledge). [decided]
+- Launch onboarding: a user task for the team lead (`onboarding.team_lead`) only, to approve the case. [decided]
+  - Approve: trigger the user invitation, which sends the Okta invitation.
+  - Decline and cancel the case: terminate (raises the cancel event). No invitation has been sent, so there is nothing to revoke.
+- The invitation is valid for 72 hours (the activation window). [decided]
+  - After 48 hours without activation: a reminder task for the team lead (`onboarding.team_lead`), who reaches out to the user. [decided]
+  - At 72 hours (expiry): a user task for the team lead with two actions, Resend the invitation or Terminate the case (raises the cancel event). [decided]
+  - Okta reports a bounce as an event to the workflow engine: a task for the team lead to send the invitation again by hand. [decided]
+  - The same rules apply to a secondary user&#x27;s invitation. [decided]
+  - The invitation is sent by calling the invitation service (`invite`). The service manages duplicate users, so the workflow does not check whether the person already exists. If the call fails, a user task for the team lead is raised with the root cause. [decided]
+
+## Step 3: Customer setup (starts with Step 2)
+
+- Invite secondary users: a task for the primary user (`${UserRole_EXT}`), no outcome. It is not delegable: only the primary user invites. [decided]
+- Prefilled intake form: a task for `${UserRole_EXT}`. It is a form in the customer portal. The UI checks the mandatory fields, and the task
+  completes when the form is submitted. [decided]
+  - Intake form submitted: classify the fields by data group (DATA_GROUP_FOR_TEAMS) and capture them. Each team gets its part with its task. [decided]
+  - The form is required: no team task is raised before it is submitted. [decided]
+
+## Step 4: Documents (starts with Step 2)
+
+- Decide the documents required, from the document catalogue by customer type. [decided]
+- For each required document:
+  - Upload task for the primary user. It can be delegated, always to a secondary user, and any task can be delegated. [decided]
+    - Task responded.
+      - If the primary user uploaded: they are also the approver. [decided, for now]
+      - If a delegate uploaded: approval task for the primary user. The approval is not delegable (only the primary user approves), unless the catalogue row allows it (`approval_delegable`). [decided]
+        - Approved
+          - System task: DocuSign, validate the digital signature (only for the document types the catalogue marks `signature_required`). [decided]
+            - Success: system task, AI document classification (only for the types the catalogue marks `ai_classification`). Record the outcome.
+              - Success, or not configured for this type: system task, document data classification. Capture the fields mapped to this document
+                type, by data group for the teams. [decided]
+                - Failure: a task for the team lead (`onboarding.team_lead`) for manual verification, with three actions: [decided]
+                  - Verified: the lead confirms or enters the fields, and the flow continues.
+                  - Ask to reupload: the loop continues with the upload task.
+                  - Terminate the workflow.
+              - Failure of the AI classification: an exception. A task for the team lead (`onboarding.team_lead`) with two actions: Terminate the case, or
+                Restart the task (the loop continues with the upload task; a reason is required and shown on the new task). [decided]
+            - Failure: the same exception task for the team lead.
+        - Rejected by the primary user: manual review task for internal staff, the role chosen by document type from the catalogue.
+          Outcomes: Resend document upload, or Terminate the workflow. [decided]
+  - Resend limit, reminder and expiry come from the catalogue row. [decided] At the limit a task goes to the team lead (`onboarding.team_lead`) with two actions: Terminate the case, or Restart the upload with a reason (a new count of resends starts). [decided]
+  - A document that is uploaded again (after a rejection or a restart) runs through validation, classification and extraction again. Once a document is approved and its data is sent to the teams it is final: the upload task is single-use, so the customer cannot replace it. If a team finds a problem it acts Fail, and the team lead Terminates the case or Restarts the team task. [decided]
+  - A document never uploaded: at expiry a task for the team lead (`onboarding.team_lead`) with two actions, Terminate the case or Restart the upload task with a reason. [decided]
+
+## Step 5: Team review (starts with Step 2; each team task starts when that team&#x27;s data is ready)
+
+A team is notified as soon as its data is ready, not all at once. The teams and the documents behind each come from the catalogue. [decided] `[OPEN G1: the role of Accounts, Transportation and Sales in the workflow, with product]`
+
+- Onboarding: on any exception, a task for the team lead with two actions: Terminate the case, or Restart the task with a reason. [decided]
+- Technology: a user task for `${UserRole_INT}` with the documents and the data group for that team, with the actions Pass and Fail.
+- GPO: user tasks for `${UserRole_INT}`, with Pass and Fail: the GPO package (downloadable from the system) and the Manufacturer
+  Declaration (`[OPEN]` where it is configured).
+- Pricing/Credit: a user task for `${UserRole_INT}`.
+  - Approved, yes: a read-only task (notification) for `${UserRole_EXT}`, and the case&#x27;s `credit_flag` is set to YES.
+  - Declined: counts as Fail, so Credit&#x27;s flag stays red and the case&#x27;s `credit_flag` is set to NO. A task for the Sales Ops team is raised, with two actions. [decided]
+    - Terminate the case: the case is terminated with the reason credit declined (raises the cancel event).
+    - Continue: Sales Ops overrides the decline, Credit&#x27;s flag turns green with `credit_flag` still NO, and the override is recorded.
+    - Like every task, it carries the SLA from the SLA setting. [decided]
+- MDM: a user task to review and create the SAP account, with Pass and Fail. It is raised only when both prerequisites hold: [decided]
+  - The Credit flag is green (credit approved, or a decline that Sales Ops continued).
+  - The HIN is present. `[OPEN G7: the case may have passed Step 1 without a HIN, through Approve with Exception or the 20-day expiry]`
+- CustomerSuccess: a user task to start the customer&#x27;s training, with Pass and Fail. On Pass, `teamTraining_flag` is YES: it is the Customer Success green flag, not a second flag. [decided]
+- Each required team raises its green flag: once the data is classified and sent to the team, the flag turns green when the user acts Pass
+  on the team&#x27;s task. [decided]
+- A team task has two actions, Pass and Fail. Fail raises a task for the general team lead (`onboarding.team_lead`), and the team&#x27;s flag stays red. [decided]
+  - The lead chooses one of two actions: [decided]
+    - Terminate the case.
+    - Restart the task: a new task is raised for the team. The lead must give a reason, and the reason is shown on the new task. The flag stays red until Pass.
+- When every required team has raised green, start Step 6. [decided]
+
+## Step 6: Order block (starts when every required team is green)
+
+- User task for the Onboarding Specialist: see the summary and lift the order block.
+  - Lifted: a user task for `${UserRole_EXT}` to place the first order, no outcome.
+- The order block is set in SAP. Lifting it is a call to SAP (a mock at first). [decided]
+
+## Step 7: First order (event FIRST_ORDER_PLACED)
+
+- System task: set the case status to Onboarding_success. [decided]
+- User task for the Account Manager: CUSTOMER_READY notification, read only (Acknowledge). [decided]
+- The FIRST_ORDER_PLACED event arrives through the same channel as the SVOC event. Which system raises it does not matter. It carries the SAP
+  account number. [decided]
+- If no first order arrives within the SLA, a read-only task (notification) is raised for the team lead (`onboarding.team_lead`). The SLA is configured
+  in the configurator. [decided]
+
+## Rules that apply to every step
+
+- **Terminate or reject:** the workflow system raises an event that cancels every open task. A run is per site: terminating a child site ends only that site, and terminating a parent site ends its child sites. [decided] The case gets the terminal status terminated, with a reason: a reason code (rejected, expired, credit declined, document limit reached, terminated by a person) and a text. When a person terminates, the UI prompts for the reason and it is mandatory. A pending invitation is revoked through the invitation service. Nothing is hard-deleted: the users created for the case that never activated are deactivated (they cannot sign in), the tenant is kept for audit and so that a new Secure VOC finds it, and tasks already completed stay completed. A terminated case cannot be reopened: a new Secure VOC starts a new case. [decided]
+- **Notifications are tasks:** everything a user must be told is a read-only task (Acknowledge), and the only channel is the user&#x27;s queue. [decided]
+- **Delegation:** to a secondary user only. Any task can be delegated except an approval, which only the primary user gives unless the catalogue row sets `approval_delegable`, and "Invite secondary users", which only the primary user does. [decided] The primary user always keeps sight of a delegated task, and can take it back or move it to another secondary user. [decided]
+- **No child workflows** for documents or teams. The work is done inside one workflow. [decided]
+- **Roles:** the role and user type of a task are set on its action in the configurator, and the engine puts the task in that role's team queue, so the UI needs no logic to route it. [decided] The internal roles are Onboarding Specialist, Onboarding Team Lead, Credit / Underwriting, MDM Specialist, GPO Specialist, Sales / Account Manager (may include sales operations), Customer Success Specialist, Technology Specialist and Admin. The external roles are Primary and Secondary. The role of each task is not fixed in this definition: it is set on the action through the configurator, so the roles shown in the steps are placeholders. Specialists cannot take a task. A task for a role goes to that role's team queue, the general team lead (the Onboarding Team Lead, one for all teams) assigns it to a specialist, and the specialist sees only the tasks assigned to them. Team leads can reassign, and see untouched tasks and SLA risk. There is no automatic release. Tasks for Primary users are visible to every Primary user of the customer. [decided] **Case owner:** a case is assigned as a whole to an Onboarding Specialist by the Onboarding Team Lead, after Step 1; the other teams work on tasks only. Queues list tasks, not cases. The case is visible only to the owner and the Onboarding Team Lead, and to no one else: they see every data group, every document and the progress of every function. A team sees only its own tasks, with the DATA_GROUP_FOR_TEAMS sent to it and its documents. [decided] Untouched and SLA risk come from the SLA clock configured per task. When the assignee loses the role, the task goes back to the unassigned queue. A specialist can return a task with a reason (the SLA keeps running). Each team is one role for now. [decided]
+- **SLA:** one global SLA setting, overridden at step or action level (most specific wins, "no SLA" allowed), set in the configurator. [decided] The reminders of document uploads (catalogue), the HIN task and the invitation reminder and expiry are defaults that a task or step can override. Default values for the build are in the engineering section. Product tunes them in production.
+- **Sites and archetypes:** the workflow runs once per site. [decided] v2 is an improved version of the existing workflow (v1), not a new customer type: v1 is dropped once the client accepts v2. [decided] In phase 1 each site is an independent run, with its own invitation, intake form and documents. What the sites of one customer share is phase 2: a step or action will be able to be derived from the parent site by configuration. [decided]
+
+## The document catalogue (a table that product provides)
+
+| Column | What the workflow uses it for | From |
+|---|---|---|
+| doc_type | The `${docType}`, part of the key | product |
+| customer_type | Which customer type the row applies to, part of the key | product |
+| requirement | required, optional or conditional | product |
+| condition | When a conditional document applies | suggested |
+| teams | The teams that get data from the document | product |
+| data_group (per team) | Which part of the data goes to which team | product |
+| review_role, review_fallback_role | Who reviews a rejected document | product |
+| signature_required | Whether the DocuSign check applies | suggested |
+| ai_classification | Whether the AI classification runs | product |
+| extraction_fields | The fields to capture for this document type | product |
+| delegable, approval_delegable | Whether the upload may be delegated (default yes), and whether the approval may be (default no) | decided |
+| max_resends | Limit on &quot;Resend document upload&quot; | product |
+| reminder_after_days, expiry_after_days, reminder_role | Reminder and expiry for the upload | product |
+| expiry_action | What happens when a document never arrives (default: a task for the team lead, Terminate or Restart) | decided |
+| team_reminder_after_days, team_expiry_after_days | Reminders for the team review tasks | suggested |
+| active, valid_from | Retire a row without deleting it | suggested |
+
+The required documents are copied onto the case when Step 4 starts, so a later catalogue edit does not change a running case.
+
+The catalogue also holds the PAR value, in a second small table: `customer_type` (empty for the default), `par_value`, `active`, `valid_from`. The score of Step 1 is compared with it, and the case keeps the value it started with. [decided]
+
+## Open items for product
+
+- **G7** the lookup logic (NPI, D&amp;B, HIBCC, LexisNexis), the augmentation score and what the 20-day HIN expiry does. To be discussed with the customer team.
+- **B6** whether documents may go to an external AI model (only matters when the real AI step is switched on).
+- **G16** when to revisit the rule that the primary user approves their own upload (&quot;for now&quot;). To be discussed with the customer team.
+</pre>
+</div>
+
+<script>
+(function () {
+  var tabs = { "t-gaps": "tab-gaps", "t-md": "tab-md" };
+  function show(id) {
+    Object.keys(tabs).forEach(function (t) {
+      var on = t === id;
+      document.getElementById(t).setAttribute("aria-selected", on ? "true" : "false");
+      document.getElementById(tabs[t]).hidden = !on;
+    });
+    history.replaceState(null, "", id === "t-md" ? "#markdown" : "#gaps");
+  }
+  Object.keys(tabs).forEach(function (t) {
+    document.getElementById(t).addEventListener("click", function () { show(t); });
+  });
+  if (location.hash === "#markdown") show("t-md");
+  document.getElementById("copy-md").addEventListener("click", function () {
+    var text = document.getElementById("md-text").textContent;
+    var state = document.getElementById("copy-state");
+    function done() { state.textContent = "Copied."; }
+    function fail() { state.textContent = "Select the text and copy it."; }
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, fail);
+    else fail();
+  });
+})();
+</script>
+
+</main>
+</body>
+</html>
