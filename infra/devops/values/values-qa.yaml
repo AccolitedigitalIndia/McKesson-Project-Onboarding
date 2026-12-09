@@ -50,7 +50,7 @@ bffCustomer:
     OKTA_ADMIN_ORG_URL: https://integrator-9693938.okta.com
     OKTA_ADMIN_CLIENT_ID: 0oa1aoggfui0Vk3bl698
     OKTA_ADMIN_KEY_ID: wtdu6HXPNmPzEMJeQL-LXIQThvyMousZHkZ4RcQ4rJM
-    # DPoP on (QA and dev on, local off). Must equal the API Services app's "Require DPoP header" setting.
+    # DPoP on in QA and dev (off locally). Must equal the API Services app's "Require DPoP header" setting.
     OKTA_ADMIN_DPOP_ENABLED: "true"
     # Invite emails through QA's Azure Communication Services (Azure-managed domain, Terraform output).
     ACS_SENDER_ADDRESS: DoNotReply@44a9f698-a520-4663-9de4-20bb5f2e8584.azurecomm.net

@@ -117,17 +117,15 @@ services:
       LOG_FORMAT: json
       SERVICE_NAME: invitation-service
       USER_SERVICE_URL: http://user-service:8003
-      # Its Okta Management API credentials: read at startup from this vault, secrets BFF-EXT-OKTA-API-URL and
-      # BFF-EXT-OKTA-API-TOKEN (names fixed in the code), with its workload identity. They must belong to the
-      # same Okta org as OKTA_ISSUER above. Local runs of invitation-service read the same two secrets.
-      # TODO (MPL339-D2): the service now refuses a static token unless ENVIRONMENT=local, so dev must
-      # move to the OAuth service app before this release: add OKTA_ORG_URL, OKTA_CLIENT_ID and
-      # OKTA_KEY_ID here (copy values-qa.yaml) and put the key in BFF-EXT-OKTA-PRIVATE-KEY.
-      # DPoP: dev is meant to run with it on (off only locally). Add this line together with the OAuth
-      # values above, and turn on "Require DPoP header" on the Okta app; without the OAuth service app
-      # the service refuses to start with it ("OKTA_DPOP_ENABLED needs the OAuth service app").
-      # OKTA_DPOP_ENABLED: "true"
+      # Its Okta Management API credentials: the OAuth service app below (private_key_jwt + DPoP), the same as QA.
+      # The private key is read at startup from this vault, secret BFF-EXT-OKTA-PRIVATE-KEY (name fixed in the
+      # code), with its workload identity. The app must be in the same Okta org as OKTA_ISSUER above. The service
+      # refuses a static token unless ENVIRONMENT=local, so BFF-EXT-OKTA-API-TOKEN is not used here.
       KEY_VAULT_URL: https://kv-mckesson-dev01.vault.azure.net/
+      OKTA_ORG_URL: https://integrator-5878844.okta.com
+      OKTA_CLIENT_ID: 0oa1aevjm2rqqNJ8j698 # the API Services app in integrator-5878844 (NOT the customer app's)
+      OKTA_KEY_ID: Bpc6nxxB7EZpO8d_xMDZ1gQSxpuz1BBB8q0XHiLO8oo # id of the public key on that app; the private key is in the vault
+      OKTA_DPOP_ENABLED: "true" # must equal the app's "Require DPoP header" setting in Okta
       OKTA_ARCHIVE_ENABLED: "false"
     secrets:
       - { objectName: dev-invitation-api-key, envName: INTERNAL_API_KEY }
