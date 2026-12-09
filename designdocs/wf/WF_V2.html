@@ -392,6 +392,22 @@ The "Needed for" column says why.</p>
   <tr><td>Read-only notification tasks</td><td>No SLA</td><td>Set to "no SLA" at step level</td></tr>
   <tr><td>Document uploads, the HIN task, the sign-in expiry</td><td>Their own reminders and expiries</td><td>From the catalogue (for the HIN task, 25 and 45 days), and the invitation rules above. Each is a default that a task or step can override</td></tr>
 </table>
+<h3>Values awaiting sign-off (defaults until the owner signs)</h3>
+<p>Every value below is configuration, so it can change without a release. None of them blocks the build.</p>
+<table>
+  <tr><th>Value</th><th>Default now</th><th>Owner (to sign off)</th><th>Gap</th></tr>
+  <tr><td>SLA table: global 2 business days, per-team values, tiers</td><td>The table above</td><td>Voshon Lyons (Onboarding leadership); Sean Duvall (MDM); Lisa Ellington (Credit); Shelly Keathley (GPO)</td><td>G-057, G-081, G-092</td></tr>
+  <tr><td>MDM SLA</td><td>1 business day, paused by a missing-information flag</td><td>Sean Duvall (MDM)</td><td>G-073</td></tr>
+  <tr><td>Invitation lifetime and reminder</td><td>72 hours, 48 hours</td><td>Sandeep Gore (McKesson Cyber)</td><td>G-021</td></tr>
+  <tr><td>Document reminder, expiry and resend values</td><td>From the catalogue</td><td>Voshon Lyons (Onboarding leadership)</td><td>G-041</td></tr>
+  <tr><td>PAR value</td><td>Above the highest score (every pilot case reviewed)</td><td>Linda Clement (Onboarding Operations); Nathan Vermylen (Program leadership)</td><td>G-003</td></tr>
+  <tr><td>Secondary users</td><td>Off (one login)</td><td>Sandeep Gore, Sean Marks (Identity and Security); Linda Clement</td><td>G-025</td></tr>
+  <tr><td>Sales Ops override of a credit decline</td><td>Off</td><td>Lisa Ellington, Terrill Baskin (Credit)</td><td>G-055</td></tr>
+  <tr><td>Teams that block the order lift</td><td>All except Technology, Customer Success and GPO</td><td>Shelly Keathley (GPO); Sean Duvall (MDM)</td><td>G-045</td></tr>
+  <tr><td>Team lead per team, Manager tier</td><td>One lead, no Manager tier</td><td>Lisa Ellington, Sean Duvall, Shelly Keathley, Linda Clement</td><td>G-048, G-085</td></tr>
+  <tr><td>Email as a channel</td><td>Off</td><td>Marketing and McKesson Legal</td><td>G-078, G-084</td></tr>
+  <tr><td>Single-site pilot</td><td>Assumed</td><td>Nathan Vermylen, Rahul Sangal (Program leadership)</td><td>G-088</td></tr>
+</table>
 
 <table>
   <tr><th>#</th><th>Work</th><th>Needed for</th><th>Depends on</th></tr>
@@ -440,6 +456,7 @@ The "Needed for" column says why.</p>
   <tr><td>E42</td><td>Order block and first order (G-066, G-067, G-071, G-072, G-074, G-075, G-077, G-080): a server-side check on the lift action that refuses with a list and is idempotent; the test-order task and the go-live date field; the Ready to order state and its link; SAP-wins and the E18 rejection task; the Transportation placeholder; an idempotency key on FIRST_ORDER_PLACED.</td><td>Steps 6 and 7</td><td>E35</td></tr>
   <tr><td>E43</td><td>Engine work (G-090, G-091): the pause of a clock. <code>wf_engine/timers.py</code> records a pause but does not stop the clock, so the pause rules must be written and the clock stopped and resumed; a case-level onboarding clock; and the hold. <code>case_status.py</code> already has <code>on_hold</code> and resume, but holding the clocks and refusing new tasks while on hold is not built. This is the only item of this group that changes the engine library.</td><td>Clocks and hold (decided)</td><td>E24</td></tr>
   <tr><td>E44</td><td>Audit and reporting (G-019, G-082, G-087): an append-only record of every task action, transition, override and adapter call, with a time-ordered export; check first what the engine's decision and event records already keep, and whether they cannot be edited. The success-measure tag on events for the dashboards.</td><td>Audit (decided)</td><td>E8</td></tr>
+  <tr><td>E45</td><td>The configuration surface for the settings (G-003, G-025, G-045, G-048, G-055, G-078, G-084, G-085, G-092): <code>par_value</code>, <code>secondary_users_enabled</code>, <code>credit_decline_override_enabled</code>, <code>team_lead_role</code>, the escalation role and delay, the notification channel and the role parameters. They are published with the workflow version, so a case keeps the settings it started with, and a precondition or a step can read them. The Step 3 and Step 4 steps that depend on <code>secondary_users_enabled</code> are skipped by a precondition when it is off.</td><td>Configurable items</td><td>E9, E23, E24</td></tr>
 </table>
 
 </div>
@@ -483,7 +500,7 @@ decision made so far. Nothing beyond Step 1 is built.
 - The comparison of what the customer gave with what the lookups returned is stored as a discrepancy list: each field with its source, a confidence and, for a long name, a proposed short SAP name. A value below the confidence threshold is hidden from the customer. The threshold is a parameter, and Legal sets its value. [decided, G-002]
 - When every lookup has returned or timed out, a read-only task (Acknowledge) goes to Sales Ops. [decided, G-013]
 - Augmentation score, computed when the NPI, D&amp;B, HIBCC and LexisNexis lookups have returned (or timed out). It does not wait for the HIN: a case without a HIN is scored with a placeholder HIN and continues, and the HIN request above runs alongside. The HIN gates only what needs it (the GPO enrollment task and, as decided, the MDM task in Step 5). [decided, G-001] `[OPEN G7: score logic]`
-  - Satisfied (at or above PAR): start Steps 2 to 5. PAR is read from the catalogue, a configurable value (a default and one per customer type). [decided]
+  - Satisfied (at or above PAR): start Steps 2 to 5. PAR is read from the catalogue, a configurable value (a default and one per customer type). For the pilot PAR is set above the highest possible score, so every case goes to the review below; the real value is set when the end state starts. [decided, G-003]
   - Not satisfied (below PAR): a user task for the reviewer role (a parameter, the Sales Ops role for the pilot) with four outcomes. The workflow resumes by the action. [decided, G-005]
     - Approve: start Steps 2 to 5.
     - Approve with Exception: start Steps 2 to 5. The reviewer must give a reason, and the exception and its reason are shown on the later tasks (for example the case ready notification in Step 2). [decided]
@@ -505,7 +522,7 @@ decision made so far. Nothing beyond Step 1 is built.
   - Approve: a call to Salesforce (a mock at first) creates the Salesforce Project and one Onboarding Account per site, then the user invitation is triggered, which sends the Okta invitation. [decided, G-017]
   - Decline and cancel the case: terminate (raises the cancel event). No invitation has been sent, so there is nothing to revoke.
   - Who approved, when, and the outcome are kept on the task, and the case shows that the invitation link was sent. [decided, G-019]
-- The invitation is valid for 72 hours (the activation window). [decided]
+- The invitation is valid for 72 hours (the activation window). This is a default pending McKesson Cyber's sign-off, held in the SLA configuration. [default, G-021]
   - After 48 hours without activation: a reminder task for the team lead (`onboarding.team_lead`), who reaches out to the user. [decided]
   - At 72 hours (expiry): a user task for the team lead with two actions, Resend the invitation (the expected choice) or Terminate the case (raises the cancel event). The expired link also offers the customer a "Request a new invitation" action. Expiry alone does not end the case. [decided, G-024]
   - Okta reports a bounce as an event to the workflow engine: a task for the team lead to send the invitation again by hand. [decided]
@@ -516,7 +533,7 @@ decision made so far. Nothing beyond Step 1 is built.
 
 ## Step 3: Customer setup (starts with Step 2)
 
-- Invite secondary users: a task for the primary user (`${UserRole_EXT}`), no outcome. It is not delegable: only the primary user invites. When secondary users are enabled, Sales Ops approves each contact the customer adds, by a task, before its invitation is sent. [decided, G-032]
+- Invite secondary users: a task for the primary user (`${UserRole_EXT}`), no outcome. It is not delegable: only the primary user invites. It is raised only when the setting `secondary_users_enabled` is on. For the pilot it is off (one customer login), so this task, the delegation in Step 4 and the contact approval are skipped. [decided, G-025] When secondary users are enabled, Sales Ops approves each contact the customer adds, by a task, before its invitation is sent. [decided, G-032]
 - Prefilled intake form: a task for `${UserRole_EXT}`. It is a form in the customer portal. The UI checks the mandatory fields, and the task
   completes when the form is submitted. [decided]
   - Intake form submitted: classify the fields by data group (DATA_GROUP_FOR_TEAMS) and capture them. Each team gets its part with its task. [decided]
@@ -573,7 +590,7 @@ A team is notified as soon as its data is ready, not all at once. The teams and 
   - Approved, yes: a read-only task (notification) for `${UserRole_EXT}`, and the case&#x27;s `credit_flag` is set to YES.
   - Declined: counts as Fail, so Credit&#x27;s flag stays red and the case&#x27;s `credit_flag` is set to NO. A task for the Sales Ops team is raised, with two actions. [decided]
     - Terminate the case: the case is terminated with the reason credit declined (raises the cancel event).
-    - Continue: Sales Ops overrides the decline, Credit&#x27;s flag turns green with `credit_flag` still NO, and the override is recorded.
+    - Continue: Sales Ops overrides the decline, Credit&#x27;s flag turns green with `credit_flag` still NO, and the override is recorded. It is offered only when the setting `credit_decline_override_enabled` is on (off until Credit agrees). When it is on, the lead approves it and a reason is required. [decided, G-055]
     - Like every task, it carries the SLA from the SLA setting. [decided]
 - MDM: a user task to review and create the SAP account, with Pass and Fail. It is raised only when the prerequisites hold: [decided]
   - When MDM acts Pass, the SAP account number returns by event E03 (through Salesforce) into the account number field of the case. SAP wins when a value disagrees. In the first release MDM works in this task. [decided, G-056]
@@ -589,7 +606,7 @@ A team is notified as soon as its data is ready, not all at once. The teams and 
     - Terminate the case.
     - Restart the task: a new task is raised for the team. The lead must give a reason, and the reason is shown on the new task. The flag stays red until Pass.
     - Return to onboarding: a task for the specialist asks the customer for the missing information. The lead must give a reason. [decided, G-049]
-- Start Step 6 when every team the catalogue marks `blocks_order_lift` is green and the data conditions hold (credit, pricing, GLN, licence, groupings). Technology and Customer Success do not block. [decided, G-050]
+- Start Step 6 when every team the catalogue marks `blocks_order_lift` is green and the data conditions hold (credit, pricing, GLN, licence, groupings). Technology and Customer Success do not block, and GPO does not block by default either, because manufacturer responses can come later. [decided, G-050, G-045]
 
 ## Step 6: Order block (starts when every blocking team is green)
 
@@ -614,7 +631,7 @@ A team is notified as soon as its data is ready, not all at once. The teams and 
 ## Rules that apply to every step
 
 - **Terminate or reject:** the workflow system raises an event that cancels every open task. A run is per site: terminating a child site ends only that site, and terminating a parent site ends its child sites. [decided] The case gets the terminal status terminated, with a reason: a reason code (rejected, expired, credit declined, document limit reached, terminated by a person) and a text. When a person terminates, the UI prompts for the reason and it is mandatory. A pending invitation is revoked through the invitation service. Nothing is hard-deleted: the users created for the case that never activated are deactivated (they cannot sign in), the tenant is kept for audit and so that a new Secure VOC finds it, and tasks already completed stay completed. A terminated case cannot be reopened: a new Secure VOC starts a new case. [decided]
-- **Notifications are tasks:** everything a user must be told is a read-only task (Acknowledge), and the only channel is the user&#x27;s queue. [decided]
+- **Notifications are tasks:** everything a user must be told is a read-only task (Acknowledge), and the only channel is the user&#x27;s queue. Each notification has a channel setting: task (the default), and email or an in-app tray later, off until Legal approves the wording. [decided, G-078, G-084]
 - **Delegation:** to a secondary user only. Any task can be delegated except an approval, which only the primary user gives unless the catalogue row sets `approval_delegable`, and "Invite secondary users", which only the primary user does. [decided] The primary user always keeps sight of a delegated task, and can take it back or move it to another secondary user. [decided]
 - **No child workflows** for documents or teams. The work is done inside one workflow. [decided]
 - **Audit:** every task action, transition, override and adapter call is stored in an append-only record that nobody can edit or delete, with a time-ordered export for Compliance. A published workflow version keeps its history. [decided, G-082]
@@ -622,9 +639,9 @@ A team is notified as soon as its data is ready, not all at once. The teams and 
 - **Status page:** the workflow publishes the case state, and a table in configuration maps each state to the label the customer sees. The page updates within 5 minutes of a change. [decided, G-042]
 - **Clocks:** a case has an onboarding clock, from the start of the case to the first order. A clock can be paused with a reason while the case waits for the customer, and a paused clock does not count against a team. [decided, G-090]
 - **Hold:** a case can be put on hold with a reason, without terminating it. Clocks pause, no new task is raised and customer notices wait. Sales Ops or the team lead releases it. [decided, G-091]
-- **Roles:** the role and user type of a task are set on its action in the configurator, and the engine puts the task in that role's team queue, so the UI needs no logic to route it. [decided] The internal roles are Onboarding Specialist, Onboarding Team Lead, Credit / Underwriting, MDM Specialist, GPO Specialist, Sales / Account Manager (may include sales operations), Customer Success Specialist, Technology Specialist and Admin. The external roles are Primary and Secondary. The role of each task is not fixed in this definition: it is set on the action through the configurator, so the roles shown in the steps are placeholders. Specialists cannot take a task. A task for a role goes to that role's team queue, the general team lead (the Onboarding Team Lead, one for all teams) assigns it to a specialist, and the specialist sees only the tasks assigned to them. Team leads can reassign, and see untouched tasks and SLA risk. There is no automatic release. Tasks for Primary users are visible to every Primary user of the customer. [decided] **Case owner:** a case is assigned as a whole to an Onboarding Specialist by the Onboarding Team Lead, after Step 1; the other teams work on tasks only. Queues list tasks, not cases. The case is visible, in full, only to the owner and the Onboarding Team Lead: they see every data group, every document and the progress of every function. A team sees only its own tasks, with the DATA_GROUP_FOR_TEAMS sent to it and its documents. Visibility is a permission, not hard-coded: other roles (for example Sales and Sales Ops) can be granted a read-only case summary (status and the teams' flags) through the permission matrix. Which fields each role sees is for the customer to say. [decided, G-059, G-086] Untouched and SLA risk come from the SLA clock configured per task. When the assignee loses the role, the task goes back to the unassigned queue. A specialist can return a task with a reason (the SLA keeps running). Each team is one role for now. [decided]
-- **SLA:** one global SLA setting, overridden at step or action level (most specific wins, "no SLA" allowed), set in the configurator. [decided] The reminders of document uploads (catalogue), the HIN task and the invitation reminder and expiry are defaults that a task or step can override. Default values for the build are in the engineering section. Product tunes them in production.
-- **Sites and archetypes:** the workflow runs once per site. [decided] v2 is an improved version of the existing workflow (v1), not a new customer type: v1 is dropped once the client accepts v2. [decided] In phase 1 each site is an independent run, with its own invitation, intake form and documents. What the sites of one customer share is phase 2: a step or action will be able to be derived from the parent site by configuration. [decided]
+- **Roles:** the role and user type of a task are set on its action in the configurator, and the engine puts the task in that role's team queue, so the UI needs no logic to route it. [decided] The internal roles are Onboarding Specialist, Onboarding Team Lead, Credit / Underwriting, MDM Specialist, GPO Specialist, Sales / Account Manager (may include sales operations), Customer Success Specialist, Technology Specialist and Admin. The external roles are Primary and Secondary. The role of each task is not fixed in this definition: it is set on the action through the configurator, so the roles shown in the steps are placeholders. Specialists cannot take a task. A task for a role goes to that role's team queue, the general team lead (the Onboarding Team Lead, one for all teams) assigns it to a specialist, and the specialist sees only the tasks assigned to them. Team leads can reassign, and see untouched tasks and SLA risk. There is no automatic release. Tasks for Primary users are visible to every Primary user of the customer. [decided] **Case owner:** a case is assigned as a whole to an Onboarding Specialist by the Onboarding Team Lead, after Step 1; the other teams work on tasks only. Queues list tasks, not cases. The case is visible, in full, only to the owner and the Onboarding Team Lead: they see every data group, every document and the progress of every function. A team sees only its own tasks, with the DATA_GROUP_FOR_TEAMS sent to it and its documents. Visibility is a permission, not hard-coded: other roles (for example Sales and Sales Ops) can be granted a read-only case summary (status and the teams' flags) through the permission matrix. Which fields each role sees is for the customer to say. [decided, G-059, G-086] Untouched and SLA risk come from the SLA clock configured per task. When the assignee loses the role, the task goes back to the unassigned queue. A specialist can return a task with a reason (the SLA keeps running). Each team is one role for now. Each team has a `team_lead_role` setting (for now every team points to the Onboarding Team Lead), so Credit, MDM or GPO can get their own lead later without a change to the engine, and an escalation role (the Manager) can be added the same way. [decided, G-048, G-085]
+- **SLA:** one global SLA setting, overridden at step or action level (most specific wins, "no SLA" allowed), set in the configurator. [decided] The reminders of document uploads (catalogue), the HIN task and the invitation reminder and expiry are defaults that a task or step can override. Default values for the build are in the engineering section. Product tunes them in production. Every value is a default until its owner signs it off (see the sign-off table). The MDM task has a one business day SLA that a missing-information flag pauses. An SLA breach can escalate in tiers, all configuration: at risk at 75% to the lead, a breach to the lead, and after 2 hours without acknowledgement to the Manager role (off by default, because the requirements say no SLA alert in release 1). [decided, G-057, G-073, G-081, G-092]
+- **Sites and archetypes:** the workflow runs once per site. [decided] v2 is an improved version of the existing workflow (v1), not a new customer type: v1 is dropped once the client accepts v2. [decided] In phase 1 each site is an independent run, with its own invitation, intake form and documents. What the sites of one customer share is phase 2: a step or action will be able to be derived from the parent site by configuration. [decided] The pilot customer is assumed to be a single site. If it is not, repeating the intake for each site is accepted for release 1. `[OPEN G-088: customer to confirm]`
 
 ## The document catalogue (a table that product provides)
 
@@ -652,9 +669,27 @@ The required documents are copied onto the case when Step 4 starts, so a later c
 
 The catalogue also holds the PAR value, in a second small table: `customer_type` (empty for the default), `par_value`, `active`, `valid_from`. The score of Step 1 is compared with it, and the case keeps the value it started with. [decided]
 
+## Workflow settings (a third small table, set in the configurator)
+
+| Setting | Default | What it does |
+|---|---|---|
+| `par_value` | above the highest score (pilot) | Below it the case goes to review. One default and one per customer type |
+| `secondary_users_enabled` | off | Turns on the invitation of secondary users, their contact approval and delegation |
+| `credit_decline_override_enabled` | off | Lets Sales Ops continue a declined credit |
+| `blocks_order_lift` (per team, in the catalogue) | yes, except Technology, Customer Success and GPO | Whether the team's green flag is needed to start Step 6 |
+| `team_lead_role` (per team) | `onboarding.team_lead` | Who assigns the team's tasks |
+| `escalation_role` and `escalation_after` | Manager role, 2 hours, off | Re-escalation of an unacknowledged breach |
+| notification channel (per notification) | task | task, email or in-app tray |
+| `launch_approver_role`, `reviewer_role`, `lift_role` | Sales Ops, Sales Ops, MDM Specialist | Who acts on the launch, the below-PAR review and the order block lift |
+
+The case keeps the settings it started with. [decided]
+
 ## Open items for product
 
 - **G7** the lookup logic (NPI, D&amp;B, HIBCC, LexisNexis), the augmentation score and what the HIN expiry does. To be discussed with the customer team.
+- **G-015** whether the invitation email is sent by Okta or Marketo, and who approves its wording. The workflow only calls the invitation service, so nothing changes in it.
+- **G-037** who at McKesson maintains the document catalogue and the segment-to-document matrix.
+- **G-083** where a person's role comes from (Okta groups, SailPoint or an admin). The workflow only names role codes.
 - **B6** whether documents may go to an external AI model (only matters when the real AI step is switched on).
 - **G16** when to revisit the rule that the primary user approves their own upload (&quot;for now&quot;). To be discussed with the customer team.
 </pre>
