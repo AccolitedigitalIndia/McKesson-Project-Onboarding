@@ -17,8 +17,8 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from mckesson_db.base import Base, StandardColumns, retention_days_check
-from mckesson_db.constants import SCHEMA
+from mckesson_db.base import Base, StandardColumns, one_of, retention_days_check
+from mckesson_db.constants import SCHEMA, RoleType
 from mckesson_db.models._joins import USER_GROUPS
 
 if TYPE_CHECKING:
@@ -27,12 +27,14 @@ if TYPE_CHECKING:
 
 class AuthGroup(StandardColumns, Base):
     """A role the portal knows about, created and changed by an admin in the portal (the sign-in
-    token carries no groups). ``group_name`` is unique."""
+    token carries no groups). ``group_name`` is unique. ``role_type`` says whether the role is for
+    staff (``internal``) or customer contacts (``external``); NULL means neither."""
 
     __tablename__ = "auth_group"
 
     group_name: Mapped[str] = mapped_column(Text)
     description: Mapped[str | None] = mapped_column(Text)
+    role_type: Mapped[str | None] = mapped_column(Text)
     is_active: Mapped[bool] = mapped_column(Boolean, server_default=text("true"))
 
     group_permissions: Mapped[list[AuthGroupPermission]] = relationship(
@@ -44,6 +46,7 @@ class AuthGroup(StandardColumns, Base):
 
     __table_args__ = (
         UniqueConstraint("group_name", name="auth_group_name_uk"),
+        CheckConstraint(one_of("role_type", RoleType), name="role_type"),
         retention_days_check(),
     )
 

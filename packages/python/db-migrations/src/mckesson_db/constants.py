@@ -69,6 +69,13 @@ class UserType(StrEnum):
     EXTERNAL = "external"
 
 
+class RoleType(StrEnum):
+    """Who may hold a role (``auth_group.role_type``). A role with no type (NULL) is for neither."""
+
+    INTERNAL = "internal"
+    EXTERNAL = "external"
+
+
 class UserStatus(StrEnum):
     INVITED = "invited"  # invitation email sent; the person has not created their account yet
     ACTIVE = "active"

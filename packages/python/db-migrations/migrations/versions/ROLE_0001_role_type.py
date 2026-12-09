@@ -1,0 +1,101 @@
+"""Database migration (Alembic), not a test: applies this schema and data change to the real database.
+
+Role type: which roles are for staff and which for customer contacts, and the final role list
+
+* New column ``onboard.auth_group.role_type`` (``internal`` or ``external``; NULL means neither),
+  with ``auth_group_role_type_ck``.
+* The final role list is set: the nine internal roles (onboarding.specialist, onboarding.team_lead,
+  credit.specialist, mdm.specialist, gpo.specialist, sales.account_manager,
+  customer_success.specialist, technology.specialist, portal.admin) and the two external ones
+  (primary, secondary). The three roles that are new (sales.account_manager,
+  customer_success.specialist, technology.specialist) are created.
+* Every role loses every permission: all rows of ``auth_group_permission`` are deleted. The
+  permissions themselves (``auth_permission``) are kept. Until permissions are mapped again a role
+  holds nothing, and a role that holds nothing is denied everything (deny by default). That includes
+  ``portal.admin``: it no longer holds ``roles.manage``, so nobody can open the admin screen until
+  that is mapped again.
+* Roles that are not in the list (credit.team_lead, onboarding.reviewer, onboarding.viewer) are
+  deleted when nobody holds them. One that somebody still holds is kept but deactivated
+  (``is_active`` false), because deleting it would fail and would take the holder's role away.
+
+The downgrade drops the column and deletes the three new roles when nobody holds them. It cannot
+restore the permission mappings or the roles that were deleted (migration 0011 holds the earlier
+matrix: run ``alembic downgrade 0011`` then ``upgrade`` again only on a database you can rebuild).
+
+The revision id has the ROLE prefix so it never collides with a revision of another branch. If
+another branch is merged first, point ``down_revision`` at that branch's head (a one-line change).
+
+Revision ID: ROLE_0001
+Revises: OKTA_0002
+"""
+
+import sqlalchemy as sa
+from alembic import op
+
+revision = "ROLE_0001"
+down_revision = "OKTA_0002"
+branch_labels = None
+depends_on = None
+
+# role -> (role_type, description). Frozen copy: migrations never import application code.
+_ROLES = {
+    "onboarding.specialist": ("internal", "Onboarding Specialist"),
+    "onboarding.team_lead": ("internal", "Onboarding Team Lead"),
+    "credit.specialist": ("internal", "Credit / Underwriting Specialist"),
+    "mdm.specialist": ("internal", "MDM Specialist"),
+    "gpo.specialist": ("internal", "GPO Specialist"),
+    "sales.account_manager": ("internal", "Sales Account Manager"),
+    "customer_success.specialist": ("internal", "Customer Success Specialist"),
+    "technology.specialist": ("internal", "Technology Specialist"),
+    "portal.admin": ("internal", "Portal administrator"),
+    "primary": ("external", "Customer contact (primary)"),
+    "secondary": ("external", "Customer contact (secondary)"),
+}
+
+# Roles that did not exist before this migration: the only ones the downgrade may remove.
+_NEW_ROLES = ["sales.account_manager", "customer_success.specialist", "technology.specialist"]
+
+
+def upgrade() -> None:
+    bind = op.get_bind()
+    op.execute("ALTER TABLE onboard.auth_group ADD COLUMN role_type text")
+    op.execute(
+        "ALTER TABLE onboard.auth_group ADD CONSTRAINT auth_group_role_type_ck "
+        "CHECK (role_type IN ('internal', 'external'))"
+    )
+    for name, (role_type, description) in _ROLES.items():
+        bind.execute(
+            sa.text(
+                "INSERT INTO onboard.auth_group (group_name, description, role_type) "
+                "VALUES (:n, :d, :t) ON CONFLICT (group_name) DO UPDATE "
+                "SET role_type = EXCLUDED.role_type, is_active = true"
+            ),
+            {"n": name, "d": description, "t": role_type},
+        )
+    bind.execute(sa.text("DELETE FROM onboard.auth_group_permission"))
+    keep = sorted(_ROLES)
+    bind.execute(
+        sa.text(
+            "DELETE FROM onboard.auth_group WHERE group_name <> ALL(:keep) AND NOT EXISTS "
+            "(SELECT 1 FROM onboard.user_group ug WHERE ug.group_uid = auth_group.uid)"
+        ),
+        {"keep": keep},
+    )
+    bind.execute(
+        sa.text("UPDATE onboard.auth_group SET is_active = false WHERE group_name <> ALL(:keep)"),
+        {"keep": keep},
+    )
+
+
+def downgrade() -> None:
+    bind = op.get_bind()
+    for name in _NEW_ROLES:
+        bind.execute(
+            sa.text(
+                "DELETE FROM onboard.auth_group WHERE group_name = :n AND NOT EXISTS "
+                "(SELECT 1 FROM onboard.user_group ug WHERE ug.group_uid = auth_group.uid)"
+            ),
+            {"n": name},
+        )
+    op.execute("ALTER TABLE onboard.auth_group DROP CONSTRAINT auth_group_role_type_ck")
+    op.execute("ALTER TABLE onboard.auth_group DROP COLUMN role_type")
