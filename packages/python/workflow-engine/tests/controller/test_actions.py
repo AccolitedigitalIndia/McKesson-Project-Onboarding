@@ -138,6 +138,39 @@ def test_on_complete_is_only_for_a_task_and_must_name_an_event() -> None:
         parse_snapshot(snapshot_with(notice))
 
 
+def test_a_task_for_a_person_carries_the_role_and_the_kind_of_user() -> None:
+    internal = {"role": "onboarding_specialist", "user_type": "internal"}
+    external = {"role": "primary", "user_type": "external"}
+    for params in (internal, external):
+        (planned,) = plan(snapshot_with(action("create_task", 1, params, queue="q")))
+        assert planned.payload["role"] == params["role"]
+        assert planned.payload["user_type"] == params["user_type"]
+    (plain,) = plan(snapshot_with(action("create_task", 1, {}, queue="q")))
+    assert "role" not in plain.payload and "user_type" not in plain.payload
+
+
+def test_the_role_and_user_type_of_a_task_are_both_given_and_valid() -> None:
+    bad: list[tuple[dict[str, Any], str]] = [
+        ({"role": "onboarding_specialist"}, "both 'role' and 'user_type'"),
+        ({"user_type": "internal"}, "both 'role' and 'user_type'"),
+        ({"role": "x", "user_type": "staff"}, "user_type is one of internal, external"),
+        ({"role": "Onboarding Specialist", "user_type": "internal"}, "role is a role key"),
+        ({"role": "", "user_type": "internal"}, "role is a role key"),
+        ({"role": 3, "user_type": "external"}, "role is a role key"),
+    ]
+    for params, message in bad:
+        raw = snapshot_with(action("create_task", 1, params, queue="q"))
+        with pytest.raises(SnapshotError) as caught:
+            parse_snapshot(raw)
+        assert any(message in p for p in caught.value.problems), (params, caught.value.problems)
+    # not for the other kinds of action
+    notice = action(
+        "send_notice", 1, {"role": "a", "user_type": "internal"}, template="t", audience="c"
+    )
+    with pytest.raises(SnapshotError):
+        parse_snapshot(snapshot_with(notice))
+
+
 def test_a_task_may_name_the_status_and_data_of_the_event_it_raises() -> None:
     params = {
         "on_complete": {"event": "a.b", "status": "resolved", "data": {"document_type": "w_9"}}

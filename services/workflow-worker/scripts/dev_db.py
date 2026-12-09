@@ -7,7 +7,8 @@
 ``DATABASE_URL`` (environment) says which database: it holds a password, so it is never kept in a
 file. Run it from ``services/workflow-worker`` with ``poetry run``.
 
-``seed`` applies the scripts in ``int-test/db`` and publishes version 1. A published version cannot
+``seed`` applies the scripts in ``int-test/db`` and publishes version 1, then loads and publishes
+workflow v2 (``int-test/db/v2``, customer type ``wf_v2``). A published version cannot
 be changed, so seeding a database that is already seeded is refused: use ``reset``.
 
 ``reset`` drops migration WFE_0001 (the workflow schema, so every onboarding, task, inbox and
@@ -71,7 +72,9 @@ async def seed(url: str) -> None:
         if published:
             sys.exit("The workflow is already seeded and published. Use: dev_db.py reset --yes")
         async with engine.begin() as conn:
-            for path in [*scripts(), SCRIPTS_DIR / "publish" / "090_publish.sql"]:
+            # the 21-step workflow, then workflow v2 (customer type wf_v2), each published
+            v2 = sorted((SCRIPTS_DIR / "v2").glob("*.sql"))
+            for path in [*scripts(), SCRIPTS_DIR / "publish" / "090_publish.sql", *v2]:
                 for statement in statements(path.read_text(encoding="utf-8")):
                     await conn.exec_driver_sql(statement)
     finally:

@@ -157,3 +157,31 @@ async def test_a_system_caller_with_no_person_behind_it_is_not_scoped(
         validated = event("onboard.records.validated", {"onboarding_id": ses_case}, status="passed")
         sent = await post(system, validated)
     assert sent.status_code in (200, 202)
+
+
+async def _dead_letter(conn: AsyncConnection, case: str) -> str:
+    uid = str(uuid.uuid4())
+    await conn.exec_driver_sql(
+        "INSERT INTO runtime.outbox_action (uid, created_by, updated_by, tenant_uid, "
+        "onboarding_case_uid, action_type, payload, idempotency_key, status) "
+        f"SELECT '{uid}', created_by, created_by, tenant_uid, uid, 'invite_user', '{{}}'::jsonb, "
+        f"'scope:{uid}', 'dead_letter' FROM runtime.onboarding_case WHERE uid = '{case}'"
+    )
+    return uid
+
+
+async def test_an_action_of_another_tenant_cannot_be_retried_and_looks_missing(
+    db: AsyncConnection,  # noqa: F811
+) -> None:
+    async with build_client(db) as admin:
+        ps_case, _, ses_case, _ = await two_cases(admin, db)
+    ps_action, ses_action = await _dead_letter(db, ps_case), await _dead_letter(db, ses_case)
+    async with build_client(db, scope=PS) as ps_user:
+        refused = await ps_user.post(f"/outbox/{ses_action}/retry")
+        assert refused.status_code == 404 and refused.json()["error"]["code"] == "action_not_found"
+        assert (await ps_user.post(f"/outbox/{uuid.uuid4()}/retry")).status_code == 404
+        assert (await ps_user.post(f"/outbox/{ps_action}/retry")).status_code == 200
+    async with build_client(db, scope=None) as no_header:  # a caller that forgot the header
+        assert (await no_header.post(f"/outbox/{ses_action}/retry")).status_code == 404
+    async with build_client(db, scope=SUPER_SCOPE) as super_user:
+        assert (await super_user.post(f"/outbox/{ses_action}/retry")).status_code == 200

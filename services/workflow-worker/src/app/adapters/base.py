@@ -29,7 +29,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 # TODO(adapter): ``error`` is allowed (the event takes it) but nothing returns it yet. Decide when
 # a system's answer is an ``error`` rather than a failed call to retry, and what it does.
-Outcome = Literal["found", "not_found", "error", "passed", "failed", "created"]
+Outcome = Literal[
+    "found", "not_found", "error", "passed", "failed", "created", "satisfied", "not_satisfied"
+]
 
 
 # The queue of the human tasks that stand in for an outside system (see ``HumanTask``). It is not a

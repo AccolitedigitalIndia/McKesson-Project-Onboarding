@@ -17,8 +17,10 @@ action type               params                                       payload
                          see values.py)
 ``create_task``           ``title`` (text), ``context``: label -> src  ``queue``, ``title``,
                           ``on_complete`` ({"event": type, and         ``context``, ``step``,
-                          optionally "status" and "data"})
-                                                                       ``on_complete``
+                          optionally "status" and "data"}),            ``on_complete``, ``role``,
+                          ``role`` (a role key) with ``user_type``     ``user_type``
+                          (``internal`` or ``external``): who the task
+                          is for, both or neither
 ``send_notice``           ``variables``: name -> source                ``template``, ``audience``,
                                                                        ``variables``
 ``invite_user``           (none)                                       ``what``, ``goes_to``
@@ -63,6 +65,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -77,9 +80,22 @@ from wf_engine.snapshot.models import Action, Calendar, Step
 CASE_ATTRIBUTES = ("onboarding_id", "opportunity_id", "tenant_name", "customer_type")
 _MAPPING_KEY = {"call_adapter": "inputs", "create_task": "context", "send_notice": "variables"}
 WHILE_HELD = ("run", "skip")
+# Who a task is for: the kinds of user, and the shape of a role key (like an auth group name).
+USER_TYPES = ("internal", "external")
+_ROLE_KEY = re.compile(r"^[a-z][a-z0-9_.]*$")
 _ALLOWED = {
     "call_adapter": {"inputs", "only_if", "when", "fields"},
-    "create_task": {"title", "context", "on_complete", "only_if", "when", "rule", "part"},
+    "create_task": {
+        "title",
+        "context",
+        "on_complete",
+        "role",
+        "user_type",
+        "only_if",
+        "when",
+        "rule",
+        "part",
+    },
     "send_notice": {"variables", "only_if", "when", "rule", "part"},
     "invite_user": {"only_if", "when"},
     "create_credit_application": {"only_if", "when"},
@@ -125,6 +141,20 @@ def _schedule_problems(params: Mapping[str, Any]) -> list[str]:
     return problems
 
 
+def _task_audience_problems(params: Mapping[str, Any]) -> list[str]:
+    """``role`` and ``user_type`` say who a task is for. Both or neither: a role name alone does
+    not say whether it is staff or a customer's user."""
+    role, user_type = params.get("role"), params.get("user_type")
+    problems: list[str] = []
+    if (role is None) != (user_type is None):
+        problems.append("a task for a person needs both 'role' and 'user_type', or neither")
+    if role is not None and not (isinstance(role, str) and _ROLE_KEY.match(role)):
+        problems.append("role is a role key such as 'onboarding_specialist'")
+    if user_type is not None and user_type not in USER_TYPES:
+        problems.append(f"user_type is one of {', '.join(USER_TYPES)}")
+    return problems
+
+
 def params_problems(action: Action, field_keys: set[str]) -> list[str]:
     """What is wrong with an action's params, as messages (empty if nothing)."""
     allowed = _ALLOWED.get(action.action_type)
@@ -158,6 +188,8 @@ def params_problems(action: Action, field_keys: set[str]) -> list[str]:
             'on_complete is {"event": an event type, optional "status": text, "data": object}, '
             "for a task"
         )
+    if action.action_type == "create_task":
+        problems += _task_audience_problems(action.params)
     for marker in ("rule", "part"):
         if marker in action.params and not isinstance(action.params[marker], str):
             problems.append(f"{marker} must be text")
@@ -294,6 +326,9 @@ def plan_actions(
             }
             if action.params.get("on_complete"):
                 payload["on_complete"] = action.params["on_complete"]
+            if action.params.get("role"):  # validated: with its user_type
+                payload["role"] = action.params["role"]
+                payload["user_type"] = action.params["user_type"]
         elif action.action_type == "invite_user":
             # the person is the onboarding's primary contact: the sender finds them, so the
             # payload holds no email

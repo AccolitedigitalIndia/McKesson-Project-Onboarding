@@ -55,3 +55,10 @@ class SimulatedLookupClient:
             raise AdapterError("simulated outage")
         digest = hashlib.sha256(f"request_hin:{tenant_code}".encode()).hexdigest()
         return {"simulated": True, "request_id": f"SIMREQ-{digest[:8]}", "status": "requested"}
+
+
+class SimulatedScoreClient:
+    """The augmentation score, simulated. TODO(score): the real logic is not defined yet."""
+
+    async def satisfied(self, *, tenant_code: str) -> bool:
+        return True

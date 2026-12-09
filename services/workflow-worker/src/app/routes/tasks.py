@@ -52,6 +52,9 @@ class TaskOut(BaseModel):
     opportunity_id: str
     step: str | None
     queue: str
+    # who the task is for, when its action says so: a role key, and "internal" or "external"
+    role: str | None = None
+    user_type: str | None = None
     title: str
     context: dict[str, Any]
     status: str
@@ -164,6 +167,8 @@ def _out(
         opportunity_id=t.opportunity_id,
         step=t.step_code,
         queue=t.queue_key,
+        role=t.for_role,
+        user_type=t.for_user_type,
         title=t.title,
         context=t.context,
         status=t.status,

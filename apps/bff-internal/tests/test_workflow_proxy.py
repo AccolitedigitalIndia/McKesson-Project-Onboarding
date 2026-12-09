@@ -1,0 +1,333 @@
+"""The workflow runner through the staff BFF: permission, tenant scope, actor and path guards.
+
+The worker is a fake (an httpx mock transport) that records what the BFF sends. Needs the test
+database (see conftest.py), like the other staff tests.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import AsyncIterator, Callable, Iterator
+
+import httpx
+import pytest
+import pytest_asyncio
+from app.main import app
+from app.routes.workflow import get_worker_client
+from httpx import AsyncClient
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine
+
+from tests.support import COOKIE, ORIGIN, memory_session, settings
+from tests.test_staff_roles import EMAIL, INTERNAL_TENANT, PS_TENANT, _assign, provision
+
+TASK = "44444444-4444-4444-4444-444444444444"
+TOKEN = "w" * 24
+
+
+@pytest.fixture
+def sign_in(client: AsyncClient, monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[..., None]]:
+    state = app.state.session_login
+    monkeypatch.setattr(state, "settings", settings())
+
+    def _sign_in(email: str = EMAIL) -> None:
+        client.cookies.set(COOKIE, memory_session(state.store, email))
+
+    yield _sign_in
+
+
+@pytest_asyncio.fixture
+async def worker(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[list[httpx.Request]]:
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json=[], headers={"content-type": "application/json"})
+
+    async def _client() -> AsyncIterator[httpx.AsyncClient]:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as c:
+            yield c
+
+    monkeypatch.setenv("WORKFLOW_WORKER_URL", "http://worker.test")
+    monkeypatch.setenv("WORKFLOW_WORKER_TOKEN", TOKEN)
+    app.dependency_overrides[get_worker_client] = _client
+    yield seen
+    app.dependency_overrides.pop(get_worker_client, None)
+
+
+async def _grant(
+    engine: AsyncEngine, email: str, *codes: str, tenant: str = INTERNAL_TENANT
+) -> None:
+    """A role holding exactly these permissions, given to the person."""
+    group = "wf-" + "-".join(codes)
+    async with engine.begin() as c:
+        await c.execute(
+            text("INSERT INTO onboard.auth_group (group_name) VALUES (:g) ON CONFLICT DO NOTHING"),
+            {"g": group},
+        )
+        for code in codes:
+            await c.execute(
+                text(
+                    "INSERT INTO onboard.auth_permission (code) VALUES (:c) ON CONFLICT DO NOTHING"
+                ),
+                {"c": code},
+            )
+            await c.execute(
+                text(
+                    "INSERT INTO onboard.auth_group_permission (group_uid, permission_uid) "
+                    "SELECT g.uid, p.uid FROM onboard.auth_group g, onboard.auth_permission p "
+                    "WHERE g.group_name = :g AND p.code = :c ON CONFLICT DO NOTHING"
+                ),
+                {"g": group, "c": code},
+            )
+    await _assign(engine, email, group, tenant)
+
+
+async def test_the_task_list_needs_a_queue_permission(
+    client: AsyncClient,
+    engine: AsyncEngine,
+    sign_in: Callable[..., None],
+    worker: list[httpx.Request],
+) -> None:
+    await provision(engine)
+    sign_in()
+    assert (await client.get("/workflow/tasks")).status_code == 403
+    await _grant(engine, EMAIL, "queue.view_own")
+    assert (await client.get("/workflow/tasks")).status_code == 200
+    assert len(worker) == 1  # the refused call never reached the worker
+
+
+async def test_the_worker_gets_the_persons_tenants_not_the_browsers(
+    client: AsyncClient,
+    engine: AsyncEngine,
+    sign_in: Callable[..., None],
+    worker: list[httpx.Request],
+) -> None:
+    await provision(engine)
+    await _grant(engine, EMAIL, "queue.view_own")
+    sign_in()
+    r = await client.get(
+        "/workflow/tasks",
+        params={"status": "done"},
+        headers={"X-Tenant-Scope": PS_TENANT, "X-Service-Token": "forged"},
+    )
+    assert r.status_code == 200
+    sent = worker[0]
+    assert sent.headers["x-tenant-scope"] == INTERNAL_TENANT  # read from the database
+    assert sent.headers["x-service-token"] == TOKEN
+    assert sent.url.params["status"] == "done"
+
+
+async def test_a_person_in_two_internal_tenants_sends_both(
+    client: AsyncClient,
+    engine: AsyncEngine,
+    sign_in: Callable[..., None],
+    worker: list[httpx.Request],
+) -> None:
+    await provision(engine)
+    async with engine.begin() as c:
+        await c.execute(
+            text(
+                "INSERT INTO onboard.user_tenant (user_uid, tenant_uid) "
+                'SELECT u.uid, :t FROM onboard."user" u WHERE lower(u.email) = lower(:e)'
+            ),
+            {"t": PS_TENANT, "e": EMAIL},
+        )
+    await _grant(engine, EMAIL, "queue.view_own")
+    sign_in()
+    assert (await client.get("/workflow/tasks")).status_code == 200
+    assert set(worker[0].headers["x-tenant-scope"].split(",")) == {INTERNAL_TENANT, PS_TENANT}
+
+
+async def test_an_unknown_query_parameter_is_refused(
+    client: AsyncClient,
+    engine: AsyncEngine,
+    sign_in: Callable[..., None],
+    worker: list[httpx.Request],
+) -> None:
+    await provision(engine)
+    await _grant(engine, EMAIL, "queue.view_own")
+    sign_in()
+    assert (await client.get("/workflow/tasks?limit=5")).status_code == 422
+    assert worker == []
+
+
+async def test_an_approval_is_made_in_the_name_of_the_signed_in_person(
+    client: AsyncClient,
+    engine: AsyncEngine,
+    sign_in: Callable[..., None],
+    worker: list[httpx.Request],
+) -> None:
+    uid = await provision(engine)
+    sign_in()
+    url = f"/workflow/tasks/{TASK}/approve"
+    assert (await client.post(url, json={"actor": "x"}, headers=ORIGIN)).status_code == 403
+    await _grant(engine, EMAIL, "document.review")
+    r = await client.post(url, json={"actor": "someone else", "note": "ok"}, headers=ORIGIN)
+    assert r.status_code == 200
+    body = json.loads(worker[0].content)
+    assert body == {"actor": uid, "note": "ok"}
+    assert worker[0].headers["x-tenant-scope"] == INTERNAL_TENANT
+
+
+async def test_a_bad_approval_body_never_reaches_the_worker(
+    client: AsyncClient,
+    engine: AsyncEngine,
+    sign_in: Callable[..., None],
+    worker: list[httpx.Request],
+) -> None:
+    await provision(engine)
+    await _grant(engine, EMAIL, "document.review")
+    sign_in()
+    url = f"/workflow/tasks/{TASK}/approve"
+    assert (await client.post(url, content=b"[1]", headers=ORIGIN)).status_code == 422
+    assert (await client.post(url, content=b"{", headers=ORIGIN)).status_code == 422
+    assert (
+        await client.post("/workflow/tasks/not-a-uuid/approve", json={}, headers=ORIGIN)
+    ).status_code == 422
+    assert worker == []
+
+
+async def test_the_outbox_retry_needs_its_permission(
+    client: AsyncClient,
+    engine: AsyncEngine,
+    sign_in: Callable[..., None],
+    worker: list[httpx.Request],
+) -> None:
+    await provision(engine)
+    await _grant(engine, EMAIL, "document.review")  # may approve, may not retry
+    sign_in()
+    url = f"/workflow/outbox/{TASK}/retry"
+    assert (await client.post(url, headers=ORIGIN)).status_code == 403
+    await _grant(engine, EMAIL, "task.reassign")
+    assert (await client.post(url, headers=ORIGIN)).status_code == 200
+    assert worker[0].url.path == f"/outbox/{TASK}/retry"
+
+
+async def test_the_configurator_needs_its_permission_and_stays_on_its_own_routes(
+    client: AsyncClient,
+    engine: AsyncEngine,
+    sign_in: Callable[..., None],
+    worker: list[httpx.Request],
+) -> None:
+    await provision(engine)
+    await _grant(engine, EMAIL, "queue.view_team")
+    sign_in()
+    assert (await client.get("/workflow/configurator/workflows")).status_code == 403
+    await _grant(engine, EMAIL, "configurator.access")
+    assert (await client.get("/workflow/configurator/workflows")).status_code == 200
+    assert worker[-1].url.path == "/configurator/workflows"
+    before = len(worker)
+    for path in (
+        "/workflow/configurator/%2e%2e/tasks",
+        "/workflow/configurator/versions/x%3Fa=1",
+        "/workflow/configurator//steps",
+    ):
+        assert (await client.get(path)).status_code == 404, path
+    assert len(worker) == before
+
+
+async def test_without_worker_settings_nothing_is_sent(
+    client: AsyncClient,
+    engine: AsyncEngine,
+    sign_in: Callable[..., None],
+    worker: list[httpx.Request],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    await provision(engine)
+    await _grant(engine, EMAIL, "queue.view_own")
+    sign_in()
+    monkeypatch.delenv("WORKFLOW_WORKER_TOKEN")
+    assert (await client.get("/workflow/tasks")).status_code == 503
+    monkeypatch.setenv("WORKFLOW_WORKER_TOKEN", TOKEN)
+    monkeypatch.delenv("WORKFLOW_WORKER_URL")
+    assert (await client.get("/workflow/tasks")).status_code == 503
+    assert worker == []
+
+
+# --- the runner page ----------------------------------------------------------------------------
+
+
+def test_the_runner_page_exists_only_when_it_is_switched_on(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.main import create_app
+    from authz_core.audit import _entries
+
+    def paths() -> set[str]:
+        return {e.path for e in _entries(create_app().routes)}
+
+    monkeypatch.delenv("WF_RUNNER_UI", raising=False)
+    assert "/wf-runner" not in paths()
+    monkeypatch.setenv("WF_RUNNER_UI", "true")
+    found = paths()  # create_app refuses to start if a route here declared nothing
+    assert "/wf-runner" in found and "/wf-runner/api/{path:path}" in found
+
+
+@pytest.fixture
+def runner_routes() -> Iterator[None]:
+    from app.routes import wf_runner
+
+    app.include_router(wf_runner.router)
+    yield
+
+
+async def test_the_runner_page_is_the_workers_page_pointed_at_the_bff(
+    client: AsyncClient,
+    engine: AsyncEngine,
+    sign_in: Callable[..., None],
+    worker: list[httpx.Request],
+    runner_routes: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def _client() -> AsyncIterator[httpx.AsyncClient]:
+        def handler(request: httpx.Request) -> httpx.Response:
+            worker.append(request)
+            return httpx.Response(
+                200,
+                text="<html><head></head><body>runner</body></html>",
+                headers={"content-type": "text/html"},
+            )
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as c:
+            yield c
+
+    app.dependency_overrides[get_worker_client] = _client
+    await provision(engine)
+    sign_in()
+    assert (await client.get("/wf-runner")).status_code == 403  # not an administrator
+    await _grant(engine, EMAIL, "roles.manage")
+    r = await client.get("/wf-runner")
+    assert r.status_code == 200
+    assert 'window.WF_API_BASE = "/wf-runner/api"' in r.text and "runner" in r.text
+    assert worker[-1].url.path == "/wf-runner"
+    assert worker[-1].headers["x-tenant-scope"] == INTERNAL_TENANT
+
+
+async def test_the_runner_api_reaches_only_the_routes_the_page_uses(
+    client: AsyncClient,
+    engine: AsyncEngine,
+    sign_in: Callable[..., None],
+    worker: list[httpx.Request],
+    runner_routes: None,
+) -> None:
+    await provision(engine)
+    await _grant(engine, EMAIL, "roles.manage")
+    sign_in()
+    ok = await client.get(
+        "/wf-runner/api/tasks?status=open",
+        headers={"X-Tenant-Scope": PS_TENANT, "X-Service-Token": "forged"},
+    )
+    assert ok.status_code == 200
+    assert worker[0].url.path == "/tasks" and worker[0].url.params["status"] == "open"
+    assert worker[0].headers["x-tenant-scope"] == INTERNAL_TENANT
+    assert worker[0].headers["x-service-token"] == TOKEN
+    before = len(worker)
+    for path in (
+        "/wf-runner/api/health",
+        "/wf-runner/api/tasks/../health",
+        "/wf-runner/api//tasks",
+        "/wf-runner/api/%2e%2e/health",
+    ):
+        assert (await client.get(path)).status_code == 404, path
+    assert len(worker) == before

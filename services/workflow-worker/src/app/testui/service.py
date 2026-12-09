@@ -372,7 +372,7 @@ async def start_options(repo: ViewRepository) -> StartOptions:
     )
 
 
-_SYSTEMS = {"lexisnexis": "LexisNexis", "hibcc": "HIBCC", "npi": "NPI registry"}
+_SYSTEMS = {"lexisnexis": "LexisNexis", "hibcc": "HIBCC", "npi": "NPI registry", "dnb": "D&B"}
 
 # Events the Runner offers only once a decision has been made: (kind, outcome). The invitation to
 # sign in follows the approval of the contact (S21), so its event is not offered before it.

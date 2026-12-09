@@ -115,6 +115,7 @@ migrations/
     MTIS_0001_internal_tenants.py       more than one internal tenant: Provider Solutions (PS) and SES, staff copied into PS, only a primary external user in several tenants
     WFE_0001_workflow_engine_schema.py  the workflow engine: the config and runtime schemas (follows MTIS_0001)
     WFE_0002_case_owning_tenant.py      runtime.onboarding_case.owning_tenant_uid: the internal tenant that owns a case
+    WFE_0003_task_for_role_and_user_type.py  runtime.task.for_role / for_user_type: who a task is for (role, internal or external)
 tests/
   unit/                                 no database needed
   integration/                          needs PostgreSQL 16 (see Tests)

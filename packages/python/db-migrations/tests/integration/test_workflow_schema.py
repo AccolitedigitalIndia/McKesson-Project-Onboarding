@@ -136,7 +136,7 @@ async def test_downgrading_wfe_0001_removes_both_schemas_and_upgrading_brings_th
             )
             == 2
         )
-        assert await scalar(c, "SELECT version_num FROM alembic_version") == "WFE_0002"
+        assert await scalar(c, "SELECT version_num FROM alembic_version") == "WFE_0003"
 
 
 @pytest.mark.parametrize(
@@ -219,3 +219,39 @@ async def test_wfe_0002_adds_the_owning_tenant_and_the_downgrade_removes_it(
     alembic("upgrade", "head")
     async with engine.connect() as c:
         assert await scalar(c, column) == 1
+
+
+async def test_wfe_0003_adds_the_role_and_user_type_of_a_task_and_the_downgrade_removes_them(
+    engine: AsyncEngine,
+) -> None:
+    columns = (
+        "SELECT count(*) FROM information_schema.columns WHERE table_schema = 'runtime' "
+        "AND table_name = 'task' AND column_name IN ('for_role', 'for_user_type')"
+    )
+    await wipe_database()
+    alembic("upgrade", "head")
+    async with engine.connect() as c:
+        assert await scalar(c, columns) == 2
+        definition = str(
+            await scalar(
+                c,
+                "SELECT pg_get_constraintdef(oid) FROM pg_constraint "
+                "WHERE conname = 'task_for_user_type_ck' AND conrelid = 'runtime.task'::regclass",
+            )
+        )
+        assert set(re.findall(r"'([^']*)'", definition)) == {"internal", "external"}
+        both = str(
+            await scalar(
+                c,
+                "SELECT pg_get_constraintdef(oid) FROM pg_constraint "
+                "WHERE conname = 'task_for_role_and_user_type_ck'",
+            )
+        )
+        assert "for_role IS NULL" in both and "for_user_type IS NULL" in both
+    alembic("downgrade", "WFE_0002")
+    async with engine.connect() as c:
+        assert await scalar(c, columns) == 0
+        assert await scalar(c, "SELECT to_regclass('runtime.task') IS NOT NULL") is True
+    alembic("upgrade", "head")
+    async with engine.connect() as c:
+        assert await scalar(c, columns) == 2

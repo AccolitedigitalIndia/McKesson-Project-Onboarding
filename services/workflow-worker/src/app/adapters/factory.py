@@ -84,8 +84,15 @@ def default_adapters(mode: str) -> AdapterFactory:
         # ``manual`` registers the same operations; the executor then raises a human task for each
         # one that makes a decision, instead of letting the simulation answer (see HumanTask)
         factory.manual = mode == "manual"
+        from app.adapters.augmentation import ScoreAugmentation
         from app.adapters.documents import DocumentCheck, SimulatedDocumentClient
-        from app.adapters.lookups import HibccLookup, HibccRequestHin, LexisNexisLookup, NpiLookup
+        from app.adapters.lookups import (
+            DnbLookup,
+            HibccLookup,
+            HibccRequestHin,
+            LexisNexisLookup,
+            NpiLookup,
+        )
         from app.adapters.requests import (
             CompleteAccount,
             RequestAccountNumber,
@@ -93,12 +100,13 @@ def default_adapters(mode: str) -> AdapterFactory:
             SendPrefilledForm,
             SimulatedRequestClient,
         )
-        from app.adapters.simulated import SimulatedLookupClient
+        from app.adapters.simulated import SimulatedLookupClient, SimulatedScoreClient
         from app.adapters.values import CheckValue, SimulatedValueClient
 
         client = SimulatedLookupClient()
-        for operation in (LexisNexisLookup, HibccLookup, HibccRequestHin, NpiLookup):
+        for operation in (LexisNexisLookup, HibccLookup, HibccRequestHin, NpiLookup, DnbLookup):
             factory.register(operation, client)
+        factory.register(ScoreAugmentation, SimulatedScoreClient())
         factory.register(DocumentCheck, SimulatedDocumentClient())
         factory.register(CheckValue, SimulatedValueClient())
         for request in (RequestAccountNumber, CompleteAccount, SendPrefilledForm, SendDeclarations):

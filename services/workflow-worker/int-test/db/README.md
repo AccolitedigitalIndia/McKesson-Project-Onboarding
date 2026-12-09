@@ -72,6 +72,23 @@ for f in services/workflow-worker/int-test/db/*.sql; do psql "$DATABASE_URL" -v 
 | The HTML sample of draft rules (`Sample_Rules_Onboarding.html`) | 11 rules and 50 data fields (their inputs and outcomes) |
 | The Rules Editor POC branch (`origin/RuleEditor-POC`, `services/onboard-rules`) | 12 rules, 2 lists, 38 data fields (its catalog of 27 facts and 11 outcomes), the 5 customer types, the 8 documents of `required_documents` |
 
+## Workflow v2 (`v2/`): the redefinition, one step at a time
+
+`v2/100_workflow_v2.sql` defines a second workflow, `onboarding_v2`, next to the 21-step one (which it does not change, apart from
+one more allowed field, `dnb_result`, on the lookup answer). It is not part of the normal run above, so the 21-step seeds and their
+tests are unaffected. Run it after them (and after `publish/090_publish.sql` if you publish both), then `v2/190_publish_v2.sql`:
+
+```bash
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f services/workflow-worker/int-test/db/v2/100_workflow_v2.sql
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f services/workflow-worker/int-test/db/v2/190_publish_v2.sql
+```
+
+A start event with `customer_type: "wf_v2"` runs on it (the Workflow Runner lists the type). Defined so far: **S01 ON SVOC** (the
+entities, the four lookups in parallel, the HIN task with a 10-day reminder and a 20-day expiry, the augmentation score, the manual
+review and the customer task) and **S02**, a placeholder. The placeholders and open points are listed at the top of the script
+(`TODO(score)`, `TODO(hin-expiry)`, `TODO(roles)`, `TODO(dnb)`, `TODO(customer-details)`). `tests/integration/test_workflow_v2.py`
+runs it end to end. The script is hand-written: it is not produced by the generators.
+
 ### "Fact" means two things
 
 The POC calls its inputs **facts** (`est_drug_spend`, `annual_spend`, `license_state`). In this schema

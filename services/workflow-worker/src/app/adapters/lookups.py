@@ -159,6 +159,20 @@ class NpiLookup(_Lookup):
         return self.identifiers_of({})
 
 
+class DnbLookup(_Lookup):
+    """Dun & Bradstreet: does it know this customer? (workflow v2, step 1).
+
+    TODO(adapter): SIMULATED only, and D&B is not contracted yet. Needs the real contract and a
+    client like the other lookups (see the note above), and the answer compared with what Sales
+    entered."""
+
+    key = "dnb.lookup"
+    system = "dnb"
+    label = "D&B"
+    inputs_model = NameAndAddress
+    result_field = "dnb_result"
+
+
 class HibccRequestHin(AdapterOperation):
     """Ask HIBCC to issue a HIN for a customer it has no HIN for (step S09).
 

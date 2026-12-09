@@ -9,7 +9,7 @@ its task. A retry (a row claimed again after a crash) finds the task it made and
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from mckesson_db.workflow_constants import ActionType
 from pydantic import BaseModel, ConfigDict, Field
@@ -33,6 +33,9 @@ class CreateTaskPayload(BaseModel):
     title: str = Field(min_length=1)
     context: dict[str, Any] = Field(default_factory=dict)
     on_complete: OnComplete | None = None
+    # who the task is for (set together by the workflow definition, or not at all)
+    role: str | None = None
+    user_type: Literal["internal", "external"] | None = None
 
 
 class CreateTaskSender(ActionSender):
@@ -61,6 +64,8 @@ class CreateTaskSender(ActionSender):
                 completion_event_data=self.payload.on_complete.data
                 if self.payload.on_complete
                 else None,
+                for_role=self.payload.role,
+                for_user_type=self.payload.user_type,
             )
         except LookupError:
             raise PermanentFailure("the queue or the onboarding does not exist") from None
