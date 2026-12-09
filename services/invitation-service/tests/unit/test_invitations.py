@@ -909,7 +909,7 @@ def test_the_correlation_id_is_sent_on_to_the_user_service_and_to_okta_including
         headers={"X-Request-Id": CORRELATION_ID},
     )
 
-    assert response.status_code == 201
+    assert response.status_code == 202
     assert response.headers["x-request-id"] == CORRELATION_ID
     assert len(env.users.calls) >= 3  # lookup, create, record the Okta id
     assert len(env.okta_calls) >= 4  # two 429s, the create, the activation
