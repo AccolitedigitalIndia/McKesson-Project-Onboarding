@@ -90,7 +90,7 @@ def test_an_invitation_is_archived_to_real_cold_storage(
             json={"email": "e2e.patel@example.com", "tenant_code": "PATEL_OPHTHALMOLOGY"},
             headers={"x-request-id": request_id},
         )
-    assert response.status_code == 201, response.text
+    assert response.status_code == 202, response.text  # accepted: no uid is returned
 
     blobs = asyncio.run(_read_and_delete(request_id))
     steps = sorted(b[1]["request"]["url"].split("?")[0].rsplit("/", 1)[-1] for b in blobs)
