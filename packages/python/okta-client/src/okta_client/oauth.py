@@ -175,16 +175,31 @@ class OktaOAuthTokenProvider:
                 return self._token
             return await self._request_token()
 
-    async def _post_token(self, data: dict[str, str]) -> httpx.Response:
-        """POST the token request; with DPoP, add the proof and answer a nonce challenge once."""
+    def _token_form(self) -> dict[str, str]:
+        """The token request's form, with a client assertion signed for this attempt only."""
+        return {
+            "grant_type": "client_credentials",
+            "scope": self._scopes,
+            "client_assertion_type": _ASSERTION_TYPE,
+            "client_assertion": self._assertion(),
+        }
+
+    async def _post_token(self) -> httpx.Response:
+        """POST the token request; with DPoP, add the proof and answer a nonce challenge once.
+
+        Every attempt signs its own assertion: Okta spends an assertion (its ``jti``) on first
+        sight, nonce challenge included, so the retry must not repeat it (MPL339-D17).
+        """
         headers = {"Accept": "application/json"}
         if self._dpop_key is None:
-            return await self._http.post(self._token_url, data=data, headers=headers)
+            return await self._http.post(self._token_url, data=self._token_form(), headers=headers)
         for attempt in (1, 2):
             headers["DPoP"] = self._dpop_key.proof(
                 method="POST", url=self._token_url, nonce=self._dpop_nonce
             )
-            response = await self._http.post(self._token_url, data=data, headers=headers)
+            response = await self._http.post(
+                self._token_url, data=self._token_form(), headers=headers
+            )
             nonce = response.headers.get("dpop-nonce")
             self.remember_nonce(nonce)
             if (
@@ -198,15 +213,9 @@ class OktaOAuthTokenProvider:
         return response
 
     async def _request_token(self) -> str:
-        data = {
-            "grant_type": "client_credentials",
-            "scope": self._scopes,
-            "client_assertion_type": _ASSERTION_TYPE,
-            "client_assertion": self._assertion(),
-        }
         started = time.perf_counter()
         try:
-            response = await self._post_token(data)
+            response = await self._post_token()
         except httpx.HTTPError as exc:
             log.error(
                 "okta_token_request_failed",
