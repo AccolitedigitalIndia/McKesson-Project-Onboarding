@@ -17,7 +17,7 @@ import hashlib
 import json
 import secrets
 import time
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import unquote, urlsplit, urlunsplit
 
 import jwt
 from cryptography.hazmat.primitives.asymmetric import ec
@@ -66,6 +66,10 @@ class DPoPKey:
 
 
 def _htu(url: str) -> str:
-    # RFC 9449 4.2: the target URI without query and fragment.
+    # RFC 9449 4.2: the target URI without query and fragment. The path is signed decoded: Okta
+    # compares ``htu`` with the decoded path and answers 400 invalid_dpop_proof when it holds a
+    # percent-encoded character, as a login read does (`a%40b.com`, signed as `a@b.com`).
+    # Seen against a real org with a probe: wire %40 with htu @ is accepted, htu %40 is refused
+    # (MPL-1057).
     parts = urlsplit(url)
-    return urlunsplit((parts.scheme, parts.netloc, parts.path, "", ""))
+    return urlunsplit((parts.scheme, parts.netloc, unquote(parts.path), "", ""))
