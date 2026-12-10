@@ -35,7 +35,7 @@ test.describe("customer login: email step", () => {
     await expect(page.getByLabel("Email address")).toHaveValue("");
   });
 
-  test("unknown email shows the account-not-found screen", async ({ page }) => {
+  test("[MPL339-AC6-06] unknown email shows the account-not-found screen", async ({ page }) => {
     test.skip(!features.customerSignin, SKIP_NO_CUSTOMER_SIGNIN);
     await page.goto("/login");
     await enterEmail(page, customer.unknown.email);
@@ -53,7 +53,7 @@ test.describe("customer login: email step", () => {
 test.describe("customer login: password and code steps", () => {
   test.skip(!features.mockSignin, SKIP_NO_MOCK_SIGNIN);
 
-  test("[MPL347-TC-26] wrong password shows an error and stays on the password step", async ({
+  test("[MPL339-AC6-06] [MPL347-TC-26] wrong password shows an error and stays on the password step", async ({
     page,
   }) => {
     await page.goto("/login");
@@ -67,7 +67,7 @@ test.describe("customer login: password and code steps", () => {
     await expect(page).toHaveURL(/\/login\/password$/);
   });
 
-  test("[MPL347-TC-28] wrong email code shows an error and stays on the code step", async ({
+  test("[MPL339-AC6-06] [MPL347-TC-28] wrong email code shows an error and stays on the code step", async ({
     page,
   }) => {
     await page.goto("/login");

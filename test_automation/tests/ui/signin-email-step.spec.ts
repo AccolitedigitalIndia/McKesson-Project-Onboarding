@@ -97,7 +97,7 @@ test.describe("sign-in email step: routing", () => {
   // [MPL-339 AC6-06] A reserved domain (.invalid) stays on the sign-in page with a message, not the
   // error page. Dev's 9 Dec fix (MPL-1002) shows "Enter a valid email address." next to the field;
   // the not-found screen is also fine. Fails until the target runs that build (E2E_SIGNIN_V2).
-  test("[MPL347-TC-16] an address on a reserved domain gets a message on the sign-in page, not the error page", async ({
+  test("[MPL339-AC6-06] [MPL347-TC-16] an address on a reserved domain gets a message on the sign-in page, not the error page", async ({
     page,
   }) => {
     test.fail(

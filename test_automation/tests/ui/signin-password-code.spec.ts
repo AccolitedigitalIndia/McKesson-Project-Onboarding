@@ -29,7 +29,7 @@ test.describe("sign-in: password and code (mock)", () => {
   test.skip(!features.mockSignin, SKIP_NO_MOCK_SIGNIN);
 
   // [TC-E502-022] The session is a server session behind an HttpOnly cookie.
-  test("[MPL347-TC-11, 22] a full sign-in gives a server session behind an HttpOnly cookie", async ({
+  test("[MPL339-AC5-10] [MPL339-AC6-05] [MPL347-TC-11, 22] a full sign-in gives a server session behind an HttpOnly cookie", async ({
     page,
     context,
   }) => {
