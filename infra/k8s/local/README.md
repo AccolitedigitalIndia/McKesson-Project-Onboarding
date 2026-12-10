@@ -212,9 +212,8 @@ your Okta user access. Steps 1 and 2 run as Jobs; step 3 runs **inside a
 `bff-customer` pod**, which already has the in-cluster `DATABASE_URL`.
 
 > `kind-local up` / `kind-local deploy` already run steps 1 and 2 through the
-<<<<<<< HEAD
-> `bff-customer-migrate` Job. Run them by hand only to re-run them. **Step 3 is
-> always manual.**
+> `db-migrate` and `bff-customer-seed` Jobs. Run them by hand only to re-run
+> them. **Step 3 is always manual.**
 >
 > `example-service` has its own database, `example_service`, on the same Postgres
 > server; it doesn't share `mckesson`, because each service's Alembic keeps its own
@@ -222,10 +221,6 @@ your Okta user access. Steps 1 and 2 run as Jobs; step 3 runs **inside a
 > it's missing and runs the `example-service-migrate` Job (`alembic upgrade head`).
 > Its `DATABASE_URL` is the `example-service-db` Secret from `kind-local secrets`.
 > `db-backup` / `db-restore` cover only the `mckesson` database.
-=======
-> `db-migrate` and `bff-customer-seed` Jobs. Run them by hand only to re-run
-> them. **Step 3 is always manual.**
->>>>>>> wf-engine/impl
 
 **1. Create the database schema.** The `db-migrate` Job applies the Alembic
 migrations (tables such as `customers` and `customer_users`). It runs its own

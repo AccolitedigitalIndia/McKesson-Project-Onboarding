@@ -190,7 +190,7 @@ async def upstream(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[list[httpx.
     app.dependency_overrides.pop(get_user_service_client, None)
 
 
-async def _make_admin(engine: AsyncEngine) -> None:
+async def _make_admin(engine: AsyncEngine, tenant: str = INTERNAL_TENANT) -> None:
     async with engine.begin() as c:
         await c.execute(
             text("INSERT INTO onboard.auth_permission (code) VALUES (:c) ON CONFLICT DO NOTHING"),
@@ -205,7 +205,7 @@ async def _make_admin(engine: AsyncEngine) -> None:
             ),
             {"c": ADMIN_PERMISSION},
         )
-    await _assign(engine, EMAIL, "Roles admin")
+    await _assign(engine, EMAIL, "Roles admin", tenant)
 
 
 async def test_admin_routes_need_the_roles_manage_permission(
@@ -378,7 +378,7 @@ async def _leave(engine: AsyncEngine, email: str, tenant: str) -> None:
 async def test_access_lists_the_staff_members_tenants_and_the_super_flag(
     client: AsyncClient, engine: AsyncEngine, sign_in: Callable[..., None]
 ) -> None:
-    """A McKesson (super) tenant member is flagged; a Provider Solutions member alone is not."""
+    """A member of the McKesson (super) tenant is flagged; a Provider Solutions member is not."""
     await provision(engine)
     sign_in()
     me = (await client.get("/me/access")).json()
@@ -397,7 +397,8 @@ async def test_the_access_responses_match_the_shared_models(
     client: AsyncClient, engine: AsyncEngine, sign_in: Callable[..., None]
 ) -> None:
     """bff-internal builds these responses without importing onboard-schemas, so check them against
-    it here: a field added on one side only fails this test (the Zod schema mirrors the model)."""
+    it here: a field added on one side only fails this test (and the Zod schema mirrors the
+    model)."""
     await provision(engine)
     sign_in()
     await _join(engine, EMAIL, PS_TENANT)
@@ -442,8 +443,95 @@ async def test_only_an_admin_can_add_a_user_to_a_tenant(
     allowed = await client.post(f"/admin/users/{uid}/tenants", json=body, headers=ORIGIN)
     assert allowed.status_code == 201  # the fake service's answer
     (sent,) = upstream
-    assert sent.method == "POST" and str(sent.url) == f"http://user-service.test/users/{uid}/tenants"
+    assert (
+        sent.method == "POST" and str(sent.url) == f"http://user-service.test/users/{uid}/tenants"
+    )
     assert sent.headers["x-actor-uid"] == await _user_uid(engine)  # who did it, for the audit
+
+
+async def _move_to_provider_solutions_only(engine: AsyncEngine) -> None:
+    """Take the staff member out of the McKesson super tenant: they belong to PS alone."""
+    who = 'SELECT uid FROM onboard."user" WHERE lower(email) = lower(:e)'
+    async with engine.begin() as c:
+        await c.execute(
+            text(f"DELETE FROM onboard.user_tenant WHERE tenant_uid = :t AND user_uid IN ({who})"),
+            {"t": INTERNAL_TENANT, "e": EMAIL},
+        )
+        await c.execute(
+            text(
+                f"INSERT INTO onboard.user_tenant (user_uid, tenant_uid) SELECT uid, :t "
+                f'FROM onboard."user" WHERE uid IN ({who}) ON CONFLICT DO NOTHING'
+            ),
+            {"t": PS_TENANT, "e": EMAIL},
+        )
+
+
+async def test_a_super_tenant_member_without_the_permission_cannot_add_a_user_to_a_tenant(
+    client: AsyncClient,
+    engine: AsyncEngine,
+    sign_in: Callable[..., None],
+    upstream: list[httpx.Request],
+) -> None:
+    """Being in the super tenant is visibility only (ADR-0008 D5): linking still needs the role."""
+    uid = "22222222-2222-2222-2222-222222222222"
+    await provision(engine)
+    await _assign(engine, EMAIL, "credit.specialist")  # a real role, but not roles.manage
+    sign_in()
+    async with engine.connect() as c:
+        in_super = await c.execute(
+            text(
+                'SELECT count(*) FROM onboard.user_tenant ut JOIN onboard."user" u '
+                "ON u.uid = ut.user_uid WHERE lower(u.email) = lower(:e) AND ut.tenant_uid = :t"
+            ),
+            {"e": EMAIL, "t": INTERNAL_TENANT},
+        )
+        assert in_super.scalar_one() == 1  # they really are a member of the super tenant
+
+    for tenant in (INTERNAL_TENANT, PS_TENANT):
+        r = await client.post(
+            f"/admin/users/{uid}/tenants", json={"tenant_uid": tenant}, headers=ORIGIN
+        )
+        assert r.status_code == 403, tenant
+    assert upstream == []  # nothing reached the user-service
+
+
+async def test_a_staff_member_outside_the_super_tenant_without_the_permission_cannot_link(
+    client: AsyncClient,
+    engine: AsyncEngine,
+    sign_in: Callable[..., None],
+    upstream: list[httpx.Request],
+) -> None:
+    uid = "22222222-2222-2222-2222-222222222222"
+    await provision(engine)
+    await _move_to_provider_solutions_only(engine)
+    await _assign(engine, EMAIL, "credit.specialist", PS_TENANT)
+    sign_in()
+    r = await client.post(
+        f"/admin/users/{uid}/tenants", json={"tenant_uid": PS_TENANT}, headers=ORIGIN
+    )
+    assert r.status_code == 403
+    assert upstream == []
+
+
+async def test_the_permission_not_the_staff_members_tenant_decides_who_may_link(
+    client: AsyncClient,
+    engine: AsyncEngine,
+    sign_in: Callable[..., None],
+    upstream: list[httpx.Request],
+) -> None:
+    """Recorded, not endorsed: the proxy trusts `roles.manage` alone (ADR-0008 D6, an
+    administrator). It does not ask whether the administrator belongs to the tenant being given,
+    so a per-tenant rule would be a change to this proxy, not to the invitation-service."""
+    uid = "22222222-2222-2222-2222-222222222222"
+    await provision(engine)
+    await _move_to_provider_solutions_only(engine)
+    await _make_admin(engine, PS_TENANT)
+    sign_in()
+    r = await client.post(
+        f"/admin/users/{uid}/tenants", json={"tenant_uid": INTERNAL_TENANT}, headers=ORIGIN
+    )
+    assert r.status_code == 201  # the fake user-service's answer: the proxy let it through
+    assert len(upstream) == 1
 
 
 async def test_only_adding_and_removing_a_membership_can_be_reached(
@@ -458,10 +546,12 @@ async def test_only_adding_and_removing_a_membership_can_be_reached(
     uid, tenant = "22222222-2222-2222-2222-222222222222", INTERNAL_TENANT
     assert (await client.get(f"/admin/users/{uid}/tenants")).status_code == 404
     assert (await client.put(f"/admin/users/{uid}/tenants", headers=ORIGIN)).status_code == 404
-    posted = await client.post(f"/admin/users/{uid}/tenants/{tenant}", headers=ORIGIN)
-    assert posted.status_code == 404
+    assert (
+        await client.post(f"/admin/users/{uid}/tenants/{tenant}", headers=ORIGIN)
+    ).status_code == 404
     assert (await client.get(f"/admin/users/{uid}/tenants/{tenant}")).status_code == 404
     assert upstream == []
-    deleted = await client.delete(f"/admin/users/{uid}/tenants/{tenant}", headers=ORIGIN)
-    assert deleted.status_code == 201
+    assert (
+        await client.delete(f"/admin/users/{uid}/tenants/{tenant}", headers=ORIGIN)
+    ).status_code == 201
     assert len(upstream) == 1 and upstream[0].method == "DELETE"

@@ -74,7 +74,7 @@ def test_every_okta_call_is_printed_with_its_request_and_response(
     response = _invite(make_settings, demo_print_okta_response=True)
 
     out = capsys.readouterr().out
-    assert response.status_code == 201
+    assert response.status_code == 202
     assert out.count("OKTA CALL (demo)") == 2  # create the user, then activate (send the email)
     assert "POST https://okta.test/api/v1/users?activate=false" in out
     assert "POST https://okta.test/api/v1/users/00u1abc/lifecycle/activate?sendEmail=true" in out
@@ -111,7 +111,7 @@ def test_a_failing_file_write_never_breaks_the_invitation(
     blocker.write_text("x")
     monkeypatch.setattr(demo_print, "DEMO_FILE", blocker / "nested" / "calls.txt")  # cannot mkdir
 
-    assert _invite(make_settings, demo_print_okta_response=True).status_code == 201
+    assert _invite(make_settings, demo_print_okta_response=True).status_code == 202
 
 
 def test_credentials_are_never_printed(

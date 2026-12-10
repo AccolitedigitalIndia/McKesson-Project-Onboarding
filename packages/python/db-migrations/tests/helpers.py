@@ -16,6 +16,36 @@ from sqlalchemy.ext.asyncio import AsyncConnection, create_async_engine
 
 MODULE_ROOT = Path(__file__).resolve().parents[1]  # packages/python/db-migrations
 
+
+def _current_head() -> str:
+    """The one head revision of the migration scripts (the tests never name it, so a new
+    migration, or a merge of branches, does not touch them)."""
+    from alembic.config import Config
+    from alembic.script import ScriptDirectory
+
+    config = Config(str(MODULE_ROOT / "alembic.ini"))
+    config.set_main_option("script_location", str(MODULE_ROOT / "migrations"))
+    return ScriptDirectory.from_config(config).get_current_head() or ""
+
+
+HEAD = _current_head()
+
+
+def revision_before(revision: str) -> str:
+    """The revision a migration is based on (its `down_revision`).
+
+    A test that steps back over one migration uses this, so it never names the one before it, and
+    re-pointing a migration does not touch the tests."""
+    from alembic.config import Config
+    from alembic.script import ScriptDirectory
+
+    config = Config(str(MODULE_ROOT / "alembic.ini"))
+    config.set_main_option("script_location", str(MODULE_ROOT / "migrations"))
+    down = ScriptDirectory.from_config(config).get_revision(revision).down_revision
+    assert isinstance(down, str), f"{revision} must have exactly one parent"
+    return down
+
+
 # The reserved internal tenant (McKesson), seeded by migration 0003.
 INTERNAL_TENANT = str(INTERNAL_TENANT_UID)
 ROOT_TENANT = INTERNAL_TENANT  # McKesson, the super tenant (uid ...010000 since MTIS_0001)
@@ -38,6 +68,7 @@ TABLES = [
     "user_tenant",
     "user_group",
     "user_session",
+    "user_okta_status_event",
 ]
 
 
@@ -152,8 +183,8 @@ async def new_user(
 async def set_primary(
     conn: AsyncConnection, user_uid: str, primary: bool = True, login: str = "x@example.com"
 ) -> None:
-    """Give an external user their Okta details row, with is_primary set (migration MTIS_0001:
-    only a primary external user can belong to several tenants)."""
+    """Give an external user their `user_addon_info` row, with the `is_primary` flag (the contact
+    who leads an onboarding). A user with no row counts as not primary and holds no permissions."""
     await conn.execute(
         text(
             "INSERT INTO onboard.user_addon_info (user_uid, okta_login, is_primary) "

@@ -36,6 +36,8 @@ import {
 } from "@onboard/ui";
 import { SignInLayout } from "../components/signin/SignInLayout";
 
+type ResetRequestError = "invalid_email" | "not_found" | "rate_limited";
+
 // Shared by 3.6 and 3.9: one email field that asks for a reset link.
 function ResetRequestForm({
   emailLabel,
@@ -46,17 +48,36 @@ function ResetRequestForm({
 }) {
   const { run, pending, goToStep } = useStepAction();
   const [email, setEmail] = useState("");
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<ResetRequestError | null>(null);
 
   async function onSubmit() {
     setError(null);
     if (!SigninIdentifyRequestSchema.shape.email.safeParse(email.trim()).success) {
-      return setError(EMAIL_SCREEN.invalidEmail);
+      return setError("invalid_email");
     }
-    const outcome = await run(() => postRecoveryStart(email.trim()));
-    if (outcome?.kind === "rate_limited") return setError(RATE_LIMITED);
-    if (outcome?.kind === "result") await goToStep(outcome.result);
+    // 422: the backend refused the address (for example a reserved domain such as .invalid that
+    // the check above accepts): say so next to the field, not on the failure page.
+    const outcome = await run(() => postRecoveryStart(email.trim()), [422]);
+    if (outcome?.kind === "inline") return setError("invalid_email");
+    if (outcome?.kind === "rate_limited") return setError("rate_limited");
+    if (outcome?.kind === "result") {
+      // No active account for that address (this includes an invited person who has not activated
+      // yet): say so next to the field, the page used to stay silent. The sign-in page shows a
+      // full not-found screen for the same answer; here the person is already on a form that asks
+      // for the address, so the message sits beside it.
+      if (outcome.result.step === "not_found") return setError("not_found");
+      await goToStep(outcome.result);
+    }
   }
+
+  // The copy for each error. The first two belong to the email field; the rate limit is an alert
+  // above the button.
+  const fieldText =
+    error === "invalid_email"
+      ? EMAIL_SCREEN.invalidEmail
+      : error === "not_found"
+        ? FORGOT_PASSWORD_SCREEN.notFound
+        : undefined;
 
   return (
     <form
@@ -75,10 +96,13 @@ function ResetRequestForm({
         autoFocus
         placeholder={EMAIL_SCREEN.emailPlaceholder}
         value={email}
-        onChange={(e) => setEmail(e.target.value)}
-        errorText={error === EMAIL_SCREEN.invalidEmail ? error : undefined}
+        onChange={(e) => {
+          setEmail(e.target.value);
+          if (error === "not_found") setError(null);
+        }}
+        errorText={fieldText}
       />
-      {error && error !== EMAIL_SCREEN.invalidEmail && <Alert>{error}</Alert>}
+      {error === "rate_limited" && <Alert>{RATE_LIMITED}</Alert>}
       <Button fullWidth type="submit" aria-disabled={pending}>
         {submitLabel}
       </Button>

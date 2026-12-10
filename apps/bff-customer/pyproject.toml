@@ -27,6 +27,11 @@ opentelemetry-instrumentation-httpx = ">=0.48b0"
 opentelemetry-instrumentation-sqlalchemy = ">=0.48b0"
 # Legal pages (app/legal): fetch the published text, parse it and sanitise it to an allow-list.
 httpx = ">=0.28"
+# Cold-storage archive of Okta requests/responses (okta_client.archive_setup); used only when
+# OKTA_ARCHIVE_ENABLED=true. okta_client itself is on PYTHONPATH, not installed.
+azure-storage-blob = ">=12.24"
+azure-identity = ">=1.16"
+aiohttp = ">=3.9"
 beautifulsoup4 = ">=4.12"
 nh3 = ">=0.2.17"
 

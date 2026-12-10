@@ -22,7 +22,7 @@
 #   - ingress.singleHost below, and the TLS certificate's name
 #   - CORS_ORIGINS / WEB_APP_URL / WEB_ORIGIN / OKTA_REDIRECT_URI below
 #   - Okta: the app's sign-in redirect URI and a Trusted Origin (CORS + Redirect)
-# The web image is built with VITE_API_BASE_URL=/api, VITE_AUTH_PROVIDER=bff, VITE_SIGNIN_TRANSPORT=okta_js,
+# The web image is built with VITE_API_BASE_URL=/api, VITE_SIGNIN_TRANSPORT=okta_js,
 # VITE_OKTA_ISSUER = OKTA_ISSUER and VITE_OKTA_CLIENT_ID = OKTA_CLIENT_ID below.
 global:
   environment: dev
@@ -54,13 +54,16 @@ bffCustomer:
     # Bounced invitation emails are recorded through user-service (X-Service-Token = dev-user-service-token).
     # Dev has no ACS email service yet (ACS_* unset), so nothing bounces until one exists.
     USER_SERVICE_URL: http://user-service:8003
-    # INVITATION_SERVICE_URL unset, as in QA: the API accepts only an https URL (plain http is allowed only with
-    # ENVIRONMENT=local, and dev is a deployed environment), and invitation-service is cluster-internal (plain
-    # http). Until then "request a new invitation" shows the failure screen.
+    # invitation-service by its in-cluster Service name (plain http, accepted only for that name: the key travels
+    # unencrypted and no NetworkPolicy limits who can reach it yet, see internal-services-dev.md). Used for
+    # "request a new invitation" and to close a password reset. The key is INVITATION_SERVICE_API_KEY (below,
+    # the same vault entry invitation-service checks as INTERNAL_API_KEY: rotating it changes both).
+    INVITATION_SERVICE_URL: http://invitation-service:8007
     # Lost-passkey replacement (#35, 3.12) is OFF on dev: without OKTA_ADMIN_* the API refuses to start unless this
     # is "true". It needs an Okta API Services app in integrator-5878844 (client ID, key, and its private key in the
     # dev vault as OKTA_ADMIN_PRIVATE_KEY, admin role limited to the customer group: docs/okta-setup.md 7.2). When
-    # that exists, add OKTA_ADMIN_ORG_URL / OKTA_ADMIN_CLIENT_ID / OKTA_ADMIN_KEY_ID here and remove this line.
+    # that exists, add OKTA_ADMIN_ORG_URL / OKTA_ADMIN_CLIENT_ID / OKTA_ADMIN_KEY_ID here, plus
+    # OKTA_ADMIN_DPOP_ENABLED: "true" (DPoP is on in dev), and remove this line.
     # Passkey sign-in itself is not affected.
     PASSKEY_REPLACEMENT_DISABLED: "true"
     # STAFF_EMAIL_DOMAINS / STAFF_SIGNIN_URL deliberately unset: no staff hand-off (bff-internal is not deployed).
@@ -116,10 +119,15 @@ services:
       LOG_FORMAT: json
       SERVICE_NAME: invitation-service
       USER_SERVICE_URL: http://user-service:8003
-      # Its Okta Management API credentials: read at startup from this vault, secrets BFF-EXT-OKTA-API-URL and
-      # BFF-EXT-OKTA-API-TOKEN (names fixed in the code), with its workload identity. They must belong to the
-      # same Okta org as OKTA_ISSUER above. Local runs of invitation-service read the same two secrets.
+      # Its Okta Management API credentials: the OAuth service app below (private_key_jwt + DPoP), the same as QA.
+      # The private key is read at startup from this vault, secret BFF-EXT-OKTA-PRIVATE-KEY (name fixed in the
+      # code), with its workload identity. The app must be in the same Okta org as OKTA_ISSUER above. The service
+      # refuses a static token unless ENVIRONMENT=local, so BFF-EXT-OKTA-API-TOKEN is not used here.
       KEY_VAULT_URL: https://kv-mckesson-dev01.vault.azure.net/
+      OKTA_ORG_URL: https://integrator-5878844.okta.com
+      OKTA_CLIENT_ID: 0oa1aevjm2rqqNJ8j698 # the API Services app in integrator-5878844 (NOT the customer app's)
+      OKTA_KEY_ID: CdftKrsszL3HJFV7YxXASTc34LW8ELxJf1lnPTdxpLU # id of the public key on that app; the private key is in the vault
+      OKTA_DPOP_ENABLED: "true" # must equal the app's "Require DPoP header" setting in Okta
       OKTA_ARCHIVE_ENABLED: "false"
     secrets:
       - { objectName: dev-invitation-api-key, envName: INTERNAL_API_KEY }

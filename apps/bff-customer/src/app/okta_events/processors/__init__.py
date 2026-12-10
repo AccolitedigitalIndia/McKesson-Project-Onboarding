@@ -1,7 +1,12 @@
 """Importing a processor module registers it. List every processor module here.
 
-No processor is registered today: an invited person becomes `active` when their sign-up completes
-in this app (`activate_on_signup`), not from an Okta event.
+* `user_lifecycle`: activate, suspend, unsuspend, deactivate and delete in Okta update the OnBoard
+  user through the user-service (MPL344-D1).
+
+An email bounce (`system.email.delivery`) is not a processor: the route hands it to
+`app.email_bounces` as a background task.
 """
 
-__all__: list[str] = []
+from app.okta_events.processors import user_lifecycle
+
+__all__ = ["user_lifecycle"]

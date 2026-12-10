@@ -22,7 +22,6 @@ def _err(constraint: str | None) -> IntegrityError:
     [
         ("user_addon_info_okta_user_id_idx", 409, "okta_id_conflict"),
         ("user_tenant_type_match", 422, "tenant_mismatch"),
-        ("user_tenant_primary_only", 409, "not_primary"),
         ("user_tenant_tenant_fk", 422, "tenant_mismatch"),
         ("user_tenant_pair_uk", 409, "already_member"),
         ("user_tenant_created_by_fk", 422, "invalid_actor"),

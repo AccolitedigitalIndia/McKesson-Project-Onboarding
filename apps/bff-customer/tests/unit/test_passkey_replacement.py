@@ -216,3 +216,31 @@ async def test_activation_refused_and_okta_unreadable_fails_and_removes_nothing(
         await replace(replacer)
 
     assert not any(name == "delete" for name, _ in client.calls)
+
+
+def _admin_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("OKTA_ADMIN_ORG_URL", "https://x.okta.com")
+    monkeypatch.setenv("OKTA_ADMIN_CLIENT_ID", "0oaADMIN")
+    monkeypatch.setenv("OKTA_ADMIN_PRIVATE_KEY", "PEM")
+
+
+def test_the_admin_app_has_dpop_off_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.signin.passkey_replacement import load_admin_settings
+
+    _admin_env(monkeypatch)
+    monkeypatch.delenv("OKTA_ADMIN_DPOP_ENABLED", raising=False)
+
+    settings = load_admin_settings()
+
+    assert settings is not None and settings.dpop is False
+
+
+def test_okta_admin_dpop_enabled_switches_dpop_on(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.signin.passkey_replacement import load_admin_settings
+
+    _admin_env(monkeypatch)
+    monkeypatch.setenv("OKTA_ADMIN_DPOP_ENABLED", "true")
+
+    settings = load_admin_settings()
+
+    assert settings is not None and settings.dpop is True

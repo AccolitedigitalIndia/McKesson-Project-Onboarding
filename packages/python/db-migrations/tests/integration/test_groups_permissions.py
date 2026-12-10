@@ -79,17 +79,11 @@ async def test_user_group_is_unique_per_triple_staff_only_and_needs_membership(
     )
     insert = "INSERT INTO onboard.user_group (user_uid, group_uid, tenant_uid) VALUES (:u, :g, :t)"
     await conn.execute(text(insert), {"u": internal, "g": gid, "t": INTERNAL_TENANT})
-    await must_fail(
-        conn, insert, "user_group_triple_uk", u=internal, g=gid, t=INTERNAL_TENANT
-    )
+    await must_fail(conn, insert, "user_group_triple_uk", u=internal, g=gid, t=INTERNAL_TENANT)
     # an external user cannot hold a role
-    await must_fail(
-        conn, insert, "user_group_user_fk", u=external, g=gid, t=customer_tenant
-    )
+    await must_fail(conn, insert, "user_group_user_fk", u=external, g=gid, t=customer_tenant)
     # a role in a tenant the user does not belong to
-    await must_fail(
-        conn, insert, "user_group_membership_fk", u=internal, g=gid, t=customer_tenant
-    )
+    await must_fail(conn, insert, "user_group_membership_fk", u=internal, g=gid, t=customer_tenant)
 
 
 async def test_an_assigned_group_cannot_be_deleted(conn: AsyncConnection) -> None:

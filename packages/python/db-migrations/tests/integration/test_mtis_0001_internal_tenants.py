@@ -53,7 +53,11 @@ async def _seed_staff_at_0011(engine: AsyncEngine) -> dict[str, str]:
         ana = await new_user(c, "internal", OLD_ROOT_TENANT, "ana@example.com")
         bob = await new_user(c, "internal", OLD_ROOT_TENANT, "bob@example.com")
         customer = await new_user(c, "external", await new_tenant(c, "ACME"), "cust@example.com")
-        for user, role in ((ana, "credit.specialist"), (ana, "onboarding.specialist"), (bob, "portal.admin")):
+        for user, role in (
+            (ana, "credit.specialist"),
+            (ana, "onboarding.specialist"),
+            (bob, "portal.admin"),
+        ):
             await c.execute(
                 text(
                     "INSERT INTO onboard.user_group (user_uid, group_uid, tenant_uid) "
@@ -96,8 +100,14 @@ async def test_staff_in_the_mckesson_tenant_join_provider_solutions_with_their_r
         assert ps == {users["ana"], users["bob"], SYSTEM_USER}
         assert users["customer"] not in ps
         # The roles came across, and stay where they were.
-        assert await _roles(engine, users["ana"], PS_TENANT) == ["credit.specialist", "onboarding.specialist"]
-        assert await _roles(engine, users["ana"], INTERNAL_TENANT) == ["credit.specialist", "onboarding.specialist"]
+        assert await _roles(engine, users["ana"], PS_TENANT) == [
+            "credit.specialist",
+            "onboarding.specialist",
+        ]
+        assert await _roles(engine, users["ana"], INTERNAL_TENANT) == [
+            "credit.specialist",
+            "onboarding.specialist",
+        ]
         assert await _roles(engine, users["bob"], PS_TENANT) == ["portal.admin"]
         # Nothing was removed from the McKesson tenant, and SES has no members.
         assert {users["ana"], users["bob"], SYSTEM_USER} <= await _members(engine, INTERNAL_TENANT)
@@ -115,15 +125,43 @@ async def test_the_downgrade_and_a_second_upgrade_change_nothing(engine: AsyncEn
         before = (await _members(engine, PS_TENANT), await _roles(engine, users["ana"], PS_TENANT))
         alembic("downgrade", "0011")
         async with engine.connect() as c:
-            assert await scalar(c, "SELECT count(*) FROM onboard.tenant WHERE tenant_type = 'internal'") == 1
-            assert await scalar(c, "SELECT count(*) FROM onboard.user_tenant WHERE tenant_uid <> :t AND tenant_uid <> '00000000-0000-0000-0000-000000000002'", t=OLD_ROOT_TENANT) == 1  # the customer's
+            assert (
+                await scalar(
+                    c, "SELECT count(*) FROM onboard.tenant WHERE tenant_type = 'internal'"
+                )
+                == 1
+            )
+            assert (
+                await scalar(
+                    c,
+                    "SELECT count(*) FROM onboard.user_tenant WHERE tenant_uid <> :t AND tenant_uid <> '00000000-0000-0000-0000-000000000002'",
+                    t=OLD_ROOT_TENANT,
+                )
+                == 1
+            )  # the customer's
             # McKesson has its old uid again, and the new one is gone.
-            assert await scalar(c, "SELECT count(*) FROM onboard.tenant WHERE uid = :t", t=OLD_ROOT_TENANT) == 1
-            assert await scalar(c, "SELECT count(*) FROM onboard.tenant WHERE uid = :t", t=INTERNAL_TENANT) == 0
+            assert (
+                await scalar(
+                    c, "SELECT count(*) FROM onboard.tenant WHERE uid = :t", t=OLD_ROOT_TENANT
+                )
+                == 1
+            )
+            assert (
+                await scalar(
+                    c, "SELECT count(*) FROM onboard.tenant WHERE uid = :t", t=INTERNAL_TENANT
+                )
+                == 0
+            )
         # Back at 0011 the McKesson tenant keeps its staff and their roles.
-        assert await _roles(engine, users["ana"], OLD_ROOT_TENANT) == ["credit.specialist", "onboarding.specialist"]
+        assert await _roles(engine, users["ana"], OLD_ROOT_TENANT) == [
+            "credit.specialist",
+            "onboarding.specialist",
+        ]
         alembic("upgrade", "head")
-        assert (await _members(engine, PS_TENANT), await _roles(engine, users["ana"], PS_TENANT)) == before
+        assert (
+            await _members(engine, PS_TENANT),
+            await _roles(engine, users["ana"], PS_TENANT),
+        ) == before
     finally:
         alembic("upgrade", "head")
         async with engine.begin() as c:
@@ -138,14 +176,20 @@ async def test_the_downgrade_refuses_while_a_user_is_only_in_provider_solutions(
     alembic("upgrade", "head")
     try:
         async with engine.begin() as c:
+            head = await scalar(c, "SELECT version_num FROM alembic_version")
             uid = await new_user(c, "internal", PS_TENANT, "only-ps@example.com")
         result = _alembic_result("downgrade", "0011")
         assert result.returncode != 0
         assert "Cannot downgrade MTIS_0001" in result.stdout + result.stderr
         async with engine.connect() as c:  # nothing was deleted, and the schema is still at head
-            # The refusal rolls the whole downgrade back, the steps above MTIS_0001 included.
-            assert await scalar(c, "SELECT version_num FROM alembic_version") == "WFE_0003"
-            assert await scalar(c, "SELECT count(*) FROM onboard.user_tenant WHERE user_uid = :u", u=uid) == 1
+            # The head, whatever migration follows MTIS_0001: the refused downgrade undoes nothing.
+            assert await scalar(c, "SELECT version_num FROM alembic_version") == head
+            assert (
+                await scalar(
+                    c, "SELECT count(*) FROM onboard.user_tenant WHERE user_uid = :u", u=uid
+                )
+                == 1
+            )
     finally:
         async with engine.begin() as c:
             await c.execute(text(DELETE_OTHER_USERS))

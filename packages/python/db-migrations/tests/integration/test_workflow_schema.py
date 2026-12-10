@@ -118,7 +118,7 @@ async def test_downgrading_wfe_0001_removes_both_schemas_and_upgrading_brings_th
 ) -> None:
     await wipe_database()
     alembic("upgrade", "head")
-    alembic("downgrade", "MTIS_0001")
+    alembic("downgrade", "MPL971_0001")
     async with engine.connect() as c:
         assert (
             await scalar(
@@ -126,7 +126,7 @@ async def test_downgrading_wfe_0001_removes_both_schemas_and_upgrading_brings_th
             )
             == 0
         )
-        assert await scalar(c, "SELECT version_num FROM alembic_version") == "MTIS_0001"
+        assert await scalar(c, "SELECT version_num FROM alembic_version") == "MPL971_0001"
         assert await scalar(c, "SELECT count(*) FROM onboard.tenant") == 4  # the rest is untouched
     alembic("upgrade", "head")
     async with engine.connect() as c:

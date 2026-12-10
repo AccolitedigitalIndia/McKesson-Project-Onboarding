@@ -1,0 +1,379 @@
+# Build the images from the current commit, push them to one environment's registry and deploy them to its
+# cluster. One workflow for every environment: the environment's settings are in
+# infra/devops/environments/<environment>.conf, so a new environment is a new file, not a new pipeline.
+#   1. prepare  read the environment's settings, work out the image tag and which images this environment runs
+#   2. build    those images, in parallel, tagged with the short commit SHA
+#   3. deploy   db-migrate Job, Helm release "onboarding", optional seed-customers Job, smoke test
+#
+# Called by dev-pipeline.yml (push to dev -> environment dev) and run by hand from the Actions tab (any
+# environment, including an existing image_tag to redeploy or roll back).
+#
+# Azure sign-in: GitHub OIDC to the environment's managed identity (id-github-deploy-<environment>), no stored
+# secret. Its federated credential trusts one git ref only (ALLOWED_REF in the .conf file), which stands in for
+# GitHub Environments (not available on this repository). Setup: infra/devops/docs/build-deploy-pipeline.md.
+# An environment is skipped until its repository variable DEPLOY_<SUFFIX>_ENABLED is "true".
+#
+# Not done here: link-user (it takes a person's email, never passed through CI), Terraform (applied from a laptop).
+name: deploy
+
+on:
+  workflow_call:
+    inputs:
+      environment:
+        description: "dev or qa (a file infra/devops/environments/<environment>.conf must exist)."
+        type: string
+        required: true
+      image_tag:
+        type: string
+        default: ""
+      migrate:
+        type: boolean
+        default: true
+      seed_customers:
+        type: boolean
+        default: false
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: "Environment to deploy to."
+        type: choice
+        options: [dev, qa]
+        required: true
+      image_tag:
+        description: "Deploy this existing tag (commit SHA; only its first 7 characters are used) without building, with this commit's chart and values. Empty = build this commit."
+        type: string
+        default: ""
+      migrate:
+        description: "Run the db-migrate Job. Untick when rolling back to an older build (its migrations are behind the database's)."
+        type: boolean
+        default: true
+      seed_customers:
+        description: "Run the seed-customers Job after the deploy (upserts the fixture customers)."
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  RELEASE: onboarding
+  CHART: infra/devops/charts/onboarding
+
+jobs:
+  prepare:
+    name: prepare ${{ inputs.environment }}
+    runs-on: ubuntu-latest
+    outputs:
+      enabled: ${{ steps.prepare.outputs.enabled }}
+      suffix: ${{ steps.prepare.outputs.suffix }}
+      tag: ${{ steps.prepare.outputs.tag }}
+      build: ${{ steps.prepare.outputs.build }}
+      images: ${{ steps.prepare.outputs.images }}
+      image_names: ${{ steps.prepare.outputs.image_names }}
+      registry_name: ${{ steps.prepare.outputs.registry_name }}
+      resource_group: ${{ steps.prepare.outputs.resource_group }}
+      cluster: ${{ steps.prepare.outputs.cluster }}
+      namespace: ${{ steps.prepare.outputs.namespace }}
+      values_file: ${{ steps.prepare.outputs.values_file }}
+      smoke_insecure: ${{ steps.prepare.outputs.smoke_insecure }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Prepare
+        id: prepare
+        env:
+          ENVIRONMENT: ${{ inputs.environment }}
+          INPUT_TAG: ${{ inputs.image_tag }}
+          ALL_VARS: ${{ toJSON(vars) }}
+        run: |
+          set -euo pipefail
+          conf="infra/devops/environments/${ENVIRONMENT}.conf"
+          if ! [[ "$ENVIRONMENT" =~ ^[a-z]+$ ]] || [ ! -f "$conf" ]; then
+            echo "::error::Unknown environment '$ENVIRONMENT': there is no $conf."
+            exit 1
+          fi
+          set -a; source "$conf"; set +a   # trusted: a file in this repository, at the commit being deployed
+
+          flag="DEPLOY_${ENV_SUFFIX}_ENABLED"
+          enabled=$(jq -r --arg k "$flag" '.[$k] // "false"' <<<"$ALL_VARS")
+          echo "suffix=$ENV_SUFFIX" >> "$GITHUB_OUTPUT"
+          if [ "$enabled" != true ]; then
+            echo "::notice::Skipping $ENVIRONMENT: the repository variable $flag is not 'true'."
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            # Never used (the build job is skipped), but keeps the build matrix valid wherever it is read.
+            echo 'images=[{"image":"none","dockerfile":"","context":"."}]' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "enabled=true" >> "$GITHUB_OUTPUT"
+
+          # The Azure identity trusts ALLOWED_REF only; fail here with a clear message instead of at the sign-in.
+          if [ "$GITHUB_REF" != "$ALLOWED_REF" ]; then
+            echo "::error::$ENVIRONMENT deploys run from $ALLOWED_REF only (this run is on $GITHUB_REF)."
+            exit 1
+          fi
+
+          if [ -n "$INPUT_TAG" ]; then
+            if ! [[ "$INPUT_TAG" =~ ^[0-9a-f]{7,40}$ ]]; then
+              echo "::error::image_tag must be a commit SHA (7 to 40 hex characters), got: $INPUT_TAG"
+              exit 1
+            fi
+            # Images are tagged with the 7-character short SHA (below), so a full SHA is cut to match.
+            tag=${INPUT_TAG::7} build=false
+          else
+            tag=${GITHUB_SHA::7} build=true
+          fi
+
+          # Every environment runs web-customer, bff-customer and db-migrate; a service only where its values
+          # file enables it.
+          services=$(yq -o=json -I=0 '(.services // {}) | to_entries | map(select(.value.enabled == true)) | map(.key)' "$VALUES_FILE")
+          images=$(jq -c --argjson svc "$services" \
+            '[.[] | select((.service // null) == null or (.service as $s | $svc | any(. == $s)))]' \
+            infra/devops/environments/images.json)
+          {
+            echo "tag=$tag"
+            echo "build=$build"
+            echo "images=$images"
+            echo "image_names=$(jq -r 'map(.image) | join(" ")' <<<"$images")"
+            echo "registry_name=$REGISTRY_NAME"
+            echo "resource_group=$RESOURCE_GROUP"
+            echo "cluster=$CLUSTER"
+            echo "namespace=$NAMESPACE"
+            echo "values_file=$VALUES_FILE"
+            echo "smoke_insecure=$SMOKE_INSECURE"
+          } >> "$GITHUB_OUTPUT"
+          echo "### $ENVIRONMENT: \`$tag\` (build: $build)" >> "$GITHUB_STEP_SUMMARY"
+          echo "Images: $(jq -r 'map(.image) | join(", ")' <<<"$images")" >> "$GITHUB_STEP_SUMMARY"
+
+  build:
+    name: build ${{ matrix.image }}
+    needs: prepare
+    if: needs.prepare.outputs.enabled == 'true' && needs.prepare.outputs.build == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # GitHub OIDC token for the Azure sign-in
+    env:
+      REGISTRY_NAME: ${{ needs.prepare.outputs.registry_name }}
+      VALUES_FILE: ${{ needs.prepare.outputs.values_file }}
+    strategy:
+      fail-fast: true
+      matrix:
+        include: ${{ fromJSON(needs.prepare.outputs.images) }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      # Vite bakes VITE_* in at build time. Taken from the environment's values file so the browser and the API
+      # cannot disagree on the Okta app or the sign-in transport.
+      - name: Web build arguments (from the values file)
+        id: webargs
+        if: matrix.image == 'web-customer'
+        run: |
+          issuer=$(yq -e '.bffCustomer.config.OKTA_ISSUER' "$VALUES_FILE")
+          client_id=$(yq -e '.bffCustomer.config.OKTA_CLIENT_ID' "$VALUES_FILE")
+          transport=$(yq -e '.bffCustomer.config.SIGNIN_TRANSPORT' "$VALUES_FILE")
+          {
+            echo "args<<EOF"
+            echo "APP=web-customer"
+            echo "VITE_API_BASE_URL=/api" # single-host ingress: /api goes to the API
+            echo "VITE_OKTA_ISSUER=$issuer"
+            echo "VITE_OKTA_CLIENT_ID=$client_id"
+            echo "VITE_SIGNIN_TRANSPORT=$transport"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+
+      # Sign in right before the registry login: the GitHub token behind the Azure session is short-lived,
+      # and the registry credential az acr login hands to Docker lasts for the whole build.
+      - uses: azure/login@7184910d9eb2b1c5e48f7073824a90609bb9b6d6 # v2
+        with:
+          client-id: ${{ vars[format('DEPLOY_CLIENT_ID_{0}', needs.prepare.outputs.suffix)] }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars[format('AZURE_SUBSCRIPTION_ID_{0}', needs.prepare.outputs.suffix)] }}
+
+      - name: Registry login
+        run: az acr login --name "$REGISTRY_NAME" --only-show-errors
+
+      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.dockerfile }}
+          platforms: linux/amd64
+          build-args: ${{ steps.webargs.outputs.args }}
+          tags: ${{ needs.prepare.outputs.registry_name }}.azurecr.io/${{ matrix.image }}:${{ needs.prepare.outputs.tag }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          push: true
+          cache-from: type=gha,scope=${{ matrix.image }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.image }}
+
+  deploy:
+    name: deploy to ${{ inputs.environment }}
+    needs: [prepare, build]
+    # Runs after the builds, or straight away when deploying an existing tag (build skipped).
+    if: >-
+      always() && needs.prepare.result == 'success' && needs.prepare.outputs.enabled == 'true' &&
+      (needs.build.result == 'success' || needs.build.result == 'skipped')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    # One deploy per environment at a time; a newer one waits instead of cancelling a deploy half-way.
+    concurrency:
+      group: deploy-${{ inputs.environment }}
+      cancel-in-progress: false
+    env:
+      ENVIRONMENT: ${{ inputs.environment }}
+      TAG: ${{ needs.prepare.outputs.tag }}
+      REGISTRY_NAME: ${{ needs.prepare.outputs.registry_name }}
+      REGISTRY: ${{ needs.prepare.outputs.registry_name }}.azurecr.io
+      RESOURCE_GROUP: ${{ needs.prepare.outputs.resource_group }}
+      CLUSTER: ${{ needs.prepare.outputs.cluster }}
+      NAMESPACE: ${{ needs.prepare.outputs.namespace }}
+      VALUES_FILE: ${{ needs.prepare.outputs.values_file }}
+      IMAGES: ${{ needs.prepare.outputs.image_names }}
+      SMOKE_INSECURE: ${{ needs.prepare.outputs.smoke_insecure }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      # Only this job is serialised; the builds of two pushes run side by side. So a push-triggered deploy goes ahead
+      # only if its commit is still the tip of the branch, checked here while the job holds the lock: otherwise an
+      # older commit whose build finished last would deploy over the newer one. The newer push's run deploys
+      # instead. Manual runs (QA, a chosen image_tag) always deploy what was asked for.
+      - name: Still the newest commit
+        id: current
+        env:
+          BUILT_HERE: ${{ needs.prepare.outputs.build }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" != push ] || [ "$BUILT_HERE" != true ]; then
+            echo "deploy=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          head=$(git ls-remote origin "$GITHUB_REF" | cut -f1)
+          if [ -z "$head" ]; then
+            echo "::error::Could not read the tip of $GITHUB_REF."
+            exit 1
+          fi
+          if [ "$head" = "$GITHUB_SHA" ]; then
+            echo "deploy=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Not deploying ${GITHUB_SHA::7}: $GITHUB_REF has moved on to ${head::7}, whose own run deploys it."
+            echo "deploy=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      # The same major version as the laptop installs: Helm 4 releases use server-side apply, and mixing Helm 3
+      # and 4 on one release invites field-manager conflicts.
+      - uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4
+        if: steps.current.outputs.deploy == 'true'
+        with:
+          version: v4.1.4
+
+      - uses: azure/use-kubelogin@76597ae0fcbaace21b05e13a2cbf8daee2c6e820 # v1
+        if: steps.current.outputs.deploy == 'true'
+        with:
+          kubelogin-version: v0.2.22 # pinned: bump on purpose
+
+      - uses: azure/login@7184910d9eb2b1c5e48f7073824a90609bb9b6d6 # v2
+        if: steps.current.outputs.deploy == 'true'
+        with:
+          client-id: ${{ vars[format('DEPLOY_CLIENT_ID_{0}', needs.prepare.outputs.suffix)] }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars[format('AZURE_SUBSCRIPTION_ID_{0}', needs.prepare.outputs.suffix)] }}
+
+      # Local accounts are off on a cluster with Entra ID + Azure RBAC, so kubectl signs in through kubelogin with
+      # the az session. The first kubectl call fetches the cluster token while the GitHub token is still fresh.
+      - name: Cluster credentials
+        if: steps.current.outputs.deploy == 'true'
+        run: |
+          az aks get-credentials -g "$RESOURCE_GROUP" -n "$CLUSTER" --overwrite-existing --only-show-errors
+          kubelogin convert-kubeconfig -l azurecli
+          kubectl -n "$NAMESPACE" get deployments
+
+      - name: Images exist for the tag
+        if: steps.current.outputs.deploy == 'true'
+        run: |
+          missing=0
+          for image in $IMAGES; do
+            if ! az acr repository show -n "$REGISTRY_NAME" --image "$image:$TAG" --only-show-errors >/dev/null; then
+              echo "::error::$REGISTRY/$image:$TAG is not in the registry"
+              missing=1
+            fi
+          done
+          exit $missing
+
+      # Migrate before the new pods start. The Job reads DATABASE_URL from bff-customer-env; with Key Vault that
+      # Secret is created by the API pod's mount, so on a first install it does not exist yet and the migration
+      # runs after the release instead.
+      - name: Migrate the database (before the release)
+        id: migrate_first
+        if: steps.current.outputs.deploy == 'true' && inputs.migrate
+        run: |
+          if kubectl -n "$NAMESPACE" get secret bff-customer-env >/dev/null 2>&1; then
+            bash infra/devops/scripts/run-job.sh infra/devops/jobs/db-migrate.yaml "$NAMESPACE" "$REGISTRY" "$TAG"
+            echo "done=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Secret bff-customer-env does not exist yet (first install): migrating after the release."
+            echo "done=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      # No --atomic: with one replica the old pod keeps serving until the new one is ready, and a failed release
+      # stays in place to be inspected (the failure step below prints its state). Roll back with helm rollback.
+      - name: Helm release
+        if: steps.current.outputs.deploy == 'true'
+        run: |
+          helm upgrade --install "$RELEASE" "$CHART" -n "$NAMESPACE" \
+            -f "$VALUES_FILE" \
+            --set global.registry="$REGISTRY" --set global.imageTag="$TAG" \
+            --wait --timeout 10m
+
+      # First install only. Runs even if the release step failed: the readiness probes do not need the schema
+      # (bff-customer /health answers without the database, user-service /ready is SELECT 1), so a failed release
+      # has another cause, and the Secret the Job reads may exist by then. Skipped when the run was cancelled, and
+      # when an earlier step failed before the check above (migrate_first then has no output).
+      - name: Migrate the database (first install)
+        if: >-
+          !cancelled() && steps.current.outputs.deploy == 'true' && inputs.migrate &&
+          steps.migrate_first.outputs.done == 'false'
+        run: bash infra/devops/scripts/run-job.sh infra/devops/jobs/db-migrate.yaml "$NAMESPACE" "$REGISTRY" "$TAG"
+
+      - name: Seed customers
+        if: steps.current.outputs.deploy == 'true' && inputs.seed_customers
+        run: bash infra/devops/scripts/run-job.sh infra/devops/jobs/seed-customers.yaml "$NAMESPACE" "$REGISTRY" "$TAG"
+
+      # Through the public ingress. -k only while the environment's certificate is self-signed (SMOKE_INSECURE).
+      - name: Smoke test
+        if: steps.current.outputs.deploy == 'true'
+        run: |
+          host=$(yq -e '.ingress.singleHost' "$VALUES_FILE")
+          opts=(-fsS --retry 6 --retry-delay 5 --retry-all-errors --max-time 10 -o /dev/null)
+          if [ "$SMOKE_INSECURE" = true ]; then opts+=(-k); fi
+          curl "${opts[@]}" "https://$host/api/health"
+          curl "${opts[@]}" "https://$host/"
+          echo "$ENVIRONMENT answers on https://$host/ with $TAG"
+
+      - name: Cluster state (on failure)
+        if: failure()
+        run: |
+          helm -n "$NAMESPACE" history "$RELEASE" --max 5 || true
+          kubectl -n "$NAMESPACE" get pods -o wide || true
+          kubectl -n "$NAMESPACE" get events --sort-by=.lastTimestamp | tail -40 || true
+
+      - name: Run summary
+        if: always()
+        run: |
+          if [ "${{ steps.current.outputs.deploy }}" = false ]; then
+            echo "### $ENVIRONMENT deploy: \`$TAG\` skipped (a newer commit's run deploys)" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          {
+            echo "### $ENVIRONMENT deploy: \`$TAG\` (${{ job.status }})"
+            echo
+            echo "| Image | Reference |"
+            echo "| --- | --- |"
+            for image in $IMAGES; do echo "| $image | \`$REGISTRY/$image:$TAG\` |"; done
+            echo
+            echo '```'
+            helm -n "$NAMESPACE" history "$RELEASE" --max 3 2>&1 || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

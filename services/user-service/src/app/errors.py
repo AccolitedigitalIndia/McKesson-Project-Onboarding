@@ -52,12 +52,6 @@ _BY_CONSTRAINT: dict[str, tuple[int, str, str]] = {
         "The tenant does not exist or does not fit the user type",
     ),
     "user_tenant_pair_uk": (409, "already_member", "The user already belongs to that tenant"),
-    # A trigger (migration MTIS_0001): only a primary external user can belong to several tenants.
-    "user_tenant_primary_only": (
-        409,
-        "not_primary",
-        "Only a primary external user can belong to more than one tenant",
-    ),
     "user_tenant_created_by_fk": (422, "invalid_actor", "The acting user does not exist"),
     "user_tenant_updated_by_fk": (422, "invalid_actor", "The acting user does not exist"),
     "user_internal_email_idx": (

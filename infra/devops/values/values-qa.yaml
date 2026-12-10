@@ -1,26 +1,8 @@
-# QA (non-secret): the customer app with real Okta sign-in on aks-mckesson-onboarding-qa (South India),
-# namespace bounteous-mack-onboard-qa. Built by infra/terraform (envs/qa); values below are its outputs.
-# Same shape as values-customer-okta-dev.yaml: ONE hostname for web and API, HTTPS with a self-signed
-# certificate (Kubernetes TLS Secret onboarding-tls), sessions in the database (SESSION_BACKEND unset = db), Azure
-# PostgreSQL.
-# Differences from dev: secrets come from Key Vault (workload identity), and the ingress uses QA's static IP
-# through its own controller (infra/devops/cluster/qa-ingress-static-ip.yaml).
-#
-# Registry and image tag come from --set (tag = short commit SHA), never from here:
-#   helm upgrade --install onboarding infra/devops/charts/onboarding -n bounteous-mack-onboard-qa \
-#     -f infra/devops/values/values-qa.yaml \
-#     --set global.registry=acrmckessononboardingqa.azurecr.io --set global.imageTag=<short SHA>
-#
-# The hostname appears in several places and they must all match:
-#   - ingress.singleHost below, and the TLS certificate's name
-#   - CORS_ORIGINS / WEB_APP_URL / WEB_ORIGIN / OKTA_REDIRECT_URI below
-#   - Okta: the app's sign-in redirect URI and a Trusted Origin (CORS + Redirect)
-# Services from the git branch dev: web-customer, bff-customer, user-service, invitation-service. Images are
-# tagged with the dev commit they were built from; when components differ, override per component, e.g.
-#   --set global.imageTag=7f5f903 --set bffCustomer.image.tag=4cd0aff --set webCustomer.image.tag=okta-9693938
-# The staff apps (web-internal, bff-internal) are not deployed yet: they need their own Okta app.
-# Okta: QA's own customer app (integrator-9693938). The web image must be built with the same issuer and
-# client ID (VITE_OKTA_ISSUER, VITE_OKTA_CLIENT_ID); QA runs web-customer:okta-9693938, built from 4cd0aff.
+# QA SKELETON. Not used by anything: the QA release reads values-customer-okta-qa.yaml (environments/qa.conf).
+# This file has the same shape as that one, with every environment-specific value (hostnames, Okta app IDs,
+# tenant and identity IDs, the Key Vault name) set to REPLACE-ME. The chart refuses to render it while any
+# REPLACE-ME remains, so it cannot be deployed by accident. Secret object names are kept: they are names, not values.
+# Fill it in only to stand up a new QA-like environment, then point its environments/<env>.conf at the filled file.
 global:
   environment: qa
 
@@ -30,103 +12,84 @@ bffCustomer:
     LOG_FORMAT: json
     SERVICE_NAME: bff-customer
     TRUSTED_PROXY_COUNT: "1" # one proxy (the ingress) in front of the API
-    CORS_ORIGINS: https://mck.staging-bounteous.com
-    WEB_APP_URL: https://mck.staging-bounteous.com
-    # Customer sign-in: the browser drives Okta (okta-auth-js), the API finishes it with the client secret.
+    CORS_ORIGINS: https://REPLACE-ME
+    WEB_APP_URL: https://REPLACE-ME
     SIGNIN_GATEWAY: okta
     SIGNIN_TRANSPORT: okta_js
-    WEB_ORIGIN: https://mck.staging-bounteous.com
+    WEB_ORIGIN: https://REPLACE-ME
     COOKIE_SECURE: "true"
-    OKTA_ISSUER: https://integrator-9693938.okta.com/oauth2/default
-    OKTA_CLIENT_ID: 0oa1ai26kun3lS96Q698 # QA's customer app in integrator-9693938 (secret: qa-okta-client-secret)
-    OKTA_REDIRECT_URI: https://mck.staging-bounteous.com/auth/callback
-    # Bearer-token verification (same Okta authorization server).
-    OIDC_ISSUER: https://integrator-9693938.okta.com/oauth2/default
-    OIDC_JWKS_URL: https://integrator-9693938.okta.com/oauth2/default/v1/keys
+    OKTA_ISSUER: https://REPLACE-ME/oauth2/default
+    OKTA_CLIENT_ID: REPLACE-ME # the customer app in this environment's Okta org
+    OKTA_REDIRECT_URI: https://REPLACE-ME/auth/callback
+    OIDC_ISSUER: https://REPLACE-ME/oauth2/default
+    OIDC_JWKS_URL: https://REPLACE-ME/oauth2/default/v1/keys
     OIDC_AUDIENCE: api://default
-    # Lost-passkey replacement (3.12): the API refuses to start without the Okta API service app, the same
-    # API Services app invitation-service uses (below). Its private key is OKTA_ADMIN_PRIVATE_KEY (Key Vault,
-    # below), never here. Its Okta admin role must be limited to the customer group (docs/okta-setup.md 7.2).
-    OKTA_ADMIN_ORG_URL: https://integrator-9693938.okta.com
-    OKTA_ADMIN_CLIENT_ID: 0oa1aoggfui0Vk3bl698
-    OKTA_ADMIN_KEY_ID: wtdu6HXPNmPzEMJeQL-LXIQThvyMousZHkZ4RcQ4rJM
-    # Invite emails through QA's Azure Communication Services (Azure-managed domain, Terraform output).
-    ACS_SENDER_ADDRESS: DoNotReply@44a9f698-a520-4663-9de4-20bb5f2e8584.azurecomm.net
-    # Bounced invitation emails are recorded through user-service (X-Service-Token = qa-user-service-token).
+    OKTA_ADMIN_ORG_URL: https://REPLACE-ME
+    OKTA_ADMIN_CLIENT_ID: REPLACE-ME # the API Services app (not the customer app)
+    OKTA_ADMIN_KEY_ID: REPLACE-ME # id of the public key on that app
+    OKTA_ADMIN_DPOP_ENABLED: "true" # must equal the API Services app's "Require DPoP header" setting
+    ACS_SENDER_ADDRESS: REPLACE-ME # the Azure Communication Services sender address (Terraform output)
     USER_SERVICE_URL: http://user-service:8003
-    # INVITATION_SERVICE_URL unset: the API accepts only an https URL, and invitation-service is cluster-internal
-    # (plain http). Until then "request a new invitation" shows the failure screen.
-    # STAFF_EMAIL_DOMAINS / STAFF_SIGNIN_URL deliberately unset: no staff hand-off (bff-internal is not deployed).
+    OKTA_ARCHIVE_ENABLED: "false"
+    OKTA_ARCHIVE_BLOB_TIER: Cold
+    OKTA_ARCHIVE_MASK_PII: "true"
 
 ingress:
   name: onboarding
-  # QA's own controller on the static IP (infra/devops/cluster/qa-ingress-static-ip.yaml).
-  className: onboarding-static
-  singleHost: mck.staging-bounteous.com
+  className: REPLACE-ME # this environment's ingress class
+  singleHost: REPLACE-ME
   tls:
     enabled: true
-    secretName: onboarding-tls # self-signed for now; browsers show a warning
-  # /invitationService is public on this host for the QA team (X-API-Key + rate limit, no IP allowlist).
+    secretName: onboarding-tls
   invitationService:
     enabled: true
 
-# Secrets from kv-mckesson-onboard-qa, read by bff-customer's workload identity (id-bff-customer-qa) and
-# synced into the Kubernetes Secret bff-customer-env. Names only here; the values are put in the vault by hand.
+# Secrets come from Key Vault. Names only here; the values are put in the vault by hand.
 keyVault:
   enabled: true
-  name: kv-mckesson-onboard-qa
-  tenantId: 9d343c00-4814-47eb-abcd-e3a0761d628b
-  workloadIdentityClientId: 017d424a-e301-410b-86cd-d709a118f5d0 # id-bff-customer-qa
+  name: REPLACE-ME # the environment's Key Vault
+  tenantId: REPLACE-ME
+  workloadIdentityClientId: REPLACE-ME # id-bff-customer-<env>
   syncedSecretName: bff-customer-env
   secrets:
     - { objectName: qa-database-url, envName: DATABASE_URL }
     - { objectName: qa-okta-client-secret, envName: OKTA_CLIENT_SECRET }
     - { objectName: qa-signin-audit-hmac-key, envName: SIGNIN_AUDIT_HMAC_KEY }
     - { objectName: qa-acs-connection-string, envName: ACS_CONNECTION_STRING }
-    # Okta event hook (/api/webhooks/okta/events): the hook's "Authentication secret". Unset = the route answers 503.
     - { objectName: qa-okta-event-hook-secret, envName: OKTA_EVENT_HOOK_SECRET }
-    # bff-customer's own key at user-service (its entry in the JSON of qa-user-service-tokens below).
     - { objectName: qa-user-service-token, envName: USER_SERVICE_TOKEN }
-    # Sessions in the database: refresh-token encryption and service-token signing. Without these the API stops at start-up.
     - { objectName: qa-session-refresh-token-keys, envName: SESSION_REFRESH_TOKEN_KEYS }
     - { objectName: qa-service-token-private-key-pem, envName: SERVICE_TOKEN_PRIVATE_KEY_PEM }
     - { objectName: qa-service-token-kid, envName: SERVICE_TOKEN_KID }
-    # The Okta API service app's private key (the same vault entry invitation-service reads) for the lost-passkey flow.
     - { objectName: BFF-EXT-OKTA-PRIVATE-KEY, envName: OKTA_ADMIN_PRIVATE_KEY }
 
-# Internal-only backends (templates/internal-services.yaml). Each has its own workload identity
-# (infra/terraform envs/qa/workloads.tfvars; client IDs from the 30-cluster output workload_identity_client_ids).
+# Internal-only backends. Each has its own workload identity (see the 30-cluster output workload_identity_client_ids).
 services:
   user-service:
     enabled: true
-    workloadIdentityClientId: fe441a88-26e6-4d84-b3c0-c510b16a031c # id-user-service-qa
+    workloadIdentityClientId: REPLACE-ME # id-user-service-<env>
     secrets:
       - { objectName: qa-database-url, envName: DATABASE_URL }
-      # One key per caller, JSON: {"bff-customer": <qa-user-service-token>, "invitation-service": <qa-invitation-user-service-token>}
       - { objectName: qa-user-service-tokens, envName: USER_SERVICE_TOKENS }
   invitation-service:
     enabled: true
-    workloadIdentityClientId: c2254b24-ab32-45fa-9602-121bf46fc9d0 # id-invitation-service-qa
+    workloadIdentityClientId: REPLACE-ME # id-invitation-service-<env>
     config:
       LOG_FORMAT: json
       SERVICE_NAME: invitation-service
       USER_SERVICE_URL: http://user-service:8003
-      # Its Okta Management API credentials. Outside local/development/dev the service signs in as an OAuth service
-      # app (an "API Services" app in the org below, not the customer app): the org URL and client ID are plain
-      # configuration here, and the private key is read at startup from this vault, secret BFF-EXT-OKTA-PRIVATE-KEY
-      # (name fixed in the code), with its workload identity. A static API token is refused on QA.
-      # The app needs DPoP off, the okta.users.manage scope granted and a limited admin role (services/invitation-service/README.md).
-      KEY_VAULT_URL: https://kv-mckesson-onboard-qa.vault.azure.net/
-      OKTA_ORG_URL: https://integrator-9693938.okta.com
-      OKTA_CLIENT_ID: 0oa1aoggfui0Vk3bl698 # the API Services app in integrator-9693938 (NOT the customer app's)
-      OKTA_KEY_ID: wtdu6HXPNmPzEMJeQL-LXIQThvyMousZHkZ4RcQ4rJM # id of the public key on that app; the private key is in the vault
+      KEY_VAULT_URL: https://REPLACE-ME.vault.azure.net/
+      OKTA_ORG_URL: https://REPLACE-ME
+      OKTA_CLIENT_ID: REPLACE-ME # the API Services app (not the customer app)
+      OKTA_KEY_ID: REPLACE-ME # id of the public key on that app; the private key is in the vault
+      OKTA_DPOP_ENABLED: "true" # must equal the app's "Require DPoP header" setting in Okta
       OKTA_ARCHIVE_ENABLED: "false"
+      OKTA_ARCHIVE_BLOB_TIER: Cold
+      OKTA_ARCHIVE_MASK_PII: "true"
     secrets:
       - { objectName: qa-invitation-api-key, envName: INTERNAL_API_KEY }
-      # Its own key at user-service, not bff-customer's.
       - { objectName: qa-invitation-user-service-token, envName: USER_SERVICE_TOKEN }
 
-# OFF, as in dev: migrations run as a one-off Job from the db-migrate image (infra/devops/jobs/db-migrate.yaml),
-# once the API pod is up (its Key Vault mount creates bff-customer-env, which the Job reads).
+# Off, as in the real QA values: migrations run as a one-off Job (infra/devops/jobs/db-migrate.yaml).
 migration:
   enabled: false

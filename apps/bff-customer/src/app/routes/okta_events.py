@@ -7,13 +7,24 @@ requests matter:
   `x-okta-verification-challenge`; we must answer `{"verification": "<that value>"}`.
 * `POST` - the events: `{"data": {"events": [{"eventType", "uuid", "outcome", "target", ...}]}}`.
 
-Every event is logged (ids and outcome, nothing personal) and acknowledged with 200. An invited
-person becomes `active` when their sign-up completes in this app (`activate_on_signup`, called from
-`/auth/signin/okta/complete`), not from an Okta event.
+Every event is logged (ids and outcome, nothing personal), run through its processor
+(`app.okta_events`, looked up by event type) and acknowledged with 200. A processor error answers
+5xx so Okta redelivers the batch; processors are safe to run twice for one event.
 
-One event is acted on: a bounced email (`system.email.delivery`, FAILURE, reason `bounce`) goes to
-`app.email_bounces.handle_email_bounce`, which records it through the user-service in a background
-task, after Okta has its answer. Subscribe the hook to Okta's "Email delivery" event for it.
+* User lifecycle (`user.lifecycle.activate`, `.suspend`, `.unsuspend`, `.deactivate`,
+  `.delete.initiated`, and `user.account.update_password`): `processors/user_lifecycle.py` updates
+  the OnBoard user through the user-service, before Okta gets its answer (MPL344-D1). Subscribe
+  the hook to these events. For activate and the password change, whose outcome the event does
+  not tell, Okta's real status is read first (through the invitation-service, so
+  INVITATION_SERVICE_URL / INVITATION_SERVICE_API_KEY must be set) and the user follows it. A
+  reactivation (activate on a disabled user) also resets the person's Okta factors (same
+  service), so it is a fresh set-up. A new invitee also becomes `active` when their sign-up
+  completes in this app (`activate_on_signup`, called from `/auth/signin/okta/complete`).
+* A bounced email (`system.email.delivery`, FAILURE, reason `bounce`) goes to
+  `app.email_bounces.handle_email_bounce`, which records it through the user-service in a
+  background task, after Okta has its answer. Subscribe the hook to Okta's "Email delivery" event.
+
+Every other event type is logged and ignored.
 
 Auth: Okta sends the secret you typed in the hook's "Authentication secret" field as the
 `Authorization` header (or, if you used a custom header field, as `X-Okta-Hook-Secret`). It must
@@ -29,6 +40,7 @@ from typing import Any
 
 from app.email_bounces import EMAIL_DELIVERY_EVENT, email_bounce_from_event, handle_email_bounce
 from app.logging import get_logger
+from app.okta_events import OktaEvent, dispatch
 from authz_core import public
 from fastapi import APIRouter, BackgroundTasks, Header, HTTPException, Request, status
 
@@ -99,6 +111,7 @@ async def receive_events(
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Body has no data.events list")
 
     received = 0
+    failures: list[Exception] = []
     for event in events:
         if not isinstance(event, dict):
             continue
@@ -123,5 +136,15 @@ async def receive_events(
                 # After the response: Okta gives up after about 3 seconds, however many bounces
                 # the batch holds.
                 background_tasks.add_task(handle_email_bounce, bounce)
+        else:
+            # Before the response. A failure is kept and the rest of the batch still runs; then
+            # the hook answers 5xx and Okta redelivers (processors ignore what they already did).
+            try:
+                await dispatch(OktaEvent.from_raw(event))
+            except Exception as exc:  # noqa: BLE001 - logged by dispatch, re-raised below
+                failures.append(exc)
         received += 1
+    if failures:
+        log.error("okta_event_batch_failed", failed=len(failures), received=received)
+        raise failures[0]
     return {"received": received}
