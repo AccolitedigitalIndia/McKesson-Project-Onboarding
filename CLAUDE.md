@@ -132,6 +132,7 @@ packages/
     mckesson-onboard-workflow-engine/ -- `workflow_engine`: the workflow controller as a pure library (no I/O): snapshot in, state in, Decision out (structure only so far)
     mckesson-onboard-session-login/ -- Database sign-in backend and cookie resolver shared by both BFFs (ADR-0007)
     mckesson-onboard-authz-core/ -- The shared authorization interceptor: route declarations, start-up audit, DB permission source (ADR-0007)
+    mckesson-onboard-thirdparty-client/ -- Generic third-party request executor (NPI Registry first; D&B next) with an archive of every request and response (local folder or Azure Cold blob)
 infra/
   docker/         -- Web Dockerfile + nginx SPA config (BFF/service Dockerfiles sit beside each app)
   k8s/local/      -- kind cluster, kustomize manifests, db-migrate and seed jobs, local-cluster script

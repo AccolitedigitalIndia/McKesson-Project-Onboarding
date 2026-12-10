@@ -67,6 +67,12 @@ def blob_name(record: dict[str, Any], now: datetime | None = None) -> str:
 
 
 class BlobExchangeArchive:
+    # Another archive (see thirdparty_client.blob) reuses this class: it renames its log events
+    # and uploader task with these, and its blobs by overriding `blob_name_for`. The defaults are
+    # Okta's.
+    EVENT_PREFIX = "okta_archive"
+    WORKER_NAME = "okta-archive-uploader"
+
     def __init__(
         self,
         *,
@@ -91,6 +97,9 @@ class BlobExchangeArchive:
         """How many records have been lost so far, for any reason."""
         return self._dropped
 
+    def blob_name_for(self, record: dict[str, Any]) -> str:
+        return blob_name(record)
+
     def start(self) -> None:
         """Open the storage client and start the uploader. Call from inside the running loop."""
         if self._container is None:
@@ -103,14 +112,16 @@ class BlobExchangeArchive:
                     credential=self._credential,
                 ),
             )
-        self._worker = asyncio.create_task(self._run(), name="okta-archive-uploader")
+        self._worker = asyncio.create_task(self._run(), name=self.WORKER_NAME)
 
     def submit(self, record: dict[str, Any]) -> None:
         try:
             self._queue.put_nowait(record)
         except asyncio.QueueFull:
             self._dropped += 1
-            log.warning("okta_archive_dropped", reason="queue_full", dropped_total=self._dropped)
+            log.warning(
+                f"{self.EVENT_PREFIX}_dropped", reason="queue_full", dropped_total=self._dropped
+            )
         else:
             self._pending += 1
 
@@ -120,7 +131,7 @@ class BlobExchangeArchive:
             record = await self._queue.get()
             try:
                 await self._container.upload_blob(
-                    blob_name(record),
+                    self.blob_name_for(record),
                     json.dumps(record, ensure_ascii=False).encode("utf-8"),
                     overwrite=False,
                     standard_blob_tier=self._tier,
@@ -130,14 +141,14 @@ class BlobExchangeArchive:
                 # Class name only: SDK messages can include the account URL and request headers.
                 self._dropped += 1
                 log.warning(
-                    "okta_archive_write_failed",
+                    f"{self.EVENT_PREFIX}_write_failed",
                     error=type(exc).__name__,
                     dropped_total=self._dropped,
                 )
             except Exception as exc:  # noqa: BLE001 - the uploader must outlive any one record
                 self._dropped += 1
                 log.warning(
-                    "okta_archive_write_failed",
+                    f"{self.EVENT_PREFIX}_write_failed",
                     error=type(exc).__name__,
                     dropped_total=self._dropped,
                 )
@@ -154,7 +165,7 @@ class BlobExchangeArchive:
                 # What is queued, plus the one being uploaded, will not be written.
                 self._dropped += self._pending
                 log.warning(
-                    "okta_archive_dropped",
+                    f"{self.EVENT_PREFIX}_dropped",
                     reason="shutdown_timeout",
                     pending=self._pending,
                     dropped_total=self._dropped,

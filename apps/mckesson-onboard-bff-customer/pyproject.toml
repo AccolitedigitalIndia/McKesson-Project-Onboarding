@@ -59,6 +59,7 @@ pythonpath = [
   "../../packages/python/mckesson-onboard-db/src",
   "../../packages/python/mckesson-onboard-logging/src",
   "../../packages/python/mckesson-onboard-okta-client/src",
+  "../../packages/python/mckesson-onboard-thirdparty-client/src",
 ]
 testpaths = ["tests", "itests"]
 asyncio_mode = "auto"

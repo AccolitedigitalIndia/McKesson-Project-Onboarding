@@ -37,6 +37,7 @@ for _package in (
     "mckesson-onboard-db",
     "mckesson-onboard-logging",
     "mckesson-onboard-okta-client",
+    "mckesson-onboard-thirdparty-client",
 ):
     for _parent in _here.parents[: min(6, len(_here.parents))]:
         _candidate = _parent / "packages" / "python" / _package / "src"

@@ -52,6 +52,7 @@ COPY --chown=onboard:onboard packages/python/mckesson-onboard-authz-core/src ./s
 COPY --chown=onboard:onboard packages/python/mckesson-onboard-session-login/src ./shared-py-src
 COPY --chown=onboard:onboard packages/python/mckesson-onboard-db/src ./shared-py-src
 COPY --chown=onboard:onboard packages/python/mckesson-onboard-okta-client/src ./shared-py-src
+COPY --chown=onboard:onboard packages/python/mckesson-onboard-thirdparty-client/src ./shared-py-src
 COPY --chown=onboard:onboard packages/python/mckesson-onboard-logging/src ./shared-logging-src
 
 # Seed/link scripts (`python scripts/seed_customers.py`, `scripts/link_user.py`), run by the

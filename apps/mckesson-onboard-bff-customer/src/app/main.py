@@ -25,6 +25,7 @@ from app.routes.onboarding import router as onboarding_router
 from app.routes.requirements import router as requirements_router
 from app.routes.validation import router as validation_router
 from app.signin import install_signin
+from app.thirdparty import start_thirdparty, stop_thirdparty
 from auth_core.session_login import build_auth_router, init_session_login, install_session_login
 from authz_core import assert_routes_declared, mark_public
 from fastapi import Depends, FastAPI
@@ -71,9 +72,18 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # OKTA_ARCHIVE_EXTRA_HOSTS), by any client. Off unless OKTA_ARCHIVE_ENABLED=true; a bad setting
     # stops the boot. See okta_client/archive_setup.py.
     archive = start_exchange_archive_from_env()
+    # The third-party executor (NPI Registry) and its own archive, THIRDPARTY_ARCHIVE_*. A bad
+    # setting stops the boot. See app/thirdparty.py.
+    try:
+        thirdparty = await start_thirdparty(app)
+    except BaseException:
+        if archive is not None:
+            await archive.aclose()
+        raise
     try:
         yield
     finally:
+        await stop_thirdparty(thirdparty)
         if archive is not None:
             await archive.aclose()
     await dispose_engine()

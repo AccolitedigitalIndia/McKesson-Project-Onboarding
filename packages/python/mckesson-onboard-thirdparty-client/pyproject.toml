@@ -1,0 +1,49 @@
+[tool.poetry]
+name = "mckesson-onboard-thirdparty-client"
+version = "0.1.0"
+description = "Generic executor for third-party REST services (NPI Registry first) with an archive of every request and response"
+readme = "README.md"
+packages = [{ include = "thirdparty_client", from = "src" }]
+
+[tool.poetry.dependencies]
+python = "^3.11"
+httpx = ">=0.28"
+pydantic = ">=2.10"
+structlog = ">=24.0"
+# Redaction and the Azure blob adapter are okta-client's (one tested copy). Its `archive` extra
+# (azure-storage-blob, azure-identity, aiohttp) is needed only by services that switch the azure
+# backend on. mckesson_logging (packages/python/mckesson-onboard-logging, ADR-0005) is not installed: the host puts
+# it on sys.path, as the other deployables do; its own dependencies are declared here for tests.
+mckesson-onboard-okta-client = { path = "../mckesson-onboard-okta-client", develop = true, extras = ["archive"] }
+starlette = ">=0.40"
+opentelemetry-api = ">=1.27"
+opentelemetry-sdk = ">=1.27"
+
+[tool.poetry.group.dev.dependencies]
+pytest = ">=8.0"
+pytest-asyncio = ">=0.25"
+ruff = ">=0.9"
+mypy = ">=1.14"
+
+[tool.pytest.ini_options]
+pythonpath = ["src", "../mckesson-onboard-okta-client/src", "../mckesson-onboard-logging/src"]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+markers = ["live: calls the real third-party service (network); excluded from the default run"]
+addopts = "-m 'not live'"
+
+# Inherits the repo-root ruff config (line length 100).
+[tool.mypy]
+python_version = "3.11"
+strict = true
+mypy_path = "src:../mckesson-onboard-okta-client/src:../mckesson-onboard-logging/src"
+
+[[tool.mypy.overrides]]
+# The shared logging package is checked in its own project; here it is only imported.
+module = ["mckesson_logging", "mckesson_logging.*"]
+follow_imports = "skip"
+
+[build-system]
+requires = ["poetry-core"]
+build-backend = "poetry.core.masonry.api"
