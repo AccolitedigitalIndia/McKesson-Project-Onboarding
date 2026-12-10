@@ -62,6 +62,7 @@ from fastapi import APIRouter, HTTPException, Request, Response, status
 from okta_client import (
     OktaAuthError,
     OktaError,
+    OktaOutcomeUnknownError,
     OktaRateLimitError,
     OktaUnavailableError,
     OktaUserExistsError,
@@ -177,6 +178,15 @@ OKTA_RATE_LIMITED = _OktaFailure(
 OKTA_UNAVAILABLE = _OktaFailure(
     502, "okta_unavailable", "Okta could not be reached; try again", True
 )
+# A call that must not be repeated (an activation email, a factor reset) got a 5xx or no reply:
+# Okta may have acted already, and a second try could send another email and void the first link.
+OKTA_OUTCOME_UNKNOWN = _OktaFailure(
+    502,
+    "okta_outcome_unknown",
+    "Okta did not confirm the request; check its result (for an invitation, whether the person "
+    "received the email) before trying again",
+    False,
+)
 OKTA_MISCONFIGURED = _OktaFailure(
     502, "okta_misconfigured", "Okta refused this service's credentials", False
 )
@@ -195,6 +205,8 @@ def _classify(exc: OktaError) -> _OktaFailure:
         return OKTA_VALIDATION_FAILED
     if isinstance(exc, OktaRateLimitError):
         return OKTA_RATE_LIMITED
+    if isinstance(exc, OktaOutcomeUnknownError):
+        return OKTA_OUTCOME_UNKNOWN
     if isinstance(exc, OktaUnavailableError):
         return OKTA_UNAVAILABLE
     if exc.code == _OKTA_USER_LIMIT_CODE:
@@ -212,6 +224,7 @@ _NEEDS_ATTENTION = frozenset(
     {
         OKTA_RATE_LIMITED.code,
         OKTA_UNAVAILABLE.code,
+        OKTA_OUTCOME_UNKNOWN.code,
         OKTA_MISCONFIGURED.code,
         OKTA_USER_LIMIT_REACHED.code,
     }

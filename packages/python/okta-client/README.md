@@ -75,7 +75,8 @@ okta = OktaUsersApiClient.from_config(
 | Error | When |
 |---|---|
 | `OktaRateLimitError` | still 429 after the retries, or the wait would exceed the budget |
-| `OktaUnavailableError` | still 5xx, or Okta unreachable, after the retries |
+| `OktaUnavailableError` | still 5xx, or Okta unreachable, after the retries (a call that is never repeated fails at its single attempt, as `OktaOutcomeUnknownError`) |
+| `OktaOutcomeUnknownError` (an `OktaUnavailableError`) | a call that is never repeated (activate, reactivate) was answered 5xx or lost its reply: Okta may have acted, so check before sending again |
 | `OktaAuthError` | 401: the API token (or OAuth access token) is missing, wrong or expired |
 | `OktaUserExistsError` | 400, the login already exists |
 | `OktaError` | anything else (other 400, 403, 404, ...) |

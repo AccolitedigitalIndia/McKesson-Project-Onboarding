@@ -88,6 +88,14 @@ class OktaUnavailableError(OktaError):
     """Okta could not be reached, or kept answering 5xx, after the retries."""
 
 
+class OktaOutcomeUnknownError(OktaUnavailableError):
+    """A call that must not be repeated (activate, reactivate) was answered 5xx.
+
+    Okta may already have acted on it and sent the email, so a second attempt could send another
+    one and invalidate the first link. The caller checks before sending again.
+    """
+
+
 class OktaAuthError(OktaError):
     """401, or no access token could be obtained: the credentials are missing, wrong or expired.
 
@@ -303,6 +311,9 @@ class OktaUsersApiClient:
                     else None
                 )
                 if delay is None:
+                    if not safe_to_repeat and not isinstance(exc, _NEVER_SENT_ERRORS):
+                        # The request may have reached Okta before the reply was lost.
+                        raise OktaOutcomeUnknownError(f"Okta unreachable ({failure})") from exc
                     raise OktaUnavailableError(f"Okta unreachable ({failure})") from exc
                 retries_done += 1
                 self._log_retry(method, url, retries_done, delay, failure=failure)
@@ -408,10 +419,10 @@ class OktaUsersApiClient:
                     OktaRateLimitError if status_code == 429 else OktaUnavailableError
                 )
             elif is_retryable_status(status_code):
-                # A 5xx (or 429) on a call that must not be repeated (activate and reactivate send
-                # an email): one attempt, correctly, but it is still an Okta outage and is
-                # classified like one (MPL344-D11).
-                error_class = OktaRateLimitError if status_code == 429 else OktaUnavailableError
+                # A 5xx on a call that must not be repeated (activate and reactivate send an
+                # email; a 429 never reaches here): one attempt, correctly. It is an Okta outage,
+                # but Okta may have acted before it failed, so the outcome is unknown (MPL344-D11).
+                error_class = OktaOutcomeUnknownError
             elif status_code == 401:
                 error_class = OktaAuthError
             else:
