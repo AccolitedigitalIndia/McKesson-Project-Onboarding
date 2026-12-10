@@ -385,16 +385,17 @@ class OktaUsersApiClient:
                 log.warning("okta_dpop_nonce_requested", path=endpoint_template(url))
                 continue
             if (
-                status_code == 401
+                status_code in (400, 401)  # Okta answers a refused proof with 400 as well as 401
                 and dpop
                 and 'error="invalid_dpop_proof"' in response.headers.get("www-authenticate", "")
             ):
-                # The proof was refused (a clock that is off, a malformed proof), not the token:
-                # a new token would not help, so do not throw a good one away.
+                # The proof was refused (a clock that is off, a malformed proof, an htu Okta does
+                # not accept), not the token: a new token would not help, so do not throw a good
+                # one away.
                 log.error("okta_dpop_proof_rejected", path=endpoint_template(url))
                 raise OktaAuthError(
                     "Okta refused the DPoP proof",
-                    status_code=401,
+                    status_code=status_code,
                     code="invalid_dpop_proof",
                     request_id=request_id,
                 )
