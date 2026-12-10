@@ -1,7 +1,9 @@
 # infra/devops
 
-Delivery assets for AKS: the Helm chart and per-environment values. The pipeline that uses them is
-`bitbucket-pipelines.yml` at the repo root (Bitbucket only reads it there).
+Delivery assets for AKS: the Helm chart and per-environment values. GitHub Actions runs CI on every pull request
+and push to `dev` and deploys the dev environment from `dev`; QA (and later stage and prod) is deployed on purpose
+from the Actions tab. How it works, one-time setup and failure handling:
+[docs/build-deploy-pipeline.md](docs/build-deploy-pipeline.md).
 
 ```
 infra/devops/
@@ -9,13 +11,17 @@ infra/devops/
   values/                non-secret, per-environment values: values-internal-dev.yaml (Bounteous internal
                          dev cluster, used first); values-customer-okta-dev.yaml (customer app with real
                          Okta sign-in, single host + HTTPS, namespace bounteous-mack-onboard-dev);
-                         values-dev.yaml (client dev), values-qa.yaml and values-prod.yaml are SKELETONS
-                         (see below)
+                         values-customer-okta-qa.yaml (customer app with real Okta sign-in on QA, the one QA deploys);
+                         values-qa.yaml, values-dev.yaml (client dev) and values-prod.yaml are SKELETONS (see below)
   jobs/                  one-off Jobs run with kubectl: db-migrate, seed-customers, link-user, psql-check
                          (image tag __TAG__ and email __EMAIL__ filled in at apply time; see each file)
-  docs/                  tls-certificate-dev.md (issue and renew the dev HTTPS certificate for
-                         mck.dev-bounteous.com); internal-services-dev.md (Key Vault, workload identities,
-                         user-service and invitation-service on dev)
+  environments/          one <env>.conf per environment the pipeline deploys to (registry, cluster, namespace,
+                         values file), and images.json (the images the pipeline builds)
+  scripts/run-job.sh     run one of those Jobs against a registry and tag, wait, print its logs (CI and laptop)
+  docs/                  build-deploy-pipeline.md (CI and deploys); pr-quality-gates.md (PR checks, rulesets,
+                         CODEOWNERS); tls-certificate-dev.md (issue and renew the dev
+                         HTTPS certificate for mck.dev-bounteous.com); internal-services-dev.md (Key Vault,
+                         workload identities, user-service and invitation-service on dev)
 ```
 
 ## What the chart does
@@ -43,7 +49,7 @@ infra/devops/
 
 ## Skeleton environments
 
-`values-dev.yaml` (client dev), `values-qa.yaml` and `values-prod.yaml` hold the intended shape (real auth, TLS, Key
+`values-qa.yaml`, `values-dev.yaml` (client dev) and `values-prod.yaml` hold the intended shape (real auth, TLS, Key
 Vault secrets, migration job) with `REPLACE-ME` markers where real values are unknown: hostnames, Key Vault name,
 tenant ID and workload identity client ID. The chart **refuses to render** while any marker remains, so a skeleton
 cannot be deployed by accident. Fill them in when each environment exists; the `helm-lint` step keeps checking them
@@ -77,10 +83,12 @@ Also needed: a Kubernetes Secret named in `bffCustomer.existingSecret` must exis
 
 ## Not done yet
 
-- Bitbucket Deployments and variables (including `AZURE_AUTH_MODE` and the Azure identity for it), and the Azure role
-  assignments (see `.claude/plan/prerequisites.md`): the pipeline steps cannot run until these exist. The steps use
-  the default hosted runner for now; a self-hosted runner comes later.
-- **The pipeline only does a Helm dry run today** (`--dry-run=server`). The real-deploy block is kept as
-  commented lines in the `build-and-dry-run` template; enable it only after the dry run is proven.
+- The pipeline's Azure identities, role assignments and repository variables, per environment
+  ([docs/build-deploy-pipeline.md](docs/build-deploy-pipeline.md), "One-time setup"): the deploys skip every run
+  until then (CI needs none of it).
+- Branch protection on `dev` (required review and the `pnpm verify` check, [docs/pr-quality-gates.md](docs/pr-quality-gates.md)):
+  a **prerequisite** for turning on any deploy, because the deploy identities trust the branch and a manual deploy
+  does not run CI.
+- Stage and prod in the pipeline: they need a values file, an `environments/<env>.conf` and a protected `main`.
 - QA and prod values files, TLS and real DNS names, Key Vault wiring, a database for the API.
 - Manifest schema validation (kubeconform) and a policy check in CI.

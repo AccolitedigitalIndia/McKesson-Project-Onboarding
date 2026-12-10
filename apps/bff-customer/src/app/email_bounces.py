@@ -15,9 +15,9 @@ also reports delivered, deferred and dropped emails; only a bounce is handled he
 
 `handle_email_bounce` records the bounce through the user-service
 (`POST /users/invitation-bounces`), which finds the external user still `invited` at that address.
-Server to server with this service's own USER_SERVICE_TOKEN sent as `X-Service-Token` (Okta's call has no
-user session, so the session service tokens are not usable). The address is personal data: never
-log it, log the Okta event id and the user uid.
+Server to server with this service's own USER_SERVICE_TOKEN sent as `X-Service-Token` (Okta's
+call has no user session, so the session service tokens are not usable). The address is personal
+data: never log it, log the Okta event id and the user uid.
 """
 
 from __future__ import annotations

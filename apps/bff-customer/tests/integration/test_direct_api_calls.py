@@ -213,6 +213,11 @@ EXPECTED_PUBLIC = {
     ("POST", "/auth/signin/code/resend"),
     ("POST", "/auth/signin/cancel"),
     ("POST", "/auth/signin/resend-invitation"),
+    # lost-passkey replacement (3.11 / 3.12): before a session, like the rest of this list
+    ("POST", "/auth/signin/passkey/lost"),
+    ("POST", "/auth/signin/passkey/replace/options"),
+    ("POST", "/auth/signin/passkey/replace"),
+    ("POST", "/auth/signin/passkey/replace/skip"),
     ("GET", "/auth/signin/state"),
     ("POST", "/auth/activation/start"),
     ("POST", "/auth/activation/continue"),

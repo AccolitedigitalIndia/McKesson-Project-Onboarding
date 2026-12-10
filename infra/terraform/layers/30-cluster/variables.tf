@@ -123,3 +123,22 @@ variable "workloads" {
     error_message = "workloads[*].storage_containers values must be \"blob_contributor\" or \"blob_reader\"."
   }
 }
+
+# 30-cluster input (envs/<env>/cluster.tfvars).
+
+variable "github_deploy" {
+  description = <<-EOT
+    The identity GitHub Actions deploys this environment as (id-github-deploy-<env>, modules/github-deploy-identity).
+    null = none. Otherwise:
+      repository  "<owner>/<name>" whose workflows may act as it
+      refs        git refs whose runs may (federated credentials), e.g. ["refs/heads/dev"]; must match ALLOWED_REF
+                  in infra/devops/environments/<env>.conf
+      namespace   the only Kubernetes namespace it may change (the Helm release's)
+  EOT
+  type = object({
+    repository = string
+    refs       = list(string)
+    namespace  = string
+  })
+  default = null
+}
