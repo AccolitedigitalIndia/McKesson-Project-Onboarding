@@ -1,0 +1,52 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R /F2 5 0 R >> >> /Contents 6 0 R >>
+endobj
+4 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+endobj
+5 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>
+endobj
+6 0 obj
+<< /Length 777 >>
+stream
+120 436 372 236 re S
+BT /F2 13 Tf 140 642 Td (INCOME TAX DEPARTMENT) Tj ET
+BT /F2 13 Tf 380 642 Td (GOVT. OF INDIA) Tj ET
+BT /F1 10 Tf 140 620 Td (Permanent Account Number Card) Tj ET
+0.85 g 390 506 80 96 re f 0 g
+BT /F1 9 Tf 410 550 Td (PHOTO) Tj ET
+BT /F1 8 Tf 140 588 Td (Permanent Account Number) Tj ET
+BT /F2 16 Tf 140 568 Td (BNZP4821KK) Tj ET
+BT /F1 8 Tf 140 542 Td (Name) Tj ET
+BT /F2 11 Tf 140 528 Td (AMIT PATEL) Tj ET
+BT /F1 8 Tf 140 508 Td (Father's Name) Tj ET
+BT /F2 11 Tf 140 494 Td (RAJESH PATEL) Tj ET
+BT /F1 8 Tf 140 474 Td (Date of Birth) Tj ET
+BT /F2 11 Tf 140 460 Td (14/03/1978) Tj ET
+BT /F1 10 Tf 300 460 Td (Signature:  A. Patel) Tj ET
+40 46 m 572 46 l S
+BT /F1 8 Tf 40 32 Td (Synthetic sample generated for software testing. Not a real document.) Tj ET
+endstream
+endobj
+xref
+0 7
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000115 00000 n 
+0000000251 00000 n 
+0000000321 00000 n 
+0000000396 00000 n 
+trailer
+<< /Size 7 /Root 1 0 R >>
+startxref
+1224
+%%EOF

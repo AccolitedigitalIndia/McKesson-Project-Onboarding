@@ -1,0 +1,44 @@
+{
+  "validation_date": "2026-12-10",
+  "cases": [
+    {"id": "C01", "files": ["pan-clean.pdf"], "expected_type": null, "months": null, "overall": "valid", "note": "S1. Identified as pan_card, lifetime, no time check."},
+    {"id": "C02", "files": ["pan-bad-number.pdf"], "expected_type": null, "months": null, "overall": "invalid", "note": "S1. bad_format: the number does not follow AAAAA9999A."},
+    {"id": "C03", "files": ["pan-unreadable.pdf"], "expected_type": null, "months": null, "overall": "needs_review", "note": "S1. The number is covered."},
+    {"id": "C04", "files": ["pan-clean.pdf"], "expected_type": "bank_statement", "months": null, "overall": "invalid", "note": "S2. type_mismatch, detected pan_card."},
+
+    {"id": "C05", "files": ["aadhaar-clean.pdf"], "expected_type": null, "months": null, "overall": "valid", "note": "S1. Identified as aadhaar_card, lifetime."},
+    {"id": "C06", "files": ["aadhaar-bad-number.pdf"], "expected_type": null, "months": null, "overall": "invalid", "note": "S1. bad_format: 11 digits, starting with 1."},
+    {"id": "C07", "files": ["aadhaar-unreadable.pdf"], "expected_type": null, "months": null, "overall": "needs_review", "note": "S1. The number is covered."},
+    {"id": "C08", "files": ["aadhaar-clean.pdf"], "expected_type": "pan_card", "months": null, "overall": "invalid", "note": "S2. type_mismatch, detected aadhaar_card."},
+
+    {"id": "C09", "files": ["w9-clean.pdf"], "expected_type": "w9_form", "months": null, "overall": "valid", "note": "S2. lifetime."},
+    {"id": "C10", "files": ["w9-unsigned.pdf"], "expected_type": "w9_form", "months": null, "overall": "invalid", "note": "S2. missing_field: no signature and no date."},
+    {"id": "C11", "files": ["w9-unreadable.pdf"], "expected_type": "w9_form", "months": null, "overall": "needs_review", "note": "S2. The TIN is covered."},
+    {"id": "C12", "files": ["w9-clean.pdf"], "expected_type": "dea_registration", "months": null, "overall": "invalid", "note": "S2. type_mismatch, detected w9_form."},
+
+    {"id": "C13", "files": ["dea-clean.pdf"], "expected_type": "dea_registration", "months": null, "overall": "valid", "note": "S2. expiring, expires 2028-03-31."},
+    {"id": "C14", "files": ["dea-expired.pdf"], "expected_type": "dea_registration", "months": null, "overall": "invalid", "note": "S2. expired 2026-10-31."},
+    {"id": "C15", "files": ["dea-unreadable.pdf"], "expected_type": "dea_registration", "months": null, "overall": "needs_review", "note": "S2. The expiry date is covered."},
+    {"id": "C16", "files": ["dea-clean.pdf"], "expected_type": "state_pharmacy_license", "months": null, "overall": "invalid", "note": "S2. type_mismatch, detected dea_registration."},
+
+    {"id": "C17", "files": ["license-clean.pdf"], "expected_type": "state_pharmacy_license", "months": null, "overall": "valid", "note": "S2. expiring, expires 2027-09-15."},
+    {"id": "C18", "files": ["license-expired.pdf"], "expected_type": "state_pharmacy_license", "months": null, "overall": "invalid", "note": "S2. expired 2026-09-15."},
+    {"id": "C19", "files": ["license-unreadable.pdf"], "expected_type": "state_pharmacy_license", "months": null, "overall": "needs_review", "note": "S2. The expiry date is covered."},
+    {"id": "C20", "files": ["license-clean.pdf"], "expected_type": "dea_registration", "months": null, "overall": "invalid", "note": "S2. type_mismatch, detected state_pharmacy_license."},
+
+    {"id": "C21", "files": ["statement-2026-11.pdf"], "expected_type": "bank_statement", "months": null, "overall": "valid", "note": "S2. periodic, no duration: recency only, ended 10 days ago."},
+    {"id": "C22", "files": ["statement-2026-07.pdf"], "expected_type": "bank_statement", "months": null, "overall": "invalid", "note": "S2. too_old: ended 2026-07-31, 132 days ago."},
+    {"id": "C23", "files": ["statement-unreadable.pdf"], "expected_type": "bank_statement", "months": null, "overall": "needs_review", "note": "S2. The statement period is covered."},
+    {"id": "C24", "files": ["statement-2026-11.pdf"], "expected_type": "w9_form", "months": null, "overall": "invalid", "note": "S2. type_mismatch, detected bank_statement."},
+
+    {"id": "C25", "files": ["statement-2026-09.pdf", "statement-2026-10.pdf", "statement-2026-11.pdf"], "expected_type": "bank_statement", "months": 3, "overall": "valid", "note": "S3. Exact fit: 2026-09-01 to 2026-11-30, no gap."},
+    {"id": "C26", "files": ["statement-2026-09.pdf", "statement-2026-11.pdf"], "expected_type": "bank_statement", "months": 3, "overall": "invalid", "note": "S3. Gap: 2026-10-01 to 2026-10-31. Both statements period_not_covered."},
+    {"id": "C27", "files": ["statement-2026-06-to-11.pdf"], "expected_type": "bank_statement", "months": 3, "overall": "valid", "note": "S3. 3 months asked, met by a 6-month statement."},
+    {"id": "C28", "files": ["statement-2026-06-to-11.pdf"], "expected_type": "bank_statement", "months": 6, "overall": "valid", "note": "S3. 6 months: 2026-06-01 to 2026-11-30."},
+    {"id": "C29", "files": ["statement-2026-10.pdf", "statement-2026-11.pdf"], "expected_type": "bank_statement", "months": 3, "overall": "invalid", "note": "S3. Two months only: September is missing."},
+    {"id": "C30", "files": ["pan-clean.pdf", "statement-2026-09.pdf", "statement-2026-10.pdf", "statement-2026-11.pdf"], "expected_type": null, "months": 3, "overall": "valid", "note": "Mixed upload with a duration: applied to the statements only. PAN card has duration_applicable false and no period_covered check."},
+    {"id": "C31", "files": ["pan-clean.pdf", "dea-clean.pdf"], "expected_type": null, "months": 3, "overall": "valid", "note": "Duration given, no periodic document: duration is {applicable: false}, nothing fails, the summary says so."},
+
+    {"id": "C32", "files": ["unknown-utility-bill.pdf"], "expected_type": null, "months": null, "overall": "needs_review", "note": "S1. A type not in the catalog: needs_review, never a guess."}
+  ]
+}

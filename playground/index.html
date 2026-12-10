@@ -1,0 +1,544 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Document validation playground</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --panel: #fff; --ink: #1b2330; --muted: #5d6878; --line: #dde2ea;
+    --accent: #1f5fbf; --accent-ink: #fff;
+    --ok: #17743a; --ok-bg: #e3f5e9; --bad: #b3261e; --bad-bg: #fde8e6;
+    --warn: #8a5a00; --warn-bg: #fff2d6; --code: #f0f2f6;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #12161d; --panel: #1a2029; --ink: #e6eaf0; --muted: #9aa5b5; --line: #2c3542;
+      --accent: #6ea8ff; --accent-ink: #0b1220;
+      --ok: #7fdc9f; --ok-bg: #173524; --bad: #ff9c94; --bad-bg: #3d1c1a;
+      --warn: #ffd27a; --warn-bg: #3a2e12; --code: #222a35;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+         font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  header { padding: 20px 24px 0; max-width: 1080px; margin: 0 auto; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  h2 { font-size: 16px; margin: 0 0 10px; }
+  h3 { font-size: 14px; margin: 16px 0 6px; }
+  p { margin: 0 0 10px; }
+  .muted { color: var(--muted); }
+  .small { font-size: 13px; }
+  main { max-width: 1080px; margin: 0 auto; padding: 16px 24px 48px; }
+  nav { display: flex; gap: 4px; flex-wrap: wrap; border-bottom: 1px solid var(--line); margin-top: 14px; }
+  nav button { background: none; border: 0; border-bottom: 3px solid transparent; color: var(--muted);
+               padding: 9px 14px; font: inherit; cursor: pointer; }
+  nav button[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--accent); font-weight: 600; }
+  section[role="tabpanel"] { display: none; }
+  section[role="tabpanel"].on { display: block; }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+           padding: 16px 18px; margin-bottom: 16px; }
+  .grid { display: grid; gap: 12px 16px; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); }
+  label { display: block; font-size: 13px; color: var(--muted); margin-bottom: 4px; }
+  input, select, textarea { width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 7px;
+                            background: var(--panel); color: var(--ink); font: inherit; }
+  textarea { font: 13px/1.45 ui-monospace, Consolas, monospace; min-height: 220px; resize: vertical; }
+  input[type="file"] { padding: 6px; }
+  input[type="checkbox"] { width: auto; margin-right: 6px; }
+  button.go { background: var(--accent); color: var(--accent-ink); border: 0; border-radius: 7px;
+              padding: 9px 16px; font: inherit; font-weight: 600; cursor: pointer; }
+  button.go:disabled { opacity: .5; cursor: default; }
+  button.plain { background: none; border: 1px solid var(--line); color: var(--ink); border-radius: 7px;
+                 padding: 7px 12px; font: inherit; cursor: pointer; }
+  .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 12px; }
+  .pill { display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: 12px; font-weight: 700;
+          letter-spacing: .02em; text-transform: uppercase; }
+  .valid, .pass { color: var(--ok); background: var(--ok-bg); }
+  .invalid, .fail { color: var(--bad); background: var(--bad-bg); }
+  .needs_review, .undecided { color: var(--warn); background: var(--warn-bg); }
+  .tag { display: inline-block; padding: 1px 8px; border-radius: 5px; background: var(--code);
+         font: 12px ui-monospace, Consolas, monospace; margin: 0 4px 4px 0; }
+  .banner { border-radius: 8px; padding: 10px 14px; margin-bottom: 14px; }
+  .banner.warnb { background: var(--warn-bg); color: var(--warn); }
+  .banner.badb { background: var(--bad-bg); color: var(--bad); }
+  .banner.okb { background: var(--ok-bg); color: var(--ok); }
+  pre { background: var(--code); border-radius: 8px; padding: 12px; overflow: auto; margin: 0;
+        font: 12.5px/1.5 ui-monospace, Consolas, monospace; white-space: pre-wrap; word-break: break-word; }
+  table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; }
+  .doc { border: 1px solid var(--line); border-radius: 9px; padding: 12px 14px; margin-top: 10px; }
+  .doc-head { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .doc-head strong { font-size: 15px; }
+  .mono { font-family: ui-monospace, Consolas, monospace; font-size: 12.5px; word-break: break-all; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chip { border: 1px solid var(--line); border-radius: 999px; padding: 3px 10px; font-size: 13px;
+          cursor: pointer; background: var(--panel); color: var(--ink); }
+  .chip.sel { border-color: var(--accent); background: var(--accent); color: var(--accent-ink); }
+  .summary { font-size: 16px; margin: 8px 0 0; }
+  details { margin-top: 12px; }
+  summary { cursor: pointer; color: var(--muted); }
+  a { color: var(--accent); }
+</style>
+</head>
+<body>
+<header>
+  <h1>Document validation playground</h1>
+  <p class="muted">Local test page for the <span class="mono">document-validation</span> skill.
+    Catalog version <span id="catver" class="mono">…</span>. Runs on this machine only.</p>
+  <nav role="tablist">
+    <button role="tab" data-tab="validate" aria-selected="true">Validate documents</button>
+    <button role="tab" data-tab="dates" aria-selected="false">Date checks</button>
+    <button role="tab" data-tab="shape" aria-selected="false">Result shape</button>
+    <button role="tab" data-tab="memory" aria-selected="false">Fingerprint and memory</button>
+  </nav>
+</header>
+
+<main>
+<!-- ============================ Validate ============================ -->
+<section role="tabpanel" id="tab-validate" class="on">
+  <div id="claude-missing" class="banner warnb" hidden>
+    The Claude Code CLI (<span class="mono">claude</span>) is not on the PATH, so a full validation
+    cannot run here. The other tabs work without it.
+  </div>
+  <div class="panel">
+    <h2>Run the whole skill</h2>
+    <p class="muted small">Claude reads the documents and decides; the scripts do the exact work.
+      A run goes through Claude Code on this machine, takes a minute or more, and counts against
+      your Claude usage. Use synthetic documents only.</p>
+
+    <h3>Sample case</h3>
+    <select id="case"><option value="">Choose a prepared case (fills the form below)…</option></select>
+    <p id="case-note" class="muted small" style="margin-top:6px"></p>
+
+    <h3>Documents</h3>
+    <label for="files">Upload files (PDF, PNG, JPEG)</label>
+    <input type="file" id="files" multiple accept=".pdf,.png,.jpg,.jpeg">
+    <label style="margin-top:10px">…or pick synthetic samples</label>
+    <div id="samples" class="chips"></div>
+
+    <h3>Request</h3>
+    <div class="grid">
+      <div><label for="vtype">Expected type</label>
+        <select id="vtype"><option value="">None: identify from contents (S1)</option></select></div>
+      <div><label for="vmonths">Duration in months (periodic types only)</label>
+        <select id="vmonths"><option value="">None</option><option>3</option><option>6</option></select></div>
+      <div><label for="vtoday">Validation date (empty = today)</label>
+        <input type="date" id="vtoday"></div>
+    </div>
+    <div class="row">
+      <button class="go" id="run">Validate</button>
+      <span id="scenario" class="muted small"></span>
+      <span id="timer" class="muted small"></span>
+    </div>
+  </div>
+  <div id="validate-out"></div>
+</section>
+
+<!-- ============================ Dates ============================ -->
+<section role="tabpanel" id="tab-dates">
+  <div class="panel">
+    <h2>Which time checks does a type get?</h2>
+    <p class="muted small">The time model alone decides. <span class="mono">check_dates.py time-checks</span></p>
+    <table id="models"><thead><tr><th>Type</th><th>Time model</th><th>No duration</th><th>With a duration</th></tr></thead><tbody></tbody></table>
+  </div>
+  <div class="panel">
+    <h2>Common settings</h2>
+    <div class="grid">
+      <div><label for="dtoday">Validation date (empty = today)</label><input type="date" id="dtoday"></div>
+      <div><label for="dmax">Recency limit, days</label><input type="number" id="dmax" min="0" value="45"></div>
+    </div>
+  </div>
+  <div class="panel">
+    <h2>Expiry <span class="muted small">(expiring types)</span></h2>
+    <div class="grid">
+      <div><label for="exp">Expiry date</label><input type="date" id="exp"></div>
+      <div><label for="vfrom">Valid from (optional)</label><input type="date" id="vfrom"></div>
+    </div>
+    <div class="row"><button class="go" id="run-exp">Check expiry</button></div>
+    <div id="out-exp"></div>
+  </div>
+  <div class="panel">
+    <h2>Recency <span class="muted small">(one periodic document, no duration)</span></h2>
+    <div class="grid"><div><label for="pend">Period end</label><input type="date" id="pend"></div></div>
+    <div class="row"><button class="go" id="run-rec">Check recency</button></div>
+    <div id="out-rec"></div>
+  </div>
+  <div class="panel">
+    <h2>Period coverage <span class="muted small">(periodic documents, with a duration)</span></h2>
+    <p class="muted small">N full consecutive calendar months, no gap, ending within the recency limit.
+      Partial months do not count.</p>
+    <div class="grid"><div><label for="months">Months required</label>
+      <input type="number" id="months" min="1" value="3"></div></div>
+    <h3>Periods of the documents</h3>
+    <div id="periods"></div>
+    <div class="row">
+      <button class="plain" id="add-period">Add a period</button>
+      <button class="plain" data-preset="fit">Preset: exact fit</button>
+      <button class="plain" data-preset="gap">Preset: gap</button>
+      <button class="plain" data-preset="overlap">Preset: overlap</button>
+      <button class="plain" data-preset="six">Preset: 6-month statement</button>
+      <button class="plain" data-preset="old">Preset: too old</button>
+    </div>
+    <div class="row"><button class="go" id="run-cov">Check coverage</button></div>
+    <div id="out-cov"></div>
+  </div>
+</section>
+
+<!-- ============================ Shape ============================ -->
+<section role="tabpanel" id="tab-shape">
+  <div class="panel">
+    <h2>Check a result against the output contract</h2>
+    <p class="muted small"><span class="mono">validate_result.py</span>: required fields, allowed values,
+      <span class="mono">review_comment</span> on <span class="mono">needs_review</span>, time checks by time model,
+      the duration block, and <span class="mono">overall</span> consistent with the documents.
+      Edit the JSON to see which rule catches the change.</p>
+    <div class="row" style="margin:0 0 10px">
+      <button class="plain" data-example="valid">Example: valid</button>
+      <button class="plain" data-example="mismatch">Example: type mismatch</button>
+      <button class="plain" data-example="review">Example: needs review</button>
+      <button class="plain" data-example="broken">Example: broken</button>
+    </div>
+    <textarea id="shape-text" spellcheck="false"></textarea>
+    <div class="row"><button class="go" id="run-shape">Check result</button></div>
+    <div id="out-shape"></div>
+  </div>
+</section>
+
+<!-- ============================ Memory ============================ -->
+<section role="tabpanel" id="tab-memory">
+  <div class="panel">
+    <h2>Fingerprint files and look them up</h2>
+    <p class="muted small"><span class="mono">fingerprint.py</span> then <span class="mono">ledger.py lookup</span>.
+      The file is hashed in memory and not kept.</p>
+    <input type="file" id="fp-files" multiple accept=".pdf,.png,.jpg,.jpeg">
+    <div class="row"><button class="go" id="run-fp">Fingerprint</button></div>
+    <div id="out-fp"></div>
+  </div>
+  <div class="panel">
+    <h2>Ledger</h2>
+    <p class="muted small">Memory of earlier validations: <span id="ledger-path" class="mono"></span> (git-ignored).
+      Hashes, type, dates and verdict only. Newest entry per file.</p>
+    <div class="row" style="margin:0 0 10px">
+      <button class="plain" id="reload-ledger">Reload</button>
+      <button class="plain" id="clear-ledger">Clear ledger</button>
+    </div>
+    <div id="out-ledger"></div>
+  </div>
+</section>
+</main>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+
+function el(tag, props, ...children) {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(props || {})) {
+    if (key === "class") node.className = value;
+    else if (key === "text") node.textContent = value;
+    else node.setAttribute(key, value);
+  }
+  for (const child of children.flat()) {
+    if (child == null) continue;
+    node.append(child instanceof Node ? child : document.createTextNode(String(child)));
+  }
+  return node;
+}
+
+async function api(path, body) {
+  const options = body === undefined ? {} : {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  };
+  const response = await fetch(path, options);
+  const data = await response.json().catch(() => ({ error: "The server sent no JSON." }));
+  if (!response.ok) throw new Error(data.error || `Request failed (${response.status})`);
+  return data;
+}
+
+function show(target, ...nodes) { target.replaceChildren(...nodes); }
+function errorBanner(error) { return el("div", { class: "banner badb", style: "margin-top:12px" }, error.message || String(error)); }
+function pill(value) { return el("span", { class: `pill ${value}` }, String(value).replace("_", " ")); }
+function passPill(passed) {
+  if (passed === true) return el("span", { class: "pill pass" }, "passed");
+  if (passed === false) return el("span", { class: "pill fail" }, "failed");
+  return el("span", { class: "pill undecided" }, "undecided");
+}
+function jsonBlock(value) { return el("pre", {}, JSON.stringify(value, null, 2)); }
+function rawDetails(title, value) {
+  return el("details", {}, el("summary", {}, title), typeof value === "string" ? el("pre", {}, value) : jsonBlock(value));
+}
+
+function readFiles(input) {
+  return Promise.all([...input.files].map((file) => new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error(`Could not read ${file.name}`));
+    reader.onload = () => resolve({ name: file.name, data: String(reader.result).split(",")[1] || "" });
+    reader.readAsDataURL(file);
+  })));
+}
+
+/* ---------- tabs ---------- */
+for (const tab of document.querySelectorAll("nav button")) {
+  tab.addEventListener("click", () => {
+    for (const other of document.querySelectorAll("nav button")) other.setAttribute("aria-selected", String(other === tab));
+    for (const panel of document.querySelectorAll('section[role="tabpanel"]')) panel.classList.toggle("on", panel.id === `tab-${tab.dataset.tab}`);
+    if (tab.dataset.tab === "memory") loadLedger();
+  });
+}
+
+/* ---------- validate ---------- */
+let info = { types: [], samples: [], cases: [] };
+const chosenSamples = new Set();
+
+function renderSamples() {
+  show($("samples"), ...info.samples.map((name) => {
+    const chip = el("button", { class: "chip" + (chosenSamples.has(name) ? " sel" : ""), type: "button", title: "Select; double-click to open" }, name);
+    chip.addEventListener("click", () => { chosenSamples.has(name) ? chosenSamples.delete(name) : chosenSamples.add(name); renderSamples(); updateScenario(); });
+    chip.addEventListener("dblclick", () => window.open(`/samples/${encodeURIComponent(name)}`, "_blank", "noopener"));
+    return chip;
+  }));
+}
+
+function updateScenario() {
+  const count = $("files").files.length + chosenSamples.size;
+  const type = $("vtype").value, months = $("vmonths").value;
+  const scenario = !type && !months ? "S1: no type" : type && !months ? "S2: type" : type ? "S3: type + duration" : "Duration without a type: each document is identified, the duration applies to periodic ones";
+  $("scenario").textContent = count ? `${count} file(s). ${scenario}.` : "";
+}
+for (const id of ["files", "vtype", "vmonths"]) $(id).addEventListener("change", updateScenario);
+
+$("case").addEventListener("change", () => {
+  const picked = info.cases.find((item) => item.id === $("case").value);
+  if (!picked) { $("case-note").textContent = ""; return; }
+  chosenSamples.clear();
+  picked.files.forEach((name) => chosenSamples.add(name));
+  $("files").value = "";
+  $("vtype").value = picked.expected_type || "";
+  $("vmonths").value = picked.months ? String(picked.months) : "";
+  $("vtoday").value = info.cases_validation_date || "";
+  $("case-note").textContent = `Expected overall: ${picked.overall}. ${picked.note}`;
+  renderSamples(); updateScenario();
+});
+
+function renderDocument(doc) {
+  const facts = el("div", { class: "muted small", style: "margin:6px 0" },
+    `expected ${doc.expected_type ?? "none"} · detected ${doc.detected_type ?? "unknown"} · ${doc.time_model ?? "no time model"} · identification ${doc.identification} · duration ${doc.duration_applicable ? "applies" : "does not apply"}`);
+  const rows = (doc.checks || []).map((check) => el("tr", {}, el("td", { class: "mono" }, check.check), el("td", {}, passPill(check.passed)), el("td", {}, check.detail || "")));
+  const box = el("div", { class: "doc" },
+    el("div", { class: "doc-head" }, el("strong", {}, doc.file), pill(doc.verdict)),
+    facts,
+    el("table", {}, el("thead", {}, el("tr", {}, el("th", {}, "Check"), el("th", {}, "Result"), el("th", {}, "Detail"))), el("tbody", {}, rows)));
+  if ((doc.reasons || []).length) box.append(el("p", { style: "margin-top:8px" }, "Reasons: ", doc.reasons.map((reason) => el("span", { class: "tag" }, reason))));
+  if (doc.review_comment) box.append(el("div", { class: "banner warnb", style: "margin:8px 0 0" }, el("strong", {}, "For the reviewer: "), doc.review_comment));
+  box.append(el("p", { class: "mono muted", style: "margin:8px 0 0" }, doc.fingerprint || ""));
+  return box;
+}
+
+function renderDuration(duration) {
+  if (!duration) return null;
+  if (duration.applicable === false) return el("div", { class: "panel" }, el("h2", {}, "Duration"), el("p", {}, "Not applicable: no uploaded document covers a period. Nothing fails because of it."));
+  const gaps = (duration.gaps || []).map((gap) => el("span", { class: "tag" }, `${gap.from} to ${gap.to}`));
+  return el("div", { class: "panel" },
+    el("h2", {}, "Duration ", passPill(duration.passed)),
+    el("p", {}, `${duration.required_months} month(s) of ${duration.applies_to_type} required. Covered ${duration.covered_from ?? "–"} to ${duration.covered_to ?? "–"}.`),
+    gaps.length ? el("p", {}, "Gaps: ", gaps) : el("p", { class: "muted" }, "No gaps."));
+}
+
+function renderRun(data) {
+  const nodes = [];
+  const expected = info.cases.find((item) => item.id === $("case").value);
+  if (data.result) {
+    const result = data.result;
+    const head = el("div", { class: "panel" }, el("h2", {}, "Result ", pill(result.overall)), el("p", { class: "summary" }, result.summary || ""));
+    if (expected) {
+      const match = expected.overall === result.overall;
+      head.append(el("div", { class: `banner ${match ? "okb" : "badb"}`, style: "margin:12px 0 0" },
+        match ? `Matches the expected result of case ${expected.id} (${expected.overall}).` : `Case ${expected.id} expects ${expected.overall}, the run gave ${result.overall}.`));
+    }
+    if (data.meta && data.meta.refused) head.append(el("div", { class: "banner badb", style: "margin:12px 0 0" },
+      el("strong", {}, "Not script-checked: "), `Claude was refused ${data.meta.refused} command(s) in this run, so some of the exact steps (fingerprint, dates, result check, ledger) did not run. Do not rely on this result. See Claude's full answer below.`));
+    if (data.shape && !data.shape.ok) head.append(el("div", { class: "banner badb", style: "margin:12px 0 0" }, el("strong", {}, "The result breaks the output contract: "), el("ul", {}, data.shape.errors.map((line) => el("li", {}, line)))));
+    else if (data.shape) head.append(el("p", { class: "muted small", style: "margin-top:10px" }, "Shape check (validate_result.py): well formed."));
+    (result.documents || []).forEach((doc) => head.append(renderDocument(doc)));
+    nodes.push(head);
+    const duration = renderDuration(result.duration);
+    if (duration) nodes.push(duration);
+  } else {
+    nodes.push(el("div", { class: "banner badb" }, "Claude answered, but no result JSON was found in the answer. See the full answer below."));
+  }
+  const meta = [`${data.seconds}s`];
+  if (data.meta && data.meta.turns != null) meta.push(`${data.meta.turns} turns`);
+  if (data.meta && typeof data.meta.cost_usd === "number") meta.push(`$${data.meta.cost_usd.toFixed(3)}`);
+  const tail = el("div", { class: "panel" }, el("p", { class: "muted small" }, `Run: ${meta.join(" · ")}`));
+  if (data.result) tail.append(rawDetails("Result JSON", data.result));
+  tail.append(rawDetails("Claude's full answer", data.answer || "(empty)"));
+  nodes.push(tail);
+  show($("validate-out"), ...nodes);
+}
+
+$("run").addEventListener("click", async () => {
+  const button = $("run");
+  const started = Date.now();
+  button.disabled = true;
+  show($("validate-out"));
+  const tick = setInterval(() => { $("timer").textContent = `Claude is working… ${Math.round((Date.now() - started) / 1000)}s`; }, 500);
+  try {
+    const files = await readFiles($("files"));
+    renderRun(await api("/api/validate", {
+      files, samples: [...chosenSamples],
+      expected_type: $("vtype").value || null,
+      months: $("vmonths").value ? Number($("vmonths").value) : null,
+      today: $("vtoday").value || null,
+    }));
+  } catch (error) {
+    show($("validate-out"), errorBanner(error));
+  } finally {
+    clearInterval(tick); $("timer").textContent = ""; button.disabled = !info.claude_available;
+  }
+});
+
+/* ---------- dates ---------- */
+function dateResult(out) {
+  const box = el("div", { style: "margin-top:12px" }, el("p", {}, passPill(out.passed), " ", out.detail || ""));
+  if (out.reason) box.append(el("p", {}, "Reason: ", el("span", { class: "tag" }, out.reason)));
+  if ("covered_months" in out) {
+    box.append(el("p", {}, `Full consecutive months covered: ${out.covered_months} of ${out.required_months} required. Covered ${out.covered_from ?? "–"} to ${out.covered_to ?? "–"}.`));
+    if (out.gaps.length) box.append(el("p", {}, "Gaps: ", out.gaps.map((gap) => el("span", { class: "tag" }, `${gap.from} to ${gap.to}`))));
+  }
+  box.append(el("p", { class: "muted small" }, `Validation date ${out.today}.`), rawDetails("Script output", out));
+  return box;
+}
+async function runDate(target, body) {
+  try { show(target, dateResult(await api("/api/dates", { ...body, today: $("dtoday").value || null, max_age_days: Number($("dmax").value) }))); }
+  catch (error) { show(target, errorBanner(error)); }
+}
+$("run-exp").addEventListener("click", () => runDate($("out-exp"), { command: "expiry", expiry_date: $("exp").value, valid_from: $("vfrom").value || null }));
+$("run-rec").addEventListener("click", () => runDate($("out-rec"), { command: "recency", period_end: $("pend").value }));
+
+function addPeriod(start = "", end = "") {
+  const from = el("input", { type: "date", "aria-label": "Period start" }); from.value = start;
+  const to = el("input", { type: "date", "aria-label": "Period end" }); to.value = end;
+  const remove = el("button", { class: "plain", type: "button" }, "Remove");
+  const row = el("div", { class: "row period", style: "margin-top:6px" }, from, el("span", { class: "muted" }, "to"), to, remove);
+  from.style.width = to.style.width = "170px";
+  remove.addEventListener("click", () => row.remove());
+  $("periods").append(row);
+}
+const PRESETS = {
+  fit: { months: 3, today: "2026-12-10", periods: [["2026-09-01", "2026-09-30"], ["2026-10-01", "2026-10-31"], ["2026-11-01", "2026-11-30"]] },
+  gap: { months: 3, today: "2026-12-10", periods: [["2026-09-01", "2026-09-30"], ["2026-11-01", "2026-11-30"]] },
+  overlap: { months: 3, today: "2026-12-10", periods: [["2026-09-01", "2026-10-15"], ["2026-10-10", "2026-11-30"]] },
+  six: { months: 3, today: "2026-12-10", periods: [["2026-06-01", "2026-11-30"]] },
+  old: { months: 3, today: "2026-12-10", periods: [["2026-06-01", "2026-06-30"], ["2026-07-01", "2026-08-31"]] },
+};
+for (const button of document.querySelectorAll("[data-preset]")) {
+  button.addEventListener("click", () => {
+    const preset = PRESETS[button.dataset.preset];
+    $("periods").replaceChildren();
+    preset.periods.forEach(([start, end]) => addPeriod(start, end));
+    $("months").value = preset.months; $("dtoday").value = preset.today;
+    $("run-cov").click();
+  });
+}
+$("add-period").addEventListener("click", () => addPeriod());
+$("run-cov").addEventListener("click", () => {
+  const periods = [...document.querySelectorAll(".period")].map((row) => {
+    const [from, to] = row.querySelectorAll("input");
+    return `${from.value}:${to.value}`;
+  });
+  runDate($("out-cov"), { command: "coverage", months: Number($("months").value), periods });
+});
+
+async function renderModels() {
+  const body = $("models").querySelector("tbody");
+  const rows = [];
+  for (const item of info.types) {
+    const [plain, withDuration] = await Promise.all([false, true].map((given) => api("/api/dates", { command: "time-checks", time_model: item.time_model, duration_given: given })));
+    const cell = (list) => list.length ? list.map((name) => el("span", { class: "tag" }, name)) : el("span", { class: "muted" }, "none");
+    rows.push(el("tr", {}, el("td", { class: "mono" }, item.type), el("td", {}, item.time_model), el("td", {}, cell(plain.time_checks)), el("td", {}, cell(withDuration.time_checks))));
+  }
+  body.replaceChildren(...rows);
+}
+
+/* ---------- shape ---------- */
+const FP = "sha256:" + "0".repeat(64);
+const baseDoc = (extra) => ({ file: "pan-card.pdf", fingerprint: FP, expected_type: null, detected_type: "pan_card", time_model: "lifetime", duration_applicable: false, identification: "fresh", verdict: "valid", checks: [{ check: "legible", passed: true }, { check: "required_fields", passed: true }, { check: "format", passed: true }], reasons: [], review_comment: null, ...extra });
+const EXAMPLES = {
+  valid: { overall: "valid", summary: "1 document uploaded. PAN card valid. Approved.", documents: [baseDoc({})] },
+  mismatch: { overall: "invalid", summary: "1 document uploaded. Expected a bank statement, found a PAN card. Rejected.", documents: [baseDoc({ expected_type: "bank_statement", verdict: "invalid", checks: [{ check: "type_match", passed: false, detail: "detected pan_card" }], reasons: ["type_mismatch"] })] },
+  review: { overall: "needs_review", summary: "1 document uploaded. PAN card could not be decided: the number is covered. Needs review.", documents: [baseDoc({ verdict: "needs_review", checks: [{ check: "legible", passed: null, detail: "the number is covered" }], review_comment: "Check the number on the original card. It is covered on the scan." })] },
+  broken: { overall: "valid", summary: "1 document uploaded. Approved.", documents: [baseDoc({ verdict: "needs_review", checks: [{ check: "legible", passed: null }, { check: "not_expired", passed: true }] })] },
+};
+for (const button of document.querySelectorAll("[data-example]")) {
+  button.addEventListener("click", () => { $("shape-text").value = JSON.stringify(EXAMPLES[button.dataset.example], null, 2); $("run-shape").click(); });
+}
+$("run-shape").addEventListener("click", async () => {
+  try {
+    const out = await api("/api/validate-result", { text: $("shape-text").value });
+    show($("out-shape"), out.ok
+      ? el("div", { class: "banner okb", style: "margin-top:12px" }, "Well formed. The result follows the output contract.")
+      : el("div", { class: "banner badb", style: "margin-top:12px" }, el("strong", {}, `${out.errors.length} problem(s):`), el("ul", {}, out.errors.map((line) => el("li", {}, line)))));
+  } catch (error) { show($("out-shape"), errorBanner(error)); }
+});
+
+/* ---------- memory ---------- */
+function entryRow(entry) {
+  const facts = Object.entries(entry.time_facts || {}).map(([key, value]) => el("span", { class: "tag" }, `${key} ${value}`));
+  return el("tr", {}, el("td", { class: "mono" }, (entry.fingerprint || "").slice(0, 23) + "…"), el("td", {}, entry.detected_type || "unknown"), el("td", {}, pill(entry.last_verdict)), el("td", {}, facts.length ? facts : ""), el("td", {}, entry.identity_key ? "yes" : "no"), el("td", {}, entry.validated_at || ""), el("td", { class: "mono" }, entry.catalog_version || ""));
+}
+function ledgerTable(entries) {
+  return el("table", {}, el("thead", {}, el("tr", {}, ["Fingerprint", "Type", "Last verdict", "Time facts", "Identity key", "Validated at (UTC)", "Catalog"].map((head) => el("th", {}, head)))), el("tbody", {}, entries.map(entryRow)));
+}
+async function loadLedger() {
+  try {
+    const out = await api("/api/ledger");
+    $("ledger-path").textContent = out.path;
+    const nodes = [];
+    if (out.damaged_lines.length) nodes.push(el("div", { class: "banner warnb" }, `Damaged line(s) skipped: ${out.damaged_lines.join(", ")}.`));
+    nodes.push(out.entries.length ? ledgerTable(out.entries) : el("p", { class: "muted" }, "The ledger is empty. Validate a document to add an entry."));
+    show($("out-ledger"), ...nodes);
+  } catch (error) { show($("out-ledger"), errorBanner(error)); }
+}
+$("reload-ledger").addEventListener("click", loadLedger);
+$("clear-ledger").addEventListener("click", async () => {
+  if (!confirm("Delete every entry in the ledger? The next upload of each document is validated in full.")) return;
+  try { await api("/api/ledger/clear", {}); await loadLedger(); } catch (error) { show($("out-ledger"), errorBanner(error)); }
+});
+$("run-fp").addEventListener("click", async () => {
+  try {
+    const files = await readFiles($("fp-files"));
+    if (!files.length) throw new Error("Choose at least one file.");
+    const out = await api("/api/fingerprint", { files });
+    show($("out-fp"), ...out.files.map((file) => {
+      const look = file.ledger;
+      const memory = !look.hit ? "Not in the ledger: the document would be identified from its contents."
+        : look.reuse_type ? `In the ledger as ${look.entry.detected_type}, last verdict ${look.entry.last_verdict}. The type would be reused (from_memory).`
+        : !look.catalog_current ? "In the ledger, but under another catalog version: validated again in full."
+        : "In the ledger, but the earlier verdict was needs_review: validated again in full.";
+      return el("div", { class: "doc" }, el("div", { class: "doc-head" }, el("strong", {}, file.file), el("span", { class: "muted small" }, `${file.bytes} bytes`)), el("p", { class: "mono", style: "margin:6px 0" }, file.fingerprint), el("p", {}, memory), rawDetails("Lookup output", look));
+    }));
+  } catch (error) { show($("out-fp"), errorBanner(error)); }
+});
+
+/* ---------- start ---------- */
+(async () => {
+  try {
+    info = await api("/api/info");
+    $("catver").textContent = info.catalog_version;
+    $("dmax").value = info.max_age_days;
+    for (const item of info.types) $("vtype").append(el("option", { value: item.type }, `${item.type} (${item.time_model})`));
+    for (const item of info.cases) $("case").append(el("option", { value: item.id }, `${item.id}: ${item.files.join(", ")}${item.expected_type ? " as " + item.expected_type : ""}${item.months ? ", " + item.months + " months" : ""} → ${item.overall}`));
+    $("claude-missing").hidden = info.claude_available;
+    $("run").disabled = !info.claude_available;
+    renderSamples();
+    addPeriod(); addPeriod();
+    $("shape-text").value = JSON.stringify(EXAMPLES.valid, null, 2);
+    await renderModels();
+  } catch (error) {
+    document.querySelector("main").prepend(errorBanner(new Error(`Could not reach the playground server (${error.message}). Start it with: python playground/server.py`)));
+  }
+})();
+</script>
+</body>
+</html>
