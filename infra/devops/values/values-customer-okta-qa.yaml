@@ -56,8 +56,11 @@ bffCustomer:
     ACS_SENDER_ADDRESS: DoNotReply@44a9f698-a520-4663-9de4-20bb5f2e8584.azurecomm.net
     # Bounced invitation emails are recorded through user-service (X-Service-Token = qa-user-service-token).
     USER_SERVICE_URL: http://user-service:8003
-    # INVITATION_SERVICE_URL unset: the API accepts only an https URL, and invitation-service is cluster-internal
-    # (plain http). Until then "request a new invitation" shows the failure screen.
+    # invitation-service by its in-cluster Service name (plain http, accepted only for that name: the key travels
+    # unencrypted and no NetworkPolicy limits who can reach it yet, see internal-services-dev.md). Used for
+    # "request a new invitation" and to close a password reset. The key is INVITATION_SERVICE_API_KEY (below,
+    # the same vault entry invitation-service checks as INTERNAL_API_KEY: rotating it changes both).
+    INVITATION_SERVICE_URL: http://invitation-service:8007
     # Okta archive (okta_client.archive_setup): every httpx call to Okta, masked, to Cold blob storage.
     # Stays off until Terraform creates the container (envs/qa/data.tfvars: containers = []) and both
     # workload identities hold Storage Blob Data Contributor on it. Then set ENABLED "true" and
@@ -98,6 +101,8 @@ keyVault:
     - { objectName: qa-okta-event-hook-secret, envName: OKTA_EVENT_HOOK_SECRET }
     # bff-customer's own key at user-service (its entry in the JSON of qa-user-service-tokens below).
     - { objectName: qa-user-service-token, envName: USER_SERVICE_TOKEN }
+    # The key bff-customer sends to invitation-service (the same vault entry invitation-service checks as INTERNAL_API_KEY).
+    - { objectName: qa-invitation-api-key, envName: INVITATION_SERVICE_API_KEY }
     # Sessions in the database: refresh-token encryption and service-token signing. Without these the API stops at start-up.
     - { objectName: qa-session-refresh-token-keys, envName: SESSION_REFRESH_TOKEN_KEYS }
     - { objectName: qa-service-token-private-key-pem, envName: SERVICE_TOKEN_PRIVATE_KEY_PEM }
