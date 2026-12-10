@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+from urllib.parse import parse_qs
 
 import httpx
 import jwt
@@ -31,12 +32,25 @@ class FakeOkta:
         self.token_type = token_type
         self.token_nonce = token_nonce  # when set, the first token request is asked for a nonce
         self.token_proofs: list[str | None] = []
+        self.token_jtis: list[str] = []  # the jti of each client assertion Okta was sent
         self.api_requests: list[httpx.Request] = []
         self.api_nonce: str | None = None  # when set, the first API call is asked for a nonce
 
     def handle(self, request: httpx.Request) -> httpx.Response:
         if request.url.path == "/oauth2/v1/token":
             self.token_proofs.append(request.headers.get("dpop"))
+            assertion = parse_qs(request.content.decode())["client_assertion"][0]
+            jti = str(jwt.decode(assertion, options={"verify_signature": False})["jti"])
+            if jti in self.token_jtis:
+                # Okta spends an assertion on first sight, even on a nonce challenge (MPL339-D17).
+                return httpx.Response(
+                    400,
+                    json={
+                        "error": "invalid_client",
+                        "error_description": "client_assertion_already_used",
+                    },
+                )
+            self.token_jtis.append(jti)
             if self.token_nonce and len(self.token_proofs) == 1:
                 return httpx.Response(
                     400,
@@ -100,6 +114,7 @@ async def test_a_nonce_challenge_on_the_token_request_is_answered_once(pem: str)
 
     assert len(okta.token_proofs) == 2
     assert claims(okta.token_proofs[1])["nonce"] == "n-1"
+    assert len(set(okta.token_jtis)) == 2  # the retry has a new client assertion (MPL339-D17)
 
 
 async def test_calls_carry_a_dpop_token_and_a_proof_bound_to_it(pem: str) -> None:
