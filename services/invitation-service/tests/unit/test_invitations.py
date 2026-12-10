@@ -804,6 +804,45 @@ def test_each_okta_failure_has_its_own_status_and_code(
     assert "errorSummary" not in response.text and okta_code not in response.text
 
 
+def test_a_server_error_on_the_activation_is_not_retryable_because_the_email_may_have_gone_out(
+    env: Env,
+) -> None:
+    env.okta["fn"] = okta_fails_at("/lifecycle/activate", 503, "E0000009")
+
+    response = env.invite()
+
+    assert response.status_code == 502
+    detail = response.json()["detail"]
+    assert detail["code"] == "okta_outcome_unknown"
+    assert detail["retryable"] is False
+    assert detail["reference"] == response.headers["x-request-id"]
+    activations = [c for c in env.okta_calls if c.url.path.endswith("/lifecycle/activate")]
+    assert len(activations) == 1  # never repeated
+
+
+def test_a_server_error_on_a_resend_is_not_retryable_because_the_email_may_have_gone_out(
+    env: Env,
+) -> None:
+    env.users.existing = user_json(status="invited")
+    base = okta_user_exists("PROVISIONED")
+
+    def reactivate_fails(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/lifecycle/reactivate"):
+            return httpx.Response(503, json={"errorCode": "E0000009", "errorSummary": "x"})
+        return base(request)
+
+    env.okta["fn"] = reactivate_fails
+
+    response = resend(env)
+
+    assert response.status_code == 502
+    detail = response.json()["detail"]
+    assert detail["code"] == "okta_outcome_unknown"
+    assert detail["retryable"] is False
+    reactivations = [c for c in env.okta_calls if c.url.path.endswith("/lifecycle/reactivate")]
+    assert len(reactivations) == 1
+
+
 # --- the failure line: its level (MPL344-D6) and the correlation ID it keeps (MPL344-D4) ---
 
 CORRELATION_ID = "QA-CORR-0001"
