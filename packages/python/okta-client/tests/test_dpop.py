@@ -179,6 +179,37 @@ async def test_a_read_by_login_signs_the_decoded_path(pem: str, call: str, login
     assert htu == f"{ORG}/api/v1/users/{login}"  # the proof names the decoded path
 
 
+@pytest.mark.parametrize("answer", [400, 401])
+async def test_a_refused_proof_is_named_not_reported_as_a_plain_failure(
+    pem: str, answer: int
+) -> None:
+    def refuse(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/oauth2/v1/token":
+            return FakeOkta().handle(request)
+        return httpx.Response(
+            answer, headers={"www-authenticate": 'DPoP error="invalid_dpop_proof"'}
+        )
+
+    tokens = OktaOAuthTokenProvider(
+        httpx.AsyncClient(transport=httpx.MockTransport(refuse)),
+        org_url=ORG,
+        client_id="0oa1",
+        private_key=pem,
+        scopes=["okta.users.manage"],
+        dpop=True,
+    )
+    users = OktaUsersApiClient(
+        httpx.AsyncClient(base_url=ORG, transport=httpx.MockTransport(refuse)),
+        token_provider=tokens,
+    )
+
+    with pytest.raises(OktaAuthError) as caught:
+        await users.get_user("a@b.com")
+
+    assert caught.value.code == "invalid_dpop_proof"
+    assert caught.value.status_code == answer
+
+
 async def test_each_call_has_its_own_proof(pem: str) -> None:
     okta = FakeOkta()
     users = client(okta, provider(okta, pem))
