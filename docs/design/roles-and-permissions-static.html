@@ -105,7 +105,7 @@
 
   <div class="journey">
     <div class="step"><div class="n">STEP 1</div><div class="t">Provision</div><div class="d">Staff are pre-created in the database. A customer contact is created by the invitation flow. A sign-in never creates or activates anyone.</div></div>
-    <div class="step mfa"><div class="n">STEP 2</div><div class="t">Assign a role</div><div class="d">An admin gives a staff member a role (<code>user_group</code>). Customers get <code>primary</code> or <code>secondary</code> automatically.</div></div>
+    <div class="step mfa"><div class="n">STEP 2</div><div class="t">Assign a role</div><div class="d">An admin gives a staff member an <b>internal</b> role (<code>user_group</code>). Customers get the <b>external</b> role <code>primary</code> or <code>secondary</code> automatically. Each role carries a <code>role_type</code> that says which.</div></div>
     <div class="step"><div class="n">STEP 3</div><div class="t">Sign in</div><div class="d">The sign-in reads the user's permissions. None at all means no session (<code>NoRole</code>).</div></div>
     <div class="step"><div class="n">STEP 4</div><div class="t">Call a route</div><div class="d">The interceptor finds the route's declaration and identifies the caller from the cookie or service token.</div></div>
     <div class="step ok"><div class="n">STEP 5</div><div class="t">Read permissions</div><div class="d">The caller's codes are read from the database on this call (3 second limit).</div></div>
@@ -116,11 +116,15 @@
     <div class="card"><span class="tag t-live">Built</span><div class="big">Deny by default</div><div class="small">A route with no declaration is a 403 at run time, and the app refuses to start if one exists (<code>assert_routes_declared</code>).</div></div>
     <div class="card"><span class="tag t-live">Built</span><div class="big">Live permissions</div><div class="small">Codes are read from the database on every call. Removing a role takes effect on the next request, not at session end.</div></div>
     <div class="card"><span class="tag t-live">Built</span><div class="big">Fail closed</div><div class="small">A permission-store error or timeout is a 503, never an allow. A user with no database row is a 403.</div></div>
-    <div class="card"><span class="tag t-note">Proposed</span><div class="big">The matrix</div><div class="small">The 13 permission codes and 9 roles are seeded, but the requirement document says they are "to be confirmed with function leads". Not signed off.</div></div>
+    <div class="card"><span class="tag t-note">Proposed</span><div class="big">The matrix</div><div class="small">13 permission codes and 11 roles (9 internal, 2 external). The requirement document says the matrix is "to be confirmed with function leads". Not signed off. <code>ROLE_0001</code> removed every role-to-permission mapping, so until a mapping is applied every role holds nothing (<a href="#gaps">G10</a>).</div></div>
   </div>
 
   <div class="callout">
-    <b>What this document covers.</b> The code as built on <code>dev</code> at <code>8127240</code>: <code>packages/python/authz-core</code>, <code>session-core</code>, <code>session-login</code>, the <code>mckesson_db</code> access model and migrations 0008 and 0011, the route declarations in <code>bff-customer</code>, <code>bff-internal</code>, <code>user-service</code> and <code>invitation-service</code>, and ADR-0007. It is read from source and was not run. I did not read the <code>web-internal</code> screens (a search for admin or role pages found none, see <a href="#gaps">G6</a>).
+    <b>Updated for <code>ROLE_0001</code> (role type and the final role list).</b> Sections 1, 2, 4, 5 and 6 and gap G10 describe the change from <code>feature/roles</code> (migration <code>ROLE_0001_role_type.py</code>, revises <code>MPL971_0001</code>), which is not on <code>dev</code> yet. Everything else is still as built on <code>dev</code>.
+  </div>
+
+  <div class="callout">
+    <b>What this document covers.</b> The code as built on <code>dev</code> at <code>8127240</code>:<code>packages/python/authz-core</code>, <code>session-core</code>, <code>session-login</code>, the <code>mckesson_db</code> access model and migrations 0008 and 0011, the route declarations in <code>bff-customer</code>, <code>bff-internal</code>, <code>user-service</code> and <code>invitation-service</code>, and ADR-0007. It is read from source and was not run. I did not read the <code>web-internal</code> screens (a search for admin or role pages found none, see <a href="#gaps">G6</a>).
   </div>
 </section>
 
@@ -153,41 +157,61 @@
 
   <table>
     <tr><th>Table</th><th>Meaning</th><th>Key rules</th></tr>
-    <tr><td><code>auth_group</code></td><td>A role, such as <code>onboarding.team_lead</code>.</td><td>Unique name. <code>is_active = false</code> makes it grant nothing without deleting it.</td></tr>
+    <tr><td><code>auth_group</code></td><td>A role, such as <code>onboarding.team_lead</code>.</td><td>Unique name. <code>is_active = false</code> makes it grant nothing without deleting it. <code>role_type</code> (<code>internal</code> or <code>external</code>) is <b>NOT NULL with no default</b>, so a role must say who may hold it (<code>auth_group_role_type_ck</code>).</td></tr>
     <tr><td><code>auth_permission</code></td><td>One permission code, such as <code>document.review</code>.</td><td>Unique code. Inactive permissions grant nothing.</td></tr>
     <tr><td><code>auth_group_permission</code></td><td>Which permissions a role carries.</td><td>One row per pair. Replaced as a set by the admin screen.</td></tr>
-    <tr><td><code>user_group</code></td><td>Which staff member holds which role in which tenant.</td><td>The database rejects an external user, a tenant the user does not belong to, an unknown role, and a repeat assignment. Staff roles are assigned in the internal tenant.</td></tr>
+    <tr><td><code>user_group</code></td><td>Which staff member holds which role in which tenant.</td><td>The database rejects an external user, a tenant the user does not belong to, an unknown role, an <b>external role</b> and a repeat assignment. Staff roles are assigned in the internal tenant. A <code>role_type</code> column pinned to <code>internal</code> and the composite foreign key <code>user_group_role_fk (group_uid, role_type)</code> to <code>auth_group</code> do the role check, the way <code>(user_uid, user_type)</code> already pins the user. A role someone holds cannot change type.</td></tr>
   </table>
+
+  <h3>Role type and the final role list (<code>ROLE_0001</code>)</h3>
+  <table>
+    <tr><th>Role type</th><th>Roles</th><th>Held by</th></tr>
+    <tr><td><code>internal</code></td><td><code>onboarding.specialist</code>, <code>onboarding.team_lead</code>, <code>credit.specialist</code>, <code>mdm.specialist</code>, <code>gpo.specialist</code>, <code>sales.account_manager</code>*, <code>customer_success.specialist</code>*, <code>technology.specialist</code>*, <code>portal.admin</code></td><td>Staff, through <code>user_group</code>.</td></tr>
+    <tr><td><code>external</code></td><td><code>primary</code>, <code>secondary</code></td><td>Customer contacts, through <code>user_addon_info.is_primary</code>. Never through <code>user_group</code>.</td></tr>
+  </table>
+  <p class="small">* New in <code>ROLE_0001</code>; the migration creates them. The role list and each role's type are set in the migration and mirrored by <code>role_type_of()</code> in <code>permission_matrix.py</code>.</p>
+  <ul class="tight small">
+    <li><b>Every role loses every permission.</b> The migration deletes all rows of <code>auth_group_permission</code>. The permissions in <code>auth_permission</code> are kept. A role that holds nothing is denied everything, and that includes <code>portal.admin</code>, which no longer holds <code>roles.manage</code> (see <a href="#gaps">G10</a>).</li>
+    <li><b>Roles outside the list.</b> <code>credit.team_lead</code>, <code>onboarding.reviewer</code> and <code>onboarding.viewer</code> are deleted when nobody holds them. Any other role outside the list (an administrator's own, or one of those three still held) is kept and deactivated (<code>is_active</code> false), typed <code>internal</code>. Nothing an administrator made is deleted.</li>
+    <li><b>Listed roles keep <code>is_active</code>.</b> A role an administrator had deactivated stays deactivated.</li>
+    <li><b>The migration refuses to run</b> if a staff member already holds an external role (<code>primary</code> or <code>secondary</code>). Nothing is half applied.</li>
+    <li><b>Downgrade is partial.</b> It drops the columns and constraints and removes the three new roles when nobody holds them. It cannot restore the deleted mappings, the deleted roles or the deactivated roles. Migration 0011 holds the earlier matrix, so rerun it only on a database you can rebuild.</li>
+  </ul>
   <p class="small">All four carry <code>created_by</code> and <code>updated_by</code> from the <code>X-Actor-Uid</code> the admin flow forwards, so every change records who made it.</p>
 </section>
 
 <!-- ───────────────────────── MATRIX ───────────────────────── -->
 <section id="matrix">
   <h2>2. The permission matrix</h2>
-  <p class="lede">Migration 0011 seeds this grid from the requirement document (Epic E5, page 5). <code>permission_matrix.py</code> is the readable copy, and a test keeps the two identical. <span class="tag t-note">Proposed</span> The document itself says the matrix is to be confirmed with function leads.</p>
+  <p class="lede">Migration 0011 seeded an earlier version of this grid from the requirement document (Epic E5, page 5). <code>permission_matrix.py</code> is the readable copy for the current role list. <span class="tag t-note">Proposed</span> The document itself says the matrix is to be confirmed with function leads.</p>
+
+  <div class="callout">
+    <b>The database holds none of this grid right now.</b> <code>ROLE_0001</code> deleted every role-to-permission mapping, so the grid below is the proposed matrix in <code>permission_matrix.py</code>, not what the database grants. Until a mapping is applied every role holds nothing and is denied everything. The service tests grant the matrix themselves. * The three new roles have no team lead of their own, so the matrix gives them the permissions the removed <code>credit.team_lead</code> held; that mapping is a separate migration, <code>ROLE_0002</code>, not part of <code>ROLE_0001</code>.
+  </div>
 
   <table class="matrix">
-    <tr><th>Permission</th><th>Onb. spec.</th><th>Onb. lead</th><th>Credit spec.</th><th>Credit lead</th><th>MDM spec.</th><th>GPO spec.</th><th>Admin</th><th>Customer (primary, secondary)</th></tr>
-    <tr><td><code>queue.view_own</code></td><td class="y">Y</td><td class="y">Y</td><td class="y">Y</td><td class="y">Y</td><td class="y">Y</td><td class="y">Y</td><td class="y">Y</td><td class="n">-</td></tr>
-    <tr><td><code>queue.view_team</code></td><td class="n">-</td><td class="y">Y</td><td class="n">-</td><td class="y">Y</td><td class="n">-</td><td class="n">-</td><td class="y">Y</td><td class="n">-</td></tr>
-    <tr><td><code>document.review</code></td><td class="y">Y</td><td class="y">Y</td><td class="n">-</td><td class="n">-</td><td class="n">-</td><td class="n">-</td><td class="n">-</td><td class="n">-</td></tr>
-    <tr><td><code>signoff.business_unit</code></td><td class="n">-</td><td class="n">-</td><td class="y">Y</td><td class="y">Y</td><td class="y">Y</td><td class="y">Y</td><td class="n">-</td><td class="n">-</td></tr>
-    <tr><td><code>task.reassign</code></td><td class="n">-</td><td class="y">Y</td><td class="n">-</td><td class="y">Y</td><td class="n">-</td><td class="n">-</td><td class="y">Y</td><td class="n">-</td></tr>
-    <tr><td><code>envelope.void_request</code></td><td class="y">Y</td><td class="y">Y</td><td class="n">-</td><td class="n">-</td><td class="n">-</td><td class="n">-</td><td class="n">-</td><td class="n">-</td></tr>
-    <tr><td><code>envelope.void_approve</code></td><td class="n">-</td><td class="y">Y</td><td class="n">-</td><td class="n">-</td><td class="n">-</td><td class="n">-</td><td class="y">Y</td><td class="n">-</td></tr>
-    <tr><td><code>validation.override</code></td><td class="n">-</td><td class="y">Y</td><td class="n">-</td><td class="y">Y</td><td class="n">-</td><td class="n">-</td><td class="y">Y</td><td class="n">-</td></tr>
-    <tr><td><code>configurator.access</code></td><td class="n">-</td><td class="n">-</td><td class="n">-</td><td class="n">-</td><td class="n">-</td><td class="n">-</td><td class="y">Y</td><td class="n">-</td></tr>
-    <tr><td><code>roles.manage</code></td><td class="n">-</td><td class="n">-</td><td class="n">-</td><td class="n">-</td><td class="n">-</td><td class="n">-</td><td class="y">Y</td><td class="n">-</td></tr>
-    <tr><td><code>case.view_cross_team</code></td><td class="n">-</td><td class="y">Y</td><td class="n">-</td><td class="y">Y</td><td class="n">-</td><td class="n">-</td><td class="y">Y</td><td class="n">-</td></tr>
-    <tr><td><code>invitation.resend</code></td><td class="y">Y</td><td class="y">Y</td><td class="n">-</td><td class="n">-</td><td class="n">-</td><td class="n">-</td><td class="y">Y</td><td class="n">-</td></tr>
-    <tr><td><code>wizard.access</code></td><td class="n">-</td><td class="n">-</td><td class="n">-</td><td class="n">-</td><td class="n">-</td><td class="n">-</td><td class="n">-</td><td class="c">Y</td></tr>
+    <tr><th>Permission</th><th>Onb. spec.</th><th>Onb. lead</th><th>Credit spec.</th><th>MDM spec.</th><th>GPO spec.</th><th>Sales acct. mgr.*</th><th>Cust. success spec.*</th><th>Technology spec.*</th><th>Admin</th><th>Customer (primary, secondary)</th></tr>
+    <tr><td><code>queue.view_own</code></td><td class="y">Y</td><td class="y">Y</td><td class="y">Y</td><td class="y">Y</td><td class="y">Y</td><td class="y">Y</td><td class="y">Y</td><td class="y">Y</td><td class="y">Y</td><td class="n">-</td></tr>
+    <tr><td><code>queue.view_team</code></td><td class="n">-</td><td class="y">Y</td><td class="n">-</td><td class="n">-</td><td class="n">-</td><td class="y">Y</td><td class="y">Y</td><td class="y">Y</td><td class="y">Y</td><td class="n">-</td></tr>
+    <tr><td><code>document.review</code></td><td class="y">Y</td><td class="y">Y</td><td class="n">-</td><td class="n">-</td><td class="n">-</td><td class="n">-</td><td class="n">-</td><td class="n">-</td><td class="n">-</td><td class="n">-</td></tr>
+    <tr><td><code>signoff.business_unit</code></td><td class="n">-</td><td class="n">-</td><td class="y">Y</td><td class="y">Y</td><td class="y">Y</td><td class="y">Y</td><td class="y">Y</td><td class="y">Y</td><td class="n">-</td><td class="n">-</td></tr>
+    <tr><td><code>task.reassign</code></td><td class="n">-</td><td class="y">Y</td><td class="n">-</td><td class="n">-</td><td class="n">-</td><td class="y">Y</td><td class="y">Y</td><td class="y">Y</td><td class="y">Y</td><td class="n">-</td></tr>
+    <tr><td><code>envelope.void_request</code></td><td class="y">Y</td><td class="y">Y</td><td class="n">-</td><td class="n">-</td><td class="n">-</td><td class="n">-</td><td class="n">-</td><td class="n">-</td><td class="n">-</td><td class="n">-</td></tr>
+    <tr><td><code>envelope.void_approve</code></td><td class="n">-</td><td class="y">Y</td><td class="n">-</td><td class="n">-</td><td class="n">-</td><td class="n">-</td><td class="n">-</td><td class="n">-</td><td class="y">Y</td><td class="n">-</td></tr>
+    <tr><td><code>validation.override</code></td><td class="n">-</td><td class="y">Y</td><td class="n">-</td><td class="n">-</td><td class="n">-</td><td class="y">Y</td><td class="y">Y</td><td class="y">Y</td><td class="y">Y</td><td class="n">-</td></tr>
+    <tr><td><code>configurator.access</code></td><td class="n">-</td><td class="n">-</td><td class="n">-</td><td class="n">-</td><td class="n">-</td><td class="n">-</td><td class="n">-</td><td class="n">-</td><td class="y">Y</td><td class="n">-</td></tr>
+    <tr><td><code>roles.manage</code></td><td class="n">-</td><td class="n">-</td><td class="n">-</td><td class="n">-</td><td class="n">-</td><td class="n">-</td><td class="n">-</td><td class="n">-</td><td class="y">Y</td><td class="n">-</td></tr>
+    <tr><td><code>case.view_cross_team</code></td><td class="n">-</td><td class="y">Y</td><td class="n">-</td><td class="n">-</td><td class="n">-</td><td class="y">Y</td><td class="y">Y</td><td class="y">Y</td><td class="y">Y</td><td class="n">-</td></tr>
+    <tr><td><code>invitation.resend</code></td><td class="y">Y</td><td class="y">Y</td><td class="n">-</td><td class="n">-</td><td class="n">-</td><td class="n">-</td><td class="n">-</td><td class="n">-</td><td class="y">Y</td><td class="n">-</td></tr>
+    <tr><td><code>wizard.access</code></td><td class="n">-</td><td class="n">-</td><td class="n">-</td><td class="n">-</td><td class="n">-</td><td class="n">-</td><td class="n">-</td><td class="n">-</td><td class="n">-</td><td class="c">Y</td></tr>
   </table>
 
   <ul class="tight small">
-    <li><b>Admin keeps older grants.</b> <code>portal.admin</code> already existed from migration 0008 with <code>onboarding.*</code> and <code>rules.edit</code>. Migration 0011 only adds to it, so the admin's true set is larger than the column above (the grid shows only what 0011 adds).</li>
+    <li><b>Admin older grants.</b> <code>portal.admin</code> existed from migration 0008 with <code>onboarding.*</code> and <code>rules.edit</code>, and 0011 added the Admin column above. <code>ROLE_0001</code> deleted every mapping, including those, so the admin holds nothing in the database until it is mapped again.</li>
+    <li><b>Credit lead column removed.</b> <code>credit.team_lead</code> is no longer a role (<code>ROLE_0001</code> deletes it when nobody holds it, otherwise deactivates it).</li>
     <li><b>Roles left out on purpose.</b> The document names Regulatory and the MDM and GPO Team Leads but gives no grid for them. They are not invented: until confirmed, they hold nothing, and a role that holds nothing is denied everything.</li>
     <li><b>Customer roles are equal.</b> The document says a customer's role (primary, signer, financial) does not change access, so <code>primary</code> and <code>secondary</code> hold exactly <code>wizard.access</code>.</li>
-    <li><b>Descriptions.</b> The 13 codes and 9 role descriptions are kept in <code>ACTIONS</code> and <code>ROLE_DESCRIPTIONS</code>.</li>
+    <li><b>Descriptions.</b> The 13 codes and 11 role descriptions are kept in <code>ACTIONS</code> and <code>ROLE_DESCRIPTIONS</code>.</li>
   </ul>
 
   <div class="callout">
@@ -256,7 +280,7 @@
         return frozenset()
     return await _matrix_codes(session, {PRIMARY if is_primary else SECONDARY})</pre>
 
-  <p class="small">A customer cannot be given a staff role: the database rejects an external user in <code>user_group</code>, and the customer branch above never reads that table.</p>
+  <p class="small">A customer cannot be given a staff role: the database rejects an external user in <code>user_group</code>, and the customer branch above never reads that table. The reverse holds too: a staff member cannot be given an external role (<code>primary</code>, <code>secondary</code>), because <code>user_group_role_fk</code> only accepts a role whose <code>role_type</code> is <code>internal</code>.</p>
 </section>
 
 <!-- ───────────────────────── SESSIONS ───────────────────────── -->
@@ -269,7 +293,7 @@
   <table>
     <tr><th>Rule</th><th>What the code does</th></tr>
     <tr><td>Not active</td><td>Refused at sign-in (<code>NotActive</code>). No session.</td></tr>
-    <tr><td>No role</td><td>Refused (<code>NoRole</code>), any session the user had is ended. Staff are sent to <code>STAFF_PENDING_URL</code>. A customer with no codes is logged as a warning (<code>external_role_empty</code>), which usually means the <code>primary</code> and <code>secondary</code> groups were not seeded.</td></tr>
+    <tr><td>No role</td><td>Refused (<code>NoRole</code>), any session the user had is ended. After <code>ROLE_0001</code> every role holds nothing until mappings are applied, so this refusal applies to every user, staff and customer, until then. Staff are sent to <code>STAFF_PENDING_URL</code>. A customer with no codes is logged as a warning (<code>external_role_empty</code>), which usually means the <code>primary</code> and <code>secondary</code> groups were not seeded.</td></tr>
     <tr><td>No tenant</td><td>A customer with no tenant is refused (<code>NoTenant</code>).</td></tr>
     <tr><td>One session per user</td><td>A new sign-in ends the previous session. A row lock makes two simultaneous sign-ins take turns.</td></tr>
     <tr><td>Staff never created at sign-in</td><td>Staff are pre-provisioned. A staff row with no role gets no session.</td></tr>
@@ -297,9 +321,9 @@
   <table>
     <tr><th>Resource</th><th>Operations</th><th>Notable behaviour</th></tr>
     <tr><td><code>/auth-permissions</code></td><td>create, list, get, update, delete</td><td>Delete returns 409 <code>in_use</code> while a role carries it. Deactivate instead (PATCH <code>is_active</code>).</td></tr>
-    <tr><td><code>/auth-groups</code> (roles)</td><td>create, list, get, update, delete</td><td>Delete removes the role's mappings, but returns 409 <code>in_use</code> while it is assigned to anyone. Deactivate instead.</td></tr>
+    <tr><td><code>/auth-groups</code> (roles)</td><td>create, list, get, update, delete</td><td>Create requires <code>role_type</code> (<code>internal</code> or <code>external</code>). Delete removes the role's mappings, but returns 409 <code>in_use</code> while it is assigned to anyone. Deactivate instead.</td></tr>
     <tr><td><code>/auth-groups/{id}/permissions</code></td><td>list, replace (PUT), add, remove</td><td>PUT replaces the set with exactly the list given (what the screen saves). The role row is locked, only the difference is written, and kept mappings keep their original creator.</td></tr>
-    <tr><td><code>/user-groups</code></td><td>assign, list, get, revoke</td><td>409 <code>already_assigned</code> for a repeat. 422 for an external user, a user not in the tenant, or an unknown role. Revoke is one statement, so two simultaneous revokes cannot both succeed.</td></tr>
+    <tr><td><code>/user-groups</code></td><td>assign, list, get, revoke</td><td>409 <code>already_assigned</code> for a repeat. 422 for an external user, a user not in the tenant, an unknown role, or an external role. Revoke is one statement, so two simultaneous revokes cannot both succeed.</td></tr>
     <tr><td><code>/users/{id}/access</code></td><td>get</td><td>The effective result: the active roles and the active permissions the person holds in the tenant (internal tenant by default).</td></tr>
   </table>
   <p class="small">An anonymous edit (no actor) never overwrites who made the previous change. Every one of these routes is declared <code>@trusted_service_for(BFF_INTERNAL)</code>, so only the staff BFF can reach them, and only after its own <code>roles.manage</code> check.</p>
@@ -407,6 +431,7 @@
     <tr><td>G7</td><td>A staff member with several roles gets the union, with no way to express "deny" or to scope a role to a team or customer. <code>case.view_cross_team</code> is all or nothing.</td><td><code>load_staff_access</code></td><td>Cannot model "only my team's cases" in permissions. Team scoping would need another mechanism.</td><td class="sev sev-lo">Low</td></tr>
     <tr><td>G8</td><td>A permission read on every call adds a database round trip to every authorized request. There is no cache by design.</td><td><code>DbPermissionSource</code></td><td>Accuracy is bought with load. Fine now, worth measuring at scale. The 3 s timeout turns a slow database into 503s.</td><td class="sev sev-lo">Low</td></tr>
     <tr><td>G9</td><td>Reviewer action permissions are checked partly in the handler (<code>_require_action_permission</code>), not only by the declaration, so the route-level declaration is broader than the real requirement.</td><td><code>routes/onboarding.py</code></td><td>The declaration alone does not show the rule. A new action added without a mapping needs to fail closed (I did not verify that).</td><td class="sev sev-lo">Low</td></tr>
+    <tr><td>G10</td><td><code>ROLE_0001</code> deleted every row of <code>auth_group_permission</code>. Until a mapping is applied, every role (including <code>portal.admin</code>, which loses <code>roles.manage</code>) holds nothing, and a role that holds nothing gets no session. The mapping of the three new roles is a separate migration (<code>ROLE_0002</code>); nothing on <code>feature/roles</code> maps the other roles again.</td><td><code>ROLE_0001_role_type.py</code></td><td>Nobody holding only unmapped roles can sign in, and nobody can open the admin screen to fix it, until mappings are applied by a migration or directly in the database.</td><td class="sev sev-hi">High</td></tr>
   </table>
 </section>
 
@@ -450,7 +475,7 @@
 
 </main>
 
-<footer>Source: <code>packages/python/authz-core</code>, <code>session-core</code>, <code>session-login</code>, <code>db-migrations</code>, <code>apps/bff-customer</code>, <code>apps/bff-internal</code>, <code>services/user-service</code>, <code>services/invitation-service</code> and ADR-0007 on <code>dev@8127240</code>. Read from source on 2026-12-07; not run.</footer>
+<footer>Source: <code>packages/python/authz-core</code>, <code>session-core</code>, <code>session-login</code>, <code>db-migrations</code>, <code>apps/bff-customer</code>, <code>apps/bff-internal</code>, <code>services/user-service</code>, <code>services/invitation-service</code> and ADR-0007 on <code>dev@8127240</code>. Read from source on 2026-12-07; not run. Role type and the final role list (<code>ROLE_0001</code>) read from <code>feature/roles</code> on 2026-12-10; not run.</footer>
 
 </body>
 </html>
