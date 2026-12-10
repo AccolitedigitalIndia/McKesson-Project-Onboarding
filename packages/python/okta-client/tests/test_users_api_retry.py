@@ -20,6 +20,7 @@ from okta_client.retry import RetryPolicy
 from okta_client.users_api import (
     OktaAuthError,
     OktaError,
+    OktaOutcomeUnknownError,
     OktaRateLimitError,
     OktaUnavailableError,
     OktaUserExistsError,
@@ -225,9 +226,24 @@ async def test_an_activation_is_not_repeated_when_it_may_have_gone_through(
     call: str, step: Step
 ) -> None:
     fake = Fake(step, httpx.Response(200, json={}))
-    with pytest.raises((OktaUnavailableError, OktaError)):
+    with pytest.raises(OktaOutcomeUnknownError):  # an outage, and Okta may have acted (MPL344-D11)
         await getattr(make(fake), call)("00u1")
     assert fake.calls == 1
+
+
+@pytest.mark.parametrize("call", ["activate_and_send_email", "resend_activation"])
+@pytest.mark.parametrize("status", [500, 502, 503, 504])
+async def test_a_server_error_on_an_activation_is_unavailable_with_its_details(
+    call: str, status: int
+) -> None:
+    fake = Fake(httpx.Response(status, json={"errorCode": "E0000009"}))
+    with pytest.raises(OktaOutcomeUnknownError) as caught:
+        await getattr(make(fake), call)("00u1")
+    assert isinstance(caught.value, OktaUnavailableError)
+    assert fake.calls == 1  # not repeated: a second email could go out
+    assert caught.value.status_code == status
+    assert caught.value.code == "E0000009"
+    assert not isinstance(caught.value, OktaRateLimitError)
 
 
 @pytest.mark.parametrize("call", ["activate_and_send_email", "resend_activation"])

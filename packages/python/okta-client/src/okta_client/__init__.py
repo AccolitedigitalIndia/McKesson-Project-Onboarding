@@ -13,6 +13,7 @@ from okta_client.retry import RetryPolicy
 from okta_client.users_api import (
     OktaAuthError,
     OktaError,
+    OktaOutcomeUnknownError,
     OktaRateLimitError,
     OktaUnavailableError,
     OktaUserExistsError,
@@ -29,6 +30,7 @@ __all__ = [
     "OktaAuthError",
     "OktaError",
     "OktaOAuthTokenProvider",
+    "OktaOutcomeUnknownError",
     "OktaRateLimitError",
     "OktaResponseLog",
     "OktaTokenError",
