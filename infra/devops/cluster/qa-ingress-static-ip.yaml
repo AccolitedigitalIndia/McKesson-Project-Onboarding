@@ -5,7 +5,7 @@
 #
 # Web App Routing (the AKS add-on) runs managed nginx controllers. Its default controller gets a random IP
 # from the cluster's MC_ resource group; this second controller uses the static IP instead, under its own
-# ingress class (values-qa.yaml: ingress.className = onboarding-static). The cluster's identity has Network
+# ingress class (values-customer-okta-qa.yaml: ingress.className = onboarding-static). The cluster's identity has Network
 # Contributor on the IP (infra/terraform modules/aks), which lets the load balancer attach it.
 apiVersion: approuting.kubernetes.azure.com/v1alpha1
 kind: NginxIngressController
