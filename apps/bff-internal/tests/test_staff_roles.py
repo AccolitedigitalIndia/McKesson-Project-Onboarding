@@ -196,7 +196,12 @@ async def _make_admin(engine: AsyncEngine, tenant: str = INTERNAL_TENANT) -> Non
             text("INSERT INTO onboard.auth_permission (code) VALUES (:c) ON CONFLICT DO NOTHING"),
             {"c": ADMIN_PERMISSION},
         )
-        await c.execute(text("INSERT INTO onboard.auth_group (group_name) VALUES ('Roles admin')"))
+        await c.execute(
+            text(
+                "INSERT INTO onboard.auth_group (group_name, role_type) "
+                "VALUES ('Roles admin', 'internal')"
+            )
+        )
         await c.execute(
             text(
                 "INSERT INTO onboard.auth_group_permission (group_uid, permission_uid) "

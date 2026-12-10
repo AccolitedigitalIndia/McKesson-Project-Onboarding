@@ -26,11 +26,12 @@ import pytest_asyncio
 from app.db.engine import get_engine
 from app.main import create_app
 from auth_core.session_login import TokenSet
+from auth_core.session_login.backend import REFUSED_NO_ROLE, LoginRefused
 from auth_core.session_login.sessions import Session
 from authz_core import declaration_of
 from fastapi import FastAPI
 from fastapi.routing import APIRoute
-from mckesson_db.permission_matrix import ACTIONS, ROLES
+from mckesson_db.permission_matrix import ACTIONS, ROLES, role_type_of
 from session_login.backend import SessionCoreBackend
 from sqlalchemy import text
 from structlog.testing import capture_logs
@@ -76,7 +77,8 @@ async def _load_matrix(extra: dict[str, frozenset[str]] | None = None) -> None:
             )
         for role, codes in {**ROLES, **(extra or {})}.items():
             await conn.execute(
-                text("INSERT INTO onboard.auth_group (group_name) VALUES (:g)"), {"g": role}
+                text("INSERT INTO onboard.auth_group (group_name, role_type) VALUES (:g, :t)"),
+                {"g": role, "t": role_type_of(role)},
             )
             for code in codes:
                 await conn.execute(
@@ -520,3 +522,19 @@ async def _call_with(
         response = await client.request(call[0], call[1], headers=headers, **kwargs)
     reasons = tuple(str(e.get("reason")) for e in logs if e["event"] == "access_denied")
     return Outcome(response.status_code, reasons)
+
+
+@pytest.mark.asyncio
+async def test_a_role_with_no_permission_gets_no_session(
+    app_with_db_sessions: FastAPI,
+    backend: SessionCoreBackend,  # noqa: F811
+    okta: FakeOkta,  # noqa: F811
+) -> None:
+    """Deny by default: a role that holds nothing gets no session. No real role is like that now,
+    so the test uses one of its own."""
+    role = "test.no_permission"
+    await _load_matrix({role: frozenset()})
+    email = f"{role}@mck.test"
+    await _user(email=email, role=role)
+    with pytest.raises(LoginRefused, match=REFUSED_NO_ROLE):
+        await _sign_in_staff(backend, okta, email)

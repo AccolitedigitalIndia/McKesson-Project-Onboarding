@@ -23,11 +23,11 @@ using the shared `mckesson_db` models. A BFF calls it; never a browser. It runs 
 | GET    | `/users/{uid}/access` | staff access: active roles and permissions in a tenant (`tenant_uid`, default McKesson)            |
 | POST/GET | `/auth-permissions`, `/auth-permissions/{uid}` | permissions: create (409 `code_conflict`), list (`q`, `is_active`), one              |
 | PATCH/DELETE | `/auth-permissions/{uid}` | change `description` / `is_active` (the code is fixed); delete, 409 `in_use` while a role carries it |
-| POST/GET | `/auth-groups`, `/auth-groups/{uid}` | roles: create (409 `name_conflict`), list (`q`, `is_active`), one                       |
-| PATCH/DELETE | `/auth-groups/{uid}` | rename / describe / (de)activate; delete, 409 `in_use` while assigned to staff            |
+| POST/GET | `/auth-groups`, `/auth-groups/{uid}` | roles: create (`role_type` `internal` or `external` is required, 422 without it; 409 `name_conflict`), list (`q`, `is_active`), one |
+| PATCH/DELETE | `/auth-groups/{uid}` | rename / describe / (de)activate (`role_type` cannot be changed, 422); delete, 409 `in_use` while assigned to staff |
 | GET/PUT/POST | `/auth-groups/{uid}/permissions` | a role's permissions: list; PUT replaces the whole list; POST adds one (409 `already_mapped`) |
 | DELETE | `/auth-groups/{uid}/permissions/{permission_uid}` | remove one permission from a role (204)                          |
-| POST/GET | `/user-groups`, `/user-groups/{uid}` | give a staff member a role (tenant defaults to McKesson); list by `user_uid`, `group_uid`, `tenant_uid` |
+| POST/GET | `/user-groups`, `/user-groups/{uid}` | give a staff member a role (tenant defaults to McKesson; 422 `role_not_for_staff` for an `external` role); list by `user_uid`, `group_uid`, `tenant_uid` |
 | DELETE | `/user-groups/{uid}` | revoke the role (204)                                                                              |
 | GET    | `/health`             | liveness                                                                                           |
 | GET    | `/ready`              | readiness: 200 when the database answers, 503 otherwise                                            |

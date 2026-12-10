@@ -8,6 +8,7 @@ from datetime import datetime
 from typing import Annotated, Self
 
 from mckesson_db import PROVIDER_SOLUTIONS_TENANT_UID
+from mckesson_db.constants import RoleType
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 GroupName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
@@ -82,6 +83,7 @@ class GroupCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     group_name: GroupName
+    role_type: RoleType
     description: Description | None = None
     is_active: bool = True
 
@@ -107,6 +109,7 @@ class GroupUpdate(BaseModel):
 
 class GroupOut(_Audited):
     group_name: str
+    role_type: RoleType
     description: str | None
     is_active: bool
 

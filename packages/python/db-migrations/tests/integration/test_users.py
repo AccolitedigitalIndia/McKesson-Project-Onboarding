@@ -111,7 +111,8 @@ async def test_deleting_a_user_removes_okta_details_and_role_assignments(
     )
     internal = await new_user(conn, "internal", INTERNAL_TENANT, "i@example.com")
     gid = await scalar(
-        conn, "INSERT INTO onboard.auth_group (group_name) VALUES ('t.role') RETURNING uid"
+        conn,
+        "INSERT INTO onboard.auth_group (group_name, role_type) VALUES ('t.role', 'internal') RETURNING uid",
     )
     await conn.execute(
         text(

@@ -13,7 +13,7 @@ from mckesson_db.permission_matrix import ROLES
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
 
-from tests.helpers import link_tenant, new_tenant, new_user, scalar
+from tests.helpers import grant_matrix, link_tenant, new_tenant, new_user, scalar
 
 INTERNAL_TENANT = str(INTERNAL_TENANT_UID)
 
@@ -24,6 +24,12 @@ async def session(conn: AsyncConnection) -> AsyncIterator[AsyncSession]:
         bind=conn, join_transaction_mode="create_savepoint", expire_on_commit=False
     ) as s:
         yield s
+
+
+@pytest_asyncio.fixture(autouse=True)
+async def matrix(conn: AsyncConnection) -> None:
+    """The migrated roles hold no permissions (ROLE_0001): grant the matrix for these tests."""
+    await grant_matrix(conn)
 
 
 async def staff_with_roles(conn: AsyncConnection, *roles: str, email: str = "s@example.com") -> str:
