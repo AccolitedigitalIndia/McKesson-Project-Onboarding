@@ -25,12 +25,14 @@ vi.mock("../../services/signinTransport", async (importOriginal) => ({
   postRecoveryStart: (email: string) => postRecoveryStart(email),
 }));
 
-import { ForgotPasswordRoute } from "../recovery";
+import { ForgotPasswordRoute, ResetExpiredRoute } from "../recovery";
 
 const ForgotPassword = ForgotPasswordRoute.options.component as () => React.JSX.Element;
 
-function submit(email: string) {
-  render(<ForgotPassword />);
+const ResetExpired = ResetExpiredRoute.options.component as () => React.JSX.Element;
+
+function submit(email: string, Screen: () => React.JSX.Element = ForgotPassword) {
+  render(<Screen />);
   const input = document.getElementById("reset-email") as HTMLInputElement;
   fireEvent.change(input, { target: { value: email } });
   fireEvent.submit(input.closest("form") as HTMLFormElement);
@@ -65,6 +67,26 @@ describe("Forgot password email step (3.6)", () => {
     await waitFor(() => expect(screen.getByText(FORGOT_PASSWORD_SCREEN.notFound)).toBeTruthy());
     expect(goToStep).not.toHaveBeenCalled();
     expect(recover).not.toHaveBeenCalled();
+  });
+
+  it("shows the not-found message on the expired-link screen too", async () => {
+    postRecoveryStart.mockResolvedValue({ step: "not_found" });
+
+    submit("nobody@clinic.example", ResetExpired);
+
+    await waitFor(() => expect(screen.getByText(FORGOT_PASSWORD_SCREEN.notFound)).toBeTruthy());
+    expect(goToStep).not.toHaveBeenCalled();
+  });
+
+  it("clears the not-found message when the address is edited", async () => {
+    postRecoveryStart.mockResolvedValue({ step: "not_found" });
+
+    submit("nobody@clinic.example");
+    await waitFor(() => expect(screen.getByText(FORGOT_PASSWORD_SCREEN.notFound)).toBeTruthy());
+    const input = document.getElementById("reset-email") as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "nobody@clinic.exampl" } });
+
+    expect(screen.queryByText(FORGOT_PASSWORD_SCREEN.notFound)).toBeNull();
   });
 
   it("clears the not-found message on the next attempt", async () => {

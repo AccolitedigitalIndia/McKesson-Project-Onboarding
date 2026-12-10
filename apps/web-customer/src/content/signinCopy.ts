@@ -393,9 +393,10 @@ export const FORGOT_PASSWORD_SCREEN = {
   emailLabel: "Email address",
   submit: "Send reset link",
   back: "Back to sign in",
-  // Shown when the address has no active account (the same wording idea as the sign-in 0.2 screen).
+  // Shown when the address has no active account. That includes someone who was invited and has
+  // not set up the account yet, so it sends them to the invitation first.
   notFound:
-    "We couldn't find an account for that email address. Check what you entered, or use the email address from your invitation.",
+    "We couldn't find an active account for that email address. If you were invited, use the link in your invitation email to set up your account first. Otherwise, check the address you entered.",
 } as const;
 
 export const RESET_SENT_SCREEN = {
