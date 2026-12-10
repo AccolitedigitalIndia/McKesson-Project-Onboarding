@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Awaitable, Callable
+from typing import Any
 
 import httpx
 from mckesson_db import PROVIDER_SOLUTIONS_TENANT_UID
@@ -25,7 +26,10 @@ async def new_permission(client: httpx.AsyncClient, code: str | None = None) -> 
 
 
 async def new_group(client: httpx.AsyncClient, name: str | None = None) -> dict[str, object]:
-    response = await client.post("/auth-groups", json={"group_name": name or unique("t.role")})
+    response = await client.post(
+        "/auth-groups",
+        json={"group_name": name or unique("t.role"), "role_type": "internal"},
+    )
     assert response.status_code == 201, response.text
     return response.json()  # type: ignore[no-any-return]
 
@@ -88,7 +92,9 @@ async def test_a_mapped_permission_cannot_be_deleted(client: httpx.AsyncClient) 
 
 async def test_group_crud(client: httpx.AsyncClient) -> None:
     name = unique("t.role")
-    created = await client.post("/auth-groups", json={"group_name": name, "description": "d"})
+    created = await client.post(
+        "/auth-groups", json={"group_name": name, "description": "d", "role_type": "internal"}
+    )
     assert created.status_code == 201
     uid = created.json()["uid"]
     assert (await client.get(f"/auth-groups/{uid}")).json()["group_name"] == name
@@ -264,14 +270,16 @@ async def test_a_user_without_roles_has_no_access(client: httpx.AsyncClient) -> 
 async def test_the_actor_is_recorded(client: httpx.AsyncClient) -> None:
     actor = await new_staff(client, "admin@mckesson.com")
     response = await client.post(
-        "/auth-groups", json={"group_name": unique("t.role")}, headers={"x-actor-uid": actor}
+        "/auth-groups",
+        json={"group_name": unique("t.role"), "role_type": "internal"},
+        headers={"x-actor-uid": actor},
     )
     assert response.json()["created_by"] == actor
     # the author cannot be deleted while the row exists, so remove it before the test ends
     assert (await client.delete(f"/auth-groups/{response.json()['uid']}")).status_code == 204
     bad = await client.post(
         "/auth-groups",
-        json={"group_name": unique("t.role")},
+        json={"group_name": unique("t.role"), "role_type": "internal"},
         headers={"x-actor-uid": str(uuid.uuid4())},
     )
     assert bad.status_code == 422 and bad.json()["code"] == "invalid_actor"
@@ -306,3 +314,45 @@ async def test_access_without_a_tenant_is_the_union_and_with_one_is_that_tenants
         await client.get(f"/users/{staff}/access", params={"tenant_uid": str(uuid.uuid4())})
     ).json()
     assert elsewhere["groups"] == [] and elsewhere["permissions"] == []
+
+
+async def test_a_role_needs_a_valid_type(client: httpx.AsyncClient) -> None:
+    missing = await client.post("/auth-groups", json={"group_name": unique("t.role")})
+    assert missing.status_code == 422
+    invalid = await client.post(
+        "/auth-groups", json={"group_name": unique("t.role"), "role_type": "neither"}
+    )
+    assert invalid.status_code == 422
+    created = await client.post(
+        "/auth-groups", json={"group_name": unique("t.role"), "role_type": "external"}
+    )
+    assert created.status_code == 201 and created.json()["role_type"] == "external"
+    assert (await client.delete(f"/auth-groups/{created.json()['uid']}")).status_code == 204
+
+
+async def test_a_customer_contact_role_cannot_be_given_to_staff(
+    client: httpx.AsyncClient, logs: list[dict[str, Any]]
+) -> None:
+    staff = await new_staff(client)
+    created = await client.post(
+        "/auth-groups", json={"group_name": unique("t.contact"), "role_type": "external"}
+    )
+    assert created.status_code == 201, created.text
+    group = created.json()
+    refused = await client.post("/user-groups", json={"user_uid": staff, "group_uid": group["uid"]})
+    assert refused.status_code == 422 and refused.json()["code"] == "role_not_for_staff"
+    assert (await client.get("/user-groups", params={"user_uid": staff})).json()["total"] == 0
+    # the refusal is logged by id and reason, never by name or email
+    entry = next(e for e in logs if e["event"] == "role_assignment_refused")
+    assert entry["reason"] == "role_not_for_staff"
+    assert str(entry["user_uid"]) == staff and str(entry["group_uid"]) == group["uid"]
+    assert (await client.delete(f"/auth-groups/{group['uid']}")).status_code == 204
+
+
+async def test_the_type_of_a_role_cannot_be_changed_through_the_api(
+    client: httpx.AsyncClient,
+) -> None:
+    group = await new_group(client)
+    patched = await client.patch(f"/auth-groups/{group['uid']}", json={"role_type": "external"})
+    assert patched.status_code == 422
+    assert (await client.get(f"/auth-groups/{group['uid']}")).json()["role_type"] == "internal"

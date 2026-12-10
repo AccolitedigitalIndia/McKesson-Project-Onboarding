@@ -1,0 +1,205 @@
+# CI and deploy pipeline
+
+GitHub Actions checks every change and deploys it to AKS. Environments are described by data
+(`infra/devops/environments/<env>.conf`), not by copies of the pipeline.
+
+| Workflow | When | Does |
+| --- | --- | --- |
+| [`ci.yml`](../../../.github/workflows/ci.yml) | every pull request into `dev` or `main`; called by `dev-pipeline.yml` | `pnpm verify`: lint, typecheck, tests, migration tests, JS and Python builds |
+| [`dev-pipeline.yml`](../../../.github/workflows/dev-pipeline.yml) | every push to `dev` (not docs-only or Terraform-only) | runs `ci.yml`, then, if it passes, `deploy.yml` for **dev** |
+| [`deploy.yml`](../../../.github/workflows/deploy.yml) | called by `dev-pipeline.yml`, or run by hand (Actions tab, "Run workflow") | builds the images and deploys one environment |
+| [`terraform-plan.yml`](../../../.github/workflows/terraform-plan.yml) | pull requests touching `infra/terraform` | fmt, validate, test, tflint, plan (Terraform applies run from a laptop) |
+
+## Which branch deploys where
+
+| Environment | Deployed | From | Status |
+| --- | --- | --- | --- |
+| dev | automatically on every push to `dev`, after CI passes | `dev` | wired, needs the one-time setup |
+| qa | on purpose: run `deploy` with environment `qa` | `dev` | wired, needs the one-time setup |
+| stage | on purpose, after a reviewed PR from `dev` into `main` | `main` | not built yet (see "Adding stage or prod") |
+| prod | the same | `main` | not built yet |
+
+QA is manual so that it holds a build somebody chose to test. Run `deploy` with `image_tag` empty to deploy the head
+of `dev`, or with `image_tag` set to redeploy a tag that is already in QA's registry.
+
+## What `deploy.yml` does
+
+1. **prepare**: reads `environments/<env>.conf`, works out the tag (short commit SHA) and which images this
+   environment runs. `web-customer`, `bff-customer` and `db-migrate` always; `user-service` and `invitation-service`
+   only where the environment's values file has `services.<name>.enabled: true` (QA and dev both: five images each).
+2. **build**: those images in parallel, pushed to the environment's registry with that tag. The web image's
+   `VITE_OKTA_ISSUER`, `VITE_OKTA_CLIENT_ID` and `VITE_SIGNIN_TRANSPORT` come from `bffCustomer.config` in the
+   environment's values file, so the browser and the API cannot disagree. The images are built per environment, not
+   promoted: the web image has the environment's Okta app baked in.
+3. **deploy**: check every image exists for the tag, run the `db-migrate` Job, `helm upgrade --install onboarding ...
+   --set global.registry=... --set global.imageTag=<tag> --wait`, optionally seed, then `GET /api/health` and `/`
+   through the public ingress. With Key Vault the Secret `bff-customer-env` is created by the API pod, so on a first
+   install the migration runs after the release instead. That works because no readiness probe needs the schema
+   (bff-customer's `/health` does not touch the database, user-service's `/ready` is `SELECT 1`, invitation-service
+   waits for user-service), so the release becomes ready before the migration; keep it that way, or a first install
+   cannot complete. The post-release migration runs even if the release step failed. One deploy per environment runs at a time; a push-triggered
+   deploy whose commit is no longer the tip of `dev` when its turn comes is skipped (the newer push's run deploys), so
+   a slow build of an older commit never overwrites a newer one.
+
+The release passes no per-component tags, so the first run for an environment replaces any set by hand (QA currently
+runs `web-customer:okta-9693938`). The Jobs run through [`scripts/run-job.sh`](../scripts/run-job.sh), which also
+works from a laptop. `link-user` stays manual: it takes a person's email, which is never passed through CI.
+
+Manual inputs: `image_tag` (deploy an existing tag without building; a full SHA is accepted and cut to the 7 characters
+the images are tagged with), `migrate` (untick it to roll back to an older build, whose `alembic upgrade head` does
+not know the database's newer revision), `seed_customers`.
+
+An `image_tag` run deploys the old images with the chart and values of the commit the run is started from, not the
+ones they were released with. To undo a release exactly (images, chart and values together), use
+`helm -n <namespace> rollback onboarding [revision]`. Tags are short SHAs and a rebuild of the same commit pushes the
+same tag again, so nothing is pinned by image digest.
+
+## CI
+
+`ci.yml` installs Node 22 + pnpm, Python 3.11 + Poetry (the version that wrote the lock files) and ruff, runs
+`pnpm install --frozen-lockfile` and `pnpm winit:python`, then `pnpm verify`, the repository's own full gate. A
+throwaway PostgreSQL 17 is started as a service and exposed as `TEST_DATABASE_URL`, so the migration and repository
+tests run instead of skipping. Needs no Azure access, so it works before any of the setup below.
+
+Not covered: Terraform (`terraform-plan.yml`), the contract drift check (`scripts/codegen`, a pre-commit hook), and
+the images (a broken Dockerfile shows at the build step of a deploy). The first runs may need small fixes: this was
+written without being able to run Python locally.
+
+## Why each environment trusts only one branch
+
+GitHub Environments are not available on this repository, so there is no approval step and no environment-scoped
+identity. Instead, each environment has its own Azure identity whose federated credential trusts one git ref:
+
+| Environment | Subject the identity trusts |
+| --- | --- |
+| dev, qa | `repo:AccolitedigitalIndia/McKesson-Project-Onboarding:ref:refs/heads/dev` |
+| stage, prod (later) | `repo:AccolitedigitalIndia/McKesson-Project-Onboarding:ref:refs/heads/main` |
+
+Pull requests (`...:pull_request`) and other branches get no Azure token, even if they edit a workflow, and
+`ALLOWED_REF` in the `.conf` file turns that into a clear error. So **whoever can merge to `dev` can deploy dev, and
+whoever can run workflows on `dev` can deploy QA**; for prod, who can merge to `main`.
+
+A manual `deploy` run does not run CI first, so it can deploy a commit whose CI failed, and any workflow file on `dev`
+that asks for `id-token: write` can sign in as the identity. **Branch protection on `dev` is therefore a prerequisite
+for turning any deploy on**: required review and the required check `pnpm verify` keep unreviewed or red commits off
+the branch (section 4 below, and [pr-quality-gates.md](pr-quality-gates.md)). Protect `main` the same way before
+stage or prod exists. `.github/CODEOWNERS` is a commented template, so `.github/` and `infra/` have no enforced
+reviewer until its owners are filled in.
+
+## One-time setup (not done yet)
+
+Per environment, in this order. Nothing here is a secret. QA and dev are independent: either can wait.
+
+### 1. Azure: the deploy identity (Terraform)
+
+`layers/30-cluster` creates `id-github-deploy-<env>` with its federated credential and its three roles
+([modules/github-deploy-identity](../../terraform/modules/github-deploy-identity/README.md)), from `github_deploy` in
+`infra/terraform/envs/<env>/cluster.tfvars`:
+
+| Role | Scope | For |
+| --- | --- | --- |
+| Container Registry Repository Writer | the environment's registry | push images, check they exist |
+| Azure Kubernetes Service Cluster User Role | the environment's cluster | fetch a kubeconfig |
+| Azure Kubernetes Service RBAC Admin | the environment's namespace only | the Helm release and Jobs |
+
+```bash
+cd infra/terraform
+bash scripts/run-layer.sh qa 30-cluster plan     # expect: 1 identity, 1 federated credential, 3 role assignments, to add
+bash scripts/run-layer.sh qa 30-cluster apply
+terraform -chdir=layers/30-cluster output github_deploy_variables
+```
+
+The plan must show only those 5 additions; anything else in it is drift to look at before applying. Whoever applies
+needs to be allowed to create role assignments on the registry and cluster (the same rights the layer's other role
+assignments already need).
+
+**Dev** gets its identity with the rebuilt cluster (`aks-mckesson-onboarding-dev-01`): dev's `30-cluster` has not been
+applied yet. Until the rebuild, keep `DEPLOY_DEV_ENABLED` unset: every push to `dev` then runs CI only. Deploying the
+*current* dev cluster from CI would need a hand-made identity (`az identity create`, `az identity federated-credential
+create` and the three roles above on the current cluster; give it another name, such as `id-github-deploy-dev-interim`,
+so it does not collide with Terraform's) and these checks first, because that cluster and registry predate the
+Terraform conventions:
+
+```bash
+az aks show -g rg-mckesson-onboarding-account-dev -n aks-mckesson-onboarding-dev \
+  --query "{azureRbac:aadProfile.enableAzureRbac, localAccountsDisabled:disableLocalAccounts}"   # azureRbac must be true
+az acr show -n acrmckessononboarardingdev --query roleAssignmentMode                            # Abac... or legacy
+```
+
+Dev's own setup doc ([internal-services-dev.md](internal-services-dev.md)) pushes with `AcrPush`, so the registry is
+probably still in legacy mode: then the interim identity needs `AcrPush` instead of Container Registry Repository Writer
+(Writer does nothing in legacy mode). Terraform's registry module sets ABAC mode, so applying dev's `10-foundation`
+switches it, and from then on only the Repository roles count: re-grant whoever pushes by hand (or use the pipeline).
+
+At the cutover, set `CLUSTER` in `environments/dev.conf` to the new name. If the dev release's objects were created
+with `kubectl apply` rather than Helm, the first deploy fails with an ownership error until they are adopted (README,
+"Before the first deploy to the existing dev cluster"). The smoke test reaches `mck.dev-bounteous.com` from
+GitHub's runners, so that host must be open to the internet.
+
+If the GitHub organisation customises the OIDC subject claim, sign-in fails with `AADSTS70021`; check with
+`gh api repos/AccolitedigitalIndia/McKesson-Project-Onboarding/actions/oidc/customization/sub`.
+
+### 2. GitHub: repository variables
+
+Repository **Settings > Secrets and variables > Actions > Variables tab > New repository variable** (needs the
+repository's admin role). Variables, not secrets: these are IDs, and variables show in logs, which helps debugging.
+
+| Variable | Value |
+| --- | --- |
+| `AZURE_TENANT_ID` | from `github_deploy_variables` (shared by all environments and `terraform-plan.yml`) |
+| `AZURE_SUBSCRIPTION_ID_<ENV>` | from `github_deploy_variables` |
+| `DEPLOY_CLIENT_ID_<ENV>` | from `github_deploy_variables` |
+| `DEPLOY_<ENV>_ENABLED` | `true`, **last**: until then that environment's deploys skip. **Dev: not before the cluster rebuild cutover** (dev's identity has rights only on `aks-mckesson-onboarding-dev-01`, while `dev.conf` still names the current cluster, so every push to `dev` would fail with a 403) |
+
+### 3. First run
+
+Actions tab > **deploy** > Run workflow > branch `dev`, environment `qa`, `image_tag` empty. Watch the three jobs;
+the run summary lists the images and the Helm history. Then QA runs the head of `dev` with the pipeline's tags.
+
+### 4. Branch protection (GitHub)
+
+See "Why each environment trusts only one branch" above: the branch is the gate, so it is only as strong as the
+branch's protection. Repository **Settings > Rules > Rulesets > New ruleset > New branch ruleset** (or **Settings >
+Branches > Add classic branch protection rule**), admin role needed:
+
+- target `dev`: require a pull request before merging, require status checks to pass with **pnpm verify** (it can be
+  picked once CI has run at least once), block force pushes, restrict deletions;
+- target `main` (before stage or prod exists): the same, plus at least one approval.
+
+On a **private repository on GitHub's Free plan**, rulesets and branch protection are not enforced (the page says so,
+with an upgrade prompt). This repository is private; if that message appears, the protection above needs GitHub Team
+or higher, and until then anyone with write access can push to `dev` directly, which deploys dev.
+
+## Adding stage or prod
+
+1. Values file for it (the skeletons `values-dev.yaml` and `values-prod.yaml` are the starting shape), registry,
+   cluster and namespace (Terraform: add `envs/<env>`).
+2. `infra/devops/environments/<env>.conf` (copy `qa.conf`) with `ALLOWED_REF=refs/heads/main`, and its suffix.
+3. `github_deploy` in its `envs/<env>/cluster.tfvars` with `refs = ["refs/heads/main"]` (apply `30-cluster`), and
+   the GitHub variables with the new suffix.
+4. Add the environment to the `options` of `deploy.yml`'s manual trigger, protect `main`, and (for stage) a workflow
+   like `dev-pipeline.yml` that runs on push to `main`. Prod stays a manual run.
+
+## When a run fails
+
+- **Helm release failed**: the old pod keeps serving (one replica, rolling update). The step "Cluster state (on
+  failure)" prints pods and events. Fix and push, or roll back: `helm -n <namespace> rollback onboarding` (exact:
+  the previous release's images, chart and values), or run `deploy` with an older `image_tag` and `migrate` unticked
+  (old images, current chart and values). Either way the database stays on the newer schema, so this only works while
+  migrations are backward compatible.
+- **`another operation (install/upgrade/rollback) is in progress`**: a run was cancelled half-way through a
+  release. `helm -n <namespace> history onboarding`, then `helm rollback` to the last deployed revision.
+- **Migration failed**: the release did not run, so the old version is still live against the unchanged schema
+  (a failed Alembic migration is rolled back in its transaction). The Job and its logs stay in the namespace.
+- **Run skipped with "the repository variable DEPLOY_<ENV>_ENABLED is not 'true'"**: the setup above is not finished.
+- **`<env> deploys run from refs/heads/... only`**: run it from the branch named in `environments/<env>.conf`.
+- **`AADSTS700024` (client assertion not within its valid time range)**: the GitHub token behind the Azure session
+  is short-lived. Each job signs in right before it first needs Azure; keep it that way when adding steps.
+- **Two pushes to `dev` close together**: deploys of one environment run one at a time; a deploy still waiting when a
+  newer one arrives is replaced by it, so the newest commit always wins.
+
+## Later
+
+- The actions are pinned to commit SHAs and `kubelogin` and Helm to versions: bump them on purpose.
+- Cache Poetry's downloads in CI if it gets slow.
+- A real certificate for QA, then set `SMOKE_INSECURE=false` in `environments/qa.conf`.

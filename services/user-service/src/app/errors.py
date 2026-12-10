@@ -52,12 +52,6 @@ _BY_CONSTRAINT: dict[str, tuple[int, str, str]] = {
         "The tenant does not exist or does not fit the user type",
     ),
     "user_tenant_pair_uk": (409, "already_member", "The user already belongs to that tenant"),
-    # A trigger (migration MTIS_0001): only a primary external user can belong to several tenants.
-    "user_tenant_primary_only": (
-        409,
-        "not_primary",
-        "Only a primary external user can belong to more than one tenant",
-    ),
     "user_tenant_created_by_fk": (422, "invalid_actor", "The acting user does not exist"),
     "user_tenant_updated_by_fk": (422, "invalid_actor", "The acting user does not exist"),
     "user_internal_email_idx": (
@@ -85,6 +79,11 @@ _BY_CONSTRAINT: dict[str, tuple[int, str, str]] = {
     ),
     "user_group_membership_fk": (422, "not_a_member", "The user does not belong to that tenant"),
     "user_group_group_fk": (422, "role_not_found", "No such role"),
+    "user_group_role_fk": (
+        422,
+        "role_not_for_staff",
+        "That role is for customer contacts and cannot be given to staff",
+    ),
     "user_group_created_by_fk": (422, "invalid_actor", "The acting user does not exist"),
     "user_group_updated_by_fk": (422, "invalid_actor", "The acting user does not exist"),
     "auth_group_created_by_fk": (422, "invalid_actor", "The acting user does not exist"),

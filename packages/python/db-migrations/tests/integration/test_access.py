@@ -13,7 +13,7 @@ from mckesson_db.permission_matrix import ROLES
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
 
-from tests.helpers import link_tenant, new_tenant, new_user, scalar
+from tests.helpers import grant_matrix, link_tenant, new_tenant, new_user, scalar
 
 INTERNAL_TENANT = str(INTERNAL_TENANT_UID)
 
@@ -24,6 +24,12 @@ async def session(conn: AsyncConnection) -> AsyncIterator[AsyncSession]:
         bind=conn, join_transaction_mode="create_savepoint", expire_on_commit=False
     ) as s:
         yield s
+
+
+@pytest_asyncio.fixture(autouse=True)
+async def matrix(conn: AsyncConnection) -> None:
+    """The migrated roles hold no permissions (ROLE_0001): grant the matrix for these tests."""
+    await grant_matrix(conn)
 
 
 async def staff_with_roles(conn: AsyncConnection, *roles: str, email: str = "s@example.com") -> str:
@@ -107,6 +113,34 @@ async def test_an_external_user_with_no_addon_info_has_no_permission(
     tenant = await new_tenant(conn)
     uid = await new_user(conn, "external", tenant, "n@example.com")  # no user_addon_info row
     assert await codes(session, uid, "external") == frozenset()
+
+
+async def test_a_customer_with_several_tenants_and_no_addon_info_has_no_permission(
+    conn: AsyncConnection, session: AsyncSession
+) -> None:
+    """Any customer may have several tenants (MPL971_0001), but the flag that decides their role
+    is per user and lives on user_addon_info: with no row they hold nothing, on every tenant."""
+    first, second = await new_tenant(conn, "SITE_A"), await new_tenant(conn, "SITE_B")
+    uid = await new_user(conn, "external", first, "multi@example.com")
+    await link_tenant(conn, uid, second)
+    assert await codes(session, uid, "external") == frozenset()
+
+
+async def test_a_customer_with_several_tenants_has_one_role_on_all_of_them(
+    conn: AsyncConnection, session: AsyncSession
+) -> None:
+    """is_primary is per user, not per tenant: a secondary contact is secondary at every site."""
+    first, second = await new_tenant(conn, "SITE_A"), await new_tenant(conn, "SITE_B")
+    uid = await new_user(conn, "external", first, "multi@example.com")
+    await link_tenant(conn, uid, second)
+    await conn.execute(
+        text(
+            "INSERT INTO onboard.user_addon_info (user_uid, okta_login, is_primary) "
+            "VALUES (:u, 'multi@example.com', false)"
+        ),
+        {"u": uid},
+    )
+    assert await codes(session, uid, "external") == ROLES["secondary"]
 
 
 async def test_unknown_user_returns_empty(session: AsyncSession) -> None:

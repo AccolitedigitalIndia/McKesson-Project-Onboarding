@@ -8,7 +8,9 @@ assertion or the access token. It may be a PEM, or the JWK (JSON) Okta shows whe
 key; a JWK's `kid` is used unless a key id is given.
 
 The API service app must be created in the Okta org with "Public key / Private key" client
-authentication and DPoP off (a DPoP-bound token is not sent by this client).
+authentication. With ``dpop=True`` the token request carries a DPoP proof and Okta issues a
+sender-constrained token (see okta_client.dpop); the app's "Require DPoP header" setting must then
+be on. With ``dpop=False`` (the default) the app's setting must be off.
 """
 
 from __future__ import annotations
@@ -25,6 +27,8 @@ import httpx
 import jwt
 import structlog
 from cryptography.exceptions import UnsupportedAlgorithm
+
+from okta_client.dpop import DPoPKey
 
 log = structlog.get_logger(__name__)
 
@@ -77,6 +81,7 @@ class OktaOAuthTokenProvider:
         key_id: str | None = None,
         algorithm: str = "RS256",
         clock: Callable[[], float] | None = None,
+        dpop: bool = False,
     ):
         if algorithm not in _SUPPORTED_ALGORITHMS:
             raise ValueError(f"unsupported signing algorithm {algorithm!r}")
@@ -94,6 +99,10 @@ class OktaOAuthTokenProvider:
         self._refresh_at = 0.0
         # One refresh at a time: concurrent callers wait for it instead of each asking Okta.
         self._lock = asyncio.Lock()
+        # DPoP: one key for the life of the process (generating it can only fail here, at
+        # startup) and the last nonce a server asked for.
+        self._dpop_key = DPoPKey() if dpop else None
+        self._dpop_nonce: str | None = None
         # Fail at startup, not on the first Okta call, when the key cannot be used.
         self._assertion()
 
@@ -124,6 +133,23 @@ class OktaOAuthTokenProvider:
                 f"cannot sign the client assertion ({type(exc).__name__})", retryable=False
             ) from exc
 
+    @property
+    def dpop_enabled(self) -> bool:
+        return self._dpop_key is not None
+
+    def dpop_proof(self, method: str, url: str, access_token: str) -> str:
+        """A proof for one Management API call made with ``access_token`` (DPoP on only)."""
+        if self._dpop_key is None:
+            raise RuntimeError("DPoP is not enabled")
+        return self._dpop_key.proof(
+            method=method, url=url, nonce=self._dpop_nonce, access_token=access_token
+        )
+
+    def remember_nonce(self, nonce: str | None) -> None:
+        """Keep the nonce a server sent (``DPoP-Nonce`` header) for the next proof."""
+        if nonce:
+            self._dpop_nonce = nonce
+
     def invalidate(self, rejected: str | None = None) -> None:
         """Forget the cached token because Okta answered 401 for ``rejected``.
 
@@ -149,20 +175,47 @@ class OktaOAuthTokenProvider:
                 return self._token
             return await self._request_token()
 
-    async def _request_token(self) -> str:
-        data = {
+    def _token_form(self) -> dict[str, str]:
+        """The token request's form, with a client assertion signed for this attempt only."""
+        return {
             "grant_type": "client_credentials",
             "scope": self._scopes,
             "client_assertion_type": _ASSERTION_TYPE,
             "client_assertion": self._assertion(),
         }
+
+    async def _post_token(self) -> httpx.Response:
+        """POST the token request; with DPoP, add the proof and answer a nonce challenge once.
+
+        Every attempt signs its own assertion: Okta spends an assertion (its ``jti``) on first
+        sight, nonce challenge included, so the retry must not repeat it (MPL339-D17).
+        """
+        headers = {"Accept": "application/json"}
+        if self._dpop_key is None:
+            return await self._http.post(self._token_url, data=self._token_form(), headers=headers)
+        for attempt in (1, 2):
+            headers["DPoP"] = self._dpop_key.proof(
+                method="POST", url=self._token_url, nonce=self._dpop_nonce
+            )
+            response = await self._http.post(
+                self._token_url, data=self._token_form(), headers=headers
+            )
+            nonce = response.headers.get("dpop-nonce")
+            self.remember_nonce(nonce)
+            if (
+                attempt == 1
+                and nonce
+                and response.status_code == 400
+                and _json_object(response).get("error") == "use_dpop_nonce"
+            ):
+                continue
+            break
+        return response
+
+    async def _request_token(self) -> str:
         started = time.perf_counter()
         try:
-            response = await self._http.post(
-                self._token_url,
-                data=data,
-                headers={"Accept": "application/json"},
-            )
+            response = await self._post_token()
         except httpx.HTTPError as exc:
             log.error(
                 "okta_token_request_failed",
@@ -204,6 +257,23 @@ class OktaOAuthTokenProvider:
         ):
             log.error("okta_token_request_failed", reason="bad_response", duration_ms=duration_ms)
             raise OktaTokenError("Okta token response is malformed", retryable=False)
+
+        # A mismatch with the Okta app's DPoP setting fails loudly (Okta would refuse the calls).
+        token_type = body.get("token_type")
+        expected_type = "DPoP" if self.dpop_enabled else "Bearer"
+        is_dpop = isinstance(token_type, str) and token_type.lower() == "dpop"
+        if is_dpop != self.dpop_enabled:
+            log.error(
+                "okta_token_request_failed",
+                reason="token_type_mismatch",
+                expected=expected_type,
+                duration_ms=duration_ms,
+            )
+            raise OktaTokenError(
+                f"Okta issued a {token_type!r} token but {expected_type} was expected: "
+                "OKTA_DPOP_ENABLED and the Okta app's DPoP setting must match",
+                retryable=False,
+            )
 
         lifetime = float(expires_in)
         self._token = token

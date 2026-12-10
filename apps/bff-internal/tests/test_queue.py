@@ -385,8 +385,8 @@ def test_sales_cannot_act_on_another_reps_case() -> None:
 
 def test_every_queue_route_declares_a_permission_the_matrix_knows() -> None:
     """Deny by default: each route names a code, and every role with a queue holds the code that
-    opens it (Sales included, since migration CCD_0001). Releasing and picking up need their own
-    code, held by the role that takes the action (migration CCD_0002)."""
+    opens it (Sales included, since migration ROLE_0002). Releasing and picking up need their
+    own code, held in the matrix by the role that takes the action (migration CCD_0002)."""
     codes = {
         code
         for route in queue_routes.router.routes

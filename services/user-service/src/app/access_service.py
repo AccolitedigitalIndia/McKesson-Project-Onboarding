@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import uuid
 
+from mckesson_db.constants import RoleType
 from mckesson_db.models import AuthGroup, AuthGroupPermission, AuthPermission, UserGroup
 from onboard_logging import get_logger
 
@@ -68,11 +69,16 @@ class AccessService:
     # --- groups (roles) ----------------------------------------------------------------------
 
     async def create_group(
-        self, group_name: str, description: str | None, is_active: bool, actor: uuid.UUID | None
+        self,
+        group_name: str,
+        role_type: RoleType,
+        description: str | None,
+        is_active: bool,
+        actor: uuid.UUID | None,
     ) -> AuthGroup:
         watch = Stopwatch()
-        row = await self._repo.create_group(group_name, description, is_active, actor)
-        log.info("group_created", group_uid=row.uid, duration_ms=watch.ms)
+        row = await self._repo.create_group(group_name, role_type, description, is_active, actor)
+        log.info("group_created", group_uid=row.uid, role_type=role_type, duration_ms=watch.ms)
         return row
 
     async def list_groups(

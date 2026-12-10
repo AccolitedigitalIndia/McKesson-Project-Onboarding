@@ -82,8 +82,8 @@ async def make_user(
     )
     members = tenants or ((INTERNAL_TENANT,) if user_type == "internal" else ())
     if user_type == "external" and len(members) > 1:
-        # Only a primary external user can belong to several tenants (migration MTIS_0001), so
-        # the Okta details row that holds the flag goes in before the memberships.
+        # The Okta details row holds the is_primary flag, and without it an external user has no
+        # permissions.
         await sql(
             db,
             "INSERT INTO onboard.user_addon_info (user_uid, okta_login, is_primary) "
@@ -139,7 +139,8 @@ async def make_matrix(db: AsyncSession) -> None:
     ):
         await sql(
             db,
-            "INSERT INTO onboard.auth_group (group_name, is_active) VALUES (:n, :a) RETURNING uid",
+            "INSERT INTO onboard.auth_group (group_name, role_type, is_active) "
+            "VALUES (:n, 'internal', :a) RETURNING uid",
             n=name,
             a=active,
         )
@@ -493,7 +494,12 @@ async def test_overlapping_sign_ins_of_one_user_take_turns_and_leave_one_session
     import asyncio
 
     async with engine.begin() as c:
-        await c.execute(text("INSERT INTO onboard.auth_group (group_name) VALUES ('Racers')"))
+        await c.execute(
+            text(
+                "INSERT INTO onboard.auth_group (group_name, role_type) "
+                "VALUES ('Racers', 'internal')"
+            )
+        )
         await c.execute(text("INSERT INTO onboard.auth_permission (code) VALUES ('race.view')"))
         await c.execute(
             text(

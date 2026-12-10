@@ -10,7 +10,6 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from tests.helpers import (
-    set_primary,
     INTERNAL_TENANT,
     PS_TENANT,
     SES_TENANT,
@@ -21,6 +20,7 @@ from tests.helpers import (
     new_tenant,
     new_user,
     scalar,
+    set_primary,
 )
 
 
@@ -122,11 +122,14 @@ async def test_a_customer_tenant_cannot_take_a_reserved_internal_uid(
 
 
 async def test_the_reserved_tenants_are_seeded_once(conn: AsyncConnection) -> None:
-    assert await scalar(
-        conn,
-        "SELECT count(*) FROM onboard.tenant WHERE tenant_type = 'internal' "
-        f"AND uid IN ('{INTERNAL_TENANT}', '{PS_TENANT}', '{SES_TENANT}')",
-    ) == 3
+    assert (
+        await scalar(
+            conn,
+            "SELECT count(*) FROM onboard.tenant WHERE tenant_type = 'internal' "
+            f"AND uid IN ('{INTERNAL_TENANT}', '{PS_TENANT}', '{SES_TENANT}')",
+        )
+        == 3
+    )
 
 
 @pytest.mark.parametrize("code", ["acme", "1ACME", "A", "HAS-DASH", "X" * 26])

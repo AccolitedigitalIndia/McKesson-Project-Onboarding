@@ -1,6 +1,5 @@
-"""The matrix module and the migrations' frozen copy (0011, changed by CCD_0001 and CCD_0002) must
-say the same thing, and the matrix must match the grid of the requirement document (page 5), with
-Sales / Account Manager in the place of the Credit / Underwriting Team Lead (MPL-943)."""
+"""The matrix module and the migrations' frozen copies (0011, ROLE_0002 and CCD_0002) must say the
+same thing, and the matrix must match the grid of the requirement document (page 5)."""
 
 from __future__ import annotations
 
@@ -12,15 +11,32 @@ from mckesson_db.permission_matrix import ACTIONS, GRID_ROLES, ROLE_DESCRIPTIONS
 
 VERSIONS = Path(__file__).resolve().parents[2] / "migrations" / "versions"
 MIGRATION = VERSIONS / "0011_permission_matrix.py"
-ROLE_CHANGE = VERSIONS / "CCD_0001_sales_account_manager_role.py"
 CASE_ACTIONS = VERSIONS / "CCD_0002_case_action_permissions.py"
+
+# The two Command Center actions CCD_0002 adds (not in 0011, not in ROLE_0002).
+CASE_ACTION_CODES = frozenset({"case.release", "case.pickup_handoff"})
+
+# Roles added by ROLE_0001 after the grid; ROLE_0002 maps the former credit.team_lead set to them.
+FORMER_CREDIT_TEAM_LEAD = {
+    "queue.view_own",
+    "queue.view_team",
+    "signoff.business_unit",
+    "task.reassign",
+    "validation.override",
+    "case.view_cross_team",
+}
+NEW_ROLES = {"sales.account_manager", "customer_success.specialist", "technology.specialist"}
 
 # The document's grid, transcribed: action -> the grid roles that may do it.
 GRID: dict[str, set[str]] = {
     "queue.view_own": set(GRID_ROLES),
     "queue.view_team": {"onboarding.team_lead", "portal.admin"},
     "document.review": {"onboarding.specialist", "onboarding.team_lead"},
-    "signoff.business_unit": {"credit.specialist", "mdm.specialist", "gpo.specialist"},
+    "signoff.business_unit": {
+        "credit.specialist",
+        "mdm.specialist",
+        "gpo.specialist",
+    },
     "task.reassign": {"onboarding.team_lead", "portal.admin"},
     "envelope.void_request": {"onboarding.specialist", "onboarding.team_lead"},
     "envelope.void_approve": {"onboarding.team_lead", "portal.admin"},
@@ -51,29 +67,23 @@ def test_the_migration_holds_the_same_permissions_as_the_matrix_module() -> None
 
 
 def test_the_migration_holds_the_same_roles_as_the_matrix_module() -> None:
-    """0011's roles, with CCD_0001's change applied (one role added, one retired) and the codes
-    CCD_0002 gives."""
-    change = _migration(ROLE_CHANGE)
-    seeded = {**_migration()._ROLES, **change._ADDED_ROLES}
-    for retired in change._REMOVED_ROLES:
-        del seeded[retired]
-    grants = _migration(CASE_ACTIONS)._GRANTS
-    frozen = {
-        name: (desc, frozenset(codes) | frozenset(grants.get(name, ())))
-        for name, (desc, codes) in seeded.items()
+    # The two case actions are CCD_0002's, not 0011's or ROLE_0002's: leave them out to compare.
+    roles = {name: codes - CASE_ACTION_CODES for name, codes in ROLES.items()}
+    frozen = {name: (desc, frozenset(codes)) for name, (desc, codes) in _migration()._ROLES.items()}
+    # 0011 seeded credit.team_lead, which ROLE_0001 removes and the module no longer has; the roles
+    # ROLE_0001 adds are not in 0011 and hold the former credit.team_lead set. Everything else is
+    # identical.
+    assert set(frozen) - set(ROLES) == {"credit.team_lead"}
+    assert set(ROLES) - set(frozen) == NEW_ROLES
+    assert all(roles[name] == FORMER_CREDIT_TEAM_LEAD for name in NEW_ROLES)
+    assert {n: v for n, v in frozen.items() if n in ROLES} == {
+        name: (ROLE_DESCRIPTIONS[name], roles[name]) for name in frozen if name in ROLES
     }
-    assert frozen == {name: (ROLE_DESCRIPTIONS[name], codes) for name, codes in ROLES.items()}
 
 
-def test_ccd_0001_retires_exactly_what_0011_seeded_for_the_credit_team_lead() -> None:
-    """Its downgrade puts the role back as 0011 made it."""
-    change = _migration(ROLE_CHANGE)
-    for name, (description, codes) in change._REMOVED_ROLES.items():
-        assert _migration()._ROLES[name] == (description, codes)
-
-
-def test_sales_holds_its_own_queue_and_the_credit_team_lead_is_gone() -> None:
-    assert ROLES["sales.account_manager"] == {"queue.view_own", "case.release"}
+def test_sales_may_release_a_case_and_the_credit_team_lead_is_gone() -> None:
+    """Sales holds the former team-lead set (ROLE_0002) and "Start onboarding" (CCD_0002)."""
+    assert ROLES["sales.account_manager"] == FORMER_CREDIT_TEAM_LEAD | {"case.release"}
     assert "credit.team_lead" not in ROLES
     assert "credit.team_lead" not in GRID_ROLES
 
@@ -105,9 +115,23 @@ def test_customers_hold_no_staff_permission() -> None:
     assert not (ROLES["primary"] | ROLES["secondary"]) & staff_codes
 
 
-def test_the_case_actions_are_given_only_to_roles_that_exist() -> None:
-    """CCD_0002 adds codes to roles; it creates none."""
-    grants = _migration(CASE_ACTIONS)._GRANTS
-    assert set(grants) <= set(ROLES)
-    for codes in grants.values():
-        assert set(codes) <= set(_migration(CASE_ACTIONS)._PERMISSIONS)
+def test_migration_role_0002_holds_the_same_set_as_the_matrix_module() -> None:
+    path = MIGRATION.with_name("ROLE_0002_team_lead_permissions.py")
+    spec = importlib.util.spec_from_file_location("migration_role_0002", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    assert set(module._ROLES) == NEW_ROLES
+    for role in module._ROLES:
+        assert set(module._CODES) == ROLES[role] - CASE_ACTION_CODES
+
+
+def test_ccd_0002_gives_only_what_the_matrix_module_gives() -> None:
+    """It maps a code to a role only where the module does, and creates no role. (The module also
+    gives case.pickup_handoff to mdm.specialist; the database gets that when the matrix is mapped
+    again, see the migration.)"""
+    module = _migration(CASE_ACTIONS)
+    assert set(module._PERMISSIONS) == CASE_ACTION_CODES
+    for role, codes in module._GRANTS.items():
+        assert set(codes) <= ROLES[role] & CASE_ACTION_CODES, role
+    assert module._GRANTS == {"sales.account_manager": ["case.release"]}

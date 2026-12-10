@@ -1,1 +1,6 @@
 logs/
+
+# The tracked templates (no secrets): .env.local and .env.dev. A real .env stays ignored (root .gitignore).
+# Keep these negations after any `.env.*` rule added to this file, or the templates are ignored again.
+!.env.local
+!.env.dev

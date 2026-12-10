@@ -295,7 +295,9 @@ async def test_super_tenant_grants_and_removals_are_logged_with_the_actor(
     repo.remove_tenant.return_value = True
     await service.add_tenant(UID, SUPER_TENANT_UID, actor)
     await service.remove_tenant(UID, SUPER_TENANT_UID, actor)
-    flagged = [e for e in events(logs, timed=False) if e["event"].startswith("super_tenant_member_")]
+    flagged = [
+        e for e in events(logs, timed=False) if e["event"].startswith("super_tenant_member_")
+    ]
     assert flagged == [
         {
             "event": "super_tenant_member_added",

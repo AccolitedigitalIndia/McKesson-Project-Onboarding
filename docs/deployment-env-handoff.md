@@ -48,6 +48,7 @@ Non-secret, in the values file under `bffCustomer.config`:
 | `OKTA_ADMIN_ORG_URL` | the Okta org URL (`https://<org>.okta.com`), same as `invitation-service`'s `OKTA_ORG_URL`. Lost-passkey replacement (3.12) | Okta admin |
 | `OKTA_ADMIN_CLIENT_ID` | client id of the Okta **API service app** (the one `invitation-service` uses). **DevOps sets the real value at deploy time.** `values-customer-okta-dev.yaml` carries the placeholder `REPLACE-ME`, and the API treats a placeholder as not set: the pod will not start until it is replaced (see the note below the table) | Okta admin, passed on to DevOps |
 | `OKTA_ADMIN_KEY_ID` | optional: the key id of that app's key (a JWK's own `kid` is used if unset) | Okta admin |
+| `OKTA_ADMIN_DPOP_ENABLED` | optional, default `false`: send the service app's calls with DPoP. Must equal the app's "Require DPoP header" setting in Okta; a mismatch is refused with a clear error | Okta admin |
 | `LOST_PASSKEY_REQUIRED_AMR` | optional: the ID-token `amr` values that must be present before the lost-passkey offer (default `pwd email`; confirm against a real Okta token) | Okta admin |
 | `PASSKEY_REPLACEMENT_DISABLED` | `"true"` only to run **without** the lost-passkey offer on purpose. Otherwise the API will not start without `OKTA_ADMIN_*` | dev team |
 | `WEBAUTHN_RP_ID` | optional, leave unset unless a browser refuses the new passkey: the relying-party ID to add to the options, e.g. `mck.dev-bounteous.com` (the web host or a parent of it) | Okta admin + DevOps |
@@ -140,7 +141,7 @@ The hostname appears in many places, and a mismatch in any one breaks sign-in:
 - `values-customer-okta-dev.yaml`: filled in for the Bounteous dev cluster (`onboard.4.187.181.218.nip.io`,
   self-signed certificate). The closest to "deployed" in the repo.
 - `values-internal-dev.yaml`: older; has `MOCK_AUTH: "true"` and `http://` hosts.
-- `values-dev.yaml`, `values-qa.yaml`, `values-prod.yaml`: skeletons with `REPLACE-ME` markers. The chart refuses
+- `values-dev.yaml`, `values-customer-okta-qa.yaml`, `values-prod.yaml`: skeletons with `REPLACE-ME` markers. The chart refuses
   to render until every one is filled in (hostnames, Key Vault name, tenant ID, workload identity client ID).
   They also omit the Okta, `WEB_ORIGIN` and sign-in settings from section 2, which need adding.
 - The `nip.io` hostname and self-signed certificate are placeholders for a real client environment.

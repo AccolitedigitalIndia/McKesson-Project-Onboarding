@@ -509,13 +509,16 @@ describe("rendered component classes", () => {
       base: here,
       onDependency: () => {},
     });
-    let previous = compiler.build([]);
-    const unknown: string[] = [];
-    for (const candidate of classes) {
-      const next = compiler.build([candidate]);
-      if (next === previous) unknown.push(candidate);
-      previous = next;
-    }
+    // One build for every class, then a text check: a class is known when Tailwind emits a rule for it.
+    // The selector is the class with every character except letters, digits, "-" and "_" escaped.
+    const escapeClass = (c: string) => c.replace(/[^A-Za-z0-9_-]/g, (ch) => `\\${ch}`);
+    const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const css = compiler.build([...classes]);
+    // The selector must not just be the start of a longer one (".p-1" inside ".p-10" or ".p-1\.5"): the character
+    // after it must not continue a class name (a letter, digit, "-", "_" or an escaping "\").
+    const emitted = (c: string) =>
+      new RegExp(`\\.${escapeRegExp(escapeClass(c))}(?![A-Za-z0-9_\\\\-])`).test(css);
+    const unknown = [...classes].filter((c) => !emitted(c));
     expect(unknown).toEqual([]);
     // Compiles every component with Tailwind: about 2s alone, several times that when the whole
     // repo's suites run side by side.

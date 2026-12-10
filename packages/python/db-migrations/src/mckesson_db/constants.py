@@ -14,7 +14,7 @@ SCHEMA = "onboard"
 # McKesson is the super tenant: a member of it sees the data of every tenant (what a member may DO
 # still comes from their roles). Migration 0003 seeded it as ...000001; migration MTIS_0001 moves it
 # to this uid. The database refuses to delete, renumber or disable it. The migrations hold their own
-# copy of these literals on purpose: migrations are frozen snapshots and never import application code.
+# copy of these literals on purpose: migrations are frozen snapshots and never import app code.
 # New code: use SUPER_TENANT_UID where the meaning is "sees every tenant"; INTERNAL_TENANT_UID is
 # the same value under its older name (the McKesson tenant).
 INTERNAL_TENANT_UID = uuid.UUID("00000000-0000-0000-0000-000000010000")
@@ -69,10 +69,29 @@ class UserType(StrEnum):
     EXTERNAL = "external"
 
 
+class RoleType(StrEnum):
+    """Who may hold a role (``auth_group.role_type``, required).
+
+    The external roles are the customer contacts (``primary`` and ``secondary``); every other role
+    is internal.
+    """
+
+    INTERNAL = "internal"
+    EXTERNAL = "external"
+
+
 class UserStatus(StrEnum):
     INVITED = "invited"  # invitation email sent; the person has not created their account yet
     ACTIVE = "active"
     DISABLED = "disabled"
+
+
+class OktaStatusEventOutcome(StrEnum):
+    """What one Okta lifecycle event did to the user (``user_okta_status_event.outcome``)."""
+
+    APPLIED = "applied"  # the user's status or Okta details changed
+    UNCHANGED = "unchanged"  # the newest event, but the user already was in that state
+    SUPERSEDED = "superseded"  # older than an event already processed: kept, not applied
 
 
 class SyncState(StrEnum):

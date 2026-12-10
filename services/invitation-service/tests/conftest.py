@@ -54,11 +54,11 @@ def make_settings() -> SettingsFactory:
             "log_format": "pretty",
         }
         values.update(overrides)
-        # A static SSWS token is only accepted in local/dev: a deployed-style environment gets the
+        # A static SSWS token is only accepted in local: a deployed-style environment gets the
         # OAuth service app unless the test sets its own credentials.
         environment = str(values["environment"]).strip().lower()
         has_own_credentials = {"okta_client_id", "okta_private_key"} & overrides.keys()
-        if environment not in {"local", "dev", "development"} and not has_own_credentials:
+        if environment not in {"local"} and not has_own_credentials:
             values.update(okta_api_token=None, okta_client_id="0oa1", okta_private_key="PEM")
         return Settings(_env_file=None, **values)  # type: ignore[arg-type]
 

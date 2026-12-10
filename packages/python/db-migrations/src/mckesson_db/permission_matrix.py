@@ -1,23 +1,27 @@
 """The permission matrix: which role may do which action (Epic E5, page 5 of the requirement doc).
 
-This is the single readable definition. Migrations 0011, CCD_0001 and CCD_0002 seed a frozen copy
-of it (migrations never import application code), and a test keeps them identical, so changing the
-matrix means changing both on purpose. The role x action tests of the services read it from here.
+This is the single readable definition of the PROPOSED matrix for the current role list. Migration
+0011 seeded a frozen copy of an earlier version (migrations never import application code), and a
+test compares the two. Migration ROLE_0001 then removed every permission mapping and the role
+credit.team_lead; ROLE_0002 then mapped the former credit.team_lead set to the three roles it added.
+Every other role holds nothing in the database until a mapping is applied; the role x action tests
+of the services read the matrix from here and grant it themselves.
 
 STATUS: PROPOSED. The requirement document says the matrix is "to be confirmed with function leads".
 Nothing here is signed off yet.
 
-* Only the roles in the document's grid are defined. Roles the document leaves out (Regulatory,
+* The roles of the document's grid keep their permissions. Roles it leaves out (Regulatory,
   and the MDM / GPO Team Leads) are NOT invented: until the function leads confirm them they hold
-  nothing, and a role that holds nothing is denied everything (deny by default).
-* Sales / Account Manager (``sales.account_manager``) takes the place of the document's
-  Credit / Underwriting Team Lead column (migration CCD_0001, MPL-943): the Command Center has a
-  dashboard for Sales and none for a Credit Team Lead. ``credit.team_lead`` no longer exists.
+  nothing, and a role that holds nothing is denied everything (deny by default). ROLE_0001 added
+  sales.account_manager, customer_success.specialist and technology.specialist, which hold what the
+  former credit.team_lead held (ROLE_0002).
 * Two actions are not in the document's grid (migration CCD_0002, MPL-943): ``case.release``
-  ("Start onboarding", held by Sales / Account Manager) and ``case.pickup_handoff`` (held by the
-  MDM Specialist). The holders are a stand-in: in the workflow design, still being agreed, a
-  task's role is set in the configurator. When the workflow engine raises these as tasks the
-  holder comes from the task's role, and the two codes may move, be renamed or be dropped.
+  ("Start onboarding", held by Sales Account Manager) and ``case.pickup_handoff`` (held by the
+  MDM Specialist, in this module only: like that role's other permissions it is not in the
+  database until the matrix is mapped again). The holders are a stand-in: in the workflow
+  design, still being agreed, a task's role is set in the configurator. When the workflow
+  engine raises these as tasks the holder comes from the task's role, and the two codes may
+  move, be renamed or be dropped.
 * ``portal.admin`` is the document's Admin. It already exists (migration 0008) and keeps the
   permissions that migration gave it (``onboarding.*``, ``rules.edit``); 0011 only adds to it.
 * Customer contacts: the document says a customer's role (primary, signer, financial) does not
@@ -46,7 +50,21 @@ ACTIONS: dict[str, str] = {
     "wizard.access": "Use the customer onboarding wizard (own customer only)",
 }
 
-# role (auth_group.group_name) -> permission codes added by migrations 0011, CCD_0001 and CCD_0002
+# What the credit.team_lead role held (it is no longer a role): given to the three roles with no
+# team lead of their own.
+_FORMER_CREDIT_TEAM_LEAD: frozenset[str] = frozenset(
+    {
+        "queue.view_own",
+        "queue.view_team",
+        "signoff.business_unit",
+        "task.reassign",
+        "validation.override",
+        "case.view_cross_team",
+    }
+)
+
+# role (auth_group.group_name) -> permission codes added by migration 0011, plus the two case
+# actions of CCD_0002
 ROLES: dict[str, frozenset[str]] = {
     "onboarding.specialist": frozenset(
         {"queue.view_own", "document.review", "envelope.void_request", "invitation.resend"}
@@ -65,9 +83,13 @@ ROLES: dict[str, frozenset[str]] = {
         }
     ),
     "credit.specialist": frozenset({"queue.view_own", "signoff.business_unit"}),
-    "sales.account_manager": frozenset({"queue.view_own", "case.release"}),
     "mdm.specialist": frozenset({"queue.view_own", "signoff.business_unit", "case.pickup_handoff"}),
     "gpo.specialist": frozenset({"queue.view_own", "signoff.business_unit"}),
+    # Added after the document's grid (ROLE_0001, mapped by ROLE_0002): they have no team lead of
+    # their own, so they hold what the former credit.team_lead role held.
+    "sales.account_manager": _FORMER_CREDIT_TEAM_LEAD | {"case.release"},  # CCD_0002
+    "customer_success.specialist": _FORMER_CREDIT_TEAM_LEAD,
+    "technology.specialist": _FORMER_CREDIT_TEAM_LEAD,
     # The document's Admin. Exists since 0008; these are what 0011 adds to it.
     "portal.admin": frozenset(
         {
@@ -91,9 +113,11 @@ ROLE_DESCRIPTIONS: dict[str, str] = {
     "onboarding.specialist": "Onboarding Specialist",
     "onboarding.team_lead": "Onboarding Team Lead",
     "credit.specialist": "Credit / Underwriting Specialist",
-    "sales.account_manager": "Sales / Account Manager",
     "mdm.specialist": "MDM Specialist",
     "gpo.specialist": "GPO Specialist",
+    "sales.account_manager": "Sales Account Manager",
+    "customer_success.specialist": "Customer Success Specialist",
+    "technology.specialist": "Technology Specialist",
     "portal.admin": "Portal administrator",
     "primary": "Customer contact (primary)",
     "secondary": "Customer contact (secondary)",
@@ -105,8 +129,15 @@ GRID_ROLES: tuple[str, ...] = (
     "onboarding.specialist",
     "onboarding.team_lead",
     "credit.specialist",
-    "sales.account_manager",
     "mdm.specialist",
     "gpo.specialist",
     "portal.admin",
 )
+
+# The customer-contact roles: the only external roles. Every other role is for staff.
+EXTERNAL_ROLES: frozenset[str] = frozenset({"primary", "secondary"})
+
+
+def role_type_of(role: str) -> str:
+    """``auth_group.role_type`` for a role of this matrix (``external`` or ``internal``)."""
+    return "external" if role in EXTERNAL_ROLES else "internal"

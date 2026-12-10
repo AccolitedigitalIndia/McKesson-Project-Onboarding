@@ -19,7 +19,7 @@ from tests.helpers import (
 async def test_group_permission_mapping_and_cascade_rules(conn: AsyncConnection) -> None:
     gid = await scalar(
         conn,
-        "INSERT INTO onboard.auth_group (group_name) VALUES ('onboarding:admin') RETURNING uid",
+        "INSERT INTO onboard.auth_group (group_name, role_type) VALUES ('onboarding:admin', 'internal') RETURNING uid",
     )
     pid = await new_permission(conn)
     await conn.execute(
@@ -55,12 +55,16 @@ async def test_group_permission_mapping_and_cascade_rules(conn: AsyncConnection)
 async def test_group_name_and_permission_code_are_unique_and_case_sensitive(
     conn: AsyncConnection,
 ) -> None:
-    await conn.execute(text("INSERT INTO onboard.auth_group (group_name) VALUES ('Admins')"))
     await conn.execute(
-        text("INSERT INTO onboard.auth_group (group_name) VALUES ('admins')")
+        text("INSERT INTO onboard.auth_group (group_name, role_type) VALUES ('Admins', 'internal')")
+    )
+    await conn.execute(
+        text("INSERT INTO onboard.auth_group (group_name, role_type) VALUES ('admins', 'internal')")
     )  # different
     await must_fail(
-        conn, "INSERT INTO onboard.auth_group (group_name) VALUES ('Admins')", "auth_group_name_uk"
+        conn,
+        "INSERT INTO onboard.auth_group (group_name, role_type) VALUES ('Admins', 'internal')",
+        "auth_group_name_uk",
     )
     await conn.execute(text("INSERT INTO onboard.auth_permission (code) VALUES ('a.b')"))
     await must_fail(
@@ -75,27 +79,23 @@ async def test_user_group_is_unique_per_triple_staff_only_and_needs_membership(
     customer_tenant = await new_tenant(conn)
     external = await new_user(conn, "external", customer_tenant)
     gid = await scalar(
-        conn, "INSERT INTO onboard.auth_group (group_name) VALUES ('t.role') RETURNING uid"
+        conn,
+        "INSERT INTO onboard.auth_group (group_name, role_type) VALUES ('t.role', 'internal') RETURNING uid",
     )
     insert = "INSERT INTO onboard.user_group (user_uid, group_uid, tenant_uid) VALUES (:u, :g, :t)"
     await conn.execute(text(insert), {"u": internal, "g": gid, "t": INTERNAL_TENANT})
-    await must_fail(
-        conn, insert, "user_group_triple_uk", u=internal, g=gid, t=INTERNAL_TENANT
-    )
+    await must_fail(conn, insert, "user_group_triple_uk", u=internal, g=gid, t=INTERNAL_TENANT)
     # an external user cannot hold a role
-    await must_fail(
-        conn, insert, "user_group_user_fk", u=external, g=gid, t=customer_tenant
-    )
+    await must_fail(conn, insert, "user_group_user_fk", u=external, g=gid, t=customer_tenant)
     # a role in a tenant the user does not belong to
-    await must_fail(
-        conn, insert, "user_group_membership_fk", u=internal, g=gid, t=customer_tenant
-    )
+    await must_fail(conn, insert, "user_group_membership_fk", u=internal, g=gid, t=customer_tenant)
 
 
 async def test_an_assigned_group_cannot_be_deleted(conn: AsyncConnection) -> None:
     internal = await new_user(conn, "internal", INTERNAL_TENANT, "i@example.com")
     gid = await scalar(
-        conn, "INSERT INTO onboard.auth_group (group_name) VALUES ('t.role') RETURNING uid"
+        conn,
+        "INSERT INTO onboard.auth_group (group_name, role_type) VALUES ('t.role', 'internal') RETURNING uid",
     )
     await conn.execute(
         text(

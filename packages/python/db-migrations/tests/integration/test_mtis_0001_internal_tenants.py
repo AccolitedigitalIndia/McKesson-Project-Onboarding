@@ -176,12 +176,14 @@ async def test_the_downgrade_refuses_while_a_user_is_only_in_provider_solutions(
     alembic("upgrade", "head")
     try:
         async with engine.begin() as c:
+            head = await scalar(c, "SELECT version_num FROM alembic_version")
             uid = await new_user(c, "internal", PS_TENANT, "only-ps@example.com")
         result = _alembic_result("downgrade", "0011")
         assert result.returncode != 0
         assert "Cannot downgrade MTIS_0001" in result.stdout + result.stderr
         async with engine.connect() as c:  # nothing was deleted, and the schema is still at head
-            assert await scalar(c, "SELECT version_num FROM alembic_version") == "CCD_0002"
+            # The head, whatever migration follows MTIS_0001: the refused downgrade undoes nothing.
+            assert await scalar(c, "SELECT version_num FROM alembic_version") == head
             assert (
                 await scalar(
                     c, "SELECT count(*) FROM onboard.user_tenant WHERE user_uid = :u", u=uid

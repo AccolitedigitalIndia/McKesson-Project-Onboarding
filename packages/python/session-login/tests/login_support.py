@@ -27,6 +27,7 @@ from cryptography.fernet import Fernet
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec, rsa
 from fastapi import HTTPException
+from mckesson_db.permission_matrix import role_type_of
 from session_core.okta import OktaSettings, OktaTokenReader
 from session_core.permissions import DbPermissionStore, DbTenantDirectory
 from session_core.policy import SessionPolicy
@@ -146,7 +147,8 @@ async def db(migrated: str, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[No
 async def _seed_matrix(conn: Any) -> None:
     for group in ("onboarding:admin", "ReadOnly", "primary", "secondary"):
         await conn.execute(
-            text("INSERT INTO onboard.auth_group (group_name) VALUES (:g)"), {"g": group}
+            text("INSERT INTO onboard.auth_group (group_name, role_type) VALUES (:g, :t)"),
+            {"g": group, "t": role_type_of(group)},
         )
     for code in ("case.view", "user.manage"):
         await conn.execute(

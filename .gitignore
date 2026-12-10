@@ -19,20 +19,17 @@ __pycache__/
 .coverage
 htmlcov/
 
-# Environment
-.env
-.env.local
-.env.*.local
-apps/web-customer/.env
-apps/web-internal/.env
-apps/bff-customer/.env
-apps/bff-internal/.env
-!apps/bff-customer/.env.local
-!apps/web-customer/.env.local
-!apps/web-internal/.env.local
-!apps/bff-internal/.env.local
-services/example-service/.env
-
+# Environment: every .env* file anywhere is ignored (.env, .env.qa, .env.prod, ...), so a file holding
+# real settings or secrets cannot be committed by accident. The exceptions below are shared, non-secret
+# defaults that the dev servers read; add a file here only if it holds no secret value.
+.env*
+!.env.example
+!**/.env.example
+!apps/*/.env.dev
+!apps/*/.env.local
+!apps/web-internal/.env.development
+!services/invitation-service/.env.dev
+!services/invitation-service/.env.local
 # Infrastructure environment
 .envrc
 

@@ -1,5 +1,6 @@
-"""DbPermissionSource against the real database: the matrix seeded by the migrations.
+"""DbPermissionSource against the real database, with the matrix granted inside each test.
 
+The migrations leave every role with no permissions (ROLE_0001), so the test maps the role itself.
 Needs ``TEST_DATABASE_URL`` (a throwaway database; the schema is rebuilt).
 """
 
@@ -54,6 +55,15 @@ async def staff_with_role(factory: async_sessionmaker[AsyncSession], role: str) 
             ),
             {"u": uid, "t": INTERNAL_TENANT_UID, "g": role},
         )
+        for code in ROLES[role]:
+            await db.execute(
+                text(
+                    "INSERT INTO onboard.auth_group_permission (group_uid, permission_uid) "
+                    "SELECT g.uid, p.uid FROM onboard.auth_group g, onboard.auth_permission p "
+                    "WHERE g.group_name = :g AND p.code = :c ON CONFLICT DO NOTHING"
+                ),
+                {"g": role, "c": code},
+            )
         await db.commit()  # releases the savepoint into the outer transaction
     return uuid.UUID(str(uid))
 

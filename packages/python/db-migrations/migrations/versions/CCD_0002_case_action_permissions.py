@@ -8,7 +8,10 @@ Permission codes for the two Command Center actions that had none (MPL-943)
 can grant or withdraw the action without changing a role's queue:
 
 * ``case.release`` is added and given to ``sales.account_manager``.
-* ``case.pickup_handoff`` is added and given to ``mdm.specialist``.
+* ``case.pickup_handoff`` is added and given to nobody here. The matrix module gives it to
+  ``mdm.specialist``, but ROLE_0001 removed every role's permissions and only the three roles of
+  ROLE_0002 hold any since; the MDM Specialist gets this code with the rest of its permissions,
+  when the matrix is mapped again.
 
 The holders are the roles that take these actions on the dashboard today: a stand-in. The
 matrix is still PROPOSED and the workflow design is still being agreed. In it a task's role is
@@ -19,20 +22,23 @@ else reads them.
 Every statement is guarded, so it is safe to run on a database that already holds some of it (for
 example if another migration seeded the same code first).
 
-Downgrade removes the two mappings, then each code unless a role still holds it.
+Downgrade removes the mapping, then each code unless a role still holds it.
 
 The ``CCD_`` prefix (Command Center Dashboard) keeps this revision id from clashing with another
-team's migration.
+team's migration. There is no CCD_0001: it added ``sales.account_manager`` and retired
+``credit.team_lead``, which ROLE_0001 now does, so it was dropped before it was merged anywhere.
+
+This runs after ROLE_0002, which gives ``sales.account_manager`` its other permissions.
 
 Revision ID: CCD_0002
-Revises: CCD_0001
+Revises: ROLE_0002
 """
 
 import sqlalchemy as sa
 from alembic import op
 
 revision = "CCD_0002"
-down_revision = "CCD_0001"
+down_revision = "ROLE_0002"
 branch_labels = None
 depends_on = None
 
@@ -45,7 +51,6 @@ _PERMISSIONS = {
 # role -> the codes this migration gives it
 _GRANTS = {
     "sales.account_manager": ["case.release"],
-    "mdm.specialist": ["case.pickup_handoff"],
 }
 
 
