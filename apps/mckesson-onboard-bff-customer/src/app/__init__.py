@@ -26,7 +26,7 @@ from pathlib import Path
 _here = Path(__file__).resolve()
 # `mckesson-onboard-shared-api`, `auth-core`, `session-core` (ADR-0006), `authz-core` (MPL-351),
 # `session-login`, `mckesson_db` (db), `mckesson-onboard-logging` (ADR-0005) and `okta-client`
-# (the lost-passkey replacement) are sibling packages: each is found by walking up to the repo
+# (the lost-passkey replacement) and `thirdparty-client` (NPI Registry executor) are sibling packages: each is found by walking up to the repo
 # root and put on sys.path.
 for _package in (
     "mckesson-onboard-shared-api",

@@ -110,6 +110,7 @@ def build_record(
     attempts: int,
     duration_ms: float,
     failure: str | None = None,
+    attempt_log: list[dict[str, Any]] | None = None,
     now: datetime | None = None,
 ) -> dict[str, Any]:
     """The archive record of one call. `status_code` is None when no response arrived."""
@@ -140,6 +141,10 @@ def build_record(
         }
     if failure:
         record["failure"] = failure  # an exception class name, never its message
+    if attempt_log:
+        # The attempts that were retried (status code or exception class); the last one is the
+        # record's own response or failure.
+        record["attempt_log"] = [dict(entry) for entry in attempt_log]
     return record
 
 

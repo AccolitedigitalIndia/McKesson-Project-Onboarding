@@ -113,16 +113,31 @@ class ThirdPartyExecutor:
         response_id = str(uuid.uuid4())
         started = time.monotonic()
         attempts = 0
+        attempt_log: list[dict[str, Any]] = []  # the attempts that were retried, for the archive
         while True:
             attempts += 1
             try:
                 received = await self._send_once(config, request)
             except httpx.RequestError as exc:
                 error = type(exc).__name__  # the class only: a message can hold a URL
-                if isinstance(exc, httpx.TransportError) and attempts < config.retry.max_attempts:
-                    await self._wait(config, service, attempts, None, error)
+                if (
+                    isinstance(exc, httpx.TransportError)
+                    and attempts < config.retry.max_attempts
+                    and await self._wait(config, service, attempts, started, None, error)
+                ):
+                    attempt_log.append({"attempt": attempts, "error": error})
                     continue
-                self._archive(config, service, request, response_id, None, attempts, started, error)
+                self._archive(
+                    config,
+                    service,
+                    request,
+                    response_id,
+                    None,
+                    attempts,
+                    started,
+                    error,
+                    attempt_log,
+                )
                 log.error(
                     "thirdparty_call_failed",
                     service=service.value,
@@ -135,7 +150,15 @@ class ThirdPartyExecutor:
             if received.too_large:
                 failure = ThirdPartyResponseTooLarge.__name__
                 self._archive(
-                    config, service, request, response_id, received, attempts, started, failure
+                    config,
+                    service,
+                    request,
+                    response_id,
+                    received,
+                    attempts,
+                    started,
+                    failure,
+                    attempt_log,
                 )
                 log.error(
                     "thirdparty_call_failed",
@@ -146,14 +169,25 @@ class ThirdPartyExecutor:
                     response_id=response_id,
                 )
                 raise ThirdPartyResponseTooLarge(config.max_body_bytes, response_id)
-            if is_retryable_status(received.status_code) and attempts < config.retry.max_attempts:
-                await self._wait(
-                    config, service, attempts, received.headers.get("retry-after"), "status"
+            if (
+                is_retryable_status(received.status_code)
+                and attempts < config.retry.max_attempts
+                and await self._wait(
+                    config,
+                    service,
+                    attempts,
+                    started,
+                    received.headers.get("retry-after"),
+                    "status",
                 )
+            ):
+                attempt_log.append({"attempt": attempts, "status_code": received.status_code})
                 continue
             break
 
-        self._archive(config, service, request, response_id, received, attempts, started, None)
+        self._archive(
+            config, service, request, response_id, received, attempts, started, None, attempt_log
+        )
         log.info(
             "thirdparty_call_completed",
             service=service.value,
@@ -175,10 +209,22 @@ class ThirdPartyExecutor:
         config: ServiceConfig,
         service: ThirdPartyService,
         attempt: int,
+        started: float,
         retry_after: str | None,
         reason: str,
-    ) -> None:
+    ) -> bool:
+        """Wait before the next attempt and return True, or return False (without waiting) when
+        the wait would end past the service's total time budget: the caller then stops here."""
         delay = backoff_delay(config.retry, attempt, retry_after, self._jitter)
+        if time.monotonic() - started + delay > config.retry.total_budget_s:
+            log.warning(
+                "thirdparty_retry_skipped",
+                service=service.value,
+                attempt=attempt,
+                reason="time_budget",
+                delay_ms=round(delay * 1000),
+            )
+            return False
         log.warning(
             "thirdparty_call_retried",
             service=service.value,
@@ -187,6 +233,7 @@ class ThirdPartyExecutor:
             delay_ms=round(delay * 1000),
         )
         await self._sleep(delay)
+        return True
 
     async def _send_once(self, config: ServiceConfig, request: httpx.Request) -> _Received:
         """One attempt. The body is read in pieces and abandoned at the service's cap."""
@@ -217,6 +264,7 @@ class ThirdPartyExecutor:
         attempts: int,
         started: float,
         failure: str | None,
+        attempt_log: list[dict[str, Any]],
     ) -> None:
         if not config.archive:
             return
@@ -234,6 +282,7 @@ class ThirdPartyExecutor:
                 attempts=attempts,
                 duration_ms=(time.monotonic() - started) * 1000,
                 failure=failure,
+                attempt_log=attempt_log,
             ),
         )
 

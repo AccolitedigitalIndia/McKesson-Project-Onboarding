@@ -83,9 +83,12 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     try:
         yield
     finally:
-        await stop_thirdparty(thirdparty)
-        if archive is not None:
-            await archive.aclose()
+        try:
+            await stop_thirdparty(thirdparty)
+        finally:
+            # Whatever the third-party shutdown did, the Okta archive still drains its queue.
+            if archive is not None:
+                await archive.aclose()
     await dispose_engine()
     log.info("shutdown")
 

@@ -37,6 +37,9 @@ class RetryPolicy:
     base_delay_s: float = 0.5
     max_delay_s: float = 4.0
     retry_after_cap_s: float = 10.0
+    # Time since the call began after which no retry is started: a retry whose wait would end past
+    # it is not made, so one `execute` cannot hold its caller for attempts x (timeout + wait).
+    total_budget_s: float = 30.0
 
 
 @dataclass(frozen=True)
@@ -64,6 +67,8 @@ class ServiceConfig:
             raise ValueError(f"{self.name}: credentials_ref is required for {self.auth} auth")
         if self.retry.max_attempts < 1:
             raise ValueError(f"{self.name}: retry.max_attempts must be at least 1")
+        if self.retry.total_budget_s <= 0:
+            raise ValueError(f"{self.name}: retry.total_budget_s must be greater than 0")
 
 
 _NPI_BASE = "https://npiregistry.cms.hhs.gov"
