@@ -19,8 +19,12 @@ file=$1 ns=$2 registry=$3 tag=$4 timeout=${5:-660} # the Jobs stop themselves af
 
 # The files name the dev registry and the placeholder tag: image: <registry>/<image>:__TAG__
 manifest=$(sed -E "s#(image: *)[^/ ]+/([a-z0-9-]+):__TAG__#\1${registry}/\2:${tag}#" "$file")
-if grep -q -E '__[A-Z]+__' <<<"$manifest"; then
-  echo "error: $file still has a placeholder after filling in the registry and tag" >&2
+# Comment lines are ignored: the files explain __TAG__ and __EMAIL__ in their headers. Only a placeholder that is
+# still in the manifest proper (e.g. link-user.yaml's __EMAIL__) stops the run.
+leftover=$(sed '/^[[:space:]]*#/d' <<<"$manifest" | grep -E '__[A-Z]+__' || true)
+if [ -n "$leftover" ]; then
+  echo "error: $file still has a placeholder after filling in the registry and tag:" >&2
+  echo "$leftover" >&2
   exit 2
 fi
 name=$(kubectl create --dry-run=client -o jsonpath='{.metadata.name}' -f - <<<"$manifest")
