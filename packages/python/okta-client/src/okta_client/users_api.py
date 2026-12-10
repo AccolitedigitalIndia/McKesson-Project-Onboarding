@@ -473,12 +473,12 @@ class OktaUsersApiClient:
 
     async def get_user(self, login: str) -> dict[str, Any]:
         """GET /api/v1/users/{login} -> {"id": ..., "status": ...}."""
-        body = await self._request("GET", f"/api/v1/users/{_login_segment(login)}")
+        body = await self._request("GET", f"/api/v1/users/{quote(login, safe='')}")
         return {"id": _user_id(body), "status": str(body.get("status", ""))}
 
     async def get_user_state(self, login: str) -> UserState:
         """GET /api/v1/users/{login} -> id, status and when the password last changed."""
-        body = await self._request("GET", f"/api/v1/users/{_login_segment(login)}")
+        body = await self._request("GET", f"/api/v1/users/{quote(login, safe='')}")
         return UserState(
             id=_user_id(body),
             status=str(body.get("status", "")),
@@ -581,16 +581,6 @@ class UserState:
     id: str
     status: str
     password_changed: datetime | None
-
-
-def _login_segment(login: str) -> str:
-    """A login (an email) as a path segment, keeping ``@`` as it is.
-
-    ``@`` is allowed in a path segment, and Okta's DPoP check refused a read whose path had it
-    percent-encoded (``%40``) while the proof's ``htu`` said the same: with the character left
-    alone, the URL and the ``htu`` read the same whichever way Okta compares it (MPL-1057).
-    """
-    return quote(login, safe="@")
 
 
 def _user_id(body: dict[str, Any]) -> str:
