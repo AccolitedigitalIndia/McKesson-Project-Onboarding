@@ -42,7 +42,7 @@ infra/terraform/
 │   ├── 00-bootstrap/    state storage: a README of az commands, run by hand once
 │   ├── 10-foundation/   network, monitoring, Key Vault, container registry, ingress IP
 │   ├── 20-data/         PostgreSQL, storage, ACS email (protected from deletion)
-│   └── 30-cluster/      AKS + one workload identity per app
+│   └── 30-cluster/      AKS + one workload identity per app + the GitHub Actions deploy identity
 ├── envs/
 │   ├── dev/             backend.hcl + common/foundation/data/cluster/workloads .tfvars
 │   └── qa/
@@ -201,6 +201,12 @@ up yet.
 
 The workflow references actions by version tag. Pinning them to commit SHAs is stronger; do it when someone can
 look the SHAs up.
+
+**Deploys** (not Terraform) run from GitHub Actions as `id-github-deploy-<env>`, which `30-cluster` creates from
+`github_deploy` in `envs/<env>/cluster.tfvars` ([modules/github-deploy-identity](modules/github-deploy-identity/README.md)):
+it trusts one git ref, and may push to the environment's registry and change its app namespace, nothing else.
+`terraform output github_deploy_variables` lists the GitHub variables it needs. The pipeline itself:
+[infra/devops/docs/build-deploy-pipeline.md](../devops/docs/build-deploy-pipeline.md).
 
 ## Adding an app to the cluster
 

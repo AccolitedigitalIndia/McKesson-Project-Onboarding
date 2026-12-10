@@ -196,7 +196,9 @@ async def test_a_burst_during_an_outage_makes_one_call_too(
     fake: FakeSource, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     good = await get_legal_document(TERMS)
-    monkeypatch.setitem(service._cache, TERMS, (0.0, good))  # expired
+    # Expired whatever the clock says. time.monotonic() counts from boot, so 0.0 looks fresh
+    # on a machine that has been up less than the cache TTL (CI runners often have).
+    monkeypatch.setitem(service._cache, TERMS, (float("-inf"), good))
     fake.fail = True
     documents = await asyncio.gather(*(get_legal_document(TERMS) for _ in range(10)))
     assert fake.calls == 2  # the first fetch, then one failed refresh

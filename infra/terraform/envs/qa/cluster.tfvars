@@ -39,3 +39,13 @@ cluster_access = {
     role         = "Azure Kubernetes Service RBAC Cluster Admin"
   }
 }
+
+# The identity GitHub Actions deploys QA as (id-github-deploy-qa; .github/workflows/deploy.yml). QA is deployed
+# by a manual run from dev, so only refs/heads/dev may use it (same as ALLOWED_REF in
+# infra/devops/environments/qa.conf). After the apply, `terraform output github_deploy_variables` lists the
+# GitHub repository variables to set.
+github_deploy = {
+  repository = "AccolitedigitalIndia/McKesson-Project-Onboarding"
+  refs       = ["refs/heads/dev"]
+  namespace  = "bounteous-mack-onboard-qa"
+}

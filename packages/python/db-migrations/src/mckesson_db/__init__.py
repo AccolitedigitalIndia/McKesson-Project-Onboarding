@@ -29,6 +29,9 @@ from mckesson_db.settings import DbSettings, DbSettingsError
 __all__ = [
     "Base",
     "INTERNAL_TENANT_UID",
+    "PROVIDER_SOLUTIONS_TENANT_UID",
+    "SES_TENANT_UID",
+    "SUPER_TENANT_UID",
     "UNASSIGNED_TENANT_UID",
     "SCHEMA",
     "DbSettings",

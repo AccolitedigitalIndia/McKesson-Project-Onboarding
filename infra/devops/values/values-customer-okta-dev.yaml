@@ -22,7 +22,7 @@
 #   - ingress.singleHost below, and the TLS certificate's name
 #   - CORS_ORIGINS / WEB_APP_URL / WEB_ORIGIN / OKTA_REDIRECT_URI below
 #   - Okta: the app's sign-in redirect URI and a Trusted Origin (CORS + Redirect)
-# The web image is built with VITE_API_BASE_URL=/api, VITE_AUTH_PROVIDER=bff, VITE_SIGNIN_TRANSPORT=okta_js,
+# The web image is built with VITE_API_BASE_URL=/api, VITE_SIGNIN_TRANSPORT=okta_js,
 # VITE_OKTA_ISSUER = OKTA_ISSUER and VITE_OKTA_CLIENT_ID = OKTA_CLIENT_ID below.
 global:
   environment: dev
@@ -126,7 +126,7 @@ services:
       KEY_VAULT_URL: https://kv-mckesson-dev01.vault.azure.net/
       OKTA_ORG_URL: https://integrator-5878844.okta.com
       OKTA_CLIENT_ID: 0oa1aevjm2rqqNJ8j698 # the API Services app in integrator-5878844 (NOT the customer app's)
-      OKTA_KEY_ID: Bpc6nxxB7EZpO8d_xMDZ1gQSxpuz1BBB8q0XHiLO8oo # id of the public key on that app; the private key is in the vault
+      OKTA_KEY_ID: CdftKrsszL3HJFV7YxXASTc34LW8ELxJf1lnPTdxpLU # id of the public key on that app; the private key is in the vault
       OKTA_DPOP_ENABLED: "true" # must equal the app's "Require DPoP header" setting in Okta
       OKTA_ARCHIVE_ENABLED: "false"
     secrets:

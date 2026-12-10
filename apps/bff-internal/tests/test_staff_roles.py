@@ -378,7 +378,7 @@ async def _leave(engine: AsyncEngine, email: str, tenant: str) -> None:
 async def test_access_lists_the_staff_members_tenants_and_the_super_flag(
     client: AsyncClient, engine: AsyncEngine, sign_in: Callable[..., None]
 ) -> None:
-    """A member of the McKesson (super) tenant is flagged; a Provider Solutions member alone is not."""
+    """A member of the McKesson (super) tenant is flagged; a Provider Solutions member is not."""
     await provision(engine)
     sign_in()
     me = (await client.get("/me/access")).json()
@@ -397,7 +397,8 @@ async def test_the_access_responses_match_the_shared_models(
     client: AsyncClient, engine: AsyncEngine, sign_in: Callable[..., None]
 ) -> None:
     """bff-internal builds these responses without importing onboard-schemas, so check them against
-    it here: a field added on one side only fails this test (and the Zod schema mirrors the model)."""
+    it here: a field added on one side only fails this test (and the Zod schema mirrors the
+    model)."""
     await provision(engine)
     sign_in()
     await _join(engine, EMAIL, PS_TENANT)

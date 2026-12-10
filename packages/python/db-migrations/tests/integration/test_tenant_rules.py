@@ -10,7 +10,6 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from tests.helpers import (
-    set_primary,
     INTERNAL_TENANT,
     PS_TENANT,
     SES_TENANT,
@@ -21,6 +20,7 @@ from tests.helpers import (
     new_tenant,
     new_user,
     scalar,
+    set_primary,
 )
 
 
