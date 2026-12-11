@@ -1,0 +1,72 @@
+# One-off load of the workflow definitions (the v2 onboarding workflow, "onboarding_v2") into the database, from
+# inside the cluster (the server has no public access). Applies the scripts in services/workflow-worker/int-test/db
+# (the shared base) and int-test/db/v2 (the workflow, then its approve-and-publish), in file-name order, in ONE
+# transaction: it loads all of them or none. Run it after the db-migrate Job has the database at the WFE_* head.
+#
+# It does nothing when a workflow version is already published: a published version cannot change, so loading again
+# would be refused by the database anyway. 005_dev_users.sql adds an internal "Dev approver" user
+# (dev.approver@example.invalid, no roles, so no session): 190_publish_v2.sql approves the workflow as that user,
+# because the author (the system user) cannot approve its own work.
+#
+# The scripts reach the Job as a ConfigMap built from the repo (README.md comes along; only *.sql is run). PowerShell,
+# from the repo root:
+#   $ns = "bounteous-mack-onboard-dev"
+#   kubectl -n $ns create configmap workflow-seed-sql --from-file=services/workflow-worker/int-test/db/ `
+#     --from-file=services/workflow-worker/int-test/db/v2/ --dry-run=client -o yaml | kubectl -n $ns apply -f -
+#   kubectl -n $ns delete job workflow-seed --ignore-not-found
+#   kubectl -n $ns apply -f infra/devops/jobs/workflow-seed.yaml
+#   kubectl -n $ns wait --for=condition=complete job/workflow-seed --timeout=180s
+#   kubectl -n $ns logs job/workflow-seed
+# DATABASE_URL comes from the Secret `bff-customer-env`; the password never appears in the log.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: workflow-seed
+  labels: { app.kubernetes.io/name: workflow-seed, app.kubernetes.io/part-of: mckesson }
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 300
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: workflow-seed }
+    spec:
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 70 # the postgres image's own user (psql needs a resolvable OS user)
+        runAsGroup: 70
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: psql
+          image: postgres:17-alpine # the same image as psql-check.yaml
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef: { name: bff-customer-env, key: DATABASE_URL }
+          command:
+            - sh
+            - -c
+            - |
+              set -eu
+              published=$(psql "$DATABASE_URL" -X -tA -v ON_ERROR_STOP=1 \
+                -c "SELECT count(*) FROM config.workflow_version WHERE status = 'published'")
+              if [ "$published" != "0" ]; then
+                echo "A workflow version is already published ($published): nothing loaded."
+                exit 0
+              fi
+              set --
+              for f in $(ls /scripts/*.sql | sort); do set -- "$@" -f "$f"; done
+              echo "loading: $(ls /scripts/*.sql | sort | xargs -n1 basename | tr '\n' ' ')"
+              psql "$DATABASE_URL" -X -q -v ON_ERROR_STOP=1 --single-transaction "$@"
+              echo "== loaded"
+              psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -c "SELECT w.workflow_key, v.version_no, v.status FROM config.workflow w JOIN config.workflow_version v ON v.workflow_uid = w.uid"
+              psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -c "SELECT ct.customer_type_key, w.workflow_key FROM config.workflow_for_customer_type m JOIN config.customer_type ct ON ct.uid = m.customer_type_uid JOIN config.workflow w ON w.uid = m.workflow_uid ORDER BY 1"
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: { drop: [ALL] }
+          volumeMounts:
+            - { name: scripts, mountPath: /scripts, readOnly: true }
+      volumes:
+        - name: scripts
+          configMap: { name: workflow-seed-sql }

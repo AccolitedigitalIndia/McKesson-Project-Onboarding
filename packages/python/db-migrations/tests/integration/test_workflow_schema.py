@@ -13,12 +13,13 @@ import asyncio
 import re
 from enum import StrEnum
 from pathlib import Path
+from typing import Any
 
 import pytest
 from mckesson_db.workflow_constants import ENUM_COLUMNS
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, create_async_engine
 
-from tests.helpers import alembic, async_url, scalar, wipe_database
+from tests.helpers import alembic, async_url, revision_before, scalar, wipe_database
 
 SCRIPT = Path(__file__).with_name("workflow_schema_checks.sql")
 LABELS = re.findall(r"t\.(?:ok|bad)\('([A-Z]\d+[a-z]? [^']+)'", SCRIPT.read_text(encoding="utf-8"))
@@ -53,7 +54,7 @@ async def _run_script() -> dict[str, tuple[bool, str]]:
             trans = await conn.begin()
             for statement in statements(SCRIPT.read_text(encoding="utf-8")):
                 await conn.exec_driver_sql(statement)
-            rows = await conn.exec_driver_sql("SELECT label, ok, detail FROM t.results")
+            rows: Any = await conn.exec_driver_sql("SELECT label, ok, detail FROM t.results")
             results = {label: (ok, detail) for label, ok, detail in rows}
             await trans.rollback()
             return results
@@ -118,7 +119,8 @@ async def test_downgrading_wfe_0001_removes_both_schemas_and_upgrading_brings_th
 ) -> None:
     await wipe_database()
     alembic("upgrade", "head")
-    alembic("downgrade", "MPL971_0001")
+    parent = revision_before("WFE_0001")
+    alembic("downgrade", parent)
     async with engine.connect() as c:
         assert (
             await scalar(
@@ -126,7 +128,7 @@ async def test_downgrading_wfe_0001_removes_both_schemas_and_upgrading_brings_th
             )
             == 0
         )
-        assert await scalar(c, "SELECT version_num FROM alembic_version") == "MPL971_0001"
+        assert await scalar(c, "SELECT version_num FROM alembic_version") == parent
         assert await scalar(c, "SELECT count(*) FROM onboard.tenant") == 4  # the rest is untouched
     alembic("upgrade", "head")
     async with engine.connect() as c:

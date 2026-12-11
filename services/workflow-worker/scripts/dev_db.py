@@ -181,7 +181,7 @@ def main() -> None:
     if not args.yes:
         sys.exit(f"reset would wipe every onboarding in {target}. Run again with --yes.")
     print(f"resetting {target}")
-    alembic(url, "downgrade", "MTIS_0001")
+    alembic(url, "downgrade", "WFE_0001-1")  # the revision before WFE_0001: only the workflow goes
     asyncio.run(wipe_customers(url))
     alembic(url, "upgrade", "head")
     asyncio.run(seed(url))

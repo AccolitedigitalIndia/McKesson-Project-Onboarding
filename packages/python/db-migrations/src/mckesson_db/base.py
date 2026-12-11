@@ -15,6 +15,7 @@ Conventions (they match the raw DDL in migration 0003, which is the source of tr
 from __future__ import annotations
 
 import uuid
+from collections.abc import Iterable
 from datetime import datetime
 from enum import StrEnum
 
@@ -102,8 +103,9 @@ def retention_days_check() -> CheckConstraint:
     return CheckConstraint("retention_days IS NULL OR retention_days > 0", name="retention_days")
 
 
-def one_of(column: str, values: type[StrEnum]) -> str:
-    """SQL for ``column IN ('a', 'b')`` from an enumeration: the allowed values are written once."""
+def one_of(column: str, values: Iterable[StrEnum]) -> str:
+    """SQL for ``column IN ('a', 'b')`` from an enumeration, or some of its members: the allowed
+    values are written once."""
     return f"{column} IN ({', '.join(repr(v.value) for v in values)})"
 
 

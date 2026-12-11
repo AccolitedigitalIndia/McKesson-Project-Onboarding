@@ -287,7 +287,7 @@ SELECT t.bad('Q18 the same NPI is not recorded twice for a tenant', $$ INSERT IN
 SELECT t.bad('K17 a change needs a real row', $$ INSERT INTO runtime.change_request (created_by, updated_by, tenant_uid, onboarding_case_uid, workflow_step_instance_uid, input_kind, new_value_uid, reason) VALUES (t.s(), t.s(), t.tn(), t.id('c1'), t.id('i1'), 'value', gen_random_uuid(), 'freeze_point') $$, 'foreign key');
 
 -- ---------------------------------------------------------------- runtime: exceptions, logs
-SELECT t.ok('L01 exception raised', $$ INSERT INTO runtime.exception_instance (created_by, updated_by, tenant_uid, onboarding_case_uid, workflow_step_instance_uid, exception_type_uid, severity, assigned_queue_uid) VALUES (t.s(), t.s(), t.tn(), t.id('c1'), t.id('i1'), t.id('et'), 'high', t.id('q')) RETURNING uid $$, 'exc1');
+SELECT t.ok('L01 exception raised', $$ INSERT INTO runtime.exception_instance (created_by, updated_by, tenant_uid, onboarding_case_uid, workflow_step_instance_uid, exception_type_uid, severity) VALUES (t.s(), t.s(), t.tn(), t.id('c1'), t.id('i1'), t.id('et'), 'high') RETURNING uid $$, 'exc1');
 SELECT t.bad('L02 resolved needs a time', $$ UPDATE runtime.exception_instance SET status = 'resolved' WHERE uid = t.id('exc1') $$, 'check');
 SELECT t.ok('L03 resolved with a time', $$ UPDATE runtime.exception_instance SET status = 'resolved', resolved_at = now(), resolved_by = 'bob', updated_by = t.id('bob') WHERE uid = t.id('exc1') $$);
 SELECT t.ok('L04 evaluation log row', $$ INSERT INTO runtime.evaluation_log (created_by, tenant_uid, onboarding_case_uid, trigger_kind, workflow_version_uid, facts, step_results) VALUES (t.s(), t.tn(), t.id('c1'), 'timer', t.id('v1'), '{}', '{}') RETURNING uid $$, 'el1');

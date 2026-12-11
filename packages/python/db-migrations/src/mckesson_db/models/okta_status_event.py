@@ -17,7 +17,7 @@ from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from mckesson_db.base import Base, StandardColumns, one_of, retention_days_check
-from mckesson_db.constants import SCHEMA, OktaStatusEventOutcome, UserStatus
+from mckesson_db.constants import OKTA_EVENT_USER_STATUSES, SCHEMA, OktaStatusEventOutcome
 
 
 class UserOktaStatusEvent(StandardColumns, Base):
@@ -51,8 +51,8 @@ class UserOktaStatusEvent(StandardColumns, Base):
 
     __table_args__ = (
         UniqueConstraint("okta_event_id", name="user_okta_status_event_okta_event_id_uk"),
-        CheckConstraint(one_of("status_before", UserStatus), name="status_before"),
-        CheckConstraint(one_of("status_after", UserStatus), name="status_after"),
+        CheckConstraint(one_of("status_before", OKTA_EVENT_USER_STATUSES), name="status_before"),
+        CheckConstraint(one_of("status_after", OKTA_EVENT_USER_STATUSES), name="status_after"),
         CheckConstraint(one_of("outcome", OktaStatusEventOutcome), name="outcome"),
         retention_days_check(),
         ForeignKeyConstraint(

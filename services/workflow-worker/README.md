@@ -306,7 +306,10 @@ the transaction of one evaluation. `runtime/claim.py`:
 The event listener is written and tested. The rest is structure only: the modules are empty. Not yet decided (see the Open questions tab of
 `designdocs/wf/Event_Driven_Workflow_Model.html`): whether this is one worker service with the
 configuration service as a module of it (B17), the lock type and the poller design (B01, B02), and
-who serves the step-state read model (B18). There is no Dockerfile or Kubernetes manifest yet.
+who serves the step-state read model (B18). Image: `Dockerfile` here (build context is the repo root:
+`docker build -f services/workflow-worker/Dockerfile -t mckesson/workflow-worker:local .`, port 8004). On dev it
+is its own Helm release, `onboarding-workflow`, from `infra/devops/values/values-workflow-dev.yaml` (steps:
+`infra/devops/docs/workflow-worker-dev.md`).
 
 ## The controller slice
 

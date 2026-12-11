@@ -81,7 +81,7 @@ Also `scripts/` (seed customers, link users), `tests/`, `Dockerfile`, `.env.loca
 | Service | Role |
 | --- | --- |
 | `user-service` (port 8003) | CRUD for users, tenants (`onboard.user_tenant`), roles/permissions (`auth-groups`, `auth-permissions`, `user-groups`), staff access lookup, Okta linkage fields, soft delete. Runs no migrations. Has a Postman collection. |
-| `workflow-worker` | Runs the workflow controller (`packages/python/workflow-engine`) for each onboarding: inbox consumer, evaluation, timer poller, daily sweep, outbox executor. Structure only so far; no Dockerfile or manifest yet. |
+| `workflow-worker` | Runs the workflow controller (`packages/python/workflow-engine`) for each onboarding: inbox consumer, evaluation, timer poller, daily sweep, outbox executor. Structure only so far. `Dockerfile` beside it; on dev its own Helm release (`infra/devops/values/values-workflow-dev.yaml`). |
 | `invitation-service` | `POST /invitationService`: records an `invited` user via user-service, has Okta send the invitation email. No database; uses `okta-client`. |
 
 ## packages/

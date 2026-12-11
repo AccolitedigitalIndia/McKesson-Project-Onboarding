@@ -1,0 +1,16 @@
+# Used instead of the repo-root .dockerignore for this Dockerfile (BuildKit), whose context is the repo
+# root: the root one excludes services/. Allow-list: only what the image needs (the worker, the shared
+# database models, the workflow engine and the shared logging package).
+*
+!services/workflow-worker/pyproject.toml
+!services/workflow-worker/poetry.lock
+!services/workflow-worker/src/
+!packages/python/db-migrations/pyproject.toml
+!packages/python/db-migrations/README.md
+!packages/python/db-migrations/src/
+!packages/python/workflow-engine/pyproject.toml
+!packages/python/workflow-engine/README.md
+!packages/python/workflow-engine/src/
+!packages/python/logging/src/
+**/__pycache__/
+**/*.pyc

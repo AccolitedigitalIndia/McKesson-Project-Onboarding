@@ -60,6 +60,6 @@ def fresh_workflow_schema(database_url: str) -> str:
     seeded would keep what that run wrote. Taking migration WFE_0001 off and putting it back drops
     the two schemas and creates them again, so every run starts from nothing.
     """
-    _alembic(database_url, "downgrade", "MTIS_0001")
+    _alembic(database_url, "downgrade", "WFE_0001-1")  # the revision before WFE_0001
     _alembic(database_url, "upgrade", "head")
     return database_url

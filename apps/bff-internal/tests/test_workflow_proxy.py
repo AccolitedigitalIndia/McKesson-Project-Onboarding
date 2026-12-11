@@ -62,7 +62,10 @@ async def _grant(
     group = "wf-" + "-".join(codes)
     async with engine.begin() as c:
         await c.execute(
-            text("INSERT INTO onboard.auth_group (group_name) VALUES (:g) ON CONFLICT DO NOTHING"),
+            text(
+                "INSERT INTO onboard.auth_group (group_name, role_type) VALUES (:g, 'internal') "
+                "ON CONFLICT DO NOTHING"
+            ),
             {"g": group},
         )
         for code in codes:

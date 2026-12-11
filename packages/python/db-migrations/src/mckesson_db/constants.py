@@ -87,6 +87,12 @@ class UserStatus(StrEnum):
     DISABLED = "disabled"
 
 
+# The statuses an Okta lifecycle event can move a user from or to: the CHECKs on
+# user_okta_status_event (migration OKTA_0001). A pending_approval user has no Okta account (no
+# okta_user_id, which is how an event finds its user), so no event names that status.
+OKTA_EVENT_USER_STATUSES = (UserStatus.INVITED, UserStatus.ACTIVE, UserStatus.DISABLED)
+
+
 class OktaStatusEventOutcome(StrEnum):
     """What one Okta lifecycle event did to the user (``user_okta_status_event.outcome``)."""
 
