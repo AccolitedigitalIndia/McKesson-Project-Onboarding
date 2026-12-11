@@ -192,7 +192,7 @@ async def list_customers(user: CurrentUser) -> list[CustomerProfile]:
     response_model=CustomerProfile,
     responses=_CUSTOMER_RESPONSES,
 )
-@requires_any("wizard.access", "queue.view_own")
+@requires_any("access.send_invitation", "queue.view_own")
 async def get_customer(
     customer_id: Annotated[str, Path(min_length=1, max_length=64)],
     user: CurrentUser,

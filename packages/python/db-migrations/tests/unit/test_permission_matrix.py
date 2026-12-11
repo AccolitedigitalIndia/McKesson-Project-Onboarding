@@ -53,12 +53,20 @@ def _migration() -> ModuleType:
     return module
 
 
+# ROLE_0003 renames the customer permission that 0011 seeded as wizard.access.
+RENAMED = {"wizard.access": "access.send_invitation"}
+
+
 def test_the_migration_holds_the_same_permissions_as_the_matrix_module() -> None:
-    assert _migration()._PERMISSIONS == ACTIONS
+    frozen = {RENAMED.get(code, code): desc for code, desc in _migration()._PERMISSIONS.items()}
+    assert frozen == ACTIONS
 
 
 def test_the_migration_holds_the_same_roles_as_the_matrix_module() -> None:
-    frozen = {name: (desc, frozenset(codes)) for name, (desc, codes) in _migration()._ROLES.items()}
+    frozen = {
+        name: (desc, frozenset(RENAMED.get(c, c) for c in codes))
+        for name, (desc, codes) in _migration()._ROLES.items()
+    }
     # 0011 seeded credit.team_lead, which ROLE_0001 removes and the module no longer has; the roles
     # ROLE_0001 adds are not in 0011 and hold the former credit.team_lead set. Everything else is
     # identical.
@@ -84,16 +92,16 @@ def test_the_matrix_matches_the_documents_grid() -> None:
 
 
 def test_a_customers_role_does_not_change_their_access() -> None:
-    assert ROLES["primary"] == ROLES["secondary"] == {"wizard.access"}
+    assert ROLES["primary"] == ROLES["secondary"] == {"access.send_invitation"}
 
 
 def test_staff_roles_never_hold_the_customer_permission() -> None:
     for role in GRID_ROLES:
-        assert "wizard.access" not in ROLES[role]
+        assert "access.send_invitation" not in ROLES[role]
 
 
 def test_customers_hold_no_staff_permission() -> None:
-    staff_codes = set(ACTIONS) - {"wizard.access"}
+    staff_codes = set(ACTIONS) - {"access.send_invitation"}
     assert not (ROLES["primary"] | ROLES["secondary"]) & staff_codes
 
 
@@ -106,3 +114,17 @@ def test_migration_role_0002_holds_the_same_set_as_the_matrix_module() -> None:
     assert set(module._ROLES) == NEW_ROLES
     for role in module._ROLES:
         assert set(module._CODES) == ROLES[role]
+
+
+def test_migration_role_0003_holds_the_same_set_as_the_matrix_module() -> None:
+    path = MIGRATION.with_name("ROLE_0003_customer_access_permission.py")
+    spec = importlib.util.spec_from_file_location("migration_role_0003", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    assert set(module._ROLES) == {"primary", "secondary"}
+    for role in module._ROLES:
+        assert set(module._CODES) == ROLES[role]
+    # what it takes back is exactly what ROLE_0002 gave (the two frozen copies agree)
+    assert set(module._STAFF_ROLES) == NEW_ROLES
+    assert set(module._STAFF_CODES) == FORMER_CREDIT_TEAM_LEAD
