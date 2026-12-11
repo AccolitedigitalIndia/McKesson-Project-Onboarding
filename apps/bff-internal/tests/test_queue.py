@@ -11,6 +11,7 @@ from datetime import date
 import pytest
 from app.cases import reset_case_source
 from app.cases.mock_source import MockCaseSource
+from app.cases.records import InvitationState, StaffRecord
 from app.cases.rules import build_queue, tab_cases
 from app.cases.source import CaseActionRefusedError
 from app.deps import StaffContext, current_staff
@@ -40,6 +41,8 @@ LEAD = "onboarding.lead@mckesson.example"
 SALES = "account.manager@mckesson.example"
 MDM = "mdm.specialist@mckesson.example"
 DUAL = "lead.and.specialist@mckesson.example"
+CREDIT = "underwriting@mckesson.example"
+GPO = "gpo.specialist@mckesson.example"
 
 
 @pytest.fixture(autouse=True)
@@ -267,7 +270,8 @@ async def test_sales_sees_only_their_accounts(source: MockCaseSource) -> None:
     assert "c11" not in pending  # Alex Moreno's account
     by_id = {c.id: c for c in queue.cases}
     assert by_id["c14"].actions == ["release"]
-    assert by_id["c12"].actions == []  # two enrichment issues to resolve first
+    # Enrichment differences are shown to Sales but do not stop the release (WF v2.1).
+    assert by_id["c12"].actions == ["release"]
     assert by_id["c12"].release_issue_count == 2
     assert by_id["a02"].outcome == "declined"
 
@@ -351,30 +355,63 @@ def test_only_a_team_lead_may_assign() -> None:
 
 def test_sales_releases_a_reviewed_case() -> None:
     client = client_for(SALES, StaffRole.sales_account_manager)
-    blocked = client.post("/api/cases/c12/release")
-    assert (blocked.status_code, blocked.json()["detail"]) == (409, "not_allowed_now")
+    started = client.post("/api/cases/c01/release")  # already in progress
+    assert (started.status_code, started.json()["detail"]) == (409, "not_allowed_now")
     assert client.post("/api/cases/c14/release").status_code == 200
     queue = client.get("/api/queue").json()
     assert "c14" not in tab(queue, "start_onboarding")
     assert "c14" in tab(queue, "pending")
-    assert case(queue, "c14")["status"] == "not_started"
+    # Released, the case is In Progress at once: there is nothing left to "start" (WF v2).
+    assert case(queue, "c14")["status"] == "in_progress"
 
 
-async def test_releasing_a_case_does_not_invite_the_customer(source: MockCaseSource) -> None:
-    """What the launch does to the invitation is the workflow's to decide, not the mock's."""
-    before = next(c for c in await source.cases() if c.id == "c14").access
+async def test_releasing_a_case_invites_the_customer(source: MockCaseSource) -> None:
+    """Starting onboarding sends the invitation (the mock records it; it sends no email)."""
     released = await source.release("c14", actor_id="stf-max")
-    assert released.access == before
+    assert released.access.invitation is InvitationState.sent
 
 
-def test_mdm_picks_up_a_handoff_once() -> None:
+async def test_a_released_case_waits_on_the_customer_not_on_the_assignment(
+    source: MockCaseSource,
+) -> None:
+    """WF v2.1: nothing waits for the Team Lead to assign an owner. Once released, the case waits
+    for the customer to activate the invitation, before and after an owner is assigned."""
+    await source.release("c14", actor_id="stf-max")
+    released = next(c for c in await source.cases() if c.id == "c14")
+    assert released.owner_id is None
+
+    def row():  # c14 as its rep sees it
+        return _queue(source, StaffRole.sales_account_manager, email=SALES)
+
+    mine = next(c for c in (await row()).cases if c.id == "c14")
+    assert (mine.waiting_on.party, mine.waiting_on.label) == ("customer", "Customer")
+    assert mine.next_action.label == "Waiting on Customer"
+    lead = await _queue(source, StaffRole.onboarding_team_lead, email=LEAD)
+    assert next(c for c in lead.cases if c.id == "c14").next_action.label == "Assign an owner"
+    await source.assign_owner("c14", "stf-sam", actor_id="stf-lee")
+    mine = next(c for c in (await row()).cases if c.id == "c14")
+    assert mine.waiting_on.label == "Customer"
+
+
+def test_mdm_work_arrives_assigned_and_has_no_pick_up() -> None:
+    """The workflow gives MDM work to the designated MDM person (WF v2): it is theirs already."""
     client = client_for(MDM, StaffRole.mdm_specialist)
-    assert client.post("/api/cases/c06/pickup").status_code == 200
-    after = case(client.get("/api/queue").json(), "c06")
-    assert after["stage"]["key"] == "picked_up"
-    assert after["nextAction"] == {"label": "Complete setup", "ownerLabel": "You", "mine": True}
-    again = client.post("/api/cases/c06/pickup")
-    assert again.status_code == 409
+    row = case(client.get("/api/queue").json(), "c06")
+    assert row["stage"]["key"] == "in_progress"
+    assert row["nextAction"] == {"label": "Complete setup", "ownerLabel": "You", "mine": True}
+    assert row["actions"] == []
+    assert client.post("/api/cases/c06/pickup").status_code in (404, 405)
+
+
+async def test_the_mdm_queue_holds_only_the_callers_own_work(source: MockCaseSource) -> None:
+    """Another MDM person does not see work the workflow assigned to someone else."""
+    other = StaffRecord(
+        id="stf-other-mdm",
+        name="Other MDM",
+        email="other.mdm@mckesson.example",
+        roles=(StaffRole.mdm_specialist,),
+    )
+    assert tab_cases(QueueTab.mdm_queue, await source.cases(), other) == []
 
 
 def test_sales_cannot_act_on_another_reps_case() -> None:
@@ -385,8 +422,9 @@ def test_sales_cannot_act_on_another_reps_case() -> None:
 
 def test_every_queue_route_declares_a_permission_the_matrix_knows() -> None:
     """Deny by default: each route names a code, and every role with a queue holds the code that
-    opens it (Sales included, since migration ROLE_0002). Releasing and picking up need their
-    own code, held in the matrix by the role that takes the action (migration CCD_0002)."""
+    opens it (Sales included, since migration ROLE_0002). Releasing needs its own code, held in
+    the matrix by the role that takes the action (migration CCD_0002). MDM has no action code:
+    the workflow assigns its work."""
     codes = {
         code
         for route in queue_routes.router.routes
@@ -396,10 +434,9 @@ def test_every_queue_route_declares_a_permission_the_matrix_knows() -> None:
         queue_routes.VIEW_QUEUE,
         queue_routes.REASSIGN,
         queue_routes.RELEASE,
-        queue_routes.PICK_UP,
     }
     assert queue_routes.RELEASE in ROLES[StaffRole.sales_account_manager.value]
-    assert queue_routes.PICK_UP in ROLES[StaffRole.mdm_specialist.value]
+    assert "case.pickup_handoff" not in ROLES[StaffRole.mdm_specialist.value]
     for role in QUEUE_STAFF_ROLES:
         assert queue_routes.VIEW_QUEUE in ROLES[role.value], role
     assert queue_routes.REASSIGN in ROLES[StaffRole.onboarding_team_lead.value]
@@ -442,7 +479,7 @@ def test_read_store_forgets_the_oldest_reads_first() -> None:
 
 
 def test_unknown_case_is_404() -> None:
-    res = client_for(MDM, StaffRole.mdm_specialist).post("/api/cases/nope/pickup")
+    res = client_for(SALES, StaffRole.sales_account_manager).post("/api/cases/nope/release")
     assert res.status_code == 404
 
 
@@ -462,6 +499,32 @@ def test_notifications_and_marking_them_read() -> None:
 
 
 # ── configuration ─────────────────────────────────────────────────────────────────────────────
+
+
+def test_a_case_waiting_on_onboarding_is_not_announced_as_ready() -> None:
+    """Credit's follow-up (c16) and GPO's request for information (c02) wait on Onboarding, and a
+    submitted enrollment (c17) is not "ready for enrollment" either."""
+    credit = client_for(CREDIT, StaffRole.credit_specialist).get("/api/notifications").json()
+    texts = {n["caseId"]: n["text"] for n in credit["items"]}
+    assert texts["c04"].endswith("is ready for a credit decision.")
+    assert "ready for a credit decision" not in texts.get("c16", "")
+    gpo = client_for(GPO, StaffRole.gpo_specialist).get("/api/notifications").json()
+    texts = {n["caseId"]: n["text"] for n in gpo["items"]}
+    assert texts["c18"].endswith("is ready for GPO enrollment.")
+    assert "ready for GPO enrollment" not in texts.get("c02", "")
+    assert "ready for GPO enrollment" not in texts.get("c17", "")
+
+
+def test_credit_sla_is_paused_while_credit_waits_on_onboarding() -> None:
+    """WF v2.1: Credit's SLA clock stops while it waits for more information (c16)."""
+    queue = client_for(CREDIT, StaffRole.credit_specialist).get("/api/queue").json()
+    assert case(queue, "c16")["slaPaused"] is True
+    assert case(queue, "c16")["health"] == "on_track"  # not late for Credit while paused
+    assert case(queue, "c04")["slaPaused"] is False
+    # The pause is Credit's: the specialist's view of the same case keeps the clock running.
+    lead = client_for(LEAD, StaffRole.onboarding_team_lead).get("/api/queue").json()
+    assert case(lead, "c16")["slaPaused"] is False
+    assert case(lead, "c16")["health"] == "at_risk"
 
 
 def test_mock_cases_are_refused_outside_local_dev(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -561,12 +624,6 @@ async def test_an_action_is_not_offered_without_its_permission_code(
     assert res.status_code == 403
 
 
-def test_picking_up_a_handoff_needs_its_permission_code() -> None:
-    held = frozenset({"queue.view_own", "signoff.business_unit"})
-    res = client_for(MDM, StaffRole.mdm_specialist, permissions=held).post("/api/cases/c06/pickup")
-    assert res.status_code == 403
-
-
 def test_acting_as_a_persona_is_logged_with_the_real_user_id(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -613,12 +670,6 @@ def test_a_case_in_another_tenant_cannot_be_changed() -> None:
     assert (
         client_for(SALES, StaffRole.sales_account_manager, tenants=(SES,))
         .post("/api/cases/c14/release")
-        .status_code
-        == 404
-    )
-    assert (
-        client_for(MDM, StaffRole.mdm_specialist, tenants=(SES,))
-        .post("/api/cases/c06/pickup")
         .status_code
         == 404
     )
@@ -685,16 +736,13 @@ async def test_a_specialist_in_another_tenant_is_not_offered_for_the_case(
     assert offered and "stf-sam" not in offered
 
 
-async def test_release_and_pick_up_check_the_actor_again_inside_the_source(
+async def test_release_checks_the_actor_again_inside_the_source(
     source: MockCaseSource,
 ) -> None:
     """The route has checked the caller; the source repeats it with the change."""
     with pytest.raises(CaseActionRefusedError) as not_rep:
         await source.release("c14", actor_id="stf-sam")  # not this case's sales rep
     assert not_rep.value.reason == "not_your_case"
-    with pytest.raises(CaseActionRefusedError) as not_mdm:
-        await source.pick_up_handoff("c06", actor_id="stf-sam")  # not an MDM Specialist
-    assert not_mdm.value.reason == "not_permitted"
 
 
 def test_seeing_every_tenant_is_not_permission_to_act() -> None:

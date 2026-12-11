@@ -13,7 +13,6 @@ export const QUEUE_STAFF_ROLES: readonly StaffRole[] = StaffRoleEnum.options.fil
 
 export const CaseStatusEnum = z.enum([
   "ready_for_review",
-  "not_started",
   "in_progress",
   "waiting_on_customer",
   "with_credit",
@@ -28,7 +27,6 @@ export type CaseStatus = z.infer<typeof CaseStatusEnum>;
 
 export const CASE_STATUS_LABELS: Record<CaseStatus, string> = {
   ready_for_review: "Ready for Review",
-  not_started: "Not Started",
   in_progress: "In Progress",
   waiting_on_customer: "Waiting on Customer",
   with_credit: "In Credit Review",
@@ -102,7 +100,7 @@ export const CASE_OUTCOME_LABELS: Record<CaseOutcome, string> = {
   declined: "Credit declined",
 };
 
-export const CaseActionEnum = z.enum(["assign_owner", "release", "pick_up_handoff"]);
+export const CaseActionEnum = z.enum(["assign_owner", "release"]);
 export type CaseAction = z.infer<typeof CaseActionEnum>;
 
 export const QueueTabEnum = z.enum([

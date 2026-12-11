@@ -1,23 +1,20 @@
 # ruff: noqa: E501
 """Database migration (Alembic), not a test: applies this data change to the real database.
 
-Permission codes for the two Command Center actions that had none (MPL-943)
+Permission code for the Command Center action that had none (MPL-943)
 
-"Start onboarding" (release a case) and picking up a handoff were allowed by role and
-``queue.view_own`` alone. They get a code each, so the routes can declare it and an administrator
-can grant or withdraw the action without changing a role's queue:
+"Start onboarding" (release a case) was allowed by role and ``queue.view_own`` alone. It gets a
+code, so the route can declare it and an administrator can grant or withdraw the action without
+changing a role's queue: ``case.release`` is added and given to ``sales.account_manager``.
 
-* ``case.release`` is added and given to ``sales.account_manager``.
-* ``case.pickup_handoff`` is added and given to nobody here. The matrix module gives it to
-  ``mdm.specialist``, but ROLE_0001 removed every role's permissions and only the three roles of
-  ROLE_0002 hold any since; the MDM Specialist gets this code with the rest of its permissions,
-  when the matrix is mapped again.
+An earlier draft of this revision (never merged) also added ``case.pickup_handoff``. The workflow
+design (WF v2) gives MDM work to the designated MDM person automatically, so nobody picks it up
+and the code was dropped. A database that ran that draft keeps an unused code, held by nobody.
 
-The holders are the roles that take these actions on the dashboard today: a stand-in. The
-matrix is still PROPOSED and the workflow design is still being agreed. In it a task's role is
-set in the configurator, so when the workflow engine raises these as tasks the holder comes
-from the task's role, and whoever integrates it may move, rename or drop these codes. Nothing
-else reads them.
+The holder is the role that takes this action on the dashboard today: a stand-in. The matrix is
+still PROPOSED. In the workflow design a task's role is set in the configurator, so when the
+workflow engine raises this as a task the holder comes from the task's role, and whoever
+integrates it may move, rename or drop this code. Nothing else reads it.
 
 Every statement is guarded, so it is safe to run on a database that already holds some of it (for
 example if another migration seeded the same code first).
@@ -45,7 +42,6 @@ depends_on = None
 # permission code -> description
 _PERMISSIONS = {
     "case.release": "Release a case to onboarding (Start onboarding)",
-    "case.pickup_handoff": "Pick up a handoff",
 }
 
 # role -> the codes this migration gives it

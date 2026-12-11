@@ -511,16 +511,17 @@ export const ROLE_CONFIG: Record<
         id: "start_onboarding",
         noun: "cases ready to start",
         description:
-          "Reviewed and ready. Release these to the customer to kick off onboarding right away.",
-        columns: ["practice", "priority", "issues", "progress", "sla", "age", "goLive", "next"],
+          "Onboarding has not started. Validate the information on each case, then start onboarding: the case moves to Active and the customer is sent their invitation.",
+        // No Progress or Status here: there is nothing to measure until onboarding starts.
+        columns: ["practice", "priority", "issues", "age", "goLive", "next"],
         empty: [
           "Nothing to start right now",
-          "Cases appear here once their data enrichment has finished and they are ready for you to release.",
+          "Cases appear here once their data enrichment has finished and they are ready for you to validate.",
         ],
       },
       {
         id: "pending",
-        noun: "pending cases",
+        noun: "active cases",
         description:
           "Everything else in your pipeline: still moving through other teams, waiting on someone, or declined by Credit.",
         surface: (c) => c.status === "declined",
@@ -535,7 +536,7 @@ export const ROLE_CONFIG: Record<
           "next",
         ],
         empty: [
-          "Nothing pending",
+          "Nothing active",
           "Cases that are not ready for you yet appear here with their current step and who has the next action. Credit declines come first.",
         ],
       },
@@ -574,7 +575,7 @@ export const ROLE_CONFIG: Record<
             },
             footer: needAttention(start.length + dec + bl),
           },
-          // Counted over the whole Pending tab, so each number matches the rows it shows.
+          // Counted over the whole Active tab (id "pending"), so each number matches its rows.
           breakdownCard(pendingAll, { tab: "pending", lateOnly: true }),
           riskTrackerCard(pendingAll, "Assigned to me", "pending"),
           valueCard(
@@ -623,8 +624,7 @@ export const ROLE_CONFIG: Record<
             "Customers whose account setup is finished and whose data package has been sent to MDM, by where the handoff stands.",
             open,
             [
-              ["awaiting_pickup", "Waiting for Pickup"],
-              ["picked_up", "In-process"],
+              ["in_progress", "In-process"],
               ["rfi", "Waiting on Onboarding"],
               ["returned", "Returned to Onboarding"],
             ],
@@ -632,13 +632,14 @@ export const ROLE_CONFIG: Record<
           breakdownCard(open, { lateOnly: true }),
           valueCard(open, "Estimated Spend", "Estimated spend on open cases"),
           {
-            title: "Ready for Pickup",
-            info: "Handoffs nobody in MDM has started yet. These are the ones to take first.",
+            title: "Waiting on Onboarding",
+            info: "Handoffs you sent back or asked Onboarding about. They return to you when Onboarding replies.",
             body: {
               kind: "metric",
-              value: open.filter((c) => c.stage?.key === "awaiting_pickup").length,
+              value: open.filter((c) => c.stage?.key === "rfi" || c.stage?.key === "returned")
+                .length,
             },
-            footer: "Cases ready for you to start",
+            footer: "Cases paused until Onboarding replies",
           },
         ],
       };

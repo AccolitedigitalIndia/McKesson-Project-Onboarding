@@ -80,8 +80,11 @@ const CASES: QueueCase[] = [
   }),
   qc("k", { stage: { key: "not_started", label: "Not started", description: "" } }),
   qc("l", { stage: { key: "rfi", label: "Waiting on Onboarding", description: "" } }),
-  qc("m", { stage: { key: "awaiting_pickup", label: "Awaiting pickup", description: "" } }),
-  qc("n", { stage: { key: "picked_up", label: "Picked up", description: "" }, health: "overdue" }),
+  qc("m", { stage: { key: "returned", label: "Returned to Onboarding", description: "" } }),
+  qc("n", {
+    stage: { key: "in_progress", label: "In progress", description: "" },
+    health: "overdue",
+  }),
 ];
 
 const TABS: Record<QueueRole, Partial<Record<QueueTab, string[]>>> = {
@@ -162,7 +165,7 @@ describe("hero numbers lead to the cases behind them", () => {
     expect(hero.cards[3]?.body).toEqual({ kind: "metric", value: money(7.2e6) });
   });
 
-  it("sales: credit declines lead to the Pending tab", () => {
+  it("sales: credit declines lead to the Active tab", () => {
     const hero = ROLE_CONFIG["sales.account_manager"].hero(
       queueData(response("sales.account_manager")),
     );

@@ -3,13 +3,14 @@ import { ArrowForwardGlyph, Button, ButtonLink, IconButtonLink } from "@onboard/
 import { ACTIONS, EXPANDED, QUEUE } from "../../content/queueCopy";
 import type { QueueRole } from "./roles";
 
-// What a role does with a case from the queue: "Start Onboarding", "Pick up" (both done in
-// place) and the link to the case. Assigning an owner lives in the Owner column.
+// What a role does with a case from the queue: "Start Onboarding" (done in place) and the link to
+// the case. Assigning an owner lives in the Owner column. MDM has no action here: the workflow
+// assigns MDM work to the designated person, so there is nothing to pick up.
 
 export interface CaseActionHandlers {
-  /** The role whose dashboard this is: it decides which actions a case offers. */
+  /** The role whose dashboard this is. Which actions a case offers is the server's decision
+   * (`c.actions`), not this role's. */
   role: QueueRole;
-  onPickUp: (c: QueueCase) => void;
   /** Sales / Account Manager: release a reviewed case to customer intake. */
   onRelease: (c: QueueCase) => void;
   busyId: string | null;
@@ -17,19 +18,13 @@ export interface CaseActionHandlers {
   pending: boolean;
 }
 
-/** "Start Onboarding" (Figma "UI – Dashboard" list, 2305:53729) is one of two things:
+/** "Start Onboarding" (Figma "UI – Dashboard" list, 2305:53729) belongs to the Sales / Account
+ * Manager only: on a case ready for them to release (`release` in `c.actions`, decided by the
+ * server) it is a button that releases the case to customer intake.
  *
- * - For the Sales / Account Manager, on a case ready for them to release (`release` in
- *   `c.actions`, decided by the server): a button that releases the case to customer intake.
- * - For the Onboarding Specialist and the Onboarding Team Lead, on a case that has not
- *   started: a link to the page where onboarding is started for the customer.
- *
- * No other role has it. */
-const OPENS_START_PAGE: readonly QueueRole[] = ["onboarding.specialist", "onboarding.team_lead"];
-
+ * The Onboarding Specialist and the Onboarding Team Lead do not have it: onboarding starts by
+ * itself once the opportunity reaches Secure VOC, so there is nothing for them to start. */
 const releases = (c: QueueCase) => c.actions.includes("release");
-const opensStartPage = (c: QueueCase, role: QueueRole) =>
-  c.status === "not_started" && OPENS_START_PAGE.includes(role);
 
 /** The main button for a case, if the caller has one (else null). */
 export function PrimaryAction({
@@ -43,29 +38,11 @@ export function PrimaryAction({
 }) {
   const busy = handlers.busyId === c.id;
   const variant = size === "sm" ? "tertiary" : "primary";
-  if (c.actions.includes("pick_up_handoff"))
-    return (
-      <Button variant={variant} disabled={handlers.pending} onClick={() => handlers.onPickUp(c)}>
-        {busy ? ACTIONS.working : ACTIONS.pickUp}
-      </Button>
-    );
   if (releases(c))
     return (
       <Button variant={variant} disabled={handlers.pending} onClick={() => handlers.onRelease(c)}>
         {busy ? ACTIONS.working : ACTIONS.startOnboarding}
       </Button>
-    );
-  if (opensStartPage(c, handlers.role))
-    return (
-      <ButtonLink variant={variant} to="/internal/cases/$caseId/start" params={{ caseId: c.id }}>
-        {ACTIONS.startOnboarding}
-      </ButtonLink>
-    );
-  if (c.status === "ready_for_review" && c.releaseIssueCount > 0)
-    return (
-      <ButtonLink variant="secondary" to="/internal/cases/$caseId" params={{ caseId: c.id }}>
-        {ACTIONS.reviewIssues}
-      </ButtonLink>
     );
   return null;
 }
@@ -84,13 +61,12 @@ export function RowActions({ c }: { c: QueueCase }) {
   );
 }
 
-/** Over the row's end, in place of Go-Live and the arrow (Figma "Start Onboarding"): the role's
- * action, or "Start Onboarding" for a case that has not started, or null when the case has
- * neither. A function, not a component: the table draws its white fade over the row's end only when
- * this returns something, so a row with no action keeps its arrow clear and clickable. */
+/** At the row's end, in place of the arrow (Figma "Start Onboarding"): the action the server
+ * offers the caller on this case, or null when there is none. A function, not a component: the
+ * table makes room at the row's end only when this returns something, so a row with no action
+ * keeps its arrow clear and clickable. */
 export function rowCallToAction(c: QueueCase, handlers: CaseActionHandlers) {
-  if (!c.actions.includes("pick_up_handoff") && !releases(c) && !opensStartPage(c, handlers.role))
-    return null;
+  if (!releases(c)) return null;
   return <PrimaryAction c={c} handlers={handlers} />;
 }
 

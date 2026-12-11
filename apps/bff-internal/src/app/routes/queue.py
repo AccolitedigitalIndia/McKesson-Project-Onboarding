@@ -3,7 +3,6 @@
 GET  /api/queue?role=                 the queue for one of the caller's roles (default: primary)
 POST /api/cases/{id}/assign           Onboarding Team Lead: assign or change the owner
 POST /api/cases/{id}/release          Sales / Account Manager: "Start onboarding"
-POST /api/cases/{id}/pickup           MDM Specialist: pick up a handoff
 GET  /api/notifications?role=         newest notifications for that role
 POST /api/notifications/read          mark notifications read
 
@@ -72,13 +71,13 @@ def _ms(started: float) -> int:
 # Permission codes of the matrix (mckesson_db.permission_matrix). Viewing a queue and its
 # notifications needs VIEW_QUEUE; the tabs that reach beyond the caller's own cases also need a
 # team or cross-team code (rules.BROAD_VIEW_PERMISSIONS); assigning an owner is a reassignment.
-# "Start onboarding" and picking up a handoff each have their own code (migration CCD_0002), on
-# top of VIEW_QUEUE. The role rules then decide which role may act, and on which case.
+# "Start onboarding" has its own code (migration CCD_0002), on top of VIEW_QUEUE. MDM has no
+# dashboard action: the workflow assigns MDM work to the designated person (WF v2). The role
+# rules then decide which role may act, and on which case.
 VIEW_QUEUE = "queue.view_own"
 # One copy of each action's code: the rules own it, the routes declare it.
 REASSIGN = ACTION_PERMISSION[CaseAction.assign_owner]
 RELEASE = ACTION_PERMISSION[CaseAction.release]
-PICK_UP = ACTION_PERMISSION[CaseAction.pick_up_handoff]
 
 
 class _Owned(Protocol):
@@ -279,27 +278,6 @@ async def release_case(case_id: str, staff: Staff, source: Source) -> CaseAction
         user_id=str(staff.user_uid),
         case_id=case.id,
         status_from=case.status.value,
-        source=source.name,
-        duration_ms=_ms(started),
-    )
-    return CaseActionResult(case_id=case.id)
-
-
-@router.post("/cases/{case_id}/pickup", response_model=CaseActionResult)
-@requires(VIEW_QUEUE, PICK_UP)
-async def pick_up_handoff(case_id: str, staff: Staff, source: Source) -> CaseActionResult:
-    action = CaseAction.pick_up_handoff
-    case, me = await _checked_case(action, case_id, staff, source)
-    started = time.perf_counter()
-    try:
-        await source.pick_up_handoff(case.id, actor_id=me.id)
-    except (CaseNotFoundError, CaseActionRefusedError) as exc:
-        raise _refused(staff, action, case_id, exc) from None
-    log.info(
-        "mdm_handoff_picked_up",
-        user_id=str(staff.user_uid),
-        case_id=case.id,
-        staff_id=me.id,
         source=source.name,
         duration_ms=_ms(started),
     )

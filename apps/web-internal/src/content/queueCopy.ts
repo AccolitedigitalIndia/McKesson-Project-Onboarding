@@ -49,6 +49,7 @@ export const COLUMNS = {
   progress: "Progress",
   status: "Status",
   statusInfo: "Whether the case is on pace for its go-live date.",
+  slaPaused: "SLA paused",
   age: "Queue Time",
   ageInfo: "How long the case has been with its current team.",
   timeWith: (fn: string) => `Time with ${fn}`,
@@ -134,8 +135,6 @@ export const EXPANDED = {
 
 export const ACTIONS = {
   startOnboarding: "Start Onboarding",
-  reviewIssues: "Review issues",
-  pickUp: "Pick up",
   assignTitle: "Assign owner",
   assignBody: (practice: string) =>
     `Choose the specialist who will run the onboarding for ${practice}.`,
@@ -147,8 +146,8 @@ export const ACTIONS = {
   assignOpenCases: (n: number) => `${n} open ${n === 1 ? "case" : "cases"}`,
   working: "Saving…",
   assigned: (practice: string, owner: string) => `${practice} is now assigned to ${owner}.`,
-  pickedUp: (practice: string) => `You picked up the handoff for ${practice}.`,
-  released: (practice: string) => `Onboarding has started for ${practice}.`,
+  released: (practice: string) =>
+    `Onboarding has started for ${practice}. It is now In Progress, in your Active tab, and the customer has been sent their invitation.`,
   failed: "That didn't work. Refresh the queue and try again.",
   notAllowed:
     "Someone else changed this case before you did, so nothing was changed. The queue has been refreshed.",
@@ -243,6 +242,6 @@ export const TAB_LABELS: Record<QueueTab, string> = {
   credit_queue: "Credit Queue",
   gpo_queue: "GPO Queue",
   start_onboarding: "Start Onboarding",
-  pending: "Pending",
+  pending: "Active", // Sales / Account Manager; the tab id stays "pending"
   mdm_queue: "MDM Queue",
 };

@@ -16,8 +16,8 @@ _ADDED_AFTER_0011 = {
     "customer_success.specialist",
     "technology.specialist",
 }
-# CCD_0002's two codes: they do not exist at 0011.
-_CASE_ACTION_CODES = {"case.release", "case.pickup_handoff"}
+# CCD_0002's code: it does not exist at 0011.
+_CASE_ACTION_CODES = {"case.release"}
 _CODES_OF_ROLE = (
     "SELECT p.code FROM onboard.auth_permission p "
     "JOIN onboard.auth_group_permission gp ON gp.permission_uid = p.uid "
@@ -120,28 +120,22 @@ async def test_running_the_seed_twice_changes_nothing(engine: AsyncEngine) -> No
         alembic("upgrade", "head")
 
 
-async def test_ccd_0002_adds_the_two_case_action_codes_and_sales_may_release(
+async def test_ccd_0002_adds_the_release_code_and_sales_may_release(
     conn: AsyncConnection,
 ) -> None:
-    """At head: both codes exist, Sales holds case.release, and nobody holds case.pickup_handoff
-    (the MDM Specialist gets it when the matrix is mapped again)."""
+    """At head: the code exists and Sales holds case.release. There is no pick-up code: the
+    workflow assigns MDM work automatically."""
     for code in _CASE_ACTION_CODES:
         assert await scalar(
             conn, "SELECT is_active FROM onboard.auth_permission WHERE code = :c", c=code
         ), code
     assert "case.release" in set(await column(conn, _CODES_OF_ROLE, g="sales.account_manager"))
-    assert (
-        await scalar(
-            conn,
-            "SELECT count(*) FROM onboard.auth_group_permission gp "
-            "JOIN onboard.auth_permission p ON p.uid = gp.permission_uid "
-            "WHERE p.code = 'case.pickup_handoff'",
-        )
-        == 0
+    assert not await scalar(
+        conn, "SELECT count(*) FROM onboard.auth_permission WHERE code = 'case.pickup_handoff'"
     )
 
 
-async def test_downgrading_ccd_0002_removes_only_the_two_case_action_codes(
+async def test_downgrading_ccd_0002_removes_only_the_release_code(
     engine: AsyncEngine,
 ) -> None:
     """Back to ROLE_0002: the codes and the mapping go, Sales keeps what ROLE_0002 gave it."""
@@ -151,8 +145,7 @@ async def test_downgrading_ccd_0002_removes_only_the_two_case_action_codes(
             assert (
                 await scalar(
                     c,
-                    "SELECT count(*) FROM onboard.auth_permission "
-                    "WHERE code IN ('case.release', 'case.pickup_handoff')",
+                    "SELECT count(*) FROM onboard.auth_permission WHERE code = 'case.release'",
                 )
                 == 0
             )

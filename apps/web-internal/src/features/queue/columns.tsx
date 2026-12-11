@@ -45,10 +45,12 @@ export interface ColumnContext {
   onAssign: (c: QueueCase) => void;
 }
 
-/** Status (On Track / At Risk / Overdue), or the outcome of an archived case. */
+/** Status (On Track / At Risk / Overdue), the outcome of an archived case, or "SLA paused" when
+ * the clock is stopped for the viewer's role (for example Credit waiting on Onboarding). */
 export function HealthBadge({ c }: { c: QueueCase }) {
   if (c.outcome && c.status !== "declined")
     return <StatusBadge tone="on_track">{CASE_OUTCOME_LABELS[c.outcome]}</StatusBadge>;
+  if (c.slaPaused) return <StatusBadge tone="info">{COLUMNS.slaPaused}</StatusBadge>;
   return <StatusBadge tone={c.health}>{CASE_HEALTH_LABELS[c.health]}</StatusBadge>;
 }
 

@@ -170,8 +170,7 @@ export function useMarkNotificationsRead(role: StaffRole | null) {
 
 export type CaseActionInput =
   | { kind: "assign"; caseId: string; ownerId: string }
-  | { kind: "release"; caseId: string }
-  | { kind: "pickup"; caseId: string };
+  | { kind: "release"; caseId: string };
 
 function actionRequest(input: CaseActionInput): Promise<CaseActionResult> {
   const parse = (v: unknown) => CaseActionResultSchema.parse(v);
@@ -185,12 +184,10 @@ function actionRequest(input: CaseActionInput): Promise<CaseActionResult> {
       );
     case "release":
       return postJson(buildPath(API_PATHS.staffCaseRelease, params), undefined, parse);
-    case "pickup":
-      return postJson(buildPath(API_PATHS.staffCasePickup, params), undefined, parse);
   }
 }
 
-/** Assign, release or pick up a case; every queue and notification list is re-read after. */
+/** Assign or release a case; every queue and notification list is re-read after. */
 export function useCaseAction() {
   const client = useQueryClient();
   return useMutation<CaseActionResult, QueueApiError, CaseActionInput>({

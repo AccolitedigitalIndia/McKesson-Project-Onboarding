@@ -64,8 +64,10 @@ class Enrollment(StrEnum):
 
 
 class Handoff(StrEnum):
-    awaiting_pickup = "awaiting_pickup"
-    picked_up = "picked_up"
+    """Where MDM's work on a case stands. The workflow gives the MDM task to the designated MDM
+    person automatically (WF v2, pilot): nobody picks it up, so it starts `in_progress`."""
+
+    in_progress = "in_progress"
     rfi = "rfi"  # MDM asked Onboarding for more information
     returned = "returned"
     complete = "complete"
@@ -165,7 +167,7 @@ class CaseRecord:
     credit: CreditInfo = field(default_factory=CreditInfo)
     gpo: GpoInfo = field(default_factory=GpoInfo)
     mdm: MdmInfo = field(default_factory=MdmInfo)
-    release_issues: int = 0  # Sales: enrichment differences still to resolve before release
+    release_issues: int = 0  # Sales: enrichment differences to review (highlighted, not blocking)
     archived: CaseOutcome | None = None
     # When the next action on the case is due (the source says; None when nothing is dated).
     next_action_due: date | None = None

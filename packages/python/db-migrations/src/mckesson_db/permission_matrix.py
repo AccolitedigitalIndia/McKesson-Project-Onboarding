@@ -15,13 +15,11 @@ Nothing here is signed off yet.
   nothing, and a role that holds nothing is denied everything (deny by default). ROLE_0001 added
   sales.account_manager, customer_success.specialist and technology.specialist, which hold what the
   former credit.team_lead held (ROLE_0002).
-* Two actions are not in the document's grid (migration CCD_0002, MPL-943): ``case.release``
-  ("Start onboarding", held by Sales Account Manager) and ``case.pickup_handoff`` (held by the
-  MDM Specialist, in this module only: like that role's other permissions it is not in the
-  database until the matrix is mapped again). The holders are a stand-in: in the workflow
-  design, still being agreed, a task's role is set in the configurator. When the workflow
-  engine raises these as tasks the holder comes from the task's role, and the two codes may
-  move, be renamed or be dropped.
+* One action is not in the document's grid (migration CCD_0002, MPL-943): ``case.release``
+  ("Start onboarding", held by Sales Account Manager). The holder is a stand-in: in the workflow
+  design a task's role is set in the configurator. When the workflow engine raises it as a task
+  the holder comes from the task's role, and the code may move, be renamed or be dropped. There
+  is no code for MDM picking up work: the workflow assigns it to the designated MDM person.
 * ``portal.admin`` is the document's Admin. It already exists (migration 0008) and keeps the
   permissions that migration gave it (``onboarding.*``, ``rules.edit``); 0011 only adds to it.
 * Customer contacts: the document says a customer's role (primary, signer, financial) does not
@@ -46,7 +44,6 @@ ACTIONS: dict[str, str] = {
     "case.view_cross_team": "View all cases (cross-team)",
     "invitation.resend": "Resend an invitation or verification code",
     "case.release": "Release a case to onboarding (Start onboarding)",
-    "case.pickup_handoff": "Pick up a handoff",
     "wizard.access": "Use the customer onboarding wizard (own customer only)",
 }
 
@@ -63,8 +60,8 @@ _FORMER_CREDIT_TEAM_LEAD: frozenset[str] = frozenset(
     }
 )
 
-# role (auth_group.group_name) -> permission codes added by migration 0011, plus the two case
-# actions of CCD_0002
+# role (auth_group.group_name) -> permission codes added by migration 0011, plus the case
+# action of CCD_0002
 ROLES: dict[str, frozenset[str]] = {
     "onboarding.specialist": frozenset(
         {"queue.view_own", "document.review", "envelope.void_request", "invitation.resend"}
@@ -83,7 +80,7 @@ ROLES: dict[str, frozenset[str]] = {
         }
     ),
     "credit.specialist": frozenset({"queue.view_own", "signoff.business_unit"}),
-    "mdm.specialist": frozenset({"queue.view_own", "signoff.business_unit", "case.pickup_handoff"}),
+    "mdm.specialist": frozenset({"queue.view_own", "signoff.business_unit"}),
     "gpo.specialist": frozenset({"queue.view_own", "signoff.business_unit"}),
     # Added after the document's grid (ROLE_0001, mapped by ROLE_0002): they have no team lead of
     # their own, so they hold what the former credit.team_lead role held.

@@ -13,8 +13,9 @@ from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
-from app.cases.records import CaseRecord, Handoff, StaffRecord
+from app.cases.records import CaseRecord, Enrollment, Handoff, StaffRecord
 from app.cases.rules import (
+    credit_stage,
     first_tab_cases,
     handoff,
     has_overdue_issue,
@@ -92,16 +93,23 @@ def build_notifications(
                 add(c, "review", text, c.days_in_queue * 24 + 2)
     if role is StaffRole.credit_specialist:
         for c in queue:
-            text = f"{c.practice} is ready for a credit decision."
-            add(c, "ready", text, c.days_in_queue * 24 + 2)
+            # A case waiting on Onboarding for more information is not ready for a decision.
+            if credit_stage(c) != "follow_up":
+                text = f"{c.practice} is ready for a credit decision."
+                add(c, "ready", text, c.days_in_queue * 24 + 2)
     if role is StaffRole.gpo_specialist:
         for c in queue:
-            text = f"{c.practice} is ready for GPO enrollment."
-            add(c, "ready", text, c.days_in_queue * 24 + 2)
+            # Only enrollment still to submit: not one waiting on Onboarding or already submitted.
+            if c.status is not CaseStatus.returned and c.gpo.enrollment in (
+                Enrollment.not_started,
+                Enrollment.in_progress,
+            ):
+                text = f"{c.practice} is ready for GPO enrollment."
+                add(c, "ready", text, c.days_in_queue * 24 + 2)
     if role is StaffRole.mdm_specialist:
         for c in queue:
-            if handoff(c) is Handoff.awaiting_pickup:
-                text = f"New handoff from Onboarding: {c.practice}."
+            if handoff(c) is Handoff.in_progress:
+                text = f"{c.practice} was assigned to you for account setup."
                 add(c, "handoff", text, c.days_in_queue * 24 + 1)
 
     today = now.date()

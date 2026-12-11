@@ -95,11 +95,10 @@ ENROLLMENT_STAGES = {
     ),
 }
 HANDOFF_STAGES = {
-    Handoff.awaiting_pickup: (
-        "Awaiting pickup",
-        "Onboarding sent this over and nobody in MDM has started it yet.",
+    Handoff.in_progress: (
+        "In progress",
+        "The workflow assigned this to you. Create the customer record.",
     ),
-    Handoff.picked_up: ("Picked up", "Someone in MDM is creating the customer record."),
     Handoff.rfi: (
         "Waiting on Onboarding",
         "You asked Onboarding for more information. The case returns to you when they reply.",
@@ -144,7 +143,6 @@ def role_tabs(role: StaffRole, permissions: Collection[str]) -> tuple[QueueTab, 
 ACTION_ROLE: dict[CaseAction, StaffRole] = {
     CaseAction.assign_owner: StaffRole.onboarding_team_lead,
     CaseAction.release: StaffRole.sales_account_manager,
-    CaseAction.pick_up_handoff: StaffRole.mdm_specialist,
 }
 
 # The permission code each dashboard action needs (the matrix; the action routes declare the same
@@ -152,7 +150,6 @@ ACTION_ROLE: dict[CaseAction, StaffRole] = {
 ACTION_PERMISSION: dict[CaseAction, str] = {
     CaseAction.assign_owner: "task.reassign",
     CaseAction.release: "case.release",
-    CaseAction.pick_up_handoff: "case.pickup_handoff",
 }
 
 STALLED_AFTER_HOURS = 24
@@ -198,6 +195,15 @@ def handoff(c: CaseRecord) -> Handoff | None:
     return c.mdm.handoff if c.mdm.ready else None
 
 
+def sla_paused(c: CaseRecord, role: StaffRole) -> bool:
+    """Whether the SLA clock is stopped for the caller's role. The case's own pause (waiting on the
+    customer) holds for everyone; Credit's clock also stops while Credit waits for more
+    information from Onboarding (WF v2.1, "Credit's SLA clock is stopped")."""
+    if c.sla_paused:
+        return True
+    return role is StaffRole.credit_specialist and credit_stage(c) == "follow_up"
+
+
 def credit_stage(c: CaseRecord) -> str:
     if c.status is CaseStatus.credit_info_requested:
         return "follow_up"
@@ -235,11 +241,27 @@ def _issue_label(kind: IssueKind) -> str:
     }[kind]
 
 
+# Onboarding has started and the case is with Onboarding, but no specialist has it yet: it sits in
+# the Onboarding Team Lead's queue until they assign one.
+UNASSIGNED_ONBOARDING = "Onboarding Team Lead"
+
+
+def _awaits_assignment(c: CaseRecord) -> bool:
+    return (
+        c.owner_id is None
+        and c.archived is None
+        and c.waiting_team is WorkFunction.onboarding
+        and c.status not in (CaseStatus.ready_for_review, CaseStatus.declined, CaseStatus.complete)
+    )
+
+
 def _waiting_on(c: CaseRecord) -> WaitingOn:
     if c.waiting_party is WaitingOnParty.customer:
         return WaitingOn(party=c.waiting_party, team=WorkFunction.customer, label="Customer")
     if c.waiting_party is WaitingOnParty.nobody or c.waiting_team is None:
         return WaitingOn(party=WaitingOnParty.nobody, label="Nobody")
+    if _awaits_assignment(c):
+        return WaitingOn(party=c.waiting_party, team=c.waiting_team, label=UNASSIGNED_ONBOARDING)
     return WaitingOn(party=c.waiting_party, team=c.waiting_team, label=TEAM_LABELS[c.waiting_team])
 
 
@@ -290,8 +312,6 @@ def _specialist_next(c: CaseRecord, ctx: _Ctx) -> str:
         return "Re-invite customer"
     if c.archived is not None or c.status in (CaseStatus.complete, CaseStatus.declined):
         return "No action needed"
-    if c.status is CaseStatus.not_started:
-        return "Start onboarding"
     if open_issues(c):
         return _issue_next(c)
     if c.status in _SPECIALIST_STATUS_NEXT:
@@ -344,7 +364,7 @@ def next_action(c: CaseRecord, ctx: _Ctx) -> NextAction:
 
     if role is StaffRole.sales_account_manager:
         if c.status is CaseStatus.ready_for_review:
-            return you.model_copy(update={"label": "Review & release"})
+            return you.model_copy(update={"label": "Validate & start onboarding"})
         if c.status is CaseStatus.declined:
             return you.model_copy(update={"label": "Review decline"})
         if is_stalled(c):
@@ -356,9 +376,7 @@ def next_action(c: CaseRecord, ctx: _Ctx) -> NextAction:
 
     if role is StaffRole.mdm_specialist:
         h = handoff(c)
-        if h is Handoff.awaiting_pickup:
-            return you.model_copy(update={"label": "Pick up handoff"})
-        if h is Handoff.picked_up:
+        if h is Handoff.in_progress:
             mine = c.mdm.owner_id == me.id
             owner = "You" if mine else ctx.names.get(c.mdm.owner_id or "", "MDM")
             return NextAction(label="Complete setup", owner_label=owner, mine=mine)
@@ -397,11 +415,8 @@ def allowed_actions(c: CaseRecord, role: StaffRole, me: StaffRecord) -> list[Cas
         role is StaffRole.sales_account_manager
         and c.status is CaseStatus.ready_for_review
         and c.sales_rep_id == me.id
-        and c.release_issues == 0
     ):
         return [CaseAction.release]
-    if role is StaffRole.mdm_specialist and handoff(c) is Handoff.awaiting_pickup:
-        return [CaseAction.pick_up_handoff]
     return []
 
 
@@ -435,7 +450,10 @@ def tab_cases(tab: QueueTab, cases: Sequence[CaseRecord], me: StaffRecord) -> li
         QueueTab.pending: lambda c: (
             c.archived is None and c.status is not CaseStatus.ready_for_review and rep(c)
         ),
-        QueueTab.mdm_queue: lambda c: c.archived is None and c.mdm.ready and not c.mdm.done,
+        # The workflow assigns MDM work to one person automatically: the queue is theirs alone.
+        QueueTab.mdm_queue: lambda c: (
+            c.archived is None and c.mdm.ready and not c.mdm.done and c.mdm.owner_id == me.id
+        ),
     }
     select = selectors.get(tab)
     return [c for c in cases if select(c)] if select else []
@@ -481,8 +499,10 @@ def to_queue_case(c: CaseRecord, ctx: _Ctx) -> QueueCase:
         reassigned=c.reassigned and c.owner_id is None,
         sales_rep=ctx.names.get(c.sales_rep_id, c.sales_rep_id),
         status=c.status,
-        health=c.health,
-        sla_paused=c.sla_paused,
+        # A case whose clock is stopped for this role only (Credit waiting on Onboarding) is not
+        # late for that role: its own lateness is counted where the work now sits.
+        health=(CaseHealth.on_track if sla_paused(c, ctx.role) and not c.sla_paused else c.health),
+        sla_paused=sla_paused(c, ctx.role),
         go_live_date=c.go_live,
         next_action_date=c.next_action_due,
         days_in_queue=c.days_in_queue,

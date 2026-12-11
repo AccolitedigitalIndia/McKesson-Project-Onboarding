@@ -1,5 +1,5 @@
 {
-  "_comment": "Mock onboarding cases for the Command Center (CASE_SOURCE=mock, local/dev only). Not real customers; Patel Ophthalmology is the hero demo customer. Dates are days from today (goLiveInDays, closedDaysAgo) so the data never goes stale. A signed-in staff member whose email matches a staff entry here sees that person's cases; anyone else acts as the persona of the role they opened (roles are the portal's role names, onboard.auth_group.group_name). Changes made on the dashboard (assign, release, pick up) live in memory until the API restarts.",
+  "_comment": "Mock onboarding cases for the Command Center (CASE_SOURCE=mock, local/dev only). Not real customers; Patel Ophthalmology is the hero demo customer. Dates are days from today (goLiveInDays, closedDaysAgo) so the data never goes stale. A signed-in staff member whose email matches a staff entry here sees that person's cases; anyone else acts as the persona of the role they opened (roles are the portal's role names, onboard.auth_group.group_name). Changes made on the dashboard (assign, release) live in memory until the API restarts.",
   "lastSyncedMinutesAgo": 4,
   "staff": [
     {
@@ -174,7 +174,7 @@
           ["Merck", "not_sent"]
         ]
       },
-      "mdm": { "ready": true, "handoff": "picked_up", "ownerId": "stf-mo" }
+      "mdm": { "ready": true, "handoff": "in_progress", "ownerId": "stf-mo" }
     },
     {
       "id": "c04",
@@ -270,7 +270,7 @@
           ["Merck", "received"]
         ]
       },
-      "mdm": { "ready": true, "handoff": "awaiting_pickup" }
+      "mdm": { "ready": true, "handoff": "in_progress", "ownerId": "stf-mo" }
     },
     {
       "id": "c07",
@@ -306,7 +306,7 @@
       "estimatedValue": 600000,
       "ownerId": "stf-sam",
       "salesRepId": "stf-max",
-      "status": "not_started",
+      "status": "in_progress",
       "health": "on_track",
       "goLiveInDays": 60,
       "daysInQueue": 1,
@@ -390,7 +390,7 @@
       "ownerId": null,
       "reassigned": true,
       "salesRepId": "stf-max",
-      "status": "not_started",
+      "status": "in_progress",
       "health": "at_risk",
       "goLiveInDays": 28,
       "daysInQueue": 9,
@@ -550,7 +550,7 @@
         "enrollment": "submitted",
         "packets": [["Pfizer", "received"]]
       },
-      "mdm": { "ready": true, "handoff": "awaiting_pickup" }
+      "mdm": { "ready": true, "handoff": "in_progress", "ownerId": "stf-mo" }
     },
     {
       "id": "c20",

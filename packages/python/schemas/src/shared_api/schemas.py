@@ -986,8 +986,9 @@ QUEUE_STAFF_ROLES: tuple[StaffRole, ...] = tuple(
 
 
 class CaseStatus(StrEnum):
+    # Released by Sales ("Start onboarding") the case is `in_progress`: the workflow invites the
+    # customer at once, so there is no "not started" status between the two (WF v2, Step 1-2).
     ready_for_review = "ready_for_review"
-    not_started = "not_started"
     in_progress = "in_progress"
     waiting_on_customer = "waiting_on_customer"
     with_credit = "with_credit"
@@ -1053,7 +1054,6 @@ class CaseAction(StrEnum):
 
     assign_owner = "assign_owner"  # Onboarding Team Lead
     release = "release"  # Sales / Account Manager: "Start onboarding"
-    pick_up_handoff = "pick_up_handoff"  # MDM Specialist
 
 
 class QueueTab(StrEnum):

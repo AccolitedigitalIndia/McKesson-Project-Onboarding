@@ -261,8 +261,6 @@ class MockCaseSource:
             case = self._find(case_id)
             if case.status is not CaseStatus.ready_for_review:
                 raise CaseActionRefusedError("not_ready_for_review")
-            if case.release_issues:
-                raise CaseActionRefusedError("release_issues_open")
             # Whose case it is, checked again here with the change: the rep of this case, working
             # in the tenant that owns it.
             actor = self._by_id.get(actor_id)
@@ -272,28 +270,15 @@ class MockCaseSource:
                 or actor.tenant_uid != case.tenant_uid
             ):
                 raise CaseActionRefusedError("not_your_case")
-            case.status = CaseStatus.not_started
+            # Released, the case is In Progress at once (WF v2): the invitation goes out in the
+            # same step, and the Team Lead assigns an owner alongside, with nothing waiting on it.
+            # What the case waits for is the customer activating their invitation.
+            case.status = CaseStatus.in_progress
             case.days_in_queue = 0
-            case.waiting_party = WaitingOnParty.mckesson
-            case.waiting_team = WorkFunction.onboarding
-            # The mock leaves `case.access` as it was: what the launch does to the customer's
-            # invitation is the workflow's to decide, not this source's.
-            return copy.deepcopy(case)
-
-    async def pick_up_handoff(self, case_id: str, *, actor_id: str) -> CaseRecord:
-        async with self._lock:
-            case = self._find(case_id)
-            if not case.mdm.ready or case.mdm.handoff is not Handoff.awaiting_pickup:
-                raise CaseActionRefusedError("not_awaiting_pickup")
-            # Who may take it, checked again here with the change: an MDM Specialist working in
-            # the tenant that owns the case.
-            actor = self._by_id.get(actor_id)
-            if (
-                actor is None
-                or StaffRole.mdm_specialist not in actor.roles
-                or actor.tenant_uid != case.tenant_uid
-            ):
-                raise CaseActionRefusedError("not_permitted")
-            case.mdm.handoff = Handoff.picked_up
-            case.mdm.owner_id = actor_id
+            case.waiting_party = WaitingOnParty.customer
+            case.waiting_team = WorkFunction.customer
+            # Starting onboarding invites the customer. The mock only records that the invitation
+            # went out (no email is sent from here); an invitation already out or accepted stays.
+            if case.access.invitation in (InvitationState.not_sent, InvitationState.expired):
+                case.access.invitation = InvitationState.sent
             return copy.deepcopy(case)

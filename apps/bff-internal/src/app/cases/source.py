@@ -71,17 +71,11 @@ class CaseSource(Protocol):
         ...
 
     async def release(self, case_id: str, *, actor_id: str) -> CaseRecord:
-        """Sales "Start onboarding": release a reviewed case to customer intake.
+        """Sales "Start onboarding": release a reviewed case. The case is then In Progress and
+        the customer is invited in the same step (WF v2); the Team Lead assigns an owner alongside.
 
-        Preconditions: the case is ready for review, else `not_ready_for_review`; it has no
-        open release issue, else `release_issues_open`; `actor_id` is the case's sales rep,
-        in the tenant that owns the case, else `not_your_case`."""
-        ...
-
-    async def pick_up_handoff(self, case_id: str, *, actor_id: str) -> CaseRecord:
-        """MDM: take a handoff that is waiting to be picked up.
-
-        Preconditions: the handoff is ready and nobody has picked it up, else
-        `not_awaiting_pickup`; `actor_id` is an MDM Specialist in the tenant that owns the case,
-        else `not_permitted`."""
+        Preconditions: the case is ready for review, else `not_ready_for_review`; `actor_id` is
+        the case's sales rep, in the tenant that owns the case, else `not_your_case`. Open
+        enrichment differences do not stop a release (WF v2.1): Sales sees them highlighted and
+        decides."""
         ...

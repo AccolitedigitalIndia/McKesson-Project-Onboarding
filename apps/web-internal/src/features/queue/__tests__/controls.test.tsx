@@ -5,6 +5,7 @@ import { AssignOwnerDrawer } from "../CaseDialogs";
 import { useUserActive } from "../../../hooks/useUserActive";
 import { PrimaryAction, type CaseActionHandlers } from "../CaseActions";
 import { QueueToolbar } from "../QueueToolbar";
+import { HealthBadge } from "../columns";
 
 // The assign-owner drawer forgets an abandoned choice, and the toolbar never applies a search
 // that was still waiting when the list changed.
@@ -156,7 +157,6 @@ describe("Start Onboarding", () => {
   const handlers = (role: CaseActionHandlers["role"], onRelease = vi.fn()): CaseActionHandlers => ({
     role,
     onRelease,
-    onPickUp: vi.fn(),
     busyId: null,
     pending: false,
   });
@@ -171,10 +171,35 @@ describe("Start Onboarding", () => {
     expect(onRelease).toHaveBeenCalledExactlyOnceWith(c);
   });
 
+  it.each(["onboarding.specialist", "onboarding.team_lead"] as const)(
+    "is not offered to %s: onboarding starts by itself",
+    (role) => {
+      const { container } = render(
+        <PrimaryAction c={aCase({ status: "in_progress" })} handlers={handlers(role)} />,
+      );
+      expect(container.textContent).toBe("");
+    },
+  );
+
+  it("is offered while enrichment differences are open: they are shown, not blocking", () => {
+    const c = aCase({ status: "ready_for_review", actions: ["release"], releaseIssueCount: 2 });
+    render(<PrimaryAction c={c} handlers={handlers("sales.account_manager")} />);
+    expect(screen.getByRole("button", { name: "Start Onboarding" })).toBeTruthy();
+  });
+
   it("is not offered to a role with nothing to start", () => {
     const { container } = render(
-      <PrimaryAction c={aCase({ status: "not_started" })} handlers={handlers("gpo.specialist")} />,
+      <PrimaryAction c={aCase({ status: "in_progress" })} handlers={handlers("gpo.specialist")} />,
     );
     expect(container.textContent).toBe("");
+  });
+});
+
+describe("Status badge", () => {
+  it("says the SLA is paused instead of a lateness", () => {
+    const c = { status: "credit_info_requested", health: "on_track", slaPaused: true } as QueueCase;
+    render(<HealthBadge c={c} />);
+    expect(screen.getByText("SLA paused")).toBeTruthy();
+    expect(screen.queryByText("On Track")).toBeNull();
   });
 });

@@ -237,14 +237,6 @@ function RoleQueuePage() {
           onError: (e) => report(e),
         },
       ),
-    onPickUp: (c) =>
-      action.mutate(
-        { kind: "pickup", caseId: c.id },
-        {
-          onSuccess: () => setNotice({ type: "success", text: ACTIONS.pickedUp(c.practice) }),
-          onError: (e) => report(e),
-        },
-      ),
   };
 
   function onAssign(c: QueueCase, owner: QueueStaffMember) {

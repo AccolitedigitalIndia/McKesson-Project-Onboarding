@@ -13,8 +13,8 @@ VERSIONS = Path(__file__).resolve().parents[2] / "migrations" / "versions"
 MIGRATION = VERSIONS / "0011_permission_matrix.py"
 CASE_ACTIONS = VERSIONS / "CCD_0002_case_action_permissions.py"
 
-# The two Command Center actions CCD_0002 adds (not in 0011, not in ROLE_0002).
-CASE_ACTION_CODES = frozenset({"case.release", "case.pickup_handoff"})
+# The Command Center action CCD_0002 adds (not in 0011, not in ROLE_0002).
+CASE_ACTION_CODES = frozenset({"case.release"})
 
 # Roles added by ROLE_0001 after the grid; ROLE_0002 maps the former credit.team_lead set to them.
 FORMER_CREDIT_TEAM_LEAD = {
@@ -26,6 +26,7 @@ FORMER_CREDIT_TEAM_LEAD = {
     "case.view_cross_team",
 }
 NEW_ROLES = {"sales.account_manager", "customer_success.specialist", "technology.specialist"}
+
 
 # The document's grid, transcribed: action -> the grid roles that may do it.
 GRID: dict[str, set[str]] = {
@@ -45,10 +46,9 @@ GRID: dict[str, set[str]] = {
     "roles.manage": {"portal.admin"},
     "case.view_cross_team": {"onboarding.team_lead", "portal.admin"},
     "invitation.resend": {"onboarding.specialist", "onboarding.team_lead", "portal.admin"},
-    # Not in the document: the two Command Center actions (CCD_0002), held by the roles that take
-    # them on the dashboard today.
+    # Not in the document: the Command Center action (CCD_0002), held by the role that takes it
+    # on the dashboard today.
     "case.release": {"sales.account_manager"},
-    "case.pickup_handoff": {"mdm.specialist"},
 }
 
 
@@ -67,7 +67,7 @@ def test_the_migration_holds_the_same_permissions_as_the_matrix_module() -> None
 
 
 def test_the_migration_holds_the_same_roles_as_the_matrix_module() -> None:
-    # The two case actions are CCD_0002's, not 0011's or ROLE_0002's: leave them out to compare.
+    # The case action is CCD_0002's, not 0011's or ROLE_0002's: leave it out to compare.
     roles = {name: codes - CASE_ACTION_CODES for name, codes in ROLES.items()}
     frozen = {name: (desc, frozenset(codes)) for name, (desc, codes) in _migration()._ROLES.items()}
     # 0011 seeded credit.team_lead, which ROLE_0001 removes and the module no longer has; the roles
@@ -127,9 +127,7 @@ def test_migration_role_0002_holds_the_same_set_as_the_matrix_module() -> None:
 
 
 def test_ccd_0002_gives_only_what_the_matrix_module_gives() -> None:
-    """It maps a code to a role only where the module does, and creates no role. (The module also
-    gives case.pickup_handoff to mdm.specialist; the database gets that when the matrix is mapped
-    again, see the migration.)"""
+    """It maps a code to a role only where the module does, and creates no role."""
     module = _migration(CASE_ACTIONS)
     assert set(module._PERMISSIONS) == CASE_ACTION_CODES
     for role, codes in module._GRANTS.items():

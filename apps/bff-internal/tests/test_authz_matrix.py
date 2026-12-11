@@ -108,14 +108,10 @@ def test_every_staff_route_is_declared() -> None:
     expected[("/api/queue", "GET")] = view_queue
     expected[("/api/notifications", "GET")] = view_queue
     expected[("/api/notifications/read", "POST")] = view_queue
-    # "Start onboarding" and picking up a handoff each need their own code as well.
+    # "Start onboarding" needs its own code as well.
     expected[("/api/cases/{case_id}/release", "POST")] = (
         "all",
         ("queue.view_own", "case.release"),
-    )
-    expected[("/api/cases/{case_id}/pickup", "POST")] = (
-        "all",
-        ("queue.view_own", "case.pickup_handoff"),
     )
     expected[("/api/cases/{case_id}/assign", "POST")] = ("all", ("task.reassign",))
     for path in ("/auth/login", "/auth/callback", "/auth/session", "/auth/me"):
