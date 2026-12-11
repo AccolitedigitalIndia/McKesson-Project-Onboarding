@@ -35,7 +35,7 @@ Ending a session deletes its row. The reason goes to an `AuditSink` (ids and a s
 | internal  | the roles assigned in the portal (`user_group`, via `mckesson_db.access.load_staff_access`, added together over every internal tenant the user belongs to), read on every call | `user_tenant` (the internal tenants) |
 | external  | the matrix groups named `primary` / `secondary`, chosen by `user_addon_info.is_primary` | `user_tenant`: one or more active tenants |
 
-The matrix groups `primary` and `secondary` must exist (with their permissions) for external users to sign in; migration 0011 seeds them with the same permissions (`wizard.access`), because a customer's role does not change access. A sign-in of an external user whose role resolves to nothing is logged as `external_role_empty`.
+The matrix groups `primary` and `secondary` must exist (with their permissions) for external users to sign in; migration 0011 seeds them with the same permissions (`access.send_invitation`), because a customer's role does not change access. A sign-in of an external user whose role resolves to nothing is logged as `external_role_empty`.
 
 The tenants are read again for every token, so a membership change applies to the next one; a
 suspended tenant is not listed. A token may list at most `SERVICE_TOKEN_MAX_TENANTS` tenants: a user

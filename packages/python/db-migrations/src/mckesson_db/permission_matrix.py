@@ -4,8 +4,9 @@ This is the single readable definition of the PROPOSED matrix for the current ro
 0011 seeded a frozen copy of an earlier version (migrations never import application code), and a
 test compares the two. Migration ROLE_0001 then removed every permission mapping and the role
 credit.team_lead; ROLE_0002 then mapped the former credit.team_lead set to the three roles it added;
-ROLE_0003 renamed the role sales.account_manager to bd.sales_ae (the older migrations' frozen
-copies keep the name they ran with).
+ROLE_0003 took that back and gave primary and secondary access.send_invitation; CCD_0002 then gave
+sales.account_manager case.release; ROLE_0004 renamed the role sales.account_manager to bd.sales_ae
+(the older migrations' frozen copies keep the name they ran with).
 Every other role holds nothing in the database until a mapping is applied; the role x action tests
 of the services read the matrix from here and grant it themselves.
 
@@ -15,7 +16,7 @@ Nothing here is signed off yet.
 * The roles of the document's grid keep their permissions. Roles it leaves out (Regulatory,
   and the MDM / GPO Team Leads) are NOT invented: until the function leads confirm them they hold
   nothing, and a role that holds nothing is denied everything (deny by default). ROLE_0001 added
-  sales.account_manager (now bd.sales_ae, ROLE_0003), customer_success.specialist and
+  sales.account_manager (now bd.sales_ae, ROLE_0004), customer_success.specialist and
   technology.specialist, which hold what the former credit.team_lead held (ROLE_0002).
 * One action is not in the document's grid (migration CCD_0002, MPL-943): ``case.release``
   ("Start onboarding", held by Sales Account Manager). The holder is a stand-in: in the workflow
@@ -46,7 +47,7 @@ ACTIONS: dict[str, str] = {
     "case.view_cross_team": "View all cases (cross-team)",
     "invitation.resend": "Resend an invitation or verification code",
     "case.release": "Release a case to onboarding (Start onboarding)",
-    "wizard.access": "Use the customer onboarding wizard (own customer only)",
+    "access.send_invitation": "Use the customer onboarding wizard (own customer only)",
 }
 
 # What the credit.team_lead role held (it is no longer a role): given to the three roles with no
@@ -104,8 +105,8 @@ ROLES: dict[str, frozenset[str]] = {
         }
     ),
     # Customer contacts: the same access whatever their role in the customer.
-    "primary": frozenset({"wizard.access"}),
-    "secondary": frozenset({"wizard.access"}),
+    "primary": frozenset({"access.send_invitation"}),
+    "secondary": frozenset({"access.send_invitation"}),
 }
 
 ROLE_DESCRIPTIONS: dict[str, str] = {

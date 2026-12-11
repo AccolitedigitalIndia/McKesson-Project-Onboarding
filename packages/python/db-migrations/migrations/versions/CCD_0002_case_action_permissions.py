@@ -25,17 +25,18 @@ The ``CCD_`` prefix (Command Center Dashboard) keeps this revision id from clash
 team's migration. There is no CCD_0001: it added ``sales.account_manager`` and retired
 ``credit.team_lead``, which ROLE_0001 now does, so it was dropped before it was merged anywhere.
 
-This runs after ROLE_0002, which gives ``sales.account_manager`` its other permissions.
+This runs after ROLE_0003, which takes back the permissions ROLE_0002 gave ``sales.account_manager``,
+so ``case.release`` is the only one the role holds until the staff mappings are signed off.
 
 Revision ID: CCD_0002
-Revises: ROLE_0002
+Revises: ROLE_0003
 """
 
 import sqlalchemy as sa
 from alembic import op
 
 revision = "CCD_0002"
-down_revision = "ROLE_0002"
+down_revision = "ROLE_0003"
 branch_labels = None
 depends_on = None
 

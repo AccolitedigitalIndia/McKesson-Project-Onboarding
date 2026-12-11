@@ -31,7 +31,7 @@ INTERNAL = {
     "credit.specialist",
     "mdm.specialist",
     "gpo.specialist",
-    "bd.sales_ae",  # created as sales.account_manager, renamed by ROLE_0003
+    "bd.sales_ae",  # created as sales.account_manager, renamed by ROLE_0004
     "customer_success.specialist",
     "technology.specialist",
     "portal.admin",
@@ -62,17 +62,19 @@ async def test_the_roles_left_out_of_the_list_are_gone(conn: AsyncConnection) ->
         )
 
 
-_MAPPED_BY_ROLE_0002 = "('bd.sales_ae', 'customer_success.specialist', 'technology.specialist')"
+# ROLE_0003 (it takes back what ROLE_0002 mapped) and CCD_0002 (case.release for Sales).
+_MAPPED_SINCE = "('primary', 'secondary', 'bd.sales_ae')"
 _OTHER_MAPPINGS = (
     "SELECT count(*) FROM onboard.auth_group_permission gp JOIN onboard.auth_group g "
-    f"ON g.uid = gp.group_uid WHERE g.group_name NOT IN {_MAPPED_BY_ROLE_0002}"
+    f"ON g.uid = gp.group_uid WHERE g.group_name NOT IN {_MAPPED_SINCE}"
 )
 
 
 async def test_no_other_role_holds_a_permission_but_the_permissions_remain(
     conn: AsyncConnection,
 ) -> None:
-    """ROLE_0001 emptied every role; only the three roles of ROLE_0002 hold anything since."""
+    """ROLE_0001 emptied every role; only the customer roles (ROLE_0003) and Sales (CCD_0002) hold
+    anything since."""
     assert await scalar(conn, _OTHER_MAPPINGS) == 0
     assert await scalar(conn, "SELECT count(*) FROM onboard.auth_permission") != 0
 
@@ -344,7 +346,7 @@ async def test_downgrading_keeps_a_new_role_that_someone_holds(engine: AsyncEngi
                 "SELECT group_name FROM onboard.auth_group WHERE group_name IN "
                 "('sales.account_manager', 'customer_success.specialist', 'technology.specialist')",
             )
-        # The held one stays (under its old name: ROLE_0003's downgrade renamed it back); the
+        # The held one stays (under its old name: ROLE_0004's downgrade renamed it back); the
         # unheld two are gone.
         assert rows == ["sales.account_manager"]
     finally:

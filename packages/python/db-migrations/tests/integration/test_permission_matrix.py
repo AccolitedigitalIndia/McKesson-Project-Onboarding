@@ -38,17 +38,23 @@ async def at_0011(engine: AsyncEngine) -> AsyncIterator[AsyncConnection]:
         alembic("upgrade", "head")
 
 
+# ROLE_0003 renames the customer permission that 0011 seeded as wizard.access.
+_AT_0011 = {"access.send_invitation": "wizard.access"}
+
+
 async def test_every_permission_of_the_matrix_exists_and_is_active(
     at_0011: AsyncConnection,
 ) -> None:
     for code in set(ACTIONS) - _CASE_ACTION_CODES:
+        name = _AT_0011.get(code, code)
         assert await scalar(
-            at_0011, "SELECT is_active FROM onboard.auth_permission WHERE code = :c", c=code
-        ), code
+            at_0011, "SELECT is_active FROM onboard.auth_permission WHERE code = :c", c=name
+        ), name
 
 
 async def test_every_role_carries_what_the_matrix_says(at_0011: AsyncConnection) -> None:
-    for role, codes in ROLES.items():
+    for role, matrix_codes in ROLES.items():
+        codes = {_AT_0011.get(c, c) for c in matrix_codes}
         if role in _ADDED_AFTER_0011:
             continue  # ROLE_0001 created these; they do not exist at 0011
         codes = codes - _CASE_ACTION_CODES
@@ -138,8 +144,9 @@ async def test_ccd_0002_adds_the_release_code_and_sales_may_release(
 async def test_downgrading_ccd_0002_removes_only_the_release_code(
     engine: AsyncEngine,
 ) -> None:
-    """Back to ROLE_0002: the codes and the mapping go, Sales keeps what ROLE_0002 gave it."""
-    alembic("downgrade", "ROLE_0002")
+    """Back to ROLE_0003: the code and its mapping go, and Sales holds nothing again (ROLE_0003
+    took back what ROLE_0002 gave it)."""
+    alembic("downgrade", "ROLE_0003")
     try:
         async with engine.connect() as c:
             assert (
@@ -149,9 +156,7 @@ async def test_downgrading_ccd_0002_removes_only_the_release_code(
                 )
                 == 0
             )
-            # Below ROLE_0003 the role still has its old name.
-            assert set(await column(c, _CODES_OF_ROLE, g="sales.account_manager")) == (
-                ROLES["bd.sales_ae"] - _CASE_ACTION_CODES
-            )
+            # Below ROLE_0004 the role still has its old name.
+            assert await column(c, _CODES_OF_ROLE, g="sales.account_manager") == []
     finally:
         alembic("upgrade", "head")

@@ -103,7 +103,7 @@ BEGIN
 END
 $$
 """,
-    "CREATE UNIQUE INDEX user_internal_email_idx ON onboard.\"user\" (lower(email)) "
+    'CREATE UNIQUE INDEX user_internal_email_idx ON onboard."user" (lower(email)) '
     "WHERE user_type = 'internal'",
 ]
 
@@ -170,7 +170,7 @@ def _bootstrap_admin(bind: sa.engine.Connection) -> None:
         return
     user_uid = bind.execute(
         sa.text(
-            "SELECT uid FROM onboard.\"user\" "
+            'SELECT uid FROM onboard."user" '
             "WHERE user_type = 'internal' AND lower(email) = lower(:e)"
         ),
         {"e": email},
@@ -178,7 +178,7 @@ def _bootstrap_admin(bind: sa.engine.Connection) -> None:
     if user_uid is None:
         user_uid = bind.execute(
             sa.text(
-                "INSERT INTO onboard.\"user\" (user_type, email, display_name, status) "
+                'INSERT INTO onboard."user" (user_type, email, display_name, status) '
                 "VALUES ('internal', :e, :n, 'active') RETURNING uid"
             ),
             {"e": email, "n": email.split("@")[0]},

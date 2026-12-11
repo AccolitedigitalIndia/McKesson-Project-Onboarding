@@ -15,20 +15,20 @@ the same checks in the other direction.
 The application reads roles by this key (the staff roles in the shared schemas, the permission
 matrix, the mock staff and the dashboard routes) and uses ``bd.sales_ae`` from the same change as
 this migration: deploy the two together. The older migrations' frozen copies (ROLE_0001, ROLE_0002,
-CCD_0002) keep the name they ran with.
+ROLE_0003, CCD_0002) keep the name they ran with.
 
 The revision id has the ROLE prefix so it never collides with a revision of another branch. If
 another branch is merged first, point ``down_revision`` at that branch's head (a one-line change).
 
 Author: Mehzabeen Malik
 
-Revision ID: ROLE_0003
+Revision ID: ROLE_0004
 Revises: CCD_0002
 """
 
 from alembic import op
 
-revision = "ROLE_0003"
+revision = "ROLE_0004"
 down_revision = "CCD_0002"
 branch_labels = None
 depends_on = None

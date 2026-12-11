@@ -8,12 +8,15 @@ import sys
 
 from mckesson_db.permission_matrix import ROLES
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
+from sqlalchemy.ext.asyncio import AsyncEngine
 
 from tests.helpers import MODULE_ROOT, alembic, column, scalar, sync_url
 
-# At head: sales.account_manager is bd.sales_ae since ROLE_0003.
-THREE = ("bd.sales_ae", "customer_success.specialist", "technology.specialist")
+# The three roles as ROLE_0002 knew them: sales.account_manager is bd.sales_ae since ROLE_0004.
+THREE = ("sales.account_manager", "customer_success.specialist", "technology.specialist")
+RENAMED = {"sales.account_manager": "bd.sales_ae"}
+# CCD_0002's code, given to Sales after ROLE_0002: not part of what ROLE_0002 maps.
+_CASE_ACTION_CODES = {"case.release"}
 _CODES_OF_ROLE = (
     "SELECT p.code FROM onboard.auth_permission p "
     "JOIN onboard.auth_group_permission gp ON gp.permission_uid = p.uid "
@@ -21,22 +24,28 @@ _CODES_OF_ROLE = (
 )
 
 
-async def test_the_three_roles_hold_what_the_matrix_says(conn: AsyncConnection) -> None:
-    for role in THREE:
-        assert set(await column(conn, _CODES_OF_ROLE, g=role)) == ROLES[role], role
+async def test_at_this_revision_only_the_three_roles_hold_what_the_matrix_says(
+    engine: AsyncEngine,
+) -> None:
+    """ROLE_0003 takes these mappings back, so look at the database as ROLE_0002 leaves it."""
+    try:
+        alembic("downgrade", "ROLE_0002")
+        async with engine.connect() as c:
+            for role in THREE:
+                expected = ROLES[RENAMED.get(role, role)] - _CASE_ACTION_CODES
+                assert set(await column(c, _CODES_OF_ROLE, g=role)) == expected, role
+            others = await scalar(
+                c,
+                "SELECT count(*) FROM onboard.auth_group_permission gp JOIN onboard.auth_group g "
+                "ON g.uid = gp.group_uid WHERE g.group_name <> ALL(:three)",
+                three=list(THREE),
+            )
+            assert others == 0
+    finally:
+        alembic("upgrade", "head")
 
 
-async def test_no_other_role_holds_a_permission(conn: AsyncConnection) -> None:
-    others = await scalar(
-        conn,
-        "SELECT count(*) FROM onboard.auth_group_permission gp JOIN onboard.auth_group g "
-        "ON g.uid = gp.group_uid WHERE g.group_name <> ALL(:three)",
-        three=list(THREE),
-    )
-    assert others == 0
-
-
-async def test_downgrading_removes_exactly_those_mappings_and_upgrading_restores_them(
+async def test_downgrading_removes_exactly_those_mappings_and_upgrading_takes_them_back(
     engine: AsyncEngine,
 ) -> None:
     try:
@@ -45,9 +54,12 @@ async def test_downgrading_removes_exactly_those_mappings_and_upgrading_restores
             assert await scalar(c, "SELECT count(*) FROM onboard.auth_group_permission") == 0
     finally:
         alembic("upgrade", "head")
-    async with engine.connect() as c:
+    async with engine.connect() as c:  # ROLE_0003 then takes them back again
         for role in THREE:
-            assert set(await column(c, _CODES_OF_ROLE, g=role)) == ROLES[role], role
+            now = RENAMED.get(role, role)
+            # Sales holds only what CCD_0002 gave it afterwards.
+            expected = ["case.release"] if now == "bd.sales_ae" else []
+            assert await column(c, _CODES_OF_ROLE, g=now) == expected, now
 
 
 def _upgrade_head() -> subprocess.CompletedProcess[str]:

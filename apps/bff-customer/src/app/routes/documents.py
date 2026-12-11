@@ -240,7 +240,7 @@ _DOCUMENT_UPLOAD_RESPONSES: dict[int | str, dict[str, Any]] = {
     description=_UPLOAD_DEMO_DESCRIPTION,
     responses=_DOCUMENT_UPLOAD_RESPONSES,
 )
-@requires("wizard.access")
+@requires("access.send_invitation")
 # 10/min cap below the global 100/min default. Each upload is a 10 MB
 # body and an in-memory record write — costlier than the average GET.
 @limiter.limit("10/minute")  # type: ignore[untyped-decorator]
@@ -437,7 +437,7 @@ _DOCUMENT_STATUS_RESPONSES: dict[int | str, dict[str, Any]] = {
     description=_GET_DEMO_DESCRIPTION,
     responses=_DOCUMENT_STATUS_RESPONSES,
 )
-@requires("wizard.access")
+@requires("access.send_invitation")
 @limiter.limit("60/minute")  # type: ignore[untyped-decorator]
 async def get_document_status(
     request: Request,

@@ -1,5 +1,5 @@
-"""The matrix module and the migrations' frozen copies (0011, ROLE_0002 and CCD_0002) must say the
-same thing, and the matrix must match the grid of the requirement document (page 5)."""
+"""The matrix module and the migrations' frozen copies (0011, ROLE_0002, ROLE_0003 and CCD_0002)
+must say the same thing, and the matrix must match the grid of the requirement document (page 5)."""
 
 from __future__ import annotations
 
@@ -27,7 +27,7 @@ FORMER_CREDIT_TEAM_LEAD = {
 }
 NEW_ROLES = {"bd.sales_ae", "customer_success.specialist", "technology.specialist"}
 
-# Roles renamed after the migrations that hold a frozen copy ran: name then -> name now (ROLE_0003).
+# Roles renamed after the migrations that hold a frozen copy ran: name then -> name now (ROLE_0004).
 RENAMED = {"sales.account_manager": "bd.sales_ae"}
 
 
@@ -68,16 +68,25 @@ def _migration(path: Path = MIGRATION) -> ModuleType:
     return module
 
 
+# ROLE_0003 renames the customer permission that 0011 seeded as wizard.access.
+RENAMED_CODES = {"wizard.access": "access.send_invitation"}
+
+
 def test_the_migration_holds_the_same_permissions_as_the_matrix_module() -> None:
-    """0011's codes, plus the two CCD_0002 adds."""
-    seeded = {**_migration()._PERMISSIONS, **_migration(CASE_ACTIONS)._PERMISSIONS}
-    assert seeded == ACTIONS
+    """0011's codes (wizard.access under its name since ROLE_0003), plus the one CCD_0002 adds."""
+    seeded = {
+        RENAMED_CODES.get(code, code): desc for code, desc in _migration()._PERMISSIONS.items()
+    }
+    assert {**seeded, **_migration(CASE_ACTIONS)._PERMISSIONS} == ACTIONS
 
 
 def test_the_migration_holds_the_same_roles_as_the_matrix_module() -> None:
     # The case action is CCD_0002's, not 0011's or ROLE_0002's: leave it out to compare.
     roles = {name: codes - CASE_ACTION_CODES for name, codes in ROLES.items()}
-    frozen = {name: (desc, frozenset(codes)) for name, (desc, codes) in _migration()._ROLES.items()}
+    frozen = {
+        name: (desc, frozenset(RENAMED_CODES.get(c, c) for c in codes))
+        for name, (desc, codes) in _migration()._ROLES.items()
+    }
     # 0011 seeded credit.team_lead, which ROLE_0001 removes and the module no longer has; the roles
     # ROLE_0001 adds are not in 0011 and hold the former credit.team_lead set. Everything else is
     # identical.
@@ -110,16 +119,16 @@ def test_the_matrix_matches_the_documents_grid() -> None:
 
 
 def test_a_customers_role_does_not_change_their_access() -> None:
-    assert ROLES["primary"] == ROLES["secondary"] == {"wizard.access"}
+    assert ROLES["primary"] == ROLES["secondary"] == {"access.send_invitation"}
 
 
 def test_staff_roles_never_hold_the_customer_permission() -> None:
     for role in GRID_ROLES:
-        assert "wizard.access" not in ROLES[role]
+        assert "access.send_invitation" not in ROLES[role]
 
 
 def test_customers_hold_no_staff_permission() -> None:
-    staff_codes = set(ACTIONS) - {"wizard.access"}
+    staff_codes = set(ACTIONS) - {"access.send_invitation"}
     assert not (ROLES["primary"] | ROLES["secondary"]) & staff_codes
 
 
@@ -134,17 +143,34 @@ def test_migration_role_0002_holds_the_same_set_as_the_matrix_module() -> None:
         assert set(module._CODES) == ROLES[_now(role)] - CASE_ACTION_CODES
 
 
+def test_migration_role_0003_holds_the_same_set_as_the_matrix_module() -> None:
+    module = _migration(VERSIONS / "ROLE_0003_customer_access_permission.py")
+    assert set(module._ROLES) == {"primary", "secondary"}
+    for role in module._ROLES:
+        assert set(module._CODES) == ROLES[role]
+    # what it takes back is exactly what ROLE_0002 gave (the two frozen copies agree); it ran
+    # before ROLE_0004, so it names the Sales role as it was then.
+    assert {_now(r) for r in module._STAFF_ROLES} == NEW_ROLES
+    assert set(module._STAFF_CODES) == FORMER_CREDIT_TEAM_LEAD
+
+
 def test_ccd_0002_gives_only_what_the_matrix_module_gives() -> None:
     """It maps a code to a role only where the module does, and creates no role."""
     module = _migration(CASE_ACTIONS)
     assert set(module._PERMISSIONS) == CASE_ACTION_CODES
     for role, codes in module._GRANTS.items():
         assert set(codes) <= ROLES[_now(role)] & CASE_ACTION_CODES, role
-    # It ran before ROLE_0003, so it names the role as it was then.
+    # It ran before ROLE_0004, so it names the role as it was then.
     assert module._GRANTS == {"sales.account_manager": ["case.release"]}
 
 
-def test_role_0003_renames_the_role_the_matrix_module_names() -> None:
-    module = _migration(VERSIONS / "ROLE_0003_rename_sales_role.py")
+def test_role_0004_renames_the_role_the_matrix_module_names() -> None:
+    module = _migration(VERSIONS / "ROLE_0004_rename_sales_role.py")
     assert {module._OLD: module._NEW} == RENAMED
     assert module._NEW in ROLES and module._OLD not in ROLES
+
+
+def test_the_migrations_run_in_one_line_ending_with_the_rename() -> None:
+    """Dev's ROLE_0003, then CCD_0002, then ROLE_0004: one head, no branch."""
+    assert _migration(CASE_ACTIONS).down_revision == "ROLE_0003"
+    assert _migration(VERSIONS / "ROLE_0004_rename_sales_role.py").down_revision == "CCD_0002"

@@ -175,7 +175,7 @@ _DEA_RESPONSES: dict[int | str, dict[str, Any]] = {
     description=_DEA_DEMO_DESCRIPTION,
     responses=_DEA_RESPONSES,
 )
-@requires("wizard.access")
+@requires("access.send_invitation")
 async def broker_dea(
     user: CurrentUser,
     license_number: str = Path(..., min_length=1, max_length=64),
@@ -299,7 +299,7 @@ _ACCREDITATION_RESPONSES: dict[int | str, dict[str, Any]] = {
     description=_ACCREDITATION_DEMO_DESCRIPTION,
     responses=_ACCREDITATION_RESPONSES,
 )
-@requires("wizard.access")
+@requires("access.send_invitation")
 async def broker_accreditation(
     user: CurrentUser,
     npi: str = Path(..., min_length=1, max_length=32),
@@ -419,7 +419,7 @@ _CREDIT_RESPONSES: dict[int | str, dict[str, Any]] = {
     description=_CREDIT_DEMO_DESCRIPTION,
     responses=_CREDIT_RESPONSES,
 )
-@requires("wizard.access")
+@requires("access.send_invitation")
 async def broker_credit(
     user: CurrentUser,
     tax_id: str = Path(..., min_length=1, max_length=32),
