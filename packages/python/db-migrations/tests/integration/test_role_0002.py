@@ -8,7 +8,7 @@ import sys
 
 from mckesson_db.permission_matrix import ROLES
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
+from sqlalchemy.ext.asyncio import AsyncEngine
 
 from tests.helpers import MODULE_ROOT, alembic, column, scalar, sync_url
 
@@ -20,22 +20,27 @@ _CODES_OF_ROLE = (
 )
 
 
-async def test_the_three_roles_hold_what_the_matrix_says(conn: AsyncConnection) -> None:
-    for role in THREE:
-        assert set(await column(conn, _CODES_OF_ROLE, g=role)) == ROLES[role], role
+async def test_at_this_revision_only_the_three_roles_hold_what_the_matrix_says(
+    engine: AsyncEngine,
+) -> None:
+    """ROLE_0003 takes these mappings back, so look at the database as ROLE_0002 leaves it."""
+    try:
+        alembic("downgrade", "ROLE_0002")
+        async with engine.connect() as c:
+            for role in THREE:
+                assert set(await column(c, _CODES_OF_ROLE, g=role)) == ROLES[role], role
+            others = await scalar(
+                c,
+                "SELECT count(*) FROM onboard.auth_group_permission gp JOIN onboard.auth_group g "
+                "ON g.uid = gp.group_uid WHERE g.group_name <> ALL(:three)",
+                three=list(THREE),
+            )
+            assert others == 0
+    finally:
+        alembic("upgrade", "head")
 
 
-async def test_no_other_role_holds_a_permission(conn: AsyncConnection) -> None:
-    others = await scalar(
-        conn,
-        "SELECT count(*) FROM onboard.auth_group_permission gp JOIN onboard.auth_group g "
-        "ON g.uid = gp.group_uid WHERE g.group_name <> ALL(:mapped)",
-        mapped=[*THREE, "primary", "secondary"],  # the customer roles are mapped by ROLE_0003
-    )
-    assert others == 0
-
-
-async def test_downgrading_removes_exactly_those_mappings_and_upgrading_restores_them(
+async def test_downgrading_removes_exactly_those_mappings_and_upgrading_takes_them_back(
     engine: AsyncEngine,
 ) -> None:
     try:
@@ -44,9 +49,9 @@ async def test_downgrading_removes_exactly_those_mappings_and_upgrading_restores
             assert await scalar(c, "SELECT count(*) FROM onboard.auth_group_permission") == 0
     finally:
         alembic("upgrade", "head")
-    async with engine.connect() as c:
+    async with engine.connect() as c:  # ROLE_0003 (head) then takes them back again
         for role in THREE:
-            assert set(await column(c, _CODES_OF_ROLE, g=role)) == ROLES[role], role
+            assert await column(c, _CODES_OF_ROLE, g=role) == [], role
 
 
 def _upgrade_head() -> subprocess.CompletedProcess[str]:

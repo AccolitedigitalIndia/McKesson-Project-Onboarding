@@ -109,7 +109,7 @@ def _derive_confidence(records: list[RegulatoryVerificationRecord]) -> float | N
     response_model=ValidationResponse,
     responses=_VALIDATION_RESPONSES,
 )
-@requires_any("wizard.access", "queue.view_own")
+@requires_any("access.send_invitation", "queue.view_own")
 @limiter.limit("60/minute")  # type: ignore[untyped-decorator]
 async def get_validation(
     request: Request,

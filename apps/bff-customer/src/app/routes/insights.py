@@ -62,7 +62,7 @@ _INSIGHTS_RESPONSES: dict[int | str, dict[str, Any]] = {
     response_model=list[AIInsightItem],
     responses=_INSIGHTS_RESPONSES,
 )
-@requires_any("wizard.access", "queue.view_own")
+@requires_any("access.send_invitation", "queue.view_own")
 async def get_insights(customer_id: str, user: CurrentUser) -> list[AIInsightItem]:
     await require_customer_access(customer_id, user)
     # 404 on unknown customer mirrors GET /customer/{id} so a typo'd URL

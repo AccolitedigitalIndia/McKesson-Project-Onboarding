@@ -3,7 +3,8 @@
 This is the single readable definition of the PROPOSED matrix for the current role list. Migration
 0011 seeded a frozen copy of an earlier version (migrations never import application code), and a
 test compares the two. Migration ROLE_0001 then removed every permission mapping and the role
-credit.team_lead; ROLE_0002 then mapped the former credit.team_lead set to the three roles it added.
+credit.team_lead; ROLE_0002 then mapped the former credit.team_lead set to the three roles it added;
+ROLE_0003 took that back and gave primary and secondary access.send_invitation.
 Every other role holds nothing in the database until a mapping is applied; the role x action tests
 of the services read the matrix from here and grant it themselves.
 
@@ -37,7 +38,7 @@ ACTIONS: dict[str, str] = {
     "roles.manage": "Create and change roles, their permissions and who holds them",
     "case.view_cross_team": "View all cases (cross-team)",
     "invitation.resend": "Resend an invitation or verification code",
-    "wizard.access": "Use the customer onboarding wizard (own customer only)",
+    "access.send_invitation": "Use the customer onboarding wizard (own customer only)",
 }
 
 # What the credit.team_lead role held (it is no longer a role): given to the three roles with no
@@ -94,10 +95,8 @@ ROLES: dict[str, frozenset[str]] = {
         }
     ),
     # Customer contacts: the same access whatever their role in the customer.
-    # TODO: once the customer permissions are defined, replace the catch-all ``wizard.access`` with
-    # their clearly named permissions (also update ROLE_0003's frozen copy, or add a migration).
-    "primary": frozenset({"wizard.access"}),
-    "secondary": frozenset({"wizard.access"}),
+    "primary": frozenset({"access.send_invitation"}),
+    "secondary": frozenset({"access.send_invitation"}),
 }
 
 ROLE_DESCRIPTIONS: dict[str, str] = {

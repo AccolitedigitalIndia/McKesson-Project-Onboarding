@@ -72,7 +72,7 @@ _REQUIREMENTS_RESPONSES: dict[int | str, dict[str, Any]] = {
     response_model=list[RequirementsConfigItem],
     responses=_REQUIREMENTS_RESPONSES,
 )
-@requires_any("wizard.access", "queue.view_own")
+@requires_any("access.send_invitation", "queue.view_own")
 async def get_requirements_config(
     archetype: ArchetypeEnum, user: CurrentUser
 ) -> list[RequirementsConfigItem]:

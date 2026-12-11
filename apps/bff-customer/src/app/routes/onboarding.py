@@ -454,7 +454,7 @@ _ACTION_RESPONSES: dict[int | str, dict[str, Any]] = {
     response_model=SaveResponse,
     responses=_SAVE_RESPONSES,
 )
-@requires("wizard.access")
+@requires("access.send_invitation")
 @limiter.limit("30/minute")  # type: ignore[untyped-decorator]
 async def save_onboarding(
     request: Request,
@@ -769,7 +769,7 @@ def _map_message_to_resolution(
     response_model=SubmitResponse,
     responses=_SUBMIT_RESPONSES,
 )
-@requires("wizard.access")
+@requires("access.send_invitation")
 @limiter.limit("10/minute")  # type: ignore[untyped-decorator]
 async def submit_onboarding(
     request: Request,
@@ -860,7 +860,7 @@ async def submit_onboarding(
     response_model=OnboardingStatusResponse,
     responses=_STATUS_RESPONSES,
 )
-@requires_any("wizard.access", "queue.view_own")
+@requires_any("access.send_invitation", "queue.view_own")
 @limiter.limit("60/minute")  # type: ignore[untyped-decorator]
 async def onboarding_status(
     request: Request,

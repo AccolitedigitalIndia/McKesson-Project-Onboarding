@@ -468,7 +468,7 @@ def test_the_handler_gets_the_context_the_resolver_authenticated() -> None:
     app = create_app()
 
     @app.get("/probe")
-    @requires("wizard.access")
+    @requires("access.send_invitation")
     async def probe(request: Request, user: CurrentUser) -> dict[str, object]:
         caller = get_caller(request)
         return {

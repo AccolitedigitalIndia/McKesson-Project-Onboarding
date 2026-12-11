@@ -151,7 +151,7 @@ _CLASSIFY_RESPONSES: dict[int | str, dict[str, Any]] = {
     response_model=ClassifyResponse,
     responses=_CLASSIFY_RESPONSES,
 )
-@requires("wizard.access")
+@requires("access.send_invitation")
 @limiter.limit("20/minute")  # type: ignore[untyped-decorator]
 async def intake_classify(
     request: Request,

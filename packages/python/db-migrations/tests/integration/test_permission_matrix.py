@@ -36,17 +36,23 @@ async def at_0011(engine: AsyncEngine) -> AsyncIterator[AsyncConnection]:
         alembic("upgrade", "head")
 
 
+# ROLE_0003 renames the customer permission that 0011 seeded as wizard.access.
+_AT_0011 = {"access.send_invitation": "wizard.access"}
+
+
 async def test_every_permission_of_the_matrix_exists_and_is_active(
     at_0011: AsyncConnection,
 ) -> None:
     for code in ACTIONS:
+        name = _AT_0011.get(code, code)
         assert await scalar(
-            at_0011, "SELECT is_active FROM onboard.auth_permission WHERE code = :c", c=code
-        ), code
+            at_0011, "SELECT is_active FROM onboard.auth_permission WHERE code = :c", c=name
+        ), name
 
 
 async def test_every_role_carries_what_the_matrix_says(at_0011: AsyncConnection) -> None:
-    for role, codes in ROLES.items():
+    for role, matrix_codes in ROLES.items():
+        codes = {_AT_0011.get(c, c) for c in matrix_codes}
         if role in _ADDED_AFTER_0011:
             continue  # ROLE_0001 created these; they do not exist at 0011
         held = set(await column(at_0011, _CODES_OF_ROLE, g=role))
