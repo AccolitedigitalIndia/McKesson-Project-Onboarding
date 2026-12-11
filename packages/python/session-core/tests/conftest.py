@@ -210,6 +210,9 @@ def database_url() -> str:
 async def engine(database_url: str) -> AsyncIterator[AsyncEngine]:
     eng = create_async_engine(normalize_url(database_url))
     async with eng.begin() as c:
+        # the workflow schemas (migration WFE_0001) reference onboard, so they go first
+        await c.execute(text("DROP SCHEMA IF EXISTS runtime CASCADE"))
+        await c.execute(text("DROP SCHEMA IF EXISTS config CASCADE"))
         await c.execute(text("DROP SCHEMA IF EXISTS onboard CASCADE"))
         await c.execute(text("DROP SCHEMA public CASCADE"))
         await c.execute(text("CREATE SCHEMA public"))
