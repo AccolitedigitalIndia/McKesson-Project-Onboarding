@@ -94,6 +94,8 @@ ROLES: dict[str, frozenset[str]] = {
         }
     ),
     # Customer contacts: the same access whatever their role in the customer.
+    # TODO: once the customer permissions are defined, replace the catch-all ``wizard.access`` with
+    # their clearly named permissions (also update ROLE_0003's frozen copy, or add a migration).
     "primary": frozenset({"wizard.access"}),
     "secondary": frozenset({"wizard.access"}),
 }

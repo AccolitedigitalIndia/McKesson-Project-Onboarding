@@ -29,8 +29,8 @@ async def test_no_other_role_holds_a_permission(conn: AsyncConnection) -> None:
     others = await scalar(
         conn,
         "SELECT count(*) FROM onboard.auth_group_permission gp JOIN onboard.auth_group g "
-        "ON g.uid = gp.group_uid WHERE g.group_name <> ALL(:three)",
-        three=list(THREE),
+        "ON g.uid = gp.group_uid WHERE g.group_name <> ALL(:mapped)",
+        mapped=[*THREE, "primary", "secondary"],  # the customer roles are mapped by ROLE_0003
     )
     assert others == 0
 

@@ -106,3 +106,14 @@ def test_migration_role_0002_holds_the_same_set_as_the_matrix_module() -> None:
     assert set(module._ROLES) == NEW_ROLES
     for role in module._ROLES:
         assert set(module._CODES) == ROLES[role]
+
+
+def test_migration_role_0003_holds_the_same_set_as_the_matrix_module() -> None:
+    path = MIGRATION.with_name("ROLE_0003_customer_wizard_access.py")
+    spec = importlib.util.spec_from_file_location("migration_role_0003", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    assert set(module._ROLES) == {"primary", "secondary"}
+    for role in module._ROLES:
+        assert set(module._CODES) == ROLES[role]
