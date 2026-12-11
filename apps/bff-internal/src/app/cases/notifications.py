@@ -38,7 +38,7 @@ class _Draft:
 
 
 def _action_label(role: StaffRole, c: CaseRecord, label: str) -> str:
-    if role is StaffRole.sales_account_manager and c.status is CaseStatus.ready_for_review:
+    if role is StaffRole.bd_sales_ae and c.status is CaseStatus.ready_for_review:
         return "Start onboarding"
     if label.startswith("Waiting on") or label == "No action needed":
         return "View details"
@@ -57,7 +57,7 @@ def build_notifications(
 ) -> list[StaffNotification]:
     now = now or datetime.now(UTC)
     ctx = queue_context(role, me, staff, permissions)
-    if role is StaffRole.sales_account_manager:
+    if role is StaffRole.bd_sales_ae:
         queue = [c for c in cases if c.archived is None and c.sales_rep_id == me.id]
     else:
         queue = first_tab_cases(role, cases, me, permissions)
@@ -81,7 +81,7 @@ def build_notifications(
                 )
             elif c.owner_id is None:
                 add(c, "owner", f"{c.practice} has no owner yet.", c.days_in_queue * 24)
-    if role is StaffRole.sales_account_manager:
+    if role is StaffRole.bd_sales_ae:
         for c in queue:
             if c.status is CaseStatus.declined:
                 hours = (c.credit.decided_days_ago or 0) * 24 + 1

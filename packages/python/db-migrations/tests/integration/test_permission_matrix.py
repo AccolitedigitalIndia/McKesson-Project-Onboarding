@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 from tests.helpers import alembic, column, scalar
 
 _ADDED_AFTER_0011 = {
-    "sales.account_manager",
+    "bd.sales_ae",
     "customer_success.specialist",
     "technology.specialist",
 }
@@ -129,7 +129,7 @@ async def test_ccd_0002_adds_the_release_code_and_sales_may_release(
         assert await scalar(
             conn, "SELECT is_active FROM onboard.auth_permission WHERE code = :c", c=code
         ), code
-    assert "case.release" in set(await column(conn, _CODES_OF_ROLE, g="sales.account_manager"))
+    assert "case.release" in set(await column(conn, _CODES_OF_ROLE, g="bd.sales_ae"))
     assert not await scalar(
         conn, "SELECT count(*) FROM onboard.auth_permission WHERE code = 'case.pickup_handoff'"
     )
@@ -149,8 +149,9 @@ async def test_downgrading_ccd_0002_removes_only_the_release_code(
                 )
                 == 0
             )
+            # Below ROLE_0003 the role still has its old name.
             assert set(await column(c, _CODES_OF_ROLE, g="sales.account_manager")) == (
-                ROLES["sales.account_manager"] - _CASE_ACTION_CODES
+                ROLES["bd.sales_ae"] - _CASE_ACTION_CODES
             )
     finally:
         alembic("upgrade", "head")

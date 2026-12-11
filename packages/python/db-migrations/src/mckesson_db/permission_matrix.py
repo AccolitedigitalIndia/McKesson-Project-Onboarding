@@ -3,7 +3,9 @@
 This is the single readable definition of the PROPOSED matrix for the current role list. Migration
 0011 seeded a frozen copy of an earlier version (migrations never import application code), and a
 test compares the two. Migration ROLE_0001 then removed every permission mapping and the role
-credit.team_lead; ROLE_0002 then mapped the former credit.team_lead set to the three roles it added.
+credit.team_lead; ROLE_0002 then mapped the former credit.team_lead set to the three roles it added;
+ROLE_0003 renamed the role sales.account_manager to bd.sales_ae (the older migrations' frozen
+copies keep the name they ran with).
 Every other role holds nothing in the database until a mapping is applied; the role x action tests
 of the services read the matrix from here and grant it themselves.
 
@@ -13,8 +15,8 @@ Nothing here is signed off yet.
 * The roles of the document's grid keep their permissions. Roles it leaves out (Regulatory,
   and the MDM / GPO Team Leads) are NOT invented: until the function leads confirm them they hold
   nothing, and a role that holds nothing is denied everything (deny by default). ROLE_0001 added
-  sales.account_manager, customer_success.specialist and technology.specialist, which hold what the
-  former credit.team_lead held (ROLE_0002).
+  sales.account_manager (now bd.sales_ae, ROLE_0003), customer_success.specialist and
+  technology.specialist, which hold what the former credit.team_lead held (ROLE_0002).
 * One action is not in the document's grid (migration CCD_0002, MPL-943): ``case.release``
   ("Start onboarding", held by Sales Account Manager). The holder is a stand-in: in the workflow
   design a task's role is set in the configurator. When the workflow engine raises it as a task
@@ -84,7 +86,7 @@ ROLES: dict[str, frozenset[str]] = {
     "gpo.specialist": frozenset({"queue.view_own", "signoff.business_unit"}),
     # Added after the document's grid (ROLE_0001, mapped by ROLE_0002): they have no team lead of
     # their own, so they hold what the former credit.team_lead role held.
-    "sales.account_manager": _FORMER_CREDIT_TEAM_LEAD | {"case.release"},  # CCD_0002
+    "bd.sales_ae": _FORMER_CREDIT_TEAM_LEAD | {"case.release"},  # CCD_0002
     "customer_success.specialist": _FORMER_CREDIT_TEAM_LEAD,
     "technology.specialist": _FORMER_CREDIT_TEAM_LEAD,
     # The document's Admin. Exists since 0008; these are what 0011 adds to it.
@@ -112,7 +114,7 @@ ROLE_DESCRIPTIONS: dict[str, str] = {
     "credit.specialist": "Credit / Underwriting Specialist",
     "mdm.specialist": "MDM Specialist",
     "gpo.specialist": "GPO Specialist",
-    "sales.account_manager": "Sales Account Manager",
+    "bd.sales_ae": "Sales Account Manager",
     "customer_success.specialist": "Customer Success Specialist",
     "technology.specialist": "Technology Specialist",
     "portal.admin": "Portal administrator",

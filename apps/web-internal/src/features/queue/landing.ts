@@ -7,7 +7,7 @@ import { isQueueRole, type QueueRole } from "./roles";
 // person in the portal's own tables. Nothing here is hard-coded per person and nothing is read
 // from the sign-in token, so when the real data is behind /api/access this file does not change.
 //
-//   /internal/dashboard/<role>   one address per role, e.g. /internal/dashboard/sales-account-manager
+//   /internal/dashboard/<role>   one address per role, e.g. /internal/dashboard/bd-sales-ae
 //   /internal/dashboard          no role named: goes to the person's first role
 //   /                            after sign-in: the same decision
 

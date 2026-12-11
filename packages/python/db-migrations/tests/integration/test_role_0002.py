@@ -12,7 +12,8 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from tests.helpers import MODULE_ROOT, alembic, column, scalar, sync_url
 
-THREE = ("sales.account_manager", "customer_success.specialist", "technology.specialist")
+# At head: sales.account_manager is bd.sales_ae since ROLE_0003.
+THREE = ("bd.sales_ae", "customer_success.specialist", "technology.specialist")
 _CODES_OF_ROLE = (
     "SELECT p.code FROM onboard.auth_permission p "
     "JOIN onboard.auth_group_permission gp ON gp.permission_uid = p.uid "

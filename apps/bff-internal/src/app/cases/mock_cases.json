@@ -36,13 +36,13 @@
       "id": "stf-max",
       "name": "Max Manager",
       "email": "account.manager@mckesson.example",
-      "roles": ["sales.account_manager"]
+      "roles": ["bd.sales_ae"]
     },
     {
       "id": "stf-alex",
       "name": "Alex Moreno",
       "email": "alex.moreno@mckesson.example",
-      "roles": ["sales.account_manager"]
+      "roles": ["bd.sales_ae"]
     },
     {
       "id": "stf-uma",
@@ -66,7 +66,7 @@
   "personas": {
     "onboarding.specialist": "stf-sam",
     "onboarding.team_lead": "stf-lee",
-    "sales.account_manager": "stf-max",
+    "bd.sales_ae": "stf-max",
     "credit.specialist": "stf-uma",
     "gpo.specialist": "stf-gia",
     "mdm.specialist": "stf-mo"

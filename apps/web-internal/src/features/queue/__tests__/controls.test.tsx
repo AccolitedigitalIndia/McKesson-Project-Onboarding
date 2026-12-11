@@ -166,7 +166,7 @@ describe("Start Onboarding", () => {
   it("releases the case for Sales, in place", () => {
     const onRelease = vi.fn();
     const c = aCase({ status: "ready_for_review", actions: ["release"] });
-    render(<PrimaryAction c={c} handlers={handlers("sales.account_manager", onRelease)} />);
+    render(<PrimaryAction c={c} handlers={handlers("bd.sales_ae", onRelease)} />);
     fireEvent.click(screen.getByRole("button", { name: "Start Onboarding" }));
     expect(onRelease).toHaveBeenCalledExactlyOnceWith(c);
   });
@@ -183,7 +183,7 @@ describe("Start Onboarding", () => {
 
   it("is offered while enrichment differences are open: they are shown, not blocking", () => {
     const c = aCase({ status: "ready_for_review", actions: ["release"], releaseIssueCount: 2 });
-    render(<PrimaryAction c={c} handlers={handlers("sales.account_manager")} />);
+    render(<PrimaryAction c={c} handlers={handlers("bd.sales_ae")} />);
     expect(screen.getByRole("button", { name: "Start Onboarding" })).toBeTruthy();
   });
 

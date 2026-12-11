@@ -38,7 +38,7 @@ export const STAFF_ROLES = {
 export const StaffRoleEnum = z.enum([
   "onboarding.specialist",
   "onboarding.team_lead",
-  "sales.account_manager",
+  "bd.sales_ae",
   "credit.specialist",
   "gpo.specialist",
   "mdm.specialist",
@@ -51,7 +51,7 @@ export const STAFF_ROLE_ORDER: readonly StaffRole[] = StaffRoleEnum.options;
 export const STAFF_ROLE_LABELS: Record<StaffRole, string> = {
   "onboarding.specialist": "Onboarding Specialist",
   "onboarding.team_lead": "Onboarding Team Lead",
-  "sales.account_manager": "Sales / Account Manager",
+  "bd.sales_ae": "Sales / Account Manager",
   "credit.specialist": "Credit / Underwriting Specialist",
   "gpo.specialist": "GPO Specialist",
   "mdm.specialist": "MDM Specialist",

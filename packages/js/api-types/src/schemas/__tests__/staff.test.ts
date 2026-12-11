@@ -43,7 +43,7 @@ describe("staff roles", () => {
   });
 
   it("has Sales / Account Manager and no Credit Team Lead", () => {
-    expect(STAFF_ROLE_ORDER).toContain("sales.account_manager");
+    expect(STAFF_ROLE_ORDER).toContain("bd.sales_ae");
     expect(STAFF_ROLE_ORDER).not.toContain("credit.team_lead");
   });
 

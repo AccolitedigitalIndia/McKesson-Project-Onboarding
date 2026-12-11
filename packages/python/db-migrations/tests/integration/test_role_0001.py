@@ -31,7 +31,7 @@ INTERNAL = {
     "credit.specialist",
     "mdm.specialist",
     "gpo.specialist",
-    "sales.account_manager",
+    "bd.sales_ae",  # created as sales.account_manager, renamed by ROLE_0003
     "customer_success.specialist",
     "technology.specialist",
     "portal.admin",
@@ -62,9 +62,7 @@ async def test_the_roles_left_out_of_the_list_are_gone(conn: AsyncConnection) ->
         )
 
 
-_MAPPED_BY_ROLE_0002 = (
-    "('sales.account_manager', 'customer_success.specialist', 'technology.specialist')"
-)
+_MAPPED_BY_ROLE_0002 = "('bd.sales_ae', 'customer_success.specialist', 'technology.specialist')"
 _OTHER_MAPPINGS = (
     "SELECT count(*) FROM onboard.auth_group_permission gp JOIN onboard.auth_group g "
     f"ON g.uid = gp.group_uid WHERE g.group_name NOT IN {_MAPPED_BY_ROLE_0002}"
@@ -334,7 +332,7 @@ async def test_downgrading_keeps_a_new_role_that_someone_holds(engine: AsyncEngi
         await c.execute(
             text(
                 "INSERT INTO onboard.user_group (user_uid, group_uid, tenant_uid) "
-                "SELECT :u, uid, :t FROM onboard.auth_group WHERE group_name = 'sales.account_manager'"
+                "SELECT :u, uid, :t FROM onboard.auth_group WHERE group_name = 'bd.sales_ae'"
             ),
             {"u": user, "t": INTERNAL_TENANT},
         )
@@ -346,7 +344,9 @@ async def test_downgrading_keeps_a_new_role_that_someone_holds(engine: AsyncEngi
                 "SELECT group_name FROM onboard.auth_group WHERE group_name IN "
                 "('sales.account_manager', 'customer_success.specialist', 'technology.specialist')",
             )
-        assert rows == ["sales.account_manager"]  # the held one stays; the unheld two are gone
+        # The held one stays (under its old name: ROLE_0003's downgrade renamed it back); the
+        # unheld two are gone.
+        assert rows == ["sales.account_manager"]
     finally:
         alembic("upgrade", "head")
         async with engine.begin() as c:

@@ -952,7 +952,7 @@ class StaffRole(StrEnum):
 
     onboarding_specialist = "onboarding.specialist"
     onboarding_team_lead = "onboarding.team_lead"
-    sales_account_manager = "sales.account_manager"
+    bd_sales_ae = "bd.sales_ae"
     credit_specialist = "credit.specialist"
     gpo_specialist = "gpo.specialist"
     mdm_specialist = "mdm.specialist"
@@ -962,7 +962,7 @@ class StaffRole(StrEnum):
 STAFF_ROLE_LABELS: dict[StaffRole, str] = {
     StaffRole.onboarding_specialist: "Onboarding Specialist",
     StaffRole.onboarding_team_lead: "Onboarding Team Lead",
-    StaffRole.sales_account_manager: "Sales / Account Manager",
+    StaffRole.bd_sales_ae: "Sales / Account Manager",
     StaffRole.credit_specialist: "Credit / Underwriting Specialist",
     StaffRole.gpo_specialist: "GPO Specialist",
     StaffRole.mdm_specialist: "MDM Specialist",

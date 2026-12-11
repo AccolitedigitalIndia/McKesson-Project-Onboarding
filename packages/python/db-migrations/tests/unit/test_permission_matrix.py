@@ -25,7 +25,15 @@ FORMER_CREDIT_TEAM_LEAD = {
     "validation.override",
     "case.view_cross_team",
 }
-NEW_ROLES = {"sales.account_manager", "customer_success.specialist", "technology.specialist"}
+NEW_ROLES = {"bd.sales_ae", "customer_success.specialist", "technology.specialist"}
+
+# Roles renamed after the migrations that hold a frozen copy ran: name then -> name now (ROLE_0003).
+RENAMED = {"sales.account_manager": "bd.sales_ae"}
+
+
+def _now(role: str) -> str:
+    """A role's name today, given the name an earlier migration knew it by."""
+    return RENAMED.get(role, role)
 
 
 # The document's grid, transcribed: action -> the grid roles that may do it.
@@ -48,7 +56,7 @@ GRID: dict[str, set[str]] = {
     "invitation.resend": {"onboarding.specialist", "onboarding.team_lead", "portal.admin"},
     # Not in the document: the Command Center action (CCD_0002), held by the role that takes it
     # on the dashboard today.
-    "case.release": {"sales.account_manager"},
+    "case.release": {"bd.sales_ae"},
 }
 
 
@@ -83,7 +91,7 @@ def test_the_migration_holds_the_same_roles_as_the_matrix_module() -> None:
 
 def test_sales_may_release_a_case_and_the_credit_team_lead_is_gone() -> None:
     """Sales holds the former team-lead set (ROLE_0002) and "Start onboarding" (CCD_0002)."""
-    assert ROLES["sales.account_manager"] == FORMER_CREDIT_TEAM_LEAD | {"case.release"}
+    assert ROLES["bd.sales_ae"] == FORMER_CREDIT_TEAM_LEAD | {"case.release"}
     assert "credit.team_lead" not in ROLES
     assert "credit.team_lead" not in GRID_ROLES
 
@@ -121,9 +129,9 @@ def test_migration_role_0002_holds_the_same_set_as_the_matrix_module() -> None:
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    assert set(module._ROLES) == NEW_ROLES
+    assert {_now(r) for r in module._ROLES} == NEW_ROLES
     for role in module._ROLES:
-        assert set(module._CODES) == ROLES[role] - CASE_ACTION_CODES
+        assert set(module._CODES) == ROLES[_now(role)] - CASE_ACTION_CODES
 
 
 def test_ccd_0002_gives_only_what_the_matrix_module_gives() -> None:
@@ -131,5 +139,12 @@ def test_ccd_0002_gives_only_what_the_matrix_module_gives() -> None:
     module = _migration(CASE_ACTIONS)
     assert set(module._PERMISSIONS) == CASE_ACTION_CODES
     for role, codes in module._GRANTS.items():
-        assert set(codes) <= ROLES[role] & CASE_ACTION_CODES, role
+        assert set(codes) <= ROLES[_now(role)] & CASE_ACTION_CODES, role
+    # It ran before ROLE_0003, so it names the role as it was then.
     assert module._GRANTS == {"sales.account_manager": ["case.release"]}
+
+
+def test_role_0003_renames_the_role_the_matrix_module_names() -> None:
+    module = _migration(VERSIONS / "ROLE_0003_rename_sales_role.py")
+    assert {module._OLD: module._NEW} == RENAMED
+    assert module._NEW in ROLES and module._OLD not in ROLES

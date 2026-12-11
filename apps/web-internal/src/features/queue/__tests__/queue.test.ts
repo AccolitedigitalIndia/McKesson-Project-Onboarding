@@ -94,7 +94,7 @@ const TABS: Record<QueueRole, Partial<Record<QueueTab, string[]>>> = {
     archived: ["g"],
   },
   "onboarding.team_lead": { team_overview: ["a", "b", "c", "d", "e", "f"], incoming: [] },
-  "sales.account_manager": { start_onboarding: ["h"], pending: ["a", "b", "c", "g"] },
+  "bd.sales_ae": { start_onboarding: ["h"], pending: ["a", "b", "c", "g"] },
   "credit.specialist": { credit_queue: ["i", "j"] },
   "gpo.specialist": { gpo_queue: ["k", "l"] },
   "mdm.specialist": { mdm_queue: ["m", "n"] },
@@ -166,9 +166,7 @@ describe("hero numbers lead to the cases behind them", () => {
   });
 
   it("sales: credit declines lead to the Active tab", () => {
-    const hero = ROLE_CONFIG["sales.account_manager"].hero(
-      queueData(response("sales.account_manager")),
-    );
+    const hero = ROLE_CONFIG["bd.sales_ae"].hero(queueData(response("bd.sales_ae")));
     const body = hero.cards[0]!.body;
     expect(body.kind).toBe("counts");
     if (body.kind !== "counts") return;

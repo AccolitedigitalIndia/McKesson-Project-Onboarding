@@ -38,14 +38,14 @@ describe("an expired session (401)", () => {
   it("does the same from an action", async () => {
     const toSignIn = vi.fn();
     setSessionExpiredHandler(toSignIn);
-    queryClient.setQueryData(["staff", "queue", "sales.account_manager"], { cases: ["c14"] });
+    queryClient.setQueryData(["staff", "queue", "bd.sales_ae"], { cases: ["c14"] });
     const mutation = queryClient
       .getMutationCache()
       .build(queryClient, { mutationFn: () => Promise.reject(new HttpError(401)) });
     await mutation.execute(undefined).catch(() => {});
     await settle();
     expect(toSignIn).toHaveBeenCalledTimes(1);
-    expect(queryClient.getQueryData(["staff", "queue", "sales.account_manager"])).toBeUndefined();
+    expect(queryClient.getQueryData(["staff", "queue", "bd.sales_ae"])).toBeUndefined();
   });
 
   it("leaves other failures alone", async () => {

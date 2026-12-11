@@ -161,7 +161,7 @@ async def _queue(
         # No team or cross-team permission in the matrix: no "All Onboarding".
         (StaffRole.onboarding_specialist, ["my_queue", "archived"]),
         (StaffRole.onboarding_team_lead, ["team_overview", "incoming"]),
-        (StaffRole.sales_account_manager, ["start_onboarding", "pending"]),
+        (StaffRole.bd_sales_ae, ["start_onboarding", "pending"]),
         (StaffRole.credit_specialist, ["credit_queue"]),
         (StaffRole.gpo_specialist, ["gpo_queue"]),
         (StaffRole.mdm_specialist, ["mdm_queue"]),
@@ -262,9 +262,9 @@ async def test_team_lead_next_actions_and_assignees(source: MockCaseSource) -> N
 
 
 async def test_sales_sees_only_their_accounts(source: MockCaseSource) -> None:
-    me = await source.identify(role=StaffRole.sales_account_manager, email=SALES)
+    me = await source.identify(role=StaffRole.bd_sales_ae, email=SALES)
     assert me.id == "stf-max"
-    queue = await _queue(source, StaffRole.sales_account_manager, SALES)
+    queue = await _queue(source, StaffRole.bd_sales_ae, SALES)
     assert queue.tabs[0].case_ids == ["c12", "c14"]
     pending = [c.id for c in tab_cases(QueueTab.pending, await source.cases(), me)]
     assert "c11" not in pending  # Alex Moreno's account
@@ -354,7 +354,7 @@ def test_only_a_team_lead_may_assign() -> None:
 
 
 def test_sales_releases_a_reviewed_case() -> None:
-    client = client_for(SALES, StaffRole.sales_account_manager)
+    client = client_for(SALES, StaffRole.bd_sales_ae)
     started = client.post("/api/cases/c01/release")  # already in progress
     assert (started.status_code, started.json()["detail"]) == (409, "not_allowed_now")
     assert client.post("/api/cases/c14/release").status_code == 200
@@ -381,7 +381,7 @@ async def test_a_released_case_waits_on_the_customer_not_on_the_assignment(
     assert released.owner_id is None
 
     def row():  # c14 as its rep sees it
-        return _queue(source, StaffRole.sales_account_manager, email=SALES)
+        return _queue(source, StaffRole.bd_sales_ae, email=SALES)
 
     mine = next(c for c in (await row()).cases if c.id == "c14")
     assert (mine.waiting_on.party, mine.waiting_on.label) == ("customer", "Customer")
@@ -416,7 +416,7 @@ async def test_the_mdm_queue_holds_only_the_callers_own_work(source: MockCaseSou
 
 def test_sales_cannot_act_on_another_reps_case() -> None:
     # c11 belongs to Alex Moreno: for Max it does not exist.
-    res = client_for(SALES, StaffRole.sales_account_manager).post("/api/cases/c11/release")
+    res = client_for(SALES, StaffRole.bd_sales_ae).post("/api/cases/c11/release")
     assert res.status_code == 404
 
 
@@ -435,7 +435,7 @@ def test_every_queue_route_declares_a_permission_the_matrix_knows() -> None:
         queue_routes.REASSIGN,
         queue_routes.RELEASE,
     }
-    assert queue_routes.RELEASE in ROLES[StaffRole.sales_account_manager.value]
+    assert queue_routes.RELEASE in ROLES[StaffRole.bd_sales_ae.value]
     assert "case.pickup_handoff" not in ROLES[StaffRole.mdm_specialist.value]
     for role in QUEUE_STAFF_ROLES:
         assert queue_routes.VIEW_QUEUE in ROLES[role.value], role
@@ -479,7 +479,7 @@ def test_read_store_forgets_the_oldest_reads_first() -> None:
 
 
 def test_unknown_case_is_404() -> None:
-    res = client_for(SALES, StaffRole.sales_account_manager).post("/api/cases/nope/release")
+    res = client_for(SALES, StaffRole.bd_sales_ae).post("/api/cases/nope/release")
     assert res.status_code == 404
 
 
@@ -616,9 +616,9 @@ async def test_an_action_is_not_offered_without_its_permission_code(
     """Sales with the queue but not `case.release`: the case is listed, "Start onboarding" is not
     offered, and the route refuses."""
     only_queue = frozenset({"queue.view_own"})
-    queue = await _queue(source, StaffRole.sales_account_manager, SALES, only_queue)
+    queue = await _queue(source, StaffRole.bd_sales_ae, SALES, only_queue)
     assert queue.cases and all(c.actions == [] for c in queue.cases)
-    res = client_for(SALES, StaffRole.sales_account_manager, permissions=only_queue).post(
+    res = client_for(SALES, StaffRole.bd_sales_ae, permissions=only_queue).post(
         "/api/cases/c14/release"
     )
     assert res.status_code == 403
@@ -640,7 +640,7 @@ def test_acting_as_a_persona_is_logged_with_the_real_user_id(
     assert email not in str(used[0])
 
     with capture_logs() as logs:
-        client_for(SALES, StaffRole.sales_account_manager).get("/api/queue")
+        client_for(SALES, StaffRole.bd_sales_ae).get("/api/queue")
     assert not [entry for entry in logs if entry["event"] == "staff_persona_used"]
 
 
@@ -668,7 +668,7 @@ def test_a_case_in_another_tenant_cannot_be_changed() -> None:
     res = in_ses.post(f"/api/cases/{case_id}/assign", json={"ownerId": "stf-sam"})
     assert res.status_code == 404
     assert (
-        client_for(SALES, StaffRole.sales_account_manager, tenants=(SES,))
+        client_for(SALES, StaffRole.bd_sales_ae, tenants=(SES,))
         .post("/api/cases/c14/release")
         .status_code
         == 404

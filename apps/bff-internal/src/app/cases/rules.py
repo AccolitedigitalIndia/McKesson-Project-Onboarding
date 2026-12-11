@@ -117,7 +117,7 @@ ROLE_TABS: dict[StaffRole, tuple[QueueTab, ...]] = {
         QueueTab.archived,
     ),
     StaffRole.onboarding_team_lead: (QueueTab.team_overview, QueueTab.incoming),
-    StaffRole.sales_account_manager: (QueueTab.start_onboarding, QueueTab.pending),
+    StaffRole.bd_sales_ae: (QueueTab.start_onboarding, QueueTab.pending),
     StaffRole.credit_specialist: (QueueTab.credit_queue,),
     StaffRole.gpo_specialist: (QueueTab.gpo_queue,),
     StaffRole.mdm_specialist: (QueueTab.mdm_queue,),
@@ -142,7 +142,7 @@ def role_tabs(role: StaffRole, permissions: Collection[str]) -> tuple[QueueTab, 
 # The role that may take each dashboard action.
 ACTION_ROLE: dict[CaseAction, StaffRole] = {
     CaseAction.assign_owner: StaffRole.onboarding_team_lead,
-    CaseAction.release: StaffRole.sales_account_manager,
+    CaseAction.release: StaffRole.bd_sales_ae,
 }
 
 # The permission code each dashboard action needs (the matrix; the action routes declare the same
@@ -362,7 +362,7 @@ def next_action(c: CaseRecord, ctx: _Ctx) -> NextAction:
             return you.model_copy(update={"label": "Track manufacturer packets"})
         return you.model_copy(update={"label": "Submit enrollment"})
 
-    if role is StaffRole.sales_account_manager:
+    if role is StaffRole.bd_sales_ae:
         if c.status is CaseStatus.ready_for_review:
             return you.model_copy(update={"label": "Validate & start onboarding"})
         if c.status is CaseStatus.declined:
@@ -412,7 +412,7 @@ def allowed_actions(c: CaseRecord, role: StaffRole, me: StaffRecord) -> list[Cas
     if role is StaffRole.onboarding_team_lead and is_live(c):
         return [CaseAction.assign_owner]
     if (
-        role is StaffRole.sales_account_manager
+        role is StaffRole.bd_sales_ae
         and c.status is CaseStatus.ready_for_review
         and c.sales_rep_id == me.id
     ):

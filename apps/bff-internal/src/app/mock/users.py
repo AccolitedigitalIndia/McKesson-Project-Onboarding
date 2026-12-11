@@ -11,7 +11,7 @@ their permission codes come from their roles in the permission matrix
 * specialist@mckesson.example: `onboarding.specialist` (Command Center, no Admin settings)
 * one person per My Queue dashboard role (their own dashboard, no Admin settings). Their addresses
   are the staff of the mock cases (`app/cases/mock_cases.json`), so each sees their own cases:
-  onboarding.lead@ (`onboarding.team_lead`), account.manager@ (`sales.account_manager`),
+  onboarding.lead@ (`onboarding.team_lead`), account.manager@ (`bd.sales_ae`),
   underwriting@ (`credit.specialist`), gpo.specialist@ (`gpo.specialist`), mdm.specialist@
   (`mdm.specialist`), all at mckesson.example
 * lead.and.specialist@mckesson.example: two roles (the dashboard's role switch)
@@ -46,7 +46,7 @@ STAFF: list[dict[str, Any]] = [
     {
         "email": "account.manager@mckesson.example",
         "name": "Max Manager",
-        "roles": ["sales.account_manager"],
+        "roles": ["bd.sales_ae"],
     },
     {
         "email": "underwriting@mckesson.example",

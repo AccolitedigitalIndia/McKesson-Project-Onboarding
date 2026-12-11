@@ -29,7 +29,7 @@ describe("where a role lands", () => {
     expect(QUEUE_ROLES.map(roleSlug)).toEqual([
       "onboarding-specialist",
       "onboarding-team-lead",
-      "sales-account-manager",
+      "bd-sales-ae",
       "credit-specialist",
       "gpo-specialist",
       "mdm-specialist",
@@ -115,8 +115,8 @@ describe("dashboard routes", () => {
   });
 
   it("the bare dashboard address goes to the person's own dashboard", async () => {
-    expect(await pathAfterOpening("/internal/dashboard", ["sales.account_manager"])).toBe(
-      "/internal/dashboard/sales-account-manager",
+    expect(await pathAfterOpening("/internal/dashboard", ["bd.sales_ae"])).toBe(
+      "/internal/dashboard/bd-sales-ae",
     );
   });
 
@@ -125,9 +125,9 @@ describe("dashboard routes", () => {
   });
 
   it("another role's dashboard is access denied", async () => {
-    expect(
-      await pathAfterOpening("/internal/dashboard/sales-account-manager", ["mdm.specialist"]),
-    ).toBe("/access-denied");
+    expect(await pathAfterOpening("/internal/dashboard/bd-sales-ae", ["mdm.specialist"])).toBe(
+      "/access-denied",
+    );
   });
 
   it("a second role's dashboard opens for someone who holds it", async () => {

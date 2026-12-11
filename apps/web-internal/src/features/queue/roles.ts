@@ -505,7 +505,7 @@ export const ROLE_CONFIG: Record<
     },
   },
 
-  "sales.account_manager": {
+  "bd.sales_ae": {
     tabs: [
       {
         id: "start_onboarding",

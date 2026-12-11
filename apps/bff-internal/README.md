@@ -69,7 +69,7 @@ placeholder does for the client id and secret: the mock sign-in never calls Okta
 | --------------------------- | -------------------------------- | ------------------------------------------- |
 | `specialist`                | Onboarding Specialist            | `/internal/dashboard/onboarding-specialist` |
 | `onboarding.lead`           | Onboarding Team Lead             | `/internal/dashboard/onboarding-team-lead`  |
-| `account.manager`           | Sales / Account Manager          | `/internal/dashboard/sales-account-manager` |
+| `account.manager`           | Sales / Account Manager          | `/internal/dashboard/bd-sales-ae`           |
 | `underwriting`              | Credit / Underwriting Specialist | `/internal/dashboard/credit-specialist`     |
 | `gpo.specialist`            | GPO Specialist                   | `/internal/dashboard/gpo-specialist`        |
 | `mdm.specialist`            | MDM Specialist                   | `/internal/dashboard/mdm-specialist`        |
