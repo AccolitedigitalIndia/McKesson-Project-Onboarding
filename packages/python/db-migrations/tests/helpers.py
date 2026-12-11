@@ -10,6 +10,7 @@ from urllib.parse import urlsplit
 
 import pytest
 from mckesson_db.constants import INTERNAL_TENANT_UID, SYSTEM_USER_UID
+from mckesson_db.permission_matrix import ACTIONS, ROLE_DESCRIPTIONS, ROLES, role_type_of
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncConnection, create_async_engine
@@ -217,3 +218,41 @@ async def new_permission(conn: AsyncConnection, code: str = "case.view_all") -> 
 def regclass(table: str) -> str:
     """SQL expression for the regclass of a table in the onboard schema."""
     return f"('onboard.' || quote_ident('{table}'))::regclass"
+
+
+async def grant_matrix(conn: AsyncConnection) -> None:
+    """Give every role of the permission matrix the permissions it lists, inside the test's
+    transaction (rolled back with it).
+
+    Migration ROLE_0001 leaves every role with no permissions, so a test of what a role may do
+    cannot read the migrated data: it states the matrix it wants, here.
+    """
+    for code, description in ACTIONS.items():
+        await conn.execute(
+            text(
+                "INSERT INTO onboard.auth_permission (code, description) VALUES (:c, :d) "
+                "ON CONFLICT (code) DO UPDATE SET is_active = true"
+            ),
+            {"c": code, "d": description},
+        )
+    for role, codes in ROLES.items():
+        await conn.execute(
+            text(
+                "INSERT INTO onboard.auth_group (group_name, description, role_type) "
+                "VALUES (:n, :d, :t) ON CONFLICT (group_name) DO UPDATE SET is_active = true"
+            ),
+            {
+                "n": role,
+                "d": ROLE_DESCRIPTIONS.get(role),
+                "t": role_type_of(role),
+            },
+        )
+        for code in codes:
+            await conn.execute(
+                text(
+                    "INSERT INTO onboard.auth_group_permission (group_uid, permission_uid) "
+                    "SELECT g.uid, p.uid FROM onboard.auth_group g, onboard.auth_permission p "
+                    "WHERE g.group_name = :n AND p.code = :c ON CONFLICT DO NOTHING"
+                ),
+                {"n": role, "c": code},
+            )

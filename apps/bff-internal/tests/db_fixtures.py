@@ -27,7 +27,7 @@ from login_support import (  # noqa: F401  (re-exported to the test modules)
     _user,
     make_backend,
 )
-from mckesson_db.permission_matrix import ACTIONS, ROLES
+from mckesson_db.permission_matrix import ACTIONS, ROLES, role_type_of
 from session_login.backend import SessionCoreBackend
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
@@ -55,7 +55,8 @@ async def load_matrix(engine: AsyncEngine, extra: dict[str, frozenset[str]] | No
             )
         for role, codes in {**ROLES, **(extra or {})}.items():
             await conn.execute(
-                text("INSERT INTO onboard.auth_group (group_name) VALUES (:g)"), {"g": role}
+                text("INSERT INTO onboard.auth_group (group_name, role_type) VALUES (:g, :t)"),
+                {"g": role, "t": role_type_of(role)},
             )
             for code in codes:
                 await conn.execute(

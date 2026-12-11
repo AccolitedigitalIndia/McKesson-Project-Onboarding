@@ -68,6 +68,17 @@ class UserType(StrEnum):
     EXTERNAL = "external"
 
 
+class RoleType(StrEnum):
+    """Who may hold a role (``auth_group.role_type``, required).
+
+    The external roles are the customer contacts (``primary`` and ``secondary``); every other role
+    is internal.
+    """
+
+    INTERNAL = "internal"
+    EXTERNAL = "external"
+
+
 class UserStatus(StrEnum):
     # recorded from an onboarding request: not approved, not yet invited
     PENDING_APPROVAL = "pending_approval"

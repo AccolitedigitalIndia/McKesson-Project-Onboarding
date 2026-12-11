@@ -257,9 +257,14 @@ def test_every_permission_code_a_route_names_is_in_the_matrix(real_app: FastAPI)
 # What each role may reach, worked out from the matrix by hand (not from the decorators).
 _STAFF = {r for r in ROLES if r not in ("primary", "secondary")}
 _CUSTOMER = {"primary", "secondary"}
+NEW_ROLES = {"sales.account_manager", "customer_success.specialist", "technology.specialist"}
 _EVERYONE = set(ROLES)
 EXPECTED: dict[tuple[str, str], set[str]] = {
-    ("GET", "/customers"): {"onboarding.team_lead", "credit.team_lead", "portal.admin"},
+    ("GET", "/customers"): {
+        "onboarding.team_lead",
+        "portal.admin",
+        *NEW_ROLES,  # they hold the former credit.team_lead set (ROLE_0002)
+    },
     ("GET", "/customer/cust-1"): _EVERYONE,
     ("GET", "/insights/cust-1"): _EVERYONE,
     ("GET", "/validation/cust-1"): _EVERYONE,
@@ -463,7 +468,7 @@ def test_the_handler_gets_the_context_the_resolver_authenticated() -> None:
     app = create_app()
 
     @app.get("/probe")
-    @requires("wizard.access")
+    @requires("access.send_invitation")
     async def probe(request: Request, user: CurrentUser) -> dict[str, object]:
         caller = get_caller(request)
         return {

@@ -79,6 +79,11 @@ _BY_CONSTRAINT: dict[str, tuple[int, str, str]] = {
     ),
     "user_group_membership_fk": (422, "not_a_member", "The user does not belong to that tenant"),
     "user_group_group_fk": (422, "role_not_found", "No such role"),
+    "user_group_role_fk": (
+        422,
+        "role_not_for_staff",
+        "That role is for customer contacts and cannot be given to staff",
+    ),
     "user_group_created_by_fk": (422, "invalid_actor", "The acting user does not exist"),
     "user_group_updated_by_fk": (422, "invalid_actor", "The acting user does not exist"),
     "auth_group_created_by_fk": (422, "invalid_actor", "The acting user does not exist"),
