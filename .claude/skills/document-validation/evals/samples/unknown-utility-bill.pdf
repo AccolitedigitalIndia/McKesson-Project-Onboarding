@@ -3,35 +3,34 @@
 << /Type /Catalog /Pages 2 0 R >>
 endobj
 2 0 obj
-<< /Type /Pages /Kids [3 0 R] /Count 1 >>
+<< /Type /Pages /Kids [5 0 R] /Count 1 >>
 endobj
 3 0 obj
-<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R /F2 5 0 R >> >> /Contents 6 0 R >>
-endobj
-4 0 obj
 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
 endobj
-5 0 obj
+4 0 obj
 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>
 endobj
+5 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 6 0 R >>
+endobj
 6 0 obj
-<< /Length 834 >>
+<< /Length 827 >>
 stream
-BT /F2 18 Tf 40 732 Td (BUCKEYE POWER & LIGHT) Tj ET
-BT /F1 12 Tf 40 712 Td (Electric Service Bill) Tj ET
-40 700 m 572 700 l S
-BT /F1 9 Tf 40 672 Td (Customer) Tj ET
-BT /F2 11 Tf 210 672 Td (PATEL OPHTHALMOLOGY LLC) Tj ET
-BT /F1 9 Tf 40 650 Td (Service address) Tj ET
-BT /F2 11 Tf 210 650 Td (4200 Lakeview Medical Plaza, Suite 310, Columbus, OH 43215) Tj ET
-BT /F1 9 Tf 40 628 Td (Bill date) Tj ET
-BT /F2 11 Tf 210 628 Td (2026-11-28) Tj ET
-BT /F1 9 Tf 40 606 Td (Billing period) Tj ET
-BT /F2 11 Tf 210 606 Td (2026-10-27 to 2026-11-26) Tj ET
-BT /F1 9 Tf 40 584 Td (Usage) Tj ET
-BT /F2 11 Tf 210 584 Td (3,412 kWh) Tj ET
-BT /F1 9 Tf 40 562 Td (Amount due) Tj ET
-BT /F2 11 Tf 210 562 Td ($512.40 by 2026-12-19) Tj ET
+BT /F1 9 Tf 480 752 Td (Page 1 of 1) Tj ET
+BT /F2 18 Tf 50 732.0 Td (BUCKEYE POWER & LIGHT) Tj ET
+BT /F1 10 Tf 50 706.0 Td (Electric Service Bill) Tj ET
+50 697.0 m 562 697.0 l S
+BT /F1 9 Tf 50 683.0 Td (Customer) Tj ET
+BT /F2 10 Tf 230 683.0 Td (Patel Ophthalmology LLC) Tj ET
+BT /F1 9 Tf 50 664.0 Td (Service address) Tj ET
+BT /F2 10 Tf 230 664.0 Td (4200 Lakeview Medical Plaza, Suite 310, Columbus, OH 43215) Tj ET
+BT /F1 9 Tf 50 645.0 Td (Bill date) Tj ET
+BT /F2 10 Tf 230 645.0 Td (2026-11-28) Tj ET
+BT /F1 9 Tf 50 626.0 Td (Billing period) Tj ET
+BT /F2 10 Tf 230 626.0 Td (2026-10-27 to 2026-11-26) Tj ET
+BT /F1 9 Tf 50 607.0 Td (Amount due) Tj ET
+BT /F2 10 Tf 230 607.0 Td ($512.40 by 2026-12-19) Tj ET
 40 46 m 572 46 l S
 BT /F1 8 Tf 40 32 Td (Synthetic sample generated for software testing. Not a real document.) Tj ET
 endstream
@@ -42,11 +41,11 @@ xref
 0000000009 00000 n 
 0000000058 00000 n 
 0000000115 00000 n 
-0000000251 00000 n 
-0000000321 00000 n 
+0000000185 00000 n 
+0000000260 00000 n 
 0000000396 00000 n 
 trailer
 << /Size 7 /Root 1 0 R >>
 startxref
-1281
+1274
 %%EOF

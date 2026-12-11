@@ -27,24 +27,24 @@ def test_lookup_miss_on_an_empty_ledger(tmp_path):
 
 
 def test_record_then_lookup_hit(tmp_path):
-    record(tmp_path, FP_A, "valid", V1, "pan_card", PAN_NUMBER)
+    record(tmp_path, FP_A, "valid", V1, "voided_check", PAN_NUMBER)
     result = lookup(tmp_path, FP_A, V1)
     assert result["hit"] is True
     assert result["match"] == "fingerprint"
     assert result["reuse_type"] is True
-    assert result["entry"]["detected_type"] == "pan_card"
+    assert result["entry"]["detected_type"] == "voided_check"
     assert result["entry"]["last_verdict"] == "valid"
 
 
 def test_lookup_miss_for_another_file(tmp_path):
-    record(tmp_path, FP_A, "valid", V1, "pan_card")
+    record(tmp_path, FP_A, "valid", V1, "voided_check")
     assert lookup(tmp_path, FP_B, V1)["hit"] is False
 
 
 def test_same_document_under_a_new_fingerprint_is_found_by_identity_key(tmp_path):
-    record(tmp_path, FP_A, "valid", V1, "pan_card", PAN_NUMBER)
+    record(tmp_path, FP_A, "valid", V1, "voided_check", PAN_NUMBER)
     # A new scan: other bytes, same number (spacing and case differ).
-    result = lookup(tmp_path, FP_B, V1, "pan_card", "abcde 1234 f")
+    result = lookup(tmp_path, FP_B, V1, "voided_check", "abcde 1234 f")
     assert result["hit"] is True
     assert result["match"] == "identity_key"
     # A new scan must be read again: the stored type is not reused.
@@ -52,13 +52,13 @@ def test_same_document_under_a_new_fingerprint_is_found_by_identity_key(tmp_path
 
 
 def test_identity_key_does_not_match_another_type_or_number(tmp_path):
-    record(tmp_path, FP_A, "valid", V1, "pan_card", PAN_NUMBER)
-    assert lookup(tmp_path, FP_B, V1, "aadhaar_card", PAN_NUMBER)["hit"] is False
-    assert lookup(tmp_path, FP_B, V1, "pan_card", "ZZZZZ9999Z")["hit"] is False
+    record(tmp_path, FP_A, "valid", V1, "voided_check", PAN_NUMBER)
+    assert lookup(tmp_path, FP_B, V1, "credit_agreement", PAN_NUMBER)["hit"] is False
+    assert lookup(tmp_path, FP_B, V1, "voided_check", "ZZZZZ9999Z")["hit"] is False
 
 
 def test_catalog_version_change_means_no_reuse(tmp_path):
-    record(tmp_path, FP_A, "valid", V1, "pan_card")
+    record(tmp_path, FP_A, "valid", V1, "voided_check")
     result = lookup(tmp_path, FP_A, V2)
     assert result["hit"] is True
     assert result["catalog_current"] is False
@@ -66,7 +66,7 @@ def test_catalog_version_change_means_no_reuse(tmp_path):
 
 
 def test_an_earlier_needs_review_is_never_reused(tmp_path):
-    record(tmp_path, FP_A, "needs_review", V1, "pan_card")
+    record(tmp_path, FP_A, "needs_review", V1, "voided_check")
     result = lookup(tmp_path, FP_A, V1)
     assert result["hit"] is True
     assert result["reuse_type"] is False
@@ -79,16 +79,14 @@ def test_needs_review_can_be_recorded_without_a_type(tmp_path):
 
 
 def test_the_newest_entry_wins(tmp_path):
-    record(
-        tmp_path, FP_A, "valid", V1, "dea_registration", time_facts={"expiry_date": "2026-12-31"}
-    )
+    record(tmp_path, FP_A, "valid", V1, "bank_letter", time_facts={"expiry_date": "2026-12-31"})
     later = datetime(2027, 1, 5, 9, 0, tzinfo=UTC)
     record(
         tmp_path,
         FP_A,
         "invalid",
         V1,
-        "dea_registration",
+        "bank_letter",
         time_facts={"expiry_date": "2026-12-31"},
         now=later,
     )
@@ -106,7 +104,7 @@ def test_time_facts_are_kept(tmp_path):
         FP_A,
         "valid",
         V1,
-        "bank_statement",
+        "business_bank_statement",
         time_facts={"period_start": "2026-11-01", "period_end": "2026-11-30"},
     )
     assert lookup(tmp_path, FP_A, V1)["entry"]["time_facts"] == {
@@ -116,12 +114,12 @@ def test_time_facts_are_kept(tmp_path):
 
 
 def test_a_damaged_line_is_skipped_and_reported(tmp_path):
-    record(tmp_path, FP_A, "valid", V1, "pan_card")
+    record(tmp_path, FP_A, "valid", V1, "voided_check")
     path = tmp_path / ledger.LEDGER_NAME
     with open(path, "a", encoding="utf-8") as handle:
         handle.write("{not json\n")
         handle.write('{"fingerprint": "sha256:x"}\n')  # JSON, but not an entry
-    record(tmp_path, FP_B, "invalid", V1, "bank_statement")
+    record(tmp_path, FP_B, "invalid", V1, "business_bank_statement")
 
     result = lookup(tmp_path, FP_B, V1)
     assert result["hit"] is True
@@ -136,11 +134,11 @@ def test_no_ledger_line_holds_a_name_or_a_document_number_in_clear(tmp_path):
         FP_A,
         "valid",
         V1,
-        "pan_card",
+        "voided_check",
         PAN_NUMBER,
         time_facts={"issue_date": "2019-04-02"},
     )
-    record(tmp_path, FP_B, "invalid", V1, "dea_registration", "BP1234563")
+    record(tmp_path, FP_B, "invalid", V1, "bank_letter", "BP1234563")
     text = (tmp_path / ledger.LEDGER_NAME).read_text(encoding="utf-8")
     for secret in (PAN_NUMBER, PAN_NUMBER.lower(), "BP1234563", HOLDER_NAME, "Patel"):
         assert secret not in text
@@ -153,23 +151,23 @@ def test_no_ledger_line_holds_a_name_or_a_document_number_in_clear(tmp_path):
 
 
 def test_identity_key_is_salted_per_ledger(tmp_path):
-    one = ledger.identity_key(tmp_path / "one", "pan_card", PAN_NUMBER)
-    two = ledger.identity_key(tmp_path / "two", "pan_card", PAN_NUMBER)
+    one = ledger.identity_key(tmp_path / "one", "voided_check", PAN_NUMBER)
+    two = ledger.identity_key(tmp_path / "two", "voided_check", PAN_NUMBER)
     assert one != two
-    assert one == ledger.identity_key(tmp_path / "one", "pan_card", PAN_NUMBER)
+    assert one == ledger.identity_key(tmp_path / "one", "voided_check", PAN_NUMBER)
 
 
 @pytest.mark.parametrize(
     "kwargs",
     [
-        {"fingerprint": "abc", "verdict": "valid", "doc_type": "pan_card"},
-        {"fingerprint": FP_A, "verdict": "approved", "doc_type": "pan_card"},
+        {"fingerprint": "abc", "verdict": "valid", "doc_type": "voided_check"},
+        {"fingerprint": FP_A, "verdict": "approved", "doc_type": "voided_check"},
         {"fingerprint": FP_A, "verdict": "valid", "doc_type": None},
-        {"fingerprint": FP_A, "verdict": "valid", "doc_type": "PAN card of Amit Patel"},
+        {"fingerprint": FP_A, "verdict": "valid", "doc_type": "Bank letter of Amit Patel"},
         {
             "fingerprint": FP_A,
             "verdict": "valid",
-            "doc_type": "pan_card",
+            "doc_type": "voided_check",
             "time_facts": {"expiry_date": "31 Dec 2026"},
         },
     ],
@@ -198,7 +196,7 @@ def test_cli_record_lookup_list(tmp_path, capsys):
                 "--verdict",
                 "valid",
                 "--type",
-                "pan_card",
+                "voided_check",
                 "--document-number",
                 PAN_NUMBER,
             ]

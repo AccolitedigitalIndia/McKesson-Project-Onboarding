@@ -44,7 +44,6 @@
                             background: var(--panel); color: var(--ink); font: inherit; }
   textarea { font: 13px/1.45 ui-monospace, Consolas, monospace; min-height: 220px; resize: vertical; }
   input[type="file"] { padding: 6px; }
-  input[type="checkbox"] { width: auto; margin-right: 6px; }
   button.go { background: var(--accent); color: var(--accent-ink); border: 0; border-radius: 7px;
               padding: 9px 16px; font: inherit; font-weight: 600; cursor: pointer; }
   button.go:disabled { opacity: .5; cursor: default; }
@@ -71,11 +70,12 @@
   .doc-head { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
   .doc-head strong { font-size: 15px; }
   .mono { font-family: ui-monospace, Consolas, monospace; font-size: 12.5px; word-break: break-all; }
-  .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; max-height: 190px; overflow: auto; }
   .chip { border: 1px solid var(--line); border-radius: 999px; padding: 3px 10px; font-size: 13px;
           cursor: pointer; background: var(--panel); color: var(--ink); }
   .chip.sel { border-color: var(--accent); background: var(--accent); color: var(--accent-ink); }
   .summary { font-size: 16px; margin: 8px 0 0; }
+  .scroll { overflow: auto; max-height: 420px; }
   details { margin-top: 12px; }
   summary { cursor: pointer; color: var(--muted); }
   a { color: var(--accent); }
@@ -84,11 +84,14 @@
 <body>
 <header>
   <h1>Document validation playground</h1>
-  <p class="muted">Local test page for the <span class="mono">document-validation</span> skill.
-    Catalog version <span id="catver" class="mono">…</span>. Runs on this machine only.</p>
+  <p class="muted">Local test page for the <span class="mono">document-validation</span> skill
+    (credit document checklist). Catalog version <span id="catver" class="mono">…</span>, proposed and
+    pending confirmation by Credit. Runs on this machine only.</p>
   <nav role="tablist">
     <button role="tab" data-tab="validate" aria-selected="true">Validate documents</button>
+    <button role="tab" data-tab="catalog" aria-selected="false">Catalog</button>
     <button role="tab" data-tab="dates" aria-selected="false">Date checks</button>
+    <button role="tab" data-tab="sheet" aria-selected="false">Spreadsheet</button>
     <button role="tab" data-tab="shape" aria-selected="false">Result shape</button>
     <button role="tab" data-tab="memory" aria-selected="false">Fingerprint and memory</button>
   </nav>
@@ -112,20 +115,33 @@
     <p id="case-note" class="muted small" style="margin-top:6px"></p>
 
     <h3>Documents</h3>
-    <label for="files">Upload files (PDF, PNG, JPEG)</label>
-    <input type="file" id="files" multiple accept=".pdf,.png,.jpg,.jpeg">
-    <label style="margin-top:10px">…or pick synthetic samples</label>
+    <label for="files">Upload files (PDF, PNG, JPEG; XLSX or CSV for financial projections)</label>
+    <input type="file" id="files" multiple accept=".pdf,.png,.jpg,.jpeg,.xlsx,.csv">
+    <label for="sample-filter" style="margin-top:10px">…or pick synthetic samples (double-click opens one)</label>
+    <input type="search" id="sample-filter" placeholder="Filter samples, for example: wholesaler" style="margin-bottom:8px">
     <div id="samples" class="chips"></div>
 
-    <h3>Request</h3>
+    <h3>What the upload is for</h3>
     <div class="grid">
+      <div><label for="vreq">Requirement</label>
+        <select id="vreq"><option value="">None stated</option></select></div>
       <div><label for="vtype">Expected type</label>
-        <select id="vtype"><option value="">None: identify from contents (S1)</option></select></div>
-      <div><label for="vmonths">Duration in months (periodic types only)</label>
-        <select id="vmonths"><option value="">None</option><option>3</option><option>6</option></select></div>
+        <select id="vtype"><option value="">None stated</option></select></div>
       <div><label for="vtoday">Validation date (empty = today)</label>
         <input type="date" id="vtoday"></div>
     </div>
+
+    <h3>Application context</h3>
+    <p class="muted small">The facts of the application the documents are compared with (JSON, every field
+      optional). A fact that is not given is never assumed: a check that needs it is undecided, and the
+      document is <span class="mono">needs_review</span>. Synthetic values only.</p>
+    <textarea id="vctx" spellcheck="false" style="min-height:150px" aria-label="Application context JSON"></textarea>
+    <div class="row" style="margin-top:8px">
+      <button class="plain" id="ctx-fill" type="button">Fill the synthetic example</button>
+      <button class="plain" id="ctx-none" type="button">No context</button>
+      <span id="ctx-state" class="muted small"></span>
+    </div>
+
     <div class="row">
       <button class="go" id="run">Validate</button>
       <span id="scenario" class="muted small"></span>
@@ -135,53 +151,130 @@
   <div id="validate-out"></div>
 </section>
 
+<!-- ============================ Catalog ============================ -->
+<section role="tabpanel" id="tab-catalog">
+  <div class="panel">
+    <h2>Requirements</h2>
+    <p class="muted small">Read from <span class="mono">references/document-types.md</span> by
+      <span class="mono">catalog.py</span>. Types joined by “+” are needed together; “or” separates alternatives.</p>
+    <table id="reqs"><thead><tr><th>Requirement</th><th>Met by</th></tr></thead><tbody></tbody></table>
+  </div>
+  <div class="panel">
+    <h2>Types</h2>
+    <p class="muted small">The time model alone decides which time checks a document carries
+      (<span class="mono">check_dates.py time-checks</span>).</p>
+    <table id="models"><thead><tr><th>Type</th><th>Time model</th><th>Period</th><th>Requirement</th><th>Time checks</th></tr></thead><tbody></tbody></table>
+  </div>
+</section>
+
 <!-- ============================ Dates ============================ -->
 <section role="tabpanel" id="tab-dates">
   <div class="panel">
-    <h2>Which time checks does a type get?</h2>
-    <p class="muted small">The time model alone decides. <span class="mono">check_dates.py time-checks</span></p>
-    <table id="models"><thead><tr><th>Type</th><th>Time model</th><th>No duration</th><th>With a duration</th></tr></thead><tbody></tbody></table>
+    <h2>Validation date</h2>
+    <p class="muted small">Every check below is <span class="mono">check_dates.py</span> with this as
+      <span class="mono">--today</span>. The limits are proposed, pending Credit.</p>
+    <div class="grid"><div><label for="dtoday">Validation date (empty = today)</label><input type="date" id="dtoday"></div></div>
   </div>
+
   <div class="panel">
-    <h2>Common settings</h2>
+    <h2>Document date <span class="muted small">(dated: bank letter, line of credit letter)</span></h2>
     <div class="grid">
-      <div><label for="dtoday">Validation date (empty = today)</label><input type="date" id="dtoday"></div>
-      <div><label for="dmax">Recency limit, days</label><input type="number" id="dmax" min="0" value="45"></div>
+      <div><label for="ddate">Date on the document</label><input type="date" id="ddate"></div>
+      <div><label for="dmax">Limit, days</label><input type="number" id="dmax" min="0"></div>
     </div>
+    <div class="row"><button class="go" id="run-doc">Check document date</button></div>
+    <div id="out-doc"></div>
   </div>
+
   <div class="panel">
-    <h2>Expiry <span class="muted small">(expiring types)</span></h2>
+    <h2>Statement date <span class="muted small">(brokerage statement)</span></h2>
     <div class="grid">
-      <div><label for="exp">Expiry date</label><input type="date" id="exp"></div>
-      <div><label for="vfrom">Valid from (optional)</label><input type="date" id="vfrom"></div>
+      <div><label for="pend">Statement date (period end)</label><input type="date" id="pend"></div>
+      <div><label for="smax">Limit, days</label><input type="number" id="smax" min="0"></div>
     </div>
-    <div class="row"><button class="go" id="run-exp">Check expiry</button></div>
-    <div id="out-exp"></div>
-  </div>
-  <div class="panel">
-    <h2>Recency <span class="muted small">(one periodic document, no duration)</span></h2>
-    <div class="grid"><div><label for="pend">Period end</label><input type="date" id="pend"></div></div>
-    <div class="row"><button class="go" id="run-rec">Check recency</button></div>
+    <div class="row"><button class="go" id="run-rec">Check statement date</button></div>
     <div id="out-rec"></div>
   </div>
+
   <div class="panel">
-    <h2>Period coverage <span class="muted small">(periodic documents, with a duration)</span></h2>
-    <p class="muted small">N full consecutive calendar months, no gap, ending within the recency limit.
-      Partial months do not count.</p>
-    <div class="grid"><div><label for="months">Months required</label>
-      <input type="number" id="months" min="1" value="3"></div></div>
+    <h2>Most recent months <span class="muted small">(periodic: bank statements 1 month, wholesaler statements 3)</span></h2>
+    <p class="muted small">The periods together must cover the N most recent full calendar months with no gap.
+      In the first days of a month the window one month earlier is also accepted. A statement cycle that does
+      not follow calendar months cannot be decided (undecided, so <span class="mono">needs_review</span>).</p>
+    <div class="grid">
+      <div><label for="months">Months required</label><input type="number" id="months" min="1" value="3"></div>
+      <div><label for="mgrace">Grace, first days of the month</label><input type="number" id="mgrace" min="0"></div>
+    </div>
     <h3>Periods of the documents</h3>
     <div id="periods"></div>
     <div class="row">
-      <button class="plain" id="add-period">Add a period</button>
-      <button class="plain" data-preset="fit">Preset: exact fit</button>
-      <button class="plain" data-preset="gap">Preset: gap</button>
-      <button class="plain" data-preset="overlap">Preset: overlap</button>
-      <button class="plain" data-preset="six">Preset: 6-month statement</button>
-      <button class="plain" data-preset="old">Preset: too old</button>
+      <button class="plain" id="add-period" type="button">Add a period</button>
+      <button class="plain" data-preset="fit" type="button">Preset: three months</button>
+      <button class="plain" data-preset="few" type="button">Preset: too few</button>
+      <button class="plain" data-preset="gap" type="button">Preset: gap</button>
+      <button class="plain" data-preset="old" type="button">Preset: stale</button>
+      <button class="plain" data-preset="cycle" type="button">Preset: off-cycle</button>
+      <button class="plain" data-preset="grace" type="button">Preset: early in the month</button>
     </div>
-    <div class="row"><button class="go" id="run-cov">Check coverage</button></div>
+    <div class="row"><button class="go" id="run-cov">Check months</button></div>
     <div id="out-cov"></div>
+  </div>
+
+  <div class="panel">
+    <h2>Fiscal years <span class="muted small">(annual: P&amp;L, balance sheet, corporate tax return)</span></h2>
+    <p class="muted small">The year ends given must include the most recent fiscal year ends. A business that
+      opened later needs only the fiscal years it was open at the start of.</p>
+    <div class="grid">
+      <div><label for="yends">Year ends of the documents (comma separated)</label>
+        <input type="text" id="yends" placeholder="2024-12-31, 2025-12-31"></div>
+      <div><label for="years">Years required</label><input type="number" id="years" min="1" value="2"></div>
+      <div><label for="fye">Fiscal year end (MM-DD)</label><input type="text" id="fye" value="12-31"></div>
+      <div><label for="yopen">Business open date (optional)</label><input type="date" id="yopen"></div>
+      <div><label for="ygrace">Grace after a year end, days</label><input type="number" id="ygrace" min="0"></div>
+    </div>
+    <div class="row">
+      <button class="go" id="run-years">Check fiscal years</button>
+      <button class="plain" data-years="two" type="button">Preset: two years</button>
+      <button class="plain" data-years="one" type="button">Preset: one year</button>
+      <button class="plain" data-years="new" type="button">Preset: opened 2024-06</button>
+      <button class="plain" data-years="none" type="button">Preset: no full year yet</button>
+    </div>
+    <div id="out-years"></div>
+  </div>
+
+  <div class="panel">
+    <h2>Projection <span class="muted small">(forward: financial projections)</span></h2>
+    <p class="muted small">Twelve consecutive months, the first near the application date.</p>
+    <div class="grid">
+      <div><label for="prange">Months shown (YYYY-MM:YYYY-MM)</label>
+        <input type="text" id="prange" placeholder="2027-01:2027-12"></div>
+      <div><label for="papp">Application date (empty = validation date)</label><input type="date" id="papp"></div>
+      <div><label for="preq">Months required</label><input type="number" id="preq" min="1"></div>
+      <div><label for="pnear">Start within, months</label><input type="number" id="pnear" min="0"></div>
+    </div>
+    <div class="row">
+      <button class="go" id="run-proj">Check projection</button>
+      <button class="plain" data-proj="2027-01:2027-12" type="button">Preset: next year</button>
+      <button class="plain" data-proj="2027-01:2027-09" type="button">Preset: nine months</button>
+      <button class="plain" data-proj="2025-01:2025-12" type="button">Preset: history</button>
+    </div>
+    <div id="out-proj"></div>
+  </div>
+</section>
+
+<!-- ============================ Sheet ============================ -->
+<section role="tabpanel" id="tab-sheet">
+  <div class="panel">
+    <h2>Read a spreadsheet</h2>
+    <p class="muted small"><span class="mono">read_sheet.py</span>: what Claude is given for an
+      <span class="mono">.xlsx</span> or <span class="mono">.csv</span> file. Accepted for financial projections
+      only. The upload is read and deleted.</p>
+    <input type="file" id="sheet-file" accept=".xlsx,.csv">
+    <div class="row">
+      <button class="go" id="run-sheet">Read file</button>
+      <span id="sheet-samples"></span>
+    </div>
+    <div id="out-sheet"></div>
   </div>
 </section>
 
@@ -189,17 +282,16 @@
 <section role="tabpanel" id="tab-shape">
   <div class="panel">
     <h2>Check a result against the output contract</h2>
-    <p class="muted small"><span class="mono">validate_result.py</span>: required fields, allowed values,
-      <span class="mono">review_comment</span> on <span class="mono">needs_review</span>, time checks by time model,
-      the duration block, and <span class="mono">overall</span> consistent with the documents.
-      Edit the JSON to see which rule catches the change.</p>
+    <p class="muted small"><span class="mono">validate_result.py</span>: required fields, catalog types and
+      requirements, <span class="mono">review_comment</span> on <span class="mono">needs_review</span>, time checks
+      by time model, <span class="mono">coverage</span>, <span class="mono">requirements</span>, and
+      <span class="mono">overall</span> consistent with all of it. The examples are the ones in
+      <span class="mono">references/output-format.md</span>. Edit the JSON to see which rule catches the change.</p>
     <div class="row" style="margin:0 0 10px">
-      <button class="plain" data-example="valid">Example: valid</button>
-      <button class="plain" data-example="mismatch">Example: type mismatch</button>
-      <button class="plain" data-example="review">Example: needs review</button>
-      <button class="plain" data-example="broken">Example: broken</button>
+      <select id="shape-example" style="max-width:520px" aria-label="Example"></select>
+      <button class="plain" id="shape-break" type="button">Break it: overall “valid”</button>
     </div>
-    <textarea id="shape-text" spellcheck="false"></textarea>
+    <textarea id="shape-text" spellcheck="false" style="min-height:320px" aria-label="Result JSON"></textarea>
     <div class="row"><button class="go" id="run-shape">Check result</button></div>
     <div id="out-shape"></div>
   </div>
@@ -211,14 +303,15 @@
     <h2>Fingerprint files and look them up</h2>
     <p class="muted small"><span class="mono">fingerprint.py</span> then <span class="mono">ledger.py lookup</span>.
       The file is hashed in memory and not kept.</p>
-    <input type="file" id="fp-files" multiple accept=".pdf,.png,.jpg,.jpeg">
+    <input type="file" id="fp-files" multiple accept=".pdf,.png,.jpg,.jpeg,.xlsx,.csv">
     <div class="row"><button class="go" id="run-fp">Fingerprint</button></div>
     <div id="out-fp"></div>
   </div>
   <div class="panel">
     <h2>Ledger</h2>
     <p class="muted small">Memory of earlier validations: <span id="ledger-path" class="mono"></span> (git-ignored).
-      Hashes, type, dates and verdict only. Newest entry per file.</p>
+      Hashes, type, dates and verdict only. Newest entry per file. Only the type is reused: the verdict and
+      every check against the application are decided again on each run.</p>
     <div class="row" style="margin:0 0 10px">
       <button class="plain" id="reload-ledger">Reload</button>
       <button class="plain" id="clear-ledger">Clear ledger</button>
@@ -259,11 +352,12 @@ async function api(path, body) {
 function show(target, ...nodes) { target.replaceChildren(...nodes); }
 function errorBanner(error) { return el("div", { class: "banner badb", style: "margin-top:12px" }, error.message || String(error)); }
 function pill(value) { return el("span", { class: `pill ${value}` }, String(value).replace("_", " ")); }
-function passPill(passed) {
-  if (passed === true) return el("span", { class: "pill pass" }, "passed");
-  if (passed === false) return el("span", { class: "pill fail" }, "failed");
-  return el("span", { class: "pill undecided" }, "undecided");
+function passPill(passed, words = ["passed", "failed", "undecided"]) {
+  if (passed === true) return el("span", { class: "pill pass" }, words[0]);
+  if (passed === false) return el("span", { class: "pill fail" }, words[1]);
+  return el("span", { class: "pill undecided" }, words[2]);
 }
+function tags(list) { return list.map((item) => el("span", { class: "tag" }, item)); }
 function jsonBlock(value) { return el("pre", {}, JSON.stringify(value, null, 2)); }
 function rawDetails(title, value) {
   return el("details", {}, el("summary", {}, title), typeof value === "string" ? el("pre", {}, value) : jsonBlock(value));
@@ -288,25 +382,72 @@ for (const tab of document.querySelectorAll("nav button")) {
 }
 
 /* ---------- validate ---------- */
-let info = { types: [], samples: [], cases: [] };
+let info = { types: [], requirements: {}, time_checks: {}, samples: [], cases: [], examples: [], limits: {} };
 const chosenSamples = new Set();
 
 function renderSamples() {
-  show($("samples"), ...info.samples.map((name) => {
+  const filter = $("sample-filter").value.trim().toLowerCase();
+  const names = info.samples.filter((name) => chosenSamples.has(name) || !filter || name.toLowerCase().includes(filter));
+  show($("samples"), ...names.map((name) => {
     const chip = el("button", { class: "chip" + (chosenSamples.has(name) ? " sel" : ""), type: "button", title: "Select; double-click to open" }, name);
     chip.addEventListener("click", () => { chosenSamples.has(name) ? chosenSamples.delete(name) : chosenSamples.add(name); renderSamples(); updateScenario(); });
     chip.addEventListener("dblclick", () => window.open(`/samples/${encodeURIComponent(name)}`, "_blank", "noopener"));
     return chip;
   }));
 }
+$("sample-filter").addEventListener("input", renderSamples);
+
+function acceptedTypes(requirement) {
+  return new Set((info.requirements[requirement] || []).flat());
+}
+function fillTypes() {
+  const requirement = $("vreq").value, keep = $("vtype").value;
+  const accepted = requirement ? acceptedTypes(requirement) : null;
+  const options = info.types.filter((item) => !accepted || accepted.has(item.type));
+  show($("vtype"), el("option", { value: "" }, "None stated"), ...options.map((item) => el("option", { value: item.type }, `${item.type} (${item.time_model})`)));
+  $("vtype").value = options.some((item) => item.type === keep) ? keep : "";
+}
+
+function contextState() {
+  const text = $("vctx").value.trim();
+  if (!text) return { value: null, note: "No context: every check against the application is undecided." };
+  try {
+    const value = JSON.parse(text);
+    if (typeof value !== "object" || value === null || Array.isArray(value)) throw new Error("not an object");
+    return { value, note: `${Object.keys(value).length} field(s) given.` };
+  } catch (error) {
+    return { error: `The application context is not a JSON object (${error.message}).` };
+  }
+}
 
 function updateScenario() {
   const count = $("files").files.length + chosenSamples.size;
-  const type = $("vtype").value, months = $("vmonths").value;
-  const scenario = !type && !months ? "S1: no type" : type && !months ? "S2: type" : type ? "S3: type + duration" : "Duration without a type: each document is identified, the duration applies to periodic ones";
+  const stated = $("vreq").value || $("vtype").value;
+  const context = contextState();
+  $("ctx-state").textContent = context.error || context.note;
+  const scenario = (stated ? "S2: requirement or type stated" : "S1: nothing stated, each document is identified") + (context.value ? " + S4: application context" : "");
   $("scenario").textContent = count ? `${count} file(s). ${scenario}.` : "";
 }
-for (const id of ["files", "vtype", "vmonths"]) $(id).addEventListener("change", updateScenario);
+for (const id of ["files", "vtype"]) $(id).addEventListener("change", updateScenario);
+$("vreq").addEventListener("change", () => { fillTypes(); updateScenario(); });
+$("vctx").addEventListener("input", updateScenario);
+
+function setContext(value) { $("vctx").value = value ? JSON.stringify(value, null, 2) : ""; updateScenario(); }
+$("ctx-fill").addEventListener("click", () => setContext(info.cases_context));
+$("ctx-none").addEventListener("click", () => setContext(null));
+
+/* A case's context: "default", "none", or the default with some fields changed. */
+function caseContext(spec) {
+  if (spec === "none") return null;
+  const base = structuredClone(info.cases_context || {});
+  if (spec && typeof spec === "object") {
+    for (const [key, value] of Object.entries(spec)) {
+      const both = value && typeof value === "object" && !Array.isArray(value) && base[key] && typeof base[key] === "object";
+      base[key] = both ? { ...base[key], ...value } : value;
+    }
+  }
+  return base;
+}
 
 $("case").addEventListener("change", () => {
   const picked = info.cases.find((item) => item.id === $("case").value);
@@ -314,56 +455,83 @@ $("case").addEventListener("change", () => {
   chosenSamples.clear();
   picked.files.forEach((name) => chosenSamples.add(name));
   $("files").value = "";
+  $("sample-filter").value = "";
+  $("vreq").value = picked.requirement || "";
+  fillTypes();
   $("vtype").value = picked.expected_type || "";
-  $("vmonths").value = picked.months ? String(picked.months) : "";
   $("vtoday").value = info.cases_validation_date || "";
-  $("case-note").textContent = `Expected overall: ${picked.overall}. ${picked.note}`;
+  setContext(caseContext(picked.context));
+  $("case-note").textContent = `Expected overall: ${picked.overall}${picked.reason ? ` (${picked.reason})` : ""}. ${picked.note}`;
   renderSamples(); updateScenario();
 });
 
 function renderDocument(doc) {
   const facts = el("div", { class: "muted small", style: "margin:6px 0" },
-    `expected ${doc.expected_type ?? "none"} · detected ${doc.detected_type ?? "unknown"} · ${doc.time_model ?? "no time model"} · identification ${doc.identification} · duration ${doc.duration_applicable ? "applies" : "does not apply"}`);
+    `for ${doc.requirement ?? "no requirement"} · expected ${doc.expected_type ?? "none stated"} · detected ${doc.detected_type ?? "not a catalog type"} · ${doc.time_model ?? "no time model"} · identification ${doc.identification}`);
   const rows = (doc.checks || []).map((check) => el("tr", {}, el("td", { class: "mono" }, check.check), el("td", {}, passPill(check.passed)), el("td", {}, check.detail || "")));
   const box = el("div", { class: "doc" },
     el("div", { class: "doc-head" }, el("strong", {}, doc.file), pill(doc.verdict)),
     facts,
     el("table", {}, el("thead", {}, el("tr", {}, el("th", {}, "Check"), el("th", {}, "Result"), el("th", {}, "Detail"))), el("tbody", {}, rows)));
-  if ((doc.reasons || []).length) box.append(el("p", { style: "margin-top:8px" }, "Reasons: ", doc.reasons.map((reason) => el("span", { class: "tag" }, reason))));
+  if ((doc.reasons || []).length) box.append(el("p", { style: "margin-top:8px" }, "Reasons: ", tags(doc.reasons)));
   if (doc.review_comment) box.append(el("div", { class: "banner warnb", style: "margin:8px 0 0" }, el("strong", {}, "For the reviewer: "), doc.review_comment));
   box.append(el("p", { class: "mono muted", style: "margin:8px 0 0" }, doc.fingerprint || ""));
   return box;
 }
 
-function renderDuration(duration) {
-  if (!duration) return null;
-  if (duration.applicable === false) return el("div", { class: "panel" }, el("h2", {}, "Duration"), el("p", {}, "Not applicable: no uploaded document covers a period. Nothing fails because of it."));
-  const gaps = (duration.gaps || []).map((gap) => el("span", { class: "tag" }, `${gap.from} to ${gap.to}`));
-  return el("div", { class: "panel" },
-    el("h2", {}, "Duration ", passPill(duration.passed)),
-    el("p", {}, `${duration.required_months} month(s) of ${duration.applies_to_type} required. Covered ${duration.covered_from ?? "–"} to ${duration.covered_to ?? "–"}.`),
-    gaps.length ? el("p", {}, "Gaps: ", gaps) : el("p", { class: "muted" }, "No gaps."));
+const UNITS = { months: "month(s)", fiscal_years: "fiscal year(s)", projected_months: "projected month(s)" };
+function renderCoverage(list) {
+  if (!Array.isArray(list) || !list.length) return null;
+  const rows = list.map((item) => el("tr", {},
+    el("td", { class: "mono" }, item.applies_to_type),
+    el("td", {}, `${item.required} ${UNITS[item.unit] || item.unit}`),
+    el("td", {}, `${item.covered_from ?? "–"} to ${item.covered_to ?? "–"}`),
+    el("td", {}, (item.gaps || []).length ? tags(item.gaps.map((gap) => `${gap.from} to ${gap.to}`)) : el("span", { class: "muted" }, "none")),
+    el("td", {}, passPill(item.passed))));
+  return el("div", { class: "panel" }, el("h2", {}, "Coverage"),
+    el("p", { class: "muted small" }, "One entry per type that carries a period, across all documents of that type."),
+    el("table", {}, el("thead", {}, el("tr", {}, ["Type", "Required", "Covered", "Gaps", "Result"].map((head) => el("th", {}, head)))), el("tbody", {}, rows)));
+}
+function renderRequirements(list) {
+  if (!Array.isArray(list) || !list.length) return null;
+  const rows = list.map((item) => el("tr", {},
+    el("td", { class: "mono" }, item.requirement),
+    el("td", {}, item.stated ? "stated" : el("span", { class: "muted" }, "inferred (does not change the overall result)")),
+    el("td", {}, passPill(item.met, ["met", "not met", "undecided"])),
+    el("td", {}, (item.files || []).join(", ")),
+    el("td", {}, item.detail || "")));
+  return el("div", { class: "panel" }, el("h2", {}, "Requirements"),
+    el("table", {}, el("thead", {}, el("tr", {}, ["Requirement", "", "Result", "Files", "Detail"].map((head) => el("th", {}, head)))), el("tbody", {}, rows)));
 }
 
-function renderRun(data) {
+function caseBanner(expected, result) {
+  if (expected.overall !== result.overall) {
+    const wrongValid = result.overall === "valid";
+    return el("div", { class: "banner badb", style: "margin:12px 0 0" },
+      `Case ${expected.id} expects ${expected.overall}, the run gave ${result.overall}.` + (wrongValid ? " A wrong “valid” is the one result that is not acceptable." : ""));
+  }
+  const reasons = new Set((result.documents || []).flatMap((doc) => doc.reasons || []));
+  if (expected.reason && !reasons.has(expected.reason)) {
+    return el("div", { class: "banner warnb", style: "margin:12px 0 0" },
+      `Overall matches case ${expected.id} (${expected.overall}), but the expected reason ${expected.reason} is not among the reasons given (${[...reasons].join(", ") || "none"}). Compare with the case's note.`);
+  }
+  return el("div", { class: "banner okb", style: "margin:12px 0 0" },
+    `Matches the expected result of case ${expected.id}: ${expected.overall}${expected.reason ? `, ${expected.reason}` : ""}.`);
+}
+
+function renderRun(data, expected) {
   const nodes = [];
-  const expected = info.cases.find((item) => item.id === $("case").value);
   if (data.result) {
     const result = data.result;
     const head = el("div", { class: "panel" }, el("h2", {}, "Result ", pill(result.overall)), el("p", { class: "summary" }, result.summary || ""));
-    if (expected) {
-      const match = expected.overall === result.overall;
-      head.append(el("div", { class: `banner ${match ? "okb" : "badb"}`, style: "margin:12px 0 0" },
-        match ? `Matches the expected result of case ${expected.id} (${expected.overall}).` : `Case ${expected.id} expects ${expected.overall}, the run gave ${result.overall}.`));
-    }
+    if (expected) head.append(caseBanner(expected, result));
     if (data.meta && data.meta.refused) head.append(el("div", { class: "banner badb", style: "margin:12px 0 0" },
       el("strong", {}, "Not script-checked: "), `Claude was refused ${data.meta.refused} command(s) in this run, so some of the exact steps (fingerprint, dates, result check, ledger) did not run. Do not rely on this result. See Claude's full answer below.`));
     if (data.shape && !data.shape.ok) head.append(el("div", { class: "banner badb", style: "margin:12px 0 0" }, el("strong", {}, "The result breaks the output contract: "), el("ul", {}, data.shape.errors.map((line) => el("li", {}, line)))));
     else if (data.shape) head.append(el("p", { class: "muted small", style: "margin-top:10px" }, "Shape check (validate_result.py): well formed."));
     (result.documents || []).forEach((doc) => head.append(renderDocument(doc)));
     nodes.push(head);
-    const duration = renderDuration(result.duration);
-    if (duration) nodes.push(duration);
+    for (const extra of [renderRequirements(result.requirements), renderCoverage(result.coverage)]) if (extra) nodes.push(extra);
   } else {
     nodes.push(el("div", { class: "banner badb" }, "Claude answered, but no result JSON was found in the answer. See the full answer below."));
   }
@@ -379,6 +547,9 @@ function renderRun(data) {
 
 $("run").addEventListener("click", async () => {
   const button = $("run");
+  const context = contextState();
+  if (context.error) { show($("validate-out"), errorBanner(new Error(context.error))); return; }
+  const expected = info.cases.find((item) => item.id === $("case").value);
   const started = Date.now();
   button.disabled = true;
   show($("validate-out"));
@@ -387,10 +558,11 @@ $("run").addEventListener("click", async () => {
     const files = await readFiles($("files"));
     renderRun(await api("/api/validate", {
       files, samples: [...chosenSamples],
+      requirement: $("vreq").value || null,
       expected_type: $("vtype").value || null,
-      months: $("vmonths").value ? Number($("vmonths").value) : null,
+      context: context.value,
       today: $("vtoday").value || null,
-    }));
+    }), expected);
   } catch (error) {
     show($("validate-out"), errorBanner(error));
   } finally {
@@ -398,23 +570,41 @@ $("run").addEventListener("click", async () => {
   }
 });
 
+/* ---------- catalog ---------- */
+function renderCatalog() {
+  $("reqs").querySelector("tbody").replaceChildren(...Object.entries(info.requirements).map(([name, alternatives]) => {
+    const cell = el("td", {});
+    alternatives.forEach((together, index) => {
+      if (index) cell.append(el("span", { class: "muted" }, " or "));
+      together.forEach((type, position) => { if (position) cell.append(" + "); cell.append(el("span", { class: "tag" }, type)); });
+    });
+    return el("tr", {}, el("td", { class: "mono" }, name), cell);
+  }));
+  $("models").querySelector("tbody").replaceChildren(...info.types.map((item) => {
+    const checks = info.time_checks[item.time_model] || [];
+    return el("tr", {}, el("td", { class: "mono" }, item.type), el("td", {}, item.time_model), el("td", {}, item.period), el("td", { class: "mono" }, item.requirement),
+      el("td", {}, checks.length ? tags(checks) : el("span", { class: "muted" }, "none")));
+  }));
+}
+
 /* ---------- dates ---------- */
 function dateResult(out) {
   const box = el("div", { style: "margin-top:12px" }, el("p", {}, passPill(out.passed), " ", out.detail || ""));
   if (out.reason) box.append(el("p", {}, "Reason: ", el("span", { class: "tag" }, out.reason)));
-  if ("covered_months" in out) {
-    box.append(el("p", {}, `Full consecutive months covered: ${out.covered_months} of ${out.required_months} required. Covered ${out.covered_from ?? "–"} to ${out.covered_to ?? "–"}.`));
-    if (out.gaps.length) box.append(el("p", {}, "Gaps: ", out.gaps.map((gap) => el("span", { class: "tag" }, `${gap.from} to ${gap.to}`))));
-  }
+  if (out.window_from) box.append(el("p", {}, `Window required: ${out.window_from} to ${out.window_to}${out.grace_used ? " (earlier window, accepted in the first days of the month)" : ""}.`));
+  if (out.required_year_ends) box.append(el("p", {}, "Year ends required: ", out.required_year_ends.length ? tags(out.required_year_ends) : "none", out.missing_year_ends.length ? [" Missing: ", tags(out.missing_year_ends)] : null));
+  if (out.start_allowed_from) box.append(el("p", {}, `${out.months_shown} month(s) shown; the first must fall between ${out.start_allowed_from} and ${out.start_allowed_to}.`));
+  if ("covered_from" in out) box.append(el("p", {}, `Covered ${out.covered_from ?? "–"} to ${out.covered_to ?? "–"}.`));
+  if ((out.gaps || []).length) box.append(el("p", {}, "Gaps: ", tags(out.gaps.map((gap) => `${gap.from} to ${gap.to}`))));
   box.append(el("p", { class: "muted small" }, `Validation date ${out.today}.`), rawDetails("Script output", out));
   return box;
 }
 async function runDate(target, body) {
-  try { show(target, dateResult(await api("/api/dates", { ...body, today: $("dtoday").value || null, max_age_days: Number($("dmax").value) }))); }
+  try { show(target, dateResult(await api("/api/dates", { ...body, today: $("dtoday").value || null }))); }
   catch (error) { show(target, errorBanner(error)); }
 }
-$("run-exp").addEventListener("click", () => runDate($("out-exp"), { command: "expiry", expiry_date: $("exp").value, valid_from: $("vfrom").value || null }));
-$("run-rec").addEventListener("click", () => runDate($("out-rec"), { command: "recency", period_end: $("pend").value }));
+$("run-doc").addEventListener("click", () => runDate($("out-doc"), { command: "document-date", date: $("ddate").value, max_age_days: $("dmax").value }));
+$("run-rec").addEventListener("click", () => runDate($("out-rec"), { command: "recency", period_end: $("pend").value, max_age_days: $("smax").value }));
 
 function addPeriod(start = "", end = "") {
   const from = el("input", { type: "date", "aria-label": "Period start" }); from.value = start;
@@ -425,12 +615,14 @@ function addPeriod(start = "", end = "") {
   remove.addEventListener("click", () => row.remove());
   $("periods").append(row);
 }
+const SEP = ["2026-09-01", "2026-09-30"], OCT = ["2026-10-01", "2026-10-31"], NOV = ["2026-11-01", "2026-11-30"];
 const PRESETS = {
-  fit: { months: 3, today: "2026-12-10", periods: [["2026-09-01", "2026-09-30"], ["2026-10-01", "2026-10-31"], ["2026-11-01", "2026-11-30"]] },
-  gap: { months: 3, today: "2026-12-10", periods: [["2026-09-01", "2026-09-30"], ["2026-11-01", "2026-11-30"]] },
-  overlap: { months: 3, today: "2026-12-10", periods: [["2026-09-01", "2026-10-15"], ["2026-10-10", "2026-11-30"]] },
-  six: { months: 3, today: "2026-12-10", periods: [["2026-06-01", "2026-11-30"]] },
-  old: { months: 3, today: "2026-12-10", periods: [["2026-06-01", "2026-06-30"], ["2026-07-01", "2026-08-31"]] },
+  fit: { months: 3, today: "2026-12-15", periods: [SEP, OCT, NOV] },
+  few: { months: 3, today: "2026-12-15", periods: [OCT, NOV] },
+  gap: { months: 3, today: "2026-12-15", periods: [["2026-08-01", "2026-08-31"], SEP, NOV] },
+  old: { months: 3, today: "2026-12-15", periods: [["2026-07-01", "2026-07-31"], ["2026-08-01", "2026-08-31"], SEP] },
+  cycle: { months: 1, today: "2026-12-15", periods: [["2026-10-15", "2026-11-14"]] },
+  grace: { months: 1, today: "2026-12-05", periods: [OCT] },
 };
 for (const button of document.querySelectorAll("[data-preset]")) {
   button.addEventListener("click", () => {
@@ -447,32 +639,73 @@ $("run-cov").addEventListener("click", () => {
     const [from, to] = row.querySelectorAll("input");
     return `${from.value}:${to.value}`;
   });
-  runDate($("out-cov"), { command: "coverage", months: Number($("months").value), periods });
+  runDate($("out-cov"), { command: "months", months: $("months").value, periods, grace_days: $("mgrace").value });
 });
 
-async function renderModels() {
-  const body = $("models").querySelector("tbody");
-  const rows = [];
-  for (const item of info.types) {
-    const [plain, withDuration] = await Promise.all([false, true].map((given) => api("/api/dates", { command: "time-checks", time_model: item.time_model, duration_given: given })));
-    const cell = (list) => list.length ? list.map((name) => el("span", { class: "tag" }, name)) : el("span", { class: "muted" }, "none");
-    rows.push(el("tr", {}, el("td", { class: "mono" }, item.type), el("td", {}, item.time_model), el("td", {}, cell(plain.time_checks)), el("td", {}, cell(withDuration.time_checks))));
-  }
-  body.replaceChildren(...rows);
+const YEAR_PRESETS = {
+  two: { ends: "2024-12-31, 2025-12-31", open: "" },
+  one: { ends: "2025-12-31", open: "2019-04-01" },
+  new: { ends: "2025-12-31", open: "2024-06-01" },
+  none: { ends: "2025-12-31", open: "2026-03-01" },
+};
+for (const button of document.querySelectorAll("[data-years]")) {
+  button.addEventListener("click", () => {
+    const preset = YEAR_PRESETS[button.dataset.years];
+    $("yends").value = preset.ends; $("yopen").value = preset.open; $("years").value = 2; $("fye").value = "12-31"; $("dtoday").value = "2026-12-15";
+    $("run-years").click();
+  });
 }
+$("run-years").addEventListener("click", () => runDate($("out-years"), {
+  command: "fiscal-years",
+  year_ends: $("yends").value.split(",").map((value) => value.trim()).filter(Boolean),
+  years: $("years").value, fiscal_year_end: $("fye").value.trim(), open_date: $("yopen").value || null, grace_days: $("ygrace").value,
+}));
+
+for (const button of document.querySelectorAll("[data-proj]")) {
+  button.addEventListener("click", () => { $("prange").value = button.dataset.proj; $("papp").value = "2026-12-01"; $("dtoday").value = "2026-12-15"; $("run-proj").click(); });
+}
+$("run-proj").addEventListener("click", () => runDate($("out-proj"), {
+  command: "projection", range: $("prange").value.trim(), application_date: $("papp").value || null, required: $("preq").value, near_months: $("pnear").value,
+}));
+
+/* ---------- sheet ---------- */
+function renderSheet(out) {
+  const nodes = out.sheets.map((sheet) => {
+    const rows = sheet.rows.map((row) => el("tr", {}, row.map((cell) => el("td", {}, cell))));
+    return el("div", { style: "margin-top:12px" },
+      el("h3", {}, `${sheet.name} `, el("span", { class: "muted small" }, `${sheet.rows.length} row(s)${sheet.truncated ? ", cut off at the size limit" : ""}`)),
+      el("div", { class: "scroll" }, el("table", {}, el("tbody", {}, rows))));
+  });
+  nodes.push(rawDetails("Script output", out));
+  return nodes;
+}
+async function runSheet(body) {
+  try { show($("out-sheet"), ...renderSheet(await api("/api/sheet", body))); }
+  catch (error) { show($("out-sheet"), errorBanner(error)); }
+}
+$("run-sheet").addEventListener("click", async () => {
+  try {
+    const files = await readFiles($("sheet-file"));
+    if (files.length !== 1) throw new Error("Choose one .xlsx or .csv file.");
+    await runSheet({ files });
+  } catch (error) { show($("out-sheet"), errorBanner(error)); }
+});
 
 /* ---------- shape ---------- */
-const FP = "sha256:" + "0".repeat(64);
-const baseDoc = (extra) => ({ file: "pan-card.pdf", fingerprint: FP, expected_type: null, detected_type: "pan_card", time_model: "lifetime", duration_applicable: false, identification: "fresh", verdict: "valid", checks: [{ check: "legible", passed: true }, { check: "required_fields", passed: true }, { check: "format", passed: true }], reasons: [], review_comment: null, ...extra });
-const EXAMPLES = {
-  valid: { overall: "valid", summary: "1 document uploaded. PAN card valid. Approved.", documents: [baseDoc({})] },
-  mismatch: { overall: "invalid", summary: "1 document uploaded. Expected a bank statement, found a PAN card. Rejected.", documents: [baseDoc({ expected_type: "bank_statement", verdict: "invalid", checks: [{ check: "type_match", passed: false, detail: "detected pan_card" }], reasons: ["type_mismatch"] })] },
-  review: { overall: "needs_review", summary: "1 document uploaded. PAN card could not be decided: the number is covered. Needs review.", documents: [baseDoc({ verdict: "needs_review", checks: [{ check: "legible", passed: null, detail: "the number is covered" }], review_comment: "Check the number on the original card. It is covered on the scan." })] },
-  broken: { overall: "valid", summary: "1 document uploaded. Approved.", documents: [baseDoc({ verdict: "needs_review", checks: [{ check: "legible", passed: null }, { check: "not_expired", passed: true }] })] },
-};
-for (const button of document.querySelectorAll("[data-example]")) {
-  button.addEventListener("click", () => { $("shape-text").value = JSON.stringify(EXAMPLES[button.dataset.example], null, 2); $("run-shape").click(); });
+function loadExample() {
+  const example = info.examples[Number($("shape-example").value)];
+  if (example) { $("shape-text").value = example.json; $("run-shape").click(); }
 }
+$("shape-example").addEventListener("change", loadExample);
+$("shape-break").addEventListener("click", () => {
+  try {
+    const value = JSON.parse($("shape-text").value);
+    value.overall = "valid";
+    if (value.documents && value.documents[0]) value.documents[0].review_comment = null;
+    $("shape-text").value = JSON.stringify(value, null, 2);
+    $("run-shape").click();
+  } catch (error) { show($("out-shape"), errorBanner(new Error("The text is not JSON."))); }
+});
 $("run-shape").addEventListener("click", async () => {
   try {
     const out = await api("/api/validate-result", { text: $("shape-text").value });
@@ -502,7 +735,7 @@ async function loadLedger() {
 }
 $("reload-ledger").addEventListener("click", loadLedger);
 $("clear-ledger").addEventListener("click", async () => {
-  if (!confirm("Delete every entry in the ledger? The next upload of each document is validated in full.")) return;
+  if (!confirm("Delete every entry in the ledger? The next upload of each document is identified again from its contents.")) return;
   try { await api("/api/ledger/clear", {}); await loadLedger(); } catch (error) { show($("out-ledger"), errorBanner(error)); }
 });
 $("run-fp").addEventListener("click", async () => {
@@ -513,7 +746,7 @@ $("run-fp").addEventListener("click", async () => {
     show($("out-fp"), ...out.files.map((file) => {
       const look = file.ledger;
       const memory = !look.hit ? "Not in the ledger: the document would be identified from its contents."
-        : look.reuse_type ? `In the ledger as ${look.entry.detected_type}, last verdict ${look.entry.last_verdict}. The type would be reused (from_memory).`
+        : look.reuse_type ? `In the ledger as ${look.entry.detected_type}, last verdict ${look.entry.last_verdict}. The type would be reused (from_memory); the verdict is decided again.`
         : !look.catalog_current ? "In the ledger, but under another catalog version: validated again in full."
         : "In the ledger, but the earlier verdict was needs_review: validated again in full.";
       return el("div", { class: "doc" }, el("div", { class: "doc-head" }, el("strong", {}, file.file), el("span", { class: "muted small" }, `${file.bytes} bytes`)), el("p", { class: "mono", style: "margin:6px 0" }, file.fingerprint), el("p", {}, memory), rawDetails("Lookup output", look));
@@ -526,15 +759,28 @@ $("run-fp").addEventListener("click", async () => {
   try {
     info = await api("/api/info");
     $("catver").textContent = info.catalog_version;
-    $("dmax").value = info.max_age_days;
-    for (const item of info.types) $("vtype").append(el("option", { value: item.type }, `${item.type} (${item.time_model})`));
-    for (const item of info.cases) $("case").append(el("option", { value: item.id }, `${item.id}: ${item.files.join(", ")}${item.expected_type ? " as " + item.expected_type : ""}${item.months ? ", " + item.months + " months" : ""} → ${item.overall}`));
+    const limits = info.limits;
+    $("dmax").value = limits.letter_max_age_days; $("smax").value = limits.statement_max_age_days;
+    $("mgrace").value = limits.month_grace_days; $("ygrace").value = limits.year_grace_days;
+    $("preq").value = limits.projection_months; $("pnear").value = limits.projection_near_months;
+    for (const name of Object.keys(info.requirements)) $("vreq").append(el("option", { value: name }, name));
+    fillTypes();
+    let group = null, box = null;
+    for (const item of info.cases) {
+      if (item.group !== group) { group = item.group; box = el("optgroup", { label: group }); $("case").append(box); }
+      box.append(el("option", { value: item.id }, `${item.id}: ${item.note} → ${item.overall}`));
+    }
+    info.examples.forEach((example, index) => $("shape-example").append(el("option", { value: index }, example.title)));
+    show($("sheet-samples"), ...info.samples.filter((name) => /\.(xlsx|csv)$/.test(name)).map((name) => {
+      const button = el("button", { class: "plain", type: "button" }, `Sample: ${name}`);
+      button.addEventListener("click", () => runSheet({ sample: name }));
+      return button;
+    }));
     $("claude-missing").hidden = info.claude_available;
     $("run").disabled = !info.claude_available;
-    renderSamples();
+    renderSamples(); renderCatalog(); updateScenario();
     addPeriod(); addPeriod();
-    $("shape-text").value = JSON.stringify(EXAMPLES.valid, null, 2);
-    await renderModels();
+    loadExample();
   } catch (error) {
     document.querySelector("main").prepend(errorBanner(new Error(`Could not reach the playground server (${error.message}). Start it with: python playground/server.py`)));
   }

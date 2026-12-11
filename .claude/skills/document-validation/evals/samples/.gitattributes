@@ -1,2 +1,3 @@
 # Byte-exact: the fingerprint of a sample is the SHA-256 of these bytes.
 *.pdf binary
+*.xlsx binary

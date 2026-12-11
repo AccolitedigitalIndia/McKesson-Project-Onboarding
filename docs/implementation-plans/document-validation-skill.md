@@ -1,7 +1,7 @@
 # Document Validation Skill: Implementation Plan
 
 **Date:** 2026-12-10, revised 2026-12-11 (revision 2)
-**Status:** Revision 1 is built (branch `worktree-document-validation-skill`). Revision 2 is proposed and **waiting for confirmation**: nothing of it is built yet.
+**Status:** Revision 2 is built on branch `worktree-document-validation-skill` (the six proposals of 2026-12-11 were confirmed as proposed). The catalog and its limits are still **pending confirmation by Credit**. Not done: a full run of the 80 evaluation cases (see `evals/cases.md`, Results, for the cases that were run).
 
 **Goal:** A Claude skill that takes one or more uploaded documents and returns a clear valid / invalid result for each one and for the set, with a comment for human review when it cannot decide.
 
@@ -363,40 +363,40 @@ Scripts stay on the Python 3.11 standard library. An `.xlsx` file is a zip of XM
 
 Catalog and contract:
 
-- [ ] Rewrite `references/document-types.md`: the 6 requirements and 14 types of section 2, each with how to recognise it, required fields, time model, context needed, invalid when, needs review when. Mark it "pending confirmation by Credit". New catalog version.
-- [ ] Remove the six revision 1 types and their samples and cases.
-- [ ] Update `references/output-format.md` and `scripts/validate_result.py` for `requirement`, `coverage`, `requirements`, the new time models and check names. Tests for each rule, and for every example in the document.
+- [x] Rewrite `references/document-types.md`: the 6 requirements and 14 types of section 2, each with how to recognise it, required fields, time model, context needed, invalid when, needs review when. Mark it "pending confirmation by Credit". New catalog version.
+- [x] Remove the six revision 1 types and their samples and cases.
+- [x] Update `references/output-format.md` and `scripts/validate_result.py` for `requirement`, `coverage`, `requirements`, the new time models and check names. Tests for each rule, and for every example in the document.
 
 Application context:
 
-- [ ] Add the application context to `SKILL.md`: the fields, the comparison rules, and the rule that a missing fact gives `needs_review` and names the fact.
-- [ ] Tests that no context value (name, owner, account digits) appears in a result example or a ledger line.
+- [x] Add the application context to `SKILL.md`: the fields, the comparison rules, and the rule that a missing fact gives `needs_review` and names the fact.
+- [x] Tests that no context value (name, owner, account digits) appears in a result example or a ledger line.
 
 Time rules (`scripts/check_dates.py`, with tests):
 
-- [ ] `document-date`: undated, recent, too old, dated in the future.
-- [ ] `months`: the N most recent consecutive full months: exact fit, gap, non-consecutive, stale, too few, several files.
-- [ ] `fiscal-years`: the two most recent fiscal years, a business open for less than two years, an interim period, a non-calendar fiscal year.
-- [ ] `projection`: 12 consecutive months, by month, starting near the application date; fewer than 12; historical months.
+- [x] `document-date`: undated, recent, too old, dated in the future.
+- [x] `months`: the N most recent consecutive full months: exact fit, gap, non-consecutive, stale, too few, several files.
+- [x] `fiscal-years`: the two most recent fiscal years, a business open for less than two years, an interim period, a non-calendar fiscal year.
+- [x] `projection`: 12 consecutive months, by month, starting near the application date; fewer than 12; historical months.
 
 Files:
 
-- [ ] `scripts/read_sheet.py` and its tests; accept `.xlsx` and `.csv` for `financial_projections` in `SKILL.md` and the playground.
+- [x] `scripts/read_sheet.py` and its tests; accept `.xlsx` and `.csv` for `financial_projections` in `SKILL.md` and the playground.
 
 Requirements:
 
-- [ ] Requirement rules in `SKILL.md`: accepted types, alternatives, the letter of intent as an exception, P&L and balance sheet together, one bank document per account.
-- [ ] Tests in `validate_result.py` for `met` true, false and null, and for the `overall` rule with a stated requirement.
+- [x] Requirement rules (in the catalog's Requirements table and `output-format.md`; `SKILL.md` step 9 points to them): accepted types, alternatives, the letter of intent as an exception, P&L and balance sheet together, one bank document per account.
+- [x] Tests in `validate_result.py` for `met` true, false and null, and for the `overall` rule with a stated requirement.
 
 Evaluation:
 
-- [ ] Rewrite `evals/make_samples.py`: for each of the 14 types one clean sample, plus one sample per failure case of the checklist (about 60), all synthetic.
-- [ ] Rewrite `evals/cases.md` and `cases.json`: every failure case with its expected verdict and reason, each requirement met and not met, a run with no application context, and the two open questions.
+- [x] Rewrite `evals/make_samples.py`: for each of the 14 types one clean sample, plus one sample per failure case of the checklist (about 60), all synthetic.
+- [x] Rewrite `evals/cases.md` and `cases.json`: every failure case with its expected verdict and reason, each requirement met and not met, a run with no application context, and the two open questions.
 - [ ] Run every case, then every case a second time, and record the pass in `cases.md`. Target unchanged: no `valid` on a document that should be `invalid` or `needs_review`.
 
 Playground:
 
-- [ ] Application context form (with a synthetic example to fill it), requirement picker in place of the duration field, the new date checks, and the `coverage` and `requirements` blocks in the result view.
+- [x] Application context form (with a synthetic example to fill it), requirement picker in place of the duration field, the new date checks, and the `coverage` and `requirements` blocks in the result view.
 
 ### Phase 6 (follow-up, not in this plan): Product integration
 

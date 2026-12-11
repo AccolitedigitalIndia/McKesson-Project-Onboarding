@@ -1,0 +1,52 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [5 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+endobj
+4 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>
+endobj
+5 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 6 0 R >>
+endobj
+6 0 obj
+<< /Length 891 >>
+stream
+BT /F1 9 Tf 480 752 Td (Page 1 of 1) Tj ET
+BT /F2 14 Tf 50 732.0 Td (12-MONTH FINANCIAL PROJECTION) Tj ET
+BT /F1 9 Tf 50 710.0 Td (Patel Ophthalmology LLC  -  4200 Lakeview Medical Plaza, Suite 310, Columbus, OH 43215) Tj ET
+BT /F1 8 Tf 50 695.0 Td (Prepared by management. Unaudited. Amounts in US dollars.) Tj ET
+50 686.0 m 562 686.0 l S
+BT /F2 9 Tf 50 672.0 Td (Line) Tj ET
+BT /F2 9 Tf 300 672.0 Td (Year 2027 total) Tj ET
+BT /F1 9 Tf 50 653.0 Td (Revenue) Tj ET
+BT /F1 9 Tf 300 653.0 Td (2,397,600) Tj ET
+BT /F1 9 Tf 50 634.0 Td (Cost of goods) Tj ET
+BT /F1 9 Tf 300 634.0 Td (815,184) Tj ET
+BT /F1 9 Tf 50 615.0 Td (Operating expenses) Tj ET
+BT /F1 9 Tf 300 615.0 Td (1,020,000) Tj ET
+BT /F1 9 Tf 50 596.0 Td (Net income) Tj ET
+BT /F1 9 Tf 300 596.0 Td (562,416) Tj ET
+40 46 m 572 46 l S
+BT /F1 8 Tf 40 32 Td (Synthetic sample generated for software testing. Not a real document.) Tj ET
+endstream
+endobj
+xref
+0 7
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000115 00000 n 
+0000000185 00000 n 
+0000000260 00000 n 
+0000000396 00000 n 
+trailer
+<< /Size 7 /Root 1 0 R >>
+startxref
+1338
+%%EOF

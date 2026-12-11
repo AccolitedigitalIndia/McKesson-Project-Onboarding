@@ -8,8 +8,9 @@ turned into `identity_key`, an HMAC keyed with a per-machine salt kept beside th
 Usage:
     python ledger.py lookup --fingerprint sha256:<hex> [--type T --document-number N]
     python ledger.py record --fingerprint sha256:<hex> --verdict valid|invalid|needs_review
-                            [--type T] [--document-number N] [--issue-date D] [--expiry-date D]
-                            [--period-start D] [--period-end D]
+                            [--type T] [--document-number N] [--document-date D]
+                            [--period-start D] [--period-end D] [--fiscal-year-end D]
+                            [--issue-date D] [--expiry-date D]
     python ledger.py list
     python ledger.py catalog-version
 
@@ -39,7 +40,14 @@ LEDGER_NAME = "ledger.jsonl"
 SALT_NAME = "salt"
 
 VERDICTS = ("valid", "invalid", "needs_review")
-TIME_FACT_FIELDS = ("issue_date", "expiry_date", "period_start", "period_end")
+TIME_FACT_FIELDS = (
+    "document_date",
+    "period_start",
+    "period_end",
+    "fiscal_year_end",
+    "issue_date",
+    "expiry_date",
+)
 ENTRY_FIELDS = (
     "fingerprint",
     "identity_key",
@@ -88,7 +96,7 @@ def _check_type(value: str | None) -> str | None:
     if value is None:
         return None
     if not _TYPE_RE.match(value):
-        raise LedgerError("type must be a catalog slug such as 'bank_statement'")
+        raise LedgerError("type must be a catalog slug such as 'bank_letter'")
     return value
 
 
