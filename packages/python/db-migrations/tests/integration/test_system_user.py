@@ -1,8 +1,8 @@
 # ruff: noqa: E501
 """The system user, seeded by migration 0003 right after the internal tenant.
 
-Work no person did (a timer, a background job, an integration) is recorded against this user, so a
-table that requires ``created_by`` and ``updated_by`` has a user to point at.
+The workflow-engine schema makes ``created_by`` and ``updated_by`` NOT NULL, so work no person did
+(a timer, the executor, the controller) is recorded against this user.
 """
 
 from __future__ import annotations
@@ -62,6 +62,23 @@ async def test_the_system_user_belongs_to_the_internal_tenants_and_no_other(
     ]
     # McKesson and, since MTIS_0001 copied the staff across, Provider Solutions.
     assert sorted(tenants) == sorted([INTERNAL_TENANT, PS_TENANT])
+
+
+async def test_the_system_user_can_be_the_author_of_workflow_rows(conn: AsyncConnection) -> None:
+    await conn.execute(
+        text(
+            "INSERT INTO config.customer_type (created_by, updated_by, customer_type_key, name) "
+            "VALUES (:u, :u, 'sys_user_test', 'System user test')"
+        ),
+        {"u": SYSTEM_USER},
+    )
+    assert (
+        await scalar(
+            conn,
+            "SELECT created_by::text FROM config.customer_type WHERE customer_type_key = 'sys_user_test'",
+        )
+        == SYSTEM_USER
+    )
 
 
 async def test_nothing_else_may_take_the_system_email(conn: AsyncConnection) -> None:

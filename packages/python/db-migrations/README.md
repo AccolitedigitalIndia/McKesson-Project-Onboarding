@@ -118,6 +118,9 @@ migrations/
     OKTA_0001_user_okta_status_event.py user_okta_status_event: Okta lifecycle events applied to a user (MPL344-D1)
     OKTA_0002_user_okta_status_event_factors_reset.py  factors_reset_at: when a reactivation's factor reset was done
     MPL971_0001_drop_primary_only_tenant_triggers.py  any external user may belong to several tenants (drops the MTIS_0001 primary-only triggers; its downgrade refuses while a non-primary customer has several tenants)
+    WFE_0001_workflow_engine_schema.py  the workflow engine: the config and runtime schemas (follows ROLE_0003)
+    WFE_0002_case_owning_tenant.py      runtime.onboarding_case.owning_tenant_uid: the internal tenant that owns a case
+    WFE_0003_task_for_role_and_user_type.py  runtime.task.for_role / for_user_type: who a task is for (role, internal or external)
 tests/
   unit/                                 no database needed
   integration/                          needs PostgreSQL 16 (see Tests)

@@ -97,8 +97,9 @@ def alembic(*args: str) -> str:
 def assert_throwaway_database(url: str) -> None:
     """Refuse to wipe anything that is not clearly a throwaway database.
 
-    The integration tests DROP the public and onboard schemas. The database name must say it is
-    for testing, and it must not be the database DATABASE_URL points at (the one the app uses).
+    The integration tests DROP the public, onboard, config and runtime schemas. The database name
+    must say it is for testing, and it must not be the database DATABASE_URL points at (the one
+    the app uses).
     """
     target = urlsplit(url)
     name = target.path.lstrip("/")
@@ -125,6 +126,9 @@ async def wipe_database() -> None:
     assert_throwaway_database(sync_url())
     engine = create_async_engine(async_url())
     async with engine.begin() as c:
+        # the workflow engine schemas (migration WFE_0001) go first: they point at onboard.user
+        await c.execute(text("DROP SCHEMA IF EXISTS runtime CASCADE"))
+        await c.execute(text("DROP SCHEMA IF EXISTS config CASCADE"))
         await c.execute(text("DROP SCHEMA IF EXISTS onboard CASCADE"))
         await c.execute(text("DROP SCHEMA public CASCADE"))
         await c.execute(text("CREATE SCHEMA public"))
