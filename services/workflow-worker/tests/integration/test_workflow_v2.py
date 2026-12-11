@@ -1,4 +1,4 @@
-"""Workflow v2, step 1 (ON SVOC): the entities, the four lookups, the HIN, the score, Step 2.
+"""Workflow v2, step 1 (ON SVOC): the entities, the three lookups, the HIN, the score, Step 2.
 
 Seeds from ``int-test/db/v2``, published next to the 21-step workflow (which it must not change).
 Everything runs in one rolled-back transaction, with the controller, the executor and the
@@ -165,7 +165,6 @@ async def test_a_hin_from_hibcc_and_a_satisfied_score_start_step_2_at_once(
         "lexisnexis_result",
         "hibcc_result",
         "npi_result",
-        "dnb_result",
     }
 
 

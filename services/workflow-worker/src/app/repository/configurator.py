@@ -43,6 +43,7 @@ EDITABLE: dict[str, dict[str, str]] = {
     "dependency": {"label": "text", "condition": "json", "is_material": "bool", "position": "int"},
     "workflow_step_action": {"fires_when": "text", "position": "int", "params": "json"},
     "fact_definition": {"label": "text", "expression": "json", "description": "text"},
+    "milestone": {"label": "text", "function_label": "text", "position": "int", "fact_key": "text"},
 }
 
 
@@ -110,11 +111,10 @@ SELECT jsonb_build_object(
       'actions', (
         SELECT coalesce(jsonb_agg(jsonb_build_object(
           'position', a.position, 'fires_when', a.fires_when, 'action_type', a.action_type,
-          'queue', q.queue_key, 'adapter_operation', ad.adapter_key || '.' || o.operation_key,
+          'adapter_operation', ad.adapter_key || '.' || o.operation_key,
           'template', t.template_key, 'audience', au.audience_key, 'params', a.params,
           'param_schema', o.param_schema) ORDER BY a.position), '[]'::jsonb)
         FROM config.workflow_step_action a
-        LEFT JOIN config.queue q ON q.uid = a.queue_uid
         LEFT JOIN config.adapter_operation o ON o.uid = a.adapter_operation_uid
         LEFT JOIN config.adapter ad ON ad.uid = o.adapter_uid
         LEFT JOIN config.notification_template t ON t.uid = a.notification_template_uid
@@ -246,10 +246,9 @@ class ConfiguratorRepository:
         actions = await self.session.execute(
             text(
                 "SELECT a.uid, a.workflow_step_uid, a.position, a.fires_when, a.action_type, "
-                "q.queue_key, ad.adapter_key || '.' || o.operation_key, t.template_key, "
+                "ad.adapter_key || '.' || o.operation_key, t.template_key, "
                 "au.audience_key, a.params FROM config.workflow_step_action a "
                 "JOIN config.workflow_step s ON s.uid = a.workflow_step_uid "
-                "LEFT JOIN config.queue q ON q.uid = a.queue_uid "
                 "LEFT JOIN config.adapter_operation o ON o.uid = a.adapter_operation_uid "
                 "LEFT JOIN config.adapter ad ON ad.uid = o.adapter_uid "
                 "LEFT JOIN config.notification_template t ON t.uid = a.notification_template_uid "
@@ -269,6 +268,16 @@ class ConfiguratorRepository:
                 {"v": version_uid},
             )
         ).all()
+        milestones = (
+            await self.session.execute(
+                text(
+                    "SELECT uid, function_key, function_label, function_position, position, "
+                    "milestone_key, label, fact_key FROM config.milestone "
+                    "WHERE workflow_version_uid = :v ORDER BY function_position, position"
+                ),
+                {"v": version_uid},
+            )
+        ).all()
         deps_by: dict[uuid.UUID, list[dict[str, Any]]] = {}
         for uid, step, label, cond, material, pos in deps:
             deps_by.setdefault(step, []).append(
@@ -281,14 +290,13 @@ class ConfiguratorRepository:
                 }
             )
         acts_by: dict[uuid.UUID, list[dict[str, Any]]] = {}
-        for uid, step, pos, fires, kind, queue, op, tpl, aud, params in actions:
+        for uid, step, pos, fires, kind, op, tpl, aud, params in actions:
             acts_by.setdefault(step, []).append(
                 {
                     "id": uid,
                     "position": pos,
                     "fires_when": fires,
                     "action_type": kind,
-                    "queue": queue,
                     "adapter_operation": op,
                     "template": tpl,
                     "audience": aud,
@@ -333,6 +341,19 @@ class ConfiguratorRepository:
                     "description": f[6],
                 }
                 for f in facts
+            ],
+            "milestones": [
+                {
+                    "id": m[0],
+                    "function_key": m[1],
+                    "function_label": m[2],
+                    "function_position": m[3],
+                    "position": m[4],
+                    "milestone_key": m[5],
+                    "label": m[6],
+                    "fact_key": m[7],
+                }
+                for m in milestones
             ],
         }
 
@@ -410,6 +431,10 @@ class ConfiguratorRepository:
                 {"s": source},
                 {"workflow_version_uid": v},
             )
+        )
+        # the milestones name facts by key, so they are copied after the facts
+        await self._clone_many(
+            "milestone", "workflow_version_uid = :s", {"s": source}, {"workflow_version_uid": v}
         )
         dep_map: dict[uuid.UUID, uuid.UUID] = {}
         for old_step, new_step in step_map.items():
@@ -612,14 +637,91 @@ class ConfiguratorRepository:
         ).first()
         return (str(row[0]), str(row[1])) if row else None
 
+    async def milestone_context(self, milestone_uid: uuid.UUID) -> tuple[uuid.UUID, str] | None:
+        """(the version the milestone belongs to, that version's status), or None."""
+        row = (
+            await self.session.execute(
+                text(
+                    "SELECT m.workflow_version_uid, v.status FROM config.milestone m "
+                    "JOIN config.workflow_version v ON v.uid = m.workflow_version_uid "
+                    "WHERE m.uid = :m"
+                ),
+                {"m": milestone_uid},
+            )
+        ).first()
+        return (row[0], str(row[1])) if row else None
+
+    async def fact_exists(self, version_uid: uuid.UUID, fact_key: str) -> bool:
+        found = await self.session.execute(
+            text(
+                "SELECT 1 FROM config.fact_definition WHERE workflow_version_uid = :v "
+                "AND fact_key = :k"
+            ),
+            {"v": version_uid, "k": fact_key},
+        )
+        return found.first() is not None
+
+    async def add_milestone(self, version_uid: uuid.UUID, values: dict[str, Any]) -> uuid.UUID:
+        """A new milestone in a draft. The function is new when its key is not used yet: then its
+        label and position are the ones given, else the function's own are kept."""
+        known = (
+            await self.session.execute(
+                text(
+                    "SELECT function_label, function_position FROM config.milestone "
+                    "WHERE workflow_version_uid = :v AND function_key = :f LIMIT 1"
+                ),
+                {"v": version_uid, "f": values["function_key"]},
+            )
+        ).first()
+        if known is not None:
+            values = {**values, "function_label": known[0], "function_position": known[1]}
+        elif values.get("function_position") is None:
+            last = (
+                await self.session.execute(
+                    text(
+                        "SELECT COALESCE(max(function_position), 0) FROM config.milestone "
+                        "WHERE workflow_version_uid = :v"
+                    ),
+                    {"v": version_uid},
+                )
+            ).scalar_one()
+            values = {**values, "function_position": int(last) + 1}
+        created = await self.session.execute(
+            text(
+                "INSERT INTO config.milestone (created_by, updated_by, workflow_version_uid, "
+                "function_key, function_label, function_position, position, milestone_key, "
+                "label, fact_key) VALUES (:sys, :sys, :v, :function_key, :function_label, "
+                ":function_position, :position, :milestone_key, :label, :fact_key) "
+                "RETURNING uid"
+            ),
+            {"sys": AUTHOR, "v": version_uid, **values},
+        )
+        uid: uuid.UUID = created.scalar_one()
+        await self._log("milestone", uid, "insert", None, values)
+        return uid
+
+    async def delete_milestone(self, milestone_uid: uuid.UUID) -> bool:
+        old = (
+            await self.session.execute(
+                text("SELECT to_jsonb(t) FROM config.milestone t WHERE uid = :u"),
+                {"u": milestone_uid},
+            )
+        ).scalar_one_or_none()
+        if old is None:
+            return False
+        await self.session.execute(
+            text("DELETE FROM config.milestone WHERE uid = :u"), {"u": milestone_uid}
+        )
+        await self._log("milestone", milestone_uid, "delete", _loads(old), None)
+        return True
+
     async def sla_rules(self, step_uid: uuid.UUID) -> dict[str, dict[str, Any]]:
         """The SLA rules of a step by name, read back from the actions that carry ``rule``."""
         rows = await self.session.execute(
             text(
-                "SELECT a.params->>'rule', a.action_type, a.params, q.queue_key, "
+                "SELECT a.params->>'rule', a.action_type, a.params, "
                 "t.template_key, au.audience_key "
                 "FROM config.workflow_step_action a "
-                "LEFT JOIN config.queue q ON q.uid = a.queue_uid "
                 "LEFT JOIN config.notification_template t ON t.uid = a.notification_template_uid "
                 "LEFT JOIN config.notification_audience au "
                 "ON au.uid = a.notification_audience_uid "
@@ -628,12 +730,11 @@ class ConfiguratorRepository:
             {"s": step_uid},
         )
         grouped: dict[str, list[dict[str, Any]]] = {}
-        for name, kind, params, queue, template, audience in rows:
+        for name, kind, params, template, audience in rows:
             grouped.setdefault(name, []).append(
                 {
                     "action_type": kind,
                     "params": _loads(params),
-                    "queue": queue,
                     "template": template,
                     "audience": audience,
                 }
@@ -641,7 +742,7 @@ class ConfiguratorRepository:
         return {name: slarules.read_back(acts) for name, acts in grouped.items()}
 
     async def sla_rule_problems(self, rule: slarules.SlaRule) -> list[str]:
-        """What the rule names that does not exist: a calendar, a queue, a template, an audience."""
+        """What the rule names that does not exist: a calendar, a template, an audience."""
         wanted: list[tuple[str, str, str]] = []
         for stage in (rule.reminder, rule.expiry):
             if stage is None:
@@ -649,8 +750,6 @@ class ConfiguratorRepository:
             if stage.calendar:
                 wanted.append(("config.calendar", "calendar_key", stage.calendar))
             resp = stage.respond
-            if resp.queue:
-                wanted.append(("config.queue", "queue_key", resp.queue))
             if resp.template:
                 wanted.append(("config.notification_template", "template_key", resp.template))
             if resp.audience:
@@ -688,10 +787,9 @@ class ConfiguratorRepository:
             await self.session.execute(
                 text(
                     "INSERT INTO config.workflow_step_action (created_by, updated_by, "
-                    "workflow_step_uid, position, fires_when, action_type, queue_uid, "
+                    "workflow_step_uid, position, fires_when, action_type, "
                     "notification_template_uid, notification_audience_uid, params) "
                     "VALUES (:sys, :sys, :s, :p, :fw, :at, "
-                    "(SELECT uid FROM config.queue WHERE queue_key = :q), "
                     "(SELECT uid FROM config.notification_template WHERE template_key = :t), "
                     "(SELECT uid FROM config.notification_audience WHERE audience_key = :a), "
                     "CAST(:params AS jsonb))"
@@ -702,7 +800,6 @@ class ConfiguratorRepository:
                     "p": position,
                     "fw": spec["fires_when"],
                     "at": spec["action_type"],
-                    "q": spec["queue"],
                     "t": spec["template"],
                     "a": spec["audience"],
                     "params": json.dumps(spec["params"]),

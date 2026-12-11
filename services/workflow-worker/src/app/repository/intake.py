@@ -454,7 +454,20 @@ class IntakeRepository:
             ),
             {"sys": SYSTEM, "c": case.uid, "code": step_code},
         )
-        return made.first() is not None
+        instance = made.first()
+        if instance is None:
+            return False
+        # The tasks the earlier run left open (a lookup that stands in for a system, a request) are
+        # replaced by the new run's: left open they would show twice.
+        await self.session.execute(
+            text(
+                "UPDATE runtime.task SET status = 'cancelled', cancelled_at = now(), "
+                "updated_by = :sys WHERE workflow_step_instance_uid = :i "
+                "AND status IN ('open', 'in_progress')"
+            ),
+            {"sys": SYSTEM, "i": instance[0]},
+        )
+        return True
 
     async def add_external_ref(
         self,

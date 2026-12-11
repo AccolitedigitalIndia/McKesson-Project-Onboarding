@@ -20,7 +20,7 @@ from onboard_logging import get_logger
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.adapters.base import ADAPTER_QUEUE, AdapterContext
+from app.adapters.base import ADAPTER_ROLE, AdapterContext
 from app.adapters.factory import default_adapters
 from app.db import get_session
 from app.deps import required_scope
@@ -51,10 +51,12 @@ class TaskOut(BaseModel):
     onboarding_id: uuid.UUID
     opportunity_id: str
     step: str | None
-    queue: str
-    # who the task is for, when its action says so: a role key, and "internal" or "external"
+    # who the task is for: a role key, and "internal" or "external"
     role: str | None = None
     user_type: str | None = None
+    # True for a task that stands in for an outside system (it is for ``ADAPTER_ROLE``): not a
+    # workflow task. In production the system answers by itself and none exist.
+    simulated: bool = False
     title: str
     context: dict[str, Any]
     status: str
@@ -126,7 +128,9 @@ async def _options(session: AsyncSession, t: TaskRow) -> list[dict[str, Any]]:
     are what that operation's ``human_task`` says (hard-coded in the adapter). A task made any
     other way has none.
     """
-    if t.queue_key != ADAPTER_QUEUE or t.outbox_action_uid is None:
+    if t.answers:  # the workflow named them (retry, ignore ...)
+        return list(t.answers)
+    if t.for_role != ADAPTER_ROLE or t.outbox_action_uid is None:
         return []  # every other task: nothing to look up, so a live system pays nothing for this
     call = await TaskRepository(session).adapter_call_of(t.outbox_action_uid)
     if call is None:
@@ -166,9 +170,9 @@ def _out(
         onboarding_id=t.onboarding_case_uid,
         opportunity_id=t.opportunity_id,
         step=t.step_code,
-        queue=t.queue_key,
         role=t.for_role,
         user_type=t.for_user_type,
+        simulated=t.for_role == ADAPTER_ROLE,
         title=t.title,
         context=t.context,
         status=t.status,
@@ -242,23 +246,30 @@ async def approve_task(
     )
 
     event: EventAccepted | None = None
-    if task.completion_event_type:
+    # A choice the workflow named may raise an event of its own, or none (it only closes the task).
+    event_type = task.completion_event_type
+    if chosen is not None and task.answers:
+        event_type = chosen.get("event")
+    if event_type:
         factory: ActionFactory = request.app.state.action_factory
-        definition = await IntakeRepository(session).definition(task.completion_event_type)
+        definition = await IntakeRepository(session).definition(event_type)
         # a status only for an event type that takes one (the launch event takes none)
         takes_status = bool(definition and definition.statuses)
         status = task.completion_event_status or (OUTCOME_APPROVED if takes_status else None)
+        if chosen is not None and task.answers:
+            status = chosen.get("event_status")
         identifiers = dict(body.identifiers)
         values = dict(body.values)
         if chosen is not None:
-            status = str(chosen["status"])
+            if not task.answers:
+                status = str(chosen["status"])
             identifiers = {**identifiers, **(chosen.get("identifiers") or {})}
             values = {**values, **(chosen.get("values") or {})}
         accepted = await accept_event(
             IntakeRepository(session),
             EventIn(
-                event_type=task.completion_event_type,
-                dedupe_key=f"task:{task_id}:{status if chosen else OUTCOME_APPROVED}",
+                event_type=event_type,
+                dedupe_key=f"task:{task_id}:{chosen['status'] if chosen else OUTCOME_APPROVED}",
                 subject=Subject(onboarding_id=task.onboarding_case_uid),
                 status=status,
                 data=task.completion_event_data or {},
@@ -280,7 +291,7 @@ async def approve_task(
         "task_approved",
         task_uid=str(task_id),
         onboarding_case_uid=str(task.onboarding_case_uid),
-        queue=task.queue_key,
+        role=task.for_role,
         step=task.step_code,
         event_type=task.completion_event_type,
         event_inbox_uid=str(event.inbox_uid) if event else None,

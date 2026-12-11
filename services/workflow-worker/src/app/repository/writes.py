@@ -4,7 +4,7 @@ Step instances, outbox rows and the evaluation log. It does not commit. Nothing 
 or a value: ids and counts only (ADR-0005).
 
 * A step instance is created (``previous`` is None) or moved to its new status.
-* An action becomes an ``outbox_action`` row, ``pending``, with its queue, adapter operation,
+* An action becomes an ``outbox_action`` row, ``pending``, with its adapter operation,
   template and audience looked up by key. The idempotency key is the onboarding's id and the
   action's own key, so two onboardings never collide, and an action queued before is not queued
   again (``ON CONFLICT DO NOTHING``).
@@ -275,19 +275,15 @@ class DecisionWriter:
             )
 
     async def _target(self, planned: PlannedAction) -> dict[str, Any]:
-        """The ids of the queue, adapter operation, template and audience the action names."""
+        """The ids of the adapter operation, template and audience the action names."""
         payload = planned.payload
-        found: dict[str, Any] = {"op": None, "queue": None, "tpl": None, "aud": None}
+        found: dict[str, Any] = {"op": None, "tpl": None, "aud": None}
         if planned.action_type == "call_adapter":
             adapter, _, operation = str(payload["operation"]).partition(".")
             found["op"] = await self._one(
                 "SELECT o.uid FROM config.adapter_operation o JOIN config.adapter a "
                 "ON a.uid = o.adapter_uid WHERE a.adapter_key = :a AND o.operation_key = :o",
                 {"a": adapter, "o": operation},
-            )
-        elif planned.action_type == "create_task":
-            found["queue"] = await self._one(
-                "SELECT uid FROM config.queue WHERE queue_key = :k", {"k": payload["queue"]}
             )
         elif planned.action_type == "send_notice":
             found["tpl"] = await self._one(
@@ -320,9 +316,9 @@ class DecisionWriter:
             text(
                 "INSERT INTO runtime.outbox_action (created_by, updated_by, tenant_uid, "
                 "onboarding_case_uid, workflow_step_instance_uid, action_type, "
-                "adapter_operation_uid, queue_uid, notification_template_uid, "
+                "adapter_operation_uid, notification_template_uid, "
                 "notification_audience_uid, payload, idempotency_key, status, last_error) "
-                "VALUES (:sys, :sys, :t, :c, :i, :type, :op, :queue, :tpl, :aud, "
+                "VALUES (:sys, :sys, :t, :c, :i, :type, :op, :tpl, :aud, "
                 "CAST(:payload AS jsonb), :key, :status, :err) "
                 "ON CONFLICT (idempotency_key) DO NOTHING RETURNING uid"
             ),

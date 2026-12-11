@@ -69,7 +69,11 @@ class DocumentCheck(AdapterOperation):
                 "File name": self.inputs.file_name,
                 "Version": self.inputs.version,
             },
-            options=(HumanOption("passed", "Passed"), HumanOption("failed", "Failed")),
+            options=(
+                HumanOption("passed", "Passed"),
+                HumanOption("failed", "Failed"),
+                HumanOption("error", "Unexpected error"),
+            ),
         )
 
     def event_data(self) -> dict[str, str]:

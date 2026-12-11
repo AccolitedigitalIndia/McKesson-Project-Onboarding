@@ -53,7 +53,8 @@ def test_a_started_step_asks_for_each_document_it_needs_once() -> None:
     s = snap(S02=[{"type": "w_9"}], S03=[{"type": "w_9"}, {"type": "credit_application"}])
     asked = plan(s, state("S02", "S03"))
     assert [p.payload["context"]["Document type"] for p in asked] == ["w_9", "credit_application"]
-    assert all(p.action_type == "create_task" and p.target == "customer_documents" for p in asked)
+    assert all(p.action_type == "create_task" and p.target == "primary" for p in asked)
+    assert all(p.payload["user_type"] == "external" for p in asked)
     assert asked[0].payload["title"] == "Upload W-9"
     assert asked[0].payload["context"]["Needed by"] == "S02, S03"
     assert (
@@ -132,7 +133,7 @@ def test_a_clean_document_is_checked() -> None:
 def test_a_failed_check_is_a_task_for_a_person_that_resolves_it() -> None:
     doc = DocumentState(scan_status="clean", validation_status="discrepancy", version_no=2)
     (review,) = plan(snap(S02=[{"type": "w_9"}]), state("S02", w_9=doc))
-    assert (review.action_type, review.target) == ("create_task", "document_review")
+    assert (review.action_type, review.target) == ("create_task", "onboarding.specialist")
     assert review.payload["on_complete"] == {
         "event": "document_ai.document.checked",
         "status": "resolved",
@@ -160,7 +161,7 @@ def test_the_controller_plans_them_with_the_step_actions() -> None:
     )
     decision = evaluate(s, st, NOW, NoRules())
     assert [p.target for p in decision.actions if p.idempotency_key.startswith("doc-request")] == [
-        "customer_documents"
+        "primary"
     ]
 
 

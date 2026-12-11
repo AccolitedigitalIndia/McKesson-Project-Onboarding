@@ -9,6 +9,9 @@ draft can be edited; the database refuses anything else and this API says so (40
 ``GET    /configurator/versions/{id}``                one version, with all its content
 ``POST   /configurator/workflows/{key}/draft``        the open draft, or a new copy
 ``PATCH  /configurator/steps/{id}`` ``/dependencies/{id}`` ``/actions/{id}`` ``/facts/{id}``
+``PATCH  /configurator/milestones/{id}``             a handoff milestone: label, order, its fact
+``POST   /configurator/versions/{id}/milestones``  add a milestone (a new function key: a function)
+``DELETE /configurator/milestones/{id}``            remove a milestone
 ``GET    /configurator/steps/{id}/sla-rules``         the SLA rules of a step (reminder, expiry)
 ``PUT    /configurator/steps/{id}/sla-rules/{name}``  make or replace a rule (it becomes actions)
 ``DELETE /configurator/steps/{id}/sla-rules/{name}``  remove a rule
@@ -81,6 +84,28 @@ class FactPatch(BaseModel):
     label: str | None = Field(default=None, min_length=1, max_length=300)
     expression: dict[str, Any] | None = None
     description: str | None = Field(default=None, max_length=4000)
+
+
+class MilestonePatch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    label: str | None = Field(default=None, min_length=1, max_length=200)
+    function_label: str | None = Field(default=None, min_length=1, max_length=200)
+    position: int | None = Field(default=None, ge=1)
+    fact_key: str | None = Field(default=None, pattern="^[a-z0-9_]+$")
+
+
+class MilestoneNew(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    function_key: str = Field(pattern="^[a-z0-9_]+$", max_length=60)
+    function_label: str = Field(min_length=1, max_length=200)
+    # for a new function: where it goes among the functions (last, when left out)
+    function_position: int | None = Field(default=None, ge=1)
+    position: int = Field(ge=1)
+    milestone_key: str = Field(pattern="^[a-z0-9_]+$", max_length=60)
+    label: str = Field(min_length=1, max_length=200)
+    fact_key: str = Field(pattern="^[a-z0-9_]+$")
 
 
 class Draft(BaseModel):
@@ -190,6 +215,78 @@ async def patch_action(action_id: uuid.UUID, body: ActionPatch, session: Session
 @router.patch("/facts/{fact_id}", response_model=Changed)
 async def patch_fact(fact_id: uuid.UUID, body: FactPatch, session: Session) -> Changed:
     return await _edit(session, "fact_definition", fact_id, body)
+
+
+# ------------------------------------------------------------------ handoff milestones
+async def _draft_milestone(repo: ConfiguratorRepository, milestone_id: uuid.UUID) -> uuid.UUID:
+    """The version of the milestone, which must be a draft."""
+    found = await repo.milestone_context(milestone_id)
+    if found is None:
+        raise ApiError(404, "milestone_not_found", "No such milestone")
+    if found[1] != "draft":
+        raise ApiError(409, "version_not_editable", "Only a draft version can be changed")
+    return found[0]
+
+
+async def _need_fact(repo: ConfiguratorRepository, version: uuid.UUID, fact_key: str) -> None:
+    if not await repo.fact_exists(version, fact_key):
+        raise ApiError(422, "fact_not_found", f"This version has no fact {fact_key}")
+
+
+@router.patch("/milestones/{milestone_id}", response_model=Changed)
+async def patch_milestone(
+    milestone_id: uuid.UUID, body: MilestonePatch, session: Session
+) -> Changed:
+    changes = body.model_dump(exclude_unset=True)
+    if not changes:
+        raise ApiError(422, "nothing_to_change", "Send at least one field to change")
+    repo = ConfiguratorRepository(session)
+    version_uid = await _draft_milestone(repo, milestone_id)
+    if "fact_key" in changes:
+        await _need_fact(repo, version_uid, changes["fact_key"])
+    try:
+        await repo.update("milestone", milestone_id, changes)
+        await session.commit()
+    except IntegrityError:
+        await session.rollback()
+        raise ApiError(
+            409, "milestone_position_taken", "Another milestone of the function has that position"
+        ) from None
+    log.info(
+        "configurator_changed", table="milestone", row_uid=str(milestone_id), fields=sorted(changes)
+    )
+    return Changed(id=milestone_id, changed=sorted(changes))
+
+
+@router.post("/versions/{version_id}/milestones", response_model=Changed, status_code=201)
+async def add_milestone(version_id: uuid.UUID, body: MilestoneNew, session: Session) -> Changed:
+    repo = ConfiguratorRepository(session)
+    status = await repo.status(version_id)
+    if status is None:
+        raise ApiError(404, "version_not_found", "No such workflow version")
+    if status != "draft":
+        raise ApiError(409, "version_not_editable", "Only a draft version can be changed")
+    await _need_fact(repo, version_id, body.fact_key)
+    try:
+        uid = await repo.add_milestone(version_id, body.model_dump())
+        await session.commit()
+    except IntegrityError:
+        await session.rollback()
+        raise ApiError(
+            409, "milestone_exists", "The function already has that milestone or that position"
+        ) from None
+    log.info("configurator_milestone_added", version_uid=str(version_id), row_uid=str(uid))
+    return Changed(id=uid, changed=["created"])
+
+
+@router.delete("/milestones/{milestone_id}", response_model=Changed)
+async def delete_milestone(milestone_id: uuid.UUID, session: Session) -> Changed:
+    repo = ConfiguratorRepository(session)
+    await _draft_milestone(repo, milestone_id)
+    await repo.delete_milestone(milestone_id)
+    await session.commit()
+    log.info("configurator_milestone_deleted", row_uid=str(milestone_id))
+    return Changed(id=milestone_id, changed=["deleted"])
 
 
 # ------------------------------------------------------------------ SLA rules

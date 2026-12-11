@@ -17,12 +17,27 @@
   nav { display:flex; gap:2px; padding:10px 18px 0; border-bottom:1px solid var(--line); background:#fff; }
   nav button { border:1px solid var(--line); border-bottom:0; background:#eef1f5; padding:7px 14px; border-radius:6px 6px 0 0; cursor:pointer; }
   nav button.on { background:var(--bg); font-weight:600; position:relative; top:1px; }
-  main { padding:16px 18px; max-width:1200px; }
+  main { padding:16px 18px; max-width:1800px; }
+  #detail { display:grid; grid-template-columns:minmax(0,1fr) 340px; gap:16px; align-items:start; }
+  .detailSide { position:sticky; top:8px; }
+  .detailSide .card:first-child { margin-top:12px; }
+  @media (max-width:1100px) { #detail { grid-template-columns:minmax(0,1fr); } .detailSide { position:static; } }
   section { display:none; } section.on { display:block; }
   select, input, textarea, button { font:inherit; }
   select { min-width:420px; padding:5px; }
   button.go { background:var(--acc); color:#fff; border:0; padding:5px 12px; border-radius:4px; cursor:pointer; }
   button.go:disabled { opacity:.5; cursor:default; }
+  .chips { display:inline-flex; gap:6px; flex-wrap:wrap; margin-right:8px; vertical-align:middle; }
+  .chip { border:1px solid var(--line); background:#fff; border-radius:6px; padding:4px 12px; cursor:pointer; }
+  .chip:hover { background:#eef1f5; }
+  .chip.sel { background:var(--acc); border-color:var(--acc); color:#fff; font-weight:600; }
+  .handoff { display:flex; flex-direction:column; gap:12px; margin-top:8px; }
+  .handoff .fn {  border:1px solid var(--line); border-radius:8px; padding:10px 12px; background:#fff; }
+  .handoff h3 { margin:0 0 6px; font-size:14px; }
+  .ms { padding:3px 0; color:#6b7280; }
+  .ms.done { color:#111827; }
+  .ms.next { color:var(--acc); font-weight:600; }
+  .ms .dot { display:inline-block; width:1.2em; }
   button.plain { padding:4px 10px; cursor:pointer; }
   .card { background:#fff; border:1px solid var(--line); border-radius:8px; padding:12px 14px; margin:12px 0; }
   .card h2 { font-size:14px; margin:0 0 8px; }
@@ -36,10 +51,7 @@
   .fire { display:grid; grid-template-columns: 1fr auto; gap:6px 12px; align-items:start; padding:8px 0; border-bottom:1px solid var(--line); }
   .fire textarea { grid-column:1 / 3; width:100%; height:64px; font:12px monospace; }
   /* a task that stands in for an outside system (WORKER_ADAPTERS=manual): not a workflow task in production */
-  .fire.sim { background:#fff6dc; border-left:4px solid #d99a00; padding-left:10px; }
-  .tag.sim { background:#ffe6a0; color:#6b4700; font-weight:600; }
-  .simnote { background:#fff6dc; border-left:4px solid #d99a00; padding:6px 10px; margin:8px 0; font-size:12px; }
-  /* a step or an action that involves a mock (simulated, or a stand-in task): purple, apart from the yellow adapter tasks */
+  /* a step or an action that involves a mock (simulated, or a stand-in task): purple */
   tr.mock td { background:#f3ecff; }
   tr.mock td:first-child { box-shadow: inset 4px 0 0 #7b4fd0; }
   .tag.mock { background:#d9c7ff; color:#3f1f86; font-weight:600; cursor:help; }
@@ -81,6 +93,7 @@
 <nav id="tabs">
   <button data-tab="readme">Read me</button>
   <button data-tab="wf" class="on">Workflows</button>
+  <button data-tab="actions">Action Register</button>
   <button data-tab="start">Start an onboarding</button>
   <button data-tab="inbox">Inbox</button>
   <button data-tab="outbox">Outbox</button>
@@ -116,7 +129,7 @@
             <ul>
               <li>Run it locally with one script, against a throwaway database.</li>
               <li>Everything is data. Steps, conditions and actions are edited in a draft workflow (the Configurator tab), validated, approved and published, with no code change.</li>
-              <li>Fire any event by hand, retry a failed action, and read the Inbox and Outbox tabs to see why something did or did not happen.</li>
+              <li>Retry a failed action, and read the Inbox and Outbox tabs to see why something did or did not happen.</li>
               <li>Real systems plug in later: Okta, the document checker, email and the rules engine are marked TODO in the code.</li>
             </ul></td></tr>
           <tr><td>QA</td><td>
@@ -137,11 +150,11 @@
         <ol>
           <li><b>Token.</b> Paste the service token into the box at the top, or open <code>/wf-runner#token=...</code>. The page keeps no secret. Every call needs the same <code>X-Service-Token</code> as <code>POST /events</code>.</li>
           <li><b>Start an onboarding.</b> Open <i>Start an onboarding</i>, check the opportunity id, customer type and contact, and press <i>Fire start event</i>. This is event E01 on the design page.</li>
-          <li><b>Look at it.</b> The <i>Workflows</i> tab opens on the new onboarding: the steps the controller has started, the actions it has created so far, the tasks, the documents the started steps need, and what has been recorded.</li>
-          <li><b>Fire the next event.</b> The table <i>Expected Events</i> lists only events that fit where it stands: what its started steps are waiting for. Press <i>Fire</i>, or <i>Show full payload</i> to edit the whole event first. The page reloads a moment later.</li>
+          <li><b>Look at it.</b> The <i>Workflows</i> tab opens on the new onboarding: the steps the controller has started, the actions it has created so far, the tasks, and the documents the started steps need.</li>
+          <li><b>Move it on.</b> Complete the tasks in <i>User's Queue</i>, and answer the rows in <i>Needs your choice</i>: each one raises its event. The page reloads a moment later.</li>
           <li><b>Follow it.</b> <i>Inbox</i> shows the events received. <i>Outbox</i> shows the actions the controller decided on and whether each was sent. Press <i>Refresh</i> on either.</li>
         </ol>
-        <p class="mute">Repeat from step 4 to walk the onboarding forward. An event for a step that has not started is not offered, so you go in the order the steps allow.</p>
+        <p class="mute">Repeat from step 4 to walk the onboarding forward.</p>
       </div>
 
       <div class="card">
@@ -149,7 +162,8 @@
         <table>
           <tr><th>Tab</th><th>What it shows</th></tr>
           <tr><td>Read me</td><td>This page.</td></tr>
-          <tr><td>Workflows</td><td>A dropdown of the active onboardings. For the one chosen: steps started, the action register, tasks, documents needed, the events that fit, and what has been recorded (decisions, values, identifiers, events seen).</td></tr>
+          <tr><td>Workflows</td><td>A dropdown of the active onboardings. For the one chosen: steps started, timers, the tasks of the users' queue, the choices the simulated systems need, and the documents needed.</td></tr>
+          <tr><td>Action Register</td><td>The actions the controller has created for the workflow chosen in the Workflows tab: what each is, which step it belongs to, and where it stands.</td></tr>
           <tr><td>Start an onboarding</td><td>A form that fires the start event for a new onboarding. The customer code is filled in from the opportunity id as you type it. Change it to use your own.</td></tr>
           <tr><td>Inbox</td><td>The latest events received, for the chosen onboarding or for all.</td></tr>
           <tr><td>Outbox</td><td>The actions the controller decided on, with their status. A failed one can be retried.</td></tr>
@@ -198,6 +212,7 @@
     <div id="msg" class="bad"></div>
     <div id="detail"></div>
   </section>
+  <section id="actions"><div id="actionsBody"><div class="mute">Pick a workflow in the Workflows tab.</div></div></section>
   <section id="start">
     <div class="card" id="startBox">
       <h2>Start a new onboarding</h2>
@@ -275,8 +290,8 @@ function table(head, rows, rowClass) {  // rowClass(i): an optional class for ro
   return el("table", {}, el("thead", {}, el("tr", {}, head.map((h) => el("th", {}, h)))),
     el("tbody", {}, rows.map((r, i) => el("tr", { class: rowClass ? rowClass(i) : "" }, r.map((c) => el("td", {}, c))))));
 }
-// A task that stands in for an outside system (yellow): it has answers to choose from, or it is in the queue of those tasks
-const isSimTask = (k) => (k.answer_options || []).length > 0 || k.queue === "simulated_systems";
+// A task that stands in for an outside system: the worker says so (it is for the role nobody holds)
+const isSimTask = (k) => k.simulated === true;
 // A 404 on a task: it is gone (its onboarding was removed, or the database was reset) and this page is out of date.
 function taskGone(e) {
   if (e.status !== 404) return "";
@@ -320,27 +335,43 @@ const noneFor = (what) => el("div", { class: "mute" }, "No " + what + " for the 
 function renderDetail() {
   if (!cached) return;
   const { d, tasks, tasksError } = cached;
-  $("detail").replaceChildren(summary(d), stepsCard(d), actionsCard(d), timersCard(d), tasksCard(d, tasks, tasksError), docsCard(d), fireTable(d, tasks), stateCard(d));
+  $("actionsBody").replaceChildren(el("div", { class: "mute", style: "margin:6px 0" }, "Onboarding " + d.opportunity_id + ". The steps chosen in the Workflows tab filter this list."), actionsCard(d));
+  // the case on the left; the handoff readiness in the column on the right
+  $("detail").replaceChildren(
+    el("div", { class: "detailMain" }, caseStateCard(d), stepsCard(d), timersCard(d), tasksCard(d, tasks, tasksError), docsCard(d)),
+    el("aside", { class: "detailSide" }, handoffCard(cached && cached.handoff)));
 }
 async function loadDetail() {
   const id = $("pick").value, box = $("detail");
-  if (!id) { box.replaceChildren(); return; }
+  if (!id) { box.replaceChildren(); $("actionsBody").replaceChildren(el("div", { class: "mute" }, "Pick a workflow in the Workflows tab.")); return; }
   if (id !== shownOnboarding) { selectedSteps = new Set(); shownOnboarding = id; }  // another onboarding: start unfiltered
   try {
     const { body: d } = await call("/test-ui/api/workflows/" + id);
     let tasks = [], tasksError = "";
     try { tasks = (await call("/tasks?onboarding_id=" + d.onboarding_id)).body; } catch (e) { tasksError = e.message; }
+    let handoff = null;
+    try { handoff = (await call("/onboardings/" + d.onboarding_id + "/milestones")).body; } catch (e) { handoff = { error: e.message }; }
     $("msg").textContent = "";
-    cached = { d, tasks, tasksError };
+    cached = { d, tasks, tasksError, handoff };
     renderDetail();
   } catch (e) { cached = null; box.replaceChildren(); $("msg").textContent = e.message; }
 }
-function summary(d) {
-  return el("div", { class: "card" }, el("h2", {}, "Onboarding " + d.opportunity_id),
-    el("div", {}, "Status ", el("b", {}, d.status), " | ", d.customer_type, " | workflow ", d.workflow, " v", d.version_no),
-    el("div", {}, "Customer code ", el("b", {}, d.tenant_code)),
-    el("div", { class: "mute" }, "snapshot sha256 ", d.snapshot_sha256.slice(0, 16), "... ",
-      d.snapshot_ok ? "(matches)" : el("b", { class: "bad" }, "(DOES NOT MATCH the stored snapshot)")));
+function caseStateCard(d) {
+  return el("div", { class: "card" }, el("h2", {}, "Case state"),
+    el("div", {}, "Status: ", el("b", {}, d.status), " \u00a0 Owning team: ", el("b", {}, d.owning_tenant)),
+    el("div", { class: "mute" }, "Started ", when(d.started_at), d.completed_at ? " | finished " + when(d.completed_at) : ""));
+}
+const FUNCTION_STATUS = { not_started: "Not started", in_progress: "In progress", complete: "Complete" };
+function handoffCard(h) {
+  if (h && h.error) return el("div", { class: "card" }, el("h2", {}, "Handoff readiness"), el("div", { class: "bad" }, "Could not load the milestones: " + h.error));
+  if (!h || !h.functions.length) return el("div", { class: "card" }, el("h2", {}, "Handoff readiness"), el("div", { class: "mute" }, "No milestones are defined for this workflow."));
+  return el("div", { class: "card" }, el("h2", {}, "Handoff readiness"),
+    el("div", { class: "mute" }, "Milestones each function needs. The next one is marked."),
+    el("div", { class: "handoff" }, ...h.functions.map((f) => el("div", { class: "fn" },
+      el("h3", {}, f.label),
+      el("div", {}, el("span", { class: "tag" }, FUNCTION_STATUS[f.status] || f.status), el("span", { class: "mute" }, " " + f.done_count + " of " + f.total + " complete")),
+      ...f.milestones.map((m) => el("div", { class: "ms" + (m.done ? " done" : "") + (m.next ? " next" : "") },
+        el("span", { class: "dot" }, m.done ? "\u2713" : m.next ? "\u25F7" : "\u25CB"), " ", m.label))))));
 }
 function when(x) { return x ? new Date(x).toLocaleString() : ""; }
 function stepsCard(d) {
@@ -422,22 +453,31 @@ function docsCard(d) {
     table(["Document", "Needed by", "Where it stands"], needed.map((x) => [el("b", {}, x.name), x.needed_by.join(", "), words[x.status] || x.status])));
 }
 function tasksCard(d, allTasks, error) {
-  const card = el("div", { class: "card" }, el("h2", {}, "Open tasks"));
+  const card = el("div", { class: "card" }, el("h2", {}, "User's Queue"));
   if (error) { card.append(el("div", { class: "bad" }, error)); return card; }
   if (!allTasks.length) { card.append(el("div", { class: "mute" }, "No open task.")); return card; }
-  let tasks = allTasks.filter((k) => stepShown(k.step));
-  if (!tasks.length) { card.append(noneFor("open task")); return card; }
-  // the tasks of the workflow first; those that stand in for an outside system after them, in yellow
-  tasks = [...tasks].sort((a, b) => isSimTask(a) - isSimTask(b));
-  if (tasks.some(isSimTask)) card.append(el("div", { class: "simnote" },
-    el("b", {}, "Yellow rows are not workflow tasks. "),
-    "They stand in for an outside system (LexisNexis, HIBCC, the NPI registry, the document check, the value check) while the adapters run in manual mode, so you decide the answer. In production the system answers by itself and none of these exist."));
-  for (const k of tasks) {
+  const shown = allTasks.filter((k) => stepShown(k.step));
+  if (!shown.length) { card.append(noneFor("open task")); return card; }
+  // the tasks of the workflow in "User's Queue"; those that stand in for an outside system apart, in "Needs your choice"
+  const real = shown.filter((k) => !isSimTask(k)), sim = shown.filter(isSimTask);
+  if (real.length) for (const k of real) card.append(taskRow(d, k));
+  else card.append(el("div", { class: "mute" }, "No open task for a person."));
+  const out = document.createDocumentFragment();
+  out.append(card);
+  if (sim.length) {
+    const choice = el("div", { class: "card" }, el("h2", {}, "Needs your choice"));
+    for (const k of sim) choice.append(taskRow(d, k));
+    out.append(choice);
+  }
+  return out;
+}
+function taskRow(d, k) {
+  {
     const out = el("div", { class: "result", hidden: true });
     // identifiers the completion event records (the HIN HIBCC issued): typed in by the person
     const asked = (k.asks_identifiers || []).map((t) => [t, el("input", { type: "text", placeholder: t.toUpperCase() + " number", style: "width:180px" })]);
     const askedValues = (k.asks_values || []).map((f) => [f, el("input", { type: "text", placeholder: f.replace(/_/g, " "), style: "width:180px" })]);
-    const isUpload = k.queue === "customer_documents" && k.context["Document type"];
+    const isUpload = k.role === "primary" && k.user_type === "external" && k.context["Document type"];
     const fileName = el("input", { type: "text", placeholder: "file name, e.g. w9.pdf", style: "width:180px" });
     const upload = el("button", { class: "go", on: { click: async () => {
       if (!fileName.value.trim()) { out.hidden = false; out.textContent = "Type a file name first (a name with 'bad' fails the check, 'virus' fails the scan)."; return; }
@@ -450,7 +490,16 @@ function tasksCard(d, allTasks, error) {
     } } }, "Upload");
     // a task that stands in for an outside system: choose its answer (it decides what the event records)
     const options = k.answer_options || [];
-    const pick = el("select", { style: "min-width:170px" }, ...options.map((o) => el("option", { value: o.status }, o.label)));
+    // the answers as small boxes to click: none is chosen until the tester picks one
+    const pick = el("span", { class: "chips" });
+    pick.value = "";
+    for (const o of options) {
+      pick.append(el("button", { type: "button", class: "chip", _s: o.status, on: { click: () => {
+        pick.value = o.status;
+        for (const c of pick.children) c.classList.toggle("sel", c._s === o.status);
+        syncAnswer();
+      } } }, o.label));
+    }
     const answerIds = {}, answerBoxes = el("span", {});
     const syncAnswer = () => {
       answerBoxes.replaceChildren();
@@ -460,9 +509,10 @@ function tasksCard(d, allTasks, error) {
         answerBoxes.append(answerIds[type]);
       }
     };
-    pick.addEventListener("change", syncAnswer); syncAnswer();
+    syncAnswer();
     const answerBtn = el("button", { class: "go", on: { click: async () => {
       const o = options.find((x) => x.status === pick.value);
+      if (!o) { out.hidden = false; out.textContent = "Choose an answer first."; return; }
       const ids = {};
       for (const type of o.ask_identifiers) {
         const v = answerIds[type].value.trim();
@@ -472,7 +522,7 @@ function tasksCard(d, allTasks, error) {
       answerBtn.disabled = true; out.hidden = false;
       try {
         const r = await call("/tasks/" + k.task_id + "/approve", { method: "POST", body: JSON.stringify({ actor: "test-ui", answer: pick.value, identifiers: ids }) });
-        out.textContent = "Answered " + o.label + "." + (r.body.event ? " Event " + k.completion_event_type + " " + r.body.event.status : "");
+        out.textContent = "Answered " + o.label + "." + (r.body.event ? " The event was " + r.body.event.status : "");
         setTimeout(loadDetail, 600);
       } catch (e) { out.textContent = taskGone(e) || "HTTP " + e.status + " " + e.message; answerBtn.disabled = false; }
     } } }, "Answer");
@@ -488,82 +538,14 @@ function tasksCard(d, allTasks, error) {
         setTimeout(loadDetail, 600);
       } catch (e) { out.textContent = taskGone(e) || "HTTP " + e.status + " " + e.message; btn.disabled = false; }
     } } }, "Approve");
-    card.append(el("div", { class: "fire" + (isSimTask(k) ? " sim" : "") },
-      el("div", {}, el("b", {}, k.title), isSimTask(k) ? el("span", { class: "tag sim" }, "outside system (simulated)") : el("span", { class: "tag" }, "queue: " + k.queue), k.step ? el("span", { class: "tag" }, k.step) : "",
+    return el("div", { class: "fire" },
+      el("div", {}, el("b", {}, k.title), isSimTask(k) ? el("span", { class: "tag" }, "outside system (simulated)") : el("span", { class: "tag" }, "for: " + k.role), k.step ? el("span", { class: "tag" }, k.step) : "",
         el("div", { class: "mute" }, Object.entries(k.context).map(([a, b]) => a + ": " + (typeof b === "object" ? JSON.stringify(b) : b)).join(" | ")),
-        el("div", { class: "mute" }, isUpload ? "Uploading completes this task" : options.length ? "Stands in for an outside system (set WORKER_ADAPTERS=simulated for it to answer itself). Your answer raises " + k.completion_event_type : isSimTask(k) ? "Stands in for an outside system (set WORKER_ADAPTERS=simulated for no task). Approving records that it was done" + (k.completion_event_type ? " and raises " + k.completion_event_type : "") : k.completion_event_type ? "Approving raises " + k.completion_event_type : "Approving raises no event")),
+        el("div", { class: "mute" }, isUpload ? "Uploading completes this task" : options.length ? (isSimTask(k) ? "Stands in for an outside system (set WORKER_ADAPTERS=simulated for it to answer itself). Your answer raises " + k.completion_event_type : "Choose what to do: the choice decides what happens next.") : isSimTask(k) ? "Stands in for an outside system (set WORKER_ADAPTERS=simulated for no task). Approving records that it was done" + (k.completion_event_type ? " and raises " + k.completion_event_type : "") : k.completion_event_type ? "Approving raises " + k.completion_event_type : "Approving raises no event")),
       isUpload ? el("div", {}, fileName, upload, out)
         : options.length ? el("div", {}, pick, answerBoxes, answerBtn, out)
-        : el("div", {}, ...asked.map(([, box]) => box), ...askedValues.map(([, box]) => box), btn, out)));
+        : el("div", {}, ...asked.map(([, box]) => box), ...askedValues.map(([, box]) => box), btn, out));
   }
-  return card;
-}
-function fireTable(d, openTasks) {
-  const card = el("div", { class: "card" }, el("h2", {}, "Expected Events"),
-    el("div", { class: "mute" }, "Only events that fit where it stands: what its started steps are waiting for. An event that an open task above raises cannot be fired here: complete the task."));
-  const events = d.expected_events.filter((ev) => anyStepShown(ev.for_steps));
-  const unservable = d.unservable.filter((u) => stepShown(u.step));
-  if (!d.expected_events.length) {
-    card.append(el("div", { class: "mute", style: "margin-top:8px" }, "No event can move this onboarding on right now."));
-  } else if (!events.length) {
-    card.append(noneFor("event"));
-  } else {
-    card.append(table(["Event", "Status", "For", "Send", ""], events.map((ev) => fireRow(d, ev, (openTasks || []).find((k) => k.completion_event_type === ev.event_type)))));
-  }
-  if (unservable.length) card.append(el("div", { class: "mute", style: "margin-top:8px" },
-    "Also waiting for something no event supplies: ", unservable.map((u) => el("span", { class: "tag" }, u.step + " " + u.need))));
-  return card;
-}
-function fireRow(d, ev, tiedTask) {  // tiedTask: an open task whose completion raises this event
-  const box = (value, label) => el("textarea", { value: JSON.stringify(value, null, 1), title: label, style: "width:100%;min-width:230px;height:54px;font:12px monospace" });
-  const values = ev.sends_values ? box(ev.values_template, "values to send") : null;
-  const idents = ev.sends_identifiers ? box(ev.identifiers_template, "identifiers to send") : null;
-  const out = el("div", { class: "result", hidden: true });
-  const buildEnv = () => {
-    let vals = {}, ids = {};
-    try { if (values) vals = JSON.parse(values.value || "{}"); if (idents) ids = JSON.parse(idents.value || "{}"); }
-    catch { throw new Error("What to send is not valid JSON."); }
-    const env = { event_type: ev.event_type, dedupe_key: "test-ui:" + crypto.randomUUID(), subject: { onboarding_id: d.onboarding_id },
-      actor: "test-ui", values: vals, identifiers: ids };
-    if (ev.status) env.status = ev.status;
-    return env;
-  };
-  const btn = el("button", { class: "go", on: { click: async () => {
-    let env;
-    try { env = buildEnv(); } catch (e) { out.hidden = false; out.textContent = e.message; return; }
-    btn.disabled = true; out.hidden = false;
-    try {
-      const r = await call("/events", { method: "POST", body: JSON.stringify(env) });
-      out.textContent = "HTTP " + r.status + " " + r.body.status;
-      setTimeout(loadDetail, 700);
-    } catch (e) { out.textContent = "HTTP " + e.status + " " + e.message; btn.disabled = false; }
-  } } }, "Fire");
-  const show = el("button", { class: "plain", title: "See and edit the whole event before it is sent", on: { click: () => {
-    try { payloadEditor({ title: ev.event_type + (ev.status ? " (" + ev.status + ")" : "") + ": the full event", payload: buildEnv(), onSent: () => setTimeout(loadDetail, 700) }); }
-    catch (e) { out.hidden = false; out.textContent = e.message; }
-  } } }, "Payload...");
-  // an event an open task raises is not fired by hand: the task is how it happens
-  const tiedNote = tiedTask ? el("div", { class: "mute" }, "Tied to the task \"" + tiedTask.title + "\" above: complete that task instead.") : "";
-  if (tiedTask) { btn.disabled = true; show.disabled = true; btn.title = show.title = "Tied to the task \"" + tiedTask.title + "\" above: complete the task instead"; }
-  return [
-    el("div", {}, el("b", {}, ev.event_type), el("div", { class: "mute" }, ev.description || "")),
-    ev.status ? el("span", { class: "tag" }, ev.status) : el("span", { class: "mute" }, "-"),
-    el("div", {}, tags(ev.for_steps), el("div", { class: "mute" }, ev.for_needs.join("; "))),
-    el("div", {}, values || "", idents || "", !values && !idents ? el("span", { class: "mute" }, "nothing") : ""),
-    el("div", {}, el("div", { class: "row" }, btn, show), tiedNote, out),
-  ];
-}
-function stateCard(d) {
-  return el("div", { class: "card" }, el("h2", {}, "What has been recorded"),
-    el("div", {}, el("b", {}, "Decisions")),
-    d.decisions.length ? table(["Kind", "Outcome", "Version", "By"], d.decisions.map((x) => [x.kind, x.outcome, x.version_no, x.decided_by])) : el("div", { class: "mute" }, "none"),
-    el("div", {}, el("b", {}, "Values (personal data is hidden)")),
-    d.values.length ? table(["Field", "Value", "Version", "Source", "Status"], d.values.map((x) => [x.label, typeof x.value === "object" ? JSON.stringify(x.value) : x.value, x.version_no, x.source, x.validation_status])) : el("div", { class: "mute" }, "none"),
-    el("div", {}, el("b", {}, "Identifiers of the customer")),
-    d.identifiers.length ? table(["Type", "Value", "Applies to", "Source", "Status"], d.identifiers.map((x) => [x.id_type, x.id_value, x.applies_to, x.source, x.status])) : el("div", { class: "mute" }, "none"),
-    el("div", {}, el("b", {}, "Accounts (the customer and its child sites)")),
-    d.accounts.length ? table(["Key", "Name", "Child of", "Salesforce id", "License state", "License type", "Address", "DEA number"], d.accounts.map((x) => [x.account_key, x.name, x.parent_key || "(the customer)", x.salesforce_id || "", (x.attributes || {}).license_state || "", (x.attributes || {}).license_type || "", (x.attributes || {}).address || "", (x.attributes || {}).dea_number || ""])) : el("div", { class: "mute" }, "none"),
-    el("div", {}, el("b", {}, "Events seen")), tags(d.events_seen));
 }
 // ---- the payload editor: the whole event, exactly as it is sent to POST /events
 function payloadEditor(opts) {
@@ -660,8 +642,8 @@ async function loadStartOptions() {
     startEvent = body.event_type;
     $("stEvent").textContent = startEvent ? "event: " + startEvent : "no start event is configured";
     $("stType").replaceChildren(...body.customer_types.map((c) => el("option", { value: c }, c)));
-    // workflow v2 is the one being built: it is preselected; the other types still run the 21-step workflow
-    const preferred = ["wf_v2", "independent_pharmacy"].find((t) => body.customer_types.includes(t));
+    // every customer type starts on the same workflow; the hero customer's type is preselected
+    const preferred = ["independent_pharmacy"].find((t) => body.customer_types.includes(t));
     if (preferred) $("stType").value = preferred;
   } catch (e) {
     $("stType").replaceChildren(el("option", { value: "" }, "(not loaded)"));
@@ -843,10 +825,11 @@ function cfgButtons() {
 function cfgRender() {
   const v = cfg.version; cfgButtons();
   const tabs = el("div", { class: "row", style: "margin:8px 0" },
-    ...["steps", "facts"].map((n) => el("button", { class: cfg.view === n ? "go" : "plain", on: { click: () => { cfg.view = n; cfgRender(); } } }, n === "steps" ? "Steps (" + v.steps.length + ")" : "Facts (" + v.facts.length + ")")));
+    ...["steps", "facts", "milestones"].map((n) => el("button", { class: cfg.view === n ? "go" : "plain", on: { click: () => { cfg.view = n; cfgRender(); } } },
+      n === "steps" ? "Steps (" + v.steps.length + ")" : n === "facts" ? "Facts (" + v.facts.length + ")" : "Handoff milestones (" + (v.milestones || []).length + ")")));
   const head = el("div", { class: "card" }, el("b", {}, v.workflow_key + " version " + v.version_no), " is ", el("b", {}, v.status),
     v.editable ? " - you can edit it." : el("span", { class: "mute" }, " - read only. Use \"Create / open draft\" to change the workflow."));
-  $("cfgBody").replaceChildren(head, tabs, cfg.view === "steps" ? cfgSteps() : cfgFacts());
+  $("cfgBody").replaceChildren(head, tabs, cfg.view === "steps" ? cfgSteps() : cfg.view === "facts" ? cfgFacts() : cfgMilestones());
 }
 async function cfgSave(path, body, out) {
   try { await call(path, { method: "PATCH", body: JSON.stringify(body) }); out.textContent = "Saved."; out.className = "mute"; await cfgLoadVersion(cfg.version.version_id); }
@@ -892,7 +875,7 @@ function cfgSteps() {
         const fires = el("select", { disabled: ro }, ...["on_start", "on_done"].map((x) => el("option", { value: x, selected: x === a.fires_when }, x)));
         const apos = el("input", { type: "number", value: a.position, disabled: ro, style: "width:90px" });
         const params = jsonBox(a.params, ro, 100); const o3 = el("span", { class: "mute" });
-        const target = a.queue ? "queue " + a.queue : a.adapter_operation ? "adapter " + a.adapter_operation : a.template ? "template " + a.template + " to " + a.audience : "";
+        const target = a.params.role ? "for " + a.params.role + " (" + a.params.user_type + ")" : a.adapter_operation ? "adapter " + a.adapter_operation : a.template ? "template " + a.template + " to " + a.audience : "";
         return el("div", { style: "border-top:1px solid var(--line);padding:6px 0" }, el("b", {}, a.action_type), " ", el("span", { class: "tag" }, target || "no target"),
           el("div", { class: "row" }, field("Fires when", fires), field("Position", apos)), field("Parameters", params),
           el("button", { class: "plain", disabled: ro, on: { click: () => {
@@ -926,6 +909,48 @@ function cfgFacts() {
       } } }, "Save fact"), " ", out));
   }
   return el("div", { style: "display:grid;grid-template-columns:minmax(260px,1fr) 2fr;gap:14px;align-items:start" }, el("div", {}, filter, listBox), right);
+}
+function cfgMilestones() {
+  const v = cfg.version, ro = !v.editable, ms = v.milestones || [];
+  const facts = v.facts.map((f) => f.fact_key);
+  const factPick = (current) => el("select", { disabled: ro, style: "width:100%" }, ...facts.map((k) => el("option", { value: k, selected: k === current }, k)));
+  const say = (out, text, bad) => { out.textContent = text; out.className = bad ? "bad" : "mute"; };
+  const run = async (out, fn) => {
+    try { await fn(); await cfgLoadVersion(v.version_id); } catch (e) { say(out, "HTTP " + e.status + " " + e.message, true); }
+  };
+  const byFunction = [];
+  for (const m of ms) {
+    let g = byFunction.find((x) => x.key === m.function_key);
+    if (!g) { g = { key: m.function_key, label: m.function_label, items: [] }; byFunction.push(g); }
+    g.items.push(m);
+  }
+  const card = el("div", { class: "card" }, el("h2", {}, "Handoff milestones"),
+    el("div", { class: "mute" }, "The milestones each function needs, in order. A milestone is reached when its fact is true: pick the fact that says so (edit the fact in the Facts tab). Changes apply to a draft; publish to make them live."));
+  for (const g of byFunction) {
+    const flabel = el("input", { value: g.label, disabled: ro, style: "width:260px" }), fout = el("span", { class: "mute" });
+    const rows = g.items.map((m) => {
+      const label = el("input", { value: m.label, disabled: ro, style: "width:100%" });
+      const pos = el("input", { type: "number", min: "1", value: String(m.position), disabled: ro, style: "width:60px" });
+      const fact = factPick(m.fact_key), out = el("span", { class: "mute" });
+      return [pos, label, fact, el("span", {},
+        el("button", { class: "go", disabled: ro, on: { click: () => run(out, () => call("/configurator/milestones/" + m.id, { method: "PATCH", body: JSON.stringify({ label: label.value.trim(), position: Number(pos.value), fact_key: fact.value }) })) } }, "Save"), " ",
+        el("button", { class: "plain", disabled: ro, on: { click: () => { if (confirm("Remove the milestone " + m.label + "?")) run(out, () => call("/configurator/milestones/" + m.id, { method: "DELETE" })); } } }, "Remove"), " ", out)];
+    });
+    card.append(el("h3", { style: "margin:14px 0 6px" }, g.key), el("div", { class: "row" }, "Function name ", flabel,
+      el("button", { class: "plain", disabled: ro, on: { click: () => run(fout, async () => { for (const m of g.items) await call("/configurator/milestones/" + m.id, { method: "PATCH", body: JSON.stringify({ function_label: flabel.value.trim() }) }); }) } }, "Rename"), fout),
+      table(["Order", "Milestone", "Reached when this fact is true", ""], rows));
+  }
+  if (!ro) {
+    const f = { fn: el("input", { placeholder: "function key, e.g. credit", style: "width:180px" }), fl: el("input", { placeholder: "function name (new function)", style: "width:200px" }),
+      pos: el("input", { type: "number", min: "1", placeholder: "order", style: "width:70px" }), key: el("input", { placeholder: "milestone key", style: "width:170px" }),
+      label: el("input", { placeholder: "label", style: "width:220px" }), fact: factPick(facts[0]) }, out = el("span", { class: "mute" });
+    card.append(el("h3", { style: "margin:16px 0 6px" }, "Add a milestone"),
+      el("div", { class: "mute" }, "An existing function key adds to that function. A new key makes a new function (it goes last)."),
+      el("div", { class: "row" }, f.fn, f.fl, f.pos, f.key, f.label, f.fact,
+        el("button", { class: "go", on: { click: () => run(out, () => call("/configurator/versions/" + v.version_id + "/milestones", { method: "POST", body: JSON.stringify({
+          function_key: f.fn.value.trim(), function_label: f.fl.value.trim() || f.fn.value.trim(), position: Number(f.pos.value), milestone_key: f.key.value.trim(), label: f.label.value.trim(), fact_key: f.fact.value }) })) } }, "Add"), out));
+  }
+  return card;
 }
 $("cfgVersion").addEventListener("change", () => cfgLoadVersion($("cfgVersion").value));
 $("cfgReload").addEventListener("click", () => cfgLoadList($("cfgVersion").value));

@@ -19,7 +19,7 @@ plans nothing new. The payload holds the field, never the value. Pure: no I/O.
 
 TODO(value-check-review): not built. When a check fails the value is ``discrepancy`` and nothing
 happens: there is no task for a person to review it, as there is for a failed document
-(``documents.QUEUE_REVIEW``). It needs a review queue, a task whose approval raises
+(``documents.ROLE_REVIEW``). It needs a task for a reviewer, a task whose approval raises
 ``value_sources.value.checked`` with the status ``resolved``, and a plan for the ``discrepancy``
 stage here.
 """

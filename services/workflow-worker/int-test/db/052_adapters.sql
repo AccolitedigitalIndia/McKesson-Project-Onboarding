@@ -1,7 +1,7 @@
 -- The adapters (outside systems) the steps call, and their operations. Safe to run again (existing rows are updated).
 -- param_schema is a JSON schema for the params of an action. Every operation here takes no required params; the call is about
 -- the onboarding the action belongs to. idempotent is true where calling twice does no harm (a lookup, a check), false where it
--- creates something (an account request, a user, an envelope). Timeouts are first guesses. D&B is left out until it is contracted.
+-- creates something (an account request, a user, an envelope). Timeouts are first guesses.
 
 INSERT INTO config.adapter (created_by, updated_by, adapter_key, name, owner_system)
 VALUES

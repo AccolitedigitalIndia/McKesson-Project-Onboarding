@@ -1,8 +1,8 @@
 """Action payloads: what a step sends when it starts or finishes.
 
-The snapshot gives each action of a step its type, its target (queue, adapter operation or
-template) and ``params``. ``params`` says how to fill the payload from the onboarding, as a mapping
-of **sources**. A source is exactly one of:
+The snapshot gives each action of a step its type, its target (adapter operation or template)
+and ``params``. ``params`` says how to fill the payload from the onboarding, as a mapping of
+**sources**. A source is exactly one of:
 
 ``{"field": "legal_name"}``   the current value of that data field
 ``{"case": "tenant_name"}``   a fact about the onboarding itself (``CASE_ATTRIBUTES``)
@@ -15,12 +15,14 @@ action type               params                                       payload
 ``call_adapter``          ``inputs``: name -> source                   ``operation``, ``inputs``
                          ``fields`` (S07 only: the values it checks,
                          see values.py)
-``create_task``           ``title`` (text), ``context``: label -> src  ``queue``, ``title``,
-                          ``on_complete`` ({"event": type, and         ``context``, ``step``,
-                          optionally "status" and "data"}),            ``on_complete``, ``role``,
-                          ``role`` (a role key) with ``user_type``     ``user_type``
-                          (``internal`` or ``external``): who the task
-                          is for, both or neither
+``create_task``           ``role`` (a role key) and ``user_type``      ``title``, ``context``,
+                          (``internal`` or ``external``): who the      ``step``, ``role``,
+                          task is for, both required; ``title``        ``user_type``,
+                          (text), ``context``: label -> src,           ``priority``,
+                          ``priority`` (a number, 1 or more: higher    ``on_complete``
+                          is more urgent, default 1), ``on_complete``
+                          ({"event": type, and optionally "status"
+                          and "data"})
 ``send_notice``           ``variables``: name -> source                ``template``, ``audience``,
                                                                        ``variables``
 ``invite_user``           (none)                                       ``what``, ``goes_to``
@@ -91,6 +93,8 @@ _ALLOWED = {
         "on_complete",
         "role",
         "user_type",
+        "priority",
+        "answers",
         "only_if",
         "when",
         "rule",
@@ -142,12 +146,13 @@ def _schedule_problems(params: Mapping[str, Any]) -> list[str]:
 
 
 def _task_audience_problems(params: Mapping[str, Any]) -> list[str]:
-    """``role`` and ``user_type`` say who a task is for. Both or neither: a role name alone does
-    not say whether it is staff or a customer's user."""
+    """``role`` and ``user_type`` say who a task is for, and a task needs both: a role name alone
+    does not say whether it is staff or a customer's user. There is no stored queue: the list a
+    person sees is the tasks addressed to them or to their roles."""
     role, user_type = params.get("role"), params.get("user_type")
     problems: list[str] = []
-    if (role is None) != (user_type is None):
-        problems.append("a task for a person needs both 'role' and 'user_type', or neither")
+    if role is None or user_type is None:
+        problems.append("a task needs both 'role' and 'user_type' (who it is for)")
     if role is not None and not (isinstance(role, str) and _ROLE_KEY.match(role)):
         problems.append("role is a role key such as 'onboarding_specialist'")
     if user_type is not None and user_type not in USER_TYPES:
@@ -190,6 +195,12 @@ def params_problems(action: Action, field_keys: set[str]) -> list[str]:
         )
     if action.action_type == "create_task":
         problems += _task_audience_problems(action.params)
+        priority = action.params.get("priority")
+        if priority is not None and (
+            not isinstance(priority, int) or isinstance(priority, bool) or priority < 1
+        ):
+            problems.append("priority is a whole number, 1 or more")
+        problems += _answers_problems(action.params.get("answers"))
     for marker in ("rule", "part"):
         if marker in action.params and not isinstance(action.params[marker], str):
             problems.append(f"{marker} must be text")
@@ -231,7 +242,7 @@ class PlannedAction:
     position: int
     fires_when: str
     action_type: str
-    target: str  # the queue, the adapter operation, or the template
+    target: str  # the task's role, the adapter operation, or the template
     payload: dict[str, Any]
     missing: tuple[str, ...]  # inputs whose source has no value yet
     idempotency_key: str
@@ -285,6 +296,33 @@ def _key(step: Step, action: Action, run_no: int, payload: dict[str, Any]) -> st
     return f"{step.code}:{run_no}:{action.fires_when}:{action.position}:{digest}"
 
 
+def _answers_problems(answers: Any) -> list[str]:
+    """``answers`` of a task: the choices a person completes it with. Each is
+    ``{"status": key, "label": text}``, and may name the ``event`` it raises (with an optional
+    ``event_status``) and the ``values`` it records. A choice with no event only closes the task."""
+    if answers is None:
+        return []
+    if not isinstance(answers, list) or not answers:
+        return ["answers is a list of choices"]
+    problems: list[str] = []
+    for a in answers:
+        if (
+            not isinstance(a, dict)
+            or not isinstance(a.get("status"), str)
+            or not isinstance(a.get("label"), str)
+            or not isinstance(a.get("event", ""), str)
+            or not isinstance(a.get("event_status", ""), str)
+            or not isinstance(a.get("values", {}), dict)
+            or set(a) - {"status", "label", "event", "event_status", "values"}
+        ):
+            problems.append(
+                'each answer is {"status": text, "label": text, optional "event", '
+                '"event_status", "values": object}'
+            )
+            break
+    return problems
+
+
 def plan_actions(
     step: Step,
     ctx: EvalContext,
@@ -317,18 +355,20 @@ def plan_actions(
             target = str(action.adapter_operation)
             payload = {"operation": action.adapter_operation, "inputs": filled}
         elif action.action_type == "create_task":
-            target = str(action.queue)
+            target = str(action.params["role"])  # validated: with its user_type
             payload = {
-                "queue": action.queue,
                 "title": action.params.get("title") or step.name,
                 "context": filled,
                 "step": step.code,
+                "role": action.params["role"],
+                "user_type": action.params["user_type"],
             }
+            if action.params.get("priority") is not None:
+                payload["priority"] = action.params["priority"]
             if action.params.get("on_complete"):
                 payload["on_complete"] = action.params["on_complete"]
-            if action.params.get("role"):  # validated: with its user_type
-                payload["role"] = action.params["role"]
-                payload["user_type"] = action.params["user_type"]
+            if action.params.get("answers"):
+                payload["answers"] = action.params["answers"]
         elif action.action_type == "invite_user":
             # the person is the onboarding's primary contact: the sender finds them, so the
             # payload holds no email

@@ -1,7 +1,8 @@
-"""``create_task``: a work item in a queue, for a person to do.
+"""``create_task``: a work item for a person to do.
 
-The payload the controller built (``wf_engine.actions``): the queue, the title, the context, and
-``on_complete``, the event that approving the task raises. The task is created in the executor's
+The payload the controller built (``wf_engine.actions``): who the task is for (``role`` and
+``user_type``), its ``priority``, the title, the context, and ``on_complete``, the event that
+approving the task raises. The task is created in the executor's
 transaction, linked to its step instance (``task_ref``), and the outbox row is then marked done in
 that same transaction, so there is never a task whose row is still pending, or a done row without
 its task. A retry (a row claimed again after a crash) finds the task it made and does nothing.
@@ -29,13 +30,15 @@ class OnComplete(BaseModel):
 class CreateTaskPayload(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
-    queue: str = Field(min_length=1)
     title: str = Field(min_length=1)
     context: dict[str, Any] = Field(default_factory=dict)
     on_complete: OnComplete | None = None
-    # who the task is for (set together by the workflow definition, or not at all)
-    role: str | None = None
-    user_type: Literal["internal", "external"] | None = None
+    # who the task is for, and how urgent it is (higher is more urgent)
+    role: str = Field(min_length=1)
+    user_type: Literal["internal", "external"]
+    priority: int = Field(default=1, ge=1)
+    # the choices the task is completed with (see ``wf_engine.actions``): None, approve it
+    answers: list[dict[str, Any]] | None = None
 
 
 class CreateTaskSender(ActionSender):
@@ -50,8 +53,11 @@ class CreateTaskSender(ActionSender):
         try:
             task_uid = await repo.create(
                 ctx.item.onboarding_case_uid,
-                self.payload.queue,
                 self.payload.title,
+                role=self.payload.role,
+                user_type=self.payload.user_type,
+                priority=self.payload.priority,
+                answers=self.payload.answers,
                 context=self.payload.context,
                 step_instance_uid=ctx.item.workflow_step_instance_uid,
                 outbox_action_uid=ctx.item.uid,
@@ -64,10 +70,8 @@ class CreateTaskSender(ActionSender):
                 completion_event_data=self.payload.on_complete.data
                 if self.payload.on_complete
                 else None,
-                for_role=self.payload.role,
-                for_user_type=self.payload.user_type,
             )
         except LookupError:
-            raise PermanentFailure("the queue or the onboarding does not exist") from None
+            raise PermanentFailure("the onboarding does not exist") from None
         if ctx.item.workflow_step_instance_uid is not None:
             await repo.link_to_step(ctx.item.workflow_step_instance_uid, task_uid)

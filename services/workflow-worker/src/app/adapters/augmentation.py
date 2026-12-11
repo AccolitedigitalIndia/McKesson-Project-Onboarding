@@ -7,7 +7,7 @@ the event records it as a decision (``augmentation``), which the step's facts re
 TODO(score): the logic is NOT defined yet (it is a placeholder in the requirement). Today the
 simulation says ``satisfied`` every time. In ``manual`` mode a person gives the answer in the
 Workflow Runner, so both branches can be tried. The real rule will read the lookups' results
-(``lexisnexis_result``, ``hibcc_result``, ``npi_result``, ``dnb_result``) and what Sales entered.
+(``lexisnexis_result``, ``hibcc_result``, ``npi_result``) and what Sales entered.
 """
 
 from __future__ import annotations
@@ -40,6 +40,7 @@ class ScoreAugmentation(AdapterOperation):
             options=(
                 HumanOption("satisfied", "Satisfied"),
                 HumanOption("not_satisfied", "Not satisfied"),
+                HumanOption("error", "Unexpected error"),
             ),
         )
 

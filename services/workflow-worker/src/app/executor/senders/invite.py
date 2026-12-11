@@ -6,10 +6,10 @@ user-service and Okta) to invite the contact, who is the pending primary user of
 tenant. S21 is not done until the invitation has flowed back as the event ``okta.invitation.sent``
 (``INVITATION_SENT_EVENT``).
 
-**Manual mode** (``WORKER_ADAPTERS=manual``): the sender raises a task for a person, in the yellow
-queue of the tasks that stand in for an outside system (``ADAPTER_QUEUE``), in place of the
-invitation service. It belongs to no step or action of a workflow. Approving it raises
-``okta.invitation.sent``, which is what lets S21 finish. A retry finds the task it made.
+**Manual mode** (``WORKER_ADAPTERS=manual``): the sender raises a task for a person
+(``ADAPTER_ROLE``, staff who play the outside system's part), in place of the invitation service.
+It belongs to no step or action of a workflow. Approving it raises ``okta.invitation.sent``, which
+is what lets S21 finish. A retry finds the task it made.
 
 TODO(invitation): MOCK. Nothing is sent. The sender answers ``INVITATION_SENT``, raises
 ``okta.invitation.sent`` itself and the row is marked done, so the flow can be tried end to end.
@@ -26,7 +26,7 @@ from onboard_logging import get_logger
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import text
 
-from app.adapters.base import ADAPTER_QUEUE
+from app.adapters.base import ADAPTER_ROLE, ADAPTER_USER_TYPE
 from app.errors import ApiError
 from app.executor.base import ActionSender, PermanentFailure, SendContext
 from app.repository.intake import IntakeRepository
@@ -68,12 +68,12 @@ class InviteUserSender(ActionSender):
                 {"c": ctx.item.onboarding_case_uid},
             )
         ).one()
-        await repo.ensure_queue(ADAPTER_QUEUE, "Simulated outside systems")
         try:
             await repo.create(
                 ctx.item.onboarding_case_uid,
-                ADAPTER_QUEUE,
                 "Invitation: send the sign-in invitation to the primary contact",
+                role=ADAPTER_ROLE,
+                user_type=ADAPTER_USER_TYPE,
                 context={
                     "Customer": found[0],
                     "Opportunity": found[1],
@@ -86,7 +86,7 @@ class InviteUserSender(ActionSender):
                 completion_event_type=INVITATION_SENT_EVENT,
             )
         except LookupError:
-            raise PermanentFailure("the simulated systems queue does not exist") from None
+            raise PermanentFailure("the onboarding does not exist") from None
         log.info(
             "invitation_task_raised",
             onboarding_case_uid=str(ctx.item.onboarding_case_uid),

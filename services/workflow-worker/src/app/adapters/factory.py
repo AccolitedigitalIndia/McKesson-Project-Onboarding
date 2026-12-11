@@ -87,7 +87,6 @@ def default_adapters(mode: str) -> AdapterFactory:
         from app.adapters.augmentation import ScoreAugmentation
         from app.adapters.documents import DocumentCheck, SimulatedDocumentClient
         from app.adapters.lookups import (
-            DnbLookup,
             HibccLookup,
             HibccRequestHin,
             LexisNexisLookup,
@@ -104,7 +103,7 @@ def default_adapters(mode: str) -> AdapterFactory:
         from app.adapters.values import CheckValue, SimulatedValueClient
 
         client = SimulatedLookupClient()
-        for operation in (LexisNexisLookup, HibccLookup, HibccRequestHin, NpiLookup, DnbLookup):
+        for operation in (LexisNexisLookup, HibccLookup, HibccRequestHin, NpiLookup):
             factory.register(operation, client)
         factory.register(ScoreAugmentation, SimulatedScoreClient())
         factory.register(DocumentCheck, SimulatedDocumentClient())

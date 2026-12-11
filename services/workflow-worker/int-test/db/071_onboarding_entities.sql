@@ -1,5 +1,4 @@
 -- S01 creates the onboarding's entities, one action each, driven by events, and ends with the validation of what it created. Safe to run again.
--- Runs BEFORE 072_child_workflow.sql, so the child workflow (a copy of this draft) has them too.
 --
 -- The tenant and the onboarding itself are created before S01, by the start event's prerequisite actions (056_events.sql): a step
 -- needs an onboarding, and an onboarding needs a tenant. Everything else is an action of S01 (fires_when on_event: it fires once

@@ -23,6 +23,8 @@ LOOKUP_SCHEMA = {
 
 
 def action(kind: str, position: int, params: dict[str, Any], **target: Any) -> dict[str, Any]:
+    if kind == "create_task" and "role" not in params and "user_type" not in params:
+        params = {"role": "onboarding.specialist", "user_type": "internal", **params}
     base: dict[str, Any] = {
         "position": position,
         "fires_when": "on_start",
@@ -96,10 +98,11 @@ def test_a_task_gets_a_title_and_context_from_fields_the_case_and_fixed_values()
             "Reason": {"value": "new customer"},
         },
     }
-    (planned,) = plan(snapshot_with(action("create_task", 1, params, queue="sales_ops")))
-    assert planned.target == "sales_ops"
+    (planned,) = plan(snapshot_with(action("create_task", 1, params)))
+    assert planned.target == "onboarding.specialist"
     assert planned.payload == {
-        "queue": "sales_ops",
+        "role": "onboarding.specialist",
+        "user_type": "internal",
         "title": "Approve primary contact",
         "context": {
             "Contact email": "a@b.test",
@@ -139,20 +142,28 @@ def test_on_complete_is_only_for_a_task_and_must_name_an_event() -> None:
 
 
 def test_a_task_for_a_person_carries_the_role_and_the_kind_of_user() -> None:
-    internal = {"role": "onboarding_specialist", "user_type": "internal"}
+    internal = {"role": "onboarding.specialist", "user_type": "internal"}
     external = {"role": "primary", "user_type": "external"}
     for params in (internal, external):
         (planned,) = plan(snapshot_with(action("create_task", 1, params, queue="q")))
         assert planned.payload["role"] == params["role"]
         assert planned.payload["user_type"] == params["user_type"]
     (plain,) = plan(snapshot_with(action("create_task", 1, {}, queue="q")))
-    assert "role" not in plain.payload and "user_type" not in plain.payload
+    assert "priority" not in plain.payload  # left out: the task gets the default, 1
+    (urgent,) = plan(snapshot_with(action("create_task", 1, {"priority": 5})))
+    assert urgent.payload["priority"] == 5
 
 
 def test_the_role_and_user_type_of_a_task_are_both_given_and_valid() -> None:
     bad: list[tuple[dict[str, Any], str]] = [
-        ({"role": "onboarding_specialist"}, "both 'role' and 'user_type'"),
+        ({"role": "onboarding.specialist"}, "both 'role' and 'user_type'"),
         ({"user_type": "internal"}, "both 'role' and 'user_type'"),
+        ({"role": "onboarding.specialist", "user_type": "internal", "priority": 0}, "priority"),
+        (
+            {"role": "onboarding.specialist", "user_type": "internal", "priority": "high"},
+            "priority",
+        ),
+        ({"role": "onboarding.specialist", "user_type": "internal", "priority": True}, "priority"),
         ({"role": "x", "user_type": "staff"}, "user_type is one of internal, external"),
         ({"role": "Onboarding Specialist", "user_type": "internal"}, "role is a role key"),
         ({"role": "", "user_type": "internal"}, "role is a role key"),

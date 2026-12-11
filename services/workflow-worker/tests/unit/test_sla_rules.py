@@ -10,7 +10,12 @@ from pydantic import ValidationError
 from app import sla_rules
 from app.sla_rules import SlaRule
 
-TASK = {"kind": "task", "queue": "onboarding_specialist", "title": "Follow up"}
+TASK = {
+    "kind": "task",
+    "role": "onboarding.specialist",
+    "user_type": "internal",
+    "title": "Follow up",
+}
 
 
 def rule(**over: Any) -> SlaRule:
@@ -40,7 +45,8 @@ def test_a_reminder_and_an_expiry_become_four_actions_in_order() -> None:
     assert actions[2]["params"]["event"] == expiry_due
     assert actions[3]["params"]["when"] == {"event_seen": expiry_due}
     assert all(a["params"]["rule"] == "invitation" for a in actions)
-    assert [a["queue"] for a in actions] == [None, "onboarding_specialist"] * 2
+    assert [a["params"].get("role") for a in actions] == [None, "onboarding.specialist"] * 2
+    assert [a["params"].get("user_type") for a in actions] == [None, "internal"] * 2
 
 
 def test_a_rule_that_starts_with_the_step_schedules_on_start() -> None:
@@ -64,7 +70,7 @@ def test_a_notice_response_names_a_template_and_an_audience() -> None:
     )
     assert [a["action_type"] for a in actions] == ["schedule_event", "send_notice"]
     assert actions[1]["template"] == "outstanding_items" and actions[1]["audience"] == "customer"
-    assert actions[1]["queue"] is None
+    assert "role" not in actions[1]["params"]
 
 
 def test_the_calendar_is_carried_to_the_schedule() -> None:
@@ -110,7 +116,9 @@ def test_a_start_with_the_step_and_a_calendar_read_back_too() -> None:
         {"reminder": None},  # an expiry that counts from a reminder that is not there
         {"reminder": {"after": "soon", "respond": TASK}},
         {"reminder": {"after": "2 months", "respond": TASK}},
-        {"reminder": {"after": "1 day", "respond": {"kind": "task", "queue": "q"}}},
+        {
+            "reminder": {"after": "1 day", "respond": {"kind": "task", "role": "r", "title": "t"}}
+        },  # no user type
         {"reminder": {"after": "1 day", "respond": {"kind": "notice", "template": "t"}}},
         {"reminder": {"after": "1 day", "respond": {**TASK, "template": "t"}}},
         {"start_event": "NotAnEvent"},

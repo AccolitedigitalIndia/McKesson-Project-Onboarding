@@ -64,7 +64,11 @@ class CheckValue(AdapterOperation):
         return HumanTask(
             title="Value check: is this value valid?",
             context={"Field": self.inputs.field_key},
-            options=(HumanOption("passed", "Passed"), HumanOption("failed", "Failed")),
+            options=(
+                HumanOption("passed", "Passed"),
+                HumanOption("failed", "Failed"),
+                HumanOption("error", "Unexpected error"),
+            ),
         )
 
     def event_data(self) -> dict[str, str]:

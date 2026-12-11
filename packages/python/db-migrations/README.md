@@ -121,6 +121,8 @@ migrations/
     WFE_0001_workflow_engine_schema.py  the workflow engine: the config and runtime schemas (follows MPL971_0001)
     WFE_0002_case_owning_tenant.py      runtime.onboarding_case.owning_tenant_uid: the internal tenant that owns a case
     WFE_0003_task_for_role_and_user_type.py  runtime.task.for_role / for_user_type: who a task is for (role, internal or external)
+    WFE_0004_retire_queue_part1.py      tasks are addressed by role, user type and priority, not by a queue: backfill, queue_uid optional, escalation tables dropped (part 2 drops config.queue)
+    WFE_0005_milestones.py              handoff readiness: config.milestone, the milestones each function needs and the fact that marks each
 tests/
   unit/                                 no database needed
   integration/                          needs PostgreSQL 16 (see Tests)

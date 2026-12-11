@@ -136,7 +136,7 @@ async def test_downgrading_wfe_0001_removes_both_schemas_and_upgrading_brings_th
             )
             == 2
         )
-        assert await scalar(c, "SELECT version_num FROM alembic_version") == "WFE_0003"
+        assert await scalar(c, "SELECT version_num FROM alembic_version") == "WFE_0005"
 
 
 @pytest.mark.parametrize(

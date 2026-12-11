@@ -32,11 +32,11 @@ VALUES
    'E09 Form signed. A DocuSign envelope for the credit application, the GPO enrollment or a manufacturer declaration is completed.'),
   ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'docusign.envelope.declined_or_voided', 'docusign', NULL, '$.envelope_id', '$.status', ARRAY['declined', 'voided']::text[],
    'E10 Form declined or voided. A DocuSign envelope is declined or voided, so the form is not signed.'),
-  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'adapters.lookup.responded', 'adapters', NULL, '$.onboarding_id', '$.result', ARRAY['found', 'not_found', 'error']::text[],
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'adapters.lookup.responded', 'adapters', NULL, '$.onboarding_id', '$.result', ARRAY['found', 'not_found', 'error', 'ignored']::text[],
    'E11 LexisNexis, HIBCC and NPI respond. The data enrichment sources answer the lookups the step asked for.'),
   ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'hibcc.hin.issued', 'hibcc', NULL, '$.request_id', NULL, NULL::text[],
    'E12 HIBCC issues the HIN. HIBCC issues a HIN for a ship-to site. It takes two to three weeks, and HIBCC phones the physician.'),
-  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'document_ai.document.checked', 'document_ai', NULL, '$.document_id', '$.result', ARRAY['clean', 'infected', 'passed', 'failed', 'resolved']::text[],
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'document_ai.document.checked', 'document_ai', NULL, '$.document_id', '$.result', ARRAY['clean', 'infected', 'passed', 'failed', 'resolved', 'error']::text[],
    'E13 Document AI or the malware scan finishes. The scan and the AI check of an uploaded document are finished.'),
   ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'manufacturer.declaration.responded', 'manufacturer', NULL, '$.declaration_id', '$.response', ARRAY['accepted', 'rejected']::text[],
    'E14 Manufacturer responds. A manufacturer answers a declaration.'),
@@ -78,7 +78,7 @@ VALUES
    'Sales Ops approved or rejected the primary contact of an onboarding (S21 Contact approval).'),
   ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'executor.replay.succeeded', 'executor', NULL, '$.onboarding_id', NULL, NULL::text[],
    'A dead-lettered action was replayed and succeeded. The counterpart of executor.call.failed (E16).'),
-  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'value_sources.value.checked', 'value_sources', NULL, '$.onboarding_id', '$.result', ARRAY['passed', 'failed', 'resolved']::text[],
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'value_sources.value.checked', 'value_sources', NULL, '$.onboarding_id', '$.result', ARRAY['passed', 'failed', 'resolved', 'error']::text[],
    'The check of one value finished (S07 Value validation). The data names the field; the status is passed, failed, or resolved by a person.')
 ON CONFLICT (event_type) DO UPDATE SET
   source_system = EXCLUDED.source_system,
@@ -134,7 +134,7 @@ FROM (VALUES
   ('salesforce.pricing.approved', 1, 'record_values', '{"source": "sales", "fields": ["pricing_approved"]}'),
   ('command_center.gpo_enrollment.returned', 1, 'record_values', '{"source": "employee", "fields": ["gpo_status"]}'),
   ('hibcc.hin.issued', 1, 'record_identifier', '{"types": ["hin"], "status": "verified"}'),
-  ('adapters.lookup.responded', 1, 'record_values', '{"source": "lookup", "fields": ["lexisnexis_result", "hibcc_result", "npi_result"]}'),
+  ('adapters.lookup.responded', 1, 'record_values', '{"source": "lookup", "fields": ["lexisnexis_result", "hibcc_result", "npi_result", "lexisnexis_failed", "hibcc_failed", "npi_failed"]}'),
   ('adapters.lookup.responded', 2, 'record_identifier', '{"types": ["hin", "npi"], "status": "verified"}')
 ) AS a(event_type, position, action_type, params)
 JOIN config.event_definition d ON d.event_type = a.event_type

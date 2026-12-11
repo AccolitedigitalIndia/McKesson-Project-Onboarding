@@ -34,9 +34,12 @@ Outcome = Literal[
 ]
 
 
-# The queue of the human tasks that stand in for an outside system (see ``HumanTask``). It is not a
-# queue of any step: nothing in a workflow definition sends work to it.
-ADAPTER_QUEUE = "simulated_systems"
+# Who the human tasks that stand in for an outside system are for (see ``HumanTask``): whoever
+# plays the system's part in a test. This is not a role of ``onboard.auth_group``: nobody holds it,
+# so no person's list has these tasks, and only the Workflow Runner shows them (as "Needs your
+# choice"). Nothing in a workflow definition sends work to it. In production the system answers
+# and none exist.
+ADAPTER_ROLE, ADAPTER_USER_TYPE = "simulated_systems", "internal"
 
 
 class AdapterError(Exception):

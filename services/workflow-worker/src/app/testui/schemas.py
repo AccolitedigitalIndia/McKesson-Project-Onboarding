@@ -65,7 +65,7 @@ class ActionQueuedOut(BaseModel):
     step: str | None
     action_type: str
     what: str | None  # the task's title, the adapter operation, the notice template
-    goes_to: str | None  # the queue, the adapter, the audience
+    goes_to: str | None  # the role, the adapter, the audience
     status: str  # the delivery: pending, processing, done, failed, dead_letter
     # What has happened, in words: waiting to be sent, task open, task done, system called ...
     progress: str = ""
@@ -165,6 +165,10 @@ class WorkflowDetail(BaseModel):
     opportunity_id: str
     tenant_code: str
     status: str
+    # The case state panel: the case status and the internal tenant that owns (works) the case.
+    owning_tenant: str
+    started_at: datetime
+    completed_at: datetime | None = None
     customer_type: str
     workflow: str
     version_no: int

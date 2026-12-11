@@ -26,7 +26,6 @@ _SYSTEMS = {
     "lexisnexis": "LexisNexis",
     "hibcc": "HIBCC",
     "npi": "The NPI registry",
-    "dnb": "D&B",
     "augmentation": "The augmentation score",
     "document_ai": "Document AI",
     "value_sources": "The value check",

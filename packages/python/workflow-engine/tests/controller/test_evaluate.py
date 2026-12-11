@@ -22,11 +22,11 @@ def task(position: int, when: str = "on_start", **params: Any) -> dict[str, Any]
         "position": position,
         "fires_when": when,
         "action_type": "create_task",
-        "queue": "sales_ops",
+        "queue": None,
         "adapter_operation": None,
         "template": None,
         "audience": None,
-        "params": params,
+        "params": {"role": "onboarding.specialist", "user_type": "internal", **params},
         "param_schema": None,
     }
 
@@ -189,7 +189,7 @@ def test_the_decision_carries_the_facts_for_the_log() -> None:
 def on_event(position: int, when: dict[str, Any] | None) -> dict[str, Any]:
     action = task(position, "on_event")
     if when is not None:
-        action["params"] = {"when": when}
+        action["params"]["when"] = when
     return action
 
 

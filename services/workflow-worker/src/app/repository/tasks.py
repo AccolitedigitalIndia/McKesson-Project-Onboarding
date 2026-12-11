@@ -1,7 +1,9 @@
 """Tasks: the work items people do, in ``runtime.task``.
 
 A task is created from a ``create_task`` outbox row (by the executor's ``CreateTaskSender``),
-completed by a person (``complete``), and listed for the people who work a queue. No function
+completed by a person (``complete``), and listed for the people it is for. A task has no queue:
+it says who it is for (``for_role`` and ``for_user_type``) and how urgent it is (``priority``); the
+list a person sees is the tasks addressed to them or to their roles. No function
 logs a title, a context or a note: they hold personal data (ADR-0005).
 """
 
@@ -16,6 +18,7 @@ from typing import Any
 from mckesson_db.access import TenantScope
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
+from wf_engine.documents import ROLE_REQUEST, USER_TYPE_REQUEST
 
 from app.repository.intake import SYSTEM
 
@@ -29,7 +32,6 @@ class TaskRow:
     onboarding_case_uid: uuid.UUID
     opportunity_id: str
     step_code: str | None
-    queue_key: str
     title: str
     context: dict[str, Any]
     status: str
@@ -50,46 +52,47 @@ class TaskRow:
     # Who the task is for, when its action said so: a role key and "internal" or "external".
     for_role: str | None = None
     for_user_type: str | None = None
+    # The choices the task is completed with, when its action named them (retry, ignore ...).
+    answers: list[dict[str, Any]] | None = None
 
 
 _SELECT = (
-    "SELECT t.uid, t.tenant_uid, t.onboarding_case_uid, c.opportunity_id, s.code, q.queue_key, "
+    "SELECT t.uid, t.tenant_uid, t.onboarding_case_uid, c.opportunity_id, s.code, "
     "t.title, t.context, t.status, t.priority, t.due_at, t.completion_event_type, t.outcome, "
     "t.completed_by, t.completed_at, t.created_at, t.completion_event_status, "
     "t.completion_event_data, t.outbox_action_uid, c.owning_tenant_uid, t.for_role, "
-    "t.for_user_type FROM runtime.task t "
+    "t.for_user_type, t.answers FROM runtime.task t "
     "JOIN runtime.onboarding_case c ON c.uid = t.onboarding_case_uid "
-    "JOIN config.queue q ON q.uid = t.queue_uid "
     "LEFT JOIN runtime.workflow_step_instance i ON i.uid = t.workflow_step_instance_uid "
     "LEFT JOIN config.workflow_step s ON s.uid = i.workflow_step_uid "
 )
 
 
 def _row(r: Any) -> TaskRow:
-    context = json.loads(r[7]) if isinstance(r[7], str) else r[7]
+    context = json.loads(r[6]) if isinstance(r[6], str) else r[6]
     return TaskRow(
         uid=r[0],
         tenant_uid=r[1],
         onboarding_case_uid=r[2],
         opportunity_id=r[3],
         step_code=r[4],
-        queue_key=r[5],
-        title=r[6],
+        title=r[5],
         context=context,
-        status=r[8],
-        priority=r[9],
-        due_at=r[10],
-        completion_event_type=r[11],
-        outcome=r[12],
-        completed_by=r[13],
-        completed_at=r[14],
-        created_at=r[15],
-        completion_event_status=r[16],
-        completion_event_data=json.loads(r[17]) if isinstance(r[17], str) else r[17],
-        outbox_action_uid=r[18],
-        owning_tenant_uid=r[19],
-        for_role=r[20],
-        for_user_type=r[21],
+        status=r[7],
+        priority=r[8],
+        due_at=r[9],
+        completion_event_type=r[10],
+        outcome=r[11],
+        completed_by=r[12],
+        completed_at=r[13],
+        created_at=r[14],
+        completion_event_status=r[15],
+        completion_event_data=json.loads(r[16]) if isinstance(r[16], str) else r[16],
+        outbox_action_uid=r[17],
+        owning_tenant_uid=r[18],
+        for_role=r[19],
+        for_user_type=r[20],
+        answers=json.loads(r[21]) if isinstance(r[21], str) else r[21],
     )
 
 
@@ -100,9 +103,11 @@ class TaskRepository:
     async def create(
         self,
         case_uid: uuid.UUID,
-        queue_key: str,
         title: str,
         *,
+        role: str,
+        user_type: str,
+        priority: int = 1,
         context: dict[str, Any] | None = None,
         step_instance_uid: uuid.UUID | None = None,
         outbox_action_uid: uuid.UUID | None = None,
@@ -110,31 +115,28 @@ class TaskRepository:
         completion_event_status: str | None = None,
         completion_event_data: dict[str, Any] | None = None,
         due_at: datetime | None = None,
-        for_role: str | None = None,
-        for_user_type: str | None = None,
+        answers: list[dict[str, Any]] | None = None,
     ) -> uuid.UUID:
-        """A task in a queue, for an onboarding. The tenant and the priority are taken from the
-        onboarding and the queue. Raises ``LookupError`` if either does not exist."""
+        """A task for an onboarding, addressed to a role and a kind of user (``internal`` or
+        ``external``), with a priority (higher is more urgent). The tenant is the onboarding's.
+        Raises ``LookupError`` if the onboarding does not exist."""
         row = (
             await self.session.execute(
-                text(
-                    "SELECT c.tenant_uid, q.uid, q.priority_weight FROM runtime.onboarding_case c, "
-                    "config.queue q WHERE c.uid = :c AND q.queue_key = :q"
-                ),
-                {"c": case_uid, "q": queue_key},
+                text("SELECT tenant_uid FROM runtime.onboarding_case WHERE uid = :c"),
+                {"c": case_uid},
             )
         ).first()
         if row is None:
-            raise LookupError("no such onboarding or queue")
+            raise LookupError("no such onboarding")
         created = await self.session.execute(
             text(
                 "INSERT INTO runtime.task (created_by, updated_by, tenant_uid, "
-                "onboarding_case_uid, workflow_step_instance_uid, outbox_action_uid, queue_uid, "
+                "onboarding_case_uid, workflow_step_instance_uid, outbox_action_uid, "
                 "title, context, completion_event_type, completion_event_status, "
-                "completion_event_data, priority, due_at, for_role, for_user_type) "
-                "VALUES (:sys, :sys, :t, :c, :i, :o, :q, "
+                "completion_event_data, priority, due_at, for_role, for_user_type, answers) "
+                "VALUES (:sys, :sys, :t, :c, :i, :o, "
                 ":title, CAST(:ctx AS jsonb), :ev, :evs, CAST(:evd AS jsonb), :p, :due, "
-                ":role, :utype) "
+                ":role, :utype, CAST(:answers AS jsonb)) "
                 "RETURNING uid"
             ),
             {
@@ -143,33 +145,20 @@ class TaskRepository:
                 "c": case_uid,
                 "i": step_instance_uid,
                 "o": outbox_action_uid,
-                "q": row[1],
                 "title": title,
                 "ctx": json.dumps(context or {}, default=str),
                 "ev": completion_event_type,
                 "evs": completion_event_status,
                 "evd": json.dumps(completion_event_data or {}),
-                "p": max(int(row[2]), 1),
+                "p": max(int(priority), 1),
                 "due": due_at,
-                "role": for_role,
-                "utype": for_user_type,
+                "role": role,
+                "utype": user_type,
+                "answers": json.dumps(answers) if answers else None,
             },
         )
         uid: uuid.UUID = created.scalar_one()
         return uid
-
-    async def ensure_queue(self, queue_key: str, name: str) -> None:
-        """Make the queue if it is not there. Only for the queue of the tasks that stand in for an
-        outside system (``manual`` adapters): it is created on first use, in a development
-        environment, and no seed or migration has to know about it."""
-        await self.session.execute(
-            text(
-                "INSERT INTO config.queue (created_by, updated_by, queue_key, name, roles) "
-                "VALUES (:sys, :sys, :k, :n, ARRAY[CAST(:k AS text)]) "
-                "ON CONFLICT (queue_key) DO NOTHING"
-            ),
-            {"sys": SYSTEM, "k": queue_key, "n": name},
-        )
 
     async def adapter_call_of(self, outbox_uid: uuid.UUID) -> tuple[str, dict[str, Any]] | None:
         """The adapter call (operation key, inputs) an outbox row stands for, or None if the row
@@ -269,11 +258,17 @@ class TaskRepository:
                 "UPDATE runtime.task SET status = 'done', outcome = 'uploaded', "
                 "completed_by = :a, completed_at = now(), updated_by = :sys "
                 "WHERE onboarding_case_uid = :c AND status IN ('open', 'in_progress') "
-                "AND queue_uid = (SELECT uid FROM config.queue "
-                "WHERE queue_key = 'customer_documents') "
+                "AND for_role = :role AND for_user_type = :utype "
                 "AND context->>'Document type' = :d"
             ),
-            {"a": actor, "sys": SYSTEM, "c": case_uid, "d": document_type},
+            {
+                "a": actor,
+                "sys": SYSTEM,
+                "c": case_uid,
+                "d": document_type,
+                "role": ROLE_REQUEST,
+                "utype": USER_TYPE_REQUEST,
+            },
         )
         return int(result.rowcount)  # type: ignore[attr-defined]
 

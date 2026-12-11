@@ -1,19 +1,17 @@
--- Workflow v2 ("onboarding_v2"): the redefinition of the onboarding, one step at a time. Safe to run again while it is a draft.
---
--- It runs NEXT TO the 21-step Provider Solutions workflow (the scripts in the folder above), which it does not touch (apart from one
--- more allowed field on the lookup answer, below). A new onboarding starts on v2 when its start event names the customer type
--- "wf_v2" (the Workflow Runner offers it in the list of customer types). Run it after the scripts in the folder above, and publish
--- it with 190_publish_v2.sql.
+-- The onboarding workflow ("onboarding_v2"), built one step at a time. Safe to run again while it is a draft. It is the only
+-- workflow: the 21-step Provider Solutions workflow was removed, and every customer archetype (healthcare_network, gpo,
+-- independent_pharmacy, ltc_facility, other) starts on it. Run it after the scripts in the folder above, and publish it with
+-- 190_publish_v2.sql.
 --
 -- Defined so far (from the requirement, "Step 1 (ON SVOC)"):
 --
 --   S01  ON SVOC
 --     1. Create the required entities (the onboard.* operations of the 21-step workflow's S01, without its final validation).
---     2. Data augmentation, system triggered, once the entities exist: NPI, D&B, HIBCC and LexisNexis, in parallel.
+--     2. Data augmentation, system triggered, once the entities exist: NPI, HIBCC and LexisNexis, in parallel.
 --     3. HIN: HIBCC's answer carries one -> it is persisted (the answer's identifier). It does not -> a task for the onboarding
 --        specialist to request one from HIBCC. Reminder task after 10 days, expiry task after 20 days (both only while there is
 --        still no HIN). The score WAITS for the HIN.
---     4. The augmentation score, computed once all the data is in (the four lookups and the HIN):
+--     4. The augmentation score, computed once all the data is in (the three lookups and the HIN):
 --          satisfied     -> Step 2 starts at once.
 --          not satisfied -> a manual review task for an internal role; Step 2 starts when it is completed. A customer task for
 --                           additional details is raised with it: Step 2 does NOT wait for the customer.
@@ -25,18 +23,13 @@
 --   * TODO(roles): every task says who it is for (role and user_type, set on the action). The staff tasks are for the role
 --     onboarding_specialist (internal) and the customer's for primary (external): placeholders until the roles are fixed. The queues
 --     (onboarding_specialist, customer_tasks) stay as the work lists.
---   * TODO(dnb): D&B is not contracted: the lookup is simulated.
 --   * TODO(customer-details): capturing what the customer enters is not built; completing the task only raises its event.
 --   * No SLA on the user tasks (the manual review, the customer task) for now; only the HIN task has timers.
 
--- ---------------------------------------------------------------- the customer type, the workflow and its draft version
-INSERT INTO config.customer_type (created_by, updated_by, customer_type_key, name)
-VALUES ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'wf_v2', 'Workflow v2 (preview)')
-ON CONFLICT (customer_type_key) DO UPDATE SET name = EXCLUDED.name, updated_by = EXCLUDED.updated_by;
-
+-- ---------------------------------------------------------------- the workflow and its draft version
 INSERT INTO config.workflow (created_by, updated_by, workflow_key, name, config_scope, description)
 VALUES ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'onboarding_v2', 'Onboarding v2 (preview)', 'provider',
-        'The redefined onboarding, built one step at a time. Starts for the customer type wf_v2.')
+        'The onboarding, built one step at a time. Every customer archetype starts on it.')
 ON CONFLICT (workflow_key) DO NOTHING;
 
 INSERT INTO config.workflow_version (created_by, updated_by, workflow_uid, version_no, status)
@@ -50,19 +43,13 @@ SELECT 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffff
 FROM config.calendar c WHERE c.calendar_key = 'mckesson_business'
 ON CONFLICT (queue_key) DO UPDATE SET name = EXCLUDED.name, roles = EXCLUDED.roles, calendar_uid = EXCLUDED.calendar_uid, updated_by = EXCLUDED.updated_by;
 
-INSERT INTO config.data_field (created_by, updated_by, field_key, label, data_type, writer_role, sensitivity, is_pii)
-VALUES ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'dnb_result', 'D&B lookup result', 'json', 'integration', 'confidential', false)
-ON CONFLICT (field_key) DO UPDATE SET label = EXCLUDED.label, data_type = EXCLUDED.data_type, updated_by = EXCLUDED.updated_by;
-
 INSERT INTO config.adapter (created_by, updated_by, adapter_key, name, owner_system)
-VALUES ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'dnb', 'D&B', 'Dun & Bradstreet'),
-       ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'augmentation', 'Augmentation score', 'OnBoard')
+VALUES ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'augmentation', 'Augmentation score', 'OnBoard')
 ON CONFLICT (adapter_key) DO UPDATE SET name = EXCLUDED.name, owner_system = EXCLUDED.owner_system, updated_by = EXCLUDED.updated_by;
 
 INSERT INTO config.adapter_operation (created_by, updated_by, adapter_uid, operation_key, param_schema, idempotent, default_timeout)
 SELECT 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', a.uid, o.operation_key, o.param_schema::jsonb, true, '30 seconds'::interval
 FROM (VALUES
-  ('dnb', 'lookup', '{"type": "object", "properties": {"legal_name": {"type": "string"}, "address": {"type": "object"}}, "additionalProperties": false, "required": ["address", "legal_name"]}'),
   ('augmentation', 'score', '{"type": "object", "properties": {}, "additionalProperties": false}')
 ) AS o(adapter_key, operation_key, param_schema)
 JOIN config.adapter a ON a.adapter_key = o.adapter_key
@@ -73,7 +60,7 @@ ON CONFLICT (adapter_uid, operation_key) DO UPDATE SET param_schema = EXCLUDED.p
 INSERT INTO config.event_definition
   (created_by, updated_by, event_type, source_system, topic, correlation_path, status_path, statuses, description)
 VALUES
-  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'onboard.augmentation.scored', 'onboard', NULL, '$.onboarding_id', '$.result', ARRAY['satisfied', 'not_satisfied']::text[],
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'onboard.augmentation.scored', 'onboard', NULL, '$.onboarding_id', '$.result', ARRAY['satisfied', 'not_satisfied', 'error']::text[],
    'The augmentation score was computed once all the data was in (S01 augmentation.score). Its status is the outcome.'),
   ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'command_center.augmentation.reviewed', 'command_center', NULL, '$.onboarding_id', NULL, NULL::text[],
    'Staff completed the manual review of an augmentation that was not satisfied: Step 2 can start.'),
@@ -82,7 +69,33 @@ VALUES
   ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'workflow.timer.s01_hin.reminder_due', 'workflow', NULL, '$.onboarding_id', NULL, NULL::text[],
    'The reminder of the HIN request on step S01 is due (10 days). Scheduled by the step; arrives like any other event.'),
   ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'workflow.timer.s01_hin.expiry_due', 'workflow', NULL, '$.onboarding_id', NULL, NULL::text[],
-   'The expiry of the HIN request on step S01 is due (20 days). Scheduled by the step; arrives like any other event.')
+   'The expiry of the HIN request on step S01 is due (20 days). Scheduled by the step; arrives like any other event.'),
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'milestone.intake_complete.reached', 'workflow', NULL, '$.onboarding_id', NULL, NULL::text[],
+   'Handoff readiness: the milestone "Customer intake complete" was reached. Raised by the step that finishes it (a placeholder until that step is defined; the Runner can send it).'),
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'milestone.credit_documents_received.reached', 'workflow', NULL, '$.onboarding_id', NULL, NULL::text[],
+   'Handoff readiness: the milestone "Credit documents received" was reached. Raised by the step that finishes it (a placeholder until that step is defined; the Runner can send it).'),
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'milestone.ready_for_credit_review.reached', 'workflow', NULL, '$.onboarding_id', NULL, NULL::text[],
+   'Handoff readiness: the milestone "Ready for credit review" was reached. Raised by the step that finishes it (a placeholder until that step is defined; the Runner can send it).'),
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'milestone.credit_review_in_progress.reached', 'workflow', NULL, '$.onboarding_id', NULL, NULL::text[],
+   'Handoff readiness: the milestone "Credit review in progress" was reached. Raised by the step that finishes it (a placeholder until that step is defined; the Runner can send it).'),
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'milestone.credit_decision_complete.reached', 'workflow', NULL, '$.onboarding_id', NULL, NULL::text[],
+   'Handoff readiness: the milestone "Credit decision complete" was reached. Raised by the step that finishes it (a placeholder until that step is defined; the Runner can send it).'),
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'milestone.gpo_form_signed.reached', 'workflow', NULL, '$.onboarding_id', NULL, NULL::text[],
+   'Handoff readiness: the milestone "GPO enrollment form signed" was reached. Raised by the step that finishes it (a placeholder until that step is defined; the Runner can send it).'),
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'milestone.manufacturer_declarations_signed.reached', 'workflow', NULL, '$.onboarding_id', NULL, NULL::text[],
+   'Handoff readiness: the milestone "Manufacturer declarations signed" was reached. Raised by the step that finishes it (a placeholder until that step is defined; the Runner can send it).'),
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'milestone.gpo_enrollment_complete.reached', 'workflow', NULL, '$.onboarding_id', NULL, NULL::text[],
+   'Handoff readiness: the milestone "GPO enrollment complete" was reached. Raised by the step that finishes it (a placeholder until that step is defined; the Runner can send it).'),
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'milestone.manufacturer_responses_received.reached', 'workflow', NULL, '$.onboarding_id', NULL, NULL::text[],
+   'Handoff readiness: the milestone "Manufacturer responses received" was reached. Raised by the step that finishes it (a placeholder until that step is defined; the Runner can send it).'),
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'milestone.pricing_complete.reached', 'workflow', NULL, '$.onboarding_id', NULL, NULL::text[],
+   'Handoff readiness: the milestone "Pricing complete" was reached. Raised by the step that finishes it (a placeholder until that step is defined; the Runner can send it).'),
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'milestone.shell_account_requested.reached', 'workflow', NULL, '$.onboarding_id', NULL, NULL::text[],
+   'Handoff readiness: the milestone "Shell account requested" was reached. Raised by the step that finishes it (a placeholder until that step is defined; the Runner can send it).'),
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'milestone.shell_account_created.reached', 'workflow', NULL, '$.onboarding_id', NULL, NULL::text[],
+   'Handoff readiness: the milestone "Shell account created" was reached. Raised by the step that finishes it (a placeholder until that step is defined; the Runner can send it).'),
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'milestone.ordering_block_removed.reached', 'workflow', NULL, '$.onboarding_id', NULL, NULL::text[],
+   'Handoff readiness: the milestone "Ordering block removed" was reached. Raised by the step that finishes it (a placeholder until that step is defined; the Runner can send it).')
 ON CONFLICT (event_type) DO UPDATE SET
   source_system = EXCLUDED.source_system, topic = EXCLUDED.topic, correlation_path = EXCLUDED.correlation_path,
   status_path = EXCLUDED.status_path, statuses = EXCLUDED.statuses, description = EXCLUDED.description, updated_by = EXCLUDED.updated_by;
@@ -95,12 +108,27 @@ SELECT 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffff
 FROM config.event_definition d WHERE d.event_type = 'onboard.augmentation.scored'
 ON CONFLICT (event_definition_uid, position) DO UPDATE SET action_type = EXCLUDED.action_type, params = EXCLUDED.params, updated_by = EXCLUDED.updated_by;
 
--- D&B's answer is recorded like the other lookups' (the one list of fields this event may record gains dnb_result).
+-- The lookups' answers are recorded by the one list of fields this event may record.
 UPDATE config.event_prerequisite_action p
-SET params = '{"source": "lookup", "fields": ["lexisnexis_result", "hibcc_result", "npi_result", "dnb_result"]}'::jsonb,
+SET params = '{"source": "lookup", "fields": ["lexisnexis_result", "hibcc_result", "npi_result", "lexisnexis_failed", "hibcc_failed", "npi_failed"]}'::jsonb,
     updated_by = 'ffffffff-ffff-ffff-ffff-ffffffffffff'
 FROM config.event_definition d
 WHERE p.event_definition_uid = d.uid AND d.event_type = 'adapters.lookup.responded' AND p.position = 1 AND p.action_type = 'record_values';
+
+-- A team lead answers the task of an unexpected error with Retry (onboard.setup.restarted starts S01 again) or Ignore and continue.
+-- It sets the failure markers back to "no" and clears the augmentation decision, so an old failure does not raise a second task.
+UPDATE config.event_prerequisite_action p
+SET params = '{"step": "S01", "reset_values": ["lexisnexis_failed", "hibcc_failed", "npi_failed"]}'::jsonb,
+    updated_by = 'ffffffff-ffff-ffff-ffff-ffffffffffff'
+FROM config.event_definition d
+WHERE p.event_definition_uid = d.uid AND d.event_type = 'onboard.setup.restarted' AND p.position = 1;
+
+INSERT INTO config.event_prerequisite_action
+  (created_by, updated_by, event_definition_uid, position, action_type, params, enabled, status, approved_by, approved_at)
+SELECT 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', d.uid, 2, 'record_decision',
+       '{"kind": "augmentation", "outcome": "pending"}'::jsonb, true, 'approved', '00000000-0000-0000-0002-000000000001', now()
+FROM config.event_definition d WHERE d.event_type = 'onboard.setup.restarted'
+ON CONFLICT (event_definition_uid, position) DO UPDATE SET action_type = EXCLUDED.action_type, params = EXCLUDED.params, updated_by = EXCLUDED.updated_by;
 
 -- ---------------------------------------------------------------- facts
 WITH v AS (
@@ -123,26 +151,71 @@ CROSS JOIN (VALUES
    'The user, the accounts, the values, the numbers and the outside ids have all been created.'),
   ('workflow_initialised', 'The workflow is initialised', '{"event_seen": "onboard.workflow.initialised"}', 'S01 created what the framework needs.'),
   ('workflow_started', 'The workflow has started', '{"event_seen": "onboard.workflow.started"}', 'S01 marked the workflow as started: the entities are in place and the lookups can run.'),
+  ('lexisnexis_failed', 'LexisNexis failed unexpectedly', '{"value_equals": {"field": "lexisnexis_failed", "value": true}}', 'LexisNexis answered with an unexpected error: the team lead is told.'),
+  ('hibcc_failed', 'HIBCC failed unexpectedly', '{"value_equals": {"field": "hibcc_failed", "value": true}}', 'HIBCC answered with an unexpected error: the team lead is told.'),
+  ('npi_failed', 'The NPI registry failed unexpectedly', '{"value_equals": {"field": "npi_failed", "value": true}}', 'The NPI registry answered with an unexpected error: the team lead is told.'),
+  ('augmentation_errored', 'The augmentation score failed unexpectedly', '{"decision_is": {"kind": "augmentation", "outcomes": ["error"]}}', 'The score ended in an unexpected error: the team lead is told.'),
   ('lexisnexis_looked_up', 'LexisNexis has answered', '{"value_present": "lexisnexis_result"}', 'The LexisNexis answer (found or not found) is recorded.'),
   ('hibcc_looked_up', 'HIBCC has answered', '{"value_present": "hibcc_result"}', 'The HIBCC answer (found or not found) is recorded.'),
   ('npi_looked_up', 'The NPI registry has answered', '{"value_present": "npi_result"}', 'The NPI registry''s answer (found or not found) is recorded.'),
-  ('dnb_looked_up', 'D&B has answered', '{"value_present": "dnb_result"}', 'The D&B answer (found or not found) is recorded.'),
   ('hin_present', 'The customer has a HIN', '{"identifier_present": "hin"}', 'A HIN is recorded for the customer: HIBCC''s answer gave one, or HIBCC issued the one requested.'),
   ('hin_needed', 'A HIN has to be requested', '{"all": [{"fact": "hibcc_looked_up"}, {"not": {"fact": "hin_present"}}]}',
    'HIBCC answered and the customer has no HIN: it has to be requested.'),
   ('augmentation_data_available', 'All the data for the score is in',
-   '{"all": [{"fact": "lexisnexis_looked_up"}, {"fact": "hibcc_looked_up"}, {"fact": "npi_looked_up"}, {"fact": "dnb_looked_up"}, {"fact": "hin_present"}]}',
-   'The four lookups have answered and the HIN is there. The score is computed from now.'),
+   '{"all": [{"any": [{"fact": "lexisnexis_looked_up"}, {"fact": "lexisnexis_failed"}]}, {"fact": "hibcc_looked_up"}, {"any": [{"fact": "npi_looked_up"}, {"fact": "npi_failed"}]}, {"fact": "hin_present"}]}',
+   'The three lookups have answered and the HIN is there. The score is computed from now.'),
   ('augmentation_satisfied', 'The augmentation score is satisfied', '{"decision_is": {"kind": "augmentation", "outcomes": ["satisfied"]}}', 'The score said satisfied.'),
   ('augmentation_not_satisfied', 'The augmentation score is not satisfied', '{"decision_is": {"kind": "augmentation", "outcomes": ["not_satisfied"]}}', 'The score said not satisfied: staff review it.'),
   ('augmentation_reviewed', 'Staff reviewed the augmentation', '{"event_seen": "command_center.augmentation.reviewed"}', 'The manual review task was completed.'),
   ('step1_complete', 'Step 1 is complete', '{"any": [{"fact": "augmentation_satisfied"}, {"fact": "augmentation_reviewed"}]}',
    'The score is satisfied, or staff completed the review of one that was not.'),
-  ('step2_placeholder_done', 'Step 2 is done (placeholder)', '{"not": {"case_exists": true}}', 'Placeholder: never true until Step 2 is defined.')
+  ('step2_placeholder_done', 'Step 2 is done (placeholder)', '{"not": {"case_exists": true}}', 'Placeholder: never true until Step 2 is defined.'),
+  ('milestone_intake_complete', 'Customer intake complete', '{"event_seen": "milestone.intake_complete.reached"}', 'Handoff readiness milestone: reached when the event milestone.intake_complete.reached has been seen.'),
+  ('milestone_credit_documents_received', 'Credit documents received', '{"event_seen": "milestone.credit_documents_received.reached"}', 'Handoff readiness milestone: reached when the event milestone.credit_documents_received.reached has been seen.'),
+  ('milestone_ready_for_credit_review', 'Ready for credit review', '{"event_seen": "milestone.ready_for_credit_review.reached"}', 'Handoff readiness milestone: reached when the event milestone.ready_for_credit_review.reached has been seen.'),
+  ('milestone_credit_review_in_progress', 'Credit review in progress', '{"event_seen": "milestone.credit_review_in_progress.reached"}', 'Handoff readiness milestone: reached when the event milestone.credit_review_in_progress.reached has been seen.'),
+  ('milestone_credit_decision_complete', 'Credit decision complete', '{"event_seen": "milestone.credit_decision_complete.reached"}', 'Handoff readiness milestone: reached when the event milestone.credit_decision_complete.reached has been seen.'),
+  ('milestone_gpo_form_signed', 'GPO enrollment form signed', '{"event_seen": "milestone.gpo_form_signed.reached"}', 'Handoff readiness milestone: reached when the event milestone.gpo_form_signed.reached has been seen.'),
+  ('milestone_manufacturer_declarations_signed', 'Manufacturer declarations signed', '{"event_seen": "milestone.manufacturer_declarations_signed.reached"}', 'Handoff readiness milestone: reached when the event milestone.manufacturer_declarations_signed.reached has been seen.'),
+  ('milestone_gpo_enrollment_complete', 'GPO enrollment complete', '{"event_seen": "milestone.gpo_enrollment_complete.reached"}', 'Handoff readiness milestone: reached when the event milestone.gpo_enrollment_complete.reached has been seen.'),
+  ('milestone_manufacturer_responses_received', 'Manufacturer responses received', '{"event_seen": "milestone.manufacturer_responses_received.reached"}', 'Handoff readiness milestone: reached when the event milestone.manufacturer_responses_received.reached has been seen.'),
+  ('milestone_pricing_complete', 'Pricing complete', '{"event_seen": "milestone.pricing_complete.reached"}', 'Handoff readiness milestone: reached when the event milestone.pricing_complete.reached has been seen.'),
+  ('milestone_shell_account_requested', 'Shell account requested', '{"event_seen": "milestone.shell_account_requested.reached"}', 'Handoff readiness milestone: reached when the event milestone.shell_account_requested.reached has been seen.'),
+  ('milestone_shell_account_created', 'Shell account created', '{"event_seen": "milestone.shell_account_created.reached"}', 'Handoff readiness milestone: reached when the event milestone.shell_account_created.reached has been seen.'),
+  ('milestone_ordering_block_removed', 'Ordering block removed', '{"event_seen": "milestone.ordering_block_removed.reached"}', 'Handoff readiness milestone: reached when the event milestone.ordering_block_removed.reached has been seen.')
 ) AS f(fact_key, label, expression, description)
 ON CONFLICT (workflow_version_uid, fact_key) DO UPDATE SET
   label = EXCLUDED.label, scope = EXCLUDED.scope, expression = EXCLUDED.expression, rule_uid = EXCLUDED.rule_uid,
   description = EXCLUDED.description, updated_by = EXCLUDED.updated_by;
+
+-- ---------------------------------------------------------------- handoff readiness
+-- The milestones each function needs, in order. Done when its fact is true; the next one is the first not done.
+-- The functions are listed for Provider Solutions (phase 1 has one internal tenant); product may vary them by customer type later.
+INSERT INTO config.milestone
+  (created_by, updated_by, workflow_version_uid, function_key, function_label, function_position, position, milestone_key, label, fact_key)
+SELECT 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', v.uid, m.function_key, m.function_label, m.function_position, m.position, m.milestone_key, m.label, m.fact_key
+FROM (SELECT wv.uid FROM config.workflow_version wv JOIN config.workflow w ON w.uid = wv.workflow_uid
+      WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 1) v
+CROSS JOIN (VALUES
+  ('credit', 'Credit', 1, 1, 'intake_complete', 'Customer intake complete', 'milestone_intake_complete'),
+  ('credit', 'Credit', 1, 2, 'credit_documents_received', 'Credit documents received', 'milestone_credit_documents_received'),
+  ('credit', 'Credit', 1, 3, 'ready_for_credit_review', 'Ready for credit review', 'milestone_ready_for_credit_review'),
+  ('credit', 'Credit', 1, 4, 'credit_review_in_progress', 'Credit review in progress', 'milestone_credit_review_in_progress'),
+  ('credit', 'Credit', 1, 5, 'credit_decision_complete', 'Credit decision complete', 'milestone_credit_decision_complete'),
+  ('gpo_enrollment', 'GPO enrollment', 2, 1, 'intake_complete', 'Customer intake complete', 'milestone_intake_complete'),
+  ('gpo_enrollment', 'GPO enrollment', 2, 2, 'gpo_form_signed', 'GPO enrollment form signed', 'milestone_gpo_form_signed'),
+  ('gpo_enrollment', 'GPO enrollment', 2, 3, 'manufacturer_declarations_signed', 'Manufacturer declarations signed', 'milestone_manufacturer_declarations_signed'),
+  ('gpo_enrollment', 'GPO enrollment', 2, 4, 'gpo_enrollment_complete', 'GPO enrollment complete', 'milestone_gpo_enrollment_complete'),
+  ('gpo_enrollment', 'GPO enrollment', 2, 5, 'manufacturer_responses_received', 'Manufacturer responses received', 'milestone_manufacturer_responses_received'),
+  ('mdm_account_setup', 'MDM account setup', 3, 1, 'shell_account_requested', 'Shell account requested', 'milestone_shell_account_requested'),
+  ('mdm_account_setup', 'MDM account setup', 3, 2, 'shell_account_created', 'Shell account created', 'milestone_shell_account_created'),
+  ('mdm_account_setup', 'MDM account setup', 3, 3, 'credit_decision_complete', 'Credit complete', 'milestone_credit_decision_complete'),
+  ('mdm_account_setup', 'MDM account setup', 3, 4, 'pricing_complete', 'Pricing complete', 'milestone_pricing_complete'),
+  ('mdm_account_setup', 'MDM account setup', 3, 5, 'ordering_block_removed', 'Ordering block removed', 'milestone_ordering_block_removed')
+) AS m(function_key, function_label, function_position, position, milestone_key, label, fact_key)
+ON CONFLICT (workflow_version_uid, function_key, milestone_key) DO UPDATE SET
+  function_label = EXCLUDED.function_label, function_position = EXCLUDED.function_position, position = EXCLUDED.position,
+  label = EXCLUDED.label, fact_key = EXCLUDED.fact_key, updated_by = EXCLUDED.updated_by;
 
 -- ---------------------------------------------------------------- steps (emptied first, so a re-run rebuilds them)
 DELETE FROM config.dependency_fact WHERE dependency_uid IN (
@@ -166,7 +239,7 @@ SELECT 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffff
 FROM v
 CROSS JOIN (VALUES
   ('on_svoc', 'S01', 'ON SVOC', '{system,onboarding_specialist}', '{"fact": "step1_complete"}', 'Step 1', 1,
-   'Starts when: the onboarding exists (Sales moved the opportunity to Secure VOC). Done when: the augmentation score is satisfied, or staff completed the review of one that was not. The step creates the onboarding''s entities, then asks NPI, D&B, HIBCC and LexisNexis (at the same time). A HIN HIBCC does not have is requested by a task for the onboarding specialist (reminder after 10 days, expiry after 20), and the score waits for it. A score that is not satisfied gives staff a manual review task and the customer a task for additional details; Step 2 does not wait for the customer. Material inputs: legal name, address, NPI. If an input changes: not defined yet.'),
+   'Starts when: the onboarding exists (Sales moved the opportunity to Secure VOC). Done when: the augmentation score is satisfied, or staff completed the review of one that was not. The step creates the onboarding''s entities, then asks NPI, HIBCC and LexisNexis (at the same time). A HIN HIBCC does not have is requested by a task for the onboarding specialist (reminder after 10 days, expiry after 20), and the score waits for it. A score that is not satisfied gives staff a manual review task and the customer a task for additional details; Step 2 does not wait for the customer. Material inputs: legal name, address, NPI. If an input changes: not defined yet.'),
   ('step_2', 'S02', 'Step 2 (placeholder)', '{system}', '{"fact": "step2_placeholder_done"}', 'Step 2', 2,
    'Starts when: Step 1 is complete. Done when: not defined yet (a placeholder, never done). Material inputs: not defined yet. If an input changes: not defined yet.')
 ) AS s(step_key, code, name, who, done_when, group_label, position, description)
@@ -213,15 +286,13 @@ JOIN (VALUES
   (5, 'call_adapter', 'onboard.add_external_ref', NULL, '{"when": {"fact": "onboarding_accounts_created"}, "inputs": {}}'),
   (6, 'call_adapter', 'onboard.init_wf', NULL, '{"when": {"fact": "onboarding_entities_made"}, "inputs": {}}'),
   (7, 'call_adapter', 'onboard.start_wf', NULL, '{"when": {"fact": "workflow_initialised"}, "inputs": {}}'),
-  -- 2. the four lookups, at the same time, once the workflow has started
+  -- 2. the three lookups, at the same time, once the workflow has started
   (8, 'call_adapter', 'lexisnexis.lookup', NULL,
    '{"when": {"fact": "workflow_started"}, "inputs": {"legal_name": {"field": "legal_name"}, "address": {"field": "address"}}}'),
   (9, 'call_adapter', 'hibcc.lookup', NULL,
    '{"when": {"fact": "workflow_started"}, "inputs": {"legal_name": {"field": "legal_name"}, "address": {"field": "address"}}}'),
   (10, 'call_adapter', 'npi.lookup', NULL,
    '{"when": {"fact": "workflow_started"}, "inputs": {"npi": {"identifier": "npi"}}}'),
-  (11, 'call_adapter', 'dnb.lookup', NULL,
-   '{"when": {"fact": "workflow_started"}, "inputs": {"legal_name": {"field": "legal_name"}, "address": {"field": "address"}}}'),
   -- 3. no HIN: a task to request one from HIBCC (completing it records the HIN), a reminder after 10 days, an expiry after 20
   (12, 'create_task', NULL, 'onboarding_specialist',
    '{"title": "Request a HIN from HIBCC and record it", "when": {"fact": "hin_needed"}, "on_complete": {"event": "hibcc.hin.issued"}, "context": {"Customer": {"case": "tenant_name"}, "Opportunity": {"case": "opportunity_id"}}, "role": "onboarding_specialist", "user_type": "internal"}'),
@@ -233,6 +304,15 @@ JOIN (VALUES
    '{"event": "workflow.timer.s01_hin.expiry_due", "after": "20 days", "when": {"fact": "hin_needed"}}'),
   (16, 'create_task', NULL, 'onboarding_specialist',
    '{"title": "The HIN request has expired (20 days): decide what to do", "when": {"all": [{"event_seen": "workflow.timer.s01_hin.expiry_due"}, {"not": {"fact": "hin_present"}}]}, "context": {"Customer": {"case": "tenant_name"}, "Opportunity": {"case": "opportunity_id"}}, "while_held": "run", "role": "onboarding_specialist", "user_type": "internal"}'),
+  -- an unexpected error from an outside system always goes to the team lead (the case is not stopped by it)
+  (20, 'create_task', NULL, NULL,
+   '{"title": "LexisNexis lookup failed unexpectedly: check it, then choose what to do", "when": {"fact": "lexisnexis_failed"}, "answers": [{"status": "retry", "label": "Retry", "event": "onboard.setup.restarted"}, {"status": "ignore", "label": "Ignore and continue", "event": "adapters.lookup.responded", "event_status": "ignored", "values": {"lexisnexis_result": {"ignored": true}, "lexisnexis_failed": false}}], "context": {"Customer": {"case": "tenant_name"}, "Opportunity": {"case": "opportunity_id"}}, "role": "onboarding.team_lead", "user_type": "internal"}'),
+  (21, 'create_task', NULL, NULL,
+   '{"title": "HIBCC lookup failed unexpectedly: check it, then choose what to do", "when": {"fact": "hibcc_failed"}, "answers": [{"status": "retry", "label": "Retry", "event": "onboard.setup.restarted"}, {"status": "ignore", "label": "Ignore and continue", "event": "adapters.lookup.responded", "event_status": "ignored", "values": {"hibcc_result": {"ignored": true}, "hibcc_failed": false}}], "context": {"Customer": {"case": "tenant_name"}, "Opportunity": {"case": "opportunity_id"}}, "role": "onboarding.team_lead", "user_type": "internal"}'),
+  (22, 'create_task', NULL, NULL,
+   '{"title": "NPI registry lookup failed unexpectedly: check it, then choose what to do", "when": {"fact": "npi_failed"}, "answers": [{"status": "retry", "label": "Retry", "event": "onboard.setup.restarted"}, {"status": "ignore", "label": "Ignore and continue", "event": "adapters.lookup.responded", "event_status": "ignored", "values": {"npi_result": {"ignored": true}, "npi_failed": false}}], "context": {"Customer": {"case": "tenant_name"}, "Opportunity": {"case": "opportunity_id"}}, "role": "onboarding.team_lead", "user_type": "internal"}'),
+  (23, 'create_task', NULL, NULL,
+   '{"title": "The augmentation score failed unexpectedly: check it, then choose what to do", "when": {"fact": "augmentation_errored"}, "answers": [{"status": "retry", "label": "Retry", "event": "onboard.setup.restarted"}], "context": {"Customer": {"case": "tenant_name"}, "Opportunity": {"case": "opportunity_id"}}, "role": "onboarding.team_lead", "user_type": "internal"}'),
   -- 4. the score, once all the data (the HIN included) is in
   (17, 'call_adapter', 'augmentation.score', NULL, '{"when": {"fact": "augmentation_data_available"}, "inputs": {}}'),
   -- not satisfied: a manual review for staff, and a task for the customer. Step 2 waits for the review, not for the customer.
@@ -247,10 +327,11 @@ LEFT JOIN config.adapter_operation o ON o.uid = (
 LEFT JOIN config.queue q ON q.queue_key = x.queue_key
 WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 1 AND s.code = 'S01';
 
--- ---------------------------------------------------------------- which customer type starts on it, and what the draft pins
+-- ---------------------------------------------------------------- which customer types start on it (all five archetypes)
 INSERT INTO config.workflow_for_customer_type
   (created_by, updated_by, config_scope, customer_type_uid, workflow_uid, status, approved_by, approved_at)
 SELECT 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'provider', ct.uid, w.uid, 'approved', '00000000-0000-0000-0002-000000000001', now()
 FROM config.workflow w, config.customer_type ct
-WHERE w.workflow_key = 'onboarding_v2' AND ct.customer_type_key = 'wf_v2'
+WHERE w.workflow_key = 'onboarding_v2'
+  AND ct.customer_type_key IN ('healthcare_network', 'gpo', 'independent_pharmacy', 'ltc_facility', 'other')
   AND NOT EXISTS (SELECT 1 FROM config.workflow_for_customer_type x WHERE x.workflow_uid = w.uid AND x.customer_type_uid = ct.uid);

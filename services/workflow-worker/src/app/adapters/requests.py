@@ -7,7 +7,7 @@ They are ``salesforce.request_account_number`` (S04), ``salesforce.complete_acco
 requests. S04 asks for a *shell account*, with credit and pricing left empty, as soon as the
 onboarding is launched; the SAP account number comes back. S15 sends the *finished request* when
 credit, pricing, the HIN and the values are in, and MDM completes the account (S16 unblocks it).
-Each request is also a task in the master_data queue, which stands for MDM's work item. A child
+Each request is also a task for MDM, which stands for MDM's work item. A child
 site makes its own two requests (its own S04 and S15). A fix for the shell account process exists
 but is not deployed for release 1, so release 2 will change both requests.
 

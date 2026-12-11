@@ -106,6 +106,7 @@ def test_every_staff_route_is_declared() -> None:
         ("/api/admin/settings", "GET"): admin,
     }
     expected[("/workflow/tasks", "GET")] = view
+    expected[("/workflow/onboardings/{onboarding_id}/milestones", "GET")] = view
     expected[("/workflow/tasks/{task_id}/approve", "POST")] = act
     expected[("/workflow/outbox/{action_id}/retry", "POST")] = retry
     for method in ("DELETE", "GET", "PATCH", "POST", "PUT"):

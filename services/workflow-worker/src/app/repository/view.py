@@ -40,6 +40,8 @@ class WorkflowRow:
     version_no: int
     version_status: str
     tenant_uid: uuid.UUID
+    owning_tenant: str
+    completed_at: datetime | None
 
 
 @dataclass(frozen=True)
@@ -79,7 +81,7 @@ class OutboxRow:
     step_code: str | None
     action_type: str
     what: str | None  # the task's title, the adapter operation, or the notice template
-    goes_to: str | None  # the queue, the adapter, or the audience
+    goes_to: str | None  # the role, the adapter, or the audience
     status: str
     created_at: datetime
     error: str | None  # the exception type of the last failure
@@ -136,8 +138,10 @@ class EventRow:
 
 _WORKFLOW = (
     "SELECT c.uid, c.opportunity_id, c.status, c.started_at, t.name, t.tenant_code, "
-    "ct.customer_type_key, w.workflow_key, v.version_no, v.status, c.tenant_uid "
+    "ct.customer_type_key, w.workflow_key, v.version_no, v.status, c.tenant_uid, ot.name, "
+    "c.completed_at "
     "FROM runtime.onboarding_case c "
+    "JOIN onboard.tenant ot ON ot.uid = c.owning_tenant_uid "
     "JOIN onboard.tenant t ON t.uid = c.tenant_uid "
     "JOIN config.customer_type ct ON ct.uid = c.customer_type_uid "
     "JOIN config.workflow_version v ON v.uid = c.workflow_version_uid "
@@ -417,7 +421,8 @@ class ViewRepository:
                 "coalesce(o.payload->>'title', o.payload->>'operation', "
                 "o.payload->>'template', o.payload->>'what', o.payload->>'event_type', "
                 "o.payload->>'step'), "
-                "coalesce(o.payload->>'queue', split_part(o.payload->>'operation', '.', 1), "
+                "coalesce(o.payload->>'role', o.payload->>'queue', "
+                "split_part(o.payload->>'operation', '.', 1), "
                 "o.payload->>'audience', o.payload->>'goes_to'), "
                 "o.status, o.created_at, o.last_error, t.status, t.outcome "
                 "FROM runtime.outbox_action o "
@@ -443,7 +448,8 @@ class ViewRepository:
                 "coalesce(o.payload->>'title', o.payload->>'operation', "
                 "o.payload->>'template', o.payload->>'what', o.payload->>'event_type', "
                 "o.payload->>'step'), "
-                "coalesce(o.payload->>'queue', split_part(o.payload->>'operation', '.', 1), "
+                "coalesce(o.payload->>'role', o.payload->>'queue', "
+                "split_part(o.payload->>'operation', '.', 1), "
                 "o.payload->>'audience', o.payload->>'goes_to'), "
                 "o.status, o.retry_count, o.last_error, o.created_at, o.sent_at "
                 "FROM runtime.outbox_action o "

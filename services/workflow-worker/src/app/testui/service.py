@@ -261,6 +261,9 @@ async def workflow_detail(
         opportunity_id=row.opportunity_id,
         tenant_code=row.tenant_code,
         status=row.status,
+        owning_tenant=row.owning_tenant,
+        started_at=row.started_at,
+        completed_at=row.completed_at,
         customer_type=row.customer_type,
         workflow=row.workflow_key,
         version_no=row.version_no,
@@ -372,7 +375,7 @@ async def start_options(repo: ViewRepository) -> StartOptions:
     )
 
 
-_SYSTEMS = {"lexisnexis": "LexisNexis", "hibcc": "HIBCC", "npi": "NPI registry", "dnb": "D&B"}
+_SYSTEMS = {"lexisnexis": "LexisNexis", "hibcc": "HIBCC", "npi": "NPI registry"}
 
 # Events the Runner offers only once a decision has been made: (kind, outcome). The invitation to
 # sign in follows the approval of the contact (S21), so its event is not offered before it.
@@ -462,7 +465,7 @@ def describe_action(action_type: str, what: str | None, goes_to: str | None) -> 
     """What an outbox row does, in a sentence. Only the parts of the payload that name the action
     (never a context or an input, which hold personal data)."""
     if action_type == "create_task":
-        return f"Create the task '{what}' in the {goes_to} queue"
+        return f"Create the task '{what}' for {goes_to}"
     if action_type == "call_adapter":
         if (what or "") in _ONBOARD_SENTENCES:  # our own code, not an outside system
             return _ONBOARD_SENTENCES[what or ""]

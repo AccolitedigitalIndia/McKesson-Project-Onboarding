@@ -139,6 +139,20 @@ async def test_a_person_in_two_internal_tenants_sends_both(
     assert set(worker[0].headers["x-tenant-scope"].split(",")) == {INTERNAL_TENANT, PS_TENANT}
 
 
+async def test_handoff_readiness_is_read_for_the_persons_tenants(
+    client: AsyncClient,
+    engine: AsyncEngine,
+    sign_in: Callable[..., None],
+    worker: list[httpx.Request],
+) -> None:
+    await provision(engine)
+    await _grant(engine, EMAIL, "queue.view_own")
+    sign_in()
+    assert (await client.get(f"/workflow/onboardings/{TASK}/milestones")).status_code == 200
+    assert worker[0].url.path == f"/onboardings/{TASK}/milestones"
+    assert worker[0].headers["x-tenant-scope"] == INTERNAL_TENANT
+
+
 async def test_an_unknown_query_parameter_is_refused(
     client: AsyncClient,
     engine: AsyncEngine,

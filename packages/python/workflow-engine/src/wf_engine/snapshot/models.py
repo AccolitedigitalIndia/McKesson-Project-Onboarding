@@ -38,7 +38,7 @@ class Action(_Model):
     position: int
     fires_when: str
     action_type: str
-    queue: str | None = None
+    queue: str | None = None  # no longer used: a task says its role and user type in params
     adapter_operation: str | None = None
     template: str | None = None
     audience: str | None = None

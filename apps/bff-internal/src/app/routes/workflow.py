@@ -137,6 +137,20 @@ async def list_tasks(request: Request, staff: Staff, client: Client) -> Response
     )
 
 
+@router.get("/onboardings/{onboarding_id}/milestones")
+@requires_any(*VIEW_PERMISSIONS)
+async def handoff_readiness(onboarding_id: uuid.UUID, staff: Staff, client: Client) -> Response:
+    """The handoff readiness of an onboarding: the milestones each function needs, and which are
+    reached. The worker answers 404 for a case of another tenant."""
+    return await _call(
+        client,
+        staff,
+        "GET",
+        f"/onboardings/{onboarding_id}/milestones",
+        route="onboardings.milestones",
+    )
+
+
 @router.post("/tasks/{task_id}/approve")
 @requires_any(*ACT_PERMISSIONS)
 async def approve_task(

@@ -70,7 +70,7 @@ FAILED_EVENT_TYPE = "executor.call.failed"
 REPLAY_SUCCEEDED_EVENT_TYPE = "executor.replay.succeeded"
 # When an action that creates the onboarding's own entities (S01's ``onboard.*``) is dead-lettered
 # the onboarding cannot go on, so staff get a task. TODO: an exception type for it, too.
-STAFF_QUEUE = "onboarding_specialist"
+STAFF_ROLE, STAFF_USER_TYPE = "onboarding.specialist", "internal"
 SETUP_OPERATION_PREFIX = "onboard."
 
 
@@ -260,8 +260,9 @@ async def _raise_staff_task(session: AsyncSession, item: OutboxItem, error_type:
     try:
         await repo.create(
             item.onboarding_case_uid,
-            STAFF_QUEUE,
             title.format(operation=operation),
+            role=STAFF_ROLE,
+            user_type=STAFF_USER_TYPE,
             context={
                 "What failed": operation,
                 "Why": error_type,
@@ -275,8 +276,7 @@ async def _raise_staff_task(session: AsyncSession, item: OutboxItem, error_type:
     except LookupError:
         log.warning(
             "staff_task_not_raised",
-            reason="queue_missing",
-            queue=STAFF_QUEUE,
+            reason="onboarding_missing",
             outbox_action_uid=str(item.uid),
         )
         return

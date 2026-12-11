@@ -1,11 +1,11 @@
--- Approve and publish version 1 of workflow v2 (the 190 series; generated from ../publish/090_publish.sql), and make it current. NOT part of the normal run.
+-- Approve and publish version 1 of the onboarding workflow (onboarding_v2), and make it current. NOT part of the normal run.
 --
 -- This lives in its own folder because a published version cannot change: once it runs, a re-run of the scripts in the folder
 -- above (which update the draft) is refused by the database. Run it last, only when you need a published version.
 --   1. approve: status approved, by the dev approver (the author is the system user, and cannot approve their own);
 --   2. publish: build definition_snapshot, its SHA-256, status published;
 --   3. current: the workflow's current version is this one, so a new onboarding starts on it.
--- It needs 068 and 070 first (the pins), and the trigger and customer-type assignment.
+-- It needs v2/100_workflow_v2.sql first (the workflow, its draft and its customer-type assignment).
 --
 -- The snapshot is built here in SQL as a test fixture. In the real system the configuration service builds it. It holds what the
 -- workflow controller needs to run without reading the live tables: the pinned rule versions with their markup, the pinned SLA

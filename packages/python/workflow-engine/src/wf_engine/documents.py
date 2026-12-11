@@ -30,8 +30,10 @@ from wf_engine.rules import RuleEvaluator
 from wf_engine.snapshot.models import Snapshot
 from wf_engine.state.models import DocumentState, OnboardingState
 
-QUEUE_REQUEST = "customer_documents"
-QUEUE_REVIEW = "document_review"
+# Who the tasks are for (a role of ``onboard.auth_group`` and the kind of user): the customer's
+# primary contact uploads, and staff with the document review permission look at a failed check.
+ROLE_REQUEST, USER_TYPE_REQUEST = "primary", "external"
+ROLE_REVIEW, USER_TYPE_REVIEW = "onboarding.specialist", "internal"
 OPERATION_CHECK = "document_ai.validate_document"
 CHECK_EVENT = "document_ai.document.checked"
 
@@ -107,12 +109,13 @@ def plan(
             if where == INFECTED:
                 context["Why"] = "The last file did not pass the virus scan. Upload it again."
             payload: dict[str, Any] = {
-                "queue": QUEUE_REQUEST,
                 "title": f"Upload {name}",
                 "context": context,
                 "step": step,
+                "role": ROLE_REQUEST,
+                "user_type": USER_TYPE_REQUEST,
             }
-            kind, target, tag = "create_task", QUEUE_REQUEST, f"doc-request:{key}:v{version + 1}"
+            kind, target, tag = "create_task", ROLE_REQUEST, f"doc-request:{key}:v{version + 1}"
         elif where == CHECKING and doc is not None:
             payload = {
                 "operation": OPERATION_CHECK,
@@ -125,7 +128,6 @@ def plan(
             kind, target, tag = "call_adapter", OPERATION_CHECK, f"doc-check:{key}:v{version}"
         elif where == FAILED:
             payload = {
-                "queue": QUEUE_REVIEW,
                 "title": f"Review the failed check of {name}",
                 "context": {
                     "Document": name,
@@ -139,8 +141,10 @@ def plan(
                     "data": {"document_type": key},
                 },
                 "step": step,
+                "role": ROLE_REVIEW,
+                "user_type": USER_TYPE_REVIEW,
             }
-            kind, target, tag = "create_task", QUEUE_REVIEW, f"doc-review:{key}:v{version}"
+            kind, target, tag = "create_task", ROLE_REVIEW, f"doc-review:{key}:v{version}"
         else:
             continue
         planned.append(_planned(step, at, kind, target, payload, tag))

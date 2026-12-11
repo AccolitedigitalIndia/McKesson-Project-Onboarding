@@ -95,7 +95,6 @@ def test_the_modes() -> None:
             "hibcc.lookup",
             "hibcc.request_hin",
             "npi.lookup",
-            "dnb.lookup",
             "augmentation.score",
             "document_ai.validate_document",
             "salesforce.request_account_number",
@@ -229,20 +228,11 @@ def test_a_hin_request_needs_the_name_and_the_address() -> None:
 
 
 # ------------------------------------------------------------------------------ workflow v2
-async def test_the_dnb_lookup_is_simulated_and_records_its_own_field() -> None:
-    op = adapters().create("dnb.lookup", name_and_address("Patel Ophthalmology"))
-    assert op.result_field == "dnb_result" and op.response_event == "adapters.lookup.responded"
-    found = await op.call(ODD)
-    assert found.outcome == "found" and found.data["found"] and found.data["system"] == "dnb"
-    unknown = await adapters().create("dnb.lookup", name_and_address("X [not-found]")).call(ODD)
-    assert unknown.outcome == "not_found"
-
-
 async def test_the_placeholder_score_says_satisfied_and_a_person_can_say_otherwise() -> None:
     op = adapters().create("augmentation.score", {})
     assert op.response_event == "onboard.augmentation.scored"
     assert (await op.call(ODD)).outcome == "satisfied"
     task = op.human_task(ODD)
-    assert task is not None and [o.status for o in task.options] == ["satisfied", "not_satisfied"]
+    assert task is not None and [o.status for o in task.options] == ["satisfied", "not_satisfied", "error"]
     with pytest.raises(PermanentFailure):
         adapters().create("augmentation.score", {"unexpected": 1})

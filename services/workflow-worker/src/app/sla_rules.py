@@ -12,7 +12,7 @@ A rule says:
   given type has arrived (the completion event of a task or action is how a rule hangs on one
   action);
 * a **reminder**: after how long, on which calendar (left out: wall-clock time), and what responds
-  (a task for a queue, or a notice);
+  (a task for a role, or a notice);
 * an **expiry**: the same, and whether it counts from the start or from the reminder event arriving
   (``counts_from``): "an expiry task 72 hours after the reminder task was made".
 
@@ -43,8 +43,10 @@ class Response(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     kind: Literal["task", "notice"]
-    # a task: the queue and the title
-    queue: str | None = Field(default=None, min_length=1, max_length=60)
+    # a task: who it is for (a role and a kind of user), how urgent, and the title
+    role: str | None = Field(default=None, pattern=r"^[a-z][a-z0-9_.]*$", max_length=60)
+    user_type: Literal["internal", "external"] | None = None
+    priority: int | None = Field(default=None, ge=1)
     title: str | None = Field(default=None, min_length=1, max_length=200)
     # a notice: the template and the audience
     template: str | None = Field(default=None, min_length=1, max_length=60)
@@ -53,15 +55,15 @@ class Response(BaseModel):
     @model_validator(mode="after")
     def _complete(self) -> Response:
         if self.kind == "task":
-            if not self.queue or not self.title:
-                raise ValueError("a task response needs a queue and a title")
+            if not self.role or not self.user_type or not self.title:
+                raise ValueError("a task response needs a role, a user type and a title")
             if self.template or self.audience:
                 raise ValueError("a task response takes no template or audience")
         else:
             if not self.template or not self.audience:
                 raise ValueError("a notice response needs a template and an audience")
-            if self.queue or self.title:
-                raise ValueError("a notice response takes no queue or title")
+            if self.role or self.user_type or self.priority or self.title:
+                raise ValueError("a notice response takes no role, user type, priority or title")
         return self
 
 
@@ -117,8 +119,10 @@ def _respond(
     # while the onboarding is on hold: an expiry still gets its response, a reminder is dropped
     held = "run" if part == "expiry_response" else "skip"
     if resp.kind == "task":
-        params = {
+        params: dict[str, Any] = {
             "title": resp.title,
+            "role": resp.role,
+            "user_type": resp.user_type,
             "when": when,
             "context": {
                 "Customer": {"case": "tenant_name"},
@@ -128,13 +132,11 @@ def _respond(
             "part": part,
             "while_held": held,
         }
-        return "create_task", params, {"queue": resp.queue, "template": None, "audience": None}
+        if resp.priority is not None:
+            params["priority"] = resp.priority
+        return "create_task", params, {"template": None, "audience": None}
     params = {"variables": {}, "when": when, "rule": name, "part": part, "while_held": held}
-    return (
-        "send_notice",
-        params,
-        {"queue": None, "template": resp.template, "audience": resp.audience},
-    )
+    return "send_notice", params, {"template": resp.template, "audience": resp.audience}
 
 
 def _schedule(
@@ -151,15 +153,14 @@ def _schedule(
         "fires_when": "on_start" if start_when is None else "on_event",
         "action_type": "schedule_event",
         "params": params,
-        "queue": None,
         "template": None,
         "audience": None,
     }
 
 
 def expand(step_code: str, name: str, rule: SlaRule) -> list[dict[str, Any]]:
-    """The actions of the rule, in order: fires_when, action_type, params, and the queue, template
-    and audience keys (None where the action has none)."""
+    """The actions of the rule, in order: fires_when, action_type, params, and the template and
+    audience keys (None where the action has none)."""
     start_when = {"event_seen": rule.start_event} if rule.start_event else None
     out: list[dict[str, Any]] = []
     reminder_event = event_type(step_code, name, "reminder")
@@ -202,13 +203,21 @@ def events(step_code: str, name: str, rule: SlaRule) -> list[tuple[str, str]]:
 
 
 def read_back(actions: list[dict[str, Any]]) -> dict[str, Any]:
-    """The rule from its saved actions (each: action_type, params, queue, template, audience, as the
+    """The rule from its saved actions (each: action_type, params, template, audience, as the
     Configurator reads them). The inverse of ``expand`` for a rule made by it."""
     by_part = {a["params"].get("part"): a for a in actions}
 
     def response(a: dict[str, Any]) -> dict[str, Any]:
         if a["action_type"] == "create_task":
-            return {"kind": "task", "queue": a["queue"], "title": a["params"].get("title")}
+            task = {
+                "kind": "task",
+                "role": a["params"].get("role"),
+                "user_type": a["params"].get("user_type"),
+                "title": a["params"].get("title"),
+            }
+            if a["params"].get("priority") is not None:
+                task["priority"] = a["params"]["priority"]
+            return task
         return {"kind": "notice", "template": a["template"], "audience": a["audience"]}
 
     def stage(prefix: str) -> dict[str, Any] | None:

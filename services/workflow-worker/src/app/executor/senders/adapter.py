@@ -29,7 +29,13 @@ from onboard_logging import get_logger
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import text
 
-from app.adapters.base import ADAPTER_QUEUE, AdapterContext, AdapterOperation, HumanTask
+from app.adapters.base import (
+    ADAPTER_ROLE,
+    ADAPTER_USER_TYPE,
+    AdapterContext,
+    AdapterOperation,
+    HumanTask,
+)
 from app.errors import ApiError
 from app.executor.base import ActionSender, PermanentFailure, SendContext
 from app.repository.intake import IntakeRepository
@@ -93,12 +99,12 @@ class CallAdapterSender(ActionSender):
         repo = TaskRepository(ctx.session)
         if await repo.for_outbox(ctx.item.uid) is not None:
             return
-        await repo.ensure_queue(ADAPTER_QUEUE, "Simulated outside systems")
         try:
             await repo.create(
                 ctx.item.onboarding_case_uid,
-                ADAPTER_QUEUE,
                 human.title,
+                role=ADAPTER_ROLE,
+                user_type=ADAPTER_USER_TYPE,
                 context=human.context,
                 step_instance_uid=ctx.item.workflow_step_instance_uid,
                 outbox_action_uid=ctx.item.uid,
@@ -106,7 +112,7 @@ class CallAdapterSender(ActionSender):
                 completion_event_data=operation.event_data(),
             )
         except LookupError:
-            raise PermanentFailure("the simulated systems queue does not exist") from None
+            raise PermanentFailure("the onboarding does not exist") from None
         log.info(
             "adapter_task_raised",
             operation=operation.key,
