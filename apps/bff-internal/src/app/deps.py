@@ -109,6 +109,7 @@ async def current_staff(
     if db is None:  # never: only a mock staff member has no database session
         raise HTTPException(status_code=503, detail="DATABASE_URL is not configured")
     path, method = route_of(request)
+
     # Like every permission read, bounded and fail-closed: a store failure is a 503, never a 500
     # and never an allow.
     async def read_access() -> tuple[tuple[TenantInfo, ...], StaffAccess]:

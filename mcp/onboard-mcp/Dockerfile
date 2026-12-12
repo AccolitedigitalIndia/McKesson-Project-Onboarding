@@ -1,7 +1,13 @@
 # syntax=docker/dockerfile:1.7
-# Build context = this directory:
-#   docker build -t mckesson/onboard-mcp:local mcp/onboard-mcp
-# Requires poetry.lock: run `poetry lock` in this directory first.
+# Build context = the repo root (onboard_logging, packages/python/logging, is copied in):
+#   docker build -f mcp/onboard-mcp/Dockerfile -t mckesson/onboard-mcp:local .
+#   docker run --rm -p 8005:8005 -e ENVIRONMENT=production \
+#     -e ONBOARD_MCP_RULE_SERVICE_URL=http://onboard-rules:8006 \
+#     -e ONBOARD_MCP_SERVICE_KEY=<its key in onboard-rules' ONBOARD_RULES_TOKENS> \
+#     -e ONBOARD_MCP_CLIENT_TOKEN=<24+ chars the MCP clients present as a bearer token> \
+#     mckesson/onboard-mcp:local
+# Requires poetry.lock: run `poetry lock` in mcp/onboard-mcp first.
+# The rule-engine tools (evaluate/verify) are not in the image: they are local-checkout only.
 FROM python:3.11-slim AS builder
 
 ENV POETRY_VERSION=2.3.4 \
@@ -13,7 +19,7 @@ ENV POETRY_VERSION=2.3.4 \
 RUN pip install "poetry==${POETRY_VERSION}"
 
 WORKDIR /app
-COPY pyproject.toml poetry.lock ./
+COPY mcp/onboard-mcp/pyproject.toml mcp/onboard-mcp/poetry.lock ./
 RUN poetry install --only main --no-root --no-ansi
 
 
@@ -21,6 +27,7 @@ FROM python:3.11-slim AS runtime
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
+    PYTHONPATH=/srv/packages/python/logging/src \
     PATH="/app/.venv/bin:$PATH"
 
 RUN groupadd --system --gid 1001 lasso \
@@ -28,9 +35,10 @@ RUN groupadd --system --gid 1001 lasso \
 
 WORKDIR /app
 COPY --from=builder --chown=lasso:lasso /app/.venv ./.venv
-COPY --chown=lasso:lasso src ./src
+COPY --chown=lasso:lasso packages/python/logging/src /srv/packages/python/logging/src
+COPY --chown=lasso:lasso mcp/onboard-mcp/src ./src
 
 USER lasso
 EXPOSE 8005
 
-CMD ["uvicorn", "onboard_mcp.main:app", "--host", "0.0.0.0", "--port", "8005", "--app-dir", "src"]
+CMD ["uvicorn", "onboard_mcp.main:app", "--host", "0.0.0.0", "--port", "8005", "--app-dir", "src", "--no-access-log"]

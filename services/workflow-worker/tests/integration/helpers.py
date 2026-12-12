@@ -20,12 +20,14 @@ from sqlalchemy.ext.asyncio import (
 )
 
 from app.adapters.factory import default_adapters
+from app.callers import BFF_INTERNAL, EVENT_SOURCE
 from app.config import Settings
 from app.db import get_session
 from app.executor.factory import default_factory
 from app.executor.outbox import scan_outbox
 from app.executor.services import ExecutorServices
 from app.main import create_app
+from app.permissions import ACT, ADMIN, CONFIGURATOR, RETRY, VIEW
 from app.repository.view import ViewRepository  # noqa: F401
 from app.runtime.actions import ActionFactory
 from app.runtime.claim import pending_events
@@ -71,6 +73,12 @@ def event(event_type: str, subject: dict[str, Any], **extra: Any) -> dict[str, A
 
 # The McKesson (super) tenant: a caller in it sees every case. The shared test client is one, so
 # the tests of the routes do not each name a scope; test_tenant_scope.py tests the scoping itself.
+TEST_TOKEN = "test-service-token-0123456789"  # the staff BFF's key, sent by build_client
+EVENT_TOKEN = "test-event-source-key-0123456789"  # the system callers' key
+TEST_ACTOR = "00000000-0000-0000-0002-000000000001"  # the seeded dev user: the person the BFF names
+ALL_PERMISSIONS = frozenset(
+    {*VIEW, *ACT, *RETRY, *CONFIGURATOR, *ADMIN}
+)  # what the test person holds unless a test says otherwise
 SUPER_SCOPE = "00000000-0000-0000-0000-000000010000"
 
 
@@ -78,10 +86,18 @@ def build_client(
     db: AsyncConnection,
     action_factory: ActionFactory | None = None,
     scope: str | None = SUPER_SCOPE,
+    caller: str = BFF_INTERNAL,
+    permissions: frozenset[str] = ALL_PERMISSIONS,
+    actor: str | None = TEST_ACTOR,
     **settings: Any,
 ) -> httpx.AsyncClient:
     """A client of the app over ``db``. ``scope`` is sent as ``X-Tenant-Scope`` (None: no header,
-    which is how a system caller and a caller that forgot it look)."""
+    which is how a caller that forgot it looks). ``caller`` picks whose key it sends: the staff BFF
+    (the default) or ``EVENT_SOURCE``, a system caller (Salesforce, Okta), which sends no scope."""
+    # The service refuses every call without its token, so a client sends one unless the test
+    # chooses its own token (then it sends none by itself and the test sets the header).
+    own_tokens = "service_tokens" in settings
+    settings.setdefault("service_tokens", {BFF_INTERNAL: TEST_TOKEN, EVENT_SOURCE: EVENT_TOKEN})
     app = create_app(
         Settings(database_url="postgresql://unused@localhost/none", **settings),
         action_factory=action_factory,
@@ -95,11 +111,23 @@ def build_client(
                 await s.rollback()
                 raise
 
+    async def held(_session: AsyncSession, user_uid: uuid.UUID) -> frozenset[str]:
+        return permissions if str(user_uid) == TEST_ACTOR else frozenset()
+
+    app.state.permission_loader = held  # the database lookup has its own test (test_permissions)
     app.dependency_overrides[get_session] = session
     return httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app),
         base_url="http://test",
-        headers={} if scope is None else {"X-Tenant-Scope": scope},
+        headers={
+            **({} if scope is None else {"X-Tenant-Scope": scope}),
+            **({} if actor is None or caller == EVENT_SOURCE else {"X-Actor-Uid": actor}),
+            **(
+                {}
+                if own_tokens
+                else {"X-Service-Token": EVENT_TOKEN if caller == EVENT_SOURCE else TEST_TOKEN}
+            ),
+        },
     )
 
 

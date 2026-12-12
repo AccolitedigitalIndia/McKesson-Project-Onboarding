@@ -18,6 +18,7 @@ from mckesson_db.workflow_constants import EventActionType
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy.ext.asyncio import AsyncConnection
 
+from app.callers import EVENT_SOURCE
 from app.runtime.actions import ActionExecutor, ActionFactory, Context
 from app.tenant_code import tenant_code_for
 from tests.integration.helpers import (  # noqa: F401  (also imported from here by other modules)
@@ -365,7 +366,7 @@ async def test_the_error_reference_is_the_request_id(client: httpx.AsyncClient) 
 # ---------------------------------------------------------------- the token
 async def test_with_a_token_configured_a_caller_without_it_is_refused(db: AsyncConnection) -> None:
     token = "s" * 24
-    async with build_client(db, service_token=token) as client:
+    async with build_client(db, service_tokens={EVENT_SOURCE: token}) as client:
         body = start_event("006-4420")
         assert (await client.post("/events", json=body)).status_code == 401
         allowed = await client.post("/events", json=body, headers={"X-Service-Token": token})

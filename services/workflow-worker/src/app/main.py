@@ -17,20 +17,28 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from functools import partial
 
+from authz_core import assert_routes_declared
 from fastapi import Depends, FastAPI
-from onboard_logging import CorrelationMiddleware, configure_logging, get_logger, init_telemetry
+from onboard_logging import (
+    CorrelationMiddleware,
+    configure_logging,
+    get_logger,
+    init_telemetry,
+    register_access_denied_handler,
+)
 
 from app import __version__
 from app.adapters.factory import AdapterFactory, default_adapters
 from app.channels import OUTBOX_CHANNEL
 from app.config import Settings, get_settings
 from app.db import build_engine, build_session_factory
-from app.deps import require_service_token
+from app.deps import staff_permissions
 from app.errors import register_error_handlers
 from app.executor.factory import SenderFactory
 from app.executor.factory import default_factory as default_senders
 from app.executor.outbox import run_executor
 from app.executor.services import ExecutorServices
+from app.guard import build_interceptor
 from app.routes import (
     configurator,
     documents,
@@ -111,6 +119,7 @@ def create_app(
                     services,
                     fallback_seconds=resolved.executor_fallback_scan_seconds,
                     claim_timeout_seconds=resolved.executor_claim_timeout_seconds,
+                    send_timeout_seconds=resolved.executor_send_timeout_seconds,
                     stop=stop,
                 ),
                 name="action-executor",
@@ -152,24 +161,41 @@ def create_app(
             await engine.dispose()
             log.info("worker_stopped")
 
-    app = FastAPI(title="Workflow Worker", version=__version__, lifespan=lifespan)
-    app.state.service_token = resolved.service_token
+    # The built-in docs routes are open to anyone, so they are off unless asked for.
+    docs = resolved.enable_docs
+    app = FastAPI(
+        title="Workflow Worker",
+        version=__version__,
+        lifespan=lifespan,
+        docs_url="/docs" if docs else None,
+        redoc_url="/redoc" if docs else None,
+        openapi_url="/openapi.json" if docs else None,
+    )
+    app.state.service_tokens = dict(resolved.service_tokens)
+    app.state.test_ui_enabled = resolved.test_ui_enabled
+    app.state.permission_loader = staff_permissions  # tests replace it
     app.state.max_payload_bytes = resolved.max_payload_bytes
     app.state.action_factory = action_factory or default_factory()
     app.state.rules = rules
     app.add_middleware(CorrelationMiddleware)
     init_telemetry(app)  # no-op export unless OTEL_EXPORTER_OTLP_ENDPOINT is set
     register_error_handlers(app)
-    app.include_router(events.router, dependencies=[Depends(require_service_token)])
-    app.include_router(tasks.router, dependencies=[Depends(require_service_token)])
-    app.include_router(staff.router, dependencies=[Depends(require_service_token)])
-    app.include_router(outbox.router, dependencies=[Depends(require_service_token)])
-    app.include_router(milestones.router, dependencies=[Depends(require_service_token)])
-    app.include_router(documents.router, dependencies=[Depends(require_service_token)])
-    app.include_router(configurator.router, dependencies=[Depends(require_service_token)])
+    register_access_denied_handler(app)  # a 403 carries the standard envelope and its reference
+    # The interceptor runs before every route and refuses one that declared nothing. It is added
+    # before any route, because a router copies the app's dependencies when a route is added.
+    app.router.dependencies.append(Depends(build_interceptor()))
+    app.include_router(events.router)
+    app.include_router(tasks.router)
+    app.include_router(staff.router)
+    app.include_router(outbox.router)
+    app.include_router(milestones.router)
+    app.include_router(documents.router)
+    app.include_router(configurator.router)
     app.include_router(health.router)
     if resolved.test_ui_enabled:
         app.include_router(testui_routes.page)
-        app.include_router(testui_routes.api, dependencies=[Depends(require_service_token)])
+        app.include_router(testui_routes.api)
         log.warning("test_ui_enabled")  # development only: never where real customers are
+    # Refuse to start with a route the interceptor cannot cover (undeclared, a mounted app...).
+    assert_routes_declared(app, docs_ok=docs)
     return app

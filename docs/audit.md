@@ -49,7 +49,7 @@ So the email, password and code screens a user sees today are Okta's own pages. 
 
 ### One org or two, one app or two
 
-- **Code intent:** `auth_core/oidc.py:3-6` says "workforce Okta for bff-internal, customer Okta for bff-customer", which suggests two orgs. `apps/bff-internal/.env.example:3` also says "Okta Web (confidential) app in the workforce org".
+- **Code intent:** `auth_core/oidc.py:3-6` says "workforce Okta for bff-internal, customer Okta for bff-customer", which suggests two orgs. `apps/bff-internal/.env.local:3` also says "Okta Web (confidential) app in the workforce org".
 - **Local config:** your local `.env` files (from `main`) point both web apps at the **same Okta host and the same `/oauth2/default` authorization server**, with **different client IDs**. I compared the values without printing them.
 - **Conclusion:** at least locally there is one org with one custom authorization server and two OIDC apps. Whether production has separate workforce and customer orgs is a **decision for McKesson Identity**, and it changes the design. A single 0.1 screen can't serve two orgs without a discovery step that picks the org first.
 
@@ -204,7 +204,7 @@ These need your call:
 ## Repo hygiene against your Git-host rules (for awareness)
 
 - **Bitbucket references** are in `README.md` (workspace name, `bitbucket.org` SSH steps, clone URL), `scripts/bb` (calls `api.bitbucket.org`) and `bitbucket-pipelines.yml`. The baseline branch also edits `bitbucket-pipelines.yml` (+6/−1). I won't touch any of these unless you ask. If my changes need README edits, I'll use placeholders.
-- **`.env` files:** `.gitignore` ignores real `.env` files, and only `.env.example` files are tracked. A pattern scan of all history found no Okta API tokens, client secrets, Anthropic keys, Azure account keys or private keys. That's a pattern scan, not a full secrets audit.
+- **`.env` files:** `.gitignore` ignores real `.env` files, and only the shared `.env.local` / `.env.dev` defaults are tracked. A pattern scan of all history found no Okta API tokens, client secrets, Anthropic keys, Azure account keys or private keys. That's a pattern scan, not a full secrets audit.
 - **No PRs from me:** your brief says not to use Bitbucket pull requests, so I won't open one. That replaces what we set up earlier.
 
 ---

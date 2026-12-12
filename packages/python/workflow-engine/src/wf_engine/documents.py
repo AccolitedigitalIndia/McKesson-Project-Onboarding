@@ -24,6 +24,7 @@ import hashlib
 import json
 from collections.abc import Iterable, Mapping
 from typing import Any
+from urllib.parse import urlencode
 
 from wf_engine.actions import PlannedAction
 from wf_engine.rules import RuleEvaluator
@@ -104,7 +105,8 @@ def plan(
                 "Document": name,
                 "Document type": key,
                 "Needed by": ", ".join(steps),
-                "Upload link": f"/documents/upload?onboarding_id={onboarding}&document_type={key}",
+                "Upload link": "/documents/upload?"
+                + urlencode({"onboarding_id": onboarding, "document_type": key}),
             }
             if where == INFECTED:
                 context["Why"] = "The last file did not pass the virus scan. Upload it again."

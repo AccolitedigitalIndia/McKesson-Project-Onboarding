@@ -42,7 +42,7 @@ class Settings(BaseSettings):
     service_name: str = "invitation-service"
     # Unset means production (ADR-0007): a deployment that forgets it gets the strict rules and
     # must not run keyless-open. Local development sets ENVIRONMENT=local explicitly (see
-    # .env.example).
+    # .env.local).
     environment: str = "production"
     log_level: str = "info"
     log_format: Literal["json", "pretty"] = "json"

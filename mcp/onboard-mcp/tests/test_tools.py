@@ -1,13 +1,20 @@
 """Tool logic against a fake backend. No network, no MCP SDK."""
 
 import asyncio
+import uuid
 from typing import Any
 
 from onboard_mcp.context import Actor
 from onboard_mcp.errors import BackendError, BackendUnavailable, ToolFailure
-from onboard_mcp.tools import OnboardTools
+from onboard_mcp.tools import (
+    MAX_CONTENT_BYTES,
+    MAX_FACTS_BYTES,
+    MAX_TEXT_BYTES,
+    OnboardTools,
+    limit_payload,
+)
 
-ALEX = Actor("alex", "author")
+ALEX = Actor(uuid.UUID("00000000-0000-0000-0000-00000000a1e0"))
 OK = {"valid": True, "errors": [], "warnings": [], "checks_run": ["x"]}
 
 
@@ -168,3 +175,43 @@ def test_pending_approvals_asks_for_submitted_only() -> None:
 def test_unreachable_service_is_a_plain_message() -> None:
     t, _ = tools({("GET", "/rules"): BackendUnavailable("The rule service is not reachable.")})
     assert "not reachable" in fails(t.list_rules())
+
+
+# ---- input size limits and id shape ----
+
+
+def test_oversized_text_arguments_are_refused_before_any_call() -> None:
+    t, rules = tools()
+    big = "x" * (MAX_CONTENT_BYTES + 1)
+    assert "'content' is too long" in fails(t.create_rule_draft(big))
+    assert "'content' is too long" in fails(t.update_rule_draft("r1", big))
+    assert "'content' is too long" in fails(t.validate_rule(big))
+    assert "'reason' is too long" in fails(t.submit_for_approval("r1", "x" * (MAX_TEXT_BYTES + 1)))
+    assert "'note' is too long" in fails(t.update_rule_draft("r1", "ok", "x" * (MAX_TEXT_BYTES + 1)))
+    assert "'query' is too long" in fails(t.list_rules(query="x" * 201))
+    assert "'search' is too long" in fails(t.get_fact_catalog(search="x" * 201))
+    assert rules.calls == []
+
+
+def test_limits_count_bytes_not_characters() -> None:
+    t, _ = tools()
+    two_byte = "\u00e9" * (MAX_TEXT_BYTES // 2 + 1)  # fewer characters than the limit, more bytes
+    assert len(two_byte) < MAX_TEXT_BYTES
+    assert "'reason' is too long" in fails(t.submit_for_approval("r1", two_byte))
+
+
+def test_payload_limit_and_plain_json() -> None:
+    assert limit_payload({"a": 1}, "facts") == {"a": 1}
+    try:
+        limit_payload({"k": "x" * (MAX_FACTS_BYTES + 1)}, "facts")
+    except ToolFailure as e:
+        assert "'facts' is too large" in str(e)
+    else:
+        raise AssertionError("expected ToolFailure")
+
+
+def test_rule_id_goes_into_a_path_so_only_real_ids_pass() -> None:
+    t, rules = tools()
+    for bad in ("../admin", "a/b", "A", "x?y=1", "a b", "-a", "a" * 300):
+        assert fails(t.get_rule(bad))
+    assert rules.calls == []

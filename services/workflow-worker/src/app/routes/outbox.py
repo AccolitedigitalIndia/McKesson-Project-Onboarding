@@ -10,15 +10,18 @@ from __future__ import annotations
 import uuid
 from typing import Annotated
 
+from authz_core import trusted_service_for
 from fastapi import APIRouter, Depends
 from mckesson_db.access import TenantScope
 from onboard_logging import get_logger
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.callers import BFF_INTERNAL
 from app.db import get_session
-from app.deps import required_scope
+from app.deps import needs_any, required_scope
 from app.errors import ApiError
+from app.permissions import RETRY
 from app.repository.intake import IntakeRepository
 from app.repository.outbox import OutboxRepository
 
@@ -34,7 +37,12 @@ class Retried(BaseModel):
     status: str
 
 
-@router.post("/outbox/{action_id}/retry", response_model=Retried)
+@router.post(
+    "/outbox/{action_id}/retry",
+    response_model=Retried,
+    dependencies=[Depends(needs_any(*RETRY))],
+)
+@trusted_service_for(BFF_INTERNAL)
 async def retry_action(action_id: uuid.UUID, session: Session, scope: Scope) -> Retried:
     repo = OutboxRepository(session)
     action = await repo.get(action_id)

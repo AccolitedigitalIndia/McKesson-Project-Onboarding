@@ -8,9 +8,12 @@ Cowork -> this plugin -> onboard-mcp (mcp/onboard-mcp, POST /mcp) -> onboard-rul
 
 ## Start the stack
 
+Both services refuse to start without their environment (see `services/onboard-rules/README.md` and
+`mcp/onboard-mcp/README.md`: database, service keys, client token; `ENVIRONMENT=local` for dev).
+
 ```powershell
 cd services\onboard-rules; poetry install --no-root
-poetry run uvicorn onboard_rules.main:app --app-dir src --port 8006     # loads 14 sample rules
+poetry run uvicorn onboard_rules.main:app --app-dir src --port 8006     # ONBOARD_RULES_SEED_ON_START=true loads 14 sample rules (local only)
 
 cd mcp\onboard-mcp; poetry install --no-root
 poetry run uvicorn onboard_mcp.main:app --app-dir src --port 8005
@@ -18,13 +21,14 @@ poetry run uvicorn onboard_mcp.main:app --app-dir src --port 8005
 
 ## Build and install
 
-1. Build a zip for the user you want to be (alex and blake are authors, riley is a reviewer):
+1. Build a zip for the user you want to be. The user is an `onboard.user` uid; what they may do (author: `rules.edit`) comes from their permissions in the database. Reviewing (`rules.review`) is done by the staff app, never through this plugin:
 
    ```powershell
-   python plugins\rule-editor\build_plugin.py --user alex
+   $env:ONBOARD_MCP_CLIENT_TOKEN = "<the secret onboard-mcp expects>"
+   python plugins\rule-editor\build_plugin.py --user-uid <uid> --label alex
    ```
 
-   This writes `plugins/rule-editor/dist/rule-editor-alex.zip` with `.mcp.json` pointing at `http://localhost:8005/mcp` (change with `--mcp-url`) and the user's name as the `X-Actor` header.
+   This writes `plugins/rule-editor/dist/rule-editor-alex.zip` with `.mcp.json` pointing at `http://localhost:8005/mcp` (change with `--mcp-url`), the client token as a bearer token, and the uid as the `X-Actor-Uid` header. The zip holds a secret: do not share or commit it.
 2. In Claude Desktop, open **Cowork**, then **Customize → Plugins → Upload plugin** and choose the zip.
 3. To switch user, build the other user's zip and install it (remove the old one).
 

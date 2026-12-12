@@ -12,7 +12,9 @@ from typing import Any
 import httpx
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
 
+from app.callers import BFF_INTERNAL
 from app.repository.tasks import TaskRepository
+from tests.integration.helpers import TEST_ACTOR
 from tests.integration.test_evaluation import begin, rows
 from tests.integration.test_event_api import (  # noqa: F401  (fixtures)
     build_client,
@@ -96,7 +98,7 @@ async def test_approving_completes_the_task_and_raises_the_completion_event(
     assert response.status_code == 200, response.text
     body = response.json()
     assert body["task"]["status"] == "done" and body["task"]["outcome"] == "approved"
-    assert body["task"]["completed_by"] == "a.shah" and body["task"]["completed_at"]
+    assert body["task"]["completed_by"] == TEST_ACTOR and body["task"]["completed_at"]
     assert body["event"]["status"] == "accepted"
     assert body["event"]["onboarding_case_uid"] == case
     stored = await rows(
@@ -104,13 +106,13 @@ async def test_approving_completes_the_task_and_raises_the_completion_event(
         "SELECT status, outcome, completed_by, completion_note FROM runtime.task "
         f"WHERE uid = '{task}'",
     )
-    assert stored == [("done", "approved", "a.shah", "Known customer")]
+    assert stored == [("done", "approved", TEST_ACTOR, "Known customer")]
     decision = await rows(
         db,
         "SELECT kind, outcome, decided_by FROM runtime.onboarding_case_decision "
         f"WHERE onboarding_case_uid = '{case}' AND is_current",
     )
-    assert decision == [("launch", "confirmed", "a.shah")]
+    assert decision == [("launch", "confirmed", TEST_ACTOR)]
     raised = await rows(
         db,
         "SELECT event_type, status, dedupe_key FROM runtime.event_inbox "
@@ -136,7 +138,9 @@ async def test_a_task_cannot_be_approved_twice(
         )
         == 1
     ), "no second event"
-    assert await one(db, f"SELECT completed_by FROM runtime.task WHERE uid = '{task}'") == "a.shah"
+    assert (
+        await one(db, f"SELECT completed_by FROM runtime.task WHERE uid = '{task}'") == TEST_ACTOR
+    )
 
 
 async def test_a_task_with_no_completion_event_is_just_done(
@@ -201,7 +205,7 @@ async def test_an_unknown_task_and_a_bad_body_are_refused(
 async def test_the_task_api_needs_the_service_token(
     db: AsyncConnection,  # noqa: F811
 ) -> None:
-    async with build_client(db, service_token="s3cret-token-of-24-chars-ok") as c:
+    async with build_client(db, service_tokens={BFF_INTERNAL: "s3cret-token-of-24-chars-ok"}) as c:
         assert (await c.get("/tasks")).status_code == 401
         assert (
             await c.post(f"/tasks/{uuid.uuid4()}/approve", json=approve_body())

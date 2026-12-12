@@ -188,6 +188,7 @@ class ScheduledStatus(StrEnum):
     SCHEDULED = "scheduled"
     DELIVERED = "delivered"
     CANCELLED = "cancelled"  # a restarted step cancelled it before it was due
+    FAILED = "failed"  # it could not be raised: set aside so the ones after it are delivered
 
 
 class OnboardingStatus(StrEnum):

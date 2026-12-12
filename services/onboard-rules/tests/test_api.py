@@ -4,7 +4,16 @@ from typing import Any
 
 from fastapi.testclient import TestClient
 
-from .conftest import AUTHOR, OTHER_AUTHOR, REVIEWER
+from .conftest import (
+    ALEX,
+    AUTHOR,
+    BFF_KEY,
+    DUAL,
+    OTHER_AUTHOR,
+    REVIEWER,
+    RILEY,
+    headers,
+)
 from .rule_samples import rule_text
 
 
@@ -27,8 +36,8 @@ def approve(client: TestClient, rule_id: str = "test-path", day: str = "2026-12-
 # ---- health ----
 
 
-def test_health(client: TestClient) -> None:
-    r = client.get("/health")
+def test_health_is_public(bare_client: TestClient) -> None:
+    r = bare_client.get("/health")
     assert r.status_code == 200
     assert r.json() == {"status": "ok", "version": "0.1.0", "database": "ok"}
 
@@ -56,10 +65,17 @@ def test_create_get_list(client: TestClient) -> None:
     assert page["total"] == 1 and page["items"][0]["id"] == "test-path"
 
 
-def test_create_requires_actor_header(client: TestClient) -> None:
-    r = client.post("/rules", json={"content": rule_text()})
+def test_create_needs_a_service_key(bare_client: TestClient) -> None:
+    r = bare_client.post("/rules", json={"content": rule_text()})
     assert r.status_code == 401
     assert r.json()["error"]["code"] == "unauthorized"
+
+
+def test_errors_carry_the_standard_envelope(client: TestClient) -> None:
+    r = client.get("/rules/nope", headers={"x-request-id": "trace-1"})
+    err = r.json()["error"]
+    assert r.status_code == 404 and err["code"] == "not_found"
+    assert err["reference"] == "trace-1" and r.headers["x-request-id"] == "trace-1"
 
 
 def test_create_rejects_unreadable_file_with_issues(client: TestClient) -> None:
@@ -130,7 +146,7 @@ def test_full_approval_flow_creates_immutable_version(client: TestClient) -> Non
 
     versions = client.get("/rules/test-path/versions").json()
     assert len(versions) == 1
-    assert versions[0]["created_by"] == "alex" and versions[0]["approved_by"] == "riley"
+    assert versions[0]["created_by"] == str(ALEX) and versions[0]["approved_by"] == str(RILEY)
     # approved rules cannot be deleted
     assert client.delete("/rules/test-path", headers=AUTHOR).status_code == 409
 
@@ -171,16 +187,24 @@ def test_reject_then_edit_and_resubmit(client: TestClient) -> None:
     assert submit(client).status_code == 200
 
 
-def test_reviewer_role_and_separation_of_duties(client: TestClient) -> None:
+def test_reviewer_permission_and_separation_of_duties(client: TestClient) -> None:
     create(client)
     submit(client)
-    r = client.post(
-        "/rules/test-path/approve", json={"effective_date": "2026-12-01"}, headers=AUTHOR
-    )
+    body = {"effective_date": "2026-12-01"}
+    # an author holds no review permission: 403, whatever the caller claims
+    r = client.post("/rules/test-path/approve", json=body, headers=headers(ALEX, BFF_KEY))
     assert r.status_code == 403
-    own = {"X-Actor": "alex", "X-Actor-Role": "reviewer"}
-    r = client.post("/rules/test-path/approve", json={"effective_date": "2026-12-01"}, headers=own)
+    # a role in a header means nothing now
+    forged = {**AUTHOR, "X-Actor-Role": "reviewer"}
+    assert client.post("/rules/test-path/approve", json=body, headers=forged).status_code == 403
+    # the same account holding both permissions still cannot review its own change
+    create(client, "dual-path", headers=headers(DUAL))
+    submit(client, "dual-path", headers=headers(DUAL))
+    own = headers(DUAL, BFF_KEY)
+    r = client.post("/rules/dual-path/approve", json=body, headers=own)
     assert r.status_code == 403 and "own change" in r.json()["error"]["message"]
+    r = client.post("/rules/dual-path/reject", json={"reason": "no"}, headers=own)
+    assert r.status_code == 403
 
 
 def test_submitted_rule_cannot_be_edited_or_resubmitted(client: TestClient) -> None:
@@ -220,9 +244,9 @@ def test_audit_trail_records_who_what_when(client: TestClient) -> None:
     approve(client)
     trail = client.get("/rules/test-path/audit").json()
     assert [(a["action"], a["actor"]) for a in trail] == [
-        ("created", "alex"),
-        ("submitted", "alex"),
-        ("approved", "riley"),
+        ("created", str(ALEX)),
+        ("submitted", str(ALEX)),
+        ("approved", str(RILEY)),
     ]
     assert trail[1]["details"]["reason"] == "lower threshold"
     assert trail[2]["details"]["version"] == 1 and trail[0]["timestamp"]

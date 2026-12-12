@@ -11,8 +11,10 @@
       $env:DATABASE_URL = 'postgresql://<user>:<password>@localhost:5432/<database>'
 
   Settings it applies, unless you set them yourself first:
-    WORKFLOW_WORKER_TOKEN        dev-token-0123456789-abcdefgh (a local development token only)
+    WORKFLOW_WORKER_TOKEN        dev-token-0123456789-abcdefgh (the staff BFF's key; a local development token only)
+    WORKFLOW_WORKER_TOKENS       built from it: {"bff-internal": <it>, "event-source": a dev key}
     WORKER_TEST_UI               true   the Workflow Runner at /wf-runner
+    ENVIRONMENT                  local  the Runner is refused in any other environment
     WORKER_CONSUMER_ENABLED      true   the Postgres listener and the controller
     WORKER_EXECUTOR_ENABLED      true   the action executor (sends the queued actions)
     WORKER_ADAPTERS              manual      each lookup and check raises a task for you to answer (simulated: answers itself; off: none)
@@ -45,7 +47,11 @@ if (Get-NetTCPConnection -State Listen -LocalPort $Port -ErrorAction SilentlyCon
 }
 
 if (-not $env:WORKFLOW_WORKER_TOKEN) { $env:WORKFLOW_WORKER_TOKEN = 'dev-token-0123456789-abcdefgh' }
+if (-not $env:WORKFLOW_WORKER_TOKENS) {
+    $env:WORKFLOW_WORKER_TOKENS = '{"bff-internal": "' + $env:WORKFLOW_WORKER_TOKEN + '", "event-source": "dev-event-source-0123456789-abcd"}'
+}
 if (-not $env:WORKER_TEST_UI) { $env:WORKER_TEST_UI = 'true' }
+if (-not $env:ENVIRONMENT) { $env:ENVIRONMENT = 'local' }  # the Runner is refused anywhere else
 if ($NoConsumer) {
     $env:WORKER_CONSUMER_ENABLED = 'false'
 } elseif (-not $env:WORKER_CONSUMER_ENABLED) {

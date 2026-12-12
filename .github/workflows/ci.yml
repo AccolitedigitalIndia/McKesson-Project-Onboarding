@@ -46,6 +46,10 @@ jobs:
           --health-retries 10
     env:
       TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/mckesson_test
+      # The workflow worker's tests take the workflow schemas off and put them back, so they get a
+      # database of their own (created below): a package running at the same time on
+      # mckesson_test would find its tables dropped.
+      WORKFLOW_TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/mckesson_wf_test
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
@@ -71,6 +75,11 @@ jobs:
 
       - name: Install Python dependencies (every project)
         run: pnpm winit:python
+
+      - name: Create the workflow worker's own test database
+        run: >-
+          PGPASSWORD=postgres psql -h localhost -U postgres -d mckesson_test
+          -v ON_ERROR_STOP=1 -c "CREATE DATABASE mckesson_wf_test"
 
       - name: Verify
         run: pnpm verify

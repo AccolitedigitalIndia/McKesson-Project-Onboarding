@@ -19,6 +19,8 @@ opentelemetry-instrumentation-fastapi = ">=0.48b0"
 opentelemetry-instrumentation-httpx = ">=0.48b0"
 mckesson-db = {path = "../../packages/python/db-migrations", develop = true}
 mckesson-workflow-engine = {path = "../../packages/python/workflow-engine", develop = true}
+# The shared interceptor: every route declares who may call it (ADR-0007).
+mckesson-authz-core = {path = "../../packages/python/authz-core", develop = true}
 
 [tool.poetry.group.dev.dependencies]
 ruff = ">=0.9"

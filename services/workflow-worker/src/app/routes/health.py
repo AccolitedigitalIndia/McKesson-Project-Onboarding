@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from authz_core import public
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 from onboard_logging import get_logger
@@ -12,11 +13,13 @@ router = APIRouter(tags=["health"])
 
 
 @router.get("/health")
+@public
 async def health() -> dict[str, str]:
     return {"status": "ok"}
 
 
 @router.get("/ready")
+@public
 async def ready(request: Request) -> JSONResponse:
     try:
         async with request.app.state.session_factory() as session:

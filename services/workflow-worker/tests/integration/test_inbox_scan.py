@@ -18,6 +18,7 @@ import pytest_asyncio
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.callers import EVENT_SOURCE
 from app.config import Settings
 from app.main import create_app
 from app.repository.parameters import whole_number
@@ -25,6 +26,7 @@ from app.runtime.claim import PendingEvent, claim
 from app.runtime.inbox import HandlerLeftWork, run_consumer, scan_inbox
 from app.runtime.inbox_signal import InboxSignal
 from tests.integration.conftest import SYSTEM, World
+from tests.integration.helpers import TEST_TOKEN
 from tests.sql_files import SCRIPTS_DIR, statements
 
 pytestmark = pytest.mark.usefixtures("clean")
@@ -381,7 +383,7 @@ async def test_an_event_posted_to_the_api_makes_the_controller_scan(
     recorder = Recorder()
     settings = Settings(
         database_url=database_url,
-        service_token=None,
+        service_tokens={EVENT_SOURCE: TEST_TOKEN},
         consumer_enabled=True,
         fallback_scan_seconds=60,
     )
@@ -390,7 +392,9 @@ async def test_an_event_posted_to_the_api_makes_the_controller_scan(
     async with app.router.lifespan_context(app):
         assert await until(lambda: app.state.session_factory is not None)
         await asyncio.sleep(0.3)  # the consumer's first scan is done
-        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://test", headers={"X-Service-Token": TEST_TOKEN}
+        ) as client:
             response = await client.post(
                 "/events",
                 json={

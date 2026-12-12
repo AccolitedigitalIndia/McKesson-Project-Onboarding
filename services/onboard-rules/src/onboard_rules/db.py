@@ -5,7 +5,9 @@ from __future__ import annotations
 from collections.abc import Iterator
 from functools import lru_cache
 
+from mckesson_db import create_db_engine, create_session_factory
 from sqlalchemy import Engine, create_engine
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from .config import get_settings
@@ -16,9 +18,20 @@ class Base(DeclarativeBase):
 
 
 def make_engine(url: str) -> Engine:
-    if url.startswith("sqlite"):
-        return create_engine(url, connect_args={"check_same_thread": False})
     return create_engine(url, pool_pre_ping=True)
+
+
+@lru_cache
+def get_access_engine() -> AsyncEngine:
+    """The async engine that reads who may do what (``mckesson_db.access`` is async). Small: it
+    serves one short permission query per request."""
+    return create_db_engine(
+        get_settings().raw_database_url, application_name="onboard-rules", pool_size=2
+    )
+
+
+def access_sessions() -> async_sessionmaker[AsyncSession]:
+    return create_session_factory(get_access_engine())
 
 
 @lru_cache

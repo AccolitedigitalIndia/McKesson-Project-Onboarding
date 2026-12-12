@@ -25,6 +25,10 @@ from wf_engine.snapshot.models import Snapshot
 from wf_engine.state.models import OnboardingState
 
 
+class StepsDoNotSettle(ValueError):
+    """``step_done`` under ``not`` made the set of done steps change on every pass."""
+
+
 class StepState(StrEnum):
     DONE = "done"
     IN_PROGRESS = "in_progress"
@@ -83,6 +87,13 @@ def derive_steps(snapshot: Snapshot, state: OnboardingState, rules: RuleEvaluato
         if now == done:
             break
         done = now
+    else:
+        # Without a ``not`` over ``step_done`` the set only grows and settles within the bound; one
+        # that keeps changing is such a condition flipping the set back and forth. Say so, rather
+        # than answer with whatever the last pass happened to hold (publishing refuses these).
+        raise StepsDoNotSettle(
+            "the steps that are done do not settle: a condition negates step_done"
+        )
     ctx = EvalContext(snapshot, state, rules, steps_done=done)
     facts = evaluate_facts(ctx)
 

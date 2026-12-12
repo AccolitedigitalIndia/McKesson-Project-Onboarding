@@ -29,6 +29,7 @@ from __future__ import annotations
 import uuid
 from typing import Annotated, Any
 
+from authz_core import trusted_service_for
 from fastapi import APIRouter, Depends, Path
 from onboard_logging import get_logger
 from pydantic import BaseModel, ConfigDict, Field
@@ -38,13 +39,28 @@ from wf_engine.snapshot import SnapshotError, parse_snapshot
 from wf_engine.snapshot.conditions import shape_problems
 
 from app import sla_rules
+from app.callers import BFF_INTERNAL
 from app.db import get_session
+from app.deps import Actor, needs_any
 from app.errors import ApiError
+from app.permissions import CONFIGURATOR
 from app.repository.configurator import EDITABLE, ConfiguratorRepository
 
 log = get_logger(__name__)
-router = APIRouter(prefix="/configurator", tags=["configurator"])
+# The definition is shared by every tenant, so the permission is the gate for every route here, and
+# an edit, an approval or a publish is recorded as the person who made it (``X-Actor-Uid``).
+who = needs_any(*CONFIGURATOR)
+router = APIRouter(prefix="/configurator", tags=["configurator"], dependencies=[Depends(who)])
 Session = Annotated[AsyncSession, Depends(get_session)]
+Who = Annotated[Actor | None, Depends(who)]
+
+
+def repo_of(session: AsyncSession, actor: Actor | None) -> ConfiguratorRepository:
+    """The repository that records ``actor`` as the author (and approver). The local Runner has no
+    person: it keeps the seeded author and approver, so its approval is by a second person."""
+    if actor is None or actor.uid is None:
+        return ConfiguratorRepository(session)
+    return ConfiguratorRepository(session, author=str(actor.uid), approver=str(actor.uid))
 
 
 class StepPatch(BaseModel):
@@ -131,13 +147,15 @@ class Moved(BaseModel):
 
 # ------------------------------------------------------------------ read
 @router.get("/workflows")
-async def workflows(session: Session) -> list[dict[str, Any]]:
-    return await ConfiguratorRepository(session).workflows()
+@trusted_service_for(BFF_INTERNAL)
+async def workflows(session: Session, actor: Who) -> list[dict[str, Any]]:
+    return await repo_of(session, actor).workflows()
 
 
 @router.get("/versions/{version_id}")
-async def version(version_id: uuid.UUID, session: Session) -> dict[str, Any]:
-    found = await ConfiguratorRepository(session).version(version_id)
+@trusted_service_for(BFF_INTERNAL)
+async def version(version_id: uuid.UUID, session: Session, actor: Who) -> dict[str, Any]:
+    found = await repo_of(session, actor).version(version_id)
     if found is None:
         raise ApiError(404, "version_not_found", "No such workflow version")
     return found
@@ -145,9 +163,10 @@ async def version(version_id: uuid.UUID, session: Session) -> dict[str, Any]:
 
 # ------------------------------------------------------------------ draft
 @router.post("/workflows/{workflow_key}/draft", response_model=Draft)
-async def make_draft(workflow_key: str, session: Session) -> Draft:
+@trusted_service_for(BFF_INTERNAL)
+async def make_draft(workflow_key: str, session: Session, actor: Who) -> Draft:
     """The open draft of the workflow, or a new one cloned from its newest version."""
-    repo = ConfiguratorRepository(session)
+    repo = repo_of(session, actor)
     open_draft = await repo.draft_for(workflow_key)
     if open_draft is not None:
         found = await repo.version(open_draft)
@@ -177,14 +196,16 @@ def _check_expressions(table: str, changes: dict[str, Any]) -> None:
                 raise ApiError(422, "expression_not_valid", f"{column}: {problems[0]}")
 
 
-async def _edit(session: AsyncSession, table: str, uid: uuid.UUID, body: BaseModel) -> Changed:
+async def _edit(
+    session: AsyncSession, table: str, uid: uuid.UUID, body: BaseModel, actor: Actor | None
+) -> Changed:
     changes = body.model_dump(exclude_unset=True)
     if not changes:
         raise ApiError(422, "nothing_to_change", "Send at least one field to change")
     assert set(changes) <= set(EDITABLE[table])
     _check_expressions(table, changes)
     try:
-        found = await ConfiguratorRepository(session).update(table, uid, changes)
+        found = await repo_of(session, actor).update(table, uid, changes)
         if not found:
             raise ApiError(404, "not_found", "No such row")
         await session.commit()
@@ -196,25 +217,31 @@ async def _edit(session: AsyncSession, table: str, uid: uuid.UUID, body: BaseMod
 
 
 @router.patch("/steps/{step_id}", response_model=Changed)
-async def patch_step(step_id: uuid.UUID, body: StepPatch, session: Session) -> Changed:
-    return await _edit(session, "workflow_step", step_id, body)
+@trusted_service_for(BFF_INTERNAL)
+async def patch_step(step_id: uuid.UUID, body: StepPatch, session: Session, actor: Who) -> Changed:
+    return await _edit(session, "workflow_step", step_id, body, actor)
 
 
 @router.patch("/dependencies/{dependency_id}", response_model=Changed)
+@trusted_service_for(BFF_INTERNAL)
 async def patch_dependency(
-    dependency_id: uuid.UUID, body: DependencyPatch, session: Session
+    dependency_id: uuid.UUID, body: DependencyPatch, session: Session, actor: Who
 ) -> Changed:
-    return await _edit(session, "dependency", dependency_id, body)
+    return await _edit(session, "dependency", dependency_id, body, actor)
 
 
 @router.patch("/actions/{action_id}", response_model=Changed)
-async def patch_action(action_id: uuid.UUID, body: ActionPatch, session: Session) -> Changed:
-    return await _edit(session, "workflow_step_action", action_id, body)
+@trusted_service_for(BFF_INTERNAL)
+async def patch_action(
+    action_id: uuid.UUID, body: ActionPatch, session: Session, actor: Who
+) -> Changed:
+    return await _edit(session, "workflow_step_action", action_id, body, actor)
 
 
 @router.patch("/facts/{fact_id}", response_model=Changed)
-async def patch_fact(fact_id: uuid.UUID, body: FactPatch, session: Session) -> Changed:
-    return await _edit(session, "fact_definition", fact_id, body)
+@trusted_service_for(BFF_INTERNAL)
+async def patch_fact(fact_id: uuid.UUID, body: FactPatch, session: Session, actor: Who) -> Changed:
+    return await _edit(session, "fact_definition", fact_id, body, actor)
 
 
 # ------------------------------------------------------------------ handoff milestones
@@ -234,13 +261,14 @@ async def _need_fact(repo: ConfiguratorRepository, version: uuid.UUID, fact_key:
 
 
 @router.patch("/milestones/{milestone_id}", response_model=Changed)
+@trusted_service_for(BFF_INTERNAL)
 async def patch_milestone(
-    milestone_id: uuid.UUID, body: MilestonePatch, session: Session
+    milestone_id: uuid.UUID, body: MilestonePatch, session: Session, actor: Who
 ) -> Changed:
     changes = body.model_dump(exclude_unset=True)
     if not changes:
         raise ApiError(422, "nothing_to_change", "Send at least one field to change")
-    repo = ConfiguratorRepository(session)
+    repo = repo_of(session, actor)
     version_uid = await _draft_milestone(repo, milestone_id)
     if "fact_key" in changes:
         await _need_fact(repo, version_uid, changes["fact_key"])
@@ -259,8 +287,11 @@ async def patch_milestone(
 
 
 @router.post("/versions/{version_id}/milestones", response_model=Changed, status_code=201)
-async def add_milestone(version_id: uuid.UUID, body: MilestoneNew, session: Session) -> Changed:
-    repo = ConfiguratorRepository(session)
+@trusted_service_for(BFF_INTERNAL)
+async def add_milestone(
+    version_id: uuid.UUID, body: MilestoneNew, session: Session, actor: Who
+) -> Changed:
+    repo = repo_of(session, actor)
     status = await repo.status(version_id)
     if status is None:
         raise ApiError(404, "version_not_found", "No such workflow version")
@@ -280,8 +311,9 @@ async def add_milestone(version_id: uuid.UUID, body: MilestoneNew, session: Sess
 
 
 @router.delete("/milestones/{milestone_id}", response_model=Changed)
-async def delete_milestone(milestone_id: uuid.UUID, session: Session) -> Changed:
-    repo = ConfiguratorRepository(session)
+@trusted_service_for(BFF_INTERNAL)
+async def delete_milestone(milestone_id: uuid.UUID, session: Session, actor: Who) -> Changed:
+    repo = repo_of(session, actor)
     await _draft_milestone(repo, milestone_id)
     await repo.delete_milestone(milestone_id)
     await session.commit()
@@ -301,23 +333,28 @@ async def _draft_step(repo: ConfiguratorRepository, step_id: uuid.UUID) -> str:
 
 
 @router.get("/steps/{step_id}/sla-rules")
-async def get_sla_rules(step_id: uuid.UUID, session: Session) -> dict[str, dict[str, Any]]:
-    repo = ConfiguratorRepository(session)
+@trusted_service_for(BFF_INTERNAL)
+async def get_sla_rules(
+    step_id: uuid.UUID, session: Session, actor: Who
+) -> dict[str, dict[str, Any]]:
+    repo = repo_of(session, actor)
     if await repo.step_context(step_id) is None:
         raise ApiError(404, "step_not_found", "No such step")
     return await repo.sla_rules(step_id)
 
 
 @router.put("/steps/{step_id}/sla-rules/{name}", response_model=Changed)
+@trusted_service_for(BFF_INTERNAL)
 async def put_sla_rule(
     step_id: uuid.UUID,
     name: Annotated[str, Path(pattern=sla_rules.NAME)],
     body: sla_rules.SlaRule,
     session: Session,
+    actor: Who,
 ) -> Changed:
     """Make or replace the rule. It becomes actions of the step (and the event types it needs are
     registered), so the controller needs no change; publish makes it live."""
-    repo = ConfiguratorRepository(session)
+    repo = repo_of(session, actor)
     code = await _draft_step(repo, step_id)
     problems = await repo.sla_rule_problems(body)
     if problems:
@@ -329,10 +366,14 @@ async def put_sla_rule(
 
 
 @router.delete("/steps/{step_id}/sla-rules/{name}", response_model=Changed)
+@trusted_service_for(BFF_INTERNAL)
 async def delete_sla_rule(
-    step_id: uuid.UUID, name: Annotated[str, Path(pattern=sla_rules.NAME)], session: Session
+    step_id: uuid.UUID,
+    name: Annotated[str, Path(pattern=sla_rules.NAME)],
+    session: Session,
+    actor: Who,
 ) -> Changed:
-    repo = ConfiguratorRepository(session)
+    repo = repo_of(session, actor)
     await _draft_step(repo, step_id)
     if not await repo.delete_sla_rule(step_id, name):
         raise ApiError(404, "sla_rule_not_found", "The step has no such SLA rule")
@@ -359,30 +400,41 @@ async def _known(repo: ConfiguratorRepository, version_id: uuid.UUID) -> str:
 
 
 @router.post("/versions/{version_id}/validate", response_model=Validation)
-async def validate(version_id: uuid.UUID, session: Session) -> Validation:
-    repo = ConfiguratorRepository(session)
+@trusted_service_for(BFF_INTERNAL)
+async def validate(version_id: uuid.UUID, session: Session, actor: Who) -> Validation:
+    repo = repo_of(session, actor)
     await _known(repo, version_id)
     problems = await _problems(repo, version_id)
     return Validation(valid=not problems, problems=problems)
 
 
 @router.post("/versions/{version_id}/approve", response_model=Moved)
-async def approve(version_id: uuid.UUID, session: Session) -> Moved:
-    repo = ConfiguratorRepository(session)
+@trusted_service_for(BFF_INTERNAL)
+async def approve(version_id: uuid.UUID, session: Session, actor: Who) -> Moved:
+    repo = repo_of(session, actor)
     if await _known(repo, version_id) != "draft":
         raise ApiError(409, "not_a_draft", "Only a draft can be approved")
     problems = await _problems(repo, version_id)
     if problems:
         raise ApiError(422, "version_not_valid", f"The draft is not valid: {problems[0]}")
-    await repo.approve(version_id)
-    await session.commit()
+    try:
+        await repo.approve(version_id)
+        await session.commit()
+    except IntegrityError:
+        # the database refuses an approval by the person who made the draft (two people)
+        await session.rollback()
+        log.warning("configurator_approval_refused", reason="approver_is_author")
+        raise ApiError(
+            409, "approver_is_author", "A draft must be approved by someone other than its author"
+        ) from None
     log.info("configurator_approved", version_uid=str(version_id))
     return Moved(version_id=version_id, status="approved")
 
 
 @router.post("/versions/{version_id}/publish", response_model=Moved)
-async def publish(version_id: uuid.UUID, session: Session) -> Moved:
-    repo = ConfiguratorRepository(session)
+@trusted_service_for(BFF_INTERNAL)
+async def publish(version_id: uuid.UUID, session: Session, actor: Who) -> Moved:
+    repo = repo_of(session, actor)
     if await _known(repo, version_id) != "approved":
         raise ApiError(409, "not_approved", "Only an approved version can be published")
     snapshot = await repo.snapshot(version_id)

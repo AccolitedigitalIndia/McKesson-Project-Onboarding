@@ -21,8 +21,8 @@ Where a rule editor concept is kept:
   stays with the rule id even after the rule is deleted. The rule editor's own action name is kept
   in new_values["poc_action"].
 
-Actors are onboard."user" rows (uid). A name with no matching user is recorded as the system user,
-and a change whose author and approver resolve to the same uid is refused.
+Actors are onboard."user" rows (uid); the service refuses an actor it does not know (no fallback to
+the system user), and a change whose author and approver are the same uid.
 """
 
 from __future__ import annotations

@@ -45,7 +45,10 @@ if port_in_use; then
 fi
 
 export WORKFLOW_WORKER_TOKEN="${WORKFLOW_WORKER_TOKEN:-dev-token-0123456789-abcdefgh}"
+# One key per calling service: the staff BFF's is WORKFLOW_WORKER_TOKEN, the system callers' a dev key.
+export WORKFLOW_WORKER_TOKENS="${WORKFLOW_WORKER_TOKENS:-{\"bff-internal\": \"$WORKFLOW_WORKER_TOKEN\", \"event-source\": \"dev-event-source-0123456789-abcd\"}}"
 export WORKER_TEST_UI="${WORKER_TEST_UI:-true}"
+export ENVIRONMENT="${ENVIRONMENT:-local}"  # the Runner is refused anywhere else
 export WORKER_CONSUMER_ENABLED="${WORKER_CONSUMER_ENABLED:-$CONSUMER}"
 [ "$CONSUMER" = false ] && export WORKER_CONSUMER_ENABLED=false
 export WORKER_EXECUTOR_ENABLED="${WORKER_EXECUTOR_ENABLED:-$EXECUTOR}"

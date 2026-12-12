@@ -94,3 +94,36 @@ def test_calendar_with_no_working_period_is_refused() -> None:
     empty = Calendar(calendar="x", time_zone="UTC", working_periods=[], holidays=[])
     with pytest.raises(IntervalError):
         due_at(ny(2026, 12, 7, 9), "1 hour", empty)
+
+
+# ----------------------------------------------------------- review fixes (PR 34)
+def test_an_interval_may_have_commas_or_and_between_its_parts() -> None:
+    assert parse_interval("1 day, 6 hours") == timedelta(days=1, hours=6)
+    assert parse_interval("1 day and 6 hours") == timedelta(days=1, hours=6)
+    assert parse_interval("0 days") == timedelta(0)
+    assert parse_interval("2 hours, 30 minutes") == timedelta(hours=2, minutes=30)
+    with pytest.raises(IntervalError):
+        parse_interval("1 month")
+
+
+def test_working_time_across_a_clock_change_is_counted_in_real_hours() -> None:
+    """New York springs forward on 2026-03-08 (02:00 becomes 03:00). A calendar open all of that
+    Sunday: two working hours from 01:00 EST end at 04:00 EDT (08:00 UTC), not at 03:00."""
+    sunday = Calendar(
+        calendar="always",
+        time_zone="America/New_York",
+        working_periods=[{"weekday": 7, "opens": "00:00", "closes": "23:59"}],
+        holidays=[],
+    )
+    start = datetime(2026, 3, 8, 6, 0, tzinfo=UTC)  # 01:00 EST
+    assert add_working_time(start, timedelta(hours=2), sunday) == datetime(
+        2026, 3, 8, 8, 0, tzinfo=UTC
+    )
+
+
+def test_wall_time_is_added_in_real_time() -> None:
+    from zoneinfo import ZoneInfo
+
+    ny_zone = ZoneInfo("America/New_York")
+    start = datetime(2026, 3, 8, 1, 0, tzinfo=ny_zone)  # 01:00 EST, an hour before the change
+    assert due_at(start, "2 hours", None).astimezone(UTC) == datetime(2026, 3, 8, 8, 0, tzinfo=UTC)

@@ -17,6 +17,7 @@ import time
 import uuid
 from typing import Annotated, Literal
 
+from authz_core import trusted_service_for
 from fastapi import APIRouter, Depends
 from mckesson_db.access import TenantScope
 from onboard_logging import get_logger
@@ -27,9 +28,11 @@ from wf_engine.rules import NoRules
 from wf_engine.snapshot import SnapshotError, parse_snapshot
 from wf_engine.steps import derive_steps
 
+from app.callers import BFF_INTERNAL
 from app.db import get_session
-from app.deps import required_scope
+from app.deps import needs_any, required_scope
 from app.errors import ApiError
+from app.permissions import VIEW
 from app.repository.intake import IntakeRepository
 from app.repository.view import ViewRepository
 
@@ -68,7 +71,12 @@ _MILESTONES = (
 )
 
 
-@router.get("/onboardings/{onboarding_id}/milestones", response_model=HandoffReadiness)
+@router.get(
+    "/onboardings/{onboarding_id}/milestones",
+    response_model=HandoffReadiness,
+    dependencies=[Depends(needs_any(*VIEW))],
+)
+@trusted_service_for(BFF_INTERNAL)
 async def handoff_readiness(
     onboarding_id: uuid.UUID, session: Session, scope: Scope
 ) -> HandoffReadiness:

@@ -4,10 +4,10 @@ version = "0.1.0"
 description = "Rules service for the Rules Editor POC: rules store (PostgreSQL + Alembic) and the rule CRUD, drafts, approval workflow and validation API"
 package-mode = false
 
-# This service currently contains two code bases that share this folder:
-#   src/app/            rules store: async SQLAlchemy + asyncpg, Alembic migrations (MPL-234)
-#   src/onboard_rules/  rule API: CRUD, drafts, approvals, validation, seed rules (psycopg)
-# Dependencies below are the union of both.
+# One code base: src/onboard_rules (rule API: CRUD, drafts, approvals, validation, seed rules).
+# The schema (config.*) is owned by packages/python/db-migrations; this service runs no migrations.
+# onboard_logging (packages/python/logging) is not installed: onboard_rules/__init__.py puts it on
+# sys.path, and pytest gets it from `pythonpath` below.
 [tool.poetry.dependencies]
 python = "^3.11"
 fastapi = {extras = ["standard"], version = ">=0.115"}
@@ -16,32 +16,32 @@ pydantic = ">=2.10"
 pydantic-settings = ">=2.7"
 structlog = ">=24.0"
 sqlalchemy = {version = ">=2.0.36,<2.1", extras = ["asyncio"]}
-asyncpg = ">=0.30"
-alembic = ">=1.14"
 psycopg = {extras = ["binary"], version = ">=3.2"}
 pyyaml = ">=6.0"
+opentelemetry-api = ">=1.27"
+opentelemetry-sdk = ">=1.27"
+opentelemetry-exporter-otlp-proto-http = ">=1.27"
+opentelemetry-instrumentation-fastapi = ">=0.48b0"
+opentelemetry-instrumentation-httpx = ">=0.48b0"
+# The shared models + the one permission query, and the route interceptor. Path dependencies.
+mckesson-db = {path = "../../packages/python/db-migrations", develop = true}
+mckesson-authz-core = {path = "../../packages/python/authz-core", develop = true}
 
 [tool.poetry.group.dev.dependencies]
 ruff = ">=0.9"
 mypy = ">=1.14"
 pytest = ">=8.0"
-pytest-asyncio = ">=0.25"
 pytest-cov = ">=7.0"
 httpx = ">=0.28"
 types-pyyaml = ">=6.0"
 
 [tool.pytest.ini_options]
-pythonpath = ["src", "../../packages/python/rule-schema/src"]
+pythonpath = ["src", "../../packages/python/rule-schema/src", "../../packages/python/logging/src"]
 testpaths = ["tests"]
-asyncio_mode = "auto"
-markers = [
-  "integration: needs a real PostgreSQL database via TEST_DATABASE_URL (skipped when unset)",
-]
 
 [tool.coverage.run]
-source = ["app", "onboard_rules"]
-# SQLAlchemy async runs DB calls on greenlets and TestClient serves the app
-# from a worker thread; without these, lines after an `await` look uncovered.
+source = ["onboard_rules"]
+# TestClient serves the app from a worker thread.
 concurrency = ["greenlet", "thread"]
 
 [tool.coverage.report]
@@ -54,10 +54,15 @@ skip_covered = false
 [tool.mypy]
 python_version = "3.11"
 strict = true
-mypy_path = ["src", "../../packages/python/rule-schema/src"]
+mypy_path = ["src", "../../packages/python/rule-schema/src", "../../packages/python/logging/src"]
 explicit_package_bases = true
 plugins = ["pydantic.mypy"]
 
 [build-system]
 requires = ["poetry-core"]
 build-backend = "poetry.core.masonry.api"
+
+# onboard_logging imports these only when a service opts into the matching tracing.
+[[tool.mypy.overrides]]
+module = ["opentelemetry.instrumentation.*"]
+ignore_missing_imports = true

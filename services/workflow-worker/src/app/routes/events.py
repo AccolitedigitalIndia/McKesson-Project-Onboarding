@@ -4,14 +4,17 @@ from __future__ import annotations
 
 from typing import Annotated
 
+from authz_core import trusted_service_for
 from fastapi import APIRouter, Depends, Request, Response
 from mckesson_db.access import TenantScope
 from onboard_logging import get_logger
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.callers import BFF_INTERNAL, EVENT_SOURCE
 from app.db import get_session
-from app.deps import optional_scope
+from app.deps import event_scope, needs_any
 from app.errors import ApiError
+from app.permissions import ADMIN
 from app.repository.intake import IntakeRepository
 from app.runtime.actions import ActionFactory
 from app.runtime.intake import accept_event
@@ -43,16 +46,18 @@ async def _check_scope(repo: IntakeRepository, body: EventIn, scope: TenantScope
 
 @router.post(
     "/events",
+    dependencies=[Depends(needs_any(*ADMIN))],
     response_model=EventAccepted,
     status_code=202,
     responses={200: {"model": EventAccepted, "description": "Already accepted (same dedupe key)"}},
 )
+@trusted_service_for(BFF_INTERNAL, EVENT_SOURCE)
 async def post_event(
     body: EventIn,
     request: Request,
     response: Response,
     session: Annotated[AsyncSession, Depends(get_session)],
-    scope: Annotated[TenantScope | None, Depends(optional_scope)],
+    scope: Annotated[TenantScope | None, Depends(event_scope)],
 ) -> EventAccepted:
     """Accept an event in the canonical format and store it for the workflow controller.
 
@@ -66,7 +71,7 @@ async def post_event(
         raise ApiError(413, "payload_too_large", f"The event is larger than {limit} bytes")
     factory: ActionFactory = request.app.state.action_factory
     repo = IntakeRepository(session)
-    if scope is not None:  # a person's event, forwarded by a BFF; a system caller sends no scope
+    if scope is not None:  # a person's event, forwarded by a BFF; a system event has no scope
         await _check_scope(repo, body, scope)
     accepted = await accept_event(repo, body, factory)
     if accepted.duplicate:

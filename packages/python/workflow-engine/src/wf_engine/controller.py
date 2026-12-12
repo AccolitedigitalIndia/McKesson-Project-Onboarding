@@ -6,9 +6,12 @@ is already saved (``state.step_instances``):
 * **can run, no instance yet**: start it, and plan its ``on_start`` actions;
 * **done, not yet saved as done**: finish it (starting it first if it never started), and plan its
   ``on_done`` actions;
-* **can run, an action input has no value**: the instance is ``needs_attention`` and the actions
-  that lack an input are held; when the value arrives, a later evaluation starts the step and plans
-  them (an action already queued has the same key and is not queued twice);
+* **an action input has no value** (an ``on_start`` action, or an ``on_done`` action of a step that
+  is done): the step WAITS for it. The instance is ``needs_attention`` (never saved as done) and
+  the actions that lack an input are held; when the value arrives, a later evaluation plans them
+  and, if the step is done, finishes it (an action already queued has the same key and is not
+  queued twice). Nothing is sent with an input missing and nothing is lost because the step
+  finished first;
 * **waiting**: nothing is written;
 * **already done**: left alone.
 
@@ -47,6 +50,9 @@ from wf_engine.steps import StepState, derive_steps
 # for the one set of manufacturer declarations. A run for each account or declaration is not
 # built. The document (S08) and value (S07) scopes are not run here at all.
 HANDLED_SCOPES = ("onboarding", "account", "form")
+
+# A case in one of these never changes again (see case_status.py).
+FINAL_STATUSES = ("cancelled", "complete")
 
 
 def evaluate_held(
@@ -115,6 +121,23 @@ def evaluate(
             ),
             status_change=status_change,
         )
+    # ``cancelled`` and ``complete`` are final: nothing starts, finishes or is sent for them,
+    # whatever state is passed in (a caller that forgot to check the status gets no actions,
+    # not new ones).
+    if state.case_status in FINAL_STATUSES:
+        return Decision(
+            evaluated_at=now,
+            facts=evaluation.facts,
+            step_results=tuple(
+                StepResult(
+                    step.code,
+                    status.state.value,
+                    inst.status if (inst := state.step_instances.get(step.code)) else None,
+                )
+                for step, status in zip(snapshot.steps, evaluation.steps, strict=True)
+            ),
+            status_ignored=status_ignored,
+        )
     changes: list[StepChange] = []
     actions: list[PlannedAction] = []
     held: list[PlannedAction] = []
@@ -134,10 +157,17 @@ def evaluate(
                     if first_start or retry
                     else []
                 )
-                missing = sorted({m for p in start for m in p.missing})
                 done = status.state is StepState.DONE
+                # a step that is done still waits for the inputs of its on_start and on_done
+                # actions: they are sent complete, and a held action is never lost to ``done``
+                finishing = (
+                    plan_actions(step, ctx, run_no, "on_done", now, snapshot.calendars)
+                    if done
+                    else []
+                )
+                missing = sorted({m for p in start + finishing for m in p.missing})
                 new: StepStatusName = (
-                    "done" if done else "needs_attention" if missing else "started"
+                    "needs_attention" if missing else "done" if done else "started"
                 )
                 if new != saved_status:
                     changes.append(
@@ -156,8 +186,8 @@ def evaluate(
                 ready = plan_actions(step, ctx, run_no, "on_event", now, snapshot.calendars)
                 actions += [p for p in start + ready if not p.missing]
                 held += [p for p in start + ready if p.missing]
-                if done:
-                    actions += plan_actions(step, ctx, run_no, "on_done", now, snapshot.calendars)
+                if done and not missing:
+                    actions += finishing
         results.append(StepResult(step.code, status.state.value, result_status))
 
     # The documents the started steps need: ask once, check, review a failure (see documents.py).

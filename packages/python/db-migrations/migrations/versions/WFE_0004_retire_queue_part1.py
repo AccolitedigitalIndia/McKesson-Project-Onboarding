@@ -9,8 +9,8 @@ Nothing in the system needs a stored queue. A task says who it is for (``for_rol
 carries the same two settings, and ``priority``, in its ``params``.
 
 This part prepares the data and loosens the schema. It changes no behaviour of the code that exists
-today, which still sets ``queue_uid``; part 2 (WFE_0005) drops the column and the table once the code
-no longer reads them.
+today, which still sets ``queue_uid``; a part 2 (not written yet; WFE_0005 is the handoff
+milestones) drops the column and the table once the code no longer reads them.
 
 * Every ``create_task`` action that has no ``role`` / ``user_type`` / ``priority`` in its ``params``
   gets them from its queue: ``role`` is the queue key (the same placeholder the seeds used), the

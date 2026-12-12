@@ -15,9 +15,6 @@ CLUSTER=mckesson
 NS=mckesson
 TAG=local
 BACKUP_DIR="$ROOT/infra/k8s/local/.backups/postgres"
-# Separate database for services/example-service on the same Postgres server.
-# db-backup / db-restore cover only $POSTGRES_DB (mckesson), not this one.
-EXAMPLE_SERVICE_DB=example_service
 # Throw-away kubeconfig, regenerated on every run (never touches your host's ~/.kube).
 export KUBECONFIG=/tmp/kubeconfig
 
@@ -213,10 +210,6 @@ cmd_secrets() {
   apply_secret bff-customer-db --from-literal=DATABASE_URL="$db_url"
   # The migration Job has a Secret of its own, so it does not depend on any service's.
   apply_secret db-migrate --from-literal=DATABASE_URL="$db_url"
-  # example-service owns a separate database on the same server (see cmd_migrate):
-  # sharing `mckesson` would make both services' Alembic share one alembic_version table.
-  apply_secret example-service-db \
-    --from-literal=DATABASE_URL="postgresql://$user:$pass@postgres.$NS.svc.cluster.local:5432/$EXAMPLE_SERVICE_DB"
 }
 
 # run_job <name> <manifest>: re-create the Job (its spec is immutable), wait for it, show its log.
@@ -241,13 +234,6 @@ cmd_migrate() {
   kubectl -n "$NS" delete job bff-customer-migrate --ignore-not-found >/dev/null  # replaced by the two Jobs below
   run_job db-migrate "$ROOT/infra/k8s/local/jobs/db-migrate.yaml"
   run_job bff-customer-seed "$ROOT/infra/k8s/local/jobs/bff-customer-seed.yaml"
-
-  # example-service: create its database if missing (idempotent; also re-creates it
-  # after the Postgres volume is wiped), then apply its Alembic migrations.
-  run kubectl -n "$NS" exec postgres-0 -- sh -c \
-    "psql -U \"\$POSTGRES_USER\" -d \"\$POSTGRES_DB\" -tAc \"SELECT 1 FROM pg_database WHERE datname = '$EXAMPLE_SERVICE_DB'\" | grep -q 1 \
-     || psql -v ON_ERROR_STOP=1 -U \"\$POSTGRES_USER\" -d \"\$POSTGRES_DB\" -c 'CREATE DATABASE $EXAMPLE_SERVICE_DB'"
-  run_job example-service-migrate "$ROOT/infra/k8s/local/jobs/example-service-migrate.yaml"
 }
 
 cmd_status() {

@@ -128,7 +128,11 @@ class CallAdapterSender(ActionSender):
             )
         ).scalar_one()
         adapter_ctx = AdapterContext(
-            ctx.item.tenant_uid, tenant_code, ctx.item.onboarding_case_uid, ctx.session
+            ctx.item.tenant_uid,
+            tenant_code,
+            ctx.item.onboarding_case_uid,
+            ctx.session,
+            ctx.item.idempotency_key,
         )
         if ctx.services.adapters.manual and operation.response_event is not None:
             human = operation.human_task(adapter_ctx)

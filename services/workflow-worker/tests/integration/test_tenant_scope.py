@@ -13,12 +13,14 @@ import uuid
 import httpx
 from sqlalchemy.ext.asyncio import AsyncConnection
 
+from app.callers import EVENT_SOURCE
 from tests.integration.test_evaluation import begin
 from tests.integration.test_event_api import (  # noqa: F401  (fixtures)
     SUPER_SCOPE,
     build_client,
     event,
     post,
+    start_event,
 )
 from tests.integration.test_tasks import RELEASED, approve_body, make_task
 
@@ -150,7 +152,9 @@ async def test_a_system_caller_with_no_person_behind_it_is_not_scoped(
 ) -> None:
     async with build_client(db) as admin:
         _, _, ses_case, _ = await two_cases(admin, db)
-    async with build_client(db, scope=None) as system:  # Salesforce, Okta: the token, no scope
+    async with build_client(
+        db, caller=EVENT_SOURCE
+    ) as system:  # Salesforce, Okta: their key, no scope
         validated = event("onboard.records.validated", {"onboarding_id": ses_case}, status="passed")
         sent = await post(system, validated)
     assert sent.status_code in (200, 202)
@@ -182,3 +186,23 @@ async def test_an_action_of_another_tenant_cannot_be_retried_and_looks_missing(
         assert (await no_header.post(f"/outbox/{ses_action}/retry")).status_code == 404
     async with build_client(db, scope=SUPER_SCOPE) as super_user:
         assert (await super_user.post(f"/outbox/{ses_action}/retry")).status_code == 200
+
+
+async def test_a_bff_event_without_the_scope_header_is_refused_not_trusted(
+    db: AsyncConnection,  # noqa: F811
+) -> None:
+    """The caller that forgot the header used to be treated as a system caller (fail open)."""
+    async with build_client(db, scope=None) as no_header:
+        refused = await post(no_header, start_event("006-nohdr"))
+    assert refused.status_code == 400
+    assert refused.json()["error"]["code"] == "tenant_scope_required"
+
+
+async def test_a_system_event_needs_the_event_source_key_and_sends_no_scope(
+    db: AsyncConnection,  # noqa: F811
+) -> None:
+    async with build_client(db, caller=EVENT_SOURCE, scope=None) as system:
+        accepted = await post(system, start_event("006-sys"))
+        assert accepted.status_code == 202, accepted.text
+        # that key opens the event door and nothing else
+        assert (await system.get("/tasks")).status_code == 403

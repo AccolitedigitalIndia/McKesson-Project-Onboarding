@@ -19,13 +19,18 @@ from __future__ import annotations
 import uuid
 from typing import Annotated
 
+from authz_core import trusted_service_for
 from fastapi import APIRouter, Depends, Request
+from mckesson_db.access import TenantScope
 from onboard_logging import get_logger
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.callers import BFF_INTERNAL
 from app.db import get_session
+from app.deps import Actor, needs_any, required_scope
 from app.errors import ApiError
+from app.permissions import ACT
 from app.repository.documents import DocumentRepository
 from app.repository.intake import IntakeRepository
 from app.repository.tasks import TaskRepository
@@ -60,10 +65,23 @@ class Uploaded(BaseModel):
 
 
 @router.post("/documents/upload", response_model=Uploaded, status_code=201)
-async def upload(body: UploadIn, request: Request, session: Session) -> Uploaded:
+@trusted_service_for(BFF_INTERNAL)
+async def upload(
+    body: UploadIn,
+    request: Request,
+    session: Session,
+    scope: Annotated[TenantScope, Depends(required_scope)],
+    person: Annotated[Actor | None, Depends(needs_any(*ACT))],
+) -> Uploaded:
+    # who uploaded: the signed-in person, never what the body says (the local Runner has none)
+    uploader = person.name if person is not None and person.name else body.actor
     intake = IntakeRepository(session)
     case = await intake.case_by_uid(body.onboarding_id)
-    if case is None:
+    owner = await intake.case_owner(case.uid) if case is not None else None
+    if case is None or owner is None or not scope.allows(owner):
+        # the same answer for a case that is not there and one the caller's tenants may not see
+        if case is not None:
+            log.warning("access_denied", reason="upload_case_out_of_scope")
         raise ApiError(404, "onboarding_not_found", "No such onboarding")
     if await DocumentRepository(session).type_uid(body.document_type) is None:
         raise ApiError(422, "unknown_document_type", "No document type has this key")
@@ -78,15 +96,15 @@ async def upload(body: UploadIn, request: Request, session: Session) -> Uploaded
             event_type=UPLOADED_EVENT,
             dedupe_key=f"upload:{nonce}",
             subject=subject,
-            actor=body.actor,
+            actor=uploader,
             data={**data, "file_name": body.file_name},
         ),
         factory,
         commit=False,
-        description=f"{body.actor} uploaded {body.document_type} (a mock upload)",
+        description=f"{uploader} uploaded {body.document_type} (a mock upload)",
     )
     completed = await TaskRepository(session).complete_document_requests(
-        body.onboarding_id, body.document_type, body.actor
+        body.onboarding_id, body.document_type, uploader
     )
     scan = "infected" if any(w in body.file_name.lower() for w in INFECTED_WORDS) else "clean"
     await accept_event(

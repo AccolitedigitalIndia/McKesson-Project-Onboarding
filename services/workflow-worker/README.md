@@ -102,12 +102,13 @@ controller sets. They never arrive here.
 | Variable | |
 |---|---|
 | `DATABASE_URL` | required |
-| `WORKFLOW_WORKER_TOKEN` | required, at least 24 characters: the shared secret in `X-Service-Token`. The service has no sign-in of its own and refuses to start without it |
+| `WORKFLOW_WORKER_TOKENS` | required: a JSON object of calling service to its own key, each at least 24 characters and all different, for example `{"bff-internal": "...", "event-source": "..."}`. A caller sends its key as `X-Service-Token`; the key says who is calling and each route admits only the callers it names (`bff-internal` the staff routes, `event-source` only `POST /events`: Salesforce, Okta, adapters; anything else is a 403). The service has no sign-in of its own and refuses to start without it. The old single `WORKFLOW_WORKER_TOKEN` is no longer read here (the staff BFF still calls it that: it is its own key) |
+| `WORKER_ENABLE_DOCS` | `true` serves FastAPI's `/docs`, `/redoc` and `/openapi.json` (open to anyone, so off by default) |
 | `DB_POOL_SIZE` | default 5 |
 | `MAX_PAYLOAD_BYTES` | default 1000000 |
 
 ```bash
-DATABASE_URL=... WORKFLOW_WORKER_TOKEN=... poetry run uvicorn app.main:create_app --factory --port 8004
+DATABASE_URL=... WORKFLOW_WORKER_TOKENS=... poetry run uvicorn app.main:create_app --factory --port 8004
 ```
 
 ### What happens first is configuration: `config.event_prerequisite_action`
@@ -262,7 +263,7 @@ Logged (ADR-0005): `onboarding_evaluated` (events, whether the timer woke it, `d
 | `WORKER_RULES` | `off` (default: every fact that names a rule is false) or `mock`: `required_documents` answers from a table by customer type, `intake_requirements` is satisfied when every required document is verified, and these rules are always yes: `declarations_required`, `declaration_form_requirements`, `gpo_enrollment_needed`, `gpo_form_requirements`, `credit_requirements`, `sap_account_requirements`, `customer_center_requirements`, `tech_setup_requirements` (development only; `TODO(rules-engine)`) |
 | `WORKER_EXECUTOR_ENABLED` | default `false`. `true` starts the action executor in this process (see "The action executor"). Also `EXECUTOR_FALLBACK_SECONDS` (30) and `EXECUTOR_CLAIM_TIMEOUT_SECONDS` (300) |
 | `WORKER_CONSUMER_ENABLED` | default `false`. `true` starts the Postgres listener and the inbox consumer in this process; each claimed onboarding is evaluated (see "The controller slice") |
-| `WORKER_TEST_UI` | default `false`. `true` serves the development Workflow Runner (see below) |
+| `WORKER_TEST_UI` | default `false`. `true` serves the development Workflow Runner (see below); the service refuses to start unless `ENVIRONMENT=local` |
 | `SCAN_FALLBACK_SECONDS` | default 30 |
 
 **The attempt limit is a config parameter, not an environment variable.** `inbox_max_attempts` in
@@ -527,9 +528,9 @@ Salesforce, document AI and value-check operations. A row for any of them waits.
 tenant ids), sent by the BFF that has already signed the person in. `GET /tasks` and
 `POST /tasks/{id}/approve` use only the tasks of cases whose `owning_tenant_uid` is one of those tenants; a
 member of the McKesson (super) tenant sees every case. **No header, or an empty one, means no tasks.** A task
-outside the scope answers 404, like one that does not exist. `POST /events` checks the same scope when the
-header is present (a person's event about a case outside it is a 404) and does not scope a system caller
-that sends none. A header that is not a list of uuids is a 400. The runner page sends the super tenant.
+outside the scope answers 404, like one that does not exist. `POST /events` checks the same scope for the staff BFF (a person's event about a case outside it is a
+404) and **requires the header from it: a `bff-internal` call without it is a 400, never treated as a
+system call**. Only the `event-source` key (Salesforce, Okta, adapters) sends an event with no scope. A header that is not a list of uuids is a 400. The runner page sends the super tenant.
 
 A **task** is a work item a person does, in `runtime.task`. The `create_task` actions of a step are queued as outbox
 rows; **the executor** (`CreateTaskSender`) turns each into a task, so a task appears moments after the
@@ -629,7 +630,7 @@ src/app/
   testui/            the development Workflow Runner: routes, service, expected, schemas, static/index.html
 tests/
   unit/
-  integration/       need TEST_DATABASE_URL
+  integration/       need WORKFLOW_TEST_DATABASE_URL (or TEST_DATABASE_URL)
 ```
 
 ## Start and stop it for development (Windows)

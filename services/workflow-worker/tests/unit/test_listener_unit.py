@@ -19,6 +19,7 @@ from app.schemas import Contact, EventIn, Subject, TenantIn
 from app.tenant_code import tenant_code_for
 
 TOKEN = "t" * 24
+TOKENS = '{"event-source": "' + TOKEN + '"}'
 CASE = str(uuid.uuid4())
 
 
@@ -136,28 +137,87 @@ def test_a_value_that_does_not_fit_its_type_is_not_accepted(data_type: str, valu
 
 
 # ---------------------------------------------------------------- settings
+@pytest.mark.parametrize("environment", [None, "", "dev", "prod"])
+def test_the_runner_is_refused_unless_the_environment_is_local(
+    monkeypatch: pytest.MonkeyPatch, environment: str | None
+) -> None:
+    monkeypatch.setenv("DATABASE_URL", "postgresql://x@localhost/db")
+    monkeypatch.setenv("WORKFLOW_WORKER_TOKENS", TOKENS)
+    monkeypatch.setenv("WORKER_TEST_UI", "true")
+    if environment is None:
+        monkeypatch.delenv("ENVIRONMENT", raising=False)
+    else:
+        monkeypatch.setenv("ENVIRONMENT", environment)
+    with pytest.raises(RuntimeError, match="ENVIRONMENT=local"):
+        get_settings()
+
+
+def test_the_runner_starts_with_a_local_environment_and_is_off_otherwise(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("DATABASE_URL", "postgresql://x@localhost/db")
+    monkeypatch.setenv("WORKFLOW_WORKER_TOKENS", TOKENS)
+    monkeypatch.setenv("WORKER_TEST_UI", "true")
+    monkeypatch.setenv("ENVIRONMENT", "local")
+    assert get_settings().test_ui_enabled is True
+    monkeypatch.delenv("WORKER_TEST_UI")
+    monkeypatch.delenv("ENVIRONMENT")
+    assert get_settings().test_ui_enabled is False
+
+
+@pytest.mark.parametrize(
+    ("raw", "message"),
+    [
+        ("", "WORKFLOW_WORKER_TOKENS is required"),
+        ("not json", "WORKFLOW_WORKER_TOKENS is required"),
+        ('{"salesforce": "' + "k" * 24 + '"}', "unknown caller"),
+        ('{"bff-internal": "short"}', "at least 24"),
+        ('{"bff-internal": "' + "k" * 24 + '", "event-source": "' + "k" * 24 + '"}', "same key"),
+    ],
+)
+def test_the_service_keys_are_one_per_known_caller_and_long_enough(
+    monkeypatch: pytest.MonkeyPatch, raw: str, message: str
+) -> None:
+    monkeypatch.setenv("DATABASE_URL", "postgresql://x@localhost/db")
+    monkeypatch.setenv("WORKFLOW_WORKER_TOKENS", raw)
+    with pytest.raises(RuntimeError, match=message):
+        get_settings()
+
+
+def test_the_old_single_key_is_no_longer_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DATABASE_URL", "postgresql://x@localhost/db")
+    monkeypatch.delenv("WORKFLOW_WORKER_TOKENS", raising=False)
+    monkeypatch.setenv("WORKFLOW_WORKER_TOKEN", TOKEN)
+    with pytest.raises(RuntimeError, match="no longer read"):
+        get_settings()
+
+
 def test_settings_need_a_database_and_a_token(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("DATABASE_URL", raising=False)
-    monkeypatch.setenv("WORKFLOW_WORKER_TOKEN", TOKEN)
+    monkeypatch.setenv("WORKFLOW_WORKER_TOKENS", TOKENS)
     with pytest.raises(RuntimeError, match="DATABASE_URL"):
         get_settings()
     monkeypatch.setenv("DATABASE_URL", "postgresql://x@localhost/db")
-    monkeypatch.setenv("WORKFLOW_WORKER_TOKEN", "short")
-    with pytest.raises(RuntimeError, match="WORKFLOW_WORKER_TOKEN"):
+    monkeypatch.setenv("WORKFLOW_WORKER_TOKENS", '{"bff-internal": "short"}')
+    with pytest.raises(RuntimeError, match="WORKFLOW_WORKER_TOKENS"):
         get_settings()
-    monkeypatch.setenv("WORKFLOW_WORKER_TOKEN", TOKEN)
+    monkeypatch.setenv("WORKFLOW_WORKER_TOKENS", TOKENS)
     monkeypatch.setenv("DB_POOL_SIZE", "x")
     with pytest.raises(RuntimeError, match="DB_POOL_SIZE"):
         get_settings()
     monkeypatch.setenv("DB_POOL_SIZE", "3")
     settings = get_settings()
-    assert (settings.pool_size, settings.service_token) == (3, TOKEN)
+    assert (settings.pool_size, dict(settings.service_tokens)) == (3, {"event-source": TOKEN})
 
 
 # ---------------------------------------------------------------- the HTTP surface, no database
 @pytest.fixture
 def client() -> Iterator[TestClient]:
-    app = create_app(Settings(database_url="postgresql://x@localhost:1/none", service_token=TOKEN))
+    app = create_app(
+        Settings(
+            database_url="postgresql://x@localhost:1/none", service_tokens={"event-source": TOKEN}
+        )
+    )
     with TestClient(app) as test_client:  # runs the lifespan: the engine is built, not connected
         yield test_client
 
@@ -224,15 +284,27 @@ def test_a_422_from_our_own_validators_says_what_they_say(client: TestClient) ->
 
 def test_an_event_over_the_limit_is_refused() -> None:
     settings = Settings(
-        database_url="postgresql://x@localhost:1/none", service_token=None, max_payload_bytes=50
+        database_url="postgresql://x@localhost:1/none",
+        service_tokens={"event-source": TOKEN},
+        max_payload_bytes=50,
     )
     with TestClient(create_app(settings)) as test_client:
-        response = test_client.post("/events", json=envelope(data={"blob": "x" * 200}))
+        response = test_client.post(
+            "/events",
+            json=envelope(data={"blob": "x" * 200}),
+            headers={"X-Service-Token": TOKEN},
+        )
     assert response.status_code == 413
     assert response.json()["error"]["code"] == "payload_too_large"
 
 
-def test_the_input_format_is_published_in_the_openapi_document(client: TestClient) -> None:
+def test_the_input_format_is_published_in_the_openapi_document() -> None:
+    settings = Settings(
+        database_url="postgresql://x@localhost:1/none",
+        service_tokens={"event-source": TOKEN},
+        enable_docs=True,
+    )
+    client = TestClient(create_app(settings))
     schemas = client.get("/openapi.json").json()["components"]["schemas"]
     assert {"EventIn", "Subject", "ExternalRef", "EventAccepted"} <= set(schemas)
     assert set(schemas["EventIn"]["properties"]) == {

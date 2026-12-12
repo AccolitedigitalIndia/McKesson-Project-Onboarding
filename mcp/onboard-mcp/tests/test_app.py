@@ -5,6 +5,7 @@ Needs fastapi + mcp installed (run `poetry install` first).
 
 import pytest
 from fastapi.testclient import TestClient
+
 from onboard_mcp.config import Settings
 from onboard_mcp.main import create_app
 from onboard_mcp.tools import OnboardTools
@@ -16,12 +17,18 @@ TOOLS = {"list_rules", "get_rule", "get_fact_catalog", "create_rule_draft", "upd
          "validate_rule", "submit_for_approval", "get_pending_approvals",
          "list_runnable_rules", "explain_rule", "evaluate_rule", "evaluate_rule_text",
          "evaluate_case_all_rules", "verify_rule", "verify_rule_text"}
-SETTINGS = Settings("http://127.0.0.1:1", "http://127.0.0.1:1", 1.0, "", "author", ())
+TOKEN = "t" * 32
+BEARER = {"Authorization": f"Bearer {TOKEN}"}
+UID = "00000000-0000-0000-0000-00000000a1e0"
+SETTINGS = Settings(
+    "http://127.0.0.1:1", "http://127.0.0.1:1", 1.0, (),
+    environment="local", service_key="k" * 32, client_token=TOKEN,
+)
 
 
 def rpc(client, method, params=None, id=1, extra=None):
     body = {"jsonrpc": "2.0", "id": id, "method": method, "params": params or {}}
-    return client.post("/mcp", json=body, headers={**HEADERS, **(extra or {})})
+    return client.post("/mcp", json=body, headers={**HEADERS, **BEARER, **(extra or {})})
 
 
 @pytest.fixture
@@ -88,3 +95,43 @@ def test_engine_tool_decides_a_case(client) -> None:
     assert out["status"] == "decided"
     assert "Monitored" in str(out)
     assert "seed files" in out["source"]
+
+
+# ---- authentication of the MCP client ----
+
+
+def test_no_token_is_401(client) -> None:
+    body = {"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}
+    r = client.post("/mcp", json=body, headers=HEADERS)
+    assert r.status_code == 401 and r.headers["www-authenticate"] == "Bearer"
+    assert r.json()["error"]["code"] == "unauthorized"
+
+
+def test_wrong_token_or_scheme_is_401(client) -> None:
+    body = {"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}
+    for value in (f"Bearer {'x' * 32}", f"Basic {TOKEN}", TOKEN, "Bearer "):
+        r = client.post("/mcp", json=body, headers={**HEADERS, "Authorization": value})
+        assert r.status_code == 401, value
+
+
+def test_health_needs_no_token(client) -> None:
+    assert client.get("/health").status_code == 503  # reachable, rule service is not
+
+
+def test_actor_header_must_be_a_uid(client) -> None:
+    r = rpc(client, "tools/list", extra={"X-Actor-Uid": "alex"})
+    assert r.status_code == 400
+    assert rpc(client, "tools/list", extra={"X-Actor-Uid": UID}).status_code == 200
+
+
+def test_oversized_body_is_413(client) -> None:
+    r = client.post("/mcp", content=b"x" * 1_100_000, headers={**HEADERS, **BEARER})
+    assert r.status_code == 413
+
+
+def test_oversized_tool_argument_is_a_tool_error(client) -> None:
+    r = rpc(client, "tools/call", {"name": "create_rule_draft",
+                                   "arguments": {"content": "x" * 300_000}})
+    result = r.json()["result"]
+    assert result["isError"] is True and "too long" in result["content"][0]["text"]
+    assert client.fake.calls == []

@@ -6,6 +6,8 @@ approve, reject, delete or touch approved versions. Those stay with human review
 
 from __future__ import annotations
 
+import json
+import re
 from collections.abc import Callable
 from typing import Any
 
@@ -17,6 +19,32 @@ STATUSES = ("draft", "submitted", "approved", "rejected")
 CATALOG_KINDS = ("all", "facts", "outcomes")
 ActorProvider = Callable[[], Actor | None]
 
+# Limits on what a tool argument may carry, in UTF-8 bytes (a rule file is a few KB). Anything
+# over is refused with a clear message before a call is made.
+MAX_CONTENT_BYTES = 200_000  # a whole rule file
+MAX_FACTS_BYTES = 50_000  # the facts of a case, as JSON
+MAX_TEXT_BYTES = 4_000  # a note, a reason
+MAX_SHORT_BYTES = 200  # an id, a search, a query
+RULE_ID = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
+
+
+def limit_text(value: str | None, name: str, max_bytes: int = MAX_SHORT_BYTES) -> str | None:
+    """Refuse a string argument longer than `max_bytes` (UTF-8). None passes."""
+    if value is not None and len(value.encode("utf-8")) > max_bytes:
+        raise ToolFailure(f"'{name}' is too long: the limit is {max_bytes:,} bytes.")
+    return value
+
+
+def limit_payload(value: Any, name: str, max_bytes: int = MAX_FACTS_BYTES) -> Any:
+    """Refuse a structured argument whose JSON form is larger than `max_bytes`."""
+    try:
+        size = len(json.dumps(value, default=str).encode("utf-8"))
+    except (TypeError, ValueError):
+        raise ToolFailure(f"'{name}' must be plain JSON data.") from None
+    if size > max_bytes:
+        raise ToolFailure(f"'{name}' is too large: the limit is {max_bytes:,} bytes.")
+    return value
+
 
 class OnboardTools:
     def __init__(self, rules: Backend, catalog: Backend, actor_provider: ActorProvider):
@@ -27,14 +55,24 @@ class OnboardTools:
     def _need_actor(self) -> Actor:
         actor = self._actor()
         if actor is None:
-            raise ToolFailure("I do not know who is asking. The request needs an X-Actor header "
-                              "(the plugin sets it from the user's settings).")
+            raise ToolFailure("I do not know who is asking. The request needs an X-Actor-Uid "
+                              "header (the plugin sets it from the user's settings).")
         return actor
 
     @staticmethod
-    def _need(value: str | None, name: str) -> str:
+    def _need(value: str | None, name: str, max_bytes: int = MAX_SHORT_BYTES) -> str:
         if not value or not value.strip():
             raise ToolFailure(f"'{name}' is required.")
+        limit_text(value, name, max_bytes)
+        return value
+
+    @classmethod
+    def _id(cls, value: str | None, name: str = "rule_id") -> str:
+        """A rule id goes into a URL path: only the characters of a real id."""
+        cls._need(value, name)
+        assert value is not None  # _need refused None
+        if not RULE_ID.match(value):
+            raise ToolFailure(f"'{name}' must use lowercase letters, digits and hyphens only.")
         return value
 
     @staticmethod
@@ -60,13 +98,14 @@ class OnboardTools:
                          page: int = 1, page_size: int = 20) -> dict[str, Any]:
         if status is not None and status not in STATUSES:
             raise ToolFailure(f"status must be one of: {', '.join(STATUSES)}.")
+        limit_text(query, "query")
         page, page_size = self._page(page, page_size)
-        return await self._call(self.rules, "GET", "/rules", actor=self._actor(), params={
+        return await self._call(self.rules, "GET", "/rules", actor=self._need_actor(), params={
             "q": query or None, "status": status, "page": page, "page_size": page_size})
 
     async def get_rule(self, rule_id: str, version: int | None = None) -> dict[str, Any]:
-        self._need(rule_id, "rule_id")
-        actor = self._actor()
+        self._id(rule_id)
+        actor = self._need_actor()
         if version is None:
             return await self._call(self.rules, "GET", f"/rules/{rule_id}", actor=actor)
         versions = await self._call(self.rules, "GET", f"/rules/{rule_id}/versions", actor=actor)
@@ -80,7 +119,8 @@ class OnboardTools:
                                ) -> dict[str, Any]:
         if kind not in CATALOG_KINDS:
             raise ToolFailure(f"kind must be one of: {', '.join(CATALOG_KINDS)}.")
-        data = await self._call(self.catalog, "GET", "/catalog", actor=self._actor())
+        limit_text(search, "search")
+        data = await self._call(self.catalog, "GET", "/catalog", actor=self._need_actor())
         out: dict[str, Any] = {}
         needle = (search or "").strip().lower()
 
@@ -98,21 +138,22 @@ class OnboardTools:
 
     async def get_pending_approvals(self, page: int = 1, page_size: int = 20) -> dict[str, Any]:
         page, page_size = self._page(page, page_size)
-        return await self._call(self.rules, "GET", "/rules", actor=self._actor(), params={
+        return await self._call(self.rules, "GET", "/rules", actor=self._need_actor(), params={
             "status": "submitted", "page": page, "page_size": page_size})
 
     # ---------- writing ----------
 
     async def create_rule_draft(self, content: str) -> dict[str, Any]:
-        self._need(content, "content")
+        self._need(content, "content", MAX_CONTENT_BYTES)
         saved = await self._call(self.rules, "POST", "/rules", actor=self._need_actor(),
                                  body={"content": content})
         return self._saved(saved)
 
     async def update_rule_draft(self, rule_id: str, content: str, note: str = ""
                                 ) -> dict[str, Any]:
-        self._need(rule_id, "rule_id")
-        self._need(content, "content")
+        self._id(rule_id)
+        self._need(content, "content", MAX_CONTENT_BYTES)
+        limit_text(note, "note", MAX_TEXT_BYTES)
         saved = await self._call(self.rules, "PUT", f"/rules/{rule_id}", actor=self._need_actor(),
                                  body={"content": content, "note": note})
         return self._saved(saved)
@@ -123,9 +164,11 @@ class OnboardTools:
                 "errors": v["errors"], "warnings": v["warnings"]}
 
     async def validate_rule(self, content: str, rule_id: str | None = None) -> dict[str, Any]:
-        self._need(content, "content")
+        self._need(content, "content", MAX_CONTENT_BYTES)
+        if rule_id is not None:
+            self._id(rule_id)
         body = {"content": content, "rule_id": rule_id}
-        actor = self._actor()
+        actor = self._need_actor()
         syntax = await self._call(self.rules, "POST", "/rules/validate/syntax", actor=actor,
                                   body=body)
         if not syntax["valid"]:
@@ -139,8 +182,8 @@ class OnboardTools:
                 "checks_run": ["syntax", "conflicts"]}
 
     async def submit_for_approval(self, rule_id: str, reason: str) -> dict[str, Any]:
-        self._need(rule_id, "rule_id")
-        self._need(reason, "reason")
+        self._id(rule_id)
+        self._need(reason, "reason", MAX_TEXT_BYTES)
         rule = await self._call(self.rules, "POST", f"/rules/{rule_id}/submit",
                                 actor=self._need_actor(), body={"reason": reason})
         return {"rule": self._summary(rule),

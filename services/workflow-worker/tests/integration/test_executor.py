@@ -149,6 +149,11 @@ class Counting(ActionSender):
         Counting.seen.append(ctx.item.uid)
 
 
+class Hangs(Boom):
+    async def send(self, ctx: SendContext) -> None:
+        await asyncio.sleep(30)
+
+
 def only(sender: type[ActionSender]) -> SenderFactory:
     return SenderFactory([sender])
 
@@ -203,7 +208,7 @@ async def test_a_task_that_a_retried_send_finds_is_not_made_twice(world: World) 
             "UPDATE runtime.outbox_action SET status = 'processing', "
             f"claimed_at = now() - interval '1 hour' WHERE uid = '{uid}'"
         )
-    again = await scan_outbox(world.sessions, default_factory(), claim_timeout_seconds=60)
+    again = await scan_outbox(world.sessions, default_factory(), claim_timeout_seconds=300)
     assert again.sent == 1
     assert (
         await scalar(world, f"SELECT count(*) FROM runtime.task WHERE outbox_action_uid = '{uid}'")
@@ -319,7 +324,7 @@ async def test_after_the_last_attempt_the_row_is_dead_and_the_controller_is_told
             world,
             f"SELECT dedupe_key FROM runtime.event_inbox WHERE onboarding_case_uid = '{case}'",
         )
-        == f"executor:{uid}:dead_letter"
+        == f"executor:{uid}:dead_letter:1"
     )
     assert (await scan_outbox(world.sessions, default_factory())).uids == [], (
         "a dead row is not sent"
@@ -430,7 +435,6 @@ async def test_the_app_runs_the_executor_when_it_is_switched_on(
     case = await world.case()
     settings = Settings(
         database_url=database_url,
-        service_token=None,
         executor_enabled=True,
         executor_fallback_scan_seconds=60,
     )
@@ -453,3 +457,20 @@ async def test_the_app_runs_the_executor_when_it_is_switched_on(
 
 def test_the_executor_is_off_by_default() -> None:
     assert Settings(database_url="postgresql://x@localhost/db").executor_enabled is False
+
+
+async def test_a_send_that_runs_past_the_timeout_is_a_failed_attempt(world: World) -> None:
+    case = await world.case()
+    uid = await queue_row(world, case)
+    result = await scan_outbox(world.sessions, only(Hangs), send_timeout_seconds=0.1)
+    assert result.retried == 1 and result.sent == 0
+    got = await row(world, uid)
+    assert got["status"] == "failed" and got["retry_count"] == 1
+    assert got["last_error"] == "TimeoutError"
+
+
+async def test_the_claim_timeout_must_be_twice_the_send_timeout(world: World) -> None:
+    with pytest.raises(ValueError):
+        await scan_outbox(
+            world.sessions, default_factory(), claim_timeout_seconds=60, send_timeout_seconds=60
+        )

@@ -1,24 +1,40 @@
-"""Who is calling. The HTTP caller sends X-Actor / X-Actor-Role; we forward them to the rule
-service, which enforces authorship and reviewer rules.
+"""Who is calling, and the check that the MCP client may call at all.
 
-PLACEHOLDER AUTH: swap this for a validated token (from Cowork / the identity provider) when
-real authentication exists. Tools only ask `current_actor()`, so nothing else changes.
+Two separate things:
+
+* `BearerAuthMiddleware`: the MCP client must present `Authorization: Bearer <secret>`
+  (`ONBOARD_MCP_CLIENT_TOKEN`), compared in constant time. INTERIM until the identity provider is
+  chosen: the secret is shared, so it proves an allowed client, not which person is asking.
+* `ActorMiddleware`: the person the changes are made as, from `X-Actor-Uid` (a user uid). It is
+  forwarded to onboard-rules, which looks the person up and reads their permissions from the
+  database. There is no role: a client can no longer say "I am a reviewer".
+
+Tools only ask `current_actor()`.
 """
 
 from __future__ import annotations
 
+import hmac
+import json
+import uuid
 from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from onboard_logging import get_logger
+
 if TYPE_CHECKING:
     from starlette.types import ASGIApp, Receive, Scope, Send
+
+log = get_logger(__name__)
+
+PUBLIC_PATHS = frozenset({"/health"})
+MAX_BODY_BYTES = 1_000_000  # a tool call is a rule file at most; refuse anything bigger
 
 
 @dataclass(frozen=True)
 class Actor:
-    name: str
-    role: str = "author"
+    uid: uuid.UUID
 
 
 _current: ContextVar[Actor | None] = ContextVar("onboard_mcp_actor", default=None)
@@ -28,8 +44,80 @@ def current_actor() -> Actor | None:
     return _current.get()
 
 
+async def _respond(send: Send, status: int, code: str, message: str, *, www: bool = False) -> None:
+    body = json.dumps({"error": {"code": code, "message": message}}).encode()
+    headers = [(b"content-type", b"application/json"), (b"content-length", str(len(body)).encode())]
+    if www:
+        headers.append((b"www-authenticate", b"Bearer"))
+    await send({"type": "http.response.start", "status": status, "headers": headers})
+    await send({"type": "http.response.body", "body": body})
+
+
+class BearerAuthMiddleware:
+    """Pure ASGI: every request but /health must carry the client secret. An empty secret
+    (allowed only locally, see config) turns the check off."""
+
+    def __init__(self, app: ASGIApp, token: str):
+        self.app, self.token = app, token
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http" or not self.token or scope["path"] in PUBLIC_PATHS:
+            await self.app(scope, receive, send)
+            return
+        headers = {k.decode("latin-1").lower(): v.decode("latin-1") for k, v in scope["headers"]}
+        scheme, _, presented = headers.get("authorization", "").partition(" ")
+        ok = scheme.lower() == "bearer" and hmac.compare_digest(
+            presented.strip().encode(), self.token.encode()
+        )
+        if not ok:
+            log.warning("auth_refused", reason="client_token_invalid", path=scope["path"])
+            await _respond(send, 401, "unauthorized", "A valid bearer token is required.", www=True)
+            return
+        await self.app(scope, receive, send)
+
+
+class BodyLimitMiddleware:
+    """Pure ASGI: a request body over `limit` bytes is a 413 (declared or actually streamed)."""
+
+    def __init__(self, app: ASGIApp, limit: int = MAX_BODY_BYTES):
+        self.app, self.limit = app, limit
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        declared = dict(scope["headers"]).get(b"content-length", b"0")
+        if declared.isdigit() and int(declared) > self.limit:
+            await self._refuse(scope, send)
+            return
+        seen = 0
+
+        async def limited() -> dict:  # type: ignore[type-arg]
+            nonlocal seen
+            message = await receive()
+            if message["type"] == "http.request":
+                seen += len(message.get("body", b""))
+                if seen > self.limit:
+                    raise _TooLarge
+            return message  # type: ignore[no-any-return]
+
+        try:
+            await self.app(scope, limited, send)
+        except _TooLarge:
+            await self._refuse(scope, send)
+
+    async def _refuse(self, scope: Scope, send: Send) -> None:
+        log.warning("request_refused", reason="body_too_large", path=scope["path"])
+        await _respond(send, 413, "payload_too_large", "The request body is too large.")
+
+
+class _TooLarge(Exception):
+    pass
+
+
 class ActorMiddleware:
-    """Pure ASGI middleware: puts the caller's identity where tools can read it."""
+    """Pure ASGI middleware: puts the caller's user uid where tools can read it. A header that is
+    not a uid is a 400 (never silently ignored)."""
 
     def __init__(self, app: ASGIApp):
         self.app = app
@@ -39,11 +127,14 @@ class ActorMiddleware:
             await self.app(scope, receive, send)
             return
         headers = {k.decode("latin-1").lower(): v.decode("latin-1") for k, v in scope["headers"]}
-        name = headers.get("x-actor", "").strip()
+        raw = headers.get("x-actor-uid", "").strip()
         token = None
-        if name:
-            role = headers.get("x-actor-role", "").strip().lower() or "author"
-            token = _current.set(Actor(name, role))
+        if raw:
+            try:
+                token = _current.set(Actor(uuid.UUID(raw)))
+            except ValueError:
+                await _respond(send, 400, "bad_request", "X-Actor-Uid must be a user id.")
+                return
         try:
             await self.app(scope, receive, send)
         finally:

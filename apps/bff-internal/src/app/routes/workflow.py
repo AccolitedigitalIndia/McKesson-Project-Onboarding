@@ -9,13 +9,15 @@ workflow definition. The worker has no sign-in of its own, so this is where the 
   tenant (ADR-0008). The worker filters by ``X-Tenant-Scope``; this service sets it from the
   person's tenants, read from the database for this request. A header sent by the browser is never
   forwarded, and a person with no tenants sees nothing.
-* **Who acted**: ``actor`` on an approval is the signed-in person's uid; whatever the browser sent
-  is replaced.
+* **Who acted**: the signed-in person's uid goes to the worker as ``X-Actor-Uid`` (the worker checks
+  their permissions again from the database and records them as the actor; whatever the browser
+  sent is replaced). ``actor`` on an approval is set to the same uid.
 * Only the routes below are reachable: the configurator pass-through checks every path segment,
   and the worker's mock document upload and its dev test page are not exposed.
 
 ``WORKFLOW_WORKER_URL`` is the worker's base URL (for example ``http://workflow-worker:8004``).
-``WORKFLOW_WORKER_TOKEN`` is the worker's shared service token, sent as ``X-Service-Token``.
+``WORKFLOW_WORKER_TOKEN`` is this service's own key to the worker (the ``bff-internal`` entry of the
+worker's ``WORKFLOW_WORKER_TOKENS``), sent as ``X-Service-Token``.
 Nothing here logs a body: only ids, the route name, the status and the duration.
 """
 
@@ -38,6 +40,7 @@ from onboard_logging import get_logger
 log = get_logger(__name__)
 
 SCOPE_HEADER = "X-Tenant-Scope"
+ACTOR_HEADER = "X-Actor-Uid"
 CONFIGURATOR_PERMISSION = "configurator.access"
 # Who may read the task queues, and who may act on a task or an action (pending confirmation).
 VIEW_PERMISSIONS = ("queue.view_own", "queue.view_team", "case.view_cross_team")
@@ -92,6 +95,9 @@ async def _call(
     headers = {
         "x-service-token": token,
         SCOPE_HEADER: ",".join(sorted(str(uid) for uid in staff.tenant_uids)),
+        # Who is acting: the worker reads this person's permissions from the database and records
+        # them as the actor. It believes it only because the call carries this service's key.
+        ACTOR_HEADER: str(staff.user_uid),
     }
     if content_type:
         headers["content-type"] = content_type

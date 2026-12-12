@@ -14,7 +14,13 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from wf_engine.snapshot.conditions import fact_refs, rule_refs, shape_problems, step_refs
+from wf_engine.snapshot.conditions import (
+    fact_refs,
+    negated_step_refs,
+    rule_refs,
+    shape_problems,
+    step_refs,
+)
 from wf_engine.snapshot.models import Snapshot
 
 
@@ -95,6 +101,10 @@ def validate(snapshot: Snapshot) -> list[str]:
             continue
         problems += [f"{where}: no fact {k}" for k in sorted(fact_refs(expr) - set(fact_keys))]
         problems += [f"{where}: no step {c}" for c in sorted(step_refs(expr) - set(codes))]
+        problems += [
+            f"{where}: step_done {c} under not can flip the done steps back and forth"
+            for c in sorted(negated_step_refs(expr))
+        ]
         problems += [f"{where}: no rule {r}" for r in sorted(rule_refs(expr) - rules)]
     problems += [f"facts depend on themselves: {c}" for c in _cycles(snapshot)]
     return problems

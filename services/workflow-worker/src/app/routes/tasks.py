@@ -14,6 +14,7 @@ import uuid
 from datetime import datetime
 from typing import Annotated, Any
 
+from authz_core import trusted_service_for
 from fastapi import APIRouter, Depends, Query, Request
 from mckesson_db.access import TenantScope
 from onboard_logging import get_logger
@@ -22,11 +23,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.adapters.base import ADAPTER_ROLE, AdapterContext
 from app.adapters.factory import default_adapters
+from app.callers import BFF_INTERNAL
 from app.db import get_session
-from app.deps import required_scope
+from app.deps import Actor, needs_any, required_scope
 from app.errors import ApiError
 from app.executor.base import PermanentFailure
 from app.executor.senders.task import OPEN_QUESTION_KEY
+from app.permissions import ACT, VIEW
 from app.repository.intake import IntakeRepository
 from app.repository.staff import StaffRepository
 from app.repository.tasks import OPEN_STATUSES, TaskRepository, TaskRow
@@ -200,7 +203,8 @@ def _out(
     )
 
 
-@router.get("/tasks", response_model=list[TaskOut])
+@router.get("/tasks", response_model=list[TaskOut], dependencies=[Depends(needs_any(*VIEW))])
+@trusted_service_for(BFF_INTERNAL)
 async def list_tasks(
     session: Session,
     scope: Scope,
@@ -222,13 +226,21 @@ async def list_tasks(
 
 
 @router.post("/tasks/{task_id}/approve", response_model=Approved)
+@trusted_service_for(BFF_INTERNAL)
 async def approve_task(
-    task_id: uuid.UUID, body: ApproveIn, request: Request, session: Session, scope: Scope
+    task_id: uuid.UUID,
+    body: ApproveIn,
+    request: Request,
+    session: Session,
+    scope: Scope,
+    person: Annotated[Actor | None, Depends(needs_any(*ACT))],
 ) -> Approved:
     """Approve a task. 404: no such task, or one the caller's tenants may not see (the same answer,
     so another tenant's task is not revealed). 409: it is already done or cancelled. Anything the
     completion event is refused for (an event type that does not take ``approved``) refuses the
     approval too, and nothing is kept."""
+    # who approved: the signed-in person, never what the body says (the local Runner has none)
+    approver = person.name if person is not None and person.name else body.actor
     repo = TaskRepository(session)
     task = await repo.get(task_id, lock=True)
     if task is None or task.owning_tenant_uid is None or not scope.allows(task.owning_tenant_uid):
@@ -268,7 +280,7 @@ async def approve_task(
     elif body.answer is not None:
         raise ApiError(422, "answer_not_expected", "This task has no answers to choose from")
     await repo.complete(
-        task_id, str(chosen["status"]) if chosen else OUTCOME_APPROVED, body.actor, body.note
+        task_id, str(chosen["status"]) if chosen else OUTCOME_APPROVED, approver, body.note
     )
 
     event: EventAccepted | None = None
@@ -304,7 +316,7 @@ async def approve_task(
                     **({"note": body.note} if chosen is not None and body.note else {}),
                     **({"owner_user_uid": str(body.owner_user_uid)} if body.owner_user_uid else {}),
                 },
-                actor=body.actor,
+                actor=approver,
                 identifiers=identifiers,
                 values=values,
             ),

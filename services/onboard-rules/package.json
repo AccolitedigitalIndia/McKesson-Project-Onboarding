@@ -3,12 +3,9 @@
   "version": "0.0.0",
   "private": true,
   "scripts": {
-    "dev": "poetry run uvicorn app.main:app --reload --app-dir src --port 8006",
-    "dev:rule-api": "poetry run uvicorn onboard_rules.main:app --reload --app-dir src --port 8006",
+    "dev": "poetry run uvicorn onboard_rules.main:app --reload --app-dir src --port 8006",
     "test": "poetry run pytest --cov --cov-report=term",
     "db:up": "docker compose up -d db",
-    "db:down": "docker compose down",
-    "migrate": "poetry run alembic upgrade head",
-    "migrate:check": "poetry run alembic check"
+    "db:down": "docker compose down"
   }
 }

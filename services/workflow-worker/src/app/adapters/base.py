@@ -65,6 +65,10 @@ class AdapterContext:
     # records (the onboarding's entities, see ``adapters/onboarding.py``): an outside system never
     # needs it. TODO(service): goes away when those operations call their microservices.
     session: AsyncSession | None = None
+    # The outbox row's idempotency key. A real client sends it to the outside system (an
+    # ``Idempotency-Key`` header or the system's own field) so an attempt that is repeated, after a
+    # timeout or a re-claim, is applied once. A simulation ignores it.
+    idempotency_key: str | None = None
 
 
 @dataclass(frozen=True)

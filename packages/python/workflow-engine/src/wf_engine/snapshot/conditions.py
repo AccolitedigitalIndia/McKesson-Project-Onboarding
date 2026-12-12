@@ -126,5 +126,23 @@ def step_refs(expr: Any) -> set[str]:
     return {arg for op, arg in walk(expr) if op == "step_done"}
 
 
+def negated_step_refs(expr: Any, negated: bool = False) -> set[str]:
+    """The steps a ``step_done`` names while under an odd number of ``not``. Such a condition can
+    make the set of done steps flip back and forth, so it is refused when a workflow is
+    published."""
+    found: set[str] = set()
+    if not isinstance(expr, dict):
+        return found
+    for op, arg in expr.items():
+        if op == "step_done" and negated and isinstance(arg, str):
+            found.add(arg)
+        elif op in ("all", "any") and isinstance(arg, list):
+            for child in arg:
+                found |= negated_step_refs(child, negated)
+        elif op == "not":
+            found |= negated_step_refs(arg, not negated)
+    return found
+
+
 def rule_refs(expr: Any) -> set[str]:
     return {arg for op, arg in walk(expr) if op == "rule_satisfied"}

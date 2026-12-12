@@ -44,7 +44,7 @@ Conditions are CEL expressions, evaluated by CEL (`common-expression-language`).
 **Request flow for a stored rule** (`evaluate_rule monitored-path`)
 
 1. Claude calls the tool with the rule id and facts.
-2. `engine_tools.py` calls `RuleSet.load(ONBOARD_RULES_URL)`: `GET /rules` (all pages), then `GET /rules/{id}/versions` for each rule, keeping the newest approved version's markdown. If the service cannot be reached it uses the seed files and records that in `source`.
+2. `engine_tools.py` calls `RuleSet.load(ONBOARD_RULES_URL)`: `GET /rules` (all pages), then `GET /rules/{id}/versions` for each rule, keeping the newest approved version's markdown. The rule service refuses calls without its service key and the uid of the person reading, so the MCP server sends its `X-Service-Token` and the caller's `X-Actor-Uid` (`RuleSet.load(url, headers)`); `verify.py` and the playground read `ONBOARD_RULES_SERVICE_KEY` and `ONBOARD_RULES_ACTOR_UID` instead. If the service refuses or cannot be reached it uses the seed files and records that in `source`.
 3. The engine parses the rule, reads each statement into a CEL condition, evaluates it against the facts and returns the outcome, the deciding statement and a `status`.
 4. Claude describes the result. It does not decide anything itself.
 
@@ -186,7 +186,7 @@ It uses only the standard library, binds to 127.0.0.1 and saves nothing. The JSO
 
 The engine is served to Claude as MCP tools by `mcp/onboard-mcp` (`src/onboard_mcp/engine_tools.py`; the rule-editor plugin carries the commands):
 `list_runnable_rules`, `explain_rule`, `evaluate_rule`, `evaluate_rule_text`,
-`evaluate_case_all_rules`, `verify_rule`, `verify_rule_text`. It reads the rules from `ONBOARD_RULES_URL`
+`evaluate_case_all_rules`, `verify_rule`, `verify_rule_text`. The MCP server offers them only with `ENVIRONMENT=local`, from this folder in a checkout (no environment variable sets the path). It reads the rules from `ONBOARD_RULES_URL`
 (default `http://127.0.0.1:8006`) on every call and falls back to the seed files, saying so, if the
 service is not reachable.
 

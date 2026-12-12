@@ -20,7 +20,8 @@ from datetime import UTC, date, datetime
 from functools import lru_cache
 from typing import Any
 
-from sqlalchemy import func, select, text
+from onboard_logging import get_logger
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from . import models as m
@@ -40,6 +41,8 @@ from .schemas import (
     ValidationResult,
     VersionOut,
 )
+
+log = get_logger(__name__)
 
 # The system user: the account that acts when no person is known. A row of onboard."user",
 # seeded by migration 0003 (the same uid as mckesson_db.constants.SYSTEM_USER_UID).
@@ -138,18 +141,6 @@ def add_audit(
     )
 
 
-def user_uid_for(session: Session, name: str) -> uuid.UUID:
-    """The onboard."user" uid whose email or display name is `name`; the system user if none."""
-    row = session.execute(
-        text(
-            "SELECT uid FROM onboard.\"user\" WHERE status = 'active' "
-            "AND (email = :name OR display_name = :name) LIMIT 1"
-        ),
-        {"name": name},
-    ).first()
-    return uuid.UUID(str(row[0])) if row else SYSTEM_USER_UID
-
-
 @lru_cache
 def get_catalog() -> Catalog:
     return load_catalog()
@@ -196,11 +187,8 @@ class RuleService:
         open_ = cls._open(versions)
         return open_.expression["state"] if open_ else "approved"
 
-    def _user(self, name: str) -> uuid.UUID:
-        return user_uid_for(self.s, name)
-
-    def _audit(self, rule_id: str, action: str, actor: str, **details: Any) -> None:
-        add_audit(self.s, rule_id, action, actor, self._user(actor), **details)
+    def _audit(self, rule_id: str, action: str, actor: uuid.UUID, **details: Any) -> None:
+        add_audit(self.s, rule_id, action, str(actor), actor, **details)
 
     # ---------- views ----------
 
@@ -240,10 +228,11 @@ class RuleService:
             draft_author=open_.expression.get("author") if open_ else None,
         )
 
-    def _require_author(self, open_: m.RuleVersion, actor: str) -> None:
-        author = open_.expression["author"]
-        if author != actor:
-            raise Forbidden(f"This draft belongs to {author}. Only its author can change it.")
+    @staticmethod
+    def _require_author(open_: m.RuleVersion, actor: uuid.UUID) -> None:
+        """Only the draft's author (the same user uid, never a name) may change it."""
+        if open_.expression["author"] != str(actor):
+            raise Forbidden("This draft belongs to another author. Only its author can change it.")
 
     # ---------- validation ----------
 
@@ -323,14 +312,14 @@ class RuleService:
 
     # ---------- CRUD ----------
 
-    def create(self, content: str, actor: str) -> RuleSaved:
+    def create(self, content: str, actor: uuid.UUID) -> RuleSaved:
         parsed = self._parse_or_fail(content)
         if self._row(parsed.id) is not None:
             raise Conflict(
                 f"A rule with id '{parsed.id}' already exists. "
                 f"Change it with PUT /rules/{parsed.id}."
             )
-        author = self._user(actor)
+        author = actor
         rule = m.Rule(
             rule_key=rule_key(parsed.id),
             name=parsed.name,
@@ -349,11 +338,12 @@ class RuleService:
                 status="draft",
                 created_by=author,
                 updated_by=author,
-                expression=expression_of(content, parsed, state="draft", author=actor),
+                expression=expression_of(content, parsed, state="draft", author=str(actor)),
             )
         )
         self._audit(parsed.id, "created", actor, name=parsed.name)
         self.s.commit()
+        log.info("rule_draft_created", rule_id=parsed.id, user_id=str(actor))
         return RuleSaved(rule=self._out(rule), validation=self.validate(content, parsed.id))
 
     def list_rules(
@@ -382,7 +372,7 @@ class RuleService:
     def get(self, rule_id: str) -> RuleOut:
         return self._out(self._get(rule_id))
 
-    def update(self, rule_id: str, content: str, actor: str, note: str = "") -> RuleSaved:
+    def update(self, rule_id: str, content: str, actor: uuid.UUID, note: str = "") -> RuleSaved:
         rule = self._get(rule_id)
         versions = self._versions(rule)
         open_ = self._open(versions)
@@ -395,7 +385,7 @@ class RuleService:
         if open_ is not None:
             self._require_author(open_, actor)
         parsed = self._parse_or_fail(content, expected_id=rule_id)
-        author = self._user(actor)
+        author = actor
         if open_ is None:  # a new revision of an approved rule
             open_ = m.RuleVersion(
                 rule_uid=rule.uid,
@@ -406,7 +396,7 @@ class RuleService:
                 expression={},
             )
             self.s.add(open_)
-            draft_author, review_comment = actor, ""
+            draft_author, review_comment = str(actor), ""
         else:
             draft_author = open_.expression["author"]
             review_comment = open_.expression.get("review_comment", "")
@@ -422,9 +412,10 @@ class RuleService:
         rule.kind, rule.updated_by = CONFIG_KIND[parsed.kind], author
         self._audit(rule_id, "draft_updated", actor, note=note, previous_status=previous)
         self.s.commit()
+        log.info("rule_draft_updated", rule_id=rule_id, user_id=str(actor), previous=previous)
         return RuleSaved(rule=self._out(rule), validation=self.validate(content, rule_id))
 
-    def delete(self, rule_id: str, actor: str) -> DeleteResult:
+    def delete(self, rule_id: str, actor: uuid.UUID) -> DeleteResult:
         rule = self._get(rule_id)
         versions = self._versions(rule)
         open_ = self._open(versions)
@@ -439,20 +430,22 @@ class RuleService:
             parsed = parse_rule(last.expression["markdown"], self.catalog)
             self.s.delete(open_)
             rule.name, rule.description = parsed.name, parsed.one_line()
-            rule.kind, rule.updated_by = CONFIG_KIND[parsed.kind], self._user(actor)
+            rule.kind, rule.updated_by = CONFIG_KIND[parsed.kind], actor
             self._audit(rule_id, "draft_discarded", actor, back_to_version=last.version_no)
             self.s.commit()
+            log.info("rule_draft_discarded", rule_id=rule_id, user_id=str(actor))
             return DeleteResult(id=rule_id, result="draft_discarded", status="approved")
         self._audit(rule_id, "draft_deleted", actor)
         self.s.delete(open_)
         self.s.flush()
         self.s.delete(rule)
         self.s.commit()
+        log.info("rule_draft_deleted", rule_id=rule_id, user_id=str(actor))
         return DeleteResult(id=rule_id, result="deleted")
 
     # ---------- workflow ----------
 
-    def submit(self, rule_id: str, actor: str, reason: str) -> RuleOut:
+    def submit(self, rule_id: str, actor: uuid.UUID, reason: str) -> RuleOut:
         rule = self._get(rule_id)
         versions = self._versions(rule)
         open_ = self._open(versions)
@@ -476,23 +469,29 @@ class RuleService:
             "submit_reason": reason,
             "review_comment": "",
         }
-        open_.updated_by = self._user(actor)
+        open_.updated_by = actor
         self._audit(rule_id, "submitted", actor, reason=reason, warnings=len(result.warnings))
         self.s.commit()
+        log.info("rule_submitted", rule_id=rule_id, user_id=str(actor))
         return self._out(rule)
 
-    def _reviewable(self, rule_id: str, actor: str) -> tuple[m.Rule, m.RuleVersion]:
+    def _reviewable(self, rule_id: str, actor: uuid.UUID) -> tuple[m.Rule, m.RuleVersion]:
         rule = self._get(rule_id)
         versions = self._versions(rule)
         open_ = self._open(versions)
         status = self._status(versions)
         if open_ is None or status != "submitted":
             raise Conflict(f"Only a submitted rule can be reviewed. This rule is '{status}'.")
-        if open_.expression["author"] == actor:
+        # Separation of duties: user uids, never names. created_by is the account that opened the
+        # change, expression["author"] the one that wrote the draft (the same unless it was edited).
+        if open_.created_by == actor or open_.expression["author"] == str(actor):
+            log.warning("review_refused", reason="own_change", rule_id=rule_id, user_id=str(actor))
             raise Forbidden("You cannot review your own change. Another reviewer must do it.")
         return rule, open_
 
-    def approve(self, rule_id: str, actor: str, effective_date: date, comment: str = "") -> RuleOut:
+    def approve(
+        self, rule_id: str, actor: uuid.UUID, effective_date: date, comment: str = ""
+    ) -> RuleOut:
         rule, open_ = self._reviewable(rule_id, actor)
         result = self.validate(open_.expression["markdown"], rule_id)  # checks run again
         if not result.valid:
@@ -500,13 +499,7 @@ class RuleService:
                 "The rule no longer passes the checks, so it cannot be approved.",
                 [e.model_dump() for e in result.errors],
             )
-        approver = self._user(actor)
-        if approver == open_.created_by:
-            raise Forbidden(
-                f"'{actor}' and the author resolve to the same account, so this approval cannot "
-                f"be recorded. A reviewer needs their own account in onboard.user "
-                f"(email or display name '{actor}')."
-            )
+        approver = actor
         parsed = parse_rule(open_.expression["markdown"], self.catalog)
         new_parsed = replace(parsed, version=open_.version_no, effective=effective_date.isoformat())
         text = write_rule(new_parsed)
@@ -516,7 +509,7 @@ class RuleService:
             "parsed": parsed_summary(new_parsed),
             "state": "approved",
             "effective_date": effective_date.isoformat(),
-            "approver": actor,
+            "approver": str(actor),
             "comment": comment,
         }
         open_.status = "approved"
@@ -535,15 +528,17 @@ class RuleService:
             comment=comment,
         )
         self.s.commit()
+        log.info("rule_approved", rule_id=rule_id, version=open_.version_no, user_id=str(actor))
         return self._out(rule)
 
-    def reject(self, rule_id: str, actor: str, reason: str) -> RuleOut:
+    def reject(self, rule_id: str, actor: uuid.UUID, reason: str) -> RuleOut:
         rule, open_ = self._reviewable(rule_id, actor)
         open_.status = "draft"
         open_.expression = {**open_.expression, "state": "rejected", "review_comment": reason}
-        open_.updated_by = self._user(actor)
+        open_.updated_by = actor
         self._audit(rule_id, "rejected", actor, reason=reason, author=open_.expression["author"])
         self.s.commit()
+        log.info("rule_rejected", rule_id=rule_id, user_id=str(actor))
         return self._out(rule)
 
     # ---------- history ----------

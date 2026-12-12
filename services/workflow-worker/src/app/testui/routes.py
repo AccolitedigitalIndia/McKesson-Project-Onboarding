@@ -11,13 +11,17 @@ import uuid
 from pathlib import Path
 from typing import Annotated
 
+from authz_core import public, trusted_service_for
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import FileResponse, RedirectResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.adapters.simulated import has_a_hin
+from app.callers import BFF_INTERNAL
 from app.db import get_session
+from app.deps import needs_any
 from app.errors import ApiError
+from app.permissions import ADMIN
 from app.repository.view import ViewRepository
 from app.runtime.scheduled import deliver_due
 from app.tenant_code import tenant_code_for
@@ -37,29 +41,34 @@ from app.testui.schemas import (
 STATIC = Path(__file__).parent / "static"
 
 page = APIRouter(tags=["test-ui"], include_in_schema=False)
-api = APIRouter(prefix="/test-ui/api", tags=["test-ui"])
+# The Runner raises any event and edits the workflow: administrators only.
+api = APIRouter(prefix="/test-ui/api", tags=["test-ui"], dependencies=[Depends(needs_any(*ADMIN))])
 
 Session = Annotated[AsyncSession, Depends(get_session)]
 
 
 @page.get("/wf-runner")
+@public
 async def index() -> FileResponse:
     return FileResponse(STATIC / "index.html", headers={"Cache-Control": "no-store"})
 
 
 @page.get("/test-ui")
+@public
 async def old_address() -> RedirectResponse:
     """The page used to be here. A bookmark still works (the browser keeps ``#token=...``)."""
     return RedirectResponse("/wf-runner", status_code=307)
 
 
 @api.get("/workflows", response_model=list[WorkflowItem])
+@trusted_service_for(BFF_INTERNAL)
 async def workflows(session: Session) -> list[WorkflowItem]:
     """The active onboardings, newest first."""
     return await service.list_workflows(ViewRepository(session))
 
 
 @api.get("/workflows/{onboarding_id}", response_model=WorkflowDetail)
+@trusted_service_for(BFF_INTERNAL)
 async def workflow(onboarding_id: uuid.UUID, session: Session, request: Request) -> WorkflowDetail:
     """Where the onboarding stands (each step) and which events it is waiting for."""
     return await service.workflow_detail(
@@ -68,6 +77,7 @@ async def workflow(onboarding_id: uuid.UUID, session: Session, request: Request)
 
 
 @api.post("/workflows/{onboarding_id}/move-time")
+@trusted_service_for(BFF_INTERNAL)
 async def move_time(
     onboarding_id: uuid.UUID, body: MoveTime, session: Session, request: Request
 ) -> dict[str, int]:
@@ -84,18 +94,21 @@ async def move_time(
 
 
 @api.get("/event-types", response_model=list[EventType])
+@trusted_service_for(BFF_INTERNAL)
 async def event_types(session: Session) -> list[EventType]:
     """Every event type, with the statuses it takes and the actions it runs before it is stored."""
     return await service.list_event_types(ViewRepository(session))
 
 
 @api.get("/start-options", response_model=StartOptions)
+@trusted_service_for(BFF_INTERNAL)
 async def start_options(session: Session) -> StartOptions:
     """What the page needs to start an onboarding: the start event type and the customer types."""
     return await service.start_options(ViewRepository(session))
 
 
 @api.get("/salesforce-id", response_model=SalesforceIdCheck)
+@trusted_service_for(BFF_INTERNAL)
 async def salesforce_id(
     id: Annotated[str, Query(min_length=1, max_length=100)], session: Session
 ) -> SalesforceIdCheck:
@@ -105,6 +118,7 @@ async def salesforce_id(
 
 
 @api.get("/tenant-code", response_model=TenantCodePreview)
+@trusted_service_for(BFF_INTERNAL)
 async def tenant_code(
     opportunity_id: Annotated[str, Query(min_length=1, max_length=200)],
     code: Annotated[str | None, Query()] = None,
@@ -121,6 +135,7 @@ async def tenant_code(
 
 
 @api.get("/outbox", response_model=list[OutboxItem])
+@trusted_service_for(BFF_INTERNAL)
 async def outbox(
     session: Session, onboarding_id: Annotated[uuid.UUID | None, Query()] = None
 ) -> list[OutboxItem]:
@@ -129,6 +144,7 @@ async def outbox(
 
 
 @api.get("/inbox", response_model=list[InboxItem])
+@trusted_service_for(BFF_INTERNAL)
 async def inbox(
     session: Session, onboarding_id: Annotated[uuid.UUID | None, Query()] = None
 ) -> list[InboxItem]:

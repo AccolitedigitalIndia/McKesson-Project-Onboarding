@@ -32,6 +32,8 @@ from wf_engine.snapshot.models import Calendar
 
 _PART = re.compile(r"(\d+)\s*(days?|hours?|hrs?|minutes?|mins?|seconds?|secs?)\b", re.I)
 _CLOCK = re.compile(r"(?<![\d:])(\d+):(\d{2})(?::(\d{2}))?(?![\d:])")
+# commas and the word "and" between the parts of an interval
+_SEPARATORS = re.compile(r"\s*,\s*|\s+and\s+", re.I)
 _UNIT_SECONDS = {"d": 86400, "h": 3600, "m": 60, "s": 1}
 
 
@@ -44,6 +46,7 @@ def parse_interval(text: str) -> timedelta:
     rest = text.strip()
     if not rest:
         raise IntervalError("an empty interval")
+    rest = _SEPARATORS.sub(" ", rest)  # "1 day, 6 hours" and "1 day and 6 hours"
     total = 0
     for m in _PART.finditer(rest):
         total += int(m.group(1)) * _UNIT_SECONDS[m.group(2)[0].lower()]
@@ -118,9 +121,11 @@ def add_working_time(start: datetime, delta: timedelta, calendar: Calendar) -> d
         closes = next(
             periods.at(local.date(), c) for _, c in periods.on(local.date()) if local.time() < c
         )
-        room = closes - local
+        # the arithmetic is in UTC: adding to a local time of a zone adds wall-clock time, which
+        # is an hour out across a clock change
+        room = closes.astimezone(UTC) - local.astimezone(UTC)
         if left <= room:
-            local += left
+            local = (local.astimezone(UTC) + left).astimezone(periods.tz)
             left = timedelta(0)
         else:
             left -= room
@@ -132,7 +137,9 @@ def due_at(start: datetime, after: str, calendar: Calendar | None) -> datetime:
     """When something that begins at ``start`` and is due ``after`` that interval falls due."""
     delta = parse_interval(after)
     if calendar is None:
-        return start + delta
+        if start.tzinfo is None:
+            return start + delta
+        return (start.astimezone(UTC) + delta).astimezone(start.tzinfo)
     return add_working_time(start, delta, calendar)
 
 

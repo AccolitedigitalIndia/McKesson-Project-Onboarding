@@ -4,9 +4,12 @@ from __future__ import annotations
 
 from typing import Annotated
 
+from authz_core import trusted_service_for
 from fastapi import APIRouter, Depends, Query
 
-from ..deps import Actor, get_actor, get_service, require_reviewer
+from ..callers import BFF_INTERNAL, CALLERS
+from ..deps import Actor, get_service, needs_any
+from ..permissions import AUTHOR, REVIEW, VIEW
 from ..schemas import (
     ApproveRequest,
     AuditOut,
@@ -25,21 +28,25 @@ from ..service import RuleService
 
 router = APIRouter(prefix="/rules", tags=["rules"])
 Svc = Annotated[RuleService, Depends(get_service)]
-Author = Annotated[Actor, Depends(get_actor)]
-Reviewer = Annotated[Actor, Depends(require_reviewer)]
+Author = Annotated[Actor, Depends(needs_any(*AUTHOR))]
+Reviewer = Annotated[Actor, Depends(needs_any(*REVIEW))]
+Viewer = Annotated[Actor, Depends(needs_any(*VIEW))]
 
 
 # ---- CRUD ----
 
 
 @router.post("", response_model=RuleSaved, status_code=201, summary="Create a draft rule")
+@trusted_service_for(*CALLERS)
 def create_rule(body: RuleCreate, svc: Svc, actor: Author) -> RuleSaved:
-    return svc.create(body.content, actor.name)
+    return svc.create(body.content, actor.uid)
 
 
 @router.get("", response_model=Page[RuleListItem], summary="List rules (paginated)")
+@trusted_service_for(*CALLERS)
 def list_rules(
     svc: Svc,
+    _: Viewer,
     page: Annotated[int, Query(ge=1)] = 1,
     page_size: Annotated[int, Query(ge=1, le=100)] = 20,
     status: Annotated[str | None, Query(pattern="^(draft|submitted|approved|rejected)$")] = None,
@@ -49,26 +56,30 @@ def list_rules(
 
 
 @router.get("/{rule_id}", response_model=RuleOut, summary="Fetch a rule")
-def get_rule(rule_id: str, svc: Svc) -> RuleOut:
+@trusted_service_for(*CALLERS)
+def get_rule(rule_id: str, svc: Svc, _: Viewer) -> RuleOut:
     return svc.get(rule_id)
 
 
 @router.put("/{rule_id}", response_model=RuleSaved, summary="Update the draft")
+@trusted_service_for(*CALLERS)
 def update_rule(rule_id: str, body: RuleUpdate, svc: Svc, actor: Author) -> RuleSaved:
-    return svc.update(rule_id, body.content, actor.name, body.note)
+    return svc.update(rule_id, body.content, actor.uid, body.note)
 
 
 @router.delete("/{rule_id}", response_model=DeleteResult, summary="Delete a draft")
+@trusted_service_for(*CALLERS)
 def delete_rule(rule_id: str, svc: Svc, actor: Author) -> DeleteResult:
-    return svc.delete(rule_id, actor.name)
+    return svc.delete(rule_id, actor.uid)
 
 
 # ---- workflow: draft -> submitted -> approved | rejected ----
 
 
 @router.post("/{rule_id}/submit", response_model=RuleOut, summary="Submit for approval")
+@trusted_service_for(*CALLERS)
 def submit_rule(rule_id: str, body: SubmitRequest, svc: Svc, actor: Author) -> RuleOut:
-    return svc.submit(rule_id, actor.name, body.reason)
+    return svc.submit(rule_id, actor.uid, body.reason)
 
 
 @router.post(
@@ -76,13 +87,15 @@ def submit_rule(rule_id: str, body: SubmitRequest, svc: Svc, actor: Author) -> R
     response_model=RuleOut,
     summary="Approve (reviewer): creates the next immutable version",
 )
+@trusted_service_for(BFF_INTERNAL)  # the MCP server (Claude) can never approve or reject
 def approve_rule(rule_id: str, body: ApproveRequest, svc: Svc, actor: Reviewer) -> RuleOut:
-    return svc.approve(rule_id, actor.name, body.effective_date, body.comment)
+    return svc.approve(rule_id, actor.uid, body.effective_date, body.comment)
 
 
 @router.post("/{rule_id}/reject", response_model=RuleOut, summary="Reject with a reason (reviewer)")
+@trusted_service_for(BFF_INTERNAL)  # the MCP server (Claude) can never approve or reject
 def reject_rule(rule_id: str, body: RejectRequest, svc: Svc, actor: Reviewer) -> RuleOut:
-    return svc.reject(rule_id, actor.name, body.reason)
+    return svc.reject(rule_id, actor.uid, body.reason)
 
 
 # ---- history ----
@@ -93,14 +106,17 @@ def reject_rule(rule_id: str, body: RejectRequest, svc: Svc, actor: Reviewer) ->
     response_model=list[VersionOut],
     summary="Approved versions, newest first",
 )
-def rule_versions(rule_id: str, svc: Svc) -> list[VersionOut]:
+@trusted_service_for(*CALLERS)
+def rule_versions(rule_id: str, svc: Svc, _: Viewer) -> list[VersionOut]:
     return svc.versions(rule_id)
 
 
 @router.get("/{rule_id}/audit", response_model=list[AuditOut], summary="Audit trail, oldest first")
+@trusted_service_for(*CALLERS)
 def rule_audit(
     rule_id: str,
     svc: Svc,
+    _: Viewer,
     limit: Annotated[int, Query(ge=1, le=1000)] = 200,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> list[AuditOut]:

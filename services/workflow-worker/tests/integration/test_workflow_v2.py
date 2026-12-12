@@ -521,6 +521,36 @@ async def test_after_48_hours_the_customer_gets_a_reminder_and_the_specialist_a_
     assert not titled(tasks, "72 hours")
 
 
+async def test_one_scheduled_event_that_cannot_be_raised_is_set_aside_and_the_rest_go_on(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.runtime import scheduled as module
+
+    case = await released(client, db, "v21-inv-3")
+    await pull_back(db, case, 73)
+    real = module._raise
+    calls: list[str] = []
+
+    async def poisoned(session: Any, factory: Any, case_uid: Any, event_type: str, key: Any) -> Any:
+        calls.append(event_type)
+        if len(calls) == 1:
+            raise RuntimeError("cannot be raised")
+        return await real(session, factory, case_uid, event_type, key)
+
+    monkeypatch.setattr(module, "_raise", poisoned)
+    assert await deliver(db, case) == 1  # two were due: one delivered, one set aside
+    found = await rows(
+        db,
+        "SELECT status, failure_reason FROM runtime.scheduled_event "
+        f"WHERE onboarding_case_uid = '{case}' AND status IN ('failed', 'delivered') ORDER BY 1",
+    )
+    assert [(str(a), b) for a, b in found] == [("delivered", None), ("failed", "RuntimeError")]
+    assert await deliver(db, case) == 0, "a failed event is not picked up again"
+
+
 async def test_after_72_hours_the_link_is_locked_out_and_resend_starts_step_2_again(
     client: httpx.AsyncClient,  # noqa: F811
     db: AsyncConnection,  # noqa: F811

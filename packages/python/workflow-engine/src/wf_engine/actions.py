@@ -291,9 +291,15 @@ def _fill(mapping: Mapping[str, Any], ctx: EvalContext) -> tuple[dict[str, Any],
 
 
 def _key(step: Step, action: Action, run_no: int, payload: dict[str, Any]) -> str:
-    # ``due_at`` is when the event is due, worked out from ``now``: it is not part of what the
-    # action is, so it stays out of the key
-    hashed = {k: v for k, v in payload.items() if k != "due_at"}
+    # An ``on_event`` action is one send for the event that triggers it: the key is the step, the
+    # run, the position and the triggering condition, NOT the payload. Hashing the payload meant a
+    # corrected input queued a second send. (What was sent first stands; a correction is a new run.)
+    if action.fires_when == "on_event":
+        hashed: Any = action.params.get("when")
+    else:
+        # ``due_at`` is when the event is due, worked out from ``now``: it is not part of what the
+        # action is, so it stays out of the key
+        hashed = {k: v for k, v in payload.items() if k != "due_at"}
     digest = hashlib.sha256(
         json.dumps(hashed, sort_keys=True, separators=(",", ":")).encode()
     ).hexdigest()[:16]
@@ -418,10 +424,16 @@ def plan_actions(
                 "event_type": event_type,
                 "after": action.params["after"],
                 "calendar": calendar,
-                "due_at": due_at(
-                    now, action.params["after"], find_calendar(calendars, calendar)
-                ).isoformat(),
             }
+            try:
+                payload["due_at"] = due_at(
+                    now, action.params["after"], find_calendar(calendars, calendar)
+                ).isoformat()
+            except (KeyError, IntervalError):
+                # a calendar this snapshot does not have (or one with no working time): this one
+                # action is held and named, not the whole evaluation aborted
+                missing = (*missing, f"calendar {calendar}")
+                payload["due_at"] = None
             if action.params.get("data"):
                 payload["data"] = action.params["data"]
             # who asked: an SLA rule of the Configurator, or a schedule_event written by hand

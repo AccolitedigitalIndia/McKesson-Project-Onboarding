@@ -6,40 +6,63 @@ functions as MCP tools. The engine is blocking (it calls the rule service and CE
 in a worker thread. It reads the rules from the rule service on every call and says so when it has to
 fall back to the seed files.
 
-Where the engine code is found: ONBOARD_MCP_ENGINE_PATH, else <repo>/rule-engine.
+Where the engine code is found: <repo>/rule-engine, a fixed path next to this package. It is NOT
+configurable (no environment variable puts a directory on sys.path), and the tools are registered
+only with ENVIRONMENT=local and only when that directory exists in the checkout: a deployed image
+does not carry the engine, so there these tools are not offered. Making the engine an installable
+package is the way to offer them deployed (see mcp/onboard-mcp/README.md).
+
+The engine reads the rules from onboard-rules with this server's own service key and the uid of the
+person asking (X-Service-Token, X-Actor-Uid), like every other call.
 """
 
 from __future__ import annotations
 
 import asyncio
-import os
 import sys
 from pathlib import Path
 from typing import Any
 
 from mcp.server.fastmcp import FastMCP
+from onboard_logging import get_logger
 
 from .config import Settings
+from .context import current_actor
+from .tools import MAX_CONTENT_BYTES, limit_payload, limit_text
 
-_DEFAULT_ENGINE = Path(__file__).resolve().parents[4] / "rule-engine"
+log = get_logger(__name__)
+
+ENGINE_DIR = Path(__file__).resolve().parents[4] / "rule-engine"  # fixed: never from the environment
+
+
+def engine_available(settings: Settings) -> bool:
+    """The engine tools are offered only locally, from the checkout's own rule-engine folder."""
+    return settings.is_local and ENGINE_DIR.is_dir()
 
 
 def _engine() -> Any:
     """Import the engine on first use, so the other tools still work if it is not installed."""
-    path = os.environ.get("ONBOARD_MCP_ENGINE_PATH") or str(_DEFAULT_ENGINE)
-    if path not in sys.path:
-        sys.path.insert(0, path)
+    if str(ENGINE_DIR) not in sys.path:
+        sys.path.insert(0, str(ENGINE_DIR))
     from live import engine
 
     return engine
 
 
 def register_engine_tools(mcp: FastMCP, settings: Settings) -> None:
+    if not engine_available(settings):
+        log.warning("engine_tools_not_registered", local=settings.is_local)
+        return
     url = settings.rule_service_url
 
     def load() -> tuple[Any, Any]:
         e = _engine()
-        return e, e.RuleSet.load(url)
+        actor = current_actor()
+        headers = {
+            "X-Service-Token": settings.service_key,
+            "X-Actor-Uid": str(actor.uid if actor else settings.default_actor or ""),
+        }
+        return e, e.RuleSet.load(url, headers)
 
     def unknown(rid: str, rs: Any) -> dict[str, Any] | None:
         if rid in rs.texts:
@@ -101,6 +124,7 @@ def register_engine_tools(mcp: FastMCP, settings: Settings) -> None:
     async def explain_rule(rule_id: str) -> dict[str, Any]:
         """How the engine reads each plain-English statement of a rule (its CEL condition and what it
         sets), or why it cannot run the rule."""
+        limit_text(rule_id, "rule_id")
 
         def run() -> dict[str, Any]:
             e, rs = load()
@@ -115,6 +139,8 @@ def register_engine_tools(mcp: FastMCP, settings: Settings) -> None:
         names and allowed values. The result has the outcome, the statement that decided it
         (decided_by), and `status`: decided | decided_without_all_facts (a missing fact could change
         the answer) | no_statement_applied | needs_facts | cannot_run | bad_facts."""
+        limit_text(rule_id, "rule_id")
+        limit_payload(facts, "facts")
 
         def run() -> dict[str, Any]:
             e, rs = load()
@@ -126,6 +152,8 @@ def register_engine_tools(mcp: FastMCP, settings: Settings) -> None:
     async def evaluate_rule_text(rule_markdown: str, facts: dict[str, Any]) -> dict[str, Any]:
         """Decide a case with pasted rule markdown, without saving it. Also reports whether the rule
         verifies against its own examples."""
+        limit_text(rule_markdown, "rule_markdown", MAX_CONTENT_BYTES)
+        limit_payload(facts, "facts")
 
         def run() -> dict[str, Any]:
             e, rs = load()
@@ -145,6 +173,7 @@ def register_engine_tools(mcp: FastMCP, settings: Settings) -> None:
     async def evaluate_case_all_rules(facts: dict[str, Any]) -> dict[str, Any]:
         """Run a case through every rule, in dependency order: a rule's outcome feeds the rules that
         use it (controlled-substance limits feed DEA registration)."""
+        limit_payload(facts, "facts")
 
         def run() -> dict[str, Any]:
             e, rs = load()
@@ -157,6 +186,7 @@ def register_engine_tools(mcp: FastMCP, settings: Settings) -> None:
         """Check that a stored rule works: its Examples rows are extracted as test cases, each is run
         through the engine and compared with the row. Verdict: verified | failed | cannot_run. `all`
         checks every rule and returns one line per rule; a rule id returns the full detail."""
+        limit_text(rule_id, "rule_id")
 
         def run() -> dict[str, Any]:
             e, rs = load()
@@ -186,6 +216,7 @@ def register_engine_tools(mcp: FastMCP, settings: Settings) -> None:
         """Check that pasted rule markdown works, without saving it: same check as verify_rule, for a
         draft the user is writing. Returns the verdict, how each statement was read, and each
         example's result."""
+        limit_text(rule_markdown, "rule_markdown", MAX_CONTENT_BYTES)
 
         def run() -> dict[str, Any]:
             e, rs = load()

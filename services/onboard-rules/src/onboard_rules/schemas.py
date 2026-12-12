@@ -9,6 +9,10 @@ from pydantic import BaseModel, Field
 
 T = TypeVar("T")
 
+# Size limits on what a caller may send (a rule file is a few KB; these are generous ceilings).
+MAX_CONTENT = 200_000
+MAX_TEXT = 4_000
+
 
 class Page(BaseModel, Generic[T]):
     items: list[T]
@@ -36,9 +40,13 @@ class ValidationResult(BaseModel):
 
 
 class ValidateRequest(BaseModel):
-    content: str = Field(description="The whole rule file (markdown with a header)")
+    content: str = Field(
+        max_length=MAX_CONTENT, description="The whole rule file (markdown with a header)"
+    )
     rule_id: str | None = Field(
-        default=None, description="Existing rule being edited; leave out for a new rule"
+        default=None,
+        max_length=200,
+        description="Existing rule being edited; leave out for a new rule",
     )
 
 
@@ -46,12 +54,18 @@ class ValidateRequest(BaseModel):
 
 
 class RuleCreate(BaseModel):
-    content: str = Field(description="The whole rule file. Its header id/name name the rule.")
+    content: str = Field(
+        max_length=MAX_CONTENT, description="The whole rule file. Its header id/name name the rule."
+    )
 
 
 class RuleUpdate(BaseModel):
-    content: str
-    note: str = Field(default="", description="What was asked for / why, kept in the audit trail")
+    content: str = Field(max_length=MAX_CONTENT)
+    note: str = Field(
+        default="",
+        max_length=MAX_TEXT,
+        description="What was asked for / why, kept in the audit trail",
+    )
 
 
 class RuleListItem(BaseModel):
@@ -88,16 +102,18 @@ class DeleteResult(BaseModel):
 
 
 class SubmitRequest(BaseModel):
-    reason: str = Field(min_length=1, description="The author's reason for the change")
+    reason: str = Field(
+        min_length=1, max_length=MAX_TEXT, description="The author's reason for the change"
+    )
 
 
 class ApproveRequest(BaseModel):
     effective_date: date
-    comment: str = ""
+    comment: str = Field(default="", max_length=MAX_TEXT)
 
 
 class RejectRequest(BaseModel):
-    reason: str = Field(min_length=1)
+    reason: str = Field(min_length=1, max_length=MAX_TEXT)
 
 
 class VersionOut(BaseModel):

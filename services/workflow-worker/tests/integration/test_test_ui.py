@@ -13,6 +13,7 @@ import httpx
 import pytest_asyncio
 from sqlalchemy.ext.asyncio import AsyncConnection
 
+from app.callers import BFF_INTERNAL
 from tests.integration.test_evaluation import evaluate
 from tests.integration.test_event_api import (  # noqa: F401  (fixtures)
     EMAIL,
@@ -88,7 +89,7 @@ async def test_the_page_has_the_full_payload_editor(screen: httpx.AsyncClient) -
 
 
 async def test_the_apis_need_the_service_token(db: AsyncConnection) -> None:  # noqa: F811
-    async with build_client(db, test_ui_enabled=True, service_token="s3cret") as c:
+    async with build_client(db, test_ui_enabled=True, service_tokens={BFF_INTERNAL: "s3cret"}) as c:
         assert (await c.get("/wf-runner")).status_code == 200, "the page itself holds no secret"
         assert (await c.get("/test-ui/api/workflows")).status_code == 401
         ok = await c.get("/test-ui/api/workflows", headers={"X-Service-Token": "s3cret"})

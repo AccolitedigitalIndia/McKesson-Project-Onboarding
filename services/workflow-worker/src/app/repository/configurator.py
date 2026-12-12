@@ -22,10 +22,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app import sla_rules as slarules
 from app.repository.intake import SYSTEM
 
-# The author of every edit made through the screen (there is no sign-in on the worker yet).
+# The author of an edit made with no person behind it: the local Runner (no sign-in). A signed-in
+# person is recorded as themselves (``ConfiguratorRepository(author=..., approver=...)``).
 AUTHOR = SYSTEM
-# The second person. The database refuses an approval by the author, so the approval is made by
-# this seeded user (``005_dev_users.sql``). TODO(configurator): the signed-in approver.
+# The Runner's second person. The database refuses an approval by the author, so the Runner approves
+# as this seeded user (``005_dev_users.sql``); a signed-in approver is recorded as themselves, and
+# the database still refuses one who authored the draft.
 APPROVER = "00000000-0000-0000-0002-000000000001"
 
 # table -> {column: kind}; kind is "text", "int", "bool", "json" or "list" (text[])
@@ -173,8 +175,12 @@ WHERE v.uid = :v
 
 
 class ConfiguratorRepository:
-    def __init__(self, session: AsyncSession) -> None:
+    def __init__(
+        self, session: AsyncSession, author: str = AUTHOR, approver: str = APPROVER
+    ) -> None:
         self.session = session
+        self.author = author
+        self.approver = approver
 
     # ------------------------------------------------------------------ read
     async def workflows(self) -> list[dict[str, Any]]:
@@ -555,7 +561,7 @@ class ConfiguratorRepository:
             values["uid"] = new_uid
         for audit in ("created_by", "updated_by"):
             if audit in values:
-                values[audit] = AUTHOR
+                values[audit] = self.author
         values.update(overrides)
         names = list(values)
         sql = (
@@ -584,7 +590,7 @@ class ConfiguratorRepository:
     async def update(self, table: str, uid: uuid.UUID, changes: dict[str, Any]) -> bool:
         """Change the whitelisted columns of one row. False if there is no such row."""
         allowed = EDITABLE[table]
-        sets, params = [], {"u": uid, "sys": AUTHOR}
+        sets, params = [], {"u": uid, "sys": self.author}
         for column, value in changes.items():
             kind = allowed[column]
             marker = f"CAST(:{column} AS jsonb)" if kind == "json" else f":{column}"
@@ -613,7 +619,7 @@ class ConfiguratorRepository:
                 "CAST(:n AS jsonb), txid_current())"
             ),
             {
-                "sys": AUTHOR,
+                "sys": self.author,
                 "t": table,
                 "r": row_uid,
                 "a": action,
@@ -694,7 +700,7 @@ class ConfiguratorRepository:
                 ":function_position, :position, :milestone_key, :label, :fact_key) "
                 "RETURNING uid"
             ),
-            {"sys": AUTHOR, "v": version_uid, **values},
+            {"sys": self.author, "v": version_uid, **values},
         )
         uid: uuid.UUID = created.scalar_one()
         await self._log("milestone", uid, "insert", None, values)
@@ -795,7 +801,7 @@ class ConfiguratorRepository:
                     "CAST(:params AS jsonb))"
                 ),
                 {
-                    "sys": AUTHOR,
+                    "sys": self.author,
                     "s": step_uid,
                     "p": position,
                     "fw": spec["fires_when"],
@@ -815,7 +821,7 @@ class ConfiguratorRepository:
                     "ON CONFLICT (event_type) DO UPDATE SET description = EXCLUDED.description, "
                     "updated_by = EXCLUDED.updated_by"
                 ),
-                {"sys": AUTHOR, "e": event_type, "d": description},
+                {"sys": self.author, "e": event_type, "d": description},
             )
         await self._log(
             "workflow_step_action",
@@ -856,7 +862,7 @@ class ConfiguratorRepository:
                 "UPDATE config.workflow_version SET status = 'approved', approved_by = :a, "
                 "approved_at = now(), updated_by = :sys WHERE uid = :v AND status = 'draft'"
             ),
-            {"a": APPROVER, "sys": AUTHOR, "v": version_uid},
+            {"a": self.approver, "sys": self.author, "v": version_uid},
         )
         await self._log(
             "workflow_version", version_uid, "approve", {"status": "draft"}, {"status": "approved"}
@@ -870,7 +876,7 @@ class ConfiguratorRepository:
                 "status = 'published', published_at = now(), updated_by = :sys "
                 "WHERE uid = :v AND status = 'approved'"
             ),
-            {"j": json.dumps(snapshot), "sys": AUTHOR, "v": version_uid},
+            {"j": json.dumps(snapshot), "sys": self.author, "v": version_uid},
         )
         await self.session.execute(
             text(
@@ -881,7 +887,7 @@ class ConfiguratorRepository:
                 "workflow_version_uid = EXCLUDED.workflow_version_uid, "
                 "updated_by = EXCLUDED.updated_by"
             ),
-            {"sys": AUTHOR, "v": version_uid},
+            {"sys": self.author, "v": version_uid},
         )
         await self._log(
             "workflow_version",

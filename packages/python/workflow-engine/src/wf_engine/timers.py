@@ -25,7 +25,7 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from wf_engine.actions import PlannedAction
-from wf_engine.clock import due_at, find_calendar
+from wf_engine.clock import IntervalError, due_at, find_calendar
 from wf_engine.decision.models import ClockChange, StepChange
 from wf_engine.snapshot.models import Snapshot
 from wf_engine.state.models import ClockState, OnboardingState
@@ -114,14 +114,21 @@ def plan(
         target = next((t for t in snapshot.sla_targets if t.clock == cc.clock), None)
         if target is None:
             continue
-        cal = find_calendar(snapshot.calendars, target.calendar if target.business_hours else None)
-        if target.warn_after:
-            due = due_at(cc.occurred_at, target.warn_after, cal)
+        try:
+            cal = find_calendar(
+                snapshot.calendars, target.calendar if target.business_hours else None
+            )
+            warn_due = due_at(cc.occurred_at, target.warn_after, cal) if target.warn_after else None
+            due = due_at(cc.occurred_at, target.target, cal)
+        except (KeyError, IntervalError):
+            # a calendar the snapshot lacks, or one with no working time: this clock schedules no
+            # events (it still runs); one bad target does not abort the whole evaluation
+            continue
+        if warn_due is not None:
             warning = sla_event(cc.clock, "warning")
             actions.append(
-                _schedule(cc.clock, cc.occurred_at, "warning", warning, due, cc.step_code)
+                _schedule(cc.clock, cc.occurred_at, "warning", warning, warn_due, cc.step_code)
             )
-        due = due_at(cc.occurred_at, target.target, cal)
         breach = sla_event(cc.clock, "breach")
         actions.append(_schedule(cc.clock, cc.occurred_at, "breach", breach, due, cc.step_code))
     return ClockPlan(tuple(clock_changes), tuple(actions))

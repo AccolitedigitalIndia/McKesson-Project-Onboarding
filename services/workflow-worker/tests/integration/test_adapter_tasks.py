@@ -14,6 +14,7 @@ import httpx
 import pytest
 
 from app.adapters.factory import default_adapters
+from app.callers import BFF_INTERNAL
 from app.config import Settings
 from app.db import get_session
 from app.executor.factory import default_factory
@@ -21,6 +22,7 @@ from app.executor.outbox import scan_outbox
 from app.executor.services import ExecutorServices
 from app.main import create_app
 from tests.integration.conftest import SYSTEM, World
+from tests.integration.helpers import ALL_PERMISSIONS, TEST_ACTOR, TEST_TOKEN
 from tests.integration.test_adapters import events
 from tests.integration.test_executor import queue_row, row
 from tests.integration.test_value_check import put_value, status_of
@@ -32,17 +34,30 @@ ADDRESS = {"line1": "1 Main St", "city": "Austin", "state": "TX", "zip": "78701"
 
 
 def client_of(world: World) -> httpx.AsyncClient:
-    app = create_app(Settings(database_url="postgresql://unused@localhost/none"))
+    app = create_app(
+        Settings(
+            database_url="postgresql://unused@localhost/none",
+            service_tokens={BFF_INTERNAL: TEST_TOKEN},
+        )
+    )
 
     async def session():  # type: ignore[no-untyped-def]
         async with world.sessions() as s:
             yield s
 
+    async def held(_session, user_uid):  # type: ignore[no-untyped-def]
+        return ALL_PERMISSIONS
+
+    app.state.permission_loader = held
     app.dependency_overrides[get_session] = session
     return httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app),
         base_url="http://test",
-        headers={"X-Tenant-Scope": "00000000-0000-0000-0000-000000010000"},  # the super tenant
+        headers={
+            "X-Tenant-Scope": "00000000-0000-0000-0000-000000010000",  # the super tenant
+            "X-Service-Token": TEST_TOKEN,
+            "X-Actor-Uid": TEST_ACTOR,
+        },
     )
 
 

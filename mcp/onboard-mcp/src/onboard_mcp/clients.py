@@ -7,13 +7,18 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from typing import Any, Protocol
 
+from onboard_logging import get_logger
+
 from .context import Actor
 from .errors import BackendError, BackendUnavailable
+
+log = get_logger(__name__)
 
 
 class Backend(Protocol):
@@ -22,8 +27,13 @@ class Backend(Protocol):
 
 
 class ServiceClient:
-    def __init__(self, base_url: str, timeout_s: float = 10.0, name: str = "service"):
+    def __init__(
+        self, base_url: str, timeout_s: float = 10.0, name: str = "service", service_key: str = ""
+    ):
         self.base, self.timeout, self.name = base_url.rstrip("/"), timeout_s, name
+        # This server's own credential for the service (X-Service-Token). Without it no call is
+        # made: the service would refuse it, and an unauthenticated call is never sent.
+        self._key = service_key
 
     async def request(self, method: str, path: str, *, params: dict[str, Any] | None = None,
                       body: dict[str, Any] | None = None, actor: Actor | None = None) -> Any:
@@ -31,6 +41,11 @@ class ServiceClient:
 
     def _request(self, method: str, path: str, params: dict[str, Any] | None,
                  body: dict[str, Any] | None, actor: Actor | None) -> Any:
+        if not self._key:
+            log.error("outbound_refused", service=self.name, reason="service_key_unset")
+            raise BackendError(
+                503, "service_key_unset", f"This server has no key for the {self.name}."
+            )
         url = self.base + path
         query = {k: v for k, v in (params or {}).items() if v is not None}
         if query:
@@ -40,19 +55,31 @@ class ServiceClient:
         req.add_header("Accept", "application/json")
         if data is not None:
             req.add_header("Content-Type", "application/json")
-        if actor is not None:
-            req.add_header("X-Actor", actor.name)
-            req.add_header("X-Actor-Role", actor.role)
+        req.add_header("X-Service-Token", self._key)
+        if actor is not None:  # who the change is made as: a user uid, never a role
+            req.add_header("X-Actor-Uid", str(actor.uid))
+        started = time.monotonic()
         try:
             with urllib.request.urlopen(req, timeout=self.timeout) as resp:
                 raw = resp.read()
-                return json.loads(raw) if raw else None
+                result = json.loads(raw) if raw else None
+            log.info("outbound_call_completed", service=self.name, method=method,
+                     status=200, duration_ms=_ms(started))
+            return result
         except urllib.error.HTTPError as e:  # before URLError: it is a subclass
+            log.warning("outbound_call_failed", service=self.name, method=method,
+                        status=e.code, duration_ms=_ms(started))
             raise _http_error(e) from None
         except (urllib.error.URLError, TimeoutError, OSError):
+            log.error("outbound_call_failed", service=self.name, method=method,
+                      reason="unreachable", duration_ms=_ms(started))
             raise BackendUnavailable(
                 f"The {self.name} is not reachable at {self.base}. Check that it is running."
             ) from None
+
+
+def _ms(started: float) -> float:
+    return round((time.monotonic() - started) * 1000, 2)
 
 
 def _http_error(e: urllib.error.HTTPError) -> BackendError:

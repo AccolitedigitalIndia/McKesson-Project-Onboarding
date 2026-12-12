@@ -62,7 +62,7 @@ async def _grant(
     group = "wf-" + "-".join(codes)
     async with engine.begin() as c:
         await c.execute(
-            text("INSERT INTO onboard.auth_group (group_name) VALUES (:g) ON CONFLICT DO NOTHING"),
+            text("INSERT INTO onboard.auth_group (group_name, role_type) VALUES (:g, 'internal') ON CONFLICT DO NOTHING"),
             {"g": group},
         )
         for code in codes:
@@ -103,18 +103,23 @@ async def test_the_worker_gets_the_persons_tenants_not_the_browsers(
     sign_in: Callable[..., None],
     worker: list[httpx.Request],
 ) -> None:
-    await provision(engine)
+    uid = await provision(engine)
     await _grant(engine, EMAIL, "queue.view_own")
     sign_in()
     r = await client.get(
         "/workflow/tasks",
         params={"status": "done"},
-        headers={"X-Tenant-Scope": PS_TENANT, "X-Service-Token": "forged"},
+        headers={
+            "X-Tenant-Scope": PS_TENANT,
+            "X-Service-Token": "forged",
+            "X-Actor-Uid": "00000000-0000-0000-0000-00000000dead",
+        },
     )
     assert r.status_code == 200
     sent = worker[0]
     assert sent.headers["x-tenant-scope"] == INTERNAL_TENANT  # read from the database
     assert sent.headers["x-service-token"] == TOKEN
+    assert sent.headers["x-actor-uid"] == uid  # the signed-in person, never the browser's word
     assert sent.url.params["status"] == "done"
 
 
@@ -181,6 +186,7 @@ async def test_an_approval_is_made_in_the_name_of_the_signed_in_person(
     assert r.status_code == 200
     body = json.loads(worker[0].content)
     assert body == {"actor": uid, "note": "ok"}
+    assert worker[0].headers["x-actor-uid"] == uid
     assert worker[0].headers["x-tenant-scope"] == INTERNAL_TENANT
 
 

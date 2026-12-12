@@ -66,6 +66,10 @@ DEFAULT_MAX_ATTEMPTS = 5  # used only if config.config_parameter has no usable o
 DEFAULT_RETRY_BASE_SECONDS = 30
 MAX_BACKOFF_SECONDS = 3600
 DEFAULT_CLAIM_TIMEOUT_SECONDS = 300
+# A send that takes longer is a failed attempt (retried with a back-off). The claim must outlast it
+# by a wide margin, or a slow send is claimed again by another worker while it is still running and
+# the action goes out twice: a claim is never shorter than twice the send timeout.
+DEFAULT_SEND_TIMEOUT_SECONDS = 60
 FAILED_EVENT_TYPE = "executor.call.failed"
 REPLAY_SUCCEEDED_EVENT_TYPE = "executor.replay.succeeded"
 # When an action that creates the onboarding's own entities (S01's ``onboard.*``) is dead-lettered
@@ -209,11 +213,13 @@ def _action_name(item: OutboxItem) -> str:
 async def _tell_the_controller(session: AsyncSession, item: OutboxItem, error_type: str) -> None:
     """An ``executor.call.failed`` event in the inbox, so the controller sees a dead letter."""
     attempts = item.retry_count + 1
+    # a replay that dead-letters again is a new failure: the key counts the dead letters of the row
+    generation = await _generations(session, item, "dead_letter") + 1
     await _raise_event(
         session,
         item,
         FAILED_EVENT_TYPE,
-        f"executor:{item.uid}:dead_letter",
+        f"executor:{item.uid}:dead_letter:{generation}",
         f"{_action_name(item)} failed after {attempts} attempt{'s' if attempts != 1 else ''}"
         f" ({error_type}); it can be replayed",
         {"error_type": error_type, "attempts": str(attempts)},
@@ -288,18 +294,24 @@ async def _raise_staff_task(session: AsyncSession, item: OutboxItem, error_type:
     )
 
 
+async def _generations(session: AsyncSession, item: OutboxItem, kind: str) -> int:
+    """How many ``kind`` events (``dead_letter``, ``replay_succeeded``) this row has raised. The
+    dedupe key carries that count: a fixed key would silently drop the second dead letter and the
+    second replay of a row."""
+    count = await session.scalar(
+        text("SELECT count(*) FROM runtime.event_inbox WHERE dedupe_key LIKE :k"),
+        {"k": f"executor:{item.uid}:{kind}%"},
+    )
+    return int(count or 0)
+
+
 async def _tell_replay_succeeded(session: AsyncSession, item: OutboxItem) -> None:
     """An ``executor.replay.succeeded`` event, if this row had been dead-lettered before: it is a
     replay that worked. A row that failed and then succeeded on a retry never reached dead letter,
     raised no failure event, and so raises no success event."""
-    was_dead = (
-        await session.execute(
-            text("SELECT 1 FROM runtime.event_inbox WHERE dedupe_key = :k"),
-            {"k": f"executor:{item.uid}:dead_letter"},
-        )
-    ).first()
-    if was_dead is None:
-        return
+    dead = await _generations(session, item, "dead_letter")
+    if dead == 0 or await _generations(session, item, "replay_succeeded") >= dead:
+        return  # never dead-lettered, or this dead letter's replay was already reported
     if _is_setup(item):
         await TaskRepository(session).resolve_for_outbox(
             item.uid, "The action was replayed and succeeded"
@@ -308,7 +320,7 @@ async def _tell_replay_succeeded(session: AsyncSession, item: OutboxItem) -> Non
         session,
         item,
         REPLAY_SUCCEEDED_EVENT_TYPE,
-        f"executor:{item.uid}:replay_succeeded",
+        f"executor:{item.uid}:replay_succeeded:{dead}",
         f"{_action_name(item)} was replayed and succeeded",
         {"attempts": str(item.retry_count + 1)},
     )
@@ -362,15 +374,22 @@ async def _raise_event(
 
 
 async def execute_one(
-    sessions: Sessions, item: OutboxItem, factory: SenderFactory, services: ExecutorServices
+    sessions: Sessions,
+    item: OutboxItem,
+    factory: SenderFactory,
+    services: ExecutorServices,
+    send_timeout_seconds: float = DEFAULT_SEND_TIMEOUT_SECONDS,
 ) -> str:
-    """Send one claimed row. Returns ``done``, ``failed`` or ``dead_letter``."""
+    """Send one claimed row. Returns ``done``, ``failed`` or ``dead_letter``. A send that runs past
+    ``send_timeout_seconds`` is a failed attempt (every sender passes the row's idempotency key,
+    so the retry does not send twice)."""
     began = time.monotonic()
     permanent = False
     async with sessions() as session:
         try:
             sender = factory.create(item.action_type, item.payload)
-            await sender.send(SendContext(session, item, services))
+            async with asyncio.timeout(send_timeout_seconds):
+                await sender.send(SendContext(session, item, services))
             await _mark_done(session, item.uid)
             await _tell_replay_succeeded(session, item)
             await session.commit()
@@ -410,9 +429,12 @@ async def scan_outbox(
     *,
     worker: str | None = None,
     claim_timeout_seconds: int = DEFAULT_CLAIM_TIMEOUT_SECONDS,
+    send_timeout_seconds: float = DEFAULT_SEND_TIMEOUT_SECONDS,
     limit: int | None = None,
 ) -> ScanResult:
     """Send every due row once, then return. ``limit`` stops after that many rows."""
+    if claim_timeout_seconds < 2 * send_timeout_seconds:
+        raise ValueError("the claim timeout must be at least twice the send timeout")
     result = ScanResult()
     name = worker or worker_name()
     services = services or ExecutorServices()
@@ -426,7 +448,7 @@ async def scan_outbox(
         if item is None:
             return result
         tried.append(item.uid)
-        outcome = await execute_one(sessions, item, factory, services)
+        outcome = await execute_one(sessions, item, factory, services, send_timeout_seconds)
         result.uids.append(item.uid)
         if outcome == "done":
             result.sent += 1
@@ -445,6 +467,7 @@ async def run_executor(
     *,
     fallback_seconds: float,
     claim_timeout_seconds: int = DEFAULT_CLAIM_TIMEOUT_SECONDS,
+    send_timeout_seconds: float = DEFAULT_SEND_TIMEOUT_SECONDS,
     stop: asyncio.Event,
 ) -> None:
     """Scan, then wait for a signal (or the fallback timer), until ``stop`` is set.
@@ -457,7 +480,11 @@ async def run_executor(
         began = time.monotonic()
         try:
             result = await scan_outbox(
-                sessions, factory, services, claim_timeout_seconds=claim_timeout_seconds
+                sessions,
+                factory,
+                services,
+                claim_timeout_seconds=claim_timeout_seconds,
+                send_timeout_seconds=send_timeout_seconds,
             )
         except Exception:
             # the scan itself (not one send) failed: the database is unreachable, most likely

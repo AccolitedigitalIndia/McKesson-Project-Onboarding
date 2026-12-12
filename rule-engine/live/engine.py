@@ -14,8 +14,10 @@ from __future__ import annotations
 
 import calendar
 import json
+import os
 import sys
 import urllib.request
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 from pathlib import Path
@@ -56,11 +58,20 @@ class RuleSet:
     _programs: dict[tuple[str, int], tuple[Any, Any]] = field(default_factory=dict)
 
     @classmethod
-    def from_api(cls, url: str = "http://127.0.0.1:8006", actor: str = "alex") -> RuleSet:
+    def from_api(
+        cls, url: str = "http://127.0.0.1:8006", headers: Mapping[str, str] | None = None
+    ) -> RuleSet:
+        """Read the approved rules from the rule service. It refuses every call without its
+        service key and the uid of the person reading (X-Service-Token, X-Actor-Uid): pass them as
+        `headers`, or set ONBOARD_RULES_SERVICE_KEY and ONBOARD_RULES_ACTOR_UID."""
+        if headers is None:
+            headers = {
+                "X-Service-Token": os.environ.get("ONBOARD_RULES_SERVICE_KEY", ""),
+                "X-Actor-Uid": os.environ.get("ONBOARD_RULES_ACTOR_UID", ""),
+            }
+
         def get(path: str) -> Any:
-            req = urllib.request.Request(
-                url + path, headers={"X-Actor": actor, "X-Actor-Role": "author"}
-            )
+            req = urllib.request.Request(url + path, headers=dict(headers))
             with urllib.request.urlopen(req, timeout=5) as r:  # noqa: S310 - fixed local service URL
                 return json.load(r)
 
@@ -87,9 +98,11 @@ class RuleSet:
         return cls(texts, f"seed files in {directory}")
 
     @classmethod
-    def load(cls, url: str = "http://127.0.0.1:8006") -> RuleSet:
+    def load(
+        cls, url: str = "http://127.0.0.1:8006", headers: Mapping[str, str] | None = None
+    ) -> RuleSet:
         try:
-            return cls.from_api(url)
+            return cls.from_api(url, headers)
         except Exception as exc:  # noqa: BLE001 - any failure to reach the service means: fall back, and say so
             rs = cls.from_seed()
             rs.source += f" (the rule service was not reachable: {type(exc).__name__})"
