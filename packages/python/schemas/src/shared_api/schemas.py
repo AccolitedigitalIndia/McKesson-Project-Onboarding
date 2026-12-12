@@ -920,7 +920,7 @@ class LegalSection(BaseModel):
 class LegalDocument(BaseModel):
     """GET /legal/{slug}: a legal document's text, from the configured content source.
 
-    Mirrors `LegalDocumentSchema` in @onboard/api-types. `last_updated` is the date as
+    Mirrors `LegalDocumentSchema` in @mckesson/api-types. `last_updated` is the date as
     published ("May 12, 2023"), or null when the source has none. `embed_url` is set
     when the document is a page to embed (e.g. OneTrust's Do Not Sell request form)
     rather than text; `sections` is then usually empty.

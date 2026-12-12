@@ -1,4 +1,4 @@
-import { PASSWORD_RULES } from "@onboard/api-types";
+import { PASSWORD_RULES } from "@mckesson/api-types";
 import type { IdxTransaction } from "@okta/okta-auth-js";
 import { describe, expect, it } from "vitest";
 import {

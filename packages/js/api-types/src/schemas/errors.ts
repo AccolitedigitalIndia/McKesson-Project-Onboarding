@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 // Standard unhandled-error response (ADR-0005, AC2). Mirrors
-// `ErrorEnvelope` in onboard-schemas and `onboard_logging.error_envelope`.
+// `ErrorEnvelope` in mckesson-schemas and `onboard_logging.error_envelope`.
 // `reference` is the request correlation ID to quote to support.
 export const ErrorDetailSchema = z.object({
   code: z.string(),

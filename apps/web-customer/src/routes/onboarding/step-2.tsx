@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { createRoute, useNavigate } from "@tanstack/react-router";
-import type { Archetype } from "@onboard/api-types";
+import type { Archetype } from "@mckesson/api-types";
 import { Route as onboardingLayout, useOnboardingNav } from "./__layout";
 import { Banner, PrimaryButton, SecondaryButton } from "../../components/common";
 import { ErrorFallback } from "../../components/common/ErrorFallback";

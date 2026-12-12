@@ -2,8 +2,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 const transportRef = vi.hoisted(() => ({ value: "gateway" as "gateway" | "okta_js" }));
 
-vi.mock("@onboard/api-types", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@onboard/api-types")>();
+vi.mock("@mckesson/api-types", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@mckesson/api-types")>();
   return {
     ...actual,
     WEB_ENV: {

@@ -17,7 +17,7 @@ import {
   EMAIL_SCREEN,
   LINK_UNAVAILABLE,
 } from "../content/signinCopy";
-import { SigninIdentifyRequestSchema, type SigninStepResponse } from "@onboard/api-types";
+import { SigninIdentifyRequestSchema, type SigninStepResponse } from "@mckesson/api-types";
 import { useQueryClient } from "@tanstack/react-query";
 import { useRequireStep } from "../hooks/signin/useRequireStep";
 import { authProvider } from "../lib/auth";
@@ -50,7 +50,7 @@ import {
   TextAnchor,
   TextButton,
   TextField,
-} from "@onboard/ui";
+} from "@mckesson/ui";
 import { SignInHelp } from "../components/signin/SignInHelp";
 import { LegalLine, SignInLayout } from "../components/signin/SignInLayout";
 

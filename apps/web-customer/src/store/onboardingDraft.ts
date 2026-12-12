@@ -1,5 +1,5 @@
 import { createElement, createContext, useContext, useReducer, type ReactNode } from "react";
-import type { Archetype, RequirementsConfigItem } from "@onboard/api-types";
+import type { Archetype, RequirementsConfigItem } from "@mckesson/api-types";
 
 export type ToneOption = "business_professional" | "energetic_engaging";
 

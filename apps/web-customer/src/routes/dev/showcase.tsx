@@ -6,7 +6,7 @@ import { Sidebar } from "../../components/layout/Sidebar";
 import { AIInsightCard } from "../../components/onboarding/AIInsightCard";
 import { DocumentUploadSection } from "../../components/onboarding/DocumentUploadSection";
 import { useCustomer, useInsights, type UploadPhase } from "../../hooks/onboarding";
-import type { RequirementsConfigItem } from "@onboard/api-types";
+import type { RequirementsConfigItem } from "@mckesson/api-types";
 import {
   SectionCard,
   SectionCardHeader,

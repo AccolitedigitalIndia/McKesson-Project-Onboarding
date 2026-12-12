@@ -2,7 +2,7 @@
 import { z } from "zod";
 
 // Legal documents the portal shows on its own pages (GET /legal/:slug).
-// Mirrors `LegalDocument` in onboard-schemas. The text comes from a content
+// Mirrors `LegalDocument` in mckesson-schemas. The text comes from a content
 // source the BFF is configured with (McKesson.com today, a CMS later), so
 // these shapes are the contract every source fills.
 

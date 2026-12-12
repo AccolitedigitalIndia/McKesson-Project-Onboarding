@@ -3,7 +3,7 @@
 The identity provider's password policy is the real control (Okta enforces
 it on set/reset). These rules mirror it so the mock behaves the same and the
 screens can explain a rejection. Keep them in sync with PASSWORD_RULES in
-@onboard/api-types and with the Okta password policy (docs/okta-setup.md).
+@mckesson/api-types and with the Okta password policy (docs/okta-setup.md).
 """
 
 from __future__ import annotations

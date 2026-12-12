@@ -1,4 +1,4 @@
-import type { FunctionStatus, HandoffFunction, HandoffReadiness } from "@onboard/api-types";
+import type { FunctionStatus, HandoffFunction, HandoffReadiness } from "@mckesson/api-types";
 import { useHandoffReadiness } from "../lib/staffApi";
 
 // Handoff readiness: the milestones each function needs, as the workflow progresses. The status of

@@ -42,18 +42,18 @@ importers:
 
   apps/web-customer:
     dependencies:
-      '@onboard/api-types':
+      '@mckesson/api-types':
         specifier: workspace:*
         version: link:../../packages/js/api-types
-      '@onboard/auth':
+      '@mckesson/auth':
         specifier: workspace:*
         version: link:../../packages/js/auth
+      '@mckesson/ui':
+        specifier: workspace:*
+        version: link:../../packages/js/ui
       '@okta/okta-auth-js':
         specifier: ^8.0.1
         version: 8.0.1
-      '@onboard/ui':
-        specifier: workspace:*
-        version: link:../../packages/js/ui
       '@tanstack/react-form':
         specifier: ^1.0.0
         version: 1.29.0(react-dom@19.2.5(react@19.2.5))(react@19.2.5)
@@ -103,13 +103,13 @@ importers:
 
   apps/web-internal:
     dependencies:
-      '@onboard/api-types':
+      '@mckesson/api-types':
         specifier: workspace:*
         version: link:../../packages/js/api-types
-      '@onboard/auth':
+      '@mckesson/auth':
         specifier: workspace:*
         version: link:../../packages/js/auth
-      '@onboard/ui':
+      '@mckesson/ui':
         specifier: workspace:*
         version: link:../../packages/js/ui
       '@tanstack/react-query':
@@ -196,7 +196,7 @@ importers:
 
   packages/js/ui:
     dependencies:
-      '@onboard/design-tokens':
+      '@mckesson/design-tokens':
         specifier: workspace:*
         version: link:../design-tokens
     devDependencies:
@@ -242,11 +242,11 @@ importers:
 
   services/invitation-service: {}
 
+  services/onboard-rules: {}
+
   services/user-service: {}
 
   services/workflow-worker: {}
-
-  services/onboard-rules: {}
 
 packages:
 

@@ -1,6 +1,6 @@
 """Logging entry point for the API.
 
-Implementation lives in the shared `onboard-logging` package (ADR-0005); this module keeps the
+Implementation lives in the shared `mckesson-logging` package (ADR-0005); this module keeps the
 `from app.logging import get_logger` import path stable for existing call sites.
 """
 

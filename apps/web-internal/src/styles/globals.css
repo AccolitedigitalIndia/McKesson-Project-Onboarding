@@ -5,10 +5,10 @@
  *         extracted from node 608:4083 (Welcome Pre-Onboarding-0).
  *
  * Legacy app tokens. The design-system foundations now live in
- * @onboard/design-tokens (Figma "Client-McKesson.com-Design-System-2026"), imported
+ * @mckesson/design-tokens (Figma "Client-McKesson.com-Design-System-2026"), imported
  * before this file. Tokens here whose value matches a new palette swatch point
  * at it (var(--color-mck-*)); the rest keep their old values until screens move
- * to the new semantic tokens. Write new code against @onboard/design-tokens.
+ * to the new semantic tokens. Write new code against @mckesson/design-tokens.
  *
  * Token naming: --color-<role>[-<variant>], --font-<property>-<scale>, --radius-<component>
  *

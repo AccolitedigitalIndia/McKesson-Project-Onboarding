@@ -1,4 +1,4 @@
-import { getEnv } from "@onboard/api-types";
+import { getEnv } from "@mckesson/api-types";
 import { SIGN_IN_URL } from "./signInUrl";
 
 function urlCheckContext() {

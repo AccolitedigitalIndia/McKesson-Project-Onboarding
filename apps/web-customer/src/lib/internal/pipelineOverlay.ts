@@ -1,4 +1,4 @@
-import type { CustomerProfile } from "@onboard/api-types";
+import type { CustomerProfile } from "@mckesson/api-types";
 import type { PipelineCustomer, PipelineStatus } from "./mockPipelineData";
 
 // Pipeline-specific narrative columns (currentStep, status, assignee) don't

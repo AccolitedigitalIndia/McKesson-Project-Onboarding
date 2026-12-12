@@ -1,5 +1,5 @@
-import { API_PATHS } from "@onboard/api-types";
-import { createSessionMonitor, type SessionMonitor, type SessionState } from "@onboard/auth";
+import { API_PATHS } from "@mckesson/api-types";
+import { createSessionMonitor, type SessionMonitor, type SessionState } from "@mckesson/auth";
 import { useEffect, useRef, useState } from "react";
 
 const INITIAL: SessionState = { phase: "active", secondsLeft: Number.POSITIVE_INFINITY };

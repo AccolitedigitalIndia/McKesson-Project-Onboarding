@@ -1,5 +1,5 @@
 [tool.poetry]
-name = "onboard-schemas"
+name = "mckesson-schemas"
 version = "0.1.0"
 description = "Shared Python models"
 package-mode = false

@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { APP_SHELL, BRAND, LEGAL } from "../../content/signinCopy";
 import { SIGNIN_LINKS } from "../../lib/signinLinks";
-import { AppHeader, TextAnchor } from "@onboard/ui";
+import { AppHeader, TextAnchor } from "@mckesson/ui";
 import { useSignedInHeader } from "../../hooks/useSignedInHeader";
 import { LegalLink } from "../legal/LegalLink";
 

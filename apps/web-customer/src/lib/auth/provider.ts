@@ -1,1 +1,1 @@
-export type { AuthProvider, AuthUser, SignInResult } from "@onboard/auth";
+export type { AuthProvider, AuthUser, SignInResult } from "@mckesson/auth";

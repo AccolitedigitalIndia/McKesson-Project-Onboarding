@@ -1,4 +1,4 @@
-"""Logging for auth-core: re-exported from the shared `onboard-logging` package (ADR-0005).
+"""Logging for auth-core: re-exported from the shared `mckesson-logging` package (ADR-0005).
 
 There is one logging implementation. auth-core keeps this module so its own imports
 (`from auth_core.log import get_logger`) stay stable.

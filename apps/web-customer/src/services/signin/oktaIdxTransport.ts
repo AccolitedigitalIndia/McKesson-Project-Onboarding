@@ -14,7 +14,7 @@
  * no unhandled rejection, no stuck spinner.
  */
 
-import type { SigninStepResponse } from "@onboard/api-types";
+import type { SigninStepResponse } from "@mckesson/api-types";
 import {
   OktaAuth,
   crypto as oktaCrypto,

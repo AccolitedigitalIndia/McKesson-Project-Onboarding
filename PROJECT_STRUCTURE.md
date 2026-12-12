@@ -89,7 +89,7 @@ Also `scripts/` (seed customers, link users), `tests/` (unit), `itests/` (integr
 ### JavaScript (`packages/js/`)
 | Package | Purpose |
 | --- | --- |
-| `api-types` (`@lasso/api-types`) | Zod schemas (`src/schemas/`), API path constants, auth, env, testing helpers |
+| `api-types` (`@mckesson/api-types`) | Zod schemas (`src/schemas/`), API path constants, auth, env, testing helpers |
 | `auth` | Frontend auth helpers |
 | `design-tokens` | Design system tokens |
 | `ui` | Shared components: Button, TextField, CodeInput, Modal, LegalPage, StatusPage, UnauthLayout, AppHeader, RequirementList, ... |
@@ -98,7 +98,7 @@ Also `scripts/` (seed customers, link users), `tests/` (unit), `itests/` (integr
 ### Python (`packages/python/`)
 | Package | Purpose |
 | --- | --- |
-| `schemas` (`lasso-schemas`, `shared_api`) | Shared Pydantic v2 models |
+| `schemas` (`mckesson-schemas`, `shared_api`) | Shared Pydantic v2 models |
 | `db-migrations` (`mckesson_db`) | SQLAlchemy models (tenant, user, user_tenant, access, session) + Alembic migrations `0001`–`0009`; unit and integration tests |
 | `logging` (`onboard_logging`) | structlog config, correlation middleware, error envelope, PII masking, OpenTelemetry (ADR-0005) |
 | `session-core` | Server-side sessions, service tokens, permissions, guard, Okta token reader, purge (ADR-0006) |
@@ -130,7 +130,7 @@ pnpm check:test-layout  # test layout check (docs/testing-standard.md)
 ## Key conventions (from CLAUDE.md)
 
 - TanStack Query for server state (no raw `fetch` in components); TanStack Router file-based routes; TanStack Form.
-- Zod schemas in `@lasso/api-types`, Pydantic in `lasso-schemas`; never hardcode strings that exist in shared schemas.
+- Zod schemas in `@mckesson/api-types`, Pydantic in `mckesson-schemas`; never hardcode strings that exist in shared schemas.
 - TypeScript strict; Python 3.11+, ruff.
 - Backend changes ship with logging in the same change (ADR-0005): `onboard_logging.get_logger`, `snake_case` noun+past-tense events, no PII/secrets, no `print`, no frontend logging.
 - Auth: Supabase OTP bridge on deployed, mock JWT locally (`ENVIRONMENT` + `MOCK_AUTH`); `DEMO_MODE` is a separate flag. Sessions per ADR-0006 when `SESSION_BACKEND=db`.

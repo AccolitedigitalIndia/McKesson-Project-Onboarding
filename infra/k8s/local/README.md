@@ -92,7 +92,7 @@ Two naming notes:
   `infra/docker/web.Dockerfile` (its `web.Dockerfile.dockerignore` follows the BuildKit
   convention). Each Python service has different dependencies and its own Dockerfile.
 - **`mckesson` vs `onboard`:** `mckesson` names the cluster, namespace, and images.
-  `onboard` is the codebase's internal project name (the `@onboard/*` npm packages,
+  `onboard` is the codebase's internal project name (the `@mckesson/*` npm packages,
   the `onboard-*` Python packages and the non-root OS user in the Python images).
 
 ## Prerequisites

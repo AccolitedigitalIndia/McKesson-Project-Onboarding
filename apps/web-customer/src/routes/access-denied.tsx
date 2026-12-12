@@ -3,7 +3,7 @@ import { AppCard, AppPageShell } from "../components/app/AppPageShell";
 import { ACCESS_DENIED_SCREEN } from "../content/accessDeniedCopy";
 import { authProvider } from "../lib/auth";
 import { Route as rootRoute } from "./__root";
-import { Button } from "@onboard/ui";
+import { Button } from "@mckesson/ui";
 
 // `ref` is the reference of the refused request. Anything that is not a short plain token is
 // dropped, so the page never prints something a link put there.

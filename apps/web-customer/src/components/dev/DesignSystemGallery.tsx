@@ -1,6 +1,6 @@
 // Author: Mehzabeen Malik
 //
-// Dev-only gallery of the design system (@onboard/design-tokens and @onboard/ui):
+// Dev-only gallery of the design system (@mckesson/design-tokens and @mckesson/ui):
 // the foundations and every component in each of its states, on one page.
 // Registered at /dev/design-system in development builds only (see
 // routes/dev/design-system.tsx). Hover, focus and keyboard states are live:
@@ -40,7 +40,7 @@ import {
   WarningIcon,
   WorkspaceLoading,
   type IconProps,
-} from "@onboard/ui";
+} from "@mckesson/ui";
 import { useEffect, useState, type ComponentType, type ReactNode } from "react";
 import { PasswordRules } from "../signin/PasswordRules";
 import { SignInFooter } from "../signin/SignInLayout";
@@ -827,7 +827,7 @@ export function DesignSystemGallery() {
           <p className="type-eyebrow-s opacity-80">Development only</p>
           <h1 className="type-h2 mt-1">McKesson design system</h1>
           <p className="type-body-m mt-2 max-w-2xl opacity-90">
-            Tokens from @onboard/design-tokens and components from @onboard/ui, as built from the
+            Tokens from @mckesson/design-tokens and components from @mckesson/ui, as built from the
             Figma file Client-McKesson.com-Design-System-2026.
           </p>
           <nav aria-label="Sections" className="mt-6">

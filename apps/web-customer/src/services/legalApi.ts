@@ -13,7 +13,7 @@ import {
   WEB_ENV,
   type LegalDocument,
   type LegalDocumentSlug,
-} from "@onboard/api-types";
+} from "@mckesson/api-types";
 
 export class LegalDocumentError extends Error {
   readonly status: number;

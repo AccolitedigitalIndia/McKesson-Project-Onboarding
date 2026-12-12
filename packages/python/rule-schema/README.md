@@ -1,4 +1,4 @@
-# lasso-rule-schema
+# mckesson-rule-schema
 
 Shared rule format (WI-5): the grammar, Pydantic models (`Rule`, `RuleMetadata`, `Condition`, `Action`) and a
 deterministic parser for rule markdown. Pure Python, no I/O. Other services import it; it imports nothing from them.

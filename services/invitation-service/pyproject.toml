@@ -17,7 +17,7 @@ azure-identity = ">=1.16"  # Key Vault auth (Okta secrets)
 azure-keyvault-secrets = ">=4.8"
 azure-storage-blob = ">=12.24"  # cold-storage archive of Okta requests/responses (Cold tier)
 aiohttp = ">=3.9"  # the async Azure SDK clients (azure.storage.blob.aio, azure.identity.aio) need it
-okta-client = {path = "../../packages/python/okta-client", develop = true, extras = ["archive"]}  # shared Okta Users API client
+mckesson-okta-client = {path = "../../packages/python/okta-client", develop = true, extras = ["archive"]}  # shared Okta Users API client
 # The shared interceptor (deny by default). It brings mckesson-db (a path dependency of its own);
 # this service never opens a database.
 mckesson-authz-core = {path = "../../packages/python/authz-core", develop = true}

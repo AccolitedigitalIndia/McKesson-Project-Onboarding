@@ -1,5 +1,5 @@
 [tool.poetry]
-name = "onboard-logging"
+name = "mckesson-logging"
 version = "0.1.0"
 description = "Shared structured logging, correlation and error envelope (ADR-0005)"
 package-mode = false

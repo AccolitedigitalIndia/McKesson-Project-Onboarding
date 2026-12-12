@@ -1,5 +1,5 @@
-import { PASSWORD_RULES, type PasswordRuleId } from "@onboard/api-types";
-import { RequirementList } from "@onboard/ui";
+import { PASSWORD_RULES, type PasswordRuleId } from "@mckesson/api-types";
+import { RequirementList } from "@mckesson/ui";
 import { CREATE_PASSWORD_SCREEN, PASSWORD_RULE_LABELS } from "../../content/signinCopy";
 
 // 2.8 / 3.8 "Password must include" (Figma 2526:3253), checked as the user

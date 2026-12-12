@@ -4,7 +4,7 @@
  * The choice is made per call, not at module load, so it can change in tests.
  */
 
-import { WEB_ENV, type SigninStepResponse } from "@onboard/api-types";
+import { WEB_ENV, type SigninStepResponse } from "@mckesson/api-types";
 import * as idx from "./signin/oktaIdxTransport";
 import { ApiError } from "./onboardingApi";
 import * as gateway from "./signinApi";

@@ -11,7 +11,7 @@ import { useEffect } from "react";
 import { authProvider } from "./auth";
 import { SessionTimeoutWarning } from "./components/app/SessionTimeoutWarning";
 import { StaffStatusPage } from "./components/app/StaffStatusPage";
-import { Button, ButtonAnchor, TextAnchor, TextButton, WorkspaceLoading } from "@onboard/ui";
+import { Button, ButtonAnchor, TextAnchor, TextButton, WorkspaceLoading } from "@mckesson/ui";
 import { DashboardHero } from "./components/DashboardHero";
 import { InternalTopNav } from "./components/InternalTopNav";
 import {

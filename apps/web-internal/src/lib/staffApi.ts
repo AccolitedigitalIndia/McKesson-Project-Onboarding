@@ -4,7 +4,7 @@ import {
   HandoffReadinessSchema,
   type AdminSettings,
   type HandoffReadiness,
-} from "@onboard/api-types";
+} from "@mckesson/api-types";
 import { useQuery } from "@tanstack/react-query";
 import { AccessError } from "./access";
 

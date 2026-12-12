@@ -19,7 +19,7 @@
 //
 // Native radio inputs underneath, so arrow keys move between the cards and the
 // group submits with a form. Every value comes from the --radio-card-*,
-// --radio-* and --tag-* tokens in @onboard/design-tokens.
+// --radio-* and --tag-* tokens in @mckesson/design-tokens.
 
 import { createContext, useContext, useId, type ReactNode } from "react";
 import { cx } from "./cx";

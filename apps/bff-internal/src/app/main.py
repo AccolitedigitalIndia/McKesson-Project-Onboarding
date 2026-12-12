@@ -46,7 +46,7 @@ _SESSION_LOGIN_PATHS = (
     "/auth/me",
 )
 
-# What the staff app's route guards look for in ``roles`` (STAFF_ROLES in @lasso/api-types): the
+# What the staff app's route guards look for in ``roles`` (STAFF_ROLES in @mckesson/api-types): the
 # admin screen is for whoever may manage roles. Display only: the server checks the permission.
 ADMIN_ROLE_LABEL = "admin"
 
