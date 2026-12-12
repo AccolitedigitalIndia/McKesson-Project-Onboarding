@@ -96,6 +96,8 @@ VALUES
    'Sales approved the contacts the customer added.'),
   ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'portal.documents.complete', 'portal', NULL, '$.onboarding_id', NULL, NULL::text[],
    'Step 4: every required document was uploaded and passed its validations (a placeholder until Step 4 is built; the Runner can send it).'),
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'adapters.intake.classified', 'adapters', NULL, '$.onboarding_id', '$.result', ARRAY['classified', 'error']::text[],
+   'The intake form data classifier sorted the answers by data group (each team gets its part). Raised by the classifier (a mock for now).'),
   ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'portal.intake.closed', 'portal', NULL, '$.onboarding_id', NULL, NULL::text[],
    'The primary user closed the intake task: the intake is complete from the customer side. Step 3 is done.'),
   ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'workflow.steps_4_to_7.not_built', 'workflow', NULL, '$.onboarding_id', NULL, NULL::text[],
@@ -127,6 +129,7 @@ FROM (VALUES
   -- Sales corrected the data (or asks for a rerun): the values are recorded, then Step 1 starts again like a retry
   ('command_center.customer_data.corrected', 1, 'record_values', '{"source": "sales", "fields": ["legal_name", "address", "primary_contact_email", "specialty", "location_count"]}'),
   ('command_center.customer_data.corrected', 2, 'restart_step', '{"step": "S01", "reset_values": ["lexisnexis_failed", "hibcc_failed", "npi_failed"], "forget_events": ["onboard.%"], "clear_values": ["lexisnexis_result", "hibcc_result", "npi_result"]}'),
+  ('adapters.intake.classified', 1, 'record_values', '{"source": "system", "fields": ["intake_classification"]}'),
   -- the intake form: which set of documents the answers lead to
   ('portal.intake.submitted', 1, 'record_values', '{"source": "customer", "fields": ["intake_document_set"]}'),
   -- the release is the launch decision
@@ -206,13 +209,14 @@ CROSS JOIN (VALUES
   ('secondary_users_approved', 'Sales approved the contacts', '{"event_seen": "command_center.secondary_users.approved"}', 'Sales approved the contacts the customer added.'),
   ('documents_complete', 'Every required document passed', '{"event_seen": "portal.documents.complete"}', 'Step 4 finished (a placeholder until Step 4 is built).'),
   ('intake_closed', 'The intake is closed', '{"event_seen": "portal.intake.closed"}', 'The primary user closed the intake task.'),
-  ('step3_done', 'Step 3 is done', '{"fact": "intake_closed"}', 'The intake is complete from the customer side.'),
+  ('intake_classified', 'The intake answers are classified', '{"event_seen": "adapters.intake.classified"}', 'The classifier sorted the answers by data group: each team has its part.'),
+  ('step3_done', 'Step 3 is done', '{"all": [{"fact": "intake_closed"}, {"fact": "intake_classified"}]}', 'The primary user closed the intake and the classifier sorted the answers.'),
   ('steps_4_to_7_not_built', 'Steps 4 to 7 are not built yet', '{"event_seen": "workflow.steps_4_to_7.not_built"}', 'Never true: keeps the case open until those steps are built.'),
   ('step4_done', 'Step 4 is done', '{"fact": "steps_4_to_7_not_built"}', 'Not built yet.'),
   ('step5_done', 'Step 5 is done', '{"fact": "steps_4_to_7_not_built"}', 'Not built yet.'),
   ('step6_done', 'Step 6 is done', '{"fact": "steps_4_to_7_not_built"}', 'Not built yet.'),
   ('step7_done', 'Step 7 is done', '{"fact": "steps_4_to_7_not_built"}', 'Not built yet.'),
-  ('milestone_intake_complete', 'Customer intake complete', '{"fact": "intake_closed"}', 'Handoff readiness milestone: reached when the primary user closed the intake task.'),
+  ('milestone_intake_complete', 'Customer intake complete', '{"fact": "step3_done"}', 'Handoff readiness milestone: reached when the intake was closed and classified.'),
   ('milestone_credit_documents_received', 'Credit documents received', '{"event_seen": "milestone.credit_documents_received.reached"}', 'Handoff readiness milestone: reached when the event milestone.credit_documents_received.reached has been seen.'),
   ('milestone_ready_for_credit_review', 'Ready for credit review', '{"event_seen": "milestone.ready_for_credit_review.reached"}', 'Handoff readiness milestone: reached when the event milestone.ready_for_credit_review.reached has been seen.'),
   ('milestone_credit_review_in_progress', 'Credit review in progress', '{"event_seen": "milestone.credit_review_in_progress.reached"}', 'Handoff readiness milestone: reached when the event milestone.credit_review_in_progress.reached has been seen.'),
@@ -284,9 +288,9 @@ CROSS JOIN (VALUES
    'Starts when: the onboarding exists (Sales moved the opportunity to Secure VOC). Done when: Sales released the case. The step creates the onboarding''s entities and checks the mandatory fields (a missing one gives Sales a task: correct it or override it with a reason). It then asks NPI, HIBCC and LexisNexis at the same time; a HIN HIBCC does not have is requested by the system itself. The case always goes to Sales review when the lookups are done: release, run the lookups again, or cancel the case. Material inputs: legal name, address, NPI. If an input changes: Sales runs the lookups again.'),
   ('step_2', 'S02', 'Step 2: Invitation', '{system,onboarding_specialist}', '{"fact": "step2_done"}', 'Step 2', 2,
    'Starts when: Sales released the case. Done when: the customer signed in. The invitation service invites the primary contact (valid 72 hours); a failed call gives a task (retry or terminate). After 48 hours without sign-in the customer gets a reminder and the Onboarding Specialist a task; after 72 hours the link is locked out and a task offers Resend or Terminate; a bounce gives a task to correct the address, then the step restarts. At the release, at the same time, a team lead assigns the case to an Onboarding Specialist and MDM creates the shell account in SAP. Material inputs: contact email. If an input changes: not defined yet.'),
-  ('step_3', 'S03', 'Step 3: Customer setup', '{customer,sales}', '{"fact": "step3_done"}', 'Step 3', 3, 'Starts when: the customer signed in. Done when: the primary user closed the intake task. The primary user answers the intake form (the answers decide the required documents), may add secondary users (Sales approves them), and closes the intake once every document of Step 4 has passed.'),
+  ('step_3', 'S03', 'Step 3: Customer setup', '{customer,sales}', '{"fact": "step3_done"}', 'Step 3', 3, 'Starts when: the customer signed in. Done when: the primary user closed the intake task and the classifier sorted the answers (a mock). The primary user answers the intake form (the answers decide the required documents), may add secondary users (Sales approves them), and closes the intake once every document of Step 4 has passed.'),
   ('step_4', 'S04', 'Step 4: Documents', '{customer}', '{"fact": "step4_done"}', 'Step 4', 4, 'Starts when: the intake form was submitted. NOT BUILT YET (see the flow page).'),
-  ('step_5', 'S05', 'Step 5: Team review', '{system}', '{"fact": "step5_done"}', 'Step 5', 5, 'Starts when: the intake is closed. NOT BUILT YET (see the flow page).'),
+  ('step_5', 'S05', 'Step 5: Team review', '{system}', '{"fact": "step5_done"}', 'Step 5', 5, 'Starts when: the intake is classified. NOT BUILT YET (see the flow page).'),
   ('step_6', 'S06', 'Step 6: Order block', '{mdm_specialist}', '{"fact": "step6_done"}', 'Step 6', 6, 'Starts when: Step 5 is done. NOT BUILT YET (see the flow page).'),
   ('step_7', 'S07', 'Step 7: First order and close', '{system}', '{"fact": "step7_done"}', 'Step 7', 7, 'Starts when: Step 6 is done. NOT BUILT YET (see the flow page).')
 ) AS s(step_key, code, name, who, done_when, group_label, position, description)
@@ -306,7 +310,7 @@ WITH d AS (
     ('step_2', 'Step 1 is complete', '{"fact": "step1_complete"}', 'step1_complete'),
     ('step_3', 'The customer signed in', '{"fact": "step2_done"}', 'step2_done'),
     ('step_4', 'The intake form was submitted', '{"fact": "intake_submitted"}', 'intake_submitted'),
-    ('step_5', 'The intake is closed', '{"fact": "intake_closed"}', 'intake_closed'),
+    ('step_5', 'The intake is classified', '{"fact": "intake_classified"}', 'intake_classified'),
     ('step_6', 'Step 5 is done', '{"fact": "step5_done"}', 'step5_done'),
     ('step_7', 'Step 6 is done', '{"fact": "step6_done"}', 'step6_done')
   ) AS x(step_key, label, condition, fact_key) ON x.step_key = s.step_key
@@ -318,7 +322,7 @@ SELECT 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffff
 FROM d
 JOIN config.workflow_step s ON s.uid = d.workflow_step_uid
 JOIN config.fact_definition fd ON fd.workflow_version_uid = s.workflow_version_uid
- AND fd.fact_key = CASE d.label WHEN 'The onboarding exists' THEN 'onboarding_exists' WHEN 'Step 1 is complete' THEN 'step1_complete' WHEN 'The customer signed in' THEN 'step2_done' WHEN 'The intake form was submitted' THEN 'intake_submitted' WHEN 'The intake is closed' THEN 'intake_closed' WHEN 'Step 5 is done' THEN 'step5_done' WHEN 'Step 6 is done' THEN 'step6_done' END
+ AND fd.fact_key = CASE d.label WHEN 'The onboarding exists' THEN 'onboarding_exists' WHEN 'Step 1 is complete' THEN 'step1_complete' WHEN 'The customer signed in' THEN 'step2_done' WHEN 'The intake form was submitted' THEN 'intake_submitted' WHEN 'The intake is classified' THEN 'intake_classified' WHEN 'Step 5 is done' THEN 'step5_done' WHEN 'Step 6 is done' THEN 'step6_done' END
 ON CONFLICT (dependency_uid, fact_definition_uid) DO NOTHING;
 
 -- ---------------------------------------------------------------- the actions of S01
@@ -410,7 +414,7 @@ WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 1 AND s.code = 'S02';
 -- ---------------------------------------------------------------- the actions of S03 (customer setup: the intake)
 INSERT INTO config.workflow_step_action
   (created_by, updated_by, workflow_step_uid, position, fires_when, action_type, queue_uid, adapter_operation_uid, params)
-SELECT 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', s.uid, x.position, 'on_event', x.action_type, NULL, NULL, x.params::jsonb
+SELECT 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', s.uid, x.position, 'on_event', x.action_type, NULL, o.uid, x.params::jsonb
 FROM config.workflow_step s
 JOIN config.workflow_version wv ON wv.uid = s.workflow_version_uid
 JOIN config.workflow w ON w.uid = wv.workflow_uid
@@ -422,8 +426,14 @@ JOIN (VALUES
   (3, 'create_task', NULL, NULL,
    '{"title": "Approve each contact the customer added", "when": {"all": [{"fact": "secondary_users_invited"}, {"not": {"fact": "secondary_users_approved"}}]}, "answers": [{"status": "approved", "label": "Contacts approved", "event": "command_center.secondary_users.approved"}], "context": {"Customer": {"case": "tenant_name"}, "Opportunity": {"case": "opportunity_id"}}, "role": "sales.account_manager", "user_type": "internal"}'),
   (4, 'create_task', NULL, NULL,
-   '{"title": "Close the intake: it is complete from your side", "when": {"all": [{"fact": "intake_submitted"}, {"fact": "documents_complete"}, {"not": {"fact": "intake_closed"}}]}, "open_question": "The documents are Step 4, which is not built yet: the Runner can send portal.documents.complete (Play an event) to stand for them. The flow also says the fields are then classified by data group and each team gets its part: that is not built.", "answers": [{"status": "closed", "label": "Close the intake task", "event": "portal.intake.closed"}], "context": {"Customer": {"case": "tenant_name"}, "Opportunity": {"case": "opportunity_id"}}, "role": "primary", "user_type": "external"}')
-) AS x(position, action_type, template_key, audience_key, params) ON true
+   '{"title": "Close the intake: it is complete from your side", "when": {"all": [{"fact": "intake_submitted"}, {"fact": "documents_complete"}, {"not": {"fact": "intake_closed"}}]}, "open_question": "The documents are Step 4, which is not built yet: the Runner can send portal.documents.complete (Play an event) to stand for them.", "answers": [{"status": "closed", "label": "Close the intake task", "event": "portal.intake.closed"}], "context": {"Customer": {"case": "tenant_name"}, "Opportunity": {"case": "opportunity_id"}}, "role": "primary", "user_type": "external"}'),
+  -- the intake is closed: the classifier (a mock adapter) sorts the answers by data group and queues adapters.intake.classified
+  (5, 'call_adapter', 'intake.classify', NULL,
+   '{"when": {"fact": "intake_closed"}, "inputs": {"document_set": {"field": "intake_document_set"}}}')
+) AS x(position, action_type, operation, audience_key, params) ON true
+LEFT JOIN config.adapter_operation o ON o.uid = (
+  SELECT ao.uid FROM config.adapter_operation ao JOIN config.adapter ad ON ad.uid = ao.adapter_uid
+  WHERE ad.adapter_key || '.' || ao.operation_key = x.operation)
 WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 1 AND s.code = 'S03';
 
 -- ---------------------------------------------------------------- which customer types start on it (all five archetypes)

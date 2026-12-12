@@ -85,6 +85,7 @@ def default_adapters(mode: str) -> AdapterFactory:
         # one that makes a decision, instead of letting the simulation answer (see HumanTask)
         factory.manual = mode == "manual"
         from app.adapters.augmentation import ScoreAugmentation
+        from app.adapters.classifier import IntakeClassify, SimulatedClassifierClient
         from app.adapters.documents import DocumentCheck, SimulatedDocumentClient
         from app.adapters.lookups import (
             HibccLookup,
@@ -107,6 +108,7 @@ def default_adapters(mode: str) -> AdapterFactory:
             factory.register(operation, client)
         factory.register(ScoreAugmentation, SimulatedScoreClient())
         factory.register(DocumentCheck, SimulatedDocumentClient())
+        factory.register(IntakeClassify, SimulatedClassifierClient())
         factory.register(CheckValue, SimulatedValueClient())
         for request in (RequestAccountNumber, CompleteAccount, SendPrefilledForm, SendDeclarations):
             factory.register(request, SimulatedRequestClient())

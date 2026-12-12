@@ -102,6 +102,7 @@ def test_the_modes() -> None:
             "docusign.send_prefilled_form",
             "docusign.send_declarations",
             "value_sources.check_value",
+            "intake.classify",
         }
     )
 
@@ -233,6 +234,10 @@ async def test_the_placeholder_score_says_satisfied_and_a_person_can_say_otherwi
     assert op.response_event == "onboard.augmentation.scored"
     assert (await op.call(ODD)).outcome == "satisfied"
     task = op.human_task(ODD)
-    assert task is not None and [o.status for o in task.options] == ["satisfied", "not_satisfied", "error"]
+    assert task is not None and [o.status for o in task.options] == [
+        "satisfied",
+        "not_satisfied",
+        "error",
+    ]
     with pytest.raises(PermanentFailure):
         adapters().create("augmentation.score", {"unexpected": 1})
