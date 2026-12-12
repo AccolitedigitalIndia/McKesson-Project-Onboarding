@@ -18,7 +18,6 @@ from tests.integration.test_event_api import (  # noqa: F401  (fixtures)
     build_client,
     one,
     post,
-    published,
     start_event,
 )
 

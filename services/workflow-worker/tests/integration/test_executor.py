@@ -30,11 +30,12 @@ from tests.integration.conftest import SYSTEM, World
 pytestmark = pytest.mark.usefixtures("clean")
 
 TASK_PAYLOAD = {
-    "queue": "sales_ops",
-    "title": "Approve the primary contact",
+    "role": "sales.account_manager",
+    "user_type": "internal",
+    "title": "Sales review of what was found",
     "context": {"Tenant": "Patel Ophthalmology"},
-    "on_complete": {"event": "command_center.contact.decided"},
-    "step": "S21",
+    "on_complete": {"event": "command_center.case.released"},
+    "step": "S01",
 }
 
 
@@ -60,12 +61,13 @@ async def queue_row(
     step_instance: uuid.UUID | None = None,
 ) -> uuid.UUID:
     uid = uuid.uuid4()
-    columns = "queue_uid, " if action_type == "create_task" else "adapter_operation_uid, "
+    # a task row names no queue (they were retired); an adapter row names its operation
+    columns = "" if action_type == "create_task" else "adapter_operation_uid, "
     target = (
-        "(SELECT uid FROM config.queue WHERE queue_key = 'sales_ops')"
+        ""
         if action_type == "create_task"
         else "(SELECT o.uid FROM config.adapter_operation o JOIN config.adapter a "
-        "ON a.uid = o.adapter_uid WHERE a.adapter_key = 'npi' AND o.operation_key = 'lookup')"
+        "ON a.uid = o.adapter_uid WHERE a.adapter_key = 'npi' AND o.operation_key = 'lookup'), "
     )
     claimed_sql = f"now() - interval '{claimed}'" if claimed else "NULL"
     instance_sql = f"'{step_instance}'" if step_instance else "NULL"
@@ -75,14 +77,14 @@ async def queue_row(
             f"onboarding_case_uid, workflow_step_instance_uid, action_type, {columns}payload, "
             "idempotency_key, status, retry_count, next_attempt_at, claimed_at) "
             f"VALUES ('{uid}', '{SYSTEM}', '{SYSTEM}', '{world.tenant}', '{case}', "
-            f"{instance_sql}, '{action_type}', {target}, "
+            f"{instance_sql}, '{action_type}', {target}"
             f"'{json.dumps(payload or TASK_PAYLOAD)}'::jsonb, 'test:{uid}', '{status}', "
             f"{retry_count}, now() + interval '{next_attempt}', {claimed_sql})"
         )
     return uid
 
 
-async def step_instance(world: World, case: uuid.UUID, code: str = "S21") -> uuid.UUID:
+async def step_instance(world: World, case: uuid.UUID, code: str = "S01") -> uuid.UUID:
     uid = uuid.uuid4()
     async with world.engine.begin() as conn:
         await conn.exec_driver_sql(
@@ -162,11 +164,13 @@ async def test_a_create_task_row_becomes_a_task_and_is_marked_done(world: World)
     assert got["status"] == "done" and got["sent"] and not got["claimed"]
     task = await scalar(
         world,
-        "SELECT q.queue_key || '|' || t.title || '|' || t.status || '|' || "
+        "SELECT t.for_role || '|' || t.title || '|' || t.status || '|' || "
         "coalesce(t.completion_event_type, '') FROM runtime.task t "
-        f"JOIN config.queue q ON q.uid = t.queue_uid WHERE t.outbox_action_uid = '{uid}'",
+        f"WHERE t.outbox_action_uid = '{uid}'",
     )
-    assert task == "sales_ops|Approve the primary contact|open|command_center.contact.decided"
+    assert task == (
+        "sales.account_manager|Sales review of what was found|open|command_center.case.released"
+    )
     ref = await scalar(
         world, f"SELECT task_ref FROM runtime.workflow_step_instance WHERE uid = '{instance}'"
     )
@@ -334,14 +338,14 @@ async def test_a_permanent_failure_is_dead_at_once(world: World) -> None:
 
 async def test_a_payload_that_does_not_fit_is_dead_at_once(world: World) -> None:
     case = await world.case()
-    uid = await queue_row(world, case, payload={"queue": "sales_ops"})  # no title
+    uid = await queue_row(world, case, payload={"role": "sales.account_manager"})  # no title
     assert (await scan_outbox(world.sessions, default_factory())).dead == 1
     assert (await row(world, uid))["status"] == "dead_letter"
 
 
-async def test_a_task_for_a_queue_that_does_not_exist_is_dead_at_once(world: World) -> None:
+async def test_a_task_for_a_kind_of_user_that_does_not_exist_is_dead_at_once(world: World) -> None:
     case = await world.case()
-    uid = await queue_row(world, case, payload={**TASK_PAYLOAD, "queue": "no_such_queue"})
+    uid = await queue_row(world, case, payload={**TASK_PAYLOAD, "user_type": "martian"})
     assert (await scan_outbox(world.sessions, default_factory())).dead == 1
     assert (await row(world, uid))["status"] == "dead_letter"
 

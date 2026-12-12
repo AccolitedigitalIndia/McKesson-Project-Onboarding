@@ -13,14 +13,11 @@ rolled-back transaction, with the controller, the executor and the simulated ada
 from __future__ import annotations
 
 import uuid
-from collections.abc import AsyncIterator
 from typing import Any
 
 import httpx
 import pytest
-import pytest_asyncio
-from mckesson_db import normalize_url
-from sqlalchemy.ext.asyncio import AsyncConnection, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app.executor.base import PermanentFailure
 from app.executor.senders.invite import InviteUserSender
@@ -39,7 +36,7 @@ from tests.integration.helpers import (  # noqa: F401  (fixtures)
     start_event,
     step_status,
 )
-from tests.sql_files import SCRIPTS_DIR, scripts, statements
+from tests.sql_files import SCRIPTS_DIR
 
 V2 = SCRIPTS_DIR / "v2"
 SALES_REVIEW = "Sales review of what was found"
@@ -51,20 +48,6 @@ OWNER = (
     "00000000-0000-0000-0002-000000000101"  # the test Onboarding Specialist (006_staff_users.sql)
 )
 TEAM_LEAD = "00000000-0000-0000-0002-000000000102"
-
-
-@pytest_asyncio.fixture(scope="module")
-async def published(fresh_workflow_schema: str) -> AsyncIterator[AsyncConnection]:
-    # a published version cannot be changed, so the run starts from empty schemas
-    engine = create_async_engine(normalize_url(fresh_workflow_schema))
-    async with engine.connect() as conn:
-        outer = await conn.begin()
-        for path in [*scripts(), *sorted(V2.glob("*.sql"))]:
-            for statement in statements(path.read_text(encoding="utf-8")):
-                await conn.exec_driver_sql(statement)
-        yield conn
-        await outer.rollback()
-    await engine.dispose()
 
 
 # ---------------------------------------------------------------- helpers
@@ -733,3 +716,55 @@ async def test_the_runner_offers_only_the_events_the_state_of_the_case_waits_for
         assert (await answer(screen, db, case, INTAKE, "full")).status_code == 200
         await settle(db, case)
         assert "portal.documents.complete" in await offered(screen, case)  # Step 4 waits for it
+
+
+# ---------------------------------------------------------------- time and a hold
+async def hold(client: httpx.AsyncClient, db: AsyncConnection, case: str) -> None:  # noqa: F811
+    held = event(
+        "command_center.onboarding.held",
+        {"onboarding_id": case},
+        actor="a.b",
+        reason="awaiting_customer",
+    )
+    assert (await post(client, held)).status_code == 202
+    await settle(db, case)
+    assert await case_status(db, case) == "on_hold"
+
+
+async def test_a_reminder_that_comes_due_during_a_hold_waits_and_is_made_after_the_resume(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,
+) -> None:
+    case = await released(client, db, "v21-hold-1")
+    await hold(client, db, case)
+    await pull_back(db, case, 49)
+    assert await deliver(db, case) == 1  # the 48 hour reminder comes due
+    await settle(db, case)
+    assert not titled(await open_tasks(db, case), "48 hours"), "nothing is made while on hold"
+
+    resumed = event("command_center.onboarding.resumed", {"onboarding_id": case}, actor="a.b")
+    assert (await post(client, resumed)).status_code == 202
+    await settle(db, case)
+    assert await case_status(db, case) == "active"
+    # In the V1 workflow a reminder that came due during a hold was dropped. Here the controller
+    # evaluates again on the resume and the clock has run out, so the task is made then. Which is
+    # wanted is not decided: this records what happens.
+    assert titled(await open_tasks(db, case), "48 hours")
+
+
+async def test_the_lockout_that_comes_due_during_a_hold_is_answered_after_the_resume(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,
+) -> None:
+    case = await released(client, db, "v21-hold-2")
+    await hold(client, db, case)
+    await pull_back(db, case, 73)
+    assert await deliver(db, case) == 2  # both clocks are due
+    await settle(db, case)
+    assert not titled(await open_tasks(db, case), "72 hours"), "nothing is made while on hold"
+    resumed = event("command_center.onboarding.resumed", {"onboarding_id": case}, actor="a.b")
+    assert (await post(client, resumed)).status_code == 202
+    await settle(db, case)
+    assert titled(await open_tasks(db, case), "72 hours")  # V1 answered it during the hold

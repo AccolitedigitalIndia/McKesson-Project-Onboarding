@@ -56,6 +56,9 @@
   /* a step or an action that involves a mock (simulated, or a stand-in task): purple */
   tr.mock td { background:#f3ecff; }
   tr.mock td:first-child { box-shadow: inset 4px 0 0 #7b4fd0; }
+  /* an event name, wherever one is shown */
+  .evt { display:inline-block; background:#fff3d6; border:1px solid #e0b252; border-radius:4px; padding:0 6px 0 0; font-size:12px; white-space:nowrap; }
+  .evt b { background:#e0b252; color:#4a3300; border-radius:3px 0 0 3px; padding:0 6px; margin-right:6px; font-weight:700; }
   .tag.mock { background:#d9c7ff; color:#3f1f86; font-weight:600; cursor:help; }
   .mocknote { background:#f3ecff; border-left:4px solid #7b4fd0; padding:6px 10px; margin:8px 0; font-size:12px; }
   .result { font:12px monospace; white-space:pre-wrap; padding:6px 8px; background:#f0f3f7; border-radius:4px; margin-top:8px; }
@@ -273,6 +276,8 @@ if (fromLink) { sessionStorage.setItem("wt", fromLink); history.replaceState(nul
 tokenBox.value = sessionStorage.getItem("wt") || "";
 tokenBox.addEventListener("change", () => { sessionStorage.setItem("wt", tokenBox.value); loadList(); loadStartOptions(); });
 
+// An event name with the "Event" highlighter, so an event is told apart from any other text.
+function evt(type) { return el("span", { class: "evt", title: "Event type: " + type }, el("b", {}, "Event"), type); }
 function el(tag, props, ...kids) {
   const n = document.createElement(tag);
   for (const [k, v] of Object.entries(props || {})) {
@@ -410,7 +415,7 @@ function timersCard(d) {
   }
   card.append(el("div", { class: "mute" }, "Time is not a trigger. These events arrive at their due time through the same door as every other event, and the controller responds to them."));
   card.append(table(["Event", "Scheduled by", "Due", "Status"],
-    d.scheduled_events.map((t) => [t.event_type, t.scheduled_by || "", when(t.due_at), t.status === "delivered" ? "arrived " + when(t.delivered_at) : "waiting"])));
+    d.scheduled_events.map((t) => [evt(t.event_type), t.scheduled_by || "", when(t.due_at), t.status === "delivered" ? "arrived " + when(t.delivered_at) : "waiting"])));
   const row = el("div", { class: "row", style: "margin-top:8px" }, el("span", { class: "mute" }, "Dev only: as if time had passed"));
   for (const days of [1, 2, 3, 8, 15, 30]) {
     row.append(el("button", { class: "plain", title: "Pulls every waiting event of this onboarding " + days + " day(s) closer and delivers the ones that are due",
@@ -439,13 +444,13 @@ function playEventCard(d) {
   card.append(el("div", { class: "mute" }, "Dev only: an event from an outside system that a started step is waiting for, sent to this onboarding as if that system had sent it. You can edit the payload before it is fired."));
   const row = el("div", { class: "row", style: "margin-top:8px" });
   for (const o of offers) {
-    const label = o.event_type + (o.status ? " (" + o.status + ")" : "");
+    const label = o.event_type + (o.status ? " (" + o.status + ")" : "");  // the editor's title
     row.append(el("button", { class: "plain", title: (o.description || "") + "\nWaited for by: " + o.for_steps.join(", ") + " (" + o.for_needs.join("; ") + ")", on: { click: () => {
       payloadEditor({ title: label, onSent: () => setTimeout(loadDetail, 1500),
         payload: { event_type: o.event_type, dedupe_key: "test-ui:" + crypto.randomUUID(), subject: { onboarding_id: d.onboarding_id },
           ...(o.status ? { status: o.status } : {}), ...(o.sends_values ? { values: o.values_template } : {}),
           ...(o.sends_identifiers ? { identifiers: o.identifiers_template } : {}) } });
-    } } }, label));
+    } } }, evt(o.event_type), o.status ? " (" + o.status + ")" : ""));
   }
   card.append(row);
   return card;
@@ -595,7 +600,7 @@ function taskRow(d, k) {
       btn.disabled = true; out.hidden = false;
       try {
         const r = await call("/tasks/" + k.task_id + "/approve", { method: "POST", body: JSON.stringify({ actor: "test-ui", identifiers: ids, values: vals }) });
-        out.textContent = "Approved." + (r.body.event ? " Event " + k.completion_event_type + " " + r.body.event.status : "");
+        out.replaceChildren("Approved.", ...(r.body.event ? [" ", evt(k.completion_event_type), " " + r.body.event.status] : []));
         setTimeout(loadDetail, 600);
       } catch (e) { out.textContent = taskGone(e) || "HTTP " + e.status + " " + e.message; btn.disabled = false; }
     } } }, "Approve");
@@ -603,7 +608,10 @@ function taskRow(d, k) {
       k.open_question ? el("div", { class: "alert-open" }, el("b", {}, "NOT DECIDED YET: "), k.open_question) : "",
       el("div", {}, el("b", {}, k.title), isSimTask(k) ? el("span", { class: "tag" }, "outside system (simulated)") : "", el("span", { class: "tag", style: "font-weight:600" }, "Role code: " + (k.role || "none") + (k.user_type ? " (" + k.user_type + ")" : "")), k.step ? el("span", { class: "tag" }, k.step) : "",
         el("div", { class: "mute" }, Object.entries(k.context).map(([a, b]) => a + ": " + (typeof b === "object" ? JSON.stringify(b) : b)).join(" | ")),
-        el("div", { class: "mute" }, isUpload ? "Uploading completes this task" : options.length ? (isSimTask(k) ? "Stands in for an outside system (set WORKER_ADAPTERS=simulated for it to answer itself). Your answer raises " + k.completion_event_type : "Choose what to do: the choice decides what happens next.") : isSimTask(k) ? "Stands in for an outside system (set WORKER_ADAPTERS=simulated for no task). Approving records that it was done" + (k.completion_event_type ? " and raises " + k.completion_event_type : "") : k.completion_event_type ? "Approving raises " + k.completion_event_type : "Approving raises no event")),
+        el("div", { class: "mute" }, ...(isUpload ? ["Uploading completes this task"] : options.length
+          ? (isSimTask(k) ? ["Stands in for an outside system (set WORKER_ADAPTERS=simulated for it to answer itself). Your answer raises ", evt(k.completion_event_type)] : ["Choose what to do: the choice decides what happens next."])
+          : isSimTask(k) ? ["Stands in for an outside system (set WORKER_ADAPTERS=simulated for no task). Approving records that it was done", ...(k.completion_event_type ? [" and raises ", evt(k.completion_event_type)] : [])]
+          : k.completion_event_type ? ["Approving raises ", evt(k.completion_event_type)] : ["Approving raises no event"]))),
       isUpload ? el("div", {}, fileName, upload, out)
         : options.length ? el("div", {}, pick, answerBoxes, answerBtn, out)
         : el("div", {}, ...asked.map(([, box]) => box), ...askedValues.map(([, box]) => box), btn, out));
@@ -697,12 +705,13 @@ $("stTenantCode").addEventListener("input", () => {
 });
 async function loadStartOptions() {
   $("stOpp").value = "006-" + Math.floor(1000 + Math.random() * 9000);
+  fillCustomerSalesforceId();
   showTenantCode();
   $("stValues").value = defaultValues();
   try {
     const { body } = await call("/test-ui/api/start-options");
     startEvent = body.event_type;
-    $("stEvent").textContent = startEvent ? "event: " + startEvent : "no start event is configured";
+    if (startEvent) $("stEvent").replaceChildren(evt(startEvent)); else $("stEvent").textContent = "no start event is configured";
     $("stType").replaceChildren(...body.customer_types.map((c) => el("option", { value: c }, c)));
     // every customer type starts on the same workflow; the hero customer's type is preselected
     const preferred = ["independent_pharmacy"].find((t) => body.customer_types.includes(t));
@@ -731,6 +740,20 @@ async function checkSalesforceId(value, note, kind) {
   } catch (e) { note.textContent = ""; }
   note.title = note.textContent;  // the whole message, when a narrow field cuts it short
 }
+// An id nobody has yet: a Salesforce Account id looks like 001 + 15 letters and digits. The worker is asked whether a
+// candidate is taken, so the field starts with an id the start will not refuse. `avoid` are ids already in the form.
+async function availableSalesforceId(avoid = []) {
+  const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ0123456789";
+  for (let i = 0; i < 8; i++) {
+    let id = "001"; for (let k = 0; k < 15; k++) id += chars[Math.floor(Math.random() * chars.length)];
+    if (avoid.includes(id)) continue;
+    try { if ((await call("/test-ui/api/salesforce-id?id=" + id)).body.kind === "new") return id; } catch { return id; }
+  }
+  return "";
+}
+async function fillCustomerSalesforceId() {
+  const box = $("stSf"); box.value = await availableSalesforceId(); box.dispatchEvent(new Event("input"));
+}
 let sfTimer = null;
 $("stSf").addEventListener("input", () => { clearTimeout(sfTimer); sfTimer = setTimeout(() => checkSalesforceId($("stSf").value, $("stSfNote"), "customer"), 250); });
 // ---- child sites: one row per site, each with its own details
@@ -753,6 +776,11 @@ function addSiteRow(v = {}) {
   }
   row.append(el("button", { class: "plain rm", type: "button", onclick: () => row.remove() }, "Remove this site"));
   $("stSitesBox").append(row);
+  const sf = row.querySelector('input[data-k="sf"]');
+  if (!sf.value) {  // a new site starts with an id nobody has, different from the ones already on the form
+    const taken = [$("stSf").value.trim(), ...[...$("stSitesBox").querySelectorAll('input[data-k="sf"]')].map((i) => i.value.trim())];
+    availableSalesforceId(taken).then((id) => { if (!sf.value) { sf.value = id; sf.dispatchEvent(new Event("input")); } });
+  }
 }
 $("stAddSite").addEventListener("click", () => addSiteRow());
 function siteRows() {
@@ -805,6 +833,7 @@ async function afterStart(r) {
   $("pick").dataset.want = r.body.onboarding_case_uid || "";
   codeAuto = true; $("stTenantCode").value = ""; autoCode = "";
   $("stOpp").value = "006-" + Math.floor(1000 + Math.random() * 9000);
+  fillCustomerSalesforceId();
   showTenantCode();
   await loadList();
   showTab("wf");
@@ -833,7 +862,7 @@ async function loadInbox() {
   try {
     const { body } = await call("/test-ui/api/inbox" + (id ? "?onboarding_id=" + id : ""));
     $("inboxBody").replaceChildren(table(["Received", "Event", "Action", "Status", "Attempts", "Onboarding", "Error"],
-      body.map((i) => [new Date(i.received_at).toLocaleString(), i.event_type, i.actions.length ? el("div", {}, ...i.actions.map((x) => el("div", {}, x))) : el("span", { class: "mute" }, "none (recorded only)"), i.status, i.attempts, i.opportunity_id || "", i.last_error || ""])));
+      body.map((i) => [new Date(i.received_at).toLocaleString(), evt(i.event_type), i.actions.length ? el("div", {}, ...i.actions.map((x) => el("div", {}, x))) : el("span", { class: "mute" }, "none (recorded only)"), i.status, i.attempts, i.opportunity_id || "", i.last_error || ""])));
   } catch (e) { $("inboxBody").replaceChildren(el("div", { class: "bad" }, e.message)); }
 }
 $("reloadInbox").addEventListener("click", loadInbox);

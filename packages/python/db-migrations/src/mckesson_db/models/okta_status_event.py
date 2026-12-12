@@ -20,6 +20,11 @@ from mckesson_db.base import Base, StandardColumns, one_of, retention_days_check
 from mckesson_db.constants import SCHEMA, OktaStatusEventOutcome, UserStatus
 
 
+def _okta_status(column: str) -> str:
+    allowed = (UserStatus.INVITED, UserStatus.ACTIVE, UserStatus.DISABLED)
+    return f"{column} IN ({', '.join(repr(s.value) for s in allowed)})"
+
+
 class UserOktaStatusEvent(StandardColumns, Base):
     """One row per Okta lifecycle event (activate, suspend, unsuspend, deactivate, delete) for an
     external user, received through bff-customer's Okta event hook.
@@ -51,8 +56,9 @@ class UserOktaStatusEvent(StandardColumns, Base):
 
     __table_args__ = (
         UniqueConstraint("okta_event_id", name="user_okta_status_event_okta_event_id_uk"),
-        CheckConstraint(one_of("status_before", UserStatus), name="status_before"),
-        CheckConstraint(one_of("status_after", UserStatus), name="status_after"),
+        # an Okta lifecycle event never involves a user who is not yet invited (pending_approval)
+        CheckConstraint(_okta_status("status_before"), name="status_before"),
+        CheckConstraint(_okta_status("status_after"), name="status_after"),
         CheckConstraint(one_of("outcome", OktaStatusEventOutcome), name="outcome"),
         retention_days_check(),
         ForeignKeyConstraint(

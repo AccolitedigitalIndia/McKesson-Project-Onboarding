@@ -14,16 +14,20 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 from app import sla_rules
 from tests.integration.test_evaluation import (  # noqa: F401  (fixtures)
     one,
-    published,
     rows,
 )
 
-TASK = {"kind": "task", "queue": "onboarding_specialist", "title": "Follow up"}
+TASK = {
+    "kind": "task",
+    "role": "onboarding.specialist",
+    "user_type": "internal",
+    "title": "Follow up",
+}
 
 
 async def draft_step(client: httpx.AsyncClient, code: str) -> tuple[str, str]:  # noqa: F811
     """(the draft version's id, the id of one of its steps)."""
-    made = await client.post("/configurator/workflows/provider_solutions/draft")
+    made = await client.post("/configurator/workflows/onboarding_v2/draft")
     assert made.status_code == 200, made.text
     version_id = made.json()["version_id"]
     steps = (await client.get(f"/configurator/versions/{version_id}")).json()["steps"]
@@ -42,7 +46,7 @@ async def test_a_rule_is_put_on_a_step_validates_and_reads_back(
     client: httpx.AsyncClient,  # noqa: F811
     db: AsyncConnection,  # noqa: F811
 ) -> None:
-    version, step = await draft_step(client, "S06")
+    version, step = await draft_step(client, "S04")
     put = await client.put(f"/configurator/steps/{step}/sla-rules/late", json=rule_body())
     assert put.status_code == 200, put.text
     got = (await client.get(f"/configurator/steps/{step}/sla-rules")).json()
@@ -57,16 +61,16 @@ async def test_a_rule_is_put_on_a_step_validates_and_reads_back(
     registered = await rows(
         db,
         "SELECT event_type FROM config.event_definition "
-        "WHERE event_type LIKE 'workflow.timer.s06_late.%' ORDER BY event_type",
+        "WHERE event_type LIKE 'workflow.timer.s04_late.%' ORDER BY event_type",
     )
     assert registered == [
-        ("workflow.timer.s06_late.expiry_due",),
-        ("workflow.timer.s06_late.reminder_due",),
+        ("workflow.timer.s04_late.expiry_due",),
+        ("workflow.timer.s04_late.reminder_due",),
     ]
     # it is in the snapshot the controller will read
     snap = await client.get(f"/configurator/versions/{version}")
-    s06 = next(s for s in snap.json()["steps"] if s["code"] == "S06")
-    assert [a["params"].get("part") for a in s06["actions"] if a["params"].get("rule")] == [
+    s04 = next(s for s in snap.json()["steps"] if s["code"] == "S04")
+    assert [a["params"].get("part") for a in s04["actions"] if a["params"].get("rule")] == [
         "reminder_schedule",
         "reminder_response",
         "expiry_schedule",
@@ -77,7 +81,7 @@ async def test_a_rule_is_put_on_a_step_validates_and_reads_back(
 async def test_putting_a_rule_again_replaces_it_and_delete_removes_it(
     client: httpx.AsyncClient,  # noqa: F811
 ) -> None:
-    _, step = await draft_step(client, "S06")
+    _, step = await draft_step(client, "S04")
     url = f"/configurator/steps/{step}/sla-rules/late"
     assert (await client.put(url, json=rule_body())).status_code == 200
     only_expiry = rule_body(reminder=None)
@@ -89,28 +93,17 @@ async def test_putting_a_rule_again_replaces_it_and_delete_removes_it(
     assert (await client.delete(url)).status_code == 404
 
 
-async def test_the_invitation_rule_of_s05_reads_back_as_a_rule(
-    client: httpx.AsyncClient,  # noqa: F811
-) -> None:
-    _, step = await draft_step(client, "S05")
-    got = (await client.get(f"/configurator/steps/{step}/sla-rules")).json()
-    assert list(got) == ["invitation"]
-    rule = sla_rules.SlaRule.model_validate(got["invitation"])
-    assert rule.start_event == "okta.invitation.sent"
-    assert rule.reminder is not None and rule.reminder.after == "48 hours"
-    assert rule.expiry is not None and rule.expiry.counts_from == "reminder"
-    assert rule.expiry.after == "72 hours"
-
-
 async def test_a_rule_that_names_something_that_does_not_exist_is_refused(
     client: httpx.AsyncClient,  # noqa: F811
     db: AsyncConnection,  # noqa: F811
 ) -> None:
-    _, step = await draft_step(client, "S06")
+    _, step = await draft_step(client, "S04")
     url = f"/configurator/steps/{step}/sla-rules/late"
-    wrong_queue = rule_body(reminder={"after": "1 day", "respond": {**TASK, "queue": "nope"}})
-    refused = await client.put(url, json=wrong_queue)
-    assert refused.status_code == 422 and "queue" in refused.text
+    wrong_role = rule_body(
+        reminder={"after": "1 day", "respond": {**TASK, "role": "No Such Role!"}}
+    )
+    refused = await client.put(url, json=wrong_role)
+    assert refused.status_code == 422 and "role" in refused.text
     wrong_calendar = rule_body(reminder={"after": "1 day", "calendar": "nope", "respond": TASK})
     assert (await client.put(url, json=wrong_calendar)).status_code == 422
     nothing = await client.put(url, json={})
@@ -118,7 +111,7 @@ async def test_a_rule_that_names_something_that_does_not_exist_is_refused(
     assert (await client.get(f"/configurator/steps/{step}/sla-rules")).json() == {}
     assert (
         await one(
-            db, "SELECT count(*) FROM config.event_definition WHERE event_type LIKE '%s06_late%'"
+            db, "SELECT count(*) FROM config.event_definition WHERE event_type LIKE '%s04_late%'"
         )
         == 0
     )

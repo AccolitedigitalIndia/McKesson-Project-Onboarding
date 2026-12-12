@@ -23,7 +23,6 @@ from tests.integration.test_event_api import (  # noqa: F401  (fixtures)
     event,
     one,
     post,
-    published,
     started,
 )
 
@@ -172,32 +171,6 @@ async def test_s09_waits_until_hibcc_has_answered(
     assert "S09" not in await step_status(db, case), "HIBCC has not answered, so nobody knows"
 
 
-async def test_when_hibcc_has_no_hin_s09_starts_and_asks_for_one(
-    client: httpx.AsyncClient,  # noqa: F811
-    db: AsyncConnection,  # noqa: F811
-) -> None:
-    case = await begin(client, "006-hin-11")
-    await evaluate(db, case)
-    assert (await post(client, hibcc_answer(case, found=False))).status_code == 202
-    await evaluate(db, case)
-    assert (await step_status(db, case))["S09"] == "started"
-    queued = await s09_actions(db, case)
-    assert ("S09", "call_adapter", "hibcc.request_hin", "pending") in queued
-    assert {(o[1], o[3]) for o in queued} == {
-        ("call_adapter", "pending"),
-        ("create_task", "pending"),
-        ("send_notice", "pending"),
-    }
-    payload = (
-        await rows(
-            db,
-            "SELECT payload FROM runtime.outbox_action "
-            f"WHERE onboarding_case_uid = '{case}' AND payload->>'operation' = 'hibcc.request_hin'",
-        )
-    )[0][0]
-    assert sorted(payload["inputs"]) == ["address", "legal_name"]
-
-
 async def test_a_second_evaluation_does_not_ask_again(
     client: httpx.AsyncClient,  # noqa: F811
     db: AsyncConnection,  # noqa: F811
@@ -211,28 +184,6 @@ async def test_a_second_evaluation_does_not_ask_again(
     assert (await post(client, unrelated)).status_code == 202
     await evaluate(db, case)
     assert await s09_actions(db, case) == before
-
-
-async def test_s09_waits_for_the_hin_and_is_done_when_hibcc_issues_it(
-    client: httpx.AsyncClient,  # noqa: F811
-    db: AsyncConnection,  # noqa: F811
-) -> None:
-    case = await begin(client, "006-hin-13")
-    await evaluate(db, case)
-    assert (await post(client, hibcc_answer(case, found=False))).status_code == 202
-    await evaluate(db, case)
-    assert (await step_status(db, case))["S09"] == "started", "it waits for the HIN"
-    assert (await post(client, issued(case, "HIN-ISSUED"))).status_code == 202
-    await evaluate(db, case)
-    assert (await step_status(db, case))["S09"] == "done"
-    assert [r[1] for r in await tenant_ids(db, case) if r[0] == "hin"] == ["HIN-ISSUED"]
-    facts = (
-        await rows(
-            db,
-            f"SELECT facts FROM runtime.evaluation_log WHERE onboarding_case_uid = '{case}'",
-        )
-    )[-1][0]
-    assert facts["hin_present"] is True and facts["hin_issued"] is True
 
 
 async def test_when_hibcc_finds_a_hin_it_is_recorded_and_s09_never_starts(
@@ -374,7 +325,7 @@ async def test_the_start_event_takes_no_other_identifier_than_an_npi(
     assert response.json()["error"]["code"] == "identifier_not_allowed"
 
 
-async def test_an_unverified_npi_is_not_trusted_but_the_npi_lookup_is_sent_it(
+async def test_an_unverified_npi_is_not_a_trusted_fact(
     client: httpx.AsyncClient,  # noqa: F811
     db: AsyncConnection,  # noqa: F811
 ) -> None:
@@ -386,18 +337,6 @@ async def test_an_unverified_npi_is_not_trusted_but_the_npi_lookup_is_sent_it(
         loaded = await ViewRepository(session).state(uuid.UUID(case))
     assert numbers(loaded.state.identifiers) == {}, "unverified: not a fact"
     assert dict(loaded.state.unverified_identifiers) == {"npi": ("1234567893",)}
-    from tests.integration.test_event_api import initialised
-
-    await initialised(client, case)  # S02 starts once S01's records are valid
-    await evaluate(db, case)
-    npi_call = (
-        await rows(
-            db,
-            "SELECT payload->'inputs' FROM runtime.outbox_action "
-            f"WHERE onboarding_case_uid = '{case}' AND payload->>'operation' = 'npi.lookup'",
-        )
-    )[0][0]
-    assert npi_call == {"npi": "1234567893"}, "the lookup asks the registry about it"
 
 
 async def test_the_registry_confirming_the_npi_makes_it_verified(

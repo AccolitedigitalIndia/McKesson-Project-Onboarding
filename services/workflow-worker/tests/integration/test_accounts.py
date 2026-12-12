@@ -18,7 +18,6 @@ from tests.integration.test_evaluation import rows
 from tests.integration.test_event_api import (  # noqa: F401  (fixtures)
     one,
     post,
-    published,
     start_event,
 )
 

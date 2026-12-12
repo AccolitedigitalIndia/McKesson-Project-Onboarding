@@ -8,12 +8,10 @@ normal response event. Committed rows, so these use the ``world`` of ``conftest`
 from __future__ import annotations
 
 import uuid
-from collections.abc import AsyncIterator
 from typing import Any
 
 import httpx
 import pytest
-import pytest_asyncio
 
 from app.adapters.factory import default_adapters
 from app.config import Settings
@@ -27,20 +25,7 @@ from tests.integration.test_adapters import events
 from tests.integration.test_executor import queue_row, row
 from tests.integration.test_value_check import put_value, status_of
 
-pytestmark = pytest.mark.usefixtures("clean", "adapter_queue_cleanup")
-
-
-@pytest_asyncio.fixture(scope="module")
-async def adapter_queue_cleanup(world: World) -> AsyncIterator[None]:
-    """The queue of the adapter tasks is made on first use. Leave none of it behind: the seeds do
-    not have it, and a later module counts the queues."""
-    yield
-    async with world.engine.begin() as conn:
-        await conn.exec_driver_sql(
-            "DELETE FROM runtime.task WHERE queue_uid IN "
-            "(SELECT uid FROM config.queue WHERE queue_key = 'simulated_systems')"
-        )
-        await conn.exec_driver_sql("DELETE FROM config.queue WHERE queue_key = 'simulated_systems'")
+pytestmark = pytest.mark.usefixtures("clean")
 
 
 ADDRESS = {"line1": "1 Main St", "city": "Austin", "state": "TX", "zip": "78701"}
@@ -124,11 +109,11 @@ async def test_a_value_check_raises_a_task_in_place_of_the_simulated_answer(worl
     assert await events(world, case) == [], "nobody answered: no event was raised"
     assert await status_of(world, case, "dea_number") == "pending"
     (task,) = await tasks_of(world, case)
-    assert task["queue"] == "simulated_systems"
+    assert task["role"] == "simulated_systems" and task["simulated"] is True
     assert task["title"].startswith("Value check")
     assert task["context"] == {"Field": "dea_number"}, "the value itself is not shown"
     assert task["completion_event_type"] == "value_sources.value.checked"
-    assert [o["status"] for o in task["answer_options"]] == ["passed", "failed"]
+    assert [o["status"] for o in task["answer_options"]] == ["passed", "failed", "error"]
     assert task["asks_values"] == [] and task["asks_identifiers"] == []
 
 
@@ -168,7 +153,7 @@ async def test_a_lookup_found_by_hibcc_needs_the_hin_the_person_types(world: Wor
     assert task["title"].startswith("HIBCC lookup")
     assert task["context"]["Legal name"] == "Patel Ophthalmology"
     options = {o["status"]: o["ask_identifiers"] for o in task["answer_options"]}
-    assert options == {"found": ["hin"], "not_found": []}
+    assert options == {"found": ["hin"], "not_found": [], "error": []}
     without = await answer(world, task, "found")
     assert without.status_code == 422
     assert without.json()["error"]["code"] == "answer_needs_identifier"
@@ -197,7 +182,7 @@ async def test_the_npi_registry_knowing_the_number_verifies_it_without_typing(
     await call_row(world, case, "npi.lookup", {"npi": "1234567893"})
     await run(world)
     (task,) = await tasks_of(world, case)
-    assert [o["ask_identifiers"] for o in task["answer_options"]] == [[], []]
+    assert [o["ask_identifiers"] for o in task["answer_options"]] == [[], [], []]
     assert (await answer(world, task, "found")).status_code == 200
     assert await tenant_numbers(world, case) == [("npi", "1234567893", "verified")]
     assert (await result_of(world, case, "npi_result"))["found"] is True
@@ -213,7 +198,7 @@ async def test_a_document_check_task_shows_the_document_and_offers_passed_or_fai
     (task,) = await tasks_of(world, case)
     assert task["context"] == {"Document type": "w9", "File name": "w9.pdf", "Version": 2}
     assert task["completion_event_type"] == "document_ai.document.checked"
-    assert [o["status"] for o in task["answer_options"]] == ["passed", "failed"]
+    assert [o["status"] for o in task["answer_options"]] == ["passed", "failed", "error"]
 
 
 # ------------------------------------------------------------------------------- the answer
@@ -236,7 +221,9 @@ async def test_an_answer_for_an_ordinary_task_is_refused(world: World) -> None:
 
     case = await world.case()
     async with world.sessions() as session:
-        await TaskRepository(session).create(case, "sales_ops", "An ordinary task")
+        await TaskRepository(session).create(
+            case, "An ordinary task", role="sales.account_manager", user_type="internal"
+        )
         await session.commit()
     (task,) = await tasks_of(world, case)
     assert task["answer_options"] == []
@@ -289,35 +276,6 @@ async def test_no_step_or_action_of_a_workflow_sends_work_to_the_adapter_queue(
     assert used == 0, "the adapter tasks are hard-coded in the adapters, not in a definition"
 
 
-async def test_the_adapter_queue_is_not_part_of_the_seeds_and_is_made_on_first_use(
-    world: World,
-) -> None:
-    async def queue_count() -> int:
-        async with world.engine.connect() as conn:
-            return int(
-                (
-                    await conn.exec_driver_sql(
-                        "SELECT count(*) FROM config.queue WHERE queue_key = 'simulated_systems'"
-                    )
-                ).scalar_one()
-            )
-
-    case = await world.case()
-    await put_value(world, case, "dea_number", "AB1234563")
-    await call_row(world, case, "value_sources.check_value", {"field_key": "dea_number"})
-    async with world.engine.begin() as conn:
-        await conn.exec_driver_sql(
-            "DELETE FROM runtime.task WHERE queue_uid IN "
-            "(SELECT uid FROM config.queue WHERE queue_key = 'simulated_systems')"
-        )
-        await conn.exec_driver_sql("DELETE FROM config.queue WHERE queue_key = 'simulated_systems'")
-    assert await queue_count() == 0
-    await run(world)
-    assert await queue_count() == 1
-    (task,) = await tasks_of(world, case)
-    assert task["queue"] == "simulated_systems"
-
-
 # ------------------------------------------------------------------ the invitation (invite_user)
 async def invite_row(world: World, case: uuid.UUID) -> uuid.UUID:
     uid = uuid.uuid4()
@@ -339,11 +297,13 @@ async def test_in_manual_mode_the_invitation_raises_a_task_for_a_person(world: W
     await run(world)
     assert (await row(world, uid))["status"] == "done", "handed over: a person does the rest"
     (task,) = await tasks_of(world, case)
-    assert task["queue"] == "simulated_systems", "the yellow queue of the stand-in tasks"
+    assert task["role"] == "simulated_systems" and task["simulated"] is True, (
+        "the yellow queue of the stand-in tasks"
+    )
     assert task["title"].startswith("Invitation: send the sign-in invitation")
     assert task["context"]["Opportunity"] and task["context"]["Customer"]
     assert task["answer_options"] == [], "nothing to choose: it is done or it is not"
-    assert task["completion_event_type"] == "okta.invitation.sent", "S21 waits for this event"
+    assert task["completion_event_type"] == "okta.invitation.sent", "Step 2 waits for this event"
 
 
 async def test_a_person_completes_the_invitation_task_from_the_runner(world: World) -> None:

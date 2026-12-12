@@ -42,11 +42,10 @@ async def test_a_dead_lettered_setup_action_makes_a_task_for_staff(world: World)
     assert (await row(world, uid))["status"] == "dead_letter"
     task = await scalar(
         world,
-        "SELECT q.queue_key || '|' || t.title || '|' || t.status FROM runtime.task t "
-        "JOIN config.queue q ON q.uid = t.queue_uid "
+        "SELECT t.for_role || '|' || t.title || '|' || t.status FROM runtime.task t "
         f"WHERE t.onboarding_case_uid = '{case}' AND t.outbox_action_uid = '{uid}'",
     )
-    assert task == "onboarding_specialist|Onboarding setup failed: onboard.create_user|open"
+    assert task == "onboarding.specialist|Onboarding setup failed: onboard.create_user|open"
 
 
 async def test_the_task_says_what_failed_and_why_and_holds_no_personal_data(world: World) -> None:

@@ -13,30 +13,30 @@ import httpx
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
 
 from app.repository.tasks import TaskRepository
-from tests.integration.test_evaluation import begin, evaluate, rows, step_status
+from tests.integration.test_evaluation import begin, rows
 from tests.integration.test_event_api import (  # noqa: F401  (fixtures)
     build_client,
     event,
     one,
     post,
-    published,
 )
 
-CONTACT_DECIDED = "command_center.contact.decided"
+RELEASED = "command_center.case.released"  # records the launch decision; takes no status
 
 
 async def make_task(
     db: AsyncConnection,  # noqa: F811
     case: str,
     *,
-    event_type: str | None = CONTACT_DECIDED,
-    queue: str = "sales_ops",
+    event_type: str | None = RELEASED,
+    role: str = "sales.account_manager",
 ) -> str:
     async with AsyncSession(bind=db, join_transaction_mode="create_savepoint") as session:
         uid = await TaskRepository(session).create(
             uuid.UUID(case),
-            queue,
-            "Approve the primary contact",
+            "Release the case to the customer",
+            role=role,
+            user_type="internal",
             context={"Tenant": "Patel Ophthalmology"},
             completion_event_type=event_type,
         )
@@ -48,7 +48,7 @@ def approve_body(**extra: Any) -> dict[str, Any]:
     return {"actor": "a.shah", **extra}
 
 
-async def test_a_task_is_listed_with_its_queue_context_and_onboarding(
+async def test_a_task_is_listed_with_its_role_context_and_onboarding(
     client: httpx.AsyncClient,  # noqa: F811
     db: AsyncConnection,  # noqa: F811
 ) -> None:
@@ -58,11 +58,15 @@ async def test_a_task_is_listed_with_its_queue_context_and_onboarding(
     assert len(listed) == 1
     got = listed[0]
     assert got["task_id"] == task and got["onboarding_id"] == case
-    assert got["opportunity_id"] == "006-task-1" and got["queue"] == "sales_ops"
-    assert got["title"] == "Approve the primary contact"
+    assert (
+        got["opportunity_id"] == "006-task-1"
+        and got["role"] == "sales.account_manager"
+        and got["user_type"] == "internal"
+    )
+    assert got["title"] == "Release the case to the customer"
     assert got["context"] == {"Tenant": "Patel Ophthalmology"}
     assert got["status"] == "open" and got["priority"] >= 1 and got["outcome"] is None
-    assert got["completion_event_type"] == CONTACT_DECIDED
+    assert got["completion_event_type"] == RELEASED
 
 
 async def test_the_list_takes_a_status_and_an_onboarding(
@@ -106,34 +110,13 @@ async def test_approving_completes_the_task_and_raises_the_completion_event(
         "SELECT kind, outcome, decided_by FROM runtime.onboarding_case_decision "
         f"WHERE onboarding_case_uid = '{case}' AND is_current",
     )
-    assert decision == [("contact_approval", "approved", "a.shah")]
+    assert decision == [("launch", "confirmed", "a.shah")]
     raised = await rows(
         db,
         "SELECT event_type, status, dedupe_key FROM runtime.event_inbox "
-        f"WHERE onboarding_case_uid = '{case}' AND event_type = '{CONTACT_DECIDED}'",
+        f"WHERE onboarding_case_uid = '{case}' AND event_type = '{RELEASED}'",
     )
-    assert raised == [(CONTACT_DECIDED, "new", f"task:{task}:approved")]
-
-
-async def test_approving_the_contact_task_finishes_step_s21_once_the_controller_runs(
-    client: httpx.AsyncClient,  # noqa: F811
-    db: AsyncConnection,  # noqa: F811
-) -> None:
-    case = await begin(client, "006-task-5")
-    await evaluate(db, case)
-    assert (await step_status(db, case))["S21"] == "started"
-    task = await make_task(db, case)
-    assert (await client.post(f"/tasks/{task}/approve", json=approve_body())).status_code == 200
-    await evaluate(db, case)
-    assert (await step_status(db, case))["S21"] == "started", "it waits for the invitation too"
-    sent = {
-        "event_type": "okta.invitation.sent",
-        "dedupe_key": "test-tasks-invitation-5",
-        "subject": {"onboarding_id": case},
-    }
-    assert (await client.post("/events", json=sent)).status_code == 202
-    await evaluate(db, case)
-    assert (await step_status(db, case))["S21"] == "done"
+    assert raised == [(RELEASED, "new", f"task:{task}:approved")]
 
 
 async def test_a_task_cannot_be_approved_twice(
@@ -149,7 +132,7 @@ async def test_a_task_cannot_be_approved_twice(
         await one(
             db,
             "SELECT count(*) FROM runtime.event_inbox "
-            f"WHERE onboarding_case_uid = '{case}' AND event_type = '{CONTACT_DECIDED}'",
+            f"WHERE onboarding_case_uid = '{case}' AND event_type = '{RELEASED}'",
         )
         == 1
     ), "no second event"
@@ -227,35 +210,15 @@ async def test_the_task_api_needs_the_service_token(
         assert ok.status_code == 200
 
 
-async def test_the_task_of_an_unknown_queue_or_onboarding_is_not_created(
+async def test_the_task_of_an_unknown_onboarding_is_not_created(
     client: httpx.AsyncClient,  # noqa: F811
     db: AsyncConnection,  # noqa: F811
 ) -> None:
-    case = await begin(client, "006-task-9")
+    await begin(client, "006-task-9")
     async with AsyncSession(bind=db, join_transaction_mode="create_savepoint") as session:
         repo = TaskRepository(session)
-        for args in [(uuid.UUID(case), "no_such_queue"), (uuid.uuid4(), "sales_ops")]:
-            try:
-                await repo.create(args[0], args[1], "x")
-            except LookupError:
-                continue
-            raise AssertionError("it should have refused")
-
-
-async def test_the_approved_task_of_the_seed_names_the_event_the_workflow_listens_for(
-    client: httpx.AsyncClient,  # noqa: F811
-    db: AsyncConnection,  # noqa: F811
-) -> None:
-    case = await begin(client, "006-task-10")
-    await evaluate(db, case)
-    payload = (
-        await rows(
-            db,
-            "SELECT payload FROM runtime.outbox_action "
-            f"WHERE onboarding_case_uid = '{case}' AND action_type = 'create_task'",
-        )
-    )[0][0]
-    assert payload["on_complete"] == {"event": CONTACT_DECIDED}
-    assert (
-        await post(client, event(CONTACT_DECIDED, {"onboarding_id": case}, status="approved"))
-    ).status_code == 202
+        try:
+            await repo.create(uuid.uuid4(), "x", role="sales.account_manager", user_type="internal")
+        except LookupError:
+            return
+        raise AssertionError("it should have refused")

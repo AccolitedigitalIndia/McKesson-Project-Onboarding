@@ -15,6 +15,7 @@ from dataclasses import dataclass
 import pytest_asyncio
 from mckesson_db import PROVIDER_SOLUTIONS_TENANT_UID, normalize_url
 from sqlalchemy.ext.asyncio import (
+    AsyncConnection,
     AsyncEngine,
     AsyncSession,
     async_sessionmaker,
@@ -22,7 +23,7 @@ from sqlalchemy.ext.asyncio import (
 )
 
 from tests.integration.helpers import client, db  # noqa: F401  (fixtures for every integration test)
-from tests.sql_files import scripts, statements
+from tests.sql_files import SCRIPTS_DIR, scripts, statements
 
 SYSTEM = "ffffffff-ffff-ffff-ffff-ffffffffffff"
 
@@ -100,12 +101,65 @@ class World:
 
 
 @pytest_asyncio.fixture(scope="module")
+async def published(fresh_workflow_schema: str) -> AsyncIterator[AsyncConnection]:
+    """The V2 workflow, seeded and published, inside a transaction that is never committed.
+
+    A published version cannot be changed, so the run starts from empty schemas. Each test then
+    works in a savepoint that is rolled back (see ``db`` in ``helpers``).
+    """
+    engine = create_async_engine(normalize_url(fresh_workflow_schema))
+    async with engine.connect() as conn:
+        outer = await conn.begin()
+        for path in [*scripts(), *sorted((SCRIPTS_DIR / "v2").glob("*.sql"))]:
+            for statement in statements(path.read_text(encoding="utf-8")):
+                await conn.exec_driver_sql(statement)
+        yield conn
+        await outer.rollback()
+    await engine.dispose()
+
+
+@pytest_asyncio.fixture(scope="module")
 async def world(database_url: str) -> AsyncIterator[World]:
     engine = create_async_engine(normalize_url(database_url))
     async with engine.begin() as conn:
+        # Reference data only. A case needs a workflow version, not a workflow: a small draft of its
+        # own, so no committed step or action is left behind (a database with actions that have no
+        # queue cannot be taken back to an earlier migration, which a fresh test run does).
         for path in scripts():
             for statement in statements(path.read_text(encoding="utf-8")):
                 await conn.exec_driver_sql(statement)
+        await conn.exec_driver_sql(
+            "INSERT INTO config.workflow "
+            "(created_by, updated_by, workflow_key, name, config_scope, description) "
+            f"VALUES ('{SYSTEM}', '{SYSTEM}', 'world_test', 'World test', 'provider', 'x') "
+            "ON CONFLICT (workflow_key) DO NOTHING"
+        )
+        await conn.exec_driver_sql(
+            "INSERT INTO config.workflow_version "
+            "(created_by, updated_by, workflow_uid, version_no, status) "
+            f"SELECT '{SYSTEM}', '{SYSTEM}', w.uid, 1, 'draft' FROM config.workflow w "
+            "WHERE w.workflow_key = 'world_test' "
+            "ON CONFLICT (workflow_uid, version_no) DO NOTHING"
+        )
+        # an event the invitation sender raises (the V2 seed defines it too)
+        await conn.exec_driver_sql(
+            "INSERT INTO config.event_definition "
+            "(created_by, updated_by, event_type, source_system, correlation_path, description) "
+            f"VALUES ('{SYSTEM}', '{SYSTEM}', 'okta.invitation.sent', 'okta', "
+            "'$.onboarding_id', 'x') ON CONFLICT (event_type) DO NOTHING"
+        )
+        # one step, for the tests that need a step instance (an action row belongs to one)
+        await conn.exec_driver_sql(
+            "INSERT INTO config.workflow_step (created_by, updated_by, workflow_version_uid, "
+            "step_key, code, name, scope, who, done_when, group_label, position, description, "
+            "documents) "
+            f"SELECT '{SYSTEM}', '{SYSTEM}', v.uid, 'world_step', 'S01', 'World step', "
+            "'onboarding', '{system}', '{\"fact\": \"never\"}'::jsonb, 'Step 1', 1, 'x', "
+            "'[]'::jsonb "
+            "FROM config.workflow_version v JOIN config.workflow w ON w.uid = v.workflow_uid "
+            "WHERE w.workflow_key = 'world_test' "
+            "ON CONFLICT (workflow_version_uid, step_key) DO NOTHING"
+        )
     async with engine.connect() as conn:
         customer_type = (
             await conn.exec_driver_sql(
@@ -115,7 +169,7 @@ async def world(database_url: str) -> AsyncIterator[World]:
         version = (
             await conn.exec_driver_sql(
                 "SELECT v.uid FROM config.workflow_version v JOIN config.workflow w "
-                "ON w.uid = v.workflow_uid WHERE w.workflow_key = 'provider_solutions'"
+                "ON w.uid = v.workflow_uid WHERE w.workflow_key = 'world_test'"
             )
         ).scalar_one()
     async with engine.begin() as conn:
@@ -138,6 +192,16 @@ async def world(database_url: str) -> AsyncIterator[World]:
     await w.forget()
     async with engine.begin() as conn:
         await conn.exec_driver_sql("DELETE FROM onboard.tenant WHERE tenant_code = 'WORLD_TEST'")
+        await conn.exec_driver_sql(
+            "DELETE FROM config.workflow_step WHERE workflow_version_uid IN "
+            "(SELECT v.uid FROM config.workflow_version v JOIN config.workflow w "
+            "ON w.uid = v.workflow_uid WHERE w.workflow_key = 'world_test')"
+        )
+        await conn.exec_driver_sql(
+            "DELETE FROM config.workflow_version WHERE workflow_uid IN "
+            "(SELECT uid FROM config.workflow WHERE workflow_key = 'world_test')"
+        )
+        await conn.exec_driver_sql("DELETE FROM config.workflow WHERE workflow_key = 'world_test'")
     await engine.dispose()
 
 

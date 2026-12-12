@@ -19,9 +19,8 @@ from tests.integration.test_event_api import (  # noqa: F401  (fixtures)
     build_client,
     event,
     post,
-    published,
 )
-from tests.integration.test_tasks import CONTACT_DECIDED, approve_body, make_task
+from tests.integration.test_tasks import RELEASED, approve_body, make_task
 
 PS = "00000000-0000-0000-0000-000000020000"  # Provider Solutions, owns the cases of phase 1
 SES = "00000000-0000-0000-0000-000000030000"  # another internal tenant
@@ -35,9 +34,9 @@ async def two_cases(api: httpx.AsyncClient, conn: AsyncConnection) -> tuple[str,
     )
     return (
         ps_case,
-        await make_task(conn, ps_case, event_type=CONTACT_DECIDED),
+        await make_task(conn, ps_case, event_type=RELEASED),
         ses_case,
-        await make_task(conn, ses_case, event_type=CONTACT_DECIDED),
+        await make_task(conn, ses_case, event_type=RELEASED),
     )
 
 

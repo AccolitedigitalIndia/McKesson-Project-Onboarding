@@ -10,16 +10,13 @@ from __future__ import annotations
 
 import re
 import uuid
-from collections.abc import AsyncIterator
 from typing import Any
 
 import httpx
-import pytest_asyncio
 import structlog
-from mckesson_db import normalize_url
 from mckesson_db.workflow_constants import EventActionType
 from pydantic import BaseModel, ConfigDict
-from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app.runtime.actions import ActionExecutor, ActionFactory, Context
 from app.tenant_code import tenant_code_for
@@ -34,23 +31,9 @@ from tests.integration.helpers import (  # noqa: F401  (also imported from here 
     post,
     start_event,
 )
-from tests.sql_files import SCRIPTS_DIR, scripts, statements
 
 SYSTEM_USER = "ffffffff-ffff-ffff-ffff-ffffffffffff"
 DEV_APPROVER = "00000000-0000-0000-0002-000000000001"
-
-
-@pytest_asyncio.fixture(scope="module")
-async def published(database_url: str) -> AsyncIterator[AsyncConnection]:
-    engine = create_async_engine(normalize_url(database_url))
-    async with engine.connect() as conn:
-        outer = await conn.begin()
-        for path in [*scripts(), SCRIPTS_DIR / "publish" / "090_publish.sql"]:
-            for statement in statements(path.read_text(encoding="utf-8")):
-                await conn.exec_driver_sql(statement)
-        yield conn
-        await outer.rollback()
-    await engine.dispose()
 
 
 async def started(client: httpx.AsyncClient, opportunity: str) -> str:
@@ -923,41 +906,3 @@ async def version_of(db: AsyncConnection, workflow_key: str) -> uuid.UUID:
             )
         )
     )
-
-
-async def test_a_root_onboarding_is_never_given_the_child_workflow(
-    client: httpx.AsyncClient, db: AsyncConnection
-) -> None:
-    response = await post(client, start_event("006-child-lookup-1"))
-    assert response.status_code == 202, response.text
-    used = await one(
-        db,
-        "SELECT workflow_version_uid FROM runtime.onboarding_case "
-        "WHERE opportunity_id = '006-child-lookup-1'",
-    )
-    assert used == await version_of(db, "provider_solutions")
-    assert used != await version_of(db, "provider_site")
-    # Phase 1: a parent-only onboarding names no parent and no site (the Phase 2 columns stay null)
-    assert (
-        await one(
-            db,
-            "SELECT parent_onboarding_case_uid IS NULL AND site_account_uid IS NULL "
-            "FROM runtime.onboarding_case WHERE opportunity_id = '006-child-lookup-1'",
-        )
-        is True
-    )
-
-
-async def test_the_lookup_gives_a_child_the_child_workflow_and_a_root_the_parent_one(
-    db: AsyncConnection,
-) -> None:
-    from app.repository.intake import IntakeRepository
-
-    parent_version = await version_of(db, "provider_solutions")
-    child_version = await version_of(db, "provider_site")
-    types = await db.exec_driver_sql("SELECT uid FROM config.customer_type")
-    async with AsyncSession(bind=db, join_transaction_mode="create_savepoint") as session:
-        repo = IntakeRepository(session)
-        for (customer_type,) in types:
-            assert await repo.current_version_uid(customer_type) == parent_version
-            assert await repo.current_version_uid(customer_type, for_child=True) == child_version

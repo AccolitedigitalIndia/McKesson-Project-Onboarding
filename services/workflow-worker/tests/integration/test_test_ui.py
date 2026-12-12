@@ -13,18 +13,16 @@ import httpx
 import pytest_asyncio
 from sqlalchemy.ext.asyncio import AsyncConnection
 
-from tests.integration.test_evaluation import contact_start, evaluate
+from tests.integration.test_evaluation import evaluate
 from tests.integration.test_event_api import (  # noqa: F401  (fixtures)
     EMAIL,
     build_client,
     event,
-    initialised,
     post,
-    published,
     start_event,
 )
 
-CONTACT_DECIDED = "command_center.contact.decided"
+RELEASED = "command_center.case.released"
 
 
 @pytest_asyncio.fixture
@@ -86,7 +84,7 @@ async def test_the_page_has_the_full_payload_editor(screen: httpx.AsyncClient) -
     page = (await screen.get("/wf-runner")).text
     assert "Show full payload" in page, "the start panel opens the whole event"
     assert "function payloadEditor" in page and "Fire this payload" in page
-    assert 'title: "See and edit the whole event before it is sent"' in page, "each table row too"
+    assert "See and edit the whole event before it is sent" in page, "each table row too"
 
 
 async def test_the_apis_need_the_service_token(db: AsyncConnection) -> None:  # noqa: F811
@@ -114,11 +112,10 @@ async def test_after_the_start_event_the_state_is_shown_step_by_step(
     assert body["snapshot_ok"] and len(body["snapshot_sha256"]) == 64
     assert body["status"] == "active"
     steps = states(body)
-    assert steps["S01"] == "in_progress", "done when the workflow has started"
+    assert steps["S01"] == "in_progress", "done when the case is released"
     assert body["step_instances"] == [], "no step is saved until the controller starts one"
-    assert steps["S21"] == "in_progress", "the contact has to be approved"
-    assert steps["S05"] == "waiting", "it waits for the contact approval and the launch"
-    assert body["facts"]["contact_approved"] is False
+    assert steps["S02"] == "waiting", "it waits for the release"
+    assert body["facts"]["released"] is False
     assert "salesforce.opportunity.secure_voc" in body["events_seen"]
 
 
@@ -130,38 +127,37 @@ async def test_no_event_is_offered_until_the_controller_has_started_the_steps(
     assert body["expected_events"] == [], "nothing is waiting for anything yet"
 
 
-async def test_it_lists_the_event_that_would_move_it_on_with_the_status_that_does_it(
+async def test_it_lists_the_event_that_would_move_it_on(
     screen: httpx.AsyncClient,
     db: AsyncConnection,  # noqa: F811
 ) -> None:
     onboarding = await begin(screen)
     await evaluate(db, onboarding)
     body = await detail(screen, onboarding)
-    offers = [e for e in body["expected_events"] if e["event_type"] == CONTACT_DECIDED]
-    assert [(o["status"], o["for_steps"]) for o in offers] == [("approved", ["S21"])], (
-        "only 'approved' meets the need; 'rejected' would not"
-    )
-    assert "decision: contact_approval = approved" in offers[0]["for_needs"]
+    offers = [e for e in body["expected_events"] if e["event_type"] == RELEASED]
+    assert [(o["status"], o["for_steps"]) for o in offers] == [(None, ["S01"])]
+    assert "event: command_center.case.released" in offers[0]["for_needs"]
     assert "salesforce.opportunity.secure_voc" not in {
         e["event_type"] for e in body["expected_events"]
     }, "a start event is never offered for an onboarding that exists"
 
 
-async def test_firing_the_offered_event_moves_the_onboarding_on(screen: httpx.AsyncClient) -> None:
+async def test_firing_the_offered_event_moves_the_onboarding_on(
+    screen: httpx.AsyncClient,
+    db: AsyncConnection,  # noqa: F811
+) -> None:
     onboarding = await begin(screen)
-    fired = await post(
-        screen,
-        event(CONTACT_DECIDED, {"onboarding_id": onboarding}, status="approved", actor="test-ui"),
-    )
+    fired = await post(screen, event(RELEASED, {"onboarding_id": onboarding}, actor="test-ui"))
     assert fired.status_code == 202, fired.text
+    await evaluate(db, onboarding)
     body = await detail(screen, onboarding)
-    assert states(body)["S21"] == "in_progress", "approved, but it waits for the invitation"
-    assert body["facts"]["contact_approved"] is True
+    assert states(body)["S01"] == "done" and states(body)["S02"] == "in_progress"
+    assert body["facts"]["released"] is True
     assert [(d["kind"], d["outcome"], d["decided_by"]) for d in body["decisions"]] == [
-        ("contact_approval", "approved", "test-ui")
+        ("launch", "confirmed", "test-ui")
     ]
-    assert CONTACT_DECIDED in body["events_seen"]
-    assert not [e for e in body["expected_events"] if e["event_type"] == CONTACT_DECIDED]
+    assert RELEASED in body["events_seen"]
+    assert not [e for e in body["expected_events"] if e["event_type"] == RELEASED]
 
 
 async def test_personal_data_is_not_shown(screen: httpx.AsyncClient) -> None:
@@ -193,32 +189,27 @@ async def test_the_inbox_shows_the_events_of_one_onboarding_or_all(
 
 async def test_the_event_types_list_the_actions_each_one_runs(screen: httpx.AsyncClient) -> None:
     types = {t["event_type"]: t for t in (await screen.get("/test-ui/api/event-types")).json()}
-    assert len(types) == 50
-    assert types[CONTACT_DECIDED]["statuses"] == ["approved", "rejected"]
-    assert types[CONTACT_DECIDED]["actions"] == ["record_decision"]
+    assert RELEASED in types and "portal.customer.signed_in" in types
     assert types["salesforce.opportunity.secure_voc"]["actions"][:2] == [
         "create_tenant",
         "create_onboarding",
     ]
 
 
-async def test_it_offers_the_events_that_may_write_the_values_a_step_needs(
+async def test_once_released_it_offers_what_step_two_waits_for(
     screen: httpx.AsyncClient,
     db: AsyncConnection,  # noqa: F811
 ) -> None:
     onboarding = await begin(screen)
-    await initialised(screen, onboarding)  # S02 starts after S01's records are valid
+    assert (
+        await post(screen, event(RELEASED, {"onboarding_id": onboarding}, actor="test-ui"))
+    ).status_code == 202
     await evaluate(db, onboarding)
     body = await detail(screen, onboarding)
     assert states(body)["S02"] == "in_progress"
-    lookups = [e for e in body["expected_events"] if e["event_type"] == "adapters.lookup.responded"]
-    assert sorted(e["status"] for e in lookups) == ["error", "found", "not_found"]
-    assert all(e["sends_values"] and e["for_steps"] == ["S02"] for e in lookups)
-    pricing = [
-        e for e in body["expected_events"] if e["event_type"] == "salesforce.pricing.approved"
-    ]
-    assert [e["for_needs"] for e in pricing] == [["value: pricing_approved"]]
-    assert not body["unservable"] or all("pricing" not in u["need"] for u in body["unservable"])
+    offers = [e for e in body["expected_events"] if e["event_type"] == "portal.customer.signed_in"]
+    assert [e["for_steps"] for e in offers] == [["S02"]]
+    assert not offers[0]["sends_values"]
 
 
 async def test_firing_a_lookup_result_records_it_and_an_other_field_is_refused(
@@ -257,54 +248,14 @@ async def test_each_offered_event_says_what_to_send_with_a_sample_to_edit(
     db: AsyncConnection,  # noqa: F811
 ) -> None:
     onboarding = await begin(screen, "006-ui-tpl")
-    await initialised(screen, onboarding)  # S02 starts after S01's records are valid
     await evaluate(db, onboarding)
     offers = {
         (e["event_type"], e["status"]): e
         for e in (await detail(screen, onboarding))["expected_events"]
     }
-    lookup = offers[("adapters.lookup.responded", "found")]
-    assert lookup["sends_values"] and not lookup["sends_identifiers"]
-    assert lookup["values_template"] == {
-        "lexisnexis_result": {},
-        "hibcc_result": {},
-        "npi_result": {},
-    }
-    pricing = offers[("salesforce.pricing.approved", None)]
-    assert pricing["values_template"] == {"pricing_approved": True}, "a boolean field: a boolean"
-    contact = offers[(CONTACT_DECIDED, "approved")]
-    assert not contact["sends_values"] and contact["values_template"] == {}
-    assert contact["identifiers_template"] == {}
-
-
-async def test_after_hibcc_finds_none_it_offers_the_hin_issued_event_with_an_identifier_to_send(
-    screen: httpx.AsyncClient,
-    db: AsyncConnection,  # noqa: F811
-) -> None:
-    response = await post(screen, contact_start("006-ui-hin"))
-    onboarding = str(response.json()["onboarding_case_uid"])
-    await evaluate(db, onboarding)
-    before = (await detail(screen, onboarding))["expected_events"]
-    assert not [e for e in before if e["event_type"] == "hibcc.hin.issued"], "S09 has not started"
-    answer = event(
-        "adapters.lookup.responded",
-        {"onboarding_id": onboarding},
-        status="not_found",
-        values={"hibcc_result": {"found": False}},
-    )
-    assert (await post(screen, answer)).status_code == 202
-    await evaluate(db, onboarding)
-    offers = [
-        e
-        for e in (await detail(screen, onboarding))["expected_events"]
-        if e["event_type"] == "hibcc.hin.issued"
-    ]
-    assert len(offers) == 1
-    issued = offers[0]
-    assert issued["for_steps"] == ["S09"] and issued["status"] is None
-    assert issued["sends_identifiers"] and not issued["sends_values"]
-    assert issued["identifiers_template"] == {"hin": "HIN-TEST-0001"}
-    assert "identifier: hin" in issued["for_needs"]
+    release = offers[(RELEASED, None)]
+    assert not release["sends_values"] and release["values_template"] == {}
+    assert not release["sends_identifiers"] and release["identifiers_template"] == {}
 
 
 async def test_an_event_leaves_the_table_once_it_has_done_its_job(
@@ -313,13 +264,11 @@ async def test_an_event_leaves_the_table_once_it_has_done_its_job(
 ) -> None:
     onboarding = await begin(screen, "006-ui-gone")
     await evaluate(db, onboarding)
-    fired = event(
-        CONTACT_DECIDED, {"onboarding_id": onboarding}, status="approved", actor="test-ui"
-    )
+    fired = event(RELEASED, {"onboarding_id": onboarding}, actor="test-ui")
     assert (await post(screen, fired)).status_code == 202
     await evaluate(db, onboarding)
     body = await detail(screen, onboarding)
-    assert not [e for e in body["expected_events"] if e["event_type"] == CONTACT_DECIDED]
+    assert not [e for e in body["expected_events"] if e["event_type"] == RELEASED]
     assert [e["event_type"] for e in body["expected_events"]], "the others are still waited for"
 
 
@@ -363,42 +312,45 @@ async def test_each_queued_action_says_what_it_is_not_only_its_type_and_queue(
     screen: httpx.AsyncClient,
     db: AsyncConnection,  # noqa: F811
 ) -> None:
-    response = await post(screen, contact_start("006-ui-what"))  # with what the lookups need
-    onboarding = str(response.json()["onboarding_case_uid"])
-    await initialised(screen, onboarding)  # S02 starts after S01's records are valid
+    onboarding = await begin(screen, "006-ui-what")
+    assert (
+        await post(screen, event(RELEASED, {"onboarding_id": onboarding}, actor="test-ui"))
+    ).status_code == 202
     await evaluate(db, onboarding)
     queued = (await detail(screen, onboarding))["actions_queued"]
     seen = {(a["step"], a["action_type"], a["what"], a["goes_to"]) for a in queued}
-    assert ("S21", "create_task", "Approve the primary contact", "sales_ops") in seen
-    assert ("S02", "call_adapter", "hibcc.lookup", "hibcc") in seen
-    assert ("S02", "call_adapter", "npi.lookup", "npi") in seen
+    assert (
+        "S02",
+        "create_task",
+        "Create the shell account (stub values) in SAP",
+        "mdm.specialist",
+    ) in seen
+    assert ("S02", "invite_user", "Invite the primary contact", "primary contact") in seen
+    assert ("S01", "call_adapter", "onboard.create_account", "onboard") in seen
     assert all(a["what"] for a in queued), "nothing is left as just a type"
 
 
-async def test_two_tasks_for_the_same_queue_are_told_apart_by_what_they_are(
+async def test_two_tasks_for_the_same_role_or_step_are_told_apart_by_what_they_are(
     screen: httpx.AsyncClient,
     db: AsyncConnection,  # noqa: F811
 ) -> None:
     onboarding = await begin(screen, "006-ui-two")
-    await evaluate(db, onboarding)
-    for field in ("lexisnexis_result", "hibcc_result", "npi_result"):
-        answer = event(
-            "adapters.lookup.responded",
-            {"onboarding_id": onboarding},
-            status="found",
-            values={field: {"found": True}},
-        )
-        assert (await post(screen, answer)).status_code == 202
+    assert (
+        await post(screen, event(RELEASED, {"onboarding_id": onboarding}, actor="test-ui"))
+    ).status_code == 202
     await evaluate(db, onboarding)
     queued = (await detail(screen, onboarding))["actions_queued"]
     tasks = [
         (a["step"], a["what"], a["goes_to"]) for a in queued if a["action_type"] == "create_task"
     ]
     assert sorted(tasks) == [
-        ("S03", "Launch the onboarding", "sales_ops"),
-        ("S09", "Record the HIN HIBCC issued", "onboarding_specialist"),
-        ("S21", "Approve the primary contact", "sales_ops"),
-    ], "the two Sales Ops tasks are no longer the same row"
+        (
+            "S02",
+            "Assign the case: pick the Onboarding Specialist who owns it",
+            "onboarding.team_lead",
+        ),
+        ("S02", "Create the shell account (stub values) in SAP", "mdm.specialist"),
+    ], "the two tasks of one step are not the same row"
 
 
 async def test_what_a_queued_action_shows_holds_no_personal_data(
@@ -447,35 +399,18 @@ async def test_the_salesforce_id_check_tells_a_customer_a_site_and_a_new_id_apar
     assert (await check("001-NOBODY"))["kind"] == "new"
 
 
-async def test_the_invitation_event_is_offered_only_after_the_contact_is_approved(
+async def test_the_release_is_offered_first_and_then_what_step_two_waits_for(
     screen: httpx.AsyncClient,
     db: AsyncConnection,  # noqa: F811
 ) -> None:
     onboarding = await begin(screen, "006-ui-invite")
     await evaluate(db, onboarding)
     before = {e["event_type"] for e in (await detail(screen, onboarding))["expected_events"]}
-    assert CONTACT_DECIDED in before, "the approval is what S21 waits for first"
-    assert "okta.invitation.sent" not in before, "nothing to invite before the approval"
-    approved = event(
-        CONTACT_DECIDED, {"onboarding_id": onboarding}, status="approved", actor="test-ui"
-    )
-    assert (await post(screen, approved)).status_code == 202
+    assert RELEASED in before, "the release is what Step 1 waits for"
+    assert "portal.customer.signed_in" not in before, "Step 2 has not started"
+    released = event(RELEASED, {"onboarding_id": onboarding}, actor="test-ui")
+    assert (await post(screen, released)).status_code == 202
     await evaluate(db, onboarding)
     after = {e["event_type"] for e in (await detail(screen, onboarding))["expected_events"]}
-    assert "okta.invitation.sent" in after, "approved: the invitation can now flow back"
-    assert CONTACT_DECIDED not in after, "and the approval is not offered again"
-
-
-async def test_a_rejected_contact_does_not_offer_the_invitation_event(
-    screen: httpx.AsyncClient,
-    db: AsyncConnection,  # noqa: F811
-) -> None:
-    onboarding = await begin(screen, "006-ui-reject")
-    await evaluate(db, onboarding)
-    rejected = event(
-        CONTACT_DECIDED, {"onboarding_id": onboarding}, status="rejected", actor="test-ui"
-    )
-    assert (await post(screen, rejected)).status_code == 202
-    await evaluate(db, onboarding)
-    offered = {e["event_type"] for e in (await detail(screen, onboarding))["expected_events"]}
-    assert "okta.invitation.sent" not in offered
+    assert "portal.customer.signed_in" in after, "released: the customer can now sign in"
+    assert RELEASED not in after, "and the release is not offered again"
