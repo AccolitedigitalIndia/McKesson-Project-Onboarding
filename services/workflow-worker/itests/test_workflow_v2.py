@@ -5,7 +5,7 @@ for itself, and the Sales review that is always raised (release, run the lookups
 Step 2 (Invitation): the invitation, its 48 and 72 hour clocks, a failed call, a bounce, the
 sign-in. At the release a team lead assigns the case and MDM creates the shell account.
 
-Seeds from ``int-test/db`` and ``int-test/db/v2`` (the only workflow), then runs everything in one
+Seeds from ``itests/db`` and ``itests/db/v2`` (the only workflow), then runs everything in one
 rolled-back transaction, with the controller, the executor and the simulated adapters, as
 ``test_s01_chain`` does. Time is moved by pulling the saved due times back.
 """

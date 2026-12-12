@@ -67,8 +67,12 @@ database through a fake Okta), see `testing/support.py` and `testing/db_fixtures
 
 ```bash
 cd apps/bff-internal
-TEST_DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:5441/migrations_test poetry run pytest -q
+poetry run pytest tests -q            # unit tests: no database
+TEST_DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:5441/migrations_test poetry run pytest itests -q
 ```
+
+Unit tests are in `tests/`, integration tests in `itests/`, shared helpers in `testing/` (see
+`docs/testing-standard.md`).
 
 `TEST_DATABASE_URL` names a **throwaway** database (the tests wipe and rebuild it). The tests that
 use it are marked `integration` (`pytest -m integration` runs only those, `-m "not integration"`

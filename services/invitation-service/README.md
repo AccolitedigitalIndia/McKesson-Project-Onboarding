@@ -96,7 +96,8 @@ pnpm dev                    # http://localhost:8007  (start the user-service on 
 ```
 
 ```bash
-poetry run pytest           # no database needed: the user-service and Okta are mocked
+poetry run pytest tests     # no database needed: the user-service and Okta are mocked
+poetry run pytest itests    # opt-in end-to-end tests against real Azure storage (skipped by default)
 ```
 
 ## Factor reset on reactivation (`POST /invitationService/reset-factors`)

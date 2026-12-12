@@ -1,4 +1,4 @@
-# int-test/db: insert scripts for the onboarding workflow
+# itests/db: insert scripts for the onboarding workflow
 
 SQL that puts the onboarding definitions into the database: the reference data the steps use (data fields, document types,
 calendars, settings, queues, adapters, notification templates, events) and the workflow itself, `onboarding_v2`, in the
@@ -16,9 +16,9 @@ In file-name order, against a database that has the migrations applied (`alembic
 its publish script:
 
 ```bash
-for f in services/workflow-worker/int-test/db/*.sql; do psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f "$f"; done
-psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f services/workflow-worker/int-test/db/v2/100_workflow_v2.sql
-psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f services/workflow-worker/int-test/db/v2/190_publish_v2.sql
+for f in services/workflow-worker/db/*.sql; do psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f "$f"; done
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f services/workflow-worker/db/v2/100_workflow_v2.sql
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f services/workflow-worker/db/v2/190_publish_v2.sql
 ```
 
 - **Safe to run again.** A data field, a customer type or a document type that already exists is updated, so editing a row

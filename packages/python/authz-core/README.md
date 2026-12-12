@@ -13,6 +13,7 @@ The package knows nothing about sessions, cookies or tokens: each service suppli
 `CallerResolver` that turns a request into a `Caller` (or raises 401).
 
 ```bash
-poetry run pytest -q        # integration tests need TEST_DATABASE_URL
+poetry run pytest tests -q    # unit tests
+poetry run pytest itests -q   # integration tests: need TEST_DATABASE_URL (skipped without it)
 poetry run ruff check . && poetry run mypy src
 ```

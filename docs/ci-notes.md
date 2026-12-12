@@ -30,9 +30,10 @@ pnpm typecheck
 ## Test
 
 ```bash
-pnpm test
-(cd apps/bff-customer && poetry run pytest -q --ignore=tests/evals)
-(cd apps/bff-internal && poetry run pytest -q)
+pnpm test                       # unit tests of every project (tests/)
+pnpm test:int                   # integration tests (itests/): needs the CI databases
+(cd apps/bff-customer && poetry run pytest tests -q)   # evals are excluded by marker
+(cd apps/bff-internal && poetry run pytest tests -q)
 (cd packages/python/auth-core && ../../../apps/bff-customer/.venv/bin/pytest -q)
 (cd scripts/codegen && npx tsx generate-ts-contracts.ts)
 ```

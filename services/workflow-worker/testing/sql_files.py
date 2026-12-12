@@ -1,10 +1,10 @@
-"""Reading the insert scripts in int-test/db."""
+"""Reading the insert scripts in itests/db."""
 
 from __future__ import annotations
 
 from pathlib import Path
 
-SCRIPTS_DIR = Path(__file__).resolve().parents[1] / "int-test" / "db"
+SCRIPTS_DIR = Path(__file__).resolve().parents[1] / "itests" / "db"
 
 
 def scripts() -> list[Path]:

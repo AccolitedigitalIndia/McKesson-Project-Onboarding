@@ -69,6 +69,7 @@ Production system (graduated from the original PoC build). Known gaps carried ov
 - Never hardcode strings that exist in shared schemas
 - Test JWT claim names must match real Okta exactly
 - All TypeScript is strict mode
+- Tests follow `docs/testing-standard.md` in every project, and `pnpm check:test-layout` checks it on every PR: unit tests in `<project>/tests/` (no database, no network, no running service), integration tests in `<project>/itests/`, shared helpers in an importable `<project>/testing/` package, fixtures in the project-root `conftest.py`, scripts `test` and `test:int`. No `unit`/`integration` subfolders of `tests/`, no `int-test(s)` folder, no `__tests__` folder. A test that opens a database goes in `itests/`; a new project gets this layout from the start
 - Python targets 3.11+, uses ruff for linting and formatting
 - API path constants defined in `@onboard/api-types` `api.ts`
 
@@ -152,6 +153,11 @@ knowledge/        -- ADRs, context notes, ER diagram
 - `knowledge/context/invitation-demo-gaps.md` -- Invitation demo gaps
 - `docs/okta-setup.md` and `docs/change-requests/` -- Okta configuration and change requests
 - `knowledge/architecture-decisions/0007-shared-authorization-interceptor.md` -- Authorization, deny by default
+- `docs/testing-standard.md` -- Where tests live (`tests/`, `itests/`, `testing/`) and how it is enforced
+
+## Testing layout
+
+See `docs/testing-standard.md`. Summary: `tests/` unit, `itests/` integration, `testing/` helpers, root `conftest.py`; `apps/bff-customer/tests/evals/` and the repo-root `tests/` (rule-engine/live) are the only listed exceptions (`scripts/test-layout-exceptions.json`).
 
 ## Commands
 
@@ -161,7 +167,9 @@ pnpm build        # Build everything: JS, Python packages (wheel + lock check), 
 pnpm lint         # Lint TypeScript
 pnpm lint:python  # Lint Python with ruff (covers the BFFs and shared packages, not services/* or okta-client)
 pnpm typecheck    # TypeScript typecheck
-pnpm test         # Run all tests
+pnpm test         # Run the unit tests of every project (tests/)
+pnpm test:int     # Run the integration tests (itests/; need a throwaway database, see docs/testing-standard.md)
+pnpm check:test-layout  # Every test is where docs/testing-standard.md puts it
 pnpm check        # Lint + typecheck + test
 pnpm verify       # The full gate: lint, typecheck, tests, migration tests, JS + Python builds (no migrations run)
 pnpm format       # Format with prettier

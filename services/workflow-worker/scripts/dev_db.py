@@ -7,8 +7,8 @@
 ``DATABASE_URL`` (environment) says which database: it holds a password, so it is never kept in a
 file. Run it from ``services/workflow-worker`` with ``poetry run``.
 
-``seed`` applies the scripts in ``int-test/db`` and publishes version 1, then loads and publishes
-workflow v2 (``int-test/db/v2``, customer type ``wf_v2``). A published version cannot
+``seed`` applies the scripts in ``itests/db`` and publishes version 1, then loads and publishes
+workflow v2 (``itests/db/v2``, customer type ``wf_v2``). A published version cannot
 be changed, so seeding a database that is already seeded is refused: use ``reset``.
 
 ``reset`` drops migration WFE_0001 (the workflow schema, so every onboarding, task, inbox and

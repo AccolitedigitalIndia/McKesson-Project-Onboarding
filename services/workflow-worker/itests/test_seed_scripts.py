@@ -1,4 +1,4 @@
-"""The insert scripts in int-test/db: the Provider Solutions workflow, its rules, facts and data.
+"""The insert scripts in itests/db: the Provider Solutions workflow, its rules, facts and data.
 
 They run against a throwaway database that has the migrations applied. The tests check that they
 run, that running them again changes nothing, and that the catalog hangs together: every fact's
@@ -221,7 +221,7 @@ def test_the_checker_catches_what_it_should() -> None:
 
 
 async def apply_scripts(engine: AsyncEngine) -> None:
-    """Run every script in int-test/db, in order, in one transaction."""
+    """Run every script in itests/db, in order, in one transaction."""
     async with engine.begin() as conn:
         for path in scripts():
             for statement in statements(path.read_text(encoding="utf-8")):

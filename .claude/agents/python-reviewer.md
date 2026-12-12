@@ -24,7 +24,7 @@ You are a senior Python engineer reviewing changes to this repo's backend. Revie
 - Python 3.11+, FastAPI, Pydantic v2, SQLAlchemy 2.x async + asyncpg, Alembic, structlog, slowapi, PyJWT, Anthropic SDK. Dependencies via poetry.
 - `apps/bff-customer/src/app/` — `routes/`, `auth.py`, `access.py`, `limiter.py`, `db/`, `llm/`, `rules/`, `workflow(s)/`, `email/`.
 - `apps/bff-internal/` — scaffold. `packages/python/schemas/src/shared_api/` — shared Pydantic models (`onboard-schemas`). `scripts/` — seed/link utilities.
-- Tests: `apps/bff-customer/tests/{unit,integration,evals}`. Evals call the live Anthropic API and are excluded from the default run.
+- Tests (`docs/testing-standard.md`): unit tests in `<project>/tests/` (no database, no network), integration tests in `<project>/itests/`, shared helpers in `<project>/testing/`, fixtures in the root `conftest.py`. No `unit`/`integration` subfolders of `tests/`, no `int-tests` folder. `apps/bff-customer/tests/evals` calls the live Anthropic API and is excluded from the default run.
 
 ## Automated checks (run first, report failures verbatim)
 
@@ -32,7 +32,8 @@ You are a senior Python engineer reviewing changes to this repo's backend. Revie
 pnpm lint:python                                  # ruff check (E, F, I, UP; line length 100)
 ruff format --check apps/bff-customer apps/bff-internal packages/python/schemas
 pnpm typecheck:python                             # mypy --strict
-cd apps/bff-customer && poetry run pytest         # default suite, no evals
+cd apps/bff-customer && poetry run pytest tests   # default unit suite, no evals
+pnpm check:test-layout                            # every test is where the standard puts it
 ```
 
 If a tool is unavailable, say so and continue with manual review.
@@ -96,7 +97,7 @@ If a tool is unavailable, say so and continue with manual review.
 - Comment density and naming should match the surrounding code.
 
 **Tests**
-- New logic needs unit tests; new routes need integration tests covering the success path, the 401/403/404 paths and ownership.
+- New logic needs unit tests; new routes need route tests (in `tests/`, or `itests/` when they need a database) covering the success path, the 401/403/404 paths and ownership.
 - Tests must not call the live Anthropic API outside `evals`, and must not depend on test order or shared global state.
 
 ## Output format

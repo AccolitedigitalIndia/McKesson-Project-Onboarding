@@ -132,8 +132,8 @@ Docker (build context is the repo root):
 ## Tests
 
 ```bash
-poetry run pytest                  # unit tests; integration tests are skipped
-TEST_DATABASE_URL=postgresql://user:pass@localhost:5432/some_test_db poetry run pytest
+poetry run pytest tests            # unit tests: no database
+TEST_DATABASE_URL=postgresql://user:pass@localhost:5432/some_test_db poetry run pytest itests
 ```
 
 Integration tests migrate the database to head and delete users between tests. The database name

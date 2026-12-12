@@ -13,7 +13,7 @@ from app.adapters.factory import default_adapters
 from app.adapters.onboarding import ENTITY_OPERATIONS
 from app.mocks import SENDER_MOCKS, STAND_IN_TASKS, mock_reason, step_mocks
 
-SEED = Path(__file__).resolve().parents[1] / "int-test" / "db" / "v2" / "100_workflow_v2.sql"
+SEED = Path(__file__).resolve().parents[1] / "itests" / "db" / "v2" / "100_workflow_v2.sql"
 
 
 @pytest.mark.parametrize(

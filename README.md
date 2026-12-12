@@ -149,13 +149,16 @@ pnpm dev                        # Apply migrations (if DATABASE_URL is set), the
 pnpm build                      # Build JS + Python packages, then apply migrations (if DATABASE_URL is set)
 pnpm verify                     # Full gate: lint, types, tests, migration tests, builds (no migrations run)
 pnpm db:migrate                 # Apply the database migrations (needs DATABASE_URL)
-pnpm test                       # Run all tests (Vitest + pytest)
+pnpm test                       # Unit tests (Vitest + pytest, tests/)
+pnpm test:int                   # Integration tests (pytest, itests/; need a throwaway database)
 pnpm check:changed              # Fast incremental validation (changed files only)
 ```
 
 `pnpm install` alone only installs JS/TS dependencies; `pnpm winit` additionally runs `poetry install` for every Python project (`apps/bff-customer`, `apps/bff-internal`, `packages/python/schemas`, `packages/python/db-migrations`) and applies the database migrations when `DATABASE_URL` is set. See `packages/python/db-migrations/README.md`.
 
 ### Testing
+
+One layout in every project (`docs/testing-standard.md`, checked on every PR by `pnpm check:test-layout`): unit tests in `<project>/tests/` (no database, no network), integration tests in `<project>/itests/` (need a database or a running service), shared helpers in an importable `testing/` package and fixtures in the project-root `conftest.py`. No `unit`/`integration` subfolders of `tests/` and no `int-tests` folder.
 
 `pnpm test` runs Vitest (web) and pytest (API) in parallel via turbo. The API test step also enforces a coverage gate: ≥80% line coverage on `apps/bff-customer/src/app/{rules,workflows,workflow}/` (B1.8 acceptance). The gate's source list and threshold live in `apps/bff-customer/pyproject.toml` under `[tool.coverage.*]`; test invocations stay short (`poetry run pytest --cov`).
 

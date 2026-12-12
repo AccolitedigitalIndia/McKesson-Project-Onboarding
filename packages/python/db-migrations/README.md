@@ -158,7 +158,8 @@ Unit tests need nothing. Integration tests rebuild a database from scratch, so p
 ```bash
 docker run -d --name migrations-test-db -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=migrations_test -p 5441:5432 postgres:16
 cd packages/python/db-migrations
-TEST_DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:5441/migrations_test poetry run pytest
+poetry run pytest tests                # model and permission-matrix unit tests: no database
+TEST_DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:5441/migrations_test poetry run pytest itests
 ```
 
 From the repo root, `pnpm db:test` does the same. `MIGRATION_TEST_DATABASE_URL`, when set, takes the place of `TEST_DATABASE_URL` for these tests (CI gives them a database of their own, so packages that run at the same time do not wipe each other). Without either the integration tests are skipped and the unit tests still run.

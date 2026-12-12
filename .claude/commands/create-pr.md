@@ -104,7 +104,7 @@ Mention each new revision id and its `down_revision` in the "Database / migratio
 
 ## Testing
 - [ ] `pnpm verify` (lint, typecheck, tests, migration tests, builds)
-- [ ] `pnpm lint:python` / `pnpm test:authz` / `pnpm test:login` / `pnpm db:test` as relevant
+- [ ] `pnpm lint:python` / `pnpm test` / `pnpm test:int` / `pnpm test:authz` / `pnpm test:login` / `pnpm db:test` as relevant, and `pnpm check:test-layout` when tests moved or were added
 - <What was actually run and its result; new tests added; manual verification. Do not tick a box you did not run.>
 
 ## Reviewer notes

@@ -268,7 +268,7 @@ Logged (ADR-0005): `onboarding_evaluated` (events, whether the timer woke it, `d
 | `SCAN_FALLBACK_SECONDS` | default 30 |
 
 **The attempt limit is a config parameter, not an environment variable.** `inbox_max_attempts` in
-`config.config_parameter` (seeded in `int-test/db/047_config_parameters.sql`: scope `provider`, value `5`, unit
+`config.config_parameter` (seeded in `itests/db/047_config_parameters.sql`: scope `provider`, value `5`, unit
 `attempts`). The consumer reads it **when an event fails**, so a change applies at once, without a restart
 (`repository/parameters.py`). The onboarding's own scope (its workflow's) wins and `foundation` is the fallback. If
 there is none, or the value is not a whole number of at least 1, the limit is 5 and a `config_parameter_invalid`
@@ -598,7 +598,7 @@ been sent. The invitation (`invite_user`, a mock sender) fires as soon as the co
 `contact_approved`), and S21 waits for it to flow back as the event `okta.invitation.sent` (fact `invitation_sent`). The invitation
 service will raise that event once it is connected (TODO(invitation)); until then the worker does. With `WORKER_ADAPTERS=manual` the
 sender raises a yellow task (queue `simulated_systems`, like the adapters' stand-in tasks): completing it from the Runner raises the
-event. In any other mode the mock raises it as it "sends" (no task). The seed is `int-test/db/071_s21_contact_invitation.sql`.
+event. In any other mode the mock raises it as it "sends" (no task). The seed is `itests/db/071_s21_contact_invitation.sql`.
 
 **An event an open task raises is not fired by hand.** In "Expected Events" the Fire and Payload buttons are
 disabled for an event that an open task above would raise (the contact decision, the invitation, the Customer Center and technology
@@ -656,7 +656,8 @@ running keeps its old code and its consumer keeps claiming events from the same 
 ```bash
 cd services/workflow-worker
 poetry install
-poetry run pytest
+poetry run pytest tests     # unit tests: no database
+poetry run pytest itests    # integration tests: need a throwaway database (see conftest.py)
 ```
 
 ## Documents a step needs
@@ -702,7 +703,7 @@ when its parent account exists).
 ## S01 creates the onboarding's entities, then checks them (and what happens when it fails)
 
 The tenant and the onboarding record are created at intake, by the start event's prerequisite actions: a step needs an
-onboarding, and an onboarding needs a tenant. Everything else is an action of **S01** (`int-test/db/071_onboarding_entities.sql`),
+onboarding, and an onboarding needs a tenant. Everything else is an action of **S01** (`itests/db/071_onboarding_entities.sql`),
 each an `on_event` action (it fires once its `when` condition is true while S01 runs) that calls an `onboard.*` operation
 (`app/adapters/onboarding.py`) and raises its own event:
 

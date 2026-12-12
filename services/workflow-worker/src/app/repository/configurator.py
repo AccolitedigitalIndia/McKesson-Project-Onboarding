@@ -62,7 +62,7 @@ def _loads(value: Any) -> Any:
 
 
 # The snapshot the controller reads, built from the version's rows. The same document the dev
-# publish script (int-test/db/publish/090_publish.sql) builds; here for any version.
+# publish script (itests/db/publish/090_publish.sql) builds; here for any version.
 SNAPSHOT_SQL = """
 SELECT jsonb_build_object(
   'workflow_key', w.workflow_key,

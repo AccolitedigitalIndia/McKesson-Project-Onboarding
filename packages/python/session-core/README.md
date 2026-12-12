@@ -176,8 +176,8 @@ resolvers of `packages/python/session-login`; `user-service` uses this package's
 ## Tests
 
 ```bash
-poetry run pytest                      # unit tests; the database tests are skipped
-TEST_DATABASE_URL=postgresql://user:pass@localhost:5432/some_test_db poetry run pytest
+poetry run pytest tests                # unit tests: no database
+TEST_DATABASE_URL=postgresql://user:pass@localhost:5432/some_test_db poetry run pytest itests
 ```
 
 The database tests wipe `TEST_DATABASE_URL` (its name must contain `test`) and rebuild it with the

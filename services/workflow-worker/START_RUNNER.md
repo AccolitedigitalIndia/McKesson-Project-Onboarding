@@ -66,7 +66,7 @@ poetry run python scripts/dev_db.py seed         # loads and publishes the workf
 
 - `upgrade head` builds the schema. It can also be run from the repo root with `pnpm db:migrate`
   (that reads `DATABASE_URL`, or `apps/bff-customer/.env`).
-- `seed` loads the Provider Solutions workflow from `int-test/db` and publishes version 1. It says
+- `seed` loads the Provider Solutions workflow from `itests/db` and publishes version 1. It says
   *"already seeded and published"* if it was done before. That is fine: go to step 3.
 
 ## 3. Start
@@ -106,7 +106,7 @@ you start again.
 ```
 
 A restart keeps the database as it is. If the code you changed also changed the schema or the seed
-data (`migrations/versions/WFE_0001...`, `int-test/db/*.sql`), a restart is not enough: it needs a reset.
+data (`migrations/versions/WFE_0001...`, `itests/db/*.sql`), a restart is not enough: it needs a reset.
 
 ## Reset (asks first)
 

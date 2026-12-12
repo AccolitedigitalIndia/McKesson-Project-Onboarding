@@ -1,7 +1,7 @@
 # Workflow worker: progress (parked 2026-12-03)
 
 Branch `wf-engine/impl`. Last commit `8c8c543 till the demo`. This file says where the work stands, what was decided and why, how to run
-and reset it, and what is left. The design lives in `designdocs/wf/`; the detail of each part is in `README.md` and `int-test/db/README.md`.
+and reset it, and what is left. The design lives in `designdocs/wf/`; the detail of each part is in `README.md` and `itests/db/README.md`.
 
 ## State in one look
 
@@ -74,7 +74,7 @@ $env:DATABASE_URL = 'postgresql://<user>:<password>@localhost:5432/mckesson_dev'
 
 **Reset `mckesson_dev`** (a published version is frozen, so any seed change needs it): stop the runner; `poetry run python -m alembic -c
 ..\..\packages\python\db-migrations\alembic.ini downgrade 0011`; remove the worker's customers (the `OPP_` tenants and their pending users,
-`dev-tools/wipe_dev.py` in the memory folder); `... upgrade head`; apply `int-test/db/*.sql` then `publish/090_publish.sql` (`dev-tools/seed_publish.py`);
+`dev-tools/wipe_dev.py` in the memory folder); `... upgrade head`; apply `itests/db/*.sql` then `publish/090_publish.sql` (`dev-tools/seed_publish.py`);
 start the runner. **It deletes every onboarding in that database.**
 
 **Tests:** unit tests need nothing: `poetry run python -m pytest tests`. Integration and schema tests need an empty throwaway database

@@ -71,7 +71,7 @@ Scaffold: `src/components/app`, `src/lib`, `src/hooks`, `src/styles`. No real pa
 | `email/` | Azure Communication Services client |
 | `data/`, `db/` | Customer repo/store (Postgres or in-memory fixtures), `seed_sessions.json`, DB engine/models |
 
-Also `scripts/` (seed customers, link users), `tests/`, `Dockerfile`, `.env.local` / `.env.dev`.
+Also `scripts/` (seed customers, link users), `tests/` (unit), `itests/` (integration), `testing/` (helpers), `Dockerfile`, `.env.local` / `.env.dev`.
 
 ### `bff-internal/` — internal backend (FastAPI)
 `routes/admin.py`, `routes/me.py`, `staff_access.py`, `mock_federation.py`, `deps.py`, `db/engine.py`. Reference implementation of `configure_logging()` + `CorrelationMiddleware`.
@@ -123,6 +123,8 @@ pnpm lint:python  # ruff
 pnpm db:migrate   # apply Alembic migrations (needs DATABASE_URL)
 pnpm db:test      # model + migration tests (TEST_DATABASE_URL for integration)
 pnpm test:evals   # bff-customer LLM evals
+pnpm test:int     # integration tests of every project (itests/)
+pnpm check:test-layout  # test layout check (docs/testing-standard.md)
 ```
 
 ## Key conventions (from CLAUDE.md)
