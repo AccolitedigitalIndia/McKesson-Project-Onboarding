@@ -87,7 +87,8 @@ def test_engine_tool_decides_a_case(client) -> None:
     # the rule service is unreachable here, so the engine falls back to the seed rules and says so
     r = rpc(client, "tools/call", {"name": "evaluate_rule", "arguments": {
         "rule_id": "monitored-path",
-        "facts": {"annual_spend": "$20,000,001", "health_system": "No"}}})
+        "facts": {"annual_spend": "$20,000,001", "health_system": "No"}}},
+        extra={"X-Actor-Uid": UID})
     assert r.status_code == 200
     result = r.json()["result"]
     assert not result.get("isError")
@@ -172,3 +173,10 @@ def test_a_credential_fixes_the_actor_and_a_header_cannot_change_it() -> None:
         assert forged.json() == {"actor": str(alex)}
         other = c.get("/who", headers={"Authorization": "Bearer " + "b" * 30})
         assert other.json() == {"actor": str(blake)}
+
+
+def test_an_engine_tool_without_an_actor_fails_clearly_and_never_reads_the_seed_files(client) -> None:
+    r = rpc(client, "tools/call", {"name": "evaluate_rule", "arguments": {
+        "rule_id": "monitored-path", "facts": {}}})
+    result = r.json()["result"]
+    assert result["isError"] is True and "X-Actor-Uid" in str(result["content"])

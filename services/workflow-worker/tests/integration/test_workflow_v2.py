@@ -404,7 +404,8 @@ async def test_the_owner_must_belong_to_the_tenant_that_works_the_case(
         f"'00000000-0000-0000-0000-000000030000' WHERE uid = '{case}'"
     )
     refused = await answer(client, db, case, ASSIGN, "assign", owner_user_uid=OWNER)
-    assert refused.status_code in (404, 422), refused.text  # a task of SES is out of PS scope too
+    assert refused.status_code == 422, refused.text
+    assert refused.json()["error"]["code"] == "owner_not_allowed"
 
 
 # ---------------------------------------------------------------- at the release
@@ -583,10 +584,14 @@ async def test_the_scheduler_delivers_what_is_due_and_reports_what_is_overdue(
     carrier = asyncio.create_task(
         run_scheduler(sessions(db), event_actions(), interval_seconds=0.05, stop=stop)
     )
-    await asyncio.sleep(0.5)
+    deadline = asyncio.get_running_loop().time() + 10
+    delivered = False
+    while not delivered and asyncio.get_running_loop().time() < deadline:
+        await asyncio.sleep(0.05)
+        delivered = any(status == "delivered" for _, status in await scheduled(db, case))
     stop.set()
     await asyncio.wait_for(carrier, 5)
-    assert any(status == "delivered" for _, status in await scheduled(db, case))
+    assert delivered, "the carrier delivered nothing that was due"
 
 
 async def test_after_72_hours_the_link_is_locked_out_and_resend_starts_step_2_again(

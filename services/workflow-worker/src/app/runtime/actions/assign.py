@@ -9,13 +9,24 @@ from __future__ import annotations
 
 import uuid
 
+from mckesson_db.access import TenantScope
 from mckesson_db.workflow_constants import EventActionType
 from onboard_logging import get_logger
 
 from app.errors import ApiError
+from app.repository.staff import StaffRepository
 from app.runtime.actions.base import ActionExecutor, Context, NoParams
 
 log = get_logger(__name__)
+
+
+async def _holds(ctx: Context, owner: uuid.UUID, role: str) -> bool:
+    """Whether ``owner`` holds ``role`` inside the tenant that works the case."""
+    tenant = await ctx.repo.case_owner(ctx.require_onboarding().uid)
+    if tenant is None:
+        return False
+    scope = TenantScope(everything=False, tenant_uids=frozenset({tenant}))
+    return await StaffRepository(ctx.repo.session).holds(owner, role, scope)
 
 
 class AssignOwner(ActionExecutor):
@@ -33,6 +44,9 @@ class AssignOwner(ActionExecutor):
                 422, "owner_required", "Name the user who owns the case (owner_user_uid)"
             ) from None
         previous = await ctx.repo.assign_owner(case, owner)
+        role = ctx.event.data.get("owner_role")  # the task that raised this event names the role
+        if role and not await _holds(ctx, owner, str(role)):
+            raise ApiError(422, "owner_not_allowed", f"The owner must hold the role {role}")
         log.info(
             "case_owner_assigned",
             onboarding_case_uid=str(case.uid),

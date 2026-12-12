@@ -321,6 +321,11 @@ async def approve_task(
                     **(task.completion_event_data or {}),
                     **({"note": body.note} if chosen is not None and body.note else {}),
                     **({"owner_user_uid": str(body.owner_user_uid)} if body.owner_user_uid else {}),
+                    **(
+                        {"owner_role": str(chosen["owner_role"])}
+                        if chosen and chosen.get("owner_role") and body.owner_user_uid
+                        else {}
+                    ),
                 },
                 actor=approver,
                 identifiers=identifiers,

@@ -5,7 +5,8 @@ Two separate things:
 * `BearerAuthMiddleware`: the MCP client must present `Authorization: Bearer <credential>`,
   compared in constant time. Deployed, each credential (`ONBOARD_MCP_CLIENT_TOKENS`) belongs to one
   person and BINDS the actor: whoever holds it acts as that person and cannot name another. A local
-  server may use one shared secret (`ONBOARD_MCP_CLIENT_TOKEN`), which only proves an allowed client.
+  server may use one shared secret (`ONBOARD_MCP_CLIENT_TOKEN`), which only proves an allowed
+  client.
 * `ActorMiddleware`: for a shared secret (or none, locally) the person the changes are made as comes
   from `X-Actor-Uid`; a credential-bound actor is never overridden by it. The uid is forwarded to
   onboard-rules, which looks the person up and reads their permissions from the database. There is
@@ -61,7 +62,9 @@ class BearerAuthMiddleware:
     the actor; a shared secret (local only) does not. No credential configured (allowed only
     locally, see config) turns the check off."""
 
-    def __init__(self, app: ASGIApp, token: str = "", tokens: Mapping[str, uuid.UUID] | None = None):
+    def __init__(
+        self, app: ASGIApp, token: str = "", tokens: Mapping[str, uuid.UUID] | None = None
+    ):
         self.app, self.token, self.tokens = app, token, dict(tokens or {})
 
     def _who(self, presented: bytes) -> tuple[bool, uuid.UUID | None]:
@@ -84,7 +87,9 @@ class BearerAuthMiddleware:
             return
         headers = {k.decode("latin-1").lower(): v.decode("latin-1") for k, v in scope["headers"]}
         scheme, _, presented = headers.get("authorization", "").partition(" ")
-        ok, bound = self._who(presented.strip().encode()) if scheme.lower() == "bearer" else (False, None)
+        ok, bound = (
+            self._who(presented.strip().encode()) if scheme.lower() == "bearer" else (False, None)
+        )
         if not ok:
             log.warning("auth_refused", reason="client_token_invalid", path=scope["path"])
             await _respond(send, 401, "unauthorized", "A valid bearer token is required.", www=True)

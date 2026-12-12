@@ -41,8 +41,15 @@ def test_unset_environment_is_production_and_needs_both_secrets(monkeypatch) -> 
 def test_one_shared_secret_is_refused_when_deployed(monkeypatch) -> None:
     monkeypatch.setenv("ONBOARD_MCP_SERVICE_KEY", KEY)
     monkeypatch.setenv("ONBOARD_MCP_CLIENT_TOKEN", KEY)
-    monkeypatch.setenv("ONBOARD_MCP_CLIENT_TOKENS", json.dumps({"c" * 30: UID}))
     with pytest.raises(RuntimeError, match="only with ENVIRONMENT=local"):
+        get_settings()
+
+
+def test_a_shared_secret_and_person_credentials_cannot_both_be_set(monkeypatch) -> None:
+    monkeypatch.setenv("ENVIRONMENT", "local")
+    monkeypatch.setenv("ONBOARD_MCP_CLIENT_TOKEN", KEY)
+    monkeypatch.setenv("ONBOARD_MCP_CLIENT_TOKENS", json.dumps({"c" * 30: UID}))
+    with pytest.raises(RuntimeError, match="both set"):
         get_settings()
 
 

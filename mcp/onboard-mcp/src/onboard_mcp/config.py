@@ -1,7 +1,8 @@
 """Settings from environment variables.
 
 Outside ``ENVIRONMENT=local`` (an unset ENVIRONMENT counts as production) the server refuses to
-start without the per-person credentials its MCP clients must present and without its own key for the rule service,
+start without the per-person credentials its MCP clients must present and without its own key
+for the rule service,
 and refuses the local-dev default actor.
 """
 
@@ -20,7 +21,8 @@ MIN_SECRET_LENGTH = 24
 @dataclass(frozen=True)
 class Settings:
     rule_service_url: str  # onboard-rules
-    catalog_service_url: str  # fact catalog; onboard-rules serves GET /catalog until it is split out
+    # fact catalog; onboard-rules serves GET /catalog until it is split out
+    catalog_service_url: str
     timeout_s: float
     allowed_hosts: tuple[str, ...]  # extra Host values accepted (DNS-rebinding protection)
     environment: str = ""  # "local" relaxes the checks below; anything else (unset too) is deployed
@@ -68,7 +70,9 @@ def _client_tokens(raw: str) -> dict[str, uuid.UUID]:
     except ValueError:
         raise RuntimeError("ONBOARD_MCP_CLIENT_TOKENS must be a JSON object") from None
     if not isinstance(data, dict):
-        raise RuntimeError("ONBOARD_MCP_CLIENT_TOKENS must be a JSON object")  # noqa: TRY004  (a config error, whatever the type)
+        raise RuntimeError(  # noqa: TRY004  (a config error, whatever the type)
+            "ONBOARD_MCP_CLIENT_TOKENS must be a JSON object"
+        )
     tokens: dict[str, uuid.UUID] = {}
     for credential, uid in data.items():
         if not isinstance(credential, str) or len(credential) < MIN_SECRET_LENGTH:
@@ -79,7 +83,9 @@ def _client_tokens(raw: str) -> dict[str, uuid.UUID]:
         try:
             tokens[credential] = uuid.UUID(str(uid))
         except ValueError:
-            raise RuntimeError("ONBOARD_MCP_CLIENT_TOKENS: every value must be a user uid") from None
+            raise RuntimeError(
+                "ONBOARD_MCP_CLIENT_TOKENS: every value must be a user uid"
+            ) from None
     if len(set(tokens.values())) != len(tokens):
         raise RuntimeError("ONBOARD_MCP_CLIENT_TOKENS: one person has two credentials")
     return tokens
@@ -106,6 +112,11 @@ def get_settings() -> Settings:
             raise RuntimeError("ONBOARD_MCP_DEFAULT_ACTOR must be a user uid") from None
     client_tokens = _client_tokens(os.environ.get("ONBOARD_MCP_CLIENT_TOKENS", ""))
     shared = _secret("ONBOARD_MCP_CLIENT_TOKEN", required=False)
+    if shared and client_tokens:
+        raise RuntimeError(
+            "ONBOARD_MCP_CLIENT_TOKEN and ONBOARD_MCP_CLIENT_TOKENS are both set: use one "
+            "(a shared secret would let anyone name any actor)"
+        )
     if not local:
         if shared:
             raise RuntimeError(

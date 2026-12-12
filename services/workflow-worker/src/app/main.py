@@ -133,6 +133,7 @@ def create_app(
                     app.state.action_factory,
                     interval_seconds=resolved.scheduler_interval_seconds,
                     overdue_grace_seconds=resolved.scheduler_overdue_grace_seconds,
+                    alert_every_seconds=resolved.scheduler_alert_seconds,
                     stop=stop,
                 ),
                 name="event-scheduler",

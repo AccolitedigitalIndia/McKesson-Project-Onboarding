@@ -144,6 +144,8 @@ _OVERDUE = """
 
 DEFAULT_SCHEDULER_INTERVAL_SECONDS = 30.0
 DEFAULT_OVERDUE_GRACE_SECONDS = 300.0
+# a failed row is not retried: the alert repeats every 15 minutes, not on every pass
+DEFAULT_ALERT_EVERY_SECONDS = 900.0
 
 
 async def alert_overdue(sessions: Sessions, grace_seconds: float) -> tuple[int, int]:
@@ -165,17 +167,22 @@ async def run_scheduler(
     *,
     interval_seconds: float = DEFAULT_SCHEDULER_INTERVAL_SECONDS,
     overdue_grace_seconds: float = DEFAULT_OVERDUE_GRACE_SECONDS,
+    alert_every_seconds: float = DEFAULT_ALERT_EVERY_SECONDS,
     stop: asyncio.Event,
 ) -> None:
     """The carrier: deliver what is due, check for what is overdue or failed, wait, repeat until
     ``stop`` is set. Several workers can run it: a row is claimed ``FOR UPDATE SKIP LOCKED`` and
     delivered once (its ``dedupe_key`` is the inbox dedupe key)."""
     log.info("scheduler_started", interval_seconds=interval_seconds)
+    last_alert: float | None = None
     while not stop.is_set():
         began = time.monotonic()
         try:
             delivered = await deliver_due(sessions, factory)
-            await alert_overdue(sessions, overdue_grace_seconds)
+            # nothing retries or clears a ``failed`` row, so the alert repeats on its own clock
+            if last_alert is None or began - last_alert >= alert_every_seconds:
+                await alert_overdue(sessions, overdue_grace_seconds)
+                last_alert = began
         except Exception:
             log.exception("scheduler_pass_failed")  # the database is unreachable, most likely
         else:

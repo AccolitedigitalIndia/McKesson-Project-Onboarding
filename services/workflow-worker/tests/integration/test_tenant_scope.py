@@ -211,10 +211,9 @@ async def test_a_system_event_needs_the_event_source_key_and_sends_no_scope(
 async def test_an_empty_scope_cannot_send_any_event(
     db: AsyncConnection,  # noqa: F811
 ) -> None:
-    for scope in ("",):  # a blank header: a user with no tenants
-        async with build_client(db, scope=scope) as nobody:
-            refused = await post(nobody, start_event("006-empty"))
-            assert refused.status_code == 403, refused.text
+    async with build_client(db, scope="") as nobody:  # a blank header: a user with no tenants
+        refused = await post(nobody, start_event("006-empty"))
+    assert refused.status_code == 403, refused.text
 
 
 async def test_a_start_event_lands_in_a_tenant_the_caller_may_see_or_nothing_is_kept(
@@ -246,3 +245,22 @@ async def test_a_repeated_dedupe_key_does_not_reveal_a_case_of_another_tenant(
     assert again.status_code == 404
     async with build_client(db, scope=PS) as ps_user:
         assert (await post(ps_user, first)).status_code == 200
+
+
+async def test_a_scoped_caller_cannot_store_an_event_for_a_case_that_does_not_exist_yet(
+    db: AsyncConnection,  # noqa: F811
+) -> None:
+    """It would be attached to whichever case later starts with that opportunity."""
+    future = event("onboard.records.validated", {"opportunity_id": "006-future"}, status="passed")
+    async with build_client(db, scope=PS) as ps_user:
+        refused = await post(ps_user, future)
+    assert refused.status_code == 404
+    stored = (
+        await db.exec_driver_sql(
+            "SELECT count(*) FROM runtime.event_inbox WHERE payload->'subject'->>'opportunity_id' "
+            "= '006-future'"
+        )
+    ).scalar_one()
+    assert stored == 0
+    async with build_client(db) as admin:  # the super tenant may (an event ahead of its start)
+        assert (await post(admin, future)).status_code in (200, 202)

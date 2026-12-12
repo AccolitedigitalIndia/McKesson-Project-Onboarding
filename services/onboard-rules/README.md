@@ -129,3 +129,13 @@ format.
 
 `poetry.lock` must be regenerated (`poetry lock`) after the dependency change; the migration that
 creates `rules.review`; per-person authentication of the MCP caller (see `mcp/onboard-mcp`).
+
+## Permissions: a dependency to settle before use
+
+Writing a rule needs `rules.edit` (created by migration 0008) and approving or rejecting needs
+`rules.review` (created by `RULE_0001`). **No role holds either at the head**: `ROLE_0001` removed
+every role-permission mapping until the permission matrix is signed off, so until it maps these two
+codes the service answers 403 to everyone. (The tests in `test_permission_matrix.py` that expect
+`portal.admin` to hold `rules.edit` check the database as it was at migration 0011, not the head.)
+The author and the reviewer must still be different people whatever roles the matrix gives
+(checked by user id in the service and by the database).

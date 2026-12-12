@@ -162,7 +162,7 @@ async def test_wfe_0005_adds_the_milestone_tables_and_downgrade_drops_them(
             "SELECT table_name FROM information_schema.tables "
             "WHERE table_schema = 'config' AND table_name = 'milestone'",
         )
-    assert sorted(again) == sorted(added)
+    assert [str(x) for x in again] == [str(x) for x in added]
 
 
 async def test_wfe_0004_retires_the_queue_and_downgrade_brings_it_back(

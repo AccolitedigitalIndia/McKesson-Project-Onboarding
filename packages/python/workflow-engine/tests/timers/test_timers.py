@@ -235,3 +235,17 @@ def test_a_stopped_clock_schedules_nothing() -> None:
         clocks={"c1": ClockState(T0, T0 + timedelta(days=1), "S01")},
     )
     assert by_type(run(s, state, T0 + timedelta(days=2)), "schedule_event") == []
+
+
+def test_a_clock_with_an_unusable_calendar_is_reported_not_scheduled() -> None:
+    """The clock still starts, but its warning and breach events cannot be planned: the decision
+    names the clock (the worker logs ``sla_clock_not_scheduled``) instead of failing the case."""
+    raw = raw_snapshot([], clock=True)
+    raw["sla_targets"][0].update({"business_hours": True, "calendar": "nowhere"})
+    try:
+        snapshot = parse_snapshot(raw)
+    except SnapshotError:
+        pytest.skip("a snapshot with an unknown calendar is refused at publish: nothing to report")
+    decision = run(snapshot, START, T0)
+    assert decision.clocks_not_scheduled == ("c1",)
+    assert not [a for a in by_type(decision, "schedule_event")]

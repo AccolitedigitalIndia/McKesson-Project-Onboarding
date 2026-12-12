@@ -108,7 +108,7 @@ def assert_throwaway_database(url: str) -> None:
     name = target.path.lstrip("/")
     if "test" not in name.lower():
         raise RuntimeError(
-            f"TEST_DATABASE_URL points at database '{name}'. These tests DROP its public and "
+            f"the test database URL (MIGRATION_TEST_DATABASE_URL or TEST_DATABASE_URL) points at database '{name}'. These tests DROP its public and "
             "onboard schemas, so the name must contain 'test' (for example migrations_test)."
         )
     app = os.getenv("DATABASE_URL", "").strip()
@@ -120,7 +120,7 @@ def assert_throwaway_database(url: str) -> None:
             target.path,
         ):
             raise RuntimeError(
-                "TEST_DATABASE_URL is the same database as DATABASE_URL; refusing to wipe it."
+                "the test database URL is the same database as DATABASE_URL; refusing to wipe it."
             )
 
 

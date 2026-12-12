@@ -37,7 +37,7 @@ async def _check_scope(repo: IntakeRepository, body: EventIn, scope: TenantScope
     else:
         return
     if case is None:
-        return  # nothing to protect; the door answers as it always did
+        return  # no case yet: ``_check_resolved_tenant`` will not keep it for a scoped caller
     owner = await repo.case_owner(case.uid)
     if owner is None or not scope.allows(owner):
         log.warning("access_denied", reason="event_case_out_of_scope", event_type=body.event_type)
@@ -57,7 +57,16 @@ async def _check_resolved_tenant(
         else None
     )
     if tenant is None:
-        # a case-less event (it came before its start event): stored, nothing of a tenant to show
+        # No case came of the event: it names a case that does not exist (yet). Stored, it would be
+        # attached to whichever case later starts with that opportunity or reference, so a scoped
+        # caller may not leave one. Only the super tenant (which sees every case) may, for an
+        # event that arrives before its start event.
+        if not scope.everything:
+            await repo.session.rollback()
+            log.warning(
+                "access_denied", reason="event_subject_unresolved", event_type=body.event_type
+            )
+            raise ApiError(404, "onboarding_not_found", "No such onboarding")
         return
     if not scope.allows(tenant):
         await repo.session.rollback()
