@@ -376,12 +376,16 @@ async def test_wfe_0007_downgrade_turns_assign_owner_rows_away_and_owners_with_t
     """Going back removes the ``assign_owner`` prerequisite rows (the old check cannot hold them) and
     the owner column. It does not fail because such a row exists. Going up again has no row and no
     owner: what the downgrade dropped is not restored (documented in the migration)."""
+    # The migrated database has no event definitions (nothing seeds them), so the test makes its own.
+    definition = "00000000-0000-0000-0bbb-0000000000e7"
     async with engine.begin() as c:
-        definition = (
-            await c.execute(
-                text("SELECT uid FROM config.event_definition ORDER BY event_type LIMIT 1")
-            )
-        ).scalar_one()
+        await c.execute(
+            text(
+                "INSERT INTO config.event_definition (uid, created_by, updated_by, event_type, source_system, correlation_path) "
+                "VALUES (:d, :s, :s, 'wfe0007.downgrade_test', 'test', 'subject.id')"
+            ),
+            {"d": definition, "s": SYSTEM_USER},
+        )
         await c.execute(
             text(
                 "INSERT INTO config.event_prerequisite_action (created_by, updated_by, event_definition_uid, position, action_type) "
@@ -403,11 +407,21 @@ async def test_wfe_0007_downgrade_turns_assign_owner_rows_away_and_owners_with_t
             )
     finally:
         alembic("upgrade", "head")
-    async with engine.connect() as c:
-        assert (
-            await scalar(
-                c,
-                "SELECT count(*) FROM config.event_prerequisite_action WHERE action_type = 'assign_owner' AND position = 99",
+    try:
+        async with engine.connect() as c:
+            assert (
+                await scalar(
+                    c,
+                    "SELECT count(*) FROM config.event_prerequisite_action WHERE action_type = 'assign_owner' AND position = 99",
+                )
+                == 0
             )
-            == 0
-        )
+    finally:
+        async with engine.begin() as c:
+            await c.execute(
+                text("DELETE FROM config.event_prerequisite_action WHERE event_definition_uid = :d"),
+                {"d": definition},
+            )
+            await c.execute(
+                text("DELETE FROM config.event_definition WHERE uid = :d"), {"d": definition}
+            )
