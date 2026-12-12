@@ -392,6 +392,21 @@ async def test_cancelling_after_the_release_cancels_the_scheduled_events_and_ope
     assert {s for _, s in await scheduled(db, case)} == {"cancelled"}
 
 
+async def test_the_owner_must_belong_to_the_tenant_that_works_the_case(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,
+) -> None:
+    """OWNER holds the right role, in Provider Solutions. The case is worked by SES: not theirs."""
+    case = await released(client, db, "v21-rel-4")
+    await db.exec_driver_sql(
+        "UPDATE runtime.onboarding_case SET owning_tenant_uid = "
+        f"'00000000-0000-0000-0000-000000030000' WHERE uid = '{case}'"
+    )
+    refused = await answer(client, db, case, ASSIGN, "assign", owner_user_uid=OWNER)
+    assert refused.status_code in (404, 422), refused.text  # a task of SES is out of PS scope too
+
+
 # ---------------------------------------------------------------- at the release
 async def test_at_the_release_the_team_lead_and_mdm_get_a_task_at_the_same_time(
     client: httpx.AsyncClient,  # noqa: F811
@@ -549,6 +564,29 @@ async def test_one_scheduled_event_that_cannot_be_raised_is_set_aside_and_the_re
     )
     assert [(str(a), b) for a, b in found] == [("delivered", None), ("failed", "RuntimeError")]
     assert await deliver(db, case) == 0, "a failed event is not picked up again"
+
+
+async def test_the_scheduler_delivers_what_is_due_and_reports_what_is_overdue(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,
+) -> None:
+    import asyncio
+
+    from app.runtime.scheduled import alert_overdue, run_scheduler
+
+    case = await released(client, db, "v21-inv-5")
+    await pull_back(db, case, 49)
+    overdue, failed = await alert_overdue(sessions(db), 0)
+    assert overdue >= 1 and failed == 0
+    stop = asyncio.Event()
+    carrier = asyncio.create_task(
+        run_scheduler(sessions(db), event_actions(), interval_seconds=0.05, stop=stop)
+    )
+    await asyncio.sleep(0.5)
+    stop.set()
+    await asyncio.wait_for(carrier, 5)
+    assert any(status == "delivered" for _, status in await scheduled(db, case))
 
 
 async def test_after_72_hours_the_link_is_locked_out_and_resend_starts_step_2_again(

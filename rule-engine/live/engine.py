@@ -16,6 +16,7 @@ import calendar
 import json
 import os
 import sys
+import urllib.error
 import urllib.request
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -46,6 +47,10 @@ SEED = _RULES_SRC / "onboard_rules/seed"
 # ---------- where the rules come from ----------
 
 
+class RuleServiceNotConfigured(RuntimeError):
+    """The service key or the actor uid for the rule service is not set."""
+
+
 @dataclass
 class RuleSet:
     """Every rule and list, as markdown, with where it was read from."""
@@ -69,6 +74,14 @@ class RuleSet:
                 "X-Service-Token": os.environ.get("ONBOARD_RULES_SERVICE_KEY", ""),
                 "X-Actor-Uid": os.environ.get("ONBOARD_RULES_ACTOR_UID", ""),
             }
+        missing = [name for name in ("X-Service-Token", "X-Actor-Uid") if not headers.get(name)]
+        if missing:
+            # never send a blank credential: the service would only answer 401/400 and the caller
+            # would see "not reachable" and silently get the seed files
+            raise RuleServiceNotConfigured(
+                f"missing {', '.join(missing)}: set ONBOARD_RULES_SERVICE_KEY and "
+                "ONBOARD_RULES_ACTOR_UID, or read the seed files (RuleSet.from_seed, --seed)"
+            )
 
         def get(path: str) -> Any:
             req = urllib.request.Request(url + path, headers=dict(headers))
@@ -103,6 +116,10 @@ class RuleSet:
     ) -> RuleSet:
         try:
             return cls.from_api(url, headers)
+        except (RuleServiceNotConfigured, urllib.error.HTTPError):
+            # a refusal (401, 403, 400) is a fault to fix, not an outage: never hidden by a fall
+            # back to the seed files, which would let an engine run on rules nobody approved
+            raise
         except Exception as exc:  # noqa: BLE001 - any failure to reach the service means: fall back, and say so
             rs = cls.from_seed()
             rs.source += f" (the rule service was not reachable: {type(exc).__name__})"

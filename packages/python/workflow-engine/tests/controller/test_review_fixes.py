@@ -53,6 +53,27 @@ def test_an_on_done_action_without_its_input_keeps_the_step_from_finishing() -> 
     assert [a.position for a in final.actions if a.step_code == "S01"] == [1]
 
 
+def test_a_held_on_done_action_is_returned_so_the_caller_can_see_it() -> None:
+    needs = task(1, "on_done", context={"A": {"field": "a"}})
+    decision = decide(snapshot(S01=[needs]))
+    assert [a.position for a in decision.held] == [1] and decision.actions == ()
+
+
+def test_an_input_that_never_arrives_keeps_the_step_and_the_case_unfinished() -> None:
+    """Intended: a step whose action cannot be sent is not done. The case cannot complete (and its
+    SLA clock keeps running) until the input arrives or someone overrides it: needs attention."""
+    snap = snapshot(S01=[task(1, context={"A": {"field": "a"}})])
+    first = decide(snap, START)
+    assert statuses(first)["S01"] == "needs_attention"
+    state = saved(first, START)
+    for _ in range(3):  # however many times it is evaluated after that
+        decision = decide(snap, state)
+        assert decision.changes == ()  # still waiting, nothing new to save
+        assert {r.code: r.saved_status for r in decision.step_results}["S01"] == "needs_attention"
+        assert decision.status_change is None  # the case does not complete
+        state = saved(decision, state)
+
+
 # ----------------------------------------------------------- one send per triggering event
 def _on_event(inputs: dict[str, Any]) -> dict[str, Any]:
     return action(

@@ -138,7 +138,7 @@ async def test_downgrading_wfe_0001_removes_both_schemas_and_upgrading_brings_th
             )
             == 2
         )
-        assert await scalar(c, "SELECT version_num FROM alembic_version") == "WFE_0008"
+        assert await scalar(c, "SELECT version_num FROM alembic_version") == "RULE_0001"
 
 
 @pytest.mark.parametrize(
@@ -209,8 +209,9 @@ async def test_wfe_0002_adds_the_owning_tenant_and_the_downgrade_removes_it(
         assert await scalar(c, column) == 1
         assert (
             await scalar(
-                c, "SELECT is_nullable FROM information_schema.columns WHERE table_schema = 'runtime' "
-                "AND table_name = 'onboarding_case' AND column_name = 'owning_tenant_uid'"
+                c,
+                "SELECT is_nullable FROM information_schema.columns WHERE table_schema = 'runtime' "
+                "AND table_name = 'onboarding_case' AND column_name = 'owning_tenant_uid'",
             )
             == "NO"
         )

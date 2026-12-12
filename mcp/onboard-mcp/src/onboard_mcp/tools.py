@@ -55,8 +55,9 @@ class OnboardTools:
     def _need_actor(self) -> Actor:
         actor = self._actor()
         if actor is None:
-            raise ToolFailure("I do not know who is asking. The request needs an X-Actor-Uid "
-                              "header (the plugin sets it from the user's settings).")
+            raise ToolFailure("I do not know who is asking. The request must carry the "
+                              "caller's own credential (a deployed server) or an X-Actor-Uid "
+                              "header (a local one).")
         return actor
 
     @staticmethod

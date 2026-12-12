@@ -4,7 +4,7 @@
 #   docker run --rm -p 8005:8005 -e ENVIRONMENT=production \
 #     -e ONBOARD_MCP_RULE_SERVICE_URL=http://onboard-rules:8006 \
 #     -e ONBOARD_MCP_SERVICE_KEY=<its key in onboard-rules' ONBOARD_RULES_TOKENS> \
-#     -e ONBOARD_MCP_CLIENT_TOKEN=<24+ chars the MCP clients present as a bearer token> \
+#     -e ONBOARD_MCP_CLIENT_TOKENS='{"<24+ char credential>": "<user uid>"}' \
 #     mckesson/onboard-mcp:local
 # Requires poetry.lock: run `poetry lock` in mcp/onboard-mcp first.
 # The rule-engine tools (evaluate/verify) are not in the image: they are local-checkout only.

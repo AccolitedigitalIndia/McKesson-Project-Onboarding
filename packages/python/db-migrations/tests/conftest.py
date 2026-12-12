@@ -25,8 +25,8 @@ from tests.helpers import alembic, async_url, wipe_database
 
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
     """Everything under tests/integration needs a database; the unit tests never do."""
-    has_database = bool(os.getenv("TEST_DATABASE_URL"))
-    skip = pytest.mark.skip(reason="TEST_DATABASE_URL not set")
+    has_database = bool(os.getenv("MIGRATION_TEST_DATABASE_URL") or os.getenv("TEST_DATABASE_URL"))
+    skip = pytest.mark.skip(reason="MIGRATION_TEST_DATABASE_URL / TEST_DATABASE_URL not set")
     for item in items:
         if "integration" in item.path.parts:
             item.add_marker(pytest.mark.integration)

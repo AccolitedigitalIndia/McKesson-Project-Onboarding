@@ -86,4 +86,12 @@ class ActionSender(ABC):
 
     @abstractmethod
     async def send(self, ctx: SendContext) -> None:
-        """Send the action. Safe to call again for the same row: a retry must not do it twice."""
+        """Send the action. Safe to call again for the same row: a retry must not do it twice.
+
+        A sender that calls an outside system MUST pass ``ctx.item.idempotency_key`` to it (the
+        adapter sender does; the other senders that exist today are mocks and call nothing, each
+        marked with its ``TODO``). The send timeout (``EXECUTOR_SEND_TIMEOUT_SECONDS``) cancels a
+        slow send mid-way and the row is retried: without the key the outside system would act
+        twice. A real sender is not finished until it does this, and until its work goes through
+        ``ctx.session`` only (the cancellation rolls that back), it must tolerate a cancel at any
+        ``await``."""

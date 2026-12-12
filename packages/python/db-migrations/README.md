@@ -161,7 +161,7 @@ cd packages/python/db-migrations
 TEST_DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:5441/migrations_test poetry run pytest
 ```
 
-From the repo root, `pnpm db:test` does the same. Without `TEST_DATABASE_URL` the integration tests are skipped and the unit tests still run.
+From the repo root, `pnpm db:test` does the same. `MIGRATION_TEST_DATABASE_URL`, when set, takes the place of `TEST_DATABASE_URL` for these tests (CI gives them a database of their own, so packages that run at the same time do not wipe each other). Without either the integration tests are skipped and the unit tests still run.
 
 What they cover:
 

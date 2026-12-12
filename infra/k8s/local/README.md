@@ -35,7 +35,6 @@ Then open http://localhost:5173 and http://localhost:5174.
 | `web-internal`    | `apps/web-internal`        | 8080     | http://localhost:5174                 |
 | `bff-customer`    | `apps/bff-customer`        | 8000     | http://127.0.0.1:8000/docs            |
 | `bff-internal`    | `apps/bff-internal`        | 8001     | http://127.0.0.1:8001/docs            |
-| `example-service` | `services/example-service` | 8002     | http://127.0.0.1:8002/docs            |
 | `postgres`        | `postgres:16-alpine`       | 5432     | `127.0.0.1:5433` (user/db `mckesson`) |
 
 Each app Deployment currently runs **1 replica** (`replicas:` in
@@ -156,7 +155,7 @@ and open the web apps.
 | `kind-local down [--yes]`                                | **Delete** the cluster and its Postgres data (back up first)                              |
 | `kind-local help`                                        | List commands                                                                             |
 
-`svc` is one of `web-customer web-internal bff-customer bff-internal example-service`.
+`svc` is one of `web-customer web-internal bff-customer bff-internal`.
 
 ## Verify
 
@@ -215,8 +214,7 @@ your Okta user access. Steps 1 and 2 run as Jobs; step 3 runs **inside a
 > `db-migrate` and `bff-customer-seed` Jobs. Run them by hand only to re-run
 > them. **Step 3 is always manual.**
 >
-> `example-service` has no database or migration Job in this cluster (its image is not built
-> here). `db-backup` / `db-restore` cover the `mckesson` database.
+> `db-backup` / `db-restore` cover the `mckesson` database.
 
 **1. Create the database schema.** The `db-migrate` Job applies the Alembic
 migrations (tables such as `customers` and `customer_users`). It runs its own
@@ -385,9 +383,10 @@ kubectl -n mckesson exec -i postgres-0 -- sh -c 'psql -U "$POSTGRES_USER" -d "$P
 
 ## Adding a new service
 
-1. Create the service with a `Dockerfile` (copy `services/example-service/Dockerfile`).
-2. Copy `infra/k8s/local/manifests/example-service.yaml`; change names, image, ports, and pick
-   a free NodePort (30000-32767).
+1. Create the service with a `Dockerfile` (copy `services/example-service/Dockerfile`: the
+   blueprint for a service, not deployed in this cluster).
+2. Copy a manifest such as `infra/k8s/local/manifests/bff-internal.yaml`; change names, image,
+   ports, and pick a free NodePort (30000-32767).
 3. Add it to `infra/k8s/local/manifests/kustomization.yaml`.
 4. If your machine needs to reach it, add a mapping in `infra/k8s/local/kind-config.yaml`
    (**requires recreating the cluster**: back up, `kind-local down`, `kind-local up`, restore;
@@ -459,8 +458,7 @@ docker build -f infra/docker/web.Dockerfile -t mckesson/web-customer:local \
 docker build -f apps/bff-customer/Dockerfile -t mckesson/bff-customer:local .
 docker build -t mckesson/db-migrate:local packages/python/db-migrations   # Alembic + migrations + models only
 docker build -t mckesson/bff-internal:local    apps/bff-internal
-docker build -t mckesson/example-service:local services/example-service
-for i in web-customer web-internal bff-customer bff-internal example-service db-migrate; do
+for i in web-customer web-internal bff-customer bff-internal db-migrate; do
   kind load docker-image mckesson/$i:local --name mckesson; done
 
 kubectl apply -f infra/k8s/local/manifests/namespace.yaml

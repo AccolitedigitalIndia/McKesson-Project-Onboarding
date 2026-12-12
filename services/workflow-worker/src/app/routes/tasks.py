@@ -265,7 +265,13 @@ async def approve_task(
         if chosen.get("ask_owner") and body.owner_user_uid is None:
             raise ApiError(422, "owner_required", "This answer needs the user who owns the case")
         if chosen.get("ask_owner") and chosen.get("owner_role"):
-            if not await StaffRepository(session).holds(body.owner_user_uid, chosen["owner_role"]):
+            # the owner works the case, so belongs to the case's own tenant (not just any tenant)
+            case_scope = TenantScope(
+                everything=False, tenant_uids=frozenset({task.owning_tenant_uid})
+            )
+            if not await StaffRepository(session).holds(
+                body.owner_user_uid, chosen["owner_role"], case_scope
+            ):
                 raise ApiError(
                     422, "owner_not_allowed", f"The owner must hold the role {chosen['owner_role']}"
                 )

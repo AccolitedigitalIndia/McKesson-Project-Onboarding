@@ -381,8 +381,10 @@ async def execute_one(
     send_timeout_seconds: float = DEFAULT_SEND_TIMEOUT_SECONDS,
 ) -> str:
     """Send one claimed row. Returns ``done``, ``failed`` or ``dead_letter``. A send that runs past
-    ``send_timeout_seconds`` is a failed attempt (every sender passes the row's idempotency key,
-    so the retry does not send twice)."""
+    ``send_timeout_seconds`` is a failed attempt. A sender that calls an outside system must pass
+    the row's idempotency key, so the retry does not send twice (``ActionSender.send``): the
+    adapter sender does; the invite, notice and credit senders are mocks that call nothing yet, so
+    this is a requirement for their real versions, not something they do today."""
     began = time.monotonic()
     permanent = False
     async with sessions() as session:

@@ -46,7 +46,10 @@ class StaffRepository:
         )
         return [Staff(r[0], str(r[1]), role) for r in rows]
 
-    async def holds(self, user_uid: uuid.UUID | None, role: str) -> bool:
+    async def holds(
+        self, user_uid: uuid.UUID | None, role: str, scope: TenantScope | None = None
+    ) -> bool:
+        """Whether the user holds the role (in a tenant ``scope`` allows, when one is given)."""
         if user_uid is None:
             return False
-        return any(s.user_uid == user_uid for s in await self.with_role(role))
+        return any(s.user_uid == user_uid for s in await self.with_role(role, scope))

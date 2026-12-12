@@ -44,10 +44,6 @@ from .schemas import (
 
 log = get_logger(__name__)
 
-# The system user: the account that acts when no person is known. A row of onboard."user",
-# seeded by migration 0003 (the same uid as mckesson_db.constants.SYSTEM_USER_UID).
-SYSTEM_USER_UID = uuid.UUID("ffffffff-ffff-ffff-ffff-ffffffffffff")
-
 # The rule editor's kinds, as the config schema's coarse kinds.
 CONFIG_KIND = {
     "decision rule": "decision",

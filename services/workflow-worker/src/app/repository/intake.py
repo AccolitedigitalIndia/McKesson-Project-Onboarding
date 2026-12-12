@@ -495,19 +495,29 @@ class IntakeRepository:
     async def assign_owner(self, case: CaseRef, user_uid: uuid.UUID) -> uuid.UUID | None:
         """Make this internal user the owner of the case. Returns the earlier owner, if any.
 
-        Only an active internal user can own a case (422 ``owner_not_allowed`` otherwise).
+        Only an active internal user who holds a role and belongs to the case's own internal tenant
+        (``owning_tenant_uid``) can own it (422 ``owner_not_allowed`` otherwise). Being in the
+        super tenant is visibility, not membership of the tenant that works the case.
         """
         ok = (
             await self.session.execute(
                 text(
-                    'SELECT 1 FROM onboard."user" '
-                    "WHERE uid = :u AND user_type = 'internal' AND status = 'active'"
+                    'SELECT 1 FROM onboard."user" u '
+                    "WHERE u.uid = :u AND u.user_type = 'internal' AND u.status = 'active' "
+                    "AND EXISTS (SELECT 1 FROM onboard.user_group ug WHERE ug.user_uid = u.uid) "
+                    "AND EXISTS (SELECT 1 FROM onboard.user_tenant ut WHERE ut.user_uid = u.uid "
+                    "AND ut.tenant_uid = (SELECT owning_tenant_uid FROM runtime.onboarding_case "
+                    "WHERE uid = :c))"
                 ),
-                {"u": user_uid},
+                {"u": user_uid, "c": case.uid},
             )
         ).first()
         if ok is None:
-            raise ApiError(422, "owner_not_allowed", "The owner must be an active internal user")
+            raise ApiError(
+                422,
+                "owner_not_allowed",
+                "The owner must be an active internal user with a role in the case's tenant",
+            )
         previous = (
             await self.session.execute(
                 text("SELECT owner_user_uid FROM runtime.onboarding_case WHERE uid = :c"),

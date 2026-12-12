@@ -43,7 +43,7 @@ from wf_engine.decision.models import (
 from wf_engine.rules import RuleEvaluator
 from wf_engine.snapshot.models import Snapshot
 from wf_engine.state.models import OnboardingState
-from wf_engine.steps import StepState, derive_steps
+from wf_engine.steps import StepsDoNotSettle, StepState, derive_steps
 
 # The account scope runs once for the onboarding, which is the parent account: the onboarding
 # has one process (a child site is data, not a process). The form scope (S13) runs once too,
@@ -98,9 +98,38 @@ def evaluate_held(
     )
 
 
+def _final(
+    snapshot: Snapshot, state: OnboardingState, now: datetime, rules: RuleEvaluator
+) -> Decision:
+    """The decision for a case that has ended: what it was, and nothing to do."""
+    try:
+        evaluation = derive_steps(snapshot, state, rules)
+    except StepsDoNotSettle:
+        return Decision(evaluated_at=now, facts={}, step_results=())
+    return Decision(
+        evaluated_at=now,
+        facts=evaluation.facts,
+        step_results=tuple(
+            StepResult(
+                step.code,
+                status.state.value,
+                inst.status if (inst := state.step_instances.get(step.code)) else None,
+            )
+            for step, status in zip(snapshot.steps, evaluation.steps, strict=True)
+        ),
+        status_ignored=plan_status(state)[1],
+    )
+
+
 def evaluate(
     snapshot: Snapshot, state: OnboardingState, now: datetime, rules: RuleEvaluator
 ) -> Decision:
+    if state.case_status in FINAL_STATUSES:
+        # ``cancelled`` and ``complete`` are final: nothing starts, finishes or is sent for them,
+        # whatever state is passed in (a caller that forgot to check the status gets no actions,
+        # not new ones). Checked first, so a snapshot that cannot settle never fails a case that
+        # has ended.
+        return _final(snapshot, state, now, rules)
     evaluation = derive_steps(snapshot, state, rules)
     ctx = evaluation.ctx
 
@@ -120,23 +149,6 @@ def evaluate(
                 for step, status in zip(snapshot.steps, evaluation.steps, strict=True)
             ),
             status_change=status_change,
-        )
-    # ``cancelled`` and ``complete`` are final: nothing starts, finishes or is sent for them,
-    # whatever state is passed in (a caller that forgot to check the status gets no actions,
-    # not new ones).
-    if state.case_status in FINAL_STATUSES:
-        return Decision(
-            evaluated_at=now,
-            facts=evaluation.facts,
-            step_results=tuple(
-                StepResult(
-                    step.code,
-                    status.state.value,
-                    inst.status if (inst := state.step_instances.get(step.code)) else None,
-                )
-                for step, status in zip(snapshot.steps, evaluation.steps, strict=True)
-            ),
-            status_ignored=status_ignored,
         )
     changes: list[StepChange] = []
     actions: list[PlannedAction] = []
@@ -185,7 +197,7 @@ def evaluate(
                 # plan_actions); an input with no value holds the action, it is not an alarm
                 ready = plan_actions(step, ctx, run_no, "on_event", now, snapshot.calendars)
                 actions += [p for p in start + ready if not p.missing]
-                held += [p for p in start + ready if p.missing]
+                held += [p for p in start + ready + finishing if p.missing]
                 if done and not missing:
                     actions += finishing
         results.append(StepResult(step.code, status.state.value, result_status))
@@ -218,6 +230,7 @@ def evaluate(
         actions=tuple(actions),
         held=tuple(held),
         clock_changes=timed.clock_changes,
+        clocks_not_scheduled=timed.not_scheduled,
         status_change=status_change,
         status_ignored=status_ignored,
     )

@@ -206,3 +206,43 @@ async def test_a_system_event_needs_the_event_source_key_and_sends_no_scope(
         assert accepted.status_code == 202, accepted.text
         # that key opens the event door and nothing else
         assert (await system.get("/tasks")).status_code == 403
+
+
+async def test_an_empty_scope_cannot_send_any_event(
+    db: AsyncConnection,  # noqa: F811
+) -> None:
+    for scope in ("",):  # a blank header: a user with no tenants
+        async with build_client(db, scope=scope) as nobody:
+            refused = await post(nobody, start_event("006-empty"))
+            assert refused.status_code == 403, refused.text
+
+
+async def test_a_start_event_lands_in_a_tenant_the_caller_may_see_or_nothing_is_kept(
+    db: AsyncConnection,  # noqa: F811
+) -> None:
+    """A new case is owned by Provider Solutions: SES staff may not start one, and nothing of the
+    refused event (the case, the inbox row) is kept."""
+    async with build_client(db, scope=SES) as ses_user:
+        refused = await post(ses_user, start_event("006-ses-start"))
+    assert refused.status_code == 404
+    found = (
+        await db.exec_driver_sql(
+            "SELECT count(*) FROM runtime.onboarding_case WHERE opportunity_id = '006-ses-start'"
+        )
+    ).scalar_one()
+    assert found == 0
+    async with build_client(db, scope=PS) as ps_user:
+        assert (await post(ps_user, start_event("006-ps-start"))).status_code == 202
+
+
+async def test_a_repeated_dedupe_key_does_not_reveal_a_case_of_another_tenant(
+    db: AsyncConnection,  # noqa: F811
+) -> None:
+    async with build_client(db) as admin:
+        first = start_event("006-dup")
+        assert (await post(admin, first)).status_code == 202
+    async with build_client(db, scope=SES) as ses_user:
+        again = await post(ses_user, first)
+    assert again.status_code == 404
+    async with build_client(db, scope=PS) as ps_user:
+        assert (await post(ps_user, first)).status_code == 200

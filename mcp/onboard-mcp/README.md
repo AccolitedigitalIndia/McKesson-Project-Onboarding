@@ -80,7 +80,8 @@ the changes are made as; there is no role header any more:
 | `ONBOARD_MCP_RULE_SERVICE_URL`, `ONBOARD_MCP_CATALOG_SERVICE_URL`, `ONBOARD_MCP_TIMEOUT` | Downstream services (the catalog defaults to the rule service) |
 | `ONBOARD_MCP_SERVICE_KEY` | This server's own key for onboard-rules (`X-Service-Token`), 24+ characters. Required outside local; unset (local) means no call is made. Fails closed |
 | `ONBOARD_MCP_CATALOG_SERVICE_KEY` | Only for a catalog service that is not the rule service |
-| `ONBOARD_MCP_CLIENT_TOKEN` | The bearer secret an MCP client must present, 24+ characters. **The server will not start without it outside local**; unset locally turns the check off |
+| `ONBOARD_MCP_CLIENT_TOKENS` | **Deployed:** a JSON object, one credential per person: `{"<24+ char credential>": "<that person's onboard.user uid>"}`. The server takes the actor from the credential and ignores any `X-Actor-Uid`, so holding a credential never lets you act as someone else; remove an entry to revoke a person. **The server will not start without it outside local** |
+| `ONBOARD_MCP_CLIENT_TOKEN` | LOCAL ONLY (refused elsewhere): one shared secret for every client, 24+ characters. The actor then comes from `X-Actor-Uid`. Unset locally turns the check off |
 | `ONBOARD_MCP_DEFAULT_ACTOR` | LOCAL ONLY (refused elsewhere): a user uid used when a caller sends no `X-Actor-Uid`, and the identity of the stdio transport |
 | `ONBOARD_MCP_ALLOWED_HOSTS` | Extra `Host` values accepted when deployed (DNS-rebinding protection) |
 
@@ -88,7 +89,7 @@ the changes are made as; there is no role header any more:
 
 ## Identity and security
 
-- **Client authentication (interim):** every request except `/health` needs `Authorization: Bearer <ONBOARD_MCP_CLIENT_TOKEN>`, compared in constant time (401 otherwise). It is ONE shared secret, kept until the identity provider is decided: it proves "an allowed client", not which person, so anyone holding it can name any `X-Actor-Uid`. Replace it with a validated per-user token (and take the actor from it) when the IdP exists.
+- **Client authentication:** every request except `/health` needs `Authorization: Bearer <credential>`, compared in constant time (401 otherwise). Deployed, each credential in `ONBOARD_MCP_CLIENT_TOKENS` belongs to one person and fixes the actor: `X-Actor-Uid` is ignored, so a leaked credential exposes one person, not everyone. The credentials are still issued by hand (not an identity provider): replace them with a validated IdP token when it exists. The local shared secret `ONBOARD_MCP_CLIENT_TOKEN` proves only "an allowed client" and is refused outside local.
 - **Service key:** this server calls onboard-rules with its own key (`X-Service-Token`, one key per calling service on the rule service's side) and never forwards a client-supplied role. The rule service reads the named user's permissions from the database on every call, and only the staff BFF's key can approve or reject: nothing reachable through this server can.
 - **Size limits:** request bodies over 1 MB are a 413; tool arguments are checked before any call (rule file 200,000 bytes, facts 50,000 bytes as JSON, note/reason 4,000, ids/queries 200) and refused with a message saying which one is too large. Rule ids may contain only `a-z`, `0-9` and `-` (they go into a URL path).
 - **Rule-engine tools** (`list_runnable_rules`, `explain_rule`, `evaluate_*`, `verify_*`) run the engine in `rule-engine/`, which is not an installable package. They are registered only with `ENVIRONMENT=local` and only when that folder exists in the checkout (a fixed path; no environment variable can put a directory on `sys.path`). Deployed images do not offer them.

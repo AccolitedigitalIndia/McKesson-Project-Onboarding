@@ -70,6 +70,9 @@ class Decision:
     # The worker records them as skipped so that the resume does not plan them again.
     skipped: tuple[PlannedAction, ...] = field(default=())
     clock_changes: tuple[ClockChange, ...] = ()
+    # SLA clocks that started but whose warning and breach events could not be planned (a calendar
+    # the snapshot lacks, a target with no working time): the caller logs them.
+    clocks_not_scheduled: tuple[str, ...] = ()
     status_change: StatusChange | None = None
     # A requested status the controller did not apply, with the reason (for the log).
     status_ignored: str | None = None

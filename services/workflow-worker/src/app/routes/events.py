@@ -7,7 +7,7 @@ from typing import Annotated
 from authz_core import trusted_service_for
 from fastapi import APIRouter, Depends, Request, Response
 from mckesson_db.access import TenantScope
-from onboard_logging import get_logger
+from onboard_logging import AccessDenied, get_logger
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.callers import BFF_INTERNAL, EVENT_SOURCE
@@ -17,7 +17,7 @@ from app.errors import ApiError
 from app.permissions import ADMIN
 from app.repository.intake import IntakeRepository
 from app.runtime.actions import ActionFactory
-from app.runtime.intake import accept_event
+from app.runtime.intake import Accepted, accept_event
 from app.schemas import EventAccepted, EventIn
 
 log = get_logger(__name__)
@@ -41,6 +41,32 @@ async def _check_scope(repo: IntakeRepository, body: EventIn, scope: TenantScope
     owner = await repo.case_owner(case.uid)
     if owner is None or not scope.allows(owner):
         log.warning("access_denied", reason="event_case_out_of_scope", event_type=body.event_type)
+        raise ApiError(404, "onboarding_not_found", "No such onboarding")
+
+
+async def _check_resolved_tenant(
+    repo: IntakeRepository, accepted: Accepted, body: EventIn, scope: TenantScope
+) -> None:
+    """The case the event landed in (a start event makes it; a repeat of a dedupe key names the
+    first one's) must belong to a tenant the caller may see, or nothing of it is kept: 404, the
+    answer for a case that does not exist too."""
+    # the internal tenant that works the case (``owning_tenant_uid``): the one a scope is made of
+    tenant = (
+        await repo.case_owner(accepted.onboarding_case_uid)
+        if accepted.onboarding_case_uid is not None
+        else None
+    )
+    if tenant is None:
+        # a case-less event (it came before its start event): stored, nothing of a tenant to show
+        return
+    if not scope.allows(tenant):
+        await repo.session.rollback()
+        log.warning(
+            "access_denied",
+            reason="event_tenant_out_of_scope",
+            event_type=body.event_type,
+            duplicate=accepted.duplicate,
+        )
         raise ApiError(404, "onboarding_not_found", "No such onboarding")
 
 
@@ -72,8 +98,16 @@ async def post_event(
     factory: ActionFactory = request.app.state.action_factory
     repo = IntakeRepository(session)
     if scope is not None:  # a person's event, forwarded by a BFF; a system event has no scope
+        if not scope.everything and not scope.tenant_uids:
+            # no tenants means nothing: never "no filter" (a blank header, a user with no tenants)
+            log.warning("access_denied", reason="event_scope_empty", event_type=body.event_type)
+            raise AccessDenied(reason="event_scope_empty", logged=True)
         await _check_scope(repo, body, scope)
-    accepted = await accept_event(repo, body, factory)
+    # Saved only after the tenant the event lands in has been checked against the caller's scope
+    accepted = await accept_event(repo, body, factory, commit=scope is None)
+    if scope is not None:
+        await _check_resolved_tenant(repo, accepted, body, scope)
+        await session.commit()
     if accepted.duplicate:
         response.status_code = 200
     return EventAccepted(

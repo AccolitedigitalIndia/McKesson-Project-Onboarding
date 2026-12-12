@@ -74,7 +74,10 @@ TABLES = [
 
 
 def sync_url() -> str:
-    return os.environ["TEST_DATABASE_URL"]
+    """The database these tests wipe: ``MIGRATION_TEST_DATABASE_URL`` (its own database, so a
+    package that runs at the same time on ``TEST_DATABASE_URL`` is not wiped under), else
+    ``TEST_DATABASE_URL``."""
+    return os.environ.get("MIGRATION_TEST_DATABASE_URL") or os.environ["TEST_DATABASE_URL"]
 
 
 def async_url() -> str:

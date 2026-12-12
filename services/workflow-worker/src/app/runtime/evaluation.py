@@ -34,6 +34,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from wf_engine.case_status import plan_status
 from wf_engine.controller import evaluate, evaluate_held
 from wf_engine.rules import NoRules, RuleEvaluator
+from wf_engine.steps import StepsDoNotSettle
 
 from app.executor.outbox import notify_outbox
 from app.repository.intake import SYSTEM
@@ -129,7 +130,20 @@ async def evaluate_onboarding(
     snapshot = await load_snapshot(repo, case_uid)
     # TODO(rules-engine): NoRules is a stub that answers False for every rule, and WORKER_RULES=mock
     # a mock of one rule. Pass the real rules engine here (see wf_engine/rules.py).
-    decision = evaluate(snapshot, loaded.state, datetime.now(UTC), rules or NoRules())
+    try:
+        decision = evaluate(snapshot, loaded.state, datetime.now(UTC), rules or NoRules())
+    except StepsDoNotSettle:
+        # the published workflow cannot settle (done steps flip back and forth): a definition
+        # fault, not this case's. Logged by name; the handler fails and the events stay unprocessed.
+        log.error("workflow_steps_do_not_settle", onboarding_case_uid=str(case_uid))
+        raise
+    for clock in decision.clocks_not_scheduled:
+        log.warning(
+            "sla_clock_not_scheduled",
+            onboarding_case_uid=str(case_uid),
+            clock=clock,
+            reason="calendar_or_target_unusable",
+        )
     if decision.status_ignored:
         log.info(
             "case_status_request_ignored",

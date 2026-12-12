@@ -48,6 +48,11 @@ class Settings:
     # A send that runs longer is a failed attempt. The claim must be at least twice this, or a slow
     # send is claimed again while it still runs and goes out twice.
     executor_send_timeout_seconds: int = 60
+    # The scheduled-event carrier: delivers the reminders and expiries that come due, and warns of
+    # those that are overdue or failed. Off by default; on in every deployed environment.
+    scheduler_enabled: bool = False
+    scheduler_interval_seconds: float = 30.0
+    scheduler_overdue_grace_seconds: float = 300.0
     # Which adapters the executor can call. ``off``: none, so every call_adapter row waits.
     # ``simulated``: the lookups, answered by a simulation (development only: no real system is
     # called). Real adapters are new modes, as they are written.
@@ -159,6 +164,10 @@ def get_settings() -> Settings:
         ),
         executor_claim_timeout_seconds=_whole_number("EXECUTOR_CLAIM_TIMEOUT_SECONDS", "300"),
         executor_send_timeout_seconds=send_timeout,
+        scheduler_enabled=os.environ.get("WORKER_SCHEDULER_ENABLED", "false").strip().lower()
+        == "true",
+        scheduler_interval_seconds=_seconds("SCHEDULER_INTERVAL_SECONDS", 30.0),
+        scheduler_overdue_grace_seconds=_seconds("SCHEDULER_OVERDUE_GRACE_SECONDS", 300.0),
         adapters_mode=_choice("WORKER_ADAPTERS", "off", ("off", "simulated", "manual")),
         rules_mode=_choice("WORKER_RULES", "off", ("off", "mock")),
     )

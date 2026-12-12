@@ -262,6 +262,7 @@ Logged (ADR-0005): `onboarding_evaluated` (events, whether the timer woke it, `d
 | `WORKER_ADAPTERS` | `off` (default), `simulated` or `manual`: which adapters the executor can call (see "The adapters") |
 | `WORKER_RULES` | `off` (default: every fact that names a rule is false) or `mock`: `required_documents` answers from a table by customer type, `intake_requirements` is satisfied when every required document is verified, and these rules are always yes: `declarations_required`, `declaration_form_requirements`, `gpo_enrollment_needed`, `gpo_form_requirements`, `credit_requirements`, `sap_account_requirements`, `customer_center_requirements`, `tech_setup_requirements` (development only; `TODO(rules-engine)`) |
 | `WORKER_EXECUTOR_ENABLED` | default `false`. `true` starts the action executor in this process (see "The action executor"). Also `EXECUTOR_FALLBACK_SECONDS` (30) and `EXECUTOR_CLAIM_TIMEOUT_SECONDS` (300) |
+| `WORKER_SCHEDULER_ENABLED` | default `false`. `true` starts the scheduled-event carrier in this process: every `SCHEDULER_INTERVAL_SECONDS` (30) it delivers the reminders and expiries that are due and logs `scheduled_events_overdue` (still `scheduled` more than `SCHEDULER_OVERDUE_GRACE_SECONDS`, 300, past due) and `scheduled_events_failed_waiting` (set aside as `failed`) as warnings, which is what an alert watches. **Switch it on in every deployed environment**: without it no reminder or SLA expiry ever fires. Several workers may run it (a row is delivered once) |
 | `WORKER_CONSUMER_ENABLED` | default `false`. `true` starts the Postgres listener and the inbox consumer in this process; each claimed onboarding is evaluated (see "The controller slice") |
 | `WORKER_TEST_UI` | default `false`. `true` serves the development Workflow Runner (see below); the service refuses to start unless `ENVIRONMENT=local` |
 | `SCAN_FALLBACK_SECONDS` | default 30 |
@@ -782,3 +783,12 @@ A start event can carry the accounts of the onboarding, and name the customer's 
   customer's. A site's HIN is not the customer's.
 - **Not built**: steps that run once for each account (S04, S15, S16 as account-scope runs), and the transformer that turns the
   Salesforce intake submission into this event.
+
+## Notes for a reviewer / release
+
+- An `on_event` action keeps the payload it was first sent with: its idempotency key is its trigger (the `when` condition), not the payload, so a corrected input does not send it again.
+- A step whose action lacks an input waits in `needs_attention` (it does not finish). The case cannot complete, and the SLA clock keeps running, until the input arrives or a person overrides it.
+- `/events` for a person (BFF key): an empty scope is a 403; the case an event lands in (a start event, or the one a repeated `dedupe_key` names) must belong to a tenant the scope allows, or nothing is kept and the answer is 404.
+- The case owner must be an active internal user with a role who belongs to the tenant that works the case; approving a task checks the role inside that tenant.
+- WFE_0008's downgrade turns `failed` scheduled events back to `scheduled`: after a rollback they fire again (a customer reminder can be sent twice). Do not roll back with failed rows without looking at them.
+

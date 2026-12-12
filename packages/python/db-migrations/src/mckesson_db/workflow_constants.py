@@ -58,7 +58,9 @@ class TenantIdType(StrEnum):
 
     HIN = "hin"  # Health Industry Number, issued by HIBCC
     NPI = "npi"  # National Provider Identifier of the organization, issued by NPPES
-    SALESFORCE_ACCOUNT = "salesforce_account"  # the id of the customer's (parent) Account in Salesforce
+    SALESFORCE_ACCOUNT = (
+        "salesforce_account"  # the id of the customer's (parent) Account in Salesforce
+    )
 
 
 class TenantIdStatus(StrEnum):
@@ -408,7 +410,12 @@ ENUM_COLUMNS: tuple[tuple[str, str, type[StrEnum], str], ...] = (
         ClockEffect,
         "workflow_step_clock_event_effect_ck",
     ),
-    ("config.event_prerequisite_action", "status", VersionStatus, "event_prerequisite_action_status_ck"),
+    (
+        "config.event_prerequisite_action",
+        "status",
+        VersionStatus,
+        "event_prerequisite_action_status_ck",
+    ),
     (
         "config.event_prerequisite_action",
         "action_type",

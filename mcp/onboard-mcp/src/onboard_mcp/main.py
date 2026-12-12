@@ -38,8 +38,8 @@ def create_app(settings: Settings | None = None, tools: OnboardTools | None = No
             return current_actor() or (Actor(s.default_actor) if s.default_actor else None)
 
         tools = OnboardTools(rules, catalog, actor)
-    if not s.client_token:  # only reachable with ENVIRONMENT=local (see config)
-        log.warning("client_auth_disabled", reason="ONBOARD_MCP_CLIENT_TOKEN unset (local only)")
+    if not (s.client_token or s.client_tokens):  # only reachable with ENVIRONMENT=local (config)
+        log.warning("client_auth_disabled", reason="no client credential set (local only)")
     mcp = build_mcp(tools, s)
     mcp_app = mcp.streamable_http_app()  # creates mcp.session_manager; serves POST /mcp
 
@@ -64,7 +64,7 @@ def create_app(settings: Settings | None = None, tools: OnboardTools | None = No
     app.mount("/", mcp_app)  # after the routes above: "/" would otherwise swallow them
     # Last added is outermost: correlation, body limit, client token, then the actor header.
     app.add_middleware(ActorMiddleware)
-    app.add_middleware(BearerAuthMiddleware, token=s.client_token)
+    app.add_middleware(BearerAuthMiddleware, token=s.client_token, tokens=s.client_tokens)
     app.add_middleware(BodyLimitMiddleware)
     app.add_middleware(CorrelationMiddleware)
     return app

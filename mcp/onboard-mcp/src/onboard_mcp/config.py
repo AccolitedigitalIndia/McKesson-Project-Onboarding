@@ -1,15 +1,17 @@
 """Settings from environment variables.
 
 Outside ``ENVIRONMENT=local`` (an unset ENVIRONMENT counts as production) the server refuses to
-start without the secret its MCP clients must present and without its own key for the rule service,
+start without the per-person credentials its MCP clients must present and without its own key for the rule service,
 and refuses the local-dev default actor.
 """
 
 from __future__ import annotations
 
+import json
 import os
 import uuid
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from functools import lru_cache
 
 MIN_SECRET_LENGTH = 24
@@ -26,9 +28,13 @@ class Settings:
     # the rule service is refused here, before it is sent: never an unauthenticated call.
     service_key: str = ""
     catalog_service_key: str = ""  # same, for a catalog service that is not the rule service
-    # What an MCP client must present as `Authorization: Bearer <secret>`. Empty is allowed only
-    # locally (then there is no check). INTERIM: one shared secret until the identity provider is
-    # chosen, so it proves "an allowed client", not which person.
+    # What an MCP client must present as `Authorization: Bearer <credential>`. Deployed, each
+    # credential belongs to ONE person (``client_tokens``: credential -> user uid): the server takes
+    # the actor from the credential and ignores any X-Actor-Uid, so holding a credential never lets
+    # you act as someone else. Revoke a person by removing their entry.
+    client_tokens: Mapping[str, uuid.UUID] = field(default_factory=dict)
+    # LOCAL ONLY: one shared secret for every client (the actor then comes from the X-Actor-Uid
+    # header, so it proves "an allowed client", not which person). Refused outside local.
     client_token: str = ""
     # LOCAL ONLY: the user uid used when a caller sends no X-Actor-Uid header. Refused elsewhere.
     default_actor: uuid.UUID | None = None
@@ -53,6 +59,32 @@ def _secret(name: str, *, required: bool) -> str:
     return value
 
 
+def _client_tokens(raw: str) -> dict[str, uuid.UUID]:
+    """``ONBOARD_MCP_CLIENT_TOKENS``: a JSON object, credential -> the person's user uid."""
+    if not raw.strip():
+        return {}
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        raise RuntimeError("ONBOARD_MCP_CLIENT_TOKENS must be a JSON object") from None
+    if not isinstance(data, dict):
+        raise RuntimeError("ONBOARD_MCP_CLIENT_TOKENS must be a JSON object")  # noqa: TRY004  (a config error, whatever the type)
+    tokens: dict[str, uuid.UUID] = {}
+    for credential, uid in data.items():
+        if not isinstance(credential, str) or len(credential) < MIN_SECRET_LENGTH:
+            raise RuntimeError(
+                f"ONBOARD_MCP_CLIENT_TOKENS: every credential must have at least "
+                f"{MIN_SECRET_LENGTH} characters"
+            )
+        try:
+            tokens[credential] = uuid.UUID(str(uid))
+        except ValueError:
+            raise RuntimeError("ONBOARD_MCP_CLIENT_TOKENS: every value must be a user uid") from None
+    if len(set(tokens.values())) != len(tokens):
+        raise RuntimeError("ONBOARD_MCP_CLIENT_TOKENS: one person has two credentials")
+    return tokens
+
+
 @lru_cache
 def get_settings() -> Settings:
     environment = os.environ.get("ENVIRONMENT", "").strip().lower()
@@ -72,6 +104,16 @@ def get_settings() -> Settings:
             default_actor = uuid.UUID(raw_actor)
         except ValueError:
             raise RuntimeError("ONBOARD_MCP_DEFAULT_ACTOR must be a user uid") from None
+    client_tokens = _client_tokens(os.environ.get("ONBOARD_MCP_CLIENT_TOKENS", ""))
+    shared = _secret("ONBOARD_MCP_CLIENT_TOKEN", required=False)
+    if not local:
+        if shared:
+            raise RuntimeError(
+                "ONBOARD_MCP_CLIENT_TOKEN (one secret for everyone) is allowed only with "
+                "ENVIRONMENT=local: give each person a credential in ONBOARD_MCP_CLIENT_TOKENS"
+            )
+        if not client_tokens:
+            raise RuntimeError("ONBOARD_MCP_CLIENT_TOKENS is required unless ENVIRONMENT=local")
     return Settings(
         rule_service_url=rules,
         catalog_service_url=catalog,
@@ -80,6 +122,7 @@ def get_settings() -> Settings:
         environment=environment,
         service_key=service_key,
         catalog_service_key=catalog_key,
-        client_token=_secret("ONBOARD_MCP_CLIENT_TOKEN", required=not local),
+        client_tokens=client_tokens,
+        client_token=shared,
         default_actor=default_actor,
     )

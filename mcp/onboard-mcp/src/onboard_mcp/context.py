@@ -2,12 +2,14 @@
 
 Two separate things:
 
-* `BearerAuthMiddleware`: the MCP client must present `Authorization: Bearer <secret>`
-  (`ONBOARD_MCP_CLIENT_TOKEN`), compared in constant time. INTERIM until the identity provider is
-  chosen: the secret is shared, so it proves an allowed client, not which person is asking.
-* `ActorMiddleware`: the person the changes are made as, from `X-Actor-Uid` (a user uid). It is
-  forwarded to onboard-rules, which looks the person up and reads their permissions from the
-  database. There is no role: a client can no longer say "I am a reviewer".
+* `BearerAuthMiddleware`: the MCP client must present `Authorization: Bearer <credential>`,
+  compared in constant time. Deployed, each credential (`ONBOARD_MCP_CLIENT_TOKENS`) belongs to one
+  person and BINDS the actor: whoever holds it acts as that person and cannot name another. A local
+  server may use one shared secret (`ONBOARD_MCP_CLIENT_TOKEN`), which only proves an allowed client.
+* `ActorMiddleware`: for a shared secret (or none, locally) the person the changes are made as comes
+  from `X-Actor-Uid`; a credential-bound actor is never overridden by it. The uid is forwarded to
+  onboard-rules, which looks the person up and reads their permissions from the database. There is
+  no role: a client can no longer say "I am a reviewer".
 
 Tools only ask `current_actor()`.
 """
@@ -17,6 +19,7 @@ from __future__ import annotations
 import hmac
 import json
 import uuid
+from collections.abc import Mapping
 from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
@@ -54,26 +57,46 @@ async def _respond(send: Send, status: int, code: str, message: str, *, www: boo
 
 
 class BearerAuthMiddleware:
-    """Pure ASGI: every request but /health must carry the client secret. An empty secret
-    (allowed only locally, see config) turns the check off."""
+    """Pure ASGI: every request but /health must carry a credential. A per-person credential binds
+    the actor; a shared secret (local only) does not. No credential configured (allowed only
+    locally, see config) turns the check off."""
 
-    def __init__(self, app: ASGIApp, token: str):
-        self.app, self.token = app, token
+    def __init__(self, app: ASGIApp, token: str = "", tokens: Mapping[str, uuid.UUID] | None = None):
+        self.app, self.token, self.tokens = app, token, dict(tokens or {})
+
+    def _who(self, presented: bytes) -> tuple[bool, uuid.UUID | None]:
+        """Whether the credential is valid and, if it is a person's, who. Every key is compared, so
+        the time taken does not say which one matched."""
+        found: uuid.UUID | None = None
+        ok = bool(self.token) and hmac.compare_digest(presented, self.token.encode())
+        for credential, uid in self.tokens.items():
+            if hmac.compare_digest(presented, credential.encode()):
+                ok, found = True, uid
+        return ok, found
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] != "http" or not self.token or scope["path"] in PUBLIC_PATHS:
+        if (
+            scope["type"] != "http"
+            or not (self.token or self.tokens)
+            or scope["path"] in PUBLIC_PATHS
+        ):
             await self.app(scope, receive, send)
             return
         headers = {k.decode("latin-1").lower(): v.decode("latin-1") for k, v in scope["headers"]}
         scheme, _, presented = headers.get("authorization", "").partition(" ")
-        ok = scheme.lower() == "bearer" and hmac.compare_digest(
-            presented.strip().encode(), self.token.encode()
-        )
+        ok, bound = self._who(presented.strip().encode()) if scheme.lower() == "bearer" else (False, None)
         if not ok:
             log.warning("auth_refused", reason="client_token_invalid", path=scope["path"])
             await _respond(send, 401, "unauthorized", "A valid bearer token is required.", www=True)
             return
-        await self.app(scope, receive, send)
+        if bound is None:
+            await self.app(scope, receive, send)
+            return
+        token = _current.set(Actor(bound))
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            _current.reset(token)
 
 
 class BodyLimitMiddleware:
@@ -129,6 +152,8 @@ class ActorMiddleware:
         headers = {k.decode("latin-1").lower(): v.decode("latin-1") for k, v in scope["headers"]}
         raw = headers.get("x-actor-uid", "").strip()
         token = None
+        if _current.get() is not None:
+            raw = ""  # bound to the person who holds the credential: a header cannot change it
         if raw:
             try:
                 token = _current.set(Actor(uuid.UUID(raw)))

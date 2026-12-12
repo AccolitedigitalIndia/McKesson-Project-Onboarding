@@ -135,3 +135,40 @@ def test_oversized_tool_argument_is_a_tool_error(client) -> None:
     result = r.json()["result"]
     assert result["isError"] is True and "too long" in result["content"][0]["text"]
     assert client.fake.calls == []
+
+
+# ---- a credential belongs to one person ----
+
+
+def test_a_credential_fixes_the_actor_and_a_header_cannot_change_it() -> None:
+    import uuid
+
+    from starlette.applications import Starlette
+    from starlette.responses import JSONResponse
+    from starlette.routing import Route
+
+    from onboard_mcp.context import ActorMiddleware, BearerAuthMiddleware, current_actor
+
+    alex, blake = uuid.UUID(UID), uuid.UUID("00000000-0000-0000-0000-00000000b1e0")
+
+    async def who(request):
+        actor = current_actor()
+        return JSONResponse({"actor": str(actor.uid) if actor else None})
+
+    app = Starlette(routes=[Route("/who", who)])
+    app.add_middleware(ActorMiddleware)
+    app.add_middleware(
+        BearerAuthMiddleware, tokens={"a" * 30: alex, "b" * 30: blake}
+    )
+    with TestClient(app) as c:
+        assert c.get("/who").status_code == 401
+        assert c.get("/who", headers={"Authorization": "Bearer " + "z" * 30}).status_code == 401
+        mine = c.get("/who", headers={"Authorization": "Bearer " + "a" * 30})
+        assert mine.json() == {"actor": str(alex)}
+        # naming someone else changes nothing: the credential decides
+        forged = c.get(
+            "/who", headers={"Authorization": "Bearer " + "a" * 30, "X-Actor-Uid": str(blake)}
+        )
+        assert forged.json() == {"actor": str(alex)}
+        other = c.get("/who", headers={"Authorization": "Bearer " + "b" * 30})
+        assert other.json() == {"actor": str(blake)}

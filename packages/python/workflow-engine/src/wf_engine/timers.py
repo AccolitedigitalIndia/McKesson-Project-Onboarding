@@ -44,6 +44,7 @@ def sla_event(clock: str, kind: str) -> str:
 class ClockPlan:
     clock_changes: tuple[ClockChange, ...]
     actions: tuple[PlannedAction, ...]
+    not_scheduled: tuple[str, ...] = ()  # clocks whose events could not be planned (bad calendar)
 
 
 def _clock_changes(
@@ -108,6 +109,7 @@ def plan(
     clocks = dict(state.clocks)
     clock_changes = _apply_clocks(clocks, _clock_changes(snapshot, changes, now))
     actions: list[PlannedAction] = []
+    not_scheduled: list[str] = []
     for cc in clock_changes:
         if cc.effect != "start":
             continue
@@ -122,7 +124,9 @@ def plan(
             due = due_at(cc.occurred_at, target.target, cal)
         except (KeyError, IntervalError):
             # a calendar the snapshot lacks, or one with no working time: this clock schedules no
-            # events (it still runs); one bad target does not abort the whole evaluation
+            # events (it still runs); one bad target does not abort the whole evaluation. The
+            # caller is told (``not_scheduled``) and logs it: the engine itself does no I/O.
+            not_scheduled.append(cc.clock)
             continue
         if warn_due is not None:
             warning = sla_event(cc.clock, "warning")
@@ -131,4 +135,4 @@ def plan(
             )
         breach = sla_event(cc.clock, "breach")
         actions.append(_schedule(cc.clock, cc.occurred_at, "breach", breach, due, cc.step_code))
-    return ClockPlan(tuple(clock_changes), tuple(actions))
+    return ClockPlan(tuple(clock_changes), tuple(actions), tuple(not_scheduled))

@@ -13,6 +13,7 @@ import uuid
 from datetime import UTC, date, datetime
 from pathlib import Path
 
+from mckesson_db.constants import SYSTEM_USER_UID
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
@@ -21,7 +22,6 @@ from .domain.catalog import Catalog
 from .domain.format import parse_rule
 from .service import (
     CONFIG_KIND,
-    SYSTEM_USER_UID,
     add_audit,
     count_rules,
     expression_of,

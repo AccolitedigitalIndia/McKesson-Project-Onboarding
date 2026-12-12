@@ -54,6 +54,7 @@ from app.runtime.actions import ActionFactory, default_factory
 from app.runtime.evaluation import evaluate_onboarding
 from app.runtime.inbox import Handler, run_consumer
 from app.runtime.inbox_signal import InboxSignal
+from app.runtime.scheduled import run_scheduler
 from app.testui import routes as testui_routes
 
 configure_logging()
@@ -124,11 +125,24 @@ def create_app(
                 ),
                 name="action-executor",
             )
+        scheduler: asyncio.Task[None] | None = None
+        if resolved.scheduler_enabled:
+            scheduler = asyncio.create_task(
+                run_scheduler(
+                    sessions,
+                    app.state.action_factory,
+                    interval_seconds=resolved.scheduler_interval_seconds,
+                    overdue_grace_seconds=resolved.scheduler_overdue_grace_seconds,
+                    stop=stop,
+                ),
+                name="event-scheduler",
+            )
         log.info(
             "worker_started",
             version=__version__,
             consumer=consumer is not None,
             executor=executor is not None,
+            scheduler=scheduler is not None,
         )
         try:
             yield
@@ -138,6 +152,14 @@ def create_app(
                 signal.wake()  # the consumer is waiting on it: let it see the stop flag
             if out_signal is not None:
                 out_signal.wake()
+            if scheduler is not None:
+                try:
+                    await asyncio.wait_for(scheduler, CONSUMER_STOP_TIMEOUT)
+                except TimeoutError:
+                    log.warning("event_scheduler_stop_timeout")
+                    scheduler.cancel()
+                    with contextlib.suppress(asyncio.CancelledError):
+                        await scheduler
             if executor is not None:
                 try:
                     await asyncio.wait_for(executor, CONSUMER_STOP_TIMEOUT)
