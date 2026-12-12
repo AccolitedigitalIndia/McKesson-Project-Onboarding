@@ -51,6 +51,7 @@ class InviteUserPayload(BaseModel):
 
 class InviteUserSender(ActionSender):
     action_type = ActionType.INVITE_USER
+    is_mock = True  # TODO: the real sender must pass ctx.item.idempotency_key
     payload_model = InviteUserPayload
     payload: InviteUserPayload
 

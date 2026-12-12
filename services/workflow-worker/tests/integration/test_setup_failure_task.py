@@ -95,3 +95,20 @@ async def test_a_successful_replay_closes_the_task(world: World) -> None:
         f"SELECT status || '|' || outcome FROM runtime.task WHERE outbox_action_uid = '{uid}'",
     )
     assert state == "done|resolved"
+
+
+async def test_a_failed_validation_is_dead_lettered_with_its_codes_and_makes_a_task(
+    world: World,
+) -> None:
+    """The records the setup made are incomplete: it fails for good (``ValidationFailed``, the
+    problem codes are kept, never values) and staff get the task that restarts S01."""
+    case, uid = await failing_setup_row(world, "onboard.validate_records")
+    got = await row(world, uid)
+    assert got["status"] == "dead_letter"
+    assert str(got["last_error"]).startswith("ValidationFailed: ")
+    task = await scalar(
+        world,
+        "SELECT t.for_role || '|' || t.title || '|' || t.status FROM runtime.task t "
+        f"WHERE t.onboarding_case_uid = '{case}' AND t.outbox_action_uid = '{uid}'",
+    )
+    assert task == "onboarding.specialist|Onboarding setup failed: onboard.validate_records|open"

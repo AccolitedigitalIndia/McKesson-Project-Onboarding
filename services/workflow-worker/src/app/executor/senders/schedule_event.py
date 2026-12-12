@@ -48,6 +48,7 @@ class ScheduleEventPayload(BaseModel):
 
 class ScheduleEventSender(ActionSender):
     action_type = ActionType.SCHEDULE_EVENT
+    writes_only_own_transaction = True
     payload_model = ScheduleEventPayload
     payload: ScheduleEventPayload
 

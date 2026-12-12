@@ -43,10 +43,15 @@ class AssignOwner(ActionExecutor):
             raise ApiError(
                 422, "owner_required", "Name the user who owns the case (owner_user_uid)"
             ) from None
-        previous = await ctx.repo.assign_owner(case, owner)
-        role = ctx.event.data.get("owner_role")  # the task that raised this event names the role
+        # The role comes from the task that raised the event (its answer options are workflow
+        # configuration, and ``approve_task`` puts the role in the event itself). It is checked
+        # before anything is written. An ``/events`` caller (an administrator) who leaves it out
+        # gets only the general check in ``assign_owner``: an active internal user with a role in
+        # the case's tenant.
+        role = ctx.event.data.get("owner_role")
         if role and not await _holds(ctx, owner, str(role)):
             raise ApiError(422, "owner_not_allowed", f"The owner must hold the role {role}")
+        previous = await ctx.repo.assign_owner(case, owner)
         log.info(
             "case_owner_assigned",
             onboarding_case_uid=str(case.uid),

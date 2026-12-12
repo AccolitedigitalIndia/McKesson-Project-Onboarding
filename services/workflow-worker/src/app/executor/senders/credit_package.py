@@ -33,6 +33,7 @@ class SendCreditPackagePayload(BaseModel):
 
 class SendCreditPackageSender(ActionSender):
     action_type = ActionType.SEND_CREDIT_PACKAGE
+    is_mock = True  # TODO: the real sender must pass ctx.item.idempotency_key
     payload_model = SendCreditPackagePayload
     payload: SendCreditPackagePayload
 

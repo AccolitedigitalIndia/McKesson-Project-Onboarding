@@ -80,6 +80,12 @@ class ActionSender(ABC):
 
     action_type: ClassVar[ActionType]
     payload_model: ClassVar[type[BaseModel]]
+    # True while the sender calls nothing outside (a placeholder for the real one). A sender that
+    # is not a mock and calls an outside system must pass ``ctx.item.idempotency_key``.
+    is_mock: ClassVar[bool] = False
+    # True when everything the sender writes goes through ``ctx.session`` (rolled back with the
+    # send), so a retry cannot act twice outside.
+    writes_only_own_transaction: ClassVar[bool] = False
 
     def __init__(self, payload: BaseModel) -> None:
         self.payload = payload

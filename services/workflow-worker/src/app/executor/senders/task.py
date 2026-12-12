@@ -49,6 +49,7 @@ class CreateTaskPayload(BaseModel):
 
 class CreateTaskSender(ActionSender):
     action_type = ActionType.CREATE_TASK
+    writes_only_own_transaction = True
     payload_model = CreateTaskPayload
     payload: CreateTaskPayload
 

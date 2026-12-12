@@ -39,6 +39,11 @@ class SenderFactory:
         return sender
 
     @property
+    def senders(self) -> dict[ActionType, type[ActionSender]]:
+        """The registered sender classes by action type (a copy)."""
+        return dict(self._registry)
+
+    @property
     def types(self) -> frozenset[ActionType]:
         """The kinds of action that can be sent."""
         return frozenset(self._registry)
