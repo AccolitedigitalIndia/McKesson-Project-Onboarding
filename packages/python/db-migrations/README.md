@@ -123,6 +123,8 @@ migrations/
     WFE_0003_task_for_role_and_user_type.py  runtime.task.for_role / for_user_type: who a task is for (role, internal or external)
     WFE_0004_retire_queue_part1.py      tasks are addressed by role, user type and priority, not by a queue: backfill, queue_uid optional, escalation tables dropped (part 2 drops config.queue)
     WFE_0005_milestones.py              handoff readiness: config.milestone, the milestones each function needs and the fact that marks each
+    WFE_0006_scheduled_event_cancelled.py  a restarted step cancels the events it had scheduled (status cancelled)
+    WFE_0007_case_owner_user.py            a case can have an owner (a person), set by the assign_owner action
 tests/
   unit/                                 no database needed
   integration/                          needs PostgreSQL 16 (see Tests)

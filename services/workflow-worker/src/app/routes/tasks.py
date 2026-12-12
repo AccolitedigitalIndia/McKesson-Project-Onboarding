@@ -26,7 +26,9 @@ from app.db import get_session
 from app.deps import required_scope
 from app.errors import ApiError
 from app.executor.base import PermanentFailure
+from app.executor.senders.task import OPEN_QUESTION_KEY
 from app.repository.intake import IntakeRepository
+from app.repository.staff import StaffRepository
 from app.repository.tasks import OPEN_STATUSES, TaskRepository, TaskRow
 from app.runtime.actions import ActionFactory
 from app.runtime.intake import accept_event
@@ -44,6 +46,10 @@ class AnswerOption(BaseModel):
     status: str
     label: str
     ask_identifiers: list[str] = Field(default_factory=list)  # numbers to type in for this answer
+    requires_note: bool = False  # the person must give a text (the reason for ending the case)
+    ask_values: list[str] = Field(default_factory=list)  # data fields to type in for this answer
+    ask_owner: bool = False  # the person names the user who owns the case
+    owner_role: str | None = None  # the role that user must hold (the list to pick from)
 
 
 class TaskOut(BaseModel):
@@ -59,6 +65,7 @@ class TaskOut(BaseModel):
     simulated: bool = False
     title: str
     context: dict[str, Any]
+    open_question: str | None = None  # what is not decided about this task: a red alert
     status: str
     priority: int
     due_at: datetime | None
@@ -84,6 +91,8 @@ class ApproveIn(BaseModel):
     values: dict[str, Any] = Field(default_factory=dict)
     # the answer chosen, for a task that stands in for an outside system (``answer_options``)
     answer: str | None = Field(default=None, min_length=1, max_length=60)
+    # the user who becomes the owner of the case, for a task whose event has ``assign_owner``
+    owner_user_uid: uuid.UUID | None = None
 
 
 class Approved(BaseModel):
@@ -159,6 +168,10 @@ def _out(
             status=str(o["status"]),
             label=str(o.get("label") or o["status"]),
             ask_identifiers=[str(i) for i in o.get("ask_identifiers") or []],
+            requires_note=bool(o.get("requires_note")),
+            ask_values=[str(f) for f in o.get("ask_values") or []],
+            ask_owner=bool(o.get("ask_owner")),
+            owner_role=str(o["owner_role"]) if o.get("owner_role") else None,
         )
         for o in options or []
     ]
@@ -174,7 +187,8 @@ def _out(
         user_type=t.for_user_type,
         simulated=t.for_role == ADAPTER_ROLE,
         title=t.title,
-        context=t.context,
+        context={k: v for k, v in t.context.items() if k != OPEN_QUESTION_KEY},
+        open_question=t.context.get(OPEN_QUESTION_KEY),
         status=t.status,
         priority=t.priority,
         due_at=t.due_at,
@@ -234,6 +248,18 @@ async def approve_task(
         if chosen is None:
             allowed = ", ".join(str(o.get("status")) for o in options)
             raise ApiError(422, "unknown_answer", f"The answer must be one of: {allowed}")
+        if chosen.get("requires_note") and not (body.note and body.note.strip()):
+            raise ApiError(422, "note_required", "This answer needs a text giving the reason")
+        if chosen.get("ask_owner") and body.owner_user_uid is None:
+            raise ApiError(422, "owner_required", "This answer needs the user who owns the case")
+        if chosen.get("ask_owner") and chosen.get("owner_role"):
+            if not await StaffRepository(session).holds(body.owner_user_uid, chosen["owner_role"]):
+                raise ApiError(
+                    422, "owner_not_allowed", f"The owner must hold the role {chosen['owner_role']}"
+                )
+        absent = [f for f in chosen.get("ask_values") or [] if body.values.get(f) in (None, "")]
+        if absent:
+            raise ApiError(422, "answer_needs_value", f"This answer needs: {', '.join(absent)}")
         missing = [i for i in chosen.get("ask_identifiers") or [] if not body.identifiers.get(i)]
         if missing:
             raise ApiError(
@@ -272,7 +298,12 @@ async def approve_task(
                 dedupe_key=f"task:{task_id}:{chosen['status'] if chosen else OUTCOME_APPROVED}",
                 subject=Subject(onboarding_id=task.onboarding_case_uid),
                 status=status,
-                data=task.completion_event_data or {},
+                reason=chosen.get("reason") if chosen is not None and task.answers else None,
+                data={
+                    **(task.completion_event_data or {}),
+                    **({"note": body.note} if chosen is not None and body.note else {}),
+                    **({"owner_user_uid": str(body.owner_user_uid)} if body.owner_user_uid else {}),
+                },
                 actor=body.actor,
                 identifiers=identifiers,
                 values=values,

@@ -20,6 +20,7 @@ VALUES
   ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'npi_failed', 'NPI lookup failed unexpectedly', 'boolean', 'integration', 'internal', false),
   ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'sap_account_number', 'SAP account number', 'identifier', 'integration', 'internal', false),
   ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'primary_contact_email', 'Primary contact email', 'text', 'customer', 'confidential', true),
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'intake_document_set', 'Documents the intake form asks for (full or small set)', 'text', 'customer', 'internal', false),
   ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'legal_name', 'Legal name', 'text', 'customer', 'confidential', false),
   ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'address', 'Business address', 'json', 'customer', 'confidential', true),
   ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'npi', 'Organization NPI', 'text', 'sales', 'confidential', true),

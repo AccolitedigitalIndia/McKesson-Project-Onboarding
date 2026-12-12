@@ -1,14 +1,20 @@
-"""Workflow v2, step 1 (ON SVOC): the entities, the three lookups, the HIN, the score, Step 2.
+"""Workflow v2.1, steps 1 and 2 (designdocs/wf/WF_V2_Flow.html): the whole of release 1 so far.
 
-Seeds from ``int-test/db/v2``, published next to the 21-step workflow (which it must not change).
-Everything runs in one rolled-back transaction, with the controller, the executor and the
-simulated adapters, as ``test_s01_chain`` does. Time is moved by pulling the saved due times back.
+Step 1 (ON SVOC): the entities, the mandatory fields, the three lookups, the HIN the system asks
+for itself, and the Sales review that is always raised (release, run the lookups again, cancel).
+Step 2 (Invitation): the invitation, its 48 and 72 hour clocks, a failed call, a bounce, the
+sign-in. At the release a team lead assigns the case and MDM creates the shell account.
+
+Seeds from ``int-test/db`` and ``int-test/db/v2`` (the only workflow), then runs everything in one
+rolled-back transaction, with the controller, the executor and the simulated adapters, as
+``test_s01_chain`` does. Time is moved by pulling the saved due times back.
 """
 
 from __future__ import annotations
 
 import uuid
 from collections.abc import AsyncIterator
+from typing import Any
 
 import httpx
 import pytest
@@ -16,34 +22,41 @@ import pytest_asyncio
 from mckesson_db import normalize_url
 from sqlalchemy.ext.asyncio import AsyncConnection, create_async_engine
 
+from app.executor.base import PermanentFailure
+from app.executor.senders.invite import InviteUserSender
 from app.runtime.actions import default_factory as event_actions
 from app.runtime.scheduled import deliver_due
 from tests.integration.test_evaluation import (  # noqa: F401  (fixtures)
     client,
-    contact_start,
     db,
     evaluate,
     event,
     post,
     step_status,
 )
+from tests.integration.test_event_api import EMAIL, start_event
 from tests.integration.test_s01_chain import sessions, settle
-from tests.integration.test_tasks import approve_body
 from tests.sql_files import SCRIPTS_DIR, scripts, statements
 
 V2 = SCRIPTS_DIR / "v2"
+SALES_REVIEW = "Sales review of what was found"
+REVIEW_TITLE = f"{SALES_REVIEW}: release the case, run the lookups again, or cancel it"
+MANDATORY = "Mandatory fields are missing"
+ASSIGN = "Assign the case"
+SHELL = "Create the shell account"
+OWNER = (
+    "00000000-0000-0000-0002-000000000101"  # the test Onboarding Specialist (006_staff_users.sql)
+)
+TEAM_LEAD = "00000000-0000-0000-0002-000000000102"
 
 
 @pytest_asyncio.fixture(scope="module")
-async def published(database_url: str) -> AsyncIterator[AsyncConnection]:
-    engine = create_async_engine(normalize_url(database_url))
+async def published(fresh_workflow_schema: str) -> AsyncIterator[AsyncConnection]:
+    # a published version cannot be changed, so the run starts from empty schemas
+    engine = create_async_engine(normalize_url(fresh_workflow_schema))
     async with engine.connect() as conn:
         outer = await conn.begin()
-        for path in [
-            *scripts(),
-            SCRIPTS_DIR / "publish" / "090_publish.sql",
-            *sorted(V2.glob("*.sql")),
-        ]:
+        for path in [*scripts(), *sorted(V2.glob("*.sql"))]:
             for statement in statements(path.read_text(encoding="utf-8")):
                 await conn.exec_driver_sql(statement)
         yield conn
@@ -51,65 +64,134 @@ async def published(database_url: str) -> AsyncIterator[AsyncConnection]:
     await engine.dispose()
 
 
-def v2_start(opportunity: str) -> dict[str, object]:
-    return {**contact_start(opportunity), "customer_type": "wf_v2"}
+# ---------------------------------------------------------------- helpers
+def v2_start(opportunity: str, *, without: tuple[str, ...] = ()) -> dict[str, Any]:
+    """A start event with every mandatory field, less the ones named."""
+    body = start_event(
+        opportunity,
+        identifiers={"npi": "1234567893"},
+    )
+    body["values"] = {
+        **body["values"],
+        "legal_name": "Patel Ophthalmology",
+        "address": {"city": "Austin", "state": "TX"},
+    }
+    for key in without:
+        del body["values"][key]
+    return body
 
 
-async def begin_v2(client: httpx.AsyncClient, opportunity: str) -> str:  # noqa: F811
-    response = await post(client, v2_start(opportunity))
+async def begin(client: httpx.AsyncClient, opportunity: str, **kw: Any) -> str:  # noqa: F811
+    response = await post(client, v2_start(opportunity, **kw))
     assert response.status_code == 202, response.text
     return str(response.json()["onboarding_case_uid"])
 
 
-async def rows(db: AsyncConnection, sql: str) -> list[tuple[object, ...]]:  # noqa: F811
+async def rows(db: AsyncConnection, sql: str) -> list[tuple[Any, ...]]:  # noqa: F811
     return [tuple(r) for r in (await db.exec_driver_sql(sql)).all()]
 
 
 async def open_tasks(db: AsyncConnection, case: str) -> dict[str, str]:  # noqa: F811
-    """Title -> queue of the tasks still open."""
+    """Title -> role of the tasks still open."""
     found = await rows(
         db,
-        "SELECT t.title, q.queue_key FROM runtime.task t "
-        "JOIN config.queue q ON q.uid = t.queue_uid "
-        f"WHERE t.onboarding_case_uid = '{case}' AND t.status IN ('open', 'in_progress')",
+        "SELECT title, for_role FROM runtime.task "
+        f"WHERE onboarding_case_uid = '{case}' AND status IN ('open', 'in_progress')",
     )
-    return {str(t): str(q) for t, q in found}
+    return {str(t): str(r) for t, r in found}
+
+
+def titled(tasks: dict[str, str], start: str) -> list[str]:
+    return [t for t in tasks if t.startswith(start)]
 
 
 async def task_id(db: AsyncConnection, case: str, title_start: str) -> str:  # noqa: F811
     found = await rows(
         db,
         f"SELECT uid FROM runtime.task WHERE onboarding_case_uid = '{case}' "
-        f"AND title LIKE '{title_start}%'",
+        f"AND title LIKE '{title_start}%' AND status IN ('open', 'in_progress')",
     )
-    assert len(found) == 1, found
+    assert len(found) == 1, (title_start, found)
     return str(found[0][0])
 
 
-async def scheduled(db: AsyncConnection, case: str) -> dict[str, str]:  # noqa: F811
+async def answer(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    case: str,
+    title_start: str,
+    status: str,
+    **body: Any,
+) -> httpx.Response:
+    task = await task_id(db, case, title_start)
+    return await client.post(
+        f"/tasks/{task}/approve", json={"actor": "a.shah", "answer": status, **body}
+    )
+
+
+async def case_status(db: AsyncConnection, case: str) -> str:  # noqa: F811
+    return str(
+        (await rows(db, f"SELECT status FROM runtime.onboarding_case WHERE uid = '{case}'"))[0][0]
+    )
+
+
+async def run_no(db: AsyncConnection, case: str, step: str) -> int:  # noqa: F811
+    found = await rows(
+        db,
+        "SELECT i.run_no FROM runtime.workflow_step_instance i "
+        "JOIN config.workflow_step s ON s.uid = i.workflow_step_uid "
+        f"WHERE i.onboarding_case_uid = '{case}' AND s.code = '{step}'",
+    )
+    return int(found[0][0])
+
+
+async def scheduled(db: AsyncConnection, case: str) -> list[tuple[str, str]]:  # noqa: F811
     found = await rows(
         db,
         "SELECT event_type, status FROM runtime.scheduled_event "
-        f"WHERE onboarding_case_uid = '{case}'",
+        f"WHERE onboarding_case_uid = '{case}' ORDER BY event_type, status",
     )
-    return {str(t): str(s) for t, s in found}
+    return [(str(t), str(s)) for t, s in found]
 
 
-async def decisions(db: AsyncConnection, case: str) -> list[str]:  # noqa: F811
+async def outbox_calls(db: AsyncConnection, case: str) -> list[str]:  # noqa: F811
     found = await rows(
         db,
-        "SELECT kind || ':' || outcome FROM runtime.onboarding_case_decision "
-        f"WHERE onboarding_case_uid = '{case}' ORDER BY decided_at",
+        "SELECT coalesce(payload->>'operation', action_type) FROM runtime.outbox_action "
+        f"WHERE onboarding_case_uid = '{case}' ORDER BY created_at",
     )
     return [str(r[0]) for r in found]
 
 
-async def move_time(db: AsyncConnection, case: str, days: int) -> None:  # noqa: F811
-    """As if ``days`` days had passed: every event still to come is pulled closer."""
-    await db.exec_driver_sql(
-        "UPDATE runtime.scheduled_event SET due_at = due_at - make_interval(days => "
-        f"{days}) WHERE onboarding_case_uid = '{case}' AND status = 'scheduled'"
+async def value(db: AsyncConnection, case: str, field: str) -> Any:  # noqa: F811
+    found = await rows(
+        db,
+        "SELECT v.value_text FROM runtime.onboarding_case_value v "
+        "JOIN config.data_field f ON f.uid = v.data_field_uid "
+        f"WHERE v.onboarding_case_uid = '{case}' AND f.field_key = '{field}' AND v.is_current",
     )
+    return found[0][0] if found else None
+
+
+async def pull_back(db: AsyncConnection, case: str, hours: int) -> None:  # noqa: F811
+    """As if ``hours`` hours had passed: every event still to come is that much closer."""
+    await db.exec_driver_sql(
+        f"UPDATE runtime.scheduled_event SET due_at = due_at - interval '{hours} hours' "
+        f"WHERE onboarding_case_uid = '{case}' AND status = 'scheduled'"
+    )
+
+
+async def age_events(db: AsyncConnection, case: str) -> None:  # noqa: F811
+    """Everything received so far is a minute older. A restart forgets the events that came before
+    it, and the whole test runs in one transaction, where now() is one instant for every row."""
+    await db.exec_driver_sql(
+        "UPDATE runtime.event_inbox SET received_at = received_at - interval '1 minute' "
+        f"WHERE onboarding_case_uid = '{case}'"
+    )
+
+
+async def deliver(db: AsyncConnection, case: str) -> int:  # noqa: F811
+    return await deliver_due(sessions(db), event_actions(), case_uid=uuid.UUID(case))
 
 
 @pytest.fixture
@@ -122,165 +204,502 @@ def hibcc_has_no_hin(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("app.adapters.simulated.has_a_hin", lambda tenant_code: False)
 
 
-async def test_a_wf_v2_start_runs_on_the_new_workflow_and_the_old_one_is_unchanged(
+async def to_review(client: httpx.AsyncClient, db: AsyncConnection, opp: str) -> str:  # noqa: F811
+    """A case whose lookups are done, waiting for Sales."""
+    case = await begin(client, opp)
+    await settle(db, case)
+    assert titled(await open_tasks(db, case), SALES_REVIEW)
+    return case
+
+
+async def released(client: httpx.AsyncClient, db: AsyncConnection, opp: str) -> str:  # noqa: F811
+    case = await to_review(client, db, opp)
+    assert (await answer(client, db, case, SALES_REVIEW, "release")).status_code == 200
+    await settle(db, case)
+    return case
+
+
+# ---------------------------------------------------------------- Step 1
+async def test_a_start_runs_on_the_only_workflow(
     client: httpx.AsyncClient,  # noqa: F811
     db: AsyncConnection,  # noqa: F811
 ) -> None:
-    case = await begin_v2(client, "v2-start-1")
+    case = await begin(client, "v21-start-1")
     await evaluate(db, case)
     assert await step_status(db, case) == {"S01": "started"}
-    workflow = await rows(
+    assert await rows(
         db,
         "SELECT w.workflow_key FROM runtime.onboarding_case c "
         "JOIN config.workflow_version v ON v.uid = c.workflow_version_uid "
         f"JOIN config.workflow w ON w.uid = v.workflow_uid WHERE c.uid = '{case}'",
-    )
-    assert workflow == [("onboarding_v2",)]
-    old = await post(
-        client, {**contact_start("v2-start-2"), "customer_type": "independent_pharmacy"}
-    )
-    other = str(old.json()["onboarding_case_uid"])
-    await evaluate(db, other)
-    assert "S21" in await step_status(db, other)  # the 21-step workflow, as before
+    ) == [("onboarding_v2",)]
 
 
-async def test_a_hin_from_hibcc_and_a_satisfied_score_start_step_2_at_once(
+async def test_the_sales_review_is_always_raised_even_when_every_lookup_found_something(
     client: httpx.AsyncClient,  # noqa: F811
     db: AsyncConnection,  # noqa: F811
     hibcc_has_a_hin: None,
 ) -> None:
-    case = await begin_v2(client, "v2-happy-1")
+    case = await begin(client, "v21-review-1")
     await settle(db, case)
-    assert await step_status(db, case) == {"S01": "done", "S02": "started"}
-    assert await decisions(db, case) == ["augmentation:satisfied"]
-    assert await open_tasks(db, case) == {}
-    assert await scheduled(db, case) == {}  # no HIN to wait for: no timers
-    results = await rows(
-        db,
-        "SELECT f.field_key FROM runtime.onboarding_case_value v "
-        "JOIN config.data_field f ON f.uid = v.data_field_uid "
-        f"WHERE v.onboarding_case_uid = '{case}' AND f.field_key LIKE '%\\_result'",
+    # no score, no gate: the lookups are done, so the case goes to Sales
+    assert await open_tasks(db, case) == {REVIEW_TITLE: "sales.account_manager"}
+    assert await step_status(db, case) == {"S01": "started"}
+    assert (
+        await rows(
+            db,
+            "SELECT 1 FROM runtime.onboarding_case_decision "
+            f"WHERE onboarding_case_uid = '{case}' AND kind = 'augmentation'",
+        )
+        == []
     )
-    assert {r[0] for r in results} == {
-        "lexisnexis_result",
-        "hibcc_result",
-        "npi_result",
-    }
+    calls = await outbox_calls(db, case)
+    assert {"lexisnexis.lookup", "hibcc.lookup", "npi.lookup"} <= set(calls)
+    assert "hibcc.request_hin" not in calls  # it had a HIN
+    assert "augmentation.score" not in calls
+    listed = (await client.get("/tasks", params={"onboarding_id": case})).json()
+    assert [(t["role"], t["user_type"]) for t in listed] == [("sales.account_manager", "internal")]
 
 
-async def test_without_a_hin_a_task_asks_for_one_and_the_score_waits_for_it(
+async def test_a_missing_mandatory_field_holds_the_lookups_until_sales_acts(
     client: httpx.AsyncClient,  # noqa: F811
     db: AsyncConnection,  # noqa: F811
-    hibcc_has_no_hin: None,
 ) -> None:
-    case = await begin_v2(client, "v2-hin-1")
+    case = await begin(client, "v21-mand-1", without=("specialty",))
     await settle(db, case)
-    assert await step_status(db, case) == {"S01": "started"}
-    assert await decisions(db, case) == []  # the score has not run
-    assert await open_tasks(db, case) == {
-        "Request a HIN from HIBCC and record it": "onboarding_specialist"
-    }
-    assert set(await scheduled(db, case)) == {
-        "workflow.timer.s01_hin.reminder_due",
-        "workflow.timer.s01_hin.expiry_due",
-    }
-    # the person records the HIN HIBCC issued: the score runs, and Step 2 starts
-    task = await task_id(db, case, "Request a HIN")
-    done = await client.post(
-        f"/tasks/{task}/approve", json=approve_body(identifiers={"hin": "HIN-0001"})
-    )
+    assert titled(await open_tasks(db, case), MANDATORY)
+    calls = await outbox_calls(db, case)
+    assert not {"lexisnexis.lookup", "hibcc.lookup", "npi.lookup"} & set(calls)
+    assert not titled(await open_tasks(db, case), SALES_REVIEW)
+
+
+async def test_overriding_the_missing_fields_needs_a_reason_and_starts_the_lookups(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+) -> None:
+    case = await begin(client, "v21-mand-2", without=("specialty",))
+    await settle(db, case)
+    refused = await answer(client, db, case, MANDATORY, "override")
+    assert refused.status_code == 422 and refused.json()["error"]["code"] == "note_required"
+    done = await answer(client, db, case, MANDATORY, "override", note="the customer has none")
     assert done.status_code == 200, done.text
     await settle(db, case)
-    assert await step_status(db, case) == {"S01": "done", "S02": "started"}
-    assert await decisions(db, case) == ["augmentation:satisfied"]
+    assert {"lexisnexis.lookup", "hibcc.lookup", "npi.lookup"} <= set(await outbox_calls(db, case))
+    assert titled(await open_tasks(db, case), SALES_REVIEW)
 
 
-async def test_the_hin_reminder_after_10_days_and_the_expiry_after_20(
+async def test_correcting_the_missing_fields_records_them_and_starts_the_lookups(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+) -> None:
+    case = await begin(client, "v21-mand-3", without=("specialty",))
+    await settle(db, case)
+    values = {
+        "legal_name": "Patel Ophthalmology",
+        "address": {"city": "Austin", "state": "TX"},
+        "primary_contact_email": EMAIL,
+        "specialty": "ophthalmology",
+        "location_count": 3,
+    }
+    missing = await answer(client, db, case, MANDATORY, "corrected")
+    assert missing.status_code == 422  # the answer asks for the fields
+    done = await answer(client, db, case, MANDATORY, "corrected", values=values)
+    assert done.status_code == 200, done.text
+    await settle(db, case)
+    assert await value(db, case, "specialty") == "ophthalmology"
+    assert titled(await open_tasks(db, case), SALES_REVIEW)
+
+
+async def test_without_a_hin_the_system_asks_hibcc_itself_with_no_task_and_no_timers(
     client: httpx.AsyncClient,  # noqa: F811
     db: AsyncConnection,  # noqa: F811
     hibcc_has_no_hin: None,
 ) -> None:
-    case = await begin_v2(client, "v2-hin-2")
+    case = await begin(client, "v21-hin-1")
     await settle(db, case)
+    assert "hibcc.request_hin" in await outbox_calls(db, case)
+    assert list(await open_tasks(db, case)) == [REVIEW_TITLE]
+    assert await scheduled(db, case) == []
+    # HIBCC answers later, as an event, and the HIN is recorded
+    issued = event("hibcc.hin.issued", {"onboarding_id": case}, identifiers={"hin": "HIN-0001"})
+    assert (await post(client, issued)).status_code == 202
+    await settle(db, case)
+    assert await rows(
+        db,
+        "SELECT id_value FROM runtime.tenant_id t JOIN runtime.onboarding_case c "
+        f"ON c.tenant_uid = t.tenant_uid WHERE c.uid = '{case}' AND t.id_type = 'hin'",
+    ) == [("HIN-0001",)]
+
+
+async def test_running_the_lookups_again_restarts_step_1_and_raises_a_new_review(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,
+) -> None:
+    case = await to_review(client, db, "v21-rerun-1")
+    assert await run_no(db, case, "S01") == 1
+    assert (await answer(client, db, case, SALES_REVIEW, "rerun")).status_code == 200
+    await settle(db, case)
+    assert await run_no(db, case, "S01") == 2
+    assert await step_status(db, case) == {"S01": "started"}
+    # the lookups were asked again, in the new run, and Sales has one open review again
+    assert (await outbox_calls(db, case)).count("npi.lookup") == 2
+    assert len(titled(await open_tasks(db, case), SALES_REVIEW)) == 1
+    assert await rows(
+        db,
+        "SELECT count(*) FROM runtime.task WHERE title LIKE 'Sales review%' "
+        f"AND onboarding_case_uid = '{case}'",
+    ) == [(2,)]
+
+
+async def test_releasing_the_case_ends_step_1_and_starts_step_2(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,
+) -> None:
+    case = await released(client, db, "v21-release-1")
+    assert await step_status(db, case) == {"S01": "done", "S02": "started"}
+    assert await rows(
+        db,
+        "SELECT kind || ':' || outcome FROM runtime.onboarding_case_decision "
+        f"WHERE onboarding_case_uid = '{case}'",
+    ) == [("launch:confirmed",)]
+
+
+async def test_cancelling_from_the_review_ends_the_case_and_all_open_work(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,
+) -> None:
+    case = await to_review(client, db, "v21-cancel-1")
+    refused = await answer(client, db, case, SALES_REVIEW, "cancel")
+    assert refused.status_code == 422  # a reason in words is required
+    done = await answer(client, db, case, SALES_REVIEW, "cancel", note="customer withdrew")
+    assert done.status_code == 200, done.text
+    await settle(db, case)
+    assert await case_status(db, case) == "cancelled"
+    assert await open_tasks(db, case) == {}
+    assert await rows(
+        db,
+        "SELECT to_status, note FROM runtime.onboarding_status_history "
+        f"WHERE onboarding_case_uid = '{case}' AND to_status = 'cancelled'",
+    ) == [("cancelled", "customer withdrew")]
+
+
+async def test_cancelling_after_the_release_cancels_the_scheduled_events_and_open_tasks(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,
+) -> None:
+    case = await released(client, db, "v21-cancel-2")
+    assert {s for _, s in await scheduled(db, case)} == {"scheduled"}
+    cancel = event(
+        "command_center.onboarding.cancelled",
+        {"onboarding_id": case},
+        reason="terminated_by_person",
+        data={"note": "no longer a customer"},
+    )
+    assert (await post(client, cancel)).status_code == 202
+    await settle(db, case)
+    assert await case_status(db, case) == "cancelled"
+    assert await open_tasks(db, case) == {}
+    assert {s for _, s in await scheduled(db, case)} == {"cancelled"}
+
+
+# ---------------------------------------------------------------- at the release
+async def test_at_the_release_the_team_lead_and_mdm_get_a_task_at_the_same_time(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,
+) -> None:
+    case = await released(client, db, "v21-rel-2")
+    tasks = await open_tasks(db, case)
+    assert (
+        tasks["Assign the case: pick the Onboarding Specialist who owns it"]
+        == "onboarding.team_lead"
+    )
+    assert tasks["Create the shell account (stub values) in SAP"] == "mdm.specialist"
+    assert "invite_user" in await outbox_calls(db, case)  # the invitation goes out with them
+
+
+async def test_assigning_the_case_sets_its_owner_and_only_an_internal_user_can_own_it(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,
+) -> None:
+    case = await released(client, db, "v21-rel-3")
+    assert await rows(
+        db, f"SELECT owner_user_uid FROM runtime.onboarding_case WHERE uid = '{case}'"
+    ) == [(None,)]
+    needs_owner = await answer(client, db, case, ASSIGN, "assign")
+    assert needs_owner.status_code == 422
+    stranger = await answer(client, db, case, ASSIGN, "assign", owner_user_uid=str(uuid.uuid4()))
+    assert stranger.status_code == 422
+    assert stranger.json()["error"]["code"] == "owner_not_allowed"
+    wrong_role = await answer(client, db, case, ASSIGN, "assign", owner_user_uid=TEAM_LEAD)
+    assert wrong_role.status_code == 422  # the team lead does not hold the specialist role
+    done = await answer(client, db, case, ASSIGN, "assign", owner_user_uid=OWNER)
+    assert done.status_code == 200, done.text
+    assert await rows(
+        db, f"SELECT owner_user_uid FROM runtime.onboarding_case WHERE uid = '{case}'"
+    ) == [(uuid.UUID(OWNER),)]
+
+
+async def test_the_assign_task_names_the_role_and_the_staff_list_offers_its_users(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,
+) -> None:
+    case = await released(client, db, "v21-rel-5")
+    listed = (await client.get("/tasks", params={"onboarding_id": case})).json()
+    (assign,) = [t for t in listed if t["title"].startswith(ASSIGN)]
+    (option,) = assign["answer_options"]
+    assert option["ask_owner"] is True and option["owner_role"] == "onboarding.specialist"
+    staff = await client.get("/staff", params={"role": option["owner_role"]})
+    assert staff.status_code == 200
+    assert [s["user_id"] for s in staff.json()] == [OWNER]  # one test user for the role
+    assert all("email" not in s for s in staff.json())
+    assert (await client.get("/staff", params={"role": "no.such.role"})).json() == []
+
+
+async def test_there_is_a_test_user_for_each_internal_role(
+    db: AsyncConnection,  # noqa: F811
+) -> None:
+    roles = await rows(
+        db,
+        "SELECT g.group_name FROM onboard.auth_group g WHERE g.role_type = 'internal' "
+        "AND g.is_active ORDER BY 1",
+    )
+    held = await rows(
+        db,
+        "SELECT g.group_name FROM onboard.user_group ug JOIN onboard.auth_group g "
+        'ON g.uid = ug.group_uid JOIN onboard."user" u ON u.uid = ug.user_uid '
+        "WHERE u.email LIKE 'dev.%@example.invalid' AND u.status = 'active' ORDER BY 1",
+    )
+    assert held == roles
+
+
+async def test_the_shell_account_number_is_recorded_when_its_event_arrives(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,
+) -> None:
+    case = await released(client, db, "v21-rel-4")
+    assert (await answer(client, db, case, SHELL, "created")).status_code == 200
+    assert await value(db, case, "sap_account_number") is None  # the task alone records nothing
+    number = event(
+        "salesforce.account.number_returned",
+        {"onboarding_id": case},
+        values={"sap_account_number": "0001234567"},
+    )
+    assert (await post(client, number)).status_code == 202
+    await settle(db, case)
+    assert await value(db, case, "sap_account_number") == "0001234567"
+    assert not titled(await open_tasks(db, case), SHELL)
+
+
+# ---------------------------------------------------------------- Step 2
+async def test_the_invitation_starts_the_48_and_72_hour_clocks(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,
+) -> None:
+    case = await released(client, db, "v21-inv-1")
+    assert await scheduled(db, case) == [
+        ("workflow.timer.s02_lockout.due", "scheduled"),
+        ("workflow.timer.s02_reminder.due", "scheduled"),
+    ]
     due = await rows(
         db,
-        "SELECT event_type, round(extract(epoch FROM due_at - created_at) / 86400) "
+        "SELECT event_type, round(extract(epoch FROM due_at - created_at) / 3600) "
         f"FROM runtime.scheduled_event WHERE onboarding_case_uid = '{case}' ORDER BY 2",
     )
-    assert [(t, int(d)) for t, d in due] == [
-        ("workflow.timer.s01_hin.reminder_due", 10),
-        ("workflow.timer.s01_hin.expiry_due", 20),
+    assert [(t, int(h)) for t, h in due] == [
+        ("workflow.timer.s02_reminder.due", 48),
+        ("workflow.timer.s02_lockout.due", 72),
     ]
-    await move_time(db, case, 11)  # a day over, so it is due
-    assert await deliver_due(sessions(db), event_actions(), case_uid=uuid.UUID(case)) == 1
-    await settle(db, case)
-    titles = await open_tasks(db, case)
-    assert "Reminder: the HIN has not been issued (requested 10 days ago)" in titles
-    assert not any(t.startswith("The HIN request has expired") for t in titles)
-    await move_time(db, case, 10)
-    await deliver_due(sessions(db), event_actions(), case_uid=uuid.UUID(case))
-    await settle(db, case)
-    assert any(t.startswith("The HIN request has expired") for t in await open_tasks(db, case))
-    assert await step_status(db, case) == {"S01": "started"}  # still waiting for the HIN
 
 
-async def test_a_reminder_that_comes_after_the_hin_was_recorded_makes_no_task(
+async def test_after_48_hours_the_customer_gets_a_reminder_and_the_specialist_a_task(
     client: httpx.AsyncClient,  # noqa: F811
     db: AsyncConnection,  # noqa: F811
-    hibcc_has_no_hin: None,
+    hibcc_has_a_hin: None,
 ) -> None:
-    case = await begin_v2(client, "v2-hin-3")
+    case = await released(client, db, "v21-inv-2")
+    await pull_back(db, case, 49)
+    assert await deliver(db, case) == 1
     await settle(db, case)
-    task = await task_id(db, case, "Request a HIN")
-    await client.post(f"/tasks/{task}/approve", json=approve_body(identifiers={"hin": "HIN-0002"}))
-    await settle(db, case)
-    await move_time(db, case, 30)
-    await deliver_due(sessions(db), event_actions(), case_uid=uuid.UUID(case))
-    await settle(db, case)
-    assert not any("HIN" in t for t in await open_tasks(db, case))
+    assert (await outbox_calls(db, case)).count("send_notice") == 1
+    tasks = await open_tasks(db, case)
+    assert tasks["48 hours, no sign-in: reach out to the customer"] == "onboarding.specialist"
+    assert not titled(tasks, "72 hours")
 
 
-async def test_a_score_that_is_not_satisfied_gives_staff_a_review_and_the_customer_a_task(
+async def test_after_72_hours_the_link_is_locked_out_and_resend_starts_step_2_again(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,
+) -> None:
+    case = await released(client, db, "v21-inv-3")
+    await pull_back(db, case, 73)
+    assert await deliver(db, case) == 2
+    await settle(db, case)
+    assert titled(await open_tasks(db, case), "72 hours")
+    await age_events(db, case)
+    assert (await answer(client, db, case, "72 hours", "resend")).status_code == 200
+    await settle(db, case)
+    assert await run_no(db, case, "S02") == 2
+    assert (await outbox_calls(db, case)).count("invite_user") == 2
+    # the earlier run's clocks are cancelled and the new run has its own
+    assert [s for _, s in await scheduled(db, case)].count("scheduled") == 2
+    assert not titled(await open_tasks(db, case), "72 hours")  # the old task is gone
+
+
+async def test_a_bounce_gives_the_specialist_a_task_and_correcting_it_restarts_step_2(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,
+) -> None:
+    case = await released(client, db, "v21-inv-4")
+    bounce = event("okta.invitation.bounced", {"onboarding_id": case})
+    assert (await post(client, bounce)).status_code == 202
+    await settle(db, case)
+    tasks = await open_tasks(db, case)
+    bounced = titled(tasks, "The invitation bounced")
+    assert bounced and tasks[bounced[0]] == "onboarding.specialist"
+    await age_events(db, case)
+    assert (
+        await answer(client, db, case, "The invitation bounced", "corrected")
+    ).status_code == 200
+    await settle(db, case)
+    assert await run_no(db, case, "S02") == 2
+    assert not titled(
+        await open_tasks(db, case), "The invitation bounced"
+    )  # the bounce is forgotten
+
+
+async def test_a_failed_invitation_call_gives_a_task_to_retry_it(
     client: httpx.AsyncClient,  # noqa: F811
     db: AsyncConnection,  # noqa: F811
     hibcc_has_a_hin: None,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    async def not_satisfied(self: object, *, tenant_code: str) -> bool:
-        return False
+    async def refuse(self: object, ctx: object) -> None:
+        raise PermanentFailure("the invitation service is down")
 
-    monkeypatch.setattr("app.adapters.simulated.SimulatedScoreClient.satisfied", not_satisfied)
-    case = await begin_v2(client, "v2-score-1")
+    with monkeypatch.context() as broken:
+        broken.setattr(InviteUserSender, "send", refuse)
+        case = await to_review(client, db, "v21-inv-5")
+        await answer(client, db, case, SALES_REVIEW, "release")
+        await settle(db, case)
+        assert titled(await open_tasks(db, case), "The invitation call failed")
+        assert await scheduled(db, case) == []  # nothing was sent, so no clocks run
+    # the service is back: Retry sends the invitation again
+    await age_events(db, case)
+    assert (
+        await answer(client, db, case, "The invitation call failed", "retry")
+    ).status_code == 200
     await settle(db, case)
-    assert await decisions(db, case) == ["augmentation:not_satisfied"]
-    assert await open_tasks(db, case) == {
-        "Review the augmentation: the score is not satisfied": "onboarding_specialist",
-        "Give us additional details about your organization": "customer_tasks",
-    }
-    assert await step_status(db, case) == {"S01": "started"}  # Step 2 waits for the review
-    # every task says who it is for: staff tasks an internal role, the customer's an external one
-    assert await rows(
-        db,
-        "SELECT title, for_role, for_user_type FROM runtime.task "
-        f"WHERE onboarding_case_uid = '{case}' ORDER BY title",
-    ) == [
-        ("Give us additional details about your organization", "primary", "external"),
-        (
-            "Review the augmentation: the score is not satisfied",
-            "onboarding_specialist",
-            "internal",
-        ),
-    ]
-    listed = (await client.get("/tasks", params={"onboarding_id": case})).json()
-    assert {(t["role"], t["user_type"]) for t in listed} == {
-        ("primary", "external"),
-        ("onboarding_specialist", "internal"),
-    }
-    review = await task_id(db, case, "Review the augmentation")
-    assert (await client.post(f"/tasks/{review}/approve", json=approve_body())).status_code == 200
+    assert not titled(await open_tasks(db, case), "The invitation call failed")
+    assert {s for _, s in await scheduled(db, case)} == {"scheduled"}
+
+
+async def test_the_customer_signing_in_completes_step_2_and_starts_step_3(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,
+) -> None:
+    case = await released(client, db, "v21-inv-6")
+    signed_in = event("portal.customer.signed_in", {"onboarding_id": case})
+    assert (await post(client, signed_in)).status_code == 202
     await settle(db, case)
-    # Step 2 starts when the review is done; it does not wait for the customer
-    assert await step_status(db, case) == {"S01": "done", "S02": "started"}
-    assert list(await open_tasks(db, case)) == [
-        "Give us additional details about your organization"
-    ]
+    status = await step_status(db, case)
+    assert status["S01"] == status["S02"] == "done"
+    assert status["S03"] == "started"
+    assert await case_status(db, case) == "active"  # Steps 3 to 7 follow: the case is not closed
+    # a reminder that comes due after the sign-in makes no task
+    await pull_back(db, case, 100)
+    await deliver(db, case)
+    await settle(db, case)
+    assert not titled(await open_tasks(db, case), "48 hours")
+
+
+# ---------------------------------------------------------------- Step 3
+INTAKE = "Intake form"
+CLOSE_INTAKE = "Close the intake"
+SECONDARY = "Invite secondary users"
+APPROVE_CONTACTS = "Approve each contact"
+
+
+async def signed_in(client: httpx.AsyncClient, db: AsyncConnection, opp: str) -> str:  # noqa: F811
+    case = await released(client, db, opp)
+    assert (
+        await post(client, event("portal.customer.signed_in", {"onboarding_id": case}))
+    ).status_code == 202
+    await settle(db, case)
+    return case
+
+
+async def test_step_3_raises_the_intake_form_and_the_secondary_user_invitation(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,
+) -> None:
+    case = await signed_in(client, db, "v21-s3-1")
+    tasks = await open_tasks(db, case)
+    assert titled(tasks, INTAKE) and titled(tasks, SECONDARY)
+    # nothing for Sales yet, and the intake cannot be closed before the documents passed
+    assert not titled(tasks, APPROVE_CONTACTS) and not titled(tasks, CLOSE_INTAKE)
+    assert {tasks[x] for x in titled(tasks, INTAKE) + titled(tasks, SECONDARY)} == {"primary"}
+
+
+async def test_the_intake_answer_records_the_document_set_and_starts_step_4(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,
+) -> None:
+    case = await signed_in(client, db, "v21-s3-2")
+    assert (await answer(client, db, case, INTAKE, "small")).status_code == 200
+    await settle(db, case)
+    assert await value(db, case, "intake_document_set") == "small"
+    assert (await step_status(db, case))["S04"] == "started"
+
+
+async def test_contacts_the_customer_adds_go_to_sales_for_approval(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,
+) -> None:
+    case = await signed_in(client, db, "v21-s3-3")
+    assert (await answer(client, db, case, SECONDARY, "added")).status_code == 200
+    await settle(db, case)
+    assert titled(await open_tasks(db, case), APPROVE_CONTACTS)
+    assert (await answer(client, db, case, APPROVE_CONTACTS, "approved")).status_code == 200
+    await settle(db, case)
+    assert not titled(await open_tasks(db, case), APPROVE_CONTACTS)
+
+
+async def test_closing_the_intake_needs_the_documents_and_then_completes_step_3_not_the_case(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,
+) -> None:
+    case = await signed_in(client, db, "v21-s3-4")
+    assert (await answer(client, db, case, INTAKE, "full")).status_code == 200
+    await settle(db, case)
+    assert not titled(
+        await open_tasks(db, case), CLOSE_INTAKE
+    )  # the documents (Step 4) are not done
+    # Step 4 is not built: the event stands for "every document passed"
+    assert (
+        await post(client, event("portal.documents.complete", {"onboarding_id": case}))
+    ).status_code == 202
+    await settle(db, case)
+    assert titled(await open_tasks(db, case), CLOSE_INTAKE)
+    assert (await answer(client, db, case, CLOSE_INTAKE, "closed")).status_code == 200
+    await settle(db, case)
+    status = await step_status(db, case)
+    assert status["S03"] == "done" and status["S05"] == "started"
+    assert (
+        await case_status(db, case) == "active"
+    )  # Steps 4 to 7 are not built: never closes by itself

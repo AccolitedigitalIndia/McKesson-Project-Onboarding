@@ -30,6 +30,7 @@ sets ``action_type`` and ``params_model`` and implements ``execute``, and list i
 
 from __future__ import annotations
 
+from app.runtime.actions.assign import AssignOwner
 from app.runtime.actions.base import ActionExecutor, Context, NoParams
 from app.runtime.actions.factory import ActionFactory
 from app.runtime.actions.onboarding import AddExternalRef, CreateAccount, CreateOnboarding
@@ -47,6 +48,7 @@ __all__ = [
     "ActionExecutor",
     "ActionFactory",
     "AddExternalRef",
+    "AssignOwner",
     "Context",
     "CreateAccount",
     "CreateOnboarding",
@@ -78,5 +80,6 @@ def default_factory() -> ActionFactory:
             RecordValueCheck,
             AddExternalRef,
             RestartStep,
+            AssignOwner,
         ]
     )

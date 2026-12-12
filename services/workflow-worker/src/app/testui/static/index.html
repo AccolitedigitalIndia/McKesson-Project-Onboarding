@@ -47,6 +47,8 @@
   .pill { display:inline-block; padding:1px 8px; border-radius:10px; font-size:12px; color:#fff; }
   .done { background:var(--done); } .in_progress { background:var(--prog); } .waiting { background:var(--wait); }
   .mute { color:var(--mute); } .bad { color:var(--bad); }
+  .alert-open { background:#fdecec; border:1px solid #d93025; border-left:5px solid #d93025; color:#8a1c14; border-radius:6px; padding:6px 10px; margin:0 0 6px; font-size:13px; animation: openblink 1.6s ease-in-out infinite; }
+  @keyframes openblink { 50% { background:#ffd9d6; } }
   .tag { display:inline-block; background:#e8e6f7; color:var(--acc); border-radius:4px; padding:0 6px; margin:0 3px 2px 0; font-size:12px; }
   .fire { display:grid; grid-template-columns: 1fr auto; gap:6px 12px; align-items:start; padding:8px 0; border-bottom:1px solid var(--line); }
   .fire textarea { grid-column:1 / 3; width:100%; height:64px; font:12px monospace; }
@@ -66,6 +68,8 @@
   .siterow:first-of-type { border-top:0; }
   .siterow label { display:flex; flex-direction:column; font-size:12px; gap:2px; }
   .siterow input { width:100%; }
+  .capline { display:flex; gap:6px; justify-content:space-between; white-space:nowrap; overflow:hidden; }
+  .capline .mute { overflow:hidden; text-overflow:ellipsis; min-width:0; }
   .siterow .rm { align-self:end; justify-self:start; }
   .modal { position:fixed; inset:0; background:rgba(20,24,32,.55); display:flex; align-items:center; justify-content:center; z-index:50; }
   .dialog { background:#fff; border-radius:10px; width:min(1000px,94vw); height:min(780px,90vh); display:flex; flex-direction:column; box-shadow:0 12px 40px rgba(0,0,0,.35); }
@@ -224,17 +228,17 @@
         <label>Customer code <input id="stTenantCode" size="26" placeholder="made from the opportunity id" title="Filled in as you type the opportunity id. Change it to use your own."></label>
         <label>Contact email <input id="stEmail" size="28" value="dr.patel@example.invalid"></label>
         <label>Organization NPI * <input id="stNpi" size="14" value="1234567893" maxlength="20" title="Required: step S02 looks the organization up by its NPI and cannot finish without it."></label>
-        <label>Salesforce Account id * <input id="stSf" size="18" placeholder="001..." title="Required. The customer's (parent) Account in Salesforce. The same id again is the same customer, with another onboarding. Without it a returning customer would get a second customer record."> <span id="stSfNote" class="mute"></span></label>
+        <label>Salesforce Account id * <span><input id="stSf" size="18" placeholder="001..." title="Required. The customer's (parent) Account in Salesforce. The same id again is the same customer, with another onboarding. Without it a returning customer would get a second customer record."> <span id="stSfNote" class="mute"></span></span></label>
       </div>
       <div style="margin-top:8px">
         <b>Child sites</b> <span class="mute">(optional). The customer name above is the parent account. Each site below becomes a child site of it and brings its own details. A site needs its Salesforce Account id. The SAP account number is not asked: the account number step returns it.</span>
         <div class="sites" id="stSitesBox" style="margin-top:6px"></div>
-        <div class="row" style="margin-top:6px"><button class="plain" id="stAddSite" type="button">+ Add a child site</button></div>
       </div>
       <div class="row" style="margin-top:8px">
         <label style="flex:1">Values (JSON): only the <code>values</code> part. <i>Show full payload...</i> opens the whole event.<br><textarea id="stValues" style="width:100%;height:70px;font:12px monospace"></textarea></label>
       </div>
-      <div class="row" style="margin-top:8px"><button class="go" id="stGo">Fire start event</button>
+      <div class="row" style="margin-top:8px"><button class="plain" id="stAddSite" type="button">+ Add a child site</button>
+        <button class="go" id="stGo">Fire start event</button>
         <button class="plain" id="stShow" title="See and edit the whole event before it is sent">Show full payload...</button>
         <span id="stEvent" class="mute"></span></div>
       <div class="result" id="stOut" hidden></div>
@@ -318,7 +322,7 @@ async function loadList() {
   const pick = $("pick"); let keep = pick.value;
   try {
     const { body } = await call("/test-ui/api/workflows");
-    pick.replaceChildren(el("option", { value: "" }, body.length ? "- choose a workflow -" : "(no active workflows)"),
+    pick.replaceChildren(el("option", { value: "" }, body.length ? "- choose a workflow -" : "(no workflows)"),
       ...body.map((w) => el("option", { value: w.onboarding_id }, w.label)));
     const want = pick.dataset.want; pick.dataset.want = "";
     if (want && body.some((w) => w.onboarding_id === want)) keep = want;
@@ -338,7 +342,7 @@ function renderDetail() {
   $("actionsBody").replaceChildren(el("div", { class: "mute", style: "margin:6px 0" }, "Onboarding " + d.opportunity_id + ". The steps chosen in the Workflows tab filter this list."), actionsCard(d));
   // the case on the left; the handoff readiness in the column on the right
   $("detail").replaceChildren(
-    el("div", { class: "detailMain" }, caseStateCard(d), stepsCard(d), timersCard(d), tasksCard(d, tasks, tasksError), docsCard(d)),
+    el("div", { class: "detailMain" }, caseStateCard(d), stepsCard(d), timersCard(d), playEventCard(d), tasksCard(d, tasks, tasksError), docsCard(d)),
     el("aside", { class: "detailSide" }, handoffCard(cached && cached.handoff)));
 }
 async function loadDetail() {
@@ -416,6 +420,28 @@ function timersCard(d) {
           setTimeout(loadDetail, 1500);  // the controller needs a moment
         } catch (e) { $("msg").textContent = e.message; }
       } } }, "+" + days + " day" + (days > 1 ? "s" : "")));
+  }
+  card.append(row);
+  return card;
+}
+// Events that come from outside systems (the customer, Okta, Salesforce, HIBCC): there is no task to answer for them,
+// so this is the way to play them on a case that waits for one. Opens the payload editor, which sends POST /events.
+function playEventCard(d) {
+  const card = el("div", { class: "card" }, el("h2", {}, "Play an event"));
+  card.append(el("div", { class: "mute" }, "Dev only: an event from an outside system, sent to this onboarding as if that system had sent it. You can edit the payload before it is fired."));
+  const plays = [
+    ["The customer signed in", "portal.customer.signed_in", {}, "Step 2 is done"],
+    ["The invitation bounced", "okta.invitation.bounced", {}, "raises the bounce task"],
+    ["SAP account number returned", "salesforce.account.number_returned", { values: { sap_account_number: "0001234567" } }, "E03: the number is recorded"],
+    ["Step 4: every document passed (stand-in)", "portal.documents.complete", {}, "Step 4 is not built: this stands for it, so the intake can be closed"],
+    ["HIBCC issued the HIN", "hibcc.hin.issued", { identifiers: { hin: "HIN0000001" } }, "the HIN is recorded"],
+  ];
+  const row = el("div", { class: "row", style: "margin-top:8px" });
+  for (const [label, type, extra, hint] of plays) {
+    row.append(el("button", { class: "plain", title: type + ": " + hint, on: { click: () => {
+      payloadEditor({ title: label + " (" + type + ")", onSent: () => setTimeout(loadDetail, 1500),
+        payload: { event_type: type, dedupe_key: "test-ui:" + crypto.randomUUID(), subject: { onboarding_id: d.onboarding_id }, ...extra } });
+    } } }, label));
   }
   card.append(row);
   return card;
@@ -500,13 +526,28 @@ function taskRow(d, k) {
         syncAnswer();
       } } }, o.label));
     }
-    const answerIds = {}, answerBoxes = el("span", {});
+    const answerIds = {}, answerVals = {}, answerBoxes = el("span", {});
+    const answerOwner = el("select", { style: "min-width:280px" }, el("option", { value: "" }, "Loading the users..."));
     const syncAnswer = () => {
       answerBoxes.replaceChildren();
       const o = options.find((x) => x.status === pick.value);
       for (const type of (o ? o.ask_identifiers : [])) {
         answerIds[type] = answerIds[type] || el("input", { type: "text", placeholder: type.toUpperCase() + " number", style: "width:180px" });
         answerBoxes.append(answerIds[type]);
+      }
+      for (const f of (o ? o.ask_values || [] : [])) {
+        answerVals[f] = answerVals[f] || el("input", { type: "text", placeholder: f.replace(/_/g, " "), style: "width:180px" });
+        answerBoxes.append(answerVals[f]);
+      }
+      if (o && o.ask_owner) {
+        answerBoxes.append(answerOwner);
+        if (o.owner_role && !answerOwner.dataset.loaded) {
+          answerOwner.dataset.loaded = "1";
+          call("/staff?role=" + encodeURIComponent(o.owner_role)).then((r) => {
+            answerOwner.replaceChildren(el("option", { value: "" }, r.body.length ? "Pick the " + o.owner_role + "..." : "No user holds " + o.owner_role));
+            for (const s of r.body) answerOwner.append(el("option", { value: s.user_id }, s.display_name));
+          }).catch((e) => { answerOwner.replaceChildren(el("option", { value: "" }, "Could not load: " + e.message)); });
+        }
       }
     };
     syncAnswer();
@@ -519,9 +560,25 @@ function taskRow(d, k) {
         if (!v) { out.hidden = false; out.textContent = "Enter the " + type.toUpperCase() + " first."; return; }
         ids[type] = v;
       }
+      const vals = {};
+      for (const f of o.ask_values || []) {
+        const v = answerVals[f].value.trim();
+        if (!v) { out.hidden = false; out.textContent = "Enter the " + f.replace(/_/g, " ") + " first."; return; }
+        vals[f] = v;
+      }
+      let owner;
+      if (o.ask_owner) {
+        owner = answerOwner.value.trim();
+        if (!owner) { out.hidden = false; out.textContent = "Pick the owner first."; return; }
+      }
+      let note;
+      if (o.requires_note) {
+        note = (window.prompt("Give the reason for \"" + o.label + "\" (required):") || "").trim();
+        if (!note) { out.hidden = false; out.textContent = "A reason is required for this answer."; return; }
+      }
       answerBtn.disabled = true; out.hidden = false;
       try {
-        const r = await call("/tasks/" + k.task_id + "/approve", { method: "POST", body: JSON.stringify({ actor: "test-ui", answer: pick.value, identifiers: ids }) });
+        const r = await call("/tasks/" + k.task_id + "/approve", { method: "POST", body: JSON.stringify({ actor: "test-ui", answer: pick.value, identifiers: ids, values: vals, owner_user_uid: owner, note }) });
         out.textContent = "Answered " + o.label + "." + (r.body.event ? " The event was " + r.body.event.status : "");
         setTimeout(loadDetail, 600);
       } catch (e) { out.textContent = taskGone(e) || "HTTP " + e.status + " " + e.message; answerBtn.disabled = false; }
@@ -539,7 +596,8 @@ function taskRow(d, k) {
       } catch (e) { out.textContent = taskGone(e) || "HTTP " + e.status + " " + e.message; btn.disabled = false; }
     } } }, "Approve");
     return el("div", { class: "fire" },
-      el("div", {}, el("b", {}, k.title), isSimTask(k) ? el("span", { class: "tag" }, "outside system (simulated)") : el("span", { class: "tag" }, "for: " + k.role), k.step ? el("span", { class: "tag" }, k.step) : "",
+      k.open_question ? el("div", { class: "alert-open" }, el("b", {}, "NOT DECIDED YET: "), k.open_question) : "",
+      el("div", {}, el("b", {}, k.title), isSimTask(k) ? el("span", { class: "tag" }, "outside system (simulated)") : "", el("span", { class: "tag", style: "font-weight:600" }, "Role code: " + (k.role || "none") + (k.user_type ? " (" + k.user_type + ")" : "")), k.step ? el("span", { class: "tag" }, k.step) : "",
         el("div", { class: "mute" }, Object.entries(k.context).map(([a, b]) => a + ": " + (typeof b === "object" ? JSON.stringify(b) : b)).join(" | ")),
         el("div", { class: "mute" }, isUpload ? "Uploading completes this task" : options.length ? (isSimTask(k) ? "Stands in for an outside system (set WORKER_ADAPTERS=simulated for it to answer itself). Your answer raises " + k.completion_event_type : "Choose what to do: the choice decides what happens next.") : isSimTask(k) ? "Stands in for an outside system (set WORKER_ADAPTERS=simulated for no task). Approving records that it was done" + (k.completion_event_type ? " and raises " + k.completion_event_type : "") : k.completion_event_type ? "Approving raises " + k.completion_event_type : "Approving raises no event")),
       isUpload ? el("div", {}, fileName, upload, out)
@@ -667,6 +725,7 @@ async function checkSalesforceId(value, note, kind) {
       note.style.color = "#b42318";
     }
   } catch (e) { note.textContent = ""; }
+  note.title = note.textContent;  // the whole message, when a narrow field cuts it short
 }
 let sfTimer = null;
 $("stSf").addEventListener("input", () => { clearTimeout(sfTimer); sfTimer = setTimeout(() => checkSalesforceId($("stSf").value, $("stSfNote"), "customer"), 250); });
@@ -685,7 +744,7 @@ function addSiteRow(v = {}) {
       const note = el("span", { class: "mute" });
       let timer = null;
       input.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(() => checkSalesforceId(input.value, note, "site"), 250); });
-      row.append(el("label", {}, label, input, note));
+      row.append(el("label", {}, el("span", { class: "capline" }, label, note), input));
     } else row.append(el("label", {}, label, input));
   }
   row.append(el("button", { class: "plain rm", type: "button", onclick: () => row.remove() }, "Remove this site"));

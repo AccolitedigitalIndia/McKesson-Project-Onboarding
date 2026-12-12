@@ -3,28 +3,31 @@
 -- independent_pharmacy, ltc_facility, other) starts on it. Run it after the scripts in the folder above, and publish it with
 -- 190_publish_v2.sql.
 --
--- Defined so far (from the requirement, "Step 1 (ON SVOC)"):
+-- Defined so far (Release 1, flow v2.1: designdocs/wf/WF_V2_Flow.html):
 --
---   S01  ON SVOC
---     1. Create the required entities (the onboard.* operations of the 21-step workflow's S01, without its final validation).
---     2. Data augmentation, system triggered, once the entities exist: NPI, HIBCC and LexisNexis, in parallel.
---     3. HIN: HIBCC's answer carries one -> it is persisted (the answer's identifier). It does not -> a task for the onboarding
---        specialist to request one from HIBCC. Reminder task after 10 days, expiry task after 20 days (both only while there is
---        still no HIN). The score WAITS for the HIN.
---     4. The augmentation score, computed once all the data is in (the three lookups and the HIN):
---          satisfied     -> Step 2 starts at once.
---          not satisfied -> a manual review task for an internal role; Step 2 starts when it is completed. A customer task for
---                           additional details is raised with it: Step 2 does NOT wait for the customer.
---   S02  Step 2: a placeholder, to be defined. It starts when S01 is done and is never done.
+--   S01  ON SVOC (from Secure VOC to Sales releasing the case)
+--     1. Create the required entities (the onboard.* operations).
+--     2. Mandatory opportunity fields (the list is the fact mandatory_fields_present). One missing -> a task for Sales: correct them
+--        (the lookups start) or override with a reason. The lookups wait for it.
+--     3. Lookups at the same time: NPI, HIBCC and LexisNexis. No HIN at HIBCC -> the system asks HIBCC itself (no task, no timers).
+--     4. Sales review, ALWAYS raised once the lookups are done (no score, no gate): Release / Run the lookups again (the step restarts,
+--        the earlier answers no longer count) / Cancel the case (a reason and a note; every open task is cancelled).
+--     5. Release (command_center.case.released) ends S01. The email check allows every address in release 1 (no action).
+--   S02  Step 2: Invitation (starts at the release)
+--     1. invite_user (the invitation service). It fails -> a task: Retry / Terminate. It succeeds (okta.invitation.sent) -> two clocks:
+--        48 hours (a reminder email to the customer and a task for the Onboarding Specialist) and 72 hours (the link is locked out: a task,
+--        Resend or Terminate). A bounce (okta.invitation.bounced) -> a task: correct the address, then Step 2 restarts.
+--     2. The customer signs in (portal.customer.signed_in) -> S02 is done.
+--     3. At the release, at the same time: a task for the team lead to assign the case to an Onboarding Specialist (command_center.case.assigned
+--        sets the owner), and a task for MDM to create the shell account in SAP. The SAP account number then comes back as the event
+--        salesforce.account.number_returned (E03), from the UI or an integration, and the engine records it.
 --
 -- Placeholders (marked in the text as TODO):
---   * TODO(score): the score's logic is not defined. The simulation says satisfied; in manual mode a person answers.
---   * TODO(hin-expiry): what the 20-day expiry should do is not said. It makes a task for the same role to decide.
---   * TODO(roles): every task says who it is for (role and user_type, set on the action). The staff tasks are for the role
---     onboarding_specialist (internal) and the customer's for primary (external): placeholders until the roles are fixed. The queues
---     (onboarding_specialist, customer_tasks) stay as the work lists.
---   * TODO(customer-details): capturing what the customer enters is not built; completing the task only raises its event.
---   * No SLA on the user tasks (the manual review, the customer task) for now; only the HIN task has timers.
+--   * TODO(salesforce-project): "Salesforce: Project and one Onboarding Account per site" has no mock yet.
+--   * TODO(roles): every task says who it is for (role and user_type). Tasks for "the owner" go to onboarding_specialist until the
+--     owner can address a task. The roles are placeholders until they are fixed.
+--   * TODO(failed-call): the task of a failed invitation reads executor.call.failed, which does not say which call failed.
+--   * No SLA on the user tasks for now; the only timers are the two of Step 2.
 
 -- ---------------------------------------------------------------- the workflow and its draft version
 INSERT INTO config.workflow (created_by, updated_by, workflow_key, name, config_scope, description)
@@ -43,33 +46,26 @@ SELECT 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffff
 FROM config.calendar c WHERE c.calendar_key = 'mckesson_business'
 ON CONFLICT (queue_key) DO UPDATE SET name = EXCLUDED.name, roles = EXCLUDED.roles, calendar_uid = EXCLUDED.calendar_uid, updated_by = EXCLUDED.updated_by;
 
-INSERT INTO config.adapter (created_by, updated_by, adapter_key, name, owner_system)
-VALUES ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'augmentation', 'Augmentation score', 'OnBoard')
-ON CONFLICT (adapter_key) DO UPDATE SET name = EXCLUDED.name, owner_system = EXCLUDED.owner_system, updated_by = EXCLUDED.updated_by;
-
-INSERT INTO config.adapter_operation (created_by, updated_by, adapter_uid, operation_key, param_schema, idempotent, default_timeout)
-SELECT 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', a.uid, o.operation_key, o.param_schema::jsonb, true, '30 seconds'::interval
-FROM (VALUES
-  ('augmentation', 'score', '{"type": "object", "properties": {}, "additionalProperties": false}')
-) AS o(adapter_key, operation_key, param_schema)
-JOIN config.adapter a ON a.adapter_key = o.adapter_key
-ON CONFLICT (adapter_uid, operation_key) DO UPDATE SET param_schema = EXCLUDED.param_schema, idempotent = EXCLUDED.idempotent,
-  default_timeout = EXCLUDED.default_timeout, updated_by = EXCLUDED.updated_by;
-
 -- ---------------------------------------------------------------- events
 INSERT INTO config.event_definition
   (created_by, updated_by, event_type, source_system, topic, correlation_path, status_path, statuses, description)
 VALUES
-  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'onboard.augmentation.scored', 'onboard', NULL, '$.onboarding_id', '$.result', ARRAY['satisfied', 'not_satisfied', 'error']::text[],
-   'The augmentation score was computed once all the data was in (S01 augmentation.score). Its status is the outcome.'),
-  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'command_center.augmentation.reviewed', 'command_center', NULL, '$.onboarding_id', NULL, NULL::text[],
-   'Staff completed the manual review of an augmentation that was not satisfied: Step 2 can start.'),
-  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'portal.additional_details.provided', 'portal', NULL, '$.onboarding_id', NULL, NULL::text[],
-   'The customer gave the additional details asked for after an augmentation that was not satisfied.'),
-  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'workflow.timer.s01_hin.reminder_due', 'workflow', NULL, '$.onboarding_id', NULL, NULL::text[],
-   'The reminder of the HIN request on step S01 is due (10 days). Scheduled by the step; arrives like any other event.'),
-  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'workflow.timer.s01_hin.expiry_due', 'workflow', NULL, '$.onboarding_id', NULL, NULL::text[],
-   'The expiry of the HIN request on step S01 is due (20 days). Scheduled by the step; arrives like any other event.'),
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'command_center.customer_data.corrected', 'command_center', NULL, '$.onboarding_id', NULL, NULL::text[],
+   'Sales corrected the mandatory fields (the values travel with it) or asks for the lookups to run again: Step 1 restarts.'),
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'command_center.mandatory_fields.overridden', 'command_center', NULL, '$.onboarding_id', NULL, NULL::text[],
+   'Sales overrode the missing mandatory fields, with a reason (data.note): the lookups start.'),
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'command_center.case.released', 'command_center', NULL, '$.onboarding_id', NULL, NULL::text[],
+   'Sales released the case to the customer (the launch): Step 1 is done and Step 2 starts.'),
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'command_center.shell_account.created', 'command_center', NULL, '$.onboarding_id', NULL, NULL::text[],
+   'MDM created the shell account in SAP (stub values). The account number comes later, as salesforce.account.number_returned (E03).'),
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'okta.invitation.sent', 'okta', NULL, '$.onboarding_id', NULL, NULL::text[],
+   'The invitation to the primary contact was sent (valid 72 hours).'),
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'command_center.invitation.resend_requested', 'command_center', NULL, '$.onboarding_id', NULL, NULL::text[],
+   'Step 2 starts again: the invitation is sent again (a retry after a failure, a resend after the link locked out, or a bounce corrected).'),
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'workflow.timer.s02_reminder.due', 'workflow', NULL, '$.onboarding_id', NULL, NULL::text[],
+   'The reminder of the invitation is due (48 hours after it was sent). Scheduled by Step 2; arrives like any other event.'),
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'workflow.timer.s02_lockout.due', 'workflow', NULL, '$.onboarding_id', NULL, NULL::text[],
+   'The invitation link is locked out (72 hours after it was sent). Scheduled by Step 2; arrives like any other event.'),
   ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'milestone.intake_complete.reached', 'workflow', NULL, '$.onboarding_id', NULL, NULL::text[],
    'Handoff readiness: the milestone "Customer intake complete" was reached. Raised by the step that finishes it (a placeholder until that step is defined; the Runner can send it).'),
   ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'milestone.credit_documents_received.reached', 'workflow', NULL, '$.onboarding_id', NULL, NULL::text[],
@@ -90,23 +86,23 @@ VALUES
    'Handoff readiness: the milestone "Manufacturer responses received" was reached. Raised by the step that finishes it (a placeholder until that step is defined; the Runner can send it).'),
   ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'milestone.pricing_complete.reached', 'workflow', NULL, '$.onboarding_id', NULL, NULL::text[],
    'Handoff readiness: the milestone "Pricing complete" was reached. Raised by the step that finishes it (a placeholder until that step is defined; the Runner can send it).'),
-  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'milestone.shell_account_requested.reached', 'workflow', NULL, '$.onboarding_id', NULL, NULL::text[],
-   'Handoff readiness: the milestone "Shell account requested" was reached. Raised by the step that finishes it (a placeholder until that step is defined; the Runner can send it).'),
-  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'milestone.shell_account_created.reached', 'workflow', NULL, '$.onboarding_id', NULL, NULL::text[],
-   'Handoff readiness: the milestone "Shell account created" was reached. Raised by the step that finishes it (a placeholder until that step is defined; the Runner can send it).'),
   ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'milestone.ordering_block_removed.reached', 'workflow', NULL, '$.onboarding_id', NULL, NULL::text[],
-   'Handoff readiness: the milestone "Ordering block removed" was reached. Raised by the step that finishes it (a placeholder until that step is defined; the Runner can send it).')
+   'Handoff readiness: the milestone "Ordering block removed" was reached. Raised by the step that finishes it (a placeholder until that step is defined; the Runner can send it).'),
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'portal.intake.submitted', 'portal', NULL, '$.onboarding_id', NULL, NULL::text[],
+   'The primary user submitted the intake form. The answers decide which documents are required (data.intake_document_set: full or small).'),
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'portal.secondary_users.invited', 'portal', NULL, '$.onboarding_id', NULL, NULL::text[],
+   'The primary user added secondary users (contacts) of the customer.'),
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'command_center.secondary_users.approved', 'command_center', NULL, '$.onboarding_id', NULL, NULL::text[],
+   'Sales approved the contacts the customer added.'),
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'portal.documents.complete', 'portal', NULL, '$.onboarding_id', NULL, NULL::text[],
+   'Step 4: every required document was uploaded and passed its validations (a placeholder until Step 4 is built; the Runner can send it).'),
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'portal.intake.closed', 'portal', NULL, '$.onboarding_id', NULL, NULL::text[],
+   'The primary user closed the intake task: the intake is complete from the customer side. Step 3 is done.'),
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'workflow.steps_4_to_7.not_built', 'workflow', NULL, '$.onboarding_id', NULL, NULL::text[],
+   'Never sent. Stands in for the end of Steps 4 to 7, which are not built yet, so the case stays open instead of closing after Step 3.')
 ON CONFLICT (event_type) DO UPDATE SET
   source_system = EXCLUDED.source_system, topic = EXCLUDED.topic, correlation_path = EXCLUDED.correlation_path,
   status_path = EXCLUDED.status_path, statuses = EXCLUDED.statuses, description = EXCLUDED.description, updated_by = EXCLUDED.updated_by;
-
--- The score is recorded as a decision (kind augmentation), as the contact's approval is.
-INSERT INTO config.event_prerequisite_action
-  (created_by, updated_by, event_definition_uid, position, action_type, params, enabled, status, approved_by, approved_at)
-SELECT 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', d.uid, 1, 'record_decision',
-       '{"kind": "augmentation", "outcome_from": "status"}'::jsonb, true, 'approved', '00000000-0000-0000-0002-000000000001', now()
-FROM config.event_definition d WHERE d.event_type = 'onboard.augmentation.scored'
-ON CONFLICT (event_definition_uid, position) DO UPDATE SET action_type = EXCLUDED.action_type, params = EXCLUDED.params, updated_by = EXCLUDED.updated_by;
 
 -- The lookups' answers are recorded by the one list of fields this event may record.
 UPDATE config.event_prerequisite_action p
@@ -116,18 +112,45 @@ FROM config.event_definition d
 WHERE p.event_definition_uid = d.uid AND d.event_type = 'adapters.lookup.responded' AND p.position = 1 AND p.action_type = 'record_values';
 
 -- A team lead answers the task of an unexpected error with Retry (onboard.setup.restarted starts S01 again) or Ignore and continue.
--- It sets the failure markers back to "no" and clears the augmentation decision, so an old failure does not raise a second task.
+-- It sets the failure markers back to "no", forgets the onboard.* events of the earlier run and clears the lookups' answers, so the three
+-- lookups are asked again and an old failure does not raise a second task.
 UPDATE config.event_prerequisite_action p
-SET params = '{"step": "S01", "reset_values": ["lexisnexis_failed", "hibcc_failed", "npi_failed"]}'::jsonb,
+SET params = '{"step": "S01", "reset_values": ["lexisnexis_failed", "hibcc_failed", "npi_failed"], "forget_events": ["onboard.%"], "clear_values": ["lexisnexis_result", "hibcc_result", "npi_result"]}'::jsonb,
     updated_by = 'ffffffff-ffff-ffff-ffff-ffffffffffff'
 FROM config.event_definition d
 WHERE p.event_definition_uid = d.uid AND d.event_type = 'onboard.setup.restarted' AND p.position = 1;
 
 INSERT INTO config.event_prerequisite_action
   (created_by, updated_by, event_definition_uid, position, action_type, params, enabled, status, approved_by, approved_at)
-SELECT 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', d.uid, 2, 'record_decision',
-       '{"kind": "augmentation", "outcome": "pending"}'::jsonb, true, 'approved', '00000000-0000-0000-0002-000000000001', now()
-FROM config.event_definition d WHERE d.event_type = 'onboard.setup.restarted'
+SELECT 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', d.uid, x.position, x.action_type, x.params::jsonb, true, 'approved', '00000000-0000-0000-0002-000000000001', now()
+FROM (VALUES
+  -- Sales corrected the data (or asks for a rerun): the values are recorded, then Step 1 starts again like a retry
+  ('command_center.customer_data.corrected', 1, 'record_values', '{"source": "sales", "fields": ["legal_name", "address", "primary_contact_email", "specialty", "location_count"]}'),
+  ('command_center.customer_data.corrected', 2, 'restart_step', '{"step": "S01", "reset_values": ["lexisnexis_failed", "hibcc_failed", "npi_failed"], "forget_events": ["onboard.%"], "clear_values": ["lexisnexis_result", "hibcc_result", "npi_result"]}'),
+  -- the intake form: which set of documents the answers lead to
+  ('portal.intake.submitted', 1, 'record_values', '{"source": "customer", "fields": ["intake_document_set"]}'),
+  -- the release is the launch decision
+  ('command_center.case.released', 1, 'record_decision', '{"kind": "launch", "outcome": "confirmed"}'),
+  -- Step 2 starts again: what the earlier run saw (the Okta events, the failure, its two clocks) no longer counts
+  ('command_center.invitation.resend_requested', 1, 'restart_step', '{"step": "S02", "forget_events": ["okta.%", "executor.%", "workflow.timer.s02_%"]}')
+) AS x(event_type, position, action_type, params)
+JOIN config.event_definition d ON d.event_type = x.event_type
+ON CONFLICT (event_definition_uid, position) DO UPDATE SET action_type = EXCLUDED.action_type, params = EXCLUDED.params, updated_by = EXCLUDED.updated_by;
+
+-- A team lead names the Onboarding Specialist who owns the case: the completion event carries the user (data.owner_user_uid)
+-- and assign_owner sets it on the case (runtime.onboarding_case.owner_user_uid).
+INSERT INTO config.event_definition
+  (created_by, updated_by, event_type, source_system, topic, correlation_path, status_path, statuses, description)
+VALUES
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'command_center.case.assigned', 'command_center', NULL, '$.onboarding_id', NULL, NULL::text[],
+   'A team lead assigns the case to an Onboarding Specialist (the owner of the case).')
+ON CONFLICT (event_type) DO NOTHING;
+
+INSERT INTO config.event_prerequisite_action
+  (created_by, updated_by, event_definition_uid, position, action_type, params, enabled, status, approved_by, approved_at)
+SELECT 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', d.uid, 1, 'assign_owner',
+       '{}'::jsonb, true, 'approved', '00000000-0000-0000-0002-000000000001', now()
+FROM config.event_definition d WHERE d.event_type = 'command_center.case.assigned'
 ON CONFLICT (event_definition_uid, position) DO UPDATE SET action_type = EXCLUDED.action_type, params = EXCLUDED.params, updated_by = EXCLUDED.updated_by;
 
 -- ---------------------------------------------------------------- facts
@@ -154,23 +177,42 @@ CROSS JOIN (VALUES
   ('lexisnexis_failed', 'LexisNexis failed unexpectedly', '{"value_equals": {"field": "lexisnexis_failed", "value": true}}', 'LexisNexis answered with an unexpected error: the team lead is told.'),
   ('hibcc_failed', 'HIBCC failed unexpectedly', '{"value_equals": {"field": "hibcc_failed", "value": true}}', 'HIBCC answered with an unexpected error: the team lead is told.'),
   ('npi_failed', 'The NPI registry failed unexpectedly', '{"value_equals": {"field": "npi_failed", "value": true}}', 'The NPI registry answered with an unexpected error: the team lead is told.'),
-  ('augmentation_errored', 'The augmentation score failed unexpectedly', '{"decision_is": {"kind": "augmentation", "outcomes": ["error"]}}', 'The score ended in an unexpected error: the team lead is told.'),
+  ('mandatory_fields_present', 'The mandatory opportunity fields are all present', '{"all": [{"value_present": "legal_name"}, {"value_present": "address"}, {"value_present": "primary_contact_email"}, {"value_present": "specialty"}, {"value_present": "location_count"}]}', 'The list of mandatory fields is this fact (configuration): legal name, address, contact email, specialty, number of locations.'),
+  ('mandatory_fields_overridden', 'Sales overrode the missing fields', '{"event_seen": "command_center.mandatory_fields.overridden"}', 'Sales chose to go on without the missing fields, with a reason.'),
+  ('mandatory_fields_missing', 'A mandatory field is missing', '{"all": [{"fact": "workflow_started"}, {"not": {"fact": "mandatory_fields_present"}}, {"not": {"fact": "mandatory_fields_overridden"}}]}', 'A mandatory field is missing and Sales has not overridden it: the lookups wait, Sales is asked.'),
+  ('mandatory_fields_settled', 'The mandatory fields are settled', '{"all": [{"fact": "workflow_started"}, {"any": [{"fact": "mandatory_fields_present"}, {"fact": "mandatory_fields_overridden"}]}]}', 'The fields are present, or Sales overrode them: the lookups can start.'),
   ('lexisnexis_looked_up', 'LexisNexis has answered', '{"value_present": "lexisnexis_result"}', 'The LexisNexis answer (found or not found) is recorded.'),
   ('hibcc_looked_up', 'HIBCC has answered', '{"value_present": "hibcc_result"}', 'The HIBCC answer (found or not found) is recorded.'),
   ('npi_looked_up', 'The NPI registry has answered', '{"value_present": "npi_result"}', 'The NPI registry''s answer (found or not found) is recorded.'),
   ('hin_present', 'The customer has a HIN', '{"identifier_present": "hin"}', 'A HIN is recorded for the customer: HIBCC''s answer gave one, or HIBCC issued the one requested.'),
   ('hin_needed', 'A HIN has to be requested', '{"all": [{"fact": "hibcc_looked_up"}, {"not": {"fact": "hin_present"}}]}',
    'HIBCC answered and the customer has no HIN: it has to be requested.'),
-  ('augmentation_data_available', 'All the data for the score is in',
-   '{"all": [{"any": [{"fact": "lexisnexis_looked_up"}, {"fact": "lexisnexis_failed"}]}, {"fact": "hibcc_looked_up"}, {"any": [{"fact": "npi_looked_up"}, {"fact": "npi_failed"}]}, {"fact": "hin_present"}]}',
-   'The three lookups have answered and the HIN is there. The score is computed from now.'),
-  ('augmentation_satisfied', 'The augmentation score is satisfied', '{"decision_is": {"kind": "augmentation", "outcomes": ["satisfied"]}}', 'The score said satisfied.'),
-  ('augmentation_not_satisfied', 'The augmentation score is not satisfied', '{"decision_is": {"kind": "augmentation", "outcomes": ["not_satisfied"]}}', 'The score said not satisfied: staff review it.'),
-  ('augmentation_reviewed', 'Staff reviewed the augmentation', '{"event_seen": "command_center.augmentation.reviewed"}', 'The manual review task was completed.'),
-  ('step1_complete', 'Step 1 is complete', '{"any": [{"fact": "augmentation_satisfied"}, {"fact": "augmentation_reviewed"}]}',
-   'The score is satisfied, or staff completed the review of one that was not.'),
-  ('step2_placeholder_done', 'Step 2 is done (placeholder)', '{"not": {"case_exists": true}}', 'Placeholder: never true until Step 2 is defined.'),
-  ('milestone_intake_complete', 'Customer intake complete', '{"event_seen": "milestone.intake_complete.reached"}', 'Handoff readiness milestone: reached when the event milestone.intake_complete.reached has been seen.'),
+  ('lookups_done', 'The lookups are done', '{"all": [{"any": [{"fact": "lexisnexis_looked_up"}, {"fact": "lexisnexis_failed"}]}, {"fact": "hibcc_looked_up"}, {"any": [{"fact": "npi_looked_up"}, {"fact": "npi_failed"}]}]}',
+   'The three lookups have answered: the case is ready for Sales review. It always goes to Sales, whatever the lookups returned. The HIN does not hold it back.'),
+  ('released', 'Sales released the case', '{"event_seen": "command_center.case.released"}', 'Sales released the case to the customer.'),
+  ('sales_review_needed', 'The case waits for Sales review', '{"all": [{"fact": "lookups_done"}, {"not": {"fact": "released"}}]}', 'The lookups are done and Sales has not released the case yet.'),
+  ('step1_complete', 'Step 1 is complete', '{"fact": "released"}', 'Sales released the case.'),
+  ('owner_assigned', 'The case has an owner', '{"event_seen": "command_center.case.assigned"}', 'A team lead assigned an Onboarding Specialist.'),
+  ('shell_account_created_in_sap', 'MDM created the shell account in SAP', '{"event_seen": "command_center.shell_account.created"}', 'The MDM task was completed. The account number comes later (E03).'),
+  ('invitation_sent', 'The invitation was sent', '{"event_seen": "okta.invitation.sent"}', 'The invitation service sent it: the 48 and 72 hour clocks run from now.'),
+  ('invitation_failed', 'The invitation call failed', '{"event_seen": "executor.call.failed"}', 'A call failed for good (a dead letter). TODO(failed-call): the event does not say which call.'),
+  ('invitation_bounced', 'The invitation email bounced', '{"event_seen": "okta.invitation.bounced"}', 'Okta reports the invitation email did not arrive.'),
+  ('customer_signed_in', 'The customer signed in', '{"event_seen": "portal.customer.signed_in"}', 'The primary contact signed in (E05): Step 2 is done.'),
+  ('reminder_due', 'The 48 hour reminder is due', '{"event_seen": "workflow.timer.s02_reminder.due"}', 'Scheduled by Step 2.'),
+  ('lockout_due', 'The invitation link is locked out', '{"event_seen": "workflow.timer.s02_lockout.due"}', 'Scheduled by Step 2, 72 hours after the invitation.'),
+  ('step2_done', 'Step 2 is done', '{"fact": "customer_signed_in"}', 'The customer signed in.'),
+  ('intake_submitted', 'The intake form was submitted', '{"event_seen": "portal.intake.submitted"}', 'The primary user submitted the answers: the documents Step 4 needs are known.'),
+  ('secondary_users_invited', 'Secondary users were added', '{"event_seen": "portal.secondary_users.invited"}', 'The primary user added contacts.'),
+  ('secondary_users_approved', 'Sales approved the contacts', '{"event_seen": "command_center.secondary_users.approved"}', 'Sales approved the contacts the customer added.'),
+  ('documents_complete', 'Every required document passed', '{"event_seen": "portal.documents.complete"}', 'Step 4 finished (a placeholder until Step 4 is built).'),
+  ('intake_closed', 'The intake is closed', '{"event_seen": "portal.intake.closed"}', 'The primary user closed the intake task.'),
+  ('step3_done', 'Step 3 is done', '{"fact": "intake_closed"}', 'The intake is complete from the customer side.'),
+  ('steps_4_to_7_not_built', 'Steps 4 to 7 are not built yet', '{"event_seen": "workflow.steps_4_to_7.not_built"}', 'Never true: keeps the case open until those steps are built.'),
+  ('step4_done', 'Step 4 is done', '{"fact": "steps_4_to_7_not_built"}', 'Not built yet.'),
+  ('step5_done', 'Step 5 is done', '{"fact": "steps_4_to_7_not_built"}', 'Not built yet.'),
+  ('step6_done', 'Step 6 is done', '{"fact": "steps_4_to_7_not_built"}', 'Not built yet.'),
+  ('step7_done', 'Step 7 is done', '{"fact": "steps_4_to_7_not_built"}', 'Not built yet.'),
+  ('milestone_intake_complete', 'Customer intake complete', '{"fact": "intake_closed"}', 'Handoff readiness milestone: reached when the primary user closed the intake task.'),
   ('milestone_credit_documents_received', 'Credit documents received', '{"event_seen": "milestone.credit_documents_received.reached"}', 'Handoff readiness milestone: reached when the event milestone.credit_documents_received.reached has been seen.'),
   ('milestone_ready_for_credit_review', 'Ready for credit review', '{"event_seen": "milestone.ready_for_credit_review.reached"}', 'Handoff readiness milestone: reached when the event milestone.ready_for_credit_review.reached has been seen.'),
   ('milestone_credit_review_in_progress', 'Credit review in progress', '{"event_seen": "milestone.credit_review_in_progress.reached"}', 'Handoff readiness milestone: reached when the event milestone.credit_review_in_progress.reached has been seen.'),
@@ -180,8 +222,8 @@ CROSS JOIN (VALUES
   ('milestone_gpo_enrollment_complete', 'GPO enrollment complete', '{"event_seen": "milestone.gpo_enrollment_complete.reached"}', 'Handoff readiness milestone: reached when the event milestone.gpo_enrollment_complete.reached has been seen.'),
   ('milestone_manufacturer_responses_received', 'Manufacturer responses received', '{"event_seen": "milestone.manufacturer_responses_received.reached"}', 'Handoff readiness milestone: reached when the event milestone.manufacturer_responses_received.reached has been seen.'),
   ('milestone_pricing_complete', 'Pricing complete', '{"event_seen": "milestone.pricing_complete.reached"}', 'Handoff readiness milestone: reached when the event milestone.pricing_complete.reached has been seen.'),
-  ('milestone_shell_account_requested', 'Shell account requested', '{"event_seen": "milestone.shell_account_requested.reached"}', 'Handoff readiness milestone: reached when the event milestone.shell_account_requested.reached has been seen.'),
-  ('milestone_shell_account_created', 'Shell account created', '{"event_seen": "milestone.shell_account_created.reached"}', 'Handoff readiness milestone: reached when the event milestone.shell_account_created.reached has been seen.'),
+  ('milestone_shell_account_requested', 'Shell account requested', '{"fact": "released"}', 'Handoff readiness milestone: the request goes out with the release, at the same time as the invitation.'),
+  ('milestone_shell_account_created', 'Shell account created', '{"event_seen": "salesforce.account.number_returned"}', 'Handoff readiness milestone: the SAP account number came back (E03) and the engine recorded it.'),
   ('milestone_ordering_block_removed', 'Ordering block removed', '{"event_seen": "milestone.ordering_block_removed.reached"}', 'Handoff readiness milestone: reached when the event milestone.ordering_block_removed.reached has been seen.')
 ) AS f(fact_key, label, expression, description)
 ON CONFLICT (workflow_version_uid, fact_key) DO UPDATE SET
@@ -238,10 +280,15 @@ INSERT INTO config.workflow_step
 SELECT 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', v.uid, s.step_key, s.code, s.name, 'onboarding', s.who::text[], s.done_when::jsonb, s.group_label, s.position, s.description, '[]'::jsonb
 FROM v
 CROSS JOIN (VALUES
-  ('on_svoc', 'S01', 'ON SVOC', '{system,onboarding_specialist}', '{"fact": "step1_complete"}', 'Step 1', 1,
-   'Starts when: the onboarding exists (Sales moved the opportunity to Secure VOC). Done when: the augmentation score is satisfied, or staff completed the review of one that was not. The step creates the onboarding''s entities, then asks NPI, HIBCC and LexisNexis (at the same time). A HIN HIBCC does not have is requested by a task for the onboarding specialist (reminder after 10 days, expiry after 20), and the score waits for it. A score that is not satisfied gives staff a manual review task and the customer a task for additional details; Step 2 does not wait for the customer. Material inputs: legal name, address, NPI. If an input changes: not defined yet.'),
-  ('step_2', 'S02', 'Step 2 (placeholder)', '{system}', '{"fact": "step2_placeholder_done"}', 'Step 2', 2,
-   'Starts when: Step 1 is complete. Done when: not defined yet (a placeholder, never done). Material inputs: not defined yet. If an input changes: not defined yet.')
+  ('on_svoc', 'S01', 'ON SVOC', '{system,sales}', '{"fact": "step1_complete"}', 'Step 1', 1,
+   'Starts when: the onboarding exists (Sales moved the opportunity to Secure VOC). Done when: Sales released the case. The step creates the onboarding''s entities and checks the mandatory fields (a missing one gives Sales a task: correct it or override it with a reason). It then asks NPI, HIBCC and LexisNexis at the same time; a HIN HIBCC does not have is requested by the system itself. The case always goes to Sales review when the lookups are done: release, run the lookups again, or cancel the case. Material inputs: legal name, address, NPI. If an input changes: Sales runs the lookups again.'),
+  ('step_2', 'S02', 'Step 2: Invitation', '{system,onboarding_specialist}', '{"fact": "step2_done"}', 'Step 2', 2,
+   'Starts when: Sales released the case. Done when: the customer signed in. The invitation service invites the primary contact (valid 72 hours); a failed call gives a task (retry or terminate). After 48 hours without sign-in the customer gets a reminder and the Onboarding Specialist a task; after 72 hours the link is locked out and a task offers Resend or Terminate; a bounce gives a task to correct the address, then the step restarts. At the release, at the same time, a team lead assigns the case to an Onboarding Specialist and MDM creates the shell account in SAP. Material inputs: contact email. If an input changes: not defined yet.'),
+  ('step_3', 'S03', 'Step 3: Customer setup', '{customer,sales}', '{"fact": "step3_done"}', 'Step 3', 3, 'Starts when: the customer signed in. Done when: the primary user closed the intake task. The primary user answers the intake form (the answers decide the required documents), may add secondary users (Sales approves them), and closes the intake once every document of Step 4 has passed.'),
+  ('step_4', 'S04', 'Step 4: Documents', '{customer}', '{"fact": "step4_done"}', 'Step 4', 4, 'Starts when: the intake form was submitted. NOT BUILT YET (see the flow page).'),
+  ('step_5', 'S05', 'Step 5: Team review', '{system}', '{"fact": "step5_done"}', 'Step 5', 5, 'Starts when: the intake is closed. NOT BUILT YET (see the flow page).'),
+  ('step_6', 'S06', 'Step 6: Order block', '{mdm_specialist}', '{"fact": "step6_done"}', 'Step 6', 6, 'Starts when: Step 5 is done. NOT BUILT YET (see the flow page).'),
+  ('step_7', 'S07', 'Step 7: First order and close', '{system}', '{"fact": "step7_done"}', 'Step 7', 7, 'Starts when: Step 6 is done. NOT BUILT YET (see the flow page).')
 ) AS s(step_key, code, name, who, done_when, group_label, position, description)
 ON CONFLICT (workflow_version_uid, step_key) DO UPDATE SET
   code = EXCLUDED.code, name = EXCLUDED.name, who = EXCLUDED.who, done_when = EXCLUDED.done_when, group_label = EXCLUDED.group_label,
@@ -256,7 +303,12 @@ WITH d AS (
   JOIN config.workflow w ON w.uid = wv.workflow_uid
   JOIN (VALUES
     ('on_svoc', 'The onboarding exists', '{"fact": "onboarding_exists"}', 'onboarding_exists'),
-    ('step_2', 'Step 1 is complete', '{"fact": "step1_complete"}', 'step1_complete')
+    ('step_2', 'Step 1 is complete', '{"fact": "step1_complete"}', 'step1_complete'),
+    ('step_3', 'The customer signed in', '{"fact": "step2_done"}', 'step2_done'),
+    ('step_4', 'The intake form was submitted', '{"fact": "intake_submitted"}', 'intake_submitted'),
+    ('step_5', 'The intake is closed', '{"fact": "intake_closed"}', 'intake_closed'),
+    ('step_6', 'Step 5 is done', '{"fact": "step5_done"}', 'step5_done'),
+    ('step_7', 'Step 6 is done', '{"fact": "step6_done"}', 'step6_done')
   ) AS x(step_key, label, condition, fact_key) ON x.step_key = s.step_key
   WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 1
   RETURNING uid, workflow_step_uid, label
@@ -266,7 +318,7 @@ SELECT 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffff
 FROM d
 JOIN config.workflow_step s ON s.uid = d.workflow_step_uid
 JOIN config.fact_definition fd ON fd.workflow_version_uid = s.workflow_version_uid
- AND fd.fact_key = CASE d.label WHEN 'The onboarding exists' THEN 'onboarding_exists' ELSE 'step1_complete' END
+ AND fd.fact_key = CASE d.label WHEN 'The onboarding exists' THEN 'onboarding_exists' WHEN 'Step 1 is complete' THEN 'step1_complete' WHEN 'The customer signed in' THEN 'step2_done' WHEN 'The intake form was submitted' THEN 'intake_submitted' WHEN 'The intake is closed' THEN 'intake_closed' WHEN 'Step 5 is done' THEN 'step5_done' WHEN 'Step 6 is done' THEN 'step6_done' END
 ON CONFLICT (dependency_uid, fact_definition_uid) DO NOTHING;
 
 -- ---------------------------------------------------------------- the actions of S01
@@ -286,24 +338,19 @@ JOIN (VALUES
   (5, 'call_adapter', 'onboard.add_external_ref', NULL, '{"when": {"fact": "onboarding_accounts_created"}, "inputs": {}}'),
   (6, 'call_adapter', 'onboard.init_wf', NULL, '{"when": {"fact": "onboarding_entities_made"}, "inputs": {}}'),
   (7, 'call_adapter', 'onboard.start_wf', NULL, '{"when": {"fact": "workflow_initialised"}, "inputs": {}}'),
-  -- 2. the three lookups, at the same time, once the workflow has started
+  -- 2. the mandatory fields: a missing one is a task for Sales. The lookups start when none is missing, or Sales overrode it
+  (11, 'create_task', NULL, NULL,
+   '{"title": "Mandatory fields are missing: correct them, or override with a reason", "when": {"fact": "mandatory_fields_missing"}, "answers": [{"status": "corrected", "label": "Fields corrected", "event": "command_center.customer_data.corrected", "ask_values": ["legal_name", "address", "primary_contact_email", "specialty", "location_count"]}, {"status": "override", "label": "Override with a reason", "event": "command_center.mandatory_fields.overridden", "requires_note": true}], "context": {"Customer": {"case": "tenant_name"}, "Opportunity": {"case": "opportunity_id"}}, "role": "sales.account_manager", "user_type": "internal"}'),
+  -- 3. the three lookups, at the same time, once the workflow has started and the mandatory fields are settled
   (8, 'call_adapter', 'lexisnexis.lookup', NULL,
-   '{"when": {"fact": "workflow_started"}, "inputs": {"legal_name": {"field": "legal_name"}, "address": {"field": "address"}}}'),
+   '{"when": {"fact": "mandatory_fields_settled"}, "inputs": {"legal_name": {"field": "legal_name"}, "address": {"field": "address"}}}'),
   (9, 'call_adapter', 'hibcc.lookup', NULL,
-   '{"when": {"fact": "workflow_started"}, "inputs": {"legal_name": {"field": "legal_name"}, "address": {"field": "address"}}}'),
+   '{"when": {"fact": "mandatory_fields_settled"}, "inputs": {"legal_name": {"field": "legal_name"}, "address": {"field": "address"}}}'),
   (10, 'call_adapter', 'npi.lookup', NULL,
-   '{"when": {"fact": "workflow_started"}, "inputs": {"npi": {"identifier": "npi"}}}'),
-  -- 3. no HIN: a task to request one from HIBCC (completing it records the HIN), a reminder after 10 days, an expiry after 20
-  (12, 'create_task', NULL, 'onboarding_specialist',
-   '{"title": "Request a HIN from HIBCC and record it", "when": {"fact": "hin_needed"}, "on_complete": {"event": "hibcc.hin.issued"}, "context": {"Customer": {"case": "tenant_name"}, "Opportunity": {"case": "opportunity_id"}}, "role": "onboarding_specialist", "user_type": "internal"}'),
-  (13, 'schedule_event', NULL, NULL,
-   '{"event": "workflow.timer.s01_hin.reminder_due", "after": "10 days", "when": {"fact": "hin_needed"}}'),
-  (14, 'create_task', NULL, 'onboarding_specialist',
-   '{"title": "Reminder: the HIN has not been issued (requested 10 days ago)", "when": {"all": [{"event_seen": "workflow.timer.s01_hin.reminder_due"}, {"not": {"fact": "hin_present"}}]}, "context": {"Customer": {"case": "tenant_name"}, "Opportunity": {"case": "opportunity_id"}}, "while_held": "skip", "role": "onboarding_specialist", "user_type": "internal"}'),
-  (15, 'schedule_event', NULL, NULL,
-   '{"event": "workflow.timer.s01_hin.expiry_due", "after": "20 days", "when": {"fact": "hin_needed"}}'),
-  (16, 'create_task', NULL, 'onboarding_specialist',
-   '{"title": "The HIN request has expired (20 days): decide what to do", "when": {"all": [{"event_seen": "workflow.timer.s01_hin.expiry_due"}, {"not": {"fact": "hin_present"}}]}, "context": {"Customer": {"case": "tenant_name"}, "Opportunity": {"case": "opportunity_id"}}, "while_held": "run", "role": "onboarding_specialist", "user_type": "internal"}'),
+   '{"when": {"fact": "mandatory_fields_settled"}, "inputs": {"npi": {"identifier": "npi"}}}'),
+  -- 4. no HIN: the system asks HIBCC to issue one (no task, no timers). HIBCC answers later with hibcc.hin.issued, which records it.
+  (12, 'call_adapter', 'hibcc.request_hin', NULL,
+   '{"when": {"fact": "hin_needed"}, "inputs": {"legal_name": {"field": "legal_name"}, "address": {"field": "address"}}}'),
   -- an unexpected error from an outside system always goes to the team lead (the case is not stopped by it)
   (20, 'create_task', NULL, NULL,
    '{"title": "LexisNexis lookup failed unexpectedly: check it, then choose what to do", "when": {"fact": "lexisnexis_failed"}, "answers": [{"status": "retry", "label": "Retry", "event": "onboard.setup.restarted"}, {"status": "ignore", "label": "Ignore and continue", "event": "adapters.lookup.responded", "event_status": "ignored", "values": {"lexisnexis_result": {"ignored": true}, "lexisnexis_failed": false}}], "context": {"Customer": {"case": "tenant_name"}, "Opportunity": {"case": "opportunity_id"}}, "role": "onboarding.team_lead", "user_type": "internal"}'),
@@ -311,21 +358,73 @@ JOIN (VALUES
    '{"title": "HIBCC lookup failed unexpectedly: check it, then choose what to do", "when": {"fact": "hibcc_failed"}, "answers": [{"status": "retry", "label": "Retry", "event": "onboard.setup.restarted"}, {"status": "ignore", "label": "Ignore and continue", "event": "adapters.lookup.responded", "event_status": "ignored", "values": {"hibcc_result": {"ignored": true}, "hibcc_failed": false}}], "context": {"Customer": {"case": "tenant_name"}, "Opportunity": {"case": "opportunity_id"}}, "role": "onboarding.team_lead", "user_type": "internal"}'),
   (22, 'create_task', NULL, NULL,
    '{"title": "NPI registry lookup failed unexpectedly: check it, then choose what to do", "when": {"fact": "npi_failed"}, "answers": [{"status": "retry", "label": "Retry", "event": "onboard.setup.restarted"}, {"status": "ignore", "label": "Ignore and continue", "event": "adapters.lookup.responded", "event_status": "ignored", "values": {"npi_result": {"ignored": true}, "npi_failed": false}}], "context": {"Customer": {"case": "tenant_name"}, "Opportunity": {"case": "opportunity_id"}}, "role": "onboarding.team_lead", "user_type": "internal"}'),
-  (23, 'create_task', NULL, NULL,
-   '{"title": "The augmentation score failed unexpectedly: check it, then choose what to do", "when": {"fact": "augmentation_errored"}, "answers": [{"status": "retry", "label": "Retry", "event": "onboard.setup.restarted"}], "context": {"Customer": {"case": "tenant_name"}, "Opportunity": {"case": "opportunity_id"}}, "role": "onboarding.team_lead", "user_type": "internal"}'),
-  -- 4. the score, once all the data (the HIN included) is in
-  (17, 'call_adapter', 'augmentation.score', NULL, '{"when": {"fact": "augmentation_data_available"}, "inputs": {}}'),
-  -- not satisfied: a manual review for staff, and a task for the customer. Step 2 waits for the review, not for the customer.
-  (18, 'create_task', NULL, 'onboarding_specialist',
-   '{"title": "Review the augmentation: the score is not satisfied", "when": {"fact": "augmentation_not_satisfied"}, "on_complete": {"event": "command_center.augmentation.reviewed"}, "context": {"Customer": {"case": "tenant_name"}, "Opportunity": {"case": "opportunity_id"}}, "role": "onboarding_specialist", "user_type": "internal"}'),
-  (19, 'create_task', NULL, 'customer_tasks',
-   '{"title": "Give us additional details about your organization", "when": {"fact": "augmentation_not_satisfied"}, "on_complete": {"event": "portal.additional_details.provided"}, "context": {"Customer": {"case": "tenant_name"}, "Opportunity": {"case": "opportunity_id"}}, "role": "primary", "user_type": "external"}')
+  -- 5. the lookups are done: the case ALWAYS goes to Sales review, whatever they returned
+  (30, 'create_task', NULL, NULL,
+   '{"title": "Sales review of what was found: release the case, run the lookups again, or cancel it", "when": {"fact": "sales_review_needed"}, "answers": [{"status": "release", "label": "Release to the customer (the launch)", "event": "command_center.case.released"}, {"status": "rerun", "label": "Run the lookups again", "event": "command_center.customer_data.corrected"}, {"status": "cancel", "label": "Cancel the case", "event": "command_center.onboarding.cancelled", "reason": "terminated_by_person", "requires_note": true}], "context": {"Customer": {"case": "tenant_name"}, "Opportunity": {"case": "opportunity_id"}}, "role": "sales.account_manager", "user_type": "internal"}')
 ) AS x(position, action_type, operation, queue_key, params) ON true
 LEFT JOIN config.adapter_operation o ON o.uid = (
   SELECT ao.uid FROM config.adapter_operation ao JOIN config.adapter ad ON ad.uid = ao.adapter_uid
   WHERE ad.adapter_key || '.' || ao.operation_key = x.operation)
 LEFT JOIN config.queue q ON q.queue_key = x.queue_key
 WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 1 AND s.code = 'S01';
+
+-- ---------------------------------------------------------------- the actions of S02 (the invitation)
+INSERT INTO config.notification_template (created_by, updated_by, template_key, channel, language, subject, body)
+VALUES
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'invitation_reminder', 'email', 'en', 'Your invitation is waiting',
+   'Your invitation to onboard with McKesson (reference {{onboarding_ref}}) has not been used yet. Please sign in with the link in the invitation email before it expires.')
+ON CONFLICT (template_key, channel, language) DO UPDATE SET subject = EXCLUDED.subject, body = EXCLUDED.body, updated_by = EXCLUDED.updated_by;
+
+INSERT INTO config.workflow_step_action
+  (created_by, updated_by, workflow_step_uid, position, fires_when, action_type, notification_template_uid, notification_audience_uid, params)
+SELECT 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', s.uid, x.position, 'on_event', x.action_type, t.uid, au.uid, x.params::jsonb
+FROM config.workflow_step s
+JOIN config.workflow_version wv ON wv.uid = s.workflow_version_uid
+JOIN config.workflow w ON w.uid = wv.workflow_uid
+JOIN (VALUES
+  -- 1. the invitation, as soon as Sales released the case. It runs again each time the step restarts
+  (1, 'invite_user', NULL, NULL, '{"when": {"fact": "step1_complete"}}'),
+  -- 2. once it was sent: the 48 hour reminder and the 72 hour lock-out are scheduled
+  (2, 'schedule_event', NULL, NULL, '{"event": "workflow.timer.s02_reminder.due", "after": "48 hours", "when": {"fact": "invitation_sent"}}'),
+  (3, 'schedule_event', NULL, NULL, '{"event": "workflow.timer.s02_lockout.due", "after": "72 hours", "when": {"fact": "invitation_sent"}}'),
+  (4, 'send_notice', 'invitation_reminder', 'customer', '{"when": {"all": [{"fact": "reminder_due"}, {"not": {"fact": "customer_signed_in"}}]}, "variables": {"onboarding_ref": {"case": "opportunity_id"}}}'),
+  (5, 'create_task', NULL, NULL,
+   '{"open_question": "Open item Q6: who gets this task is not decided (the Onboarding Specialist, as in the flow, or the team lead, as in the 9 December definition).", "title": "48 hours, no sign-in: reach out to the customer", "when": {"all": [{"fact": "reminder_due"}, {"not": {"fact": "customer_signed_in"}}]}, "answers": [{"status": "contacted", "label": "Customer contacted"}], "context": {"Customer": {"case": "tenant_name"}, "Opportunity": {"case": "opportunity_id"}}, "role": "onboarding.specialist", "user_type": "internal"}'),
+  -- 3. the invitation did not go out (a dead letter), bounced, or the link is locked out
+  (6, 'create_task', NULL, NULL,
+   '{"title": "The invitation call failed: retry it, or terminate the case", "when": {"all": [{"fact": "invitation_failed"}, {"not": {"fact": "invitation_sent"}}]}, "answers": [{"status": "retry", "label": "Retry the invitation", "event": "command_center.invitation.resend_requested"}, {"status": "terminate", "label": "Terminate the case", "event": "command_center.onboarding.cancelled", "reason": "terminated_by_person", "requires_note": true}], "context": {"Customer": {"case": "tenant_name"}, "Opportunity": {"case": "opportunity_id"}}, "role": "onboarding.specialist", "user_type": "internal"}'),
+  (7, 'create_task', NULL, NULL,
+   '{"open_question": "Open item Q6: who gets this task is not decided (the Onboarding Specialist, as in the flow, or the team lead, as in the 9 December definition).", "title": "The invitation bounced: correct the address in Salesforce, then send it again", "when": {"all": [{"fact": "invitation_bounced"}, {"not": {"fact": "customer_signed_in"}}]}, "answers": [{"status": "corrected", "label": "Address corrected: send the invitation again", "event": "command_center.invitation.resend_requested"}], "context": {"Customer": {"case": "tenant_name"}, "Opportunity": {"case": "opportunity_id"}}, "role": "onboarding.specialist", "user_type": "internal"}'),
+  (8, 'create_task', NULL, NULL,
+   '{"open_question": "Open item Q6: who gets this task is not decided (the Onboarding Specialist, as in the flow, or the team lead). Who contacts the customer after 72 hours is also open.", "title": "72 hours: the invitation link is locked out. Resend it, or terminate the case", "when": {"all": [{"fact": "lockout_due"}, {"not": {"fact": "customer_signed_in"}}]}, "answers": [{"status": "resend", "label": "Resend the invitation", "event": "command_center.invitation.resend_requested"}, {"status": "terminate", "label": "Terminate the case", "event": "command_center.onboarding.cancelled", "reason": "terminated_by_person", "requires_note": true}], "context": {"Customer": {"case": "tenant_name"}, "Opportunity": {"case": "opportunity_id"}}, "role": "onboarding.specialist", "user_type": "internal"}'),
+  -- 4. at the release, at the same time: who owns the case, and the shell account. Nothing waits for them
+  (9, 'create_task', NULL, NULL,
+   '{"title": "Assign the case: pick the Onboarding Specialist who owns it", "when": {"all": [{"fact": "step1_complete"}, {"not": {"fact": "owner_assigned"}}]}, "answers": [{"status": "assign", "label": "Assign an Onboarding Specialist as the case owner", "event": "command_center.case.assigned", "ask_owner": true, "owner_role": "onboarding.specialist"}], "context": {"Customer": {"case": "tenant_name"}, "Opportunity": {"case": "opportunity_id"}}, "role": "onboarding.team_lead", "user_type": "internal"}'),
+  (10, 'create_task', NULL, NULL,
+   '{"title": "Create the shell account (stub values) in SAP", "open_question": "How the SAP account number gets back to OnBoard is not decided (a person typing it in, Salesforce or SAP through an integration, or OnBoard reading it). Open item Q9. Until then the number is sent as the event salesforce.account.number_returned by hand.", "when": {"all": [{"fact": "step1_complete"}, {"not": {"fact": "shell_account_created_in_sap"}}]}, "answers": [{"status": "created", "label": "Done: account created in SAP (the number is recorded when it comes back)", "event": "command_center.shell_account.created"}], "context": {"Customer": {"case": "tenant_name"}, "Opportunity": {"case": "opportunity_id"}}, "role": "mdm.specialist", "user_type": "internal"}')
+) AS x(position, action_type, template_key, audience_key, params) ON true
+LEFT JOIN config.notification_template t ON t.template_key = x.template_key AND t.channel = 'email' AND t.language = 'en'
+LEFT JOIN config.notification_audience au ON au.audience_key = x.audience_key
+WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 1 AND s.code = 'S02';
+
+-- ---------------------------------------------------------------- the actions of S03 (customer setup: the intake)
+INSERT INTO config.workflow_step_action
+  (created_by, updated_by, workflow_step_uid, position, fires_when, action_type, queue_uid, adapter_operation_uid, params)
+SELECT 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', s.uid, x.position, 'on_event', x.action_type, NULL, NULL, x.params::jsonb
+FROM config.workflow_step s
+JOIN config.workflow_version wv ON wv.uid = s.workflow_version_uid
+JOIN config.workflow w ON w.uid = wv.workflow_uid
+JOIN (VALUES
+  (1, 'create_task', NULL, NULL,
+   '{"title": "Intake form: answer the questionnaire", "when": {"fact": "customer_signed_in"}, "answers": [{"status": "full", "label": "Submit the answers: they lead to 5 required documents from 5 teams", "event": "portal.intake.submitted", "values": {"intake_document_set": "full"}}, {"status": "small", "label": "Submit the answers: a smaller set, 3 required documents from 3 teams", "event": "portal.intake.submitted", "values": {"intake_document_set": "small"}}], "context": {"Customer": {"case": "tenant_name"}, "Opportunity": {"case": "opportunity_id"}}, "role": "primary", "user_type": "external"}'),
+  (2, 'create_task', NULL, NULL,
+   '{"title": "Invite secondary users (only the primary user can)", "when": {"fact": "customer_signed_in"}, "open_question": "Open item Q2: whether the primary user fills in the whole intake form or hands sections to secondary users is not decided. Whether secondary users are enabled is a setting that is not built: this task is always raised.", "answers": [{"status": "added", "label": "Contacts added", "event": "portal.secondary_users.invited"}], "context": {"Customer": {"case": "tenant_name"}, "Opportunity": {"case": "opportunity_id"}}, "role": "primary", "user_type": "external"}'),
+  (3, 'create_task', NULL, NULL,
+   '{"title": "Approve each contact the customer added", "when": {"all": [{"fact": "secondary_users_invited"}, {"not": {"fact": "secondary_users_approved"}}]}, "answers": [{"status": "approved", "label": "Contacts approved", "event": "command_center.secondary_users.approved"}], "context": {"Customer": {"case": "tenant_name"}, "Opportunity": {"case": "opportunity_id"}}, "role": "sales.account_manager", "user_type": "internal"}'),
+  (4, 'create_task', NULL, NULL,
+   '{"title": "Close the intake: it is complete from your side", "when": {"all": [{"fact": "intake_submitted"}, {"fact": "documents_complete"}, {"not": {"fact": "intake_closed"}}]}, "open_question": "The documents are Step 4, which is not built yet: the Runner can send portal.documents.complete (Play an event) to stand for them. The flow also says the fields are then classified by data group and each team gets its part: that is not built.", "answers": [{"status": "closed", "label": "Close the intake task", "event": "portal.intake.closed"}], "context": {"Customer": {"case": "tenant_name"}, "Opportunity": {"case": "opportunity_id"}}, "role": "primary", "user_type": "external"}')
+) AS x(position, action_type, template_key, audience_key, params) ON true
+WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 1 AND s.code = 'S03';
 
 -- ---------------------------------------------------------------- which customer types start on it (all five archetypes)
 INSERT INTO config.workflow_for_customer_type

@@ -8,6 +8,7 @@ data are marked, so the service can hide them. No function logs a value.
 from __future__ import annotations
 
 import json
+import re
 import uuid
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -25,6 +26,43 @@ from wf_engine.state.models import (
 
 from app.repository.documents import DocumentRepository
 from app.repository.identifiers import TenantIdRepository
+
+_RESTART_RULES = (
+    "SELECT d.event_type, a.params FROM config.event_prerequisite_action a "
+    "JOIN config.event_definition d ON d.uid = a.event_definition_uid "
+    "WHERE a.action_type = 'restart_step' AND a.enabled AND a.status = 'approved'"
+)
+
+
+def _like(pattern: str) -> re.Pattern[str]:
+    """An SQL LIKE pattern (``%`` any text, ``_`` one character) as a regular expression."""
+    return re.compile(
+        "".join(".*" if c == "%" else "." if c == "_" else re.escape(c) for c in pattern)
+    )
+
+
+def events_that_count(
+    arrived: dict[str, datetime], rules: list[tuple[str, list[str]]]
+) -> list[str]:
+    """The event types the controller may use as facts, sorted.
+
+    ``arrived``: each event type of the onboarding and when its latest one came. ``rules``: for each
+    restart event type, the patterns of the events it makes the step forget. An event that matches
+    a pattern stops counting if no event of its type came after the latest restart event.
+    """
+    kept: list[str] = []
+    for event_type, latest in arrived.items():
+        forgotten = False
+        for restart_type, patterns in rules:
+            restarted_at = arrived.get(restart_type)
+            if restarted_at is None or event_type == restart_type or latest >= restarted_at:
+                continue
+            if any(_like(p).fullmatch(event_type) for p in patterns):
+                forgotten = True
+                break
+        if not forgotten:
+            kept.append(event_type)
+    return sorted(kept)
 
 
 @dataclass(frozen=True)
@@ -172,8 +210,9 @@ class ViewRepository:
         self.session = session
 
     async def active_workflows(self, limit: int = 200) -> list[WorkflowRow]:
+        """The onboardings: the active ones first, then the finished ones (complete, cancelled)."""
         rows = await self.session.execute(
-            text(_WORKFLOW + "WHERE c.status = 'active' ORDER BY c.started_at DESC LIMIT :n"),
+            text(_WORKFLOW + "ORDER BY (c.status = 'active') DESC, c.started_at DESC LIMIT :n"),
             {"n": limit},
         )
         return [WorkflowRow(*r) for r in rows]
@@ -285,23 +324,23 @@ class ViewRepository:
             {"c": case_uid},
         )
         decisions = [DecisionRow(*r) for r in decision_rows]
-        events = [
-            r[0]
+        # A restart (restart_step) runs a step again, so the events of its earlier run that the
+        # restart lists no longer count: its actions must wait for each other again, in order.
+        arrived = {
+            r[0]: r[1]
             for r in await self.session.execute(
                 text(
-                    # The onboard.* events of S01 count only if they came after the latest
-                    # restart of S01 (onboard.setup.restarted): a restart runs the step again,
-                    # and its actions must wait for each other again, in order.
-                    "SELECT DISTINCT e.event_type FROM runtime.event_inbox e "
-                    "WHERE e.onboarding_case_uid = :c AND NOT (e.event_type LIKE 'onboard.%' "
-                    "AND e.event_type <> 'onboard.setup.restarted' AND e.received_at < COALESCE("
-                    "(SELECT max(r.received_at) FROM runtime.event_inbox r "
-                    "WHERE r.onboarding_case_uid = :c "
-                    "AND r.event_type = 'onboard.setup.restarted'), '-infinity')) ORDER BY 1"
+                    "SELECT e.event_type, max(e.received_at) FROM runtime.event_inbox e "
+                    "WHERE e.onboarding_case_uid = :c GROUP BY 1"
                 ),
                 {"c": case_uid},
             )
+        }
+        rules = [
+            (r[0], list((r[1] or {}).get("forget_events") or []))
+            for r in await self.session.execute(text(_RESTART_RULES))
         ]
+        events = events_that_count(arrived, rules)
         instance_rows = await self.session.execute(
             text(
                 "SELECT DISTINCT ON (s.code) s.code, i.status, i.run_no "

@@ -122,6 +122,10 @@ class RecordDecision(ActionExecutor):
             if not await ctx.repo.reason_code_exists(scope, reason):
                 raise ApiError(422, "unknown_reason", f"No {scope} reason {reason!r}")
             details = {"reason": reason}
+            # the person's text for the reason (a termination asks for one); kept with the decision
+            note = ctx.event.data.get("note")
+            if isinstance(note, str) and note.strip():
+                details["note"] = note.strip()[:1000]
         await ctx.repo.record_decision(
             case,
             self.params.kind,

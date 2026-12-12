@@ -467,7 +467,61 @@ class IntakeRepository:
             ),
             {"sys": SYSTEM, "i": instance[0]},
         )
+        # The reminders and expiries the earlier run scheduled must not arrive during the new run.
+        await self.session.execute(
+            text(
+                "UPDATE runtime.scheduled_event SET status = 'cancelled', updated_by = :sys "
+                "WHERE workflow_step_instance_uid = :i AND status = 'scheduled'"
+            ),
+            {"sys": SYSTEM, "i": instance[0]},
+        )
         return True
+
+    async def clear_values(self, case: CaseRef, field_keys: list[str]) -> int:
+        """Make the current values of these onboarding-level fields no longer current, so the
+        facts that read them are false again (a rerun of a lookup). The versions stay as history.
+        Returns how many values were cleared."""
+        cleared = await self.session.execute(
+            text(
+                "UPDATE runtime.onboarding_case_value v SET is_current = false, updated_by = :sys "
+                "FROM config.data_field f WHERE f.uid = v.data_field_uid AND f.field_key = ANY(:k) "
+                "AND v.onboarding_case_uid = :c AND v.is_current "
+                "AND v.onboarding_case_account_uid IS NULL RETURNING v.uid"
+            ),
+            {"sys": SYSTEM, "c": case.uid, "k": field_keys},
+        )
+        return len(cleared.all())
+
+    async def assign_owner(self, case: CaseRef, user_uid: uuid.UUID) -> uuid.UUID | None:
+        """Make this internal user the owner of the case. Returns the earlier owner, if any.
+
+        Only an active internal user can own a case (422 ``owner_not_allowed`` otherwise).
+        """
+        ok = (
+            await self.session.execute(
+                text(
+                    'SELECT 1 FROM onboard."user" '
+                    "WHERE uid = :u AND user_type = 'internal' AND status = 'active'"
+                ),
+                {"u": user_uid},
+            )
+        ).first()
+        if ok is None:
+            raise ApiError(422, "owner_not_allowed", "The owner must be an active internal user")
+        previous = (
+            await self.session.execute(
+                text("SELECT owner_user_uid FROM runtime.onboarding_case WHERE uid = :c"),
+                {"c": case.uid},
+            )
+        ).scalar_one_or_none()
+        await self.session.execute(
+            text(
+                "UPDATE runtime.onboarding_case SET owner_user_uid = :u, updated_by = :sys, "
+                "updated_at = now() WHERE uid = :c"
+            ),
+            {"u": user_uid, "sys": SYSTEM, "c": case.uid},
+        )
+        return previous
 
     async def add_external_ref(
         self,
@@ -587,6 +641,19 @@ class IntakeRepository:
                 ),
                 {"u": current[0], "sys": SYSTEM},
             )
+        # The last version, current or not: a value cleared by a restart (``clear_values``) has no
+        # current row, and the next version still follows the ones it had.
+        last = (
+            await self.session.execute(
+                text(
+                    "SELECT uid, version_no FROM runtime.onboarding_case_value "
+                    "WHERE onboarding_case_uid = :c AND data_field_uid = :f "
+                    "AND onboarding_case_account_uid IS NOT DISTINCT FROM CAST(:a AS uuid) "
+                    "ORDER BY version_no DESC LIMIT 1"
+                ),
+                {"c": case.uid, "f": field.uid, "a": account_uid},
+            )
+        ).first()
         await self.session.execute(
             text(
                 f"INSERT INTO runtime.onboarding_case_value (created_by, updated_by, tenant_uid, "
@@ -600,11 +667,11 @@ class IntakeRepository:
                 "c": case.uid,
                 "a": account_uid,
                 "f": field.uid,
-                "n": (current[1] + 1) if current is not None else 1,
+                "n": (last[1] + 1) if last is not None else 1,
                 "v": value,
                 "src": source,
                 "s": source_system,
-                "sup": current[0] if current is not None else None,
+                "sup": last[0] if last is not None else None,
             },
         )
         return True

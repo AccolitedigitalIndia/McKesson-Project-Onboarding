@@ -19,12 +19,15 @@ import uuid
 from dataclasses import dataclass
 from typing import Any
 
+from onboard_logging import get_logger
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 from wf_engine.actions import PlannedAction
 from wf_engine.decision.models import Decision, StatusChange
 
 from app.repository.intake import SYSTEM
+
+log = get_logger(__name__)
 
 
 @dataclass(frozen=True)
@@ -115,7 +118,8 @@ class DecisionWriter:
         asked = (
             await self.session.execute(
                 text(
-                    "SELECT details ->> 'reason', decided_by FROM runtime.onboarding_case_decision "
+                    "SELECT details ->> 'reason', decided_by, details ->> 'note' "
+                    "FROM runtime.onboarding_case_decision "
                     "WHERE onboarding_case_uid = :c AND kind = 'case_status' "
                     "AND onboarding_case_account_uid IS NULL AND is_current"
                 ),
@@ -123,6 +127,7 @@ class DecisionWriter:
             )
         ).first()
         reason_key, decided_by = (asked[0], asked[1]) if asked else (None, "controller")
+        note = asked[2] if asked else None
         scope = {"on_hold": "hold", "cancelled": "cancel"}.get(change.status)
         reason_uid = None
         if scope is not None and reason_key is not None:
@@ -142,8 +147,8 @@ class DecisionWriter:
         await self.session.execute(
             text(
                 "INSERT INTO runtime.onboarding_status_history (created_by, tenant_uid, "
-                "onboarding_case_uid, from_status, to_status, reason_code_uid, changed_by) "
-                "VALUES (:sys, :t, :c, :f, :s, :r, :by)"
+                "onboarding_case_uid, from_status, to_status, reason_code_uid, changed_by, note) "
+                "VALUES (:sys, :t, :c, :f, :s, :r, :by, :note)"
             ),
             {
                 "sys": SYSTEM,
@@ -153,7 +158,44 @@ class DecisionWriter:
                 "s": change.status,
                 "r": reason_uid,
                 "by": decided_by,
+                "note": note,
             },
+        )
+        if change.status == "cancelled":
+            await self._end_open_work(case_uid)
+
+    async def _end_open_work(self, case_uid: uuid.UUID) -> None:
+        """The case ended (cancelled): what was open is cancelled with it. Nothing is deleted, and
+        what is already done stays done. The tasks nobody finished, the events scheduled for
+        later and the actions queued but not yet sent are marked cancelled."""
+        tasks = await self.session.execute(
+            text(
+                "UPDATE runtime.task SET status = 'cancelled', cancelled_at = now(), "
+                "updated_by = :sys WHERE onboarding_case_uid = :c "
+                "AND status IN ('open', 'in_progress') RETURNING uid"
+            ),
+            {"sys": SYSTEM, "c": case_uid},
+        )
+        scheduled = await self.session.execute(
+            text(
+                "UPDATE runtime.scheduled_event SET status = 'cancelled', updated_by = :sys "
+                "WHERE onboarding_case_uid = :c AND status = 'scheduled' RETURNING uid"
+            ),
+            {"sys": SYSTEM, "c": case_uid},
+        )
+        queued = await self.session.execute(
+            text(
+                "UPDATE runtime.outbox_action SET status = 'cancelled', updated_by = :sys "
+                "WHERE onboarding_case_uid = :c AND status = 'pending' RETURNING uid"
+            ),
+            {"sys": SYSTEM, "c": case_uid},
+        )
+        log.info(
+            "case_work_cancelled",
+            onboarding_case_uid=str(case_uid),
+            tasks=len(tasks.all()),
+            scheduled_events=len(scheduled.all()),
+            queued_actions=len(queued.all()),
         )
 
     async def _write_clock_events(

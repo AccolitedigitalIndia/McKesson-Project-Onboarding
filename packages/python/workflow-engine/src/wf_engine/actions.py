@@ -95,6 +95,7 @@ _ALLOWED = {
         "user_type",
         "priority",
         "answers",
+        "open_question",
         "only_if",
         "when",
         "rule",
@@ -201,6 +202,9 @@ def params_problems(action: Action, field_keys: set[str]) -> list[str]:
         ):
             problems.append("priority is a whole number, 1 or more")
         problems += _answers_problems(action.params.get("answers"))
+        question = action.params.get("open_question")
+        if question is not None and (not isinstance(question, str) or not question.strip()):
+            problems.append("open_question is text: what is not decided about this task")
     for marker in ("rule", "part"):
         if marker in action.params and not isinstance(action.params[marker], str):
             problems.append(f"{marker} must be text")
@@ -299,7 +303,11 @@ def _key(step: Step, action: Action, run_no: int, payload: dict[str, Any]) -> st
 def _answers_problems(answers: Any) -> list[str]:
     """``answers`` of a task: the choices a person completes it with. Each is
     ``{"status": key, "label": text}``, and may name the ``event`` it raises (with an optional
-    ``event_status``) and the ``values`` it records. A choice with no event only closes the task."""
+    ``event_status``) and the ``values`` it records. A choice with no event only closes the task.
+    A choice that ends the case names its ``reason`` (a reason code of the event) and may need a
+    ``requires_note``: the person must give a text. ``ask_values`` lists the data fields the person
+    types in with the answer. ``ask_owner`` says the person names the user who owns the case, and
+    ``owner_role`` is the role that user must hold (also the list the person picks from)."""
     if answers is None:
         return []
     if not isinstance(answers, list) or not answers:
@@ -313,11 +321,30 @@ def _answers_problems(answers: Any) -> list[str]:
             or not isinstance(a.get("event", ""), str)
             or not isinstance(a.get("event_status", ""), str)
             or not isinstance(a.get("values", {}), dict)
-            or set(a) - {"status", "label", "event", "event_status", "values"}
+            or not isinstance(a.get("reason", ""), str)
+            or not isinstance(a.get("requires_note", False), bool)
+            or not isinstance(a.get("ask_owner", False), bool)
+            or not isinstance(a.get("owner_role", ""), str)
+            or not isinstance(a.get("ask_values", []), list)
+            or not all(isinstance(f, str) for f in a.get("ask_values", []))
+            or set(a)
+            - {
+                "status",
+                "label",
+                "event",
+                "event_status",
+                "values",
+                "reason",
+                "requires_note",
+                "ask_owner",
+                "owner_role",
+                "ask_values",
+            }
         ):
             problems.append(
                 'each answer is {"status": text, "label": text, optional "event", '
-                '"event_status", "values": object}'
+                '"event_status", "values": object, "reason": text, "requires_note": true, '
+                '"ask_owner": true, "owner_role": role code, "ask_values": [data field keys]}'
             )
             break
     return problems
@@ -369,6 +396,8 @@ def plan_actions(
                 payload["on_complete"] = action.params["on_complete"]
             if action.params.get("answers"):
                 payload["answers"] = action.params["answers"]
+            if action.params.get("open_question"):
+                payload["open_question"] = action.params["open_question"]
         elif action.action_type == "invite_user":
             # the person is the onboarding's primary contact: the sender finds them, so the
             # payload holds no email

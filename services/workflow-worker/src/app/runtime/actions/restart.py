@@ -4,8 +4,9 @@ Used by ``onboard.setup.restarted``, the event a staff member raises by completi
 a failed validation created (see ``adapters/onboarding.py``). The step's one instance goes back to
 ``started`` with the next ``run_no`` (the database allows one instance for each scope), and the
 actions the controller plans carry that run number in their key, so they are queued again. The
-``onboard.*`` events of the earlier run no longer count (``view.py``), so the step's actions wait
-for each other again, in order.
+events of the earlier run that the restart lists (``forget_events``) no longer count (``view.py``),
+its ``clear_values`` are no longer current, and the events it had scheduled are cancelled, so the
+step's actions wait for each other again, in order.
 """
 
 from __future__ import annotations
@@ -28,6 +29,14 @@ class RestartStepParams(BaseModel):
     # Yes/no data fields set back to "no" by the restart (the failure markers of a lookup: the
     # step runs the lookup again, so its failure no longer holds).
     reset_values: list[str] = Field(default_factory=list)
+    # The events of the earlier run that stop counting once the step has restarted (SQL LIKE
+    # patterns on the event type; ``%`` is any text). The snapshot (``repository/view.py``) reads
+    # this from the restart event's definition: an event that matches no longer counts if it came
+    # before the latest restart event. None by default; S01's restart lists ``onboard.%``.
+    forget_events: list[str] = Field(default_factory=list)
+    # Values (of any type) the earlier run recorded that no longer count: a lookup's answer, so
+    # the lookup is asked again and the facts that wait for it are false until it answers.
+    clear_values: list[str] = Field(default_factory=list)
 
 
 class RestartStep(ActionExecutor):
@@ -48,6 +57,9 @@ class RestartStep(ActionExecutor):
                 await ctx.repo.record_value(
                     case, field, pair[0], pair[1], "system", ctx.definition.source_system
                 )
+        if restarted and self.params.clear_values:
+            cleared = await ctx.repo.clear_values(case, self.params.clear_values)
+            log.info("values_cleared", step=self.params.step, count=cleared)
         log.info(
             "step_restarted" if restarted else "step_restart_skipped",
             step=self.params.step,

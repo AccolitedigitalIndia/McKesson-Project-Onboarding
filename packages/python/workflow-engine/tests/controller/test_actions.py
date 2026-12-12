@@ -141,6 +141,48 @@ def test_on_complete_is_only_for_a_task_and_must_name_an_event() -> None:
         parse_snapshot(snapshot_with(notice))
 
 
+def test_an_answer_that_ends_the_case_names_its_reason_and_may_need_a_note() -> None:
+    ends = {
+        "status": "terminate",
+        "label": "Terminate the case",
+        "event": "command_center.onboarding.cancelled",
+        "reason": "terminated_by_person",
+        "requires_note": True,
+    }
+    params = {"answers": [{"status": "ok", "label": "Fine"}, ends]}
+    (planned,) = plan(snapshot_with(action("create_task", 1, params, queue="q")))
+    assert planned.payload["answers"][1]["reason"] == "terminated_by_person"
+    for bad in ({**ends, "reason": 3}, {**ends, "requires_note": "yes"}, {**ends, "other": 1}):
+        raw = snapshot_with(action("create_task", 1, {"answers": [bad]}, queue="q"))
+        with pytest.raises(SnapshotError) as caught:
+            parse_snapshot(raw)
+        assert any("answer" in p for p in caught.value.problems), bad
+
+
+def test_an_answer_may_ask_for_values_and_for_an_owner() -> None:
+    ask = {"status": "fix", "label": "Fix", "ask_values": ["legal_name"], "ask_owner": True}
+    (planned,) = plan(snapshot_with(action("create_task", 1, {"answers": [ask]}, queue="q")))
+    assert planned.payload["answers"][0]["ask_values"] == ["legal_name"]
+    for bad in (
+        {**ask, "ask_values": "legal_name"},
+        {**ask, "ask_values": [1]},
+        {**ask, "ask_owner": 1},
+    ):
+        raw = snapshot_with(action("create_task", 1, {"answers": [bad]}, queue="q"))
+        with pytest.raises(SnapshotError):
+            parse_snapshot(raw)
+
+
+def test_a_task_may_carry_an_open_question() -> None:
+    params = {"title": "Do it", "open_question": "Not decided how the answer comes back"}
+    (planned,) = plan(snapshot_with(action("create_task", 1, params, queue="q")))
+    assert planned.payload["open_question"] == "Not decided how the answer comes back"
+    for bad in (3, "  "):
+        raw = snapshot_with(action("create_task", 1, {"open_question": bad}, queue="q"))
+        with pytest.raises(SnapshotError):
+            parse_snapshot(raw)
+
+
 def test_a_task_for_a_person_carries_the_role_and_the_kind_of_user() -> None:
     internal = {"role": "onboarding.specialist", "user_type": "internal"}
     external = {"role": "primary", "user_type": "external"}

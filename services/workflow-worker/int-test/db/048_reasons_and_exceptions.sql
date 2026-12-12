@@ -13,7 +13,12 @@ VALUES
   ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'chose_other_vendor', 'cancel', 'The customer chose another vendor'),
   ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'duplicate_request', 'cancel', 'A duplicate of another onboarding'),
   ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'customer_unresponsive', 'cancel', 'The customer did not respond'),
-  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'not_eligible', 'cancel', 'The customer is not eligible')
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'not_eligible', 'cancel', 'The customer is not eligible'),
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'rejected', 'cancel', 'The case was rejected'),
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'expired', 'cancel', 'The case expired'),
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'credit_declined', 'cancel', 'Credit was declined'),
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'document_limit_reached', 'cancel', 'The limit of document resends was reached'),
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'terminated_by_person', 'cancel', 'Terminated by a person')
 ON CONFLICT (scope, code_key) DO UPDATE SET
   name = EXCLUDED.name,
   updated_by = EXCLUDED.updated_by;

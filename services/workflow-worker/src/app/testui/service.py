@@ -136,7 +136,8 @@ async def list_workflows(repo: ViewRepository) -> list[WorkflowItem]:
         WorkflowItem(
             onboarding_id=w.uid,
             opportunity_id=w.opportunity_id,
-            label=f"{w.opportunity_id} ({w.customer_type}, started {w.started_at:%Y-%m-%d %H:%M})",
+            label=f"{w.opportunity_id} ({w.customer_type}, started {w.started_at:%Y-%m-%d %H:%M})"
+            + ("" if w.status == "active" else f" [{w.status}]"),
             status=w.status,
             started_at=w.started_at,
             customer_type=w.customer_type,

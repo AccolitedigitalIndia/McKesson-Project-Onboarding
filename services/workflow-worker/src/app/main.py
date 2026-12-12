@@ -31,7 +31,16 @@ from app.executor.factory import SenderFactory
 from app.executor.factory import default_factory as default_senders
 from app.executor.outbox import run_executor
 from app.executor.services import ExecutorServices
-from app.routes import configurator, documents, events, health, milestones, outbox, tasks
+from app.routes import (
+    configurator,
+    documents,
+    events,
+    health,
+    milestones,
+    outbox,
+    staff,
+    tasks,
+)
 from app.rules import default_rules
 from app.runtime.actions import ActionFactory, default_factory
 from app.runtime.evaluation import evaluate_onboarding
@@ -153,6 +162,7 @@ def create_app(
     register_error_handlers(app)
     app.include_router(events.router, dependencies=[Depends(require_service_token)])
     app.include_router(tasks.router, dependencies=[Depends(require_service_token)])
+    app.include_router(staff.router, dependencies=[Depends(require_service_token)])
     app.include_router(outbox.router, dependencies=[Depends(require_service_token)])
     app.include_router(milestones.router, dependencies=[Depends(require_service_token)])
     app.include_router(documents.router, dependencies=[Depends(require_service_token)])

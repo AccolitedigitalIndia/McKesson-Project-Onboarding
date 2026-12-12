@@ -50,6 +50,7 @@ class EventActionType(StrEnum):
     RECORD_IDENTIFIER = "record_identifier"
     RECORD_VALUE_CHECK = "record_value_check"
     RESTART_STEP = "restart_step"  # a new run of a step, so its actions run again
+    ASSIGN_OWNER = "assign_owner"  # the person who owns the case (a team lead assigns a specialist)
 
 
 class TenantIdType(StrEnum):
@@ -186,6 +187,7 @@ class ScheduledStatus(StrEnum):
 
     SCHEDULED = "scheduled"
     DELIVERED = "delivered"
+    CANCELLED = "cancelled"  # a restarted step cancelled it before it was due
 
 
 class OnboardingStatus(StrEnum):
@@ -260,6 +262,7 @@ class OutboxStatus(StrEnum):
     DONE = "done"
     FAILED = "failed"
     DEAD_LETTER = "dead_letter"
+    CANCELLED = "cancelled"  # the case ended before it was sent
 
 
 class ChangeStatus(StrEnum):

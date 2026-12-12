@@ -289,17 +289,17 @@ window.WF_LOG=[
 "use strict";
 /* ---------- roles ---------- */
 const ROLES={
- sales:{n:'Sales (salesperson)',c:'#d97706',who:s=>'The salesperson on the opportunity'},
- lead:{n:'Onboarding Team Lead',c:'#7c3aed',who:s=>'Onboarding Team Lead (one lead for all teams)'},
- owner:{n:'Onboarding Specialist',c:'#2563eb',who:s=>s.owner?'Onboarding Specialist, the case owner':'Onboarding Team Lead (no case owner yet)'},
- primary:{n:'Primary user (customer)',c:'#15803d',who:s=>'The customer\'s primary user'},
- secondary:{n:'Secondary user (customer)',c:'#65a30d',who:s=>'The secondary user of the team, assigned by the primary user'},
- credit:{n:'Credit',c:'#dc2626',who:s=>'Designated Credit person (assigned automatically, pilot)'},
- mdm:{n:'MDM Specialist',c:'#0e7490',who:s=>'Designated MDM person (assigned automatically, pilot)'},
- gpo:{n:'GPO Specialist',c:'#be185d',who:s=>'Designated GPO person (assigned automatically, pilot)'},
- tech:{n:'Technology Specialist',c:'#4d7c0f',who:s=>'Designated Technology person (assigned automatically, pilot)'},
- cs:{n:'Customer Success Specialist',c:'#9333ea',who:s=>'Designated Customer Success person (assigned automatically, pilot)'},
- am:{n:'Account Manager',c:'#b45309',who:s=>'The Account Manager of the customer'}
+ sales:{n:'Sales (salesperson)',code:'sales.account_manager',c:'#d97706',who:s=>'The salesperson on the opportunity'},
+ lead:{n:'Onboarding Team Lead',code:'onboarding.team_lead',c:'#7c3aed',who:s=>'Onboarding Team Lead (one lead for all teams)'},
+ owner:{n:'Onboarding Specialist',code:'onboarding.specialist',c:'#2563eb',who:s=>s.owner?'Onboarding Specialist, the case owner':'Onboarding Team Lead (no case owner yet)'},
+ primary:{n:'Primary user (customer)',code:'primary',c:'#15803d',who:s=>'The customer\'s primary user'},
+ secondary:{n:'Secondary user (customer)',code:'secondary',c:'#65a30d',who:s=>'The secondary user of the team, assigned by the primary user'},
+ credit:{n:'Credit',code:'credit.specialist',c:'#dc2626',who:s=>'Designated Credit person (assigned automatically, pilot)'},
+ mdm:{n:'MDM Specialist',code:'mdm.specialist',c:'#0e7490',who:s=>'Designated MDM person (assigned automatically, pilot)'},
+ gpo:{n:'GPO Specialist',code:'gpo.specialist',c:'#be185d',who:s=>'Designated GPO person (assigned automatically, pilot)'},
+ tech:{n:'Technology Specialist',code:'technology.specialist',c:'#4d7c0f',who:s=>'Designated Technology person (assigned automatically, pilot)'},
+ cs:{n:'Customer Success Specialist',code:'customer_success.specialist',c:'#9333ea',who:s=>'Designated Customer Success person (assigned automatically, pilot)'},
+ am:{n:'Account Manager',code:'sales.account_manager',c:'#b45309',who:s=>'The Account Manager of the customer'}
 };
 const STEPS={1:'Step 1: ON SVOC, from Secure VOC to Sales releasing the case',2:'Step 2: Invitation',3:'Step 3: Customer setup',4:'Step 4: Documents',5:'Step 5: Team review (functions work in parallel)',6:'Step 6: Order block',7:'Step 7: First order and close'};
 /* ---------- node definitions ---------- */
@@ -320,8 +320,8 @@ ev('s1_voc',1,'Secure VOC event from Salesforce (new customers only)','s1_ent',{
 sys('s1_ent',1,'Create the case, the customer and the primary user (a task needs a case to sit on)','s1_fields',{on:c=>c.setStatus('Case created')});
 dec('s1_fields',1,'Mandatory opportunity fields (the list is configuration)',[
  O('All fields present','s1_fork'),O('A field is missing: the case is held','s1_miss')]);
-task('s1_miss',1,'sales','Missing fields named: correct them, or override with a reason',[
- O('Fields corrected','s1_fork'),O('Override with a reason','s1_fork')]);
+task('s1_miss',1,'sales','Mandatory fields are missing: correct them, or override with a reason',[
+ O('Fields corrected (the missing values are typed in)','s1_fork'),O('Override with a reason (a reason in words is required)','s1_fork')]);
 fork('s1_fork',1,'Lookups start in parallel (the system calls each source)',['s1_npi','s1_hibcc','s1_lex']);
 sys('s1_npi',1,'NPI registry lookup: result added to the customer information','s1_join');
 dec('s1_hibcc',1,'HIBCC (mock): does the customer have a HIN?',[
@@ -333,40 +333,40 @@ sys('s1_lex',1,'LexisNexis lookup (mock)','s1_join');
 add({id:'s1_join',step:1,kind:'join',label:'Lookups finished: each source answered, or timed out (60 s, one retry) and the case is marked not enriched',count:3,next:'s1_rdy'});
 task('s1_edit',1,'sales','Customer data form: edit the data, then submit',[
  O('Submit the corrected data (raises the action customer_data.corrected)','s1_fork',{fx:c=>c.log('Sales submitted the corrected customer data: action customer_data.corrected. Lookups run again.')}),
- O('Leave the form without changes: back to the review','s1_rev')],{desc:'The form shows the customer data held on the case. Submitting it is one action; that action re-triggers the data augmentation (NPI, HIBCC, LexisNexis).'});
+ O('Leave the form without changes: back to the review','s1_rev')],{desc:'Not built in the Runner yet: the answer "Run the lookups again" restarts the lookups without a form. The form shows the customer data held on the case. Submitting it is one action; that action re-triggers the data augmentation (NPI, HIBCC, LexisNexis).'});
 ev('s1_rdy',1,'Event: lookups done, ready for Sales review (the result, ready or the missing and conflicting fields, travels with it)','s1_rev',{on:c=>c.log('Event raised: the case is ready for Sales review. It always goes to Sales, whatever the lookups returned.','e')});
-task('s1_rev',1,'sales','Sales review of what was found',[
+task('s1_rev',1,'sales','Sales review of what was found: release the case, run the lookups again, or cancel it',[
  O('Release to the customer (the launch)','s1_mail'),
- O('Correct the customer data and run the lookups again (opens the customer data form)','s1_edit'),
- O('Cancel the case','term',TERM('cancelled by Sales'))],{desc:'Always raised once the lookups are done, whatever they returned. Sales sees a side-by-side view: what came from the opportunity, what each source returned, what matched, what differs and what is new (for example a phone number from LexisNexis). Highlighted fields need attention.'});
+ O('Run the lookups again','s1_edit'),
+ O('Cancel the case (a reason in words is required)','term',TERM('cancelled by Sales'))],{desc:'Always raised once the lookups are done, whatever they returned. Sales sees a side-by-side view: what came from the opportunity, what each source returned, what matched, what differs and what is new (for example a phone number from LexisNexis). Highlighted fields need attention.'});
 sys('s1_mail',1,'Contact email check before the release: release 1 sets no restriction (a free-domain address such as Gmail is allowed). Configurable later','s1_rel');
 ev('s1_rel',1,'Release: event case.released','s1_rf',{on:c=>c.setStatus('In Progress')});
 fork('s1_rf',1,'Released: the customer invitation (Step 2) and the shell account request start together, with the other work',['s1_sf','s1_assign','s1_shellreq','s3_wait','s4_wait','s5_wait','x_price']);
 sys('s1_sf',1,'Salesforce: Project and one Onboarding Account per site (mock)','s2_inv');
 task('s1_assign',1,'lead','Assign the case: pick the Onboarding Specialist who owns it',[
- O('Assign an Onboarding Specialist as the case owner',null,{fx:c=>{c.owner=true;c.log('Case owner set. From now on Onboarding tasks go to the owner.','d')}})],
+ O('Assign an Onboarding Specialist as the case owner (picked from the users with that role)',null,{fx:c=>{c.owner=true;c.log('Case owner set. From now on Onboarding tasks go to the owner.','d')}})],
  {desc:'Nothing waits for this. Until an owner is set, Onboarding tasks and alerts go to the team lead.'});
 ev('s1_shellreq',1,'Event: shell account requested (milestone). It goes out at the same time as the customer invitation','s1_shell',{on:c=>c.flag('shellreq','Shell account requested')});
 task('s1_shell',1,'mdm','Create the shell account (stub values) in SAP',[
- O('Account created in SAP: now waiting for the account number to be sent','x_shell')]);
+ O('Done: account created in SAP (the number is recorded when it comes back)','x_shell')]);
 ext('x_shell',1,'Event: shell account number received (E03), from the UI or the upstream integration. Ready only after the task above. The engine records it in the database','stop',{fx:c=>{c.flag('acct','Shell account created: the engine recorded the account number (E03)');c.log('MDM clock stopped. MDM is called again once credit, GPO and pricing are done.','d')}});
 /* ---- Step 2 ---- */
 sys('s2_inv',2,'Call the invitation service (invite), keyed by case and contact. The welcome phone call is not part of the workflow','s2_res');
 dec('s2_res',2,'Does the invitation service accept the request?',[
  O('Succeeds: Okta invitation sent (valid 72 hours)','s2_wt'),O('Fails','s2_fail')]);
-task('s2_fail',2,'owner','Invite call failed: root cause shown',[
- O('Retry the invitation','s2_inv'),O('Terminate the case','term',TERM('invitation failed'))]);
+task('s2_fail',2,'owner','The invitation call failed: retry it, or terminate the case',[
+ O('Retry the invitation','s2_inv'),O('Terminate the case (a reason in words is required)','term',TERM('invitation failed'))]);
 fork('s2_wt',2,'Waiting for the customer (the invitation is valid 72 hours)',['x_act','x_48','x_bnc']);
 ext('x_act',2,'Customer activates: Okta sign-in event (E05)','s2_in',{fx:c=>{c.dropExt('x_48');c.dropExt('x_bnc');c.closeTask('s2_rem')}});
 ext('x_48',2,'48 hours pass with no activation (timer)','s2_rm');
 sys('s2_rm',2,'Okta sends the customer a reminder email','s2_rem');
 ext('x_bnc',2,'Okta event: the invitation email bounced','s2_bnc',{fx:c=>{c.dropExt('x_act');c.dropExt('x_48');c.closeTask('s2_rem');c.log('Okta reports a bounce on the invitation email','e')}});
-task('s2_rem',2,'owner','48 hours, no activation: reach out to the customer',[
- O('Customer reached, activates','s2_in',{fx:c=>{c.dropExt('x_act');c.dropExt('x_bnc')}}),O('Still nothing at 72 hours: link expired','s2_exp',{fx:c=>{c.dropExt('x_act');c.dropExt('x_bnc')}})]);
-task('s2_bnc',2,'owner','Bounce: correct the address in Salesforce, then send again',[
- O('Address corrected, invitation sent again (Step 2 restarts)','s2_inv')],{desc:'The Onboarding Specialist handles it and calls the salesperson if needed. The salesperson is not the owner of the task.'});
-task('s2_exp',2,'owner','72 hours: the invitation link is locked out. The customer can also request a new invitation',[
- O('Resend the invitation','s2_inv'),O('Terminate the case','term',TERM('invitation expired'))],{desc:'Expiry alone does not end the case. Who contacts the customer after 72 hours is open.'});
+task('s2_rem',2,'owner','48 hours, no sign-in: reach out to the customer',[
+ O('Customer contacted, the customer activates','s2_in',{fx:c=>{c.dropExt('x_act');c.dropExt('x_bnc')}}),O('Customer contacted, still nothing at 72 hours: the link locks out','s2_exp',{fx:c=>{c.dropExt('x_act');c.dropExt('x_bnc')}})]);
+task('s2_bnc',2,'owner','The invitation bounced: correct the address in Salesforce, then send it again',[
+ O('Address corrected: send the invitation again (Step 2 restarts)','s2_inv')],{desc:'The Onboarding Specialist handles it and calls the salesperson if needed. The salesperson is not the owner of the task.'});
+task('s2_exp',2,'owner','72 hours: the invitation link is locked out. Resend it, or terminate the case',[
+ O('Resend the invitation','s2_inv'),O('Terminate the case (a reason in words is required)','term',TERM('invitation expired'))],{desc:'Expiry alone does not end the case. Who contacts the customer after 72 hours is open.'});
 ev('s2_in',2,'Customer signs in: E05 sign-in completed','s2_end',{fx:c=>c.flag('signin','Customer signed in (E05)')});
 sys('s2_end',2,'Steps 3 and 4 unlock','stop');
 /* ---- Step 3 ---- */
@@ -730,7 +730,7 @@ function render(){
    const n=NODES[t.node];const vis=visOpts(n,t,c);
    const hidden=stageOpts(n,t).length-vis.length;
    return `<div class="task${t.fresh?' new':''}" style="border-left-color:${ROLES[r].c}"><h4><span class="stp">Step ${n.step}</span> ${esc(t.label)}</h4>
-   <div class="who">Process role: ${badge(r)} &nbsp; Assigned to: <b>${esc(ROLES[r].who(c))}</b></div>${t.desc?`<div class="hint">${esc(t.desc)}</div>`:''}
+   <div class="who">Process role: ${badge(r)} <code>${esc(ROLES[r].code)}</code> &nbsp; Assigned to: <b>${esc(ROLES[r].who(c))}</b></div>${t.desc?`<div class="hint">${esc(t.desc)}</div>`:''}
    ${vis.length?vis.map((o,i)=>{const blocked=o.need&&!o.need(c);return `<button class="opt ${optKind(o,n)}" ${blocked?'disabled':''} data-tk="${t.id}:${i}">${esc(o.l)}${blocked?`<span class="pv">${esc(o.needMsg)}</span>`:(o.keep?'<span class="pv">&rarr; the task stays open</span>':pv(o.to,n.next))}</button>`}).join(''):`<div class="hint">${esc(n.idle||'No action: it ends when the outside event arrives.')}</div>`}
    ${n.docs&&c.docs.length?`<table class="dp"><tr><th>Team</th><th>Document</th><th>Held by</th><th>Status</th></tr>${c.docs.map(d=>`<tr><td>${esc(d.team)}</td><td>${esc(d.doc)}</td><td>${esc(d.who)}</td><td class="st-${d.status==='Passed'?'ok':d.status.startsWith('Validation failed')?'bad':d.status==='Validation in progress'?'run':'wait'}">${esc(d.status)}</td></tr>`).join('')}</table>`:''}
    ${hidden?`<div class="hint">${hidden} option hidden: switched off by a setting.</div>`:''}</div>`}).join('')+'</div>';
