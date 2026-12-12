@@ -17,7 +17,6 @@ from tests.integration.test_evaluation import contact_start, evaluate
 from tests.integration.test_event_api import (  # noqa: F401  (fixtures)
     EMAIL,
     build_client,
-    db,
     event,
     initialised,
     post,

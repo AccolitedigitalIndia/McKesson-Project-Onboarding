@@ -43,16 +43,6 @@ async def test_every_step_has_a_complete_description(
         )
 
 
-async def test_the_descriptions_say_what_this_build_does(seeded: AsyncEngine) -> None:  # noqa: F811
-    d = await descriptions(seeded, "provider_solutions")
-    assert "need correcting" in d["S01"] and "NPI" in d["S01"], "the check and its task"
-    assert "S01 is done" in d["S02"], "S02 starts when S01's records are created and checked"
-    assert "invitation" not in d["S03"], "the invitation is S21's, not the launch's"
-    assert "approved (S21)" in d["S05"]
-    assert "okta.invitation.sent" in d["S21"] and "AND the invitation" in d["S21"]
-    assert "shell account" in d["S04"] and "shell account" not in d["S16"]
-
-
 async def test_a_step_with_a_simulated_adapter_or_a_stand_in_task_says_so(
     seeded: AsyncEngine,  # noqa: F811
 ) -> None:
@@ -77,9 +67,3 @@ async def test_a_step_with_a_simulated_adapter_or_a_stand_in_task_says_so(
         if mock_reason(kind, what) and not any(m in d[code].lower() for m in MARKERS):
             silent.add(code)
     assert silent == set(), f"steps with a mock that their description does not mention: {silent}"
-
-
-async def test_the_child_has_its_own_s01_and_s02_text(seeded: AsyncEngine) -> None:  # noqa: F811
-    d = await descriptions(seeded, "provider_site")
-    assert "child" in d["S01"] and "no entity actions" in d["S01"]
-    assert "child" in d["S02"] and "S01" in d["S02"]

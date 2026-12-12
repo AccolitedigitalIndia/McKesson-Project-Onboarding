@@ -17,8 +17,6 @@ from tests.integration.test_evaluation import begin
 from tests.integration.test_event_api import (  # noqa: F401  (fixtures)
     SUPER_SCOPE,
     build_client,
-    client,
-    db,
     event,
     post,
     published,

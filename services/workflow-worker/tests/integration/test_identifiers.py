@@ -20,8 +20,6 @@ from app.repository.identifiers import TenantIdRepository
 from app.repository.view import ViewRepository
 from tests.integration.test_evaluation import begin, evaluate, outbox, rows, step_status
 from tests.integration.test_event_api import (  # noqa: F401  (fixtures)
-    client,
-    db,
     event,
     one,
     post,

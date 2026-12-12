@@ -21,6 +21,7 @@ from sqlalchemy.ext.asyncio import (
     create_async_engine,
 )
 
+from tests.integration.helpers import client, db  # noqa: F401  (fixtures for every integration test)
 from tests.sql_files import scripts, statements
 
 SYSTEM = "ffffffff-ffff-ffff-ffff-ffffffffffff"

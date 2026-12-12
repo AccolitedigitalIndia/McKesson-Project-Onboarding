@@ -13,8 +13,6 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app import sla_rules
 from tests.integration.test_evaluation import (  # noqa: F401  (fixtures)
-    client,
-    db,
     one,
     published,
     rows,

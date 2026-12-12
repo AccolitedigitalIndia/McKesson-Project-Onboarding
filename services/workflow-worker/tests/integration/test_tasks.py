@@ -16,8 +16,6 @@ from app.repository.tasks import TaskRepository
 from tests.integration.test_evaluation import begin, evaluate, rows, step_status
 from tests.integration.test_event_api import (  # noqa: F401  (fixtures)
     build_client,
-    client,
-    db,
     event,
     one,
     post,

@@ -10,39 +10,20 @@ ages the earlier events first.
 from __future__ import annotations
 
 import httpx
-from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncConnection
 
-from app.adapters.factory import default_adapters
-from app.executor.factory import default_factory
-from app.executor.outbox import scan_outbox
-from app.executor.services import ExecutorServices
+from tests.integration.helpers import (  # noqa: F401  (also imported from here by other modules)
+    sessions,
+    settle,
+)
 from tests.integration.test_evaluation import (  # noqa: F401  (fixtures)
-    client,
     contact_start,
-    db,
     evaluate,
     one,
     post,
     published,
     started,
 )
-
-
-def sessions(conn: AsyncConnection) -> async_sessionmaker[AsyncSession]:
-    return async_sessionmaker(
-        bind=conn, join_transaction_mode="create_savepoint", expire_on_commit=False
-    )
-
-
-async def settle(conn: AsyncConnection, case: str, rounds: int = 12) -> None:
-    """Evaluate and send, over and over, until nothing is left to do."""
-    services = ExecutorServices(adapters=default_adapters("simulated"))
-    for _ in range(rounds):
-        processed = await evaluate(conn, case)
-        sent = (await scan_outbox(sessions(conn), default_factory(), services)).sent
-        if processed == 0 and sent == 0:
-            return
-    raise AssertionError("the onboarding never settled")
 
 
 async def s01(conn: AsyncConnection, case: str) -> tuple[str, int]:

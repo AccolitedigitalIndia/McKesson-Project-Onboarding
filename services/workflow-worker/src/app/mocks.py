@@ -45,13 +45,7 @@ SENDER_MOCKS = {
 # A task that stands in for an outside system, by its title: what it stands in for.
 # TODO(mdm), TODO(docusign), TODO(integration): each goes when its system is connected.
 STAND_IN_TASKS = {
-    "Create the shell account and record the SAP account number": "stands in for MDM's work item",
-    "Complete the account setup (finished request)": "stands in for MDM's work item",
-    "Sign the credit application": "stands in for the customer signing in DocuSign",
-    "Sign the manufacturer declaration form": "stands in for the customer signing in DocuSign",
-    "Record the manufacturer response": "stands in for the manufacturer answering",
-    "Confirm the account is unblocked": "stands in for Salesforce lifting the block",
-    "Confirm the first order was placed": "stands in for the order system's first order",
+    "Create the shell account (stub values) in SAP": "stands in for MDM's work item",
 }
 
 _registry: AdapterFactory | None = None

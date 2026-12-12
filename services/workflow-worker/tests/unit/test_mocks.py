@@ -13,7 +13,7 @@ from app.adapters.factory import default_adapters
 from app.adapters.onboarding import ENTITY_OPERATIONS
 from app.mocks import SENDER_MOCKS, STAND_IN_TASKS, mock_reason, step_mocks
 
-SEED = Path(__file__).resolve().parents[2] / "int-test" / "db" / "066_actions.sql"
+SEED = Path(__file__).resolve().parents[2] / "int-test" / "db" / "v2" / "100_workflow_v2.sql"
 
 
 @pytest.mark.parametrize(
@@ -60,7 +60,9 @@ def test_a_task_people_really_do_is_not_a_mock_and_a_stand_in_task_is() -> None:
     assert mock_reason("create_task", "Launch the onboarding") is None
     assert mock_reason("create_task", "Approve the primary contact") is None
     assert mock_reason("create_task", "Record the credit decision") is None
-    assert "stands in for" in (mock_reason("create_task", "Sign the credit application") or "")
+    assert "stands in for" in (
+        mock_reason("create_task", "Create the shell account (stub values) in SAP") or ""
+    )
 
 
 def test_every_stand_in_task_is_a_task_the_seed_really_creates() -> None:
@@ -87,7 +89,7 @@ def test_a_step_lists_what_in_its_configured_actions_involves_a_mock_once_each()
             action(
                 "create_task",
                 queue="master_data",
-                params={"title": "Create the shell account and record the SAP account number"},
+                params={"title": "Create the shell account (stub values) in SAP"},
             ),
             action("create_task", queue="sales_ops", params={"title": "Launch the onboarding"}),
             action("call_adapter", adapter_operation="salesforce.request_account_number"),

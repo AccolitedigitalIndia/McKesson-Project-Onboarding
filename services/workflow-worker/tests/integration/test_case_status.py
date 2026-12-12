@@ -10,8 +10,6 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 
 from tests.integration.test_evaluation import (  # noqa: F401  (fixtures)
     begin,
-    client,
-    db,
     evaluate,
     event,
     one,

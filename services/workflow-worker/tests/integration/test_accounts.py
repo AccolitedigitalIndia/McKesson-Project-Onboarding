@@ -16,8 +16,6 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 
 from tests.integration.test_evaluation import rows
 from tests.integration.test_event_api import (  # noqa: F401  (fixtures)
-    client,
-    db,
     one,
     post,
     published,

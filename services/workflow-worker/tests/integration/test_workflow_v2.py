@@ -26,16 +26,19 @@ from app.executor.base import PermanentFailure
 from app.executor.senders.invite import InviteUserSender
 from app.runtime.actions import default_factory as event_actions
 from app.runtime.scheduled import deliver_due
-from tests.integration.test_evaluation import (  # noqa: F401  (fixtures)
+from tests.integration.helpers import (  # noqa: F401  (fixtures)
+    EMAIL,
+    build_client,
     client,
     db,
     evaluate,
     event,
     post,
+    sessions,
+    settle,
+    start_event,
     step_status,
 )
-from tests.integration.test_event_api import EMAIL, build_client, start_event
-from tests.integration.test_s01_chain import sessions, settle
 from tests.sql_files import SCRIPTS_DIR, scripts, statements
 
 V2 = SCRIPTS_DIR / "v2"

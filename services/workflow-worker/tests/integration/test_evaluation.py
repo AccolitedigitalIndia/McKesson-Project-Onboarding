@@ -19,10 +19,13 @@ from wf_engine.snapshot import parse_snapshot
 from app.repository.view import ViewRepository
 from app.runtime.claim import pending_events
 from app.runtime.evaluation import evaluate_onboarding
+from tests.integration.helpers import (  # noqa: F401  (also imported from here by other modules)
+    evaluate,
+    rows,
+    step_status,
+)
 from tests.integration.test_event_api import (  # noqa: F401  (fixtures)
     EMAIL,
-    client,
-    db,
     event,
     initialised,
     one,
@@ -31,16 +34,6 @@ from tests.integration.test_event_api import (  # noqa: F401  (fixtures)
     start_event,
     started,
 )
-
-
-async def evaluate(db: AsyncConnection, case: str) -> int:  # noqa: F811
-    import uuid
-
-    async with AsyncSession(bind=db, join_transaction_mode="create_savepoint") as session:
-        events = await pending_events(session, uuid.UUID(case))
-        await evaluate_onboarding(session, uuid.UUID(case), events)
-        await session.commit()
-    return len(events)
 
 
 async def test_the_evaluation_marks_the_events_it_was_given_processed(
@@ -148,21 +141,6 @@ async def test_a_start_event_without_those_values_leaves_the_lookup_inputs_missi
     by_target = {p.target: p for p in await planned(db, case, "S02")}
     assert by_target["npi.lookup"].missing == ("npi",)
     assert set(by_target["lexisnexis.lookup"].missing) == {"legal_name", "address"}
-
-
-# ------------------------------------------------------------ the controller writes its decision
-async def rows(db: AsyncConnection, sql: str) -> list[tuple[Any, ...]]:  # noqa: F811
-    return [tuple(r) for r in (await db.exec_driver_sql(sql)).all()]
-
-
-async def step_status(db: AsyncConnection, case: str) -> dict[str, str]:  # noqa: F811
-    found = await rows(
-        db,
-        "SELECT s.code, i.status FROM runtime.workflow_step_instance i "
-        "JOIN config.workflow_step s ON s.uid = i.workflow_step_uid "
-        f"WHERE i.onboarding_case_uid = '{case}'",
-    )
-    return {code: status for code, status in found}
 
 
 async def outbox(db: AsyncConnection, case: str) -> list[tuple[Any, ...]]:  # noqa: F811

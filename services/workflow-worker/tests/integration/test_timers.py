@@ -27,9 +27,7 @@ from app.runtime.scheduled import deliver_due
 from app.testui.service import _scheduled
 from tests.integration.test_evaluation import (  # noqa: F401  (fixtures)
     begin,
-    client,
     contact_start,
-    db,
     evaluate,
     event,
     one,

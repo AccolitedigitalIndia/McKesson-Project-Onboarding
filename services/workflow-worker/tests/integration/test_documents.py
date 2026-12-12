@@ -27,8 +27,6 @@ from app.runtime.evaluation import evaluate_onboarding
 from app.runtime.inbox import pending_events
 from tests.integration.test_evaluation import begin, rows, step_status
 from tests.integration.test_event_api import (  # noqa: F401  (fixtures)
-    client,
-    db,
     event,
     one,
     post,

@@ -16,8 +16,6 @@ from tests.integration.test_evaluation import rows
 from tests.integration.test_event_api import (  # noqa: F401  (fixtures)
     SYSTEM_USER,
     build_client,
-    client,
-    db,
     one,
     post,
     published,
