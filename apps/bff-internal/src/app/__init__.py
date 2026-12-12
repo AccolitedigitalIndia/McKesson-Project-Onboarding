@@ -7,8 +7,8 @@ dependencies (the poetry projects use `package-mode = false`), so uvicorn at `pn
 - `auth_core`: the shared Okta session login (packages/python/auth-core)
 - `session_core`, `authz_core`, `session_login`: sessions in the database, the shared route
   interceptor and the sign-in backend that joins them to auth-core (MPL-351, ADR-0006)
-- `mckesson_db`: the shared SQLAlchemy models and engine helpers (packages/python/db-migrations)
-- `onboard_logging`: shared logging, correlation and telemetry (packages/python/logging, ADR-0005)
+- `mckesson_db`: the shared SQLAlchemy models and engine helpers (packages/python/db)
+- `mckesson_logging`: shared logging, correlation and telemetry (packages/python/logging, ADR-0005)
 
 In the Docker image the sources are copied to /app/shared-py-src, /app/db-src and
 /app/shared-logging-src and surfaced through PYTHONPATH (see apps/bff-internal/Dockerfile), so
@@ -28,7 +28,7 @@ for _package in (
     "session-core",
     "authz-core",
     "session-login",
-    "db-migrations",
+    "db",
     "logging",
 ):
     for _parent in _here.parents[: min(6, len(_here.parents))]:

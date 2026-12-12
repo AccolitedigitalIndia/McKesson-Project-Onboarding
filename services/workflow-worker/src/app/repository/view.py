@@ -1,8 +1,8 @@
 """Read-only queries for the Workflow Runner: onboardings, snapshot, state, inbox and event catalog.
 
-Nothing here writes. The state is read into ``wf_engine``'s ``OnboardingState`` so the library can
-say where each step stands, and into display rows for the screen. Values of fields that are personal
-data are marked, so the service can hide them. No function logs a value.
+Nothing here writes. The state is read into ``workflow_engine``'s ``OnboardingState`` so the
+library can say where each step stands, and into display rows for the screen. Values of fields
+that are personal data are marked, so the service can hide them. No function logs a value.
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ from typing import Any
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
-from wf_engine.state.models import (
+from workflow_engine.state.models import (
     ClockState,
     DocumentState,
     OnboardingState,

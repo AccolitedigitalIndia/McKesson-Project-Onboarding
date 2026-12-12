@@ -11,8 +11,8 @@
   },
   {
     "image": "db-migrate",
-    "dockerfile": "packages/python/db-migrations/Dockerfile",
-    "context": "packages/python/db-migrations"
+    "dockerfile": "packages/python/db/Dockerfile",
+    "context": "packages/python/db"
   },
   {
     "image": "user-service",

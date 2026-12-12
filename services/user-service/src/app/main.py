@@ -7,7 +7,7 @@ from contextlib import asynccontextmanager
 from authz_core import assert_routes_declared, public
 from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
-from onboard_logging import (
+from mckesson_logging import (
     CorrelationMiddleware,
     configure_logging,
     register_access_denied_handler,

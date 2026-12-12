@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import uuid
 
-from wf_engine.snapshot import Snapshot, parse_snapshot
+from workflow_engine.snapshot import Snapshot, parse_snapshot
 
 from app.repository.view import ViewRepository
 

@@ -15,7 +15,7 @@ from typing import Any, Literal
 
 from authz_core import public
 from fastapi import APIRouter, Request, Response, status
-from onboard_logging import get_logger
+from mckesson_logging import get_logger
 from pydantic import BaseModel
 
 from app import __version__

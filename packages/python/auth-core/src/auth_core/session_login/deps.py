@@ -10,7 +10,7 @@ from typing import Annotated
 import httpx
 from fastapi import Depends, HTTPException, Request
 from jwt.exceptions import InvalidTokenError, PyJWKClientError
-from onboard_logging import AccessDenied
+from mckesson_logging import AccessDenied
 
 from auth_core.log import get_logger
 from auth_core.oidc import AuthContext, auth_context_from_claims, verify_oidc_token

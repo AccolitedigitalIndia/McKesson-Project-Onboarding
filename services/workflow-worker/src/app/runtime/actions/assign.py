@@ -11,7 +11,7 @@ import uuid
 
 from mckesson_db.access import TenantScope
 from mckesson_db.workflow_constants import EventActionType
-from onboard_logging import get_logger
+from mckesson_logging import get_logger
 
 from app.errors import ApiError
 from app.repository.staff import StaffRepository

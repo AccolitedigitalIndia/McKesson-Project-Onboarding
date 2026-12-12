@@ -38,7 +38,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 from mckesson_db.permission_matrix import ACTIONS, ROLES
-from onboard_logging import get_logger
+from mckesson_logging import get_logger
 from structlog.testing import capture_logs
 
 COOKIE = "bff_customer_session"

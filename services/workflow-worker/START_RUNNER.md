@@ -60,7 +60,7 @@ The user needs the `btree_gist` extension available (it ships with PostgreSQL).
 
 ```bash
 poetry install                                   # the worker and the two packages it uses
-poetry run python -m alembic -c ../../packages/python/db-migrations/alembic.ini upgrade head
+poetry run python -m alembic -c ../../packages/python/db/alembic.ini upgrade head
 poetry run python scripts/dev_db.py seed         # loads and publishes the workflow (needs an empty one)
 ```
 

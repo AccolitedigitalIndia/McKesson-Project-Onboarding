@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from wf_engine.state.models import OnboardingState
+from workflow_engine.state.models import OnboardingState
 
 
 def state(**kwargs: object) -> OnboardingState:

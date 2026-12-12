@@ -1,7 +1,7 @@
 """The database-backed stores and the whole flow, on a migrated PostgreSQL database.
 
 Needs ``TEST_DATABASE_URL``: a THROWAWAY database (its name must contain "test"), because it is
-wiped and rebuilt with the real migrations of ``packages/python/db-migrations``.
+wiped and rebuilt with the real migrations of ``packages/python/db``.
 
     docker run -d --name session-test-db -e POSTGRES_PASSWORD=postgres \\
         -e POSTGRES_DB=session_core_test -p 5441:5432 postgres:16

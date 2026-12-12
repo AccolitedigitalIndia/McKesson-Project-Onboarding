@@ -29,7 +29,7 @@ Nothing here logs an envelope or a value: ids, event types, action types and fie
 
 from __future__ import annotations
 
-from onboard_logging import get_logger
+from mckesson_logging import get_logger
 
 from app.repository.intake import CaseRef, Definition, IntakeRepository
 from app.runtime.actions import ActionExecutor, ActionFactory, Context

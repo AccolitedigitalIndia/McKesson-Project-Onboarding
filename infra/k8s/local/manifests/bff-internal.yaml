@@ -5,7 +5,7 @@ metadata:
 data:
   ENVIRONMENT: "local"
   # Optional database tuning; unset means the default in brackets. All values are strings.
-  # See packages/python/db-migrations/README.md ("Configure the connection").
+  # See packages/python/db/README.md ("Configure the connection").
   # DB_POOL_SIZE: "5"
   # DB_MAX_OVERFLOW: "5"
   # DB_POOL_TIMEOUT_SECONDS: "10"

@@ -294,7 +294,7 @@ class RecordValueCheck(ActionExecutor):
     for refuses the event.
 
     TODO(value-check-review): a ``discrepancy`` creates no task for a person; ``resolved`` can only
-    be sent by hand (see ``wf_engine/values.py``).
+    be sent by hand (see ``workflow_engine/values.py``).
 
     TODO(value-check): the answer is not tied to a version of the value, so one that arrives after
     the value changed marks the new version. The real check should name the version it checked.

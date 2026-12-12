@@ -28,7 +28,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]  # services/workflow-worker
-MIGRATIONS = ROOT.parents[1] / "packages" / "python" / "db-migrations"
+MIGRATIONS = ROOT.parents[1] / "packages" / "python" / "db"
 sys.path.insert(0, str(ROOT))  # the helper that reads the seed scripts lives in tests/
 
 

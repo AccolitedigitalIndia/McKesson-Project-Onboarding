@@ -5,7 +5,7 @@ masked (see `redaction`), and hands it to an `ExchangeSink`. The invitation-serv
 it to Azure Blob (cold) storage; this package knows nothing about Azure.
 
 What is stored: method, URL, headers, JSON bodies, status, duration and the request id of the
-caller (read from the structlog context that `onboard_logging` binds). What is never stored: the
+caller (read from the structlog context that `mckesson_logging` binds). What is never stored: the
 Authorization header (the Okta admin token), cookies, and any field holding a token, a password or
 an activation link. Those are `***`. The URL is masked too (`redaction.mask_url`): the login of a
 user lookup is `{login}` and query values other than flags and paging are `***`. The record still

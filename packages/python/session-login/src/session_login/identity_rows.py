@@ -22,7 +22,7 @@ from collections.abc import Awaitable, Callable, Sequence
 from typing import Any
 
 from authz_core.types import Caller
-from onboard_logging import AccessDenied, get_logger
+from mckesson_logging import AccessDenied, get_logger
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 

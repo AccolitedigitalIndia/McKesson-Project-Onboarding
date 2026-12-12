@@ -30,12 +30,12 @@ from authz_core import assert_routes_declared, mark_public
 from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.openapi.utils import get_openapi
-from okta_client.archive_setup import start_exchange_archive_from_env
-from onboard_logging import (
+from mckesson_logging import (
     CorrelationMiddleware,
     init_telemetry,
     register_access_denied_handler,
 )
+from okta_client.archive_setup import start_exchange_archive_from_env
 from session_login.select import build_session_backend, login_settings_provider
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded

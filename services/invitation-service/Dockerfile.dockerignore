@@ -11,9 +11,9 @@
 !packages/python/authz-core/pyproject.toml
 !packages/python/authz-core/README.md
 !packages/python/authz-core/src/
-!packages/python/db-migrations/pyproject.toml
-!packages/python/db-migrations/README.md
-!packages/python/db-migrations/src/
+!packages/python/db/pyproject.toml
+!packages/python/db/README.md
+!packages/python/db/src/
 !packages/python/logging/src/
 **/__pycache__/
 **/*.pyc

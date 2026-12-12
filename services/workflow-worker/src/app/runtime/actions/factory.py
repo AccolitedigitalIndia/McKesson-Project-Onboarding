@@ -20,7 +20,7 @@ from collections.abc import Iterable
 from typing import Any, TypeVar
 
 from mckesson_db.workflow_constants import EventActionType
-from onboard_logging import get_logger
+from mckesson_logging import get_logger
 from pydantic import ValidationError
 
 from app.errors import ApiError

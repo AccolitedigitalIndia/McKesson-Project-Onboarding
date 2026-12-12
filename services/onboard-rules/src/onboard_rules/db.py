@@ -53,7 +53,7 @@ def get_session() -> Iterator[Session]:
 def init_db(engine: Engine | None = None) -> None:
     """Fail fast if the config schema is not there.
 
-    The rule tables are created by packages/python/db-migrations (migration 0010), not here:
+    The rule tables are created by packages/python/db (migration 0010), not here:
     creating them from the models would skip the triggers and CHECKs the migration adds.
     """
     from sqlalchemy import inspect
@@ -65,6 +65,6 @@ def init_db(engine: Engine | None = None) -> None:
     for table in ("rule", "rule_version", "config_change_log"):
         if not insp.has_table(table, schema=CONFIG_SCHEMA):
             raise RuntimeError(
-                f"{CONFIG_SCHEMA}.{table} does not exist. Apply packages/python/db-migrations "
+                f"{CONFIG_SCHEMA}.{table} does not exist. Apply packages/python/db "
                 "(alembic upgrade head) before starting the rules service."
             )

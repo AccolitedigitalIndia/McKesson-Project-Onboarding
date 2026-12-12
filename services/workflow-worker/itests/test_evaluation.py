@@ -11,10 +11,10 @@ from typing import Any
 import httpx
 import pytest
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
-from wf_engine.actions import PlannedAction, plan_actions
-from wf_engine.condition_eval import EvalContext
-from wf_engine.rules import NoRules
-from wf_engine.snapshot import parse_snapshot
+from workflow_engine.actions import PlannedAction, plan_actions
+from workflow_engine.condition_eval import EvalContext
+from workflow_engine.rules import NoRules
+from workflow_engine.snapshot import parse_snapshot
 
 from app.repository.view import ViewRepository
 from itests.helpers import (  # noqa: F401  (also imported from here by other modules)

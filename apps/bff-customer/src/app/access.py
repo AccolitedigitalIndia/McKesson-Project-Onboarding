@@ -23,7 +23,7 @@ from app.logging import get_logger
 from app.mock import users as mock_users
 from auth_core.oidc import internal_groups, is_internal  # noqa: F401 (re-exported)
 from fastapi import HTTPException
-from onboard_logging import AccessDenied
+from mckesson_logging import AccessDenied
 
 logger = get_logger(__name__)
 

@@ -25,7 +25,7 @@ pytestmark = pytest.mark.skipif(
     not os.getenv("TEST_DATABASE_URL"), reason="TEST_DATABASE_URL not set"
 )
 
-MIGRATIONS = Path(__file__).resolve().parents[3] / "packages" / "python" / "db-migrations"
+MIGRATIONS = Path(__file__).resolve().parents[3] / "packages" / "python" / "db"
 UNASSIGNED = "00000000-0000-0000-0000-000000000002"
 ISSUER = "https://idp.example/oauth2/default"
 OKTA_ID = "00uINVITED"

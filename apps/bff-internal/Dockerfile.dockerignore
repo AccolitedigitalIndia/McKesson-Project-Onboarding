@@ -29,9 +29,9 @@ knowledge/
 backups/
 logs/
 packages/js/
-packages/python/schemas/
-packages/python/db-migrations/migrations/
-packages/python/db-migrations/tests/
+packages/python/shared-api/
+packages/python/db/migrations/
+packages/python/db/tests/
 apps/bff-internal/tests/
 apps/bff-internal/itests/
 apps/bff-internal/testing/

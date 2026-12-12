@@ -1,5 +1,5 @@
 [tool.poetry]
-name = "mckesson-auth-core"
+name = "mckesson-onboard-auth-core"
 version = "0.1.0"
 description = "Shared OIDC token verification, auth context and server-side session login for the BFFs"
 package-mode = false
@@ -10,7 +10,7 @@ pyjwt = {extras = ["crypto"], version = "^2.10"}
 structlog = ">=24.0"
 fastapi = ">=0.115"
 httpx = ">=0.28"
-# Imported by the shared mckesson-logging package (packages/python/logging), which auth_core.log re-exports.
+# Imported by the shared mckesson-onboard-logging package (packages/python/logging), which auth_core.log re-exports.
 opentelemetry-api = ">=1.27"
 opentelemetry-sdk = ">=1.27"
 

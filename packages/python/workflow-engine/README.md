@@ -1,4 +1,4 @@
-# wf_engine (`mckesson-workflow-engine`)
+# workflow_engine (`mckesson-onboard-workflow-engine`)
 
 The workflow controller, as a library. It is a **pure function**: given the pinned workflow
 snapshot, the state of one onboarding, the current time and a rule evaluator, it returns a
@@ -20,7 +20,7 @@ lock, calls `evaluate`, and saves the `Decision` in one transaction.
 ## Layout
 
 ```
-src/wf_engine/
+src/workflow_engine/
   snapshot/            the published snapshot
     models.py            frozen models: workflow, fields, parameters, calendars, rules, sla, facts, steps
     conditions.py        condition trees (all, any, not over facts) and fact expressions

@@ -15,7 +15,7 @@ from app.main import create_app
 from authz_core import AuthzConfigError, assert_routes_declared, declaration_of
 from authz_core.audit import _entries
 from fastapi.testclient import TestClient
-from onboard_logging import clear_request_context
+from mckesson_logging import clear_request_context
 from pydantic import ValidationError
 from testing.helpers import SettingsFactory
 

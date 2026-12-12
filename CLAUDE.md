@@ -13,7 +13,7 @@ It demonstrates AI-assisted onboarding workflows for pharmaceutical distribution
 | Monorepo   | pnpm 10 + turbo 2                                                                                |
 | Auth (PoC) | Supabase Auth (email OTP) on deployed; in-process login for local dev. See ADR-0001 + ADR-0004 |
 | Hosting    | Vercel (web); FastAPI on Vercel serverless (PoC)                                                 |
-| Shared     | `@mckesson/api-types` (Zod schemas), `mckesson-schemas` (Pydantic)                                 |
+| Shared     | `@mckesson/api-types` (Zod schemas), `mckesson-onboard-shared-api` (Pydantic)                                 |
 
 ## Auth
 
@@ -43,7 +43,7 @@ Patel Ophthalmology / Dr. Amit Patel -- used for all demo scenarios and test dat
 
 Production system (graduated from the original PoC build). Known gaps carried over from the PoC phase, not yet resolved:
 
-- **Storage**: customers (and the Okta-user → customer links in `customer_users`) live in PostgreSQL when `DATABASE_URL` is set (Alembic migrations in `packages/python/db-migrations`, load with `scripts/seed_customers.py`, link users with `scripts/link_user.py`); with it unset the API falls back to in-memory fixtures. Onboarding sessions/drafts/uploads are still in-memory Python dicts — state does not survive a restart or redeploy.
+- **Storage**: customers (and the Okta-user → customer links in `customer_users`) live in PostgreSQL when `DATABASE_URL` is set (Alembic migrations in `packages/python/db`, load with `scripts/seed_customers.py`, link users with `scripts/link_user.py`); with it unset the API falls back to in-memory fixtures. Onboarding sessions/drafts/uploads are still in-memory Python dicts — state does not survive a restart or redeploy.
 - **Auth bridges through Supabase rather than Okta directly** — this is a deliberate interim decision (see ADR-0004, planned swap at H1), not a leftover shortcut.
 
 ## Lanes
@@ -65,7 +65,7 @@ Production system (graduated from the original PoC build). Known gaps carried ov
 - TanStack Router for file-based routing (`apps/web-customer/src/routes/`)
 - TanStack Form for form state management
 - Zod schemas live in `@mckesson/api-types` (`packages/js/api-types/src/schemas/`)
-- Pydantic v2 models in `mckesson-schemas` (`packages/python/schemas/src/shared_api/`)
+- Pydantic v2 models in `mckesson-onboard-shared-api` (`packages/python/shared-api/src/shared_api/`)
 - Never hardcode strings that exist in shared schemas
 - Test JWT claim names must match real Okta exactly
 - All TypeScript is strict mode
@@ -75,14 +75,14 @@ Production system (graduated from the original PoC build). Known gaps carried ov
 
 ## Logging (ADR-0005) — apply to every new feature, route, service or integration
 
-Standard: `knowledge/architecture-decisions/0005-application-logging.md`. Shared module: `packages/python/logging` (`onboard_logging`). When you add or change backend code, add logging **in the same change**, without being asked. Use the `add-logging` skill for the full checklist.
+Standard: `knowledge/architecture-decisions/0005-application-logging.md`. Shared module: `packages/python/logging` (`mckesson_logging`). When you add or change backend code, add logging **in the same change**, without being asked. Use the `add-logging` skill for the full checklist.
 
-- Logger: `from onboard_logging import get_logger`; `log = get_logger(__name__)`. No `print`, no raw `logging.getLogger`, no new logging setup.
+- Logger: `from mckesson_logging import get_logger`; `log = get_logger(__name__)`. No `print`, no raw `logging.getLogger`, no new logging setup.
 - New BFF/service: `configure_logging()` + `CorrelationMiddleware` (see `apps/bff-internal/src/app/main.py`). Every response then carries `x-request-id` and every log line the correlation ID.
 - Events are `snake_case` noun + past-tense verb (`onboarding_submitted`); context goes in fields, never in the event string.
 - Levels: `INFO` lifecycle/business events and state transitions; `WARNING` recoverable/degraded; `ERROR` failures needing attention, with exception info; `DEBUG` never relied on in deployed envs.
 - Log every state transition, every outbound call (DB, email, Claude API, other services) with `duration_ms` and outcome, and every handled exception. No silent `except`.
-- Unhandled errors: do not catch `Exception` just to return 500. The middleware logs `unhandled_exception` and returns the standard envelope `{"error": {"code", "message", "reference"}}` (`ErrorEnvelope` in `mckesson-schemas` / `@mckesson/api-types`). Show the `reference` to users in the frontend. Denials (403) are the same: call `register_access_denied_handler(app)` once per BFF and raise `AccessDenied(reason=...)` (or a plain 403); the response keeps `detail` and adds the envelope, and one `access_denied` line is logged. `web-customer` sends any API 403 to `/access-denied` with the reference.
+- Unhandled errors: do not catch `Exception` just to return 500. The middleware logs `unhandled_exception` and returns the standard envelope `{"error": {"code", "message", "reference"}}` (`ErrorEnvelope` in `mckesson-onboard-shared-api` / `@mckesson/api-types`). Show the `reference` to users in the frontend. Denials (403) are the same: call `register_access_denied_handler(app)` once per BFF and raise `AccessDenied(reason=...)` (or a plain 403); the response keeps `detail` and adds the envelope, and one `access_denied` line is logged. `web-customer` sends any API 403 to `/access-denied` with the reference.
 - Never log credentials, tokens, request/response bodies or PII/PHI (names, emails, phone, addresses, DEA/NPI/license numbers). Log ids. The logged user field is `idp_user_id` (Okta `uid`, else `sub`; never an email). Internal `user_id` (iam.user uuid) is logged only once resolved from the database.
 - Frontend: UI logging is not implemented (deferred, ADR-0005 Phase 2). Do not add a frontend logger, `console.*` logging or error-reference UI unless asked.
 - Log files: in a repo checkout backend logs are also appended to `logs/onboard_logs.txt` (git-ignored; `LOG_DIR` to move it, `LOG_TO_FILE=false` to disable; images and tests are stdout-only). UI logs have no file yet: they stay in the browser console.
@@ -114,6 +114,8 @@ services/
   user-service/       -- Internal service: users, tenants, roles/permissions in the `onboard` schema (port 8003; runs no migrations)
   invitation-service/ -- Internal service: invites a user via user-service and Okta (no database of its own)
   workflow-worker/    -- Internal service: runs the workflow controller for each onboarding and sends the actions it decides on (structure only so far)
+  onboard-rules/      -- Internal service: the rule definitions (config.* tables) behind the rule editor
+  onboard-mcp/        -- MCP server that gives Claude the rule and engine tools; holds no rules or business logic (port 8005)
 packages/
   js/
     api-types/    -- Shared TypeScript schemas, auth, env, API paths
@@ -122,12 +124,12 @@ packages/
     ui/           -- Shared React components (Button, TextField, CodeInput, Modal, LegalPage, StatusPage, ...)
   python/
     schemas/      -- Shared Python Pydantic models
-    db-migrations/ -- The database: SQLAlchemy models (`mckesson_db`) + Alembic migrations (belongs to no service)
+    db/ -- The database: SQLAlchemy models (`mckesson_db`) + Alembic migrations (belongs to no service)
     logging/      -- Shared structlog config, correlation middleware, error envelope, PII masking (ADR-0005)
     session-core/ -- Server-side sessions (Postgres), service tokens, Okta token reader, session purge (ADR-0006)
     auth-core/    -- OIDC/JWKS verification, routing, in-process `session_login` (memory backend, DPoP, cookies)
     okta-client/  -- Okta Users API client: retry/back-off, redaction, exchange archive
-    workflow-engine/ -- `wf_engine`: the workflow controller as a pure library (no I/O): snapshot in, state in, Decision out (structure only so far)
+    workflow-engine/ -- `workflow_engine`: the workflow controller as a pure library (no I/O): snapshot in, state in, Decision out (structure only so far)
     session-login/ -- Database sign-in backend and cookie resolver shared by both BFFs (ADR-0007)
     authz-core/   -- The shared authorization interceptor: route declarations, start-up audit, DB permission source (ADR-0007)
 infra/

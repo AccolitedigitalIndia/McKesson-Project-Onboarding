@@ -22,7 +22,7 @@ from datetime import datetime
 from typing import Any
 
 import httpx
-from onboard_logging import correlation_headers, get_logger
+from mckesson_logging import correlation_headers, get_logger
 from pydantic import BaseModel, ConfigDict
 
 log = get_logger(__name__)

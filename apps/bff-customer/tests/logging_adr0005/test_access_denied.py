@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
-from onboard_logging import AccessDenied, CorrelationMiddleware, register_access_denied_handler
+from mckesson_logging import AccessDenied, CorrelationMiddleware, register_access_denied_handler
 from structlog.testing import capture_logs
 
 

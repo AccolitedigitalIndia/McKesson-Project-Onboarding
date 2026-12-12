@@ -1,6 +1,6 @@
 """Table definitions (SQLAlchemy Core) for the customer tables (schema `public`).
 
-The tables themselves are created by the migrations in packages/python/db-migrations;
+The tables themselves are created by the migrations in packages/python/db;
 keep the two in step.
 
 Mirrors `shared_api.schemas.CustomerProfile`. Every table has a UUID `id`

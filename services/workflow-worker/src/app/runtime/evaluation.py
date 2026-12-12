@@ -1,7 +1,7 @@
 """One evaluation of one onboarding: what the consumer runs for each onboarding it claims.
 
-Read the pinned snapshot and the saved state, call ``wf_engine.evaluate`` for the Decision, save it
-(step instances, outbox rows, evaluation log) and mark the events it was given as processed.
+Read the pinned snapshot and the saved state, call ``workflow_engine.evaluate`` for the Decision,
+save it (step instances, outbox rows, evaluation log) and mark the events it was given as processed.
 
 It follows the contract of ``runtime/inbox.py``: it works in the session it is given (which holds
 the onboarding's lock), it does not commit, and it leaves no event ``new``. If it raises, nothing it
@@ -28,13 +28,13 @@ import time
 import uuid
 from datetime import UTC, datetime
 
-from onboard_logging import get_logger
+from mckesson_logging import get_logger
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
-from wf_engine.case_status import plan_status
-from wf_engine.controller import evaluate, evaluate_held
-from wf_engine.rules import NoRules, RuleEvaluator
-from wf_engine.steps import StepsDoNotSettle
+from workflow_engine.case_status import plan_status
+from workflow_engine.controller import evaluate, evaluate_held
+from workflow_engine.rules import NoRules, RuleEvaluator
+from workflow_engine.steps import StepsDoNotSettle
 
 from app.executor.outbox import notify_outbox
 from app.repository.intake import SYSTEM
@@ -129,7 +129,7 @@ async def evaluate_onboarding(
         loaded = await repo.state(case_uid)  # now active: carry on and evaluate it
     snapshot = await load_snapshot(repo, case_uid)
     # TODO(rules-engine): NoRules is a stub that answers False for every rule, and WORKER_RULES=mock
-    # a mock of one rule. Pass the real rules engine here (see wf_engine/rules.py).
+    # a mock of one rule. Pass the real rules engine here (see workflow_engine/rules.py).
     try:
         decision = evaluate(snapshot, loaded.state, datetime.now(UTC), rules or NoRules())
     except StepsDoNotSettle:

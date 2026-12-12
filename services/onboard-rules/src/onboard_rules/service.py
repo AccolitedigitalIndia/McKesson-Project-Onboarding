@@ -20,7 +20,7 @@ from datetime import UTC, date, datetime
 from functools import lru_cache
 from typing import Any
 
-from onboard_logging import get_logger
+from mckesson_logging import get_logger
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 

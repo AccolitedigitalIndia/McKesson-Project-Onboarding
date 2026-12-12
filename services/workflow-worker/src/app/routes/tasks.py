@@ -17,7 +17,7 @@ from typing import Annotated, Any
 from authz_core import trusted_service_for
 from fastapi import APIRouter, Depends, Query, Request
 from mckesson_db.access import TenantScope
-from onboard_logging import get_logger
+from mckesson_logging import get_logger
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 

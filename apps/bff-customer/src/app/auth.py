@@ -20,7 +20,7 @@ from auth_core.session_login.deps import get_settings as get_session_settings
 from fastapi import Depends, HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from jwt.exceptions import InvalidTokenError, PyJWKClientError
-from onboard_logging import bind_user_context
+from mckesson_logging import bind_user_context
 
 __all__ = ["AuthContext", "is_development_env"]  # re-exported for existing importers
 

@@ -7,12 +7,12 @@ from datetime import UTC, datetime
 from typing import Any
 
 from tests.mini import mini
-from wf_engine.controller import evaluate
-from wf_engine.decision.models import Decision
-from wf_engine.rules import NoRules
-from wf_engine.snapshot.models import Snapshot
-from wf_engine.snapshot.parse import parse_snapshot
-from wf_engine.state.models import OnboardingState, StepInstance
+from workflow_engine.controller import evaluate
+from workflow_engine.decision.models import Decision
+from workflow_engine.rules import NoRules
+from workflow_engine.snapshot.models import Snapshot
+from workflow_engine.snapshot.parse import parse_snapshot
+from workflow_engine.state.models import OnboardingState, StepInstance
 
 NOW = datetime(2026, 11, 28, 9, 0, tzinfo=UTC)
 
@@ -220,7 +220,7 @@ def test_an_on_event_action_does_not_fire_for_a_step_that_cannot_run_yet() -> No
 
 
 def test_an_on_event_action_must_have_a_condition_and_no_other_action_may() -> None:
-    from wf_engine.snapshot.parse import SnapshotError
+    from workflow_engine.snapshot.parse import SnapshotError
 
     for bad in (
         snapshot_raw(S02=[on_event(1, None)]),

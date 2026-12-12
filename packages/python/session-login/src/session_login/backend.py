@@ -28,7 +28,7 @@ from auth_core.session_login.dpop import DPoPKey
 from auth_core.session_login.settings import Settings
 from fastapi import HTTPException
 from mckesson_db.constants import UserType
-from onboard_logging import get_logger
+from mckesson_logging import get_logger
 from session_core.errors import (
     AuthConfigError,
     InvalidOktaToken,

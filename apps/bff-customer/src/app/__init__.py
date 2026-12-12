@@ -1,6 +1,6 @@
 """API application package.
 
-Runtime sys.path bootstrap for `shared_api` — `mckesson-schemas` is a
+Runtime sys.path bootstrap for `shared_api` — `mckesson-onboard-shared-api` is a
 sibling package, not an installed dependency (both poetry projects use
 `package-mode = false`). Pytest picks it up via the pythonpath config
 in pyproject.toml, but uvicorn at `pnpm dev` and direct `poetry run
@@ -24,8 +24,8 @@ from pathlib import Path
 # a copied-in container path like /app/src/app/__init__.py — fails the
 # search cheaply and no-ops rather than raising IndexError on parents[N].
 _here = Path(__file__).resolve()
-# `mckesson-schemas`, `auth-core`, `session-core` (ADR-0006), `authz-core` (MPL-351),
-# `session-login`, `mckesson_db` (db-migrations), `mckesson-logging` (ADR-0005) and `okta-client`
+# `mckesson-onboard-shared-api`, `auth-core`, `session-core` (ADR-0006), `authz-core` (MPL-351),
+# `session-login`, `mckesson_db` (db), `mckesson-onboard-logging` (ADR-0005) and `okta-client`
 # (the lost-passkey replacement) are sibling packages: each is found by walking up to the repo
 # root and put on sys.path.
 for _package in (
@@ -34,7 +34,7 @@ for _package in (
     "session-core",
     "authz-core",
     "session-login",
-    "db-migrations",
+    "db",
     "logging",
     "okta-client",
 ):

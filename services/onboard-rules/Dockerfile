@@ -2,7 +2,7 @@
 
 # onboard-rules: the rule service (rules, drafts, approvals, validation). Internal-only (never
 # exposed to a browser); the MCP server and the staff BFF call it with their own service key.
-# It does NOT run migrations: packages/python/db-migrations (the db-migrate image) owns the schema.
+# It does NOT run migrations: packages/python/db (the db-migrate image) owns the schema.
 #
 # Build context is the repo root, because the service uses the shared mckesson_db and authz_core
 # packages:
@@ -28,9 +28,9 @@ RUN pip install "poetry==${POETRY_VERSION}"
 
 # Same paths as in the repo, and the same in both stages: the service's pyproject points at
 # ../../packages/python/..., and the venv's shebangs must stay valid after the COPY.
-WORKDIR /srv/packages/python/db-migrations
-COPY packages/python/db-migrations/pyproject.toml packages/python/db-migrations/README.md ./
-COPY packages/python/db-migrations/src ./src
+WORKDIR /srv/packages/python/db
+COPY packages/python/db/pyproject.toml packages/python/db/README.md ./
+COPY packages/python/db/src ./src
 
 WORKDIR /srv/packages/python/authz-core
 COPY packages/python/authz-core/pyproject.toml packages/python/authz-core/README.md ./
@@ -39,7 +39,7 @@ COPY packages/python/authz-core/src ./src
 WORKDIR /srv/services/onboard-rules
 COPY services/onboard-rules/pyproject.toml services/onboard-rules/poetry.lock ./
 RUN poetry install --only main --no-root --no-ansi
-# authz_core imports onboard_logging, which is put on the path (not installed): the check needs it.
+# authz_core imports mckesson_logging, which is put on the path (not installed): the check needs it.
 COPY packages/python/logging/src /srv/packages/python/logging/src
 # Fail the build, not the container start, if the editable installs drift.
 RUN PYTHONPATH=/srv/packages/python/logging/src .venv/bin/python -c "import mckesson_db, authz_core"
@@ -59,7 +59,7 @@ RUN groupadd --system --gid 1001 lasso \
 WORKDIR /srv/services/onboard-rules
 COPY --from=builder --chown=lasso:lasso /srv/services/onboard-rules/.venv ./.venv
 # The editable installs of mckesson_db and authz_core point here.
-COPY --from=builder --chown=lasso:lasso /srv/packages/python/db-migrations/src /srv/packages/python/db-migrations/src
+COPY --from=builder --chown=lasso:lasso /srv/packages/python/db/src /srv/packages/python/db/src
 COPY --from=builder --chown=lasso:lasso /srv/packages/python/authz-core/src /srv/packages/python/authz-core/src
 COPY --chown=lasso:lasso packages/python/logging/src /srv/packages/python/logging/src
 COPY --chown=lasso:lasso services/onboard-rules/src ./src

@@ -29,7 +29,7 @@ import uuid
 from dataclasses import dataclass
 from typing import Any
 
-from onboard_logging import get_logger
+from mckesson_logging import get_logger
 
 from app.errors import ApiError
 from app.repository.intake import Definition, IntakeRepository

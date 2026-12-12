@@ -11,11 +11,11 @@ import pytest
 from tests.controller.test_actions import action, plan, snapshot_with
 from tests.controller.test_evaluate import START, decide, saved, snapshot, statuses, task
 from tests.mini import mini
-from wf_engine.rules import NoRules
-from wf_engine.snapshot.conditions import negated_step_refs
-from wf_engine.snapshot.parse import SnapshotError, parse_snapshot, validate
-from wf_engine.state.models import OnboardingState
-from wf_engine.steps import StepsDoNotSettle, derive_steps
+from workflow_engine.rules import NoRules
+from workflow_engine.snapshot.conditions import negated_step_refs
+from workflow_engine.snapshot.parse import SnapshotError, parse_snapshot, validate
+from workflow_engine.state.models import OnboardingState
+from workflow_engine.steps import StepsDoNotSettle, derive_steps
 
 
 # ----------------------------------------------------------- a step waits for its inputs
@@ -139,7 +139,7 @@ def test_publishing_refuses_step_done_under_not() -> None:
 
 
 def _parsed(raw: dict[str, Any]) -> Any:
-    from wf_engine.snapshot.models import Snapshot
+    from workflow_engine.snapshot.models import Snapshot
 
     return Snapshot.model_validate(raw)
 

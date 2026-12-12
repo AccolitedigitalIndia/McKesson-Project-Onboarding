@@ -18,7 +18,7 @@ from urllib.parse import urlsplit
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-MIGRATIONS = REPO_ROOT / "packages" / "python" / "db-migrations"
+MIGRATIONS = REPO_ROOT / "packages" / "python" / "db"
 
 
 def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:

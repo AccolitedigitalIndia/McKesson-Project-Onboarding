@@ -12,9 +12,9 @@ The state is read for the customer type and the documents. Nothing here logs a v
 
 from __future__ import annotations
 
-from wf_engine import documents
-from wf_engine.rules import NoRules
-from wf_engine.state.models import OnboardingState
+from workflow_engine import documents
+from workflow_engine.rules import NoRules
+from workflow_engine.state.models import OnboardingState
 
 # The "Documents per archetype" of the rule's examples (W-9, bank statement, state license copy...).
 # For every license state the rule also asks for the state license copy: the mock has no license

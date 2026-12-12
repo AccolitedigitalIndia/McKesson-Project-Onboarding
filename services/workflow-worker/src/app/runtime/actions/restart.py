@@ -12,7 +12,7 @@ step's actions wait for each other again, in order.
 from __future__ import annotations
 
 from mckesson_db.workflow_constants import EventActionType
-from onboard_logging import get_logger
+from mckesson_logging import get_logger
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.errors import ApiError

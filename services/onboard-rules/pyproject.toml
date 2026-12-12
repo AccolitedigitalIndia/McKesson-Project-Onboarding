@@ -5,8 +5,8 @@ description = "Rules service for the Rules Editor POC: rules store (PostgreSQL +
 package-mode = false
 
 # One code base: src/onboard_rules (rule API: CRUD, drafts, approvals, validation, seed rules).
-# The schema (config.*) is owned by packages/python/db-migrations; this service runs no migrations.
-# onboard_logging (packages/python/logging) is not installed: onboard_rules/__init__.py puts it on
+# The schema (config.*) is owned by packages/python/db; this service runs no migrations.
+# mckesson_logging (packages/python/logging) is not installed: onboard_rules/__init__.py puts it on
 # sys.path, and pytest gets it from `pythonpath` below.
 [tool.poetry.dependencies]
 python = "^3.11"
@@ -24,8 +24,8 @@ opentelemetry-exporter-otlp-proto-http = ">=1.27"
 opentelemetry-instrumentation-fastapi = ">=0.48b0"
 opentelemetry-instrumentation-httpx = ">=0.48b0"
 # The shared models + the one permission query, and the route interceptor. Path dependencies.
-mckesson-db = {path = "../../packages/python/db-migrations", develop = true}
-mckesson-authz-core = {path = "../../packages/python/authz-core", develop = true}
+mckesson-onboard-db = {path = "../../packages/python/db", develop = true}
+mckesson-onboard-authz-core = {path = "../../packages/python/authz-core", develop = true}
 
 [tool.poetry.group.dev.dependencies]
 ruff = ">=0.9"
@@ -62,7 +62,7 @@ plugins = ["pydantic.mypy"]
 requires = ["poetry-core"]
 build-backend = "poetry.core.masonry.api"
 
-# onboard_logging imports these only when a service opts into the matching tracing.
+# mckesson_logging imports these only when a service opts into the matching tracing.
 [[tool.mypy.overrides]]
 module = ["opentelemetry.instrumentation.*"]
 ignore_missing_imports = true

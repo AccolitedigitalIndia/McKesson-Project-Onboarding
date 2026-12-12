@@ -14,7 +14,7 @@ from datetime import UTC, datetime
 
 from mckesson_db.constants import SUPER_TENANT_UID, UserStatus, UserType
 from mckesson_db.models import User
-from onboard_logging import get_logger
+from mckesson_logging import get_logger
 
 from app.audit import Stopwatch, changed_fields
 from app.errors import InactiveDaysRequiredError

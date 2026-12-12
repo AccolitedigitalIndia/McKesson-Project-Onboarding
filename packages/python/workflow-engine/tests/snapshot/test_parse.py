@@ -8,7 +8,7 @@ from typing import Any
 import pytest
 
 from tests.mini import fact, mini, step
-from wf_engine.snapshot.parse import SnapshotError, parse_snapshot
+from workflow_engine.snapshot.parse import SnapshotError, parse_snapshot
 
 
 def test_a_good_snapshot_parses_from_a_dict_or_from_json() -> None:

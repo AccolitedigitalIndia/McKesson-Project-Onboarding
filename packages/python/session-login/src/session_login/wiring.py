@@ -21,7 +21,7 @@ from typing import Any, TypeVar
 from auth_core.oidc import AuthContext
 from authz_core import Caller, DbPermissionSource
 from fastapi import HTTPException, Request
-from onboard_logging import get_logger
+from mckesson_logging import get_logger
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 log = get_logger(__name__)

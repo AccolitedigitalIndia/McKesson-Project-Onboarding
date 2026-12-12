@@ -218,7 +218,7 @@ your Okta user access. Steps 1 and 2 run as Jobs; step 3 runs **inside a
 
 **1. Create the database schema.** The `db-migrate` Job applies the Alembic
 migrations (tables such as `customers` and `customer_users`). It runs its own
-image, `mckesson/db-migrate:local`, built from `packages/python/db-migrations`
+image, `mckesson/db-migrate:local`, built from `packages/python/db`
 only: no service image or code is involved. Safe to re-run.
 
 **2. Load the seed customers.** The `bff-customer-seed` Job loads fixture
@@ -456,7 +456,7 @@ docker build -f infra/docker/web.Dockerfile -t mckesson/web-customer:local \
   --build-arg VITE_AUTH_PROVIDER=okta --build-arg VITE_OKTA_ISSUER=<issuer> \
   --build-arg VITE_OKTA_CLIENT_ID=<client id> .          # same for web-internal (API http://localhost:8001)
 docker build -f apps/bff-customer/Dockerfile -t mckesson/bff-customer:local .
-docker build -t mckesson/db-migrate:local packages/python/db-migrations   # Alembic + migrations + models only
+docker build -t mckesson/db-migrate:local packages/python/db   # Alembic + migrations + models only
 docker build -t mckesson/bff-internal:local    apps/bff-internal
 for i in web-customer web-internal bff-customer bff-internal db-migrate; do
   kind load docker-image mckesson/$i:local --name mckesson; done

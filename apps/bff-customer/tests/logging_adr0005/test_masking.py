@@ -10,8 +10,8 @@ import uuid
 
 import pytest
 from fastapi.testclient import TestClient
-from onboard_logging import configure_logging, get_logger, scrub
-from onboard_logging.masking import REDACTED, mask_text
+from mckesson_logging import configure_logging, get_logger, scrub
+from mckesson_logging.masking import REDACTED, mask_text
 
 from .conftest import json_lines
 
@@ -269,7 +269,7 @@ async def test_the_access_denied_line_of_a_refused_lookup_carries_no_raw_value(
     from authz_core.interceptor import Interceptor
     from authz_core.types import Caller
     from fastapi import Depends, FastAPI
-    from onboard_logging import CorrelationMiddleware
+    from mckesson_logging import CorrelationMiddleware
 
     class _Resolver:
         async def resolve(self, request, *, trusted_only: bool) -> Caller:  # type: ignore[no-untyped-def]

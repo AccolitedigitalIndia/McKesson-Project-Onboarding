@@ -23,6 +23,13 @@ from contextlib import asynccontextmanager
 import httpx
 from authz_core import assert_routes_declared
 from fastapi import Depends, FastAPI
+from mckesson_logging import (
+    CorrelationMiddleware,
+    configure_logging,
+    get_logger,
+    init_telemetry,
+    register_access_denied_handler,
+)
 from okta_client import (
     ExchangeSink,
     OktaOAuthTokenProvider,
@@ -31,13 +38,6 @@ from okta_client import (
     parse_host_patterns,
 )
 from okta_client.archive_setup import ExchangeArchiveHandle, archive_hosts, start_exchange_archive
-from onboard_logging import (
-    CorrelationMiddleware,
-    configure_logging,
-    get_logger,
-    init_telemetry,
-    register_access_denied_handler,
-)
 
 from app import __version__, demo_print
 from app.authz import build_interceptor
@@ -61,7 +61,7 @@ def create_app(
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         resolved = settings or get_settings()
-        # onboard_logging reads these from the environment (ADR-0005); bridge the service's
+        # mckesson_logging reads these from the environment (ADR-0005); bridge the service's
         # settings so a `.env` value (which pydantic-settings reads without exporting) still counts.
         os.environ.setdefault("SERVICE_NAME", resolved.service_name)
         os.environ.setdefault("ENVIRONMENT", resolved.environment)

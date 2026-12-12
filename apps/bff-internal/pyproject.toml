@@ -1,5 +1,5 @@
 [tool.poetry]
-name = "mckesson-bff-internal"
+name = "mckesson-onboard-bff-internal"
 version = "0.1.0"
 description = "API — Internal Service (scaffold)"
 package-mode = false
@@ -25,15 +25,15 @@ ruff = ">=0.9"
 mypy = ">=1.14"
 pytest = ">=8.0"
 pytest-asyncio = ">=0.25"
-# Tests build the database with the shared migrations (packages/python/db-migrations).
+# Tests build the database with the shared migrations (packages/python/db).
 alembic = ">=1.14"
 
 [tool.mypy]
-mypy_path = "src:../../packages/python/auth-core/src:../../packages/python/session-core/src:../../packages/python/authz-core/src:../../packages/python/session-login/src:../../packages/python/db-migrations/src:../../packages/python/logging/src:../../packages/python/schemas/src"
+mypy_path = "src:../../packages/python/auth-core/src:../../packages/python/session-core/src:../../packages/python/authz-core/src:../../packages/python/session-login/src:../../packages/python/db/src:../../packages/python/logging/src:../../packages/python/shared-api/src"
 
 [[tool.mypy.overrides]]
 # The shared packages are checked in their own projects; here they are only imported.
-module = ["onboard_logging", "onboard_logging.*", "authz_core", "authz_core.*", "session_core", "session_core.*", "session_login", "session_login.*"]
+module = ["mckesson_logging", "mckesson_logging.*", "authz_core", "authz_core.*", "session_core", "session_core.*", "session_login", "session_login.*"]
 follow_imports = "skip"
 
 [tool.pytest.ini_options]
@@ -45,10 +45,10 @@ pythonpath = [
   "../../packages/python/session-login/src",
   # The shared database sign-in test helpers (FakeOkta, the backend wiring), as bff-customer uses.
   "../../packages/python/session-login/support",
-  "../../packages/python/db-migrations/src",
+  "../../packages/python/db/src",
   "../../packages/python/logging/src",
   # Only the tests import the shared response models, to check the live responses against them.
-  "../../packages/python/schemas/src",
+  "../../packages/python/shared-api/src",
 ]
 testpaths = ["tests", "itests"]
 markers = ["integration: needs TEST_DATABASE_URL (a throwaway PostgreSQL database)"]

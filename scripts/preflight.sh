@@ -15,8 +15,8 @@ pnpm lint:python
 echo "==> mypy apps/bff-customer"
 (cd apps/bff-customer && poetry run mypy src --ignore-missing-imports --explicit-package-bases)
 
-echo "==> mypy packages/python/schemas"
-(cd packages/python/schemas && poetry run mypy src --ignore-missing-imports --explicit-package-bases)
+echo "==> mypy packages/python/shared-api"
+(cd packages/python/shared-api && poetry run mypy src --ignore-missing-imports --explicit-package-bases)
 
 echo "==> pnpm turbo run build"
 pnpm turbo run build

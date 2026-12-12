@@ -18,17 +18,17 @@ ENV POETRY_VERSION=2.3.4 \
 RUN pip install "poetry==${POETRY_VERSION}"
 
 # Same paths as in the repo, and the same in both stages: the service's pyproject points at
-# ../../packages/python/db-migrations, and the venv's shebangs must stay valid after the COPY.
-WORKDIR /srv/packages/python/db-migrations
-COPY packages/python/db-migrations/pyproject.toml packages/python/db-migrations/README.md ./
-COPY packages/python/db-migrations/src ./src
+# ../../packages/python/db, and the venv's shebangs must stay valid after the COPY.
+WORKDIR /srv/packages/python/db
+COPY packages/python/db/pyproject.toml packages/python/db/README.md ./
+COPY packages/python/db/src ./src
 
 # authz-core (the shared interceptor) is a path dependency too, and session-core depends on it.
 WORKDIR /srv/packages/python/authz-core
 COPY packages/python/authz-core/pyproject.toml packages/python/authz-core/README.md ./
 COPY packages/python/authz-core/src ./src
 
-# session-core (who is calling) is a path dependency too and itself depends on db-migrations.
+# session-core (who is calling) is a path dependency too and itself depends on db.
 WORKDIR /srv/packages/python/session-core
 COPY packages/python/session-core/pyproject.toml packages/python/session-core/README.md ./
 COPY packages/python/session-core/src ./src
@@ -36,7 +36,7 @@ COPY packages/python/session-core/src ./src
 WORKDIR /srv/services/user-service
 COPY services/user-service/pyproject.toml services/user-service/poetry.lock ./
 RUN poetry install --only main --no-root --no-ansi
-# authz_core imports onboard_logging, which is put on the path (not installed): the check needs it.
+# authz_core imports mckesson_logging, which is put on the path (not installed): the check needs it.
 COPY packages/python/logging/src /srv/packages/python/logging/src
 # Fail the build, not the container start, if the editable install of mckesson_db drifts.
 RUN PYTHONPATH=/srv/packages/python/logging/src .venv/bin/python -c "import mckesson_db, session_core, authz_core"
@@ -44,7 +44,7 @@ RUN PYTHONPATH=/srv/packages/python/logging/src .venv/bin/python -c "import mcke
 
 FROM python:3.11-slim AS runtime
 
-# onboard_logging (packages/python/logging) is not installed as a package; it is put on the path.
+# mckesson_logging (packages/python/logging) is not installed as a package; it is put on the path.
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PYTHONPATH=/srv/packages/python/logging/src \
@@ -56,7 +56,7 @@ RUN groupadd --system --gid 1001 onboard \
 WORKDIR /srv/services/user-service
 COPY --from=builder --chown=onboard:onboard /srv/services/user-service/.venv ./.venv
 # The editable install of mckesson_db points here.
-COPY --from=builder --chown=onboard:onboard /srv/packages/python/db-migrations/src /srv/packages/python/db-migrations/src
+COPY --from=builder --chown=onboard:onboard /srv/packages/python/db/src /srv/packages/python/db/src
 COPY --from=builder --chown=onboard:onboard /srv/packages/python/session-core/src /srv/packages/python/session-core/src
 COPY --from=builder --chown=onboard:onboard /srv/packages/python/authz-core/src /srv/packages/python/authz-core/src
 COPY --chown=onboard:onboard packages/python/logging/src /srv/packages/python/logging/src

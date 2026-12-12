@@ -3,7 +3,7 @@
 An author defines the rule in the Configurator (``PUT /configurator/steps/{id}/sla-rules/{name}``)
 and the Configurator turns it into ordinary actions of the step. The engine knows nothing of SLA
 rules: it sees ``schedule_event`` actions and the ``on_event`` actions that respond to the events
-they ask for (``wf_engine/actions.py``). So a reminder or an expiry on any step needs no code
+they ask for (``workflow_engine/actions.py``). So a reminder or an expiry on any step needs no code
 change.
 
 A rule says:
@@ -31,7 +31,7 @@ from __future__ import annotations
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
-from wf_engine.clock import IntervalError, parse_interval
+from workflow_engine.clock import IntervalError, parse_interval
 
 NAME = r"^[a-z][a-z0-9_]{0,30}$"
 PARTS = ("reminder_schedule", "reminder_response", "expiry_schedule", "expiry_response")

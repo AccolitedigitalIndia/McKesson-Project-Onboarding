@@ -5,9 +5,9 @@
 !services/user-service/pyproject.toml
 !services/user-service/poetry.lock
 !services/user-service/src/
-!packages/python/db-migrations/pyproject.toml
-!packages/python/db-migrations/README.md
-!packages/python/db-migrations/src/
+!packages/python/db/pyproject.toml
+!packages/python/db/README.md
+!packages/python/db/src/
 !packages/python/session-core/pyproject.toml
 !packages/python/session-core/README.md
 !packages/python/session-core/src/

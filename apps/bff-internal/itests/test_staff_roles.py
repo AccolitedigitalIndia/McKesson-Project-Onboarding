@@ -400,8 +400,8 @@ async def test_access_lists_the_staff_members_tenants_and_the_super_flag(
 async def test_the_access_responses_match_the_shared_models(
     client: AsyncClient, engine: AsyncEngine, sign_in: Callable[..., None]
 ) -> None:
-    """bff-internal builds these responses without importing mckesson-schemas, so check them against
-    it here: a field added on one side only fails this test (and the Zod schema mirrors the
+    """bff-internal builds these responses without importing mckesson-onboard-shared-api, so check them
+    against it here: a field added on one side only fails this test (and the Zod schema mirrors the
     model)."""
     await provision(engine)
     sign_in()

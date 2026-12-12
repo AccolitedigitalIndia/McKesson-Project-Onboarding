@@ -1,6 +1,6 @@
 """ORM models for the rule store in the `config` schema.
 
-The tables are created by packages/python/db-migrations (migration 0010).
+The tables are created by packages/python/db (migration 0010).
 
 The database owns the schema: triggers, CHECKs and foreign keys live in the migration. These
 models only read and write the rows. Nothing here creates tables.

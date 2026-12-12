@@ -8,11 +8,11 @@ from typing import Any
 import pytest
 
 from tests.mini import mini
-from wf_engine.actions import plan_actions
-from wf_engine.condition_eval import EvalContext
-from wf_engine.rules import NoRules
-from wf_engine.snapshot.parse import SnapshotError, parse_snapshot
-from wf_engine.state.models import OnboardingState
+from workflow_engine.actions import plan_actions
+from workflow_engine.condition_eval import EvalContext
+from workflow_engine.rules import NoRules
+from workflow_engine.snapshot.parse import SnapshotError, parse_snapshot
+from workflow_engine.state.models import OnboardingState
 
 LOOKUP_SCHEMA = {
     "type": "object",

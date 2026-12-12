@@ -20,7 +20,7 @@ from auth_core.session_login import (
 from authz_core import assert_routes_declared, authenticated, mark_public, public, requires
 from fastapi import Depends, FastAPI
 from mckesson_db.constants import UserType
-from onboard_logging import (
+from mckesson_logging import (
     CorrelationMiddleware,
     configure_logging,
     get_logger,

@@ -1,5 +1,5 @@
 [tool.poetry]
-name = "mckesson-rule-schema"
+name = "mckesson-onboard-rule-schema"
 version = "0.1.0"
 description = "Rule format grammar, Pydantic models and deterministic parser (WI-5)"
 package-mode = false

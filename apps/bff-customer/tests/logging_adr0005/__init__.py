@@ -1,4 +1,4 @@
-"""ADR-0005 logging tests (onboard_logging package + its wiring into bff-customer).
+"""ADR-0005 logging tests (mckesson_logging package + its wiring into bff-customer).
 
 Everything under this directory is self-contained so it can be reviewed, or skipped, on its own:
     pytest tests/logging_adr0005            # just these

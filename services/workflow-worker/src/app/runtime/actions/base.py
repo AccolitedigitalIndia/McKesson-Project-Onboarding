@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from typing import ClassVar
 
 from mckesson_db.workflow_constants import EventActionType
-from onboard_logging import get_logger
+from mckesson_logging import get_logger
 from pydantic import BaseModel, ConfigDict
 
 from app.errors import ApiError

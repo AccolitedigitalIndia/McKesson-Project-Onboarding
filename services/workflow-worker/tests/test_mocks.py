@@ -7,7 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from wf_engine.snapshot.models import Action
+from workflow_engine.snapshot.models import Action
 
 from app.adapters.factory import default_adapters
 from app.adapters.onboarding import ENTITY_OPERATIONS

@@ -2,7 +2,7 @@ import { z } from "zod";
 
 // Customer sign-in: email -> password or passkey -> emailed code. Activation: invitation link ->
 // Log In -> create password -> set up passkey -> emailed code. Mirrors the Signin*
-// models in mckesson-schemas (packages/python/schemas/src/shared_api/schemas.py).
+// models in mckesson-onboard-shared-api (packages/python/shared-api/src/shared_api/schemas.py).
 
 export const SigninStepEnum = z.enum([
   "email",

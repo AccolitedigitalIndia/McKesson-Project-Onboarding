@@ -5,12 +5,12 @@ from __future__ import annotations
 from decimal import Decimal
 
 from tests.mini import mini
-from wf_engine.condition_eval import EvalContext, evaluate_condition
-from wf_engine.expectations import Need, unmet
-from wf_engine.rules import NoRules
-from wf_engine.snapshot.parse import parse_snapshot
-from wf_engine.state.models import DocumentState, OnboardingState, StepInstance
-from wf_engine.steps import StepState, derive_steps
+from workflow_engine.condition_eval import EvalContext, evaluate_condition
+from workflow_engine.expectations import Need, unmet
+from workflow_engine.rules import NoRules
+from workflow_engine.snapshot.parse import parse_snapshot
+from workflow_engine.state.models import DocumentState, OnboardingState, StepInstance
+from workflow_engine.steps import StepState, derive_steps
 
 SNAPSHOT = parse_snapshot(mini())
 

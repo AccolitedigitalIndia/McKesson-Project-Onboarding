@@ -12,7 +12,7 @@ How the controller is triggered (design page, Open questions B01, B02, B03):
 
 The handler is the evaluation: load the snapshot and the state, call the controller, write the
 Decision. It is passed in because it is not written yet (it needs the snapshot models of
-``wf_engine``). Its contract, which the scanner checks:
+``workflow_engine``). Its contract, which the scanner checks:
 
 * it works in the session it is given, which holds the lock, and does **not** commit;
 * it marks every event it was given as processed (or ignored, or failed);
@@ -32,7 +32,7 @@ import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 
-from onboard_logging import get_logger
+from mckesson_logging import get_logger
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 

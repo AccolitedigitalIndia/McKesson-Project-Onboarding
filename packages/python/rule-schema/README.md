@@ -1,4 +1,4 @@
-# mckesson-rule-schema
+# mckesson-onboard-rule-schema
 
 Shared rule format (WI-5): the grammar, Pydantic models (`Rule`, `RuleMetadata`, `Condition`, `Action`) and a
 deterministic parser for rule markdown. Pure Python, no I/O. Other services import it; it imports nothing from them.
@@ -21,7 +21,7 @@ write_rule(rule)  # canonical markdown; parse_rule(write_rule(r)) == r
 
 ## Use it from another service
 
-This package follows `packages/python/schemas`: it is not installed, a consumer puts its `src` on the path. In the
+This package follows `packages/python/shared-api`: it is not installed, a consumer puts its `src` on the path. In the
 consumer's `pyproject.toml`:
 
 ```toml

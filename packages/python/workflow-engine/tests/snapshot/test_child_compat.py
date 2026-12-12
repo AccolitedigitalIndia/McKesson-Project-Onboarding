@@ -17,10 +17,10 @@ import pytest
 
 from tests.controller.test_evaluate import START, decide, saved
 from tests.mini import mini
-from wf_engine.decision.models import Decision
-from wf_engine.snapshot.models import Snapshot
-from wf_engine.snapshot.parse import SnapshotError, parse_snapshot
-from wf_engine.state.models import OnboardingState
+from workflow_engine.decision.models import Decision
+from workflow_engine.snapshot.models import Snapshot
+from workflow_engine.snapshot.parse import SnapshotError, parse_snapshot
+from workflow_engine.state.models import OnboardingState
 
 
 def raw_snapshot(

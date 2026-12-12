@@ -22,7 +22,7 @@ from urllib.parse import urlsplit
 
 from azure.identity import DefaultAzureCredential
 from azure.keyvault.secrets import SecretClient
-from onboard_logging import get_logger
+from mckesson_logging import get_logger
 
 log = get_logger(__name__)
 

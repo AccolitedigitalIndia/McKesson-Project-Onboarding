@@ -1,6 +1,6 @@
 """User service package.
 
-Runtime sys.path bootstrap for `onboard_logging` (packages/python/logging, ADR-0005): the shared
+Runtime sys.path bootstrap for `mckesson_logging` (packages/python/logging, ADR-0005): the shared
 logging package is not an installed dependency, and `session_core` (installed as a path
 dependency) imports it. Pytest gets it from `pythonpath` in pyproject.toml; in the Docker image it
 is surfaced through PYTHONPATH, so this walk finds nothing and does nothing there.

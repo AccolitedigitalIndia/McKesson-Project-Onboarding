@@ -20,7 +20,7 @@ RUN pip install "poetry==${POETRY_VERSION}"
 # resolve to an interpreter that still exists after the COPY.
 #
 # Build context is the repo root (see the CI pipeline), so COPY
-# sources are `apps/bff-customer/...` and `packages/python/schemas/...`.
+# sources are `apps/bff-customer/...` and `packages/python/shared-api/...`.
 # The repo-root .dockerignore scopes the context.
 WORKDIR /app
 COPY apps/bff-customer/pyproject.toml apps/bff-customer/poetry.lock ./
@@ -31,7 +31,7 @@ FROM python:3.11-slim AS runtime
 
 # PYTHONPATH makes `shared_api` importable at runtime. The local-dev
 # counterpart is the sys.path bootstrap in apps/bff-customer/src/app/__init__.py;
-# that bootstrap no-ops in this image because `packages/python/schemas/src`
+# that bootstrap no-ops in this image because `packages/python/shared-api/src`
 # doesn't exist at the same relative path inside the container.
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -45,19 +45,19 @@ WORKDIR /app
 
 COPY --from=builder --chown=onboard:onboard /app/.venv ./.venv
 COPY --chown=onboard:onboard apps/bff-customer/src ./src
-COPY --chown=onboard:onboard packages/python/schemas/src ./shared-py-src
+COPY --chown=onboard:onboard packages/python/shared-api/src ./shared-py-src
 COPY --chown=onboard:onboard packages/python/auth-core/src ./shared-py-src
 COPY --chown=onboard:onboard packages/python/session-core/src ./shared-py-src
 COPY --chown=onboard:onboard packages/python/authz-core/src ./shared-py-src
 COPY --chown=onboard:onboard packages/python/session-login/src ./shared-py-src
-COPY --chown=onboard:onboard packages/python/db-migrations/src ./shared-py-src
+COPY --chown=onboard:onboard packages/python/db/src ./shared-py-src
 COPY --chown=onboard:onboard packages/python/okta-client/src ./shared-py-src
 COPY --chown=onboard:onboard packages/python/logging/src ./shared-logging-src
 
 # Seed/link scripts (`python scripts/seed_customers.py`, `scripts/link_user.py`), run by the
 # Kubernetes seed Job and `kind-local link-user`. The database schema is not created from this
 # image: migrations run as their own step from the db-migrate image
-# (packages/python/db-migrations/Dockerfile), so this service carries no migration code.
+# (packages/python/db/Dockerfile), so this service carries no migration code.
 COPY --chown=onboard:onboard apps/bff-customer/scripts/seed_customers.py apps/bff-customer/scripts/link_user.py ./scripts/
 
 USER onboard

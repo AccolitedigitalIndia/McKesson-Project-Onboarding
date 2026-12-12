@@ -4,7 +4,7 @@ from typing import Annotated
 
 from authz_core import public
 from fastapi import APIRouter, Depends, Response
-from onboard_logging import get_logger
+from mckesson_logging import get_logger
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 

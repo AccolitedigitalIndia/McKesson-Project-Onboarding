@@ -24,7 +24,7 @@ from typing import Annotated
 import httpx
 from authz_core import Caller, get_caller, requires
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from onboard_logging import get_logger
+from mckesson_logging import get_logger
 
 log = get_logger(__name__)
 

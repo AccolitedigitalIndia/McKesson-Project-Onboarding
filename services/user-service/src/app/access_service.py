@@ -13,7 +13,7 @@ import uuid
 
 from mckesson_db.constants import RoleType
 from mckesson_db.models import AuthGroup, AuthGroupPermission, AuthPermission, UserGroup
-from onboard_logging import get_logger
+from mckesson_logging import get_logger
 
 from app.access_repository import AccessRepository
 from app.audit import Stopwatch, changed_fields

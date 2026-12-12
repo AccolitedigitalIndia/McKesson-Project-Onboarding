@@ -31,12 +31,12 @@ from typing import Annotated, Any
 
 from authz_core import trusted_service_for
 from fastapi import APIRouter, Depends, Path
-from onboard_logging import get_logger
+from mckesson_logging import get_logger
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
-from wf_engine.snapshot import SnapshotError, parse_snapshot
-from wf_engine.snapshot.conditions import shape_problems
+from workflow_engine.snapshot import SnapshotError, parse_snapshot
+from workflow_engine.snapshot.conditions import shape_problems
 
 from app import sla_rules
 from app.callers import BFF_INTERNAL

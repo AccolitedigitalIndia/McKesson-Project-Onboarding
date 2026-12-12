@@ -242,6 +242,8 @@ importers:
 
   services/invitation-service: {}
 
+  services/onboard-mcp: {}
+
   services/onboard-rules: {}
 
   services/user-service: {}

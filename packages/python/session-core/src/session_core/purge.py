@@ -21,7 +21,7 @@ from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 
 from mckesson_db import create_db_engine, create_session_factory
-from onboard_logging import configure_logging, get_logger
+from mckesson_logging import configure_logging, get_logger
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from session_core.errors import AuthConfigError

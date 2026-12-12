@@ -7,7 +7,7 @@ import io
 from fastapi import FastAPI
 from fastapi.responses import StreamingResponse
 from fastapi.testclient import TestClient
-from onboard_logging import CorrelationMiddleware, error_envelope
+from mckesson_logging import CorrelationMiddleware, error_envelope
 from shared_api.schemas import ErrorEnvelope
 
 from .conftest import json_lines

@@ -106,7 +106,7 @@ class OktaAuthError(OktaError):
 def _correlation_headers() -> dict[str, str]:
     """The caller's correlation ID as `X-Request-ID`, so Okta's system log and ours can be matched.
 
-    Same rule as `onboard_logging.correlation_headers` (this package does not depend on it): the
+    Same rule as `mckesson_logging.correlation_headers` (this package does not depend on it): the
     `request_id` the correlation middleware bound. Empty outside a request. Okta ignores the
     header; its own id comes back as `x-okta-request-id` and is logged separately.
     """

@@ -12,7 +12,7 @@ from typing import Any
 
 from authz_core import assert_routes_declared
 from fastapi import Depends, FastAPI
-from onboard_logging import (
+from mckesson_logging import (
     CorrelationMiddleware,
     configure_logging,
     get_logger,

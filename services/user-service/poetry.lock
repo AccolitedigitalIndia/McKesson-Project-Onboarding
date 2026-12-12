@@ -1730,7 +1730,7 @@ files = [
 ]
 
 [[package]]
-name = "mckesson-authz-core"
+name = "mckesson-onboard-authz-core"
 version = "0.1.0"
 description = "Route authorization for the McKesson backends: declarations, one interceptor, start-up audit"
 optional = false
@@ -1742,7 +1742,7 @@ develop = true
 [package.dependencies]
 asyncpg = ">=0.30"
 fastapi = ">=0.115"
-mckesson-db = {path = "../db-migrations", develop = true}
+mckesson-onboard-db = {path = "../db", develop = true}
 opentelemetry-api = ">=1.27"
 opentelemetry-sdk = ">=1.27"
 sqlalchemy = {version = ">=2.0", extras = ["asyncio"]}
@@ -1754,7 +1754,7 @@ type = "directory"
 url = "../../packages/python/authz-core"
 
 [[package]]
-name = "mckesson-db"
+name = "mckesson-onboard-db"
 version = "0.1.0"
 description = "The database: SQLAlchemy models and Alembic migrations, shared by every service"
 optional = false
@@ -1770,10 +1770,10 @@ sqlalchemy = {version = ">=2.0", extras = ["asyncio"]}
 
 [package.source]
 type = "directory"
-url = "../../packages/python/db-migrations"
+url = "../../packages/python/db"
 
 [[package]]
-name = "mckesson-session-core"
+name = "mckesson-onboard-session-core"
 version = "0.1.0"
 description = "Server-side sessions, service tokens and Okta token reading for the McKesson backends"
 optional = false
@@ -1786,8 +1786,8 @@ develop = true
 asyncpg = ">=0.30"
 cryptography = ">=43"
 fastapi = ">=0.115"
-mckesson-authz-core = {path = "../authz-core", develop = true}
-mckesson-db = {path = "../db-migrations", develop = true}
+mckesson-onboard-authz-core = {path = "../authz-core", develop = true}
+mckesson-onboard-db = {path = "../db", develop = true}
 opentelemetry-api = ">=1.27"
 opentelemetry-sdk = ">=1.27"
 pyjwt = {version = "^2.10", extras = ["crypto"]}
@@ -3412,4 +3412,4 @@ files = [
 [metadata]
 lock-version = "2.1"
 python-versions = "^3.11"
-content-hash = "6f80040a536c09f80943859fdee8058fddb9819a1529a2f36da5f7528cdc36f7"
+content-hash = "2b2eee6be7c37f85b6f7d015e6f9f49a63130086627cdda35e9fdbc81b7694de"

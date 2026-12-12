@@ -1,5 +1,5 @@
 [tool.poetry]
-name = "mckesson-session-core"
+name = "mckesson-onboard-session-core"
 version = "0.1.0"
 description = "Server-side sessions, service tokens and Okta token reading for the McKesson backends"
 readme = "README.md"
@@ -11,7 +11,7 @@ pyjwt = { extras = ["crypto"], version = "^2.10" }
 sqlalchemy = { extras = ["asyncio"], version = ">=2.0" }
 asyncpg = ">=0.30"
 cryptography = ">=43"
-# onboard_logging (packages/python/logging, ADR-0005) is not installed: the host app puts it on
+# mckesson_logging (packages/python/logging, ADR-0005) is not installed: the host app puts it on
 # sys.path, as the other deployables do. Its own dependencies are declared here so tests run.
 structlog = ">=24.0"
 starlette = ">=0.40"
@@ -19,10 +19,10 @@ fastapi = ">=0.115"
 opentelemetry-api = ">=1.27"
 opentelemetry-sdk = ">=1.27"
 # The shared models (UserSession, User, UserTenant, ...). A path dependency, as in services/.
-mckesson-db = { path = "../db-migrations", develop = true }
+mckesson-onboard-db = { path = "../db", develop = true }
 # The Caller type and the CallerResolver protocol that ServiceTokenResolver implements. authz-core
 # does not know of session-core, so the dependency stays one-way.
-mckesson-authz-core = { path = "../authz-core", develop = true }
+mckesson-onboard-authz-core = { path = "../authz-core", develop = true }
 
 [tool.poetry.group.dev.dependencies]
 ruff = ">=0.9"
@@ -56,7 +56,7 @@ mypy_path = "../logging/src"
 
 [[tool.mypy.overrides]]
 # The shared logging package is checked in its own project; here it is only imported.
-module = ["onboard_logging", "onboard_logging.*"]
+module = ["mckesson_logging", "mckesson_logging.*"]
 follow_imports = "skip"
 
 [build-system]

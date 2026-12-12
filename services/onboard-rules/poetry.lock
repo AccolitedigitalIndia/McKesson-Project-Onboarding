@@ -1684,7 +1684,7 @@ files = [
 ]
 
 [[package]]
-name = "mckesson-authz-core"
+name = "mckesson-onboard-authz-core"
 version = "0.1.0"
 description = "Route authorization for the McKesson backends: declarations, one interceptor, start-up audit"
 optional = false
@@ -1696,7 +1696,7 @@ develop = true
 [package.dependencies]
 asyncpg = ">=0.30"
 fastapi = ">=0.115"
-mckesson-db = {path = "../db-migrations", develop = true}
+mckesson-onboard-db = {path = "../db", develop = true}
 opentelemetry-api = ">=1.27"
 opentelemetry-sdk = ">=1.27"
 sqlalchemy = {version = ">=2.0", extras = ["asyncio"]}
@@ -1708,7 +1708,7 @@ type = "directory"
 url = "../../packages/python/authz-core"
 
 [[package]]
-name = "mckesson-db"
+name = "mckesson-onboard-db"
 version = "0.1.0"
 description = "The database: SQLAlchemy models and Alembic migrations, shared by every service"
 optional = false
@@ -1724,7 +1724,7 @@ sqlalchemy = {version = ">=2.0", extras = ["asyncio"]}
 
 [package.source]
 type = "directory"
-url = "../../packages/python/db-migrations"
+url = "../../packages/python/db"
 
 [[package]]
 name = "mdurl"
@@ -3627,4 +3627,4 @@ dev = ["pytest", "setuptools"]
 [metadata]
 lock-version = "2.1"
 python-versions = "^3.11"
-content-hash = "bcfee7dec4cbe3b97fefcf03753fafee9000a988ef6b3486da5bc36108bc59d5"
+content-hash = "c22fda497babb3ed873364bdc11de970cd40727395280a3c22fd639e30bd8e23"

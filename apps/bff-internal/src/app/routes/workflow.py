@@ -35,7 +35,7 @@ import httpx
 from app.deps import Staff
 from authz_core import requires, requires_any
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from onboard_logging import get_logger
+from mckesson_logging import get_logger
 
 log = get_logger(__name__)
 

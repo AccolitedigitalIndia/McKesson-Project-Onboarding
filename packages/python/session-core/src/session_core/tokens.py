@@ -28,7 +28,7 @@ from typing import Any
 import jwt
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
-from onboard_logging import get_logger
+from mckesson_logging import get_logger
 
 from session_core.errors import AuthConfigError, InvalidServiceToken, TooManyTenants
 from session_core.policy import MAX_SERVICE_TOKEN_TTL_SECONDS, SessionPolicy

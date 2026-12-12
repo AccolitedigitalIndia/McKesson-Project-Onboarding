@@ -5,7 +5,7 @@ from __future__ import annotations
 from authz_core import public
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
-from onboard_logging import get_logger
+from mckesson_logging import get_logger
 from sqlalchemy import text
 
 log = get_logger(__name__)

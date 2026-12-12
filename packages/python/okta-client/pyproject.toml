@@ -1,5 +1,5 @@
 [project]
-name = "mckesson-okta-client"
+name = "mckesson-onboard-okta-client"
 version = "0.1.0"
 description = "Okta Users API client (create, look up, activate users; SSWS token or OAuth service app) with an Okta response log, shared by services"
 requires-python = ">=3.11,<4.0"

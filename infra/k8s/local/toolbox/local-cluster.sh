@@ -41,8 +41,8 @@ declare -A CONTEXT=(                      # docker build context, relative to re
 # Job images are built and loaded like the services but run as Jobs, not Deployments. db-migrate
 # holds Alembic, the migrations and the models only: no service code, no service image.
 JOB_IMAGES=(db-migrate)
-declare -A JOB_DOCKERFILE=( [db-migrate]=packages/python/db-migrations/Dockerfile )
-declare -A JOB_CONTEXT=( [db-migrate]=packages/python/db-migrations )   # relative to repo root
+declare -A JOB_DOCKERFILE=( [db-migrate]=packages/python/db/Dockerfile )
+declare -A JOB_CONTEXT=( [db-migrate]=packages/python/db )   # relative to repo root
 # ----------------------------------------------------------------------------
 
 info() { printf '\033[36m%s\033[0m\n' "$*" >&2; }

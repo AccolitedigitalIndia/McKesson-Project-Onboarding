@@ -10,9 +10,9 @@ Reviewers can skip this file: `pytest --ignore=tests/logging_adr0005/test_known_
 from __future__ import annotations
 
 import pytest
-from onboard_logging import scrub
-from onboard_logging.masking import mask_text
-from onboard_logging.telemetry import MaskingSpanProcessor, build_tracer_provider
+from mckesson_logging import scrub
+from mckesson_logging.masking import mask_text
+from mckesson_logging.telemetry import MaskingSpanProcessor, build_tracer_provider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from opentelemetry.trace import Status, StatusCode

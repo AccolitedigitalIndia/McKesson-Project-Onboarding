@@ -16,7 +16,7 @@ and reset it, and what is left. The design lives in `designdocs/wf/`; the detail
 
 **1. The engine can wait for events (`on_event`).** A step action may fire when a condition becomes true while its step runs
 (`fires_when = 'on_event'`, condition in `params.when`, the format of a dependency). Planned on every evaluation, queued once (same
-idempotency key). The parser refuses an `on_event` action with no `when`, and any other action with one. (`wf_engine/actions.py`,
+idempotency key). The parser refuses an `on_event` action with no `when`, and any other action with one. (`workflow_engine/actions.py`,
 `controller.py`, `snapshot/parse.py`; schema check and `ActionTrigger`.)
 
 **2. S01 creates the onboarding's records, then checks them.** The tenant and the onboarding record are still made at intake (a step needs
@@ -73,13 +73,13 @@ $env:DATABASE_URL = 'postgresql://<user>:<password>@localhost:5432/mckesson_dev'
 ```
 
 **Reset `mckesson_dev`** (a published version is frozen, so any seed change needs it): stop the runner; `poetry run python -m alembic -c
-..\..\packages\python\db-migrations\alembic.ini downgrade 0011`; remove the worker's customers (the `OPP_` tenants and their pending users,
+..\..\packages\python\db\alembic.ini downgrade 0011`; remove the worker's customers (the `OPP_` tenants and their pending users,
 `dev-tools/wipe_dev.py` in the memory folder); `... upgrade head`; apply `itests/db/*.sql` then `publish/090_publish.sql` (`dev-tools/seed_publish.py`);
 start the runner. **It deletes every onboarding in that database.**
 
 **Tests:** unit tests need nothing: `poetry run python -m pytest tests`. Integration and schema tests need an empty throwaway database
 whose name contains `test` (never `mckesson_dev`): create it, set `TEST_DATABASE_URL`, run `poetry run python -m pytest tests`, drop it.
-The engine: `cd packages/python/workflow-engine; poetry run python -m pytest tests`. The schema: `packages/python/db-migrations`.
+The engine: `cd packages/python/workflow-engine; poetry run python -m pytest tests`. The schema: `packages/python/db`.
 
 ## Left to do
 
@@ -114,7 +114,7 @@ The engine: `cd packages/python/workflow-engine; poetry run python -m pytest tes
 
 ## Where things are
 
-- Engine `packages/python/workflow-engine`; schema `packages/python/db-migrations` (migrations `WFE_0001`, the workflow schema, and `WFE_0002`, the case's owning tenant; the `WFE_` prefix keeps them from colliding with other branches, as `MTIS_` does; they follow `MTIS_0001`); worker `services/workflow-worker`.
+- Engine `packages/python/workflow-engine`; schema `packages/python/db` (migrations `WFE_0001`, the workflow schema, and `WFE_0002`, the case's owning tenant; the `WFE_` prefix keeps them from colliding with other branches, as `MTIS_` does; they follow `MTIS_0001`); worker `services/workflow-worker`.
 - New this stretch: `adapters/onboarding.py`, `mocks.py`, `runtime/actions/restart.py`, seeds `071_onboarding_entities.sql`,
   `071_s21_contact_invitation.sql`, `071_step_descriptions.sql`, tests `test_s01_chain.py`, (removed V1 child-workflow tests), `test_step_descriptions.py`,
   `test_setup_failure_task.py`, `unit/test_mocks.py`, `unit/test_onboarding_operations.py`.

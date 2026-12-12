@@ -27,7 +27,7 @@ from typing import Any
 import jwt
 from jwt import PyJWKClient
 from jwt.exceptions import InvalidTokenError, PyJWKClientConnectionError, PyJWKClientError
-from onboard_logging import get_logger
+from mckesson_logging import get_logger
 
 from session_core.errors import AuthConfigError, InvalidOktaToken, OktaUnavailable
 

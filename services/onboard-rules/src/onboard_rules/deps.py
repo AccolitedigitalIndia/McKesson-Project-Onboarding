@@ -21,7 +21,7 @@ from fastapi import Depends, Header, Request
 from mckesson_db.access import load_permission_codes
 from mckesson_db.constants import UserStatus, UserType
 from mckesson_db.models import User
-from onboard_logging import AccessDenied, get_logger
+from mckesson_logging import AccessDenied, get_logger
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 

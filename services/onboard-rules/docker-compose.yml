@@ -3,7 +3,7 @@
 #   docker compose up --build            # Postgres + app on http://127.0.0.1:8006
 #   docker compose up -d db              # just Postgres, for `pnpm dev` / tests
 #
-# The schema (config.*, onboard.*) is created by packages/python/db-migrations, not by this
+# The schema (config.*, onboard.*) is created by packages/python/db, not by this
 # service: after `up -d db` run `pnpm db:migrate` from the repo root with
 # DATABASE_URL=postgresql://onboard:onboard@localhost:5434/onboard_rules, and give at least one
 # internal user the permissions (see README). Credentials below are for this throwaway local

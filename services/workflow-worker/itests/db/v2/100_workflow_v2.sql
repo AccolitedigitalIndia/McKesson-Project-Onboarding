@@ -326,7 +326,7 @@ JOIN config.fact_definition fd ON fd.workflow_version_uid = s.workflow_version_u
 ON CONFLICT (dependency_uid, fact_definition_uid) DO NOTHING;
 
 -- ---------------------------------------------------------------- the actions of S01
--- All fire on an event: once their "when" is true while the step runs, queued once (see wf_engine/actions.py).
+-- All fire on an event: once their "when" is true while the step runs, queued once (see workflow_engine/actions.py).
 INSERT INTO config.workflow_step_action
   (created_by, updated_by, workflow_step_uid, position, fires_when, action_type, queue_uid, adapter_operation_uid, params)
 SELECT 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', s.uid, x.position, 'on_event', x.action_type, q.uid, o.uid, x.params::jsonb

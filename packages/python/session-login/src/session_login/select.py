@@ -17,7 +17,7 @@ import httpx
 from auth_core.session_login import SessionBackend
 from auth_core.session_login.settings import Settings
 from fastapi import HTTPException
-from onboard_logging import get_logger
+from mckesson_logging import get_logger
 from session_core.okta import OktaSettings, OktaTokenReader
 from session_core.permissions import DbPermissionStore, DbTenantDirectory
 from session_core.policy import SessionPolicy

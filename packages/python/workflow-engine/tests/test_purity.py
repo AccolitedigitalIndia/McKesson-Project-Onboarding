@@ -10,7 +10,7 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
-SRC = Path(__file__).resolve().parents[1] / "src" / "wf_engine"
+SRC = Path(__file__).resolve().parents[1] / "src" / "workflow_engine"
 
 FORBIDDEN_MODULES = {
     # databases

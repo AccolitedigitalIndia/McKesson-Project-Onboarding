@@ -9,7 +9,7 @@ import logging
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from onboard_logging import (
+from mckesson_logging import (
     CorrelationMiddleware,
     clear_request_context,
     configure_logging,

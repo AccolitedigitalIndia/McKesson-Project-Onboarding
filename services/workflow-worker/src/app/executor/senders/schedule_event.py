@@ -24,7 +24,7 @@ from datetime import datetime
 from typing import Any, Literal
 
 from mckesson_db.workflow_constants import ActionType
-from onboard_logging import get_logger
+from mckesson_logging import get_logger
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import text
 

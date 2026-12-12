@@ -22,7 +22,7 @@ import contextlib
 from typing import Any
 
 import asyncpg
-from onboard_logging import get_logger
+from mckesson_logging import get_logger
 
 from app.channels import INBOX_CHANNEL
 

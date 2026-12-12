@@ -21,7 +21,7 @@ from authz_core import get_caller
 from fastapi import Depends, Header, Request
 from mckesson_db.access import TenantScope, load_permission_codes, tenant_scope
 from mckesson_db.constants import UserType
-from onboard_logging import AccessDenied, get_logger
+from mckesson_logging import AccessDenied, get_logger
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.callers import EVENT_SOURCE

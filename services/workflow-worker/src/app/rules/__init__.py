@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from wf_engine.rules import NoRules, RuleEvaluator
+from workflow_engine.rules import NoRules, RuleEvaluator
 
 
 def default_rules(mode: str) -> RuleEvaluator:

@@ -14,7 +14,7 @@ The library holds the decisions; this service holds everything around them:
 | `runtime/sweep.py` | the daily sweep and stuck detection (not built) |
 | `executor/outbox.py` | takes due outbox rows, claims each, sends it, marks it done or failed |
 | `executor/dispatch.py` | by action type: `create_task`, `call_adapter`, `send_notice`, `flag_change` |
-| `repository/` | reads and writes the `config` and `runtime` tables, and converts rows to and from `wf_engine` models |
+| `repository/` | reads and writes the `config` and `runtime` tables, and converts rows to and from `workflow_engine` models |
 | `routes/events.py` | **`POST /events`**: the event listener (below) |
 | `schemas.py` | the **input format** of the listener (`EventIn`) |
 | `runtime/inbox_signal.py`, `runtime/inbox.py` | **the signal and the scan**: receive the API's signal and scan the inbox table (below) |
@@ -24,7 +24,7 @@ The library holds the decisions; this service holds everything around them:
 | `runtime/intake.py` | accepting an event: find the definition, check the status, store it, start the onboarding or tie the event to one |
 | `routes/health.py` | `/health` and `/ready` |
 
-The database belongs to `packages/python/db-migrations`. This service runs no migrations.
+The database belongs to `packages/python/db`. This service runs no migrations.
 
 **To start it on a machine** (install, migrate, seed, start, stop, reset), read [`START_RUNNER.md`](START_RUNNER.md): it is written so that Claude can follow it step by step.
 
@@ -316,7 +316,7 @@ For each onboarding the consumer claims (row lock), `evaluate_onboarding` does t
 
 1. loads the pinned snapshot (cached by its hash; refused if it does not match the stored hash) and the saved state
    (values, decisions, events seen, the saved step instances, the onboarding's own facts);
-2. calls `wf_engine.evaluate` for the **Decision**: which steps to start, finish or flag, and which actions to queue;
+2. calls `workflow_engine.evaluate` for the **Decision**: which steps to start, finish or flag, and which actions to queue;
 3. **saves it** (`repository/writes.py`): `workflow_step_instance` rows, `outbox_action` rows (`pending`, with the
    queue, adapter operation, template and audience looked up by key; the idempotency key starts with the
    onboarding id, and an action queued before is not queued again) and one `evaluation_log` row (facts, where every
@@ -587,7 +587,7 @@ address). The APIs need the same `X-Service-Token` as `POST /events`.
 | `GET /test-ui/api/inbox?onboarding_id=` | the inbox |
 
 The page shows only what is saved. The events it offers are those that meet what the steps the controller has **actually started** are waiting for (an event for a step that has not started is not offered), matched to the event types whose actions can supply it: a decision, a value, an identifier, or the event itself. The API also returns `steps`, `facts`, `expected_events` and `unservable`: a
-**calculation** of which steps could run and which events would meet what they wait for (`wf_engine`'s
+**calculation** of which steps could run and which events would meet what they wait for (`workflow_engine`'s
 `derive_steps` over the pinned snapshot and the recorded state, with each need matched to the event types whose
 prerequisite actions can supply it). It is not saved state, so the page does not show it; it is there for the
 controller work. **Fire** is a plain `POST /events` (subject = the onboarding, a fresh `dedupe_key`, actor
@@ -664,7 +664,7 @@ poetry run pytest itests    # integration tests: need a throwaway database (see 
 
 A step may list the documents it needs before it is done (`config.workflow_step.documents`: `[{"type": "w_9"}]`, or
 `[{"from_rule": "required_documents"}]` for the types a rule gives). For every document a **started** step needs, the
-controller (`wf_engine/documents.py`) plans, once for each document type and version:
+controller (`workflow_engine/documents.py`) plans, once for each document type and version:
 
 | Where the document stands | What is planned |
 |---|---|
@@ -743,7 +743,7 @@ dead letter does not. TODO: an exception type for them as well.
 
 ## Value checks (S07)
 
-S07 has a run for each value, so the controller does not run it as a step; like the documents, it plans the check of each value (`wf_engine/values.py`). The S07 `call_adapter` action names the fields it checks (`params.fields`: `dea_number`, `license_state`, `license_type`). For each of those whose current value is `pending`, the controller queues one `value_sources.check_value` call with the field only (never the value). The answer is raised as `value_sources.value.checked` (status `passed` or `failed`, `data.field_key`), and `record_value_check` sets the status of the value. A changed value is a new version, `pending` again, so it is checked again.
+S07 has a run for each value, so the controller does not run it as a step; like the documents, it plans the check of each value (`workflow_engine/values.py`). The S07 `call_adapter` action names the fields it checks (`params.fields`: `dea_number`, `license_state`, `license_type`). For each of those whose current value is `pending`, the controller queues one `value_sources.check_value` call with the field only (never the value). The answer is raised as `value_sources.value.checked` (status `passed` or `failed`, `data.field_key`), and `record_value_check` sets the status of the value. A changed value is a new version, `pending` again, so it is checked again.
 
 **Simulated** (TODO(adapter)): the check always passes, nothing is sent anywhere. Not built: a task for a person when a check fails, tying the answer to a version of the value, and a way for the customer to change a value after the start event (`portal.value.changed` records nothing yet). Which fields to check is open question B45.
 

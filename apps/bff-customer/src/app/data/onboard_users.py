@@ -11,7 +11,7 @@ account. A row that is not `invited` (already `active`, or `disabled`) is never 
 
 This is best effort: the sign-in must never fail because of it, so any database error is logged
 and swallowed. The statements are plain SQL against the shared `onboard` schema (defined in
-`packages/python/db-migrations`) so this service does not need that package.
+`packages/python/db`) so this service does not need that package.
 """
 
 from __future__ import annotations

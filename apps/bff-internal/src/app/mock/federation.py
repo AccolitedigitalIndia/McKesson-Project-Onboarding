@@ -23,7 +23,7 @@ from auth_core.session_login import (
 from auth_core.session_login.deps import SettingsDep
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import RedirectResponse
-from onboard_logging import get_logger
+from mckesson_logging import get_logger
 
 log = get_logger(__name__)
 

@@ -1,7 +1,7 @@
 """Which events can supply what an onboarding is waiting for.
 
-``wf_engine`` says what a step still needs (an event, a decision, a value, an identifier ...). Which
-*event* gives it is configuration: what each event type records is in
+``workflow_engine`` says what a step still needs (an event, a decision, a value, an identifier ...).
+Which *event* gives it is configuration: what each event type records is in
 ``config.event_prerequisite_action``. This matches the two. Pure: no database, no logging.
 """
 
@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from wf_engine.expectations import Need
+from workflow_engine.expectations import Need
 
 from app.repository.view import EventRow
 

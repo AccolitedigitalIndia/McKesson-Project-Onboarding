@@ -1,6 +1,6 @@
 """``create_task``: a work item for a person to do.
 
-The payload the controller built (``wf_engine.actions``): who the task is for (``role`` and
+The payload the controller built (``workflow_engine.actions``): who the task is for (``role`` and
 ``user_type``), its ``priority``, the title, the context, and ``on_complete``, the event that
 approving the task raises. The task is created in the executor's
 transaction, linked to its step instance (``task_ref``), and the outbox row is then marked done in
@@ -41,7 +41,7 @@ class CreateTaskPayload(BaseModel):
     role: str = Field(min_length=1)
     user_type: Literal["internal", "external"]
     priority: int = Field(default=1, ge=1)
-    # the choices the task is completed with (see ``wf_engine.actions``): None, approve it
+    # the choices the task is completed with (see ``workflow_engine.actions``): None, approve it
     answers: list[dict[str, Any]] | None = None
     # what is not decided about this task: shown as a red alert next to it (kept in the context)
     open_question: str | None = None

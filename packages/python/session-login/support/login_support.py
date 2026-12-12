@@ -88,7 +88,7 @@ pytestmark = pytest.mark.skipif(
     not os.getenv("TEST_DATABASE_URL"), reason="TEST_DATABASE_URL not set"
 )
 
-MIGRATIONS = Path(__file__).resolve().parents[2] / "db-migrations"
+MIGRATIONS = Path(__file__).resolve().parents[2] / "db"
 INTERNAL_TENANT = "00000000-0000-0000-0000-000000010000"
 UNASSIGNED = "00000000-0000-0000-0000-000000000002"  # a reserved, active external tenant
 ISSUER = "https://idp.example/oauth2/default"

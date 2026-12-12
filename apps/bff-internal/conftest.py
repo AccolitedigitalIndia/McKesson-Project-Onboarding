@@ -1,7 +1,7 @@
 """Fixtures: a real PostgreSQL database built by the shared migrations.
 
 Set TEST_DATABASE_URL to a THROWAWAY database: the tests wipe it (the public and onboard
-schemas) and rebuild it with packages/python/db-migrations. Without it the database tests
+schemas) and rebuild it with packages/python/db. Without it the database tests
 are skipped.
 
     docker run -d --name bff-internal-test-db -e POSTGRES_PASSWORD=postgres \\
@@ -62,7 +62,7 @@ from testing.seed import seed_permission_matrix
 use_engine(get_engine, get_sessionmaker, dispose_engine)
 
 REPO = Path(__file__).resolve().parents[2]
-MIGRATIONS = REPO / "packages" / "python" / "db-migrations"
+MIGRATIONS = REPO / "packages" / "python" / "db"
 
 
 def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:

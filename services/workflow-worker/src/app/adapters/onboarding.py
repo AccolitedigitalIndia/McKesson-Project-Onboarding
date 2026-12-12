@@ -44,7 +44,7 @@ import uuid
 from collections.abc import Sequence
 from typing import Any, ClassVar, Protocol
 
-from onboard_logging import get_logger
+from mckesson_logging import get_logger
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import text
 

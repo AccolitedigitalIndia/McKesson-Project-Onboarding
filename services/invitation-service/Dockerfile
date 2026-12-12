@@ -26,11 +26,11 @@ WORKDIR /srv/packages/python/okta-client
 COPY packages/python/okta-client/pyproject.toml packages/python/okta-client/README.md ./
 COPY packages/python/okta-client/src ./src
 
-# authz-core (the shared interceptor) is a path dependency too, and it depends on db-migrations
+# authz-core (the shared interceptor) is a path dependency too, and it depends on db
 # (mckesson_db). This service opens no database; the package is only imported.
-WORKDIR /srv/packages/python/db-migrations
-COPY packages/python/db-migrations/pyproject.toml packages/python/db-migrations/README.md ./
-COPY packages/python/db-migrations/src ./src
+WORKDIR /srv/packages/python/db
+COPY packages/python/db/pyproject.toml packages/python/db/README.md ./
+COPY packages/python/db/src ./src
 
 WORKDIR /srv/packages/python/authz-core
 COPY packages/python/authz-core/pyproject.toml packages/python/authz-core/README.md ./
@@ -39,7 +39,7 @@ COPY packages/python/authz-core/src ./src
 WORKDIR /srv/services/invitation-service
 COPY services/invitation-service/pyproject.toml services/invitation-service/poetry.lock ./
 RUN poetry install --only main --no-root --no-ansi
-# authz_core imports onboard_logging, which is put on the path (not installed): the check needs it.
+# authz_core imports mckesson_logging, which is put on the path (not installed): the check needs it.
 COPY packages/python/logging/src /srv/packages/python/logging/src
 RUN PYTHONPATH=/srv/packages/python/logging/src .venv/bin/python -c "import okta_client, authz_core, mckesson_db"
 
@@ -62,8 +62,8 @@ COPY --from=builder --chown=onboard:onboard /srv/services/invitation-service/.ve
 COPY --from=builder --chown=onboard:onboard /srv/packages/python/okta-client/src /srv/packages/python/okta-client/src
 # The editable installs of authz_core and mckesson_db point here.
 COPY --from=builder --chown=onboard:onboard /srv/packages/python/authz-core/src /srv/packages/python/authz-core/src
-COPY --from=builder --chown=onboard:onboard /srv/packages/python/db-migrations/src /srv/packages/python/db-migrations/src
-# Shared logging package (ADR-0005); PYTHONPATH makes `onboard_logging` importable.
+COPY --from=builder --chown=onboard:onboard /srv/packages/python/db/src /srv/packages/python/db/src
+# Shared logging package (ADR-0005); PYTHONPATH makes `mckesson_logging` importable.
 COPY --chown=onboard:onboard packages/python/logging/src /srv/shared-logging-src
 COPY --chown=onboard:onboard services/invitation-service/src ./src
 

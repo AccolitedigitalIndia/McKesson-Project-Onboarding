@@ -20,7 +20,7 @@ from mckesson_db.access import (
     load_staff_tenants,
     tenant_scope,
 )
-from onboard_logging import get_logger
+from mckesson_logging import get_logger
 from session_login.wiring import route_of, run_lookup
 from sqlalchemy.ext.asyncio import AsyncSession
 

@@ -6,8 +6,8 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from wf_engine.clock import IntervalError, add_working_time, due_at, parse_interval
-from wf_engine.snapshot.models import Calendar
+from workflow_engine.clock import IntervalError, add_working_time, due_at, parse_interval
+from workflow_engine.snapshot.models import Calendar
 
 # Monday to Friday 08:00-17:00 New York, Thanksgiving closed, the day after closes at noon.
 CAL = Calendar(

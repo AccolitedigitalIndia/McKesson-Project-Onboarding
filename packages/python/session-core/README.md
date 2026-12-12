@@ -122,11 +122,11 @@ The `Db*` classes work on one `AsyncSession` and never commit: the caller owns t
   first navigation that comes back from Okta, so the user would be sent to Okta twice.) A new one is made at every
   sign-in; signing in again does not end earlier sessions (sign out does).
 - Protect state-changing routes against CSRF.
-- Never log the secret, a token, an email or a group list. Logging uses the shared `onboard_logging`
+- Never log the secret, a token, an email or a group list. Logging uses the shared `mckesson_logging`
   package (ADR-0005); the host app puts `packages/python/logging/src` on its path, as the other
   deployables do.
 - Schedule the purge: `python -m session_core.purge` (it needs `PYTHONPATH=packages/python/logging/src`,
-  because `onboard_logging` is not an installed package) (a user who closes the tab never presents the
+  because `mckesson_logging` is not an installed package) (a user who closes the tab never presents the
   cookie again, so nothing else deletes the row). It deletes sessions past their maximum life or idle
   longer than the idle timeout, in batches, and exits 0 (done), 1 (failed) or 2 (bad configuration).
   Run it every few minutes; two overlapping runs are safe.
@@ -181,5 +181,5 @@ TEST_DATABASE_URL=postgresql://user:pass@localhost:5432/some_test_db poetry run 
 ```
 
 The database tests wipe `TEST_DATABASE_URL` (its name must contain `test`) and rebuild it with the
-migrations of `packages/python/db-migrations`. A CI job that provides a database should set `REQUIRE_INTEGRATION=1`, so a missing
+migrations of `packages/python/db`. A CI job that provides a database should set `REQUIRE_INTEGRATION=1`, so a missing
 URL fails the build instead of skipping them (no such job exists yet).

@@ -7,9 +7,9 @@ from dataclasses import replace
 import pytest
 
 from tests.controller.test_evaluate import START, decide, snapshot
-from wf_engine.case_status import ALLOWED, KIND, plan_status
-from wf_engine.decision.models import StatusChange
-from wf_engine.state.models import OnboardingState, StepInstance
+from workflow_engine.case_status import ALLOWED, KIND, plan_status
+from workflow_engine.decision.models import StatusChange
+from workflow_engine.state.models import OnboardingState, StepInstance
 
 
 def asked(status: str, to: str | None) -> OnboardingState:

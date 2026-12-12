@@ -8,9 +8,9 @@ from typing import Any
 import pytest
 
 from tests.controller.test_evaluate import NOW, START, decide, on_event, saved, snapshot
-from wf_engine.controller import evaluate_held
-from wf_engine.rules import NoRules
-from wf_engine.snapshot.parse import SnapshotError
+from workflow_engine.controller import evaluate_held
+from workflow_engine.rules import NoRules
+from workflow_engine.snapshot.parse import SnapshotError
 
 
 def with_mode(position: int, mode: str | None) -> dict[str, Any]:
@@ -49,7 +49,7 @@ def test_after_the_resume_a_skipped_action_has_the_same_key_so_it_is_not_queued_
 
 def test_while_held_is_one_of_run_or_skip_on_an_on_event_action() -> None:
     from tests.controller.test_evaluate import snapshot_raw
-    from wf_engine.snapshot.parse import parse_snapshot
+    from workflow_engine.snapshot.parse import parse_snapshot
 
     bad = snapshot_raw(S02=[with_mode(1, "later")])
     with pytest.raises(SnapshotError):

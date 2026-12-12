@@ -23,7 +23,7 @@ from app.main import create_app
 from testing.helpers import AsTheRouteCaller, make_settings
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-MIGRATIONS = REPO_ROOT / "packages" / "python" / "db-migrations"
+MIGRATIONS = REPO_ROOT / "packages" / "python" / "db"
 
 
 def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:

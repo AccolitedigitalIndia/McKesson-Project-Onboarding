@@ -1,4 +1,4 @@
-"""Tests never write the shared repo-root logs/ file (onboard_logging.config.log_file_path)."""
+"""Tests never write the shared repo-root logs/ file (mckesson_logging.config.log_file_path)."""
 
 import os
 

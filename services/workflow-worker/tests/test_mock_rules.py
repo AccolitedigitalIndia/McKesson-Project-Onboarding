@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import pytest
-from wf_engine.rules import NoRules
-from wf_engine.state.models import DocumentState, OnboardingState
+from workflow_engine.rules import NoRules
+from workflow_engine.state.models import DocumentState, OnboardingState
 
 from app.rules import default_rules
 from app.rules.mock import ALWAYS_YES, DOCUMENTS_BY_CUSTOMER_TYPE, MockRules

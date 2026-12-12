@@ -8,7 +8,7 @@ from auth_core.oidc import (
     is_development_env,
     is_internal,
 )
-from onboard_logging import scrub
+from mckesson_logging import scrub
 
 
 def test_context_from_claims_maps_top_level_claims() -> None:

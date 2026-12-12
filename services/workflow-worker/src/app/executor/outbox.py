@@ -45,7 +45,7 @@ import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 
-from onboard_logging import get_logger
+from mckesson_logging import get_logger
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 

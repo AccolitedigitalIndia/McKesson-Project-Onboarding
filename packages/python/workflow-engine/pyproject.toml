@@ -1,5 +1,5 @@
 [project]
-name = "mckesson-workflow-engine"
+name = "mckesson-onboard-workflow-engine"
 version = "0.1.0"
 description = "The workflow controller as a pure library: a function from a published snapshot and the state of one onboarding to a decision"
 requires-python = ">=3.11,<4.0"
@@ -9,7 +9,7 @@ dependencies = [
 ]
 
 [tool.poetry]
-packages = [{ include = "wf_engine", from = "src" }]
+packages = [{ include = "workflow_engine", from = "src" }]
 
 [tool.poetry.group.dev.dependencies]
 pytest = ">=8.0"
@@ -28,7 +28,7 @@ target-version = "py311"
 select = ["E", "F", "I", "UP", "B"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["wf_engine"]
+known-first-party = ["workflow_engine"]
 
 [tool.mypy]
 python_version = "3.11"

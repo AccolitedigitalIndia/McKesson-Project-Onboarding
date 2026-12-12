@@ -28,7 +28,7 @@ from auth_core.oidc import AuthContext, is_internal
 from authz_core.types import Caller
 from fastapi import HTTPException, Request
 from mckesson_db.constants import UserType
-from onboard_logging import get_logger
+from mckesson_logging import get_logger
 
 log = get_logger(__name__)
 

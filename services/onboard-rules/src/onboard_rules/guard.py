@@ -23,7 +23,7 @@ from dataclasses import replace
 
 from authz_core import Caller, Interceptor
 from fastapi import Request
-from onboard_logging import AccessDenied, get_logger
+from mckesson_logging import AccessDenied, get_logger
 
 from .errors import Unauthorized
 

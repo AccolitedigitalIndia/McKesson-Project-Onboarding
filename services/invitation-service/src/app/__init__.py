@@ -1,6 +1,6 @@
 """invitation-service: stages users in Okta and sends them an invitation email.
 
-Runtime sys.path bootstrap for `onboard_logging` (packages/python/logging, ADR-0005). It is not an
+Runtime sys.path bootstrap for `mckesson_logging` (packages/python/logging, ADR-0005). It is not an
 installed dependency (that project uses `package-mode = false`), so uvicorn at `pnpm dev` would not
 find it. Pytest gets it from `pythonpath` in pyproject.toml. In the Docker image the sources are
 copied to /srv/shared-logging-src and surfaced through PYTHONPATH, so this walk finds nothing and

@@ -8,10 +8,10 @@ from typing import Any
 import pytest
 
 from tests.mini import mini
-from wf_engine.controller import evaluate
-from wf_engine.rules import NoRules
-from wf_engine.snapshot.parse import SnapshotError, parse_snapshot
-from wf_engine.state.models import OnboardingState
+from workflow_engine.controller import evaluate
+from workflow_engine.rules import NoRules
+from workflow_engine.snapshot.parse import SnapshotError, parse_snapshot
+from workflow_engine.state.models import OnboardingState
 
 NOW = datetime(2026, 12, 2, 9, 0, tzinfo=UTC)
 

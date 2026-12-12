@@ -21,7 +21,7 @@ McKesson customer onboarding transformation: AI-assisted onboarding for pharmace
    +-- services/invitation-service  invites a user via user-service + Okta (no DB of its own)
           |
           v
-   PostgreSQL  (schema managed ONLY by packages/python/db-migrations, Alembic)
+   PostgreSQL  (schema managed ONLY by packages/python/db, Alembic)
    Okta (IdP, events hook) / Supabase Auth (interim bridge) / Azure Communication Services (email) / Claude API
 ```
 
@@ -98,12 +98,12 @@ Also `scripts/` (seed customers, link users), `tests/` (unit), `itests/` (integr
 ### Python (`packages/python/`)
 | Package | Purpose |
 | --- | --- |
-| `schemas` (`mckesson-schemas`, `shared_api`) | Shared Pydantic v2 models |
-| `db-migrations` (`mckesson_db`) | SQLAlchemy models (tenant, user, user_tenant, access, session) + Alembic migrations `0001`–`0009`; unit and integration tests |
-| `logging` (`onboard_logging`) | structlog config, correlation middleware, error envelope, PII masking, OpenTelemetry (ADR-0005) |
+| `schemas` (`mckesson-onboard-shared-api`, `shared_api`) | Shared Pydantic v2 models |
+| `db` (`mckesson_db`) | SQLAlchemy models (tenant, user, user_tenant, access, session) + Alembic migrations `0001`–`0009`; unit and integration tests |
+| `logging` (`mckesson_logging`) | structlog config, correlation middleware, error envelope, PII masking, OpenTelemetry (ADR-0005) |
 | `session-core` | Server-side sessions, service tokens, permissions, guard, Okta token reader, purge (ADR-0006) |
 | `auth-core` | OIDC verification, routing, and the in-process `session_login` (memory backend, DPoP, cookies) |
-| `workflow-engine` (`wf_engine`) | The workflow controller as a pure library: a published snapshot and the state of one onboarding in, a `Decision` out. No database, HTTP or clock. Structure only so far. |
+| `workflow-engine` (`workflow_engine`) | The workflow controller as a pure library: a published snapshot and the state of one onboarding in, a `Decision` out. No database, HTTP or clock. Structure only so far. |
 | `okta-client` | Okta Users API client with retry, redaction, exchange archive |
 
 ## infra/ and scripts/
@@ -130,9 +130,9 @@ pnpm check:test-layout  # test layout check (docs/testing-standard.md)
 ## Key conventions (from CLAUDE.md)
 
 - TanStack Query for server state (no raw `fetch` in components); TanStack Router file-based routes; TanStack Form.
-- Zod schemas in `@mckesson/api-types`, Pydantic in `mckesson-schemas`; never hardcode strings that exist in shared schemas.
+- Zod schemas in `@mckesson/api-types`, Pydantic in `mckesson-onboard-shared-api`; never hardcode strings that exist in shared schemas.
 - TypeScript strict; Python 3.11+, ruff.
-- Backend changes ship with logging in the same change (ADR-0005): `onboard_logging.get_logger`, `snake_case` noun+past-tense events, no PII/secrets, no `print`, no frontend logging.
+- Backend changes ship with logging in the same change (ADR-0005): `mckesson_logging.get_logger`, `snake_case` noun+past-tense events, no PII/secrets, no `print`, no frontend logging.
 - Auth: Supabase OTP bridge on deployed, mock JWT locally (`ENVIRONMENT` + `MOCK_AUTH`); `DEMO_MODE` is a separate flag. Sessions per ADR-0006 when `SESSION_BACKEND=db`.
 - Customer archetypes: `healthcare_network`, `gpo`, `independent_pharmacy`, `ltc_facility`, `other`.
 

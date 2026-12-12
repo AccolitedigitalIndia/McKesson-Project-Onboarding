@@ -37,7 +37,7 @@ import time
 from typing import NoReturn
 
 from fastapi import HTTPException, Request
-from onboard_logging import AccessDenied, get_logger
+from mckesson_logging import AccessDenied, get_logger
 
 from authz_core.declarations import declaration_of
 from authz_core.sources import CallerResolver, PermissionSource
@@ -52,7 +52,7 @@ DEFAULT_LOOKUP_TIMEOUT_SECONDS = 3.0
 def _forbidden() -> HTTPException:
     # Every refusal is logged where it happens, with its reason: the access-denied handler adds
     # the envelope and the reference, not a second log line.
-    denied: HTTPException = AccessDenied(logged=True)  # mypy skips onboard_logging
+    denied: HTTPException = AccessDenied(logged=True)  # mypy skips mckesson_logging
     return denied
 
 

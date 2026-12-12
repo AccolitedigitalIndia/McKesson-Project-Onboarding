@@ -1,7 +1,7 @@
 from app.main import app
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from onboard_logging import CorrelationMiddleware
+from mckesson_logging import CorrelationMiddleware
 
 client = TestClient(app)
 

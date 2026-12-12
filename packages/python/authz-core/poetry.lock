@@ -775,7 +775,7 @@ files = [
 ]
 
 [[package]]
-name = "mckesson-db"
+name = "mckesson-onboard-db"
 version = "0.1.0"
 description = "The database: SQLAlchemy models and Alembic migrations, shared by every service"
 optional = false
@@ -791,7 +791,7 @@ sqlalchemy = {version = ">=2.0", extras = ["asyncio"]}
 
 [package.source]
 type = "directory"
-url = "../db-migrations"
+url = "../db"
 
 [[package]]
 name = "mypy"
@@ -1411,4 +1411,4 @@ typing-extensions = ">=4.15.0"
 [metadata]
 lock-version = "2.1"
 python-versions = "^3.11"
-content-hash = "505d50c12560138cd565f4a3b9ba02bc8478a41522295e7a9a2444a3be7af611"
+content-hash = "840f4dc41be6fccddc7cdb286176575f07cca8a1f7297c63d89b097394f8e5a2"

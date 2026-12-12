@@ -26,7 +26,7 @@ from __future__ import annotations
 import uuid
 from dataclasses import dataclass
 
-from onboard_logging import get_logger
+from mckesson_logging import get_logger
 from session_core.sessions import UserRef
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession

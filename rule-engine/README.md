@@ -9,7 +9,7 @@ Conditions are CEL expressions, evaluated by CEL (`common-expression-language`).
  Claude Desktop (chat)                         Claude Cowork
         |  stdio (starts the server itself)           |  HTTP, POST /mcp
         v                                             v
- onboard_mcp.stdio                             onboard-mcp  (mcp/onboard-mcp, :8005)
+ onboard_mcp.stdio                             onboard-mcp  (services/onboard-mcp, :8005)
         \_____________________  ______________________/
                               \/
           build_mcp: 15 MCP tools (src/onboard_mcp/server.py)
@@ -37,7 +37,7 @@ Conditions are CEL expressions, evaluated by CEL (`common-expression-language`).
 | Part | Where | Role |
 |---|---|---|
 | Rule service | `services/onboard-rules` | Stores rules, versions and approvals. The engine reads approved versions only, never drafts. |
-| MCP server | `mcp/onboard-mcp` | Gives Claude its tools. Holds no rules and no business logic. Engine tools run the engine in a worker thread. |
+| MCP server | `services/onboard-mcp` | Gives Claude its tools. Holds no rules and no business logic. Engine tools run the engine in a worker thread. |
 | Engine | this folder, `live/` | Reads each statement, evaluates it with CEL, reports the outcome and the deciding statement. |
 | Tests / CLI | `tests/test_live.py` (repo root), `verify.py` | Run the engine without Claude: tests against the seed rules, `verify.py` on a rule file or a stored rule. |
 
@@ -184,7 +184,7 @@ checks the result against that row's expected outcome.
 It uses only the standard library, binds to 127.0.0.1 and saves nothing. The JSON endpoints behind it are
 `GET /api/rules`, `GET /api/rules/{id}` and `POST /api/rules/{id}/evaluate` with `{"facts": {...}}`.
 
-The engine is served to Claude as MCP tools by `mcp/onboard-mcp` (`src/onboard_mcp/engine_tools.py`; the rule-editor plugin carries the commands):
+The engine is served to Claude as MCP tools by `services/onboard-mcp` (`src/onboard_mcp/engine_tools.py`; the rule-editor plugin carries the commands):
 `list_runnable_rules`, `explain_rule`, `evaluate_rule`, `evaluate_rule_text`,
 `evaluate_case_all_rules`, `verify_rule`, `verify_rule_text`. The MCP server offers them only with `ENVIRONMENT=local`, from this folder in a checkout (no environment variable sets the path). It reads the rules from `ONBOARD_RULES_URL`
 (default `http://127.0.0.1:8006`) on every call and falls back to the seed files, saying so, if the

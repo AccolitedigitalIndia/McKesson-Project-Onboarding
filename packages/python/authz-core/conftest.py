@@ -33,7 +33,7 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
 
 # --- the throwaway PostgreSQL database (integration tests) ---------------------------------------
 
-MIGRATIONS = Path(__file__).resolve().parents[1] / "db-migrations"
+MIGRATIONS = Path(__file__).resolve().parents[1] / "db"
 
 
 @pytest.fixture(scope="session")

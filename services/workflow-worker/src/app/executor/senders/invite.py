@@ -22,7 +22,7 @@ when it has invited the contact. S05 waits for the user to sign in.
 from __future__ import annotations
 
 from mckesson_db.workflow_constants import ActionType
-from onboard_logging import get_logger
+from mckesson_logging import get_logger
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import text
 

@@ -8,8 +8,8 @@ import json
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from onboard_logging import CorrelationMiddleware, init_telemetry
-from onboard_logging.telemetry import MaskingSpanProcessor, build_tracer_provider
+from mckesson_logging import CorrelationMiddleware, init_telemetry
+from mckesson_logging.telemetry import MaskingSpanProcessor, build_tracer_provider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 

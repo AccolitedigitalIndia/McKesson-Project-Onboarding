@@ -46,7 +46,7 @@ from typing import Any, Protocol, cast
 from cryptography.fernet import Fernet, InvalidToken, MultiFernet
 from mckesson_db.constants import UserStatus, UserType
 from mckesson_db.models import User, UserSession
-from onboard_logging import get_logger
+from mckesson_logging import get_logger
 from sqlalchemy import delete, or_, select, update
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession

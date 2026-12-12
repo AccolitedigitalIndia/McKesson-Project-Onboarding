@@ -1,9 +1,9 @@
 """``send_notice``: send a message from a template to an audience (the customer, Sales, a role).
 
-The payload the controller built (``wf_engine.actions``): the ``template`` key, the ``audience`` key
-and the ``variables`` filled from the onboarding. The sender is meant to render the template
-(``config.notification_template``), resolve the audience to real recipients, and send through an
-email or in-app channel.
+The payload the controller built (``workflow_engine.actions``): the ``template`` key, the
+``audience`` key and the ``variables`` filled from the onboarding. The sender is meant to render
+the template (``config.notification_template``), resolve the audience to real recipients, and
+send through an email or in-app channel.
 
 TODO(notice): MOCK. Nothing is rendered or sent. The sender answers ``NOTICE_SENT`` and the row is
 marked done, so the flow can be tried end to end. When a channel exists: render the template with
@@ -17,7 +17,7 @@ from __future__ import annotations
 from typing import Any
 
 from mckesson_db.workflow_constants import ActionType
-from onboard_logging import get_logger
+from mckesson_logging import get_logger
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.executor.base import ActionSender, SendContext

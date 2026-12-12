@@ -16,7 +16,7 @@ from typing import NoReturn
 
 from authz_core import Caller, Interceptor
 from fastapi import HTTPException, Request
-from onboard_logging import get_logger
+from mckesson_logging import get_logger
 
 from app.config import Settings
 

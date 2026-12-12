@@ -154,7 +154,7 @@ pnpm test:int                   # Integration tests (pytest, itests/; need a thr
 pnpm check:changed              # Fast incremental validation (changed files only)
 ```
 
-`pnpm install` alone only installs JS/TS dependencies; `pnpm winit` additionally runs `poetry install` for every Python project (`apps/bff-customer`, `apps/bff-internal`, `packages/python/schemas`, `packages/python/db-migrations`) and applies the database migrations when `DATABASE_URL` is set. See `packages/python/db-migrations/README.md`.
+`pnpm install` alone only installs JS/TS dependencies; `pnpm winit` additionally runs `poetry install` for every Python project (`apps/bff-customer`, `apps/bff-internal`, `packages/python/shared-api`, `packages/python/db`) and applies the database migrations when `DATABASE_URL` is set. See `packages/python/db/README.md`.
 
 ### Testing
 

@@ -14,7 +14,7 @@ Credit Application as an ``external_ref`` of the onboarding, so the approval
 from __future__ import annotations
 
 from mckesson_db.workflow_constants import ActionType
-from onboard_logging import get_logger
+from mckesson_logging import get_logger
 from pydantic import BaseModel, ConfigDict
 
 from app.executor.base import ActionSender, SendContext

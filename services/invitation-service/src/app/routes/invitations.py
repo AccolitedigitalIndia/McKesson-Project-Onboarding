@@ -59,6 +59,7 @@ from typing import Any, Literal
 import structlog
 from authz_core import trusted_service
 from fastapi import APIRouter, HTTPException, Request, Response, status
+from mckesson_logging import get_logger
 from okta_client import (
     OktaAuthError,
     OktaError,
@@ -69,7 +70,6 @@ from okta_client import (
     OktaUsersApiClient,
     OktaValidationError,
 )
-from onboard_logging import get_logger
 
 from app.schemas.invitation import (
     FactorResetRequest,

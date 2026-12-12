@@ -13,7 +13,7 @@ from typing import Annotated
 
 from authz_core import trusted_service_for
 from fastapi import APIRouter, Depends, Query, Response
-from onboard_logging import get_logger
+from mckesson_logging import get_logger
 from sqlalchemy.exc import IntegrityError
 
 from app.access_schemas import (

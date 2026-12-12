@@ -18,7 +18,7 @@ from typing import Any
 from mckesson_db.access import TenantScope
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
-from wf_engine.documents import ROLE_REQUEST, USER_TYPE_REQUEST
+from workflow_engine.documents import ROLE_REQUEST, USER_TYPE_REQUEST
 
 from app.repository.intake import SYSTEM
 

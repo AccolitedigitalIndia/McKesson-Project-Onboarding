@@ -3,7 +3,7 @@
 Each entry names a test file (from the repository root) and a test function in it. The test fails
 if a named test no longer exists, so deleting or renaming one breaks this gate instead of silently
 weakening a criterion. The files are parsed, never imported or run: no database is needed here.
-The permission query itself lives in db-migrations; AC4 and AC6 are enforced by the services.
+The permission query itself lives in db; AC4 and AC6 are enforced by the services.
 """
 
 from __future__ import annotations
@@ -44,11 +44,11 @@ ACCEPTANCE: dict[str, list[tuple[str, str]]] = {
             "test_db_source_reads_the_matrix_codes_of_a_staff_role",
         ),
         (
-            "packages/python/db-migrations/itests/test_access.py",
+            "packages/python/db/itests/test_access.py",
             "test_staff_codes_match_matrix_for_each_role",
         ),
         (
-            "packages/python/db-migrations/itests/test_access.py",
+            "packages/python/db/itests/test_access.py",
             "test_external_primary_and_secondary_get_wizard_access",
         ),
     ],

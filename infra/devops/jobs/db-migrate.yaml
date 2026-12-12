@@ -1,7 +1,7 @@
 # One-off database migration: applies every pending Alembic migration.
 # Idempotent, and safe to run twice at once (an advisory lock serialises the runs).
 #
-# Runs the db-migrate image (packages/python/db-migrations) with DATABASE_URL taken from the
+# Runs the db-migrate image (packages/python/db) with DATABASE_URL taken from the
 # Kubernetes Secret `bff-customer-env`. __TAG__ is the image tag (short commit SHA), filled in at apply time.
 # A Job's spec is immutable: delete it before re-running. PowerShell:
 #   $tag = git rev-parse --short HEAD

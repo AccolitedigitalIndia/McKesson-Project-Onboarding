@@ -1,4 +1,4 @@
-// Applies the database migrations (packages/python/db-migrations) to the
+// Applies the database migrations (packages/python/db) to the
 // database in DATABASE_URL.
 //
 //   node scripts/db-migrate.js                  fails when DATABASE_URL is not set   (pnpm db:migrate)
@@ -18,7 +18,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 const ROOT = resolve(import.meta.dirname ?? ".", "..");
-const MODULE_DIR = join(ROOT, "packages", "python", "db-migrations");
+const MODULE_DIR = join(ROOT, "packages", "python", "db");
 const ENV_FILE = join(ROOT, "apps", "bff-customer", ".env");
 const ifConfigured = process.argv.includes("--if-configured");
 const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "::1", "[::1]", "host.docker.internal"]);

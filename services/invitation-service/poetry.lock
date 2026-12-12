@@ -2329,7 +2329,7 @@ files = [
 ]
 
 [[package]]
-name = "mckesson-authz-core"
+name = "mckesson-onboard-authz-core"
 version = "0.1.0"
 description = "Route authorization for the McKesson backends: declarations, one interceptor, start-up audit"
 optional = false
@@ -2341,7 +2341,7 @@ develop = true
 [package.dependencies]
 asyncpg = ">=0.30"
 fastapi = ">=0.115"
-mckesson-db = {path = "../db-migrations", develop = true}
+mckesson-onboard-db = {path = "../db", develop = true}
 opentelemetry-api = ">=1.27"
 opentelemetry-sdk = ">=1.27"
 sqlalchemy = {version = ">=2.0", extras = ["asyncio"]}
@@ -2353,7 +2353,7 @@ type = "directory"
 url = "../../packages/python/authz-core"
 
 [[package]]
-name = "mckesson-db"
+name = "mckesson-onboard-db"
 version = "0.1.0"
 description = "The database: SQLAlchemy models and Alembic migrations, shared by every service"
 optional = false
@@ -2369,10 +2369,10 @@ sqlalchemy = {version = ">=2.0", extras = ["asyncio"]}
 
 [package.source]
 type = "directory"
-url = "../../packages/python/db-migrations"
+url = "../../packages/python/db"
 
 [[package]]
-name = "mckesson-okta-client"
+name = "mckesson-onboard-okta-client"
 version = "0.1.0"
 description = "Okta Users API client (create, look up, activate users; SSWS token or OAuth service app) with an Okta response log, shared by services"
 optional = false
@@ -4739,4 +4739,4 @@ propcache = ">=0.2.1"
 [metadata]
 lock-version = "2.1"
 python-versions = "^3.11"
-content-hash = "22e2073cd4638a3f728eabf4cfd73719b4087942983d3ab97aa78b1b8e20c09d"
+content-hash = "e63405bd8d5f7ea1aa24ca3131e051905dbcac410be8299ec0a75b8188273ede"

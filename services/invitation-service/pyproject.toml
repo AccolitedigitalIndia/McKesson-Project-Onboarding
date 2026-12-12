@@ -1,5 +1,5 @@
 [tool.poetry]
-name = "mckesson-invitation-service"
+name = "mckesson-onboard-invitation-service"
 version = "0.1.0"
 description = "Invites a person: records them through the user-service and has Okta send the invitation email; FastAPI"
 package-mode = false
@@ -17,11 +17,11 @@ azure-identity = ">=1.16"  # Key Vault auth (Okta secrets)
 azure-keyvault-secrets = ">=4.8"
 azure-storage-blob = ">=12.24"  # cold-storage archive of Okta requests/responses (Cold tier)
 aiohttp = ">=3.9"  # the async Azure SDK clients (azure.storage.blob.aio, azure.identity.aio) need it
-mckesson-okta-client = {path = "../../packages/python/okta-client", develop = true, extras = ["archive"]}  # shared Okta Users API client
-# The shared interceptor (deny by default). It brings mckesson-db (a path dependency of its own);
+mckesson-onboard-okta-client = {path = "../../packages/python/okta-client", develop = true, extras = ["archive"]}  # shared Okta Users API client
+# The shared interceptor (deny by default). It brings mckesson-onboard-db (a path dependency of its own);
 # this service never opens a database.
-mckesson-authz-core = {path = "../../packages/python/authz-core", develop = true}
-# onboard_logging (packages/python/logging) is put on sys.path by app/__init__.py, not installed;
+mckesson-onboard-authz-core = {path = "../../packages/python/authz-core", develop = true}
+# mckesson_logging (packages/python/logging) is put on sys.path by app/__init__.py, not installed;
 # these are the third-party packages it and init_telemetry() need (same set as apps/bff-internal).
 opentelemetry-sdk = ">=1.27"
 opentelemetry-exporter-otlp-proto-http = ">=1.27"
@@ -60,7 +60,7 @@ mypy_path = "src:../../packages/python/logging/src"
 explicit_package_bases = true
 plugins = ["pydantic.mypy"]
 
-# onboard_logging imports this only when a service opts into SQLAlchemy tracing; this one has no DB.
+# mckesson_logging imports this only when a service opts into SQLAlchemy tracing; this one has no DB.
 [[tool.mypy.overrides]]
 module = "opentelemetry.instrumentation.sqlalchemy"
 ignore_missing_imports = true

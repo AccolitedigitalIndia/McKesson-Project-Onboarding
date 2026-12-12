@@ -23,7 +23,7 @@ FROM python:3.11-slim AS runtime
 
 # PYTHONPATH makes `mckesson_db` (the shared models and engine helpers) importable at runtime.
 # The local-dev counterpart is the sys.path bootstrap in apps/bff-internal/src/app/__init__.py,
-# which no-ops here because packages/python/db-migrations doesn't exist at that path.
+# which no-ops here because packages/python/db doesn't exist at that path.
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PATH="/app/.venv/bin:$PATH" \
@@ -42,8 +42,8 @@ COPY --chown=onboard:onboard packages/python/session-core/src ./shared-py-src
 COPY --chown=onboard:onboard packages/python/authz-core/src ./shared-py-src
 COPY --chown=onboard:onboard packages/python/session-login/src ./shared-py-src
 # Only the models: the migrations are applied by the migrate Job, never by this service.
-COPY --chown=onboard:onboard packages/python/db-migrations/src ./db-src
-# Shared logging package (ADR-0005); PYTHONPATH makes `onboard_logging` importable.
+COPY --chown=onboard:onboard packages/python/db/src ./db-src
+# Shared logging package (ADR-0005); PYTHONPATH makes `mckesson_logging` importable.
 COPY --chown=onboard:onboard packages/python/logging/src ./shared-logging-src
 
 USER onboard

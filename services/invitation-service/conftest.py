@@ -20,7 +20,7 @@ def _isolate_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[No
         "OKTA_API_TOKEN",
         "INTERNAL_API_KEY",
         "USER_SERVICE_URL",
-        # create_app() exports these for onboard_logging; don't let one test leak into the next.
+        # create_app() exports these for mckesson_logging; don't let one test leak into the next.
         "SERVICE_NAME",
         "ENVIRONMENT",
         "APP_VERSION",

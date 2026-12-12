@@ -2,13 +2,13 @@
 
 Rule service: CRUD, drafts, immutable versions, approval workflow, validation and audit trail for
 the Rules Editor. FastAPI + SQLAlchemy + PostgreSQL. **Internal-only**: called by the MCP server
-(`mcp/onboard-mcp`) and the staff BFF over HTTP, never by a browser. Port **8006**. One code base:
+(`services/onboard-mcp`) and the staff BFF over HTTP, never by a browser. Port **8006**. One code base:
 `src/onboard_rules` (app `onboard_rules.main:app`).
 
 ## Database
 
 The rules live in the **`config`** schema, the workflow engine's schema, created by
-`packages/python/db-migrations` (migration 0010), which owns it. This service does not create or
+`packages/python/db` (migration 0010), which owns it. This service does not create or
 migrate any table; at startup `init_db()` fails if they are missing. Apply the migrations first
 (`pnpm db:migrate` from the repo root).
 
@@ -128,7 +128,7 @@ format.
 ## Not done yet
 
 `poetry.lock` must be regenerated (`poetry lock`) after the dependency change; the migration that
-creates `rules.review`; per-person authentication of the MCP caller (see `mcp/onboard-mcp`).
+creates `rules.review`; per-person authentication of the MCP caller (see `services/onboard-mcp`).
 
 ## Permissions: a dependency to settle before use
 

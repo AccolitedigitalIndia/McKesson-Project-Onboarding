@@ -1,6 +1,6 @@
 """The rule service.
 
-Runtime sys.path bootstrap for `onboard_logging` (packages/python/logging, ADR-0005). It is not an
+Runtime sys.path bootstrap for `mckesson_logging` (packages/python/logging, ADR-0005). It is not an
 installed dependency, so uvicorn at `pnpm dev` would not find it. Pytest gets it from `pythonpath`
 in pyproject.toml. In the Docker image the sources are copied next to the other packages and put on
 PYTHONPATH, so this walk finds nothing and does nothing.

@@ -13,7 +13,7 @@ from app.legal import LegalContentUnavailable, get_legal_document
 from authz_core import public
 from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
-from onboard_logging import CONTENT_UNAVAILABLE, error_envelope
+from mckesson_logging import CONTENT_UNAVAILABLE, error_envelope
 from shared_api.schemas import ErrorEnvelope, LegalDocument, LegalDocumentSlugEnum
 
 router = APIRouter()

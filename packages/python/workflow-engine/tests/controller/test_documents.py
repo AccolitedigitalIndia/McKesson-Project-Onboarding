@@ -9,12 +9,12 @@ from typing import Any
 import pytest
 
 from tests.mini import mini
-from wf_engine import documents
-from wf_engine.controller import evaluate
-from wf_engine.rules import NoRules
-from wf_engine.snapshot.models import Snapshot
-from wf_engine.snapshot.parse import SnapshotError, parse_snapshot
-from wf_engine.state.models import DocumentState, OnboardingState, StepInstance
+from workflow_engine import documents
+from workflow_engine.controller import evaluate
+from workflow_engine.rules import NoRules
+from workflow_engine.snapshot.models import Snapshot
+from workflow_engine.snapshot.parse import SnapshotError, parse_snapshot
+from workflow_engine.state.models import DocumentState, OnboardingState, StepInstance
 
 NOW = datetime(2026, 11, 30, 9, 0, tzinfo=UTC)
 

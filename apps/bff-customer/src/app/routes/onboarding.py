@@ -51,7 +51,7 @@ from app.workflows.runtime import WorkflowContext, evaluate_exception_via_loop
 from authz_core import get_caller, requires, requires_any
 from fastapi import APIRouter, Body, HTTPException, Path, Request, Response
 from fastapi.openapi.models import Example
-from onboard_logging import AccessDenied
+from mckesson_logging import AccessDenied
 from shared_api.schemas import (
     ClassificationConfidence,
     ExceptionResolution,

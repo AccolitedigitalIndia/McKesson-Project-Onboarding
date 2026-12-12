@@ -37,7 +37,7 @@ from typing import Protocol
 from authz_core.types import Caller
 from fastapi import HTTPException, Request
 from mckesson_db.constants import UserType
-from onboard_logging import get_logger
+from mckesson_logging import get_logger
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from session_core.errors import InvalidServiceToken

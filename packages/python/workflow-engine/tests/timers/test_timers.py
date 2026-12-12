@@ -14,12 +14,12 @@ import pytest
 
 from tests.controller.test_evaluate import START, saved, task
 from tests.mini import mini
-from wf_engine.controller import evaluate
-from wf_engine.decision.models import Decision
-from wf_engine.rules import NoRules
-from wf_engine.snapshot.models import Snapshot
-from wf_engine.snapshot.parse import SnapshotError, parse_snapshot
-from wf_engine.state.models import ClockState, OnboardingState
+from workflow_engine.controller import evaluate
+from workflow_engine.decision.models import Decision
+from workflow_engine.rules import NoRules
+from workflow_engine.snapshot.models import Snapshot
+from workflow_engine.snapshot.parse import SnapshotError, parse_snapshot
+from workflow_engine.state.models import ClockState, OnboardingState
 
 T0 = datetime(2026, 12, 7, 9, 0, tzinfo=UTC)
 

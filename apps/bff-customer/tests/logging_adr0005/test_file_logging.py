@@ -7,8 +7,8 @@ import logging
 from pathlib import Path
 
 import pytest
-from onboard_logging import configure_logging, get_logger
-from onboard_logging.config import LOG_FILE_NAME, _repo_root, log_file_path
+from mckesson_logging import configure_logging, get_logger
+from mckesson_logging.config import LOG_FILE_NAME, _repo_root, log_file_path
 
 
 def _enable(monkeypatch: pytest.MonkeyPatch, directory: Path) -> None:

@@ -9,7 +9,7 @@ import uuid
 import pytest
 from authz_core.types import Caller
 from fastapi import HTTPException
-from onboard_logging import AccessDenied
+from mckesson_logging import AccessDenied
 from structlog.testing import capture_logs
 
 from session_login.identity_rows import caller_with_user_row

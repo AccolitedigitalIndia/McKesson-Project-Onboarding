@@ -1546,7 +1546,7 @@ files = [
 ]
 
 [[package]]
-name = "mckesson-authz-core"
+name = "mckesson-onboard-authz-core"
 version = "0.1.0"
 description = "Route authorization for the McKesson backends: declarations, one interceptor, start-up audit"
 optional = false
@@ -1558,7 +1558,7 @@ develop = true
 [package.dependencies]
 asyncpg = ">=0.30"
 fastapi = ">=0.115"
-mckesson-db = {path = "../db-migrations", develop = true}
+mckesson-onboard-db = {path = "../db", develop = true}
 opentelemetry-api = ">=1.27"
 opentelemetry-sdk = ">=1.27"
 sqlalchemy = {version = ">=2.0", extras = ["asyncio"]}
@@ -1570,7 +1570,7 @@ type = "directory"
 url = "../../packages/python/authz-core"
 
 [[package]]
-name = "mckesson-db"
+name = "mckesson-onboard-db"
 version = "0.1.0"
 description = "The database: SQLAlchemy models and Alembic migrations, shared by every service"
 optional = false
@@ -1586,10 +1586,10 @@ sqlalchemy = {version = ">=2.0", extras = ["asyncio"]}
 
 [package.source]
 type = "directory"
-url = "../../packages/python/db-migrations"
+url = "../../packages/python/db"
 
 [[package]]
-name = "mckesson-workflow-engine"
+name = "mckesson-onboard-workflow-engine"
 version = "0.1.0"
 description = "The workflow controller as a pure library: a function from a published snapshot and the state of one onboarding to a decision"
 optional = false
@@ -3373,4 +3373,4 @@ dev = ["pytest", "setuptools"]
 [metadata]
 lock-version = "2.1"
 python-versions = "^3.11"
-content-hash = "19053a121acb5ccfcc247a94ee507ea1c7fb4dd5b8898ef8036b1b53fd32be89"
+content-hash = "bcf5bfc6829619ac2491da0de088ec3846532c7885e65417f4961a5b6ce84ba7"

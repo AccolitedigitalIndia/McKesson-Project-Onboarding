@@ -34,7 +34,7 @@ from auth_core.session_login import require_same_origin
 from authz_core import Caller, Interceptor
 from fastapi import HTTPException, Request
 from mckesson_db.constants import UserStatus, UserType
-from onboard_logging import AccessDenied, bind_user_context, get_logger
+from mckesson_logging import AccessDenied, bind_user_context, get_logger
 from session_login import identity_rows
 from session_login.resolvers import SessionCookieResolver
 from session_login.wiring import AppPermissionSource as _AppPermissionSource

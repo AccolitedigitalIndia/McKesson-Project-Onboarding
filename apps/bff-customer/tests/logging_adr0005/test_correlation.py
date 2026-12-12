@@ -6,7 +6,7 @@ import io
 
 from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
-from onboard_logging import CorrelationMiddleware, bind_user_context
+from mckesson_logging import CorrelationMiddleware, bind_user_context
 from starlette.middleware.base import BaseHTTPMiddleware
 
 from .conftest import json_lines
