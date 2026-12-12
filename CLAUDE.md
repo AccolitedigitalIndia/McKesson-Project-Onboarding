@@ -71,6 +71,7 @@ Production system (graduated from the original PoC build). Known gaps carried ov
 - All TypeScript is strict mode
 - Python targets 3.11+, uses ruff for linting and formatting
 - API path constants defined in `@onboard/api-types` `api.ts`
+- Tests: unit tests in `<project>/tests/`, integration tests (database, other service, full app) in `<project>/int-tests/`; no other test folder. A PR that breaks this is rejected (`pnpm check:test-layout`, `docs/testing-standard.md`)
 
 ## Logging (ADR-0005) — apply to every new feature, route, service or integration
 

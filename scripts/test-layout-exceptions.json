@@ -1,0 +1,10 @@
+[
+  {
+    "path": "apps/bff-customer/tests/evals/",
+    "reason": "Model evaluations: they call Claude and cost money, so they stay out of the normal run (pnpm test:evals). To move to apps/bff-customer/evals/."
+  },
+  {
+    "path": "tests/",
+    "reason": "Root tests for rule-engine/live, run by pnpm test:mcp. To move into rule-engine/tests/ once rule-engine has its own pyproject.toml."
+  }
+]
