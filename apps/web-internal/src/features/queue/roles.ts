@@ -138,6 +138,15 @@ function healthCount(list: QueueCase[]) {
 
 const sumValue = (list: QueueCase[]) => list.reduce((s, c) => s + c.estimatedValue, 0);
 
+/**
+ * The tab a hero or banner link opens. A link that names no tab filters the tab in view, unless
+ * that tab cannot be filtered (the archive, or Incoming, which lists practices and has no
+ * filters): then the role's first tab, which is where the hero's counts come from.
+ */
+export function applyTarget(apply: FilterApply, current: TabConfig, first: TabConfig): QueueTab {
+  return apply.tab ?? (current.archive || current.incoming ? first.id : current.id);
+}
+
 function withTab(apply: FilterApply, tab?: QueueTab): FilterApply {
   return tab ? { ...apply, tab } : apply;
 }

@@ -84,10 +84,11 @@ export function AppHeader({
       <img src={logo.src} alt={logo.alt} width={160} height={22} className="h-[22px] w-[160px]" />
       <div className="flex min-w-0 items-center gap-3">
         {notifications && (
-          // From 640px the panel hangs from the bell's right edge. Narrower than that the bell is
-          // not at the edge (the account sits after it), so the panel is placed against the
-          // header instead, 16px from the viewport's right: it is at most 100vw - 32px wide.
-          <div className="sm:relative">
+          // From 1024px the panel hangs from the bell's right edge. Narrower than that it is placed
+          // against the header, 16px from the viewport's right (it is at most 100vw - 32px wide):
+          // the account's name and role show after the bell from 640px, and with a long role a
+          // panel up to 448px wide hung from the bell would start off the left of the screen.
+          <div className="lg:relative">
             <button
               ref={notifications.buttonRef}
               type="button"
@@ -108,7 +109,7 @@ export function AppHeader({
               )}
             </button>
             {notifications.expanded && notifications.panel && (
-              <div className="absolute right-4 top-[calc(100%+8px)] z-50 sm:right-0">
+              <div className="absolute right-4 top-[calc(100%+8px)] z-50 lg:right-0">
                 {notifications.panel}
               </div>
             )}

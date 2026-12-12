@@ -14,7 +14,14 @@ import {
 } from "../filters";
 import { FILTERS } from "../../../content/queueCopy";
 import { money } from "../format";
-import { queueData, ROLE_CONFIG, tabConfig, type HeroBody, type QueueRole } from "../roles";
+import {
+  applyTarget,
+  queueData,
+  ROLE_CONFIG,
+  tabConfig,
+  type HeroBody,
+  type QueueRole,
+} from "../roles";
 import { INCOMING_SORT, sortIncoming } from "../columns";
 import { parseQueueSearch, SORT_KEYS } from "../search";
 
@@ -292,5 +299,35 @@ describe("sort from the URL", () => {
       { id: "i2", practice: "A", size: "Mid", expectedArrival: "2027-01-01", salesRep: "R" },
     ].map((p) => ({ ...p, priority: "high" as const, estimatedValue: 1 }));
     expect(sortIncoming(two, "__proto__").map((p) => p.id)).toEqual(["i2", "i1"]);
+  });
+});
+
+describe("applyTarget", () => {
+  const lead = ROLE_CONFIG["onboarding.team_lead"].tabs;
+  const leadFirst = lead[0]!;
+  const incoming = lead.find((t) => t.incoming)!;
+  const specialist = ROLE_CONFIG["onboarding.specialist"].tabs;
+  const specialistFirst = specialist[0]!;
+  const allOnboarding = specialist.find((t) => t.id === "all_onboarding")!;
+  const archive = specialist.find((t) => t.archive)!;
+  const unassigned = { filters: { flag: "unassigned" as const } };
+
+  it("opens the Team Lead's first tab from Incoming, which has no filters", () => {
+    expect(leadFirst.id).toBe("team_overview");
+    expect(applyTarget(unassigned, incoming, leadFirst)).toBe("team_overview");
+  });
+
+  it("filters the tab in view when it can be filtered", () => {
+    expect(applyTarget(unassigned, allOnboarding, specialistFirst)).toBe("all_onboarding");
+  });
+
+  it("opens the first tab from the archive", () => {
+    expect(applyTarget(unassigned, archive, specialistFirst)).toBe(specialistFirst.id);
+  });
+
+  it("keeps a tab the link names", () => {
+    expect(applyTarget({ ...unassigned, tab: "all_onboarding" }, archive, specialistFirst)).toBe(
+      "all_onboarding",
+    );
   });
 });

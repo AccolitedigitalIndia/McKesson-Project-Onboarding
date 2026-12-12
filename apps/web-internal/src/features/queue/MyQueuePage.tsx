@@ -42,7 +42,14 @@ import { clockTime } from "./format";
 import { IncomingCards, QueueCards } from "./QueueCards";
 import { QueueHero } from "./QueueHero";
 import { QueueToolbar } from "./QueueToolbar";
-import { queueData, ROLE_CONFIG, type FilterApply, type QueueRole, type TabConfig } from "./roles";
+import {
+  applyTarget,
+  queueData,
+  ROLE_CONFIG,
+  type FilterApply,
+  type QueueRole,
+  type TabConfig,
+} from "./roles";
 import { activeFilters, FILTER_KEYS, type QueueFilters, type QueueSearch } from "./search";
 
 const route = getRouteApi("/internal/dashboard/$role");
@@ -181,7 +188,7 @@ function RoleQueuePage() {
 
   function apply(a: FilterApply) {
     setResets((n) => n + 1);
-    const target = a.tab ?? (tab.archive ? firstTab.id : tab.id);
+    const target = applyTarget(a, tab, firstTab);
     void navigate({
       ...here,
       search: {
