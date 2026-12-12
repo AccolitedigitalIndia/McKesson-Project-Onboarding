@@ -33,3 +33,6 @@ packages/python/schemas/
 packages/python/db-migrations/migrations/
 packages/python/db-migrations/tests/
 apps/bff-internal/tests/
+apps/bff-internal/itests/
+apps/bff-internal/testing/
+apps/bff-internal/conftest.py

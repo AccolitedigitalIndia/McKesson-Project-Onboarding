@@ -10,10 +10,10 @@ import uuid
 
 import pytest
 from fastapi import HTTPException, Request
+from login_support import FakeOkta, _exec, _login, _user
 
 from session_login.backend import SessionCoreBackend
 from session_login.resolvers import SessionCookieResolver
-from tests.login_support import FakeOkta, _exec, _login, _user
 
 pytestmark = pytest.mark.skipif(
     not os.getenv("TEST_DATABASE_URL"), reason="TEST_DATABASE_URL not set"

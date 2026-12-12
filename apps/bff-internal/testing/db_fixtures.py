@@ -1,7 +1,7 @@
 """The database sign-in fixtures of the staff BFF tests (real PostgreSQL, a fake Okta).
 
 The fixtures and helpers themselves (FakeOkta, the backend wiring, users, ...) have ONE source:
-packages/python/session-login/tests/login_support.py, on this suite's pytest `pythonpath`; the
+packages/python/session-login/support/login_support.py, on this suite's pytest `pythonpath`; the
 conftest points them at the app's own engine. This module adds what only the staff BFF needs: the
 real permission matrix, an app on database sessions, and a signed-in staff client.
 """
@@ -32,7 +32,7 @@ from session_login.backend import SessionCoreBackend
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from tests.support import COOKIE, WEB_ORIGIN, settings
+from testing.support import COOKIE, WEB_ORIGIN, settings
 
 INTERNAL_TENANT = "00000000-0000-0000-0000-000000010000"
 

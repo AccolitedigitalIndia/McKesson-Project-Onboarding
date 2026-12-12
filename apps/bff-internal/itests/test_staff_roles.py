@@ -20,8 +20,7 @@ from login_support import _user
 from shared_api.schemas import StaffAccess, TenantRef
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
-
-from tests.support import COOKIE, ORIGIN, WEB_ORIGIN, memory_session, settings
+from testing.support import COOKIE, ORIGIN, WEB_ORIGIN, memory_session, settings
 
 INTERNAL_TENANT = "00000000-0000-0000-0000-000000010000"
 PS_TENANT = "00000000-0000-0000-0000-000000020000"  # Provider Solutions (migration MTIS_0001)

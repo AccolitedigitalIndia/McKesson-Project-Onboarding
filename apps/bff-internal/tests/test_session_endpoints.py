@@ -13,8 +13,7 @@ from app.main import create_app
 from auth_core.session_login import InMemorySessionStore
 from auth_core.session_login import sessions as sessions_module
 from fastapi.testclient import TestClient
-
-from tests.support import COOKIE, ORIGIN, memory_session, settings
+from testing.support import COOKIE, ORIGIN, memory_session, settings
 
 EMAIL = "staff@mckesson.example"
 

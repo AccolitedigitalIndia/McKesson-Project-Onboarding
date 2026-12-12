@@ -24,8 +24,7 @@ from jwt import PyJWKClient
 from jwt.algorithms import RSAAlgorithm
 from session_login.backend import SessionCoreBackend
 from sqlalchemy.ext.asyncio import AsyncEngine
-
-from tests.db_fixtures import (
+from testing.db_fixtures import (
     EMAIL,
     FakeOkta,
     _scalar,
@@ -34,7 +33,7 @@ from tests.db_fixtures import (
     _user,
     load_matrix,
 )
-from tests.support import COOKIE, WEB_ORIGIN
+from testing.support import COOKIE, WEB_ORIGIN
 
 FAILURE = "http://localhost:5173/login/error?who=staff"
 

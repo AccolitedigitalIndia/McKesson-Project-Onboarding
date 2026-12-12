@@ -14,16 +14,7 @@ from fastapi import HTTPException, Request
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
-from session_core.policy import SessionPolicy
-from session_core.resolvers import (
-    DbSessionLookup,
-    ServiceTokenResolver,
-    SessionLookup,
-    db_session_lookup,
-)
-from session_core.sessions import DbSessionStore
-from session_core.tokens import ServiceTokenVerifier
-from tests.test_db import (
+from itests.test_db import (
     INTERNAL_TENANT,
     make_matrix,
     make_tenant,
@@ -33,6 +24,15 @@ from tests.test_db import (
     service_for,
     sql,
 )
+from session_core.policy import SessionPolicy
+from session_core.resolvers import (
+    DbSessionLookup,
+    ServiceTokenResolver,
+    SessionLookup,
+    db_session_lookup,
+)
+from session_core.sessions import DbSessionStore
+from session_core.tokens import ServiceTokenVerifier
 
 pytestmark = pytest.mark.integration
 

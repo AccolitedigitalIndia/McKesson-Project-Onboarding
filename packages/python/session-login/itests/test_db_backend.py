@@ -3,7 +3,7 @@
 The fixtures and helpers are in `login_support.py` (shared with bff-customer's db-mode tests).
 Skipped unless TEST_DATABASE_URL is set (a throwaway database whose name contains `test`):
 
-    TEST_DATABASE_URL=postgresql://user:pass@localhost:5432/migrations_test pytest tests/test_db_backend.py
+    TEST_DATABASE_URL=postgresql://user:pass@localhost:5432/x_test pytest itests/test_db_backend.py
 """
 
 from __future__ import annotations
@@ -16,15 +16,7 @@ import pytest
 from auth_core.session_login import LoginRefused, TokenSet
 from fastapi import HTTPException
 from jwt.exceptions import PyJWKClientConnectionError
-from session_core.errors import AuthConfigError, InvalidServiceToken
-from session_core.okta import OktaSettings, OktaTokenReader
-from session_core.sessions import DbSessionStore, SessionService
-from session_core.tokens import ServiceTokenVerifier
-from sqlalchemy import event, text
-from sqlalchemy.exc import OperationalError
-
-from session_login.backend import SessionCoreBackend
-from tests.login_support import (
+from login_support import (
     AUDIENCE,
     EMAIL,
     ISSUER,
@@ -42,6 +34,14 @@ from tests.login_support import (
     get_engine,
     get_sessionmaker,
 )
+from session_core.errors import AuthConfigError, InvalidServiceToken
+from session_core.okta import OktaSettings, OktaTokenReader
+from session_core.sessions import DbSessionStore, SessionService
+from session_core.tokens import ServiceTokenVerifier
+from sqlalchemy import event, text
+from sqlalchemy.exc import OperationalError
+
+from session_login.backend import SessionCoreBackend
 
 # -- sign in ------------------------------------------------------------------------------------
 

@@ -8,7 +8,7 @@ from starlette.responses import PlainTextResponse
 
 from authz_core.audit import AuthzConfigError, assert_routes_declared, mark_public
 from authz_core.declarations import declaration_of, public, requires
-from tests.conftest import new_app
+from testing.helpers import new_app
 
 
 def declared_app() -> FastAPI:

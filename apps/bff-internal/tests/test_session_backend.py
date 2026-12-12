@@ -11,8 +11,7 @@ from __future__ import annotations
 import pytest
 from app.db.engine import dispose_engine
 from app.main import create_app
-
-from tests.support import settings
+from testing.support import settings
 
 DB_ENV = {
     "DATABASE_URL": "postgresql://u:p@localhost:5432/x",

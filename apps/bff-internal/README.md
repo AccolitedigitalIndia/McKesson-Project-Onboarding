@@ -61,7 +61,7 @@ SELECT u.uid, g.uid, '00000000-0000-0000-0000-000000010000'
 
 A person with a row and no role sees the "role being set up" screen; one with no row is refused
 (403) and never created. The tests need no Okta: they create sessions directly (in memory, or in the
-database through a fake Okta), see `tests/support.py` and `tests/db_fixtures.py`.
+database through a fake Okta), see `testing/support.py` and `testing/db_fixtures.py`.
 
 ## Tests
 

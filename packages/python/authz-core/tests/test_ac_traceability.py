@@ -40,7 +40,7 @@ ACCEPTANCE: dict[str, list[tuple[str, str]]] = {
             "test_requires_any_code",
         ),
         (
-            "packages/python/authz-core/tests/test_sources_db.py",
+            "packages/python/authz-core/itests/test_sources_db.py",
             "test_db_source_reads_the_matrix_codes_of_a_staff_role",
         ),
         (

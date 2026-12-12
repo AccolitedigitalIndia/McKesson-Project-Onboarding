@@ -2,7 +2,7 @@
 
 Used by session-login's own tests and, through its pytest `pythonpath`, by bff-customer's db-mode
 tests. The database engine is pluggable (`use_engine`): session-login's tests use their own
-(`tests/engine.py`), bff-customer's point it at `app.db.engine` so both sides share one engine.
+(`support/login_engine.py`), bff-customer's point it at `app.db.engine`: both share one engine.
 Skipped unless TEST_DATABASE_URL is set (a throwaway database whose name contains `test`).
 """
 
@@ -66,7 +66,7 @@ def _api() -> tuple[
     Callable[[], Awaitable[None]],
 ]:
     if _engine_api is None:
-        from tests import engine
+        import login_engine as engine
 
         return engine.get_engine, engine.get_sessionmaker, engine.dispose_engine
     return _engine_api

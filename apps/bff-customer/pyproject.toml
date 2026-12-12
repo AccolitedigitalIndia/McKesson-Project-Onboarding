@@ -54,7 +54,7 @@ pythonpath = [
   "../../packages/python/session-core/src",
   "../../packages/python/authz-core/src",
   "../../packages/python/session-login/src",
-  "../../packages/python/session-login/tests",
+  "../../packages/python/session-login/support",
   "../../packages/python/db-migrations/src",
   "../../packages/python/logging/src",
   "../../packages/python/okta-client/src",

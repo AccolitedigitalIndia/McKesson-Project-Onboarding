@@ -32,8 +32,7 @@ from session_login.backend import SessionCoreBackend
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from structlog.testing import capture_logs
-
-from tests.db_fixtures import (
+from testing.db_fixtures import (
     EMAIL,
     FakeOkta,
     _exec,
@@ -44,7 +43,7 @@ from tests.db_fixtures import (
     remove_role,
     sign_in_staff,
 )
-from tests.support import memory_session, settings
+from testing.support import memory_session, settings
 
 ADMIN_ROUTE = ("GET", "/api/admin/settings")  # @requires("roles.manage")
 ADMIN_PERMISSION = "roles.manage"

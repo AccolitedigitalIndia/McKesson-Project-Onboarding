@@ -35,7 +35,7 @@ from session_core.sessions import (
     session_problem,
 )
 from session_core.tokens import KeySet, ServiceTokenIssuer, ServiceTokenVerifier
-from tests.conftest import (
+from testing.memory import (
     Clock,
     MemoryAudit,
     MemoryPermissions,

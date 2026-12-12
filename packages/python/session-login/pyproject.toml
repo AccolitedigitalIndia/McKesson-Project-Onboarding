@@ -35,8 +35,8 @@ pytest = ">=8.0"
 pytest-asyncio = ">=0.25"
 
 [tool.pytest.ini_options]
-pythonpath = ["src", ".", "../logging/src", "../auth-core/src"]
-testpaths = ["tests"]
+pythonpath = ["src", ".", "support", "../logging/src", "../auth-core/src"]
+testpaths = ["tests", "itests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "session"
 asyncio_default_test_loop_scope = "session"

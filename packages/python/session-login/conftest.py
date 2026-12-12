@@ -11,10 +11,8 @@ from urllib.parse import urlsplit
 
 import pytest
 import pytest_asyncio
-from sqlalchemy import text
-
-from tests.engine import dispose_engine, get_engine
-from tests.login_support import (  # noqa: F401  (pytest fixtures shared by the test modules)
+from login_engine import dispose_engine, get_engine
+from login_support import (  # noqa: F401  (pytest fixtures shared by the test modules)
     backend,
     db,
     migrated,
@@ -22,13 +20,14 @@ from tests.login_support import (  # noqa: F401  (pytest fixtures shared by the 
     rsa_key,
     signing,
 )
+from sqlalchemy import text
 
-MIGRATIONS = Path(__file__).resolve().parents[2] / "db-migrations"
+MIGRATIONS = Path(__file__).resolve().parents[1] / "db-migrations"
 ISSUER = "https://idp.example/oauth2/default"
 
 
 def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
-    """Fail the run, rather than skip, when CI requires the integration tests but has no database."""
+    """Fail the run, not skip, when CI requires the integration tests but has no database."""
     if os.environ.get("REQUIRE_INTEGRATION") and not os.environ.get("TEST_DATABASE_URL"):
         pytest.exit("REQUIRE_INTEGRATION is set but TEST_DATABASE_URL is not", returncode=2)
 

@@ -9,10 +9,30 @@ are skipped.
     TEST_DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:5442/bff_internal_test pytest
 """
 
+# ruff: noqa: E402  (the environment is set before the app is imported)
+
 from __future__ import annotations
 
-import asyncio
 import os
+
+os.environ.setdefault("LOG_TO_FILE", "false")
+# `app.main` builds the app when it is imported (at collection, before any fixture runs), and
+# SESSION_BACKEND defaults to db, which needs a database and keys. The suite runs on the in-process
+# login, allowed only in local development; the db-mode tests put the
+# database session backend on the app themselves. Assigned, not defaulted: a developer's own
+# SESSION_BACKEND=db must not reach the suite.
+os.environ["ENVIRONMENT"] = "local"
+os.environ["SESSION_BACKEND"] = "memory"
+for _name in (
+    "SESSION_REFRESH_TOKEN_KEYS",
+    "SERVICE_TOKEN_PRIVATE_KEY_PEM",
+    "SERVICE_TOKEN_KID",
+    "SIGNIN_GATEWAY",
+    "STAFF_PENDING_URL",
+):
+    os.environ.pop(_name, None)
+
+import asyncio
 import subprocess
 import sys
 from collections.abc import AsyncIterator
@@ -31,18 +51,17 @@ from login_support import (  # noqa: F401  (fixtures for every test module)
 )
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
-
-from tests.db_fixtures import (  # noqa: F401  (fixtures for every test module)
+from testing.db_fixtures import (  # noqa: F401  (fixtures for every test module)
     customer_backend,
     db_app,
     staff_backend,
 )
-from tests.seed import seed_permission_matrix
+from testing.seed import seed_permission_matrix
 
 # The shared database sign-in helpers (FakeOkta, the backend, users) run on this app's own engine.
 use_engine(get_engine, get_sessionmaker, dispose_engine)
 
-REPO = Path(__file__).resolve().parents[3]
+REPO = Path(__file__).resolve().parents[2]
 MIGRATIONS = REPO / "packages" / "python" / "db-migrations"
 
 
@@ -118,7 +137,7 @@ _CLEAN = (
 
 @pytest_asyncio.fixture
 async def engine(database: None, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[AsyncEngine]:
-    """The test database with the demo permission matrix of tests/seed.py, and the app's own
+    """The test database with the demo permission matrix of testing/seed.py, and the app's own
     engine (DATABASE_URL) pointed at it: the interceptor reads permissions through that engine."""
     monkeypatch.setenv("DATABASE_URL", _sync_url())
     await dispose_engine()

@@ -11,6 +11,7 @@ import os
 import uuid
 
 import pytest
+from login_engine import get_engine, get_sessionmaker
 from session_core.sessions import UserRef
 from sqlalchemy import text
 
@@ -20,7 +21,6 @@ from session_login.user_lookup import (
     identity_for,
     record_login,
 )
-from tests.engine import get_engine, get_sessionmaker
 
 pytestmark = pytest.mark.skipif(
     not os.getenv("TEST_DATABASE_URL"), reason="TEST_DATABASE_URL not set"

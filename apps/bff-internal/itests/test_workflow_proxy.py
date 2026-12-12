@@ -17,9 +17,9 @@ from app.routes.workflow import get_worker_client
 from httpx import AsyncClient
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
+from testing.support import COOKIE, ORIGIN, memory_session, settings
 
-from tests.support import COOKIE, ORIGIN, memory_session, settings
-from tests.test_staff_roles import EMAIL, INTERNAL_TENANT, PS_TENANT, _assign, provision
+from itests.test_staff_roles import EMAIL, INTERNAL_TENANT, PS_TENANT, _assign, provision
 
 TASK = "44444444-4444-4444-4444-444444444444"
 TOKEN = "w" * 24

@@ -1,7 +1,7 @@
 """The db-mode fixtures for test_authz_db and test_db_mode_end_to_end.
 
 The fixtures and helpers themselves (FakeOkta, the backend wiring, users, ...) have ONE source:
-packages/python/session-login/tests/login_support.py, on this suite's pytest `pythonpath`. This
+packages/python/session-login/support/login_support.py, on this suite's pytest `pythonpath`. This
 module only points them at the BFF's own database engine.
 """
 

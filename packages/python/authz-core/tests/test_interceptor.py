@@ -20,7 +20,7 @@ from authz_core.declarations import (
 )
 from authz_core.interceptor import Interceptor, get_caller
 from authz_core.types import Caller
-from tests.conftest import USER, FakeResolver, FakeSource, client, new_app
+from testing.helpers import USER, FakeResolver, FakeSource, client, new_app
 
 AS_USER = {"x-user": str(USER)}
 AS_SERVICE = {"x-service": "yes"}

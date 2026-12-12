@@ -26,23 +26,23 @@ ACCEPTANCE: dict[str, list[tuple[str, str]]] = {
             "test_a_route_with_no_declaration_stops_the_start",
         ),
         (
-            "apps/bff-internal/tests/test_authz_matrix.py",
+            "apps/bff-internal/itests/test_authz_matrix.py",
             "test_every_staff_route_is_declared",
         ),
     ],
     "AC2 roles match the matrix": [
         (
-            "apps/bff-internal/tests/test_authz_matrix.py",
+            "apps/bff-internal/itests/test_authz_matrix.py",
             "test_role_matrix_every_role_every_staff_route",
         ),
     ],
     "AC3 access denied shown": [
         (
-            "apps/bff-internal/tests/test_authz_matrix.py",
+            "apps/bff-internal/itests/test_authz_matrix.py",
             "test_access_denied_envelope_and_single_log_line",
         ),
         (
-            "apps/bff-internal/tests/test_direct_api_calls.py",
+            "apps/bff-internal/itests/test_direct_api_calls_db.py",
             "test_a_refusal_carries_the_envelope_a_script_can_quote",
         ),
     ],
@@ -52,11 +52,11 @@ ACCEPTANCE: dict[str, list[tuple[str, str]]] = {
             "test_no_session_is_401",
         ),
         (
-            "apps/bff-internal/tests/test_direct_api_calls.py",
+            "apps/bff-internal/itests/test_direct_api_calls_db.py",
             "test_direct_calls_bad_credentials_all_401",
         ),
         (
-            "apps/bff-internal/tests/test_direct_api_calls.py",
+            "apps/bff-internal/itests/test_direct_api_calls_db.py",
             "test_the_permission_routes_refuse_the_wrong_staff_member",
         ),
         (
