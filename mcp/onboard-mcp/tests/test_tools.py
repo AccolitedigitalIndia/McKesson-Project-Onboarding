@@ -67,7 +67,7 @@ def test_list_rules_rejects_bad_status_and_paging() -> None:
 
 def test_get_rule_by_id_and_by_version() -> None:
     versions = [{"version_num": 2, "content": "v2"}, {"version_num": 1, "content": "v1"}]
-    t, rules = tools({("GET", "/rules/r1"): {"id": "r1", "content": "now"},
+    t, _rules = tools({("GET", "/rules/r1"): {"id": "r1", "content": "now"},
                       ("GET", "/rules/r1/versions"): versions})
     assert run(t.get_rule("r1"))["content"] == "now"
     assert run(t.get_rule("r1", version=1)) == {"id": "r1", "version_num": 1, "content": "v1"}

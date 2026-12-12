@@ -61,10 +61,10 @@ def test_a_key_opens_only_its_own_routes(client: TestClient) -> None:
         assert r.status_code == 403
 
 
-def test_actor_is_required_and_must_be_a_uid(client: TestClient) -> None:
-    assert client.get("/rules", headers=headers(None)).status_code == 400
+def test_actor_is_required_and_must_be_a_uid(bare_client: TestClient) -> None:
+    assert bare_client.get("/rules", headers=headers(None)).status_code == 400
     bad = {"X-Service-Token": MCP_KEY, "X-Actor-Uid": "alex"}
-    assert client.get("/rules", headers=bad).status_code == 400
+    assert bare_client.get("/rules", headers=bad).status_code == 400
 
 
 def test_unknown_or_disabled_actor_is_refused_not_the_system_user(client: TestClient) -> None:
