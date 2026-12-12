@@ -235,7 +235,7 @@ CUSTOMER_SCOPED = [
     ("POST", "/documents/upload"),
 ]
 # Routes that name a submission: owned by the caller's user (or open to staff), covered by
-# tests/integration/test_internal_action_permissions.py (a customer-owned case, staff, another
+# itests/test_internal_action_permissions.py (a customer-owned case, staff, another
 # customer).
 SUBMISSION_SCOPED = [
     ("GET", "/onboarding/{submission_id}/status"),

@@ -29,7 +29,7 @@ Do this as part of the feature, not as a follow-up. Don't wait to be asked.
    - Do not log per-request lifecycle yourself; `CorrelationMiddleware` does it.
 6. **Unhandled errors**: don't catch `Exception` just to return a 500. Let it reach the middleware, which logs `unhandled_exception` and returns the standard envelope with a reference. Raise `HTTPException` for expected failures. Plain-language messages only, no exception text.
 7. **Never log** credentials, tokens, API keys, request/response bodies, or PII/PHI (names, emails, phone, addresses, DEA/NPI/license numbers). Log identifiers. Masking in `onboard_logging.masking` is a safety net, not permission. The logged user field is `idp_user_id` (Okta `uid`, else `sub`; never an email); internal `user_id` (iam.user uuid) only once resolved from the database.
-8. **Tests**: assert the event is emitted for the new path (and the log line has no PII). See `apps/bff-customer/tests/unit/test_logging_standard.py` for the buffer fixture.
+8. **Tests**: assert the event is emitted for the new path (and the log line has no PII). See `apps/bff-customer/tests/test_logging_standard.py` for the buffer fixture.
 9. **Frontend** (`apps/web-*`): UI logging is not implemented (deferred, ADR-0005 Phase 2). Do not add a frontend logger, `console.*` logging or error-reference UI unless asked.
 
 ## Example

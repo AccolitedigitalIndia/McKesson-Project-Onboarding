@@ -4,7 +4,8 @@
   "private": true,
   "scripts": {
     "dev": "poetry run uvicorn app.main:app --reload --app-dir src --port 8000 --env-file .env",
-    "test": "poetry run pytest --cov --cov-report=term",
+    "test": "poetry run pytest tests --cov --cov-report=term",
+    "test:int": "poetry run pytest itests",
     "test:evals": "poetry run pytest -m evals tests/evals/ -v"
   }
 }

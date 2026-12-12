@@ -1,7 +1,7 @@
 """GET /me and customer-scoped access (Okta user -> customer link).
 
 The link table is faked in memory here; the real Postgres implementation is
-covered by tests/integration/test_customer_repo_postgres.py (needs a database).
+covered by itests/test_customer_repo_postgres.py (needs a database).
 """
 
 from __future__ import annotations

@@ -12,38 +12,38 @@ from pathlib import Path
 
 import pytest
 
-ROOT = Path(__file__).resolve().parents[4]
+ROOT = Path(__file__).resolve().parents[3]
 
 ACCEPTANCE: dict[str, list[tuple[str, str]]] = {
     "AC1 deny by default": [
         (
-            "apps/bff-customer/tests/unit/test_authz.py",
+            "apps/bff-customer/tests/test_authz.py",
             "test_every_route_in_the_app_has_a_declaration",
         ),
         (
-            "apps/bff-customer/tests/unit/test_authz.py",
+            "apps/bff-customer/tests/test_authz.py",
             "test_an_undeclared_route_stops_the_start",
         ),
         (
-            "apps/bff-customer/tests/unit/test_authz.py",
+            "apps/bff-customer/tests/test_authz.py",
             "test_a_forgotten_decorator_is_a_403_with_one_route_undeclared_line",
         ),
     ],
     "AC2 roles match the matrix": [
         (
-            "apps/bff-customer/tests/integration/test_role_matrix_routes.py",
+            "apps/bff-customer/itests/test_role_matrix_routes.py",
             "test_role_matrix_every_role_every_route",
         ),
         (
-            "apps/bff-customer/tests/integration/test_role_matrix_routes.py",
+            "apps/bff-customer/itests/test_role_matrix_routes.py",
             "test_role_matrix_every_permission_code_every_route",
         ),
         (
-            "apps/bff-customer/tests/unit/test_authz.py",
+            "apps/bff-customer/tests/test_authz.py",
             "test_every_declared_data_route_is_in_the_matrix_table",
         ),
         (
-            "apps/bff-customer/tests/integration/test_internal_action_permissions.py",
+            "apps/bff-customer/itests/test_internal_action_permissions.py",
             "test_each_action_needs_its_own_permission",
         ),
     ],
@@ -57,61 +57,61 @@ ACCEPTANCE: dict[str, list[tuple[str, str]]] = {
             "test_a_denial_is_logged_once_with_a_reason_and_the_route",
         ),
         (
-            "apps/bff-customer/tests/integration/test_customer_isolation.py",
+            "apps/bff-customer/tests/test_customer_isolation.py",
             "test_a_refused_customer_gets_the_envelope_and_the_denial_is_logged",
         ),
     ],
     "AC4 customer isolation": [
         (
-            "apps/bff-customer/tests/integration/test_customer_isolation.py",
+            "apps/bff-customer/tests/test_customer_isolation.py",
             "test_an_upload_for_another_customer_is_refused",
         ),
         (
-            "apps/bff-customer/tests/integration/test_customer_isolation.py",
+            "apps/bff-customer/tests/test_customer_isolation.py",
             "test_an_upload_does_not_reveal_whether_a_customer_exists",
         ),
         (
-            "apps/bff-customer/tests/integration/test_customer_isolation.py",
+            "apps/bff-customer/tests/test_customer_isolation.py",
             "test_another_customers_id_is_refused_and_looks_like_an_id_nobody_holds",
         ),
         (
-            "apps/bff-customer/tests/integration/test_isolation_boot_check.py",
+            "apps/bff-customer/tests/test_isolation_boot_check.py",
             "test_app_refuses_to_start_in_production_without_database",
         ),
     ],
     "AC5 direct API calls meet the same checks": [
         (
-            "apps/bff-customer/tests/integration/test_direct_api_calls.py",
+            "apps/bff-customer/tests/test_direct_api_calls.py",
             "test_no_credentials_is_401",
         ),
         (
-            "apps/bff-customer/tests/integration/test_direct_api_calls.py",
+            "apps/bff-customer/tests/test_direct_api_calls.py",
             "test_a_garbage_token_is_401",
         ),
         (
-            "apps/bff-customer/tests/integration/test_direct_api_calls.py",
+            "apps/bff-customer/tests/test_direct_api_calls.py",
             "test_an_unknown_session_cookie_is_401",
         ),
         (
-            "apps/bff-customer/tests/integration/test_direct_api_calls.py",
+            "apps/bff-customer/tests/test_direct_api_calls.py",
             "test_the_public_routes_are_exactly_the_expected_ones",
         ),
         (
-            "apps/bff-customer/tests/integration/test_isolation_boot_check.py",
+            "apps/bff-customer/tests/test_isolation_boot_check.py",
             "test_app_refuses_to_start_in_production_without_database",
         ),
     ],
     "AC6 suggestions and lookups scoped": [
         (
-            "apps/bff-customer/tests/integration/test_customer_isolation.py",
+            "apps/bff-customer/tests/test_customer_isolation.py",
             "test_a_dea_lookup_does_not_reveal_another_customers_name",
         ),
         (
-            "apps/bff-customer/tests/integration/test_customer_isolation.py",
+            "apps/bff-customer/tests/test_customer_isolation.py",
             "test_an_accreditation_lookup_looks_the_same_for_another_customers_npi",
         ),
         (
-            "apps/bff-customer/tests/integration/test_customer_isolation.py",
+            "apps/bff-customer/tests/test_customer_isolation.py",
             "test_staff_see_every_customers_lookup",
         ),
         (
@@ -119,7 +119,7 @@ ACCEPTANCE: dict[str, list[tuple[str, str]]] = {
             "test_tax_id_and_ein_are_redacted_in_logs",
         ),
         (
-            "apps/bff-customer/tests/integration/test_routes_brokers.py",
+            "apps/bff-customer/tests/test_routes_brokers.py",
             "test_broker_credit_lookup_logs_no_tax_id",
         ),
     ],

@@ -44,11 +44,11 @@ ACCEPTANCE: dict[str, list[tuple[str, str]]] = {
             "test_db_source_reads_the_matrix_codes_of_a_staff_role",
         ),
         (
-            "packages/python/db-migrations/tests/integration/test_access.py",
+            "packages/python/db-migrations/itests/test_access.py",
             "test_staff_codes_match_matrix_for_each_role",
         ),
         (
-            "packages/python/db-migrations/tests/integration/test_access.py",
+            "packages/python/db-migrations/itests/test_access.py",
             "test_external_primary_and_secondary_get_wizard_access",
         ),
     ],

@@ -19,7 +19,7 @@ from app.signin.okta_idx_gateway import OktaIdxGateway
 from auth_core.session_login import InMemorySessionStore, install_session_login
 from fastapi.testclient import TestClient
 
-from tests.integration.test_signin_okta_js import (  # noqa: F401  (fixtures used here)
+from tests.test_signin_okta_js import (  # noqa: F401  (fixtures used here)
     COOKIE,
     ORIGIN,
     STAFF_URL,

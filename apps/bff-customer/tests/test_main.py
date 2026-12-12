@@ -16,7 +16,7 @@ from fastapi.testclient import TestClient
 @pytest.fixture(autouse=True)
 def _database_configured(monkeypatch: pytest.MonkeyPatch) -> None:
     """Outside local development the app refuses to start without DATABASE_URL (the customer
-    isolation boot check, tests/integration/test_isolation_boot_check.py). These tests are about
+    isolation boot check, tests/test_isolation_boot_check.py). These tests are about
     other start-up rules and only build the app, so a DSN is set; nothing connects to it."""
     monkeypatch.setenv("DATABASE_URL", "postgresql+asyncpg://user:pw@127.0.0.1:1/none")
 

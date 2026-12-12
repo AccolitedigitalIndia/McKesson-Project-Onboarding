@@ -18,7 +18,7 @@ from app.data import onboard_users
 from app.db.engine import get_engine
 from sqlalchemy import text
 
-from tests.integration.test_first_signin_activation import UNASSIGNED, pg  # noqa: F401
+from itests.test_first_signin_activation import UNASSIGNED, pg  # noqa: F401
 
 pytestmark = pytest.mark.skipif(
     not os.getenv("TEST_DATABASE_URL"), reason="TEST_DATABASE_URL not set"

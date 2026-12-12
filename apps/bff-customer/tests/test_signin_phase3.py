@@ -1,6 +1,6 @@
 """Phase 3: invitation and activation, passkeys, password recovery, legal pages.
 
-Runs against the scripted gateway (tests/support). Passkey tests build WebAuthn-shaped
+Runs against the scripted gateway (testing). Passkey tests build WebAuthn-shaped
 credentials (the double checks challenge, origin and type, not signatures). The links an email
 would carry are read from the gateway's outbox.
 """
@@ -19,8 +19,9 @@ from app.limiter import limiter
 from app.signin.config import EnumerationMode, SigninConfig
 from app.signin.gateway import GatewayError, PasskeyOptions, PasswordResult, PasswordSetResult
 from fastapi.testclient import TestClient
+from testing.scripted_gateway import ScriptedGateway
 
-from tests.integration.test_signin_flow import (
+from tests.test_signin_flow import (
     CODE,
     ORIGIN,
     PASSWORD,
@@ -31,7 +32,6 @@ from tests.integration.test_signin_flow import (
     identify,
     password,
 )
-from tests.support.scripted_gateway import ScriptedGateway
 
 PENDING = "pending.invite@example.com"
 NEW_PASSWORD = "Brand-new-Pass9"
@@ -451,7 +451,7 @@ def test_a_reset_unlocks_a_locked_account(client: TestClient) -> None:
     for wrong in ("x1", "x2", "x3"):
         password(client, wrong)
     assert identify(client)["step"] == "locked"
-    from tests.integration.test_signin_flow import USER
+    from tests.test_signin_flow import USER
 
     token = _reset_token(client, USER)
     post(client, "/auth/recovery/token", {"token": token})

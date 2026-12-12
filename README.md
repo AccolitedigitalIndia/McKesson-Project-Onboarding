@@ -161,7 +161,7 @@ pnpm check:changed              # Fast incremental validation (changed files onl
 
 CI runs the same `pnpm test` command, so the coverage gate is enforced on every PR. Pre-commit only covers lint, format, and per-file typecheck — the full suite runs in CI, not locally on every commit.
 
-Tests for `apps/bff-customer` are split into `apps/bff-customer/tests/unit/` and `apps/bff-customer/tests/integration/`. The line: anything that boots the FastAPI app (via `TestClient` or `create_app()`) is integration; everything else is unit. Fixtures in `apps/bff-customer/tests/conftest.py` inherit into both subdirs.
+Tests for `apps/bff-customer` are split into `apps/bff-customer/tests/` (unit and in-process route tests, no database) and `apps/bff-customer/itests/` (integration: needs `TEST_DATABASE_URL`, a throwaway PostgreSQL database; skipped without it). Shared helpers live in `apps/bff-customer/testing/`; the root `conftest.py` fixtures apply to both. `tests/evals/` (live API) and `tests/logging_adr0005/` keep their own subfolders.
 
 ### Environment variables
 

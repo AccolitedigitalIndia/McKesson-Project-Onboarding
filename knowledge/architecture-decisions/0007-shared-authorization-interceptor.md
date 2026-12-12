@@ -146,7 +146,7 @@ These are not solved by this change.
   removed, so every Bearer token is verified against the IdP's keys (`OIDC_*`) and no route accepts an
   unsigned one. Sign-in goes through Okta. The tests read the claims of their own test tokens
   through a stand-in for the signature check in `tests/conftest.py`, and the sign-in router tests
-  use a scripted gateway under `tests/support`. `dev` is a deployed environment, so it gets no `/docs`. `DEMO_MODE`, the
+  use a scripted gateway under `testing`. `dev` is a deployed environment, so it gets no `/docs`. `DEMO_MODE`, the
   `/debug/*` controls and the demo seed were removed altogether: customer isolation has no switch.
 - **(k) How to run the `bff-customer` database tests.** They need a freshly rebuilt schema each run:
   one module (`test_customer_repo_postgres.py`) ends with `metadata.drop_all` while `alembic_version`

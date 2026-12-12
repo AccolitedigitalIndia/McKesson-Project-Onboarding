@@ -59,7 +59,7 @@ pythonpath = [
   "../../packages/python/logging/src",
   "../../packages/python/okta-client/src",
 ]
-testpaths = ["tests"]
+testpaths = ["tests", "itests"]
 asyncio_mode = "auto"
 # L1.5 evals are live-API tests (real Anthropic calls, ANTHROPIC_API_KEY required).
 # Excluded from the default run so `pytest` stays free + fast in CI; run them

@@ -40,7 +40,7 @@ Two layers enforce this:
 - **bff-customer** (`apps/bff-customer/src/app/signin/router.py`). The server only
   accepts a code after the password or passkey was verified in the same attempt, and
   only accepts those after an email. Tests:
-  `apps/bff-customer/tests/integration/test_signin_flow.py` and `test_signin_phase3.py`.
+  `apps/bff-customer/tests/test_signin_flow.py` and `test_signin_phase3.py`.
 
 ## 3. Customer org configuration (requested)
 

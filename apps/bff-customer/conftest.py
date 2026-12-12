@@ -3,7 +3,7 @@
 Bearer tokens in this suite are signed with a test secret, not by an IdP. `_trust_test_tokens`
 (autouse) stands in for the OIDC verification: it reads the claims of a test token without
 checking a signature, so the rest of the auth path (claims, sessions, the interceptor) is real. A
-test of the real verification (tests/integration/test_direct_api_calls.py, the JWKS tests) replaces
+test of the real verification (tests/test_direct_api_calls.py, the JWKS tests) replaces
 `app.auth._verify_oidc_token` itself.
 """
 
@@ -13,7 +13,10 @@ import os
 import time
 import uuid
 from collections.abc import Iterator
+from typing import Any
 
+import anthropic
+import httpx
 import jwt
 import pytest
 from fastapi import HTTPException
@@ -97,7 +100,7 @@ def _mock_users_without_a_database(monkeypatch: pytest.MonkeyPatch) -> None:
     user row (a fixed id per email and type), and that user holds every permission code of the
     matrix, so these suites keep testing the handlers and the customer isolation in ``app.access``
     as before. A test that sets ``DATABASE_URL`` gets the real reads: the permission matrix itself
-    is tested against PostgreSQL in tests/integration/test_role_matrix_routes.py.
+    is tested against PostgreSQL in itests/test_role_matrix_routes.py.
     """
     from app import authz_wiring
     from mckesson_db.permission_matrix import ACTIONS
@@ -224,7 +227,6 @@ def patch_business_info():
     poke with a public testing seam (e.g. an `update_for_test`
     method on the store) once the in-memory data layer is replaced.
     """
-    from typing import Any
 
     from app.data import customers_store
 
@@ -235,3 +237,24 @@ def patch_business_info():
             setattr(record.business_info, key, value)
 
     return _patch
+
+
+@pytest.fixture(autouse=True)
+def _default_mock_llm_exception_resolution(
+    monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest
+) -> None:
+    """Default-mock the /onboarding/save LLM exception path, so no test makes a real Claude call.
+
+    A test that asserts on LLM-resolved responses installs its own `@patch(...)`, which overrides
+    this. The live evals call the loop directly and are left alone.
+    """
+    if "evals" in request.node.nodeid:
+        return
+    from app.routes import onboarding as onboarding_route
+
+    def _fail_offline(*_args: Any, **_kwargs: Any) -> Any:
+        raise anthropic.APIConnectionError(
+            request=httpx.Request("POST", "https://api.anthropic.com/v1/messages")
+        )
+
+    monkeypatch.setattr(onboarding_route, "evaluate_exception_via_loop", _fail_offline)

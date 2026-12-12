@@ -20,8 +20,7 @@ from fastapi import FastAPI
 from mckesson_db.permission_matrix import ACTIONS, ROLES
 from session_login.backend import SessionCoreBackend
 from structlog.testing import capture_logs
-
-from tests.integration.db_fixtures import (  # noqa: F401  (fixtures used by this module)
+from testing.db_fixtures import (  # noqa: F401  (fixtures used by this module)
     FakeOkta,
     _user,
     backend,
@@ -32,7 +31,8 @@ from tests.integration.db_fixtures import (  # noqa: F401  (fixtures used by thi
     rsa_key,
     signing,
 )
-from tests.integration.test_role_matrix_routes import (  # noqa: F401  (fixture + helpers)
+
+from itests.test_role_matrix_routes import (  # noqa: F401  (fixture + helpers)
     _client,
     _load_matrix,
     _sign_in_customer,

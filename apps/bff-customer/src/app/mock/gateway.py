@@ -1,7 +1,7 @@
 """Local-dev IdentityGateway: test identities, no network calls (SIGNIN_GATEWAY=mock).
 
 LOCAL ONLY, not part of dev: the mock sign-in was removed in MPL-351. This is a copy of the test
-double in tests/support/scripted_gateway.py, kept in step with the current IdentityGateway. It is
+double in testing/scripted_gateway.py, kept in step with the current IdentityGateway. It is
 refused unless ENVIRONMENT=local and WEB_ORIGIN is a localhost origin.
 
 Every identity (app.mock.users.IDENTITIES) signs in with MOCK_SIGNIN_PASSWORD and the "emailed"

@@ -1,6 +1,6 @@
 """Customer sign-in screens API: email -> password -> email code, in that order.
 
-Runs against the scripted gateway in tests/support (no Okta, no email). Covers the order
+Runs against the scripted gateway in testing (no Okta, no email). Covers the order
 rules, both enumeration modes, lockout, code attempts, resend cooldown, CSRF,
 the failure reference, and that passwords and codes never leak.
 """
@@ -27,8 +27,7 @@ from auth_core.session_login import (
     install_session_login,
 )
 from fastapi.testclient import TestClient
-
-from tests.support.scripted_gateway import ScriptedGateway
+from testing.scripted_gateway import ScriptedGateway
 
 WEB_ORIGIN = "http://localhost:5173"
 COOKIE = "bff_customer_session"

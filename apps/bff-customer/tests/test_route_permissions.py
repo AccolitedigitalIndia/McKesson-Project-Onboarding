@@ -1,6 +1,6 @@
 """What every route of the customer API declares, checked against the permission matrix (MPL-351).
 
-The database-backed suites (tests/integration/test_role_matrix_routes.py) test the matrix itself,
+The database-backed suites (itests/test_role_matrix_routes.py) test the matrix itself,
 but they skip without TEST_DATABASE_URL, and most of this suite stands in for the permission read.
 These tests need no database, so a wrong or misspelt code in a `@requires` fails the ordinary run:
 

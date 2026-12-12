@@ -6,7 +6,7 @@ the declarations match the permission matrix, and what this BFF adds around the 
 authentication per request, the CSRF check and the log context on the cookie path, the
 ``onboard.user`` row of a mock / Bearer caller, the 403 envelope) holds. The database reads are
 stood in for by tests/conftest.py (``_mock_users_without_a_database``) unless a test says otherwise;
-the same rules against PostgreSQL are in tests/integration/test_role_matrix_routes.py.
+the same rules against PostgreSQL are in itests/test_role_matrix_routes.py.
 """
 
 from __future__ import annotations

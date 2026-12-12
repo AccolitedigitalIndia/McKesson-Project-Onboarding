@@ -14,8 +14,9 @@ import pytest
 from app.limiter import limiter
 from app.signin.gateway import GatewayError, OtpResult, PasskeyOptions
 from fastapi.testclient import TestClient
+from testing.scripted_gateway import ScriptedGateway
 
-from tests.integration.test_signin_flow import (
+from tests.test_signin_flow import (
     CODE,
     ORIGIN,
     PASSWORD,
@@ -24,7 +25,7 @@ from tests.integration.test_signin_flow import (
     identify,
     password,
 )
-from tests.integration.test_signin_phase3 import (
+from tests.test_signin_phase3 import (
     NEW_PASSWORD,
     PENDING,
     _activate_with_passkey,
@@ -32,7 +33,6 @@ from tests.integration.test_signin_phase3 import (
     credential,
     post,
 )
-from tests.support.scripted_gateway import ScriptedGateway
 
 
 @pytest.fixture(autouse=True)

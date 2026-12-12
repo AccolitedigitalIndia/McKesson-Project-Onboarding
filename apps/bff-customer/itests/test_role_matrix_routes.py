@@ -35,8 +35,7 @@ from mckesson_db.permission_matrix import ACTIONS, ROLES, role_type_of
 from session_login.backend import SessionCoreBackend
 from sqlalchemy import text
 from structlog.testing import capture_logs
-
-from tests.integration.db_fixtures import (  # noqa: F401  (fixtures used by this module)
+from testing.db_fixtures import (  # noqa: F401  (fixtures used by this module)
     FakeOkta,
     _settings,
     _user,

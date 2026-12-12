@@ -1,7 +1,7 @@
 """Which customer a signed-in person belongs to: `onboard.user` first, the older link table after.
 
 The database query itself is covered against real PostgreSQL in
-tests/integration/test_customer_link_from_onboard.py; here the lookups are scripted.
+itests/test_customer_link_from_onboard.py; here the lookups are scripted.
 """
 
 from __future__ import annotations

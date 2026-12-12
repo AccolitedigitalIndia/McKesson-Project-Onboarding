@@ -37,8 +37,7 @@ from session_core.policy import SessionPolicy
 from session_core.resolvers import ServiceTokenResolver, db_session_lookup
 from session_core.tokens import ServiceTokenVerifier
 from sqlalchemy import text
-
-from tests.integration.db_fixtures import (  # noqa: F401  (fixtures used by this module)
+from testing.db_fixtures import (  # noqa: F401  (fixtures used by this module)
     ISSUER,
     FakeOkta,
     _settings,
