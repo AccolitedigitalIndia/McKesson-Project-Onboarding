@@ -3,20 +3,23 @@
  * Test layout check: every test lives where docs/testing-standard.md says.
  *
  *   unit tests         <project>/tests/       no database, no network, no running service
- *   integration tests  <project>/int-tests/   needs a database, another service or the full app
+ *   integration tests  <project>/itests/   needs a database, another service or the full app
  *
  * A project is the nearest folder above the file that holds a pyproject.toml or a package.json.
  * Tracked files only (git ls-files), so a local virtualenv or node_modules never counts.
  *
  * Rules (rule id: what it catches)
- *   misplaced:   a test file whose first folder under its project is not tests/ or int-tests/
- *   banned-dir:  a folder named integration/, int-test/ or __tests__/ on the way to a test file
+ *   misplaced:   a test file whose first folder under its project is not tests/ or itests/
+ *   banned-dir:  a folder named integration/, int-test/, int-tests/, unit/ or __tests__/ on the way to a test file
+ *   stale-doc:   a tracked .md file that points at an old test path (tests/unit/, tests/integration/,
+ *                int-test/, int-tests/); docs/superpowers (dated plans) and the standard itself are skipped
  *   db-in-unit:  a Python file under tests/ that opens a database (a unit test must not; move it to
- *                int-tests/). A text heuristic, so a false hit goes in the exceptions file.
+ *                itests/). A text heuristic, so a false hit goes in the exceptions file.
  *
  * Usage
  *   node scripts/check-test-layout.js            report only, exit 0 (the baseline while the repo moves)
- *   node scripts/check-test-layout.js --strict   exit 1 when any violation is left (CI, once clean)
+ *   node scripts/check-test-layout.js --strict-py exit 1 when a Python test or a doc breaks the standard (CI today)
+ *   node scripts/check-test-layout.js --strict   exit 1 when any violation is left (CI, once the JS tests move too)
  *   node scripts/check-test-layout.js --verbose  list every file, not the first few of each group
  *
  * Known exceptions are in scripts/test-layout-exceptions.json (a path prefix and the reason).
@@ -28,16 +31,19 @@ import { dirname, join, resolve } from "node:path";
 const ROOT = resolve(import.meta.dirname ?? ".", "..");
 const args = new Set(process.argv.slice(2));
 const STRICT = args.has("--strict");
+const STRICT_PY = args.has("--strict-py");
 const VERBOSE = args.has("--verbose");
 
 const UNIT_DIR = "tests";
-const INT_DIR = "int-tests";
-const BANNED_DIRS = new Set(["integration", "int-test", "__tests__"]);
+const INT_DIR = "itests";
+const BANNED_DIRS = new Set(["integration", "int-test", "int-tests", "unit", "__tests__"]);
 
 const PY_TEST = /(^|\/)(test_[^/]+|[^/]+_test)\.py$/;
 const JS_TEST = /(^|\/)[^/]+\.(test|spec)\.(ts|tsx|js|jsx|mjs|cjs)$/;
+// What a test that opens a database does, not what a comment or docstring says about one: it reads
+// the URL from the environment, or builds an engine or connection.
 const DB_MARKERS = [
-  /TEST_DATABASE_URL/,
+  /(environ(\.get)?\s*[[(]|getenv\s*\()\s*["']\w*TEST_DATABASE_URL/,
   /create_async_engine\s*\(/,
   /\bcreate_engine\s*\(/,
   /asyncpg\.(connect|create_pool)/,
@@ -84,7 +90,7 @@ for (const file of tracked) {
   const rel = project === "." ? file : file.slice(project.length + 1);
   const parts = rel.split("/");
   const top = parts[0];
-  const add = (rule, why) => violations.push({ rule, project, file, why });
+  const add = (rule, why) => violations.push({ rule, project, file, why, py: isPy });
 
   const banned = parts.slice(0, -1).find((p) => BANNED_DIRS.has(p));
   if (banned) add("banned-dir", `folder "${banned}/" is not part of the standard`);
@@ -96,6 +102,16 @@ for (const file of tracked) {
     const hit = DB_MARKERS.find((re) => re.test(text));
     if (hit) add("db-in-unit", `opens a database (${hit.source}); belongs in ${INT_DIR}/`);
   }
+}
+
+// Markdown that names an old test path misleads the next reader (and the next AI session).
+const STALE_DOC = /\btests\/(unit|integration)\/|\bint-tests?\//;
+for (const file of tracked) {
+  if (!file.endsWith(".md")) continue;
+  if (file.startsWith("docs/superpowers/") || file === "docs/testing-standard.md") continue;
+  if (file.includes("node_modules/") || file.startsWith(".claude/skills/github-security-fixer/")) continue;
+  const hit = STALE_DOC.exec(readFileSync(join(ROOT, file), "utf8"));
+  if (hit) violations.push({ rule: "stale-doc", project: projectOf(file), file, why: `names an old test path (${hit[0]}); see docs/testing-standard.md`, py: true });
 }
 
 const byProject = new Map();
@@ -118,6 +134,7 @@ for (const [project, list] of [...byProject].sort()) {
   if (shown.length < list.length) console.log(`    ... ${list.length - shown.length} more (--verbose)`);
 }
 if (violations.length === 0) console.log("Every test is where the standard puts it.");
-else console.log(`\nStandard: docs/testing-standard.md. ${STRICT ? "Failing (--strict)." : "Report only (add --strict to fail)."}`);
+else console.log(`\nStandard: docs/testing-standard.md. ${STRICT ? "Failing (--strict)." : STRICT_PY && violations.some((v) => v.py) ? "Failing (--strict-py)." : "Report only (add --strict to fail)."}`);
 
-process.exit(STRICT && violations.length > 0 ? 1 : 0);
+const fail = (STRICT && violations.length > 0) || (STRICT_PY && violations.some((v) => v.py));
+process.exit(fail ? 1 : 0);

@@ -72,10 +72,10 @@ jobs:
       - name: Install Python dependencies (every project)
         run: pnpm winit:python
 
-      # docs/testing-standard.md. Report only while the existing tests are moved; becomes
-      # `--strict` (a PR that breaks the layout fails) after the last project is done.
+      # docs/testing-standard.md. A Python test or a doc that breaks the layout fails the PR
+      # (`--strict-py`); the JavaScript tests are still report-only and become `--strict` once moved.
       - name: Test layout
-        run: pnpm check:test-layout
+        run: pnpm check:test-layout --strict-py
 
       - name: Verify
         run: pnpm verify
