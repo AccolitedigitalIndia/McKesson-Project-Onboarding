@@ -62,7 +62,8 @@ async def test_an_external_user_resolves_and_a_disabled_tenant_is_dropped(
     user = await make_user(db, "external", (tenant,))
     await sql(
         db,
-        "INSERT INTO onboard.user_addon_info (user_uid, okta_login, is_primary) VALUES (:u, 'login', true) RETURNING uid",
+        "INSERT INTO onboard.user_addon_info (user_uid, okta_login, is_primary) "
+        "VALUES (:u, 'login', true) RETURNING uid",
         u=user.uid,
     )
     service, public_pem = service_for(db)
