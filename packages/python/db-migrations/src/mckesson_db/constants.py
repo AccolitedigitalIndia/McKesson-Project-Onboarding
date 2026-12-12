@@ -80,8 +80,6 @@ class RoleType(StrEnum):
 
 
 class UserStatus(StrEnum):
-    # recorded from an onboarding request: not approved, not yet invited
-    PENDING_APPROVAL = "pending_approval"
     INVITED = "invited"  # invitation email sent; the person has not created their account yet
     ACTIVE = "active"
     DISABLED = "disabled"
