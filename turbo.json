@@ -20,6 +20,9 @@
     "test": {
       "dependsOn": ["^build"]
     },
+    "test:int": {
+      "dependsOn": ["^build"]
+    },
     "generate": {
       "dependsOn": ["^build"]
     }

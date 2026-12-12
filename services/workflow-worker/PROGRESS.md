@@ -77,7 +77,7 @@ $env:DATABASE_URL = 'postgresql://<user>:<password>@localhost:5432/mckesson_dev'
 `dev-tools/wipe_dev.py` in the memory folder); `... upgrade head`; apply `int-test/db/*.sql` then `publish/090_publish.sql` (`dev-tools/seed_publish.py`);
 start the runner. **It deletes every onboarding in that database.**
 
-**Tests:** unit tests need nothing: `poetry run python -m pytest tests/unit`. Integration and schema tests need an empty throwaway database
+**Tests:** unit tests need nothing: `poetry run python -m pytest tests`. Integration and schema tests need an empty throwaway database
 whose name contains `test` (never `mckesson_dev`): create it, set `TEST_DATABASE_URL`, run `poetry run python -m pytest tests`, drop it.
 The engine: `cd packages/python/workflow-engine; poetry run python -m pytest tests`. The schema: `packages/python/db-migrations`.
 

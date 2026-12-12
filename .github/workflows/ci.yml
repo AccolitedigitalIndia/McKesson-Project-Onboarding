@@ -49,6 +49,8 @@ jobs:
       # The workflow worker's tests take the workflow schemas off and put them back, so they get a
       # database of their own (created below): a package running at the same time on
       # mckesson_test would find its tables dropped.
+      # An integration suite whose database URL is missing fails the build instead of skipping.
+      REQUIRE_INTEGRATION: "1"
       WORKFLOW_TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/mckesson_wf_test
       # The same for the migration tests, which run alembic up and down over their whole schema.
       MIGRATION_TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/mckesson_migrations_test

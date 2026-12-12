@@ -27,7 +27,7 @@ psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f services/workflow-worker/int-test/db/
   and `updated_by` are NOT NULL.
 - **Drafts only, for the workflow.** Once a workflow version is approved or published a database trigger refuses any change
   to it. To change a published workflow, reset the database (or add a new version).
-- `tests/integration/test_seed_scripts.py` runs them (twice) against a throwaway database and checks the result.
+- `itests/test_seed_scripts.py` runs them (twice) against a throwaway database and checks the result.
 
 ## The scripts
 
@@ -54,7 +54,7 @@ psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f services/workflow-worker/int-test/db/
 three lookups in parallel, the HIN task with a 10-day reminder and a 20-day expiry, the augmentation score, the manual review
 and the customer task) and **S02**, a placeholder. The placeholders and open points are listed at the top of the script
 (`TODO(score)`, `TODO(hin-expiry)`, `TODO(roles)`, `TODO(customer-details)`). The design that replaces them is
-`designdocs/wf/WF_V2.html`. `tests/integration/test_workflow_v2.py` runs it end to end.
+`designdocs/wf/WF_V2.html`. `itests/test_workflow_v2.py` runs it end to end.
 
 ## Publishing
 

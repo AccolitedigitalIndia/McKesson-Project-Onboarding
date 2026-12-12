@@ -36,7 +36,7 @@ testpaths = ["tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "session"
 asyncio_default_test_loop_scope = "session"
-markers = ["integration: needs TEST_DATABASE_URL (a throwaway PostgreSQL database)"]
+markers = ["integration: in itests/, needs a throwaway PostgreSQL database (WORKFLOW_TEST_DATABASE_URL)"]
 
 [tool.ruff]
 line-length = 100

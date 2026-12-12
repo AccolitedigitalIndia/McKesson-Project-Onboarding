@@ -188,7 +188,7 @@ What they cover:
   uses a database of its own: the one in `MIGRATION_TEST_DATABASE_URL` / `TEST_DATABASE_URL` with the
   worker's id added (`..._gw0`), created on first use, so the user needs the right to create
   databases. A test file stays on one worker (`loadfile`): its tests rely on running in order.
-- `tests/helpers.alembic()` runs Alembic inside the test process (starting `python -m alembic` for
+- `testing/helpers.alembic()` runs Alembic inside the test process (starting `python -m alembic` for
   every call cost seconds each). Only the concurrency and held-lock tests start real processes.
 - A template database (`CREATE DATABASE ... TEMPLATE`) was tried to put the schema back after a
   test took it apart: it was slower than running the migrations in-process (it forces a checkpoint

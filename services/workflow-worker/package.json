@@ -3,6 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "scripts": {
-    "test": "poetry run pytest"
+    "test": "poetry run pytest tests",
+    "test:int": "poetry run pytest itests"
   }
 }

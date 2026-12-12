@@ -23,7 +23,7 @@ mypy = ">=1.14"
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 markers = [
-  "integration: needs a real PostgreSQL 16 (TEST_DATABASE_URL); skipped without it",
+  "integration: in itests/, needs a real PostgreSQL 16 (TEST_DATABASE_URL)",
 ]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
