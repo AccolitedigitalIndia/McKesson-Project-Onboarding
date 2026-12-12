@@ -111,4 +111,4 @@ async def test_a_failed_validation_is_dead_lettered_with_its_codes_and_makes_a_t
         "SELECT t.for_role || '|' || t.title || '|' || t.status FROM runtime.task t "
         f"WHERE t.onboarding_case_uid = '{case}' AND t.outbox_action_uid = '{uid}'",
     )
-    assert task == "onboarding.specialist|Onboarding setup failed: onboard.validate_records|open"
+    assert task == "onboarding.specialist|The onboarding details need correcting|open"
