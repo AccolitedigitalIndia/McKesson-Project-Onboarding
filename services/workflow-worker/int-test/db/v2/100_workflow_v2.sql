@@ -212,7 +212,7 @@ CROSS JOIN (VALUES
   ('intake_classified', 'The intake answers are classified', '{"event_seen": "adapters.intake.classified"}', 'The classifier sorted the answers by data group: each team has its part.'),
   ('step3_done', 'Step 3 is done', '{"all": [{"fact": "intake_closed"}, {"fact": "intake_classified"}]}', 'The primary user closed the intake and the classifier sorted the answers.'),
   ('steps_4_to_7_not_built', 'Steps 4 to 7 are not built yet', '{"event_seen": "workflow.steps_4_to_7.not_built"}', 'Never true: keeps the case open until those steps are built.'),
-  ('step4_done', 'Step 4 is done', '{"fact": "steps_4_to_7_not_built"}', 'Not built yet.'),
+  ('step4_done', 'Step 4 is done', '{"fact": "documents_complete"}', 'Every required document passed. A placeholder: the event portal.documents.complete stands for the uploads and their validations until Step 4 is built.'),
   ('step5_done', 'Step 5 is done', '{"fact": "steps_4_to_7_not_built"}', 'Not built yet.'),
   ('step6_done', 'Step 6 is done', '{"fact": "steps_4_to_7_not_built"}', 'Not built yet.'),
   ('step7_done', 'Step 7 is done', '{"fact": "steps_4_to_7_not_built"}', 'Not built yet.'),
@@ -289,7 +289,7 @@ CROSS JOIN (VALUES
   ('step_2', 'S02', 'Step 2: Invitation', '{system,onboarding_specialist}', '{"fact": "step2_done"}', 'Step 2', 2,
    'Starts when: Sales released the case. Done when: the customer signed in. The invitation service invites the primary contact (valid 72 hours); a failed call gives a task (retry or terminate). After 48 hours without sign-in the customer gets a reminder and the Onboarding Specialist a task; after 72 hours the link is locked out and a task offers Resend or Terminate; a bounce gives a task to correct the address, then the step restarts. At the release, at the same time, a team lead assigns the case to an Onboarding Specialist and MDM creates the shell account in SAP. Material inputs: contact email. If an input changes: not defined yet.'),
   ('step_3', 'S03', 'Step 3: Customer setup', '{customer,sales}', '{"fact": "step3_done"}', 'Step 3', 3, 'Starts when: the customer signed in. Done when: the primary user closed the intake task and the classifier sorted the answers (a mock). The primary user answers the intake form (the answers decide the required documents), may add secondary users (Sales approves them), and closes the intake once every document of Step 4 has passed.'),
-  ('step_4', 'S04', 'Step 4: Documents', '{customer}', '{"fact": "step4_done"}', 'Step 4', 4, 'Starts when: the intake form was submitted. NOT BUILT YET (see the flow page).'),
+  ('step_4', 'S04', 'Step 4: Documents', '{customer}', '{"fact": "step4_done"}', 'Step 4', 4, 'Starts when: the intake form was submitted. Done when: every document passed (a placeholder: the event portal.documents.complete stands for it). The uploads and validations are NOT BUILT YET (see the flow page).'),
   ('step_5', 'S05', 'Step 5: Team review', '{system}', '{"fact": "step5_done"}', 'Step 5', 5, 'Starts when: the intake is classified. NOT BUILT YET (see the flow page).'),
   ('step_6', 'S06', 'Step 6: Order block', '{mdm_specialist}', '{"fact": "step6_done"}', 'Step 6', 6, 'Starts when: Step 5 is done. NOT BUILT YET (see the flow page).'),
   ('step_7', 'S07', 'Step 7: First order and close', '{system}', '{"fact": "step7_done"}', 'Step 7', 7, 'Starts when: Step 6 is done. NOT BUILT YET (see the flow page).')

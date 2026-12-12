@@ -13,6 +13,7 @@ import asyncio
 import re
 from enum import StrEnum
 from pathlib import Path
+from typing import Any
 
 import pytest
 from mckesson_db.workflow_constants import ENUM_COLUMNS
@@ -54,7 +55,8 @@ async def _run_script() -> dict[str, tuple[bool, str]]:
             for statement in statements(SCRIPT.read_text(encoding="utf-8")):
                 await conn.exec_driver_sql(statement)
             rows = await conn.exec_driver_sql("SELECT label, ok, detail FROM t.results")
-            results = {label: (ok, detail) for label, ok, detail in rows}
+            found: list[Any] = list(rows)
+            results = {str(r[0]): (bool(r[1]), str(r[2])) for r in found}
             await trans.rollback()
             return results
     finally:

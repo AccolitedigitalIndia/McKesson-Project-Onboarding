@@ -34,7 +34,7 @@ from tests.integration.test_evaluation import (  # noqa: F401  (fixtures)
     post,
     step_status,
 )
-from tests.integration.test_event_api import EMAIL, start_event
+from tests.integration.test_event_api import EMAIL, build_client, start_event
 from tests.integration.test_s01_chain import sessions, settle
 from tests.sql_files import SCRIPTS_DIR, scripts, statements
 
@@ -703,3 +703,30 @@ async def test_closing_the_intake_needs_the_documents_and_then_completes_step_3_
     assert (
         await case_status(db, case) == "active"
     )  # Steps 4 to 7 are not built: never closes by itself
+
+
+async def offered(client: httpx.AsyncClient, case: str) -> set[str]:  # noqa: F811
+    """The events the Runner offers under "Play an event": what a started step waits for."""
+    response = await client.get(f"/test-ui/api/workflows/{case}")
+    assert response.status_code == 200, response.text
+    return {e["event_type"] for e in response.json()["expected_events"]}
+
+
+async def test_the_runner_offers_only_the_events_the_state_of_the_case_waits_for(
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,
+) -> None:
+    async with build_client(db, test_ui_enabled=True) as screen:
+        case = await released(screen, db, "v21-play-1")
+        assert "portal.customer.signed_in" in await offered(screen, case)
+        assert "portal.documents.complete" not in await offered(screen, case)
+        assert (
+            await post(screen, event("portal.customer.signed_in", {"onboarding_id": case}))
+        ).status_code == 202
+        await settle(db, case)
+        now = await offered(screen, case)
+        assert "portal.customer.signed_in" not in now  # it came: it is not offered again
+        assert "portal.intake.closed" in now
+        assert (await answer(screen, db, case, INTAKE, "full")).status_code == 200
+        await settle(db, case)
+        assert "portal.documents.complete" in await offered(screen, case)  # Step 4 waits for it

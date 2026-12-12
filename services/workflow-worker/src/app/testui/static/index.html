@@ -425,22 +425,26 @@ function timersCard(d) {
   return card;
 }
 // Events that come from outside systems (the customer, Okta, Salesforce, HIBCC): there is no task to answer for them,
-// so this is the way to play them on a case that waits for one. Opens the payload editor, which sends POST /events.
+// so this is the way to play them on a case that waits for one. Only the events that make sense for the state of the
+// onboarding are offered: the ones a started step still waits for (d.expected_events). The events the system raises
+// itself (adapters, timers, milestones, the onboard.* entities) and the ones a task answer raises are left out.
+const SYSTEM_EVENTS = /^(adapters|executor|onboard|workflow|milestone|command_center)\./;
 function playEventCard(d) {
   const card = el("div", { class: "card" }, el("h2", {}, "Play an event"));
-  card.append(el("div", { class: "mute" }, "Dev only: an event from an outside system, sent to this onboarding as if that system had sent it. You can edit the payload before it is fired."));
-  const plays = [
-    ["The customer signed in", "portal.customer.signed_in", {}, "Step 2 is done"],
-    ["The invitation bounced", "okta.invitation.bounced", {}, "raises the bounce task"],
-    ["SAP account number returned", "salesforce.account.number_returned", { values: { sap_account_number: "0001234567" } }, "E03: the number is recorded"],
-    ["Step 4: every document passed (stand-in)", "portal.documents.complete", {}, "Step 4 is not built: this stands for it, so the intake can be closed"],
-    ["HIBCC issued the HIN", "hibcc.hin.issued", { identifiers: { hin: "HIN0000001" } }, "the HIN is recorded"],
-  ];
+  const offers = (d.expected_events || []).filter((o) => !SYSTEM_EVENTS.test(o.event_type) && anyStepShown(o.for_steps));
+  if (!offers.length) {
+    card.append(el("div", { class: "mute" }, "No outside system is waited for right now. An event shows here when a started step waits for one."));
+    return card;
+  }
+  card.append(el("div", { class: "mute" }, "Dev only: an event from an outside system that a started step is waiting for, sent to this onboarding as if that system had sent it. You can edit the payload before it is fired."));
   const row = el("div", { class: "row", style: "margin-top:8px" });
-  for (const [label, type, extra, hint] of plays) {
-    row.append(el("button", { class: "plain", title: type + ": " + hint, on: { click: () => {
-      payloadEditor({ title: label + " (" + type + ")", onSent: () => setTimeout(loadDetail, 1500),
-        payload: { event_type: type, dedupe_key: "test-ui:" + crypto.randomUUID(), subject: { onboarding_id: d.onboarding_id }, ...extra } });
+  for (const o of offers) {
+    const label = o.event_type + (o.status ? " (" + o.status + ")" : "");
+    row.append(el("button", { class: "plain", title: (o.description || "") + "\nWaited for by: " + o.for_steps.join(", ") + " (" + o.for_needs.join("; ") + ")", on: { click: () => {
+      payloadEditor({ title: label, onSent: () => setTimeout(loadDetail, 1500),
+        payload: { event_type: o.event_type, dedupe_key: "test-ui:" + crypto.randomUUID(), subject: { onboarding_id: d.onboarding_id },
+          ...(o.status ? { status: o.status } : {}), ...(o.sends_values ? { values: o.values_template } : {}),
+          ...(o.sends_identifiers ? { identifiers: o.identifiers_template } : {}) } });
     } } }, label));
   }
   card.append(row);
