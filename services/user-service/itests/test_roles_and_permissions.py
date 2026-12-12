@@ -9,7 +9,7 @@ from typing import Any
 import httpx
 from mckesson_db import PROVIDER_SOLUTIONS_TENANT_UID
 
-from tests.integration.test_create_get import external, internal
+from itests.test_create_get import external, internal
 
 NewTenant = Callable[..., Awaitable[str]]
 INTERNAL = str(PROVIDER_SOLUTIONS_TENANT_UID)  # where new staff are placed

@@ -15,7 +15,7 @@ from mckesson_db import (
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 
-from tests.integration.test_create_get import external, internal
+from itests.test_create_get import external, internal
 
 NewTenant = Callable[..., Awaitable[str]]
 INTERNAL = str(INTERNAL_TENANT_UID)

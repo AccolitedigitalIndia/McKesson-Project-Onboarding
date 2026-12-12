@@ -17,7 +17,7 @@ from mckesson_db.constants import RoleType
 
 from app.access_repository import AccessRepository, PermissionSetResult, RevokedAssignment
 from app.access_service import AccessService
-from tests.helpers import events
+from testing.helpers import events
 
 UID = uuid.uuid4()
 OTHER = uuid.uuid4()

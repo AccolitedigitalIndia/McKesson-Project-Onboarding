@@ -20,9 +20,9 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from structlog.testing import capture_logs
 
 from app.main import create_app
-from tests.helpers import AsTheRouteCaller, make_settings
+from testing.helpers import AsTheRouteCaller, make_settings
 
-REPO_ROOT = Path(__file__).resolve().parents[3]
+REPO_ROOT = Path(__file__).resolve().parents[2]
 MIGRATIONS = REPO_ROOT / "packages" / "python" / "db-migrations"
 
 
@@ -33,7 +33,7 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
         pytest.exit("REQUIRE_INTEGRATION is set but TEST_DATABASE_URL is not", returncode=2)
     skip = pytest.mark.skip(reason="TEST_DATABASE_URL is not set")
     for item in items:
-        if "tests/integration" in item.nodeid.replace("\\", "/"):
+        if "itests/" in item.nodeid.replace("\\", "/"):
             item.add_marker(pytest.mark.integration)
             if not os.environ.get("TEST_DATABASE_URL"):
                 item.add_marker(skip)

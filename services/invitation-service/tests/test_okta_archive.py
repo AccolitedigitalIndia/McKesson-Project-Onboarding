@@ -18,8 +18,7 @@ from azure.storage.blob import StandardBlobTier
 from fastapi.testclient import TestClient
 from okta_client.blob_archive import BlobExchangeArchive, blob_name
 from pydantic import ValidationError
-
-from tests.conftest import SettingsFactory
+from testing.helpers import SettingsFactory
 
 
 class FakeContainer:

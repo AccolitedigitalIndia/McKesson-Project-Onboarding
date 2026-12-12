@@ -20,7 +20,7 @@ from app.errors import InactiveDaysRequiredError
 from app.repository import BounceOutcome, BounceResult, StatusResult, UserRepository
 from app.schemas import UserCreate
 from app.service import UserService
-from tests.helpers import events
+from testing.helpers import events
 
 NOW = datetime(2026, 11, 30, 12, 0, tzinfo=UTC)
 UID = uuid.uuid4()

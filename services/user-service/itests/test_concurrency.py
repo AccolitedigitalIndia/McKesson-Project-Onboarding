@@ -14,8 +14,8 @@ from mckesson_db.constants import UserStatus
 
 from app.db import build_engine, build_session_factory
 from app.repository import UserRepository
-from tests.helpers import events, make_settings
-from tests.integration.test_roles_and_permissions import new_group, new_staff
+from itests.test_roles_and_permissions import new_group, new_staff
+from testing.helpers import events, make_settings
 
 
 async def test_two_simultaneous_status_changes_are_reported_once(

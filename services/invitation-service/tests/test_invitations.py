@@ -14,8 +14,7 @@ from app.main import create_app
 from fastapi.testclient import TestClient
 from structlog.contextvars import merge_contextvars
 from structlog.testing import capture_logs
-
-from tests.conftest import SettingsFactory
+from testing.helpers import SettingsFactory
 
 TENANT = "00000000-0000-0000-0000-0000000000aa"
 NEW_TENANT = "00000000-0000-0000-0000-0000000000bb"

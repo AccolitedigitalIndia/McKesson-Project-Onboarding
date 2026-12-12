@@ -7,8 +7,8 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.main import create_app
-from tests.helpers import AsTheRouteCaller, make_settings
-from tests.integration.test_create_get import internal
+from itests.test_create_get import internal
+from testing.helpers import AsTheRouteCaller, make_settings
 
 
 async def test_failed_commit_is_a_500_and_stores_nothing(

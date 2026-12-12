@@ -15,7 +15,7 @@ from mckesson_db import normalize_url
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 
-from tests.integration.test_create_get import external
+from itests.test_create_get import external
 
 OKTA_ID = "00uD1TEST"
 

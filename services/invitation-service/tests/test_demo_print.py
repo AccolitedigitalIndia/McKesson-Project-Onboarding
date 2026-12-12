@@ -12,8 +12,7 @@ from app.main import create_app
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi.testclient import TestClient
-
-from tests.conftest import SettingsFactory
+from testing.helpers import SettingsFactory
 
 EMAIL = "dr.patel@example.com"
 API_TOKEN = "test-token"  # what make_settings gives the Okta client

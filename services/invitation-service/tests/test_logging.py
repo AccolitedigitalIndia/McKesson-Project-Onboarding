@@ -14,8 +14,7 @@ import pytest
 from app.main import create_app
 from fastapi.testclient import TestClient
 from onboard_logging import clear_request_context
-
-from tests.conftest import SettingsFactory
+from testing.helpers import SettingsFactory
 
 EMAIL = "dr.patel@example.com"
 TENANT = "00000000-0000-0000-0000-000000000002"

@@ -2,15 +2,14 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
 from app.config import Settings, get_settings
+from testing.helpers import SettingsFactory
 
-SERVICE_ROOT = Path(__file__).resolve().parent.parent
-
-SettingsFactory = Callable[..., Settings]
+SERVICE_ROOT = Path(__file__).resolve().parent
 
 
 @pytest.fixture(autouse=True)

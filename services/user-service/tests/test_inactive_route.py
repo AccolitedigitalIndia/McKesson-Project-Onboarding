@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 from app.callers import BFF_INTERNAL, INVITATION_SERVICE
 from app.deps import get_repository
 from app.main import create_app
-from tests.helpers import TEST_SERVICE_TOKENS, make_settings
+from testing.helpers import TEST_SERVICE_TOKENS, make_settings
 
 
 class RecordingRepository:

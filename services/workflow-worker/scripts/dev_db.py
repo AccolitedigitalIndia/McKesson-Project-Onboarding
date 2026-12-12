@@ -59,7 +59,7 @@ async def seed(url: str) -> None:
     from mckesson_db import normalize_url
     from sqlalchemy.ext.asyncio import create_async_engine
 
-    from tests.sql_files import SCRIPTS_DIR, scripts, statements
+    from testing.sql_files import SCRIPTS_DIR, scripts, statements
 
     engine = create_async_engine(normalize_url(url))
     try:

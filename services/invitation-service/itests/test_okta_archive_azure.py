@@ -22,8 +22,7 @@ import httpx
 import pytest
 from app.main import create_app
 from fastapi.testclient import TestClient
-
-from tests.conftest import SettingsFactory
+from testing.helpers import SettingsFactory
 
 ACCOUNT = os.environ.get("E2E_ARCHIVE_ACCOUNT_URL", "")
 CONTAINER = os.environ.get("E2E_ARCHIVE_CONTAINER", "")

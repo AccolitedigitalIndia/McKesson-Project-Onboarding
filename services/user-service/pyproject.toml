@@ -25,7 +25,7 @@ httpx = ">=0.28"
 [tool.pytest.ini_options]
 # onboard_logging is not an installed package: the host puts packages/python/logging/src on the path.
 pythonpath = ["src", "../../packages/python/logging/src"]
-testpaths = ["tests"]
+testpaths = ["tests", "itests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "session"
 asyncio_default_test_loop_scope = "session"

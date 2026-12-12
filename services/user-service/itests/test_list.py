@@ -4,7 +4,7 @@ from collections.abc import Awaitable, Callable
 
 import httpx
 
-from tests.integration.test_create_get import external, internal
+from itests.test_create_get import external, internal
 
 NewTenant = Callable[..., Awaitable[str]]
 

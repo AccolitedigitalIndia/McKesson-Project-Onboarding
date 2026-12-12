@@ -9,8 +9,7 @@ from app.config import Settings
 from app.main import create_app
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
-
-from tests.conftest import SettingsFactory
+from testing.helpers import SettingsFactory
 
 
 def test_okta_url_must_be_https() -> None:

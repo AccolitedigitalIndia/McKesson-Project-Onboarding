@@ -17,9 +17,9 @@ from authz_core.audit import _entries
 from fastapi.testclient import TestClient
 from onboard_logging import clear_request_context
 from pydantic import ValidationError
+from testing.helpers import SettingsFactory
 
-from tests.conftest import SettingsFactory
-from tests.unit.test_invitations import FakeUserService, okta_ok
+from tests.test_invitations import FakeUserService, okta_ok
 
 KEY = "k3y-" + "x" * 24
 BODY = {"email": "a@example.com", "tenant_uid": "00000000-0000-0000-0000-000000000002"}

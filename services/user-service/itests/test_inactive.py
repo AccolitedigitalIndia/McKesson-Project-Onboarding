@@ -8,7 +8,7 @@ from mckesson_db import normalize_url
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 
-from tests.integration.test_create_get import external, internal
+from itests.test_create_get import external, internal
 
 NewTenant = Callable[..., Awaitable[str]]
 NINETY = {"days": 90}  # there is no built-in window: every call says how many days

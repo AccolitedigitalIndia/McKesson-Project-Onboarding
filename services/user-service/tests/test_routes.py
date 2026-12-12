@@ -17,7 +17,7 @@ from app.errors import LastTenantError
 from app.main import create_app
 from app.repository import BounceOutcome, BounceResult, StatusResult
 from app.schemas import UserCreate
-from tests.helpers import RouteCallerClient, make_settings
+from testing.helpers import RouteCallerClient, make_settings
 
 NOW = datetime(2026, 1, 1, tzinfo=UTC)
 
