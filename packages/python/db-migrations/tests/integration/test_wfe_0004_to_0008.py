@@ -419,7 +419,9 @@ async def test_wfe_0007_downgrade_turns_assign_owner_rows_away_and_owners_with_t
     finally:
         async with engine.begin() as c:
             await c.execute(
-                text("DELETE FROM config.event_prerequisite_action WHERE event_definition_uid = :d"),
+                text(
+                    "DELETE FROM config.event_prerequisite_action WHERE event_definition_uid = :d"
+                ),
                 {"d": definition},
             )
             await c.execute(

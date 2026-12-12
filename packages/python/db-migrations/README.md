@@ -181,3 +181,16 @@ What they cover:
 - **Its own image:** `Dockerfile` in this folder builds Alembic, the migrations and the models, and nothing from any service (`docker build -t mckesson/db-migrate:local packages/python/db-migrations`). The default command is `alembic upgrade head`.
 - **Local Kubernetes:** `kind-local migrate` runs that image as the `db-migrate` Job (own Secret, non-root, read-only filesystem), then seeds the demo customers with a separate Job on the `bff-customer` image. No service image carries migration code.
 - **Everywhere else:** run the same image as a separate step before the services start, with `DATABASE_URL` as its only configuration.
+
+### Running the tests faster
+
+- `pnpm db:test` runs them on 4 workers (`pytest -n 4 --dist loadfile`, pytest-xdist). Each worker
+  uses a database of its own: the one in `MIGRATION_TEST_DATABASE_URL` / `TEST_DATABASE_URL` with the
+  worker's id added (`..._gw0`), created on first use, so the user needs the right to create
+  databases. A test file stays on one worker (`loadfile`): its tests rely on running in order.
+- `tests/helpers.alembic()` runs Alembic inside the test process (starting `python -m alembic` for
+  every call cost seconds each). Only the concurrency and held-lock tests start real processes.
+- A template database (`CREATE DATABASE ... TEMPLATE`) was tried to put the schema back after a
+  test took it apart: it was slower than running the migrations in-process (it forces a checkpoint
+  and a file copy), so it is not used.
+

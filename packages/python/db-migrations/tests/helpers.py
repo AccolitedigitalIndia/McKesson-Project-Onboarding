@@ -2,9 +2,8 @@
 
 from __future__ import annotations
 
+import io
 import os
-import subprocess
-import sys
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -73,11 +72,48 @@ TABLES = [
 ]
 
 
+def _base_url() -> str:
+    return os.environ.get("MIGRATION_TEST_DATABASE_URL") or os.environ["TEST_DATABASE_URL"]
+
+
 def sync_url() -> str:
     """The database these tests wipe: ``MIGRATION_TEST_DATABASE_URL`` (its own database, so a
     package that runs at the same time on ``TEST_DATABASE_URL`` is not wiped under), else
-    ``TEST_DATABASE_URL``."""
-    return os.environ.get("MIGRATION_TEST_DATABASE_URL") or os.environ["TEST_DATABASE_URL"]
+    ``TEST_DATABASE_URL``. Under pytest-xdist each worker gets a database of its own, the same name
+    with the worker's id added (``..._gw0``): the tests wipe and rebuild the schemas, which two
+    workers could not do in one database."""
+    url = _base_url()
+    worker = os.environ.get("PYTEST_XDIST_WORKER")
+    if not worker:
+        return url
+    parts = urlsplit(url)
+    return parts._replace(path=f"{parts.path}_{worker}").geturl()
+
+
+def admin_url() -> str:
+    """The same server, the maintenance database (where CREATE DATABASE runs from)."""
+    parts = urlsplit(sync_url())
+    return (
+        parts._replace(path="/postgres")
+        .geturl()
+        .replace("postgresql://", "postgresql+asyncpg://", 1)
+    )
+
+
+async def ensure_database() -> None:
+    """Create the test database (the worker's, under xdist) if it does not exist yet."""
+    assert_throwaway_database(sync_url())
+    name = urlsplit(sync_url()).path.lstrip("/")
+    admin = create_async_engine(admin_url(), isolation_level="AUTOCOMMIT")
+    try:
+        async with admin.connect() as c:
+            found = (
+                await c.execute(text("SELECT 1 FROM pg_database WHERE datname = :n"), {"n": name})
+            ).first()
+            if found is None:
+                await c.execute(text(f'CREATE DATABASE "{name}"'))
+    finally:
+        await admin.dispose()
 
 
 def async_url() -> str:
@@ -85,16 +121,44 @@ def async_url() -> str:
 
 
 def alembic(*args: str) -> str:
-    """Run the Alembic CLI against the test database and return its output."""
-    result = subprocess.run(
-        [sys.executable, "-m", "alembic", "-c", "alembic.ini", *args],
-        cwd=MODULE_ROOT,
-        env={**os.environ, "DATABASE_URL": sync_url()},
-        capture_output=True,
-        text=True,
-    )
-    assert result.returncode == 0, result.stdout + result.stderr
-    return result.stdout + result.stderr
+    """Run an Alembic command (``upgrade X``, ``downgrade X``) against the test database.
+
+    In this process, on a worker thread: ``migrations/env.py`` calls ``asyncio.run``, which cannot
+    run inside the event loop of an async test, and a thread has none. Starting
+    ``python -m alembic`` for each call cost seconds of imports every time; the tests that need a
+    real second process (concurrent runs, a held lock) start their own with ``subprocess``.
+
+    A failure is an ``AssertionError`` carrying the database's message, as the subprocess version
+    gave (the tests that expect a refusal match on its text).
+    """
+    from concurrent.futures import ThreadPoolExecutor
+
+    from alembic import command
+    from alembic.config import Config
+
+    out = io.StringIO()
+
+    def run() -> None:
+        config = Config(str(MODULE_ROOT / "alembic.ini"), stdout=out)
+        config.set_main_option("script_location", str(MODULE_ROOT / "migrations"))
+        verb, *rest = args
+        getattr(command, verb)(config, *rest)
+
+    # env.py reads DATABASE_URL when it runs: point it at the test database for this call only
+    # (the wipe guard compares the two, so the real value is put back at once).
+    previous = os.environ.get("DATABASE_URL")
+    os.environ["DATABASE_URL"] = sync_url()
+    try:
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            pool.submit(run).result()
+    except Exception as exc:
+        raise AssertionError(f"alembic {' '.join(args)} failed: {exc}") from exc
+    finally:
+        if previous is None:
+            os.environ.pop("DATABASE_URL", None)
+        else:
+            os.environ["DATABASE_URL"] = previous
+    return out.getvalue()
 
 
 def assert_throwaway_database(url: str) -> None:

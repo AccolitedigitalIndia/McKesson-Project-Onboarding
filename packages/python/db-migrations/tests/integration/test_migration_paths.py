@@ -7,7 +7,9 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import time
+from pathlib import Path
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
@@ -113,23 +115,28 @@ async def test_concurrent_upgrades_are_serialised_by_the_advisory_lock(engine: A
     await wipe_database()
     command = [sys.executable, "-m", "alembic", "-c", "alembic.ini", "upgrade", "head"]
     env = {**os.environ, "DATABASE_URL": sync_url()}
-    runs = [
-        subprocess.Popen(
-            command,
-            cwd=MODULE_ROOT,
-            env=env,
-            text=True,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-        )
-        for _ in range(3)
-    ]
-    try:
-        outputs = [run.communicate(timeout=180)[0] for run in runs]
-    finally:
-        for run in runs:  # never leave a child behind if the wait above times out
-            if run.poll() is None:
-                run.kill()
+    # Output goes to files, not pipes: nobody reads a pipe until the run is over, and a run that
+    # fills the pipe buffer (a full upgrade logs a lot) blocks while holding the migration lock,
+    # so the other runs wait for it until their lock timeout.
+    with tempfile.TemporaryDirectory() as tmp:
+        logs = [Path(tmp) / f"run{i}.log" for i in range(3)]
+        handles = [log.open("w", encoding="utf-8") for log in logs]
+        runs = [
+            subprocess.Popen(
+                command, cwd=MODULE_ROOT, env=env, text=True, stdout=h, stderr=subprocess.STDOUT
+            )
+            for h in handles
+        ]
+        try:
+            for run in runs:
+                run.wait(timeout=600)
+        finally:
+            for run in runs:  # never leave a child behind if the wait above times out
+                if run.poll() is None:
+                    run.kill()
+            for h in handles:
+                h.close()
+        outputs = [log.read_text(encoding="utf-8") for log in logs]
     assert [run.returncode for run in runs] == [0, 0, 0], "\n---\n".join(outputs)
     async with engine.connect() as c:
         assert await scalar(c, "SELECT version_num FROM alembic_version") == HEAD

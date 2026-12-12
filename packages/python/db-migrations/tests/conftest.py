@@ -20,7 +20,7 @@ import pytest
 import pytest_asyncio
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, create_async_engine
 
-from tests.helpers import alembic, async_url, wipe_database
+from tests.helpers import alembic, async_url, ensure_database, wipe_database
 
 
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
@@ -41,6 +41,7 @@ def migrated_database() -> None:
     Not autouse: only a test that needs the database asks for it (through `engine`, `conn` or
     directly), so a unit-only run never touches any database.
     """
+    asyncio.run(ensure_database())  # a worker's own database (pytest-xdist) is made on first use
     asyncio.run(wipe_database())  # refuses anything that is not clearly a throwaway database
     alembic("upgrade", "head")
 
