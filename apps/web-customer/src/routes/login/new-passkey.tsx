@@ -10,7 +10,7 @@ import {
   postPasskeyReplaceSkip,
 } from "../../services/signinTransport";
 import { Route as rootRoute } from "../__root";
-import { Alert, Button, Heading, Intro, ProgressRing, TextButton } from "@onboard/ui";
+import { Alert, Button, Heading, Intro, ProgressRing, TextButton } from "@mckesson/ui";
 import { SignInLayout } from "../../components/signin/SignInLayout";
 
 export const Route = createRoute({

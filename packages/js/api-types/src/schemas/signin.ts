@@ -2,7 +2,7 @@ import { z } from "zod";
 
 // Customer sign-in: email -> password or passkey -> emailed code. Activation: invitation link ->
 // Log In -> create password -> set up passkey -> emailed code. Mirrors the Signin*
-// models in onboard-schemas (packages/python/schemas/src/shared_api/schemas.py).
+// models in mckesson-onboard-shared-api (packages/python/mckesson-onboard-shared-api/src/shared_api/schemas.py).
 
 export const SigninStepEnum = z.enum([
   "email",
@@ -126,7 +126,7 @@ export const RecoveryTokenRequestSchema = z.object({ token: z.string().min(8).ma
 export type RecoveryTokenRequest = z.infer<typeof RecoveryTokenRequestSchema>;
 
 // Password rules shown on 2.8 and 3.8. Mirrors
-// apps/bff-customer/src/app/signin/password_policy.py and the Okta policy.
+// apps/mckesson-onboard-bff-customer/src/app/signin/password_policy.py and the Okta policy.
 export const PASSWORD_RULES = [
   { id: "min_length", test: (p: string) => p.length >= 10 },
   { id: "uppercase", test: (p: string) => /[A-Z]/.test(p) },

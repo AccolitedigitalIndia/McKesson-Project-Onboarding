@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import type { InternalActionRequest, InternalActionType } from "@onboard/api-types";
-import { Modal } from "@onboard/ui";
+import type { InternalActionRequest, InternalActionType } from "@mckesson/api-types";
+import { Modal } from "@mckesson/ui";
 import { Banner, PrimaryButton, SecondaryButton } from "../common";
 import type { UsePostActionResult } from "../../hooks/onboarding";
 

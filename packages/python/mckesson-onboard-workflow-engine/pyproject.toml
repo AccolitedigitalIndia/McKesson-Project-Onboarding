@@ -1,0 +1,41 @@
+[project]
+name = "mckesson-onboard-workflow-engine"
+version = "0.1.0"
+description = "The workflow controller as a pure library: a function from a published snapshot and the state of one onboarding to a decision"
+requires-python = ">=3.11,<4.0"
+dependencies = [
+  "pydantic>=2.10",
+  "tzdata>=2024.1",  # time zones for business calendars (Windows has no system copy)
+]
+
+[tool.poetry]
+packages = [{ include = "workflow_engine", from = "src" }]
+
+[tool.poetry.group.dev.dependencies]
+pytest = ">=8.0"
+ruff = ">=0.9"
+mypy = ">=1.14"
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["workflow_engine"]
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+mypy_path = "src"
+plugins = ["pydantic.mypy"]
+
+[build-system]
+requires = ["poetry-core"]
+build-backend = "poetry.core.masonry.api"

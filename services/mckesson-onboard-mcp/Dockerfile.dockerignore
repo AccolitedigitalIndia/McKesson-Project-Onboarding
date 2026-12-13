@@ -1,0 +1,9 @@
+# Used instead of the repo-root .dockerignore for this Dockerfile (BuildKit): the root one excludes
+# services/. Allow-list: only what the image needs (the service and the shared logging package).
+*
+!services/mckesson-onboard-mcp/pyproject.toml
+!services/mckesson-onboard-mcp/poetry.lock
+!services/mckesson-onboard-mcp/src/
+!packages/python/mckesson-onboard-logging/src/
+**/__pycache__/
+**/*.pyc

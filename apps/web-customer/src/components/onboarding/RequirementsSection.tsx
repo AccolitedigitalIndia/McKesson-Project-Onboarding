@@ -1,4 +1,4 @@
-import type { RequirementsConfigItem } from "@onboard/api-types";
+import type { RequirementsConfigItem } from "@mckesson/api-types";
 import { SectionCard, SectionCardHeader, ToggleRow } from "../common";
 
 interface RequirementsSectionProps {

@@ -1,0 +1,58 @@
+# Data catalog: outcomes a rule can produce.
+- name: credit_application
+  label: Credit application
+  aliases: [credit application form]
+  type: choice
+  values: [None, Short form, Full application]
+- name: path
+  label: Path
+  aliases: [onboarding path]
+  type: choice
+  values: [Monitored, Automated]
+- name: dea_required
+  label: DEA registration required
+  aliases: [dea required, ask for a dea]
+  type: yes/no
+- name: attestation_required
+  label: Attestation required
+  aliases: [attestation letter]
+  type: yes/no
+- name: license_copy_required
+  label: License copy required
+  aliases: [copy of the license]
+  type: yes/no
+- name: required_documents
+  label: Required documents
+  aliases: [documents]
+  type: choices
+  values:
+    - W-9
+    - Bank statement
+    - Credit application
+    - State license copy
+    - DEA registration copy
+    - TDDD license
+    - TDDD exemption
+    - Attestation letter
+- name: license_acceptable
+  label: License acceptable
+  aliases: [license is acceptable]
+  type: yes/no
+- name: address_check_result
+  label: Address check result
+  aliases: [address check]
+  type: choice
+  values: [Match, Attestation accepted, Blocked, Not required]
+- name: controlled_substances_allowed
+  label: Controlled substances allowed
+  aliases: [controlled substances authorized, authorized for controlled substances]
+  type: yes/no
+- name: tddd_requirement_met
+  label: TDDD requirement met
+  aliases: [tddd met]
+  type: yes/no
+- name: send_back_reason
+  label: Send-back reason
+  aliases: [send back]
+  type: choice
+  values: [None, DBA name mismatch, Bank statement mismatch, Same holder mismatch]

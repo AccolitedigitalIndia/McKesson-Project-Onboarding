@@ -1,0 +1,38 @@
+# Applies to builds of apps/mckesson-onboard-bff-internal/Dockerfile, whose context is the repo root
+# (BuildKit prefers <Dockerfile>.dockerignore over the root .dockerignore, which excludes
+# apps/mckesson-onboard-bff-internal/ for the bff-customer build).
+
+.git/
+**/node_modules/
+**/dist/
+**/.turbo/
+.pnpm-store/
+**/.venv/
+**/__pycache__/
+**/*.pyc
+**/.pytest_cache/
+**/.mypy_cache/
+**/.ruff_cache/
+**/.env
+**/.env.*
+.vs/
+.vscode/
+.idea/
+
+# Not needed by this image
+apps/web-customer/
+apps/web-internal/
+apps/mckesson-onboard-bff-customer/
+services/
+infra/
+knowledge/
+backups/
+logs/
+packages/js/
+packages/python/mckesson-onboard-shared-api/
+packages/python/mckesson-onboard-db/migrations/
+packages/python/mckesson-onboard-db/tests/
+apps/mckesson-onboard-bff-internal/tests/
+apps/mckesson-onboard-bff-internal/itests/
+apps/mckesson-onboard-bff-internal/testing/
+apps/mckesson-onboard-bff-internal/conftest.py

@@ -1,0 +1,139 @@
+"""Accepting an event: what the listener does between the request and the inbox.
+
+The input is the canonical envelope (``app.schemas.EventIn``), already shaped by the integration
+layer. An event is accepted in one transaction:
+
+1. its definition is found by ``event_type`` (config.event_definition), or it is refused;
+2. its ``status`` is checked against the definition: required and allowed if the definition has
+   statuses, refused if it has none;
+3. the event goes into the inbox once (the dedupe key), as the whole envelope;
+4. the **prerequisite actions** of the event type run, in order (``prerequisites.py``, built by the
+   ``ActionFactory`` of ``actions/``): create the
+   tenant, the onboarding and the contact's user, record values or a decision, add an external ref.
+   They are rows of
+   ``config.event_prerequisite_action``, so what happens for an event is configuration, changed
+   without a deployment. An event type with no rows just has its onboarding looked up from the
+   subject: if there is none yet it is still stored, because it may have arrived before its start
+   event, and the consumer tries again;
+5. the consumer is woken.
+
+The listener decides nothing about the workflow: no step starts here. It records what happened and
+the controller, reading the inbox, decides what follows. Nothing in this module logs an envelope
+or a value: ids, event types and field keys only (ADR-0005).
+"""
+
+from __future__ import annotations
+
+import time
+import uuid
+from dataclasses import dataclass
+from typing import Any
+
+from mckesson_logging import get_logger
+
+from app.errors import ApiError
+from app.repository.intake import Definition, IntakeRepository
+from app.runtime.actions import ActionFactory
+from app.runtime.prerequisites import run_prerequisites
+from app.schemas import EventIn
+
+log = get_logger(__name__)
+
+
+@dataclass(frozen=True)
+class Accepted:
+    inbox_uid: uuid.UUID
+    duplicate: bool
+    onboarding_case_uid: uuid.UUID | None
+    started: bool = False
+    tenant_uid: uuid.UUID | None = None
+
+
+def _check_status(definition: Definition, status: str | None) -> None:
+    if definition.statuses is None:
+        if status is not None:
+            raise ApiError(422, "status_not_allowed", "This event type takes no status")
+        return
+    if status not in definition.statuses:
+        raise ApiError(
+            422, "invalid_status", f"status must be one of: {', '.join(definition.statuses)}"
+        )
+
+
+def _envelope(event: EventIn) -> dict[str, Any]:
+    """What is kept in the inbox: the envelope as sent, without what has its own columns."""
+    return event.model_dump(mode="json", exclude={"event_type", "dedupe_key"}, exclude_none=True)
+
+
+async def accept_event(
+    repo: IntakeRepository,
+    event: EventIn,
+    factory: ActionFactory,
+    *,
+    commit: bool = True,
+    description: str | None = None,
+) -> Accepted:
+    began = time.monotonic()
+    definition = await repo.definition(event.event_type)
+    if definition is None:
+        log.warning("event_rejected", reason="unknown_event_type", event_type=event.event_type)
+        raise ApiError(422, "unknown_event_type", "No event definition has this event type")
+    try:
+        _check_status(definition, event.status)
+    except ApiError as exc:
+        log.warning("event_rejected", reason=exc.code, event_type=event.event_type)
+        raise
+
+    inbox_uid = await repo.insert_inbox(
+        definition,
+        event.dedupe_key,
+        event.subject.system,
+        event.subject.ident,
+        _envelope(event),
+        description,
+    )
+    if inbox_uid is None:
+        existing, known_case, known_tenant = await repo.existing_inbox(event.dedupe_key)
+        log.info(
+            "event_duplicate_ignored",
+            event_type=event.event_type,
+            inbox_uid=str(existing),
+            onboarding_case_uid=str(known_case) if known_case else None,
+        )
+        return Accepted(existing, True, known_case, False, known_tenant)
+
+    try:
+        ctx = await run_prerequisites(repo, definition, event, factory)
+    except ApiError as exc:
+        log.warning("event_rejected", reason=exc.code, event_type=event.event_type)
+        raise
+    if ctx.case is not None:
+        await repo.attach_case(inbox_uid, ctx.case)
+    await repo.notify(inbox_uid)
+    if commit:
+        await repo.session.commit()  # a caller that passes commit=False saves it with its own work
+
+    if ctx.created:
+        log.info(
+            "onboarding_started",
+            onboarding_case_uid=str(ctx.case_uid),
+            tenant_uid=str(ctx.tenant_uid),
+            event_type=event.event_type,
+            value_fields=sorted(event.values),
+            tenant_created=ctx.tenant_created,
+            user_created=ctx.user_created,
+        )
+    log.info(
+        "event_accepted",
+        event_type=event.event_type,
+        inbox_uid=str(inbox_uid),
+        onboarding_case_uid=str(ctx.case_uid) if ctx.case_uid else None,
+        tenant_uid=str(ctx.tenant_uid) if ctx.tenant_uid else None,
+        started=ctx.created,
+        values_recorded=ctx.values_recorded,
+        identifiers_recorded=ctx.identifiers_recorded,
+        accounts_created=ctx.accounts_created,
+        unresolved=ctx.case_uid is None,
+        duration_ms=round((time.monotonic() - began) * 1000, 2),
+    )
+    return Accepted(inbox_uid, False, ctx.case_uid, ctx.created, ctx.tenant_uid)

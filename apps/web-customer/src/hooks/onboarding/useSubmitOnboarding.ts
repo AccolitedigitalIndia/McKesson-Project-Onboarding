@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import type { SubmitRequest, SubmitResponse } from "@onboard/api-types";
+import type { SubmitRequest, SubmitResponse } from "@mckesson/api-types";
 import { submitOnboarding, type ApiError } from "../../services/onboardingApi";
 import { onboardingKeys } from "./queryKeys";
 

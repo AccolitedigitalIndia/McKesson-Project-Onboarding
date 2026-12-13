@@ -1,6 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
-import { getInitials, type AuthUser } from "@onboard/auth";
+import { getInitials, type AuthUser } from "@mckesson/auth";
 import { authProvider } from "../auth";
 
 // Ported from web-customer's InternalTopNav (Figma 376:5322). Reports/Resources

@@ -29,6 +29,8 @@ export const API_PATHS = {
   // Staff app: which access screen applies (1.6 / 1.7 / Command Center).
   staffAccess: "/api/access",
   staffAdminSettings: "/api/admin/settings",
+  // Handoff readiness of an onboarding (the milestones each function needs).
+  staffHandoffReadiness: "/workflow/onboardings/:id/milestones",
   // Customer sign-in screens (email -> password or passkey -> emailed code). The BFF
   // drives the identity provider and enforces the order.
   signinState: "/auth/signin/state",

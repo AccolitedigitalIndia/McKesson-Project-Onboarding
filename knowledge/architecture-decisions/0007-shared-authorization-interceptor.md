@@ -24,7 +24,7 @@
 
 ## 2. Decision
 
-1. **D1: one interceptor in a standalone library, `packages/python/authz-core`.** Routes declare
+1. **D1: one interceptor in a standalone library, `packages/python/mckesson-onboard-authz-core`.** Routes declare
    `@public`, `@authenticated`, `@requires(...)`, `@requires_any(...)` or `@trusted_service`. One
    `Interceptor` enforces them. `assert_routes_declared` refuses to start an app with a route that
    declares nothing; a route that slips through at run time is a 403 (logged as `access_denied` with the reason
@@ -51,7 +51,7 @@
 5. **D5: staff are added to the database before their first sign-in.** `bff-internal` never creates a
    staff row at sign-in. A sign-in that matches no single row, or a member with no role, gets no
    session; a staff member with no role is sent to `STAFF_PENDING_URL`.
-6. **D6: the sign-in backend both BFFs share lives in `packages/python/session-login`**
+6. **D6: the sign-in backend both BFFs share lives in `packages/python/mckesson-onboard-session-login`**
    (`SessionCoreBackend`, `only_user_type`, `identity_rows`, `wiring`, `SessionCookieResolver`), so
    `session-core` stays free of `auth-core`. `ServiceGuard` in `session-core` is removed; the services
    use `authz-core` with `ServiceTokenResolver`.
@@ -146,7 +146,7 @@ These are not solved by this change.
   removed, so every Bearer token is verified against the IdP's keys (`OIDC_*`) and no route accepts an
   unsigned one. Sign-in goes through Okta. The tests read the claims of their own test tokens
   through a stand-in for the signature check in `tests/conftest.py`, and the sign-in router tests
-  use a scripted gateway under `tests/support`. `dev` is a deployed environment, so it gets no `/docs`. `DEMO_MODE`, the
+  use a scripted gateway under `testing`. `dev` is a deployed environment, so it gets no `/docs`. `DEMO_MODE`, the
   `/debug/*` controls and the demo seed were removed altogether: customer isolation has no switch.
 - **(k) How to run the `bff-customer` database tests.** They need a freshly rebuilt schema each run:
   one module (`test_customer_repo_postgres.py`) ends with `metadata.drop_all` while `alembic_version`

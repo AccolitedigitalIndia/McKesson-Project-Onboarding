@@ -11,8 +11,8 @@ const recover = vi.fn();
 const postRecoveryCode = vi.fn();
 const postRecoveryResend = vi.fn();
 
-vi.mock("@onboard/api-types", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@onboard/api-types")>()),
+vi.mock("@mckesson/api-types", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@mckesson/api-types")>()),
   WEB_ENV: { signinTransport: "okta_js" },
 }));
 vi.mock("../../hooks/signin/useSignin", () => ({

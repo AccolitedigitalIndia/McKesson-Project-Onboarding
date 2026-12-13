@@ -4,7 +4,7 @@ import type {
   OnboardingStatus,
   RegulatoryVerificationRecord,
   RiskProfile,
-} from "@onboard/api-types";
+} from "@mckesson/api-types";
 
 // Types + label maps for the M1.4 customer detail / review view, plus the
 // portions of the data shape that have NO API source yet (documents,

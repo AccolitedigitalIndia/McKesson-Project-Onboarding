@@ -27,6 +27,7 @@
 
 internalIngress:
   enabled: true
+  wfRunner: true # /wf-runner goes to bff-internal, not to the web app
   host: mck-staff.dev-bounteous.com # idle for now: no DNS record, TLS secret or Okta registration yet (see above)
   tls:
     enabled: true
@@ -68,6 +69,10 @@ services:
       # bff-internal's admin proxy (its /admin/* routes) calls user-service inside the cluster. Note: those routes
       # (and /me/*) are not under /api, so internalIngress, which forwards only /auth and /api, does not expose them.
       USER_SERVICE_URL: http://user-service:8003
+      # The workflow runner (/wf-runner), for staff who hold roles.manage (the Admin). Needs the worker's WORKER_TEST_UI
+      # (values-workflow-dev.yaml) and internalIngress.wfRunner below. The worker is its own release in this namespace.
+      WF_RUNNER_UI: "true"
+      WORKFLOW_RUNNER_URL: http://workflow-runner:8004
     # SESSION_BACKEND unset = db. Secret names follow dev-<purpose>; the values are put in kv-mckesson-dev01 by
     # hand. The session and service-token secrets are bff-internal's OWN (not bff-customer's).
     secrets:
@@ -78,6 +83,8 @@ services:
       - { objectName: dev-staff-service-token-kid, envName: SERVICE_TOKEN_KID }
       # Its own caller key at user-service: dev-user-service-tokens (JSON) must also gain a "bff-internal" entry.
       - { objectName: dev-staff-user-service-token, envName: USER_SERVICE_TOKEN }
+      # Its key at the worker: the same value as the "bff-internal" entry of dev-workflow-runner-tokens (JSON).
+      - { objectName: dev-staff-workflow-runner-token, envName: WORKFLOW_RUNNER_TOKEN }
 
 # Image build arguments (build time, public values; see infra/docker/web.Dockerfile):
 #   web-internal:  --build-arg APP=web-internal --build-arg VITE_CUSTOMER_APP_URL=https://mck.dev-bounteous.com

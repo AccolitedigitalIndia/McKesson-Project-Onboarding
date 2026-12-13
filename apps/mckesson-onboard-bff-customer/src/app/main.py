@@ -1,0 +1,254 @@
+from __future__ import annotations
+
+import os
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from typing import Any
+
+from app.auth import is_development_env
+from app.authz_wiring import build_interceptor
+from app.boot_checks import assert_customer_isolation_configured, check_okta_lifecycle_configured
+from app.db.engine import dispose_engine, get_sessionmaker
+from app.limiter import limiter
+from app.logging import configure_logging, get_logger
+from app.routes.auth import router as auth_router
+from app.routes.brokers import router as brokers_router
+from app.routes.current_user import router as current_user_router
+from app.routes.customer import router as customer_router
+from app.routes.documents import router as documents_router
+from app.routes.health import router as health_router
+from app.routes.insights import router as insights_router
+from app.routes.intake import router as intake_router
+from app.routes.legal import router as legal_router
+from app.routes.okta_events import router as okta_events_router
+from app.routes.onboarding import router as onboarding_router
+from app.routes.requirements import router as requirements_router
+from app.routes.validation import router as validation_router
+from app.signin import install_signin
+from auth_core.session_login import build_auth_router, init_session_login, install_session_login
+from authz_core import assert_routes_declared, mark_public
+from fastapi import Depends, FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.openapi.utils import get_openapi
+from mckesson_logging import (
+    CorrelationMiddleware,
+    init_telemetry,
+    register_access_denied_handler,
+)
+from okta_client.archive_setup import start_exchange_archive_from_env
+from session_login.select import build_session_backend, login_settings_provider
+from slowapi import _rate_limit_exceeded_handler
+from slowapi.errors import RateLimitExceeded
+from slowapi.middleware import SlowAPIMiddleware
+
+configure_logging()
+log = get_logger(__name__)
+
+# The issuer name this BFF puts in the service tokens it mints. Services check it.
+SERVICE_TOKEN_ISSUER = "bff-customer"
+
+
+# auth-core's session routes: each reads the session cookie itself.
+_SESSION_LOGIN_PATHS = (
+    "/auth/login",
+    "/auth/callback",
+    "/auth/logout",
+    "/auth/session",
+    "/auth/session/extend",
+    "/auth/me",
+)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    log.info("startup", version="0.1.0")
+    # Server-side Okta login (cookie session). A no-op when no OKTA_* variables are
+    # set, so Bearer-only deployments (the Supabase bridge) are unaffected.
+    await init_session_login(app)
+    # Cold-storage archive of every request and response to Okta (and any host listed in
+    # OKTA_ARCHIVE_EXTRA_HOSTS), by any client. Off unless OKTA_ARCHIVE_ENABLED=true; a bad setting
+    # stops the boot. See okta_client/archive_setup.py.
+    archive = start_exchange_archive_from_env()
+    try:
+        yield
+    finally:
+        if archive is not None:
+            await archive.aclose()
+    await dispose_engine()
+    log.info("shutdown")
+
+
+def create_app() -> FastAPI:
+    assert_customer_isolation_configured()
+    check_okta_lifecycle_configured()
+
+    # /docs, /redoc, /openapi.json are attack surface in prod — they
+    # enumerate every route and payload shape. Gate them behind
+    # ENVIRONMENT so they stay off by default outside dev.
+    is_dev = is_development_env()
+
+    app = FastAPI(
+        title="API",
+        version="0.1.0",
+        lifespan=lifespan,
+        docs_url="/docs" if is_dev else None,
+        redoc_url="/redoc" if is_dev else None,
+        openapi_url="/openapi.json" if is_dev else None,
+    )
+    # Every 403 gets the standard envelope (with the reference to quote) and one access_denied log.
+    register_access_denied_handler(app)
+    # Deny by default (MPL-351): the shared interceptor runs before every route, refuses one that
+    # declared nothing and reads the caller's permissions from the database on every call.
+    # Added before any route, because a router copies the app's dependencies when a route is added.
+    app.router.dependencies.append(Depends(build_interceptor()))
+
+    cors_origins = [
+        o.strip() for o in os.getenv("CORS_ORIGINS", "http://localhost:5173").split(",")
+    ]
+    if "*" in cors_origins:
+        # Fail fast: "*" with allow_credentials=True is a credential-leak bypass.
+        raise RuntimeError("CORS_ORIGINS cannot contain '*' when allow_credentials=True")
+    # Middleware wrapping order: Starlette's add_middleware prepends to its
+    # user_middleware list, and build_middleware_stack walks it in reverse.
+    # Net effect: LAST add_middleware call wraps the OUTSIDE. We want
+    # CORS outermost so it handles OPTIONS preflights and so 429 responses
+    # from SlowAPI still get CORS headers attached on the way out.
+    # Order (innermost → outermost): SlowAPI, Structlog, CORS.
+    app.state.limiter = limiter
+    app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)  # type: ignore[arg-type]
+    app.add_middleware(SlowAPIMiddleware)
+    app.add_middleware(CorrelationMiddleware)
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=cors_origins,
+        allow_credentials=True,
+        allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+        allow_headers=["Content-Type", "Authorization", "X-Request-ID", "traceparent"],
+        # ADR-0005 AC1: browser code must be able to read the correlation ID.
+        expose_headers=["X-Request-ID"],
+    )
+    # ADR-0005: added last so the OTel span is active when CorrelationMiddleware runs.
+    init_telemetry(app, service_name=os.getenv("SERVICE_NAME", "bff-customer"), sqlalchemy=True)
+
+    # SESSION_BACKEND=db (the default) keeps sessions in the database through session-core; memory
+    # keeps the in-process login and is refused unless ENVIRONMENT=local. A half-configured db
+    # mode stops the boot here.
+    install_session_login(
+        app,
+        default_cookie_name="bff_customer_session",
+        required=False,
+        backend=build_session_backend(
+            login_settings_provider(app),
+            issuer_name=SERVICE_TOKEN_ISSUER,
+            get_sessionmaker=get_sessionmaker,
+        ),
+    )
+
+    app.include_router(health_router)
+    # Legal pages (terms, privacy): public, before sign-in.
+    app.include_router(legal_router)
+    app.include_router(auth_router)
+    app.include_router(build_auth_router(login_event="customer_login"))
+    # The app's own sign-in screens (email -> password -> email code).
+    install_signin(app)
+    app.include_router(customer_router)
+    app.include_router(current_user_router)
+    app.include_router(okta_events_router)
+    app.include_router(validation_router)
+    app.include_router(requirements_router)
+    app.include_router(insights_router)
+    app.include_router(intake_router)
+    app.include_router(documents_router)
+    app.include_router(brokers_router)
+    app.include_router(onboarding_router)
+
+    # Routes that come from auth-core and the sign-in package cannot carry our decorator. They run
+    # before there is a session (or manage it themselves), so they are declared public here.
+    # CAUTION: a prefix makes EVERY route under it public, and the start-up check will not flag a
+    # new one. Before adding a route under these prefixes, check it is meant to be public: the
+    # test `test_the_public_routes_are_exactly_the_expected_ones` pins the exact list and fails.
+    mark_public(
+        app,
+        paths=_SESSION_LOGIN_PATHS,
+        prefixes=("/auth/signin", "/auth/activation", "/auth/recovery"),
+    )
+    # The service does not start with a route the interceptor cannot cover.
+    assert_routes_declared(app, docs_ok=is_dev)
+
+    _customize_openapi(app)
+    return app
+
+
+def _customize_openapi(app: FastAPI) -> None:
+    """Post-process the auto-generated spec.
+
+    Two augmentations FastAPI doesn't surface from route decorators alone:
+
+    1. **Global 401.** Every secured route can return 401 on a missing/expired
+       token; FastAPI emits the `security` entry but no matching response, so
+       generated clients miss token-expiry handling. We register the response
+       once under `components.responses.Unauthorized` and `$ref` it from each
+       operation that carries a security entry.
+    2. **POST /documents/upload request example.** `Body(openapi_examples=)`
+       only works on JSON bodies; multipart `File()`/`Form()` parameters have
+       no example hook, so we inject one here next to the auto-generated
+       form schema.
+    """
+
+    def _augmented_openapi() -> dict[str, Any]:
+        if app.openapi_schema:
+            return app.openapi_schema
+        schema = get_openapi(
+            title=app.title,
+            version=app.version,
+            description=app.description,
+            routes=app.routes,
+        )
+        _inject_unauthorized(schema)
+        _inject_documents_upload_example(schema)
+        app.openapi_schema = schema
+        return schema
+
+    app.openapi = _augmented_openapi  # type: ignore[method-assign]
+
+
+def _inject_unauthorized(schema: dict[str, Any]) -> None:
+    components = schema.setdefault("components", {})
+    responses = components.setdefault("responses", {})
+    responses["Unauthorized"] = {
+        "description": "Bearer token missing, expired, or invalid",
+        "content": {
+            "application/json": {
+                "example": {"detail": "Not authenticated"},
+            }
+        },
+    }
+    ref = {"$ref": "#/components/responses/Unauthorized"}
+    for methods in schema.get("paths", {}).values():
+        for op in methods.values():
+            if isinstance(op, dict) and op.get("security"):
+                op.setdefault("responses", {}).setdefault("401", ref)
+
+
+def _inject_documents_upload_example(schema: dict[str, Any]) -> None:
+    upload = schema.get("paths", {}).get("/documents/upload", {}).get("post")
+    if upload is None:
+        return
+    multipart = upload.get("requestBody", {}).get("content", {}).get("multipart/form-data")
+    if multipart is None:
+        return
+    multipart.setdefault(
+        "examples",
+        {
+            "patel_dea_certificate": {
+                "summary": "Upload Patel's DEA certificate against their customer record",
+                "value": {
+                    "file": "<binary PDF body>",
+                    "customer_id": "cust-patel-ophthalmology",
+                },
+            },
+        },
+    )
+
+
+app = create_app()

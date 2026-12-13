@@ -8,7 +8,7 @@ import {
   StatusMessage,
   StepLabel,
   TextButton,
-} from "@onboard/ui";
+} from "@mckesson/ui";
 
 export interface CodeError {
   title?: string;

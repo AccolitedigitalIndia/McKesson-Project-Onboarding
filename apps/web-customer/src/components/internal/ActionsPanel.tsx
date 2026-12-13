@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { InternalActionType, OnboardingStatus } from "@onboard/api-types";
+import type { InternalActionType, OnboardingStatus } from "@mckesson/api-types";
 import { Banner, PrimaryButton, SecondaryButton } from "../common";
 import { ApiError } from "../../services/onboardingApi";
 import { usePostAction } from "../../hooks/onboarding";

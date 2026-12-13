@@ -125,7 +125,9 @@ mckesson/
 │   ├── bff-customer/           #   FastAPI + Python 3.11+ (customer onboarding)
 │   └── bff-internal/           #   FastAPI + Python 3.11+ (internal experience; scaffold)
 ├── services/                   # Internal-only backends behind a BFF (see services/README.md)
-│   └── example-service/        #   Reference scaffold only — not wired up
+│   └── example-service/        #   Blueprint: FastAPI + Postgres + Alembic (copy it to start a service)
+│   ├── user-service/           #   Users, tenants, roles and permissions
+│   └── invitation-service/     #   Invites a user via user-service + Okta
 ├── packages/                   # Shared packages
 │   ├── js/
 │   │   ├── api-types/          #   Zod schemas, API types, auth helpers
@@ -147,32 +149,35 @@ pnpm dev                        # Apply migrations (if DATABASE_URL is set), the
 pnpm build                      # Build JS + Python packages, then apply migrations (if DATABASE_URL is set)
 pnpm verify                     # Full gate: lint, types, tests, migration tests, builds (no migrations run)
 pnpm db:migrate                 # Apply the database migrations (needs DATABASE_URL)
-pnpm test                       # Run all tests (Vitest + pytest)
+pnpm test                       # Unit tests (Vitest + pytest, tests/)
+pnpm test:int                   # Integration tests (pytest, itests/; need a throwaway database)
 pnpm check:changed              # Fast incremental validation (changed files only)
 ```
 
-`pnpm install` alone only installs JS/TS dependencies; `pnpm winit` additionally runs `poetry install` for every Python project (`apps/bff-customer`, `apps/bff-internal`, `packages/python/schemas`, `packages/python/db-migrations`, `services/example-service`) and applies the database migrations when `DATABASE_URL` is set. See `packages/python/db-migrations/README.md`.
+`pnpm install` alone only installs JS/TS dependencies; `pnpm winit` additionally runs `poetry install` for every Python project (`apps/mckesson-onboard-bff-customer`, `apps/mckesson-onboard-bff-internal`, `packages/python/mckesson-onboard-shared-api`, `packages/python/mckesson-onboard-db`) and applies the database migrations when `DATABASE_URL` is set. See `packages/python/mckesson-onboard-db/README.md`.
 
 ### Testing
 
-`pnpm test` runs Vitest (web) and pytest (API) in parallel via turbo. The API test step also enforces a coverage gate: ≥80% line coverage on `apps/bff-customer/src/app/{rules,workflows,workflow}/` (B1.8 acceptance). The gate's source list and threshold live in `apps/bff-customer/pyproject.toml` under `[tool.coverage.*]`; test invocations stay short (`poetry run pytest --cov`).
+One layout in every project (`docs/testing-standard.md`, checked on every PR by `pnpm check:test-layout`): unit tests in `<project>/tests/` (no database, no network), integration tests in `<project>/itests/` (need a database or a running service), shared helpers in an importable `testing/` package and fixtures in the project-root `conftest.py`. No `unit`/`integration` subfolders of `tests/` and no `int-tests` folder.
+
+`pnpm test` runs Vitest (web) and pytest (API) in parallel via turbo. The API test step also enforces a coverage gate: ≥80% line coverage on `apps/mckesson-onboard-bff-customer/src/app/{rules,workflows,workflow}/` (B1.8 acceptance). The gate's source list and threshold live in `apps/mckesson-onboard-bff-customer/pyproject.toml` under `[tool.coverage.*]`; test invocations stay short (`poetry run pytest --cov`).
 
 CI runs the same `pnpm test` command, so the coverage gate is enforced on every PR. Pre-commit only covers lint, format, and per-file typecheck — the full suite runs in CI, not locally on every commit.
 
-Tests for `apps/bff-customer` are split into `apps/bff-customer/tests/unit/` and `apps/bff-customer/tests/integration/`. The line: anything that boots the FastAPI app (via `TestClient` or `create_app()`) is integration; everything else is unit. Fixtures in `apps/bff-customer/tests/conftest.py` inherit into both subdirs.
+Tests for `apps/mckesson-onboard-bff-customer` are split into `apps/mckesson-onboard-bff-customer/tests/` (unit and in-process route tests, no database) and `apps/mckesson-onboard-bff-customer/itests/` (integration: needs `TEST_DATABASE_URL`, a throwaway PostgreSQL database; skipped without it). Shared helpers live in `apps/mckesson-onboard-bff-customer/testing/`; the root `conftest.py` fixtures apply to both. `tests/evals/` (live API) and `tests/logging_adr0005/` keep their own subfolders.
 
 ### Environment variables
 
 ```bash
 cp apps/web-customer/.env.local apps/web-customer/.env   # or .env.dev
-cp apps/bff-customer/.env.local apps/bff-customer/.env   # or .env.dev
-cp apps/bff-internal/.env.local apps/bff-internal/.env   # or .env.dev
+cp apps/mckesson-onboard-bff-customer/.env.local apps/mckesson-onboard-bff-customer/.env   # or .env.dev
+cp apps/mckesson-onboard-bff-internal/.env.local apps/mckesson-onboard-bff-internal/.env   # or .env.dev
 # Edit .env files with your values (ANTHROPIC_API_KEY, your Okta dev-org settings, etc.)
 ```
 
 ### Running on local Kubernetes (multi-node)
 
-All five workloads (2 web apps, 2 BFFs, `example-service`) can run as separate Deployments (with PostgreSQL) on a local 3-node kind cluster, on the same ports as `pnpm dev`. Needs only Docker Desktop. See [infra/k8s/local/README.md](infra/k8s/local/README.md); quick start: `./infra/k8s/local/kind-local up` (macOS/Linux) or `infra\k8s\local\kind-local up` (Windows).
+All four workloads (2 web apps, 2 BFFs) can run as separate Deployments (with PostgreSQL) on a local 3-node kind cluster, on the same ports as `pnpm dev`. Needs only Docker Desktop. See [infra/k8s/local/README.md](infra/k8s/local/README.md); quick start: `./infra/k8s/local/kind-local up` (macOS/Linux) or `infra\k8s\local\kind-local up` (Windows).
 
 ### Running the frontend against a remote backend
 

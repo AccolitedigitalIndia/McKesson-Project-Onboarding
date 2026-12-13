@@ -16,7 +16,7 @@ import {
   type OktaCompleteRequest,
   type OktaStartResponse,
   type SigninStepResponse,
-} from "@onboard/api-types";
+} from "@mckesson/api-types";
 import { ApiError } from "./onboardingApi";
 
 // Any sign-in / activation / recovery step: POST with a body (or GET without).

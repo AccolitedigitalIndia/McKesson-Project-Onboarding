@@ -1,0 +1,38 @@
+[tool.poetry]
+name = "mckesson-onboard-mcp"
+version = "0.1.0"
+description = "MCP server exposing constrained rule tools to Claude (Cowork plugin) over HTTP"
+package-mode = false
+
+[tool.poetry.dependencies]
+python = "^3.11"
+fastapi = {extras = ["standard"], version = ">=0.115"}
+uvicorn = {extras = ["standard"], version = ">=0.34"}
+mcp = ">=1.10,<2"
+# mckesson_logging (packages/python/mckesson-onboard-logging, ADR-0005) is not installed: onboard_mcp/__init__.py puts
+# it on sys.path (pytest: `pythonpath` below). Its own dependencies are declared here.
+structlog = ">=24.0"
+opentelemetry-api = ">=1.27"
+opentelemetry-sdk = ">=1.27"
+# The rule engine (rule-engine/) behind the evaluate/verify tools is NOT a package: the tools are
+# offered only with ENVIRONMENT=local, from the checkout's own rule-engine folder. These two are
+# what that engine imports.
+pyyaml = ">=6.0"
+common-expression-language = ">=0.5"
+
+[tool.poetry.group.dev.dependencies]
+ruff = ">=0.9"
+mypy = ">=1.14"
+pytest = ">=8.0"
+httpx = ">=0.28"
+
+[tool.pytest.ini_options]
+pythonpath = ["src", "../../packages/python/mckesson-onboard-logging/src"]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+
+[build-system]
+requires = ["poetry-core"]
+build-backend = "poetry.core.masonry.api"

@@ -46,6 +46,14 @@ jobs:
           --health-retries 10
     env:
       TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/mckesson_test
+      # The workflow runner's tests take the workflow schemas off and put them back, so they get a
+      # database of their own (created below): a package running at the same time on
+      # mckesson_test would find its tables dropped.
+      # An integration suite whose database URL is missing fails the build instead of skipping.
+      REQUIRE_INTEGRATION: "1"
+      WORKFLOW_TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/mckesson_wf_test
+      # The same for the migration tests, which run alembic up and down over their whole schema.
+      MIGRATION_TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/mckesson_migrations_test
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
@@ -72,8 +80,40 @@ jobs:
       - name: Install Python dependencies (every project)
         run: pnpm winit:python
 
+      # Each package that wipes its schemas gets its own database. Created only when missing, so a
+      # re-run on a runner that keeps its database service does not fail.
+      - name: Create the test databases of the packages that wipe their schemas
+        run: |
+          for db in mckesson_wf_test mckesson_migrations_test; do
+            PGPASSWORD=postgres psql -h localhost -U postgres -d mckesson_test -v ON_ERROR_STOP=1 \
+              -tAc "SELECT 1 FROM pg_database WHERE datname = '$db'" | grep -q 1 \
+              || PGPASSWORD=postgres psql -h localhost -U postgres -d mckesson_test \
+                   -v ON_ERROR_STOP=1 -c "CREATE DATABASE $db"
+          done
+
       - name: Verify
         run: pnpm verify
+
+  # Every Helm release of every environment (the main one and the EXTRA_RELEASES of its .conf) must render with the
+  # chart, with no cluster. deploy.yml runs the same check before it changes anything.
+  releases:
+    name: helm releases render
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4
+        with:
+          version: v4.1.4 # the same as deploy.yml
+
+      - name: Render
+        run: |
+          for conf in infra/devops/environments/*.conf; do
+            env=$(basename "$conf" .conf)
+            echo "::group::$env"
+            bash infra/devops/scripts/releases.sh "$env" render
+            echo "::endgroup::"
+          done
 
   # The image list is read from the same file deploy.yml uses, so a new image is checked here too.
   image-plan:
@@ -104,6 +144,7 @@ jobs:
 
       # Same build arguments as deploy.yml for the web image (the Okta values are empty: this checks that the
       # image builds, not that it signs in; deploy.yml passes the real ones from the environment's values file).
+      # VITE_CUSTOMER_APP_URL is required to build web-internal (a placeholder here; deploy.yml bakes in the real one).
       - name: Build (not pushed)
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
@@ -114,6 +155,7 @@ jobs:
             APP=${{ matrix.image }}
             VITE_API_BASE_URL=/api
             VITE_SIGNIN_TRANSPORT=okta_js
+            VITE_CUSTOMER_APP_URL=https://customer.example.test
           push: false
 
   # Static analysis of the code. Runs on pull requests and on pushes to dev: the results for dev are the baseline

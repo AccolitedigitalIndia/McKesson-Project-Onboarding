@@ -2,7 +2,7 @@
  * API service layer for the onboarding API.
  *
  * All network calls in the web app must go through this module.
- * Exception: the auth provider (lib/auth, @onboard/auth) calls the BFF's /auth
+ * Exception: the auth provider (lib/auth, @mckesson/auth) calls the BFF's /auth
  * routes itself to read and end the session.
  *
  * Component tests can mock this entire module with vi.mock() without
@@ -30,7 +30,7 @@ import {
   type SaveResponse,
   type SubmitRequest,
   type SubmitResponse,
-} from "@onboard/api-types";
+} from "@mckesson/api-types";
 
 // ---------------------------------------------------------------------------
 // ApiError

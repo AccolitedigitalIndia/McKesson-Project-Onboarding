@@ -9,7 +9,7 @@
 //   <ButtonLink>    a router link that looks like a button (TanStack Router `to`)
 //   <ButtonAnchor>  a plain <a href> that looks like a button (external URLs)
 //
-// Every value comes from the --button-* tokens in @onboard/design-tokens.
+// Every value comes from the --button-* tokens in @mckesson/design-tokens.
 //
 // Additions for the sign-in designs: `fullWidth` (the buttons span the card),
 // aria-disabled="true" gets the disabled look while staying focusable (a form

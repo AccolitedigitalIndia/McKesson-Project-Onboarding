@@ -1,4 +1,4 @@
-import type { StatusEvent } from "@onboard/api-types";
+import type { StatusEvent } from "@mckesson/api-types";
 import { StatusEventCard } from "./StatusEventCard";
 
 export type { StatusEvent };

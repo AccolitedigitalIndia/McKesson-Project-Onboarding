@@ -1,11 +1,11 @@
-// Applies the database migrations (packages/python/db-migrations) to the
+// Applies the database migrations (packages/python/mckesson-onboard-db) to the
 // database in DATABASE_URL.
 //
 //   node scripts/db-migrate.js                  fails when DATABASE_URL is not set   (pnpm db:migrate)
 //   node scripts/db-migrate.js --if-configured  skips quietly when it is not set     (pnpm db:migrate:auto,
 //                                               run by pnpm dev, pnpm build and pnpm winit)
 //
-// DATABASE_URL comes from the environment, or from apps/bff-customer/.env (the
+// DATABASE_URL comes from the environment, or from apps/mckesson-onboard-bff-customer/.env (the
 // same place the API reads it). The URL is never printed: it holds a password.
 //
 // This is developer tooling. A deployed environment applies its migrations as a release step (the
@@ -18,7 +18,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 const ROOT = resolve(import.meta.dirname ?? ".", "..");
-const MODULE_DIR = join(ROOT, "packages", "python", "db-migrations");
+const MODULE_DIR = join(ROOT, "packages", "python", "db");
 const ENV_FILE = join(ROOT, "apps", "bff-customer", ".env");
 const ifConfigured = process.argv.includes("--if-configured");
 const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "::1", "[::1]", "host.docker.internal"]);
@@ -63,12 +63,12 @@ if (!url) {
   if (ifConfigured) {
     console.log(
       "db-migrate: DATABASE_URL is not set, skipping migrations (the API uses in-memory data). " +
-        "Set it in the environment or in apps/bff-customer/.env, or run `pnpm db:migrate`.",
+        "Set it in the environment or in apps/mckesson-onboard-bff-customer/.env, or run `pnpm db:migrate`.",
     );
     process.exit(0);
   }
   console.error(
-    "db-migrate: DATABASE_URL is not set. Set it in the environment or in apps/bff-customer/.env.",
+    "db-migrate: DATABASE_URL is not set. Set it in the environment or in apps/mckesson-onboard-bff-customer/.env.",
   );
   process.exit(1);
 }
