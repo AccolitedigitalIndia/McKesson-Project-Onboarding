@@ -117,6 +117,9 @@ def _alembic(url: str, *args: str) -> None:
     )
 
 
+_migrated_urls: set[str] = set()
+
+
 def migrate_with_password_table(url: str) -> None:
     """Migrate to head with ``onboard.user_credential`` present, whatever ran here before.
 
@@ -129,6 +132,11 @@ def migrate_with_password_table(url: str) -> None:
     import asyncio
 
     import asyncpg
+
+    # Once per process and database: every test's fixture calls this, and a migration is a
+    # subprocess that took seconds each time. The tests never change the schema.
+    if url in _migrated_urls:
+        return
 
     async def state() -> tuple[bool, bool]:
         conn = await asyncpg.connect(url)
@@ -147,6 +155,7 @@ def migrate_with_password_table(url: str) -> None:
     if versioned and not table:
         _alembic(url, "stamp", "RULE_0001")
     _alembic(url, "upgrade", "head")
+    _migrated_urls.add(url)
 
 
 @pytest.fixture(scope="module")
