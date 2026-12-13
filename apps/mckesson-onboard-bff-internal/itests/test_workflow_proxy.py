@@ -345,6 +345,14 @@ async def test_the_runner_api_reaches_only_the_routes_the_page_uses(
     assert worker[0].url.path == "/tasks" and worker[0].url.params["status"] == "open"
     assert worker[0].headers["x-tenant-scope"] == INTERNAL_TENANT
     assert worker[0].headers["x-service-token"] == TOKEN
+    # the page also reads the handoff milestones of a case and the people who hold a role
+    for path in (
+        "/wf-runner/api/onboardings/71055268-0b35-4dac-a0d4-344d88eef00f/milestones",
+        "/wf-runner/api/staff?role=credit",
+    ):
+        reached = len(worker)
+        assert (await client.get(path)).status_code == 200, path
+        assert len(worker) == reached + 1, path
     before = len(worker)
     for path in (
         "/wf-runner/api/health",
