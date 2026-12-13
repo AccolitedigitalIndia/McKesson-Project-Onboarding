@@ -122,20 +122,25 @@ async def test_the_flag_loads_and_publishes_version_1_in_any_environment_without
         await _rebuild()
 
 
-async def test_without_an_admin_the_release_fails_and_loads_nothing(
+async def test_without_an_admin_the_release_is_skipped_and_a_retry_loads_it(
     engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """No approver: the deploy must not fail (it would roll back every other migration), so the release
+    logs an error, loads nothing and is recorded; once an admin exists, a downgrade and upgrade loads it."""
     try:
-        alembic("downgrade", revision_before("WFR_0001"))
+        before = revision_before("WFR_0001")
+        alembic("downgrade", before)
         monkeypatch.setenv("APPLY_WORKFLOW_RELEASES", "true")
-        with pytest.raises(AssertionError, match="portal.admin"):
-            alembic("upgrade", "head")
+        alembic("upgrade", "head")  # no error
         assert await _versions(engine) == []
         async with engine.connect() as c:
-            assert await scalar(c, "SELECT version_num FROM alembic_version") == revision_before(
-                "WFR_0001"
-            )
+            assert await scalar(c, "SELECT version_num FROM alembic_version") == "WFR_0001"
             assert await scalar(c, "SELECT count(*) FROM config.customer_type") == 0
+        await _make_admin(engine)
+        alembic("downgrade", before)
+        alembic("upgrade", "head")
+        rows = await _versions(engine)
+        assert [(r[0], r[1]) for r in rows] == [(1, "published")]
     finally:
         monkeypatch.delenv("APPLY_WORKFLOW_RELEASES", raising=False)
         await _rebuild()

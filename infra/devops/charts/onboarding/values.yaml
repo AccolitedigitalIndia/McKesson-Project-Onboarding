@@ -209,4 +209,6 @@ services:
 # Alembic migration as a Helm hook (pre-install / pre-upgrade). Needs DATABASE_URL in the secret.
 migration:
   enabled: false
+  # Load and publish the workflow releases (WFR_* migrations), as the db-migrate Job does (infra/devops/jobs/db-migrate.yaml).
+  applyWorkflowReleases: true
   timeoutSeconds: 300

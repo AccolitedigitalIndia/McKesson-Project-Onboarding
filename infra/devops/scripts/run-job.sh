@@ -62,7 +62,13 @@ done
 
 # Every pod of the Job, not only one (logs job/<name> picks a single pod, which hides a failed first attempt when
 # the Job retries), each line prefixed with its pod.
-kubectl -n "$ns" logs -l "job-name=$name" --all-containers --prefix --tail=-1 || true
+logs=$(kubectl -n "$ns" logs -l "job-name=$name" --all-containers --prefix --tail=-1) || logs=""
+printf '%s\n' "$logs"
+# A workflow release that found no approver (no active admin) is skipped, not failed: the deploy stays green, so
+# say it where the run page shows it. Retry: infra/devops/jobs/workflow-release-retry.yaml, after the first admin exists.
+if grep -q 'workflow_release_skipped' <<<"$logs"; then
+  echo "::warning::a workflow release was skipped (see the workflow_release_skipped line in the job log). Nothing was published. Create the first administrator, then run infra/devops/jobs/workflow-release-retry.yaml"
+fi
 if [ "$state" = complete ]; then
   echo "job/$name completed"
   exit 0

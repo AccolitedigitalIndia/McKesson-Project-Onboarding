@@ -37,10 +37,27 @@ Rules of a release:
 - **Reference data is insert-only.** Every `ON CONFLICT ... DO UPDATE` of these scripts becomes `DO NOTHING` in the frozen copy, so a
   release never overwrites a row someone changed in QA or production. A row that has to change is an explicit statement in a
   revision of its own.
-- **Approver:** an **existing admin** approves the version: the earliest active internal user who holds the `portal.admin` role. A release creates no user. If nobody holds the role, the migration **fails** with a message that says so and records nothing; give an admin the role and run it again. **First deploy of a dev or QA database:** the release runs after the password-login revisions (`RULE_0001` → `PWLOGIN_0001` → `PWLOGIN_0002` → `WFR_0001`) and no admin exists yet, so run `alembic upgrade PWLOGIN_0002` once with `ENVIRONMENT=dev` (or `qa`), create the first administrator with `python -m session_login.import_cli users.csv`, then let the normal migrate Job run the release. The dev users (`005`, `006` here) are not part of a release.
-- **It runs only where `APPLY_WORKFLOW_RELEASES` is true.** The migrate Job (`infra/devops/jobs/db-migrate.yaml`, dev, QA and prod)
-  sets it; a laptop, a test database and CI do not, and the revision logs `workflow_release_skipped`. Alembic still records it as applied:
-  to load it later, `alembic downgrade <the revision before>` (changes no data) and upgrade again with the flag.
+- **Reference data is only changed where the release owns it.** Besides inserts, a release may run `UPDATE`/`DELETE`, but only when the
+  statement is limited to the draft version the release builds (`version_no = N`) or to rows nobody edited since the seed
+  (`updated_by` is the system user). The generator lists each one in the revision's docstring and **refuses** any other
+  (`--allow-updates` overrides, and the docstring then says "NOT limited"). It also refuses `$$` quoting and `/* */` comments, which the
+  statement splitter of the revision cannot read.
+- **Approver:** an **existing admin** approves the version: the earliest active internal user who holds the `portal.admin` role. A release creates no user.
+  With nobody holding the role the release is **skipped, not failed** (a failure would roll back the whole upgrade, the password-login
+  revisions included, and stop every deploy): it logs `workflow_release_skipped ... reason=no_approver retry_from=<revision>`, records
+  itself, and `run-job.sh` shows a warning on the deploy run. Nothing is published until you retry (below). **First deploy of a dev or QA
+  database:** the release runs after the password-login revisions (`RULE_0001` → `PWLOGIN_0001` → `PWLOGIN_0002` → `WFR_0001`), so either
+  run `alembic upgrade PWLOGIN_0002` once with `ENVIRONMENT=dev` (or `qa`), create the first administrator with
+  `python -m session_login.import_cli users.csv`, then let the migrate Job run the release; or let the first deploy skip it, create the
+  administrator and run **`infra/devops/jobs/workflow-release-retry.yaml`** (steps back to `retry_from` and upgrades again). The dev users
+  (`005`, `006` here) are not part of a release.
+- **It runs only where `APPLY_WORKFLOW_RELEASES` is true.** Both migrate paths set it: the standalone Job (`infra/devops/jobs/db-migrate.yaml`, used by
+  the dev, QA and prod pipelines) and the chart's hook Job (`migration.applyWorkflowReleases`, default true). A laptop, a test database and CI do not,
+  and the revision logs `workflow_release_skipped`. Alembic still records it as applied: to load it later, `alembic downgrade <the revision before>`
+  (changes no data) and upgrade again with the flag.
+- **A database that already ran an earlier arrangement of these revisions** (WFR_0001 before the password-login revisions, commit `73caab7`): the
+  chain was re-ordered, so `alembic stamp RULE_0001` first, then upgrade (the password-login revisions are idempotent). No shared database ran it:
+  the dev database is at `RULE_0001`.
 - It skips a version that is already published or retired. The downgrade does nothing (a published version cannot be withdrawn).
 - The snapshot is built by the SQL of `v2/190_publish_v2.sql`, written as a fixture; moving it to the configuration service is open.
 

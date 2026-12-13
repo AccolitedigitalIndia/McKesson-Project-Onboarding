@@ -1,24 +1,24 @@
 # ruff: noqa: E501
 """Database migration (Alembic), not a test: releases onboarding_v2 version 1.
 
-Release 1, flow v2.1 (designdocs/wf/WF_V2_Flow.html): S01 ON SVOC, S02 Invitation, S03.
+Release of onboarding_v2 version 1.
 
 Loads the frozen scripts of ``migrations/releases/onboarding_v2_1/`` (reference data that is missing, never
 overwritten; the workflow) and publishes version 1, which becomes the
 current one; every older version stays published. Cases keep the version they started on.
 
-Statements that rewrite rows that may already exist (``--allow-updates``):
+Statements that change rows that may already exist (each is limited as shown):
 
-* 040_data_fields.sql: UPDATE config.data_field SET inherit = false, updated_by = 'ffffffff-ffff-ffff-ffff-ffffffffffff' WHERE field_
-* 071_onboarding_entities.sql: UPDATE config.workflow_step s SET done_when = '{"fact": "records_validated"}'::jsonb, updated_by = 'ffffffff-f
-* 071_onboarding_entities.sql: DELETE FROM config.workflow_step_action a USING config.workflow_step s, config.workflow_version wv, config.wor
-* 071_onboarding_entities.sql: DELETE FROM config.dependency_fact df USING config.dependency d, config.workflow_step s, config.workflow_versi
-* 071_onboarding_entities.sql: DELETE FROM config.dependency d USING config.workflow_step s, config.workflow_version wv, config.workflow w WH
-* 100_workflow_v2.sql: UPDATE config.event_prerequisite_action p SET params = '{"source": "lookup", "fields": ["lexisnexis_result", "
-* 100_workflow_v2.sql: UPDATE config.event_prerequisite_action p SET params = '{"step": "S01", "reset_values": ["lexisnexis_failed",
-* 100_workflow_v2.sql: DELETE FROM config.dependency_fact WHERE dependency_uid IN ( SELECT d.uid FROM config.dependency d JOIN config
-* 100_workflow_v2.sql: DELETE FROM config.dependency WHERE workflow_step_uid IN ( SELECT s.uid FROM config.workflow_step s JOIN confi
-* 100_workflow_v2.sql: DELETE FROM config.workflow_step_action WHERE workflow_step_uid IN ( SELECT s.uid FROM config.workflow_step s
+* 040_data_fields.sql: UPDATE config.data_field: only rows nobody edited since the seed, ie updated_by is the system user
+* 071_onboarding_entities.sql: UPDATE config.workflow_step: only a draft workflow version (the database refuses changes to a published one)
+* 071_onboarding_entities.sql: DELETE FROM config.workflow_step_action: only a draft workflow version (the database refuses changes to a published one)
+* 071_onboarding_entities.sql: DELETE FROM config.dependency_fact: only a draft workflow version (the database refuses changes to a published one)
+* 071_onboarding_entities.sql: DELETE FROM config.dependency: only a draft workflow version (the database refuses changes to a published one)
+* 100_workflow_v2.sql: UPDATE config.event_prerequisite_action: only rows nobody edited since the seed, ie updated_by is the system user
+* 100_workflow_v2.sql: UPDATE config.event_prerequisite_action: only rows nobody edited since the seed, ie updated_by is the system user
+* 100_workflow_v2.sql: DELETE FROM config.dependency_fact: only a draft workflow version (the database refuses changes to a published one)
+* 100_workflow_v2.sql: DELETE FROM config.dependency: only a draft workflow version (the database refuses changes to a published one)
+* 100_workflow_v2.sql: DELETE FROM config.workflow_step_action: only a draft workflow version (the database refuses changes to a published one)
 
 Applied only when ``APPLY_WORKFLOW_RELEASES`` is true (the migrate Job sets it); otherwise it logs
 ``workflow_release_skipped`` and records the revision without loading anything. To load it later:

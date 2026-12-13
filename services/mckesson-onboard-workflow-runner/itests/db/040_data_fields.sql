@@ -158,4 +158,5 @@ ON CONFLICT (field_key) DO UPDATE SET
 -- The site-level fields: a child onboarding (a child site of the customer) never reads them from its parent, it needs its own value.
 -- Every other field inherits (config.data_field.inherit defaults to true), and a value set on the child still wins.
 UPDATE config.data_field SET inherit = false, updated_by = 'ffffffff-ffff-ffff-ffff-ffffffffffff'
-WHERE field_key IN ('legal_name', 'address', 'sap_account_number', 'dea_number', 'license_state', 'license_type');
+WHERE field_key IN ('legal_name', 'address', 'sap_account_number', 'dea_number', 'license_state', 'license_type')
+  AND updated_by = 'ffffffff-ffff-ffff-ffff-ffffffffffff'; -- a row someone edited since the seed is left alone

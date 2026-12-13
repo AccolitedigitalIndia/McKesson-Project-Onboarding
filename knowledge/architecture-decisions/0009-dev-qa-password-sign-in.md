@@ -98,7 +98,9 @@ exception.
   credential, a `portal.admin` holding `roles.manage` included; until a person chooses a password,
   the date of birth and two answers are the only protection of that account, and they are only as
   secret as the person keeps them. The staff `403 role_pending` after a correct password tells a
-  caller that the password was right; accepted, as the Okta flow shows the same page. No production
+  caller that the password was right; accepted, as the Okta flow shows the same page. The staff admin page
+  shows the "Import users" section in every build, production included (one build serves every environment);
+  where the feature is off the server answers 404, so the section is a dead control there, not a door. No production
   or real customer data may be loaded into dev or QA. The request limit trusts exactly one proxy
   (`TRUSTED_PROXY_COUNT`, default 1): check that no Front Door, Application Gateway or other proxy
   sits in front, or raise the count. There is no alerting on lockouts or failed sign-ins (ADR-0005

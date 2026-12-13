@@ -45,9 +45,11 @@ spec:
             - name: ENVIRONMENT
               value: "__ENVIRONMENT__"
             # Load and publish the workflow releases (migrations WFR_*, packages/python/mckesson-onboard-db/migrations/releases).
-            # They need an active admin (role portal.admin) as approver. On a database with none, run `alembic upgrade PWLOGIN_0002`
-            # once, create the first administrator (python -m session_login.import_cli), then run this Job.
-            # Only this Job sets it: a laptop, a test database and CI migrate without it and skip the releases.
+            # They need an active admin (role portal.admin) as approver. With none, a release is SKIPPED, not failed: the
+            # log has `workflow_release_skipped ... reason=no_approver retry_from=<revision>` and run-job.sh warns. Create
+            # the first administrator (python -m session_login.import_cli), then run workflow-release-retry.yaml.
+            # The chart's hook Job sets the same (migration.applyWorkflowReleases). A laptop, a test database and CI
+            # migrate without it and skip the releases.
             - name: APPLY_WORKFLOW_RELEASES
               value: "true"
           securityContext:

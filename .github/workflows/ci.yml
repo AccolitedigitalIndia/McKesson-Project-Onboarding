@@ -143,8 +143,13 @@ jobs:
           expect_refusal --set bffCustomer.config.PASSWORD_LOGIN=true
           expect_refusal --set-string bffCustomer.config.PASSWORD_LOGIN=" True "
           expect_refusal --set 'keyVault.secrets[0].envName=PASSWORD_LOGIN' --set 'keyVault.secrets[0].objectName=x'
-          for svc in $(yq -r '.services | keys | .[]' infra/devops/values/values-prod.yaml 2>/dev/null || true); do
+          # The service names come from the chart's own values.yaml (the values-<env>.yaml files do not list them).
+          # An empty list is an error, never a pass, and a yq failure fails the step.
+          services=$(yq -r '.services | keys | .[]' "$chart/values.yaml")
+          [ -n "$services" ] || { echo "::error::no services found in $chart/values.yaml"; exit 1; }
+          for svc in $services; do
             expect_refusal --set "services.$svc.config.PASSWORD_LOGIN=true"
+            expect_refusal --set "services.$svc.secrets[0].envName=PASSWORD_LOGIN" --set "services.$svc.secrets[0].objectName=x"
           done
 
   # The image list is read from the same file deploy.yml uses, so a new image is checked here too.

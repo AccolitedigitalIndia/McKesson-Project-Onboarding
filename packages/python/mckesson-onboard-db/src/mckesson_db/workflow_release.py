@@ -168,9 +168,30 @@ def unsupported_syntax(sql: str) -> str | None:
 
 
 def rewrites(sql: str) -> list[str]:
-    """The UPDATE / DELETE / TRUNCATE statements of a script, shortened: the ones that change rows that
-    may already exist (a release otherwise only adds what is missing)."""
-    return [" ".join(st.split())[:110] for st in split_statements(sql) if _REWRITE.match(st)]
+    """The UPDATE / DELETE / TRUNCATE statements of a script (whitespace collapsed): the ones that change
+    rows that may already exist (a release otherwise only adds what is missing)."""
+    return [" ".join(st.split()) for st in split_statements(sql) if _REWRITE.match(st)]
+
+
+_TARGET = re.compile(r"^(UPDATE|DELETE\s+FROM|TRUNCATE(?:\s+TABLE)?)\s+([\w.]+)", re.IGNORECASE)
+
+
+def rewrite_scope(statement: str) -> tuple[str, str | None]:
+    """(what it does, its scope) for a rewriting statement. The scope is ``None`` when the statement is
+    limited to nothing a release owns: it then needs ``--allow-updates``. A release owns the draft
+    versions its scripts name (``version_no = N``: the database refuses any change to a published one) and rows still as seeded (``updated_by`` the system user)."""
+    match = _TARGET.match(statement)
+    what = (
+        f"{' '.join(match.group(1).upper().split())} {match.group(2)}" if match else statement[:60]
+    )
+    if re.search(r"\bversion_no\s*=\s*\d+\b", statement):
+        return (
+            what,
+            "only a draft workflow version (the database refuses changes to a published one)",
+        )
+    if re.search(rf"\bupdated_by\s*=\s*'{SYSTEM_USER}'", statement):
+        return what, "only rows nobody edited since the seed, ie updated_by is the system user"
+    return what, None
 
 
 def freeze(sql: str) -> str:
@@ -264,7 +285,8 @@ def generate(
     revision = _next_revision(versions_dir)
     base = down_revision or _head(migrations_dir)
     frozen: dict[str, str] = {}
-    rewritten: list[str] = []
+    listed: list[str] = []
+    unscoped: list[str] = []
     for path in [*_scripts(source), workflow_script]:
         original = path.read_text(encoding="utf-8")
         found = unsupported_syntax(original)
@@ -273,13 +295,20 @@ def generate(
                 f"{path.name} uses {found!r}: the release loader splits statements at semicolons "
                 "and does not understand $-quoting or /* */ comments. Write it another way."
             )
-        rewritten += [f"{path.name}: {text}" for text in rewrites(original)]
+        for statement in rewrites(original):
+            what, scope = rewrite_scope(statement)
+            listed.append(
+                f"{path.name}: {what}: {scope or 'NOT limited to rows this release owns'}"
+            )
+            if scope is None:
+                unscoped.append(f"{path.name}: {statement[:200]}")
         frozen[path.name] = freeze(original)
-    if rewritten and not allow_updates:
+    if unscoped and not allow_updates:
         raise ValueError(
-            "These statements rewrite rows that may already exist (a release otherwise only adds "
-            "what is missing). Run again with --allow-updates if they are meant, and they are listed "
-            "in the revision:\n  " + "\n  ".join(rewritten)
+            "These statements rewrite rows that may already exist and are not limited to the version "
+            "this release builds or to rows still as seeded (a release otherwise only adds what is "
+            "missing). Limit them, or run again with --allow-updates if they are meant:\n  "
+            + "\n  ".join(unscoped)
         )
     frozen["190_publish.sql"] = publish_script(
         publish_template.read_text(encoding="utf-8"), workflow_key=workflow_key, version=version
@@ -298,10 +327,10 @@ def generate(
             replaces=repr(replaces),
             note=(note or f"Release of {workflow_key} version {version}.").replace('"""', "'''"),
             rewrites=(
-                "\nStatements that rewrite rows that may already exist (``--allow-updates``):\n\n"
-                + "\n".join(f"* {line.replace(chr(34) * 3, chr(39) * 3)}" for line in rewritten)
+                "\nStatements that change rows that may already exist (each is limited as shown):\n\n"
+                + "\n".join(f"* {line.replace(chr(34) * 3, chr(39) * 3)}" for line in listed)
                 + "\n"
-                if rewritten
+                if listed
                 else ""
             ),
             effect=(

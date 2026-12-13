@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import shutil
 from pathlib import Path
 
 import pytest
@@ -101,3 +102,81 @@ def test_a_release_names_are_checked_and_an_existing_folder_is_never_overwritten
             migrations_dir=tmp_path,
             down_revision="x",
         )
+
+
+def test_a_statement_not_limited_to_what_the_release_owns_is_refused_unless_allowed(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "source"
+    shutil.copytree(SOURCE, source, ignore=shutil.ignore_patterns("__pycache__"))
+    with (source / "040_data_fields.sql").open("a", encoding="utf-8", newline="\n") as handle:
+        handle.write("\nUPDATE config.data_field SET inherit = true;\n")
+    (tmp_path / "versions").mkdir()
+    with pytest.raises(ValueError, match="allow-updates"):
+        wr.generate(
+            workflow_key="onboarding_v2",
+            version=1,
+            name="onboarding_v2_1",
+            source=source,
+            migrations_dir=tmp_path,
+            down_revision="RULE_0001",
+        )
+    assert not (tmp_path / "releases").exists()  # nothing is written when a script is refused
+    _, revision_file = wr.generate(
+        workflow_key="onboarding_v2",
+        version=1,
+        name="onboarding_v2_1",
+        source=source,
+        migrations_dir=tmp_path,
+        down_revision="RULE_0001",
+        allow_updates=True,
+    )
+    assert "NOT limited to rows this release owns" in revision_file.read_text(encoding="utf-8")
+
+
+def test_the_real_scripts_only_rewrite_rows_the_release_owns(tmp_path: Path) -> None:
+    (tmp_path / "versions").mkdir()
+    _, revision_file = wr.generate(
+        workflow_key="onboarding_v2",
+        version=1,
+        name="onboarding_v2_1",
+        migrations_dir=tmp_path,
+        down_revision="RULE_0001",
+    )  # no allow_updates: every UPDATE/DELETE is limited
+    assert "NOT limited" not in revision_file.read_text(encoding="utf-8")
+
+
+def test_the_scope_of_a_rewrite_is_its_own_version_or_rows_as_seeded() -> None:
+    assert wr.rewrite_scope("DELETE FROM config.t WHERE v.version_no = 2")[1]
+    assert wr.rewrite_scope("DELETE FROM config.t WHERE v.status = 'draft'")[1] is None
+    assert wr.rewrite_scope(f"UPDATE config.t SET a = 1 WHERE updated_by = '{wr.SYSTEM_USER}'")[1]
+    assert wr.rewrite_scope("UPDATE config.t SET a = 1") == ("UPDATE config.t", None)
+
+
+def test_rewrites_finds_update_delete_and_truncate_outside_strings_and_comments() -> None:
+    sql = (
+        "-- UPDATE in a comment\n"
+        "INSERT INTO t (v) VALUES ('DELETE FROM x');\n"
+        "UPDATE t SET v = 1;\n"
+        "DELETE FROM t WHERE v = 2;\n"
+        "TRUNCATE t;\n"
+    )
+    found = wr.rewrites(sql)
+    assert len(found) == 3
+    assert wr.rewrites("INSERT INTO t (v) VALUES ('UPDATE');") == []
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "DO $$ BEGIN PERFORM 1; END $$;",
+        "SELECT $tag$a;b$tag$;",
+        "SELECT 1; /* a; comment */",
+    ],
+)
+def test_syntax_the_statement_splitter_cannot_read_is_refused(sql: str) -> None:
+    assert wr.unsupported_syntax(sql)
+
+
+def test_dollar_signs_and_block_comments_inside_strings_or_line_comments_are_fine() -> None:
+    assert not wr.unsupported_syntax("INSERT INTO t VALUES ('$$ /* x */');\n-- $$ and /* here\n")
