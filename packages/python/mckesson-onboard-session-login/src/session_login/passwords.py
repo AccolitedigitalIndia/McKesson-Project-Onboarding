@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 import secrets
 import unicodedata
-from datetime import date
+from datetime import UTC, date, datetime
 from functools import cache
 
 from argon2 import PasswordHasher
@@ -63,7 +63,7 @@ def normalise_dob(value: str) -> str:
         parsed = date.fromisoformat(value.strip())
     except ValueError as e:
         raise ValueError("not a date") from e
-    if parsed.year < 1900 or parsed > date.today():
+    if parsed.year < 1900 or parsed > datetime.now(UTC).date():
         raise ValueError("not a plausible date of birth")
     return parsed.isoformat()
 

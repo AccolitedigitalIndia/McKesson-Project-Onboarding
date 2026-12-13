@@ -66,3 +66,15 @@ def test_the_router_exists_in_dev_and_none_in_prod_with_the_flag(
     monkeypatch.setenv("ENVIRONMENT", "prod")
     with pytest.raises(PasswordLoginNotAllowed):
         password_login_router(only_user_type="external")
+
+
+def test_old_failures_lapse_so_they_do_not_add_up_for_ever() -> None:
+    from datetime import UTC, datetime, timedelta
+
+    from session_login.password_login import LOCK_DURATION, _recent
+
+    now = datetime(2026, 1, 1, tzinfo=UTC)
+    assert _recent(4, None, now) == 0
+    assert _recent(4, now - timedelta(minutes=1), now) == 4
+    assert _recent(4, now - LOCK_DURATION, now) == 0
+    assert _recent(4, now - timedelta(days=30), now) == 0

@@ -14,6 +14,7 @@ from __future__ import annotations
 import os
 import time
 from collections import deque
+from collections.abc import Awaitable, Callable
 
 from fastapi import HTTPException, Request
 from mckesson_logging import get_logger
@@ -70,7 +71,7 @@ def reset() -> None:
     _hits.clear()
 
 
-def limit(route: str):  # type: ignore[no-untyped-def]
+def limit(route: str) -> Callable[[Request], Awaitable[None]]:
     """A FastAPI dependency: 429 with `Retry-After` once a client is over the limit for `route`."""
 
     async def dependency(request: Request) -> None:

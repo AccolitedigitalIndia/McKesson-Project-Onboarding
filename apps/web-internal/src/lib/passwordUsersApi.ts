@@ -6,32 +6,27 @@
  * line number, a column name and a fixed sentence: never a value from the file).
  */
 
-import { API_PATHS } from "@mckesson/api-types";
+import {
+  API_PATHS,
+  PasswordUserImportErrorsSchema,
+  PasswordUserImportResultSchema,
+  type PasswordImportRowStatus,
+} from "@mckesson/api-types";
 import { useMutation } from "@tanstack/react-query";
 
 export const MAX_IMPORT_BYTES = 256 * 1024;
 
 export type ImportProblem = { line: number; column: string; message: string };
-export type ImportRowStatus = "created" | "exists";
+export type ImportRowStatus = PasswordImportRowStatus;
 
 export type ImportResult =
   | { ok: true; created: number; exists: number; rows: { line: number; status: ImportRowStatus }[] }
   | { ok: false; status: number; problems: ImportProblem[] };
 
+// A 422 whose body is not the expected list of problems yields none, so the page says "failed".
 function problemsOf(body: unknown): ImportProblem[] {
-  const list = (body as { errors?: unknown } | null)?.errors;
-  if (!Array.isArray(list)) return [];
-  return list.slice(0, 200).flatMap((item) => {
-    const { line, column, message } = (item ?? {}) as Record<string, unknown>;
-    if (typeof line !== "number" || typeof message !== "string") return [];
-    return [
-      {
-        line,
-        column: typeof column === "string" ? column.slice(0, 40) : "",
-        message: message.slice(0, 200),
-      },
-    ];
-  });
+  const parsed = PasswordUserImportErrorsSchema.safeParse(body);
+  return parsed.success ? parsed.data.errors.slice(0, 200) : [];
 }
 
 export async function postUserImport(csv: string): Promise<ImportResult> {
@@ -48,21 +43,10 @@ export async function postUserImport(csv: string): Promise<ImportResult> {
     // No JSON body: the status alone says what happened.
   }
   if (response.ok) {
-    const data = (body ?? {}) as Record<string, unknown>;
-    const rows = Array.isArray(data.rows)
-      ? data.rows.flatMap((r) => {
-          const { line, status } = (r ?? {}) as Record<string, unknown>;
-          return typeof line === "number" && (status === "created" || status === "exists")
-            ? [{ line, status: status as ImportRowStatus }]
-            : [];
-        })
-      : [];
-    return {
-      ok: true,
-      created: typeof data.created === "number" ? data.created : 0,
-      exists: typeof data.exists === "number" ? data.exists : 0,
-      rows,
-    };
+    // A 200 in a shape the page does not expect is a failure, not an import of nothing.
+    const parsed = PasswordUserImportResultSchema.safeParse(body);
+    if (!parsed.success) throw new Error("user import failed: unexpected response");
+    return { ok: true, ...parsed.data };
   }
   return { ok: false, status: response.status, problems: problemsOf(body) };
 }

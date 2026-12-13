@@ -49,11 +49,13 @@ class UserCredential(StandardColumns, Base):
     answer_2_hash: Mapped[str | None] = mapped_column(Text)
     setup_failed_attempts: Mapped[int] = mapped_column(Integer, server_default=text("0"))
     setup_locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    setup_last_failed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     password_changed_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
     failed_attempts: Mapped[int] = mapped_column(Integer, server_default=text("0"))
     locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_failed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     __table_args__ = (
         UniqueConstraint("user_uid", name="user_credential_user_uid_uk"),

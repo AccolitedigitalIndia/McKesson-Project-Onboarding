@@ -71,6 +71,19 @@ def test_it_does_nothing_when_environment_is_unset(monkeypatch: pytest.MonkeyPat
     module.upgrade()
 
 
+@pytest.mark.parametrize("value", ["dev", "qa"])
+def test_the_downgrade_revokes_the_grant_in_dev_and_qa(
+    monkeypatch: pytest.MonkeyPatch, value: str
+) -> None:
+    monkeypatch.setenv("ENVIRONMENT", value)
+    module: Any = _load()
+    seen: list[Any] = []
+    module.op = type("Op", (), {"get_bind": staticmethod(lambda: "conn")})
+    module.revoke_portal_admin_permissions = lambda bind: seen.append(bind)
+    module.downgrade()
+    assert seen == ["conn"]
+
+
 def test_the_revision_chains_after_the_password_table() -> None:
     module: Any = _load()
     assert module.revision == "PWLOGIN_0002" and module.down_revision == "PWLOGIN_0001"

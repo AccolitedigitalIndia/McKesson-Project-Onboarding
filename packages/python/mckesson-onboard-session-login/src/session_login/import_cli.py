@@ -22,8 +22,8 @@ from pathlib import Path
 
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from session_login.password_login import environment_allowed
-from session_login.user_import import MAX_BYTES, ImportRejected, import_users
+from session_login.password_login import CheckBusy, environment_allowed
+from session_login.user_import import MAX_BYTES, ImportRejected, import_users, prepare_import
 
 
 def _async_url(url: str) -> str:
@@ -40,13 +40,17 @@ async def _run(path: Path, url: str) -> int:
         return 2
     engine = create_async_engine(_async_url(url))
     try:
+        prepared = await prepare_import(content)
         async with async_sessionmaker(engine)() as db, db.begin():
-            result = await import_users(db, content)
+            result = await import_users(db, prepared)
     except ImportRejected as e:
         sys.stderr.write("Nothing was imported. Fix these and run it again:\n")
         for p in e.problems:
             where = f"line {p.line}" if p.line > 0 else "file"
             sys.stderr.write(f"  {where}, {p.column}: {p.message}\n")
+        return 1
+    except CheckBusy:
+        sys.stderr.write("Too busy. Try again.\n")
         return 1
     finally:
         await engine.dispose()

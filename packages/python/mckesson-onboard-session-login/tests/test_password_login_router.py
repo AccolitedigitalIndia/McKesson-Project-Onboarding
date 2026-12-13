@@ -227,3 +227,31 @@ def test_set_password_from_another_origin_is_refused() -> None:
     assert _setup(_client(backend), origin="https://evil.example").status_code == 403
     assert _setup(_client(backend), origin=None).status_code == 403
     assert backend.calls == []
+
+
+@pytest.mark.parametrize("path", ["/auth/password/status", "/auth/password/set-password"])
+def test_the_other_two_routes_also_refuse_another_origin(path: str) -> None:
+    backend = _FakeBackend(CredentialStatus(True, False, ("q1?", "q2?")))
+    client = _client(backend)
+    body = {
+        "email": "a@example.com",
+        "dob": "1990-04-02",
+        "answer_1": "x",
+        "answer_2": "y",
+        "password": "a long enough password",
+    }
+    for headers in ({"origin": "https://evil.example"}, {}):
+        assert client.post(path, json=body, headers=headers).status_code == 403
+    assert backend.calls == []
+
+
+def test_no_email_or_password_reaches_the_log() -> None:
+    from structlog.testing import capture_logs
+
+    secret_body = {"email": "someone.private@example.com", "password": "hunter2-hunter2"}
+    with capture_logs() as logs:
+        _post(_client(_FakeBackend(LoginRefused("bad_password"))), secret_body)
+        _post(_client(_FakeBackend("s")), secret_body)
+    text = repr(logs)
+    assert "someone.private" not in text and "hunter2" not in text
+    assert any(entry["event"] == "password_login_failed" for entry in logs)

@@ -58,19 +58,21 @@ describe("Dev/QA password sign-in page (/login/ba)", () => {
   describe("looking the address up as it is typed", () => {
     const button = () => screen.queryByText(PASSWORD_LOGIN.continue);
 
-    it("shows no button until the address is known to be a user here", async () => {
+    it("shows the button for a well-formed address, and looks it up once when the typing stops", async () => {
       statusCall.mockResolvedValue(HAS_PASSWORD);
       render(<Screen />);
       expect(button()).toBeNull();
+      type("email", "a@example");
+      expect(button()).toBeNull(); // not shaped like an email yet
       type("email", "a@example.com");
-      expect(button()).toBeNull(); // nothing yet: the lookup waits for the typing to stop
+      expect(button()).not.toBeNull();
+      expect(statusCall).not.toHaveBeenCalled(); // the lookup waits for the typing to stop
 
-      await waitFor(() => expect(button()).not.toBeNull(), { timeout: 3000 });
-      expect(statusCall).toHaveBeenCalledTimes(1);
+      await waitFor(() => expect(statusCall).toHaveBeenCalledTimes(1), { timeout: 3000 });
       expect(statusCall).toHaveBeenCalledWith({ email: "a@example.com" });
     });
 
-    it("shows a message and no button for an address that is not a user", async () => {
+    it("shows a message for an address that is not a user, and Continue goes no further", async () => {
       statusCall.mockResolvedValue(UNKNOWN);
       render(<Screen />);
       type("email", "nobody@example.com");
@@ -78,7 +80,9 @@ describe("Dev/QA password sign-in page (/login/ba)", () => {
       await waitFor(() => expect(screen.getByText(PASSWORD_LOGIN.noAccount)).toBeTruthy(), {
         timeout: 3000,
       });
-      expect(button()).toBeNull();
+      submitForm();
+      await waitFor(() => expect(statusCall).toHaveBeenCalledTimes(2)); // asked again, not cached
+      expect(document.getElementById("password")).toBeNull();
     });
 
     it("does not look up something that is not shaped like an email", async () => {
@@ -88,12 +92,12 @@ describe("Dev/QA password sign-in page (/login/ba)", () => {
       expect(statusCall).not.toHaveBeenCalled();
     });
 
-    it("hides the button again as soon as the address is changed", async () => {
+    it("hides the button when the address stops being well-formed", async () => {
       statusCall.mockResolvedValue(HAS_PASSWORD);
       render(<Screen />);
       type("email", "a@example.com");
-      await waitFor(() => expect(button()).not.toBeNull(), { timeout: 3000 });
-      type("email", "a@example.co");
+      await waitFor(() => expect(statusCall).toHaveBeenCalledTimes(1), { timeout: 3000 });
+      type("email", "a@example");
       expect(button()).toBeNull();
     });
 
@@ -119,6 +123,42 @@ describe("Dev/QA password sign-in page (/login/ba)", () => {
         timeout: 3000,
       });
       expect(screen.queryByText(PASSWORD_LOGIN.unavailable)).toBeNull();
+    });
+
+    it("lets the user try again: Continue runs a fresh lookup and goes on", async () => {
+      statusCall.mockRejectedValueOnce(new Error("503")).mockResolvedValue(HAS_PASSWORD);
+      render(<Screen />);
+      type("email", "a@example.com");
+      await waitFor(() => expect(screen.getByText(PASSWORD_LOGIN.failed)).toBeTruthy(), {
+        timeout: 3000,
+      });
+      expect(screen.getByText(PASSWORD_LOGIN.continue)).toBeTruthy();
+
+      submitForm();
+
+      await waitFor(() => expect(field("password")).toBeTruthy());
+      expect(statusCall).toHaveBeenCalledTimes(2);
+      expect(screen.queryByText(PASSWORD_LOGIN.failed)).toBeNull();
+    });
+
+    it("does not reset the state of a newer lookup when an older one ends", async () => {
+      let failA: (e: Error) => void = () => {};
+      statusCall.mockImplementationOnce(
+        () =>
+          new Promise((_, reject) => {
+            failA = reject;
+          }),
+      );
+      render(<Screen />);
+      type("email", "a@example.com");
+      await waitFor(() => expect(statusCall).toHaveBeenCalledTimes(1), { timeout: 3000 });
+      type("email", "b@example.com"); // a newer address is typed while A is in flight
+      reset.mockClear();
+
+      failA(new Error("late"));
+      await new Promise((r) => setTimeout(r, 50));
+
+      expect(reset).not.toHaveBeenCalled();
     });
 
     it("ignores a failure for an address that is no longer the one typed", async () => {
@@ -152,7 +192,8 @@ describe("Dev/QA password sign-in page (/login/ba)", () => {
       expect(hidden.value).toBe("a@example.com");
       expect(hidden.readOnly).toBe(true);
       expect(hidden.className).toContain("sr-only");
-      expect(hidden.getAttribute("aria-hidden")).toBe("true");
+      expect(hidden.hasAttribute("aria-hidden")).toBe(false);
+      expect(hidden.tabIndex).toBe(-1);
     });
 
     it("shows the generic message with the reference on a 403 role_pending (no navigation)", async () => {
@@ -335,6 +376,83 @@ describe("Dev/QA password sign-in page (/login/ba)", () => {
       expect(field("password").value).toBe("");
       expect(setupCall).toHaveBeenCalledTimes(1);
     });
+
+    it("drops the date and the answers as soon as the password is set, before the sign-in ends", async () => {
+      setupCall.mockResolvedValue({ ok: true });
+      loginCall.mockReturnValue(new Promise(() => {})); // the sign-in never ends
+      await toSetup();
+      fillSetup();
+      submitForm();
+
+      await waitFor(() => expect(loginCall).toHaveBeenCalledTimes(1));
+      await waitFor(() => expect(field("answer1").value).toBe(""));
+      expect(field("answer2").value).toBe("");
+      expect(field("dob").value).toBe("");
+      expect(field("new-password").value).toBe("");
+      expect(field("repeat-password").value).toBe("");
+    });
+
+    it("keeps no secret on the way back to the setup after the password was set and the sign-in failed", async () => {
+      setupCall.mockResolvedValue({ ok: true });
+      loginCall.mockResolvedValue({ ok: false, status: 401, rolePending: false });
+      await toSetup();
+      fillSetup();
+      submitForm();
+      await waitFor(() => expect(field("password")).toBeTruthy());
+
+      fireEvent.click(screen.getByText(PASSWORD_LOGIN.back));
+      type("email", "a@example.com");
+      submitForm();
+      await waitFor(() => expect(field("dob")).toBeTruthy());
+
+      expect(field("dob").value).toBe("");
+      expect(field("answer1").value).toBe("");
+      expect(field("answer2").value).toBe("");
+    });
+
+    it("marks the field the message is about and focuses it after a failed submit", async () => {
+      await toSetup();
+      fillSetup("short", "short");
+      submitForm();
+      await waitFor(() => expect(screen.getByText(PASSWORD_LOGIN.passwordRules)).toBeTruthy());
+      expect(field("new-password").getAttribute("aria-invalid")).toBe("true");
+      expect(field("new-password").getAttribute("aria-describedby")).toContain("ba-error");
+      expect(field("repeat-password").getAttribute("aria-invalid")).toBeNull();
+      expect(document.activeElement).toBe(field("new-password"));
+
+      type("new-password", "a brand new password");
+      type("repeat-password", "a different password");
+      submitForm();
+      await waitFor(() => expect(screen.getByText(PASSWORD_LOGIN.passwordsDiffer)).toBeTruthy());
+      expect(field("repeat-password").getAttribute("aria-invalid")).toBe("true");
+      expect(field("repeat-password").getAttribute("aria-describedby")).toContain("ba-error");
+      expect(field("new-password").getAttribute("aria-invalid")).toBeNull();
+      expect(document.activeElement).toBe(field("repeat-password"));
+    });
+
+    it("focuses the message when no field is to blame (401)", async () => {
+      setupCall.mockResolvedValue({ ok: false, status: 401, passwordRules: false });
+      await toSetup();
+      fillSetup();
+      submitForm();
+
+      await waitFor(() => expect(screen.getByText(/The details do not match\./)).toBeTruthy());
+      expect(document.activeElement).toBe(document.getElementById("ba-error")?.parentElement);
+      expect(field("repeat-password").getAttribute("aria-invalid")).toBeNull();
+    });
+
+    it.each([422, 429, 500])(
+      "says something went wrong, not 'answer both questions', on a %i that is not a password rule",
+      async (status) => {
+        setupCall.mockResolvedValue({ ok: false, status, passwordRules: false });
+        await toSetup();
+        fillSetup();
+        submitForm();
+
+        await waitFor(() => expect(screen.getByText(PASSWORD_LOGIN.failed)).toBeTruthy());
+        expect(screen.queryByText(PASSWORD_LOGIN.answersMissing)).toBeNull();
+      },
+    );
 
     it("goes to the password step when the password was set but the sign-in failed", async () => {
       setupCall.mockResolvedValue({ ok: true });

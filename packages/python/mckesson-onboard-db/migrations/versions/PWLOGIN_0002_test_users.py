@@ -24,7 +24,7 @@ exists only for the test suites, which need an empty database; it can switch see
 so it has no use in a deployment.
 
 Re-running is safe: an existing user, tenant, membership, role or credential is left as it is (a
-password already chosen is never replaced). The downgrade removes nothing: users and passwords
+password already chosen is never replaced). The downgrade removes the permission mappings it added, not users or passwords:
 stay (delete a user to delete its credential, which cascades).
 
 Revision ID: PWLOGIN_0002
@@ -105,6 +105,18 @@ def grant_portal_admin_permissions(bind: sa.engine.Connection) -> None:
         raise ValueError("a portal.admin permission does not exist in auth_permission")
 
 
+def revoke_portal_admin_permissions(bind: sa.engine.Connection) -> None:
+    """Undo `grant_portal_admin_permissions`: remove exactly those mappings (and no others)."""
+    bind.execute(
+        sa.text(
+            "DELETE FROM onboard.auth_group_permission gp USING onboard.auth_group g, "
+            "onboard.auth_permission p WHERE gp.group_uid = g.uid AND gp.permission_uid = p.uid "
+            "AND g.group_name = 'portal.admin' AND p.code = ANY(:codes)"
+        ),
+        {"codes": list(PORTAL_ADMIN_PERMISSIONS)},
+    )
+
+
 def runs_here(environ: Mapping[str, str] | None = None) -> bool:
     """True only for ``ENVIRONMENT`` = ``dev`` or ``qa`` (case and spaces ignored)."""
     env = os.environ if environ is None else environ
@@ -144,6 +156,11 @@ def _provision_one(bind: sa.engine.Connection, e: Mapping[str, Any]) -> None:
         sa.text('SELECT uid FROM onboard."user" WHERE user_type = :k AND lower(email) = lower(:e)'),
         {"k": kind, "e": email},
     ).scalar()
+    if uid is not None:
+        # Someone who already exists is left exactly as they are (as the CSV import does): a listed
+        # entry must never add a tenant, a role or a claimable credential to an existing account.
+        _log.warning("test_user_skipped: the user already exists")
+        return
     if uid is None:
         uid = bind.execute(
             sa.text(
@@ -227,5 +244,9 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    # Deliberately empty: removing people (and a password someone chose) is not a schema change.
-    _log.warning("PWLOGIN_0002 downgrade removes nothing: delete the users by hand if needed")
+    # The permission mappings this revision added are removed; people (and a password someone chose)
+    # are not: removing them is not a schema change, delete the users by hand if needed.
+    if not runs_here():
+        _log.warning("migration_skipped_not_dev_qa: PWLOGIN_0002 downgrade does nothing here")
+        return
+    revoke_portal_admin_permissions(op.get_bind())

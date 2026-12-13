@@ -201,3 +201,83 @@ async def test_upgrading_in_dev_creates_nobody(engine: AsyncEngine) -> None:
     finally:
         async with engine.begin() as c:
             await c.exec_driver_sql(_CLEAR_ADMIN_GRANTS)
+
+
+async def test_an_entry_for_someone_who_exists_adds_nothing(engine: AsyncEngine) -> None:
+    async with engine.begin() as c:
+        await c.exec_driver_sql(
+            'INSERT INTO onboard."user" (user_type, email, display_name, status) '
+            "VALUES ('internal', 'pw-staff@example.com', 'Existing', 'active')"
+        )
+    await _provision(engine, _entry())
+    async with engine.connect() as c:
+        assert await scalar(c, "SELECT count(*) FROM onboard.user_credential") == 0
+        assert (
+            await scalar(
+                c,
+                "SELECT count(*) FROM onboard.user_group x JOIN onboard.\"user\" u ON u.uid = x.user_uid WHERE u.email = 'pw-staff@example.com'",
+            )
+            == 0
+        )
+        assert (
+            await scalar(
+                c,
+                "SELECT count(*) FROM onboard.user_tenant x JOIN onboard.\"user\" u ON u.uid = x.user_uid WHERE u.email = 'pw-staff@example.com'",
+            )
+            == 0
+        )
+
+
+async def test_the_grant_is_idempotent_and_the_downgrade_removes_only_those_mappings(
+    engine: AsyncEngine,
+) -> None:
+    module = _module()
+    held = (
+        "SELECT p.code FROM onboard.auth_group_permission gp "
+        "JOIN onboard.auth_group g ON g.uid = gp.group_uid "
+        "JOIN onboard.auth_permission p ON p.uid = gp.permission_uid "
+        "WHERE g.group_name = :g ORDER BY p.code"
+    )
+    alembic("downgrade", revision_before("PWLOGIN_0002"), environment="dev")
+    async with engine.begin() as c:
+        await c.exec_driver_sql(_CLEAR_ADMIN_GRANTS)
+        # A mapping of another role, which the downgrade must not touch.
+        await c.exec_driver_sql(
+            "INSERT INTO onboard.auth_group_permission (group_uid, permission_uid) "
+            "SELECT g.uid, p.uid FROM onboard.auth_group g, onboard.auth_permission p "
+            "WHERE g.group_name = 'primary' AND p.code = 'access.send_invitation' "
+            "ON CONFLICT DO NOTHING"
+        )
+    try:
+        alembic("upgrade", "head", environment="dev", seed=True)
+        async with engine.begin() as c:
+            await c.run_sync(lambda sync: module.grant_portal_admin_permissions(sync))  # 2nd time
+        async with engine.connect() as c:
+            result = await c.exec_driver_sql(held.replace(":g", "'portal.admin'"))
+            assert [r[0] for r in result] == sorted(module.PORTAL_ADMIN_PERMISSIONS)
+        alembic("downgrade", revision_before("PWLOGIN_0002"), environment="dev")
+        async with engine.connect() as c:
+            admin = await c.exec_driver_sql(held.replace(":g", "'portal.admin'"))
+            primary = await c.exec_driver_sql(held.replace(":g", "'primary'"))
+            assert [r[0] for r in admin] == []
+            assert "access.send_invitation" in [r[0] for r in primary]
+    finally:
+        async with engine.begin() as c:
+            await c.exec_driver_sql(_CLEAR_ADMIN_GRANTS)
+        alembic("upgrade", "head", environment="dev")
+
+
+async def test_seed_off_grants_nothing(engine: AsyncEngine) -> None:
+    alembic("downgrade", revision_before("PWLOGIN_0002"), environment="dev")
+    async with engine.begin() as c:
+        await c.exec_driver_sql(_CLEAR_ADMIN_GRANTS)
+    alembic("upgrade", "head", environment="dev", seed=False)  # PWLOGIN_SEED=off
+    async with engine.connect() as c:
+        assert (
+            await scalar(
+                c,
+                "SELECT count(*) FROM onboard.auth_group_permission gp JOIN onboard.auth_group g "
+                "ON g.uid = gp.group_uid WHERE g.group_name = 'portal.admin'",
+            )
+            == 0
+        )
