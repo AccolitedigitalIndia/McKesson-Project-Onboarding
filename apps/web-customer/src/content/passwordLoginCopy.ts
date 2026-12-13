@@ -1,3 +1,5 @@
+import { MIN_PASSWORD_LENGTH } from "@mckesson/api-types";
+
 // The dev/QA-only email + password page (/login/ba, ADR-0009). Not linked from anywhere: people type
 // the address. The wording is deliberately plain.
 export const PASSWORD_LOGIN = {
@@ -27,7 +29,7 @@ export const PASSWORD_LOGIN = {
   setupSubmitting: "Setting password…",
   setupWrong: "The details do not match.",
   passwordSetSignIn: "Your password is set. Sign in with it.",
-  passwordRules: "The password must have at least 12 characters.",
+  passwordRules: `The password must have at least ${MIN_PASSWORD_LENGTH} characters.`,
   passwordsDiffer: "The two passwords are not the same.",
   dobMissing: "Enter your complete date of birth (day, month and year).",
   answersMissing: "Answer both questions.",

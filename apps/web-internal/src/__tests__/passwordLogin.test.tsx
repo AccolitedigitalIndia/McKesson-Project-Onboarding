@@ -195,6 +195,46 @@ describe("the dev/QA password page (/login/ba)", () => {
     expect(container.textContent).not.toContain(PASSWORD_LOGIN.unavailable);
   });
 
+  it.each([429, 503])(
+    "lets the user try again after a %i: Continue runs a fresh lookup and goes on",
+    async (failure) => {
+      let calls = 0;
+      server((url) =>
+        url === "/auth/password/status"
+          ? ++calls === 1
+            ? new Response("{}", { status: failure })
+            : json(200, HAS_PASSWORD)
+          : undefined,
+      );
+      await renderAt("/login/ba");
+      type("email", "a@example.com");
+      await submitForm();
+      expect(container.textContent).toContain(PASSWORD_LOGIN.failed);
+      expect(container.textContent).toContain(PASSWORD_LOGIN.continue);
+
+      await submitForm();
+
+      expect(postedTo("/auth/password/status")).toHaveLength(2);
+      expect(document.getElementById("password")).not.toBeNull();
+      expect(container.textContent).not.toContain(PASSWORD_LOGIN.failed);
+    },
+  );
+
+  it("treats a status answer with a renamed field as a failure, not as 'no password yet'", async () => {
+    server((url) =>
+      url === "/auth/password/status"
+        ? json(200, { exists: true, passwordSet: false, questions: ["a", "b"] })
+        : undefined,
+    );
+    await renderAt("/login/ba");
+
+    type("email", "a@example.com");
+    await submitForm();
+
+    expect(container.textContent).toContain(PASSWORD_LOGIN.failed);
+    expect(document.getElementById("dob")).toBeNull();
+  });
+
   it("ignores a failure for an address that is no longer the one typed", async () => {
     let answerA: (r: Response) => void = () => {};
     fetchMock.mockImplementation(
@@ -231,7 +271,8 @@ describe("the dev/QA password page (/login/ba)", () => {
     expect(hidden.value).toBe("a@example.com");
     expect(hidden.readOnly).toBe(true);
     expect(hidden.className).toContain("sr-only");
-    expect(hidden.getAttribute("aria-hidden")).toBe("true");
+    expect(hidden.hasAttribute("aria-hidden")).toBe(false);
+    expect(hidden.tabIndex).toBe(-1);
   });
 
   it("shows a message and no way on for an address that is not a user", async () => {
@@ -250,13 +291,16 @@ describe("the dev/QA password page (/login/ba)", () => {
     expect(document.getElementById("dob")).toBeNull();
   });
 
-  it("shows the button only once the address is known to be a user (looked up as typed)", async () => {
+  it("shows the button for a well-formed address and looks it up once the typing stops", async () => {
     server((url) => (url === "/auth/password/status" ? json(200, HAS_PASSWORD) : undefined));
     await renderAt("/login/ba");
     expect(container.textContent).not.toContain(PASSWORD_LOGIN.continue);
 
-    type("email", "a@example.com");
+    type("email", "a@example");
     expect(container.textContent).not.toContain(PASSWORD_LOGIN.continue);
+    type("email", "a@example.com");
+    expect(container.textContent).toContain(PASSWORD_LOGIN.continue);
+    expect(fetchMock).not.toHaveBeenCalled();
     await act(async () => {
       await new Promise((r) => setTimeout(r, 700));
     });
@@ -296,6 +340,29 @@ describe("the dev/QA password page (/login/ba)", () => {
       expect(container.textContent).toContain("First pet?");
       expect(container.textContent).toContain("First city?");
       expect(document.getElementById("repeat-password")).not.toBeNull();
+    });
+
+    it("drops the date and the answers as soon as the password is set, before the sign-in ends", async () => {
+      server((url) =>
+        url === "/auth/password/status"
+          ? json(200, NO_PASSWORD)
+          : url === "/auth/password/set-password"
+            ? new Response(null, { status: 204 })
+            : url === "/auth/password/login"
+              ? new Promise<Response>(() => {}) // the sign-in never ends
+              : undefined,
+      );
+      await toSetup();
+      fillSetup();
+      await act(async () => {
+        document.querySelector("form")!.requestSubmit();
+        await new Promise((r) => setTimeout(r, 20));
+      });
+
+      expect(postedTo("/auth/password/login")).toHaveLength(1);
+      for (const id of ["dob", "answer1", "answer2", "new-password", "repeat-password"]) {
+        expect((document.getElementById(id) as HTMLInputElement).value).toBe("");
+      }
     });
 
     it("sets the password, then signs in with it", async () => {
@@ -385,6 +452,75 @@ describe("the dev/QA password page (/login/ba)", () => {
       expect(postedTo("/auth/password/login")).toHaveLength(0);
       expect((document.getElementById("answer1") as HTMLInputElement).value).toBe("Rex");
       expect((document.getElementById("new-password") as HTMLInputElement).value).toBe("");
+    });
+
+    it.each([422, 429, 500])(
+      "says something went wrong, not 'answer both questions', on a %i that is not a password rule",
+      async (status) => {
+        server((url) =>
+          url === "/auth/password/status"
+            ? json(200, NO_PASSWORD)
+            : url === "/auth/password/set-password"
+              ? json(status, { detail: "other" })
+              : undefined,
+        );
+        await toSetup();
+        fillSetup();
+        await submitForm();
+
+        expect(container.textContent).toContain(PASSWORD_LOGIN.failed);
+        expect(container.textContent).not.toContain(PASSWORD_LOGIN.answersMissing);
+      },
+    );
+
+    it("shows the reference of the standard error envelope on a server error", async () => {
+      server((url) =>
+        url === "/auth/password/status"
+          ? json(200, NO_PASSWORD)
+          : url === "/auth/password/set-password"
+            ? json(500, { error: { code: "internal_error", message: "m", reference: "ab12-cd34" } })
+            : undefined,
+      );
+      await toSetup();
+      fillSetup();
+      await submitForm();
+
+      expect(container.textContent).toContain("ab12-cd34");
+    });
+
+    it("marks the field the message is about and focuses it after a failed submit", async () => {
+      server((url) => (url === "/auth/password/status" ? json(200, NO_PASSWORD) : undefined));
+      await toSetup();
+      fillSetup("short", "short");
+      await submitForm();
+      const password = document.getElementById("new-password")!;
+      expect(password.getAttribute("aria-invalid")).toBe("true");
+      expect(password.getAttribute("aria-describedby")).toContain("ba-error");
+      expect(document.activeElement).toBe(password);
+
+      type("new-password", "a brand new password");
+      type("repeat-password", "a different password");
+      await submitForm();
+      const repeat = document.getElementById("repeat-password")!;
+      expect(repeat.getAttribute("aria-invalid")).toBe("true");
+      expect(repeat.getAttribute("aria-describedby")).toContain("ba-error");
+      expect(password.getAttribute("aria-invalid")).toBeNull();
+      expect(document.activeElement).toBe(repeat);
+    });
+
+    it("focuses the message when no field is to blame (401)", async () => {
+      server((url) =>
+        url === "/auth/password/status"
+          ? json(200, NO_PASSWORD)
+          : url === "/auth/password/set-password"
+            ? json(401, { detail: "x" })
+            : undefined,
+      );
+      await toSetup();
+      fillSetup();
+      await submitForm();
+
+      expect(document.activeElement).toBe(document.getElementById("ba-error")?.parentElement);
     });
 
     it("tells the user the password rule on a 422", async () => {

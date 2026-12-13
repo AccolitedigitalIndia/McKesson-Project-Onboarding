@@ -25,6 +25,7 @@ from collections.abc import AsyncIterator, Callable, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from typing import TYPE_CHECKING, Any, cast
 
 from mckesson_logging import get_logger
 from session_core.sessions import UserRef
@@ -40,6 +41,9 @@ from session_login.passwords import (
     verify_password,
     verify_secret,
 )
+
+if TYPE_CHECKING:
+    from sqlalchemy.engine import CursorResult
 
 log = get_logger(__name__)
 
@@ -134,7 +138,7 @@ class CredentialCheck:
 _FIND = text(
     """
     SELECT u.uid, u.user_type, u.status,
-           c.password_hash, c.failed_attempts, c.locked_until
+           c.password_hash, c.failed_attempts, c.locked_until, c.last_failed_at
       FROM onboard."user" u
       JOIN onboard.user_credential c ON c.user_uid = u.uid
      WHERE lower(u.email) = lower(:email)
@@ -146,14 +150,14 @@ _FIND = text(
 _FAILED = text(
     """
     UPDATE onboard.user_credential
-       SET failed_attempts = :failed, locked_until = :locked_until
+       SET failed_attempts = :failed, locked_until = :locked_until, last_failed_at = :moment
      WHERE user_uid = :uid
     """
 )
 _SUCCEEDED = text(
     """
     UPDATE onboard.user_credential
-       SET failed_attempts = 0, locked_until = NULL,
+       SET failed_attempts = 0, locked_until = NULL, last_failed_at = NULL,
            password_hash = COALESCE(:new_hash, password_hash)
      WHERE user_uid = :uid
     """
@@ -190,7 +194,7 @@ async def check_credentials(
 
     matches, rehash = await asyncio.to_thread(verify_password, row.password_hash, password)
     if not matches:
-        failed = int(row.failed_attempts) + 1
+        failed = _recent(row.failed_attempts, row.last_failed_at, moment) + 1
         lock = failed >= MAX_FAILED_ATTEMPTS
         await db.execute(
             _FAILED,
@@ -198,6 +202,7 @@ async def check_credentials(
                 "uid": row.uid,
                 "failed": 0 if lock else failed,
                 "locked_until": moment + LOCK_DURATION if lock else None,
+                "moment": moment,
             },
         )
         if lock:
@@ -209,6 +214,14 @@ async def check_credentials(
         new_hash = await asyncio.to_thread(hash_password, password)
     await db.execute(_SUCCEEDED, {"uid": row.uid, "new_hash": new_hash})
     return CredentialCheck(UserRef(uid=_uuid(row.uid), user_type=row.user_type, status=row.status))
+
+
+def _recent(count: int, last_failed_at: datetime | None, moment: datetime) -> int:
+    """The failures that still count: those since the last one is less than `LOCK_DURATION` old.
+    Older ones lapse, so four wrong tries a month ago do not make the next one lock the account."""
+    if last_failed_at is None or moment - last_failed_at >= LOCK_DURATION:
+        return 0
+    return int(count)
 
 
 def _uuid(value: object) -> uuid.UUID:
@@ -266,7 +279,7 @@ _FIND_SETUP = text(
     """
     SELECT u.uid, u.user_type, u.status,
            c.password_hash, c.dob_hash, c.answer_1_hash, c.answer_2_hash,
-           c.setup_failed_attempts, c.setup_locked_until
+           c.setup_failed_attempts, c.setup_locked_until, c.setup_last_failed_at
       FROM onboard."user" u
       JOIN onboard.user_credential c ON c.user_uid = u.uid
      WHERE lower(u.email) = lower(:email)
@@ -277,7 +290,8 @@ _FIND_SETUP = text(
 _SETUP_FAILED = text(
     """
     UPDATE onboard.user_credential
-       SET setup_failed_attempts = :failed, setup_locked_until = :locked_until
+       SET setup_failed_attempts = :failed, setup_locked_until = :locked_until,
+           setup_last_failed_at = :moment
      WHERE user_uid = :uid
     """
 )
@@ -285,8 +299,8 @@ _SETUP_DONE = text(
     """
     UPDATE onboard.user_credential
        SET password_hash = :hash, password_changed_at = now(),
-           setup_failed_attempts = 0, setup_locked_until = NULL,
-           failed_attempts = 0, locked_until = NULL
+           setup_failed_attempts = 0, setup_locked_until = NULL, setup_last_failed_at = NULL,
+           failed_attempts = 0, locked_until = NULL, last_failed_at = NULL
      WHERE user_uid = :uid AND password_hash IS NULL
     """
 )
@@ -331,7 +345,7 @@ async def setup_password(
         _verify_all, row.dob_hash, row.answer_1_hash, row.answer_2_hash, given
     )
     if not ok:
-        failed = int(row.setup_failed_attempts) + 1
+        failed = _recent(row.setup_failed_attempts, row.setup_last_failed_at, moment) + 1
         lock = failed >= MAX_FAILED_ATTEMPTS
         await db.execute(
             _SETUP_FAILED,
@@ -339,6 +353,7 @@ async def setup_password(
                 "uid": row.uid,
                 "failed": 0 if lock else failed,
                 "locked_until": moment + LOCK_DURATION if lock else None,
+                "moment": moment,
             },
         )
         if lock:
@@ -347,7 +362,7 @@ async def setup_password(
 
     hashed = await asyncio.to_thread(hash_password, password)
     done = await db.execute(_SETUP_DONE, {"uid": row.uid, "hash": hashed})
-    if done.rowcount != 1:  # type: ignore[attr-defined]
+    if cast("CursorResult[Any]", done).rowcount != 1:
         return SetupResult(None, "already_set")
     return SetupResult(UserRef(uid=_uuid(row.uid), user_type=row.user_type, status=row.status))
 

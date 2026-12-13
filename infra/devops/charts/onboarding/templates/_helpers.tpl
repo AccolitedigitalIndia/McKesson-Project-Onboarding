@@ -48,10 +48,24 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | quote }}
 {{- range $name, $svc := .Values.services -}}
 {{- $configs = append $configs (default dict $svc.config) -}}
 {{- end -}}
+{{- /* Same reading as the app (flag_on in session_login): trimmed, lower case. */ -}}
+{{- $envOk := has (lower (trim (toString $.Values.global.environment))) (list "dev" "qa") -}}
 {{- range $configs -}}
-{{- if has (lower (toString (get . "PASSWORD_LOGIN"))) (list "1" "true" "yes" "on") -}}
-{{- if not (has (lower (toString $.Values.global.environment)) (list "dev" "qa")) -}}
+{{- if has (lower (trim (toString (get . "PASSWORD_LOGIN")))) (list "1" "true" "yes" "on") -}}
+{{- if not $envOk -}}
 {{- fail (printf "PASSWORD_LOGIN is only allowed when global.environment is dev or qa (it is %q)" (toString $.Values.global.environment)) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- /* The flag must not arrive as a Key Vault secret either (it would bypass the check above). */ -}}
+{{- $secretLists := list (default list .Values.keyVault.secrets) -}}
+{{- range $name, $svc := .Values.services -}}
+{{- $secretLists = append $secretLists (default list $svc.secrets) -}}
+{{- end -}}
+{{- range $secretLists -}}
+{{- range . -}}
+{{- if and (eq (toString .envName) "PASSWORD_LOGIN") (not $envOk) -}}
+{{- fail "PASSWORD_LOGIN must not be a Key Vault secret unless global.environment is dev or qa" -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}

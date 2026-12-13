@@ -154,15 +154,22 @@ describe("the user import section", () => {
   });
 });
 
+describe("the user import section, when the success answer has an unexpected shape", () => {
+  it("says it failed instead of reporting an import of nothing", async () => {
+    fetchMock.mockResolvedValue(json(200, { created: "1" }));
+    choose("x");
+    await submit();
+
+    expect(container.textContent).toContain(USER_IMPORT.failed);
+    expect(container.textContent).not.toContain(USER_IMPORT.rejectedTitle);
+  });
+});
+
 describe("postUserImport", () => {
-  it("drops malformed rows from a success answer", async () => {
+  it("returns a well-formed success answer", async () => {
     vi.stubGlobal("fetch", fetchMock);
     fetchMock.mockResolvedValue(
-      json(200, {
-        created: 1,
-        exists: 0,
-        rows: [{ line: 2, status: "created" }, { line: 3, status: "weird" }, "x"],
-      }),
+      json(200, { created: 1, exists: 0, rows: [{ line: 2, status: "created" }] }),
     );
 
     expect(await postUserImport("x")).toEqual({
@@ -171,5 +178,23 @@ describe("postUserImport", () => {
       exists: 0,
       rows: [{ line: 2, status: "created" }],
     });
+  });
+
+  it("refuses a success answer in another shape (a renamed field, an unknown row status)", async () => {
+    vi.stubGlobal("fetch", fetchMock);
+    fetchMock.mockResolvedValue(json(200, { created: 1, existing: 0, rows: [] }));
+    await expect(postUserImport("x")).rejects.toThrow();
+
+    fetchMock.mockResolvedValue(
+      json(200, { created: 1, exists: 0, rows: [{ line: 3, status: "weird" }] }),
+    );
+    await expect(postUserImport("x")).rejects.toThrow();
+  });
+
+  it("keeps no problems from a 422 in another shape", async () => {
+    vi.stubGlobal("fetch", fetchMock);
+    fetchMock.mockResolvedValue(json(422, { errors: [{ line: 2, msg: "renamed" }] }));
+
+    expect(await postUserImport("x")).toEqual({ ok: false, status: 422, problems: [] });
   });
 });

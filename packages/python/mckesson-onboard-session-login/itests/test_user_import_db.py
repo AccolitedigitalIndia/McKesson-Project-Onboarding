@@ -11,7 +11,7 @@ import pytest
 from login_support import _exec, _scalar, get_sessionmaker
 
 from session_login.backend import SessionCoreBackend
-from session_login.user_import import COLUMNS, ImportRejected, import_users
+from session_login.user_import import COLUMNS, ImportRejected, import_users, prepare_import
 
 HEADER = ",".join(COLUMNS)
 STAFF = "ivy@example.com,Ivy,internal,PS,,onboarding.specialist,,1990-04-02,Pet?,Rex,City?,Lisbon"
@@ -32,8 +32,9 @@ def _file(*lines: str) -> bytes:
 
 
 async def _import(content: bytes):  # type: ignore[no-untyped-def]
+    prepared = await prepare_import(content)
     async with get_sessionmaker().begin() as db:
-        return await import_users(db, content)
+        return await import_users(db, prepared)
 
 
 async def _count(table: str) -> int:

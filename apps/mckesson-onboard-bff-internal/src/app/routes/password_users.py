@@ -21,8 +21,8 @@ from authz_core import requires
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
 from mckesson_logging import get_logger
-from session_login.password_login import environment_allowed
-from session_login.user_import import MAX_BYTES, ImportRejected, import_users
+from session_login.password_login import CheckBusy, environment_allowed
+from session_login.user_import import MAX_BYTES, ImportRejected, import_users, prepare_import
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 log = get_logger(__name__)
@@ -50,8 +50,13 @@ async def import_password_users(request: Request, admin: Admin) -> JSONResponse:
 
     started = time.monotonic()
     try:
+        # The heavy hashing (bounded by a credential-check slot) runs before a transaction opens.
+        prepared = await prepare_import(bytes(content))
         async with get_sessionmaker()() as db, db.begin():
-            result = await import_users(db, bytes(content))
+            result = await import_users(db, prepared)
+    except CheckBusy as e:
+        log.warning("password_users_import_busy", actor_user_id=str(admin.user_uid))
+        raise HTTPException(status_code=503, detail="Busy. Try again in a moment.") from e
     except ImportRejected as e:
         log.warning(
             "password_users_import_refused",

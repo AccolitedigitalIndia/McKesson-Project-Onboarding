@@ -115,6 +115,38 @@ jobs:
             echo "::endgroup::"
           done
 
+  # The guard that keeps the dev/QA-only password sign-in out of every other environment must really fail: values-prod.yaml
+  # already fails on its REPLACE-ME placeholders, which would hide a broken guard, so the placeholders are allowed here
+  # and each way of switching the flag on must still be refused.
+  password-login-guard:
+    name: password login refused in prod
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4
+        with:
+          version: v4.1.4 # the same as deploy.yml
+
+      - name: Refused with the flag on
+        run: |
+          chart=infra/devops/charts/onboarding
+          base=(-f infra/devops/values/values-prod.yaml --set global.allowPlaceholders=true)
+          # Control: without the flag the render works, so a failure below is the guard and nothing else.
+          helm template t "$chart" "${base[@]}" > /dev/null
+          expect_refusal() {
+            if out=$(helm template t "$chart" "${base[@]}" "$@" 2>&1); then
+              echo "::error::the render succeeded with $* in prod"; exit 1
+            fi
+            grep -q 'PASSWORD_LOGIN' <<<"$out" || { echo "::error::refused, but not by the PASSWORD_LOGIN guard: $out"; exit 1; }
+          }
+          expect_refusal --set bffCustomer.config.PASSWORD_LOGIN=true
+          expect_refusal --set-string bffCustomer.config.PASSWORD_LOGIN=" True "
+          expect_refusal --set 'keyVault.secrets[0].envName=PASSWORD_LOGIN' --set 'keyVault.secrets[0].objectName=x'
+          for svc in $(yq -r '.services | keys | .[]' infra/devops/values/values-prod.yaml 2>/dev/null || true); do
+            expect_refusal --set "services.$svc.config.PASSWORD_LOGIN=true"
+          done
+
   # The image list is read from the same file deploy.yml uses, so a new image is checked here too.
   image-plan:
     name: image list

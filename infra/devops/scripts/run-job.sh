@@ -26,6 +26,11 @@ manifest=$(sed -E "s#(image: *)[^/ ]+/([a-z0-9-]+):__TAG__#\1${registry}/\2:${ta
 # Only dev and qa are ever put in the manifest; anything else becomes empty (a value from the shell is not trusted
 # into YAML).
 case "${ENVIRONMENT:-}" in dev | qa) environment=$ENVIRONMENT ;; *) environment="" ;; esac
+if [ -z "$environment" ] && sed '/^[[:space:]]*#/d' <<<"$manifest" | grep -q '__ENVIRONMENT__'; then
+  # Not an error (production runs the job without it), but the dev/QA-only revisions then record
+  # themselves and create nothing: say so, so a missing ENVIRONMENT in dev or QA is not silent.
+  echo "warning: ENVIRONMENT is not dev or qa: the PWLOGIN revisions (password sign-in) will be recorded without creating anything." >&2
+fi
 manifest=${manifest//__ENVIRONMENT__/$environment}
 # Comment lines are ignored: the files explain __TAG__ and __EMAIL__ in their headers. Only a placeholder that is
 # still in the manifest proper (e.g. link-user.yaml's __EMAIL__) stops the run.

@@ -5,7 +5,7 @@
 # Kubernetes Secret `bff-customer-env`. __TAG__ is the image tag (short commit SHA), filled in at apply time.
 # A Job's spec is immutable: delete it before re-running. PowerShell:
 #   $tag = git rev-parse --short HEAD
-#   (Get-Content infra/devops/jobs/db-migrate.yaml -Raw) -replace '__TAG__', $tag | kubectl -n bounteous-mack-onboard-dev apply -f -
+#   (Get-Content infra/devops/jobs/db-migrate.yaml -Raw) -replace '__TAG__', $tag -replace '__ENVIRONMENT__', 'dev' | kubectl -n bounteous-mack-onboard-dev apply -f -
 #   kubectl -n bounteous-mack-onboard-dev wait --for=condition=complete job/db-migrate --timeout=300s
 #   kubectl -n bounteous-mack-onboard-dev logs job/db-migrate
 #   kubectl -n bounteous-mack-onboard-dev delete job db-migrate

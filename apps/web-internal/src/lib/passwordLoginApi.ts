@@ -10,7 +10,7 @@
  * reference of a 401 and the "role being set up" answer are kept.
  */
 
-import { API_PATHS } from "@mckesson/api-types";
+import { API_PATHS, PasswordStatusResponseSchema, supportReferenceOf } from "@mckesson/api-types";
 import { useMutation } from "@tanstack/react-query";
 
 export type PasswordLoginResult =
@@ -23,9 +23,6 @@ export type SetPasswordResult =
   | { ok: true }
   | { ok: false; status: number; reference?: string; passwordRules: boolean };
 
-// Only a well-formed reference is kept, so a response cannot put text on the page.
-const REFERENCE = /^[A-Z]{2,10}-[A-Z]{2,10}-\d{5}$/;
-
 async function post(path: string, body: unknown): Promise<Response> {
   return fetch(path, {
     method: "POST",
@@ -35,19 +32,17 @@ async function post(path: string, body: unknown): Promise<Response> {
   });
 }
 
-async function readJson(response: Response): Promise<Record<string, unknown>> {
+async function readJson(response: Response): Promise<unknown> {
   try {
-    const body: unknown = await response.json();
-    if (body && typeof body === "object") return body as Record<string, unknown>;
+    return await response.json();
   } catch {
-    // No JSON body: the status alone says what happened.
+    return null; // No JSON body: the status alone says what happened.
   }
-  return {};
 }
 
-function referenceOf(body: Record<string, unknown>): string | undefined {
-  const ref = body.reference;
-  return typeof ref === "string" && REFERENCE.test(ref) ? ref : undefined;
+// `detail` of a refusal (`role_pending`, `password_rules`): only ever compared, never shown.
+function detailOf(body: unknown): unknown {
+  return (body as { detail?: unknown } | null)?.detail;
 }
 
 export async function postPasswordLogin(
@@ -60,8 +55,8 @@ export async function postPasswordLogin(
   return {
     ok: false,
     status: response.status,
-    reference: referenceOf(body),
-    rolePending: response.status === 403 && body.detail === "role_pending",
+    reference: supportReferenceOf(body),
+    rolePending: response.status === 403 && detailOf(body) === "role_pending",
   };
 }
 
@@ -73,13 +68,11 @@ export async function postPasswordStatus(email: string): Promise<PasswordStatus 
   const response = await post(API_PATHS.authPasswordStatus, { email });
   if (response.status === 404) return null;
   if (!response.ok) throw new Error(`password status failed: ${response.status}`);
-  const body = await readJson(response);
-  const q = body.questions;
-  const questions: [string, string] =
-    Array.isArray(q) && q.length === 2 && q.every((x) => typeof x === "string")
-      ? [String(q[0]).slice(0, 300), String(q[1]).slice(0, 300)]
-      : ["", ""];
-  return { exists: body.exists === true, passwordSet: body.password_set === true, questions };
+  // A shape the page does not expect is a failure, never "no password yet".
+  const parsed = PasswordStatusResponseSchema.safeParse(await readJson(response));
+  if (!parsed.success) throw new Error("password status failed: unexpected response");
+  const { exists, password_set: passwordSet, questions } = parsed.data;
+  return { exists, passwordSet, questions: questions ?? ["", ""] };
 }
 
 export async function postChoosePassword(input: {
@@ -101,8 +94,8 @@ export async function postChoosePassword(input: {
   return {
     ok: false,
     status: response.status,
-    reference: referenceOf(body),
-    passwordRules: response.status === 422 && body.detail === "password_rules",
+    reference: supportReferenceOf(body),
+    passwordRules: response.status === 422 && detailOf(body) === "password_rules",
   };
 }
 

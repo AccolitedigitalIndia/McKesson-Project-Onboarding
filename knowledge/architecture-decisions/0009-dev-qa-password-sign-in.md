@@ -68,6 +68,9 @@ exception.
    the log. Unknown accounts cost the same hash verification. The one exception is staff with no
    role yet, who get `403 role_pending` after a correct password, as the Okta flow sends them to the
    "role being set up" page.
+7. **D7: the page.** The web apps get one new page, `/login/ba`, that nobody links to: people type
+   the address. It posts to the route above. The only existing screen that changed is the staff admin
+   page (D8), which gains the import section.
 8. **D8: administrators import people from a CSV (dev and qa).** The admin page `/internal/admin` of
    the staff app has an "Import users" section with a template kept in the code base
    (`apps/web-internal/public/templates/user-import-template.csv`). It posts the file to
@@ -76,16 +79,35 @@ exception.
    tenant_name, role, is_primary, date_of_birth, question_1, answer_1, question_2, answer_2`; the
    date is `YYYY-MM-DD` or day-first. The whole file is checked first (roles, tenants, duplicates,
    at most 100 rows, 256 KB) and **nothing is written if any row is wrong**; the 422 answer lists
-   line and column, never a value. Each new person gets the same rows as `PWLOGIN_0002` (user,
-   tenant, role or `is_primary`, a credential with no password; the date and answers hashed), so
-   they choose a password on `/login/ba`. Someone who already exists is left untouched. Logs carry
+   line and column, never a value. Each new person gets a user, a tenant
+   membership, a role or `is_primary`, and a credential with no password (the date and answers
+   hashed, made before the transaction opens and under the credential-check limit), so they choose
+   a password on `/login/ba`. The first administrator, who is needed to use the page at all, is
+   created by an operator with `python -m session_login.import_cli users.csv` (it needs
+   `ENVIRONMENT=dev|qa` and a route to the database, for example `kubectl port-forward`). **Tenancy
+   is not narrowed by the caller**: an administrator holding `roles.manage` may create people in
+   any internal tenant (the McKesson super tenant included) and may create customer tenants, as
+   `roles.manage` may add a user to a tenant elsewhere (ADR-0008); dev and QA accept this. In QA
+   there is no staff web release yet, so there only the operator command works. Someone who already exists is left untouched. Logs carry
    counts and the administrator's id only. The file holds dates of birth and answers in clear text
    on the administrator's machine: handle it like a password list.
-7. **D7: the page.** The web apps get one new page, `/login/ba`, that nobody links to: people type
-   the address. It posts to the route above. The only existing screen that changed is the staff admin
-   page (D8), which gains the import section.
 
 ## 3. Consequences
+
+- **Accepted risks (dev and QA only).** The password door works for every staff user who has a
+  credential, a `portal.admin` holding `roles.manage` included; until a person chooses a password,
+  the date of birth and two answers are the only protection of that account, and they are only as
+  secret as the person keeps them. The staff `403 role_pending` after a correct password tells a
+  caller that the password was right; accepted, as the Okta flow shows the same page. No production
+  or real customer data may be loaded into dev or QA. The request limit trusts exactly one proxy
+  (`TRUSTED_PROXY_COUNT`, default 1): check that no Front Door, Application Gateway or other proxy
+  sits in front, or raise the count. There is no alerting on lockouts or failed sign-ins (ADR-0005
+  defers it). `/login/ba` ships in every web build, production included, with no front-end gate;
+  there the route does not exist (404) and the page says it is unavailable.
+- **Failure counters lapse.** A failed attempt older than the lock time (15 minutes) no longer
+  counts, so four wrong tries a month ago do not make the next one lock the account.
+- **A fresh database needs an administrator before `WFR_0001`** (the workflow release approves its
+  version with an existing `portal.admin`; see the migration), whether or not this feature exists.
 
 - A real second door exists on the public dev and QA hostnames, limited to accounts that were given
   a password, with a slow hash and a lockout.

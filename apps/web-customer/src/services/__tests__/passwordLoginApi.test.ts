@@ -44,6 +44,19 @@ describe("postPasswordLogin", () => {
     });
   });
 
+  it("reads the reference of the standard error envelope, with digits and hyphens in it", async () => {
+    answer(500, { error: { code: "internal_error", message: "m", reference: "4f2a-91c0-ab" } });
+    expect(await postPasswordLogin("a@example.com", "x")).toMatchObject({
+      status: 500,
+      reference: "4f2a-91c0-ab",
+    });
+
+    answer(401, { detail: "x", reference: "MCK2-AUTH-12345" });
+    expect(await postPasswordLogin("a@example.com", "x")).toMatchObject({
+      reference: "MCK2-AUTH-12345",
+    });
+  });
+
   it("drops a reference that is not in the support-reference format", async () => {
     answer(401, { reference: "<img src=x onerror=alert(1)>" });
 
@@ -96,7 +109,7 @@ describe("postPasswordStatus", () => {
     expect(JSON.parse(String(init?.body))).toEqual({ email: "a@example.com" });
   });
 
-  it("reads a set password and has no questions when the list is missing or malformed", async () => {
+  it("reads a set password and has no questions when the list is null", async () => {
     answer(200, { exists: true, password_set: true, questions: null });
 
     expect(await postPasswordStatus("a@example.com")).toEqual({
@@ -104,6 +117,17 @@ describe("postPasswordStatus", () => {
       passwordSet: true,
       questions: ["", ""],
     });
+  });
+
+  it("treats a renamed or mistyped field as a failure, never as 'no password yet'", async () => {
+    answer(200, { exists: true, passwordSet: true, questions: null }); // password_set renamed
+    await expect(postPasswordStatus("a@example.com")).rejects.toThrow();
+
+    answer(200, { exists: true, password_set: false, questions: ["only one"] });
+    await expect(postPasswordStatus("a@example.com")).rejects.toThrow();
+
+    answer(200, "not an object");
+    await expect(postPasswordStatus("a@example.com")).rejects.toThrow();
   });
 
   it("reads an unknown address as not existing", async () => {
@@ -168,5 +192,16 @@ describe("postChoosePassword", () => {
     answer(422, { detail: "password_rules", message: "server text that is never shown" });
 
     expect(await postChoosePassword(input)).toMatchObject({ ok: false, passwordRules: true });
+  });
+
+  it("keeps the envelope reference of a 5xx and does not call it a password rule", async () => {
+    answer(500, { error: { code: "internal_error", message: "m", reference: "ab12-cd34" } });
+
+    expect(await postChoosePassword(input)).toEqual({
+      ok: false,
+      status: 500,
+      reference: "ab12-cd34",
+      passwordRules: false,
+    });
   });
 });

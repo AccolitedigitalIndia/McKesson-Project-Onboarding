@@ -1,5 +1,6 @@
 import { Alert, Button, PasswordField, TextButton, TextField } from "@mckesson/ui";
 import { useNavigate } from "@tanstack/react-router";
+import { MIN_PASSWORD_LENGTH } from "@mckesson/api-types";
 import { useEffect, useRef, useState } from "react";
 import { PASSWORD_LOGIN } from "../../content/staffCopy";
 import {
@@ -18,12 +19,13 @@ import { StaffStatusPage } from "./StaffStatusPage";
 // one (date of birth + the answers to the two security questions, then the new password twice).
 // Choosing a password signs the user straight in.
 type Step = "email" | "password" | "setup";
-type Problem = { text: string; reference?: string } | null;
+// `fields` are the inputs the message refers to: they are marked invalid and tied to the message.
+type FieldId = "password" | "new-password" | "repeat-password" | "dob" | "answer1" | "answer2";
+type Problem = { text: string; reference?: string; fields?: FieldId[] } | null;
 
 // Only an address shaped like an email is looked up, a moment after the typing stops.
 const EMAIL_SHAPE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const LOOKUP_DELAY_MS = 400;
-const MIN_PASSWORD_LENGTH = 12;
 
 export function BasicAuthLogin() {
   const navigate = useNavigate();
@@ -41,6 +43,8 @@ export function BasicAuthLogin() {
   const [questions, setQuestions] = useState<[string, string]>(["", ""]);
   const [error, setError] = useState<Problem>(null);
   const typed = useRef("");
+  const errorBox = useRef<HTMLDivElement>(null);
+  const submitted = useRef(false); // a submit is waiting for its outcome: focus the message
   typed.current = email.trim();
 
   const busy = status.isPending || login.isPending || setPasswordCall.isPending;
@@ -59,6 +63,19 @@ export function BasicAuthLogin() {
       setAnswer2("");
       setDob("");
     }
+  }
+
+  // After a failed submit, focus goes to the first field the message is about, else to the message.
+  useEffect(() => {
+    if (!error || !submitted.current) return;
+    submitted.current = false;
+    const first = error.fields?.map((id) => document.getElementById(id)).find(Boolean);
+    (first ?? errorBox.current)?.focus();
+  }, [error]);
+
+  function fieldState(id: FieldId) {
+    const refers = error?.fields?.includes(id) ?? false;
+    return { invalid: refers, "aria-describedby": refers ? "ba-error" : undefined };
   }
 
   function startOver() {
@@ -83,7 +100,8 @@ export function BasicAuthLogin() {
       if (value === typed.current) setError({ text: PASSWORD_LOGIN.failed });
       return null;
     } finally {
-      status.reset();
+      // Never touch the state of a newer lookup.
+      if (value === typed.current) status.reset();
     }
   }
 
@@ -107,11 +125,11 @@ export function BasicAuthLogin() {
       return true; // the password is right; there is nothing more to do on this page
     }
     if (result.status === 401) {
-      setError({ text: PASSWORD_LOGIN.wrong, reference: result.reference });
+      setError({ text: PASSWORD_LOGIN.wrong, reference: result.reference, fields: ["password"] });
     } else if (result.status === 404) {
-      setError({ text: PASSWORD_LOGIN.unavailable });
+      setError({ text: PASSWORD_LOGIN.unavailable, fields: ["password"] });
     } else {
-      setError({ text: PASSWORD_LOGIN.failed, reference: result.reference });
+      setError({ text: PASSWORD_LOGIN.failed, reference: result.reference, fields: ["password"] });
     }
     return false;
   }
@@ -120,7 +138,8 @@ export function BasicAuthLogin() {
     const value = email.trim();
     if (!value || busy) return;
     setError(null);
-    const result = known ?? (await lookup(value));
+    // A found account is used as it is; a failed or negative lookup is asked again.
+    const result = known?.exists ? known : await lookup(value);
     if (!result || !result.exists) return; // an unknown address goes no further
     if (result.passwordSet) {
       setStep("password");
@@ -136,7 +155,7 @@ export function BasicAuthLogin() {
     try {
       await signIn(password);
     } catch {
-      setError({ text: PASSWORD_LOGIN.failed });
+      setError({ text: PASSWORD_LOGIN.failed, fields: ["password"] });
     } finally {
       forget();
     }
@@ -147,19 +166,19 @@ export function BasicAuthLogin() {
     // Said here, plainly, instead of a refusal from the server. (A date box gives an empty value
     // until day, month and year are all complete.)
     if (!dob) {
-      setError({ text: PASSWORD_LOGIN.dobMissing });
+      setError({ text: PASSWORD_LOGIN.dobMissing, fields: ["dob"] });
       return;
     }
     if (!answer1.trim() || !answer2.trim()) {
-      setError({ text: PASSWORD_LOGIN.answersMissing });
+      setError({ text: PASSWORD_LOGIN.answersMissing, fields: ["answer1", "answer2"] });
       return;
     }
     if (password.length < MIN_PASSWORD_LENGTH) {
-      setError({ text: PASSWORD_LOGIN.passwordRules });
+      setError({ text: PASSWORD_LOGIN.passwordRules, fields: ["new-password"] });
       return;
     }
     if (password !== repeat) {
-      setError({ text: PASSWORD_LOGIN.passwordsDiffer });
+      setError({ text: PASSWORD_LOGIN.passwordsDiffer, fields: ["repeat-password"] });
       return;
     }
     setError(null);
@@ -174,11 +193,9 @@ export function BasicAuthLogin() {
       });
       if (!result.ok) {
         if (result.passwordRules) {
-          setError({ text: PASSWORD_LOGIN.passwordRules });
+          setError({ text: PASSWORD_LOGIN.passwordRules, fields: ["new-password"] });
         } else if (result.status === 404) {
           setError({ text: PASSWORD_LOGIN.unavailable });
-        } else if (result.status === 422) {
-          setError({ text: PASSWORD_LOGIN.answersMissing });
         } else if (result.status === 401) {
           setError({ text: PASSWORD_LOGIN.setupWrong, reference: result.reference });
         } else {
@@ -187,6 +204,9 @@ export function BasicAuthLogin() {
         return;
       }
       passwordIsSet = true;
+      // The date and the answers can never be used again: drop them now, even if the sign-in that
+      // follows fails (the page then goes to the password step).
+      forget();
       const signedIn = await signIn(password);
       if (!signedIn) {
         // The password is set but the sign-in did not work: go to the password step.
@@ -201,14 +221,16 @@ export function BasicAuthLogin() {
         setError({ text: PASSWORD_LOGIN.failed });
       }
     } finally {
-      forget(true);
+      // While a failed setup can still be corrected, the date and answers stay.
+      forget(!passwordIsSet);
     }
   }
 
   const submit = step === "email" ? onEmail : step === "password" ? onPassword : onSetup;
   const noAccount = step === "email" && known !== null && !known.exists;
-  // On the first step the button exists only for an address that is a user here.
-  const showButton = step !== "email" || (known !== null && known.exists);
+  // On the first step the button exists once the address is well-formed.
+  // Shown for any well-formed address, so a failed lookup can be tried again.
+  const showButton = step !== "email" || EMAIL_SHAPE.test(typed.current);
 
   return (
     <StaffStatusPage
@@ -219,6 +241,7 @@ export function BasicAuthLogin() {
         noValidate
         onSubmit={(e) => {
           e.preventDefault();
+          submitted.current = true;
           void submit();
         }}
         className="flex flex-col gap-6"
@@ -237,6 +260,7 @@ export function BasicAuthLogin() {
                 setEmail(e.target.value);
                 setFound(null);
                 setError(null);
+                submitted.current = false;
               }}
             />
           ) : (
@@ -254,7 +278,6 @@ export function BasicAuthLogin() {
               autoComplete="username"
               readOnly
               tabIndex={-1}
-              aria-hidden="true"
               className="sr-only"
               value={email.trim()}
             />
@@ -269,8 +292,7 @@ export function BasicAuthLogin() {
               required
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              invalid={Boolean(error)}
-              aria-describedby={error ? "ba-error" : undefined}
+              {...fieldState("password")}
               showLabel={PASSWORD_LOGIN.show}
               hideLabel={PASSWORD_LOGIN.hide}
             />
@@ -286,6 +308,7 @@ export function BasicAuthLogin() {
                 required
                 value={dob}
                 onChange={(e) => setDob(e.target.value)}
+                {...fieldState("dob")}
               />
               <TextField
                 id="answer1"
@@ -295,6 +318,7 @@ export function BasicAuthLogin() {
                 required
                 value={answer1}
                 onChange={(e) => setAnswer1(e.target.value)}
+                {...fieldState("answer1")}
               />
               <TextField
                 id="answer2"
@@ -304,6 +328,7 @@ export function BasicAuthLogin() {
                 required
                 value={answer2}
                 onChange={(e) => setAnswer2(e.target.value)}
+                {...fieldState("answer2")}
               />
               <PasswordField
                 id="new-password"
@@ -312,6 +337,7 @@ export function BasicAuthLogin() {
                 required
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
+                {...fieldState("new-password")}
                 showLabel={PASSWORD_LOGIN.show}
                 hideLabel={PASSWORD_LOGIN.hide}
               />
@@ -322,18 +348,19 @@ export function BasicAuthLogin() {
                 required
                 value={repeat}
                 onChange={(e) => setRepeat(e.target.value)}
-                invalid={Boolean(error)}
-                aria-describedby={error ? "ba-error" : undefined}
+                {...fieldState("repeat-password")}
                 showLabel={PASSWORD_LOGIN.show}
                 hideLabel={PASSWORD_LOGIN.hide}
               />
             </>
           )}
           {error && (
-            <Alert id="ba-error">
-              {error.text}
-              {error.reference ? ` ${PASSWORD_LOGIN.reference(error.reference)}` : ""}
-            </Alert>
+            <div ref={errorBox} tabIndex={-1} className="outline-none">
+              <Alert id="ba-error">
+                {error.text}
+                {error.reference ? ` ${PASSWORD_LOGIN.reference(error.reference)}` : ""}
+              </Alert>
+            </div>
           )}
         </div>
         {showButton && (

@@ -31,6 +31,7 @@ from mckesson_logging import get_logger
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from session_login.password_login import check_slot
 from session_login.passwords import hash_secret, normalise_answer, normalise_dob
 
 log = get_logger(__name__)
@@ -320,11 +321,36 @@ async def check_against_database(db: AsyncSession, rows: list[Row]) -> list[Prob
     return problems
 
 
-async def import_users(db: AsyncSession, content: bytes) -> ImportResult:
-    """Parse, check and create. Raises `ImportRejected` with nothing written. The caller owns the
-    transaction: it must commit on return and roll back on any exception, so the whole file is
-    created or none of it."""
+@dataclass(frozen=True)
+class PreparedImport:
+    """A parsed file with the argon2 hashes of every row already made (no database involved)."""
+
+    rows: list[Row]
+    hashes: dict[int, tuple[str, str, str]]  # line -> (date of birth, answer 1, answer 2)
+
+
+async def prepare_import(content: bytes) -> PreparedImport:
+    """Parse the file and hash the secrets of every row, one hash at a time under a credential-check
+    slot (three 64 MiB hashes per row are too heavy to run unbounded, and the hashing must not hold
+    a database transaction open). Raises `ImportRejected` for a bad file and `CheckBusy` when no
+    slot frees up in time. Call it BEFORE opening the transaction."""
     rows = parse(content)
+    hashes: dict[int, tuple[str, str, str]] = {}
+    async with check_slot():
+        for row in rows:
+            hashes[row.line] = (
+                await asyncio.to_thread(hash_secret, row.dob_iso),
+                await asyncio.to_thread(hash_secret, row.answer_1),
+                await asyncio.to_thread(hash_secret, row.answer_2),
+            )
+    return PreparedImport(rows, hashes)
+
+
+async def import_users(db: AsyncSession, prepared: PreparedImport) -> ImportResult:
+    """Check against the database and create. Raises `ImportRejected` with nothing written. The
+    caller owns the transaction: it must commit on return and roll back on any exception, so the
+    whole file is created or none of it."""
+    rows = prepared.rows
     problems = await check_against_database(db, rows)
     if problems:
         raise ImportRejected(sorted(problems, key=lambda p: (p.line, p.column)))
@@ -339,13 +365,13 @@ async def import_users(db: AsyncSession, content: bytes) -> ImportResult:
             result.exists += 1
             result.rows.append(RowResult(row.line, "exists"))
             continue
-        await _create(db, row)
+        await _create(db, row, prepared.hashes[row.line])
         result.created += 1
         result.rows.append(RowResult(row.line, "created"))
     return result
 
 
-async def _create(db: AsyncSession, row: Row) -> uuid.UUID:
+async def _create(db: AsyncSession, row: Row, hashes: tuple[str, str, str]) -> uuid.UUID:
     uid = (
         await db.execute(
             text(
@@ -398,11 +424,7 @@ async def _create(db: AsyncSession, row: Row) -> uuid.UUID:
             {"u": uid, "e": row.email, "p": row.is_primary},
         )
 
-    dob_hash, a1_hash, a2_hash = await asyncio.gather(
-        asyncio.to_thread(hash_secret, row.dob_iso),
-        asyncio.to_thread(hash_secret, row.answer_1),
-        asyncio.to_thread(hash_secret, row.answer_2),
-    )
+    dob_hash, a1_hash, a2_hash = hashes
     await db.execute(
         text(
             "INSERT INTO onboard.user_credential "
@@ -418,4 +440,4 @@ async def _create(db: AsyncSession, row: Row) -> uuid.UUID:
             "a2": a2_hash,
         },
     )
-    return uid  # type: ignore[no-any-return]
+    return uuid.UUID(str(uid))

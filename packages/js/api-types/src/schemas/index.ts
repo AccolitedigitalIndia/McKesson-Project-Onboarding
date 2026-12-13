@@ -177,6 +177,7 @@ export {
 export {
   ErrorDetailSchema,
   ErrorEnvelopeSchema,
+  supportReferenceOf,
   type ErrorDetail,
   type ErrorEnvelope,
 } from "./errors.js";
@@ -190,3 +191,15 @@ export {
   type LegalDocumentSlug,
   type LegalSection,
 } from "./legal.js";
+
+export {
+  MIN_PASSWORD_LENGTH,
+  PasswordImportRowStatusEnum,
+  PasswordStatusResponseSchema,
+  PasswordUserImportErrorsSchema,
+  PasswordUserImportResultSchema,
+  type PasswordImportRowStatus,
+  type PasswordStatusResponse,
+  type PasswordUserImportErrors,
+  type PasswordUserImportResult,
+} from "./passwordLogin.js";
