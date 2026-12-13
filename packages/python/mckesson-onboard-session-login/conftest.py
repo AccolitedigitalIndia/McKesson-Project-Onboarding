@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import os
-import subprocess
-import sys
 from collections.abc import AsyncIterator
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -15,6 +13,7 @@ from login_engine import dispose_engine, get_engine
 from login_support import (  # noqa: F401  (pytest fixtures shared by the test modules)
     backend,
     db,
+    migrate_with_password_table,
     migrated,
     okta,
     rsa_key,
@@ -38,20 +37,7 @@ async def pg(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[None]:
     url = os.environ["TEST_DATABASE_URL"]
     if "test" not in urlsplit(url).path.lower():
         pytest.exit("TEST_DATABASE_URL must name a database containing 'test'")
-    subprocess.run(
-        # Runs in the db environment (this package does not install alembic).
-        ["poetry", "run", "alembic", "-c", "alembic.ini", "upgrade", "head"],
-        check=True,
-        shell=sys.platform == "win32",
-        cwd=MIGRATIONS,
-        # Drop the active venv so poetry picks db' own environment.
-        env={
-            **{k: v for k, v in os.environ.items() if k not in ("VIRTUAL_ENV", "POETRY_ACTIVE")},
-            "DATABASE_URL": url,
-            # PWLOGIN_0001 (the password table) is created only in dev and qa.
-            "ENVIRONMENT": "dev",
-        },
-    )
+    migrate_with_password_table(url)
     monkeypatch.setenv("DATABASE_URL", url)
     monkeypatch.setenv("OIDC_ISSUER", ISSUER)
     await dispose_engine()
