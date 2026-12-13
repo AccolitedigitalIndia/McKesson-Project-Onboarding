@@ -35,6 +35,8 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - uses: ./.github/actions/setup-repo
+        with:
+          python-projects: packages/python/mckesson-onboard-db,packages/python/mckesson-onboard-session-core,packages/python/mckesson-onboard-authz-core,packages/python/mckesson-onboard-session-login,packages/python/mckesson-onboard-workflow-engine,services/mckesson-onboard-workflow-runner
 
       - name: Run
         run: |
@@ -112,8 +114,10 @@ jobs:
       matrix:
         include:
           - shard: migrations
+            projects: packages/python/mckesson-onboard-db
             args: itests/test_migration_paths.py itests/test_wfr_*.py itests/test_wfe_*.py itests/test_role_*.py itests/test_mtis_*.py itests/test_mpl*.py itests/test_pwlogin_*.py
           - shard: schema and queries
+            projects: packages/python/mckesson-onboard-db
             args: itests --ignore-glob='itests/test_migration_paths.py' --ignore-glob='itests/test_wfr_*.py' --ignore-glob='itests/test_wfe_*.py' --ignore-glob='itests/test_role_*.py' --ignore-glob='itests/test_mtis_*.py' --ignore-glob='itests/test_mpl*.py' --ignore-glob='itests/test_pwlogin_*.py'
     # A throwaway PostgreSQL of its own for this job (every matrix entry is a job of its own, so no two suites share a database).
     services:
@@ -142,6 +146,8 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - uses: ./.github/actions/setup-repo
+        with:
+          python-projects: ${{ matrix.projects }}
 
       - name: Create the test databases of the packages that wipe their schemas
         run: |
@@ -164,14 +170,14 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { suite: bff-customer, run: pnpm turbo run test:int --filter=@mckesson/bff-customer }
-          - { suite: bff-internal, run: pnpm turbo run test:int --filter=@mckesson/bff-internal }
-          - { suite: user-service, run: pnpm turbo run test:int --filter=@mckesson/user-service }
-          - { suite: invitation-service, run: pnpm turbo run test:int --filter=@mckesson/invitation-service }
-          - { suite: workflow-runner, run: pnpm turbo run test:int --filter=@mckesson/workflow-runner }
-          - { suite: session-core, run: pnpm test:session:int }
-          - { suite: authz-core, run: pnpm test:authz:int }
-          - { suite: session-login, run: pnpm test:login:int }
+          - { suite: bff-customer, run: pnpm turbo run test:int --filter=@mckesson/bff-customer, projects: "apps/mckesson-onboard-bff-customer,packages/python/mckesson-onboard-db" }
+          - { suite: bff-internal, run: pnpm turbo run test:int --filter=@mckesson/bff-internal, projects: "apps/mckesson-onboard-bff-internal,packages/python/mckesson-onboard-db" }
+          - { suite: user-service, run: pnpm turbo run test:int --filter=@mckesson/user-service, projects: "services/mckesson-onboard-user-service,packages/python/mckesson-onboard-db" }
+          - { suite: invitation-service, run: pnpm turbo run test:int --filter=@mckesson/invitation-service, projects: "services/mckesson-onboard-invitation-service,packages/python/mckesson-onboard-db" }
+          - { suite: workflow-runner, run: pnpm turbo run test:int --filter=@mckesson/workflow-runner, projects: "services/mckesson-onboard-workflow-runner,packages/python/mckesson-onboard-db" }
+          - { suite: session-core, run: pnpm test:session:int, projects: "packages/python/mckesson-onboard-session-core,packages/python/mckesson-onboard-db" }
+          - { suite: authz-core, run: pnpm test:authz:int, projects: "packages/python/mckesson-onboard-authz-core,packages/python/mckesson-onboard-db" }
+          - { suite: session-login, run: pnpm test:login:int, projects: "packages/python/mckesson-onboard-session-login,packages/python/mckesson-onboard-db" }
     # A throwaway PostgreSQL of its own for this job (every matrix entry is a job of its own, so no two suites share a database).
     services:
       postgres:
@@ -199,6 +205,8 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - uses: ./.github/actions/setup-repo
+        with:
+          python-projects: ${{ matrix.projects }}
 
       - name: Create the test databases of the packages that wipe their schemas
         run: |
@@ -220,6 +228,8 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - uses: ./.github/actions/setup-repo
+        with:
+          python-projects: none
 
       - name: Run
         run: |
@@ -349,6 +359,9 @@ jobs:
             VITE_SIGNIN_TRANSPORT=okta_js
             VITE_CUSTOMER_APP_URL=https://customer.example.test
           push: false
+          # Layer cache of its own (the scope is not deploy.yml's, which a pull request must not write to).
+          cache-from: type=gha,scope=ci-${{ matrix.image }}
+          cache-to: type=gha,mode=max,scope=ci-${{ matrix.image }}
 
   # Static analysis of the code. Runs on pull requests and on pushes to dev: the results for dev are the baseline
   # a pull request's new alerts are compared with. "none" build mode: no build needed for these languages.
