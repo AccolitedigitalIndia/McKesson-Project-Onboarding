@@ -5,8 +5,8 @@
 #
 #   releases.sh <env> render           render every release without a cluster; fails on the first that does not
 #   releases.sh <env> services         JSON array of the services every release enables (what images are needed)
-#   releases.sh <env> deploy-extra     helm upgrade --install every EXTRA release (needs REGISTRY, TAG, NAMESPACE, a
-#                                      kubeconfig); the main release is deployed by deploy.yml itself
+#   releases.sh <env> deploy-extra     helm upgrade --install every EXTRA release, all at once (needs REGISTRY, TAG,
+#                                      NAMESPACE, a kubeconfig); the main release is deployed by deploy.yml itself
 #
 # EXTRA_RELEASES is a space-separated list of <release>=<values file>[,<values file>...]; the files are layered in
 # order (later wins), exactly as `helm -f a -f b` does:
@@ -98,17 +98,31 @@ case "$mode" in
 
   deploy-extra)
     : "${REGISTRY:?}" "${TAG:?}" "${NAMESPACE:?}"
+    # The extra releases are independent (own Helm release, own deployments), so they roll out together: the step
+    # takes as long as the slowest, not the sum. Each writes to its own log, printed in its own group afterwards so
+    # the output stays readable; the step fails if any of them failed, after all have finished.
+    logdir=$(mktemp -d)
+    trap 'rm -rf "$logdir"' EXIT
     first=true
+    declare -A pids=()
     while read -r name files; do
       if $first; then first=false; continue; fi # the main release is deployed by the workflow
       # shellcheck disable=SC2086
       mapfile -t flags < <(file_flags $files)
-      echo "::group::helm upgrade --install $name"
       helm upgrade --install "$name" "$chart" -n "$NAMESPACE" "${flags[@]}" \
         --set global.registry="$REGISTRY" --set global.imageTag="$TAG" \
-        --wait --timeout 10m </dev/null
-      echo "::endgroup::"
+        --wait --timeout 10m </dev/null >"$logdir/$name.log" 2>&1 &
+      pids[$name]=$!
     done < <(releases)
+    failed=0
+    for name in "${!pids[@]}"; do
+      if wait "${pids[$name]}"; then status=ok; else status=FAILED; failed=1; fi
+      echo "::group::helm upgrade --install $name ($status)"
+      cat "$logdir/$name.log"
+      echo "::endgroup::"
+      if [ "$status" = FAILED ]; then echo "::error::release $name failed"; fi
+    done
+    exit "$failed"
     ;;
 
   *)
