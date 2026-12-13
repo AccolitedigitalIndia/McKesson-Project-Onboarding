@@ -18,7 +18,7 @@ from typing import Any
 import pytest
 from mckesson_db.workflow_constants import ENUM_COLUMNS
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, create_async_engine
-from testing.helpers import alembic, async_url, scalar, wipe_database
+from testing.helpers import alembic, async_url, scalar, script_head, wipe_database
 
 SCRIPT = Path(__file__).with_name("workflow_schema_checks.sql")
 LABELS = re.findall(r"t\.(?:ok|bad)\('([A-Z]\d+[a-z]? [^']+)'", SCRIPT.read_text(encoding="utf-8"))
@@ -137,7 +137,7 @@ async def test_downgrading_wfe_0001_removes_both_schemas_and_upgrading_brings_th
             )
             == 2
         )
-        assert await scalar(c, "SELECT version_num FROM alembic_version") == "RULE_0001"
+        assert await scalar(c, "SELECT version_num FROM alembic_version") == script_head()
 
 
 @pytest.mark.parametrize(
