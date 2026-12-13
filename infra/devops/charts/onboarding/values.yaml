@@ -55,6 +55,9 @@ ingress:
   # One hostname for web AND API (/auth and /api go to the API). Required for the cookie sign-in
   # (Okta). When set, hosts.web / hosts.api are ignored.
   singleHost: ""
+  # false = do not publish the customer app (/, /auth, /api) on singleHost: the host is free for another app
+  # (the staff app, in dev). Only /invitationService, when enabled below, stays. Single-host layout only.
+  customerRoutes: true
   hosts:
     web: ""
     api: ""

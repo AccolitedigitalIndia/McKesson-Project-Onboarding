@@ -76,6 +76,10 @@ bffCustomer:
 ingress:
   name: onboarding
   singleHost: mck.dev-bounteous.com
+  # PARKED: the customer app is not published for now; the staff app (values-staff-dev.yaml) has this host.
+  # Only /invitationService below stays on it. Remove this line to publish the customer app again (it needs its
+  # own host first: one host cannot serve both).
+  customerRoutes: false
   tls:
     enabled: true
     secretName: onboarding-tls # Let's Encrypt, created by hand (infra/devops/docs/tls-certificate-dev.md)

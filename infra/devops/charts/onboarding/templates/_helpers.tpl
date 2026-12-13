@@ -99,8 +99,8 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | quote }}
 {{- if not (dig "bff-internal" "enabled" false .Values.services) -}}
 {{- fail "internalIngress.enabled needs services.bff-internal.enabled" -}}
 {{- end -}}
-{{- if and .Values.ingress.singleHost (eq .Values.internalIngress.host .Values.ingress.singleHost) -}}
-{{- fail "internalIngress.host must differ from ingress.singleHost (both apps serve / and /auth)" -}}
+{{- if and .Values.ingress.singleHost .Values.ingress.customerRoutes (eq .Values.internalIngress.host .Values.ingress.singleHost) -}}
+{{- fail "internalIngress.host must differ from ingress.singleHost (both apps serve / and /auth), unless ingress.customerRoutes is false" -}}
 {{- end -}}
 {{- end -}}
 {{- if and .Values.migration.enabled (not (include "onboarding.bffSecretName" .)) -}}
