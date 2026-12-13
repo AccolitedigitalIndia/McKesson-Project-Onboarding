@@ -22,8 +22,8 @@
 # **/Dockerfile                      @owner-platform
 
 # Backend (lanes B1, L1, I1): the APIs, services and shared Python packages.
-# /apps/bff-customer/                @owner-backend
-# /apps/bff-internal/                @owner-backend @owner-internal
+# /apps/mckesson-onboard-bff-customer/                @owner-backend
+# /apps/mckesson-onboard-bff-internal/                @owner-backend @owner-internal
 # /services/                         @owner-backend
 # /packages/python/                  @owner-backend
 
@@ -33,7 +33,7 @@
 # /packages/js/                      @owner-frontend
 
 # Authentication, sessions and authorization: security-sensitive, ask for a second pair of eyes.
-# /packages/python/session-core/     @owner-backend @owner-security
-# /packages/python/session-login/    @owner-backend @owner-security
-# /packages/python/authz-core/       @owner-backend @owner-security
-# /apps/bff-customer/src/app/auth.py @owner-backend @owner-security
+# /packages/python/mckesson-onboard-session-core/     @owner-backend @owner-security
+# /packages/python/mckesson-onboard-session-login/    @owner-backend @owner-security
+# /packages/python/mckesson-onboard-authz-core/       @owner-backend @owner-security
+# /apps/mckesson-onboard-bff-customer/src/app/auth.py @owner-backend @owner-security

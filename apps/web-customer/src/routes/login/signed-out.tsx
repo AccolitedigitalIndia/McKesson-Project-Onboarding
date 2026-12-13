@@ -1,7 +1,7 @@
 import { createRoute, useNavigate } from "@tanstack/react-router";
 import { SIGNED_OUT_SCREEN } from "../../content/signinCopy";
 import { Route as rootRoute } from "../__root";
-import { Button, Heading, Intro } from "@onboard/ui";
+import { Button, Heading, Intro } from "@mckesson/ui";
 import { SignInLayout } from "../../components/signin/SignInLayout";
 
 export const Route = createRoute({

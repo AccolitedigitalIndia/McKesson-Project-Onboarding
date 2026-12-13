@@ -6,7 +6,7 @@
  *   2. A future Pydantic→Zod generator that emits a stricter shape than the
  *      fixtures actually use.
  *
- * Fixtures live in apps/bff-customer; reading across packages is intentional
+ * Fixtures live in apps/mckesson-onboard-bff-customer; reading across packages is intentional
  * so both sides share a single source of truth.
  */
 
@@ -19,7 +19,7 @@ import {
   RequirementsConfigItemSchema,
 } from "../index.js";
 
-const FIXTURE_DIR = join(import.meta.dirname, "../../../../../../apps/bff-customer/src/app/data");
+const FIXTURE_DIR = join(import.meta.dirname, "../../../../../../apps/mckesson-onboard-bff-customer/src/app/data");
 
 function loadFixture(name: string): unknown[] {
   const raw = readFileSync(join(FIXTURE_DIR, name), "utf-8");

@@ -41,7 +41,7 @@ Every PR title carries a ticket ID, unless `--no-ticket` was passed. Look for th
 ## 4. Commit and push the current changes
 
 1. `git status --porcelain`. Ignore untracked `.claude/worktrees/`. If nothing else is changed, skip to the push check at the end of this step.
-2. Review what would be committed (`git diff HEAD` and the content of untracked files). **Do not stage** secrets or local-only files: `*.pem`, `*.key`, `credentials*`, `.claude/settings.local.json`, `logs/`, `node_modules/`, build output, any file whose content holds a real token, key or password, and any `.env` / `.env.*` file that git ignores (`git check-ignore`). Tracked or allowlisted env files (such as `apps/*/.env.local` and `.env.example` placeholders) are normal changes: check their content for real secrets, and commit them if clean. List anything left out.
+2. Review what would be committed (`git diff HEAD` and the content of untracked files). **Do not stage** secrets or local-only files: `*.pem`, `*.key`, `credentials*`, `.claude/settings.local.json`, `logs/`, `node_modules/`, build output, any file whose content holds a real token, key or password, and any `.env` / `.env.*` file that git ignores (`git check-ignore`). Tracked or allowlisted env files (such as `apps/*/.env.local`) are normal changes: check their content for real secrets, and commit them if clean. List anything left out.
 3. **Confirm the file list with the user before the first commit**: show every path to be committed (grouped by area) and wait for a yes. If more than about 40 files, or any generated/large file, local experiment or unrelated work in progress is among them, ask which paths belong in this PR instead of assuming.
 4. Stage only the confirmed files **by explicit path** (never `git add -A` / `git add .`).
 5. If a new migration is among them, run the **Migration check** (section 5) first, so a wrongly named revision is fixed before it is committed.
@@ -64,11 +64,11 @@ Run, against `origin/<BASE>...HEAD`:
 
 ### Migration check
 
-If the diff adds or changes files under `packages/python/db-migrations/migrations/versions/`, check each **new** file (`git diff origin/<BASE>...HEAD --name-status` → `A`):
+If the diff adds or changes files under `packages/python/mckesson-onboard-db/migrations/versions/`, check each **new** file (`git diff origin/<BASE>...HEAD --name-status` → `A`):
 
 Do these in order:
 
-1. **Head first.** Run `grep -rE "^(revision|down_revision)" packages/python/db-migrations/migrations/versions` and work out the current head(s). There must be exactly one head once this migration is added, and the migration's `down_revision` must be the head on `<BASE>`; if it forks the chain, stop and tell the user.
+1. **Head first.** Run `grep -rE "^(revision|down_revision)" packages/python/mckesson-onboard-db/migrations/versions` and work out the current head(s). There must be exactly one head once this migration is added, and the migration's `down_revision` must be the head on `<BASE>`; if it forks the chain, stop and tell the user.
 2. **Then the id.** A new revision id and file name must use a unique, non-numeric prefix, preferably the ticket without the dash followed by `_NNNN` (ticket `MPL-971` → `MPL971_0001_<slug>.py`, `revision = "MPL971_0001"`). Existing ids are not all ticket-based (`WFE_0001`, `MTIS_0001`, `OKTA_0001` are workstream prefixes), so any unique non-numeric prefix is acceptable, but it must not reuse an existing id. Plain numeric ids (`0012`) collide when two branches pick the same number, which is why a prefix is required. With `--no-ticket`, ask the user for a prefix.
 3. If a new migration has a plain numeric id or a clashing one, **stop and tell the user** which file and the id it should have. Offer to rename it (file, `revision`, the docstring header, and any `down_revision` or test that references it); this rename is the only edit this command may make, and only after a yes. Do not rewrite migrations already on `<BASE>`.
 
@@ -89,7 +89,7 @@ Mention each new revision id and its `down_revision` in the "Database / migratio
 - ADR(s): <e.g. ADR-0007 authorization, ADR-0008 tenancy — only if touched or relied on>
 
 ## Changes
-<Grouped by area, one bullet per meaningful change. Use the repo's areas: `apps/web-*`, `apps/bff-*`, `services/*`, `packages/js/*`, `packages/python/*`, `db-migrations`, `infra/`, `docs/`/`knowledge/`, `.claude/`.>
+<Grouped by area, one bullet per meaningful change. Use the repo's areas: `apps/web-*`, `apps/bff-*`, `services/*`, `packages/js/*`, `packages/python/*`, `db`, `infra/`, `docs/`/`knowledge/`, `.claude/`.>
 
 ## Security & tenancy
 - **Authorization (ADR-0007)**: <every new/changed route declares @public/@authenticated/@requires/@requires_any/@trusted_service; permission checks read from the DB, not the token — or "No route changes">
@@ -104,7 +104,7 @@ Mention each new revision id and its `down_revision` in the "Database / migratio
 
 ## Testing
 - [ ] `pnpm verify` (lint, typecheck, tests, migration tests, builds)
-- [ ] `pnpm lint:python` / `pnpm test:authz` / `pnpm test:login` / `pnpm db:test` as relevant
+- [ ] `pnpm lint:python` / `pnpm test` / `pnpm test:int` / `pnpm test:authz` / `pnpm test:login` / `pnpm db:test` as relevant, and `pnpm check:test-layout` when tests moved or were added
 - <What was actually run and its result; new tests added; manual verification. Do not tick a box you did not run.>
 
 ## Reviewer notes

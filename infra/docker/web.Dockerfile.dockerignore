@@ -13,8 +13,8 @@
 **/.pytest_cache/
 **/.mypy_cache/
 **/.ruff_cache/
-apps/bff-customer/
-apps/bff-internal/
+apps/mckesson-onboard-bff-customer/
+apps/mckesson-onboard-bff-internal/
 services/
 infra/pulumi/
 infra/k8s/

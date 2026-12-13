@@ -1,4 +1,4 @@
-import type { SigninStepResponse } from "@onboard/api-types";
+import type { SigninStepResponse } from "@mckesson/api-types";
 import { useRef, useState } from "react";
 import { ApiError } from "../../services/onboardingApi";
 import { useGoToStep } from "./useSignin";

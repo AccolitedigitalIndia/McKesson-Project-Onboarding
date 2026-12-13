@@ -1,11 +1,11 @@
-import type { CustomerProfile } from "@onboard/api-types";
+import type { CustomerProfile } from "@mckesson/api-types";
 import type { PipelineCustomer, PipelineStatus } from "./mockPipelineData";
 
 // Pipeline-specific narrative columns (currentStep, status, assignee) don't
 // exist on CustomerProfile and aren't currently exposed by any list endpoint.
 // Until an enriched endpoint lands, we overlay these per-fixture so the demo
 // narrative on /internal/pipeline stays deterministic. Keys match the seeded
-// customer ids in apps/bff-customer/src/app/data/customers.json.
+// customer ids in apps/mckesson-onboard-bff-customer/src/app/data/customers.json.
 //
 // TODO(B1.6): once GET /onboarding/{id}/status is live, drop this overlay
 // and derive currentStep + status per row from the status response (assignee

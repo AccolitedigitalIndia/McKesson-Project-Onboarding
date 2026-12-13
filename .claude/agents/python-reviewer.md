@@ -22,17 +22,18 @@ You are a senior Python engineer reviewing changes to this repo's backend. Revie
 ## Stack and layout
 
 - Python 3.11+, FastAPI, Pydantic v2, SQLAlchemy 2.x async + asyncpg, Alembic, structlog, slowapi, PyJWT, Anthropic SDK. Dependencies via poetry.
-- `apps/bff-customer/src/app/` — `routes/`, `auth.py`, `access.py`, `limiter.py`, `db/`, `llm/`, `rules/`, `workflow(s)/`, `email/`.
-- `apps/bff-internal/` — scaffold. `packages/python/schemas/src/shared_api/` — shared Pydantic models (`onboard-schemas`). `scripts/` — seed/link utilities.
-- Tests: `apps/bff-customer/tests/{unit,integration,evals}`. Evals call the live Anthropic API and are excluded from the default run.
+- `apps/mckesson-onboard-bff-customer/src/app/` — `routes/`, `auth.py`, `access.py`, `limiter.py`, `db/`, `llm/`, `rules/`, `workflow(s)/`, `email/`.
+- `apps/mckesson-onboard-bff-internal/` — scaffold. `packages/python/mckesson-onboard-shared-api/src/shared_api/` — shared Pydantic models (`mckesson-onboard-shared-api`). `scripts/` — seed/link utilities.
+- Tests (`docs/testing-standard.md`): unit tests in `<project>/tests/` (no database, no network), integration tests in `<project>/itests/`, shared helpers in `<project>/testing/`, fixtures in the root `conftest.py`. No `unit`/`integration` subfolders of `tests/`, no `int-tests` folder. `apps/mckesson-onboard-bff-customer/tests/evals` calls the live Anthropic API and is excluded from the default run.
 
 ## Automated checks (run first, report failures verbatim)
 
 ```bash
 pnpm lint:python                                  # ruff check (E, F, I, UP; line length 100)
-ruff format --check apps/bff-customer apps/bff-internal packages/python/schemas
+ruff format --check apps/mckesson-onboard-bff-customer apps/mckesson-onboard-bff-internal packages/python/mckesson-onboard-shared-api
 pnpm typecheck:python                             # mypy --strict
-cd apps/bff-customer && poetry run pytest         # default suite, no evals
+cd apps/mckesson-onboard-bff-customer && poetry run pytest tests   # default unit suite, no evals
+pnpm check:test-layout                            # every test is where the standard puts it
 ```
 
 If a tool is unavailable, say so and continue with manual review.
@@ -61,7 +62,7 @@ If a tool is unavailable, say so and continue with manual review.
 - Tests are required for each such route: a user in tenant A cannot read or change tenant B's resource, a user with no tenant sees nothing, and a super-tenant member sees all but still needs the permission to act.
 
 **Contracts**
-- Request/response models come from `onboard-schemas`. Do not redefine shapes inline in routes.
+- Request/response models come from `mckesson-onboard-shared-api`. Do not redefine shapes inline in routes.
 - Pydantic ↔ Zod must stay in sync (`scripts/codegen/generate-ts-contracts.ts`). If `shared_api/schemas.py` changes, check `packages/js/api-types/src/schemas/` and flag drift.
 - Never hardcode strings that exist in shared schemas (archetypes, statuses, API paths).
 - Archetypes: `healthcare_network`, `gpo`, `independent_pharmacy`, `ltc_facility`, `other`.
@@ -80,12 +81,12 @@ If a tool is unavailable, say so and continue with manual review.
 **Security (OWASP lens)**
 - Injection: raw SQL string building, `eval`/`exec`, `subprocess` with `shell=True`, unsafe deserialization.
 - Uploads: validate type, size and filename; no path traversal; never trust client content type.
-- Secrets: nothing hardcoded; `.env.example` updated for new env vars; no tokens, emails or PII in logs (structlog). The app handles healthcare-customer data.
+- Secrets: nothing hardcoded; `.env.local` updated for new env vars; no tokens, emails or PII in logs (structlog). The app handles healthcare-customer data.
 - LLM calls: prompt-injection exposure from user-supplied document text, output validated before use, no sensitive data sent beyond what is needed.
 - CORS, error messages and debug endpoints must not leak internals.
 
 **Logging (ADR-0005)**
-- New or changed routes, services, outbound calls (DB, email, Claude, httpx), state transitions and `except` blocks must log via `onboard_logging.get_logger(__name__)` at the right level (see `.claude/skills/add-logging`). Flag missing logging as Should fix; flag silent `except`, `print`, raw `logging.getLogger`, or a hand-rolled logging setup.
+- New or changed routes, services, outbound calls (DB, email, Claude, httpx), state transitions and `except` blocks must log via `mckesson_logging.get_logger(__name__)` at the right level (see `.claude/skills/add-logging`). Flag missing logging as Should fix; flag silent `except`, `print`, raw `logging.getLogger`, or a hand-rolled logging setup.
 - Flag any new log field that can contain PII/PHI, credentials, tokens, or request/response bodies. Event names must be `snake_case` with context in fields, not interpolated.
 - Flag `except Exception` that returns a 500 itself; unhandled errors must reach `CorrelationMiddleware` (standard error envelope with reference). New services must register `CorrelationMiddleware`.
 
@@ -96,7 +97,7 @@ If a tool is unavailable, say so and continue with manual review.
 - Comment density and naming should match the surrounding code.
 
 **Tests**
-- New logic needs unit tests; new routes need integration tests covering the success path, the 401/403/404 paths and ownership.
+- New logic needs unit tests; new routes need route tests (in `tests/`, or `itests/` when they need a database) covering the success path, the 401/403/404 paths and ownership.
 - Tests must not call the live Anthropic API outside `evals`, and must not depend on test order or shared global state.
 
 ## Output format

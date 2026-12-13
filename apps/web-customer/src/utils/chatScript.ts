@@ -2,7 +2,7 @@ import type {
   CustomerProfile,
   RegulatoryVerificationRecord,
   RequirementsConfigItem,
-} from "@onboard/api-types";
+} from "@mckesson/api-types";
 
 export type ChatTopic = {
   index: number;

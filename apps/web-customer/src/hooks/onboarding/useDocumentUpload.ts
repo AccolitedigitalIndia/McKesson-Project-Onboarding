@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import type { DocumentUploadStatus } from "@onboard/api-types";
+import type { DocumentUploadStatus } from "@mckesson/api-types";
 import { fetchDocumentStatus, uploadDocument, type ApiError } from "../../services/onboardingApi";
 import { onboardingKeys } from "./queryKeys";
 

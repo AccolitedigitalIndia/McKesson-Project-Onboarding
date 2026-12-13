@@ -3,7 +3,7 @@ import type {
   Contact,
   CustomerProfile,
   RegulatoryVerificationRecord,
-} from "@onboard/api-types";
+} from "@mckesson/api-types";
 import type { CustomerExtras, CustomerReviewData } from "./mockCustomerReview";
 
 // Pure adapter: maps the I1.2 query results (CustomerProfile, validations,

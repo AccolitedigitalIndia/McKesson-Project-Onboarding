@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { DEMO_CUSTOMER_NAME } from "@onboard/api-types";
+import { DEMO_CUSTOMER_NAME } from "@mckesson/api-types";
 import { SidebarStepper } from "../onboarding/SidebarStepper";
 import { SparkleIcon } from "../icons/SparkleIcon";
 

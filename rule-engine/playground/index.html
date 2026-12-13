@@ -1,0 +1,590 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rule playground</title>
+<style>
+  :root {
+    --bg: #f3f5f9; --card: #fff; --ink: #172033; --muted: #5f6b7e; --line: #e1e5ed; --soft: #f6f8fc;
+    --accent: #2f5fd0; --accent-soft: #e8eefc;
+    --ok: #17784a; --ok-soft: #e4f5ec; --warn: #9a5b06; --warn-soft: #fdf1dc;
+    --bad: #b42318; --bad-soft: #fde8e6; --idle: #6b7689; --idle-soft: #eef1f6;
+    --radius: 12px; --shadow: 0 1px 2px rgba(23,32,51,.05), 0 4px 14px rgba(23,32,51,.05);
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--ink); }
+
+  /* ---- header ---- */
+  header { background: linear-gradient(135deg, #14213d, #243b73); color: #fff; padding: 18px 28px; }
+  .head { max-width: 1280px; margin: 0 auto; display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+  header h1 { margin: 0; font-size: 20px; letter-spacing: .2px; }
+  header p { margin: 2px 0 0; color: #b9c6e6; font-size: 12.5px; }
+  .source { display: inline-flex; align-items: center; gap: 8px; background: rgba(255,255,255,.1); border-radius: 999px; padding: 5px 12px; font-size: 12px; max-width: 100%; }
+  .source span.txt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 520px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: #8793ad; flex: none; }
+  .dot.up { background: #4ade80; } .dot.down { background: #f87171; }
+
+  /* ---- layout ---- */
+  main { max-width: 1280px; margin: 0 auto; padding: 22px 28px 48px; display: grid; grid-template-columns: minmax(340px, 5fr) minmax(420px, 7fr); gap: 22px; align-items: start; }
+  @media (max-width: 960px) { main { grid-template-columns: 1fr; } .sticky { position: static !important; } }
+  .col { display: flex; flex-direction: column; gap: 22px; min-width: 0; }
+  .sticky { position: sticky; top: 16px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); padding: 18px 20px; }
+  .card-head { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; }
+  .step { width: 24px; height: 24px; border-radius: 50%; background: var(--accent); color: #fff; font-weight: 700; font-size: 12px; display: grid; place-items: center; flex: none; }
+  .card-head h2 { margin: 0; font-size: 15px; flex: 1; }
+  .card-head .aside { color: var(--muted); font-size: 12px; }
+  [hidden] { display: none !important; }
+
+  /* ---- form controls ---- */
+  .field { margin-bottom: 16px; }
+  .field-label { font-weight: 600; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  .hint { color: var(--muted); font-size: 12px; display: block; margin-top: 3px; }
+  .tag { font-size: 10.5px; padding: 1px 7px; border-radius: 999px; background: var(--idle-soft); color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .3px; }
+  .tag.info { background: var(--accent-soft); color: var(--accent); }
+  select, input[type=text], input[type=date] { width: 100%; padding: 8px 10px; border: 1px solid #cfd5e1; border-radius: 8px; font: inherit; background: #fff; margin-top: 6px; color: var(--ink); }
+  select:focus, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .seg { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+  .seg label { position: relative; cursor: pointer; }
+  .seg input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
+  .seg span { display: inline-block; padding: 6px 14px; border: 1px solid #cfd5e1; border-radius: 999px; background: #fff; font-weight: 500; transition: .12s; user-select: none; }
+  .seg label:hover span { border-color: var(--accent); }
+  .seg input:checked + span { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+  .seg input[value=""]:checked + span { background: var(--idle-soft); border-color: #cfd5e1; color: var(--muted); }
+  .seg input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .progress { height: 6px; border-radius: 99px; background: var(--idle-soft); overflow: hidden; margin: -4px 0 16px; }
+  .progress i { display: block; height: 100%; background: var(--accent); width: 0; transition: width .2s; }
+  .actions { display: flex; gap: 8px; padding-top: 4px; }
+  button { padding: 9px 18px; border: 0; border-radius: 8px; background: var(--accent); color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
+  button:hover { filter: brightness(1.08); }
+  button.secondary { background: var(--idle-soft); color: var(--ink); }
+  button.run { flex: 1; font-size: 15px; padding: 11px 18px; }
+  button:disabled { opacity: .55; cursor: default; }
+  .rule-meta { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+  .chip { display: inline-flex; align-items: center; gap: 5px; padding: 2px 10px; border-radius: 999px; background: var(--soft); border: 1px solid var(--line); font-size: 12px; color: var(--muted); }
+  .chip b { color: var(--ink); font-weight: 600; }
+  .chip.dashed { background: #fff; border-style: dashed; }
+  .chip.ok { background: var(--ok-soft); border-color: transparent; color: var(--ok); }
+  .chip.warn { background: var(--warn-soft); border-color: transparent; color: var(--warn); }
+
+  /* ---- result ---- */
+  .banner { display: flex; gap: 12px; align-items: center; padding: 12px 14px; border-radius: 10px; }
+  .banner .ico { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; font-weight: 800; font-size: 16px; color: #fff; flex: none; }
+  .banner h3 { margin: 0; font-size: 15px; }
+  .banner p { margin: 0; font-size: 12.5px; color: var(--muted); }
+  .tone-ok { background: var(--ok-soft); } .tone-ok .ico { background: var(--ok); }
+  .tone-warn { background: var(--warn-soft); } .tone-warn .ico { background: var(--warn); }
+  .tone-bad { background: var(--bad-soft); } .tone-bad .ico { background: var(--bad); }
+  .tone-idle { background: var(--idle-soft); } .tone-idle .ico { background: var(--idle); }
+  .outcomes { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; margin: 14px 0 4px; }
+  .tile { border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; background: var(--soft); }
+  .tile .k { color: var(--muted); font-size: 11.5px; text-transform: uppercase; letter-spacing: .4px; font-weight: 600; }
+  .tile .v { font-size: 24px; font-weight: 750; line-height: 1.25; margin-top: 2px; word-break: break-word; }
+  .tile .vs { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .tile .vs .chip { background: #fff; color: var(--ink); font-weight: 600; font-size: 13px; }
+  .tile.good { border-color: #a9dcc0; background: var(--ok-soft); }
+  .tile.good .v { color: var(--ok); }
+  .compare { margin-top: 10px; padding: 8px 12px; border-radius: 8px; font-size: 13px; background: var(--soft); border: 1px solid var(--line); }
+  .compare.pass { background: var(--ok-soft); border-color: transparent; color: var(--ok); }
+  .compare.fail { background: var(--bad-soft); border-color: transparent; color: var(--bad); }
+  .block { margin-top: 16px; }
+  .block h4 { margin: 0 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: .5px; color: var(--muted); }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .problems { margin: 12px 0 0; padding: 10px 14px 10px 30px; background: var(--bad-soft); color: var(--bad); border-radius: 8px; }
+
+  /* ---- decision trail ---- */
+  .trail-tools { display: flex; align-items: center; gap: 14px; margin: -4px 0 12px; color: var(--muted); font-size: 12.5px; flex-wrap: wrap; }
+  .trail-tools label { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }
+  ol.trail { list-style: none; margin: 0; padding: 0; position: relative; }
+  ol.trail li { display: grid; grid-template-columns: 30px 1fr; gap: 12px; padding-bottom: 14px; position: relative; }
+  ol.trail li:last-child { padding-bottom: 0; }
+  ol.trail li:not(:last-child)::before { content: ""; position: absolute; left: 14px; top: 30px; bottom: 0; width: 2px; background: var(--line); }
+  .node { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; font-size: 13px; border: 2px solid var(--line); background: #fff; color: var(--muted); z-index: 1; }
+  .body { border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; background: #fff; min-width: 0; }
+  .body .txt { font-size: 13.5px; }
+  .body .state { font-size: 11.5px; margin-top: 3px; font-weight: 600; color: var(--muted); }
+  .body code { display: block; margin-top: 6px; }
+  .trail:not(.show-cel) code { display: none; }
+  code { font: 12px/1.45 ui-monospace, Consolas, monospace; background: #f1f3f8; padding: 3px 7px; border-radius: 5px; word-break: break-word; }
+  li.deciding .node { background: var(--ok); border-color: var(--ok); color: #fff; }
+  li.deciding .body { border-color: var(--ok); background: var(--ok-soft); box-shadow: 0 0 0 3px rgba(23,120,74,.1); }
+  li.deciding .state { color: var(--ok); }
+  li.unknown .node { border-color: var(--warn); color: var(--warn); background: var(--warn-soft); }
+  li.unknown .state { color: var(--warn); }
+  li.no .node { border-color: #cfd5e1; }
+  li.notreached .body { opacity: .55; border-style: dashed; }
+  li.notreached .node { opacity: .55; }
+
+  .empty { text-align: center; padding: 26px 12px 14px; color: var(--muted); }
+  .empty .big { font-size: 34px; line-height: 1; margin-bottom: 8px; }
+  .empty ol { text-align: left; display: inline-block; margin: 10px 0 0; padding-left: 20px; }
+  .error-box { background: var(--bad-soft); color: var(--bad); border-radius: 10px; padding: 14px 16px; }
+  .error-box button { margin-top: 10px; background: var(--bad); }
+  .fade { animation: fade .25s ease; }
+  @keyframes fade { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+</style>
+</head>
+<body>
+<header>
+  <div class="head">
+    <div>
+      <h1>Rule playground</h1>
+      <p>Pick a rule, enter its facts, and see exactly how the engine decides.</p>
+    </div>
+    <div class="source" title="Where the rules were loaded from"><i class="dot" id="dot"></i><span class="txt" id="source">Loading rules...</span></div>
+  </div>
+</header>
+
+<main>
+  <div class="col sticky">
+    <section class="card" aria-labelledby="h-pick">
+      <div class="card-head"><span class="step">1</span><h2 id="h-pick">Pick a rule</h2></div>
+      <div class="field" style="margin-bottom:0">
+        <label class="field-label" for="rule">Rule</label>
+        <select id="rule"><option value="">Loading...</option></select>
+        <div class="rule-meta" id="rule-meta"></div>
+      </div>
+    </section>
+
+    <section class="card" id="inputs-card" hidden aria-labelledby="h-facts">
+      <div class="card-head"><span class="step">2</span><h2 id="h-facts">Enter the facts</h2><span class="aside" id="given"></span></div>
+      <div class="progress" aria-hidden="true"><i id="bar"></i></div>
+      <div class="field" id="example-wrap" hidden>
+        <label class="field-label" for="example">Fill from an example <span class="tag">optional</span></label>
+        <select id="example"></select>
+        <span class="hint">Rows from the rule's Examples table. You can change any value afterwards.</span>
+      </div>
+      <form id="form" autocomplete="off"></form>
+      <div class="actions">
+        <button class="run" id="run" type="submit" form="form">Execute rule</button>
+        <button id="clear" type="button" class="secondary">Clear</button>
+      </div>
+    </section>
+  </div>
+
+  <div class="col">
+    <section class="card" aria-labelledby="h-out" aria-live="polite">
+      <div class="card-head"><span class="step">3</span><h2 id="h-out">Outcome</h2></div>
+      <div id="result"></div>
+    </section>
+
+    <section class="card" id="trail-card" hidden aria-labelledby="h-trail">
+      <div class="card-head"><span class="step">4</span><h2 id="h-trail">Decision trail</h2><span class="aside" id="combine"></span></div>
+      <div class="trail-tools">
+        <span>Statements are checked top to bottom.</span>
+        <label><input type="checkbox" id="show-cel"> Show engine conditions</label>
+      </div>
+      <ol class="trail" id="trail"></ol>
+    </section>
+  </div>
+</main>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const el = (tag, attrs = {}, ...kids) => {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === "class") n.className = v;
+    else if (k === "text") n.textContent = v;
+    else if (v !== undefined && v !== null && v !== false) n.setAttribute(k, v === true ? "" : v);
+  }
+  for (const k of kids) if (k !== null && k !== undefined) n.append(k);
+  return n;
+};
+const esc = (s) => CSS.escape(s);
+
+let current = null;   // the selected rule's detail
+let expected = null;  // expected outcome while the form still matches an example
+
+async function api(path, opts) {
+  let r;
+  try { r = await fetch(path, opts); }
+  catch { throw new Error("Cannot reach the playground server. Make sure it is running, then try again."); }
+  const data = await r.json().catch(() => ({ error: `HTTP ${r.status}` }));
+  if (!r.ok) throw new Error(data.error || `HTTP ${r.status}`);
+  return data;
+}
+
+function setSource(text, up) {
+  $("source").textContent = text;
+  $("dot").className = "dot " + (up ? "up" : "down");
+}
+
+// ---------- empty / error states ----------
+
+function showEmpty(hasRule) {
+  $("result").replaceChildren(el("div", { class: "empty" },
+    el("div", { class: "big", text: hasRule ? "▶" : "◇" }),
+    el("strong", { text: hasRule ? "Ready to run" : "No rule selected" }),
+    el("div", { text: hasRule ? "Fill in the facts, then press Execute rule." : "Start by choosing a rule on the left." }),
+    hasRule ? null : el("ol", {},
+      el("li", { text: "Pick a rule" }),
+      el("li", { text: "Enter the facts it needs" }),
+      el("li", { text: "Execute it and follow the decision trail" }))));
+  resetTrail();
+}
+
+function showError(msg, retry) {
+  const box = el("div", { class: "error-box" }, el("strong", { text: "Something went wrong" }), el("div", { text: msg }));
+  if (retry) { const b = el("button", { type: "button", text: "Try again" }); b.addEventListener("click", retry); box.append(b); }
+  $("result").replaceChildren(box);
+}
+
+// ---------- rule list ----------
+
+async function loadRules() {
+  try {
+    const data = await api("/api/rules");
+    setSource(`Rules from: ${data.source}`, true);
+    const sel = $("rule");
+    sel.replaceChildren(el("option", { value: "", text: "Select a rule..." }));
+    for (const r of data.rules) {
+      const label = `${r.name}  ·  ${r.inputs} input${r.inputs === 1 ? "" : "s"}`;
+      sel.append(el("option", {
+        value: r.id, disabled: !r.runnable,
+        title: r.runnable ? r.kind : `Cannot run: ${r.reason_not_runnable}`,
+        text: r.runnable ? label : `${label}  (cannot run)`,
+      }));
+    }
+    showEmpty(false);
+    const fromHash = decodeURIComponent(location.hash.slice(1));
+    if (fromHash && data.rules.some((r) => r.id === fromHash && r.runnable)) {
+      sel.value = fromHash;
+      selectRule(fromHash);
+    }
+  } catch (e) {
+    setSource("Server not reachable", false);
+    $("rule").replaceChildren(el("option", { value: "", text: "Rules unavailable" }));
+    showError(e.message, loadRules);
+  }
+}
+
+// ---------- form ----------
+
+function segmented(f, options, multi) {
+  const type = multi ? "checkbox" : "radio";
+  const items = multi ? options : ["", ...options];
+  return el("div", { class: "seg", role: multi ? "group" : "radiogroup", "aria-labelledby": `l-${f.name}` },
+    ...items.map((v, i) => el("label", {},
+      el("input", { type, name: f.name, value: v, checked: !multi && i === 0 }),
+      el("span", { text: v === "" ? "Not given" : v }))));
+}
+
+function controlFor(f) {
+  const id = `f-${f.name}`;
+  const t = f.type;
+  if (t === "yes/no") return segmented(f, ["Yes", "No"], false);
+  if (t === "choice" && f.values.length <= 4) return segmented(f, f.values, false);
+  if (t === "choices") return segmented(f, f.values, true);
+  if (t === "choice" || t === "state") {
+    return el("select", { id, name: f.name },
+      el("option", { value: "", text: "(not given)" }),
+      ...f.values.map((v) => el("option", { value: v, text: v })));
+  }
+  if (t === "date") return el("input", { type: "date", id, name: f.name });
+  const ph = t === "money" ? "e.g. $20,000,000" : t === "number" ? "e.g. 3" : "";
+  return el("input", { type: "text", id, name: f.name, placeholder: ph, inputmode: t === "money" || t === "number" ? "decimal" : undefined });
+}
+
+function isGroup(f) {
+  return f.type === "yes/no" || f.type === "choices" || (f.type === "choice" && f.values.length <= 4);
+}
+
+function buildForm(detail) {
+  const form = $("form");
+  form.replaceChildren();
+  for (const f of detail.inputs) {
+    const tags = [el("span", { class: "tag", text: f.type })];
+    if (f.derived) tags.push(el("span", { class: "tag info", text: "optional · looked up" }));
+    if (f.defaults_to_today) tags.push(el("span", { class: "tag info", text: "defaults to today" }));
+    if (f.is_outcome) tags.push(el("span", { class: "tag info", text: "outcome of another rule" }));
+    const group = isGroup(f);
+    const hints = [f.description, f.derived].filter(Boolean).join(" ");
+    form.append(el("div", { class: "field" },
+      el(group ? "span" : "label", { class: "field-label", id: `l-${f.name}`, for: group ? undefined : `f-${f.name}` }, f.label, ...tags),
+      controlFor(f),
+      hints ? el("span", { class: "hint", text: hints }) : null));
+  }
+  $("inputs-card").hidden = false;
+  updateGiven();
+}
+
+function readForm() {
+  const facts = {};
+  for (const f of current.inputs) {
+    if (f.type === "choices") {
+      const picked = [...document.querySelectorAll(`input[name="${esc(f.name)}"]:checked`)].map((c) => c.value);
+      if (picked.length) facts[f.name] = picked;
+    } else if (isGroup(f)) {
+      const c = document.querySelector(`input[name="${esc(f.name)}"]:checked`);
+      if (c && c.value !== "") facts[f.name] = c.value;
+    } else {
+      const v = $(`f-${f.name}`).value.trim();
+      if (v !== "") facts[f.name] = v;
+    }
+  }
+  return facts;
+}
+
+function toText(v) {
+  if (v === true) return "Yes";
+  if (v === false) return "No";
+  if (Array.isArray(v)) return v.length ? v.join(", ") : "(none)";
+  return v === null || v === undefined ? "" : String(v);
+}
+
+function fillForm(facts) {
+  for (const f of current.inputs) {
+    const v = facts[f.name];
+    if (f.type === "choices") {
+      const want = new Set(Array.isArray(v) ? v : []);
+      document.querySelectorAll(`input[name="${esc(f.name)}"]`).forEach((c) => { c.checked = want.has(c.value); });
+    } else if (isGroup(f)) {
+      const want = toText(v);
+      document.querySelectorAll(`input[name="${esc(f.name)}"]`).forEach((c) => { c.checked = c.value === want; });
+    } else {
+      $(`f-${f.name}`).value = toText(v);
+    }
+  }
+  updateGiven();
+}
+
+function updateGiven() {
+  if (!current) return;
+  const n = Object.keys(readForm()).length, total = current.inputs.length;
+  $("given").textContent = `${n} of ${total} given`;
+  $("bar").style.width = `${total ? (100 * n) / total : 0}%`;
+}
+
+// ---------- selecting a rule ----------
+
+async function selectRule(id) {
+  current = null; expected = null;
+  $("form").replaceChildren();
+  $("inputs-card").hidden = true; $("example-wrap").hidden = true;
+  $("rule-meta").replaceChildren();
+  showEmpty(false);
+  if (!id) { history.replaceState(null, "", location.pathname); return; }
+  history.replaceState(null, "", `#${encodeURIComponent(id)}`);
+  try {
+    const d = await api(`/api/rules/${encodeURIComponent(id)}`);
+    current = d;
+    $("rule-meta").replaceChildren(
+      el("span", { class: "chip" }, "Kind ", el("b", { text: d.kind })),
+      el("span", { class: "chip" }, "Version ", el("b", { text: String(d.version) })),
+      d.effective ? el("span", { class: "chip" }, "Effective ", el("b", { text: String(d.effective) })) : null,
+      ...d.outputs.map((o) => el("span", { class: "chip ok" }, "Sets ", el("b", { text: o.label }))));
+    buildForm(d);
+    buildExamples(d);
+    buildTrail(d, null);
+    showEmpty(true);
+  } catch (e) {
+    showError(e.message, () => selectRule(id));
+  }
+}
+
+function buildExamples(d) {
+  const sel = $("example");
+  if (d.examples_error) {
+    sel.replaceChildren(el("option", { value: "", text: `Examples unreadable: ${d.examples_error}` }));
+    $("example-wrap").hidden = false;
+    return;
+  }
+  sel.replaceChildren(el("option", { value: "", text: "Choose an example..." }));
+  d.examples.forEach((ex, i) => {
+    const want = Object.values(ex.expected).map(toText).join(", ");
+    sel.append(el("option", { value: String(i), text: `${ex.example}${want ? `  →  ${want}` : ""}` }));
+  });
+  $("example-wrap").hidden = !d.examples.length;
+}
+
+// ---------- decision trail ----------
+
+function resetTrail() { $("trail-card").hidden = true; $("trail").replaceChildren(); }
+
+const STATE_TEXT = {
+  idle: "Not run yet",
+  deciding: "Applied: this statement set the outcome",
+  no: "Did not apply to these facts",
+  unknown: "Could not be judged",
+  notreached: "Not reached: an earlier statement decided",
+};
+const NODE_MARK = { deciding: "✓", unknown: "?", no: "", notreached: "", idle: "" };
+
+function stateFor(s, res, collects) {
+  if (!res || res.status === "bad_facts" || res.status === "cannot_run") return { k: "idle" };
+  const deciders = (res.decided_by || []).map((d) => d.statement);
+  if (deciders.includes(s.statement)) return { k: "deciding" };
+  const first = deciders.length ? Math.min(...deciders) : null;
+  if (!collects && first !== null && s.statement > first) return { k: "notreached" };
+  const missing = (res.missing_facts_that_could_change_this || [])
+    .filter((m) => s.cel && new RegExp(`\\bf\\.${m}\\b`).test(s.cel));
+  if (missing.length) return { k: "unknown", why: `${missing.map(labelOf).join(", ")} not given` };
+  return { k: "no" };
+}
+
+function buildTrail(d, res) {
+  const ex = d.explain;
+  if (!ex.runnable) {
+    $("trail").replaceChildren(el("li", {}, el("span"), el("div", { class: "body" }, `The engine cannot run this rule: ${ex.reason}`)));
+    $("combine").textContent = "";
+    $("trail-card").hidden = false;
+    return;
+  }
+  const collects = /every statement/.test(ex.how_statements_combine);
+  $("combine").textContent = collects ? "Every statement that applies counts" : "First statement that applies wins";
+  $("trail").replaceChildren(...ex.statements.map((s) => {
+    const st = stateFor(s, res, collects);
+    const stateLine = st.k === "unknown" && st.why ? `${STATE_TEXT.unknown}: ${st.why}` : STATE_TEXT[st.k];
+    return el("li", { class: st.k, "data-n": String(s.statement) },
+      el("div", { class: "node", text: NODE_MARK[st.k] || String(s.statement) }),
+      el("div", { class: "body" },
+        el("div", { class: "txt", text: `${s.statement}. ${s.text}` }),
+        res ? el("div", { class: "state", text: stateLine }) : null,
+        s.cel ? el("code", { text: s.cel }) : null));
+  }));
+  $("trail-card").hidden = false;
+}
+
+// ---------- result ----------
+
+const STATUS = {
+  decided: { tone: "ok", icon: "✓", title: "Decided", text: "The rule reached an outcome from the facts you gave." },
+  decided_without_all_facts: { tone: "warn", icon: "!", title: "Decided, but some facts are missing", text: "An answer was reached, but a fact you left blank could change it." },
+  needs_facts: { tone: "warn", icon: "?", title: "More facts needed", text: "No outcome yet: the rule needs a fact you left blank." },
+  no_statement_applied: { tone: "idle", icon: "–", title: "No statement applied", text: "None of the rule's statements matched these facts." },
+  bad_facts: { tone: "bad", icon: "✕", title: "A value could not be read", text: "Fix the values below and run again." },
+  cannot_run: { tone: "bad", icon: "✕", title: "The engine cannot run this rule", text: "" },
+  error: { tone: "bad", icon: "✕", title: "Something went wrong", text: "" },
+};
+
+function labelOf(name) {
+  const all = [...(current?.inputs || []), ...(current?.outputs || [])];
+  return all.find((x) => x.name === name)?.label || name;
+}
+
+function block(title, ...kids) {
+  return el("div", { class: "block" }, el("h4", { text: title }), ...kids);
+}
+
+function sameValue(want, got) {
+  return Array.isArray(want)
+    ? Array.isArray(got) && [...got].sort().join("|") === [...want].sort().join("|")
+    : got === want;
+}
+
+function render(res) {
+  const out = $("result");
+  const status = res.status || "error";
+  const s = STATUS[status] || STATUS.error;
+  const root = el("div", { class: "fade" });
+
+  root.append(el("div", { class: `banner tone-${s.tone}` },
+    el("div", { class: "ico", text: s.icon }),
+    el("div", {}, el("h3", { text: s.title }), s.text ? el("p", { text: s.text }) : null)));
+
+  if (res.problems && res.problems.length) {
+    root.append(el("ul", { class: "problems" }, ...res.problems.map((p) => el("li", { text: p }))));
+  }
+  if (res.reason) root.append(el("ul", { class: "problems" }, el("li", { text: res.reason })));
+
+  const outputs = res.outputs || {};
+  const entries = Object.entries(outputs);
+  if (entries.length) {
+    root.append(el("div", { class: "outcomes" }, ...entries.map(([k, v]) => {
+      const good = status === "decided";
+      if (Array.isArray(v)) {
+        return el("div", { class: `tile${good ? " good" : ""}` },
+          el("div", { class: "k", text: labelOf(k) }),
+          v.length ? el("div", { class: "vs" }, ...v.map((x) => el("span", { class: "chip", text: x })))
+                   : el("div", { class: "v", text: "(none)" }));
+      }
+      return el("div", { class: `tile${good ? " good" : ""}` },
+        el("div", { class: "k", text: labelOf(k) }), el("div", { class: "v", text: toText(v) }));
+    })));
+  } else if (status === "no_statement_applied" || status === "needs_facts") {
+    root.append(el("p", { style: "color:var(--muted)", text: "No outcome was set." }));
+  }
+
+  if (expected && Object.keys(expected).length) {
+    const checks = Object.entries(expected).map(([k, want]) => ({ k, want, ok: sameValue(want, outputs[k]), got: outputs[k] }));
+    const allOk = checks.every((c) => c.ok);
+    root.append(el("div", { class: `compare ${allOk ? "pass" : "fail"}` },
+      allOk ? "✓ Matches the example's expected outcome"
+            : `✕ Differs from the example: ${checks.filter((c) => !c.ok).map((c) => `${labelOf(c.k)} expected ${toText(c.want)}, got ${toText(c.got) || "nothing"}`).join("; ")}`));
+  }
+
+  const given = Object.entries(res.facts_used || {});
+  const notGiven = res.facts_not_given || [];
+  if (given.length || notGiven.length) {
+    root.append(block("Facts used",
+      el("div", { class: "chips" },
+        ...given.map(([k, v]) => el("span", { class: "chip" }, `${labelOf(k)}: `, el("b", { text: toText(v) }))),
+        ...notGiven.map((k) => el("span", { class: "chip dashed", text: `${labelOf(k)}: not given` })))));
+  }
+  const missing = res.missing_facts_that_could_change_this || [];
+  if (missing.length) {
+    root.append(block("Giving these could change the answer",
+      el("div", { class: "chips" }, ...missing.map((k) => el("span", { class: "chip warn", text: labelOf(k) })))));
+  }
+  const looked = Object.entries(res.looked_up || {});
+  if (looked.length) {
+    root.append(block("Looked up by the engine",
+      el("div", { class: "chips" }, ...looked.map(([k, v]) => el("span", { class: "chip ok" }, `${labelOf(k)}: `, el("b", { text: v }))))));
+  }
+
+  out.replaceChildren(root);
+  if (current) buildTrail(current, res);
+  document.querySelector("#trail li.deciding")?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+}
+
+// ---------- events ----------
+
+$("rule").addEventListener("change", (e) => selectRule(e.target.value));
+
+$("example").addEventListener("change", (e) => {
+  if (!current || e.target.value === "") return;
+  const ex = current.examples[Number(e.target.value)];
+  fillForm(ex.facts);
+  expected = ex.expected;
+  showEmpty(true);
+  buildTrail(current, null);
+});
+
+$("form").addEventListener("input", () => {
+  expected = null; $("example").value = ""; updateGiven();
+});
+
+$("clear").addEventListener("click", () => {
+  if (!current) return;
+  fillForm({}); expected = null; $("example").value = "";
+  showEmpty(true); buildTrail(current, null);
+});
+
+$("show-cel").addEventListener("change", (e) => $("trail").classList.toggle("show-cel", e.target.checked));
+
+$("form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if (!current) return;
+  const btn = $("run");
+  btn.disabled = true; btn.textContent = "Running...";
+  try {
+    const res = await api(`/api/rules/${encodeURIComponent(current.id)}/evaluate`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ facts: readForm() }),
+    });
+    render(res);
+  } catch (err) {
+    render({ status: "error", reason: err.message });
+  } finally {
+    btn.disabled = false; btn.textContent = "Execute rule";
+  }
+});
+
+loadRules();
+</script>
+</body>
+</html>

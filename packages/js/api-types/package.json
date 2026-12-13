@@ -1,5 +1,5 @@
 {
-  "name": "@onboard/api-types",
+  "name": "@mckesson/api-types",
   "version": "0.0.0",
   "private": true,
   "type": "module",

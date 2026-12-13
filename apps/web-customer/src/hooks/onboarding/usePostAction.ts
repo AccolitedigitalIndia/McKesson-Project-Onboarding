@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import type { InternalActionRequest, OnboardingStatusResponse } from "@onboard/api-types";
+import type { InternalActionRequest, OnboardingStatusResponse } from "@mckesson/api-types";
 import { postInternalAction, type ApiError } from "../../services/onboardingApi";
 import { onboardingKeys } from "./queryKeys";
 

@@ -44,6 +44,14 @@ spec:
               service:
                 name: bff-internal
                 port: { number: {{ $bff.port }} }
+          {{- if .Values.internalIngress.wfRunner }}
+          - path: /wf-runner
+            pathType: Prefix
+            backend:
+              service:
+                name: bff-internal
+                port: { number: {{ $bff.port }} }
+          {{- end }}
           - path: /
             pathType: Prefix
             backend:

@@ -1,4 +1,4 @@
-import type { SigninStepResponse } from "@onboard/api-types";
+import type { SigninStepResponse } from "@mckesson/api-types";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { SKIP_ACCESS_DENIED } from "../../lib/accessDenied";

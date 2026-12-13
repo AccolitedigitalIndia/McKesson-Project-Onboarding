@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { StaffAccessSchema } from "../staff";
+import { HandoffReadinessSchema, StaffAccessSchema } from "../staff";
 
 const full = {
   status: "granted",
@@ -37,5 +37,43 @@ describe("StaffAccessSchema tenants", () => {
 
   it("never reads a non-boolean is_super as true", () => {
     expect(StaffAccessSchema.parse({ ...full, is_super: "true" }).is_super).toBe(false);
+  });
+});
+
+describe("HandoffReadinessSchema", () => {
+  it("parses the worker's answer", () => {
+    const parsed = HandoffReadinessSchema.parse({
+      onboarding_id: "7a6a2478-6ec4-462d-b34b-e2c628d61f32",
+      functions: [
+        {
+          key: "credit",
+          label: "Credit",
+          status: "in_progress",
+          done_count: 1,
+          total: 2,
+          milestones: [
+            { key: "intake_complete", label: "Customer intake complete", done: true, next: false },
+            {
+              key: "credit_documents_received",
+              label: "Credit documents received",
+              done: false,
+              next: true,
+            },
+          ],
+        },
+      ],
+    });
+    expect(parsed.functions[0]?.milestones.filter((m) => m.next)).toHaveLength(1);
+  });
+
+  it("refuses a status it does not know", () => {
+    expect(() =>
+      HandoffReadinessSchema.parse({
+        onboarding_id: "x",
+        functions: [
+          { key: "k", label: "K", status: "blocked", done_count: 0, total: 0, milestones: [] },
+        ],
+      }),
+    ).toThrow();
   });
 });

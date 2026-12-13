@@ -6,7 +6,7 @@ import type {
   RegulatoryVerificationRecord,
   StatusVariant,
   VerificationStatus,
-} from "@onboard/api-types";
+} from "@mckesson/api-types";
 import { SectionCard, SectionCardHeader, DetailRow, SecondaryButton } from "../common";
 import { usePostAction } from "../../hooks/onboarding";
 import { ActionsPanel } from "./ActionsPanel";

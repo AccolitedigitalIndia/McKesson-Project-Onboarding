@@ -1,0 +1,75 @@
+name: Set up the repository
+description: >-
+  pnpm, Node, Poetry, Python and ruff, then every JavaScript and Python dependency of the monorepo
+  (what ci.yml needs before any check). Python virtualenvs are cached on the poetry.lock files.
+inputs:
+  python-projects:
+    description: >-
+      The Python projects this job needs: "all" (default), "none", or a comma-separated list of project folders
+      (relative to the repository root, no spaces needed). Only those are installed, and the Poetry cache is
+      keyed on their lock files alone, so each set of projects has a cache of its own.
+    default: all
+runs:
+  using: composite
+  steps:
+    # pnpm's version comes from "packageManager" in package.json.
+    - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+
+    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      with:
+        node-version: 22 # the web image builds on node:22
+        cache: pnpm
+
+    # Poetry first (pipx is on the runner), so that setup-python can cache the virtualenvs it makes.
+    # It is the version that wrote the lock files.
+    - name: Install Poetry
+      shell: bash
+      run: pipx install poetry==2.5.1
+
+    # The lock files that key the cache: every one, or only those of the projects this job installs. (One shared
+    # key would let the first job to finish save a cache that holds only its own projects.)
+    - name: Choose the cache key files
+      id: locks
+      shell: bash
+      env:
+        PROJECTS: ${{ inputs.python-projects }}
+      run: |
+        {
+          echo "files<<EOF"
+          case "$PROJECTS" in
+            "" | all) echo "**/poetry.lock" ;;
+            none) echo "unused" ;;
+            *) tr ',' '\n' <<<"$PROJECTS" | sed -E 's#^[[:space:]]+|[[:space:]/]+$##g; /^$/d; s#$#/poetry.lock#' ;;
+          esac
+          echo "EOF"
+        } >> "$GITHUB_OUTPUT"
+
+    # With no Python project to install there is no virtualenv folder, and the cache step would fail when it
+    # tries to save it ("Cache folder path ... doesn't exist"): so no cache for "none".
+    - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+      if: inputs.python-projects != 'none'
+      with:
+        python-version: "3.11"
+        cache: poetry
+        cache-dependency-path: ${{ steps.locks.outputs.files }}
+
+    - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+      if: inputs.python-projects == 'none'
+      with:
+        python-version: "3.11"
+
+    # ruff is the root `lint:python` script's, which runs `ruff` from the PATH (the lock files hold 0.15 to
+    # 0.17; this is the newest).
+    - name: Install ruff
+      shell: bash
+      run: pip install ruff==0.17.6
+
+    - name: Install JavaScript dependencies
+      shell: bash
+      run: pnpm install --frozen-lockfile
+
+    - name: Install Python dependencies
+      shell: bash
+      env:
+        WINIT_PYTHON_ONLY: ${{ inputs.python-projects }}
+      run: pnpm winit:python

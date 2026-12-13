@@ -13,7 +13,7 @@ import {
   type PasswordRuleId,
   type SigninError,
   type SigninStepResponse,
-} from "@onboard/api-types";
+} from "@mckesson/api-types";
 import type {
   ActivationData,
   ChallengeData,
@@ -129,7 +129,7 @@ export const IDX_MESSAGE_KEYS = {
 
 /**
  * Okta message keys naming one failed password rule -> the rule id the screen
- * marks as not met (PASSWORD_RULES in @onboard/api-types). UNCONFIRMED guesses
+ * marks as not met (PASSWORD_RULES in @mckesson/api-types). UNCONFIRMED guesses
  * following the Okta sign-in widget's `password.complexity.*` naming; Okta may
  * only send PASSWORD_POLICY (then no rule is marked, the screen's own check
  * still shows which rules are met). Each also counts as a policy rejection.

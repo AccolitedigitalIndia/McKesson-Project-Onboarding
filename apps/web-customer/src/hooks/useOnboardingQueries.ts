@@ -1,6 +1,6 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import type { Query } from "@tanstack/react-query";
-import type { Archetype, OnboardingStatusResponse } from "@onboard/api-types";
+import type { Archetype, OnboardingStatusResponse } from "@mckesson/api-types";
 import { onboardingKeys } from "./onboarding/queryKeys";
 import {
   fetchBrokerAccreditation,

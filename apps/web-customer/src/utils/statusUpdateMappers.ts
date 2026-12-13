@@ -5,7 +5,7 @@ import type {
   OnboardingStatusResponse,
   StatusEvent,
   StatusVariant,
-} from "@onboard/api-types";
+} from "@mckesson/api-types";
 
 export type MilestoneSummary = { title: string; description: string; date: string };
 

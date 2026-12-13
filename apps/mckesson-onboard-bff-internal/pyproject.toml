@@ -1,0 +1,61 @@
+[tool.poetry]
+name = "mckesson-onboard-bff-internal"
+version = "0.1.0"
+description = "API — Internal Service (scaffold)"
+package-mode = false
+
+[tool.poetry.dependencies]
+python = "^3.11"
+fastapi = {extras = ["standard"], version = ">=0.115"}
+uvicorn = {extras = ["standard"], version = ">=0.34"}
+httpx = ">=0.28"
+pyjwt = {extras = ["crypto"], version = "^2.10"}
+structlog = ">=24.0"
+pydantic = ">=2.10"
+email-validator = ">=2.0"
+sqlalchemy = {version = ">=2.0", extras = ["asyncio"]}
+asyncpg = ">=0.30"
+opentelemetry-sdk = ">=1.27"
+opentelemetry-exporter-otlp-proto-http = ">=1.27"
+opentelemetry-instrumentation-fastapi = ">=0.48b0"
+opentelemetry-instrumentation-httpx = ">=0.48b0"
+argon2-cffi = ">=23.1"
+
+[tool.poetry.group.dev.dependencies]
+ruff = ">=0.9"
+mypy = ">=1.14"
+pytest = ">=8.0"
+pytest-asyncio = ">=0.25"
+# Tests build the database with the shared migrations (packages/python/mckesson-onboard-db).
+alembic = ">=1.14"
+
+[tool.mypy]
+mypy_path = "src:../../packages/python/mckesson-onboard-auth-core/src:../../packages/python/mckesson-onboard-session-core/src:../../packages/python/mckesson-onboard-authz-core/src:../../packages/python/mckesson-onboard-session-login/src:../../packages/python/mckesson-onboard-db/src:../../packages/python/mckesson-onboard-logging/src:../../packages/python/mckesson-onboard-shared-api/src"
+
+[[tool.mypy.overrides]]
+# The shared packages are checked in their own projects; here they are only imported.
+module = ["mckesson_logging", "mckesson_logging.*", "authz_core", "authz_core.*", "session_core", "session_core.*", "session_login", "session_login.*"]
+follow_imports = "skip"
+
+[tool.pytest.ini_options]
+pythonpath = [
+  "src",
+  "../../packages/python/mckesson-onboard-auth-core/src",
+  "../../packages/python/mckesson-onboard-session-core/src",
+  "../../packages/python/mckesson-onboard-authz-core/src",
+  "../../packages/python/mckesson-onboard-session-login/src",
+  # The shared database sign-in test helpers (FakeOkta, the backend wiring), as bff-customer uses.
+  "../../packages/python/mckesson-onboard-session-login/support",
+  "../../packages/python/mckesson-onboard-db/src",
+  "../../packages/python/mckesson-onboard-logging/src",
+  # Only the tests import the shared response models, to check the live responses against them.
+  "../../packages/python/mckesson-onboard-shared-api/src",
+]
+testpaths = ["tests", "itests"]
+markers = ["integration: needs TEST_DATABASE_URL (a throwaway PostgreSQL database)"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+
+[build-system]
+requires = ["poetry-core"]
+build-backend = "poetry.core.masonry.api"

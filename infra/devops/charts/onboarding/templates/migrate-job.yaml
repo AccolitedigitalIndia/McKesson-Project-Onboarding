@@ -36,6 +36,13 @@ spec:
           imagePullPolicy: IfNotPresent
           workingDir: /app
           command: ["sh", "-c", "alembic upgrade head"]
+          # Migration PWLOGIN_0001 (the dev/QA-only password table) acts only when this is dev or qa.
+          env:
+            - name: ENVIRONMENT
+              value: {{ .Values.global.environment | quote }}
+            # Load and publish the workflow releases (migrations WFR_*): the same as db-migrate.yaml, which sets it true.
+            - name: APPLY_WORKFLOW_RELEASES
+              value: {{ .Values.migration.applyWorkflowReleases | default false | toString | quote }}
           envFrom:
             - secretRef: { name: {{ include "onboarding.bffSecretName" . | quote }} }
           securityContext:

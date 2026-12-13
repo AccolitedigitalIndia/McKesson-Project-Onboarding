@@ -1,0 +1,65 @@
+# The workflow runner (services/mckesson-onboard-workflow-runner) on the Bounteous dev cluster, namespace bounteous-mack-onboard-dev.
+# Non-secret values only. Setup, order and checks: infra/devops/docs/workflow-runner-dev.md.
+#
+# STANDALONE and its OWN release, onboarding-workflow. It is NOT layered on values-customer-okta-dev.yaml, and it
+# switches every customer part off: never use it with the `onboarding` release, which would remove the customer app.
+# It is a separate release because the dev pipeline upgrades `onboarding` from the customer values on every push to
+# dev, and those do not name the worker (Helm would delete it). Helm 4 (no --atomic; --rollback-on-failure waits):
+#
+#   helm upgrade --install onboarding-workflow infra/devops/charts/onboarding -n bounteous-mack-onboard-dev \
+#     -f infra/devops/values/values-workflow-dev.yaml \
+#     --set global.registry=acrmckessononboarardingdev.azurecr.io --set global.imageTag=<short SHA> \
+#     --rollback-on-failure --timeout 10m
+#
+# The dev pipeline deploys this release too (EXTRA_RELEASES in environments/dev.conf), at the same tag as the rest.
+# The two client IDs below are id-workflow-runner-dev's (created by hand, see the doc); they are not secret.
+#
+# Background work and the runner page are ON here (consumer, executor, manual adapters, mock rules, test UI): the dev
+# outcome is an Admin running a workflow end to end from the staff app. They need the workflow definitions loaded
+# first (jobs/workflow-seed.yaml); with none loaded the worker idles.
+
+global:
+  environment: dev
+
+# This release owns only the worker.
+bffCustomer: { enabled: false }
+webCustomer: { enabled: false }
+ingress: { enabled: false }
+
+keyVault:
+  enabled: true
+  name: kv-mckesson-dev01
+  tenantId: 9d343c00-4814-47eb-abcd-e3a0761d628b
+  # The chart's guard requires it with keyVault.enabled; nothing reads it here (bff-customer is off). The worker's id.
+  workloadIdentityClientId: 4b9ffebb-1217-4d6a-9680-a74163127ad2 # id-workflow-runner-dev
+
+services:
+  workflow-runner:
+    enabled: true
+    image: { repository: workflow-runner, tag: "" }
+    port: 8004
+    readinessPath: /ready # SELECT 1 against the database
+    livenessPath: /health
+    workloadIdentityClientId: 4b9ffebb-1217-4d6a-9680-a74163127ad2 # id-workflow-runner-dev
+    config:
+      LOG_FORMAT: json
+      SERVICE_NAME: workflow-runner
+      # An Admin runs a workflow end to end from the staff app's /wf-runner (bff-internal WF_RUNNER_UI), so the
+      # controller and the executor are on. Nothing leaves the cluster: the adapters are "manual" (an action waits
+      # for a person in the runner to complete it) and the business rules are the built-in mocks.
+      WORKER_CONSUMER_ENABLED: "true"
+      WORKER_EXECUTOR_ENABLED: "true"
+      WORKER_ADAPTERS: manual
+      WORKER_RULES: mock
+      # The runner page (allowed in local, dev and qa only; the worker refuses it elsewhere). Reached through the
+      # staff app, which checks the person holds roles.manage; the worker itself has no sign-in.
+      WORKER_TEST_UI: "true"
+    secrets:
+      - { objectName: dev-database-url, envName: DATABASE_URL } # shared: same database
+      # JSON {"bff-internal": "<key>"}: a key per calling service, each 24+ characters. The runner (formerly the
+      # worker) no longer reads a single shared key (the first image, c350dca, read WORKFLOW_WORKER_TOKEN): it refuses
+      # to start without this.
+      - { objectName: dev-workflow-runner-tokens, envName: WORKFLOW_RUNNER_TOKENS }
+    resources:
+      requests: { cpu: 50m, memory: 128Mi }
+      limits: { memory: 384Mi }

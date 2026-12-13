@@ -1,0 +1,83 @@
+"""Shared fixtures. Integration tests need a throwaway PostgreSQL database of their own.
+
+``WORKFLOW_TEST_DATABASE_URL`` names it; without it ``TEST_DATABASE_URL`` is used (a developer with
+one throwaway database). These tests take the workflow schemas off and put them back (the
+``fresh_workflow_schema`` fixture), so in CI they get a database no other package shares: another
+package's tests running at the same time would find its tables dropped under it.
+"""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+from collections.abc import Iterator
+from pathlib import Path
+from urllib.parse import urlsplit
+
+import pytest
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+MIGRATIONS = REPO_ROOT / "packages" / "python" / "mckesson-onboard-db"
+
+
+def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
+    if os.environ.get("REQUIRE_INTEGRATION") and not _test_url():
+        # CI sets REQUIRE_INTEGRATION: a missing database URL must fail the build, not skip.
+        pytest.exit(
+            "REQUIRE_INTEGRATION is set but neither WORKFLOW_TEST_DATABASE_URL nor "
+            "TEST_DATABASE_URL is",
+            returncode=2,
+        )
+    skip = pytest.mark.skip(reason="WORKFLOW_TEST_DATABASE_URL / TEST_DATABASE_URL is not set")
+    for item in items:
+        if "itests/" in item.nodeid.replace("\\", "/"):
+            item.add_marker(pytest.mark.integration)
+            if not _test_url():
+                item.add_marker(skip)
+
+
+def _test_url() -> str | None:
+    """The database these tests may drop and recreate the workflow schemas in."""
+    return os.environ.get("WORKFLOW_TEST_DATABASE_URL") or os.environ.get("TEST_DATABASE_URL")
+
+
+def _db_name(url: str) -> str:
+    return urlsplit(url).path.lstrip("/")
+
+
+@pytest.fixture(scope="session")
+def database_url() -> Iterator[str]:
+    """The throwaway database, migrated to head. Refuses anything that is not clearly a test DB."""
+    url = _test_url()
+    assert url is not None  # the integration tests are skipped without it
+    if "test" not in _db_name(url).lower():
+        pytest.exit(f"refusing to use database {_db_name(url)!r}: its name must contain 'test'")
+    if url == os.environ.get("DATABASE_URL"):
+        pytest.exit("the test database URL must differ from DATABASE_URL")
+    _alembic(url, "upgrade", "head")
+    yield url
+
+
+def _alembic(url: str, *args: str) -> None:
+    subprocess.run(
+        [sys.executable, "-m", "alembic", "-c", str(MIGRATIONS / "alembic.ini"), *args],
+        check=True,
+        cwd=MIGRATIONS,
+        env={**os.environ, "DATABASE_URL": url},
+    )
+
+
+@pytest.fixture(scope="session")
+def fresh_workflow_schema(database_url: str) -> str:
+    """The config and runtime schemas, empty.
+
+    An approved rule version cannot be changed or deleted, so a database that an earlier run
+    seeded would keep what that run wrote. Downgrading to MTIS_0001 (every ``WFE_`` migration,
+    WFE_0001 to the newest, comes off) and upgrading to head drops the two schemas and creates
+    them again, so every run starts from nothing. It does that to the whole database it is given:
+    nothing else may use it while the tests run.
+    """
+    _alembic(database_url, "downgrade", "MTIS_0001")
+    _alembic(database_url, "upgrade", "head")
+    return database_url

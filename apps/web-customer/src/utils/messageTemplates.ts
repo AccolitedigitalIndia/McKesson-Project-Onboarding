@@ -1,4 +1,4 @@
-import type { RequirementsConfigItem } from "@onboard/api-types";
+import type { RequirementsConfigItem } from "@mckesson/api-types";
 
 export type MessageTone = "professional" | "energetic";
 

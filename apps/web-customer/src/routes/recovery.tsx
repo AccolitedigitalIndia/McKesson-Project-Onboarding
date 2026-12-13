@@ -1,4 +1,4 @@
-import { SigninIdentifyRequestSchema, WEB_ENV } from "@onboard/api-types";
+import { SigninIdentifyRequestSchema, WEB_ENV } from "@mckesson/api-types";
 import { createRoute, useNavigate } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { CodeStep } from "../components/signin/CodeStep";
@@ -33,7 +33,7 @@ import {
   StatusMessage,
   TextButton,
   TextField,
-} from "@onboard/ui";
+} from "@mckesson/ui";
 import { SignInLayout } from "../components/signin/SignInLayout";
 
 type ResetRequestError = "invalid_email" | "not_found" | "rate_limited";

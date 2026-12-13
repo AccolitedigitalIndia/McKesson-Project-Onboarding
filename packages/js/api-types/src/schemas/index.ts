@@ -157,10 +157,18 @@ export {
 export {
   AdminSettingsSchema,
   STAFF_ROLES,
+  FunctionStatusEnum,
+  HandoffFunctionSchema,
+  HandoffMilestoneSchema,
+  HandoffReadinessSchema,
   StaffAccessSchema,
   StaffAccessStatusEnum,
   TenantRefSchema,
   type AdminSettings,
+  type FunctionStatus,
+  type HandoffFunction,
+  type HandoffMilestone,
+  type HandoffReadiness,
   type StaffAccess,
   type StaffAccessStatus,
   type TenantRef,
@@ -169,6 +177,7 @@ export {
 export {
   ErrorDetailSchema,
   ErrorEnvelopeSchema,
+  supportReferenceOf,
   type ErrorDetail,
   type ErrorEnvelope,
 } from "./errors.js";
@@ -182,3 +191,15 @@ export {
   type LegalDocumentSlug,
   type LegalSection,
 } from "./legal.js";
+
+export {
+  MIN_PASSWORD_LENGTH,
+  PasswordImportRowStatusEnum,
+  PasswordStatusResponseSchema,
+  PasswordUserImportErrorsSchema,
+  PasswordUserImportResultSchema,
+  type PasswordImportRowStatus,
+  type PasswordStatusResponse,
+  type PasswordUserImportErrors,
+  type PasswordUserImportResult,
+} from "./passwordLogin.js";

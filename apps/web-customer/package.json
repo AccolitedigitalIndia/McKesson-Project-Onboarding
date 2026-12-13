@@ -1,5 +1,5 @@
 {
-  "name": "@onboard/web-customer",
+  "name": "@mckesson/web-customer",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -11,10 +11,10 @@
     "test": "vitest run --passWithNoTests"
   },
   "dependencies": {
-    "@onboard/api-types": "workspace:*",
-    "@onboard/auth": "workspace:*",
+    "@mckesson/api-types": "workspace:*",
+    "@mckesson/auth": "workspace:*",
     "@okta/okta-auth-js": "^8.0.1",
-    "@onboard/ui": "workspace:*",
+    "@mckesson/ui": "workspace:*",
     "@tanstack/react-form": "^1.0.0",
     "@tanstack/react-query": "^5.67.0",
     "@tanstack/react-router": "^1.114.0",

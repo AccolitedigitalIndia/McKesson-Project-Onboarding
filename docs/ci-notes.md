@@ -18,7 +18,7 @@ pnpm winit
 pnpm lint
 pnpm lint:python
 npx prettier --check .
-ruff format --check apps/bff-customer apps/bff-internal packages/python
+ruff format --check apps/mckesson-onboard-bff-customer apps/mckesson-onboard-bff-internal packages/python
 ```
 
 ## Typecheck
@@ -30,10 +30,11 @@ pnpm typecheck
 ## Test
 
 ```bash
-pnpm test
-(cd apps/bff-customer && poetry run pytest -q --ignore=tests/evals)
-(cd apps/bff-internal && poetry run pytest -q)
-(cd packages/python/auth-core && ../../../apps/bff-customer/.venv/bin/pytest -q)
+pnpm test                       # unit tests of every project (tests/)
+pnpm test:int                   # integration tests (itests/): needs the CI databases
+(cd apps/mckesson-onboard-bff-customer && poetry run pytest tests -q)   # evals are excluded by marker
+(cd apps/mckesson-onboard-bff-internal && poetry run pytest tests -q)
+(cd packages/python/mckesson-onboard-auth-core && ../../../apps/mckesson-onboard-bff-customer/.venv/bin/pytest -q)
 (cd scripts/codegen && npx tsx generate-ts-contracts.ts)
 ```
 

@@ -1,0 +1,1019 @@
+{
+  "info": {
+    "name": "user-service: staff roles and permissions",
+    "description": "Run in order with the Collection Runner. Set baseUrl, token and adminEmail first. Each request has tests that check the expected status.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "apikey",
+    "apikey": [
+      {
+        "key": "key",
+        "value": "x-service-token",
+        "type": "string"
+      },
+      {
+        "key": "value",
+        "value": "{{token}}",
+        "type": "string"
+      },
+      {
+        "key": "in",
+        "value": "header",
+        "type": "string"
+      }
+    ]
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:8013"
+    },
+    {
+      "key": "token",
+      "value": "test-token-0123456789abcdef"
+    },
+    {
+      "key": "adminEmail",
+      "value": "you@yourdomain.com"
+    },
+    {
+      "key": "perm_code",
+      "value": ""
+    },
+    {
+      "key": "group_name",
+      "value": ""
+    },
+    {
+      "key": "jane_email",
+      "value": ""
+    },
+    {
+      "key": "admin_uid",
+      "value": ""
+    },
+    {
+      "key": "perm_uid",
+      "value": ""
+    },
+    {
+      "key": "group_uid",
+      "value": ""
+    },
+    {
+      "key": "jane_uid",
+      "value": ""
+    },
+    {
+      "key": "assignment_uid",
+      "value": ""
+    }
+  ],
+  "item": [
+    {
+      "name": "01 No token -> 401",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/auth-groups",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "auth-groups"
+          ]
+        },
+        "auth": {
+          "type": "noauth"
+        }
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "// a fresh suffix per run, so names never clash with an earlier run",
+              "const s = Date.now().toString();",
+              "pm.collectionVariables.set('perm_code', 'cases.escalate' + s);",
+              "pm.collectionVariables.set('group_name', 'Escalation lead ' + s);",
+              "pm.collectionVariables.set('jane_email', 'jane' + s + '@mckesson.com');"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('status is 401', () => pm.response.to.have.status(401));",
+              "pm.test('error code is unauthorized', () => pm.expect(pm.response.json().code).to.eql('unauthorized'));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "02 Find the bootstrap admin",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/users?email={{adminEmail}}",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "users"
+          ],
+          "query": [
+            {
+              "key": "email",
+              "value": "{{adminEmail}}"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('status is 200', () => pm.response.to.have.status(200));",
+              "pm.test('admin found', () => pm.expect(pm.response.json().items.length).to.eql(1));",
+              "pm.collectionVariables.set('admin_uid', pm.response.json().items[0].uid);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "03 Admin access = portal.admin and roles.manage",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/users/{{admin_uid}}/access",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "users",
+            "{{admin_uid}}",
+            "access"
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('status is 200', () => pm.response.to.have.status(200));",
+              "const b = pm.response.json();",
+              "pm.test('portal.admin', () => pm.expect(b.groups).to.include('portal.admin'));",
+              "pm.test('roles.manage', () => pm.expect(b.permissions).to.include('roles.manage'));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "04 Create permission",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/auth-permissions",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "auth-permissions"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"code\": \"{{perm_code}}\",\n  \"description\": \"Escalate cases\"\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('status is 201', () => pm.response.to.have.status(201));",
+              "pm.collectionVariables.set('perm_uid', pm.response.json().uid);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "05 Duplicate permission -> 409",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/auth-permissions",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "auth-permissions"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"code\": \"{{perm_code}}\"\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('status is 409', () => pm.response.to.have.status(409));",
+              "pm.test('error code is code_conflict', () => pm.expect(pm.response.json().code).to.eql('code_conflict'));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "06 Create role (actor = admin)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "x-actor-uid",
+            "value": "{{admin_uid}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/auth-groups",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "auth-groups"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"group_name\": \"{{group_name}}\",\n  \"role_type\": \"internal\"\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('status is 201', () => pm.response.to.have.status(201));",
+              "pm.test('created_by is the admin', () => pm.expect(pm.response.json().created_by).to.eql(pm.collectionVariables.get('admin_uid')));",
+              "pm.collectionVariables.set('group_uid', pm.response.json().uid);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "07 Duplicate role name -> 409",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/auth-groups",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "auth-groups"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"group_name\": \"{{group_name}}\",\n  \"role_type\": \"internal\"\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('status is 409', () => pm.response.to.have.status(409));",
+              "pm.test('error code is name_conflict', () => pm.expect(pm.response.json().code).to.eql('name_conflict'));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "08 Set the role's permissions (PUT replaces the list)",
+      "request": {
+        "method": "PUT",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/auth-groups/{{group_uid}}/permissions",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "auth-groups",
+            "{{group_uid}}",
+            "permissions"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"permission_uids\": [\n    \"{{perm_uid}}\"\n  ]\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('status is 200', () => pm.response.to.have.status(200));",
+              "pm.test('one mapping', () => pm.expect(pm.response.json().items.length).to.eql(1));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "09 Add the same permission again -> 409",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/auth-groups/{{group_uid}}/permissions",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "auth-groups",
+            "{{group_uid}}",
+            "permissions"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"permission_uid\": \"{{perm_uid}}\"\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('status is 409', () => pm.response.to.have.status(409));",
+              "pm.test('error code is already_mapped', () => pm.expect(pm.response.json().code).to.eql('already_mapped'));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "10 List the role's permissions",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/auth-groups/{{group_uid}}/permissions",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "auth-groups",
+            "{{group_uid}}",
+            "permissions"
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('status is 200', () => pm.response.to.have.status(200));",
+              "pm.test('one mapping', () => pm.expect(pm.response.json().items.length).to.eql(1));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "11 Create a second staff member (Jane)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/users",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "users"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"user_type\": \"internal\",\n  \"email\": \"{{jane_email}}\",\n  \"display_name\": \"Jane\"\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('status is 201', () => pm.response.to.have.status(201));",
+              "pm.collectionVariables.set('jane_uid', pm.response.json().uid);",
+              "pm.test('Provider Solutions tenant', () => pm.expect(pm.response.json().tenant_uids).to.eql(['00000000-0000-0000-0000-000000020000']));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "12 Same email in another case -> 409",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/users",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "users"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"user_type\": \"internal\",\n  \"email\": \"x@example.com\",\n  \"display_name\": \"Jane 2\"\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const e = pm.collectionVariables.get('jane_email').toUpperCase();",
+              "pm.request.body.update(JSON.stringify({user_type: 'internal', email: e, display_name: 'Jane 2'}));"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('status is 409', () => pm.response.to.have.status(409));",
+              "pm.test('error code is email_conflict', () => pm.expect(pm.response.json().code).to.eql('email_conflict'));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "13 Jane has no access yet",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/users/{{jane_uid}}/access",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "users",
+            "{{jane_uid}}",
+            "access"
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('status is 200', () => pm.response.to.have.status(200));",
+              "pm.test('no roles, no permissions', () => { const b = pm.response.json(); pm.expect(b.groups).to.eql([]); pm.expect(b.permissions).to.eql([]); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "14 Assign the role to Jane",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "x-actor-uid",
+            "value": "{{admin_uid}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/user-groups",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "user-groups"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"user_uid\": \"{{jane_uid}}\",\n  \"group_uid\": \"{{group_uid}}\"\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('status is 201', () => pm.response.to.have.status(201));",
+              "pm.test('Provider Solutions tenant by default', () => pm.expect(pm.response.json().tenant_uid).to.eql('00000000-0000-0000-0000-000000020000'));",
+              "pm.collectionVariables.set('assignment_uid', pm.response.json().uid);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "15 Assign again -> 409",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/user-groups",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "user-groups"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"user_uid\": \"{{jane_uid}}\",\n  \"group_uid\": \"{{group_uid}}\"\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('status is 409', () => pm.response.to.have.status(409));",
+              "pm.test('error code is already_assigned', () => pm.expect(pm.response.json().code).to.eql('already_assigned'));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "16 Unknown role -> 422",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/user-groups",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "user-groups"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"user_uid\": \"{{jane_uid}}\",\n  \"group_uid\": \"00000000-0000-0000-0000-00000000dead\"\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('status is 422', () => pm.response.to.have.status(422));",
+              "pm.test('error code is role_not_found', () => pm.expect(pm.response.json().code).to.eql('role_not_found'));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "17 Jane now has the role and permission",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/users/{{jane_uid}}/access",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "users",
+            "{{jane_uid}}",
+            "access"
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('status is 200', () => pm.response.to.have.status(200));",
+              "const b = pm.response.json();",
+              "pm.test('role', () => pm.expect(b.groups).to.eql([pm.collectionVariables.get('group_name')]));",
+              "pm.test('permission', () => pm.expect(b.permissions).to.eql([pm.collectionVariables.get('perm_code')]));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "18 List Jane's assignments",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/user-groups?user_uid={{jane_uid}}",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "user-groups"
+          ],
+          "query": [
+            {
+              "key": "user_uid",
+              "value": "{{jane_uid}}"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('status is 200', () => pm.response.to.have.status(200));",
+              "pm.test('one', () => pm.expect(pm.response.json().total).to.eql(1));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "19 Delete the assigned role -> 409",
+      "request": {
+        "method": "DELETE",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/auth-groups/{{group_uid}}",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "auth-groups",
+            "{{group_uid}}"
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('status is 409', () => pm.response.to.have.status(409));",
+              "pm.test('error code is in_use', () => pm.expect(pm.response.json().code).to.eql('in_use'));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "20 Delete the mapped permission -> 409",
+      "request": {
+        "method": "DELETE",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/auth-permissions/{{perm_uid}}",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "auth-permissions",
+            "{{perm_uid}}"
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('status is 409', () => pm.response.to.have.status(409));",
+              "pm.test('error code is in_use', () => pm.expect(pm.response.json().code).to.eql('in_use'));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "21 Deactivate the role",
+      "request": {
+        "method": "PATCH",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/auth-groups/{{group_uid}}",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "auth-groups",
+            "{{group_uid}}"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"is_active\": false\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('status is 200', () => pm.response.to.have.status(200));",
+              "pm.test('inactive', () => pm.expect(pm.response.json().is_active).to.eql(false));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "22 Jane's access is empty again",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/users/{{jane_uid}}/access",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "users",
+            "{{jane_uid}}",
+            "access"
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('status is 200', () => pm.response.to.have.status(200));",
+              "pm.test('no roles, no permissions', () => { const b = pm.response.json(); pm.expect(b.groups).to.eql([]); pm.expect(b.permissions).to.eql([]); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "23 Reactivate the role",
+      "request": {
+        "method": "PATCH",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/auth-groups/{{group_uid}}",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "auth-groups",
+            "{{group_uid}}"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"is_active\": true\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('status is 200', () => pm.response.to.have.status(200));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "24 Revoke Jane's role",
+      "request": {
+        "method": "DELETE",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/user-groups/{{assignment_uid}}",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "user-groups",
+            "{{assignment_uid}}"
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('status is 204', () => pm.response.to.have.status(204));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "25 Delete the role (its mappings go too)",
+      "request": {
+        "method": "DELETE",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/auth-groups/{{group_uid}}",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "auth-groups",
+            "{{group_uid}}"
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('status is 204', () => pm.response.to.have.status(204));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "26 Delete the permission",
+      "request": {
+        "method": "DELETE",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/auth-permissions/{{perm_uid}}",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "auth-permissions",
+            "{{perm_uid}}"
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('status is 204', () => pm.response.to.have.status(204));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "27 The deleted role is gone -> 404",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/auth-groups/{{group_uid}}",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "auth-groups",
+            "{{group_uid}}"
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('status is 404', () => pm.response.to.have.status(404));"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

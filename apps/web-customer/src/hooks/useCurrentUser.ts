@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { getInitials } from "@onboard/auth";
+import { getInitials } from "@mckesson/auth";
 import { authProvider } from "../lib/auth";
 
 // Identity of the signed-in user for display (avatar initials, labels).

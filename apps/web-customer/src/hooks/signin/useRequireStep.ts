@@ -1,4 +1,4 @@
-import type { SigninStep } from "@onboard/api-types";
+import type { SigninStep } from "@mckesson/api-types";
 import { useEffect } from "react";
 import { useGoToStep, useSigninState } from "./useSignin";
 
