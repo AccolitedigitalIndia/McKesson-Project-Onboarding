@@ -52,9 +52,9 @@ Rules of a release:
   administrator and run **`infra/devops/jobs/workflow-release-retry.yaml`** (steps back to `retry_from` and upgrades again). The dev users
   (`005`, `006` here) are not part of a release.
 - **It runs only where `APPLY_WORKFLOW_RELEASES` is true.** Both migrate paths set it: the standalone Job (`infra/devops/jobs/db-migrate.yaml`, used by
-  the dev, QA and prod pipelines) and the chart's hook Job (`migration.applyWorkflowReleases`, default true). A laptop, a test database and CI do not,
-  and the revision logs `workflow_release_skipped`. Alembic still records it as applied: to load it later, `alembic downgrade <the revision before>`
-  (changes no data) and upgrade again with the flag.
+  the dev, QA and prod pipelines) and the chart's hook Job (`migration.applyWorkflowReleases`, default true, false in `values-prod.yaml`). A laptop, a test database and CI do not,
+  and the revision logs `workflow_release_skipped`. Alembic still records it as applied: to load it later, use `infra/devops/jobs/workflow-release-retry.yaml`
+  (`alembic stamp <the revision before>`, then `upgrade head`, with the flag; no downgrade runs). On a laptop the same works by hand.
 - **A database that already ran an earlier arrangement of these revisions** (WFR_0001 before the password-login revisions, commit `73caab7`): the
   chain was re-ordered, so `alembic stamp RULE_0001` first, then upgrade (the password-login revisions are idempotent). The dev database was read at `RULE_0001`; QA was not checked.
 - It skips a version that is already published or retired. The downgrade does nothing (a published version cannot be withdrawn).
