@@ -32,6 +32,8 @@ if [ -z "$environment" ] && sed '/^[[:space:]]*#/d' <<<"$manifest" | grep -q '__
   echo "warning: ENVIRONMENT is not dev or qa: the PWLOGIN revisions (password sign-in) will be recorded without creating anything." >&2
 fi
 manifest=${manifest//__ENVIRONMENT__/$environment}
+# __REVISION__ (workflow-release-retry.yaml): a revision id from RETRY_FROM, nothing else is put into the manifest.
+if [[ "${RETRY_FROM:-}" =~ ^[A-Za-z0-9_]+$ ]]; then manifest=${manifest//__REVISION__/$RETRY_FROM}; fi
 # Comment lines are ignored: the files explain __TAG__ and __EMAIL__ in their headers. Only a placeholder that is
 # still in the manifest proper (e.g. link-user.yaml's __EMAIL__) stops the run.
 leftover=$(sed '/^[[:space:]]*#/d' <<<"$manifest" | grep -E '__[A-Z]+__' || true)
@@ -67,6 +69,7 @@ printf '%s\n' "$logs"
 # A workflow release that found no approver (no active admin) is skipped, not failed: the deploy stays green, so
 # say it where the run page shows it. Retry: infra/devops/jobs/workflow-release-retry.yaml, after the first admin exists.
 if grep -q 'workflow_release_skipped' <<<"$logs"; then
+  [ -z "${GITHUB_STEP_SUMMARY:-}" ] || echo "### Workflow release skipped: nothing was published (no administrator to approve it). See the job log, then run workflow-release-retry.yaml." >> "$GITHUB_STEP_SUMMARY"
   echo "::warning::a workflow release was skipped (see the workflow_release_skipped line in the job log). Nothing was published. Create the first administrator, then run infra/devops/jobs/workflow-release-retry.yaml"
 fi
 if [ "$state" = complete ]; then

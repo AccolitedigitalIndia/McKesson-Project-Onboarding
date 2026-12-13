@@ -36,3 +36,6 @@ keyVault:
 
 migration:
   enabled: true
+  # Workflow releases (WFR_* migrations) are not loaded by the hook in production until the approver is decided: prod maps nothing to
+  # portal.admin, so the approver would be whoever Okta makes an admin. Turn on when that is agreed (ADR-0009, README of the release scripts).
+  applyWorkflowReleases: false

@@ -3,13 +3,16 @@
 # A release (migrations WFR_*) needs an active admin (role portal.admin) to approve it. With none, the migrate Job
 # skips it, goes green and records it (the log line is `workflow_release_skipped ... reason=no_approver
 # retry_from=<revision>`; the deploy run shows a warning). Once the first administrator exists
-# (python -m session_login.import_cli), run this Job: it steps the database back to <revision> (the retry_from
-# value of that log line; for the first release it is PWLOGIN_0002) and upgrades to head again, which loads and
-# publishes every release after it. Going back only changes the revision pointer: a downgrade of a release does
-# nothing to the data, and a release that is already published is skipped. Safe to re-run.
+# (python -m session_login.import_cli), run this Job: it moves the revision pointer back to <revision> with `alembic stamp` (the retry_from
+# value of that log line; for the first release it is PWLOGIN_0002; no downgrade runs, so no other migration is
+# undone) and upgrades to head again, which loads and publishes every release after it. A release that is already
+# published is skipped. Safe to re-run.
 #
-# Not run by CI: apply it by hand (run-job.sh refuses the placeholder on purpose). __TAG__ is the image tag
-# (short commit SHA), __REVISION__ the retry_from revision, __ENVIRONMENT__ dev or qa. PowerShell:
+# Not run by CI. Any environment (the registry is filled in, as for db-migrate.yaml), from bash with a kubeconfig:
+#   ENVIRONMENT=qa RETRY_FROM=PWLOGIN_0002 infra/devops/scripts/run-job.sh infra/devops/jobs/workflow-release-retry.yaml \
+#     bounteous-mack-onboard-qa acrmckessononboardingqa.azurecr.io "$(git rev-parse --short HEAD)"
+# RETRY_FROM is the retry_from value of the log line. Or by hand in the dev cluster (PowerShell; __TAG__ is the image tag,
+# __REVISION__ the retry_from revision, __ENVIRONMENT__ dev or qa; a QA cluster also needs the QA registry in `image:`):
 #   $tag = git rev-parse --short HEAD
 #   (Get-Content infra/devops/jobs/workflow-release-retry.yaml -Raw) -replace '__TAG__', $tag -replace '__REVISION__', 'PWLOGIN_0002' -replace '__ENVIRONMENT__', 'dev' | kubectl -n bounteous-mack-onboard-dev apply -f -
 #   kubectl -n bounteous-mack-onboard-dev wait --for=condition=complete job/workflow-release-retry --timeout=300s
@@ -38,7 +41,7 @@ spec:
         - name: migrate
           image: acrmckessononboarardingdev.azurecr.io/db-migrate:__TAG__
           imagePullPolicy: IfNotPresent
-          command: ["sh", "-c", "alembic downgrade __REVISION__ && alembic upgrade head"]
+          command: ["sh", "-c", "alembic stamp __REVISION__ && alembic upgrade head"]
           env:
             - name: DATABASE_URL
               valueFrom:

@@ -140,3 +140,9 @@ exception.
 When the Okta limits are lifted: delete `session_login/password_login*.py` and `passwords.py`, the
 `login_with_password` method, the route wiring in both BFFs, the two pages, the chart
 guard and values, and add a migration that drops `onboard.user_credential`.
+
+## Workflow releases and the first administrator
+
+A workflow release (`WFR_*`, `packages/python/mckesson-onboard-db/migrations/releases`) is approved by an existing `portal.admin`. With none, it is skipped and recorded (the deploy stays green; the log has `workflow_release_skipped ... reason=no_approver retry_from=<revision>` and `run-job.sh` writes a warning and a step summary). After the first administrator is created with `import_cli`, run `infra/devops/jobs/workflow-release-retry.yaml` with `RETRY_FROM=<retry_from>`. The chart hook sets `APPLY_WORKFLOW_RELEASES` from `migration.applyWorkflowReleases` (true, but false in `values-prod.yaml` until production's approver is agreed).
+
+A database that ran the earlier order of these revisions (commit `73caab7`, `WFR_0001` before the password-login revisions) needs `alembic stamp RULE_0001` once, then the normal upgrade; no shared database ran it (dev is at `RULE_0001`).

@@ -155,6 +155,7 @@ knowledge/        -- ADRs, context notes, ER diagram
 - `knowledge/context/invitation-demo-gaps.md` -- Invitation demo gaps
 - `docs/okta-setup.md` and `docs/change-requests/` -- Okta configuration and change requests
 - `knowledge/architecture-decisions/0007-shared-authorization-interceptor.md` -- Authorization, deny by default
+- `services/mckesson-onboard-workflow-runner/itests/db/README.md` -- Workflow releases as Alembic revisions (`WFR_*`): generator, same-sprint vs new-sprint, approver, `APPLY_WORKFLOW_RELEASES`, and the retry Job (`infra/devops/jobs/workflow-release-retry.yaml`) when no admin existed at deploy time
 - `docs/testing-standard.md` -- Where tests live (`tests/`, `itests/`, `testing/`) and how it is enforced
 
 ## Testing layout

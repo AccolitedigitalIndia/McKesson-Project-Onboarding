@@ -49,7 +49,8 @@ spec:
             # log has `workflow_release_skipped ... reason=no_approver retry_from=<revision>` and run-job.sh warns. Create
             # the first administrator (python -m session_login.import_cli), then run workflow-release-retry.yaml.
             # The chart's hook Job sets the same (migration.applyWorkflowReleases). A laptop, a test database and CI
-            # migrate without it and skip the releases.
+            # migrate without it and skip the releases. A database that ran the earlier revision order (commit 73caab7) needs
+            # `alembic stamp RULE_0001` once before this Job.
             - name: APPLY_WORKFLOW_RELEASES
               value: "true"
           securityContext:
