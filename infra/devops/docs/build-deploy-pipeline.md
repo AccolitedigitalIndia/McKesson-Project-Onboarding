@@ -25,8 +25,12 @@ of `dev`, or with `image_tag` set to redeploy a tag that is already in QA's regi
 ## What `deploy.yml` does
 
 1. **prepare**: reads `environments/<env>.conf`, works out the tag (short commit SHA) and which images this
-   environment runs. `web-customer`, `bff-customer` and `db-migrate` always; `user-service` and `invitation-service`
-   only where the environment's values file has `services.<name>.enabled: true` (QA and dev both: five images each).
+   environment runs. `web-customer`, `bff-customer` and `db-migrate` always; `user-service`, `invitation-service`,
+   `bff-internal`, `onboard-rules` and `onboard-mcp` only where the environment's values file has
+   `services.<name>.enabled: true`, and `web-internal` only where it has `webInternal.enabled: true` (QA and dev both:
+   five images each today; the staff app and the rule services are off in both, and the dev staff app is still its
+   own hand-run release, `values-staff-dev.yaml`). `web-internal` is built with the customer app's URL
+   (`ingress.singleHost`) baked in.
 2. **build**: those images in parallel, pushed to the environment's registry with that tag. The web image's
    `VITE_OKTA_ISSUER`, `VITE_OKTA_CLIENT_ID` and `VITE_SIGNIN_TRANSPORT` come from `bffCustomer.config` in the
    environment's values file, so the browser and the API cannot disagree. The images are built per environment, not

@@ -25,5 +25,29 @@
     "dockerfile": "services/mckesson-onboard-invitation-service/Dockerfile",
     "context": ".",
     "service": "invitation-service"
+  },
+  {
+    "image": "bff-internal",
+    "dockerfile": "apps/mckesson-onboard-bff-internal/Dockerfile",
+    "context": ".",
+    "service": "bff-internal"
+  },
+  {
+    "image": "web-internal",
+    "dockerfile": "infra/docker/web.Dockerfile",
+    "context": ".",
+    "service": "web-internal"
+  },
+  {
+    "image": "onboard-rules",
+    "dockerfile": "services/mckesson-onboard-rules/Dockerfile",
+    "context": ".",
+    "service": "onboard-rules"
+  },
+  {
+    "image": "onboard-mcp",
+    "dockerfile": "services/mckesson-onboard-mcp/Dockerfile",
+    "context": ".",
+    "service": "onboard-mcp"
   }
 ]

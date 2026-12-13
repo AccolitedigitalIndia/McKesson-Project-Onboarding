@@ -159,6 +159,49 @@ services:
     resources:
       requests: { cpu: 100m, memory: 192Mi }
       limits: { memory: 512Mi }
+  # The rule service (rules, drafts, approvals). Internal-only; onboard-mcp and bff-internal call it with their own
+  # key. It runs no migrations (the db-migrate image owns the schema). /health checks the database, so it is the
+  # readiness probe and, as the service has no cheaper route, the liveness probe too.
+  onboard-rules:
+    enabled: false
+    image:
+      repository: onboard-rules
+      tag: ""
+    port: 8006
+    readinessPath: /health
+    livenessPath: /health
+    workloadIdentityClientId: ""
+    config:
+      LOG_FORMAT: json
+      SERVICE_NAME: onboard-rules
+    # - { objectName: dev-database-url, envName: DATABASE_URL }
+    # - { objectName: dev-onboard-rules-tokens, envName: ONBOARD_RULES_TOKENS } # JSON: {"onboard-mcp": <key>, "bff-internal": <key>}, each 24+ characters
+    secrets: []
+    resources:
+      requests: { cpu: 50m, memory: 128Mi }
+      limits: { memory: 384Mi }
+  # The MCP server that gives Claude the rule tools. Holds no rules of its own: it calls onboard-rules. /health
+  # reports 503 while onboard-rules is unreachable, so it is the readiness probe; as the server has no other route,
+  # it is the liveness probe too.
+  onboard-mcp:
+    enabled: false
+    image:
+      repository: onboard-mcp
+      tag: ""
+    port: 8005
+    readinessPath: /health
+    livenessPath: /health
+    workloadIdentityClientId: ""
+    config:
+      LOG_FORMAT: json
+      SERVICE_NAME: onboard-mcp
+      ONBOARD_MCP_RULE_SERVICE_URL: http://onboard-rules:8006
+    # - { objectName: dev-onboard-mcp-service-key, envName: ONBOARD_MCP_SERVICE_KEY } # its key at onboard-rules, 24+ characters
+    # - { objectName: dev-onboard-mcp-client-tokens, envName: ONBOARD_MCP_CLIENT_TOKENS } # JSON: {"<credential>": "<user uid>"}, one per person
+    secrets: []
+    resources:
+      requests: { cpu: 50m, memory: 128Mi }
+      limits: { memory: 384Mi }
 
 # Alembic migration as a Helm hook (pre-install / pre-upgrade). Needs DATABASE_URL in the secret.
 migration:

@@ -124,8 +124,9 @@ jobs:
           fi
 
           # Every environment runs web-customer, bff-customer and db-migrate; a service only where its values
-          # file enables it.
-          services=$(yq -o=json -I=0 '(.services // {}) | to_entries | map(select(.value.enabled == true)) | map(.key)' "$VALUES_FILE")
+          # file enables it. web-internal is not under "services:" (it is a static site, webInternal), so it
+          # counts as one when webInternal.enabled is true.
+          services=$(yq -o=json -I=0 '((.services // {}) | to_entries | map(select(.value.enabled == true)) | map(.key)) + (select(.webInternal.enabled == true) | ["web-internal"])' "$VALUES_FILE")
           images=$(jq -c --argjson svc "$services" \
             '[.[] | select((.service // null) == null or (.service as $s | $svc | any(. == $s)))]' \
             infra/devops/environments/images.json)
@@ -166,8 +167,20 @@ jobs:
       # cannot disagree on the Okta app or the sign-in transport.
       - name: Web build arguments (from the values file)
         id: webargs
-        if: matrix.image == 'web-customer'
+        if: matrix.image == 'web-customer' || matrix.image == 'web-internal'
         run: |
+          # web-internal bakes in the CUSTOMER app's URL (the host of this values file's single-host ingress); the
+          # build fails without it. Its API calls go to the same origin, through the staff ingress.
+          if [ "${{ matrix.image }}" = web-internal ]; then
+            host=$(yq -e '.ingress.singleHost' "$VALUES_FILE")
+            {
+              echo "args<<EOF"
+              echo "APP=web-internal"
+              echo "VITE_CUSTOMER_APP_URL=https://$host"
+              echo "EOF"
+            } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           issuer=$(yq -e '.bffCustomer.config.OKTA_ISSUER' "$VALUES_FILE")
           client_id=$(yq -e '.bffCustomer.config.OKTA_CLIENT_ID' "$VALUES_FILE")
           transport=$(yq -e '.bffCustomer.config.SIGNIN_TRANSPORT' "$VALUES_FILE")
