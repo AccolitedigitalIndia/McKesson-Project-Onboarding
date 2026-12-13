@@ -9,16 +9,14 @@
 #   helm upgrade --install onboarding-workflow infra/devops/charts/onboarding -n bounteous-mack-onboard-dev \
 #     -f infra/devops/values/values-workflow-dev.yaml \
 #     --set global.registry=acrmckessononboarardingdev.azurecr.io --set global.imageTag=<short SHA> \
-#     --set services.workflow-worker.workloadIdentityClientId=<client id> \
-#     --set keyVault.workloadIdentityClientId=<client id> \
 #     --rollback-on-failure --timeout 10m
 #
-# The two client IDs are id-workflow-worker-dev's (created by hand, see the doc). They are empty here until that
-# identity exists, so a forgotten --set fails the render instead of deploying a pod that cannot read the vault; put
-# the ID in both places once it is known, and drop the two --set lines.
+# The dev pipeline deploys this release too (EXTRA_RELEASES in environments/dev.conf), at the same tag as the rest.
+# The two client IDs below are id-workflow-worker-dev's (created by hand, see the doc); they are not secret.
 #
-# Background work is off for the first install (consumer, executor, adapters, rules): the worker only answers its
-# routes. Turn the consumer, then the executor, on here once the workflow definitions are loaded.
+# Background work and the runner page are ON here (consumer, executor, manual adapters, mock rules, test UI): the dev
+# outcome is an Admin running a workflow end to end from the staff app. They need the workflow definitions loaded
+# first (jobs/workflow-seed.yaml); with none loaded the worker idles.
 
 global:
   environment: dev
@@ -33,7 +31,7 @@ keyVault:
   name: kv-mckesson-dev01
   tenantId: 9d343c00-4814-47eb-abcd-e3a0761d628b
   # The chart's guard requires it with keyVault.enabled; nothing reads it here (bff-customer is off). The worker's id.
-  workloadIdentityClientId: "" # id-workflow-worker-dev
+  workloadIdentityClientId: 232d3001-77dd-4973-8d1a-a33328f570a6 # id-workflow-worker-dev
 
 services:
   workflow-worker:
@@ -42,18 +40,25 @@ services:
     port: 8004
     readinessPath: /ready # SELECT 1 against the database
     livenessPath: /health
-    workloadIdentityClientId: "" # id-workflow-worker-dev
+    workloadIdentityClientId: 232d3001-77dd-4973-8d1a-a33328f570a6 # id-workflow-worker-dev
     config:
       LOG_FORMAT: json
       SERVICE_NAME: workflow-worker
-      WORKER_CONSUMER_ENABLED: "false"
-      WORKER_EXECUTOR_ENABLED: "false"
-      WORKER_ADAPTERS: "off"
-      WORKER_RULES: "off"
-      WORKER_TEST_UI: "false" # "true" serves the worker's own test page, /wf-runner (port-forward only)
+      # An Admin runs a workflow end to end from the staff app's /wf-runner (bff-internal WF_RUNNER_UI), so the
+      # controller and the executor are on. Nothing leaves the cluster: the adapters are "manual" (an action waits
+      # for a person in the runner to complete it) and the business rules are the built-in mocks.
+      WORKER_CONSUMER_ENABLED: "true"
+      WORKER_EXECUTOR_ENABLED: "true"
+      WORKER_ADAPTERS: manual
+      WORKER_RULES: mock
+      # The runner page (allowed in local, dev and qa only; the worker refuses it elsewhere). Reached through the
+      # staff app, which checks the person holds roles.manage; the worker itself has no sign-in.
+      WORKER_TEST_UI: "true"
     secrets:
       - { objectName: dev-database-url, envName: DATABASE_URL } # shared: same database
-      - { objectName: dev-workflow-worker-token, envName: WORKFLOW_WORKER_TOKEN }
+      # JSON {"bff-internal": "<key>"}: a key per calling service, each 24+ characters. The worker no longer reads the
+      # single WORKFLOW_WORKER_TOKEN (the first image of this release, c350dca, did): it refuses to start without this.
+      - { objectName: dev-workflow-worker-tokens, envName: WORKFLOW_WORKER_TOKENS }
     resources:
       requests: { cpu: 50m, memory: 128Mi }
       limits: { memory: 384Mi }

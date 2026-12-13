@@ -14,6 +14,8 @@ from dataclasses import dataclass, field
 from app.callers import KNOWN_CALLERS
 
 MIN_TOKEN_LENGTH = 24
+# Where the Workflow Runner (the test page) may be switched on: where no real customer is.
+RUNNER_ENVIRONMENTS = ("local", "dev", "qa")
 DEFAULT_MAX_PAYLOAD_BYTES = 1_000_000
 DEFAULT_FALLBACK_SCAN_SECONDS = 30.0
 
@@ -142,10 +144,12 @@ def get_settings() -> Settings:
         )
     test_ui = os.environ.get("WORKER_TEST_UI", "false").strip().lower() == "true"
     # The Runner lets a person fire events and answer tasks: only where no real customer is. An
-    # unset ENVIRONMENT counts as production (ADR-0007), like the other services.
-    if test_ui and os.environ.get("ENVIRONMENT", "").strip().lower() != "local":
+    # unset ENVIRONMENT counts as production (ADR-0007), like the other services. "dev" is the
+    # shared development and QA environments (test data only); stage, uat and prod are never listed.
+    if test_ui and os.environ.get("ENVIRONMENT", "").strip().lower() not in RUNNER_ENVIRONMENTS:
         raise RuntimeError(
-            "WORKER_TEST_UI=true is allowed only with ENVIRONMENT=local: "
+            "WORKER_TEST_UI=true is allowed only with ENVIRONMENT="
+            f"{' or '.join(RUNNER_ENVIRONMENTS)}: "
             "the Workflow Runner must never run where real customers are"
         )
     return Settings(

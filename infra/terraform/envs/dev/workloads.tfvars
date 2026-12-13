@@ -3,13 +3,41 @@
 # identity, and only the permissions listed. The identity's client ID (output workload_identity_client_ids)
 # goes into the Helm values (keyVault.workloadIdentityClientId).
 #
-# The Helm chart deploys bff-customer (service account bff-customer, also used by the migration job) into
+# The Helm charts deploy bff-customer (service account bff-customer, also used by the migration job) and, in their own
+# releases, the staff app, the worker, the rule service and the MCP server, all into
 # bounteous-mack-onboard-dev (values-customer-okta-dev.yaml).
 
 workloads = {
   bff-customer = {
     namespace       = "bounteous-mack-onboard-dev"
     service_account = "bff-customer"
+    key_vault       = "secrets_user"
+  }
+
+  # The staff API. Reads its secrets from the vault (database, Okta, session keys, its key at the worker).
+  bff-internal = {
+    namespace       = "bounteous-mack-onboard-dev"
+    service_account = "bff-internal"
+    key_vault       = "secrets_user"
+  }
+
+  # The workflow worker: its own Helm release (onboarding-workflow). Reads the database URL and its token map.
+  workflow-worker = {
+    namespace       = "bounteous-mack-onboard-dev"
+    service_account = "workflow-worker"
+    key_vault       = "secrets_user"
+  }
+
+  # The rule service and the MCP server: one Helm release (onboarding-rules), a service account each.
+  onboard-rules = {
+    namespace       = "bounteous-mack-onboard-dev"
+    service_account = "onboard-rules"
+    key_vault       = "secrets_user"
+  }
+
+  onboard-mcp = {
+    namespace       = "bounteous-mack-onboard-dev"
+    service_account = "onboard-mcp"
     key_vault       = "secrets_user"
   }
 }

@@ -1,0 +1,15 @@
+# Layered LAST on values-customer-okta-<env>.yaml for a release that must not own the customer part: the staff
+# release (values-staff-dev.yaml, release onboarding-staff). It switches off what the `onboarding` release owns,
+# so the two releases never hold the same object (Helm refuses to adopt one it does not own):
+#
+#   -f values-customer-okta-dev.yaml -f values-staff-dev.yaml -f values-customer-parts-off.yaml
+#
+# Never use it with the `onboarding` release itself: it would remove the customer app.
+bffCustomer: { enabled: false }
+webCustomer: { enabled: false }
+ingress:
+  enabled: false
+  invitationService: { enabled: false } # its guard needs services.invitation-service, switched off below
+services:
+  user-service: { enabled: false }
+  invitation-service: { enabled: false }

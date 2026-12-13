@@ -137,8 +137,8 @@ def test_a_value_that_does_not_fit_its_type_is_not_accepted(data_type: str, valu
 
 
 # ---------------------------------------------------------------- settings
-@pytest.mark.parametrize("environment", [None, "", "dev", "prod"])
-def test_the_runner_is_refused_unless_the_environment_is_local(
+@pytest.mark.parametrize("environment", [None, "", "prod", "production", "uat", "stage", "qa2"])
+def test_the_runner_is_refused_unless_the_environment_is_local_dev_or_qa(
     monkeypatch: pytest.MonkeyPatch, environment: str | None
 ) -> None:
     monkeypatch.setenv("DATABASE_URL", "postgresql://x@localhost/db")
@@ -152,13 +152,14 @@ def test_the_runner_is_refused_unless_the_environment_is_local(
         get_settings()
 
 
-def test_the_runner_starts_with_a_local_environment_and_is_off_otherwise(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize("environment", ["local", "dev", "qa", " DEV "])
+def test_the_runner_starts_in_local_dev_and_qa_and_is_off_otherwise(
+    monkeypatch: pytest.MonkeyPatch, environment: str
 ) -> None:
     monkeypatch.setenv("DATABASE_URL", "postgresql://x@localhost/db")
     monkeypatch.setenv("WORKFLOW_WORKER_TOKENS", TOKENS)
     monkeypatch.setenv("WORKER_TEST_UI", "true")
-    monkeypatch.setenv("ENVIRONMENT", "local")
+    monkeypatch.setenv("ENVIRONMENT", environment)
     assert get_settings().test_ui_enabled is True
     monkeypatch.delenv("WORKER_TEST_UI")
     monkeypatch.delenv("ENVIRONMENT")

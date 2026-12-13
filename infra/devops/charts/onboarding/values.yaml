@@ -90,6 +90,9 @@ internalIngress:
   annotations:
     nginx.ingress.kubernetes.io/proxy-body-size: 25m
   host: ""
+  # Also send /wf-runner (the workflow runner page and its /wf-runner/api calls) to bff-internal. Only with the
+  # runner on (bff-internal WF_RUNNER_UI=true and the worker's WORKER_TEST_UI=true): test environments only.
+  wfRunner: false
   tls:
     enabled: false
     secretName: ""

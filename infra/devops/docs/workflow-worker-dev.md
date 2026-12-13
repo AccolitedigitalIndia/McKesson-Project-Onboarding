@@ -99,6 +99,10 @@ It adds the internal "Dev approver" user (`dev.approver@example.invalid`, no rol
 
 ## 7. Deploy
 
+The dev pipeline now deploys this release on every push to `dev` (`EXTRA_RELEASES` in `environments/dev.conf`), with the
+identity IDs already in the values file, so the two `--set ...workloadIdentityClientId` lines below are no longer needed.
+By hand, for a first install or a test:
+
 Dry run first, then the release (Helm 4: `--rollback-on-failure` waits, and undoes a failed install):
 
 ```powershell

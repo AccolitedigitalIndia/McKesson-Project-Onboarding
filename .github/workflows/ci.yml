@@ -94,6 +94,27 @@ jobs:
       - name: Verify
         run: pnpm verify
 
+  # Every Helm release of every environment (the main one and the EXTRA_RELEASES of its .conf) must render with the
+  # chart, with no cluster. deploy.yml runs the same check before it changes anything.
+  releases:
+    name: helm releases render
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4
+        with:
+          version: v4.1.4 # the same as deploy.yml
+
+      - name: Render
+        run: |
+          for conf in infra/devops/environments/*.conf; do
+            env=$(basename "$conf" .conf)
+            echo "::group::$env"
+            bash infra/devops/scripts/releases.sh "$env" render
+            echo "::endgroup::"
+          done
+
   # The image list is read from the same file deploy.yml uses, so a new image is checked here too.
   image-plan:
     name: image list
