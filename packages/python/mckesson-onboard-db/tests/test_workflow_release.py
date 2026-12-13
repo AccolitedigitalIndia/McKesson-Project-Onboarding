@@ -1,0 +1,103 @@
+# ruff: noqa: E501
+"""The workflow release generator: no database, only text in and files out."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+from mckesson_db import workflow_release as wr
+
+SOURCE = wr.DEFAULT_SOURCE
+
+
+def test_do_update_becomes_do_nothing_and_the_rest_is_kept() -> None:
+    sql = (
+        "-- keep this comment; it says DO UPDATE SET and has a ; in it\n"
+        "INSERT INTO t (k, v) VALUES ('a;b', 'DO UPDATE SET x') ON CONFLICT (k) DO UPDATE SET v = EXCLUDED.v, w = 'x;y';\n"
+        "INSERT INTO u (k) VALUES ('c') ON CONFLICT (k) DO NOTHING;\n"
+    )
+    out = wr.insert_only(sql)
+    assert "ON CONFLICT (k) DO NOTHING;\nINSERT INTO u" in out
+    assert out.count("DO NOTHING") == 2
+    assert "VALUES ('a;b', 'DO UPDATE SET x')" in out  # a string is never touched
+    assert out.startswith("-- keep this comment; it says DO UPDATE SET and has a ; in it\n")
+    assert "EXCLUDED" not in out
+
+
+def test_a_do_update_with_returning_is_refused() -> None:
+    with pytest.raises(ValueError, match="RETURNING"):
+        wr.insert_only(
+            "INSERT INTO t VALUES (1) ON CONFLICT (k) DO UPDATE SET v = 1 RETURNING uid;"
+        )
+
+
+def test_the_local_reference_scripts_have_no_do_update_left_after_the_rewrite() -> None:
+    for path in SOURCE.glob("*.sql"):
+        assert "DO UPDATE" not in wr.insert_only(path.read_text(encoding="utf-8")).upper().replace(
+            "DO  UPDATE", "DO UPDATE"
+        ), path.name
+
+
+def test_the_publish_script_gets_the_version_the_key_and_the_approver_token() -> None:
+    template = (SOURCE / "v2" / "190_publish_v2.sql").read_text(encoding="utf-8")
+    out = wr.publish_script(template, workflow_key="onboarding_v2", version=3)
+    assert wr.DEV_APPROVER not in out
+    assert wr.APPROVER_TOKEN in out
+    assert wr.version_numbers(out) == {3}
+
+
+def test_a_release_for_a_version_the_script_does_not_build_is_refused(tmp_path: Path) -> None:
+    (tmp_path / "versions").mkdir()
+    with pytest.raises(ValueError, match="builds version"):
+        wr.generate(
+            workflow_key="onboarding_v2",
+            version=2,
+            name="onboarding_v2_2",
+            migrations_dir=tmp_path,
+            down_revision="RULE_0001",
+        )
+    assert not (tmp_path / "releases").exists()
+
+
+def test_a_release_names_are_checked_and_an_existing_folder_is_never_overwritten(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "versions").mkdir()
+    folder, revision_file = wr.generate(
+        workflow_key="onboarding_v2",
+        version=1,
+        name="onboarding_v2_1",
+        migrations_dir=tmp_path,
+        down_revision="RULE_0001",
+    )
+    assert revision_file.name == "WFR_0001_release_onboarding_v2_1.py"
+    assert (folder / "190_publish.sql").exists()
+    assert not {p.name for p in folder.glob("*.sql")} & wr.SKIPPED_SCRIPTS
+    for script in folder.glob("*.sql"):  # nothing names the dev approver or a test user
+        body = script.read_text(encoding="utf-8")
+        assert wr.DEV_APPROVER not in body, script.name
+        assert "0002-0000000001" not in body, script.name
+    text = revision_file.read_text(encoding="utf-8")
+    assert 'down_revision = "RULE_0001"' in text and "_REPLACES = None" in text
+    with pytest.raises(FileExistsError):
+        wr.generate(
+            workflow_key="onboarding_v2",
+            version=1,
+            name="onboarding_v2_1",
+            migrations_dir=tmp_path,
+            down_revision="RULE_0001",
+        )
+    with pytest.raises(ValueError, match="lower-case"):
+        wr.generate(
+            workflow_key="Bad Key", version=1, name="x", migrations_dir=tmp_path, down_revision="x"
+        )
+    with pytest.raises(ValueError, match="older version"):
+        wr.generate(
+            workflow_key="onboarding_v2",
+            version=1,
+            name="onboarding_v2_9",
+            replaces=1,
+            migrations_dir=tmp_path,
+            down_revision="x",
+        )

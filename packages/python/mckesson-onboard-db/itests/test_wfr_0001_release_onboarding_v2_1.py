@@ -1,0 +1,255 @@
+# ruff: noqa: E501
+"""Workflow releases: WFR_0001 (flow v2.1) and the revisions the generator writes after it.
+
+A release loads and publishes a version of ``onboarding_v2`` only when ``APPLY_WORKFLOW_RELEASES`` is
+true (the migrate Job sets it), and an existing admin (role ``portal.admin``) approves it: no user is
+created. A published version cannot be deleted, so every test that loads one wipes the throwaway
+database and rebuilds it afterwards.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import re
+import shutil
+from pathlib import Path
+
+import pytest
+from alembic.migration import MigrationContext
+from alembic.operations import Operations
+from mckesson_db import workflow_release as wr
+from sqlalchemy import text
+from sqlalchemy.engine import Connection
+from sqlalchemy.ext.asyncio import AsyncEngine
+from testing.helpers import PS_TENANT, alembic, link_tenant, revision_before, scalar, wipe_database
+
+ADMIN = "00000000-0000-0000-0099-000000000001"
+VERSIONS = (
+    "SELECT v.version_no, v.status, v.snapshot_sha256, v.approved_by FROM config.workflow_version v "
+    "JOIN config.workflow w ON w.uid = v.workflow_uid WHERE w.workflow_key = 'onboarding_v2' ORDER BY 1"
+)
+CURRENT = (
+    "SELECT v.version_no FROM config.workflow_current_version cv "
+    "JOIN config.workflow w ON w.uid = cv.workflow_uid "
+    "JOIN config.workflow_version v ON v.uid = cv.workflow_version_uid WHERE w.workflow_key = 'onboarding_v2'"
+)
+USERS = 'SELECT count(*) FROM onboard."user"'
+
+
+async def _rebuild() -> None:
+    """Back to a clean database at head (the flag unset, so the release is skipped)."""
+    await wipe_database()
+    alembic("upgrade", "head")
+
+
+async def _versions(engine: AsyncEngine) -> list[tuple[object, ...]]:
+    async with engine.connect() as c:
+        return [tuple(r) for r in (await c.execute(text(VERSIONS))).all()]
+
+
+async def _make_admin(engine: AsyncEngine) -> None:
+    """An active internal user with the portal.admin role: the approver a release looks up."""
+    async with engine.begin() as c:
+        await c.execute(
+            text(
+                'INSERT INTO onboard."user" (uid, user_type, email, display_name, status) '
+                "VALUES (:u, 'internal', 'test.admin@example.invalid', 'Test admin', 'active')"
+            ),
+            {"u": ADMIN},
+        )
+        await link_tenant(c, ADMIN, PS_TENANT)
+        await c.execute(
+            text(
+                "INSERT INTO onboard.user_group (user_uid, group_uid, tenant_uid) "
+                "SELECT :u, g.uid, :t FROM onboard.auth_group g WHERE g.group_name = 'portal.admin'"
+            ),
+            {"u": ADMIN, "t": PS_TENANT},
+        )
+
+
+async def _release_v1(engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch) -> None:
+    await _make_admin(engine)
+    alembic("downgrade", revision_before("WFR_0001"))
+    monkeypatch.setenv("APPLY_WORKFLOW_RELEASES", "true")
+    alembic("upgrade", "head")
+
+
+@pytest.mark.parametrize("flag", [None, "", "false", "0"])
+async def test_it_does_nothing_unless_the_flag_is_true(
+    engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch, flag: str | None
+) -> None:
+    try:
+        await _make_admin(engine)
+        alembic("downgrade", revision_before("WFR_0001"))
+        if flag is None:
+            monkeypatch.delenv("APPLY_WORKFLOW_RELEASES", raising=False)
+        else:
+            monkeypatch.setenv("APPLY_WORKFLOW_RELEASES", flag)
+        alembic("upgrade", "head")
+        assert await _versions(engine) == []
+        async with engine.connect() as c:
+            assert await scalar(c, "SELECT count(*) FROM config.customer_type") == 0
+    finally:
+        monkeypatch.delenv("APPLY_WORKFLOW_RELEASES", raising=False)
+        await _rebuild()
+
+
+async def test_the_flag_loads_and_publishes_version_1_in_any_environment_without_creating_a_user(
+    engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    try:
+        monkeypatch.setenv("ENVIRONMENT", "prod")  # production gets it too
+        await _make_admin(engine)
+        async with engine.connect() as c:
+            users_before = await scalar(c, USERS)
+        alembic("downgrade", revision_before("WFR_0001"))
+        monkeypatch.setenv("APPLY_WORKFLOW_RELEASES", "true")
+        alembic("upgrade", "head")
+        rows = await _versions(engine)
+        assert len(rows) == 1
+        version_no, status, sha, approved_by = rows[0]
+        assert (version_no, status) == (1, "published")
+        assert isinstance(sha, bytes | memoryview) and len(bytes(sha)) == 32  # SHA-256
+        assert str(approved_by) == ADMIN  # the existing admin approved it
+        async with engine.connect() as c:
+            assert await scalar(c, "SELECT count(*) FROM config.customer_type") == 5
+            assert await scalar(c, "SELECT count(*) FROM config.workflow_for_customer_type") == 5
+            assert await scalar(c, CURRENT) == 1
+            assert await scalar(c, USERS) == users_before  # a release creates no user
+    finally:
+        monkeypatch.delenv("APPLY_WORKFLOW_RELEASES", raising=False)
+        monkeypatch.delenv("ENVIRONMENT", raising=False)
+        await _rebuild()
+
+
+async def test_without_an_admin_the_release_fails_and_loads_nothing(
+    engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    try:
+        alembic("downgrade", revision_before("WFR_0001"))
+        monkeypatch.setenv("APPLY_WORKFLOW_RELEASES", "true")
+        with pytest.raises(AssertionError, match="portal.admin"):
+            alembic("upgrade", "head")
+        assert await _versions(engine) == []
+        async with engine.connect() as c:
+            assert await scalar(c, "SELECT version_num FROM alembic_version") == revision_before(
+                "WFR_0001"
+            )
+            assert await scalar(c, "SELECT count(*) FROM config.customer_type") == 0
+    finally:
+        monkeypatch.delenv("APPLY_WORKFLOW_RELEASES", raising=False)
+        await _rebuild()
+
+
+async def test_running_it_again_changes_nothing_and_a_downgrade_keeps_the_workflow(
+    engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    try:
+        await _release_v1(engine, monkeypatch)
+        first = await _versions(engine)
+        alembic("downgrade", revision_before("WFR_0001"))  # does nothing to the data
+        assert await _versions(engine) == first
+        alembic("upgrade", "head")  # already published: skipped, no error
+        assert await _versions(engine) == first
+    finally:
+        monkeypatch.delenv("APPLY_WORKFLOW_RELEASES", raising=False)
+        await _rebuild()
+
+
+async def test_a_release_never_overwrites_reference_data_that_already_exists(
+    engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    try:
+        await _make_admin(engine)
+        alembic("downgrade", revision_before("WFR_0001"))
+        async with engine.begin() as c:
+            await c.execute(
+                text(
+                    "INSERT INTO config.customer_type (created_by, updated_by, customer_type_key, name) "
+                    "VALUES (:s, :s, 'gpo', 'Renamed in QA')"
+                ),
+                {"s": wr.SYSTEM_USER},
+            )
+        monkeypatch.setenv("APPLY_WORKFLOW_RELEASES", "true")
+        alembic("upgrade", "head")
+        async with engine.connect() as c:
+            assert (
+                await scalar(
+                    c, "SELECT name FROM config.customer_type WHERE customer_type_key = 'gpo'"
+                )
+                == "Renamed in QA"
+            )
+            assert await scalar(c, "SELECT count(*) FROM config.customer_type") == 5
+    finally:
+        monkeypatch.delenv("APPLY_WORKFLOW_RELEASES", raising=False)
+        await _rebuild()
+
+
+def _local_scripts_for_version_2(tmp_path: Path) -> Path:
+    """A copy of the local scripts that builds version 2 (what a developer edits before releasing it)."""
+    source = tmp_path / "source"
+    shutil.copytree(wr.DEFAULT_SOURCE, source, ignore=shutil.ignore_patterns("__pycache__"))
+    script = next((source / "v2").glob("100_*.sql"))
+    sql = script.read_text(encoding="utf-8")
+    sql = re.sub(r"version_no\s*=\s*1\b", "version_no = 2", sql)
+    sql = sql.replace("w.uid, 1, 'draft'", "w.uid, 2, 'draft'")
+    script.write_text(sql, encoding="utf-8", newline="\n")
+    return source
+
+
+def _run_revision(sync_conn: Connection, revision_file: Path) -> None:
+    spec = importlib.util.spec_from_file_location("generated_release", revision_file)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    with Operations.context(MigrationContext.configure(sync_conn)):
+        module.upgrade()
+
+
+async def _release_v2(
+    engine: AsyncEngine, tmp_path: Path, *, replaces: int | None
+) -> list[tuple[object, ...]]:
+    migrations = tmp_path / "migrations"
+    (migrations / "versions").mkdir(parents=True)
+    _, revision_file = wr.generate(
+        workflow_key="onboarding_v2",
+        version=2,
+        name="onboarding_v2_2",
+        replaces=replaces,
+        source=_local_scripts_for_version_2(tmp_path),
+        migrations_dir=migrations,
+        down_revision="WFR_0001",
+    )
+    async with engine.begin() as c:
+        await c.run_sync(_run_revision, revision_file)
+    return await _versions(engine)
+
+
+async def test_a_release_in_a_new_sprint_keeps_the_old_snapshot_published(
+    engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    try:
+        await _release_v1(engine, monkeypatch)
+        rows = await _release_v2(engine, tmp_path, replaces=None)
+        assert [(r[0], r[1]) for r in rows] == [(1, "published"), (2, "published")]
+        async with engine.connect() as c:
+            assert await scalar(c, CURRENT) == 2
+    finally:
+        monkeypatch.delenv("APPLY_WORKFLOW_RELEASES", raising=False)
+        await _rebuild()
+
+
+async def test_a_fix_in_the_same_sprint_retires_the_old_snapshot_and_keeps_its_row(
+    engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    try:
+        await _release_v1(engine, monkeypatch)
+        before = (await _versions(engine))[0]
+        rows = await _release_v2(engine, tmp_path, replaces=1)
+        assert [(r[0], r[1]) for r in rows] == [(1, "retired"), (2, "published")]
+        assert rows[0][2:] == before[2:]  # the old snapshot is untouched: same hash, same approver
+        async with engine.connect() as c:
+            assert await scalar(c, CURRENT) == 2
+    finally:
+        monkeypatch.delenv("APPLY_WORKFLOW_RELEASES", raising=False)
+        await _rebuild()

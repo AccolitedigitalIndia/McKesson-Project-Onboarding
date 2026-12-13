@@ -2,13 +2,49 @@
 
 SQL that puts the onboarding definitions into the database: the reference data the steps use (data fields, document types,
 calendars, settings, queues, adapters, notification templates, events) and the workflow itself, `onboarding_v2`, in the
-`v2/` folder. The scripts are for **integration tests and local development**. Production definitions are created in the
-Configurator, by an author and approved by a second person. These scripts write a **draft** version; `v2/190_publish_v2.sql`
-publishes it.
+`v2/` folder. These are the **drafts** developers build and test with (integration tests, local development, the runner UI).
+They write a **draft** version; `v2/190_publish_v2.sql` publishes it locally. A version that goes to QA and production is frozen from
+them into an Alembic release (next section).
 
 There is one workflow. The 21-step Provider Solutions workflow (`provider_solutions`) and its child workflow
 (`provider_site`) were removed, with their rules, facts, steps, dependencies, actions, SLA and publish scripts. Every
 customer archetype starts on `onboarding_v2`.
+
+## Releasing a version of the workflow (Alembic)
+
+A version of the workflow reaches QA and production as a **migration**, not by running these scripts by hand. These
+scripts stay the **drafts**: build and test the next version here (the runner UI, Claude), then freeze it:
+
+```bash
+cd packages/python/mckesson-onboard-db
+poetry run python -m mckesson_db.workflow_release --workflow onboarding_v2 --version 2 --name onboarding_v2_2 \
+    [--replaces 1] --note "Sprint 14"
+```
+
+`100_workflow_v2.sql` must already build the version you release (`version_no = 2`). The command writes a frozen folder
+(`migrations/releases/onboarding_v2_2/`) and the revision `WFR_000n` that loads it. Review both, run the db package tests, commit them
+together. A frozen folder and an applied revision are never edited.
+
+| Case | Flag | What the release does |
+|---|---|---|
+| QA found a problem, same sprint | `--replaces 1` | Publishes the new version and makes it current; **retires** version 1. A published version cannot be edited (the database refuses it), so the old snapshot stays as a retired row. |
+| A new sprint | none | Publishes the new version and makes it current; the older versions **stay published**. |
+
+Cases keep the version they started on in both. Flow v2.1 is `WFR_0001_release_onboarding_v2_1`.
+
+Rules of a release:
+
+- **Reference data is insert-only.** Every `ON CONFLICT ... DO UPDATE` of these scripts becomes `DO NOTHING` in the frozen copy, so a
+  release never overwrites a row someone changed in QA or production. A row that has to change is an explicit statement in a
+  revision of its own.
+- **Approver:** an **existing admin** approves the version: the earliest active internal user who holds the `portal.admin` role. A release creates no user. If nobody holds the role, the migration **fails** with a message that says so and records nothing; give an admin the role and run it again. The dev users (`005`, `006` here) are not part of a release.
+- **It runs only where `APPLY_WORKFLOW_RELEASES` is true.** The migrate Job (`infra/devops/jobs/db-migrate.yaml`, dev, QA and prod)
+  sets it; a laptop, a test database and CI do not, and the revision logs `workflow_release_skipped`. Alembic still records it as applied:
+  to load it later, `alembic downgrade <the revision before>` (changes no data) and upgrade again with the flag.
+- It skips a version that is already published or retired. The downgrade does nothing (a published version cannot be withdrawn).
+- The snapshot is built by the SQL of `v2/190_publish_v2.sql`, written as a fixture; moving it to the configuration service is open.
+
+The `workflow-seed` Job remains for a database that is not migrated this way.
 
 ## Run them
 
