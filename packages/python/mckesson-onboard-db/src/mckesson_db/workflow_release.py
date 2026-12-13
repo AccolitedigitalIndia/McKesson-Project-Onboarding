@@ -107,6 +107,72 @@ def insert_only(sql: str) -> str:
     return "".join(out)
 
 
+_UNSUPPORTED = re.compile(r"\$[A-Za-z_]*\$|/\*")
+_REWRITE = re.compile(r"^\s*(UPDATE|DELETE|TRUNCATE)\b", re.IGNORECASE)
+
+
+def split_statements(sql: str) -> list[str]:
+    """The statements of a script, split the way the release revision splits them (a semicolon outside
+    a quoted string ends one; a ``--`` comment is dropped)."""
+    out: list[str] = []
+    current: list[str] = []
+    quoted = False
+    i = 0
+    while i < len(sql):
+        char = sql[i]
+        if quoted:
+            current.append(char)
+            quoted = char != "'"
+        elif char == "'":
+            quoted = True
+            current.append(char)
+        elif sql.startswith("--", i):
+            while i < len(sql) and sql[i] != "\n":
+                i += 1
+            continue
+        elif char == ";":
+            statement = "".join(current).strip()
+            if statement:
+                out.append(statement)
+            current = []
+        else:
+            current.append(char)
+        i += 1
+    tail = "".join(current).strip()
+    if tail:
+        out.append(tail)
+    return out
+
+
+def unsupported_syntax(sql: str) -> str | None:
+    """``$$`` / ``$tag$`` quoting or a ``/* */`` comment outside a string, which the splitter of the
+    release revision does not understand (it would cut a function body at its first semicolon)."""
+    code: list[str] = []
+    quoted = False
+    i = 0
+    while i < len(sql):
+        char = sql[i]
+        if quoted:
+            quoted = char != "'"
+        elif char == "'":
+            quoted = True
+        elif sql.startswith("--", i):
+            while i < len(sql) and sql[i] != "\n":
+                i += 1
+            continue
+        else:
+            code.append(char)
+        i += 1
+    match = _UNSUPPORTED.search("".join(code))
+    return match.group(0) if match else None
+
+
+def rewrites(sql: str) -> list[str]:
+    """The UPDATE / DELETE / TRUNCATE statements of a script, shortened: the ones that change rows that
+    may already exist (a release otherwise only adds what is missing)."""
+    return [" ".join(st.split())[:110] for st in split_statements(sql) if _REWRITE.match(st)]
+
+
 def freeze(sql: str) -> str:
     """A local script as it goes into a release: insert-only, and approved by the approver the revision names."""
     return insert_only(sql).replace(DEV_APPROVER, APPROVER_TOKEN)
@@ -173,6 +239,7 @@ def generate(
     source: Path = DEFAULT_SOURCE,
     migrations_dir: Path = PACKAGE_ROOT / "migrations",
     down_revision: str | None = None,
+    allow_updates: bool = False,
 ) -> tuple[Path, Path]:
     """Write the folder and the revision; return (folder, revision file)."""
     if not _NAME.match(name) or not _NAME.match(workflow_key):
@@ -196,21 +263,30 @@ def generate(
 
     revision = _next_revision(versions_dir)
     base = down_revision or _head(migrations_dir)
-    folder.mkdir(parents=True)
-    for path in _scripts(source):
-        (folder / path.name).write_text(
-            freeze(path.read_text(encoding="utf-8")), encoding="utf-8", newline="\n"
+    frozen: dict[str, str] = {}
+    rewritten: list[str] = []
+    for path in [*_scripts(source), workflow_script]:
+        original = path.read_text(encoding="utf-8")
+        found = unsupported_syntax(original)
+        if found:
+            raise ValueError(
+                f"{path.name} uses {found!r}: the release loader splits statements at semicolons "
+                "and does not understand $-quoting or /* */ comments. Write it another way."
+            )
+        rewritten += [f"{path.name}: {text}" for text in rewrites(original)]
+        frozen[path.name] = freeze(original)
+    if rewritten and not allow_updates:
+        raise ValueError(
+            "These statements rewrite rows that may already exist (a release otherwise only adds "
+            "what is missing). Run again with --allow-updates if they are meant, and they are listed "
+            "in the revision:\n  " + "\n  ".join(rewritten)
         )
-    (folder / workflow_script.name).write_text(
-        freeze(workflow_script.read_text(encoding="utf-8")), encoding="utf-8", newline="\n"
+    frozen["190_publish.sql"] = publish_script(
+        publish_template.read_text(encoding="utf-8"), workflow_key=workflow_key, version=version
     )
-    (folder / "190_publish.sql").write_text(
-        publish_script(
-            publish_template.read_text(encoding="utf-8"), workflow_key=workflow_key, version=version
-        ),
-        encoding="utf-8",
-        newline="\n",
-    )
+    folder.mkdir(parents=True)
+    for file_name, text in frozen.items():
+        (folder / file_name).write_text(text, encoding="utf-8", newline="\n")
     revision_file = versions_dir / f"{revision}_release_{name}.py"
     revision_file.write_text(
         _REVISION.format(
@@ -221,6 +297,13 @@ def generate(
             version=version,
             replaces=repr(replaces),
             note=(note or f"Release of {workflow_key} version {version}.").replace('"""', "'''"),
+            rewrites=(
+                "\nStatements that rewrite rows that may already exist (``--allow-updates``):\n\n"
+                + "\n".join(f"* {line.replace(chr(34) * 3, chr(39) * 3)}" for line in rewritten)
+                + "\n"
+                if rewritten
+                else ""
+            ),
             effect=(
                 f"version {replaces} is retired (its snapshot stays as a retired row)"
                 if replaces
@@ -241,12 +324,14 @@ _REVISION = '''# ruff: noqa: E501
 Loads the frozen scripts of ``migrations/releases/{name}/`` (reference data that is missing, never
 overwritten; the workflow) and publishes version {version}, which becomes the
 current one; {effect}. Cases keep the version they started on.
-
+{rewrites}
 Applied only when ``APPLY_WORKFLOW_RELEASES`` is true (the migrate Job sets it); otherwise it logs
 ``workflow_release_skipped`` and records the revision without loading anything. To load it later:
 ``alembic downgrade <the revision before>`` (this does nothing to the data) and upgrade again with the
-flag. Skipped when the version is already published or retired. The downgrade does nothing: a published
-version cannot be withdrawn.
+flag. Skipped when the version is already published or retired, and when no active internal user holds the
+``portal.admin`` role (the approver): it then logs an error (``workflow_release_skipped ... reason=no_approver``)
+and records itself, so create the first administrator and use the retry Job (``infra/devops/jobs/workflow-release-retry.yaml``)
+to load it. The downgrade does nothing: a published version cannot be withdrawn.
 
 Revision ID: {revision}
 Revises: {down_revision}
@@ -342,12 +427,17 @@ def upgrade() -> None:
         )
     ).scalar_one_or_none()
     if approver is None:
-        raise RuntimeError(
-            "Cannot release {workflow_key} version {version}: no active internal user holds the portal.admin role, "
-            "and a version needs an approver. Create the first administrator (dev and QA: python -m session_login.import_cli, "
-            "which needs the password-login tables, so run alembic upgrade PWLOGIN_0002 first) or give an existing staff user the role, "
-            "then run the migration again."
+        # Not an exception: it would roll back the whole upgrade (the password-login tables included) and stop every
+        # deploy of the environment. The revision records itself; the Job's log carries this line (run-job.sh raises
+        # it as a warning) and infra/devops/jobs/workflow-release-retry.yaml loads the release once an admin exists.
+        log.error(
+            "workflow_release_skipped release=%s reason=no_approver workflow=%s version=%s "
+            "retry_from={down_revision}",
+            _RELEASE,
+            _WORKFLOW_KEY,
+            _VERSION_NO,
         )
+        return
 
     scripts = sorted(_FOLDER.glob("*.sql"))
     if not scripts:
@@ -404,6 +494,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--note", default="", help="one line for the revision's description")
     parser.add_argument("--source", type=Path, default=DEFAULT_SOURCE)
+    parser.add_argument(
+        "--allow-updates",
+        action="store_true",
+        help="accept UPDATE/DELETE statements in the scripts (they are listed in the revision)",
+    )
     args = parser.parse_args(argv)
     folder, revision_file = generate(
         workflow_key=args.workflow,
@@ -412,6 +507,7 @@ def main(argv: list[str] | None = None) -> int:
         replaces=args.replaces,
         note=args.note,
         source=args.source,
+        allow_updates=args.allow_updates,
     )
     print(f"frozen scripts: {folder}")
     print(f"revision:       {revision_file}")

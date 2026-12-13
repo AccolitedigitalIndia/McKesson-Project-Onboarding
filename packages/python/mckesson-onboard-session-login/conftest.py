@@ -48,6 +48,8 @@ async def pg(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[None]:
         env={
             **{k: v for k, v in os.environ.items() if k not in ("VIRTUAL_ENV", "POETRY_ACTIVE")},
             "DATABASE_URL": url,
+            # PWLOGIN_0001 (the password table) is created only in dev and qa.
+            "ENVIRONMENT": "dev",
         },
     )
     monkeypatch.setenv("DATABASE_URL", url)

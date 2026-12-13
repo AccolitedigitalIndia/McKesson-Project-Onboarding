@@ -7,11 +7,26 @@ Loads the frozen scripts of ``migrations/releases/onboarding_v2_1/`` (reference 
 overwritten; the workflow) and publishes version 1, which becomes the
 current one; every older version stays published. Cases keep the version they started on.
 
+Statements that rewrite rows that may already exist (``--allow-updates``):
+
+* 040_data_fields.sql: UPDATE config.data_field SET inherit = false, updated_by = 'ffffffff-ffff-ffff-ffff-ffffffffffff' WHERE field_
+* 071_onboarding_entities.sql: UPDATE config.workflow_step s SET done_when = '{"fact": "records_validated"}'::jsonb, updated_by = 'ffffffff-f
+* 071_onboarding_entities.sql: DELETE FROM config.workflow_step_action a USING config.workflow_step s, config.workflow_version wv, config.wor
+* 071_onboarding_entities.sql: DELETE FROM config.dependency_fact df USING config.dependency d, config.workflow_step s, config.workflow_versi
+* 071_onboarding_entities.sql: DELETE FROM config.dependency d USING config.workflow_step s, config.workflow_version wv, config.workflow w WH
+* 100_workflow_v2.sql: UPDATE config.event_prerequisite_action p SET params = '{"source": "lookup", "fields": ["lexisnexis_result", "
+* 100_workflow_v2.sql: UPDATE config.event_prerequisite_action p SET params = '{"step": "S01", "reset_values": ["lexisnexis_failed",
+* 100_workflow_v2.sql: DELETE FROM config.dependency_fact WHERE dependency_uid IN ( SELECT d.uid FROM config.dependency d JOIN config
+* 100_workflow_v2.sql: DELETE FROM config.dependency WHERE workflow_step_uid IN ( SELECT s.uid FROM config.workflow_step s JOIN confi
+* 100_workflow_v2.sql: DELETE FROM config.workflow_step_action WHERE workflow_step_uid IN ( SELECT s.uid FROM config.workflow_step s
+
 Applied only when ``APPLY_WORKFLOW_RELEASES`` is true (the migrate Job sets it); otherwise it logs
 ``workflow_release_skipped`` and records the revision without loading anything. To load it later:
 ``alembic downgrade <the revision before>`` (this does nothing to the data) and upgrade again with the
-flag. Skipped when the version is already published or retired. The downgrade does nothing: a published
-version cannot be withdrawn.
+flag. Skipped when the version is already published or retired, and when no active internal user holds the
+``portal.admin`` role (the approver): it then logs an error (``workflow_release_skipped ... reason=no_approver``)
+and records itself, so create the first administrator and use the retry Job (``infra/devops/jobs/workflow-release-retry.yaml``)
+to load it. The downgrade does nothing: a published version cannot be withdrawn.
 
 Revision ID: WFR_0001
 Revises: PWLOGIN_0002
@@ -109,12 +124,17 @@ def upgrade() -> None:
         )
     ).scalar_one_or_none()
     if approver is None:
-        raise RuntimeError(
-            "Cannot release onboarding_v2 version 1: no active internal user holds the portal.admin role, "
-            "and a version needs an approver. Create the first administrator (dev and QA: python -m session_login.import_cli, "
-            "which needs the password-login tables, so run alembic upgrade PWLOGIN_0002 first) or give an existing staff user the role, "
-            "then run the migration again."
+        # Not an exception: it would roll back the whole upgrade (the password-login tables included) and stop every
+        # deploy of the environment. The revision records itself; the Job's log carries this line (run-job.sh raises
+        # it as a warning) and infra/devops/jobs/workflow-release-retry.yaml loads the release once an admin exists.
+        log.error(
+            "workflow_release_skipped release=%s reason=no_approver workflow=%s version=%s "
+            "retry_from=PWLOGIN_0002",
+            _RELEASE,
+            _WORKFLOW_KEY,
+            _VERSION_NO,
         )
+        return
 
     scripts = sorted(_FOLDER.glob("*.sql"))
     if not scripts:
