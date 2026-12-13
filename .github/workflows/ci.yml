@@ -24,12 +24,52 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  verify:
-    name: pnpm verify
+  # `pnpm verify` (package.json) is the whole gate, one command after the other. In CI it is split into parallel
+  # jobs, each with its own PostgreSQL, and the last job, "pnpm verify", waits for all of them: it keeps the name
+  # that branch protection requires. When you add a check to the `verify` script, add it to a job here too.
+  static:
+    name: lint and typecheck
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: ./.github/actions/setup-repo
+
+      - name: Run
+        run: |
+          pnpm lint:all
+          pnpm typecheck
+          pnpm typecheck:db
+          pnpm typecheck:session
+          pnpm typecheck:authz
+          pnpm typecheck:login
+          pnpm typecheck:wf
+
+  unit:
+    name: unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: ./.github/actions/setup-repo
+
+      - name: Run
+        run: |
+          pnpm test
+          pnpm db:test
+          pnpm test:session
+          pnpm test:authz
+          pnpm test:login
+          pnpm test:wf
+          pnpm test:mcp
+
+  int-db:
+    name: "integration tests: database package"
     runs-on: ubuntu-latest
     timeout-minutes: 40
-    # A throwaway PostgreSQL for the migration and repository tests, which skip themselves without
-    # TEST_DATABASE_URL and DROP AND RECREATE their tables (so never point it at a real database).
+    # A throwaway PostgreSQL of its own for this job (jobs run in parallel, so none shares a database).
     services:
       postgres:
         image: postgres:17
@@ -46,42 +86,17 @@ jobs:
           --health-retries 10
     env:
       TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/mckesson_test
-      # The workflow runner's tests take the workflow schemas off and put them back, so they get a
-      # database of their own (created below): a package running at the same time on
-      # mckesson_test would find its tables dropped.
       # An integration suite whose database URL is missing fails the build instead of skipping.
       REQUIRE_INTEGRATION: "1"
+      # The workflow runner's and the migration tests take schemas off and put them back, so they get
+      # databases of their own (created below).
       WORKFLOW_TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/mckesson_wf_test
-      # The same for the migration tests, which run alembic up and down over their whole schema.
       MIGRATION_TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/mckesson_migrations_test
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      # pnpm's version comes from "packageManager" in package.json.
-      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      - uses: ./.github/actions/setup-repo
 
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version: 22 # the web image builds on node:22
-          cache: pnpm
-
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
-        with:
-          python-version: "3.11"
-
-      # Poetry is the version that wrote the lock files. ruff is the root `lint:python` script's, which runs
-      # `ruff` from the PATH (the lock files hold 0.15 to 0.17; this is the newest).
-      - name: Install Poetry and ruff
-        run: pip install poetry==2.5.1 ruff==0.17.6
-
-      - name: Install JavaScript dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Install Python dependencies (every project)
-        run: pnpm winit:python
-
-      # Each package that wipes its schemas gets its own database. Created only when missing, so a
-      # re-run on a runner that keeps its database service does not fail.
       - name: Create the test databases of the packages that wipe their schemas
         run: |
           for db in mckesson_wf_test mckesson_migrations_test; do
@@ -91,8 +106,172 @@ jobs:
                    -v ON_ERROR_STOP=1 -c "CREATE DATABASE $db"
           done
 
-      - name: Verify
-        run: pnpm verify
+      - name: Run
+        run: |
+          pnpm db:test:int
+
+  int-apps:
+    name: "integration tests: apps and services"
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    # A throwaway PostgreSQL of its own for this job (jobs run in parallel, so none shares a database).
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: mckesson_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d mckesson_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/mckesson_test
+      # An integration suite whose database URL is missing fails the build instead of skipping.
+      REQUIRE_INTEGRATION: "1"
+      # The workflow runner's and the migration tests take schemas off and put them back, so they get
+      # databases of their own (created below).
+      WORKFLOW_TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/mckesson_wf_test
+      MIGRATION_TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/mckesson_migrations_test
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: ./.github/actions/setup-repo
+
+      - name: Create the test databases of the packages that wipe their schemas
+        run: |
+          for db in mckesson_wf_test mckesson_migrations_test; do
+            PGPASSWORD=postgres psql -h localhost -U postgres -d mckesson_test -v ON_ERROR_STOP=1 \
+              -tAc "SELECT 1 FROM pg_database WHERE datname = '$db'" | grep -q 1 \
+              || PGPASSWORD=postgres psql -h localhost -U postgres -d mckesson_test \
+                   -v ON_ERROR_STOP=1 -c "CREATE DATABASE $db"
+          done
+
+      - name: Run
+        run: |
+          pnpm test:int
+
+  int-packages:
+    name: "integration tests: session-core and authz-core"
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # A throwaway PostgreSQL of its own for this job (jobs run in parallel, so none shares a database).
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: mckesson_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d mckesson_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/mckesson_test
+      # An integration suite whose database URL is missing fails the build instead of skipping.
+      REQUIRE_INTEGRATION: "1"
+      # The workflow runner's and the migration tests take schemas off and put them back, so they get
+      # databases of their own (created below).
+      WORKFLOW_TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/mckesson_wf_test
+      MIGRATION_TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/mckesson_migrations_test
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: ./.github/actions/setup-repo
+
+      - name: Create the test databases of the packages that wipe their schemas
+        run: |
+          for db in mckesson_wf_test mckesson_migrations_test; do
+            PGPASSWORD=postgres psql -h localhost -U postgres -d mckesson_test -v ON_ERROR_STOP=1 \
+              -tAc "SELECT 1 FROM pg_database WHERE datname = '$db'" | grep -q 1 \
+              || PGPASSWORD=postgres psql -h localhost -U postgres -d mckesson_test \
+                   -v ON_ERROR_STOP=1 -c "CREATE DATABASE $db"
+          done
+
+      - name: Run
+        run: |
+          pnpm test:session:int
+          pnpm test:authz:int
+
+  int-login:
+    name: "integration tests: session-login"
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # A throwaway PostgreSQL of its own for this job (jobs run in parallel, so none shares a database).
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: mckesson_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d mckesson_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/mckesson_test
+      # An integration suite whose database URL is missing fails the build instead of skipping.
+      REQUIRE_INTEGRATION: "1"
+      # The workflow runner's and the migration tests take schemas off and put them back, so they get
+      # databases of their own (created below).
+      WORKFLOW_TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/mckesson_wf_test
+      MIGRATION_TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/mckesson_migrations_test
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: ./.github/actions/setup-repo
+
+      - name: Create the test databases of the packages that wipe their schemas
+        run: |
+          for db in mckesson_wf_test mckesson_migrations_test; do
+            PGPASSWORD=postgres psql -h localhost -U postgres -d mckesson_test -v ON_ERROR_STOP=1 \
+              -tAc "SELECT 1 FROM pg_database WHERE datname = '$db'" | grep -q 1 \
+              || PGPASSWORD=postgres psql -h localhost -U postgres -d mckesson_test \
+                   -v ON_ERROR_STOP=1 -c "CREATE DATABASE $db"
+          done
+
+      - name: Run
+        run: |
+          pnpm test:login:int
+
+  build:
+    name: builds
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: ./.github/actions/setup-repo
+
+      - name: Run
+        run: |
+          pnpm build:js
+          pnpm build:python
+
+  verify:
+    name: pnpm verify
+    if: always()
+    needs: [static, unit, int-db, int-apps, int-packages, int-login, build]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Every job passed
+        run: |
+          echo "results: ${{ join(needs.*.result, ' ') }}"
+          if [[ " ${{ join(needs.*.result, ' ') }} " =~ " "(failure|cancelled|skipped)" " ]]; then
+            echo "::error::a job of the gate did not pass"; exit 1
+          fi
 
   # Every Helm release of every environment (the main one and the EXTRA_RELEASES of its .conf) must render with the
   # chart, with no cluster. deploy.yml runs the same check before it changes anything.
