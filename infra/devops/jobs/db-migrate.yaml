@@ -51,6 +51,8 @@ spec:
             # The chart's hook Job sets the same (migration.applyWorkflowReleases). A laptop, a test database and CI
             # migrate without it and skip the releases. A database that ran the earlier revision order (commit 73caab7) needs
             # `alembic stamp RULE_0001` once before this Job.
+            # This Job sets it true whatever the environment. Production goes through the chart hook, which is off there
+            # (values-prod.yaml). Do NOT run this Job against production until its approver is agreed: it would load the release.
             - name: APPLY_WORKFLOW_RELEASES
               value: "true"
           securityContext:

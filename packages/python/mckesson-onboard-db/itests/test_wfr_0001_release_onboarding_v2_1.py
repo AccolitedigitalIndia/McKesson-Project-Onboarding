@@ -146,6 +146,27 @@ async def test_without_an_admin_the_release_is_skipped_and_a_retry_loads_it(
         await _rebuild()
 
 
+async def test_the_retry_job_path_stamps_back_and_upgrades_and_publishes_the_release(
+    engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """workflow-release-retry.yaml runs `alembic stamp <retry_from>` then `alembic upgrade head`."""
+    try:
+        before = revision_before("WFR_0001")
+        alembic("downgrade", before)
+        monkeypatch.setenv("APPLY_WORKFLOW_RELEASES", "true")
+        alembic("upgrade", "head")  # no admin: skipped and recorded
+        assert await _versions(engine) == []
+        await _make_admin(engine)
+        alembic("stamp", before)  # moves the pointer only: no downgrade runs
+        alembic("upgrade", "head")
+        assert [(r[0], r[1]) for r in await _versions(engine)] == [(1, "published")]
+        async with engine.connect() as c:
+            assert await scalar(c, "SELECT version_num FROM alembic_version") == "WFR_0001"
+    finally:
+        monkeypatch.delenv("APPLY_WORKFLOW_RELEASES", raising=False)
+        await _rebuild()
+
+
 async def test_running_it_again_changes_nothing_and_a_downgrade_keeps_the_workflow(
     engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
