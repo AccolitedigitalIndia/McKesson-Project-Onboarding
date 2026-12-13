@@ -67,6 +67,9 @@ services:
       STAFF_PENDING_URL: https://mck-staff.dev-bounteous.com/role-pending
       # bff-internal's admin proxy (its /admin/* routes) calls user-service inside the cluster. Note: those routes
       # (and /me/*) are not under /api, so internalIngress, which forwards only /auth and /api, does not expose them.
+      # Dev/QA-only email + password sign-in at /login/ba (ADR-0009): the chart refuses to render it in any other
+      # environment and the API refuses to start with it.
+      PASSWORD_LOGIN: "true"
       USER_SERVICE_URL: http://user-service:8003
     # SESSION_BACKEND unset = db. Secret names follow dev-<purpose>; the values are put in kv-mckesson-dev01 by
     # hand. The session and service-token secrets are bff-internal's OWN (not bff-customer's).

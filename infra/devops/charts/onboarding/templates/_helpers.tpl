@@ -43,6 +43,18 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | quote }}
 {{- if hasKey .Values.bffCustomer.config "ENVIRONMENT" -}}
 {{- fail "bffCustomer.config.ENVIRONMENT must not be set; it comes from global.environment" -}}
 {{- end -}}
+{{- /* PASSWORD_LOGIN (the dev/QA-only password sign-in, ADR-0009): never in another environment. */ -}}
+{{- $configs := list (default dict .Values.bffCustomer.config) -}}
+{{- range $name, $svc := .Values.services -}}
+{{- $configs = append $configs (default dict $svc.config) -}}
+{{- end -}}
+{{- range $configs -}}
+{{- if has (lower (toString (get . "PASSWORD_LOGIN"))) (list "1" "true" "yes" "on") -}}
+{{- if not (has (lower (toString $.Values.global.environment)) (list "dev" "qa")) -}}
+{{- fail (printf "PASSWORD_LOGIN is only allowed when global.environment is dev or qa (it is %q)" (toString $.Values.global.environment)) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
 {{- if and .Values.keyVault.enabled (or (not .Values.keyVault.name) (not .Values.keyVault.tenantId) (not .Values.keyVault.workloadIdentityClientId)) -}}
 {{- fail "keyVault.enabled requires keyVault.name, keyVault.tenantId and keyVault.workloadIdentityClientId" -}}
 {{- end -}}

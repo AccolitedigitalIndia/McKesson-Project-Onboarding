@@ -8,6 +8,10 @@
 #   infra/devops/scripts/run-job.sh infra/devops/jobs/db-migrate.yaml bounteous-mack-onboard-qa \
 #     acrmckessononboardingqa.azurecr.io "$(git rev-parse --short HEAD)"
 #
+# __ENVIRONMENT__ (db-migrate.yaml) is filled from the ENVIRONMENT variable of this shell (deploy.yml sets it to
+# the environment being deployed), or left empty when it is not set: the dev/QA-only migration PWLOGIN_0001 then
+# does nothing, which is the safe direction. Export ENVIRONMENT=dev or qa on a laptop to run it there.
+#
 # Not for link-user.yaml: it also needs a person's email (__EMAIL__), which is never passed through CI.
 set -euo pipefail
 
@@ -19,6 +23,10 @@ file=$1 ns=$2 registry=$3 tag=$4 timeout=${5:-660} # the Jobs stop themselves af
 
 # The files name the dev registry and the placeholder tag: image: <registry>/<image>:__TAG__
 manifest=$(sed -E "s#(image: *)[^/ ]+/([a-z0-9-]+):__TAG__#\1${registry}/\2:${tag}#" "$file")
+# Only dev and qa are ever put in the manifest; anything else becomes empty (a value from the shell is not trusted
+# into YAML).
+case "${ENVIRONMENT:-}" in dev | qa) environment=$ENVIRONMENT ;; *) environment="" ;; esac
+manifest=${manifest//__ENVIRONMENT__/$environment}
 # Comment lines are ignored: the files explain __TAG__ and __EMAIL__ in their headers. Only a placeholder that is
 # still in the manifest proper (e.g. link-user.yaml's __EMAIL__) stops the run.
 leftover=$(sed '/^[[:space:]]*#/d' <<<"$manifest" | grep -E '__[A-Z]+__' || true)

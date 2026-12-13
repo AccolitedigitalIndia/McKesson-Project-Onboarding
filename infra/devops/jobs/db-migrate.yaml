@@ -36,6 +36,13 @@ spec:
             - name: DATABASE_URL
               valueFrom:
                 secretKeyRef: { name: bff-customer-env, key: DATABASE_URL }
+            # Migration PWLOGIN_0001 (the dev/QA-only password table) acts only when this is dev or qa;
+            # for any other value, empty included, it records itself and creates nothing.
+            # run-job.sh fills it from its ENVIRONMENT variable (deploy.yml sets it). Applying this file by
+            # hand leaves the literal placeholder: fill it in, or the revision is recorded but empty (fix:
+            # `alembic downgrade -1`, then `alembic upgrade head`, with ENVIRONMENT=dev or qa).
+            - name: ENVIRONMENT
+              value: "__ENVIRONMENT__"
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true

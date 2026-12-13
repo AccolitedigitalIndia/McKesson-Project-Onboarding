@@ -26,6 +26,13 @@ export const API_PATHS = {
   // Session timeout (1.9a/1.9b): reading the status is not activity; extend is.
   authSession: "/auth/session",
   authSessionExtend: "/auth/session/extend",
+  // Dev and QA only (ADR-0009): email + password sign-in, opened by typing /login/ba. Absent elsewhere.
+  authPasswordLogin: "/auth/password/login",
+  // Same page: does the address have a password yet, and the first-time choice of one.
+  authPasswordStatus: "/auth/password/status",
+  authChoosePassword: "/auth/password/set-password",
+  // Dev and QA only, administrators only: create people from a CSV (they then choose a password).
+  adminPasswordUsersImport: "/api/admin/password-users/import",
   // Staff app: which access screen applies (1.6 / 1.7 / Command Center).
   staffAccess: "/api/access",
   staffAdminSettings: "/api/admin/settings",

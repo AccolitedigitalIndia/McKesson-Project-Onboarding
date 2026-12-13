@@ -69,6 +69,7 @@ TABLES = [
     "user_group",
     "user_session",
     "user_okta_status_event",
+    "user_credential",
 ]
 
 
@@ -120,8 +121,13 @@ def async_url() -> str:
     return sync_url().replace("postgresql://", "postgresql+asyncpg://", 1)
 
 
-def alembic(*args: str) -> str:
+def alembic(*args: str, environment: str | None = "dev", seed: bool = False) -> str:
     """Run an Alembic command (``upgrade X``, ``downgrade X``) against the test database.
+
+    ``environment`` is the ``ENVIRONMENT`` the migration runs with (default ``dev``): PWLOGIN_0001
+    creates its table only in ``dev`` and ``qa``, and the model/database comparison needs it.
+    ``None`` runs with ``ENVIRONMENT`` unset, as a production migration Job without it would.
+    PWLOGIN_0002 (the dev/QA test users) is skipped unless ``seed=True``: tests need empty tables.
 
     In this process, on a worker thread: ``migrations/env.py`` calls ``asyncio.run``, which cannot
     run inside the event loop of an async test, and a thread has none. Starting
@@ -147,7 +153,17 @@ def alembic(*args: str) -> str:
     # env.py reads DATABASE_URL when it runs: point it at the test database for this call only
     # (the wipe guard compares the two, so the real value is put back at once).
     previous = os.environ.get("DATABASE_URL")
+    previous_environment = os.environ.get("ENVIRONMENT")
+    previous_seed = os.environ.get("PWLOGIN_SEED")
+    if seed:
+        os.environ.pop("PWLOGIN_SEED", None)
+    else:
+        os.environ["PWLOGIN_SEED"] = "off"
     os.environ["DATABASE_URL"] = sync_url()
+    if environment is None:
+        os.environ.pop("ENVIRONMENT", None)
+    else:
+        os.environ["ENVIRONMENT"] = environment
     try:
         with ThreadPoolExecutor(max_workers=1) as pool:
             pool.submit(run).result()
@@ -158,6 +174,14 @@ def alembic(*args: str) -> str:
             os.environ.pop("DATABASE_URL", None)
         else:
             os.environ["DATABASE_URL"] = previous
+        if previous_environment is None:
+            os.environ.pop("ENVIRONMENT", None)
+        else:
+            os.environ["ENVIRONMENT"] = previous_environment
+        if previous_seed is None:
+            os.environ.pop("PWLOGIN_SEED", None)
+        else:
+            os.environ["PWLOGIN_SEED"] = previous_seed
     return out.getvalue()
 
 

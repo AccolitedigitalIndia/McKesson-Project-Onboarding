@@ -36,6 +36,10 @@ spec:
           imagePullPolicy: IfNotPresent
           workingDir: /app
           command: ["sh", "-c", "alembic upgrade head"]
+          # Migration PWLOGIN_0001 (the dev/QA-only password table) acts only when this is dev or qa.
+          env:
+            - name: ENVIRONMENT
+              value: {{ .Values.global.environment | quote }}
           envFrom:
             - secretRef: { name: {{ include "onboarding.bffSecretName" . | quote }} }
           securityContext:

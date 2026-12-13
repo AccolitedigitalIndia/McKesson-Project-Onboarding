@@ -30,12 +30,14 @@ from authz_core import assert_routes_declared, mark_public
 from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.openapi.utils import get_openapi
+from mckesson_db.constants import UserType
 from mckesson_logging import (
     CorrelationMiddleware,
     init_telemetry,
     register_access_denied_handler,
 )
 from okta_client.archive_setup import start_exchange_archive_from_env
+from session_login.password_login_router import PASSWORD_LOGIN_PATHS, password_login_router
 from session_login.select import build_session_backend, login_settings_provider
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
@@ -149,6 +151,11 @@ def create_app() -> FastAPI:
     app.include_router(legal_router)
     app.include_router(auth_router)
     app.include_router(build_auth_router(login_event="customer_login"))
+    # Dev and QA only (PASSWORD_LOGIN, ADR-0009): POST /auth/password/login for customers. The
+    # route does not exist anywhere else, and the flag in another environment stops the boot here.
+    password_login = password_login_router(only_user_type=UserType.EXTERNAL.value)
+    if password_login is not None:
+        app.include_router(password_login)
     # The app's own sign-in screens (email -> password -> email code).
     install_signin(app)
     app.include_router(customer_router)
@@ -169,7 +176,7 @@ def create_app() -> FastAPI:
     # test `test_the_public_routes_are_exactly_the_expected_ones` pins the exact list and fails.
     mark_public(
         app,
-        paths=_SESSION_LOGIN_PATHS,
+        paths=(*_SESSION_LOGIN_PATHS, *PASSWORD_LOGIN_PATHS),
         prefixes=("/auth/signin", "/auth/activation", "/auth/recovery"),
     )
     # The service does not start with a route the interceptor cannot cover.
