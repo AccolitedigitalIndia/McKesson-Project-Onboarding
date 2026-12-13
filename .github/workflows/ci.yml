@@ -27,30 +27,35 @@ jobs:
   # `pnpm verify` (package.json) is the whole gate, one command after the other. In CI it is split into parallel
   # jobs (each integration suite with its own PostgreSQL), and the last job, "pnpm verify", waits for all of them: it keeps the name
   # that branch protection requires. When you add a check to the `verify` script, add it to a job here too.
+  # Lint and typecheck, one job per check, so they run at the same time and each installs only what it needs (ESLint
+  # and ruff need no Python environment; each mypy run needs one project). Together they are `lint:all` and the
+  # `typecheck*` scripts of `pnpm verify`; when you add one of those, add it here.
   static:
-    name: lint and typecheck
+    name: "${{ matrix.check }}"
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { check: lint (JavaScript), run: "pnpm lint", projects: "none" }
+          - { check: lint (Python with ruff), run: "pnpm lint:python", projects: "none" }
+          - { check: typecheck (JavaScript), run: "pnpm typecheck", projects: "none" }
+          - { check: typecheck (database), run: "pnpm typecheck:db", projects: "packages/python/mckesson-onboard-db" }
+          - { check: typecheck (session-core), run: "pnpm typecheck:session", projects: "packages/python/mckesson-onboard-session-core" }
+          - { check: typecheck (authz-core), run: "pnpm typecheck:authz", projects: "packages/python/mckesson-onboard-authz-core" }
+          - { check: typecheck (session-login), run: "pnpm typecheck:login", projects: "packages/python/mckesson-onboard-session-login" }
+          - { check: typecheck (workflow), run: "pnpm typecheck:wf", projects: "packages/python/mckesson-onboard-workflow-engine,services/mckesson-onboard-workflow-runner" }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - uses: ./.github/actions/setup-repo
         with:
-          python-projects: packages/python/mckesson-onboard-db,packages/python/mckesson-onboard-session-core,packages/python/mckesson-onboard-authz-core,packages/python/mckesson-onboard-session-login,packages/python/mckesson-onboard-workflow-engine,services/mckesson-onboard-workflow-runner
+          python-projects: ${{ matrix.projects }}
 
       - name: Run
-        run: |
-          pnpm lint:all
-          pnpm typecheck
-          pnpm typecheck:db
-          pnpm typecheck:session
-          pnpm typecheck:authz
-          pnpm typecheck:login
-          pnpm typecheck:wf
+        run: ${{ matrix.run }}
 
-  # One job per module, so the unit tests of every module run at the same time; each installs only its own project.
-  # The shared Python libraries run in one job: each takes seconds, so a job apiece would be mostly set-up. A module
-  # with a `test` script that is not listed here is not run in CI: add it (see the `test` scripts of the workspaces).
   unit:
     name: "unit tests: ${{ matrix.module }}"
     runs-on: ubuntu-latest
