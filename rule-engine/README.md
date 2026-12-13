@@ -1,6 +1,6 @@
 # Rule engine
 
-Runs the rules the rule service stores (`services/onboard-rules`), as they are: plain-English markdown.
+Runs the rules the rule service stores (`services/mckesson-onboard-rules`), as they are: plain-English markdown.
 Conditions are CEL expressions, evaluated by CEL (`common-expression-language`).
 
 ## Architecture
@@ -9,7 +9,7 @@ Conditions are CEL expressions, evaluated by CEL (`common-expression-language`).
  Claude Desktop (chat)                         Claude Cowork
         |  stdio (starts the server itself)           |  HTTP, POST /mcp
         v                                             v
- onboard_mcp.stdio                             onboard-mcp  (services/onboard-mcp, :8005)
+ onboard_mcp.stdio                             onboard-mcp  (services/mckesson-onboard-mcp, :8005)
         \_____________________  ______________________/
                               \/
           build_mcp: 15 MCP tools (src/onboard_mcp/server.py)
@@ -20,7 +20,7 @@ Conditions are CEL expressions, evaluated by CEL (`common-expression-language`).
           |                                        | verify_rule, verify_rule_text
           v                                        v
    rule service (:8006)  <---- GET /rules, /rules/{id}/versions ----  rule-engine (this folder)
-   services/onboard-rules      latest approved version of each rule    |
+   services/mckesson-onboard-rules      latest approved version of each rule    |
    (PostgreSQL, approvals)     seed files if the service is down       |
                                                                        v
                                    +-------------------------------------------------------------+
@@ -29,15 +29,15 @@ Conditions are CEL expressions, evaluated by CEL (`common-expression-language`).
                                    | live/interpret.py  statement -> CEL condition + effect      |
                                    | CEL                evaluates the conditions                 |
                                    +-------------------------------------------------------------+
-                                        uses, from services/onboard-rules (not copied):
+                                        uses, from services/mckesson-onboard-rules (not copied):
                                         onboard_rules.domain.format   parser
                                         onboard_rules.domain.catalog  facts and outcomes (YAML)
 ```
 
 | Part | Where | Role |
 |---|---|---|
-| Rule service | `services/onboard-rules` | Stores rules, versions and approvals. The engine reads approved versions only, never drafts. |
-| MCP server | `services/onboard-mcp` | Gives Claude its tools. Holds no rules and no business logic. Engine tools run the engine in a worker thread. |
+| Rule service | `services/mckesson-onboard-rules` | Stores rules, versions and approvals. The engine reads approved versions only, never drafts. |
+| MCP server | `services/mckesson-onboard-mcp` | Gives Claude its tools. Holds no rules and no business logic. Engine tools run the engine in a worker thread. |
 | Engine | this folder, `live/` | Reads each statement, evaluates it with CEL, reports the outcome and the deciding statement. |
 | Tests / CLI | `tests/test_live.py` (repo root), `verify.py` | Run the engine without Claude: tests against the seed rules, `verify.py` on a rule file or a stored rule. |
 
@@ -92,7 +92,7 @@ and describes the result; it does not decide anything.
 
 ### Worked example: `monitored-path`
 
-Input (`services/onboard-rules/src/onboard_rules/seed/rules/monitored-path.md`, shortened):
+Input (`services/mckesson-onboard-rules/src/onboard_rules/seed/rules/monitored-path.md`, shortened):
 
 ```markdown
 ---
@@ -184,7 +184,7 @@ checks the result against that row's expected outcome.
 It uses only the standard library, binds to 127.0.0.1 and saves nothing. The JSON endpoints behind it are
 `GET /api/rules`, `GET /api/rules/{id}` and `POST /api/rules/{id}/evaluate` with `{"facts": {...}}`.
 
-The engine is served to Claude as MCP tools by `services/onboard-mcp` (`src/onboard_mcp/engine_tools.py`; the rule-editor plugin carries the commands):
+The engine is served to Claude as MCP tools by `services/mckesson-onboard-mcp` (`src/onboard_mcp/engine_tools.py`; the rule-editor plugin carries the commands):
 `list_runnable_rules`, `explain_rule`, `evaluate_rule`, `evaluate_rule_text`,
 `evaluate_case_all_rules`, `verify_rule`, `verify_rule_text`. The MCP server offers them only with `ENVIRONMENT=local`, from this folder in a checkout (no environment variable sets the path). It reads the rules from `ONBOARD_RULES_URL`
 (default `http://127.0.0.1:8006`) on every call and falls back to the seed files, saying so, if the

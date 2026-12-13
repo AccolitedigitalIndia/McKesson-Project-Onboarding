@@ -131,7 +131,7 @@ services:
       # app (an "API Services" app in the org below, not the customer app): the org URL and client ID are plain
       # configuration here, and the private key is read at startup from this vault, secret BFF-EXT-OKTA-PRIVATE-KEY
       # (name fixed in the code), with its workload identity. A static API token is refused on QA.
-      # The app needs DPoP off, the okta.users.manage scope granted and a limited admin role (services/invitation-service/README.md).
+      # The app needs DPoP off, the okta.users.manage scope granted and a limited admin role (services/mckesson-onboard-invitation-service/README.md).
       KEY_VAULT_URL: https://kv-mckesson-onboard-qa.vault.azure.net/
       OKTA_ORG_URL: https://integrator-9693938.okta.com
       OKTA_CLIENT_ID: 0oa1aoggfui0Vk3bl698 # the API Services app in integrator-9693938 (NOT the customer app's)

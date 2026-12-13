@@ -13,15 +13,15 @@ McKesson customer onboarding transformation: AI-assisted onboarding for pharmace
    +-- apps/web-internal  (React 19, Vite)      internal experience (scaffold)
           |  HTTP (cookie session / JWT)
           v
-   +-- apps/bff-customer  (FastAPI)             onboarding, sign-in, legal, LLM chat, workflows, Okta events
-   +-- apps/bff-internal  (FastAPI)             staff admin / "me" routes (small)
+   +-- apps/mckesson-onboard-bff-customer  (FastAPI)             onboarding, sign-in, legal, LLM chat, workflows, Okta events
+   +-- apps/mckesson-onboard-bff-internal  (FastAPI)             staff admin / "me" routes (small)
           |  internal HTTP (service tokens / X-API-Key)
           v
-   +-- services/user-service        users, tenants, roles, permissions (owns writes to onboard.user*)
-   +-- services/invitation-service  invites a user via user-service + Okta (no DB of its own)
+   +-- services/mckesson-onboard-user-service        users, tenants, roles, permissions (owns writes to onboard.user*)
+   +-- services/mckesson-onboard-invitation-service  invites a user via user-service + Okta (no DB of its own)
           |
           v
-   PostgreSQL  (schema managed ONLY by packages/python/db, Alembic)
+   PostgreSQL  (schema managed ONLY by packages/python/mckesson-onboard-db, Alembic)
    Okta (IdP, events hook) / Supabase Auth (interim bridge) / Azure Communication Services (email) / Claude API
 ```
 
@@ -53,7 +53,7 @@ React 19, TanStack Router (file-based) / Query / Form, Tailwind v4, Vite.
 ### `web-internal/` — internal frontend
 Scaffold: `src/components/app`, `src/lib`, `src/hooks`, `src/styles`. No real pages yet.
 
-### `bff-customer/` — customer backend (FastAPI, Poetry, port set via env)
+### `mckesson-onboard-bff-customer/` — customer backend (FastAPI, Poetry, port set via env)
 `src/app/`:
 
 | Area | Contents |
@@ -73,16 +73,16 @@ Scaffold: `src/components/app`, `src/lib`, `src/hooks`, `src/styles`. No real pa
 
 Also `scripts/` (seed customers, link users), `tests/` (unit), `itests/` (integration), `testing/` (helpers), `Dockerfile`, `.env.local` / `.env.dev`.
 
-### `bff-internal/` — internal backend (FastAPI)
+### `mckesson-onboard-bff-internal/` — internal backend (FastAPI)
 `routes/admin.py`, `routes/me.py`, `staff_access.py`, `mock_federation.py`, `deps.py`, `db/engine.py`. Reference implementation of `configure_logging()` + `CorrelationMiddleware`.
 
 ## services/
 
 | Service | Role |
 | --- | --- |
-| `user-service` (port 8003) | CRUD for users, tenants (`onboard.user_tenant`), roles/permissions (`auth-groups`, `auth-permissions`, `user-groups`), staff access lookup, Okta linkage fields, soft delete. Runs no migrations. Has a Postman collection. |
-| `workflow-worker` | Runs the workflow controller (`packages/python/workflow-engine`) for each onboarding: inbox consumer, evaluation, timer poller, daily sweep, outbox executor. Structure only so far; no Dockerfile or manifest yet. |
-| `invitation-service` | `POST /invitationService`: records an `invited` user via user-service, has Okta send the invitation email. No database; uses `okta-client`. |
+| `mckesson-onboard-user-service` (port 8003) | CRUD for users, tenants (`onboard.user_tenant`), roles/permissions (`auth-groups`, `auth-permissions`, `user-groups`), staff access lookup, Okta linkage fields, soft delete. Runs no migrations. Has a Postman collection. |
+| `mckesson-onboard-workflow-worker` | Runs the workflow controller (`packages/python/mckesson-onboard-workflow-engine`) for each onboarding: inbox consumer, evaluation, timer poller, daily sweep, outbox executor. Structure only so far; no Dockerfile or manifest yet. |
+| `mckesson-onboard-invitation-service` | `POST /invitationService`: records an `invited` user via user-service, has Okta send the invitation email. No database; uses `okta-client`. |
 
 ## packages/
 
@@ -98,13 +98,13 @@ Also `scripts/` (seed customers, link users), `tests/` (unit), `itests/` (integr
 ### Python (`packages/python/`)
 | Package | Purpose |
 | --- | --- |
-| `schemas` (`mckesson-onboard-shared-api`, `shared_api`) | Shared Pydantic v2 models |
-| `db` (`mckesson_db`) | SQLAlchemy models (tenant, user, user_tenant, access, session) + Alembic migrations `0001`–`0009`; unit and integration tests |
-| `logging` (`mckesson_logging`) | structlog config, correlation middleware, error envelope, PII masking, OpenTelemetry (ADR-0005) |
-| `session-core` | Server-side sessions, service tokens, permissions, guard, Okta token reader, purge (ADR-0006) |
-| `auth-core` | OIDC verification, routing, and the in-process `session_login` (memory backend, DPoP, cookies) |
-| `workflow-engine` (`workflow_engine`) | The workflow controller as a pure library: a published snapshot and the state of one onboarding in, a `Decision` out. No database, HTTP or clock. Structure only so far. |
-| `okta-client` | Okta Users API client with retry, redaction, exchange archive |
+| `mckesson-onboard-shared-api` (`shared_api`) | Shared Pydantic v2 models |
+| `mckesson-onboard-db` (`mckesson_db`) | SQLAlchemy models (tenant, user, user_tenant, access, session) + Alembic migrations `0001`–`0009`; unit and integration tests |
+| `mckesson-onboard-logging` (`mckesson_logging`) | structlog config, correlation middleware, error envelope, PII masking, OpenTelemetry (ADR-0005) |
+| `mckesson-onboard-session-core` | Server-side sessions, service tokens, permissions, guard, Okta token reader, purge (ADR-0006) |
+| `mckesson-onboard-auth-core` | OIDC verification, routing, and the in-process `session_login` (memory backend, DPoP, cookies) |
+| `mckesson-onboard-workflow-engine` (`workflow_engine`) | The workflow controller as a pure library: a published snapshot and the state of one onboarding in, a `Decision` out. No database, HTTP or clock. Structure only so far. |
+| `mckesson-onboard-okta-client` | Okta Users API client with retry, redaction, exchange archive |
 
 ## infra/ and scripts/
 
@@ -140,7 +140,7 @@ pnpm check:test-layout  # test layout check (docs/testing-standard.md)
 
 Things on disk that CLAUDE.md's structure section does not mention (or mentions differently):
 
-- Not listed: `services/user-service`, `services/invitation-service`, `packages/js/{auth,design-tokens,ui}`, `packages/python/{auth-core,okta-client}`, `docs/`.
+- Not listed: `services/mckesson-onboard-user-service`, `services/mckesson-onboard-invitation-service`, `packages/js/{auth,design-tokens,ui}`, `packages/python/{auth-core,okta-client}`, `docs/`.
 - CLAUDE.md lists `knowledge/context/poc-scope.md`, `knowledge/implementation-plans/poc-task-breakdown.md`, and ADRs 0001/0004, but only ADRs 0005 and 0006 and `context/invitation-demo-gaps.md` exist in `knowledge/`.
 - `bff-customer` has grown beyond the "onboarding" description: Okta IDX sign-in, activation/recovery, Okta event hook, legal pages, and a workflow engine (`workflows/`).
 - `pnpm lint:python` does not cover `services/*` or `okta-client`.

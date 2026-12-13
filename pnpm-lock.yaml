@@ -36,9 +36,9 @@ importers:
         specifier: ^8.0.0
         version: 8.58.2(eslint@9.39.4(jiti@2.6.1))(typescript@5.9.3)
 
-  apps/bff-customer: {}
+  apps/mckesson-onboard-bff-customer: {}
 
-  apps/bff-internal: {}
+  apps/mckesson-onboard-bff-internal: {}
 
   apps/web-customer:
     dependencies:
@@ -240,15 +240,15 @@ importers:
         specifier: ^4.19.0
         version: 4.21.0
 
-  services/invitation-service: {}
+  services/mckesson-onboard-invitation-service: {}
 
-  services/onboard-mcp: {}
+  services/mckesson-onboard-mcp: {}
 
-  services/onboard-rules: {}
+  services/mckesson-onboard-rules: {}
 
-  services/user-service: {}
+  services/mckesson-onboard-user-service: {}
 
-  services/workflow-worker: {}
+  services/mckesson-onboard-workflow-worker: {}
 
 packages:
 

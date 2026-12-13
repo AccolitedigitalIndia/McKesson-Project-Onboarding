@@ -33,8 +33,8 @@ Then open http://localhost:5173 and http://localhost:5174.
 | ----------------- | -------------------------- | -------- | ------------------------------------- |
 | `web-customer`    | `apps/web-customer`        | 8080     | http://localhost:5173                 |
 | `web-internal`    | `apps/web-internal`        | 8080     | http://localhost:5174                 |
-| `bff-customer`    | `apps/bff-customer`        | 8000     | http://127.0.0.1:8000/docs            |
-| `bff-internal`    | `apps/bff-internal`        | 8001     | http://127.0.0.1:8001/docs            |
+| `bff-customer`    | `apps/mckesson-onboard-bff-customer`        | 8000     | http://127.0.0.1:8000/docs            |
+| `bff-internal`    | `apps/mckesson-onboard-bff-internal`        | 8001     | http://127.0.0.1:8001/docs            |
 | `postgres`        | `postgres:16-alpine`       | 5432     | `127.0.0.1:5433` (user/db `mckesson`) |
 
 Each app Deployment currently runs **1 replica** (`replicas:` in
@@ -106,7 +106,7 @@ Two naming notes:
    values from a teammate:
 
    ```bash
-   cp apps/bff-customer/.env.local apps/bff-customer/.env      # Windows: copy ...
+   cp apps/mckesson-onboard-bff-customer/.env.local apps/mckesson-onboard-bff-customer/.env      # Windows: copy ...
    # fill in OIDC_*, ANTHROPIC_API_KEY, etc.
    ```
 
@@ -142,7 +142,7 @@ and open the web apps.
 | `kind-local status`                                      | Pods, services, URLs                                                                      |
 | `kind-local redeploy [svc]`                              | Rebuild + load + restart one service (or all). Use after code changes.                    |
 | `kind-local build [svc]` / `kind-local load [svc]`       | Just build / just load images into the nodes                                              |
-| `kind-local secrets`                                     | Re-create Secrets (after editing `apps/bff-customer/.env`)                                |
+| `kind-local secrets`                                     | Re-create Secrets (after editing `apps/mckesson-onboard-bff-customer/.env`)                                |
 | `kind-local deploy`                                      | Apply manifests, run migration, wait for rollouts                                         |
 | `kind-local migrate`                                     | Re-run the `db-migrate` Job (`alembic upgrade head`), then the customer seed (idempotent) |
 | `kind-local psql`                                        | SQL shell in the Postgres pod                                                             |
@@ -218,7 +218,7 @@ your Okta user access. Steps 1 and 2 run as Jobs; step 3 runs **inside a
 
 **1. Create the database schema.** The `db-migrate` Job applies the Alembic
 migrations (tables such as `customers` and `customer_users`). It runs its own
-image, `mckesson/db-migrate:local`, built from `packages/python/db`
+image, `mckesson/db-migrate:local`, built from `packages/python/mckesson-onboard-db`
 only: no service image or code is involved. Safe to re-run.
 
 **2. Load the seed customers.** The `bff-customer-seed` Job loads fixture
@@ -335,7 +335,7 @@ Notes:
 | Task                             | Command                                                                                                                                                  |
 | -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Code changed in one service      | `kind-local redeploy bff-customer`                                                                                                                       |
-| `apps/bff-customer/.env` changed | `kind-local secrets`, then `kind-local kubectl -n mckesson rollout restart deploy/bff-customer`                                                          |
+| `apps/mckesson-onboard-bff-customer/.env` changed | `kind-local secrets`, then `kind-local kubectl -n mckesson rollout restart deploy/bff-customer`                                                          |
 | Change replica count             | edit `replicas:` in `infra/k8s/local/manifests/<svc>.yaml`, `kind-local deploy`; or temporarily `kubectl -n mckesson scale deploy/<svc> --replicas=2`    |
 | Re-run migrations / re-seed      | `kind-local migrate` (after `kind-local build db-migrate` and `kind-local load db-migrate` if you added a migration)                                     |
 | SQL shell                        | `kind-local psql`                                                                                                                                        |
@@ -350,7 +350,7 @@ containers that come back automatically.
 ## Configuration model
 
 - **`bff-customer`**: env comes from Secret `bff-customer-env` (your local
-  `apps/bff-customer/.env`), then Secret `bff-customer-db` (`DATABASE_URL`), then
+  `apps/mckesson-onboard-bff-customer/.env`), then Secret `bff-customer-db` (`DATABASE_URL`), then
   ConfigMap `bff-customer-config` (`CORS_ORIGINS`, `WEB_APP_URL`, `LOG_FORMAT`,
   `SERVICE_NAME`). Later sources win. Edit the ConfigMap in
   `infra/k8s/local/manifests/bff-customer.yaml`.
@@ -359,8 +359,8 @@ containers that come back automatically.
   **image build time**, so changing an API URL or Okta client ID means rebuilding
   (`kind-local redeploy web-customer`).
 - **Okta**: set `VITE_AUTH_PROVIDER=okta` (the default when unset) and, on the API,
-  `OIDC_ISSUER`, `OIDC_JWKS_URL`, `OIDC_AUDIENCE` in `apps/bff-customer/.env`.
-  See `apps/bff-customer/.env.local`.
+  `OIDC_ISSUER`, `OIDC_JWKS_URL`, `OIDC_AUDIENCE` in `apps/mckesson-onboard-bff-customer/.env`.
+  See `apps/mckesson-onboard-bff-customer/.env.local`.
 - **Database**: Secret `postgres-credentials` (user/db `mckesson`, random password
   generated by `kind-local secrets` and reused on re-runs because the volume was
   initialised with it). `bff-customer-db` is listed after `bff-customer-env`, so it
@@ -413,7 +413,7 @@ kubectl -n mckesson exec -i postgres-0 -- sh -c 'psql -U "$POSTGRES_USER" -d "$P
 | `kubectl` says `localhost:8080 ... connection refused`         | You ran your own kubectl. Use `kind-local kubectl ...`, or run `kind-local kubeconfig` and set `KUBECONFIG` (see "Using your own kubectl").                                                                 |
 | `kind create` fails: "port is already allocated"               | Something uses 5173/5174/8000-8002/5433. Stop `pnpm dev` / uvicorn / the other process.                                                                                                                     |
 | Pod `ErrImagePull` / `ImagePullBackOff`                        | Image not loaded into kind: `kind-local load` (tag `:local` is never pulled).                                                                                                                               |
-| Pod `CreateContainerConfigError` (bff-customer)                | Secret missing: `kind-local secrets` (needs `apps/bff-customer/.env`).                                                                                                                                      |
+| Pod `CreateContainerConfigError` (bff-customer)                | Secret missing: `kind-local secrets` (needs `apps/mckesson-onboard-bff-customer/.env`).                                                                                                                                      |
 | Migrate Job fails / `postgres` pod `Pending`                   | `kubectl -n mckesson describe pod postgres-0`; `kubectl -n mckesson logs job/db-migrate --all-containers`.                                                                                                  |
 | Migrate Job loops on `postgres:5432 - no attempt`              | Init container ran as a uid with no user in the postgres image. Fixed in `db-migrate.yaml` and `bff-customer-seed.yaml` (they run it as uid 70); `git pull`, then `kind-local migrate`.                     |
 | `password authentication failed`                               | Volume was created with a different password than the Secret. Wipe the DB (Day-to-day), then `kind-local secrets` + `kind-local deploy`.                                                                    |
@@ -455,14 +455,14 @@ docker build -f infra/docker/web.Dockerfile -t mckesson/web-customer:local \
   --build-arg APP=web-customer --build-arg VITE_API_BASE_URL=http://localhost:8000 \
   --build-arg VITE_AUTH_PROVIDER=okta --build-arg VITE_OKTA_ISSUER=<issuer> \
   --build-arg VITE_OKTA_CLIENT_ID=<client id> .          # same for web-internal (API http://localhost:8001)
-docker build -f apps/bff-customer/Dockerfile -t mckesson/bff-customer:local .
-docker build -t mckesson/db-migrate:local packages/python/db   # Alembic + migrations + models only
-docker build -t mckesson/bff-internal:local    apps/bff-internal
+docker build -f apps/mckesson-onboard-bff-customer/Dockerfile -t mckesson/bff-customer:local .
+docker build -t mckesson/db-migrate:local packages/python/mckesson-onboard-db   # Alembic + migrations + models only
+docker build -t mckesson/bff-internal:local    apps/mckesson-onboard-bff-internal
 for i in web-customer web-internal bff-customer bff-internal db-migrate; do
   kind load docker-image mckesson/$i:local --name mckesson; done
 
 kubectl apply -f infra/k8s/local/manifests/namespace.yaml
-kubectl -n mckesson create secret generic bff-customer-env --from-env-file=apps/bff-customer/.env --dry-run=client -o yaml | kubectl apply -f -
+kubectl -n mckesson create secret generic bff-customer-env --from-env-file=apps/mckesson-onboard-bff-customer/.env --dry-run=client -o yaml | kubectl apply -f -
 PGPASS=ChangeMe123   # letters/digits only
 kubectl -n mckesson create secret generic postgres-credentials --from-literal=POSTGRES_USER=mckesson \
   --from-literal=POSTGRES_PASSWORD=$PGPASS --from-literal=POSTGRES_DB=mckesson --dry-run=client -o yaml | kubectl apply -f -

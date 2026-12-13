@@ -6,23 +6,23 @@
   },
   {
     "image": "bff-customer",
-    "dockerfile": "apps/bff-customer/Dockerfile",
+    "dockerfile": "apps/mckesson-onboard-bff-customer/Dockerfile",
     "context": "."
   },
   {
     "image": "db-migrate",
-    "dockerfile": "packages/python/db/Dockerfile",
-    "context": "packages/python/db"
+    "dockerfile": "packages/python/mckesson-onboard-db/Dockerfile",
+    "context": "packages/python/mckesson-onboard-db"
   },
   {
     "image": "user-service",
-    "dockerfile": "services/user-service/Dockerfile",
+    "dockerfile": "services/mckesson-onboard-user-service/Dockerfile",
     "context": ".",
     "service": "user-service"
   },
   {
     "image": "invitation-service",
-    "dockerfile": "services/invitation-service/Dockerfile",
+    "dockerfile": "services/mckesson-onboard-invitation-service/Dockerfile",
     "context": ".",
     "service": "invitation-service"
   }

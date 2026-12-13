@@ -64,11 +64,11 @@ Run, against `origin/<BASE>...HEAD`:
 
 ### Migration check
 
-If the diff adds or changes files under `packages/python/db/migrations/versions/`, check each **new** file (`git diff origin/<BASE>...HEAD --name-status` → `A`):
+If the diff adds or changes files under `packages/python/mckesson-onboard-db/migrations/versions/`, check each **new** file (`git diff origin/<BASE>...HEAD --name-status` → `A`):
 
 Do these in order:
 
-1. **Head first.** Run `grep -rE "^(revision|down_revision)" packages/python/db/migrations/versions` and work out the current head(s). There must be exactly one head once this migration is added, and the migration's `down_revision` must be the head on `<BASE>`; if it forks the chain, stop and tell the user.
+1. **Head first.** Run `grep -rE "^(revision|down_revision)" packages/python/mckesson-onboard-db/migrations/versions` and work out the current head(s). There must be exactly one head once this migration is added, and the migration's `down_revision` must be the head on `<BASE>`; if it forks the chain, stop and tell the user.
 2. **Then the id.** A new revision id and file name must use a unique, non-numeric prefix, preferably the ticket without the dash followed by `_NNNN` (ticket `MPL-971` → `MPL971_0001_<slug>.py`, `revision = "MPL971_0001"`). Existing ids are not all ticket-based (`WFE_0001`, `MTIS_0001`, `OKTA_0001` are workstream prefixes), so any unique non-numeric prefix is acceptable, but it must not reuse an existing id. Plain numeric ids (`0012`) collide when two branches pick the same number, which is why a prefix is required. With `--no-ticket`, ask the user for a prefix.
 3. If a new migration has a plain numeric id or a clashing one, **stop and tell the user** which file and the id it should have. Offer to rename it (file, `revision`, the docstring header, and any `down_revision` or test that references it); this rename is the only edit this command may make, and only after a yes. Do not rewrite migrations already on `<BASE>`.
 

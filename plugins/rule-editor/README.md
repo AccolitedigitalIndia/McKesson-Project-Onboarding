@@ -3,13 +3,13 @@
 Lets a business user change OnBoard's onboarding rules by chatting in Cowork. The plugin is a skill (agent instructions), slash commands, and a connection to the `onboard-mcp` server. It runs nothing itself.
 
 ```
-Cowork -> this plugin -> onboard-mcp (services/onboard-mcp, POST /mcp) -> onboard-rules (services/onboard-rules) -> database
+Cowork -> this plugin -> onboard-mcp (services/mckesson-onboard-mcp, POST /mcp) -> onboard-rules (services/mckesson-onboard-rules) -> database
 ```
 
 ## Start the stack
 
-Both services refuse to start without their environment (see `services/onboard-rules/README.md` and
-`services/onboard-mcp/README.md`: database, service keys, client token; `ENVIRONMENT=local` for dev).
+Both services refuse to start without their environment (see `services/mckesson-onboard-rules/README.md` and
+`services/mckesson-onboard-mcp/README.md`: database, service keys, client token; `ENVIRONMENT=local` for dev).
 
 ```powershell
 cd services\onboard-rules; poetry install --no-root

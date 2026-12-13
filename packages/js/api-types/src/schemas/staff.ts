@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-// Staff app access (bff-internal GET /api/access; apps/bff-internal/src/app/main.py).
+// Staff app access (bff-internal GET /api/access; apps/mckesson-onboard-bff-internal/src/app/main.py).
 // Kept in TypeScript only: bff-internal answers with a plain dict today.
 
 export const StaffAccessStatusEnum = z.enum(["granted", "no_app_access", "role_pending"]);

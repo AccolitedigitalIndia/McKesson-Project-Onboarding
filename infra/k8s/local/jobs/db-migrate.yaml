@@ -1,7 +1,7 @@
 # One-shot database migration: applies every pending Alembic migration. Idempotent, and safe to
 # run twice at once (an advisory lock serialises the runs).
 #
-# It runs its own image, built from packages/python/db only (Alembic, the migrations
+# It runs its own image, built from packages/python/mckesson-onboard-db only (Alembic, the migrations
 # and the models). No service image or code is involved, and its credentials come from its own
 # Secret (db-migrate), not from a service's.
 #

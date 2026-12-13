@@ -22,17 +22,17 @@ You are a senior Python engineer reviewing changes to this repo's backend. Revie
 ## Stack and layout
 
 - Python 3.11+, FastAPI, Pydantic v2, SQLAlchemy 2.x async + asyncpg, Alembic, structlog, slowapi, PyJWT, Anthropic SDK. Dependencies via poetry.
-- `apps/bff-customer/src/app/` — `routes/`, `auth.py`, `access.py`, `limiter.py`, `db/`, `llm/`, `rules/`, `workflow(s)/`, `email/`.
-- `apps/bff-internal/` — scaffold. `packages/python/shared-api/src/shared_api/` — shared Pydantic models (`mckesson-onboard-shared-api`). `scripts/` — seed/link utilities.
-- Tests (`docs/testing-standard.md`): unit tests in `<project>/tests/` (no database, no network), integration tests in `<project>/itests/`, shared helpers in `<project>/testing/`, fixtures in the root `conftest.py`. No `unit`/`integration` subfolders of `tests/`, no `int-tests` folder. `apps/bff-customer/tests/evals` calls the live Anthropic API and is excluded from the default run.
+- `apps/mckesson-onboard-bff-customer/src/app/` — `routes/`, `auth.py`, `access.py`, `limiter.py`, `db/`, `llm/`, `rules/`, `workflow(s)/`, `email/`.
+- `apps/mckesson-onboard-bff-internal/` — scaffold. `packages/python/mckesson-onboard-shared-api/src/shared_api/` — shared Pydantic models (`mckesson-onboard-shared-api`). `scripts/` — seed/link utilities.
+- Tests (`docs/testing-standard.md`): unit tests in `<project>/tests/` (no database, no network), integration tests in `<project>/itests/`, shared helpers in `<project>/testing/`, fixtures in the root `conftest.py`. No `unit`/`integration` subfolders of `tests/`, no `int-tests` folder. `apps/mckesson-onboard-bff-customer/tests/evals` calls the live Anthropic API and is excluded from the default run.
 
 ## Automated checks (run first, report failures verbatim)
 
 ```bash
 pnpm lint:python                                  # ruff check (E, F, I, UP; line length 100)
-ruff format --check apps/bff-customer apps/bff-internal packages/python/shared-api
+ruff format --check apps/mckesson-onboard-bff-customer apps/mckesson-onboard-bff-internal packages/python/mckesson-onboard-shared-api
 pnpm typecheck:python                             # mypy --strict
-cd apps/bff-customer && poetry run pytest tests   # default unit suite, no evals
+cd apps/mckesson-onboard-bff-customer && poetry run pytest tests   # default unit suite, no evals
 pnpm check:test-layout                            # every test is where the standard puts it
 ```
 

@@ -154,24 +154,24 @@ pnpm test:int                   # Integration tests (pytest, itests/; need a thr
 pnpm check:changed              # Fast incremental validation (changed files only)
 ```
 
-`pnpm install` alone only installs JS/TS dependencies; `pnpm winit` additionally runs `poetry install` for every Python project (`apps/bff-customer`, `apps/bff-internal`, `packages/python/shared-api`, `packages/python/db`) and applies the database migrations when `DATABASE_URL` is set. See `packages/python/db/README.md`.
+`pnpm install` alone only installs JS/TS dependencies; `pnpm winit` additionally runs `poetry install` for every Python project (`apps/mckesson-onboard-bff-customer`, `apps/mckesson-onboard-bff-internal`, `packages/python/mckesson-onboard-shared-api`, `packages/python/mckesson-onboard-db`) and applies the database migrations when `DATABASE_URL` is set. See `packages/python/mckesson-onboard-db/README.md`.
 
 ### Testing
 
 One layout in every project (`docs/testing-standard.md`, checked on every PR by `pnpm check:test-layout`): unit tests in `<project>/tests/` (no database, no network), integration tests in `<project>/itests/` (need a database or a running service), shared helpers in an importable `testing/` package and fixtures in the project-root `conftest.py`. No `unit`/`integration` subfolders of `tests/` and no `int-tests` folder.
 
-`pnpm test` runs Vitest (web) and pytest (API) in parallel via turbo. The API test step also enforces a coverage gate: ≥80% line coverage on `apps/bff-customer/src/app/{rules,workflows,workflow}/` (B1.8 acceptance). The gate's source list and threshold live in `apps/bff-customer/pyproject.toml` under `[tool.coverage.*]`; test invocations stay short (`poetry run pytest --cov`).
+`pnpm test` runs Vitest (web) and pytest (API) in parallel via turbo. The API test step also enforces a coverage gate: ≥80% line coverage on `apps/mckesson-onboard-bff-customer/src/app/{rules,workflows,workflow}/` (B1.8 acceptance). The gate's source list and threshold live in `apps/mckesson-onboard-bff-customer/pyproject.toml` under `[tool.coverage.*]`; test invocations stay short (`poetry run pytest --cov`).
 
 CI runs the same `pnpm test` command, so the coverage gate is enforced on every PR. Pre-commit only covers lint, format, and per-file typecheck — the full suite runs in CI, not locally on every commit.
 
-Tests for `apps/bff-customer` are split into `apps/bff-customer/tests/` (unit and in-process route tests, no database) and `apps/bff-customer/itests/` (integration: needs `TEST_DATABASE_URL`, a throwaway PostgreSQL database; skipped without it). Shared helpers live in `apps/bff-customer/testing/`; the root `conftest.py` fixtures apply to both. `tests/evals/` (live API) and `tests/logging_adr0005/` keep their own subfolders.
+Tests for `apps/mckesson-onboard-bff-customer` are split into `apps/mckesson-onboard-bff-customer/tests/` (unit and in-process route tests, no database) and `apps/mckesson-onboard-bff-customer/itests/` (integration: needs `TEST_DATABASE_URL`, a throwaway PostgreSQL database; skipped without it). Shared helpers live in `apps/mckesson-onboard-bff-customer/testing/`; the root `conftest.py` fixtures apply to both. `tests/evals/` (live API) and `tests/logging_adr0005/` keep their own subfolders.
 
 ### Environment variables
 
 ```bash
 cp apps/web-customer/.env.local apps/web-customer/.env   # or .env.dev
-cp apps/bff-customer/.env.local apps/bff-customer/.env   # or .env.dev
-cp apps/bff-internal/.env.local apps/bff-internal/.env   # or .env.dev
+cp apps/mckesson-onboard-bff-customer/.env.local apps/mckesson-onboard-bff-customer/.env   # or .env.dev
+cp apps/mckesson-onboard-bff-internal/.env.local apps/mckesson-onboard-bff-internal/.env   # or .env.dev
 # Edit .env files with your values (ANTHROPIC_API_KEY, your Okta dev-org settings, etc.)
 ```
 

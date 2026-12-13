@@ -1,6 +1,6 @@
 """Read the plain-English statements of a live rule into something that can be run.
 
-Input is the rule markdown exactly as the rule service stores it (services/onboard-rules, FORMAT.md),
+Input is the rule markdown exactly as the rule service stores it (services/mckesson-onboard-rules, FORMAT.md),
 parsed by the service's own parser. Nothing here guesses: a statement is understood only through the data
 catalog. A fact is recognised by its catalog label or alias, a value by the fact's type and allowed values,
 an outcome value by the outcome's allowed values. Anything else raises CannotRead, with the reason.

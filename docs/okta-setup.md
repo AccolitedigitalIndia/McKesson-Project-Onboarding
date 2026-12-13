@@ -37,10 +37,10 @@ Two layers enforce this:
 - **Okta authentication policy** (the real control, Section 3). Without it Okta may
   offer the email code first, which is the defect reported in the audit
   ([audit.md](audit.md), section B).
-- **bff-customer** (`apps/bff-customer/src/app/signin/router.py`). The server only
+- **bff-customer** (`apps/mckesson-onboard-bff-customer/src/app/signin/router.py`). The server only
   accepts a code after the password or passkey was verified in the same attempt, and
   only accepts those after an email. Tests:
-  `apps/bff-customer/tests/test_signin_flow.py` and `test_signin_phase3.py`.
+  `apps/mckesson-onboard-bff-customer/tests/test_signin_flow.py` and `test_signin_phase3.py`.
 
 ## 3. Customer org configuration (requested)
 
@@ -100,7 +100,7 @@ lockout after `MOCK_SIGNIN_LOCKOUT_THRESHOLD` wrong passwords (default 5).
 
 ## 4. Backend work that remains (placeholders)
 
-`apps/bff-customer/src/app/signin/okta_idx_gateway.py` is a **placeholder**. Its
+`apps/mckesson-onboard-bff-customer/src/app/signin/okta_idx_gateway.py` is a **placeholder**. Its
 docstring gives the IDX call sequence: interact, introspect, identify, challenge/answer
 for the password, select Email, challenge/answer for the code, then token exchange with
 `grant_type=interaction_code`. It also notes that ID tokens are verified with
@@ -308,8 +308,8 @@ content source, keeps only simple markup (paragraphs, emphasis, lists, links), a
 `LEGAL_CACHE_SECONDS` (one hour). If a refresh fails it serves the last good copy; with none, the
 page shows "not available" and a reference. Each document's source and URL are set per
 environment (`LEGAL_<DOC>_URL`, `LEGAL_<DOC>_SOURCE`, `LEGAL_CONTENT_SOURCE`; see
-`apps/bff-customer/.env.local`). A CMS or database source is a new class in
-`apps/bff-customer/src/app/legal/sources.py`, registered in `service.py`.
+`apps/mckesson-onboard-bff-customer/.env.local`). A CMS or database source is a new class in
+`apps/mckesson-onboard-bff-customer/src/app/legal/sources.py`, registered in `service.py`.
 
 - Terms of Use: read from https://www.mckesson.com/utility/terms-of-use/.
 - Do Not Sell My Information: McKesson's OneTrust request form
@@ -321,7 +321,7 @@ environment (`LEGAL_<DOC>_URL`, `LEGAL_<DOC>_SOURCE`, `LEGAL_CONTENT_SOURCE`; se
 - Privacy Notice: from a copy McKesson supplies (the `supplied` source). McKesson.com's page has no
   text in its HTML: OneTrust draws it in the browser for McKesson.com, and the portal may not load
   it without McKesson's approval. Drop the copy into
-  `apps/bff-customer/src/app/legal/supplied/privacy-notice.html`, or point
+  `apps/mckesson-onboard-bff-customer/src/app/legal/supplied/privacy-notice.html`, or point
   `LEGAL_PRIVACY_NOTICE_URL` at where McKesson publishes it (see that folder's README). Any HTML
   page or fragment works, tables included. Until the copy is in place, the Privacy Notice links
   open McKesson's page in a new tab: `VITE_LEGAL_EXTERNAL_DOCUMENTS` in the customer app defaults
@@ -348,7 +348,7 @@ signed-in message page (Figma 2533:3995), which has no footer.
 
 ## 8. Configuration reference
 
-bff-customer (`apps/bff-customer/.env.local`):
+bff-customer (`apps/mckesson-onboard-bff-customer/.env.local`):
 
 | Variable                                   | Default            | Notes                                                              |
 | ------------------------------------------ | ------------------ | ------------------------------------------------------------------ |

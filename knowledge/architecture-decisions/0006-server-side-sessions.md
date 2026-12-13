@@ -1,6 +1,6 @@
 # ADR-0006: Server-side sessions and service tokens
 
-- **Status:** Accepted. The library (`packages/python/session-core`), the `user_session` table and the
+- **Status:** Accepted. The library (`packages/python/mckesson-onboard-session-core`), the `user_session` table and the
   service-side route guard are built. `bff-customer` uses them with `SESSION_BACKEND=db` (default `db`);
   `bff-internal` and the guard on every `user-service` route follow.
 - **Jira:** MPL-299 (I26 server-side session), MPL-164 (I5 groups to role), MPL-303 (I11 session

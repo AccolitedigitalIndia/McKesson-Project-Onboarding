@@ -28,8 +28,8 @@ htmlcov/
 !apps/*/.env.dev
 !apps/*/.env.local
 !apps/web-internal/.env.development
-!services/invitation-service/.env.dev
-!services/invitation-service/.env.local
+!services/mckesson-onboard-invitation-service/.env.dev
+!services/mckesson-onboard-invitation-service/.env.local
 # Infrastructure environment
 .envrc
 
@@ -102,7 +102,7 @@ infra/k8s/local/.kubeconfig
 logs/
 
 # L1.5 eval-run artifacts (per-run JSON, intentionally not committed)
-apps/bff-customer/eval-results/
+apps/mckesson-onboard-bff-customer/eval-results/
 
 # Large media
 *.mp4

@@ -55,5 +55,5 @@ repos:
         name: Contract drift check (Pydantic ↔ Zod)
         entry: pnpm exec tsx scripts/codegen/generate-ts-contracts.ts
         language: system
-        files: ^(packages/python/shared-api/src/shared_api/schemas\.py|packages/js/api-types/src/schemas/.+\.ts)$
+        files: ^(packages/python/mckesson-onboard-shared-api/src/shared_api/schemas\.py|packages/js/api-types/src/schemas/.+\.ts)$
         pass_filenames: false

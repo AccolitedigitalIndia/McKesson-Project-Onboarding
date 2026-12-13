@@ -28,12 +28,12 @@ declare -A KIND=(
 )
 declare -A DIR=(
   [web-customer]=apps/web-customer [web-internal]=apps/web-internal
-  [bff-customer]=apps/bff-customer [bff-internal]=apps/bff-internal
+  [bff-customer]=apps/mckesson-onboard-bff-customer [bff-internal]=apps/mckesson-onboard-bff-internal
 )
 declare -A API_URL=( [web-customer]=http://localhost:8000 [web-internal]=http://localhost:8001 )
 declare -A DOCKERFILE=(
-  [bff-customer]=apps/bff-customer/Dockerfile
-  [bff-internal]=apps/bff-internal/Dockerfile
+  [bff-customer]=apps/mckesson-onboard-bff-customer/Dockerfile
+  [bff-internal]=apps/mckesson-onboard-bff-internal/Dockerfile
 )
 declare -A CONTEXT=(                      # docker build context, relative to repo root
   [bff-customer]=. [bff-internal]=.
@@ -41,8 +41,8 @@ declare -A CONTEXT=(                      # docker build context, relative to re
 # Job images are built and loaded like the services but run as Jobs, not Deployments. db-migrate
 # holds Alembic, the migrations and the models only: no service code, no service image.
 JOB_IMAGES=(db-migrate)
-declare -A JOB_DOCKERFILE=( [db-migrate]=packages/python/db/Dockerfile )
-declare -A JOB_CONTEXT=( [db-migrate]=packages/python/db )   # relative to repo root
+declare -A JOB_DOCKERFILE=( [db-migrate]=packages/python/mckesson-onboard-db/Dockerfile )
+declare -A JOB_CONTEXT=( [db-migrate]=packages/python/mckesson-onboard-db )   # relative to repo root
 # ----------------------------------------------------------------------------
 
 info() { printf '\033[36m%s\033[0m\n' "$*" >&2; }
@@ -183,8 +183,8 @@ apply_secret() { # apply_secret <name> <kubectl create secret args...>  (values 
 
 cmd_secrets() {
   connect_cluster
-  local envfile="$ROOT/apps/bff-customer/.env"
-  [[ -f $envfile ]] || die "apps/bff-customer/.env not found. Copy apps/bff-customer/.env.local to .env and fill it in first."
+  local envfile="$ROOT/apps/mckesson-onboard-bff-customer/.env"
+  [[ -f $envfile ]] || die "apps/mckesson-onboard-bff-customer/.env not found. Copy apps/mckesson-onboard-bff-customer/.env.local to .env and fill it in first."
   run kubectl apply -f "$ROOT/infra/k8s/local/manifests/namespace.yaml"
 
   # .env may have Windows CRLF endings; strip them or values end up with a stray \r.
@@ -398,7 +398,7 @@ Cluster
   cluster                 create the 3-node kind cluster only
   build [image]           build image(s)          (web-customer web-internal bff-customer bff-internal db-migrate)
   load [image]            load image(s) into the kind nodes
-  secrets                 (re)create Secrets from apps/bff-customer/.env + Postgres credentials (+ db-migrate)
+  secrets                 (re)create Secrets from apps/mckesson-onboard-bff-customer/.env + Postgres credentials (+ db-migrate)
   deploy                  apply manifests, run DB migration, wait for rollouts
   redeploy [svc]          rebuild + load + restart one service (or all)
   status                  show pods, services and URLs

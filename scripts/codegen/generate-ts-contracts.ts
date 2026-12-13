@@ -3,7 +3,7 @@ import { join } from "node:path";
 
 const SHARED_PY_SCHEMAS = join(
   import.meta.dirname ?? ".",
-  "../../packages/python/shared-api/src/shared_api/schemas.py",
+  "../../packages/python/mckesson-onboard-shared-api/src/shared_api/schemas.py",
 );
 const SHARED_TS_SCHEMAS_DIR = join(
   import.meta.dirname ?? ".",

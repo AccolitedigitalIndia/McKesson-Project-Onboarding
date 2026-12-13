@@ -138,8 +138,8 @@ ID, so build it with the values from the values file.
 ```powershell
 $tag = git rev-parse --short HEAD; $acr = "acrmckessononboarardingdev.azurecr.io"
 az acr login -n acrmckessononboarardingdev
-docker build -f services/user-service/Dockerfile -t $acr/user-service:$tag .
-docker build -f services/invitation-service/Dockerfile -t $acr/invitation-service:$tag .
+docker build -f services/mckesson-onboard-user-service/Dockerfile -t $acr/user-service:$tag .
+docker build -f services/mckesson-onboard-invitation-service/Dockerfile -t $acr/invitation-service:$tag .
 # plus bff-customer, db-migrate and web-customer (web: --build-arg VITE_OKTA_ISSUER=... VITE_OKTA_CLIENT_ID=...)
 docker push $acr/user-service:$tag; docker push $acr/invitation-service:$tag
 ```
@@ -215,7 +215,7 @@ Before invitations work:
    ```powershell
    $ctx = "aks-mckesson-onboarding-dev"
    $pod = kubectl --context $ctx -n $ns get pod -l app.kubernetes.io/name=bff-customer -o jsonpath="{.items[0].metadata.name}"
-   kubectl --context $ctx -n $ns cp apps/bff-customer/scripts/seed_customer_tenants.py "${pod}:/app/scripts/seed_customer_tenants.py"
+   kubectl --context $ctx -n $ns cp apps/mckesson-onboard-bff-customer/scripts/seed_customer_tenants.py "${pod}:/app/scripts/seed_customer_tenants.py"
    kubectl --context $ctx -n $ns exec $pod -- python scripts/seed_customer_tenants.py
    ```
 
@@ -241,7 +241,7 @@ Remove-Variable key
 
 201 means Okta sent the email. The invitee creates their account from it and signs in at
 `https://mck.dev-bounteous.com`; the portal places them on the customer through their tenant. Responses:
-`services/invitation-service/README.md`.
+`services/mckesson-onboard-invitation-service/README.md`.
 
 If the Okta secrets in the vault change, restart invitation-service (it reads them at startup):
 `kubectl --context aks-mckesson-onboarding-dev -n $ns rollout restart deploy/invitation-service`.

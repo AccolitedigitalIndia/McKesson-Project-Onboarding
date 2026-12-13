@@ -1,6 +1,6 @@
 """Run live rules: one rule, a whole case through every rule, and each rule's Examples table as tests.
 
-Semantics (services/onboard-rules/FORMAT.md):
+Semantics (services/mckesson-onboard-rules/FORMAT.md):
   * decision rule, data validation: the first statement that applies wins
   * data requirement: every statement that applies counts; a list-of-choices outcome collects the values,
     a yes/no outcome is yes if any applying statement sets it to yes
@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import Any
 
 HERE = Path(__file__).resolve().parent
-_RULES_SRC = HERE.parents[1] / "services/onboard-rules/src"  # the rule service's parser and catalog
+_RULES_SRC = HERE.parents[1] / "services/mckesson-onboard-rules/src"  # the rule service's parser and catalog
 if _RULES_SRC.exists():
     sys.path.insert(0, str(_RULES_SRC))
 

@@ -5,7 +5,7 @@ metadata:
 data:
   ENVIRONMENT: "local"
   # Optional database tuning; unset means the default in brackets. All values are strings.
-  # See packages/python/db/README.md ("Configure the connection").
+  # See packages/python/mckesson-onboard-db/README.md ("Configure the connection").
   # DB_POOL_SIZE: "5"
   # DB_MAX_OVERFLOW: "5"
   # DB_POOL_TIMEOUT_SECONDS: "10"
@@ -52,7 +52,7 @@ spec:
             - secretRef: { name: bff-customer-db }
             - configMapRef: { name: bff-internal-config }
             # Okta settings (OKTA_ISSUER, OKTA_CLIENT_ID, OKTA_CLIENT_SECRET, ...) from
-            # apps/bff-internal/.env via `local-cluster.sh secrets`. Optional so the pod
+            # apps/mckesson-onboard-bff-internal/.env via `local-cluster.sh secrets`. Optional so the pod
             # still boots (login returns 503) before the secret exists.
             - secretRef: { name: bff-internal-env, optional: true }
           readinessProbe:
