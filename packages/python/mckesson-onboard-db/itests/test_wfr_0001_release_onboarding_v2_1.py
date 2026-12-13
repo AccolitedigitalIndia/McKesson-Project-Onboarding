@@ -196,6 +196,43 @@ async def test_a_fresh_dev_database_creates_the_admin_and_publishes_the_release_
         await _rebuild()
 
 
+async def test_a_database_that_lost_the_system_user_gets_it_back_and_the_release_publishes(
+    engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Dev lost the system user (migration 0003 makes it): every row the release writes names it as author, so the
+    first insert broke the foreign key and rolled the whole upgrade back. The release now restores it."""
+    system_user = wr.SYSTEM_USER
+    try:
+        await wipe_database()
+        alembic("upgrade", "PWLOGIN_0002", environment="dev", seed=True)  # the admin comes with it
+        async with engine.begin() as c:
+            await c.execute(
+                text("DELETE FROM onboard.user_tenant WHERE user_uid = :u"), {"u": system_user}
+            )
+            await c.execute(text('DELETE FROM onboard."user" WHERE uid = :u'), {"u": system_user})
+        monkeypatch.setenv("APPLY_WORKFLOW_RELEASES", "true")
+        alembic("upgrade", "head", environment="dev", seed=True)
+        assert [(r[0], r[1]) for r in await _versions(engine)] == [(1, "published")]
+        async with engine.connect() as c:
+            row = (
+                await c.execute(
+                    text('SELECT user_type, status FROM onboard."user" WHERE uid = :u'),
+                    {"u": system_user},
+                )
+            ).one()
+            assert tuple(row) == ("internal", "disabled")
+            assert (
+                await scalar(
+                    c,
+                    f"SELECT count(*) FROM onboard.user_tenant WHERE user_uid = '{system_user}'",
+                )
+                == 2
+            )
+    finally:
+        monkeypatch.delenv("APPLY_WORKFLOW_RELEASES", raising=False)
+        await _rebuild()
+
+
 async def test_running_it_again_changes_nothing_and_a_downgrade_keeps_the_workflow(
     engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
