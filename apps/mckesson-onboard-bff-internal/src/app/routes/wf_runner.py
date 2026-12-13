@@ -1,6 +1,6 @@
 """The workflow runner page (a dev and demo tool), served through the staff BFF.
 
-``GET /wf-runner`` loads the worker's own runner page (``services/mckesson-onboard-workflow-worker``
+``GET /wf-runner`` loads the worker's own runner page (``services/mckesson-onboard-workflow-runner``
 test UI) and ``/wf-runner/api/**`` carries the calls the page makes to the worker. The page needs no
 token and no tenant header: this service adds both (the person's tenants, read from the database),
 and whatever the browser sends for them is dropped.

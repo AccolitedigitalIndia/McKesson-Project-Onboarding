@@ -142,7 +142,7 @@ def test_the_runner_is_refused_unless_the_environment_is_local_dev_or_qa(
     monkeypatch: pytest.MonkeyPatch, environment: str | None
 ) -> None:
     monkeypatch.setenv("DATABASE_URL", "postgresql://x@localhost/db")
-    monkeypatch.setenv("WORKFLOW_WORKER_TOKENS", TOKENS)
+    monkeypatch.setenv("WORKFLOW_RUNNER_TOKENS", TOKENS)
     monkeypatch.setenv("WORKER_TEST_UI", "true")
     if environment is None:
         monkeypatch.delenv("ENVIRONMENT", raising=False)
@@ -157,7 +157,7 @@ def test_the_runner_starts_in_local_dev_and_qa_and_is_off_otherwise(
     monkeypatch: pytest.MonkeyPatch, environment: str
 ) -> None:
     monkeypatch.setenv("DATABASE_URL", "postgresql://x@localhost/db")
-    monkeypatch.setenv("WORKFLOW_WORKER_TOKENS", TOKENS)
+    monkeypatch.setenv("WORKFLOW_RUNNER_TOKENS", TOKENS)
     monkeypatch.setenv("WORKER_TEST_UI", "true")
     monkeypatch.setenv("ENVIRONMENT", environment)
     assert get_settings().test_ui_enabled is True
@@ -169,8 +169,8 @@ def test_the_runner_starts_in_local_dev_and_qa_and_is_off_otherwise(
 @pytest.mark.parametrize(
     ("raw", "message"),
     [
-        ("", "WORKFLOW_WORKER_TOKENS is required"),
-        ("not json", "WORKFLOW_WORKER_TOKENS is required"),
+        ("", "WORKFLOW_RUNNER_TOKENS is required"),
+        ("not json", "WORKFLOW_RUNNER_TOKENS is required"),
         ('{"salesforce": "' + "k" * 24 + '"}', "unknown caller"),
         ('{"bff-internal": "short"}', "at least 24"),
         ('{"bff-internal": "' + "k" * 24 + '", "event-source": "' + "k" * 24 + '"}', "same key"),
@@ -180,29 +180,29 @@ def test_the_service_keys_are_one_per_known_caller_and_long_enough(
     monkeypatch: pytest.MonkeyPatch, raw: str, message: str
 ) -> None:
     monkeypatch.setenv("DATABASE_URL", "postgresql://x@localhost/db")
-    monkeypatch.setenv("WORKFLOW_WORKER_TOKENS", raw)
+    monkeypatch.setenv("WORKFLOW_RUNNER_TOKENS", raw)
     with pytest.raises(RuntimeError, match=message):
         get_settings()
 
 
 def test_the_old_single_key_is_no_longer_read(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("DATABASE_URL", "postgresql://x@localhost/db")
-    monkeypatch.delenv("WORKFLOW_WORKER_TOKENS", raising=False)
-    monkeypatch.setenv("WORKFLOW_WORKER_TOKEN", TOKEN)
+    monkeypatch.delenv("WORKFLOW_RUNNER_TOKENS", raising=False)
+    monkeypatch.setenv("WORKFLOW_RUNNER_TOKEN", TOKEN)
     with pytest.raises(RuntimeError, match="no longer read"):
         get_settings()
 
 
 def test_settings_need_a_database_and_a_token(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("DATABASE_URL", raising=False)
-    monkeypatch.setenv("WORKFLOW_WORKER_TOKENS", TOKENS)
+    monkeypatch.setenv("WORKFLOW_RUNNER_TOKENS", TOKENS)
     with pytest.raises(RuntimeError, match="DATABASE_URL"):
         get_settings()
     monkeypatch.setenv("DATABASE_URL", "postgresql://x@localhost/db")
-    monkeypatch.setenv("WORKFLOW_WORKER_TOKENS", '{"bff-internal": "short"}')
-    with pytest.raises(RuntimeError, match="WORKFLOW_WORKER_TOKENS"):
+    monkeypatch.setenv("WORKFLOW_RUNNER_TOKENS", '{"bff-internal": "short"}')
+    with pytest.raises(RuntimeError, match="WORKFLOW_RUNNER_TOKENS"):
         get_settings()
-    monkeypatch.setenv("WORKFLOW_WORKER_TOKENS", TOKENS)
+    monkeypatch.setenv("WORKFLOW_RUNNER_TOKENS", TOKENS)
     monkeypatch.setenv("DB_POOL_SIZE", "x")
     with pytest.raises(RuntimeError, match="DB_POOL_SIZE"):
         get_settings()

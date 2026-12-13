@@ -21,10 +21,10 @@ workloads = {
     key_vault       = "secrets_user"
   }
 
-  # The workflow worker: its own Helm release (onboarding-workflow). Reads the database URL and its token map.
-  workflow-worker = {
+  # The workflow runner: its own Helm release (onboarding-workflow). Reads the database URL and its token map.
+  workflow-runner = {
     namespace       = "bounteous-mack-onboard-dev"
-    service_account = "workflow-worker"
+    service_account = "workflow-runner"
     key_vault       = "secrets_user"
   }
 

@@ -1,4 +1,4 @@
-"""The workflow worker.
+"""The workflow runner.
 
 Runs the workflow controller for each onboarding and sends the actions it decides on.
 

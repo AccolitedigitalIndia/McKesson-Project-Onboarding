@@ -1,6 +1,6 @@
 """The services that may call this one, by the name their key carries.
 
-Each has its own key (``WORKFLOW_WORKER_TOKENS``, sent as ``X-Service-Token``) and each route
+Each has its own key (``WORKFLOW_RUNNER_TOKENS``, sent as ``X-Service-Token``) and each route
 names the callers it admits (``@trusted_service_for``), so a key taken from one caller opens only
 that caller's routes (403 ``service_not_allowed`` on any other).
 """

@@ -1,4 +1,4 @@
-# Workflow worker: progress (parked 2026-12-03)
+# Workflow runner: progress (parked 2026-12-03)
 
 Branch `wf-engine/impl`. Last commit `8c8c543 till the demo`. This file says where the work stands, what was decided and why, how to run
 and reset it, and what is left. The design lives in `designdocs/wf/`; the detail of each part is in `README.md` and `itests/db/README.md`.
@@ -66,7 +66,7 @@ task cannot be fired (button disabled, the task is named); a 404 on a task reloa
 Never put the database URL (it has a password) in a file. Set it in the shell.
 
 ```
-cd services/mckesson-onboard-workflow-worker
+cd services/mckesson-onboard-workflow-runner
 $env:DATABASE_URL = 'postgresql://<user>:<password>@localhost:5432/mckesson_dev'
 .\scripts\dev-stop.ps1        # a just-stopped worker can hold port 8004 for a few seconds: wait, then start
 .\scripts\dev-start.ps1       # port 8004; page: http://localhost:8004/wf-runner#token=dev-token-0123456789-abcdefgh
@@ -114,7 +114,7 @@ The engine: `cd packages/python/mckesson-onboard-workflow-engine; poetry run pyt
 
 ## Where things are
 
-- Engine `packages/python/mckesson-onboard-workflow-engine`; schema `packages/python/mckesson-onboard-db` (migrations `WFE_0001`, the workflow schema, and `WFE_0002`, the case's owning tenant; the `WFE_` prefix keeps them from colliding with other branches, as `MTIS_` does; they follow `MTIS_0001`); worker `services/mckesson-onboard-workflow-worker`.
+- Engine `packages/python/mckesson-onboard-workflow-engine`; schema `packages/python/mckesson-onboard-db` (migrations `WFE_0001`, the workflow schema, and `WFE_0002`, the case's owning tenant; the `WFE_` prefix keeps them from colliding with other branches, as `MTIS_` does; they follow `MTIS_0001`); worker `services/mckesson-onboard-workflow-runner`.
 - New this stretch: `adapters/onboarding.py`, `mocks.py`, `runtime/actions/restart.py`, seeds `071_onboarding_entities.sql`,
   `071_s21_contact_invitation.sql`, `071_step_descriptions.sql`, tests `test_s01_chain.py`, (removed V1 child-workflow tests), `test_step_descriptions.py`,
   `test_setup_failure_task.py`, `unit/test_mocks.py`, `unit/test_onboarding_operations.py`.

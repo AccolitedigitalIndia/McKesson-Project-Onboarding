@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Stops the workflow-worker dev server (every process of it).
+  Stops the workflow-runner dev server (every process of it).
 
 .DESCRIPTION
   The worker is started by dev-start.ps1 on port 8004. uvicorn runs as several python processes
@@ -22,7 +22,7 @@ $found = @(Get-CimInstance Win32_Process |
     Where-Object { $_.CommandLine -and $_.CommandLine -match 'app\.main:create_app' })
 
 if ($found.Count -eq 0) {
-    Write-Host "No workflow-worker process is running."
+    Write-Host "No workflow-runner process is running."
 } else {
     foreach ($p in $found) {
         Write-Host ("Stopping process {0}" -f $p.ProcessId)
@@ -34,7 +34,7 @@ if ($found.Count -eq 0) {
 $stillListening = Get-NetTCPConnection -State Listen -LocalPort $Port -ErrorAction SilentlyContinue
 if ($stillListening) {
     $pids = ($stillListening | Select-Object -ExpandProperty OwningProcess -Unique) -join ', '
-    Write-Warning "Port $Port is still in use by process $pids. It is not the workflow-worker, or it did not stop."
+    Write-Warning "Port $Port is still in use by process $pids. It is not the workflow-runner, or it did not stop."
     exit 1
 }
 Write-Host "Port $Port is free."

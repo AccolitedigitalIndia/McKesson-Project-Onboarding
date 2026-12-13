@@ -2,7 +2,7 @@
 -- the worker does before it passes E01 on. Safe to run again.
 -- event_type is the key of the event: dot-separated, and the three that facts name (event_seen) are exactly
 -- salesforce.opportunity.secure_voc, portal.customer.signed_in and customer.first_order_placed.
--- The worker's event listener (POST /events) takes ONE defined input format, not source messages (services/mckesson-onboard-workflow-worker
+-- The worker's event listener (POST /events) takes ONE defined input format, not source messages (services/mckesson-onboard-workflow-runner
 -- README). From a definition it reads only event_type, source_system and statuses. The rest describes the SOURCE message and is
 -- for the transformer between the integration layer and the listener, which is not written: topic, correlation_path and
 -- status_path. They are PLACEHOLDERS: the design gives the events and their sources, not the message formats.

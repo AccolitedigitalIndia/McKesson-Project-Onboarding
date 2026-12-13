@@ -1,19 +1,19 @@
 # Start the workflow runner (a guide for Claude)
 
 Use this when the user asks you to start, restart, stop or reset the workflow runner (the
-`workflow-worker` service and its test screen) on any machine. Follow the steps in order, check each
+`workflow-runner` service and its test screen) on any machine. Follow the steps in order, check each
 result, and stop to ask when a step says to. The runner is for **development and testing only**.
 
 ## What you get
 
 | | |
 |---|---|
-| Service | `services/mckesson-onboard-workflow-worker` (FastAPI, port **8004**, always the same port) |
+| Service | `services/mckesson-onboard-workflow-runner` (FastAPI, port **8004**, always the same port) |
 | Test screen | `http://localhost:8004/wf-runner#token=dev-token-0123456789-abcdefgh` (a local dev token, not a secret) |
 | Needs | Python 3.11+, [Poetry](https://python-poetry.org), PostgreSQL (a local database), `curl` |
 | Log | `logs/worker-dev.log` and `logs/worker-dev.err.log` in the repo root (git-ignored) |
 
-Run every command from `services/mckesson-onboard-workflow-worker` unless it says otherwise.
+Run every command from `services/mckesson-onboard-workflow-runner` unless it says otherwise.
 
 ## Rules for you
 
@@ -82,7 +82,7 @@ poetry run python scripts/dev_db.py seed         # loads and publishes the workf
 
 Both set the usual development switches for you (test screen on, controller and executor on, adapters
 `manual`, rules `mock`, the local dev token) and wait until the worker answers. They print the test
-page address. On success you should see `workflow-worker is running on port 8004`.
+page address. On success you should see `workflow-runner is running on port 8004`.
 
 Check it yourself:
 
@@ -138,7 +138,7 @@ scan, and one containing `bad`, `fail` or `blurry` fails the check.
 | `seed`: already seeded and published | Normal. Use `reset --yes` only if the user wants a clean start. |
 | `reset`: not on this machine | The database is remote. Do not add `--allow-remote` unless the user says so. |
 | Page loads but nothing starts after an event | The controller or executor is off: start without `--no-consumer` / `--no-executor`, and check `logs/worker-dev.log`. |
-| `poetry install` fails | Check the Python version (3.11+), and that you ran it in `services/mckesson-onboard-workflow-worker`. |
+| `poetry install` fails | Check the Python version (3.11+), and that you ran it in `services/mckesson-onboard-workflow-runner`. |
 
 ## Where to read more
 

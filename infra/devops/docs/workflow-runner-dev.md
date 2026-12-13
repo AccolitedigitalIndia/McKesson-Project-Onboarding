@@ -1,6 +1,6 @@
-# The workflow worker on dev (by hand)
+# The workflow runner on dev (by hand)
 
-Puts `services/mckesson-onboard-workflow-worker` on the dev cluster as its own Helm release, `onboarding-workflow`, with the workflow
+Puts `services/mckesson-onboard-workflow-runner` on the dev cluster as its own Helm release, `onboarding-workflow`, with the workflow
 schema (`WFE_*` migrations) and the v2 workflow definitions in the database. Nothing calls the worker yet: the staff
 app (`bff-internal`, `/workflow/*`) is the only caller in the code, and it is not part of this. The worker is
 reached with `kubectl port-forward`. Values: `values/values-workflow-dev.yaml`. Not built by the pipeline: the
@@ -29,11 +29,11 @@ $issuer = az aks show -g $rg -n aks-mckesson-onboarding-dev --query oidcIssuerPr
 ## 1. Identity
 
 ```powershell
-az identity create -g $rg -n id-workflow-worker-dev -o none
-az identity federated-credential create -g $rg --identity-name id-workflow-worker-dev -n aks-dev `
-  --issuer $issuer --subject "system:serviceaccount:${ns}:workflow-worker" --audiences api://AzureADTokenExchange -o none
-$clientId = az identity show -g $rg -n id-workflow-worker-dev --query clientId -o tsv
-az identity show -g $rg -n id-workflow-worker-dev --query principalId -o tsv   # for the admin, step 2
+az identity create -g $rg -n id-workflow-runner-dev -o none
+az identity federated-credential create -g $rg --identity-name id-workflow-runner-dev -n aks-dev `
+  --issuer $issuer --subject "system:serviceaccount:${ns}:workflow-runner" --audiences api://AzureADTokenExchange -o none
+$clientId = az identity show -g $rg -n id-workflow-runner-dev --query clientId -o tsv
+az identity show -g $rg -n id-workflow-runner-dev --query principalId -o tsv   # for the admin, step 2
 ```
 
 The client ID is not secret. Until it is written into the values file (both `workloadIdentityClientId` fields), the
@@ -49,14 +49,14 @@ az role assignment create --assignee-object-id <principalId> --assignee-principa
 
 ## 3. The worker's token
 
-The worker refuses to start without `WORKFLOW_WORKER_TOKEN` (24+ characters); callers send it as `X-Service-Token`.
+The worker refuses to start without `WORKFLOW_RUNNER_TOKEN` (24+ characters); callers send it as `X-Service-Token`.
 `dev-database-url` is already in the vault.
 
 ```powershell
 $ip = (Invoke-RestMethod https://api.ipify.org)
 az keyvault network-rule add -n $kv --ip-address "$ip/32" -o none
 $k = [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
-az keyvault secret set --vault-name $kv -n dev-workflow-worker-token --value $k -o none; Remove-Variable k
+az keyvault secret set --vault-name $kv -n dev-workflow-runner-token --value $k -o none; Remove-Variable k
 az keyvault network-rule remove -n $kv --ip-address "$ip/32" -o none
 ```
 
@@ -68,9 +68,9 @@ which carries the migrations.
 ```powershell
 $tag = git rev-parse --short HEAD
 az acr login -n acrmckessononboarardingdev
-docker build --platform linux/amd64 -f services/mckesson-onboard-workflow-worker/Dockerfile -t $acr/workflow-worker:$tag .
+docker build --platform linux/amd64 -f services/mckesson-onboard-workflow-runner/Dockerfile -t $acr/workflow-runner:$tag .
 docker build --platform linux/amd64 -f packages/python/mckesson-onboard-db/Dockerfile -t $acr/db-migrate:$tag packages/python/mckesson-onboard-db
-docker push $acr/workflow-worker:$tag; docker push $acr/db-migrate:$tag
+docker push $acr/workflow-runner:$tag; docker push $acr/db-migrate:$tag
 ```
 
 ## 5. Migrations
@@ -109,7 +109,7 @@ Dry run first, then the release (Helm 4: `--rollback-on-failure` waits, and undo
 $tag = git rev-parse --short HEAD
 $common = @("-n", $ns, "-f", "infra/devops/values/values-workflow-dev.yaml",
   "--set", "global.registry=$acr", "--set", "global.imageTag=$tag",
-  "--set", "services.workflow-worker.workloadIdentityClientId=$clientId",
+  "--set", "services.workflow-runner.workloadIdentityClientId=$clientId",
   "--set", "keyVault.workloadIdentityClientId=$clientId")
 helm upgrade --install onboarding-workflow infra/devops/charts/onboarding @common --dry-run=server --hide-secret
 helm upgrade --install onboarding-workflow infra/devops/charts/onboarding @common --rollback-on-failure --timeout 10m
@@ -118,9 +118,9 @@ helm upgrade --install onboarding-workflow infra/devops/charts/onboarding @commo
 ## 8. Check
 
 ```powershell
-kubectl -n $ns get pods -l app.kubernetes.io/name=workflow-worker
-kubectl -n $ns logs deploy/workflow-worker          # worker_started, consumer false, executor false
-kubectl -n $ns port-forward svc/workflow-worker 8004:8004
+kubectl -n $ns get pods -l app.kubernetes.io/name=workflow-runner
+kubectl -n $ns logs deploy/workflow-runner          # worker_started, consumer false, executor false
+kubectl -n $ns port-forward svc/workflow-runner 8004:8004
 curl.exe localhost:8004/health; curl.exe localhost:8004/ready   # both 200 ({"status":"ready"})
 ```
 
@@ -154,7 +154,7 @@ the onboarding; use names you can recognise). Save as `start-event.json`, with a
 ```
 
 ```powershell
-$token = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String((kubectl -n $ns get secret workflow-worker-env -o jsonpath="{.data.WORKFLOW_WORKER_TOKEN}")))
+$token = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String((kubectl -n $ns get secret workflow-runner-env -o jsonpath="{.data.WORKFLOW_RUNNER_TOKEN}")))
 curl.exe -s -X POST localhost:8004/events -H "content-type: application/json" -H "X-Service-Token: $token" --data-binary "@start-event.json"
 curl.exe -s localhost:8004/tasks -H "X-Service-Token: $token" -H "X-Tenant-Scope: 00000000-0000-0000-0000-000000010000"
 Remove-Variable token
@@ -174,10 +174,10 @@ with the db-migrate image: it drops `config` and `runtime` and everything in the
 
 | Symptom | Cause |
 | --- | --- |
-| `helm` stops with `services.workflow-worker.workloadIdentityClientId is required` | The `--set` lines are missing (step 7) |
+| `helm` stops with `services.workflow-runner.workloadIdentityClientId is required` | The `--set` lines are missing (step 7) |
 | Pod in `ContainerCreating`, event `FailedMount` ... `403` | Step 2 not done, or not active yet (wait a few minutes) |
-| `FailedMount` ... no matching federated identity | The subject is not `system:serviceaccount:<namespace>:workflow-worker` |
-| `FailedMount` ... `SecretNotFound` | `dev-workflow-worker-token` is not in the vault (step 3) |
-| Log: `WORKFLOW_WORKER_TOKEN is required` | The token is shorter than 24 characters |
+| `FailedMount` ... no matching federated identity | The subject is not `system:serviceaccount:<namespace>:workflow-runner` |
+| `FailedMount` ... `SecretNotFound` | `dev-workflow-runner-token` is not in the vault (step 3) |
+| Log: `WORKFLOW_RUNNER_TOKEN is required` | The token is shorter than 24 characters |
 | `/ready` 503, log `readiness_check_failed` | The database cannot be reached |
 | Restarts after step 9 | The `LISTEN` connection: see step 9 |

@@ -2,9 +2,9 @@
 # root: the root one excludes services/. Allow-list: only what the image needs (the worker, the shared
 # database models, the workflow engine and the shared logging package).
 *
-!services/mckesson-onboard-workflow-worker/pyproject.toml
-!services/mckesson-onboard-workflow-worker/poetry.lock
-!services/mckesson-onboard-workflow-worker/src/
+!services/mckesson-onboard-workflow-runner/pyproject.toml
+!services/mckesson-onboard-workflow-runner/poetry.lock
+!services/mckesson-onboard-workflow-runner/src/
 !packages/python/mckesson-onboard-db/pyproject.toml
 !packages/python/mckesson-onboard-db/README.md
 !packages/python/mckesson-onboard-db/src/

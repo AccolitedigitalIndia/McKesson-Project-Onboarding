@@ -14,7 +14,7 @@ is an argument. That is what lets the 36-event by 20-step matrix be tested witho
 infrastructure. A test (`tests/test_purity.py`) fails if a module imports a database driver, an HTTP
 client, the clock or a random source.
 
-The worker service (`services/mckesson-onboard-workflow-worker`) is the other half: it loads the data, takes the row
+The worker service (`services/mckesson-onboard-workflow-runner`) is the other half: it loads the data, takes the row
 lock, calls `evaluate`, and saves the `Decision` in one transaction.
 
 ## Layout

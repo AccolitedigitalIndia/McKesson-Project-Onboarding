@@ -14,7 +14,7 @@ from app.config import Settings
 def build_engine(settings: Settings) -> AsyncEngine:
     return create_db_engine(
         settings.database_url,
-        application_name="workflow-worker",
+        application_name="workflow-runner",
         pool_size=settings.pool_size,
     )
 

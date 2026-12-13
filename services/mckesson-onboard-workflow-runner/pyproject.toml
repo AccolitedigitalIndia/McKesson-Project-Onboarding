@@ -1,5 +1,5 @@
 [tool.poetry]
-name = "mckesson-onboard-workflow-worker"
+name = "mckesson-onboard-workflow-runner"
 version = "0.1.0"
 description = "Internal-only worker: runs the workflow controller for each onboarding and sends the actions it decides on"
 package-mode = false

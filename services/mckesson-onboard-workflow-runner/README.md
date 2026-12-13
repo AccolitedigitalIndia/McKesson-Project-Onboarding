@@ -1,4 +1,4 @@
-# workflow-worker
+# workflow-runner
 
 Internal-only service. It runs the workflow controller (`packages/python/mckesson-onboard-workflow-engine`) for each
 onboarding, and sends the actions the controller decides on. A BFF writes events to the inbox; a
@@ -102,13 +102,13 @@ controller sets. They never arrive here.
 | Variable | |
 |---|---|
 | `DATABASE_URL` | required |
-| `WORKFLOW_WORKER_TOKENS` | required: a JSON object of calling service to its own key, each at least 24 characters and all different, for example `{"bff-internal": "...", "event-source": "..."}`. A caller sends its key as `X-Service-Token`; the key says who is calling and each route admits only the callers it names (`bff-internal` the staff routes, `event-source` only `POST /events`: Salesforce, Okta, adapters; anything else is a 403). The service has no sign-in of its own and refuses to start without it. The old single `WORKFLOW_WORKER_TOKEN` is no longer read here (the staff BFF still calls it that: it is its own key) |
+| `WORKFLOW_RUNNER_TOKENS` | required: a JSON object of calling service to its own key, each at least 24 characters and all different, for example `{"bff-internal": "...", "event-source": "..."}`. A caller sends its key as `X-Service-Token`; the key says who is calling and each route admits only the callers it names (`bff-internal` the staff routes, `event-source` only `POST /events`: Salesforce, Okta, adapters; anything else is a 403). The service has no sign-in of its own and refuses to start without it. The old single `WORKFLOW_RUNNER_TOKEN` is no longer read here (the staff BFF still calls it that: it is its own key) |
 | `WORKER_ENABLE_DOCS` | `true` serves FastAPI's `/docs`, `/redoc` and `/openapi.json` (open to anyone, so off by default) |
 | `DB_POOL_SIZE` | default 5 |
 | `MAX_PAYLOAD_BYTES` | default 1000000 |
 
 ```bash
-DATABASE_URL=... WORKFLOW_WORKER_TOKENS=... poetry run uvicorn app.main:create_app --factory --port 8004
+DATABASE_URL=... WORKFLOW_RUNNER_TOKENS=... poetry run uvicorn app.main:create_app --factory --port 8004
 ```
 
 ### What happens first is configuration: `config.event_prerequisite_action`
@@ -639,14 +639,14 @@ tests/
 Always the same port, **8004**, so there is never more than one instance and the old one is easy to stop:
 
 ```powershell
-cd services/mckesson-onboard-workflow-worker
+cd services/mckesson-onboard-workflow-runner
 .\scripts\dev-stop.ps1                      # stops every process of the worker; checks that 8004 is free
 $env:DATABASE_URL = 'postgresql://<user>:<password>@localhost:5432/<database>'   # never kept in the repo
 .\scripts\dev-start.ps1                     # background, waits for /ready, prints the test page link
 ```
 
 `dev-start.ps1` turns on the Workflow Runner and the consumer (`-NoConsumer` leaves the consumer off) and uses a local
-development token unless `WORKFLOW_WORKER_TOKEN` is set. It refuses to start while 8004 is in use. Output goes to
+development token unless `WORKFLOW_RUNNER_TOKEN` is set. It refuses to start while 8004 is in use. Output goes to
 `logs/worker-dev.log` (git-ignored). Run `dev-stop.ps1` before every start, because an instance that is still
 running keeps its old code and its consumer keeps claiming events from the same database. One server is several
 `python.exe` processes; the stop script ends all of them and leaves other Python programs alone.
@@ -654,7 +654,7 @@ running keeps its old code and its consumer keeps claiming events from the same 
 ## Develop
 
 ```bash
-cd services/mckesson-onboard-workflow-worker
+cd services/mckesson-onboard-workflow-runner
 poetry install
 poetry run pytest tests     # unit tests: no database
 poetry run pytest itests    # integration tests: need a throwaway database (see conftest.py)

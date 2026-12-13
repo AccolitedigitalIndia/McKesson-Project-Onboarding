@@ -22,8 +22,8 @@ infra/devops/
   docs/                  build-deploy-pipeline.md (CI and deploys); pr-quality-gates.md (PR checks, rulesets,
                          CODEOWNERS); tls-certificate-dev.md (issue and renew the dev
                          HTTPS certificate for mck.dev-bounteous.com); internal-services-dev.md (Key Vault,
-                         workload identities, user-service and invitation-service on dev); workflow-worker-dev.md
-                         (the workflow worker on dev, by hand: its own release, values-workflow-dev.yaml)
+                         workload identities, user-service and invitation-service on dev); workflow-runner-dev.md
+                         (the workflow runner on dev, by hand: its own release, values-workflow-dev.yaml)
 ```
 
 ## What the chart does

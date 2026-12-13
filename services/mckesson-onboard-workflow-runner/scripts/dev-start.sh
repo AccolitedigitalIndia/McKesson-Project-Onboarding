@@ -1,18 +1,18 @@
 #!/usr/bin/env bash
-# Starts the workflow-worker for development, on port 8004, in the background (macOS, Linux, Git Bash).
+# Starts the workflow-runner for development, on port 8004, in the background (macOS, Linux, Git Bash).
 # The same as dev-start.ps1. Always the same port, so dev-stop.sh can stop it every time.
 #
 #   export DATABASE_URL='postgresql://<user>:<password>@localhost:5432/<database>'   # never put it in a file
 #   ./scripts/dev-start.sh            # --no-consumer / --no-executor leave that part off
 #
-# Settings it applies, unless you set them first: WORKFLOW_WORKER_TOKEN (a local dev token), WORKER_TEST_UI=true,
+# Settings it applies, unless you set them first: WORKFLOW_RUNNER_TOKEN (a local dev token), WORKER_TEST_UI=true,
 # WORKER_CONSUMER_ENABLED=true, WORKER_EXECUTOR_ENABLED=true, WORKER_ADAPTERS=manual, WORKER_RULES=mock.
 # The output goes to logs/worker-dev.log in the repository (git-ignored; worker-dev-<port>.log on another port). It waits until /ready answers.
 set -euo pipefail
 
 PORT="${PORT:-8004}"
 WAIT_SECONDS="${WAIT_SECONDS:-40}"
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"   # services/mckesson-onboard-workflow-worker
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"   # services/mckesson-onboard-workflow-runner
 REPO="$(cd "$ROOT/../.." && pwd)"
 
 CONSUMER=true
@@ -44,9 +44,9 @@ if port_in_use; then
   exit 1
 fi
 
-export WORKFLOW_WORKER_TOKEN="${WORKFLOW_WORKER_TOKEN:-dev-token-0123456789-abcdefgh}"
-# One key per calling service: the staff BFF's is WORKFLOW_WORKER_TOKEN, the system callers' a dev key.
-export WORKFLOW_WORKER_TOKENS="${WORKFLOW_WORKER_TOKENS:-{\"bff-internal\": \"$WORKFLOW_WORKER_TOKEN\", \"event-source\": \"dev-event-source-0123456789-abcd\"}}"
+export WORKFLOW_RUNNER_TOKEN="${WORKFLOW_RUNNER_TOKEN:-dev-token-0123456789-abcdefgh}"
+# One key per calling service: the staff BFF's is WORKFLOW_RUNNER_TOKEN, the system callers' a dev key.
+export WORKFLOW_RUNNER_TOKENS="${WORKFLOW_RUNNER_TOKENS:-{\"bff-internal\": \"$WORKFLOW_RUNNER_TOKEN\", \"event-source\": \"dev-event-source-0123456789-abcd\"}}"
 export WORKER_TEST_UI="${WORKER_TEST_UI:-true}"
 export ENVIRONMENT="${ENVIRONMENT:-local}"  # the Runner is refused anywhere else
 export WORKER_CONSUMER_ENABLED="${WORKER_CONSUMER_ENABLED:-$CONSUMER}"
@@ -77,9 +77,9 @@ if [ "$ready" != true ]; then
 fi
 
 DB_NAME="${DATABASE_URL##*/}"; DB_NAME="${DB_NAME%%\?*}"
-echo "workflow-worker is running on port $PORT (database: $DB_NAME)"
+echo "workflow-runner is running on port $PORT (database: $DB_NAME)"
 echo "  consumer : $WORKER_CONSUMER_ENABLED"
 echo "  executor : $WORKER_EXECUTOR_ENABLED (adapters: $WORKER_ADAPTERS, rules: $WORKER_RULES)"
-echo "  test page: http://localhost:$PORT/wf-runner#token=$WORKFLOW_WORKER_TOKEN"
+echo "  test page: http://localhost:$PORT/wf-runner#token=$WORKFLOW_RUNNER_TOKEN"
 echo "  log      : $OUT"
 echo "Stop it with scripts/dev-stop.sh"

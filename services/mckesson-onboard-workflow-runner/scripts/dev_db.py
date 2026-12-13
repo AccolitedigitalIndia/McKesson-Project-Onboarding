@@ -5,7 +5,7 @@
     poetry run python scripts/dev_db.py reset --yes  # wipe the workflow data, then seed it again
 
 ``DATABASE_URL`` (environment) says which database: it holds a password, so it is never kept in a
-file. Run it from ``services/mckesson-onboard-workflow-worker`` with ``poetry run``.
+file. Run it from ``services/mckesson-onboard-workflow-runner`` with ``poetry run``.
 
 ``seed`` applies the scripts in ``itests/db`` and publishes version 1, then loads and publishes
 workflow v2 (``itests/db/v2``, customer type ``wf_v2``). A published version cannot
@@ -27,7 +27,7 @@ import sys
 from pathlib import Path
 from urllib.parse import urlsplit
 
-ROOT = Path(__file__).resolve().parents[1]  # services/mckesson-onboard-workflow-worker
+ROOT = Path(__file__).resolve().parents[1]  # services/mckesson-onboard-workflow-runner
 MIGRATIONS = ROOT.parents[1] / "packages" / "python" / "mckesson-onboard-db"
 sys.path.insert(0, str(ROOT))  # the helper that reads the seed scripts lives in tests/
 

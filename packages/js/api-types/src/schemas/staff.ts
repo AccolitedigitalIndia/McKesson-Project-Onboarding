@@ -24,7 +24,7 @@ export const StaffAccessSchema = z.object({
 export type StaffAccess = z.infer<typeof StaffAccessSchema>;
 
 // Handoff readiness of an onboarding (bff-internal GET /workflow/onboardings/:id/milestones, from
-// the workflow worker): the milestones each function needs, and which are reached. The worker
+// the workflow runner): the milestones each function needs, and which are reached. The worker
 // works the status out from the case's facts; nothing here decides it.
 export const FunctionStatusEnum = z.enum(["not_started", "in_progress", "complete"]);
 export type FunctionStatus = z.infer<typeof FunctionStatusEnum>;

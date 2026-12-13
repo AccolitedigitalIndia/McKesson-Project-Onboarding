@@ -1,5 +1,5 @@
 # One-off load of the workflow definitions (the v2 onboarding workflow, "onboarding_v2") into the database, from
-# inside the cluster (the server has no public access). Applies the scripts in services/mckesson-onboard-workflow-worker/itests/db
+# inside the cluster (the server has no public access). Applies the scripts in services/mckesson-onboard-workflow-runner/itests/db
 # (the shared base) and itests/db/v2 (the workflow, then its approve-and-publish), in file-name order, in ONE
 # transaction: it loads all of them or none. Run it after the db-migrate Job has the database at the WFE_* head.
 #
@@ -11,8 +11,8 @@
 # The scripts reach the Job as a ConfigMap built from the repo (README.md comes along; only *.sql is run). PowerShell,
 # from the repo root:
 #   $ns = "bounteous-mack-onboard-dev"
-#   kubectl -n $ns create configmap workflow-seed-sql --from-file=services/mckesson-onboard-workflow-worker/itests/db/ `
-#     --from-file=services/mckesson-onboard-workflow-worker/itests/db/v2/ --dry-run=client -o yaml | kubectl -n $ns apply -f -
+#   kubectl -n $ns create configmap workflow-seed-sql --from-file=services/mckesson-onboard-workflow-runner/itests/db/ `
+#     --from-file=services/mckesson-onboard-workflow-runner/itests/db/v2/ --dry-run=client -o yaml | kubectl -n $ns apply -f -
 #   kubectl -n $ns delete job workflow-seed --ignore-not-found
 #   kubectl -n $ns apply -f infra/devops/jobs/workflow-seed.yaml
 #   kubectl -n $ns wait --for=condition=complete job/workflow-seed --timeout=180s

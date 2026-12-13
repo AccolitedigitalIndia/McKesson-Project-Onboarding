@@ -101,11 +101,12 @@ def _seconds(name: str, default: float) -> float:
 
 def _service_tokens(raw: str) -> dict[str, str]:
     """``{"bff-internal": "<key>", "event-source": "<key>"}``: a key per calling service. Each
-    caller sends its own key (the staff BFF as its ``WORKFLOW_WORKER_TOKEN``)."""
+    caller sends its own key (the staff BFF as its ``WORKFLOW_RUNNER_TOKEN``)."""
     problem = (
-        "WORKFLOW_WORKER_TOKENS is required: a JSON object of calling service -> its own key "
+        "WORKFLOW_RUNNER_TOKENS is required: a JSON object of calling service -> its own key "
         '(for example {"bff-internal": "<key>", "event-source": "<key>"}). The single shared '
-        "WORKFLOW_WORKER_TOKEN is no longer read by this service"
+        "WORKFLOW_RUNNER_TOKEN is no longer read by this service, and neither are "
+        "WORKFLOW_WORKER_TOKEN and WORKFLOW_WORKER_TOKENS (its former name)"
     )
     try:
         parsed = json.loads(raw) if raw.strip() else None
@@ -119,16 +120,16 @@ def _service_tokens(raw: str) -> dict[str, str]:
     for name, key in tokens.items():
         if name not in KNOWN_CALLERS:
             raise RuntimeError(
-                f"WORKFLOW_WORKER_TOKENS names an unknown caller {name!r} "
+                f"WORKFLOW_RUNNER_TOKENS names an unknown caller {name!r} "
                 f"(known: {', '.join(sorted(KNOWN_CALLERS))})"
             )
         if len(key) < MIN_TOKEN_LENGTH:
             raise RuntimeError(
-                f"WORKFLOW_WORKER_TOKENS: the key of {name!r} must be at least "
+                f"WORKFLOW_RUNNER_TOKENS: the key of {name!r} must be at least "
                 f"{MIN_TOKEN_LENGTH} characters"
             )
     if len(set(tokens.values())) != len(tokens):
-        raise RuntimeError("WORKFLOW_WORKER_TOKENS: two callers have the same key")
+        raise RuntimeError("WORKFLOW_RUNNER_TOKENS: two callers have the same key")
     return tokens
 
 
@@ -136,7 +137,7 @@ def get_settings() -> Settings:
     url = os.environ.get("DATABASE_URL", "").strip()
     if not url:
         raise RuntimeError("DATABASE_URL is required")
-    tokens = _service_tokens(os.environ.get("WORKFLOW_WORKER_TOKENS", ""))
+    tokens = _service_tokens(os.environ.get("WORKFLOW_RUNNER_TOKENS", ""))
     send_timeout = _whole_number("EXECUTOR_SEND_TIMEOUT_SECONDS", "60")
     if _whole_number("EXECUTOR_CLAIM_TIMEOUT_SECONDS", "300") < 2 * send_timeout:
         raise RuntimeError(

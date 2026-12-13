@@ -248,7 +248,7 @@ importers:
 
   services/mckesson-onboard-user-service: {}
 
-  services/mckesson-onboard-workflow-worker: {}
+  services/mckesson-onboard-workflow-runner: {}
 
 packages:
 

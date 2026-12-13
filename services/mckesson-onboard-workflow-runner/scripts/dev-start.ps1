@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Starts the workflow-worker for development, on port 8004, in the background.
+  Starts the workflow-runner for development, on port 8004, in the background.
 
 .DESCRIPTION
   Always the same port (8004), so dev-stop.ps1 can stop it every time. It refuses to start if the
@@ -11,8 +11,8 @@
       $env:DATABASE_URL = 'postgresql://<user>:<password>@localhost:5432/<database>'
 
   Settings it applies, unless you set them yourself first:
-    WORKFLOW_WORKER_TOKEN        dev-token-0123456789-abcdefgh (the staff BFF's key; a local development token only)
-    WORKFLOW_WORKER_TOKENS       built from it: {"bff-internal": <it>, "event-source": a dev key}
+    WORKFLOW_RUNNER_TOKEN        dev-token-0123456789-abcdefgh (the staff BFF's key; a local development token only)
+    WORKFLOW_RUNNER_TOKENS       built from it: {"bff-internal": <it>, "event-source": a dev key}
     WORKER_TEST_UI               true   the Workflow Runner at /wf-runner
     ENVIRONMENT                  local  the Runner is refused in any other environment
     WORKER_CONSUMER_ENABLED      true   the Postgres listener and the controller
@@ -32,7 +32,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$root = Split-Path -Parent $PSScriptRoot          # services/mckesson-onboard-workflow-worker
+$root = Split-Path -Parent $PSScriptRoot          # services/mckesson-onboard-workflow-runner
 $repo = Split-Path -Parent (Split-Path -Parent $root)
 
 if (-not $env:DATABASE_URL) {
@@ -46,9 +46,9 @@ if (Get-NetTCPConnection -State Listen -LocalPort $Port -ErrorAction SilentlyCon
     throw "Port $Port is already in use. Run scripts/dev-stop.ps1 first."
 }
 
-if (-not $env:WORKFLOW_WORKER_TOKEN) { $env:WORKFLOW_WORKER_TOKEN = 'dev-token-0123456789-abcdefgh' }
-if (-not $env:WORKFLOW_WORKER_TOKENS) {
-    $env:WORKFLOW_WORKER_TOKENS = '{"bff-internal": "' + $env:WORKFLOW_WORKER_TOKEN + '", "event-source": "dev-event-source-0123456789-abcd"}'
+if (-not $env:WORKFLOW_RUNNER_TOKEN) { $env:WORKFLOW_RUNNER_TOKEN = 'dev-token-0123456789-abcdefgh' }
+if (-not $env:WORKFLOW_RUNNER_TOKENS) {
+    $env:WORKFLOW_RUNNER_TOKENS = '{"bff-internal": "' + $env:WORKFLOW_RUNNER_TOKEN + '", "event-source": "dev-event-source-0123456789-abcd"}'
 }
 if (-not $env:WORKER_TEST_UI) { $env:WORKER_TEST_UI = 'true' }
 if (-not $env:ENVIRONMENT) { $env:ENVIRONMENT = 'local' }  # the Runner is refused anywhere else
@@ -91,9 +91,9 @@ if (-not $ready) {
     exit 1
 }
 
-Write-Host "workflow-worker is running on port $Port (database: $((($env:DATABASE_URL -split '/')[-1]) -replace '\?.*',''))"
+Write-Host "workflow-runner is running on port $Port (database: $((($env:DATABASE_URL -split '/')[-1]) -replace '\?.*',''))"
 Write-Host "  consumer : $env:WORKER_CONSUMER_ENABLED"
 Write-Host "  executor : $env:WORKER_EXECUTOR_ENABLED (adapters: $env:WORKER_ADAPTERS, rules: $env:WORKER_RULES)"
-Write-Host "  test page: http://localhost:$Port/wf-runner#token=$env:WORKFLOW_WORKER_TOKEN"
+Write-Host "  test page: http://localhost:$Port/wf-runner#token=$env:WORKFLOW_RUNNER_TOKEN"
 Write-Host "  log      : $out"
 Write-Host "Stop it with scripts/dev-stop.ps1"

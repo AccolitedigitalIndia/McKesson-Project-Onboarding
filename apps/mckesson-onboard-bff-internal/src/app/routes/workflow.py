@@ -1,4 +1,4 @@
-"""The workflow runner for staff: a gated pass-through to the internal workflow-worker.
+"""The workflow runner for staff: a gated pass-through to the internal workflow-runner.
 
 The staff app reads and works the onboarding tasks here and (for the configurator role) edits the
 workflow definition. The worker has no sign-in of its own, so this is where the person is checked:
@@ -15,9 +15,9 @@ workflow definition. The worker has no sign-in of its own, so this is where the 
 * Only the routes below are reachable: the configurator pass-through checks every path segment,
   and the worker's mock document upload and its dev test page are not exposed.
 
-``WORKFLOW_WORKER_URL`` is the worker's base URL (for example ``http://workflow-worker:8004``).
-``WORKFLOW_WORKER_TOKEN`` is this service's own key to the worker (the ``bff-internal`` entry of the
-worker's ``WORKFLOW_WORKER_TOKENS``), sent as ``X-Service-Token``.
+``WORKFLOW_RUNNER_URL`` is the worker's base URL (for example ``http://workflow-runner:8004``).
+``WORKFLOW_RUNNER_TOKEN`` is this service's own key to the worker (the ``bff-internal`` entry of the
+worker's ``WORKFLOW_RUNNER_TOKENS``), sent as ``X-Service-Token``.
 Nothing here logs a body: only ids, the route name, the status and the duration.
 """
 
@@ -60,11 +60,11 @@ router = APIRouter(prefix="/workflow", tags=["workflow"])
 
 
 def worker_url() -> str | None:
-    return (os.getenv("WORKFLOW_WORKER_URL") or "").strip().rstrip("/") or None
+    return (os.getenv("WORKFLOW_RUNNER_URL") or "").strip().rstrip("/") or None
 
 
 def worker_token() -> str | None:
-    return (os.getenv("WORKFLOW_WORKER_TOKEN") or "").strip() or None
+    return (os.getenv("WORKFLOW_RUNNER_TOKEN") or "").strip() or None
 
 
 async def get_worker_client() -> AsyncIterator[httpx.AsyncClient]:
@@ -89,7 +89,7 @@ async def _call(
     base, token = worker_url(), worker_token()
     if base is None or token is None:
         log.error(
-            "workflow_worker_not_configured", url_set=base is not None, token_set=token is not None
+            "workflow_runner_not_configured", url_set=base is not None, token_set=token is not None
         )
         raise HTTPException(status_code=503, detail="The workflow service is not configured")
     headers = {
@@ -108,7 +108,7 @@ async def _call(
         )
     except httpx.HTTPError as exc:
         log.error(
-            "workflow_worker_call_failed",
+            "workflow_runner_call_failed",
             route=route,
             method=method,
             error_type=type(exc).__name__,
@@ -118,7 +118,7 @@ async def _call(
             status_code=502, detail="The workflow service is not reachable"
         ) from None
     log.info(
-        "workflow_worker_called",
+        "workflow_runner_called",
         route=route,
         method=method,
         status=upstream.status_code,

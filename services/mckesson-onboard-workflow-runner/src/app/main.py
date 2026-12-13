@@ -6,7 +6,7 @@ signal the listener sends and scans the inbox table (``runtime/inbox.py``). Ther
 poller: time arrives as events (``runtime/scheduled.py``). The sweep is not written yet.
 
 Run with ``uvicorn app.main:create_app --factory`` (it reads DATABASE_URL and
-WORKFLOW_WORKER_TOKEN from the environment).
+WORKFLOW_RUNNER_TOKEN from the environment).
 """
 
 from __future__ import annotations
@@ -187,7 +187,7 @@ def create_app(
     # The built-in docs routes are open to anyone, so they are off unless asked for.
     docs = resolved.enable_docs
     app = FastAPI(
-        title="Workflow Worker",
+        title="Workflow Runner",
         version=__version__,
         lifespan=lifespan,
         docs_url="/docs" if docs else None,

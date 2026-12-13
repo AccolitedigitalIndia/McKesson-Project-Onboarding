@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Stops the workflow-worker dev server (every process of it). The same as dev-stop.ps1.
+# Stops the workflow-runner dev server (every process of it). The same as dev-stop.ps1.
 # uvicorn runs as several processes, so this stops every one whose command line runs this app
 # (app.main:create_app) on the port (8004 unless PORT is set) and then checks that the port is free.
 # A worker on another port, and other programs, are left alone.
@@ -16,7 +16,7 @@ fi
 pattern="app\.main:create_app.*--port $PORT"
 pids="$(pgrep -f "$pattern" || true)"
 if [ -z "$pids" ]; then
-  echo "No workflow-worker process is running."
+  echo "No workflow-runner process is running."
 else
   for pid in $pids; do
     echo "Stopping process $pid"
@@ -33,7 +33,7 @@ elif command -v ss >/dev/null 2>&1; then ss -ltn "sport = :$PORT" 2>/dev/null | 
 else (echo >"/dev/tcp/127.0.0.1/$PORT") >/dev/null 2>&1 && still=0
 fi
 if [ "$still" -eq 0 ]; then
-  echo "Port $PORT is still in use. It is not the workflow-worker, or it did not stop." >&2
+  echo "Port $PORT is still in use. It is not the workflow-runner, or it did not stop." >&2
   exit 1
 fi
 echo "Port $PORT is free."

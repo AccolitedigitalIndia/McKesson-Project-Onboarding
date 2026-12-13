@@ -51,9 +51,9 @@
     "service": "onboard-mcp"
   },
   {
-    "image": "workflow-worker",
-    "dockerfile": "services/mckesson-onboard-workflow-worker/Dockerfile",
+    "image": "workflow-runner",
+    "dockerfile": "services/mckesson-onboard-workflow-runner/Dockerfile",
     "context": ".",
-    "service": "workflow-worker"
+    "service": "workflow-runner"
   }
 ]
