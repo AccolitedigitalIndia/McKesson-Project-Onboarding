@@ -38,17 +38,25 @@ runs:
           echo "files<<EOF"
           case "$PROJECTS" in
             "" | all) echo "**/poetry.lock" ;;
-            none) echo "package.json" ;;
+            none) echo "unused" ;;
             *) tr ',' '\n' <<<"$PROJECTS" | sed -E 's#^[[:space:]]+|[[:space:]/]+$##g; /^$/d; s#$#/poetry.lock#' ;;
           esac
           echo "EOF"
         } >> "$GITHUB_OUTPUT"
 
+    # With no Python project to install there is no virtualenv folder, and the cache step would fail when it
+    # tries to save it ("Cache folder path ... doesn't exist"): so no cache for "none".
     - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+      if: inputs.python-projects != 'none'
       with:
         python-version: "3.11"
         cache: poetry
         cache-dependency-path: ${{ steps.locks.outputs.files }}
+
+    - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+      if: inputs.python-projects == 'none'
+      with:
+        python-version: "3.11"
 
     # ruff is the root `lint:python` script's, which runs `ruff` from the PATH (the lock files hold 0.15 to
     # 0.17; this is the newest).
