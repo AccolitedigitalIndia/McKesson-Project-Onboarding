@@ -23,7 +23,16 @@ from fastapi import APIRouter, HTTPException, Request, Response
 ADMIN_PERMISSION = "roles.manage"
 _SEGMENT = re.compile(r"[A-Za-z0-9_-]+")
 # The first segments of the worker routes the page uses: nothing else is reachable from here.
-_ALLOWED = {"tasks", "events", "outbox", "documents", "configurator", "test-ui"}
+_ALLOWED = {
+    "tasks",
+    "events",
+    "outbox",
+    "documents",
+    "configurator",
+    "test-ui",
+    "onboardings",  # handoff readiness: GET /onboardings/{id}/milestones
+    "staff",  # who holds a role, for the task owner picker: GET /staff?role=
+}
 _BASE = "/wf-runner/api"
 _INJECT = f'<script>window.WF_API_BASE = "{_BASE}";</script>'
 

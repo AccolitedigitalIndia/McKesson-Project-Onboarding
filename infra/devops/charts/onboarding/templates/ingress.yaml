@@ -9,6 +9,7 @@ Single-host layout: the web app and the API share one origin, like the Vite dev 
   /*       -> web-customer
 */}}
 {{- $host := .Values.ingress.singleHost }}
+{{- if .Values.ingress.customerRoutes }}
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
@@ -77,6 +78,7 @@ spec:
               service:
                 name: bff-customer
                 port: { number: {{ .Values.bffCustomer.port }} }
+{{- end }}
 {{- end }}
 {{- $inv := .Values.ingress.invitationService }}
 {{- if and $inv $inv.enabled }}

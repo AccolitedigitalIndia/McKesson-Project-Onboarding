@@ -29,7 +29,7 @@ Admin ── browser ──> staff host ──> web-internal (the portal)
 | Ingress route | `internalIngress.wfRunner: true` | the same | chart `templates/internal-ingress.yaml` |
 | Workflow definitions | not loaded yet | not loaded | `infra/devops/jobs/workflow-seed.yaml` (writes to the database) |
 | An Admin user | not checked | not checked | a pre-provisioned staff user with the `portal.admin` role |
-| Staff host: DNS, TLS, Okta | **missing** (`mck-staff.dev-bounteous.com`) | not decided | outside Terraform and this repo (IT, certificate, Okta admin) |
+| Staff host: DNS, TLS, Okta | `mck.dev-bounteous.com` (the customer app is parked there, `ingress.customerRoutes: false`) | not decided | outside Terraform and this repo (IT, certificate, Okta admin) |
 
 ## Key Vault secrets (names only; values are made up at setup and never stored in the repo)
 
