@@ -32,18 +32,27 @@ from .tools import MAX_CONTENT_BYTES, limit_payload, limit_text
 
 log = get_logger(__name__)
 
-ENGINE_DIR = (
-    Path(__file__).resolve().parents[4] / "rule-engine"
-)  # fixed: never from the environment
+
+def _engine_dir() -> Path | None:
+    """The checkout's rule-engine folder, or None when this file is not inside a checkout.
+
+    In the container image the code sits at /app/src, too shallow for the checkout depth.
+    """
+    parents = Path(__file__).resolve().parents
+    return parents[4] / "rule-engine" if len(parents) > 4 else None
+
+
+ENGINE_DIR = _engine_dir()  # fixed: never from the environment
 
 
 def engine_available(settings: Settings) -> bool:
     """The engine tools are offered only locally, from the checkout's own rule-engine folder."""
-    return settings.is_local and ENGINE_DIR.is_dir()
+    return settings.is_local and ENGINE_DIR is not None and ENGINE_DIR.is_dir()
 
 
 def _engine() -> Any:
     """Import the engine on first use, so the other tools still work if it is not installed."""
+    assert ENGINE_DIR is not None  # engine_available() gates every caller
     if str(ENGINE_DIR) not in sys.path:
         sys.path.insert(0, str(ENGINE_DIR))
     from live import engine
