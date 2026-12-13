@@ -344,7 +344,9 @@ def upgrade() -> None:
     if approver is None:
         raise RuntimeError(
             "Cannot release {workflow_key} version {version}: no active internal user holds the portal.admin role, "
-            "and a version needs an approver. Give an admin the role and run the migration again."
+            "and a version needs an approver. Create the first administrator (dev and QA: python -m session_login.import_cli, "
+            "which needs the password-login tables, so run alembic upgrade PWLOGIN_0002 first) or give an existing staff user the role, "
+            "then run the migration again."
         )
 
     scripts = sorted(_FOLDER.glob("*.sql"))

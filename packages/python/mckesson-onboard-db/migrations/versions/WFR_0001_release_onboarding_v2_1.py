@@ -14,7 +14,7 @@ flag. Skipped when the version is already published or retired. The downgrade do
 version cannot be withdrawn.
 
 Revision ID: WFR_0001
-Revises: RULE_0001
+Revises: PWLOGIN_0002
 """
 
 from __future__ import annotations
@@ -27,7 +27,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision = "WFR_0001"
-down_revision = "RULE_0001"
+down_revision = "PWLOGIN_0002"
 branch_labels = None
 depends_on = None
 
@@ -111,7 +111,9 @@ def upgrade() -> None:
     if approver is None:
         raise RuntimeError(
             "Cannot release onboarding_v2 version 1: no active internal user holds the portal.admin role, "
-            "and a version needs an approver. Give an admin the role and run the migration again."
+            "and a version needs an approver. Create the first administrator (dev and QA: python -m session_login.import_cli, "
+            "which needs the password-login tables, so run alembic upgrade PWLOGIN_0002 first) or give an existing staff user the role, "
+            "then run the migration again."
         )
 
     scripts = sorted(_FOLDER.glob("*.sql"))

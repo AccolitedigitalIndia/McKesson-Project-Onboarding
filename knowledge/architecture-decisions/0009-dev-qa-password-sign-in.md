@@ -93,7 +93,7 @@ exception.
   one environment.
 - The migrate Job must receive `ENVIRONMENT`; without it the revision silently skips (the safe
   direction) **and is recorded as applied**, so a later run with `ENVIRONMENT=dev` does nothing.
-  Recovery: `alembic downgrade WFR_0001` (the revision before `PWLOGIN_0001`; the downgrade is
+  Recovery: `alembic downgrade RULE_0001` (the revision before `PWLOGIN_0001`; the downgrade is
   safe when the table is missing), then `alembic upgrade head`, both with `ENVIRONMENT=dev` (or `qa`).
 - Anyone who knows an address can lock that account for 15 minutes by failing five times; that is
   inherent to a lockout. Each route also has a per-client request limit (`session_login.rate_limit`,
