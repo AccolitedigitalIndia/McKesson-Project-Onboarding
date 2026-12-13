@@ -48,30 +48,38 @@ jobs:
           pnpm typecheck:login
           pnpm typecheck:wf
 
+  # One job per module, so the unit tests of every module run at the same time; each installs only its own project.
+  # The shared Python libraries run in one job: each takes seconds, so a job apiece would be mostly set-up. A module
+  # with a `test` script that is not listed here is not run in CI: add it (see the `test` scripts of the workspaces).
   unit:
-    name: unit tests
+    name: "unit tests: ${{ matrix.module }}"
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { module: web-customer, run: "pnpm turbo run test --filter=@mckesson/web-customer", projects: "none" }
+          - { module: web-internal, run: "pnpm turbo run test --filter=@mckesson/web-internal", projects: "none" }
+          - { module: js packages, run: "pnpm turbo run test --filter=@mckesson/api-types --filter=@mckesson/auth --filter=@mckesson/design-tokens --filter=@mckesson/ui", projects: "none" }
+          - { module: bff-customer, run: "pnpm turbo run test --filter=@mckesson/bff-customer", projects: "apps/mckesson-onboard-bff-customer" }
+          - { module: bff-internal, run: "pnpm turbo run test --filter=@mckesson/bff-internal", projects: "apps/mckesson-onboard-bff-internal" }
+          - { module: invitation-service, run: "pnpm turbo run test --filter=@mckesson/invitation-service", projects: "services/mckesson-onboard-invitation-service" }
+          - { module: user-service, run: "pnpm turbo run test --filter=@mckesson/user-service", projects: "services/mckesson-onboard-user-service" }
+          - { module: workflow-runner, run: "pnpm turbo run test --filter=@mckesson/workflow-runner", projects: "services/mckesson-onboard-workflow-runner" }
+          - { module: rules, run: "pnpm turbo run test --filter=@mckesson/onboard-rules", projects: "services/mckesson-onboard-rules" }
+          - { module: mcp, run: "pnpm turbo run test --filter=@mckesson/onboard-mcp && pnpm test:mcp", projects: "services/mckesson-onboard-mcp" }
+          - { module: python libraries, run: "pnpm db:test && pnpm test:session && pnpm test:authz && pnpm test:login && pnpm test:wf", projects: "packages/python/mckesson-onboard-db,packages/python/mckesson-onboard-session-core,packages/python/mckesson-onboard-authz-core,packages/python/mckesson-onboard-session-login,packages/python/mckesson-onboard-workflow-engine" }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - uses: ./.github/actions/setup-repo
+        with:
+          python-projects: ${{ matrix.projects }}
 
       - name: Run
-        run: |
-          pnpm test
-          pnpm db:test
-          pnpm test:session
-          pnpm test:authz
-          pnpm test:login
-          pnpm test:wf
-          pnpm test:mcp
+        run: ${{ matrix.run }}
 
-  # One job per integration suite, each with its own PostgreSQL, so every suite runs at the same time and none can wipe
-  # another's tables (several of them drop and rebuild their schemas). To add a suite, add a line to the matrix.
-  # Which parts of the repository a pull request touches. The database package's integration tests (migrations,
-  # triggers, constraints) only need to run when something that can change them changed; on every push to dev
-  # (the call from dev-pipeline.yml) they always run.
   changes:
     name: what changed
     runs-on: ubuntu-latest
