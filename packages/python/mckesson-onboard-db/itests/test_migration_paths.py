@@ -113,7 +113,7 @@ async def test_concurrent_upgrades_are_serialised_by_the_advisory_lock(engine: A
     developers start together. Without the lock they race to create the same tables and one fails."""
     await wipe_database()
     command = [sys.executable, "-m", "alembic", "-c", "alembic.ini", "upgrade", "head"]
-    env = {**os.environ, "DATABASE_URL": sync_url()}
+    env = {**os.environ, "DATABASE_URL": sync_url(), "ENVIRONMENT": "dev", "PWLOGIN_SEED": "off"}
     # Output goes to files, not pipes: nobody reads a pipe until the run is over, and a run that
     # fills the pipe buffer (a full upgrade logs a lot) blocks while holding the migration lock,
     # so the other runs wait for it until their lock timeout.
@@ -151,7 +151,13 @@ async def test_a_stuck_lock_makes_a_run_fail_instead_of_hanging(engine: AsyncEng
     assert found, "MIGRATION_LOCK_KEY not found in env.py"
     key = int(found.group(1).replace("_", ""))
     command = [sys.executable, "-m", "alembic", "-c", "alembic.ini", "upgrade", "head"]
-    env = {**os.environ, "DATABASE_URL": sync_url(), "MIGRATION_LOCK_TIMEOUT_SECONDS": "2"}
+    env = {
+        **os.environ,
+        "DATABASE_URL": sync_url(),
+        "ENVIRONMENT": "dev",
+        "PWLOGIN_SEED": "off",
+        "MIGRATION_LOCK_TIMEOUT_SECONDS": "2",
+    }
 
     async with engine.connect() as holder:
         await holder.execute(text("SELECT pg_advisory_lock(:k)"), {"k": key})  # held until unlocked
@@ -190,7 +196,12 @@ async def test_downgrading_0004_refuses_while_users_are_invited(engine: AsyncEng
         result = subprocess.run(
             [sys.executable, "-m", "alembic", "-c", "alembic.ini", "downgrade", "0003"],
             cwd=MODULE_ROOT,
-            env={**os.environ, "DATABASE_URL": sync_url()},
+            env={
+                **os.environ,
+                "DATABASE_URL": sync_url(),
+                "ENVIRONMENT": "dev",
+                "PWLOGIN_SEED": "off",
+            },
             capture_output=True,
             text=True,
         )
@@ -285,7 +296,7 @@ def _alembic_result(*args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         [sys.executable, "-m", "alembic", "-c", "alembic.ini", *args],
         cwd=MODULE_ROOT,
-        env={**os.environ, "DATABASE_URL": sync_url()},
+        env={**os.environ, "DATABASE_URL": sync_url(), "ENVIRONMENT": "dev", "PWLOGIN_SEED": "off"},
         capture_output=True,
         text=True,
     )

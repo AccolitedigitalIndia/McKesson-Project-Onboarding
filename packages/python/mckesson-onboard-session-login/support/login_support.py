@@ -112,6 +112,9 @@ def migrated() -> Iterator[str]:
         env={
             **{k: v for k, v in os.environ.items() if k not in ("VIRTUAL_ENV", "POETRY_ACTIVE")},
             "DATABASE_URL": url,
+            # PWLOGIN_0001 (the password table) is created only in dev and qa.
+            "ENVIRONMENT": "dev",
+            "PWLOGIN_SEED": "off",
         },
     )
     yield url

@@ -77,3 +77,64 @@ export const SESSION_WARNING = {
   // Not in Figma (added): "Stay logged in" could not reach the server.
   failed: "We couldn't keep you signed in. Check your connection and try again.",
 } as const;
+
+// The dev/QA-only email + password page (/login/ba, ADR-0009). Not linked from anywhere: people type
+// the address. The wording is deliberately plain.
+export const PASSWORD_LOGIN = {
+  title: "Sign in with email and password",
+  intro: "For development and QA environments only.",
+  emailLabel: "Email address",
+  passwordLabel: "Password",
+  show: "Show",
+  hide: "Hide",
+  submit: "Sign in",
+  submitting: "Signing in…",
+  wrong: "The email or password is incorrect.",
+  unavailable: "Password sign-in is not available in this environment.",
+  failed: "Something went wrong. Try again.",
+  reference: (ref: string) => `Reference: ${ref}`,
+  continue: "Continue",
+  checking: "Checking…",
+  noAccount: "No account was found for this email address.",
+  // First-time password
+  setupTitle: "Choose your password",
+  setupIntro: "Confirm who you are with the details you gave us, then choose a password.",
+  dobLabel: "Date of birth",
+  answerLabel: "Your answer",
+  newPasswordLabel: "New password",
+  confirmPasswordLabel: "Repeat the new password",
+  setupSubmit: "Set password and sign in",
+  setupSubmitting: "Setting password…",
+  setupWrong: "The details do not match.",
+  passwordSetSignIn: "Your password is set. Sign in with it.",
+  passwordRules: "The password must have at least 12 characters.",
+  passwordsDiffer: "The two passwords are not the same.",
+  dobMissing: "Enter your complete date of birth (day, month and year).",
+  answersMissing: "Answer both questions.",
+  back: "Use a different email",
+} as const;
+
+// Admin page: import people from a CSV (dev and QA only, ADR-0009).
+export const USER_IMPORT = {
+  title: "Import users",
+  intro:
+    "Add people from a CSV file. Each person is created ready to choose a password: on /login/ba they enter their email, then the date of birth and the answers you give here.",
+  templateLink: "Download the CSV template",
+  templateHelp:
+    "Replace the two example rows, and fill in every answer: the template leaves answer_1 and answer_2 empty on purpose, and a file with any required value missing is refused. Required for everyone: email, display_name, user_type, tenant_code, date_of_birth, question_1, answer_1, question_2, answer_2. Staff (internal) also need a role and an existing internal tenant; customer contacts (external) need a customer tenant code and no role. Dates are YYYY-MM-DD or DD/MM/YYYY. Someone who already exists is left as they are.",
+  fileLabel: "CSV file",
+  submit: "Import",
+  submitting: "Importing…",
+  chooseFile: "Choose a CSV file first.",
+  tooLarge: "The file is larger than 256 KB.",
+  readFailed: "The file could not be read.",
+  done: (created: number, exists: number) =>
+    `${created} created, ${exists} already existed (left as they are).`,
+  rejectedTitle: "Nothing was imported. Fix these and upload the file again:",
+  problem: (line: number, column: string, message: string) =>
+    `${line > 0 ? `Line ${line}` : "File"}${column ? `, ${column}` : ""}: ${message}`,
+  unavailable: "User import is not available in this environment.",
+  forbidden: "Only an administrator can import users.",
+  notCsv: "The server did not accept the file as a CSV.",
+  failed: "Something went wrong. Try again.",
+} as const;

@@ -1,0 +1,118 @@
+# ADR-0009: Email + password sign-in for the dev and QA environments
+
+- **Status:** Proposed (built on branch `feat/dev-qa-password-login`, cut from `wf-engine/impl`).
+- **Date:** 2026-12-13
+- **Scope:** a second way to sign in, only in `dev` and `qa`. **Out of scope:** production and any
+  other environment; MFA, self-registration, password reset by email; replacing Okta.
+
+## 1. Context
+
+Okta is the identity provider (ADR-0001, ADR-0004, ADR-0006). The dev and QA environments use
+Okta *developer* tenants, which limit who can be provisioned, so people cannot sign in to those
+environments without an Okta account. CLAUDE.md said there is no mock sign-in and no demo mode; that
+stays true for production and for the Okta flow. This ADR adds one explicit, environment-limited
+exception.
+
+## 2. Decision
+
+1. **D1: separate routes.** In both BFFs (`bff-customer` serves only `external` users,
+   `bff-internal` only `internal` users): `POST /auth/password/login` `{email, password}` answers `204`
+   and sets the same session cookie an Okta sign-in sets; `POST /auth/password/status` `{email}` says
+   whether the address has chosen a password (and gives its two security questions if not);
+   `POST /auth/password/set-password` lets a user with no password choose one (D3). All three are
+   public and same-origin only. The Okta routes are not changed.
+2. **D2: one session path.** After the password is checked, the route calls the same
+   `SessionService.login` as the Okta sign-in (active status, tenant, permissions, one session per
+   user). Authorization (ADR-0007) and tenancy (ADR-0008) are untouched: permissions are still read
+   from the database on every call, and service tokens are minted from the live session as before.
+   The session row has `idp_issuer = 'password-login'`, no `idp_session_id` and no refresh token.
+   `user_addon_info.okta_user_id` stays NULL (it is optional).
+3. **D3: people are created by us; users choose their own password once.** For each person we collect
+   the email, the date of birth and two security questions with answers (free text), in a CSV file.
+   **No person is written in a migration**: a date of birth and two short answers have few possible
+   values, so even argon2id hashes of them in git could be cracked offline by anyone who can read the
+   repository, who could then choose that person's password first (`TEST_USERS` in `PWLOGIN_0002` stays
+   empty and a unit test keeps it so). The first administrator is created by an operator with
+   `python -m session_login.import_cli users.csv` (needs `ENVIRONMENT=dev|qa` and `DATABASE_URL`;
+   the file is kept off git and deleted afterwards); further people through the admin page (D8). Each
+   gets the user, tenant membership, role and a `user_credential` row **without a password**, with the
+   date and answers stored as argon2id hashes and the two questions as typed. On `/login/ba` the user enters the email; if no password is set
+   the page asks for the date of birth and both answers and, if all three match, for a new password
+   (12 characters or more, twice). It works once (guarded by `password_hash IS NULL`), has its own
+   lockout (5 failures, 15 minutes), checks all three secrets every time and refuses with one answer.
+   `PWLOGIN_0002` also maps `portal.admin` to its permissions (a frozen copy of the matrix) in dev and
+   qa only, because `ROLE_0001` left every role empty and a staff user whose role holds nothing gets no
+   session. `PWLOGIN_SEED=off` skips the people and the grant; the test suites use it.
+   There is no self-registration and no emailed reset; a forgotten password is reset by an operator
+   clearing `password_hash` in the database (`UPDATE onboard.user_credential SET password_hash = NULL WHERE user_uid = ...`), after which the person goes through the set-up questions again.
+4. **D4: storage.** `onboard.user_credential` (argon2id hashes of the password, date of birth and
+   answers; the two questions; `failed_attempts`/`locked_until` for the sign-in and
+   `setup_failed_attempts`/`setup_locked_until` for the first-time set-up), one row per user, deleted
+   with the user; `password_hash` is NULL until chosen. Five failed attempts lock the account for 15 minutes;
+   the counters are in the database, so they hold across replicas. Passwords are at least 12
+   characters (checked when set, not when signing in).
+5. **D5: only dev and qa, six ways.**
+   - The BFF refuses to start if `PASSWORD_LOGIN` is on and `ENVIRONMENT` is not `dev` or `qa`
+     (an unset `ENVIRONMENT` counts as production). The route is not mounted otherwise (404).
+   - The Helm chart refuses to render the flag when `global.environment` is not `dev` or `qa`.
+   - The Alembic revisions `PWLOGIN_0001` (table) and `PWLOGIN_0002` (the `portal.admin` grant) act **only** when `ENVIRONMENT` is `dev` or
+     `qa`; elsewhere (unset included) `upgrade()` and `downgrade()` do nothing and log
+     `migration_skipped_not_dev_qa`. Production records the revision as applied and has no table.
+     Both migrate Jobs therefore pass `ENVIRONMENT` (`jobs/db-migrate.yaml` through `run-job.sh`,
+     and the chart's hook Job from `global.environment`). `alembic check` without it reports the
+     missing table, which is expected outside dev and qa.
+   - `PWLOGIN_0002` creates no one elsewhere; it records itself as applied and does nothing.
+   - A startup warning, `password_login_enabled`, makes it visible in the logs.
+6. **D6: every refusal looks the same.** Unknown email, wrong password, wrong user type, no
+   credential, locked, disabled, no tenant: one `401` with a support reference; the reason is only in
+   the log. Unknown accounts cost the same hash verification. The one exception is staff with no
+   role yet, who get `403 role_pending` after a correct password, as the Okta flow sends them to the
+   "role being set up" page.
+8. **D8: administrators import people from a CSV (dev and qa).** The admin page `/internal/admin` of
+   the staff app has an "Import users" section with a template kept in the code base
+   (`apps/web-internal/public/templates/user-import-template.csv`). It posts the file to
+   `POST /api/admin/password-users/import` (`bff-internal`, `roles.manage` only, mounted only where the
+   sign-in flag is on, so dev and qa). Columns: `email, display_name, user_type, tenant_code,
+   tenant_name, role, is_primary, date_of_birth, question_1, answer_1, question_2, answer_2`; the
+   date is `YYYY-MM-DD` or day-first. The whole file is checked first (roles, tenants, duplicates,
+   at most 100 rows, 256 KB) and **nothing is written if any row is wrong**; the 422 answer lists
+   line and column, never a value. Each new person gets the same rows as `PWLOGIN_0002` (user,
+   tenant, role or `is_primary`, a credential with no password; the date and answers hashed), so
+   they choose a password on `/login/ba`. Someone who already exists is left untouched. Logs carry
+   counts and the administrator's id only. The file holds dates of birth and answers in clear text
+   on the administrator's machine: handle it like a password list.
+7. **D7: the page.** The web apps get one new page, `/login/ba`, that nobody links to: people type
+   the address. It posts to the route above. The only existing screen that changed is the staff admin
+   page (D8), which gains the import section.
+
+## 3. Consequences
+
+- A real second door exists on the public dev and QA hostnames, limited to accounts that were given
+  a password, with a slow hash and a lockout.
+- QA no longer exercises only the Okta path unless people choose it; keep an Okta check in at least
+  one environment.
+- The migrate Job must receive `ENVIRONMENT`; without it the revision silently skips (the safe
+  direction) **and is recorded as applied**, so a later run with `ENVIRONMENT=dev` does nothing.
+  Recovery: `alembic downgrade WFR_0001` (the revision before `PWLOGIN_0001`; the downgrade is
+  safe when the table is missing), then `alembic upgrade head`, both with `ENVIRONMENT=dev` (or `qa`).
+- Anyone who knows an address can lock that account for 15 minutes by failing five times; that is
+  inherent to a lockout. Each route also has a per-client request limit (`session_login.rate_limit`,
+  per minute: 30 for `/status`, 10 for `/login`, 10 for `/set-password`; the client is the
+  `X-Forwarded-For` entry the trusted proxy appended, `TRUSTED_PROXY_COUNT`, in the process only, so
+  each replica counts for itself), answered with `429` and `Retry-After`. Credential checks are
+  bounded at 4 per process; one that finds no free slot within 5 seconds is answered `503` instead
+  of queueing, and a contended account row is refused at once. The limit slows probing and lockout
+  abuse from one address; it does not stop a determined attacker with many addresses, so the
+  sign-in stays limited to dev and QA.
+- The first-time proof (date of birth and two answers) is only as secret as the person keeps it;
+  whoever knows them can choose the password first. `/auth/password/status` says whether an address is a
+  user here (the page shows its button only for one) and, if it has no password, its two questions, so
+  the test list can be probed one address at a time, at the per-client rate above. Accepted for test
+  accounts in dev and qa.
+- Logs carry ids and reason codes, never the email, the password or the hash (ADR-0005).
+
+## 4. Removal
+
+When the Okta limits are lifted: delete `session_login/password_login*.py` and `passwords.py`, the
+`login_with_password` method, the route wiring in both BFFs, the two pages, the chart
+guard and values, and add a migration that drops `onboard.user_credential`.

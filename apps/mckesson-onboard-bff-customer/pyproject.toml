@@ -34,6 +34,7 @@ azure-identity = ">=1.16"
 aiohttp = ">=3.9"
 beautifulsoup4 = ">=4.12"
 nh3 = ">=0.2.17"
+argon2-cffi = ">=23.1"
 
 [tool.poetry.group.dev.dependencies]
 ruff = ">=0.9"

@@ -70,6 +70,9 @@ bffCustomer:
     # OKTA_ARCHIVE_CONTAINER: <container created by Terraform>
     OKTA_ARCHIVE_BLOB_TIER: Cold
     OKTA_ARCHIVE_MASK_PII: "true"
+    # Dev/QA-only email + password sign-in at /login/ba (ADR-0009). The chart refuses to render this in any other
+    # environment and the API refuses to start with it.
+    PASSWORD_LOGIN: "true"
     # STAFF_EMAIL_DOMAINS / STAFF_SIGNIN_URL deliberately unset: no staff hand-off (bff-internal is not deployed).
 
 ingress:
