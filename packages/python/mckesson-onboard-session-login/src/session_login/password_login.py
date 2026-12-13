@@ -26,6 +26,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, cast
+from weakref import WeakKeyDictionary
 
 from mckesson_logging import get_logger
 from session_core.sessions import UserRef
@@ -67,16 +68,19 @@ LOCK_DURATION = timedelta(minutes=15)
 
 _TRUE = ("1", "true", "yes", "on")
 
-_slots: asyncio.Semaphore | None = None
+# One semaphore per event loop: a semaphore made on one loop must not be awaited on another (tests
+# start a new loop each), and nothing outlives its loop.
+_slots: WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore] = WeakKeyDictionary()
 
 
 def check_slots() -> asyncio.Semaphore:
     """The bound on concurrent credential checks. Take it BEFORE opening the transaction, so a
     request that waits for its turn holds no database connection (use `check_slot()`)."""
-    global _slots
-    if _slots is None:
-        _slots = asyncio.Semaphore(MAX_CONCURRENT_CHECKS)
-    return _slots
+    loop = asyncio.get_running_loop()
+    slots = _slots.get(loop)
+    if slots is None:
+        slots = _slots[loop] = asyncio.Semaphore(MAX_CONCURRENT_CHECKS)
+    return slots
 
 
 class CheckBusy(RuntimeError):

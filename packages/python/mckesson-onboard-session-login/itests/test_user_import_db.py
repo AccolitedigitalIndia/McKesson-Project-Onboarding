@@ -131,3 +131,27 @@ async def test_tenant_and_role_must_fit_the_kind_of_person(
     with pytest.raises(ImportRejected) as e:
         await _import(_file(line))
     assert column in [p.column for p in e.value.problems]
+
+
+async def test_the_operator_command_creates_people_in_the_database(
+    db: None, tmp_path: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import asyncio
+    import os
+
+    from session_login.import_cli import main
+
+    path = tmp_path / "users.csv"  # type: ignore[operator]
+    path.write_bytes(_file(STAFF, CONTACT))
+    monkeypatch.setenv("ENVIRONMENT", "dev")
+    monkeypatch.setenv("DATABASE_URL", os.environ["TEST_DATABASE_URL"])
+    assert await asyncio.to_thread(main, [str(path)]) == 0
+    assert await _count("onboard.user_credential WHERE password_hash IS NULL") == 2
+    # Run again: everyone exists, nothing changes.
+    assert await asyncio.to_thread(main, [str(path)]) == 0
+    assert await _count("onboard.user_credential") == 2
+    # A file with a wrong row writes nothing and says so.
+    bad = tmp_path / "bad.csv"  # type: ignore[operator]
+    bad.write_bytes(_file(STAFF.replace("ivy@example.com", "not-an-email")))
+    assert await asyncio.to_thread(main, [str(bad)]) == 1
+    assert await _count("onboard.user_credential") == 2
