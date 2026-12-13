@@ -144,3 +144,9 @@ services:
 # API pod is up (its Key Vault mount creates bff-customer-env, which the Job reads).
 migration:
   enabled: false
+
+# Where the customer app will be once it has a host of its own. Only baked into the web-internal image (deploy.yml,
+# VITE_CUSTOMER_APP_URL): web-internal refuses to start if this is its own origin, and while customerRoutes is false the
+# staff app has singleHost. Nothing is served there yet.
+webInternal:
+  customerAppUrl: https://mck-customer.dev-bounteous.com

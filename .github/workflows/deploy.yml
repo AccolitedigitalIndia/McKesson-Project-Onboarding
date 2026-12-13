@@ -174,10 +174,16 @@ jobs:
           # build fails without it. Its API calls go to the same origin, through the staff ingress.
           if [ "${{ matrix.image }}" = web-internal ]; then
             host=$(yq -e '.ingress.singleHost' "$VALUES_FILE")
+            customer_url="https://$host"
+            # web-internal refuses to start when this URL is its own origin (/login would redirect to itself). When
+            # the customer app is parked and the staff app has the host, the file names where the customer app will be.
+            if [ "$(yq -r '.ingress.customerRoutes' "$VALUES_FILE")" = false ]; then
+              customer_url=$(yq -e '.webInternal.customerAppUrl' "$VALUES_FILE")
+            fi
             {
               echo "args<<EOF"
               echo "APP=web-internal"
-              echo "VITE_CUSTOMER_APP_URL=https://$host"
+              echo "VITE_CUSTOMER_APP_URL=$customer_url"
               echo "EOF"
             } >> "$GITHUB_OUTPUT"
             exit 0
