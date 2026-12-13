@@ -8,7 +8,7 @@ from app.authz_wiring import COOKIE_NAME, build_interceptor
 from app.db.engine import check_db_configuration, dispose_engine, get_sessionmaker
 from app.deps import Staff
 from app.mock import users as mock_staff
-from app.routes import admin, me, wf_runner, workflow
+from app.routes import admin, me, password_users, wf_runner, workflow
 from auth_core.oidc import is_development_env
 from auth_core.session_login import (
     SessionStore,
@@ -27,6 +27,7 @@ from mckesson_logging import (
     init_telemetry,
     register_access_denied_handler,
 )
+from session_login.password_login_router import PASSWORD_LOGIN_PATHS, password_login_router
 from session_login.select import build_session_backend, login_settings_provider
 
 configure_logging()
@@ -112,6 +113,13 @@ def create_app(
         app.include_router(build_mock_federation_router())
     # A sign-in refused for want of a role lands on the staff app's "role being set up" page.
     app.include_router(build_auth_router(login_event="staff_login", role_pending_redirect=True))
+    # Dev and QA only (PASSWORD_LOGIN, ADR-0009): POST /auth/password/login for staff. The route
+    # does not exist anywhere else, and the flag in another environment stops the boot here.
+    password_login = password_login_router(only_user_type=UserType.INTERNAL.value)
+    if password_login is not None:
+        app.include_router(password_login)
+        # The same switch brings the admin's CSV import of those people (roles.manage only).
+        app.include_router(password_users.router)
     app.include_router(me.router)
     app.include_router(admin.router)
     app.include_router(workflow.router)
@@ -150,7 +158,7 @@ def create_app(
         return {"status": "ok", "version": "0.1.0"}
 
     # Routes that come from auth-core cannot carry our decorator.
-    mark_public(app, paths=_SESSION_LOGIN_PATHS)
+    mark_public(app, paths=(*_SESSION_LOGIN_PATHS, *PASSWORD_LOGIN_PATHS))
     # The service does not start with a route the interceptor cannot cover.
     assert_routes_declared(app, docs_ok=is_dev)
     return app

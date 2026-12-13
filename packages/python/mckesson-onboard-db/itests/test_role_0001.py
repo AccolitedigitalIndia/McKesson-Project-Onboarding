@@ -290,7 +290,12 @@ async def test_the_upgrade_stops_when_staff_hold_an_external_role(engine: AsyncE
         result = subprocess.run(
             [sys.executable, "-m", "alembic", "-c", "alembic.ini", "upgrade", "head"],
             cwd=MODULE_ROOT,
-            env={**os.environ, "DATABASE_URL": sync_url()},
+            env={
+                **os.environ,
+                "DATABASE_URL": sync_url(),
+                "ENVIRONMENT": "dev",
+                "PWLOGIN_SEED": "off",
+            },
             capture_output=True,
             text=True,
         )

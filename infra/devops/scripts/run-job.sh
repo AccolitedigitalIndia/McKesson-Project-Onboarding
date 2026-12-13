@@ -8,6 +8,10 @@
 #   infra/devops/scripts/run-job.sh infra/devops/jobs/db-migrate.yaml bounteous-mack-onboard-qa \
 #     acrmckessononboardingqa.azurecr.io "$(git rev-parse --short HEAD)"
 #
+# __ENVIRONMENT__ (db-migrate.yaml) is filled from the ENVIRONMENT variable of this shell (deploy.yml sets it to
+# the environment being deployed), or left empty when it is not set: the dev/QA-only migration PWLOGIN_0001 then
+# does nothing, which is the safe direction. Export ENVIRONMENT=dev or qa on a laptop to run it there.
+#
 # Not for link-user.yaml: it also needs a person's email (__EMAIL__), which is never passed through CI.
 set -euo pipefail
 
@@ -19,6 +23,17 @@ file=$1 ns=$2 registry=$3 tag=$4 timeout=${5:-660} # the Jobs stop themselves af
 
 # The files name the dev registry and the placeholder tag: image: <registry>/<image>:__TAG__
 manifest=$(sed -E "s#(image: *)[^/ ]+/([a-z0-9-]+):__TAG__#\1${registry}/\2:${tag}#" "$file")
+# Only dev and qa are ever put in the manifest; anything else becomes empty (a value from the shell is not trusted
+# into YAML).
+case "${ENVIRONMENT:-}" in dev | qa) environment=$ENVIRONMENT ;; *) environment="" ;; esac
+if [ -z "$environment" ] && sed '/^[[:space:]]*#/d' <<<"$manifest" | grep -q '__ENVIRONMENT__'; then
+  # Not an error (production runs the job without it), but the dev/QA-only revisions then record
+  # themselves and create nothing: say so, so a missing ENVIRONMENT in dev or QA is not silent.
+  echo "warning: ENVIRONMENT is not dev or qa: the PWLOGIN revisions (password sign-in) will be recorded without creating anything." >&2
+fi
+manifest=${manifest//__ENVIRONMENT__/$environment}
+# __REVISION__ (workflow-release-retry.yaml): a revision id from RETRY_FROM, nothing else is put into the manifest.
+if [[ "${RETRY_FROM:-}" =~ ^[A-Za-z0-9_]+$ ]]; then manifest=${manifest//__REVISION__/$RETRY_FROM}; fi
 # Comment lines are ignored: the files explain __TAG__ and __EMAIL__ in their headers. Only a placeholder that is
 # still in the manifest proper (e.g. link-user.yaml's __EMAIL__) stops the run.
 leftover=$(sed '/^[[:space:]]*#/d' <<<"$manifest" | grep -E '__[A-Z]+__' || true)
@@ -49,7 +64,14 @@ done
 
 # Every pod of the Job, not only one (logs job/<name> picks a single pod, which hides a failed first attempt when
 # the Job retries), each line prefixed with its pod.
-kubectl -n "$ns" logs -l "job-name=$name" --all-containers --prefix --tail=-1 || true
+logs=$(kubectl -n "$ns" logs -l "job-name=$name" --all-containers --prefix --tail=-1) || logs=""
+printf '%s\n' "$logs"
+# A workflow release that found no approver (no active admin) is skipped, not failed: the deploy stays green, so
+# say it where the run page shows it. Retry: infra/devops/jobs/workflow-release-retry.yaml, after the first admin exists.
+if grep -q 'workflow_release_skipped' <<<"$logs"; then
+  [ -z "${GITHUB_STEP_SUMMARY:-}" ] || echo "### Workflow release skipped: nothing was published (no administrator to approve it). See the job log, then run workflow-release-retry.yaml." >> "$GITHUB_STEP_SUMMARY"
+  echo "::warning::a workflow release was skipped (see the workflow_release_skipped line in the job log). Nothing was published. Create the first administrator, then run infra/devops/jobs/workflow-release-retry.yaml"
+fi
 if [ "$state" = complete ]; then
   echo "job/$name completed"
   exit 0

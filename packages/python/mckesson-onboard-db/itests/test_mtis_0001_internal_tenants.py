@@ -37,7 +37,7 @@ def _alembic_result(*args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         [sys.executable, "-m", "alembic", "-c", "alembic.ini", *args],
         cwd=MODULE_ROOT,
-        env={**os.environ, "DATABASE_URL": sync_url()},
+        env={**os.environ, "DATABASE_URL": sync_url(), "ENVIRONMENT": "dev", "PWLOGIN_SEED": "off"},
         capture_output=True,
         text=True,
     )

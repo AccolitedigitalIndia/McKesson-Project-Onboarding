@@ -24,12 +24,115 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  verify:
-    name: pnpm verify
+  # `pnpm verify` (package.json) is the whole gate, one command after the other. In CI it is split into parallel
+  # jobs (each integration suite with its own PostgreSQL), and the last job, "pnpm verify", waits for all of them: it keeps the name
+  # that branch protection requires. When you add a check to the `verify` script, add it to a job here too.
+  # Lint and typecheck, one job per check, so they run at the same time and each installs only what it needs (ESLint
+  # and ruff need no Python environment; each mypy run needs one project). Together they are `lint:all` and the
+  # `typecheck*` scripts of `pnpm verify`; when you add one of those, add it here.
+  static:
+    name: "${{ matrix.check }}"
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { check: lint (JavaScript), run: "pnpm lint", projects: "none" }
+          - { check: lint (Python with ruff), run: "pnpm lint:python", projects: "none" }
+          - { check: typecheck (JavaScript), run: "pnpm typecheck", projects: "none" }
+          - { check: typecheck (database), run: "pnpm typecheck:db", projects: "packages/python/mckesson-onboard-db" }
+          - { check: typecheck (session-core), run: "pnpm typecheck:session", projects: "packages/python/mckesson-onboard-session-core" }
+          - { check: typecheck (authz-core), run: "pnpm typecheck:authz", projects: "packages/python/mckesson-onboard-authz-core" }
+          - { check: typecheck (session-login), run: "pnpm typecheck:login", projects: "packages/python/mckesson-onboard-session-login" }
+          - { check: typecheck (workflow), run: "pnpm typecheck:wf", projects: "packages/python/mckesson-onboard-workflow-engine,services/mckesson-onboard-workflow-runner" }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: ./.github/actions/setup-repo
+        with:
+          python-projects: ${{ matrix.projects }}
+
+      - name: Run
+        run: ${{ matrix.run }}
+
+  unit:
+    name: "unit tests: ${{ matrix.module }}"
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { module: web-customer, run: "pnpm turbo run test --filter=@mckesson/web-customer", projects: "none" }
+          - { module: web-internal, run: "pnpm turbo run test --filter=@mckesson/web-internal", projects: "none" }
+          - { module: js packages, run: "pnpm turbo run test --filter=@mckesson/api-types --filter=@mckesson/auth --filter=@mckesson/design-tokens --filter=@mckesson/ui", projects: "none" }
+          - { module: bff-customer, run: "pnpm turbo run test --filter=@mckesson/bff-customer", projects: "apps/mckesson-onboard-bff-customer" }
+          - { module: bff-internal, run: "pnpm turbo run test --filter=@mckesson/bff-internal", projects: "apps/mckesson-onboard-bff-internal" }
+          - { module: invitation-service, run: "pnpm turbo run test --filter=@mckesson/invitation-service", projects: "services/mckesson-onboard-invitation-service" }
+          - { module: user-service, run: "pnpm turbo run test --filter=@mckesson/user-service", projects: "services/mckesson-onboard-user-service" }
+          - { module: workflow-runner, run: "pnpm turbo run test --filter=@mckesson/workflow-runner", projects: "services/mckesson-onboard-workflow-runner" }
+          - { module: rules, run: "pnpm turbo run test --filter=@mckesson/onboard-rules", projects: "services/mckesson-onboard-rules" }
+          - { module: mcp, run: "pnpm turbo run test --filter=@mckesson/onboard-mcp && pnpm test:mcp", projects: "services/mckesson-onboard-mcp" }
+          - { module: python libraries, run: "pnpm db:test && pnpm test:session && pnpm test:authz && pnpm test:login && pnpm test:wf", projects: "packages/python/mckesson-onboard-db,packages/python/mckesson-onboard-session-core,packages/python/mckesson-onboard-authz-core,packages/python/mckesson-onboard-session-login,packages/python/mckesson-onboard-workflow-engine" }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: ./.github/actions/setup-repo
+        with:
+          python-projects: ${{ matrix.projects }}
+
+      - name: Run
+        run: ${{ matrix.run }}
+
+  changes:
+    name: what changed
+    runs-on: ubuntu-latest
+    outputs:
+      db: ${{ steps.diff.outputs.db }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+
+      - id: diff
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [ "$EVENT" != pull_request ]; then
+            echo "db=true" >> "$GITHUB_OUTPUT"; echo "not a pull request: the database tests run"; exit 0
+          fi
+          files=$(git diff --name-only "$BASE" HEAD)
+          # The packages that own or read the schema, the release scripts the generator freezes, the migrate Jobs,
+          # and this workflow itself.
+          pattern='^(packages/python/mckesson-onboard-(db|session-core|session-login|authz-core)/|services/mckesson-onboard-workflow-runner/itests/db/|infra/devops/jobs/|\.github/(workflows/ci\.yml|actions/))'
+          if grep -qE "$pattern" <<<"$files"; then
+            echo "db=true" >> "$GITHUB_OUTPUT"; echo "database-related files changed: the database tests run"
+          else
+            echo "db=false" >> "$GITHUB_OUTPUT"; echo "nothing database-related changed: the database tests are skipped"
+          fi
+
+  # The database package's integration tests in two shards of their own (each with its own PostgreSQL), run only
+  # when `changes` says something database-related changed. The first shard is the migration tests, which wipe and
+  # rebuild the database over and over and are the slow ones; everything else, new files included, is the second.
+  integration-db:
+    name: "integration tests: database package (${{ matrix.shard }})"
+    needs: changes
+    if: needs.changes.outputs.db == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 40
-    # A throwaway PostgreSQL for the migration and repository tests, which skip themselves without
-    # TEST_DATABASE_URL and DROP AND RECREATE their tables (so never point it at a real database).
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - shard: migrations
+            projects: packages/python/mckesson-onboard-db
+            args: itests/test_migration_paths.py itests/test_wfr_*.py itests/test_wfe_*.py itests/test_role_*.py itests/test_mtis_*.py itests/test_mpl*.py itests/test_pwlogin_*.py
+          - shard: schema and queries
+            projects: packages/python/mckesson-onboard-db
+            args: itests --ignore-glob='itests/test_migration_paths.py' --ignore-glob='itests/test_wfr_*.py' --ignore-glob='itests/test_wfe_*.py' --ignore-glob='itests/test_role_*.py' --ignore-glob='itests/test_mtis_*.py' --ignore-glob='itests/test_mpl*.py' --ignore-glob='itests/test_pwlogin_*.py'
+    # A throwaway PostgreSQL of its own for this job (every matrix entry is a job of its own, so no two suites share a database).
     services:
       postgres:
         image: postgres:17
@@ -46,42 +149,19 @@ jobs:
           --health-retries 10
     env:
       TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/mckesson_test
-      # The workflow runner's tests take the workflow schemas off and put them back, so they get a
-      # database of their own (created below): a package running at the same time on
-      # mckesson_test would find its tables dropped.
       # An integration suite whose database URL is missing fails the build instead of skipping.
       REQUIRE_INTEGRATION: "1"
+      # The workflow runner's and the migration tests take schemas off and put them back, so they get
+      # databases of their own (created below).
       WORKFLOW_TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/mckesson_wf_test
-      # The same for the migration tests, which run alembic up and down over their whole schema.
       MIGRATION_TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/mckesson_migrations_test
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      # pnpm's version comes from "packageManager" in package.json.
-      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
-
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: ./.github/actions/setup-repo
         with:
-          node-version: 22 # the web image builds on node:22
-          cache: pnpm
+          python-projects: ${{ matrix.projects }}
 
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
-        with:
-          python-version: "3.11"
-
-      # Poetry is the version that wrote the lock files. ruff is the root `lint:python` script's, which runs
-      # `ruff` from the PATH (the lock files hold 0.15 to 0.17; this is the newest).
-      - name: Install Poetry and ruff
-        run: pip install poetry==2.5.1 ruff==0.17.6
-
-      - name: Install JavaScript dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Install Python dependencies (every project)
-        run: pnpm winit:python
-
-      # Each package that wipes its schemas gets its own database. Created only when missing, so a
-      # re-run on a runner that keeps its database service does not fail.
       - name: Create the test databases of the packages that wipe their schemas
         run: |
           for db in mckesson_wf_test mckesson_migrations_test; do
@@ -91,8 +171,106 @@ jobs:
                    -v ON_ERROR_STOP=1 -c "CREATE DATABASE $db"
           done
 
-      - name: Verify
-        run: pnpm verify
+      - name: Run
+        working-directory: packages/python/mckesson-onboard-db
+        run: poetry run pytest -q -n 4 --dist loadfile ${{ matrix.args }}
+
+  integration:
+    name: "integration tests: ${{ matrix.suite }}"
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { suite: bff-customer, run: pnpm turbo run test:int --filter=@mckesson/bff-customer, projects: "apps/mckesson-onboard-bff-customer,packages/python/mckesson-onboard-db" }
+          - { suite: bff-internal, run: pnpm turbo run test:int --filter=@mckesson/bff-internal, projects: "apps/mckesson-onboard-bff-internal,packages/python/mckesson-onboard-db" }
+          - { suite: user-service, run: pnpm turbo run test:int --filter=@mckesson/user-service, projects: "services/mckesson-onboard-user-service,packages/python/mckesson-onboard-db" }
+          - { suite: invitation-service, run: pnpm turbo run test:int --filter=@mckesson/invitation-service, projects: "services/mckesson-onboard-invitation-service,packages/python/mckesson-onboard-db" }
+          - { suite: workflow-runner, run: pnpm turbo run test:int --filter=@mckesson/workflow-runner, projects: "services/mckesson-onboard-workflow-runner,packages/python/mckesson-onboard-db" }
+          - { suite: session-core, run: pnpm test:session:int, projects: "packages/python/mckesson-onboard-session-core,packages/python/mckesson-onboard-db" }
+          - { suite: authz-core, run: pnpm test:authz:int, projects: "packages/python/mckesson-onboard-authz-core,packages/python/mckesson-onboard-db" }
+          - { suite: session-login, run: pnpm test:login:int, projects: "packages/python/mckesson-onboard-session-login,packages/python/mckesson-onboard-db" }
+    # A throwaway PostgreSQL of its own for this job (every matrix entry is a job of its own, so no two suites share a database).
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: mckesson_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d mckesson_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/mckesson_test
+      # An integration suite whose database URL is missing fails the build instead of skipping.
+      REQUIRE_INTEGRATION: "1"
+      # The workflow runner's and the migration tests take schemas off and put them back, so they get
+      # databases of their own (created below).
+      WORKFLOW_TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/mckesson_wf_test
+      MIGRATION_TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/mckesson_migrations_test
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: ./.github/actions/setup-repo
+        with:
+          python-projects: ${{ matrix.projects }}
+
+      - name: Create the test databases of the packages that wipe their schemas
+        run: |
+          for db in mckesson_wf_test mckesson_migrations_test; do
+            PGPASSWORD=postgres psql -h localhost -U postgres -d mckesson_test -v ON_ERROR_STOP=1 \
+              -tAc "SELECT 1 FROM pg_database WHERE datname = '$db'" | grep -q 1 \
+              || PGPASSWORD=postgres psql -h localhost -U postgres -d mckesson_test \
+                   -v ON_ERROR_STOP=1 -c "CREATE DATABASE $db"
+          done
+
+      - name: Run
+        run: ${{ matrix.run }}
+
+  build:
+    name: builds
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: ./.github/actions/setup-repo
+        with:
+          python-projects: none
+
+      - name: Run
+        run: |
+          pnpm build:js
+          pnpm build:python
+
+  verify:
+    name: pnpm verify
+    if: always()
+    needs: [changes, static, unit, integration, integration-db, build]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Every job passed
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          bad=0
+          for job in changes static unit integration build; do
+            result=$(jq -r --arg j "$job" '.[$j].result' <<<"$NEEDS")
+            echo "$job: $result"
+            [ "$result" = success ] || bad=1
+          done
+          # The database tests may be skipped, but only when `changes` found nothing database-related.
+          db=$(jq -r '."integration-db".result' <<<"$NEEDS")
+          wanted=$(jq -r '.changes.outputs.db' <<<"$NEEDS")
+          echo "integration-db: $db (wanted: $wanted)"
+          if [ "$wanted" = true ]; then [ "$db" = success ] || bad=1; else [ "$db" = skipped ] || [ "$db" = success ] || bad=1; fi
+          if [ "$bad" != 0 ]; then echo "::error::a job of the gate did not pass"; exit 1; fi
 
   # Every Helm release of every environment (the main one and the EXTRA_RELEASES of its .conf) must render with the
   # chart, with no cluster. deploy.yml runs the same check before it changes anything.
@@ -113,6 +291,43 @@ jobs:
             echo "::group::$env"
             bash infra/devops/scripts/releases.sh "$env" render
             echo "::endgroup::"
+          done
+
+  # The guard that keeps the dev/QA-only password sign-in out of every other environment must really fail: values-prod.yaml
+  # already fails on its REPLACE-ME placeholders, which would hide a broken guard, so the placeholders are allowed here
+  # and each way of switching the flag on must still be refused.
+  password-login-guard:
+    name: password login refused in prod
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4
+        with:
+          version: v4.1.4 # the same as deploy.yml
+
+      - name: Refused with the flag on
+        run: |
+          chart=infra/devops/charts/onboarding
+          base=(-f infra/devops/values/values-prod.yaml --set global.allowPlaceholders=true --set global.registry=example.azurecr.io --set global.imageTag=ci)
+          # Control: without the flag the render works, so a failure below is the guard and nothing else.
+          helm template t "$chart" "${base[@]}" > /dev/null
+          expect_refusal() {
+            if out=$(helm template t "$chart" "${base[@]}" "$@" 2>&1); then
+              echo "::error::the render succeeded with $* in prod"; exit 1
+            fi
+            grep -q 'PASSWORD_LOGIN' <<<"$out" || { echo "::error::refused, but not by the PASSWORD_LOGIN guard: $out"; exit 1; }
+          }
+          expect_refusal --set bffCustomer.config.PASSWORD_LOGIN=true
+          expect_refusal --set-string bffCustomer.config.PASSWORD_LOGIN=" True "
+          expect_refusal --set 'keyVault.secrets[0].envName=PASSWORD_LOGIN' --set 'keyVault.secrets[0].objectName=x'
+          # The service names come from the chart's own values.yaml (the values-<env>.yaml files do not list them).
+          # An empty list is an error, never a pass, and a yq failure fails the step.
+          services=$(yq -r '.services | keys | .[]' "$chart/values.yaml")
+          [ -n "$services" ] || { echo "::error::no services found in $chart/values.yaml"; exit 1; }
+          for svc in $services; do
+            expect_refusal --set "services.$svc.config.PASSWORD_LOGIN=true"
+            expect_refusal --set "services.$svc.secrets[0].envName=PASSWORD_LOGIN" --set "services.$svc.secrets[0].objectName=x"
           done
 
   # The image list is read from the same file deploy.yml uses, so a new image is checked here too.
@@ -157,6 +372,9 @@ jobs:
             VITE_SIGNIN_TRANSPORT=okta_js
             VITE_CUSTOMER_APP_URL=https://customer.example.test
           push: false
+          # Layer cache of its own (the scope is not deploy.yml's, which a pull request must not write to).
+          cache-from: type=gha,scope=ci-${{ matrix.image }}
+          cache-to: type=gha,mode=max,scope=ci-${{ matrix.image }}
 
   # Static analysis of the code. Runs on pull requests and on pushes to dev: the results for dev are the baseline
   # a pull request's new alerts are compared with. "none" build mode: no build needed for these languages.

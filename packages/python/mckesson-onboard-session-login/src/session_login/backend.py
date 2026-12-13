@@ -52,6 +52,15 @@ from session_core.sessions import (
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from session_login.password_login import ISSUER as LOCAL_ISSUER
+from session_login.password_login import (
+    CheckBusy,
+    CredentialStatus,
+    check_credentials,
+    check_slot,
+    credential_status,
+    setup_password,
+)
 from session_login.user_lookup import (
     UserIdentity,
     find_login_user,
@@ -172,6 +181,132 @@ class SessionCoreBackend:
             log.warning("login_refused", reason=refusal)
             raise LoginRefused(refusal or "unknown")
         return issued_secret
+
+    async def login_with_password(self, email: str, password: str, *, only_user_type: str) -> str:
+        """Start a session for an email and password (dev and QA only, see `password_login`).
+
+        Returns the cookie value, like `login`. Raises `LoginRefused` (its text is the reason, for
+        the log only) or 503 when the store cannot answer. Nothing is stored or logged about the
+        password. The credential check and the session are two transactions: the attempt counters
+        of a wrong password must commit even though the sign-in is refused."""
+        started = time.monotonic()
+        try:
+            async with check_slot(), self._sessionmaker.begin() as db:
+                checked = await check_credentials(
+                    db, email=email, password=password, only_user_type=only_user_type
+                )
+        except CheckBusy as e:
+            log.warning("password_login_busy", operation="password_login")
+            raise _unavailable() from e
+        except _STORE_ERRORS as e:
+            log.error("session_store_failed", operation="password_login", error=type(e).__name__)
+            raise _unavailable() from e
+        user = checked.user
+        if user is None:
+            log.warning(
+                "password_login_refused",
+                reason=checked.refusal,
+                duration_ms=round((time.monotonic() - started) * 1000, 2),
+            )
+            raise LoginRefused(checked.refusal or "unknown")
+
+        # What an Okta sign-in would have verified, built here: the id is the user's own, there is
+        # no Okta session, and `has_uid` is true because the id is ours, not a fallback to `sub`.
+        claims = OktaClaims(
+            subject=str(user.uid),
+            idp_user_id=str(user.uid),
+            issuer=LOCAL_ISSUER,
+            email=None,
+            groups=frozenset(),
+            session_id=None,
+            has_uid=True,
+        )
+        refusal: str | None = None
+        issued_secret: str | None = None
+        try:
+            async with self._sessionmaker.begin() as db:
+                try:
+                    issued = await self._service(db).login(claims, user, refresh_token=None)
+                    issued_secret = issued.secret
+                    await record_login(db, user.uid)  # only a sign-in that got a session
+                except NotActive:
+                    refusal = "not_active"
+                except NoRole:
+                    refusal = REFUSED_NO_ROLE
+                except NoTenant:
+                    refusal = "no_tenant"
+        except _STORE_ERRORS as e:
+            log.error("session_store_failed", operation="password_login", error=type(e).__name__)
+            raise _unavailable() from e
+        if issued_secret is None:
+            log.warning(
+                "password_login_refused",
+                reason=refusal,
+                user_id=str(user.uid),
+                duration_ms=round((time.monotonic() - started) * 1000, 2),
+            )
+            raise LoginRefused(refusal or "unknown")
+        log.info(
+            "password_login_succeeded",
+            user_id=str(user.uid),
+            user_type=user.user_type,
+            duration_ms=round((time.monotonic() - started) * 1000, 2),
+        )
+        return issued_secret
+
+    async def password_status(self, email: str, *, only_user_type: str) -> CredentialStatus:
+        """Whether the address has chosen a password (dev and QA only). One read; 503 on a store
+        error. The answer says whether the account exists (the page shows its button only for one)
+        and gives the two questions when no password is set; the request limit guards it."""
+        try:
+            async with self._sessionmaker() as db:
+                return await credential_status(db, email=email, only_user_type=only_user_type)
+        except _STORE_ERRORS as e:
+            log.error("session_store_failed", operation="password_status", error=type(e).__name__)
+            raise _unavailable() from e
+
+    async def choose_password(
+        self,
+        email: str,
+        *,
+        only_user_type: str,
+        dob: str,
+        answer_1: str,
+        answer_2: str,
+        password: str,
+    ) -> None:
+        """Choose the first password (dev and QA only): needs the date of birth and both answers
+        recorded for the user. Raises `PasswordRefused` for a password that breaks the rules and
+        `LoginRefused` (reason for the log only) for anything else; 503 on a store error. It does
+        not sign the user in: the caller signs in with the new password as with any other."""
+        started = time.monotonic()
+        try:
+            async with check_slot(), self._sessionmaker.begin() as db:
+                result = await setup_password(
+                    db,
+                    email=email,
+                    only_user_type=only_user_type,
+                    dob=dob,
+                    answer_1=answer_1,
+                    answer_2=answer_2,
+                    password=password,
+                )
+        except CheckBusy as e:
+            log.warning("password_login_busy", operation="choose_password")
+            raise _unavailable() from e
+        except _STORE_ERRORS as e:
+            log.error("session_store_failed", operation="choose_password", error=type(e).__name__)
+            raise _unavailable() from e
+        duration = round((time.monotonic() - started) * 1000, 2)
+        if result.user is None:
+            log.warning("password_setup_refused", reason=result.refusal, duration_ms=duration)
+            raise LoginRefused(result.refusal or "unknown")
+        log.info(
+            "password_chosen",
+            user_id=str(result.user.uid),
+            user_type=result.user.user_type,
+            duration_ms=duration,
+        )
 
     async def _email_to_link_on(
         self, claims: dict[str, object], okta: OktaClaims, tokens: TokenSet

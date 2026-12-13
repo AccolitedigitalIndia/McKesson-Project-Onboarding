@@ -27,6 +27,7 @@ mckesson-onboard-authz-core = { path = "../mckesson-onboard-authz-core", develop
 # puts it on sys.path. Its dependencies (pyjwt, httpx, fastapi) are declared here so tests run.
 httpx = ">=0.28"
 pyjwt = { extras = ["crypto"], version = "^2.10" }
+argon2-cffi = ">=23.1"
 
 [tool.poetry.group.dev.dependencies]
 ruff = ">=0.9"

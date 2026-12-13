@@ -13,6 +13,7 @@ import subprocess
 import sys
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
@@ -99,21 +100,70 @@ EMAIL = "staff@mck.test"
 # -- the database ------------------------------------------------------------------------------
 
 
+def _alembic(url: str, *args: str) -> None:
+    subprocess.run(
+        ["poetry", "run", "alembic", "-c", "alembic.ini", *args],
+        check=True,
+        shell=sys.platform == "win32",
+        cwd=MIGRATIONS,
+        # Drop the active venv so poetry picks the db package's own environment.
+        env={
+            **{k: v for k, v in os.environ.items() if k not in ("VIRTUAL_ENV", "POETRY_ACTIVE")},
+            "DATABASE_URL": url,
+            # PWLOGIN_0001 (the password table) is created only in dev and qa.
+            "ENVIRONMENT": "dev",
+            "PWLOGIN_SEED": "off",
+        },
+    )
+
+
+_migrated_urls: set[str] = set()
+
+
+def migrate_with_password_table(url: str) -> None:
+    """Migrate to head with ``onboard.user_credential`` present, whatever ran here before.
+
+    A suite that migrates without ENVIRONMENT=dev (the BFFs' tests run with ``local``) leaves
+    PWLOGIN_0001 recorded as applied and its table not created, and ``upgrade head`` then does
+    nothing. In that state the pointer is put back before the revision (a stamp: no downgrade
+    runs) and the upgrade runs again.
+    """
+
+    import asyncio
+
+    import asyncpg
+
+    # Once per process and database: every test's fixture calls this, and a migration is a
+    # subprocess that took seconds each time. The tests never change the schema.
+    if url in _migrated_urls:
+        return
+
+    async def state() -> tuple[bool, bool]:
+        conn = await asyncpg.connect(url)
+        try:
+            versioned = await conn.fetchval(
+                "SELECT to_regclass('public.alembic_version') IS NOT NULL"
+            )
+            table = await conn.fetchval("SELECT to_regclass('onboard.user_credential') IS NOT NULL")
+            return bool(versioned), bool(table)
+        finally:
+            await conn.close()
+
+    # On a worker thread: an async fixture runs inside an event loop, where asyncio.run fails.
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        versioned, table = pool.submit(asyncio.run, state()).result()
+    if versioned and not table:
+        _alembic(url, "stamp", "RULE_0001")
+    _alembic(url, "upgrade", "head")
+    _migrated_urls.add(url)
+
+
 @pytest.fixture(scope="module")
 def migrated() -> Iterator[str]:
     url = os.environ["TEST_DATABASE_URL"]
     if "test" not in urlsplit(url).path.lower():
         pytest.exit("TEST_DATABASE_URL must name a database containing 'test'")
-    subprocess.run(
-        ["poetry", "run", "alembic", "-c", "alembic.ini", "upgrade", "head"],
-        check=True,
-        shell=sys.platform == "win32",
-        cwd=MIGRATIONS,
-        env={
-            **{k: v for k, v in os.environ.items() if k not in ("VIRTUAL_ENV", "POETRY_ACTIVE")},
-            "DATABASE_URL": url,
-        },
-    )
+    migrate_with_password_table(url)
     yield url
 
 

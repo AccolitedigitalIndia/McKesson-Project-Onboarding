@@ -5,7 +5,7 @@
 # Kubernetes Secret `bff-customer-env`. __TAG__ is the image tag (short commit SHA), filled in at apply time.
 # A Job's spec is immutable: delete it before re-running. PowerShell:
 #   $tag = git rev-parse --short HEAD
-#   (Get-Content infra/devops/jobs/db-migrate.yaml -Raw) -replace '__TAG__', $tag | kubectl -n bounteous-mack-onboard-dev apply -f -
+#   (Get-Content infra/devops/jobs/db-migrate.yaml -Raw) -replace '__TAG__', $tag -replace '__ENVIRONMENT__', 'dev' | kubectl -n bounteous-mack-onboard-dev apply -f -
 #   kubectl -n bounteous-mack-onboard-dev wait --for=condition=complete job/db-migrate --timeout=300s
 #   kubectl -n bounteous-mack-onboard-dev logs job/db-migrate
 #   kubectl -n bounteous-mack-onboard-dev delete job db-migrate
@@ -36,6 +36,25 @@ spec:
             - name: DATABASE_URL
               valueFrom:
                 secretKeyRef: { name: bff-customer-env, key: DATABASE_URL }
+            # Migration PWLOGIN_0001 (the dev/QA-only password table) acts only when this is dev or qa;
+            # for any other value, empty included, it records itself and creates nothing.
+            # run-job.sh fills it from its ENVIRONMENT variable (deploy.yml sets it). Applying this file by
+            # hand leaves the literal placeholder: fill it in, or the revisions are recorded but empty (fix:
+            # `alembic downgrade RULE_0001`, the revision before PWLOGIN_0001, then `alembic upgrade head`,
+            # both with ENVIRONMENT=dev or qa).
+            - name: ENVIRONMENT
+              value: "__ENVIRONMENT__"
+            # Load and publish the workflow releases (migrations WFR_*, packages/python/mckesson-onboard-db/migrations/releases).
+            # They need an active admin (role portal.admin) as approver. With none, a release is SKIPPED, not failed: the
+            # log has `workflow_release_skipped ... reason=no_approver retry_from=<revision>` and run-job.sh warns. Create
+            # the first administrator (PWLOGIN_0002 lists it in dev and QA; else python -m session_login.import_cli), then run workflow-release-retry.yaml.
+            # The chart's hook Job sets the same (migration.applyWorkflowReleases). A laptop, a test database and CI
+            # migrate without it and skip the releases. A database that ran the earlier revision order (commit 73caab7) needs
+            # `alembic stamp RULE_0001` once before this Job.
+            # This Job sets it true whatever the environment. Production goes through the chart hook, which is off there
+            # (values-prod.yaml). Do NOT run this Job against production until its approver is agreed: it would load the release.
+            - name: APPLY_WORKFLOW_RELEASES
+              value: "true"
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
