@@ -1,0 +1,19 @@
+# Used instead of the repo-root .dockerignore for this Dockerfile (BuildKit), whose context is the repo
+# root: the root one excludes services/. Allow-list: only what the image needs (the worker, the shared
+# database models, the workflow engine and the shared logging package).
+*
+!services/mckesson-onboard-workflow-worker/pyproject.toml
+!services/mckesson-onboard-workflow-worker/poetry.lock
+!services/mckesson-onboard-workflow-worker/src/
+!packages/python/mckesson-onboard-db/pyproject.toml
+!packages/python/mckesson-onboard-db/README.md
+!packages/python/mckesson-onboard-db/src/
+!packages/python/mckesson-onboard-workflow-engine/pyproject.toml
+!packages/python/mckesson-onboard-workflow-engine/README.md
+!packages/python/mckesson-onboard-workflow-engine/src/
+!packages/python/mckesson-onboard-authz-core/pyproject.toml
+!packages/python/mckesson-onboard-authz-core/README.md
+!packages/python/mckesson-onboard-authz-core/src/
+!packages/python/mckesson-onboard-logging/src/
+**/__pycache__/
+**/*.pyc

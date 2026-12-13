@@ -1,0 +1,179 @@
+# The workflow worker on dev (by hand)
+
+Puts `services/mckesson-onboard-workflow-worker` on the dev cluster as its own Helm release, `onboarding-workflow`, with the workflow
+schema (`WFE_*` migrations) and the v2 workflow definitions in the database. Nothing calls the worker yet: the staff
+app (`bff-internal`, `/workflow/*`) is the only caller in the code, and it is not part of this. The worker is
+reached with `kubectl port-forward`. Values: `values/values-workflow-dev.yaml`. Not built by the pipeline: the
+images are built and pushed from a laptop.
+
+Cluster `aks-mckesson-onboarding-dev`, namespace `bounteous-mack-onboard-dev`, resource group
+`rg-mckesson-onboarding-account-dev`, registry `acrmckessononboarardingdev`, Key Vault `kv-mckesson-dev01`.
+
+## Who does what
+
+| Step | Needs |
+| --- | --- |
+| 1. Identity and federated credential | Contributor on the resource group |
+| 2. Key Vault read access for it | **An admin**: Owner or User Access Administrator |
+| 3. The worker's token in the vault | Key Vault Secrets Officer, and your IP allowed through the vault's firewall |
+| 4. Images | AcrPush on `acrmckessononboarardingdev`, Docker |
+| 5. to 9. Migrate, load, deploy, check | kubectl access to the namespace, Helm 4, Git Bash for `run-job.sh` |
+
+```powershell
+$rg = "rg-mckesson-onboarding-account-dev"; $ns = "bounteous-mack-onboard-dev"; $kv = "kv-mckesson-dev01"
+$acr = "acrmckessononboarardingdev.azurecr.io"
+az aks get-credentials -g $rg -n aks-mckesson-onboarding-dev
+$issuer = az aks show -g $rg -n aks-mckesson-onboarding-dev --query oidcIssuerProfile.issuerUrl -o tsv
+```
+
+## 1. Identity
+
+```powershell
+az identity create -g $rg -n id-workflow-worker-dev -o none
+az identity federated-credential create -g $rg --identity-name id-workflow-worker-dev -n aks-dev `
+  --issuer $issuer --subject "system:serviceaccount:${ns}:workflow-worker" --audiences api://AzureADTokenExchange -o none
+$clientId = az identity show -g $rg -n id-workflow-worker-dev --query clientId -o tsv
+az identity show -g $rg -n id-workflow-worker-dev --query principalId -o tsv   # for the admin, step 2
+```
+
+The client ID is not secret. Until it is written into the values file (both `workloadIdentityClientId` fields), the
+deploy passes it with `--set` (step 7).
+
+## 2. Key Vault access (admin)
+
+```powershell
+$kvId = az keyvault show -n kv-mckesson-dev01 --query id -o tsv
+az role assignment create --assignee-object-id <principalId> --assignee-principal-type ServicePrincipal `
+  --role "Key Vault Secrets User" --scope $kvId
+```
+
+## 3. The worker's token
+
+The worker refuses to start without `WORKFLOW_WORKER_TOKEN` (24+ characters); callers send it as `X-Service-Token`.
+`dev-database-url` is already in the vault.
+
+```powershell
+$ip = (Invoke-RestMethod https://api.ipify.org)
+az keyvault network-rule add -n $kv --ip-address "$ip/32" -o none
+$k = [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
+az keyvault secret set --vault-name $kv -n dev-workflow-worker-token --value $k -o none; Remove-Variable k
+az keyvault network-rule remove -n $kv --ip-address "$ip/32" -o none
+```
+
+## 4. Images
+
+From a clean checkout of the commit you deploy; the tag is its short SHA. Two images: the worker, and `db-migrate`,
+which carries the migrations.
+
+```powershell
+$tag = git rev-parse --short HEAD
+az acr login -n acrmckessononboarardingdev
+docker build --platform linux/amd64 -f services/mckesson-onboard-workflow-worker/Dockerfile -t $acr/workflow-worker:$tag .
+docker build --platform linux/amd64 -f packages/python/mckesson-onboard-db/Dockerfile -t $acr/db-migrate:$tag packages/python/mckesson-onboard-db
+docker push $acr/workflow-worker:$tag; docker push $acr/db-migrate:$tag
+```
+
+## 5. Migrations
+
+Check where the database is (`infra/devops/jobs/psql-check.yaml`; read `== migration version`), then migrate. Git Bash:
+
+```bash
+infra/devops/scripts/run-job.sh infra/devops/jobs/db-migrate.yaml bounteous-mack-onboard-dev \
+  acrmckessononboarardingdev.azurecr.io "$(git rev-parse --short HEAD)"
+```
+
+It applies `WFE_0001` to `WFE_0005` after `ROLE_0003` (new schemas `config` and `runtime`; nothing in `onboard`
+changes). Run `psql-check` again: the version is `WFE_0005`. `WFE_0001` installs the `btree_gist` extension: if
+the job stops on it, the extension must be allowed on the server (`azure.extensions`) first.
+
+**Until the `WFE_*` migrations are on the `dev` branch, a push to `dev` fails its deploy:** the pipeline's
+`db-migrate` image is built from `dev`, does not know `WFE_0005`, and Alembic stops ("Can't locate revision").
+Merge them to `dev` soon, and hold pushes to `dev` until then.
+
+## 6. Workflow definitions
+
+`infra/devops/jobs/workflow-seed.yaml` loads the v2 onboarding workflow (`onboarding_v2`) and publishes it, in one
+transaction, and does nothing if a version is already published. Its header has the commands (a ConfigMap of the
+scripts, then the Job). The log ends with `onboarding_v2 | 1 | published` and the five customer types mapped to it.
+It adds the internal "Dev approver" user (`dev.approver@example.invalid`, no roles), who approves the workflow.
+
+## 7. Deploy
+
+Dry run first, then the release (Helm 4: `--rollback-on-failure` waits, and undoes a failed install):
+
+```powershell
+$tag = git rev-parse --short HEAD
+$common = @("-n", $ns, "-f", "infra/devops/values/values-workflow-dev.yaml",
+  "--set", "global.registry=$acr", "--set", "global.imageTag=$tag",
+  "--set", "services.workflow-worker.workloadIdentityClientId=$clientId",
+  "--set", "keyVault.workloadIdentityClientId=$clientId")
+helm upgrade --install onboarding-workflow infra/devops/charts/onboarding @common --dry-run=server --hide-secret
+helm upgrade --install onboarding-workflow infra/devops/charts/onboarding @common --rollback-on-failure --timeout 10m
+```
+
+## 8. Check
+
+```powershell
+kubectl -n $ns get pods -l app.kubernetes.io/name=workflow-worker
+kubectl -n $ns logs deploy/workflow-worker          # worker_started, consumer false, executor false
+kubectl -n $ns port-forward svc/workflow-worker 8004:8004
+curl.exe localhost:8004/health; curl.exe localhost:8004/ready   # both 200 ({"status":"ready"})
+```
+
+## 9. Turn on the background work, one part at a time
+
+In the values file set `WORKER_CONSUMER_ENABLED: "true"`, run step 7's release command again, and look for
+`worker_started` with `consumer: true` in the log. Then the same for `WORKER_EXECUTOR_ENABLED`. Each opens its own
+database connection to `LISTEN`; if the pod restarts after this step, look at the form of `dev-database-url` first
+(that connection takes `sslmode=require`, and may not take `ssl=require`).
+
+With `WORKER_ADAPTERS: "off"` the onboarding's own records are still written (they are not an outside system), and
+the lookups (NPI, HIBCC, LexisNexis) wait. `simulated` answers them with made-up data (development only); `manual`
+gives a person a task for each.
+
+**Smoke test** (creates real rows in dev's database: an external tenant `OPP_...`, a `pending_approval` user and
+the onboarding; use names you can recognise). Save as `start-event.json`, with a new `dedupe_key` and
+`opportunity_id` each time:
+
+```json
+{
+  "event_type": "salesforce.opportunity.secure_voc",
+  "dedupe_key": "dev-smoke-0001",
+  "occurred_at": "2026-12-11T09:30:00Z",
+  "subject": {"opportunity_id": "dev-smoke-0001"},
+  "customer_type": "independent_pharmacy",
+  "tenant": {"name": "Smoke Test Pharmacy", "salesforce_account_id": "001-dev-smoke-0001"},
+  "contact": {"email": "smoke.contact@example.invalid", "first_name": "Smoke", "last_name": "Test"},
+  "values": {"primary_contact_email": "smoke.contact@example.invalid"},
+  "data": {"source_name": "dev smoke test"}
+}
+```
+
+```powershell
+$token = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String((kubectl -n $ns get secret workflow-worker-env -o jsonpath="{.data.WORKFLOW_WORKER_TOKEN}")))
+curl.exe -s -X POST localhost:8004/events -H "content-type: application/json" -H "X-Service-Token: $token" --data-binary "@start-event.json"
+curl.exe -s localhost:8004/tasks -H "X-Service-Token: $token" -H "X-Tenant-Scope: 00000000-0000-0000-0000-000000010000"
+Remove-Variable token
+```
+
+202 with `"started": true` means the onboarding was created (200 and `duplicate`: that `dedupe_key` was used
+before; 409: no published workflow, step 6; 401: wrong token). `X-Tenant-Scope` is the McKesson (super) tenant, which
+sees every case; without the header the task list is empty.
+
+## Undo
+
+`helm -n $ns rollback onboarding-workflow` (an earlier revision) or `helm -n $ns uninstall onboarding-workflow`
+(removes only the worker; the schema and its data stay). Taking the schema off is `alembic downgrade WFE_0001-1`
+with the db-migrate image: it drops `config` and `runtime` and everything in them.
+
+## When it does not start
+
+| Symptom | Cause |
+| --- | --- |
+| `helm` stops with `services.workflow-worker.workloadIdentityClientId is required` | The `--set` lines are missing (step 7) |
+| Pod in `ContainerCreating`, event `FailedMount` ... `403` | Step 2 not done, or not active yet (wait a few minutes) |
+| `FailedMount` ... no matching federated identity | The subject is not `system:serviceaccount:<namespace>:workflow-worker` |
+| `FailedMount` ... `SecretNotFound` | `dev-workflow-worker-token` is not in the vault (step 3) |
+| Log: `WORKFLOW_WORKER_TOKEN is required` | The token is shorter than 24 characters |
+| `/ready` 503, log `readiness_check_failed` | The database cannot be reached |
+| Restarts after step 9 | The `LISTEN` connection: see step 9 |

@@ -123,6 +123,7 @@ jobs:
 
       # Same build arguments as deploy.yml for the web image (the Okta values are empty: this checks that the
       # image builds, not that it signs in; deploy.yml passes the real ones from the environment's values file).
+      # VITE_CUSTOMER_APP_URL is required to build web-internal (a placeholder here; deploy.yml bakes in the real one).
       - name: Build (not pushed)
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
@@ -133,6 +134,7 @@ jobs:
             APP=${{ matrix.image }}
             VITE_API_BASE_URL=/api
             VITE_SIGNIN_TRANSPORT=okta_js
+            VITE_CUSTOMER_APP_URL=https://customer.example.test
           push: false
 
   # Static analysis of the code. Runs on pull requests and on pushes to dev: the results for dev are the baseline

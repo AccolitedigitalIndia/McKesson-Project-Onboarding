@@ -1,0 +1,59 @@
+# The workflow worker (services/mckesson-onboard-workflow-worker) on the Bounteous dev cluster, namespace bounteous-mack-onboard-dev.
+# Non-secret values only. Setup, order and checks: infra/devops/docs/workflow-worker-dev.md.
+#
+# STANDALONE and its OWN release, onboarding-workflow. It is NOT layered on values-customer-okta-dev.yaml, and it
+# switches every customer part off: never use it with the `onboarding` release, which would remove the customer app.
+# It is a separate release because the dev pipeline upgrades `onboarding` from the customer values on every push to
+# dev, and those do not name the worker (Helm would delete it). Helm 4 (no --atomic; --rollback-on-failure waits):
+#
+#   helm upgrade --install onboarding-workflow infra/devops/charts/onboarding -n bounteous-mack-onboard-dev \
+#     -f infra/devops/values/values-workflow-dev.yaml \
+#     --set global.registry=acrmckessononboarardingdev.azurecr.io --set global.imageTag=<short SHA> \
+#     --set services.workflow-worker.workloadIdentityClientId=<client id> \
+#     --set keyVault.workloadIdentityClientId=<client id> \
+#     --rollback-on-failure --timeout 10m
+#
+# The two client IDs are id-workflow-worker-dev's (created by hand, see the doc). They are empty here until that
+# identity exists, so a forgotten --set fails the render instead of deploying a pod that cannot read the vault; put
+# the ID in both places once it is known, and drop the two --set lines.
+#
+# Background work is off for the first install (consumer, executor, adapters, rules): the worker only answers its
+# routes. Turn the consumer, then the executor, on here once the workflow definitions are loaded.
+
+global:
+  environment: dev
+
+# This release owns only the worker.
+bffCustomer: { enabled: false }
+webCustomer: { enabled: false }
+ingress: { enabled: false }
+
+keyVault:
+  enabled: true
+  name: kv-mckesson-dev01
+  tenantId: 9d343c00-4814-47eb-abcd-e3a0761d628b
+  # The chart's guard requires it with keyVault.enabled; nothing reads it here (bff-customer is off). The worker's id.
+  workloadIdentityClientId: "" # id-workflow-worker-dev
+
+services:
+  workflow-worker:
+    enabled: true
+    image: { repository: workflow-worker, tag: "" }
+    port: 8004
+    readinessPath: /ready # SELECT 1 against the database
+    livenessPath: /health
+    workloadIdentityClientId: "" # id-workflow-worker-dev
+    config:
+      LOG_FORMAT: json
+      SERVICE_NAME: workflow-worker
+      WORKER_CONSUMER_ENABLED: "false"
+      WORKER_EXECUTOR_ENABLED: "false"
+      WORKER_ADAPTERS: "off"
+      WORKER_RULES: "off"
+      WORKER_TEST_UI: "false" # "true" serves the worker's own test page, /wf-runner (port-forward only)
+    secrets:
+      - { objectName: dev-database-url, envName: DATABASE_URL } # shared: same database
+      - { objectName: dev-workflow-worker-token, envName: WORKFLOW_WORKER_TOKEN }
+    resources:
+      requests: { cpu: 50m, memory: 128Mi }
+      limits: { memory: 384Mi }
