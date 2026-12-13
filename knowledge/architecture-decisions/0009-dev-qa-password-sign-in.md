@@ -28,15 +28,11 @@ exception.
    The session row has `idp_issuer = 'password-login'`, no `idp_session_id` and no refresh token.
    `user_addon_info.okta_user_id` stays NULL (it is optional).
 3. **D3: people are created by us; users choose their own password once.** For each person we collect
-   the email, the date of birth and two security questions with answers (free text), in a CSV file.
-   **No person is written in a migration**: a date of birth and two short answers have few possible
-   values, so even argon2id hashes of them in git could be cracked offline by anyone who can read the
-   repository, who could then choose that person's password first (`TEST_USERS` in `PWLOGIN_0002` stays
-   empty and a unit test keeps it so). The first administrator is created by an operator with
-   `python -m session_login.import_cli users.csv` (needs `ENVIRONMENT=dev|qa` and `DATABASE_URL`;
-   the file is kept off git and deleted afterwards); further people through the admin page (D8). Each
-   gets the user, tenant membership, role and a `user_credential` row **without a password**, with the
-   date and answers stored as argon2id hashes and the two questions as typed. On `/login/ba` the user enters the email; if no password is set
+   the email, the date of birth and two security questions with answers (free text). They are added to
+   `USERS` in the migration `PWLOGIN_0002` (the same list in dev and qa), which creates the user,
+   tenant membership, role and a `user_credential` row **without a password**. The file holds only
+   argon2id hashes of the date and answers, made with `python -m session_login.provision_hash`; the
+   two questions are stored as typed. On `/login/ba` the user enters the email; if no password is set
    the page asks for the date of birth and both answers and, if all three match, for a new password
    (12 characters or more, twice). It works once (guarded by `password_hash IS NULL`), has its own
    lockout (5 failures, 15 minutes), checks all three secrets every time and refuses with one answer.
@@ -55,7 +51,7 @@ exception.
    - The BFF refuses to start if `PASSWORD_LOGIN` is on and `ENVIRONMENT` is not `dev` or `qa`
      (an unset `ENVIRONMENT` counts as production). The route is not mounted otherwise (404).
    - The Helm chart refuses to render the flag when `global.environment` is not `dev` or `qa`.
-   - The Alembic revisions `PWLOGIN_0001` (table) and `PWLOGIN_0002` (the `portal.admin` grant) act **only** when `ENVIRONMENT` is `dev` or
+   - The Alembic revisions `PWLOGIN_0001` (table) and `PWLOGIN_0002` (users) act **only** when `ENVIRONMENT` is `dev` or
      `qa`; elsewhere (unset included) `upgrade()` and `downgrade()` do nothing and log
      `migration_skipped_not_dev_qa`. Production records the revision as applied and has no table.
      Both migrate Jobs therefore pass `ENVIRONMENT` (`jobs/db-migrate.yaml` through `run-job.sh`,
@@ -131,7 +127,7 @@ exception.
 - The first-time proof (date of birth and two answers) is only as secret as the person keeps it;
   whoever knows them can choose the password first. `/auth/password/status` says whether an address is a
   user here (the page shows its button only for one) and, if it has no password, its two questions, so
-  the test list can be probed one address at a time, at the per-client rate above. Accepted for test
+  the list of people can be probed one address at a time, at the per-client rate above. Accepted for test
   accounts in dev and qa.
 - Logs carry ids and reason codes, never the email, the password or the hash (ADR-0005).
 
@@ -143,6 +139,6 @@ guard and values, and add a migration that drops `onboard.user_credential`.
 
 ## Workflow releases and the first administrator
 
-A workflow release (`WFR_*`, `packages/python/mckesson-onboard-db/migrations/releases`) is approved by an existing `portal.admin`. With none, it is skipped and recorded (the deploy stays green; the log has `workflow_release_skipped ... reason=no_approver retry_from=<revision>` and `run-job.sh` writes a warning and a step summary). After the first administrator is created with `import_cli`, run `infra/devops/jobs/workflow-release-retry.yaml` with `RETRY_FROM=<retry_from>`. The chart hook sets `APPLY_WORKFLOW_RELEASES` from `migration.applyWorkflowReleases` (true, but false in `values-prod.yaml` until production's approver is agreed).
+A workflow release (`WFR_*`, `packages/python/mckesson-onboard-db/migrations/releases`) is approved by an existing `portal.admin`. With none, it is skipped and recorded (the deploy stays green; the log has `workflow_release_skipped ... reason=no_approver retry_from=<revision>` and `run-job.sh` writes a warning and a step summary). `PWLOGIN_0002` creates the first administrator in dev and QA, so one upgrade normally publishes the release. If none exists, create one with `import_cli`, then run `infra/devops/jobs/workflow-release-retry.yaml` with `RETRY_FROM=<retry_from>`. The chart hook sets `APPLY_WORKFLOW_RELEASES` from `migration.applyWorkflowReleases` (true, but false in `values-prod.yaml` until production's approver is agreed).
 
 A database that ran the earlier order of these revisions (commit `73caab7`, `WFR_0001` before the password-login revisions) needs `alembic stamp RULE_0001` once, then the normal upgrade; the dev database was read at `RULE_0001` (a read-only check, before any deploy from that branch); QA was not checked, so confirm its `alembic_version` first.

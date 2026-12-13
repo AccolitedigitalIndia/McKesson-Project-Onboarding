@@ -45,14 +45,10 @@ Rules of a release:
 - **Approver:** an **existing admin** approves the version: the earliest active internal user who holds the `portal.admin` role. A release creates no user.
   With nobody holding the role the release is **skipped, not failed** (a failure would roll back the whole upgrade, the password-login
   revisions included, and stop every deploy): it logs `workflow_release_skipped ... reason=no_approver retry_from=<revision>`, records
-  itself, and `run-job.sh` shows a warning on the deploy run. Nothing is published until you retry (below). **First deploy of a dev or QA
-  database:** the release runs after the password-login revisions (`RULE_0001` → `PWLOGIN_0001` → `PWLOGIN_0002` → `WFR_0001`), so either
-  run `alembic upgrade PWLOGIN_0002` once with `ENVIRONMENT=dev` (or `qa`), create the first administrator with
-  `python -m session_login.import_cli users.csv`, then let the migrate Job run the release; or let the first deploy skip it, create the
-  administrator and run **`infra/devops/jobs/workflow-release-retry.yaml`** (steps back to `retry_from` and upgrades again). The dev users
+  itself, and `run-job.sh` shows a warning on the deploy run. Nothing is published until you retry (below). **First deploy of a dev or QA database:** the release runs after the password-login revisions (`RULE_0001` → `PWLOGIN_0001` → `PWLOGIN_0002` → `WFR_0001`), and `PWLOGIN_0002` creates the first administrator (its `USERS` list), so one upgrade creates the administrator and publishes the release. If that list is ever empty, or the release was skipped for another reason, create an administrator with `python -m session_login.import_cli users.csv` and run **`infra/devops/jobs/workflow-release-retry.yaml`** (it moves the pointer back to `retry_from` and upgrades again). The dev users
   (`005`, `006` here) are not part of a release.
 - **It runs only where `APPLY_WORKFLOW_RELEASES` is true.** Both migrate paths set it: the standalone Job (`infra/devops/jobs/db-migrate.yaml`, used by
-  the dev, QA and prod pipelines) and the chart's hook Job (`migration.applyWorkflowReleases`, default true, false in `values-prod.yaml`). A laptop, a test database and CI do not,
+  the dev and QA pipelines; production goes through the hook) and the chart's hook Job (`migration.applyWorkflowReleases`, default true, false in `values-prod.yaml`). A laptop, a test database and CI do not,
   and the revision logs `workflow_release_skipped`. Alembic still records it as applied: to load it later, use `infra/devops/jobs/workflow-release-retry.yaml`
   (`alembic stamp <the revision before>`, then `upgrade head`, with the flag; no downgrade runs). On a laptop the same works by hand.
 - **A database that already ran an earlier arrangement of these revisions** (WFR_0001 before the password-login revisions, commit `73caab7`): the

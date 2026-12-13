@@ -137,7 +137,7 @@ def alembic(*args: str, environment: str | None = "dev", seed: bool = False) -> 
     ``environment`` is the ``ENVIRONMENT`` the migration runs with (default ``dev``): PWLOGIN_0001
     creates its table only in ``dev`` and ``qa``, and the model/database comparison needs it.
     ``None`` runs with ``ENVIRONMENT`` unset, as a production migration Job without it would.
-    PWLOGIN_0002 (the dev/QA test users) is skipped unless ``seed=True``: tests need empty tables.
+    PWLOGIN_0002 (the dev/QA users) is skipped unless ``seed=True``: tests need empty tables.
 
     In this process, on a worker thread: ``migrations/env.py`` calls ``asyncio.run``, which cannot
     run inside the event loop of an async test, and a thread has none. Starting

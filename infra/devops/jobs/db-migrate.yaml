@@ -47,7 +47,7 @@ spec:
             # Load and publish the workflow releases (migrations WFR_*, packages/python/mckesson-onboard-db/migrations/releases).
             # They need an active admin (role portal.admin) as approver. With none, a release is SKIPPED, not failed: the
             # log has `workflow_release_skipped ... reason=no_approver retry_from=<revision>` and run-job.sh warns. Create
-            # the first administrator (python -m session_login.import_cli), then run workflow-release-retry.yaml.
+            # the first administrator (PWLOGIN_0002 lists it in dev and QA; else python -m session_login.import_cli), then run workflow-release-retry.yaml.
             # The chart's hook Job sets the same (migration.applyWorkflowReleases). A laptop, a test database and CI
             # migrate without it and skip the releases. A database that ran the earlier revision order (commit 73caab7) needs
             # `alembic stamp RULE_0001` once before this Job.

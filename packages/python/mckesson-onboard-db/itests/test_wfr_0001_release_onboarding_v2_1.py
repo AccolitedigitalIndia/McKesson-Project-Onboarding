@@ -128,6 +128,9 @@ async def test_without_an_admin_the_release_is_skipped_and_a_retry_loads_it(
     """No approver: the deploy must not fail (it would roll back every other migration), so the release
     logs an error, loads nothing and is recorded; once an admin exists, a downgrade and upgrade loads it."""
     try:
+        await (
+            _rebuild()
+        )  # no admin left behind by another test (PWLOGIN_0002 creates one when seeded)
         before = revision_before("WFR_0001")
         alembic("downgrade", before)
         monkeypatch.setenv("APPLY_WORKFLOW_RELEASES", "true")
@@ -151,6 +154,9 @@ async def test_the_retry_job_path_stamps_back_and_upgrades_and_publishes_the_rel
 ) -> None:
     """workflow-release-retry.yaml runs `alembic stamp <retry_from>` then `alembic upgrade head`."""
     try:
+        await (
+            _rebuild()
+        )  # no admin left behind by another test (PWLOGIN_0002 creates one when seeded)
         before = revision_before("WFR_0001")
         alembic("downgrade", before)
         monkeypatch.setenv("APPLY_WORKFLOW_RELEASES", "true")
@@ -162,6 +168,29 @@ async def test_the_retry_job_path_stamps_back_and_upgrades_and_publishes_the_rel
         assert [(r[0], r[1]) for r in await _versions(engine)] == [(1, "published")]
         async with engine.connect() as c:
             assert await scalar(c, "SELECT version_num FROM alembic_version") == "WFR_0001"
+    finally:
+        monkeypatch.delenv("APPLY_WORKFLOW_RELEASES", raising=False)
+        await _rebuild()
+
+
+async def test_a_fresh_dev_database_creates_the_admin_and_publishes_the_release_in_one_upgrade(
+    engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The deploy path of dev/QA: PWLOGIN_0002 lists the first administrator, WFR_0001 uses it as approver."""
+    try:
+        await wipe_database()
+        monkeypatch.setenv("APPLY_WORKFLOW_RELEASES", "true")
+        alembic("upgrade", "head", environment="dev", seed=True)
+        rows = await _versions(engine)
+        assert [(r[0], r[1]) for r in rows] == [(1, "published")]
+        async with engine.connect() as c:
+            admin = await scalar(
+                c,
+                'SELECT u.uid FROM onboard."user" u JOIN onboard.user_group g ON g.user_uid = u.uid '
+                "JOIN onboard.auth_group a ON a.uid = g.group_uid WHERE a.group_name = 'portal.admin' "
+                "AND u.status = 'active' ORDER BY u.created_at LIMIT 1",
+            )
+        assert str(rows[0][3]) == str(admin)
     finally:
         monkeypatch.delenv("APPLY_WORKFLOW_RELEASES", raising=False)
         await _rebuild()

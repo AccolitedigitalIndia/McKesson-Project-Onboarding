@@ -1,4 +1,4 @@
-"""PWLOGIN_0002 (the dev/QA test users) acts only in dev and qa, and checks its entries.
+"""PWLOGIN_0002 (the dev/QA users) acts only in dev and qa, and checks its entries.
 
 No database needed: the revision is loaded from its file and ``provision`` is replaced by a spy.
 """
@@ -12,9 +12,7 @@ from typing import Any
 
 import pytest
 
-_FILE = (
-    Path(__file__).resolve().parents[1] / "migrations" / "versions" / "PWLOGIN_0002_test_users.py"
-)
+_FILE = Path(__file__).resolve().parents[1] / "migrations" / "versions" / "PWLOGIN_0002_users.py"
 _HASH = "$argon2id$v=19$m=65536,t=3,p=4$c2FsdA$aGFzaA"
 
 
@@ -52,7 +50,7 @@ def test_it_provisions_in_dev_and_qa(monkeypatch: pytest.MonkeyPatch, value: str
     module.provision = lambda bind, users: seen.append((bind, users))
     module.grant_portal_admin_permissions = lambda bind: seen.append(("grant", bind))
     module.upgrade()
-    assert seen == [("conn", module.TEST_USERS), ("grant", "conn")]
+    assert seen == [("conn", module.USERS), ("grant", "conn")]
 
 
 @pytest.mark.parametrize("value", ["prod", "stage", "local", "", "dev-qa"])
@@ -98,18 +96,21 @@ def test_the_frozen_admin_permissions_equal_the_matrix() -> None:
     assert len(module.PORTAL_ADMIN_PERMISSIONS) == len(set(module.PORTAL_ADMIN_PERMISSIONS))
 
 
-def test_no_person_is_listed_in_the_migration() -> None:
-    # The proofs of a real person (date of birth, answers) must not be committed, even hashed: they
-    # have few possible values and could be cracked offline. People come from a CSV file instead.
+def test_the_listed_people_hold_only_hashes_and_one_is_a_portal_admin() -> None:
+    # Only argon2id hashes may be committed, never a plain date of birth or answer.
     module: Any = _load()
-    assert module.TEST_USERS == ()
+    assert module.USERS, "the first administrator must be listed"
+    for entry in module.USERS:
+        for key in ("dob_hash", "answer_1_hash", "answer_2_hash"):
+            assert str(entry[key]).startswith("$argon2id$"), key
+    assert any(e.get("role") == "portal.admin" for e in module.USERS)
 
 
 def test_a_good_entry_passes_and_the_shipped_list_is_valid() -> None:
     module: Any = _load()
     module.check_entry(_entry())
     module.check_entry(_entry(user_type="external", role=None))
-    for entry in module.TEST_USERS:
+    for entry in module.USERS:
         module.check_entry(entry)
 
 

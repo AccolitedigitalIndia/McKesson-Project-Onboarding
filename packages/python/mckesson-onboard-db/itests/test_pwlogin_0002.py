@@ -11,9 +11,7 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine
 from testing.helpers import HEAD, alembic, column, revision_before, scalar
 
-_FILE = (
-    Path(__file__).resolve().parents[1] / "migrations" / "versions" / "PWLOGIN_0002_test_users.py"
-)
+_FILE = Path(__file__).resolve().parents[1] / "migrations" / "versions" / "PWLOGIN_0002_users.py"
 _CLEAR_ADMIN_GRANTS = (
     "DELETE FROM onboard.auth_group_permission WHERE group_uid IN "
     "(SELECT uid FROM onboard.auth_group WHERE group_name = 'portal.admin')"

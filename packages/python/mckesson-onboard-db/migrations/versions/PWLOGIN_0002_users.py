@@ -1,16 +1,19 @@
 # ruff: noqa: E501
 """Database migration (Alembic), not a test: gives ``portal.admin`` its permissions in dev and QA, and
-can create listed test users (the list ``TEST_USERS`` is empty on purpose).
+creates the listed users (``USERS``: the first administrator).
 
 **Runs only in the ``dev`` and ``qa`` environments**, exactly like PWLOGIN_0001 (anything else,
 including an unset ``ENVIRONMENT``, does nothing and says so in the log).
 
-**No person is created here and no personal secret is written in this file.** The date of birth and
-the answers of a real person have few possible values, so even hashed they would let anyone with the
-repository crack them offline and choose that person's password first. People are created from a
-CSV file: the first administrator by an operator with ``python -m session_login.import_cli``, the
-others on the admin page. ``provision`` and ``TEST_USERS`` stay for the tests; a unit test fails if
-the list is not empty.
+**The people listed in ``USERS`` are created here**, each with a ``user_credential`` row **without a
+password**: the person chooses it the first time they open ``/login/ba`` by giving their date of birth
+and the answers to their two security questions. No personal secret is written in this file:
+``dob_hash``, ``answer_1_hash`` and ``answer_2_hash`` are argon2id hashes made by
+``python -m session_login.provision_hash``. Known and accepted risk (dev and QA only):
+a date of birth and two short answers have few possible values, so someone who can read the
+repository could crack the hashes offline and choose that person's password first. Use test
+accounts, never real people's secrets. Further people come from a CSV file
+(``python -m session_login.import_cli``, or the admin page) or from a new revision.
 
 **It also gives ``portal.admin`` its permissions** (the dev/QA-only grant below). ``ROLE_0001`` removed
 every role-permission mapping, and a staff user whose role holds nothing gets no session, so without
@@ -51,12 +54,20 @@ _log = logging.getLogger("alembic.runtime.migration")
 # Entry fields (used by the tests): email, display_name, user_type ("internal" | "external"),
 # tenant_code, tenant_name, role (staff), is_primary (contact), dob_hash, question_1,
 # answer_1_hash, question_2, answer_2_hash.
-TEST_USERS: tuple[Mapping[str, Any], ...] = ()
-# Keep it empty. The proofs of a real person (date of birth, two answers) must not be committed, even
-# hashed: they have few possible values, so anyone with the repository could crack them offline and
-# choose the password first. People are created from a CSV file instead: the first administrator with
-# `python -m session_login.import_cli` (an operator, with DATABASE_URL), the others through the
-# admin page. A unit test fails if this list is not empty.
+USERS: tuple[Mapping[str, Any], ...] = (
+    {
+        "email": "sree_admin@mck.com",
+        "display_name": "Sree Admin",
+        "user_type": "internal",
+        "tenant_code": "MCKESSON",
+        "dob_hash": "$argon2id$v=19$m=65536,t=3,p=4$5VqJ+Rz/k6fHdXvKBDZXNQ$nAQlqBxwUb/pan6UqOpFkpgGH5ojLTtdEjeDSODwh+Y",
+        "question_1": "Color?",
+        "answer_1_hash": "$argon2id$v=19$m=65536,t=3,p=4$hpmO9XLMeTxYFa00a9WiVQ$3cbTFInAP8iziWRoSNkLMBU/o7qF+LxxU1topWXUT1o",
+        "question_2": "Bird ?",
+        "answer_2_hash": "$argon2id$v=19$m=65536,t=3,p=4$Mkmqq8ZvvpJoEJHvT4/x3Q$FgUNPqZdREtByPXujI2cEVbPHXC++6dphM0t4yqsFNA",
+        "role": "portal.admin",
+    },
+)
 
 
 # Frozen copy of ROLES["portal.admin"] in the models package's permission_matrix (a unit test compares them).
@@ -131,15 +142,15 @@ def check_entry(entry: Mapping[str, Any]) -> None:
     """Raises ValueError (with no personal data in the text) for an entry that cannot be applied."""
     missing = [k for k in _REQUIRED if not str(entry.get(k) or "").strip()]
     if missing:
-        raise ValueError(f"a test user entry lacks: {', '.join(missing)}")
+        raise ValueError(f"a user entry lacks: {', '.join(missing)}")
     kind = entry["user_type"]
     if kind not in ("internal", "external"):
         raise ValueError("user_type must be 'internal' or 'external'")
     if kind == "internal" and not entry.get("role"):
-        raise ValueError("a staff test user needs a role")
+        raise ValueError("a staff user needs a role")
     for key in ("dob_hash", "answer_1_hash", "answer_2_hash"):
         if not str(entry[key]).startswith("$argon2id$"):
-            raise ValueError(f"{key} must be an argon2id hash")
+            raise ValueError(f"{key} must be an argon2id hash (use session_login.provision_hash)")
 
 
 def provision(bind: sa.engine.Connection, users: Sequence[Mapping[str, Any]]) -> None:
@@ -175,7 +186,7 @@ def _provision_one(bind: sa.engine.Connection, e: Mapping[str, Any]) -> None:
     ).scalar()
     if tenant is None:
         if kind == "internal":
-            raise ValueError("an internal test user needs an existing internal tenant code")
+            raise ValueError("an internal user needs an existing internal tenant code")
         tenant = bind.execute(
             sa.text(
                 "INSERT INTO onboard.tenant (tenant_code, tenant_type, name) "
@@ -204,7 +215,7 @@ def _provision_one(bind: sa.engine.Connection, e: Mapping[str, Any]) -> None:
             sa.text("SELECT 1 FROM onboard.auth_group WHERE group_name = :r"), {"r": e["role"]}
         ).scalar()
         if granted is None and known is None:
-            raise ValueError("a staff test user names a role that does not exist")
+            raise ValueError("a staff user names a role that does not exist")
     else:
         bind.execute(
             sa.text(
@@ -236,11 +247,11 @@ def upgrade() -> None:
         _log.warning("migration_skipped_not_dev_qa: PWLOGIN_0002 upgrade does nothing here")
         return
     if (os.environ.get("PWLOGIN_SEED") or "").strip().lower() == "off":
-        _log.warning("test_users_skipped: PWLOGIN_SEED=off")
+        _log.warning("users_skipped: PWLOGIN_SEED=off")
         return
-    provision(op.get_bind(), TEST_USERS)
+    provision(op.get_bind(), USERS)
     grant_portal_admin_permissions(op.get_bind())
-    _log.info("test_users_provisioned: count=%d", len(TEST_USERS))
+    _log.info("users_provisioned: count=%d", len(USERS))
 
 
 def downgrade() -> None:
