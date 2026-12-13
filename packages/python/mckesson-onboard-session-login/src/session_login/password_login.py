@@ -21,7 +21,8 @@ from __future__ import annotations
 import asyncio
 import os
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import AsyncIterator, Callable, Mapping
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
@@ -56,6 +57,8 @@ MAX_FAILED_ATTEMPTS = 5
 # connection and a 64 MiB argon2 verification, and the route is open to anyone who can reach it:
 # without a bound, a burst of attempts would use up the connection pool the other routes share.
 MAX_CONCURRENT_CHECKS = 4
+# How long a request waits for a free slot before it is turned away (503) rather than queued on.
+SLOT_WAIT_SECONDS = 5.0
 LOCK_DURATION = timedelta(minutes=15)
 
 _TRUE = ("1", "true", "yes", "on")
@@ -65,11 +68,30 @@ _slots: asyncio.Semaphore | None = None
 
 def check_slots() -> asyncio.Semaphore:
     """The bound on concurrent credential checks. Take it BEFORE opening the transaction, so a
-    request that waits for its turn holds no database connection."""
+    request that waits for its turn holds no database connection (use `check_slot()`)."""
     global _slots
     if _slots is None:
         _slots = asyncio.Semaphore(MAX_CONCURRENT_CHECKS)
     return _slots
+
+
+class CheckBusy(RuntimeError):
+    """No credential-check slot became free within `SLOT_WAIT_SECONDS`."""
+
+
+@asynccontextmanager
+async def check_slot() -> AsyncIterator[None]:
+    """Take a check slot, waiting at most `SLOT_WAIT_SECONDS`: the queue is bounded by time instead
+    of growing while checks are slow. Raises `CheckBusy` when none is free."""
+    slots = check_slots()
+    try:
+        await asyncio.wait_for(slots.acquire(), SLOT_WAIT_SECONDS)
+    except TimeoutError as e:
+        raise CheckBusy("no free credential-check slot") from e
+    try:
+        yield
+    finally:
+        slots.release()
 
 
 class PasswordLoginNotAllowed(RuntimeError):
@@ -88,8 +110,8 @@ def environment_allowed(environ: Mapping[str, str] | None = None) -> bool:
 
 
 def enabled(environ: Mapping[str, str] | None = None) -> bool:
-    """Whether the password sign-in is on here. Raises `PasswordLoginNotAllowed` when the flag is set
-    in an environment that is not dev or qa: the app must not start in that state."""
+    """Whether the password sign-in is on here. Raises `PasswordLoginNotAllowed` when the flag is
+    set in an environment that is not dev or qa: the app must not start in that state."""
     env = os.environ if environ is None else environ
     if not flag_on(env):
         return False

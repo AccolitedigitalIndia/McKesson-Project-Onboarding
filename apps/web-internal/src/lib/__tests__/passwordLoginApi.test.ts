@@ -106,10 +106,16 @@ describe("postPasswordStatus", () => {
     expect(await postPasswordStatus("nobody@example.com")).toMatchObject({ exists: false });
   });
 
-  it("is null when the server cannot say (404 where the sign-in is not enabled)", async () => {
+  it("is null only for 404 (the sign-in is not enabled here)", async () => {
     answer(404, { detail: "Not found" });
 
     expect(await postPasswordStatus("a@example.com")).toBeNull();
+  });
+
+  it.each([429, 500, 502, 403])("throws for a %i, which is not 'not available'", async (status) => {
+    answer(status, { detail: "x" });
+
+    await expect(postPasswordStatus("a@example.com")).rejects.toThrow();
   });
 });
 

@@ -71,15 +71,16 @@ export function BasicAuthLogin() {
   async function lookup(value: string): Promise<PasswordStatus | null> {
     try {
       const result = await status.mutateAsync({ email: value });
+      // Ignore an answer (or a failure) for something that is no longer what is typed.
+      const current = value === typed.current;
       if (result === null) {
-        setError({ text: PASSWORD_LOGIN.unavailable });
+        if (current) setError({ text: PASSWORD_LOGIN.unavailable });
         return null;
       }
-      // Ignore an answer for something that is no longer what is typed.
-      if (value === typed.current) setFound({ email: value, status: result });
+      if (current) setFound({ email: value, status: result });
       return result;
     } catch {
-      setError({ text: PASSWORD_LOGIN.failed });
+      if (value === typed.current) setError({ text: PASSWORD_LOGIN.failed });
       return null;
     } finally {
       status.reset();
@@ -162,6 +163,7 @@ export function BasicAuthLogin() {
       return;
     }
     setError(null);
+    let passwordIsSet = false;
     try {
       const result = await setPasswordCall.mutateAsync({
         email: email.trim(),
@@ -184,13 +186,20 @@ export function BasicAuthLogin() {
         }
         return;
       }
+      passwordIsSet = true;
       const signedIn = await signIn(password);
       if (!signedIn) {
         // The password is set but the sign-in did not work: go to the password step.
         setStep("password");
       }
     } catch {
-      setError({ text: PASSWORD_LOGIN.failed });
+      if (passwordIsSet) {
+        // Set, but the sign-in call itself failed: a retry of the setup would be refused.
+        setStep("password");
+        setError({ text: PASSWORD_LOGIN.passwordSetSignIn });
+      } else {
+        setError({ text: PASSWORD_LOGIN.failed });
+      }
     } finally {
       forget(true);
     }
@@ -237,6 +246,18 @@ export function BasicAuthLogin() {
               </p>
               <TextButton onClick={startOver}>{PASSWORD_LOGIN.back}</TextButton>
             </>
+          )}
+          {step !== "email" && (
+            // Lets a password manager pair the password with the email; hidden from view, not from it.
+            <input
+              type="email"
+              autoComplete="username"
+              readOnly
+              tabIndex={-1}
+              aria-hidden="true"
+              className="sr-only"
+              value={email.trim()}
+            />
           )}
           {noAccount && <Alert id="ba-no-account">{PASSWORD_LOGIN.noAccount}</Alert>}
           {step === "password" && (

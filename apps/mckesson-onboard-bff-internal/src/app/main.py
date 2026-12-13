@@ -8,7 +8,7 @@ from app.authz_wiring import COOKIE_NAME, build_interceptor
 from app.db.engine import check_db_configuration, dispose_engine, get_sessionmaker
 from app.deps import Staff
 from app.mock import users as mock_staff
-from app.routes import admin, password_users, me, wf_runner, workflow
+from app.routes import admin, me, password_users, wf_runner, workflow
 from auth_core.oidc import is_development_env
 from auth_core.session_login import (
     SessionStore,

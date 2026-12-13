@@ -139,9 +139,7 @@ async def test_a_weak_password_is_refused_before_anything_is_checked(
 ) -> None:
     await _pending(await _user())
     with pytest.raises(PasswordRefused):
-        await backend.choose_password(
-            EMAIL, only_user_type="internal", **DETAILS, password="short"
-        )
+        await backend.choose_password(EMAIL, only_user_type="internal", **DETAILS, password="short")
     assert await _scalar("SELECT setup_failed_attempts FROM onboard.user_credential") == 0
 
 

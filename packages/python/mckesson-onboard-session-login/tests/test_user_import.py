@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from session_login.user_import import COLUMNS, MAX_ROWS, ImportRejected, parse
+from session_login.user_import import COLUMNS, MAX_ROWS, MAX_TENANT_NAME, ImportRejected, parse
 
 HEADER = ",".join(COLUMNS)
 STAFF = "jane@example.com,Jane,internal,PS,,onboarding.specialist,,1990-04-02,Pet?,Rex,City?,Lisbon"
@@ -187,3 +187,12 @@ def test_all_the_empty_mandatory_values_of_a_row_are_listed_together() -> None:
         "answer_1",
         "question_2",
     }
+
+
+def test_a_tenant_name_longer_than_the_limit_is_refused() -> None:
+    long_name = "N" * (MAX_TENANT_NAME + 1)
+    contact = CONTACT.replace("Acme Co", long_name)
+    assert _problems(_csv(HEADER, contact)) == [
+        (2, "tenant_name", f"At most {MAX_TENANT_NAME} characters.")
+    ]
+    assert parse(_csv(HEADER, CONTACT.replace("Acme Co", "N" * MAX_TENANT_NAME)))

@@ -49,7 +49,10 @@ function referenceOf(body: Record<string, unknown>): string | undefined {
   return typeof ref === "string" && REFERENCE.test(ref) ? ref : undefined;
 }
 
-export async function postPasswordLogin(email: string, password: string): Promise<PasswordLoginResult> {
+export async function postPasswordLogin(
+  email: string,
+  password: string,
+): Promise<PasswordLoginResult> {
   const response = await post(API_PATHS.authPasswordLogin, { email, password });
   if (response.ok) return { ok: true };
   const body = await readJson(response);
@@ -57,14 +60,18 @@ export async function postPasswordLogin(email: string, password: string): Promis
     ok: false,
     status: response.status,
     reference: referenceOf(body),
-    rolePending: body.detail === "role_pending",
+    rolePending: response.status === 403 && body.detail === "role_pending",
   };
 }
 
-/** `null` when the server cannot say (404: not enabled here; anything else unexpected). */
+/**
+ * `null` only for 404 (not enabled here). Any other refusal (429, 5xx) throws, so the page shows
+ * the generic "failed" copy, as it does for a network error.
+ */
 export async function postPasswordStatus(email: string): Promise<PasswordStatus | null> {
   const response = await post(API_PATHS.authPasswordStatus, { email });
-  if (!response.ok) return null;
+  if (response.status === 404) return null;
+  if (!response.ok) throw new Error(`password status failed: ${response.status}`);
   const body = await readJson(response);
   const q = body.questions;
   const questions: [string, string] =

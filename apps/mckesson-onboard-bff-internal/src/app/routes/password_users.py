@@ -21,9 +21,9 @@ from authz_core import requires
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
 from mckesson_logging import get_logger
-from session_login.user_import import MAX_BYTES, ImportRejected, import_users
 from session_login.password_login import environment_allowed
-from sqlalchemy.exc import SQLAlchemyError
+from session_login.user_import import MAX_BYTES, ImportRejected, import_users
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 log = get_logger(__name__)
 
@@ -42,12 +42,16 @@ async def import_password_users(request: Request, admin: Admin) -> JSONResponse:
     declared = request.headers.get("content-length")
     if declared and declared.isdigit() and int(declared) > MAX_BYTES:
         raise HTTPException(status_code=413, detail="The file is too large")
-    content = await request.body()
+    content = bytearray()
+    async for chunk in request.stream():  # a chunked body has no Content-Length: cap it as it comes
+        content += chunk
+        if len(content) > MAX_BYTES:
+            raise HTTPException(status_code=413, detail="The file is too large")
 
     started = time.monotonic()
     try:
         async with get_sessionmaker()() as db, db.begin():
-            result = await import_users(db, content)
+            result = await import_users(db, bytes(content))
     except ImportRejected as e:
         log.warning(
             "password_users_import_refused",
@@ -64,6 +68,12 @@ async def import_password_users(request: Request, admin: Admin) -> JSONResponse:
                 ]
             },
         )
+    except IntegrityError as e:
+        # Two imports of the same new person or tenant at once: the second one loses the race.
+        log.warning("password_users_import_conflict", error=type(e).__name__)
+        raise HTTPException(
+            status_code=409, detail="Someone else is adding the same people. Try again."
+        ) from e
     except SQLAlchemyError as e:
         log.error("password_users_import_failed", error=type(e).__name__)
         raise HTTPException(status_code=503, detail="The database could not be reached") from e

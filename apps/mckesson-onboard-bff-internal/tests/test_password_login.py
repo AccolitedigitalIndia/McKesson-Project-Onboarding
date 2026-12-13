@@ -15,7 +15,7 @@ PATHS = (
     PATH,
     "/auth/password/status",
     "/auth/password/set-password",
-    "/api/admin/password-users/import",  # the admin's CSV import: same switch, same two environments
+    "/api/admin/password-users/import",  # the CSV import: same switch
 )
 
 

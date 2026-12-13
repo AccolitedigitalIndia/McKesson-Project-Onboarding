@@ -78,7 +78,8 @@ exception.
    counts and the administrator's id only. The file holds dates of birth and answers in clear text
    on the administrator's machine: handle it like a password list.
 7. **D7: the page.** The web apps get one new page, `/login/ba`, that nobody links to: people type
-   the address. It posts to the route above. No existing screen changed.
+   the address. It posts to the route above. The only existing screen that changed is the staff admin
+   page (D8), which gains the import section.
 
 ## 3. Consequences
 
@@ -88,16 +89,21 @@ exception.
   one environment.
 - The migrate Job must receive `ENVIRONMENT`; without it the revision silently skips (the safe
   direction) **and is recorded as applied**, so a later run with `ENVIRONMENT=dev` does nothing.
-  Recovery: `alembic downgrade -1`, then `alembic upgrade head`, both with `ENVIRONMENT=dev` (or
-  `qa`).
+  Recovery: `alembic downgrade WFR_0001` (the revision before `PWLOGIN_0001`; the downgrade is
+  safe when the table is missing), then `alembic upgrade head`, both with `ENVIRONMENT=dev` (or `qa`).
 - Anyone who knows an address can lock that account for 15 minutes by failing five times; that is
-  inherent to a lockout. The route has no per-IP limit (only the account lockout and a bound of 4
-  concurrent credential checks per process, with a contended account row refused at once), so it
-  should be reachable only where that is acceptable: dev and QA.
+  inherent to a lockout. Each route also has a per-client request limit (`session_login.rate_limit`,
+  per minute: 30 for `/status`, 10 for `/login`, 10 for `/set-password`; the client is the
+  `X-Forwarded-For` entry the trusted proxy appended, `TRUSTED_PROXY_COUNT`, in the process only, so
+  each replica counts for itself), answered with `429` and `Retry-After`. Credential checks are
+  bounded at 4 per process; one that finds no free slot within 5 seconds is answered `503` instead
+  of queueing, and a contended account row is refused at once. The limit slows probing and lockout
+  abuse from one address; it does not stop a determined attacker with many addresses, so the
+  sign-in stays limited to dev and QA.
 - The first-time proof (date of birth and two answers) is only as secret as the person keeps it;
   whoever knows them can choose the password first. `/auth/password/status` says whether an address is a
   user here (the page shows its button only for one) and, if it has no password, its two questions, so
-  the test list can be probed one address at a time; there is no per-IP limit. Accepted for test
+  the test list can be probed one address at a time, at the per-client rate above. Accepted for test
   accounts in dev and qa.
 - Logs carry ids and reason codes, never the email, the password or the hash (ADR-0005).
 

@@ -63,6 +63,7 @@ REQUIRED = (
 )
 MAX_ROWS = 100
 MAX_BYTES = 256 * 1024
+MAX_TENANT_NAME = 200
 
 REQUIRED_MSG = "Required."
 _EMAIL = re.compile(r"^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$")
@@ -219,6 +220,9 @@ def _row(line: int, rec: dict[str, str], problems: list[Problem]) -> Row | None:
         bad("user_type", REQUIRED_MSG)
     elif user_type not in ("internal", "external"):
         bad("user_type", "Must be internal (staff) or external (customer contact).")
+    tenant_name = get("tenant_name")
+    if len(tenant_name) > MAX_TENANT_NAME:
+        bad("tenant_name", f"At most {MAX_TENANT_NAME} characters.")
     tenant = get("tenant_code").upper()
     if not tenant:
         bad("tenant_code", REQUIRED_MSG)
@@ -265,7 +269,7 @@ def _row(line: int, rec: dict[str, str], problems: list[Problem]) -> Row | None:
         display_name=name,
         user_type=user_type,
         tenant_code=tenant,
-        tenant_name=get("tenant_name") or tenant,
+        tenant_name=tenant_name or tenant,
         role=role,
         is_primary=flag in _TRUE,
         dob_iso=dob,
@@ -281,7 +285,8 @@ _ROLES = text(
     "WHERE group_name = ANY(:names) AND is_active AND role_type = 'internal'"
 )
 _TENANTS = text(
-    "SELECT tenant_code, uid, tenant_type FROM onboard.tenant WHERE tenant_code = ANY(:c)"
+    "SELECT upper(tenant_code) AS tenant_code, uid, tenant_type FROM onboard.tenant "
+    "WHERE upper(tenant_code) = ANY(:c)"
 )
 _EXISTING = text(
     'SELECT lower(email) AS email, user_type FROM onboard."user" WHERE lower(email) = ANY(:emails)'
@@ -353,7 +358,8 @@ async def _create(db: AsyncSession, row: Row) -> uuid.UUID:
 
     tenant = (
         await db.execute(
-            text("SELECT uid FROM onboard.tenant WHERE tenant_code = :c"), {"c": row.tenant_code}
+            text("SELECT uid FROM onboard.tenant WHERE upper(tenant_code) = :c"),
+            {"c": row.tenant_code},
         )
     ).scalar()
     if tenant is None:  # a customer tenant that does not exist yet (internal ones were checked)

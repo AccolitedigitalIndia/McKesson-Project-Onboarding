@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory, createRouter, RouterProvider } from "@tanstack/react-router";
+import { authProvider } from "../auth";
 import { PASSWORD_LOGIN } from "../content/staffCopy";
 import { queryClient } from "../lib/queryClient";
 import { routeTree } from "../router";
@@ -77,7 +78,7 @@ async function signIn(email: string, password: string) {
   await submitForm();
 }
 
-type Handler = (url: string, init?: RequestInit) => Response | undefined;
+type Handler = (url: string, init?: RequestInit) => Response | Promise<Response> | undefined;
 function server(handler: Handler) {
   fetchMock.mockImplementation(
     async (url, init) => handler(url, init) ?? new Response("{}", { status: 401 }),
@@ -101,6 +102,18 @@ describe("the dev/QA password page (/login/ba)", () => {
     expect(router.state.location.pathname).toBe("/login/ba");
     expect(container.textContent).toContain(PASSWORD_LOGIN.title);
     expect(document.getElementById("password")).toBeNull(); // the email comes first
+  });
+
+  it("leaves /login/ba for someone who is already signed in", async () => {
+    const signedIn = vi.spyOn(authProvider, "isAuthenticated").mockReturnValue(true);
+    try {
+      const router = await renderAt("/login/ba");
+
+      expect(router.state.location.pathname).not.toBe("/login/ba");
+      expect(container.textContent).not.toContain(PASSWORD_LOGIN.title);
+    } finally {
+      signedIn.mockRestore();
+    }
   });
 
   it("asks the status for the email, then the password, then loads the app from scratch", async () => {
@@ -169,6 +182,56 @@ describe("the dev/QA password page (/login/ba)", () => {
 
     expect(container.textContent).toContain(PASSWORD_LOGIN.unavailable);
     expect(document.getElementById("password")).toBeNull();
+  });
+
+  it("shows the generic message when the status call fails (429), not 'not available'", async () => {
+    server(() => new Response("{}", { status: 429 }));
+    await renderAt("/login/ba");
+
+    type("email", "a@example.com");
+    await submitForm();
+
+    expect(container.textContent).toContain(PASSWORD_LOGIN.failed);
+    expect(container.textContent).not.toContain(PASSWORD_LOGIN.unavailable);
+  });
+
+  it("ignores a failure for an address that is no longer the one typed", async () => {
+    let answerA: (r: Response) => void = () => {};
+    fetchMock.mockImplementation(
+      () =>
+        new Promise<Response>((resolve) => {
+          answerA = resolve;
+        }),
+    );
+    await renderAt("/login/ba");
+    type("email", "a@example.com");
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 600)); // the lookup for A starts
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    type("email", "b"); // changed while A is in flight
+    await act(async () => {
+      answerA(new Response("{}", { status: 500 }));
+      await new Promise((r) => setTimeout(r, 50));
+    });
+
+    expect(container.textContent).not.toContain(PASSWORD_LOGIN.failed);
+  });
+
+  it("keeps the email in a hidden field on the password step for password managers", async () => {
+    server((url) => (url === "/auth/password/status" ? json(200, HAS_PASSWORD) : undefined));
+    await renderAt("/login/ba");
+    type("email", "a@example.com");
+    await submitForm();
+
+    const hidden = document.querySelector(
+      'form input[type="email"][autocomplete="username"]',
+    ) as HTMLInputElement;
+    expect(hidden.value).toBe("a@example.com");
+    expect(hidden.readOnly).toBe(true);
+    expect(hidden.className).toContain("sr-only");
+    expect(hidden.getAttribute("aria-hidden")).toBe("true");
   });
 
   it("shows a message and no way on for an address that is not a user", async () => {
@@ -256,6 +319,26 @@ describe("the dev/QA password page (/login/ba)", () => {
       });
       expect(postedTo("/auth/password/login")).toHaveLength(1);
       expect(assign).toHaveBeenCalledWith("/");
+    });
+
+    it("goes to the password step, with a message, when the sign-in call fails after the password was set", async () => {
+      server((url) =>
+        url === "/auth/password/status"
+          ? json(200, NO_PASSWORD)
+          : url === "/auth/password/set-password"
+            ? new Response(null, { status: 204 })
+            : url === "/auth/password/login"
+              ? Promise.reject(new Error("network"))
+              : undefined,
+      );
+      await toSetup();
+      fillSetup();
+      await submitForm();
+
+      expect(document.getElementById("password")).not.toBeNull();
+      expect(container.textContent).toContain(PASSWORD_LOGIN.passwordSetSignIn);
+      expect(container.textContent).toContain("a@example.com");
+      expect(postedTo("/auth/password/set-password")).toHaveLength(1);
     });
 
     it("says what is missing, without calling the server, when the date or an answer is empty", async () => {

@@ -1,4 +1,5 @@
-"""The dev/QA email + password sign-in against a real PostgreSQL (`SessionCoreBackend.login_with_password`).
+"""The dev/QA email + password sign-in against a real PostgreSQL
+(`SessionCoreBackend.login_with_password`).
 
 Skipped unless TEST_DATABASE_URL is set (a throwaway database whose name contains `test`). The
 fixtures are in `login_support.py`; the `migrated` fixture runs the migrations with
@@ -177,7 +178,9 @@ async def test_the_email_match_ignores_case_and_surrounding_spaces(
     db: None, backend: SessionCoreBackend
 ) -> None:
     await _credential(await _user())
-    cookie = await backend.login_with_password(f"  {EMAIL.upper()} ", PASSWORD, only_user_type="internal")
+    cookie = await backend.login_with_password(
+        f"  {EMAIL.upper()} ", PASSWORD, only_user_type="internal"
+    )
     assert (await backend.authenticate(cookie)).is_internal is True
 
 

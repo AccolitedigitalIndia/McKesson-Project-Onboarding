@@ -88,6 +88,13 @@ def test_the_frozen_admin_permissions_equal_the_matrix() -> None:
     assert len(module.PORTAL_ADMIN_PERMISSIONS) == len(set(module.PORTAL_ADMIN_PERMISSIONS))
 
 
+def test_no_person_is_listed_in_the_migration() -> None:
+    # The proofs of a real person (date of birth, answers) must not be committed, even hashed: they
+    # have few possible values and could be cracked offline. People come from a CSV file instead.
+    module: Any = _load()
+    assert module.TEST_USERS == ()
+
+
 def test_a_good_entry_passes_and_the_shipped_list_is_valid() -> None:
     module: Any = _load()
     module.check_entry(_entry())

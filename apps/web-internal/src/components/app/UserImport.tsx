@@ -22,9 +22,12 @@ export function UserImport() {
   const [file, setFile] = useState<File | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [result, setResult] = useState<ImportResult | null>(null);
+  // True from the click until the attempt ends, so the file is read and sent only once.
+  const [reading, setReading] = useState(false);
+  const started = useRef(false); // set at once: state alone is stale for a second submit in the same tick
 
   async function onSubmit() {
-    if (importUsers.isPending) return;
+    if (started.current || importUsers.isPending) return;
     setResult(null);
     setMessage(null);
     if (!file) {
@@ -35,6 +38,8 @@ export function UserImport() {
       setMessage(USER_IMPORT.tooLarge);
       return;
     }
+    started.current = true;
+    setReading(true);
     try {
       const csv = await readText(file);
       const outcome = await importUsers.mutateAsync(csv);
@@ -48,7 +53,9 @@ export function UserImport() {
         setMessage(USER_IMPORT.unavailable);
       } else if (outcome.status === 403 || outcome.status === 401) {
         setMessage(USER_IMPORT.forbidden);
-      } else if (outcome.status === 415 || outcome.status === 413) {
+      } else if (outcome.status === 413) {
+        setMessage(USER_IMPORT.tooLarge);
+      } else if (outcome.status === 415) {
         setMessage(USER_IMPORT.notCsv);
       } else {
         setMessage(USER_IMPORT.failed);
@@ -56,9 +63,13 @@ export function UserImport() {
     } catch {
       setMessage(USER_IMPORT.failed);
     } finally {
+      started.current = false;
+      setReading(false);
       importUsers.reset(); // the file holds dates of birth and answers: keep none of it
     }
   }
+
+  const busy = reading || importUsers.isPending;
 
   return (
     <section aria-labelledby="user-import-title" className="border-slate-20 mt-10 border-t pt-8">
@@ -94,8 +105,8 @@ export function UserImport() {
           />
         </label>
         <div>
-          <Button type="submit" aria-disabled={importUsers.isPending}>
-            {importUsers.isPending ? USER_IMPORT.submitting : USER_IMPORT.submit}
+          <Button type="submit" aria-disabled={busy}>
+            {busy ? USER_IMPORT.submitting : USER_IMPORT.submit}
           </Button>
         </div>
       </form>

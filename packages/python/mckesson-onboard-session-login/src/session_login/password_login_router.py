@@ -1,5 +1,6 @@
-"""The dev/QA-only email + password routes (see `password_login`): `POST /auth/password/login` signs in,
-`POST /auth/password/status` says whether an address is a user here, has chosen a password (and gives
+"""The dev/QA-only email + password routes (see `password_login`): `POST /auth/password/login`
+signs in, `POST /auth/password/status` says whether an address is a user here, has chosen a
+password (and gives
 the two questions to ask if not), `POST /auth/password/set-password` lets a user without a password
 choose one by giving their date of birth and the answers to their two security questions.
 
@@ -25,6 +26,7 @@ from pydantic import BaseModel, Field
 from session_login.backend import SessionCoreBackend
 from session_login.password_login import PASSWORD_LOGIN_PATHS, enabled
 from session_login.passwords import MAX_PASSWORD_LENGTH, PasswordRefused
+from session_login.rate_limit import limit
 
 log = get_logger(__name__)
 
@@ -70,7 +72,11 @@ def password_login_router(*, only_user_type: str) -> APIRouter | None:
     )
     router = APIRouter(prefix="/auth/password", tags=["auth"])
 
-    @router.post("/login", status_code=204, dependencies=[Depends(require_same_origin)])
+    @router.post(
+        "/login",
+        status_code=204,
+        dependencies=[Depends(require_same_origin), Depends(limit("login"))],
+    )
     async def password_login(
         body: PasswordLoginRequest, settings: SettingsDep, backend: BackendDep
     ) -> Response:
@@ -94,7 +100,7 @@ def password_login_router(*, only_user_type: str) -> APIRouter | None:
         set_session_cookie(response, settings, session_id, max_age=backend.cookie_max_age())
         return response
 
-    @router.post("/status", dependencies=[Depends(require_same_origin)])
+    @router.post("/status", dependencies=[Depends(require_same_origin), Depends(limit("status"))])
     async def password_status(body: PasswordStatusRequest, backend: BackendDep) -> JSONResponse:
         if not isinstance(backend, SessionCoreBackend):
             raise HTTPException(status_code=404, detail="Not found")
@@ -107,7 +113,11 @@ def password_login_router(*, only_user_type: str) -> APIRouter | None:
             }
         )
 
-    @router.post("/set-password", status_code=204, dependencies=[Depends(require_same_origin)])
+    @router.post(
+        "/set-password",
+        status_code=204,
+        dependencies=[Depends(require_same_origin), Depends(limit("set-password"))],
+    )
     async def choose_password(body: ChoosePasswordRequest, backend: BackendDep) -> Response:
         if not isinstance(backend, SessionCoreBackend):
             raise HTTPException(status_code=404, detail="Not found")

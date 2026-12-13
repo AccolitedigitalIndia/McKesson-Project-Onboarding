@@ -195,30 +195,12 @@ async def test_the_admin_role_gets_its_permissions_in_dev_and_qa_and_only_there(
     alembic("upgrade", "head", environment="dev")
 
 
-async def test_upgrading_in_dev_creates_the_listed_admin_who_can_set_a_password(
-    engine: AsyncEngine,
-) -> None:
-    module = _module()
-    admin = next(e for e in module.TEST_USERS if e["email"] == "sree_admin@mck.com")
-    module.check_entry(admin)
+async def test_upgrading_in_dev_creates_nobody(engine: AsyncEngine) -> None:
     alembic("downgrade", revision_before("PWLOGIN_0002"), environment="dev")
     try:
         alembic("upgrade", "head", environment="dev", seed=True)
         async with engine.connect() as c:
-            row = await scalar(
-                c,
-                "SELECT u.user_type || t.tenant_code || g.group_name || (cr.password_hash IS NULL)::text "
-                'FROM onboard."user" u JOIN onboard.user_tenant ut ON ut.user_uid = u.uid '
-                "JOIN onboard.tenant t ON t.uid = ut.tenant_uid "
-                "JOIN onboard.user_group ug ON ug.user_uid = u.uid "
-                "JOIN onboard.auth_group g ON g.uid = ug.group_uid "
-                "JOIN onboard.user_credential cr ON cr.user_uid = u.uid "
-                "WHERE u.email = 'sree_admin@mck.com'",
-            )
-        assert row == "internalMCKESSONportal.admintrue"
+            assert await scalar(c, "SELECT count(*) FROM onboard.user_credential") == 0
     finally:
         async with engine.begin() as c:
             await c.exec_driver_sql(_CLEAR_ADMIN_GRANTS)
-            await c.exec_driver_sql(
-                "DELETE FROM onboard.\"user\" WHERE email = 'sree_admin@mck.com'"
-            )

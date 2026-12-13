@@ -337,7 +337,15 @@ export const routeTree = rootRoute.addChildren([
   }),
   createRoute({ getParentRoute: () => rootRoute, path: "/login", component: LoginRedirect }),
   // Dev and QA only (ADR-0009): email + password sign-in, opened by typing the address.
-  createRoute({ getParentRoute: () => rootRoute, path: "/login/ba", component: BasicAuthLogin }),
+  createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/login/ba",
+    beforeLoad() {
+      // Already signed in: nothing to do here (the same as the customer app's page).
+      if (authProvider.isAuthenticated()) throw redirect({ to: "/" });
+    },
+    component: BasicAuthLogin,
+  }),
   // Okta returns to /auth/callback, which the Vite proxy sends to bff-internal;
   // if it ever reaches the SPA, start again.
   createRoute({

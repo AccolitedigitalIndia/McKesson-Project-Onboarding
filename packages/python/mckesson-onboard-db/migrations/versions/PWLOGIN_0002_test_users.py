@@ -1,19 +1,16 @@
 # ruff: noqa: E501
-"""Database migration (Alembic), not a test: creates the dev/QA test users of the password sign-in.
-
-Creates, for each entry of ``TEST_USERS``, the user (staff or customer contact), its tenant
-membership, its role (staff: a ``user_group`` row; contact: ``user_addon_info`` with ``is_primary``)
-and a ``user_credential`` row **without a password**: the person chooses it the first time they open
-``/login/ba`` by giving their date of birth and the answers to their two security questions.
+"""Database migration (Alembic), not a test: gives ``portal.admin`` its permissions in dev and QA, and
+can create listed test users (the list ``TEST_USERS`` is empty on purpose).
 
 **Runs only in the ``dev`` and ``qa`` environments**, exactly like PWLOGIN_0001 (anything else,
-including an unset ``ENVIRONMENT``, does nothing and says so in the log). The same list is applied
-in both, so dev and QA have the same test users.
+including an unset ``ENVIRONMENT``, does nothing and says so in the log).
 
-**No personal secret is written in this file.** ``dob_hash``, ``answer_1_hash`` and ``answer_2_hash``
-are argon2id hashes made by ``python -m session_login.provision_hash`` (it asks for the values and
-prints the entry to paste below). The two questions are stored as typed, so write nothing in them
-that is secret. The email and name of a test user are in this file: use test accounts only.
+**No person is created here and no personal secret is written in this file.** The date of birth and
+the answers of a real person have few possible values, so even hashed they would let anyone with the
+repository crack them offline and choose that person's password first. People are created from a
+CSV file: the first administrator by an operator with ``python -m session_login.import_cli``, the
+others on the admin page. ``provision`` and ``TEST_USERS`` stay for the tests; a unit test fails if
+the list is not empty.
 
 **It also gives ``portal.admin`` its permissions** (the dev/QA-only grant below). ``ROLE_0001`` removed
 every role-permission mapping, and a staff user whose role holds nothing gets no session, so without
@@ -22,14 +19,13 @@ frozen copy of ``portal.admin`` in the permission_matrix module of the models pa
 application code; a test keeps the two identical). Other roles are not touched. Production and every
 other environment skip this like the rest of the revision, so nothing changes there.
 
-``PWLOGIN_SEED=off`` skips the people and the grant (the table from PWLOGIN_0001 is unaffected). It
+``PWLOGIN_SEED=off`` skips the grant (and any listed people) (the table from PWLOGIN_0001 is unaffected). It
 exists only for the test suites, which need an empty database; it can switch seeding off, never on,
 so it has no use in a deployment.
 
 Re-running is safe: an existing user, tenant, membership, role or credential is left as it is (a
-password already chosen is never replaced). To add people later, add a NEW revision with the new
-entries (do not edit this one once it has been applied somewhere). The downgrade removes nothing:
-users and passwords stay (delete a user to delete its credential, which cascades).
+password already chosen is never replaced). The downgrade removes nothing: users and passwords
+stay (delete a user to delete its credential, which cascades).
 
 Revision ID: PWLOGIN_0002
 Revises: PWLOGIN_0001
@@ -52,29 +48,15 @@ ALLOWED_ENVIRONMENTS = ("dev", "qa")
 
 _log = logging.getLogger("alembic.runtime.migration")
 
-# One dict per person. Make an entry with `python -m session_login.provision_hash` (see the module
-# docstring). Fields:
-#   email, display_name, user_type ("internal" staff | "external" customer contact)
-#   tenant_code  an existing internal tenant code ("PS" = Provider Solutions) for staff; for a
-#                contact the customer tenant (created here if no tenant has that code yet)
-#   tenant_name  (contact only, used only when the tenant is created)
-#   role         (staff) the auth_group.group_name, e.g. "portal.admin"; must exist
-#   is_primary   (contact) True for the customer's primary contact, False for secondary
-#   dob_hash, question_1, answer_1_hash, question_2, answer_2_hash
-TEST_USERS: tuple[Mapping[str, Any], ...] = (
-    {
-        "email": "sree_admin@mck.com",
-        "display_name": "Sree Admin",
-        "user_type": "internal",
-        "tenant_code": "MCKESSON",
-        "dob_hash": "$argon2id$v=19$m=65536,t=3,p=4$5VqJ+Rz/k6fHdXvKBDZXNQ$nAQlqBxwUb/pan6UqOpFkpgGH5ojLTtdEjeDSODwh+Y",
-        "question_1": "Color?",
-        "answer_1_hash": "$argon2id$v=19$m=65536,t=3,p=4$hpmO9XLMeTxYFa00a9WiVQ$3cbTFInAP8iziWRoSNkLMBU/o7qF+LxxU1topWXUT1o",
-        "question_2": "Bird ?",
-        "answer_2_hash": "$argon2id$v=19$m=65536,t=3,p=4$Mkmqq8ZvvpJoEJHvT4/x3Q$FgUNPqZdREtByPXujI2cEVbPHXC++6dphM0t4yqsFNA",
-        "role": "portal.admin",
-    },
-)
+# Entry fields (used by the tests): email, display_name, user_type ("internal" | "external"),
+# tenant_code, tenant_name, role (staff), is_primary (contact), dob_hash, question_1,
+# answer_1_hash, question_2, answer_2_hash.
+TEST_USERS: tuple[Mapping[str, Any], ...] = ()
+# Keep it empty. The proofs of a real person (date of birth, two answers) must not be committed, even
+# hashed: they have few possible values, so anyone with the repository could crack them offline and
+# choose the password first. People are created from a CSV file instead: the first administrator with
+# `python -m session_login.import_cli` (an operator, with DATABASE_URL), the others through the
+# admin page. A unit test fails if this list is not empty.
 
 
 # Frozen copy of ROLES["portal.admin"] in the models package's permission_matrix (a unit test compares them).

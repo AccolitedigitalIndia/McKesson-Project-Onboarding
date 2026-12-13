@@ -54,9 +54,10 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from session_login.password_login import ISSUER as LOCAL_ISSUER
 from session_login.password_login import (
+    CheckBusy,
     CredentialStatus,
     check_credentials,
-    check_slots,
+    check_slot,
     credential_status,
     setup_password,
 )
@@ -190,10 +191,13 @@ class SessionCoreBackend:
         of a wrong password must commit even though the sign-in is refused."""
         started = time.monotonic()
         try:
-            async with check_slots(), self._sessionmaker.begin() as db:
+            async with check_slot(), self._sessionmaker.begin() as db:
                 checked = await check_credentials(
                     db, email=email, password=password, only_user_type=only_user_type
                 )
+        except CheckBusy as e:
+            log.warning("password_login_busy", operation="password_login")
+            raise _unavailable() from e
         except _STORE_ERRORS as e:
             log.error("session_store_failed", operation="password_login", error=type(e).__name__)
             raise _unavailable() from e
@@ -252,7 +256,8 @@ class SessionCoreBackend:
 
     async def password_status(self, email: str, *, only_user_type: str) -> CredentialStatus:
         """Whether the address has chosen a password (dev and QA only). One read; 503 on a store
-        error. Nothing about the answer says whether the account exists."""
+        error. The answer says whether the account exists (the page shows its button only for one)
+        and gives the two questions when no password is set; the request limit guards it."""
         try:
             async with self._sessionmaker() as db:
                 return await credential_status(db, email=email, only_user_type=only_user_type)
@@ -276,7 +281,7 @@ class SessionCoreBackend:
         not sign the user in: the caller signs in with the new password as with any other."""
         started = time.monotonic()
         try:
-            async with check_slots(), self._sessionmaker.begin() as db:
+            async with check_slot(), self._sessionmaker.begin() as db:
                 result = await setup_password(
                     db,
                     email=email,
@@ -286,10 +291,11 @@ class SessionCoreBackend:
                     answer_2=answer_2,
                     password=password,
                 )
+        except CheckBusy as e:
+            log.warning("password_login_busy", operation="choose_password")
+            raise _unavailable() from e
         except _STORE_ERRORS as e:
-            log.error(
-                "session_store_failed", operation="choose_password", error=type(e).__name__
-            )
+            log.error("session_store_failed", operation="choose_password", error=type(e).__name__)
             raise _unavailable() from e
         duration = round((time.monotonic() - started) * 1000, 2)
         if result.user is None:

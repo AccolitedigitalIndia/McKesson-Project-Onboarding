@@ -106,6 +106,7 @@ export const PASSWORD_LOGIN = {
   setupSubmit: "Set password and sign in",
   setupSubmitting: "Setting password…",
   setupWrong: "The details do not match.",
+  passwordSetSignIn: "Your password is set. Sign in with it.",
   passwordRules: "The password must have at least 12 characters.",
   passwordsDiffer: "The two passwords are not the same.",
   dobMissing: "Enter your complete date of birth (day, month and year).",

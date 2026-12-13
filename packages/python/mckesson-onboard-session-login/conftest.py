@@ -59,3 +59,11 @@ async def pg(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[None]:
     async with get_engine().begin() as conn:
         await conn.execute(text('DELETE FROM onboard."user"'))
     await dispose_engine()
+
+
+@pytest.fixture(autouse=True)
+def _fresh_rate_limits() -> None:
+    """Every test starts with an empty request-limit table (the counts live in the process)."""
+    from session_login import rate_limit
+
+    rate_limit.reset()

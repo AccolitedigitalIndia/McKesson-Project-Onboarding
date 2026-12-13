@@ -113,6 +113,7 @@ describe("the user import section", () => {
     [403, USER_IMPORT.forbidden],
     [401, USER_IMPORT.forbidden],
     [415, USER_IMPORT.notCsv],
+    [413, USER_IMPORT.tooLarge],
     [500, USER_IMPORT.failed],
   ])("shows a plain message for a %i answer", async (status, text) => {
     fetchMock.mockResolvedValue(json(status, {}));
@@ -120,6 +121,19 @@ describe("the user import section", () => {
     await submit();
 
     expect(container.textContent).toContain(text);
+  });
+
+  it("sends a file once when submitted twice while it is being read", async () => {
+    fetchMock.mockResolvedValue(json(200, { created: 1, exists: 0, rows: [] }));
+    choose("x");
+    await act(async () => {
+      const form = container.querySelector("form")!;
+      form.requestSubmit();
+      form.requestSubmit();
+      await new Promise((r) => setTimeout(r, 30));
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it("refuses a file that is too large without sending it", async () => {

@@ -32,7 +32,7 @@ HEAD = _current_head()
 
 
 def script_head() -> str:
-    """The newest migration, read from the migration files, so a branch that adds one does not edit the tests that name the head."""
+    """The newest migration, read from the migration files (adding one edits no test)."""
     from alembic.config import Config
     from alembic.script import ScriptDirectory
 
