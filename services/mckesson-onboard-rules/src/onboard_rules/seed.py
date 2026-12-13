@@ -44,7 +44,7 @@ def _approver_uid(session: Session) -> uuid.UUID:
         raise RuntimeError(
             "No active internal user other than the system user exists in onboard.user, so the "
             "sample rules cannot be approved. Add one, or run "
-            "services/mckesson-onboard-workflow-worker/itests/db/005_dev_users.sql, or set "
+            "services/mckesson-onboard-workflow-runner/itests/db/005_dev_users.sql, or set "
             "SEED_ON_START=false."
         )
     return uuid.UUID(str(row[0]))

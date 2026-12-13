@@ -1,0 +1,65 @@
+[tool.poetry]
+name = "mckesson-onboard-workflow-runner"
+version = "0.1.0"
+description = "Internal-only worker: runs the workflow controller for each onboarding and sends the actions it decides on"
+package-mode = false
+
+[tool.poetry.dependencies]
+python = "^3.11"
+fastapi = {extras = ["standard"], version = ">=0.115"}
+uvicorn = {extras = ["standard"], version = ">=0.34"}
+pydantic = ">=2.10"
+structlog = ">=24.0"
+asyncpg = ">=0.30"  # the dedicated LISTEN connection (runtime/inbox_signal.py)
+# mckesson_logging (packages/python/mckesson-onboard-logging) is put on sys.path by app/__init__.py, not installed;
+# these are the third-party packages it and init_telemetry() need (same set as apps/mckesson-onboard-bff-internal).
+opentelemetry-sdk = ">=1.27"
+opentelemetry-exporter-otlp-proto-http = ">=1.27"
+opentelemetry-instrumentation-fastapi = ">=0.48b0"
+opentelemetry-instrumentation-httpx = ">=0.48b0"
+mckesson-onboard-db = {path = "../../packages/python/mckesson-onboard-db", develop = true}
+mckesson-onboard-workflow-engine = {path = "../../packages/python/mckesson-onboard-workflow-engine", develop = true}
+# The shared interceptor: every route declares who may call it (ADR-0007).
+mckesson-onboard-authz-core = {path = "../../packages/python/mckesson-onboard-authz-core", develop = true}
+
+[tool.poetry.group.dev.dependencies]
+ruff = ">=0.9"
+mypy = ">=1.14"
+pytest = ">=8.0"
+pytest-asyncio = ">=0.25"
+httpx = ">=0.28"
+
+[tool.pytest.ini_options]
+# mckesson_logging is not an installed package: the host puts packages/python/mckesson-onboard-logging/src on the path.
+pythonpath = ["src", "../../packages/python/mckesson-onboard-logging/src"]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "session"
+asyncio_default_test_loop_scope = "session"
+markers = ["integration: in itests/, needs a throwaway PostgreSQL database (WORKFLOW_TEST_DATABASE_URL)"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["app"]
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+mypy_path = "src:../../packages/python/mckesson-onboard-logging/src"
+explicit_package_bases = true
+plugins = ["pydantic.mypy"]
+
+[[tool.mypy.overrides]]
+module = "asyncpg"
+ignore_missing_imports = true
+
+# mckesson_logging imports this only when a service opts into SQLAlchemy tracing; this one does not.
+[[tool.mypy.overrides]]
+module = "opentelemetry.instrumentation.sqlalchemy"
+ignore_missing_imports = true

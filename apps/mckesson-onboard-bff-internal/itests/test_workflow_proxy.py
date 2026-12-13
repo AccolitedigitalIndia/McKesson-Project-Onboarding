@@ -48,8 +48,8 @@ async def worker(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[list[httpx.Re
         async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as c:
             yield c
 
-    monkeypatch.setenv("WORKFLOW_WORKER_URL", "http://worker.test")
-    monkeypatch.setenv("WORKFLOW_WORKER_TOKEN", TOKEN)
+    monkeypatch.setenv("WORKFLOW_RUNNER_URL", "http://worker.test")
+    monkeypatch.setenv("WORKFLOW_RUNNER_TOKEN", TOKEN)
     app.dependency_overrides[get_worker_client] = _client
     yield seen
     app.dependency_overrides.pop(get_worker_client, None)
@@ -260,10 +260,10 @@ async def test_without_worker_settings_nothing_is_sent(
     await provision(engine)
     await _grant(engine, EMAIL, "queue.view_own")
     sign_in()
-    monkeypatch.delenv("WORKFLOW_WORKER_TOKEN")
+    monkeypatch.delenv("WORKFLOW_RUNNER_TOKEN")
     assert (await client.get("/workflow/tasks")).status_code == 503
-    monkeypatch.setenv("WORKFLOW_WORKER_TOKEN", TOKEN)
-    monkeypatch.delenv("WORKFLOW_WORKER_URL")
+    monkeypatch.setenv("WORKFLOW_RUNNER_TOKEN", TOKEN)
+    monkeypatch.delenv("WORKFLOW_RUNNER_URL")
     assert (await client.get("/workflow/tasks")).status_code == 503
     assert worker == []
 

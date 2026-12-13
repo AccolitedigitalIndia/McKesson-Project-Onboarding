@@ -43,6 +43,10 @@ spec:
             # `alembic downgrade -1`, then `alembic upgrade head`, with ENVIRONMENT=dev or qa).
             - name: ENVIRONMENT
               value: "__ENVIRONMENT__"
+            # Load and publish the workflow releases (migrations WFR_*, packages/python/mckesson-onboard-db/migrations/releases).
+            # Only this Job sets it: a laptop, a test database and CI migrate without it and skip the releases.
+            - name: APPLY_WORKFLOW_RELEASES
+              value: "true"
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true

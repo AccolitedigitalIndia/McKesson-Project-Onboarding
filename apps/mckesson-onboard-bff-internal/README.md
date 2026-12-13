@@ -22,9 +22,9 @@ The staff (internal) BFF: the sign-in for McKesson staff and the routes the staf
 
 ## Workflow runner (`/workflow`)
 
-A gated pass-through to `services/mckesson-onboard-workflow-worker`: `GET /workflow/tasks`, `POST /workflow/tasks/{id}/approve`,
+A gated pass-through to `services/mckesson-onboard-workflow-runner`: `GET /workflow/tasks`, `POST /workflow/tasks/{id}/approve`,
 `POST /workflow/outbox/{id}/retry` and `/workflow/configurator/**` (`configurator.access`). Set
-`WORKFLOW_WORKER_URL` and `WORKFLOW_WORKER_TOKEN` (the worker's own token); unset means 503. The
+`WORKFLOW_RUNNER_URL` and `WORKFLOW_RUNNER_TOKEN` (the worker's own token); unset means 503. The
 person's tenants are read from the database on every call and sent as `X-Tenant-Scope` (a header
 from the browser is never forwarded); `actor` on an approval is the signed-in person. The worker's
 mock document upload, event door and test page are not exposed. Permission pairings are proposed,

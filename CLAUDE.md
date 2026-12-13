@@ -113,7 +113,7 @@ services/
   example-service/ -- Blueprint for internal-only services behind a BFF: FastAPI + Postgres + Alembic, CI-tested, not deployed (copy it; see services/example-service/README.md)
   mckesson-onboard-user-service/ -- Internal service: users, tenants, roles/permissions in the `onboard` schema (port 8003; runs no migrations)
   mckesson-onboard-invitation-service/ -- Internal service: invites a user via user-service and Okta (no database of its own)
-  mckesson-onboard-workflow-worker/ -- Internal service: runs the workflow controller for each onboarding and sends the actions it decides on (structure only so far)
+  mckesson-onboard-workflow-runner/ -- Internal service: runs the workflow controller for each onboarding and sends the actions it decides on (structure only so far)
   mckesson-onboard-rules/ -- Internal service: the rule definitions (config.* tables) behind the rule editor
   mckesson-onboard-mcp/ -- MCP server that gives Claude the rule and engine tools; holds no rules or business logic (port 8005)
 packages/

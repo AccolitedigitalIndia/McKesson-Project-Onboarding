@@ -31,6 +31,16 @@ def _current_head() -> str:
 HEAD = _current_head()
 
 
+def script_head() -> str:
+    """The newest migration, read from the migration files, so a branch that adds one does not edit the tests that name the head."""
+    from alembic.config import Config
+    from alembic.script import ScriptDirectory
+
+    config = Config(str(MODULE_ROOT / "alembic.ini"))
+    config.set_main_option("script_location", str(MODULE_ROOT / "migrations"))
+    return ScriptDirectory.from_config(config).get_current_head() or ""
+
+
 def revision_before(revision: str) -> str:
     """The revision a migration is based on (its `down_revision`).
 

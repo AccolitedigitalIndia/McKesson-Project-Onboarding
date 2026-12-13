@@ -18,7 +18,7 @@ What the database enforces:
 
 * NOT NULL, and a foreign key to ``onboard.tenant``. There is no default: whoever creates a case
   names its owner, so a forgotten owner is an error and not a quiet assignment to Provider
-  Solutions (the intake sets it, with a TODO, in ``services/mckesson-onboard-workflow-worker``).
+  Solutions (the intake sets it, with a TODO, in ``services/mckesson-onboard-workflow-runner``).
 * the owner is an INTERNAL tenant. A CHECK cannot read another table, so a trigger does it, on
   insert and when the column changes (the same way ``user_tenant_check_type`` guards a membership).
   Tenants never change type, and the three reserved internal tenants cannot be deleted.

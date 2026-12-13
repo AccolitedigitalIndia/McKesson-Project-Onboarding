@@ -123,10 +123,11 @@ jobs:
             tag=${GITHUB_SHA::7} build=true
           fi
 
-          # Every environment runs web-customer, bff-customer and db-migrate; a service only where its values
-          # file enables it. web-internal is not under "services:" (it is a static site, webInternal), so it
-          # counts as one when webInternal.enabled is true.
-          services=$(yq -o=json -I=0 '((.services // {}) | to_entries | map(select(.value.enabled == true)) | map(.key)) + (select(.webInternal.enabled == true) | ["web-internal"])' "$VALUES_FILE")
+          # Every environment runs web-customer, bff-customer and db-migrate; a service only where one of the
+          # environment's releases enables it (the main release's values file, and the files of EXTRA_RELEASES in the
+          # .conf). web-internal is not under "services:" (it is a static site, webInternal), so it counts as one when
+          # webInternal.enabled is true. infra/devops/scripts/releases.sh does the layering the way Helm does.
+          services=$(bash infra/devops/scripts/releases.sh "$ENVIRONMENT" services)
           images=$(jq -c --argjson svc "$services" \
             '[.[] | select((.service // null) == null or (.service as $s | $svc | any(. == $s)))]' \
             infra/devops/environments/images.json)
@@ -303,6 +304,12 @@ jobs:
           kubelogin convert-kubeconfig -l azurecli
           kubectl -n "$NAMESPACE" get deployments
 
+      # Every release of the environment must render before anything changes: a values file that does not render
+      # would otherwise fail after the main release (and its migration) had already gone out.
+      - name: Every release renders
+        if: steps.current.outputs.deploy == 'true'
+        run: bash infra/devops/scripts/releases.sh "$ENVIRONMENT" render
+
       - name: Images exist for the tag
         if: steps.current.outputs.deploy == 'true'
         run: |
@@ -340,6 +347,12 @@ jobs:
             --set global.registry="$REGISTRY" --set global.imageTag="$TAG" \
             --wait --timeout 10m
 
+      # The environment's other releases (EXTRA_RELEASES in its .conf: the staff app, the worker), at the same tag, one
+      # after the other. After the main release on purpose: a failure here leaves the customer app already updated.
+      - name: Helm releases (extra)
+        if: steps.current.outputs.deploy == 'true'
+        run: bash infra/devops/scripts/releases.sh "$ENVIRONMENT" deploy-extra
+
       # First install only. Runs even if the release step failed: the readiness probes do not need the schema
       # (bff-customer /health answers without the database, user-service /ready is SELECT 1), so a failed release
       # has another cause, and the Secret the Job reads may exist by then. Skipped when the run was cancelled, and
@@ -368,6 +381,7 @@ jobs:
       - name: Cluster state (on failure)
         if: failure()
         run: |
+          helm -n "$NAMESPACE" list || true
           helm -n "$NAMESPACE" history "$RELEASE" --max 5 || true
           kubectl -n "$NAMESPACE" get pods -o wide || true
           kubectl -n "$NAMESPACE" get events --sort-by=.lastTimestamp | tail -40 || true
@@ -388,5 +402,6 @@ jobs:
             echo
             echo '```'
             helm -n "$NAMESPACE" history "$RELEASE" --max 3 2>&1 || true
+            helm -n "$NAMESPACE" list 2>&1 || true
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
