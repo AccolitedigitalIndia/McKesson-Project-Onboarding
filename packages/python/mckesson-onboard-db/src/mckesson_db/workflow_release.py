@@ -425,7 +425,7 @@ def _statements(sql: str) -> list[str]:
     return out
 
 
-def _restore_system_user(bind) -> None:
+def _restore_system_user(bind: sa.engine.Connection) -> None:
     """The release names the system user ("Workflow engine", migration 0003) as the author of every row it
     writes, and the audit foreign keys need that user to exist. A database that lost it (dev did) would make the
     first insert fail and roll the whole upgrade back, so it is put back exactly as 0003 and MTIS_0001 made it:
