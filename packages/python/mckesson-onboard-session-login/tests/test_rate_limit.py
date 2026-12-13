@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from weakref import WeakKeyDictionary
+
 import pytest
 from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
@@ -62,7 +64,9 @@ def test_the_dependency_answers_429_with_retry_after_and_keys_on_the_proxy_entry
 @pytest.mark.asyncio
 async def test_a_request_gives_up_when_no_check_slot_frees(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(password_login, "MAX_CONCURRENT_CHECKS", 1)
-    password_login._slots.clear()  # noqa: SLF001
+    # A cache of its own for this test: the tests share one event loop, so a 1-slot semaphore left in the shared
+    # cache would limit every later test (monkeypatch puts the shared one back).
+    monkeypatch.setattr(password_login, "_slots", WeakKeyDictionary())
     monkeypatch.setattr(password_login, "SLOT_WAIT_SECONDS", 0.05)
     async with check_slot():
         with pytest.raises(CheckBusy):

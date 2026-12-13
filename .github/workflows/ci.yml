@@ -131,7 +131,7 @@ jobs:
       - name: Refused with the flag on
         run: |
           chart=infra/devops/charts/onboarding
-          base=(-f infra/devops/values/values-prod.yaml --set global.allowPlaceholders=true)
+          base=(-f infra/devops/values/values-prod.yaml --set global.allowPlaceholders=true --set global.registry=example.azurecr.io --set global.imageTag=ci)
           # Control: without the flag the render works, so a failure below is the guard and nothing else.
           helm template t "$chart" "${base[@]}" > /dev/null
           expect_refusal() {
