@@ -13,10 +13,7 @@ from typing import Any
 import pytest
 
 _FILE = (
-    Path(__file__).resolve().parents[1]
-    / "migrations"
-    / "versions"
-    / "PWLOGIN_0002_test_users.py"
+    Path(__file__).resolve().parents[1] / "migrations" / "versions" / "PWLOGIN_0002_test_users.py"
 )
 _HASH = "$argon2id$v=19$m=65536,t=3,p=4$c2FsdA$aGFzaA"
 

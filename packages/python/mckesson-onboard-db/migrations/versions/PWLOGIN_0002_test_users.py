@@ -127,7 +127,7 @@ def check_entry(entry: Mapping[str, Any]) -> None:
         raise ValueError("a staff test user needs a role")
     for key in ("dob_hash", "answer_1_hash", "answer_2_hash"):
         if not str(entry[key]).startswith("$argon2id$"):
-            raise ValueError(f"{key} must be an argon2id hash (use session_login.provision_hash)")
+            raise ValueError(f"{key} must be an argon2id hash")
 
 
 def provision(bind: sa.engine.Connection, users: Sequence[Mapping[str, Any]]) -> None:
