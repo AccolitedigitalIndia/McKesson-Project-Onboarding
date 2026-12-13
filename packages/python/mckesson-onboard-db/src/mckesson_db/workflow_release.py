@@ -387,6 +387,8 @@ _WORKFLOW_KEY = "{workflow_key}"
 _VERSION_NO = {version}
 _REPLACES = {replaces}  # the version retired by this release, or None
 _SYSTEM_USER = "ffffffff-ffff-ffff-ffff-ffffffffffff"
+_MCKESSON_TENANT = "00000000-0000-0000-0000-000000010000"
+_PS_TENANT = "00000000-0000-0000-0000-000000020000"
 _FOLDER = Path(__file__).resolve().parents[1] / "releases" / _RELEASE
 
 
@@ -421,6 +423,34 @@ def _statements(sql: str) -> list[str]:
     if tail:
         out.append(tail)
     return out
+
+
+def _restore_system_user(bind) -> None:
+    """The release names the system user ("Workflow engine", migration 0003) as the author of every row it
+    writes, and the audit foreign keys need that user to exist. A database that lost it (dev did) would make the
+    first insert fail and roll the whole upgrade back, so it is put back exactly as 0003 and MTIS_0001 made it:
+    the disabled internal user and its memberships of the McKesson and Provider Solutions tenants."""
+    exists = bind.execute(
+        sa.text('SELECT 1 FROM onboard."user" WHERE uid = :u'), {{"u": _SYSTEM_USER}}
+    ).scalar_one_or_none()
+    if exists:
+        return
+    bind.execute(
+        sa.text(
+            'INSERT INTO onboard."user" (uid, user_type, email, display_name, status) '
+            "VALUES (:u, 'internal', 'workflow-engine@system.invalid', 'Workflow engine', 'disabled') "
+            "ON CONFLICT (uid) DO NOTHING"
+        ),
+        {{"u": _SYSTEM_USER}},
+    )
+    bind.execute(
+        sa.text(
+            "INSERT INTO onboard.user_tenant (user_uid, tenant_uid) SELECT :u, t.uid FROM onboard.tenant t "
+            "WHERE t.uid IN (:mck, :ps) ON CONFLICT (user_uid, tenant_uid) DO NOTHING"
+        ),
+        {{"u": _SYSTEM_USER, "mck": _MCKESSON_TENANT, "ps": _PS_TENANT}},
+    )
+    log.warning("system_user_restored release=%s user=%s", _RELEASE, _SYSTEM_USER)
 
 
 def upgrade() -> None:
@@ -467,6 +497,8 @@ def upgrade() -> None:
             _VERSION_NO,
         )
         return
+
+    _restore_system_user(bind)
 
     scripts = sorted(_FOLDER.glob("*.sql"))
     if not scripts:
