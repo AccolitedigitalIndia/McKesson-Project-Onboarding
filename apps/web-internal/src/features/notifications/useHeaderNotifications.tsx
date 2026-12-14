@@ -1,4 +1,4 @@
-import type { StaffNotification, StaffRole } from "@onboard/api-types";
+import type { StaffNotification, StaffRole } from "@mckesson/api-types";
 import {
   ButtonLink,
   NotificationCard,
@@ -6,7 +6,7 @@ import {
   SegmentedControl,
   TextButton,
   type HeaderNotifications,
-} from "@onboard/ui";
+} from "@mckesson/ui";
 import { useEffect, useRef, useState } from "react";
 import { NOTIFICATIONS_COPY as COPY } from "../../content/queueCopy";
 import { useMarkNotificationsRead, useNotifications } from "../../lib/queueApi";

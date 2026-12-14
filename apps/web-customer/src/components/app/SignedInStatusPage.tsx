@@ -1,11 +1,11 @@
 // Author: Mehzabeen Malik
 //
 // The app's logo and signed-in header (account, notifications, Sign out) on
-// @onboard/ui's StatusPage (Figma "UI - Sign In and Create Account", 2533:3995):
+// @mckesson/ui's StatusPage (Figma "UI - Sign In and Create Account", 2533:3995):
 // every full-page message to a signed-in user (no customer linked, an error,
 // page not found).
 
-import { StatusPage, type StatusPageProps } from "@onboard/ui";
+import { StatusPage, type StatusPageProps } from "@mckesson/ui";
 import { useSignedInHeader } from "../../hooks/useSignedInHeader";
 
 export function SignedInStatusPage(

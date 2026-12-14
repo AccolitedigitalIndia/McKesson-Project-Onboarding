@@ -1,5 +1,5 @@
-import { STAFF_ROLE_LABELS, type StaffRole } from "@onboard/api-types";
-import { AppHeader } from "@onboard/ui";
+import { STAFF_ROLE_LABELS, type StaffRole } from "@mckesson/api-types";
+import { AppHeader } from "@mckesson/ui";
 import { useNavigate } from "@tanstack/react-router";
 import { authProvider } from "../auth";
 import { ADMIN_SETTINGS, SIGN_OUT } from "../content/staffCopy";

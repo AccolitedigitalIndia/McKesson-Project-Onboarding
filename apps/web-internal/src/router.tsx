@@ -11,6 +11,9 @@ import {
 import { useEffect } from "react";
 import { authProvider } from "./auth";
 import { SessionTimeoutWarning } from "./components/app/SessionTimeoutWarning";
+import { BasicAuthLogin } from "./components/app/BasicAuthLogin";
+import { StaffRoleGrid } from "./components/app/StaffRoleGrid";
+import { UserImport } from "./components/app/UserImport";
 import { StaffStatusPage } from "./components/app/StaffStatusPage";
 import {
   Button,
@@ -22,7 +25,7 @@ import {
   TextAnchor,
   TextButton,
   WorkspaceLoading,
-} from "@onboard/ui";
+} from "@mckesson/ui";
 import { InternalTopNav } from "./components/InternalTopNav";
 import {
   ACCESS_DENIED,
@@ -57,7 +60,7 @@ import { CASE_PLACEHOLDER, START_ONBOARDING_PLACEHOLDER } from "./content/queueC
 // Reachable without a session. A staff member with no role gets no session (the
 // BFF refuses the sign-in and sends the browser to /role-pending), so that
 // screen is static: no access call, no session needed.
-const PUBLIC_PATHS = ["/login", "/auth/callback", "/role-pending"];
+const PUBLIC_PATHS = ["/login", "/login/ba", "/auth/callback", "/role-pending"];
 
 // Where each access status belongs.
 const SCREEN_FOR: Record<AccessStatus, "/internal/dashboard" | "/no-access" | "/role-pending"> = {
@@ -271,6 +274,8 @@ function AdminSettingsPage() {
         ) : (
           <p className="text-slate-80 mt-2 text-sm">{settings.data.note ?? ADMIN_SETTINGS.body}</p>
         )}
+        <StaffRoleGrid />
+        <UserImport />
       </main>
     </div>
   );
@@ -407,6 +412,16 @@ export const routeTree = rootRoute.addChildren([
     component: AccessDeniedScreen,
   }),
   createRoute({ getParentRoute: () => rootRoute, path: "/login", component: LoginRedirect }),
+  // Dev and QA only (ADR-0009): email + password sign-in, opened by typing the address.
+  createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/login/ba",
+    beforeLoad() {
+      // Already signed in: nothing to do here (the same as the customer app's page).
+      if (authProvider.isAuthenticated()) throw redirect({ to: "/" });
+    },
+    component: BasicAuthLogin,
+  }),
   // Okta returns to /auth/callback, which the Vite proxy sends to bff-internal;
   // if it ever reaches the SPA, start again.
   createRoute({

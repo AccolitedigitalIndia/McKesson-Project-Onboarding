@@ -4,9 +4,8 @@ Staff app: one hostname for web-internal and bff-internal (same-origin, so the s
   /auth/*  -> bff-internal, path unchanged
   /api/*   -> bff-internal, path unchanged (e.g. /api/access, /api/admin/settings: do NOT strip /api the
               way the customer ingress does for bff-customer)
-Not routed: bff-internal also serves /admin/* (admin proxy to user-service) and /me/*, outside /api. Like the Vite
-dev proxy (which forwards only /auth and /api), this ingress does not expose them. Add a path here, or move those
-routes under /api, if the staff pages need them.
+The admin proxy to user-service (roles, who holds them, the staff list) is /api/admin/access/*, so it is carried by
+the /api path. bff-internal's /me/* routes are outside /api and are not exposed here (nor by the Vite dev proxy).
   /*       -> web-internal
 */}}
 {{- $host := required "internalIngress.host is required" .Values.internalIngress.host }}
@@ -44,6 +43,14 @@ spec:
               service:
                 name: bff-internal
                 port: { number: {{ $bff.port }} }
+          {{- if .Values.internalIngress.wfRunner }}
+          - path: /wf-runner
+            pathType: Prefix
+            backend:
+              service:
+                name: bff-internal
+                port: { number: {{ $bff.port }} }
+          {{- end }}
           - path: /
             pathType: Prefix
             backend:

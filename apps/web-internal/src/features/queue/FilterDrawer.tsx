@@ -1,5 +1,5 @@
-import type { QueueCase } from "@onboard/api-types";
-import { AccordionSection, Button, CheckboxGroup, Drawer, RadioList } from "@onboard/ui";
+import type { QueueCase } from "@mckesson/api-types";
+import { AccordionSection, Button, CheckboxGroup, Drawer, RadioList } from "@mckesson/ui";
 import { useEffect, useRef, useState } from "react";
 import { FILTERS } from "../../content/queueCopy";
 import { applyFilters, filterGroups, type StatusContext } from "./filters";

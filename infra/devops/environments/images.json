@@ -6,24 +6,54 @@
   },
   {
     "image": "bff-customer",
-    "dockerfile": "apps/bff-customer/Dockerfile",
+    "dockerfile": "apps/mckesson-onboard-bff-customer/Dockerfile",
     "context": "."
   },
   {
     "image": "db-migrate",
-    "dockerfile": "packages/python/db-migrations/Dockerfile",
-    "context": "packages/python/db-migrations"
+    "dockerfile": "packages/python/mckesson-onboard-db/Dockerfile",
+    "context": "packages/python/mckesson-onboard-db"
   },
   {
     "image": "user-service",
-    "dockerfile": "services/user-service/Dockerfile",
+    "dockerfile": "services/mckesson-onboard-user-service/Dockerfile",
     "context": ".",
     "service": "user-service"
   },
   {
     "image": "invitation-service",
-    "dockerfile": "services/invitation-service/Dockerfile",
+    "dockerfile": "services/mckesson-onboard-invitation-service/Dockerfile",
     "context": ".",
     "service": "invitation-service"
+  },
+  {
+    "image": "bff-internal",
+    "dockerfile": "apps/mckesson-onboard-bff-internal/Dockerfile",
+    "context": ".",
+    "service": "bff-internal"
+  },
+  {
+    "image": "web-internal",
+    "dockerfile": "infra/docker/web.Dockerfile",
+    "context": ".",
+    "service": "web-internal"
+  },
+  {
+    "image": "onboard-rules",
+    "dockerfile": "services/mckesson-onboard-rules/Dockerfile",
+    "context": ".",
+    "service": "onboard-rules"
+  },
+  {
+    "image": "onboard-mcp",
+    "dockerfile": "services/mckesson-onboard-mcp/Dockerfile",
+    "context": ".",
+    "service": "onboard-mcp"
+  },
+  {
+    "image": "workflow-runner",
+    "dockerfile": "services/mckesson-onboard-workflow-runner/Dockerfile",
+    "context": ".",
+    "service": "workflow-runner"
   }
 ]

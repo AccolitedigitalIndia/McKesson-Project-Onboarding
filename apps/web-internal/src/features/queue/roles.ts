@@ -4,8 +4,8 @@ import type {
   QueueTab,
   RoleQueueResponse,
   StaffRole,
-} from "@onboard/api-types";
-import { QUEUE_STAFF_ROLES } from "@onboard/api-types";
+} from "@mckesson/api-types";
+import { QUEUE_STAFF_ROLES } from "@mckesson/api-types";
 import { money, plural } from "./format";
 import type { QueueFilters } from "./search";
 

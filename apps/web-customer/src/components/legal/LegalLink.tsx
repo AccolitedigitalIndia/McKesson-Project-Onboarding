@@ -3,8 +3,8 @@
 // A link to a legal document: the portal's /legal page, or McKesson's own site
 // in a new tab while it is listed in VITE_LEGAL_EXTERNAL_DOCUMENTS (legalLink).
 
-import type { LegalDocumentSlug } from "@onboard/api-types";
-import { TextAnchor, TextLink, type TextLinkVariant } from "@onboard/ui";
+import type { LegalDocumentSlug } from "@mckesson/api-types";
+import { TextAnchor, TextLink, type TextLinkVariant } from "@mckesson/ui";
 import type { ReactNode } from "react";
 import { legalLink } from "../../lib/signinLinks";
 

@@ -1,4 +1,4 @@
-import type { MeResponse } from "@onboard/api-types";
+import type { MeResponse } from "@mckesson/api-types";
 import { ApiError, fetchMe } from "../services/onboardingApi";
 import { queryClient } from "./queryClient";
 

@@ -4,7 +4,7 @@ import { HOME_SCREEN } from "../content/signinCopy";
 import { useCurrentUser } from "../hooks/useCurrentUser";
 import { loadMe } from "../lib/me";
 import { Route as rootRoute } from "./__root";
-import { Button } from "@onboard/ui";
+import { Button } from "@mckesson/ui";
 
 const HONORIFIC = /^(dr|mr|mrs|ms|mx|prof)\.?$/i;
 

@@ -4,7 +4,7 @@ metadata:
   name: bff-customer-config
 data:
   # Non-secret, cluster-specific overrides. Listed AFTER the Secret in envFrom,
-  # so these win over anything in apps/bff-customer/.env.
+  # so these win over anything in apps/mckesson-onboard-bff-customer/.env.
   CORS_ORIGINS: "http://localhost:5173"
   WEB_APP_URL: "http://localhost:5173"
   LOG_FORMAT: "json"
@@ -41,7 +41,7 @@ spec:
           ports:
             - { name: http, containerPort: 8000 }
           envFrom:
-            # Created by `kind-local secrets` from apps/bff-customer/.env (never committed).
+            # Created by `kind-local secrets` from apps/mckesson-onboard-bff-customer/.env (never committed).
             - secretRef: { name: bff-customer-env }
             # DATABASE_URL pointing at the in-cluster postgres Service. Listed after
             # bff-customer-env so it overrides any localhost DATABASE_URL in your .env.

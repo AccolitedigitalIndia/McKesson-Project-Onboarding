@@ -7,15 +7,15 @@
 //   CountTag       the count next to a tab or a filter title ("number tag", 7530:2310)
 //   PriorityBadge  priority dots and the account's value
 // Values from the --pill-*, --number-badge-*, --count-tag-* and --priority-* tokens; the icons
-// and dots are the Figma files in @onboard/design-tokens/icons.
+// and dots are the Figma files in @mckesson/design-tokens/icons.
 
-import atRisk from "@onboard/design-tokens/icons/status-at-risk.svg";
-import onTrack from "@onboard/design-tokens/icons/status-on-track.svg";
-import onTrackTeal from "@onboard/design-tokens/icons/status-on-track-teal.svg";
-import overdue from "@onboard/design-tokens/icons/status-overdue.svg";
-import priorityHigh from "@onboard/design-tokens/icons/priority-high.svg";
-import priorityMedium from "@onboard/design-tokens/icons/priority-medium.svg";
-import priorityStandard from "@onboard/design-tokens/icons/priority-standard.svg";
+import atRisk from "@mckesson/design-tokens/icons/status-at-risk.svg";
+import onTrack from "@mckesson/design-tokens/icons/status-on-track.svg";
+import onTrackTeal from "@mckesson/design-tokens/icons/status-on-track-teal.svg";
+import overdue from "@mckesson/design-tokens/icons/status-overdue.svg";
+import priorityHigh from "@mckesson/design-tokens/icons/priority-high.svg";
+import priorityMedium from "@mckesson/design-tokens/icons/priority-medium.svg";
+import priorityStandard from "@mckesson/design-tokens/icons/priority-standard.svg";
 import type { ReactNode } from "react";
 import { cx } from "./cx";
 import { InfoGlyph } from "./glyphs";

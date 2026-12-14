@@ -1,6 +1,6 @@
 // Author: Mehzabeen Malik
 //
-// Dev-only gallery of the design system (@onboard/design-tokens and @onboard/ui):
+// Dev-only gallery of the design system (@mckesson/design-tokens and @mckesson/ui):
 // the foundations and every component in each of its states, on one page.
 // Registered at /dev/design-system in development builds only (see
 // routes/dev/design-system.tsx). Hover, focus and keyboard states are live:
@@ -100,7 +100,7 @@ import {
   SummaryPanel,
   SummaryText,
   ToneText,
-} from "@onboard/ui";
+} from "@mckesson/ui";
 import { useEffect, useState, type ComponentType, type ReactNode } from "react";
 import { PasswordRules } from "../signin/PasswordRules";
 import { SignInFooter } from "../signin/SignInLayout";
@@ -911,7 +911,7 @@ function WorkQueue() {
     <Section
       id="work-queue"
       title="Work queue"
-      intro="The Command Center's queue components (web-internal My Queue), from Figma UI – Dashboard (yi7A9L46xHOnDIuowEom5X). Every value is a --pill-*, --table-*, --hero-*, --notice-* … token; the status icons, priority dots, hero circles and glyphs are the Figma files in @onboard/design-tokens/icons."
+      intro="The Command Center's queue components (web-internal My Queue), from Figma UI – Dashboard (yi7A9L46xHOnDIuowEom5X). Every value is a --pill-*, --table-*, --hero-*, --notice-* … token; the status icons, priority dots, hero circles and glyphs are the Figma files in @mckesson/design-tokens/icons."
     >
       <Example label="Header: AppHeader tone=tinted, with the bell's unread badge and the NotificationsPanel">
         <div className="pb-[22rem]">
@@ -1312,7 +1312,7 @@ export function DesignSystemGallery() {
           <p className="type-eyebrow-s opacity-80">Development only</p>
           <h1 className="type-h2 mt-1">McKesson design system</h1>
           <p className="type-body-m mt-2 max-w-2xl opacity-90">
-            Tokens from @onboard/design-tokens and components from @onboard/ui, as built from the
+            Tokens from @mckesson/design-tokens and components from @mckesson/ui, as built from the
             Figma file Client-McKesson.com-Design-System-2026.
           </p>
           <nav aria-label="Sections" className="mt-6">

@@ -18,7 +18,7 @@ Kinds:
     none_alg     "alg":"none": no signature at all
     hs256        signed with a shared secret instead of the issuer's key
 
-Run it with an environment that has PyJWT and cryptography, for example from apps/bff-customer:
+Run it with an environment that has PyJWT and cryptography, for example from apps/mckesson-onboard-bff-customer:
     poetry run python ../../docs/testing/tools/authkit.py init
 
 Files go to AUTHKIT_DIR (default: <system temp>/authkit-demo), outside the repository.

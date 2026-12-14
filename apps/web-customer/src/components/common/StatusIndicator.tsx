@@ -1,4 +1,4 @@
-import type { StatusVariant } from "@onboard/api-types";
+import type { StatusVariant } from "@mckesson/api-types";
 export type { StatusVariant };
 
 interface StatusIndicatorProps {

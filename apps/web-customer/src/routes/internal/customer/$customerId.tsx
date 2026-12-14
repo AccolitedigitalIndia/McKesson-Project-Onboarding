@@ -1,5 +1,5 @@
 import { createRoute, Link } from "@tanstack/react-router";
-import type { RegulatoryVerificationRecord } from "@onboard/api-types";
+import type { RegulatoryVerificationRecord } from "@mckesson/api-types";
 import { Route as internalLayoutRoute } from "../__layout";
 import { CustomerReview } from "../../../components/internal/CustomerReview";
 import { Banner, SecondaryButton } from "../../../components/common";

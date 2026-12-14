@@ -4,7 +4,7 @@
  * storage and auto-renew are off.
  */
 
-import { WEB_ENV } from "@onboard/api-types";
+import { WEB_ENV } from "@mckesson/api-types";
 import { OktaAuth } from "@okta/okta-auth-js";
 
 let client: OktaAuth | undefined;

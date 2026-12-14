@@ -1,6 +1,6 @@
 /**
  * Command Center queue: the Zod enums must match the StrEnums in onboard-schemas
- * (packages/python/schemas/src/shared_api/schemas.py), value for value, in order.
+ * (packages/python/mckesson-onboard-shared-api/src/shared_api/schemas.py), value for value, in order.
  */
 
 import { readFileSync } from "node:fs";
@@ -22,7 +22,10 @@ import {
 } from "../index.js";
 
 const source = readFileSync(
-  join(import.meta.dirname, "../../../../../python/schemas/src/shared_api/schemas.py"),
+  join(
+    import.meta.dirname,
+    "../../../../../python/mckesson-onboard-shared-api/src/shared_api/schemas.py",
+  ),
   "utf-8",
 );
 

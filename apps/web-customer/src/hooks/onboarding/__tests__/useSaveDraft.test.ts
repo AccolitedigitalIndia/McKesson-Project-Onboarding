@@ -3,7 +3,7 @@ import { renderHook, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { createElement } from "react";
-import type { SaveRequest, SaveResponse } from "@onboard/api-types";
+import type { SaveRequest, SaveResponse } from "@mckesson/api-types";
 import { useSaveDraft } from "../useSaveDraft";
 import { ApiError, saveOnboardingDraft } from "../../../services/onboardingApi";
 

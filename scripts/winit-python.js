@@ -37,7 +37,33 @@ function findPyprojectFiles(dir) {
   return results;
 }
 
-const pyprojectFiles = findPyprojectFiles(ROOT);
+const allPyprojectFiles = findPyprojectFiles(ROOT);
+
+// WINIT_PYTHON_ONLY limits the install to the projects a job needs (CI sets it per job): a comma-separated list
+// of project folders relative to the repository root, or "none" to install nothing. Unset, empty or "all" installs
+// every project, as before. A folder that is not a Python project is an error, so a typo cannot skip an install.
+const only = (process.env.WINIT_PYTHON_ONLY ?? "").trim();
+let pyprojectFiles = allPyprojectFiles;
+if (only === "none") {
+  pyprojectFiles = [];
+} else if (only !== "" && only !== "all") {
+  const wanted = only
+    .split(",")
+    .map((entry) => entry.trim().replace(/\/+$/, ""))
+    .filter(Boolean);
+  const byFolder = new Map(
+    allPyprojectFiles.map((file) => [
+      resolve(file, "..").slice(ROOT.length + 1).replaceAll("\\", "/"),
+      file,
+    ]),
+  );
+  const unknown = wanted.filter((folder) => !byFolder.has(folder));
+  if (unknown.length > 0) {
+    console.error(`WINIT_PYTHON_ONLY names no Python project: ${unknown.join(", ")}`);
+    process.exit(1);
+  }
+  pyprojectFiles = wanted.map((folder) => byFolder.get(folder));
+}
 let failed = false;
 
 for (const pyproject of pyprojectFiles) {
@@ -57,5 +83,5 @@ for (const pyproject of pyprojectFiles) {
 if (failed) {
   process.exit(1);
 } else {
-  console.log(`All ${pyprojectFiles.length} Python packages installed.`);
+  console.log(`${pyprojectFiles.length} of ${allPyprojectFiles.length} Python packages installed.`);
 }

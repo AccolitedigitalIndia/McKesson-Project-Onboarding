@@ -12,11 +12,11 @@ pnpm turbo run lint typecheck
 echo "==> pnpm lint:python (ruff)"
 pnpm lint:python
 
-echo "==> mypy apps/bff-customer"
-(cd apps/bff-customer && poetry run mypy src --ignore-missing-imports --explicit-package-bases)
+echo "==> mypy apps/mckesson-onboard-bff-customer"
+(cd apps/mckesson-onboard-bff-customer && poetry run mypy src --ignore-missing-imports --explicit-package-bases)
 
-echo "==> mypy packages/python/schemas"
-(cd packages/python/schemas && poetry run mypy src --ignore-missing-imports --explicit-package-bases)
+echo "==> mypy packages/python/mckesson-onboard-shared-api"
+(cd packages/python/mckesson-onboard-shared-api && poetry run mypy src --ignore-missing-imports --explicit-package-bases)
 
 echo "==> pnpm turbo run build"
 pnpm turbo run build

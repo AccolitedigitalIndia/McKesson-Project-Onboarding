@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "onboard": {
+      "type": "http",
+      "url": "__MCP_URL__",
+      "headers": {
+        "Authorization": "Bearer __CLIENT_TOKEN__",
+        "X-Actor-Uid": "__ACTOR_UID__"
+      }
+    }
+  }
+}

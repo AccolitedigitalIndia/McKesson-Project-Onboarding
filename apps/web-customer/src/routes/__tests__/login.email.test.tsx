@@ -22,8 +22,8 @@ vi.mock("../../components/signin/SignInLayout", () => ({
   LegalLine: () => null,
 }));
 // TextLink wraps the router's Link, which needs a RouterProvider.
-vi.mock("@onboard/ui", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@onboard/ui")>()),
+vi.mock("@mckesson/ui", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@mckesson/ui")>()),
   TextLink: ({ children }: { children: React.ReactNode }) => <a href="/">{children}</a>,
 }));
 vi.mock("../../components/signin/SignInHelp", () => ({ SignInHelp: () => null }));

@@ -1,0 +1,1194 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Event-driven workflow: architecture and deployment</title><style>
+*{box-sizing:border-box}
+body{margin:0;background:#f4f6fa;color:#1b2433;font:15px/1.55 "Segoe UI",system-ui,-apple-system,Arial,sans-serif}
+.hero{background:linear-gradient(135deg,#0b1a35,#1b3a7a);color:#fff;padding:34px 32px 26px}
+.hero-in{max-width:1380px;margin:0 auto}
+.eyebrow{font-size:12px;letter-spacing:.14em;text-transform:uppercase;color:#9db8ee;margin-bottom:6px}
+.hero h1{margin:0 0 6px;font-size:31px;line-height:1.2}
+.hero p{margin:0;color:#c8d6f5;max-width:95ch}
+.page{max-width:1380px;margin:0 auto;padding:22px 32px 70px}
+h2{font-size:21px;margin:34px 0 10px;color:#0e1f3d}
+.how{background:#fff;border:1px solid #dfe5ef;border-radius:12px;padding:12px 18px;font-size:14px;max-width:130ch}
+.legend{display:flex;gap:18px;flex-wrap:wrap;font-size:13px;color:#4d596d;margin:12px 0 10px;align-items:center}
+.legend .k{display:inline-flex;align-items:center;gap:6px}
+.dot{width:12px;height:12px;border-radius:3px;display:inline-block}
+.ln{width:30px;height:0;border-top:2px solid #5b6a85;display:inline-block}
+.ln.d{border-top-style:dashed}
+.diagram{background:#fff;border:1px solid #dfe5ef;border-radius:14px;padding:6px;box-shadow:0 1px 3px rgba(15,30,60,.06);overflow-x:auto}
+#flow{display:block;width:100%;max-width:1320px;height:auto;margin:0 auto}
+#flow text{font-family:"Segoe UI",system-ui,sans-serif}
+.band{fill:#f6f8fc;stroke:#e1e7f1}
+.bandl{font-size:13px;font-weight:700;fill:#33415c;letter-spacing:.04em}
+.bandn{fill:#2457d6;font-weight:800}
+.bandl .bandn{font-size:14px}
+.edge{fill:none;stroke:#5b6a85;stroke-width:1.7}
+.edge.dash{stroke-dasharray:6 5;stroke:#8d99b0}
+.elabel{font-size:11px;font-style:italic;fill:#5b6a85}
+.node{cursor:pointer}
+.nb{fill:#fff;stroke:#d4dbe8;stroke-width:1.2}
+.node:hover .nb,.node:focus .nb,.node.sel .nb{stroke:var(--c);stroke-width:2.2}
+.node.dashed .nb{stroke-dasharray:6 4;fill:#fcfcfe}
+.node:focus{outline:none}
+.actor{font-size:10.5px;font-weight:700}
+.tag{font-size:10px;font-weight:700}
+.nt{font-size:13px;font-weight:700;fill:#0e1f3d}
+.ns{font-size:11.8px;fill:#46536b}
+.notebox rect{fill:#fff7e3;stroke:#f0d89a;stroke-width:1.2}
+.notebox text{font-size:11.5px;fill:#5a4208}
+#detail{position:fixed;right:22px;bottom:22px;width:380px;max-height:68vh;overflow:auto;background:#fff;border:1px solid #cfd8e8;border-radius:14px;box-shadow:0 10px 30px rgba(15,30,60,.25);padding:16px 18px;display:none;z-index:50}
+#detail.on{display:block}
+#detail h3{margin:0 0 4px;font-size:17px;color:#0e1f3d;padding-right:24px}
+#detail .who{font-size:12px;font-weight:700;color:#5b6a85;margin-bottom:8px}
+#detail p{margin:0 0 8px;font-size:13.5px}
+#detail ul{margin:0 0 8px;padding-left:18px;font-size:13.5px}
+#detail li{margin:0 0 5px}
+#detail .nt2{background:#fff7e3;border:1px solid #f0d89a;border-radius:8px;padding:7px 10px;margin:6px 0;font-size:12.5px;color:#5a4208}
+#detail .chips{display:flex;gap:5px;flex-wrap:wrap;margin-top:8px}
+#detail .chip{font-size:11px;background:#eef1f6;color:#33415c;border-radius:5px;padding:2px 8px}
+#detail .tg{display:inline-block;font-size:10.5px;font-weight:700;background:#eceff4;color:#4d596d;border-radius:999px;padding:1px 8px;margin:0 4px 6px 0}
+#detail .x{position:absolute;right:12px;top:10px;border:0;background:none;font-size:20px;cursor:pointer;color:#5b6a85}
+.cols{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(300px,1fr))}
+.box{background:#fff;border:1px solid #dfe5ef;border-radius:12px;padding:14px 18px}
+.box h3{margin:0 0 6px;font-size:15px;color:#0e1f3d}
+.box p,.box li{font-size:13.5px}
+.box ul{margin:0;padding-left:18px}
+.box li{margin:0 0 5px}
+.warn{background:#fff7e3;border-left:4px solid #e0a220;border-radius:8px;padding:12px 18px}
+.warn ul{margin:0;padding-left:18px}
+.src{font-size:13px;color:#5b6679;max-width:120ch}
+@media print{#detail{display:none!important}.hero{background:#fff;color:#000}}
+
+.evm .lead{margin:0 0 8px;font-size:15px}
+.evm .ideas{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:12px;margin:8px 0 16px}
+.evm .idea{background:#fff;border:1px solid #dbe3f0;border-radius:12px;padding:12px 16px}
+.evm .idea h3{margin:0 0 4px;font-size:14.5px;color:#0e1f3d}
+.evm .idea p{margin:0;font-size:13.5px}
+.evm .evd2{overflow-x:auto;background:#fff;border:1px solid #dbe3f0;border-radius:12px;padding:8px}
+#evmap{display:block;width:100%;max-width:1400px;height:auto}
+#evmap .evr{fill:#fff;stroke:#cfd8e8;stroke-width:1.4}
+#evmap .evr.evd{stroke-dasharray:6 4}
+#evmap .evt{font:700 13.5px "Segoe UI",system-ui,sans-serif;fill:#0e1f3d}
+#evmap .evs{font:600 11.5px "Segoe UI",system-ui,sans-serif}
+#evmap .evl{font:12.5px "Segoe UI",system-ui,sans-serif;fill:#33415c}
+#evmap .evh{font:700 11px "Segoe UI",system-ui,sans-serif;letter-spacing:.07em;fill:#5b6a85}
+#evmap .eal{font:11.5px "Segoe UI",system-ui,sans-serif;fill:#5b6a85;font-style:italic}
+#evmap .ear{fill:none;stroke:#5b6a85;stroke-width:1.6}
+#evmap .ear.eda{stroke-dasharray:6 4}
+#evmap .evband{fill:#f4f7fc;stroke:#dbe3f0}
+.evm table.ect{border-collapse:collapse;width:100%;font-size:13.5px;background:#fff;border:1px solid #dbe3f0;border-radius:12px;overflow:hidden}
+.evm table.ect th{text-align:left;font-size:11px;letter-spacing:.05em;text-transform:uppercase;color:#33415c;padding:7px 12px;background:#f4f7fc;border-bottom:1px solid #dbe3f0}
+.evm table.ect td{padding:7px 12px;border-top:1px solid #eef1f7;vertical-align:top}
+.evm table.ect td.n{font-weight:700;color:#0e1f3d;white-space:nowrap}
+.evm ul.rn{margin:6px 0 14px;padding-left:20px;font-size:14px}
+.evm ul.rn li{margin:0 0 4px}
+.evm table.ect td.st{color:#5b6a85;font-size:12.5px;white-space:nowrap}
+
+.e2e .lead{margin:0 0 8px;font-size:15px}
+.e2e .evd2{overflow-x:auto;background:#fff;border:1px solid #dbe3f0;border-radius:12px;padding:8px}
+#e2emap{display:block;width:100%;max-width:1400px;height:auto}
+#e2emap .eband{fill:#f4f7fc;stroke:#dbe3f0}
+#e2emap .er{fill:#fff;stroke:#cfd8e8;stroke-width:1.4}
+#e2emap .er.edd{stroke-dasharray:6 4}
+#e2emap .et{font:700 13.5px "Segoe UI",system-ui,sans-serif;fill:#0e1f3d}
+#e2emap .el{font:12.5px "Segoe UI",system-ui,sans-serif;fill:#33415c}
+#e2emap .etb{font:11px ui-monospace,Consolas,monospace;fill:#6b4fd6}
+#e2emap .eh{font:700 11px "Segoe UI",system-ui,sans-serif;letter-spacing:.07em;fill:#5b6a85}
+#e2emap .elab{font:italic 11.5px "Segoe UI",system-ui,sans-serif;fill:#5b6a85}
+#e2emap .ear2{fill:none;stroke:#5b6a85;stroke-width:1.6}
+#e2emap .ear2.eda2{stroke-dasharray:6 4}
+#e2emap .ebd{fill:#0e1f3d}
+#e2emap .ebt{font:700 11px "Segoe UI",system-ui,sans-serif;fill:#fff}
+#e2emap .eb{cursor:pointer}
+#e2emap .eb:hover .er,#e2emap .eb:focus .er{stroke:#2457d6;stroke-width:2.2}
+#e2emap .eb.sel .er{stroke:#6b4fd6;stroke-width:2.6}
+#e2emap .eb:focus{outline:none}
+.e2e ol.stp{margin:6px 0 14px;padding-left:0;list-style:none;font-size:14px}
+.e2e ol.stp li{display:flex;gap:10px;margin:0 0 6px}
+.e2e ol.stp b{flex:0 0 22px;height:22px;border-radius:50%;background:#0e1f3d;color:#fff;font-size:11px;display:flex;align-items:center;justify-content:center}
+#epop{position:fixed;right:22px;top:70px;width:480px;max-height:calc(100vh - 100px);overflow:auto;background:#fff;border:1px solid #cfd8e8;border-radius:14px;box-shadow:0 10px 30px rgba(15,30,60,.25);padding:16px 18px 14px;z-index:60}
+#epop[hidden]{display:none}
+#epop h3{margin:0 0 2px;font-size:17px;color:#0e1f3d;padding-right:26px}
+#epop .pk{font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:#5b6a85;margin-bottom:8px}
+#epop h5{margin:12px 0 4px;font-size:11.5px;letter-spacing:.05em;text-transform:uppercase;color:#33415c}
+#epop p{margin:0 0 6px;font-size:13.5px}
+#epop ul{margin:0 0 6px;padding-left:20px;font-size:13.5px}
+#epop li{margin:0 0 3px}
+#epop .eg{background:#f4f7fc;border-radius:8px;padding:8px 10px;font-size:13px}
+#epop .op{background:#fff7e6;border:1px solid #f0d9a8;border-radius:8px;padding:8px 10px;font-size:13px;color:#6b4a00}
+#epop .tb{display:flex;flex-wrap:wrap;gap:5px;margin:0 0 6px}
+#epop .tbl{font:11.5px ui-monospace,Consolas,monospace;background:#eee9fc;color:#4a3fa8;border:1px solid #d7ccf5;border-radius:6px;padding:2px 7px;cursor:pointer}
+#epop .tbl:hover{background:#ddd3fa}
+#epop ul.tr{list-style:none;padding-left:0;margin:0 0 6px;display:flex;flex-wrap:wrap;gap:5px 6px}
+#epop ul.tr li{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px;margin:0}
+#epop ul.tr li.wd{flex:0 0 100%}
+#epop ul.tr .d{font-size:12px;color:#5b6a85}
+#epop ul.tr.r .tbl{background:#eef1f7;color:#33415c;border-color:#d5dbe8}
+#epop ul.tr.i .tbl{background:#e3f5ee;color:#12684c;border-color:#bfe3d3}
+#epop ul.tr.u .tbl{background:#fff2dc;color:#8a5200;border-color:#f0d9a8}
+#epop ul.tr.dl .tbl{background:#fde8e8;color:#9b2222;border-color:#f3c3c3}
+#epop p.none{color:#7a8599;font-size:13px}
+#epop .st{margin-top:10px;font-size:12px;color:#5b6a85}
+#epop .x{position:absolute;right:12px;top:10px;border:0;background:none;font-size:22px;line-height:1;cursor:pointer;color:#5b6a85}
+
+.e2e .lgd{display:flex;flex-wrap:wrap;gap:6px 18px;margin:6px 0 12px;font-size:12.5px;color:#33415c}
+.e2e .lg{display:inline-flex;align-items:center;gap:6px}
+.e2e .cd{display:inline-block;min-width:20px;padding:1px 5px;border-radius:5px;color:#fff;font:700 11px "Segoe UI",system-ui,sans-serif;text-align:center}
+.e2e .cd.wide{min-width:0;margin-right:3px}
+.e2e svg.e2d{display:block;width:100%;max-width:1400px;height:auto}
+.e2e .dg{margin:0 0 22px}
+.e2e .dg h3{margin:14px 0 2px;font-size:16px;color:#0e1f3d}
+.e2e .dg p{margin:0 0 6px;font-size:13.5px;color:#33415c}
+.e2e svg.e2d .et2{font:700 12.5px "Segoe UI",system-ui,sans-serif;fill:#0e1f3d}
+.e2e svg.e2d .es2{font:600 11px "Segoe UI",system-ui,sans-serif;fill:#5b6a85}
+.e2e svg.e2d .el2{font:12px "Segoe UI",system-ui,sans-serif;fill:#33415c}
+.e2e svg.e2d .etb2{font:10.5px ui-monospace,Consolas,monospace;fill:#6b4fd6}
+.e2e svg.e2d .eal2{font:italic 11px "Segoe UI",system-ui,sans-serif;fill:#8a5a00}
+.e2e svg.e2d .ear3{fill:none;stroke:#5b6a85;stroke-width:1.5}
+.e2e svg.e2d .epill{fill:#fff;stroke-width:1}
+.e2e svg.e2d .epl{font:700 10px "Segoe UI",system-ui,sans-serif}
+.e2e .mxw{overflow-x:auto;background:#fff;border:1px solid #dbe3f0;border-radius:12px}
+.e2e table.mx{border-collapse:collapse;width:100%;font-size:12px}
+.e2e table.mx th{position:sticky;top:0;background:#f4f7fc;padding:6px 3px;font-size:10.5px;color:#33415c;border-bottom:1px solid #dbe3f0;text-align:center}
+.e2e table.mx th.ev{text-align:left;padding-left:10px;min-width:280px}
+.e2e table.mx td{padding:3px 2px;border-top:1px solid #eef1f7;text-align:center}
+.e2e table.mx td.ev{text-align:left;padding-left:10px;white-space:nowrap}
+.e2e table.mx tr.grp td{background:#eef1fb;font-weight:700;letter-spacing:.05em;text-transform:uppercase;font-size:11px;color:#4a3fa8;text-align:left;padding:5px 10px}
+
+.e2e svg.e2d .er{fill:#fff;stroke:#cfd8e8;stroke-width:1.4}
+.e2e svg.e2d .eh{font:700 11px "Segoe UI",system-ui,sans-serif;letter-spacing:.07em;fill:#5b6a85}
+.e2e svg.e2d .eb{cursor:pointer}
+.e2e svg.e2d .eb:hover .er,.e2e svg.e2d .eb:focus .er{stroke:#2457d6;stroke-width:2.2}
+.e2e svg.e2d .eb.sel .er{stroke:#6b4fd6;stroke-width:2.6}
+.e2e svg.e2d .eb:focus{outline:none}
+
+.mdm .lead{margin:0 0 8px;font-size:15px}
+.mdm .evd2{overflow-x:auto;background:#fff;border:1px solid #dbe3f0;border-radius:12px;padding:8px}
+.mdm table.stg{border-collapse:collapse;width:100%;font-size:12.5px;background:#fff;border:1px solid #dbe3f0;margin:6px 0 14px}
+.mdm table.stg th{text-align:left;font-size:11px;letter-spacing:.05em;text-transform:uppercase;color:#33415c;padding:7px 10px;background:#f4f7fc;border-bottom:1px solid #dbe3f0;white-space:nowrap}
+.mdm table.stg td{padding:7px 10px;border-top:1px solid #eef1f7;vertical-align:top}
+.mdm table.stg td.id{font:700 12px ui-monospace,Consolas,monospace;color:#2457d6;white-space:nowrap}
+.mdm table.stg td.nm{font-weight:700;color:#0e1f3d}
+.mdm table.stg tr.grp td{background:#eef1fb;font-weight:700;font-size:11.5px;letter-spacing:.05em;text-transform:uppercase;color:#4a3fa8;border-top:1px solid #dbe3f0}
+#mdmap{display:block;width:100%;max-width:1400px;height:auto}
+#mdmap .mband{fill:#f4f7fc;stroke:#dbe3f0}
+#mdmap .mgrp{fill:#eef1fb;stroke:#c7d0ec;stroke-dasharray:6 4}
+#mdmap .mr{fill:#fff;stroke:#cfd8e8;stroke-width:1.4}
+#mdmap .mt{font:700 13.5px "Segoe UI",system-ui,sans-serif;fill:#0e1f3d}
+#mdmap .ms{font:600 11.5px "Segoe UI",system-ui,sans-serif}
+#mdmap .ml{font:12.5px "Segoe UI",system-ui,sans-serif;fill:#33415c}
+#mdmap .mh{font:700 11px "Segoe UI",system-ui,sans-serif;letter-spacing:.07em;fill:#5b6a85}
+#mdmap .mlab{font:italic 11.5px "Segoe UI",system-ui,sans-serif;fill:#5b6a85}
+#mdmap .mc{font:700 11px "Segoe UI",system-ui,sans-serif;fill:#0e1f3d}
+#mdmap .me{fill:none;stroke:#5b6a85;stroke-width:1.6}
+#mdmap .me.md{stroke-dasharray:6 4}
+#mdmap .mb{cursor:pointer}
+#mdmap .mb:hover .mr,#mdmap .mb:focus .mr{stroke:#2457d6;stroke-width:2.2}
+#mdmap .mb.sel .mr{stroke:#6b4fd6;stroke-width:2.6}
+#mdmap .mb:focus{outline:none}
+#mpop{position:fixed;right:22px;top:70px;width:460px;max-height:calc(100vh - 100px);overflow:auto;background:#fff;border:1px solid #cfd8e8;border-radius:14px;box-shadow:0 10px 30px rgba(15,30,60,.25);padding:16px 18px 14px;z-index:60}
+#mpop[hidden]{display:none}
+#mpop h3{margin:0 0 2px;font-size:17px;color:#0e1f3d;padding-right:26px}
+#mpop .pk{font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:#5b6a85;margin-bottom:8px}
+#mpop h5{margin:12px 0 4px;font-size:11.5px;letter-spacing:.05em;text-transform:uppercase;color:#33415c}
+#mpop p{margin:0 0 6px;font-size:13.5px}
+#mpop ul{margin:0 0 6px;padding-left:20px;font-size:13.5px}
+#mpop li{margin:0 0 3px}
+#mpop .eg{background:#f4f7fc;border-radius:8px;padding:8px 10px;font-size:13px}
+#mpop .op{background:#fff7e6;border:1px solid #f0d9a8;border-radius:8px;padding:8px 10px;font-size:13px;color:#6b4a00}
+#mpop .st{margin-top:10px;font-size:12px;color:#5b6a85}
+#mpop .x{position:absolute;right:12px;top:10px;border:0;background:none;font-size:22px;line-height:1;cursor:pointer;color:#5b6a85}
+
+.dbp .lead{margin:0 0 6px;font-size:15px}
+.dbp .box{background:#fff;border:1px solid #dbe3f0;border-radius:12px;padding:12px 18px;margin:0 0 14px}
+.dbp .box h3{margin:0 0 6px;font-size:15px;color:#0e1f3d}
+.dbp .box ul{margin:0 0 4px;padding-left:20px;font-size:14px}
+.dbp .box li{margin:0 0 3px}
+.dbp .gnav{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0 6px}
+.dbp .gnav a{background:#e8effd;border:1px solid #c7d6f6;color:#1d46b0;border-radius:8px;padding:4px 11px;font-size:13px;font-weight:600;text-decoration:none}
+.dbp .gnav a:hover{background:#d6e3fc}
+.dbp h2{scroll-margin-top:70px}
+.dbp .tcard{background:#fff;border:1px solid #dbe3f0;border-radius:12px;padding:12px 16px 8px;margin:0 0 14px;scroll-margin-top:70px}
+.dbp .tcard h4{margin:0;font:700 15px ui-monospace,Consolas,monospace;color:#0e1f3d}
+.dbp .tcard .pu{margin:3px 0 2px;font-size:13.5px}
+.dbp .tcard .ub{margin:0 0 6px;font-size:12px;color:#5b6a85}
+.dbp table.ct{border-collapse:collapse;width:100%;font-size:13px;margin:4px 0 4px}
+.dbp table.ct th{text-align:left;font-size:11px;letter-spacing:.05em;text-transform:uppercase;color:#33415c;padding:5px 8px;border-bottom:1px solid #dbe3f0;background:#f4f7fc}
+.dbp table.ct td{font-weight:400;padding:4px 8px;border-top:1px solid #eef1f7;vertical-align:top}
+.dbp table.ct td.c{font:600 12.5px ui-monospace,Consolas,monospace;color:#0e1f3d;white-space:nowrap}
+.dbp table.ct td.t{font:12.5px ui-monospace,Consolas,monospace;color:#4d596d;white-space:nowrap}
+.dbp table.ct tr.std td{color:#7a8599;background:#fafbfd}
+.dbp table.ct tr.std td.c{color:#7a8599}
+.dbp .tn{margin:2px 0 8px;padding-left:20px;font-size:13px;color:#33415c}
+.dbp .tn li{margin:0 0 2px}
+.dbp .tn li.op{color:#8a4b00}
+.dbp .tn code{font:12px ui-monospace,Consolas,monospace;background:#f4f7fc;padding:1px 4px;border-radius:4px}
+.dbp .cons{margin:2px 0 8px;font:12px/1.5 ui-monospace,Consolas,monospace;color:#4d596d}
+.dbp details{background:#fff;border:1px solid #dbe3f0;border-radius:12px;padding:10px 16px;margin:0 0 14px}
+.dbp details summary{cursor:pointer;font-weight:700;color:#0e1f3d}
+.dbp pre.ddl{margin:10px 0 0;background:#0f1b30;color:#e6edf9;border-radius:9px;padding:12px 14px;font:12px/1.5 ui-monospace,Consolas,monospace;overflow:auto;max-height:70vh;white-space:pre}
+.dbp .enum{font:12.5px/1.6 ui-monospace,Consolas,monospace}
+
+.dbp .tn li.rv{color:#1d46b0}
+.dbp .mapt{margin:6px 0 14px}
+.dbp .mapt td.c{white-space:normal}
+.dbp .box.todo{border-color:#f0c4c4;background:#fff8f8}
+.dbp .box.todo h3{color:#9b2222}
+.dbp .tn li.todo{color:#9b2222}
+.dbp .jc{font:12px ui-monospace,Consolas,monospace;color:#4d596d;columns:3;column-gap:24px;margin:4px 0 6px;padding-left:18px}
+
+.ebuild .lead{margin:0 0 8px;font-size:15px}
+.ebuild h2{margin:26px 0 8px}
+.ebuild .phases{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:12px;margin:8px 0 16px}
+.ebuild .ph{background:#fff;border:1px solid #dbe3f0;border-radius:12px;padding:12px 14px;position:relative}
+.ebuild .ph .n{display:inline-block;width:24px;height:24px;line-height:24px;text-align:center;border-radius:50%;background:#2457d6;color:#fff;font-weight:700;font-size:13px;margin-right:6px}
+.ebuild .ph h3{display:inline;font-size:14.5px;color:#0e1f3d}
+.ebuild .ph .who{font-size:12.5px;color:#5b6a85;margin:6px 0 4px}
+.ebuild .ph p{margin:0 0 8px;font-size:13.5px}
+.ebuild .bt{font:11.5px ui-monospace,Consolas,monospace;background:#eee9fc;color:#4a3fa8;border:1px solid #d7ccf5;border-radius:6px;padding:2px 7px;margin:2px 3px 2px 0;cursor:pointer}
+.ebuild .bt:hover{background:#ddd3fa}
+.ebuild table.bt2{border-collapse:collapse;width:100%;background:#fff;border:1px solid #dbe3f0;font-size:13.5px}
+.ebuild table.bt2 th{background:#f1f4fa;text-align:left;padding:8px 10px;border-bottom:1px solid #dbe3f0;font-size:12.5px;color:#33415c}
+.ebuild table.bt2 td{padding:8px 10px;border-bottom:1px solid #eef1f7;vertical-align:top}
+.ebuild table.bt2 td.c{font-weight:600;color:#0e1f3d;white-space:nowrap}
+.ebuild .tag{display:inline-block;font-size:11px;font-weight:700;border-radius:5px;padding:1px 6px;margin-right:6px}
+.ebuild .tag.schema{background:#e3f5ee;color:#12684c}
+.ebuild .tag.service{background:#e6eefc;color:#2457d6}
+.ebuild .tag.proposed{background:#fff2dc;color:#8a5200}
+.ebuild ol.pub{list-style:none;counter-reset:p;margin:8px 0 16px;padding:0}
+.ebuild ol.pub li{counter-increment:p;background:#fff;border:1px solid #dbe3f0;border-radius:10px;padding:9px 14px 9px 46px;margin:0 0 8px;position:relative}
+.ebuild ol.pub li::before{content:counter(p);position:absolute;left:12px;top:9px;width:22px;height:22px;line-height:22px;text-align:center;border-radius:50%;background:#2457d6;color:#fff;font-weight:700;font-size:12px}
+.ebuild ol.pub li b{color:#0e1f3d}
+.ebuild ol.pub .op{font-size:11px;font-weight:700;border-radius:5px;padding:1px 6px;margin:0 6px}
+.ebuild ol.pub .op.r{background:#eef1f7;color:#33415c}
+.ebuild ol.pub .op.i{background:#e3f5ee;color:#12684c}
+.ebuild ol.pub .op.u{background:#fff2dc;color:#8a5200}
+.ebuild ol.pub .d{display:block;font-size:13px;color:#33415c;margin-top:3px}
+.ebuild .box{background:#fff;border:1px solid #dbe3f0;border-radius:12px;padding:10px 16px;margin:0 0 14px}
+.ebuild .box h3{margin:2px 0 6px;font-size:14.5px;color:#0e1f3d}
+.ebuild .box ul{margin:4px 0 6px;padding-left:20px}
+.ebuild .box.open li b{color:#8a5200}
+.ebuild pre{background:#0e1f3d;color:#e8eefc;border-radius:10px;padding:14px 16px;overflow:auto;font:12.5px/1.5 ui-monospace,Consolas,monospace;margin:8px 0}
+.ebuild details.sn{background:#fff;border:1px solid #dbe3f0;border-radius:12px;padding:0 16px 12px;margin:0 0 14px}
+.ebuild details.sn>summary{cursor:pointer;padding:12px 0;font-weight:700;color:#0e1f3d;font-size:15px}
+.ebuild .src{font-size:12.5px;color:#5b6a85}
+
+.mdm .fl{color:#5b6a85;font-size:12px;font-weight:400}
+.mdm .fu{display:inline-block;font-size:11px;border-radius:5px;padding:1px 6px;margin:1px 3px 1px 0;background:#f1f4fa;color:#33415c;white-space:nowrap}
+.mdm .fu.done{background:#e3f5ee;color:#12684c}
+
+.ewalk details.ordsec{background:#fff;border:1px solid #dbe3f0;border-radius:12px;padding:0 16px 12px;margin:18px 0 16px}
+.ewalk details.ordsec>summary{cursor:pointer;padding:12px 0;display:flex;gap:10px;align-items:baseline;list-style:none}
+.ewalk details.ordsec>summary::-webkit-details-marker{display:none}
+.ewalk details.ordsec>summary::before{content:'\25B8';color:#2457d6;font-size:16px;width:14px}
+.ewalk details.ordsec[open]>summary::before{content:'\25BE'}
+.ewalk details.ordsec>summary .evn{font-size:19px;font-weight:700;color:#0e1f3d}
+.ewalk details.ordsec[open]>summary{border-bottom:1px solid #eef1f7;margin-bottom:10px}
+.ewalk details.tbdev{border:1px solid #f0d9a8;border-radius:10px;background:#fffdf7;padding:0 14px 6px;margin:0 0 10px}
+.ewalk details.tbdev>summary{cursor:pointer;padding:9px 0;list-style:none;display:flex;gap:10px;align-items:baseline}
+.ewalk details.tbdev>summary::-webkit-details-marker{display:none}
+.ewalk details.tbdev>summary::before{content:'\25B8';color:#8a5200;width:12px}
+.ewalk details.tbdev[open]>summary::before{content:'\25BE'}
+.ewalk .lead{margin:0 0 8px;font-size:15px}
+.ewalk .box.tbd{background:#fff;border:1px solid #f0c4c4;border-radius:12px;padding:12px 18px;margin:0 0 14px}
+.ewalk .box.tbd h3{margin:14px 0 6px;font-size:15px;color:#9b2222}
+.ewalk .box.tbd h3 .bx{background:#0e1f3d;color:#fff;border-radius:7px;padding:1px 7px;font:700 11px ui-monospace,Consolas,monospace;margin-left:6px}
+.ewalk ul.rn{margin:6px 0 10px;padding-left:20px;font-size:14px}
+.ewalk ul.rn li{margin:0 0 4px}
+.ewalk .how.eg-note{background:#fff7e6;border-color:#f0d9a8;color:#5c4200;margin-top:10px}
+.ewalk .evctl{display:flex;gap:8px;margin:14px 0 8px}
+.ewalk .evctl button{border:1px solid #c7d6f6;background:#e8effd;color:#1d46b0;border-radius:8px;padding:4px 12px;font:600 12.5px "Segoe UI",system-ui,sans-serif;cursor:pointer}
+.ewalk .evctl button:hover{background:#d6e3fc}
+.ewalk details.evsec{background:#fff;border:1px solid #dbe3f0;border-radius:12px;padding:0 16px 12px;margin:0 0 16px}
+.ewalk details.evsec>summary{cursor:pointer;padding:12px 0;display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 14px;list-style:none}
+.ewalk details.evsec>summary::-webkit-details-marker{display:none}
+.ewalk details.evsec>summary::before{content:'\25B8';color:#2457d6;font-size:16px;width:14px}
+.ewalk details.evsec[open]>summary::before{content:'\25BE'}
+.ewalk details.evsec>summary .evn{font-size:19px;font-weight:700;color:#0e1f3d}
+.ewalk details.evsec>summary .evmeta{font-size:12.5px;color:#5b6a85}
+.ewalk details.evsec[open]>summary{border-bottom:1px solid #eef1f7;margin-bottom:10px}
+.ewalk .lgd{display:flex;flex-wrap:wrap;gap:6px 18px;margin:6px 0 12px;font-size:12.5px;color:#33415c;align-items:center}
+.ewalk .lg{display:inline-flex;align-items:center;gap:6px}
+.ewalk .wop2{display:inline-block;width:16px;text-align:center;border:1px solid;border-radius:3px;font:700 10.5px ui-monospace,Consolas,monospace}
+.ewalk .evd2{overflow-x:auto;background:#fff;border:1px solid #dbe3f0;border-radius:12px;padding:8px}
+.ewalk svg.ewd{display:block;width:100%;max-width:1400px;height:auto}
+.ewalk svg.ewd .wlane{fill:#f7f9fd;stroke:#e6ebf4}
+.ewalk svg.ewd .wlane.alt{fill:#f2f5fb}
+.ewalk svg.ewd .wh{font:700 10.5px "Segoe UI",system-ui,sans-serif;letter-spacing:.07em;fill:#5b6a85}
+.ewalk svg.ewd .wr{fill:#fff;stroke:#cfd8e8;stroke-width:1.4}
+.ewalk svg.ewd .wr.wdd{stroke-dasharray:6 4}
+.ewalk svg.ewd .wt{font:700 12.5px "Segoe UI",system-ui,sans-serif;fill:#0e1f3d}
+.ewalk svg.ewd .wl{font:11.5px "Segoe UI",system-ui,sans-serif;fill:#33415c}
+.ewalk svg.ewd .wtb{font:10.5px ui-monospace,Consolas,monospace;fill:#33415c}
+.ewalk svg.ewd .wop{font:700 9.5px ui-monospace,Consolas,monospace}
+.ewalk svg.ewd .wbd{fill:#0e1f3d}
+.ewalk svg.ewd .wbt{font:700 10px "Segoe UI",system-ui,sans-serif;fill:#fff}
+.ewalk svg.ewd .war{fill:none;stroke-width:1.6}
+.ewalk svg.ewd .war.wdash{stroke-dasharray:6 4}
+.ewalk svg.ewd .wpill{fill:#fff;stroke-width:1}
+.ewalk svg.ewd .wpt{font:700 10px "Segoe UI",system-ui,sans-serif}
+.ewalk svg.ewd .eb{cursor:pointer}
+.ewalk svg.ewd .eb:hover .wr,.ewalk svg.ewd .eb:focus .wr{stroke:#2457d6;stroke-width:2.2}
+.ewalk svg.ewd .eb.sel .wr{stroke:#6b4fd6;stroke-width:2.6}
+.ewalk svg.ewd .eb:focus{outline:none}
+.ewalk table.wix{border-collapse:collapse;width:100%;font-size:13px;background:#fff;border:1px solid #dbe3f0;margin:6px 0 14px}
+.ewalk table.wix th{text-align:left;font-size:11px;letter-spacing:.05em;text-transform:uppercase;color:#33415c;padding:7px 10px;background:#f4f7fc;border-bottom:1px solid #dbe3f0}
+.ewalk table.wix td{padding:6px 10px;border-top:1px solid #eef1f7;vertical-align:top}
+.ewalk table.wix tr.on td{background:#eef6ff}
+#wpop{position:fixed;right:22px;top:70px;width:480px;max-height:calc(100vh - 100px);overflow:auto;background:#fff;border:1px solid #cfd8e8;border-radius:14px;box-shadow:0 10px 30px rgba(15,30,60,.25);padding:16px 18px 14px;z-index:60}
+#wpop[hidden]{display:none}
+#wpop h3{margin:0 0 2px;font-size:17px;color:#0e1f3d;padding-right:26px}
+#wpop .pk{font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:#5b6a85;margin-bottom:8px}
+#wpop h5{margin:12px 0 4px;font-size:11.5px;letter-spacing:.05em;text-transform:uppercase;color:#33415c}
+#wpop p{margin:0 0 6px;font-size:13.5px}
+#wpop ul{margin:0 0 6px;padding-left:20px;font-size:13.5px}
+#wpop li{margin:0 0 3px}
+#wpop .eg{background:#f4f7fc;border-radius:8px;padding:8px 10px;font-size:13px}
+#wpop .op{background:#fff7e6;border:1px solid #f0d9a8;border-radius:8px;padding:8px 10px;font-size:13px;color:#6b4a00}
+#wpop .tbl{font:11.5px ui-monospace,Consolas,monospace;background:#eee9fc;color:#4a3fa8;border:1px solid #d7ccf5;border-radius:6px;padding:2px 7px;cursor:pointer}
+#wpop .tbl:hover{background:#ddd3fa}
+#wpop ul.tr{list-style:none;padding-left:0;margin:0 0 6px;display:flex;flex-wrap:wrap;gap:5px 6px}
+#wpop ul.tr li{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px;margin:0}
+#wpop ul.tr li.wd{flex:0 0 100%}
+#wpop ul.tr .d{font-size:12px;color:#5b6a85}
+#wpop ul.tr.r .tbl{background:#eef1f7;color:#33415c;border-color:#d5dbe8}
+#wpop ul.tr.i .tbl{background:#e3f5ee;color:#12684c;border-color:#bfe3d3}
+#wpop ul.tr.u .tbl{background:#fff2dc;color:#8a5200;border-color:#f0d9a8}
+#wpop ul.tr.dl .tbl{background:#fde8e8;color:#9b2222;border-color:#f3c3c3}
+#wpop p.none{color:#7a8599;font-size:13px}
+#wpop .st{margin-top:10px;font-size:12px;color:#5b6a85}
+#wpop .x{position:absolute;right:12px;top:10px;border:0;background:none;font-size:22px;line-height:1;cursor:pointer;color:#5b6a85}
+
+.tabs{position:sticky;top:0;z-index:30;background:#fff;border-bottom:1px solid #e1e6ee;display:flex;gap:2px;padding:0 16px;overflow-x:auto;scrollbar-width:thin}
+.tabs button{flex:0 0 auto;white-space:nowrap;border:0;background:none;font:600 13px "Segoe UI",system-ui,sans-serif;color:#5b6679;padding:13px 10px;cursor:pointer;border-bottom:3px solid transparent}
+.tabs button:hover{color:#1b2433}
+.tabs button.on{color:#2457d6;border-bottom-color:#2457d6}
+.tabpanel[hidden]{display:none}
+.eq .tag.ask-owen{background:#e6eefc;color:#2457d6}.eq .tag.ask-ps{background:#e3f5ee;color:#12684c}.eq .tag.ask-team{background:#eee9fc;color:#4a3fa8}.eq .tag.ask-mck{background:#fff2dc;color:#8a5200}.eq .tag.ask-rules{background:#fde8ea;color:#9b2222}.eq table.qt{table-layout:fixed}.eq table.qt th:nth-child(1){width:54px}.eq table.qt th:nth-child(5){width:96px}.eq table.qt th:nth-child(6){width:170px}.eq table.qt td{font-size:13px}.eq table.qt td.c{white-space:nowrap;font-weight:700;color:#2457d6}.eq td.srcc{color:#5b6a85;font-size:12px}.eq .box ul{margin:4px 0 6px;padding-left:20px}.eq table.qc{table-layout:fixed;width:100%}.eq table.qc th:nth-child(1){width:64%}.eq table.qc th:nth-child(2){width:36%}.eq table.qc td{font-size:13px;vertical-align:top}
+.rdm .lead{margin:0 0 8px;font-size:15px}
+.rdm h2{margin:26px 0 8px}
+.rdm .box{background:#fff;border:1px solid #dbe3f0;border-radius:12px;padding:10px 16px;margin:0 0 14px}
+.rdm .box h3{margin:2px 0 6px;font-size:14.5px;color:#0e1f3d}
+.rdm .box ul{margin:4px 0 6px;padding-left:20px}
+.rdm table.rt{border-collapse:collapse;width:100%;background:#fff;border:1px solid #dbe3f0;font-size:13.5px;margin:6px 0 14px}
+.rdm table.rt th{background:#f1f4fa;text-align:left;padding:8px 10px;border-bottom:1px solid #dbe3f0;font-size:12.5px;color:#33415c}
+.rdm table.rt td{padding:8px 10px;border-bottom:1px solid #eef1f7;vertical-align:top}
+.rdm table.rt td.c{font-weight:600;color:#0e1f3d;white-space:nowrap}
+.rdm .nums{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:8px 0 14px}
+.rdm .num{background:#fff;border:1px solid #dbe3f0;border-radius:12px;padding:10px 14px}
+.rdm .num b{display:block;font-size:22px;color:#2457d6}
+.rdm .num span{font-size:12.5px;color:#5b6a85}
+.rdm .cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:12px;margin:8px 0 14px}
+.rdm .cols .box{margin:0}
+.rdm .src{font-size:12.5px;color:#5b6a85}
+.rdm code{background:#f1f4fa;border-radius:4px;padding:0 4px;font-size:12.5px}
+.rdm .tabgo{background:none;border:0;padding:0;color:#2457d6;font:inherit;font-weight:600;cursor:pointer;text-align:left}
+.rdm .tabgo:hover{text-decoration:underline}
+</style></head><body>
+<div class="tabs" role="tablist"><button class="on" data-tab="evarch" role="tab">Architecture</button><button data-tab="evdeploy" role="tab">Deployment</button><button data-tab="evsec" role="tab">Security</button><button data-tab="evwalk" role="tab">Walkthrough</button></div>
+<div id="tab-evarch" class="tabpanel"><div class="page evm"><div class="warn" style="margin:10px 0 14px"><b>Flow v2.1</b> (Sales review always raised, the system asks HIBCC for a HIN, cancel ends the case, the case owner, the invitation step with its 48 and 72 hour clocks). One picture of the workflow engine and everything it works with. The Event-driven model tab shows the same engine as a flow of events; this tab shows the components and who talks to whom.</div><h2>Architecture</h2><p class="src" style="margin:0 0 8px"><b>Click any box</b> for what it does, who it talks to, where it lives in the code and what is still open.</p><div style="position:relative" id="archwrap"><style>#evarch{width:100%;height:auto;display:block;background:#fff;border:1px solid #dbe3f0;border-radius:14px}#evarch .ar{fill:#fff;stroke:#cfd8e8;stroke-width:1.4}#evarch .ar.evd{stroke-dasharray:6 4}#evarch .at{font:700 13.5px "Segoe UI",system-ui,sans-serif;fill:#0e1f3d}#evarch .as{font:600 11.5px "Segoe UI",system-ui,sans-serif}#evarch .al{font:12px "Segoe UI",system-ui,sans-serif;fill:#33415c}#evarch .ah{font:700 11px "Segoe UI",system-ui,sans-serif;letter-spacing:.07em;fill:#5b6a85}#evarch .aa{font:italic 11.5px "Segoe UI",system-ui,sans-serif;fill:#5b6a85}#evarch .aw{fill:none;stroke:#5b6a85;stroke-width:1.6}#evarch .aw.eda{stroke-dasharray:6 4}#evarch .aband{fill:#f4f7fc;stroke:#dbe3f0}#evarch .ab{filter:drop-shadow(0 1px 2px rgba(15,30,60,.14))}#evarch .clk{cursor:pointer}#evarch .clk:hover .ar,#evarch .clk:focus .ar,#evarch .clk.on .ar{stroke:#2457d6;stroke-width:2.2}#evarch .clk:hover.aband,#evarch g.clk:hover>.aband{stroke:#2457d6}#evarch .clk:focus{outline:none}#archpop{position:absolute;z-index:20;width:420px;max-width:92%;background:#fff;border:1px solid #b9c6de;border-radius:12px;box-shadow:0 10px 30px rgba(15,30,60,.22);padding:14px 18px 14px;font:13.5px/1.5 "Segoe UI",system-ui,sans-serif;color:#26344f}#archpop h3{margin:0 28px 2px 0;font-size:15.5px;color:#0e1f3d}#archpop .st{font-weight:600;font-size:12.5px;margin-bottom:8px}#archpop h4{margin:10px 0 3px;font-size:11px;letter-spacing:.07em;text-transform:uppercase;color:#5b6a85}#archpop ul{margin:0;padding-left:18px}#archpop li{margin:2px 0}#archpop .x{position:absolute;top:8px;right:10px;border:0;background:none;font-size:20px;cursor:pointer;color:#5b6a85}#archpop .w{font-size:12px;color:#5b6a85;word-break:break-word}</style><svg id="evarch" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1400 905" role="img" aria-label="Architecture of the workflow engine and the components it works with"><defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#5b6a85"/></marker></defs><text class="ah" x="30" y="26">WHO RAISES EVENTS</text><text class="ah" x="290" y="26">ENTRY</text><text class="ah" x="560" y="26">WORKFLOW ENGINE (workflow-worker service)</text><text class="ah" x="1100" y="26">WHAT THE ENGINE WORKS WITH</text><rect class="aband" x="540" y="40" width="530" height="738" rx="14"/><g class="ab clk" data-k="Salesforce" tabindex="0" role="button" aria-label="Salesforce: details"><rect class="ar" x="30" y="60" width="230" height="74" rx="10"/><rect x="30" y="60" width="6" height="74" rx="3" fill="#2457d6"/><text class="at" x="46" y="81">Salesforce</text><text class="as" x="46" y="97" fill="#5b6a85">through MuleSoft</text><text class="al" x="46" y="113">Opportunity moved to Secure VOC,</text><text class="al" x="46" y="128">account number, credit decision</text></g><g class="ab clk" data-k="Customer portal" tabindex="0" role="button" aria-label="Customer portal: details"><rect class="ar" x="30" y="148" width="230" height="74" rx="10"/><rect x="30" y="148" width="6" height="74" rx="3" fill="#2457d6"/><text class="at" x="46" y="169">Customer portal</text><text class="as" x="46" y="185" fill="#5b6a85">customer-facing app</text><text class="al" x="46" y="201">portal.*: signed_in, value.changed,</text><text class="al" x="46" y="216">document.uploaded, users.changed</text></g><g class="ab clk" data-k="Command Center" tabindex="0" role="button" aria-label="Command Center: details"><rect class="ar" x="30" y="236" width="230" height="153" rx="10"/><rect x="30" y="236" width="6" height="153" rx="3" fill="#2457d6"/><text class="at" x="46" y="257">Command Center</text><text class="as" x="46" y="273" fill="#5b6a85">McKesson staff</text><text class="al" x="46" y="289">Raises command_center.* events:</text><text class="al" x="46" y="304">launch, exception, GPO enrollment,</text><text class="al" x="46" y="319">declaration, Customer Center, setup,</text><text class="al" x="46" y="334">test order, hold, resume, cancel,</text><text class="al" x="46" y="349">change request, contact, case release,</text><text class="al" x="46" y="364">case owner, shell account, resend invite</text><text class="al" x="46" y="379">Reads state, never writes it.</text></g><g class="ab clk" data-k="External systems" tabindex="0" role="button" aria-label="External systems: details"><rect class="ar" x="30" y="403" width="230" height="100" rx="10"/><rect x="30" y="403" width="6" height="100" rx="3" fill="#2457d6"/><text class="at" x="46" y="424">External systems</text><text class="as" x="46" y="440" fill="#5b6a85">answers come back as events</text><text class="al" x="46" y="456">okta.*, docusign.*, hibcc.*,</text><text class="al" x="46" y="471">adapters.*, document_ai.*,</text><text class="al" x="46" y="486">manufacturer.*</text></g><g class="ab clk" data-k="Workflow Runner" tabindex="0" role="button" aria-label="Workflow Runner: details"><rect class="ar" x="30" y="517" width="230" height="74" rx="10"/><rect x="30" y="517" width="6" height="74" rx="3" fill="#2457d6"/><text class="at" x="46" y="538">Workflow Runner</text><text class="as" x="46" y="554" fill="#5b6a85">development screen</text><text class="al" x="46" y="570">/wf-runner: starts onboardings,</text><text class="al" x="46" y="585">fires events, moves time</text></g><g class="ab clk" data-k="Integration layer" tabindex="0" role="button" aria-label="Integration layer: details"><rect class="ar" x="290" y="60" width="220" height="443" rx="10"/><rect x="290" y="60" width="6" height="443" rx="3" fill="#2457d6"/><text class="at" x="306" y="81">Integration layer</text><text class="as" x="306" y="97" fill="#5b6a85">Kafka topics and MuleSoft</text><text class="al" x="306" y="113">Recognises the message,</text><text class="al" x="306" y="128">matches it to an onboarding,</text><text class="al" x="306" y="143">and hands it over as one defined</text><text class="al" x="306" y="158">input format.</text></g><path class="aw" d="M260,97 L290,97" marker-end="url(#ah)"/><path class="aw" d="M260,185 L290,185" marker-end="url(#ah)"/><path class="aw" d="M260,312 L290,312" marker-end="url(#ah)"/><path class="aw" d="M260,453 L290,453" marker-end="url(#ah)"/><g class="ab clk" data-k="Event door" tabindex="0" role="button" aria-label="Event door: details"><rect class="ar" x="570" y="70" width="470" height="80" rx="10"/><rect x="570" y="70" width="6" height="80" rx="3" fill="#2457d6"/><text class="at" x="586" y="91">Event door</text><text class="as" x="586" y="107" fill="#5b6a85">POST /events  (accept_event)</text><text class="al" x="586" y="123">Takes one defined input, records the prerequisites (tenant, onboarding),</text><text class="al" x="586" y="138">writes the inbox row. Scheduled events come in through the same door.</text></g><g class="ab clk" data-k="Event inbox" tabindex="0" role="button" aria-label="Event inbox: details"><rect class="ar" x="570" y="172" width="470" height="58" rx="10"/><rect x="570" y="172" width="6" height="58" rx="3" fill="#2457d6"/><text class="at" x="586" y="193">Event inbox</text><text class="as" x="586" y="209" fill="#5b6a85">runtime.event_inbox</text><text class="al" x="586" y="225">Dedupe key and status. LISTEN / NOTIFY wakes the consumer, a timed scan backs it up.</text></g><g class="ab clk" data-k="Workflow controller" tabindex="0" role="button" aria-label="Workflow controller: details"><rect class="ar" x="570" y="252" width="470" height="140" rx="10"/><rect x="570" y="252" width="6" height="140" rx="3" fill="#2457d6"/><text class="at" x="586" y="273">Workflow controller</text><text class="as" x="586" y="289" fill="#5b6a85">evaluate(snapshot, state, now, rules) gives a Decision. Pure.</text><text class="al" x="586" y="305">Facts, step state, staleness, change responses, freeze points.</text><text class="al" x="586" y="320">SLA engine inside it: clock events start, pause and stop a clock,</text><text class="al" x="586" y="335">and a clock start plans a warning and a breach event on the business</text><text class="al" x="586" y="350">calendar. Reads only the pinned snapshot. Writes in one transaction.</text></g><g class="ab clk" data-k="Outbox" tabindex="0" role="button" aria-label="Outbox: details"><rect class="ar" x="570" y="414" width="470" height="54" rx="10"/><rect x="570" y="414" width="6" height="54" rx="3" fill="#2457d6"/><text class="at" x="586" y="435">Outbox</text><text class="as" x="586" y="451" fill="#5b6a85">runtime.outbox_action</text><text class="al" x="586" y="467">The actions decided, written with the state. One row, one idempotency key.</text></g><g class="ab clk" data-k="Action executor" tabindex="0" role="button" aria-label="Action executor: details"><rect class="ar" x="570" y="490" width="470" height="126" rx="10"/><rect x="570" y="490" width="6" height="126" rx="3" fill="#2457d6"/><text class="at" x="586" y="511">Action executor</text><text class="as" x="586" y="527" fill="#5b6a85">sends each outbox row once, with retries and dead-letter</text><text class="al" x="586" y="543">Senders: create_task, send_notice, call_adapter, invite_user,</text><text class="al" x="586" y="558">create_credit_application, send_credit_package, schedule_event.</text><text class="al" x="586" y="573">A failed call raises executor.call.failed. A replay raises</text><text class="al" x="586" y="588">executor.replay.succeeded. Results come back as events.</text></g><g class="ab clk" data-k="Scheduled events" tabindex="0" role="button" aria-label="Scheduled events: details"><rect class="ar" x="570" y="638" width="470" height="122" rx="10"/><rect x="570" y="638" width="6" height="122" rx="3" fill="#2457d6"/><text class="at" x="586" y="659">Scheduled events</text><text class="as" x="586" y="675" fill="#5b6a85">runtime.scheduled_event, runtime/scheduled.py</text><text class="al" x="586" y="691">A step asked for an event later (schedule_event). When due, deliver_due</text><text class="al" x="586" y="706">raises it through the event door. No poller and no wake-up column.</text><text class="al" x="586" y="721">Proposed carrier that fires it on time: Azure Service Bus</text><text class="al" x="586" y="736">scheduled messages. The Runner calls it with Move time.</text></g><path class="aw" d="M805,150 L805,172" marker-end="url(#ah)"/><text class="aa" x="815" y="165" text-anchor="start">row stored + NOTIFY workflow_inbox</text><path class="aw" d="M805,230 L805,252" marker-end="url(#ah)"/><text class="aa" x="815" y="245" text-anchor="start">consumer: NOTIFY or timer, row lock</text><path class="aw" d="M805,392 L805,414" marker-end="url(#ah)"/><text class="aa" x="815" y="407" text-anchor="start">a Decision + NOTIFY workflow_outbox</text><path class="aw" d="M805,468 L805,490" marker-end="url(#ah)"/><text class="aa" x="815" y="483" text-anchor="start">executor: NOTIFY or timer, claims row</text><path class="aw" d="M805,616 L805,638" marker-end="url(#ah)"/><text class="aa" x="815" y="631" text-anchor="start">schedule_event</text><path class="aw" d="M570,700 L553,700 L553,110 L570,110" marker-end="url(#ah)"/><text class="aa" x="549" y="440" transform="rotate(-90 549 440)" text-anchor="end">due: raised as an event</text><path class="aw eda" d="M1040,553 L1056,553 L1056,201 L1040,201" marker-end="url(#ah)"/><text class="aa" x="1052" y="380" transform="rotate(-90 1052 380)" text-anchor="end">results come back as events</text><path class="aw" d="M510,110 L570,110" marker-end="url(#ah)"/><path class="aw eda" d="M260,554 L540,554" marker-end="url(#ah)"/><text class="aa" x="400" y="547" text-anchor="middle">fires events, reads state, moves time</text><g class="ab clk" data-k="Rule editor" tabindex="0" role="button" aria-label="Rule editor: details"><rect class="ar" x="1100" y="55" width="270" height="78" rx="10"/><rect x="1100" y="55" width="6" height="78" rx="3" fill="#2457d6"/><text class="at" x="1116" y="76">Rule editor</text><text class="as" x="1116" y="92" fill="#5b6a85">rule authoring</text><text class="al" x="1116" y="108">Authors rules and rule versions.</text><text class="al" x="1116" y="123">An approved version is pinned at publish.</text></g><g class="ab clk" data-k="Rule engine" tabindex="0" role="button" aria-label="Rule engine: details"><rect class="ar" x="1100" y="150" width="270" height="100" rx="10"/><rect x="1100" y="150" width="6" height="100" rx="3" fill="#2457d6"/><text class="at" x="1116" y="171">Rule engine</text><text class="as" x="1116" y="187" fill="#5b6a85">answers rule questions</text><text class="al" x="1116" y="203">Answers "is this rule satisfied" and</text><text class="al" x="1116" y="218">which documents a rule requires.</text><text class="al" x="1116" y="233">Behind the RuleEvaluator interface.</text></g><g class="ab clk" data-k="Configurator engine" tabindex="0" role="button" aria-label="Configurator engine: details"><rect class="ar" x="1100" y="272" width="270" height="118" rx="10"/><rect x="1100" y="272" width="6" height="118" rx="3" fill="#2457d6"/><text class="at" x="1116" y="293">Configurator engine</text><text class="as" x="1116" y="309" fill="#5b6a85">workflow versions API</text><text class="al" x="1116" y="325">Draft, validate, approve, publish.</text><text class="al" x="1116" y="340">SLA rules per step or action.</text><text class="al" x="1116" y="355">Builds the definition_snapshot and</text><text class="al" x="1116" y="370">pins rule versions and SLA targets.</text></g><g class="ab clk" data-k="Workflow editor screens" tabindex="0" role="button" aria-label="Workflow editor screens: details"><rect class="ar" x="1100" y="406" width="270" height="60" rx="10"/><rect x="1100" y="406" width="6" height="60" rx="3" fill="#2457d6"/><text class="at" x="1116" y="427">Workflow editor screens</text><text class="as" x="1116" y="443" fill="#5b6a85">authoring screens</text><text class="al" x="1116" y="459">Steps, actions, SLA rule screens</text><text class="al" x="1116" y="474">on top of the Configurator API.</text></g><g class="ab clk" data-k="Onboard platform services" tabindex="0" role="button" aria-label="Onboard platform services: details"><rect class="ar" x="1100" y="484" width="270" height="178" rx="10"/><rect x="1100" y="484" width="6" height="178" rx="3" fill="#2457d6"/><text class="at" x="1116" y="505">Onboard platform services</text><text class="as" x="1116" y="521" fill="#5b6a85">user, task, notification, document</text><text class="al" x="1116" y="537">User service: contacts, tenants.</text><text class="al" x="1116" y="552">Task service: tasks in queues.</text><text class="al" x="1116" y="567">Notification service: email, in-app</text><text class="al" x="1116" y="582"></text><text class="al" x="1116" y="597">Document service: uploads, scan.</text><text class="al" x="1116" y="612">Each can be its own microservice.</text></g><g class="ab clk" data-k="Outside systems it calls" tabindex="0" role="button" aria-label="Outside systems it calls: details"><rect class="ar" x="1100" y="680" width="270" height="98" rx="10"/><rect x="1100" y="680" width="6" height="98" rx="3" fill="#2457d6"/><text class="at" x="1116" y="701">Outside systems it calls</text><text class="as" x="1116" y="717" fill="#5b6a85">called through adapters</text><text class="al" x="1116" y="733">Okta invitation, DocuSign, HIBCC,</text><text class="al" x="1116" y="748">NPI, LexisNexis, Document AI,</text><text class="al" x="1116" y="763">Salesforce.</text></g><path class="aw" d="M1235,133 L1235,150" marker-end="url(#ah)"/><text class="aa" x="1245" y="146" text-anchor="start">approved versions</text><path class="aw" d="M1040,285 L1085,285 L1085,200 L1100,200" marker-end="url(#ah)" marker-start="url(#ah)"/><path class="aw" d="M1100,345 L1040,345" marker-end="url(#ah)"/><path class="aw" d="M1235,406 L1235,390" marker-end="url(#ah)"/><path class="aw" d="M1040,535 L1100,535" marker-end="url(#ah)"/><path class="aw" d="M1040,600 L1075,600 L1075,730 L1100,730" marker-end="url(#ah)"/><g class="clk" data-k="PostgreSQL" tabindex="0" role="button" aria-label="PostgreSQL: details"><rect class="aband" x="30" y="800" width="1340" height="86" rx="14"/><text class="ah" x="48" y="822">POSTGRESQL (one database)</text><text class="at" x="48" y="844">config schema</text><text class="al" x="48" y="862">workflow versions and snapshots, steps, actions, facts,</text><text class="al" x="48" y="877">SLA clocks and targets, calendars, queues, event definitions</text><text class="at" x="520" y="844">runtime schema</text><text class="al" x="520" y="862">onboarding_case, step instances, event_inbox, outbox_action,</text><text class="al" x="520" y="877">scheduled_event, task, evaluation_log</text><text class="at" x="1000" y="844">onboard schema</text><text class="al" x="1000" y="862">users and tenants</text><text class="al" x="1000" y="877">(shared with the platform)</text></g></svg><div id="archpop" hidden></div></div><script type="application/json" id="archdata">{"Salesforce": {"what": "The sales system. It starts an onboarding when the opportunity moves to Secure VOC, and later returns the SAP account number, approved pricing, the master data decision and the credit decision.", "talks": ["Sends (through MuleSoft and the integration layer): salesforce.opportunity.secure_voc (starts the onboarding), .opportunity.edited, .account.number_returned, .pricing.approved, .account.unblocked, .account.setup_rejected, .credit.decided.", "Is called by the engine: the account number request and the credit package go out through adapters."], "where": "int-test/db/056_events.sql (the event definitions); adapters/ (the calls)", "open": "After the Salesforce audit, an intake form on the Opportunity may start the onboarding instead of the Secure VOC move. OPEN (Q9): how the SAP account number of the shell account gets back is not decided. MDM creates the account in SAP and closes its task (command_center.shell_account.created); the number itself is the event salesforce.account.number_returned (E03), and nothing says what sends it: a person in OnBoard, Salesforce or SAP through an integration, or OnBoard reading it."}, "Customer portal": {"what": "What the customer sees: sign-in, entering values, uploading documents, signing forms.", "talks": ["Sends: portal.customer.signed_in, portal.value.changed, portal.document.uploaded, portal.users.changed.", "Reads: the state of the onboarding through views. It never writes state.", "Uploads go to the worker's document route, which records the document and starts the scan."], "where": "routes/documents.py (the upload side); event definitions in int-test/db/056_events.sql", "open": "The portal screens, and the way they read state, are outside this service."}, "Command Center": {"what": "The screens of McKesson staff: the task queues, decisions, hold, resume, cancel and change requests.", "talks": ["Sends: command_center.launch.confirmed, .exception.resolved, .gpo_enrollment.returned, .declaration.sent, .customer_center.activated, .tech_setup.done, .test_order.placed, .onboarding.held, .resumed, .cancelled, .change_request.decided, .contact.decided. Flow v2.1 adds: .customer_data.corrected (Sales corrected the mandatory fields, or asks for the lookups to run again), .mandatory_fields.overridden (with a reason), .case.released (Sales releases the case), .case.assigned (a team lead names the case owner), .shell_account.created (MDM created the shell account in SAP) and .invitation.resend_requested (Step 2 starts again).", "Reads: tasks and the onboarding state. It never writes state.", "In the Runner, approving a task raises the event the screen would send. A task can offer answers: each names the event it raises, and may ask the person for values (ask_values), for the user who owns the case (ask_owner), or for a reason in words (requires_note).", "Cancel: command_center.onboarding.cancelled carries a reason code and a note. The case becomes cancelled, every open task is cancelled, the events it had scheduled are cancelled and the actions not yet sent are cancelled. The reason and note go in the status history."], "where": "int-test/db/056_events.sql; routes/tasks.py", "open": "How a completed task becomes an event is not decided. OPEN (Q9): how the SAP account number of the shell account gets back is not decided. MDM creates the account in SAP and closes its task (command_center.shell_account.created); the number itself is the event salesforce.account.number_returned (E03), and nothing says what sends it: a person in OnBoard, Salesforce or SAP through an integration, or OnBoard reading it."}, "External systems": {"what": "The systems that answer after the engine has asked, or that report something on their own.", "talks": ["Send: docusign.envelope.completed and .declined_or_voided, adapters.lookup.responded (LexisNexis, HIBCC, NPI), hibcc.hin.issued, document_ai.document.checked, manufacturer.declaration.responded, okta.invitation.bounced.", "An answer is always an event. The engine never waits on a call."], "where": "int-test/db/056_events.sql; adapters/", "open": "How an answer reaches OnBoard (callback, polling or message) can differ per source and is not decided."}, "Workflow Runner": {"what": "The development screen at /wf-runner. It is a test tool, not part of the product.", "talks": ["Starts onboardings, fires events, approves the stand-in tasks and answers the tasks that offer choices (it asks for the values, the owner or the reason an answer needs), retries dead-lettered actions.", "Moves time: the Scheduled events card delivers what is due, with +1 to +30 day buttons.", "Reads the state tables (step instances, inbox, outbox, scheduled events, SLA clocks), with \"Scheduled by\" for each scheduled event.", "Needs your choice (a card on the page): in manual mode (WORKER_ADAPTERS=manual, the default) every call to an outside system (the lookups, the invitation, the shell account request, DocuSign, Document AI) becomes a task that stands in for that system, and the tester plays its part. The task offers the answers the adapter allows (found, not found, error ...); picking one calls POST /tasks/{id}/approve, and the worker raises the event the real system would have sent. These tasks are marked simulated and shown on this card. The tasks that are real work for staff (Sales review, assign the case, the MDM task, a bounce) stay in the User's Queue card, with answers the workflow itself names."], "where": "app/testui, services/workflow-worker/START_RUNNER.md", "open": "Real adapters call the system and its answer arrives later as an event, so no task stands in for it. The staff tasks stay, and the Command Center screens call the same approve endpoint the Runner calls."}, "Integration layer": {"what": "Takes messages from Kafka topics and MuleSoft and turns each into the one defined input format of POST /events.", "talks": ["Receives: the messages of Salesforce, the portal, Command Center and external systems.", "Does: recognise the message, match it to an onboarding with the correlation path, read the status.", "Sends: one event to the event door."], "where": "routes/events.py (the event listener)", "open": "The message formats, topics, correlation paths and status paths are open: the design gives events and sources, not formats."}, "Event door": {"what": "The single entrance. Every event, from outside or from the engine itself, goes through accept_event.", "talks": ["Receives: events from the integration layer or the Runner, scheduled events when they are due, and failure and replay events from the executor.", "Does: finds the event definition, runs its prerequisite actions (create the tenant and onboarding for a start event, record values, a document or an identifier, assign the case owner, restart a step), and writes the inbox row.", "Sends: one inbox row, with a dedupe key so a repeat is harmless.", "Restart a step (restart_step): the step starts a new run, so its actions run again. What the restart event lists is data on its definition: forget_events (earlier events that no longer count, as SQL LIKE patterns), clear_values (answers no longer current) and reset_values (yes/no markers set back to no). The events the step had scheduled are cancelled. Used by Step 1 (the lookups run again) and Step 2 (the invitation is sent again).", "Assign owner (assign_owner): the completion event carries the user in data.owner_user_uid; only an active internal user can own a case. The owner is runtime.onboarding_case.owner_user_uid, empty until a team lead assigns one."], "where": "routes/events.py, runtime/intake.py, runtime/prerequisites.py", "open": "Whether the prerequisite actions stay here or move into S01."}, "Event inbox": {"what": "Holds every event until the controller has looked at its onboarding. An event only says \"look at onboarding X again\".", "talks": ["Written by: the event door.", "Read by: the consumer, which claims one onboarding at a time with FOR NO KEY UPDATE SKIP LOCKED and runs its new events in the order they arrived.", "LISTEN / NOTIFY wakes the consumer when a row is stored, and a timed scan backs it up, so a lost signal costs a delay, not an event.", "The consumer is a task the service starts (run_consumer, WORKER_CONSUMER_ENABLED). It scans once at start, then waits on a signal or on a timer (30 s, SCAN_FALLBACK_SECONDS).", "The signal is only a flag. One dedicated connection (InboxSignal) listens on the workflow_inbox channel; a burst of events sets the flag once, the flag is cleared before each scan, and it is set again after a reconnect. The scan reads the table, never the message.", "A failed evaluation is rolled back and the attempt counted on each event. After inbox_max_attempts (5) the event is failed, which is for a person.", "More than one node: every node runs its own consumer and listener, and every one receives each signal. The row lock taken when claiming an onboarding (FOR NO KEY UPDATE SKIP LOCKED) decides which node evaluates it; the others skip it and take another."], "where": "runtime/inbox.py, inbox_signal.py, claim.py", "open": "Retention of processed rows, and how many workers run."}, "Workflow controller": {"what": "One pure function, evaluate(snapshot, state, now, rules), that gives a Decision. It looks at one onboarding under a row lock.", "talks": ["Reads: the onboarding state, the inbox events and only the published snapshot (never the live configuration rows).", "Asks: the rule engine, for every fact that names a rule.", "Decides: which steps can start, are done or are stale, the actions to take, change requests, and the SLA clock changes.", "SLA engine, inside it: clock events on steps start, pause and stop a clock. A clock start plans two schedule_event actions, the warning and the breach, counted on the business calendar.", "Writes, in one transaction: step state, outbox rows, change requests, clock events and the evaluation log.", "Status: only an active onboarding is evaluated in full. On hold, only the actions marked while_held run (an expiry still gets its response; a reminder that comes due is dropped). Complete means every enabled step is done.", "Started by: the consumer (scan_inbox). It claims one onboarding that has a new event (FOR NO KEY UPDATE SKIP LOCKED, so a busy onboarding is skipped, not waited for), reads its new events oldest first, runs evaluate_onboarding in that transaction, marks the events processed and commits.", "Hands the actions to the executor without calling it: when the Decision queued actions, the same transaction runs pg_notify('workflow_outbox') (notify_outbox). The signal is delivered at commit, so the executor cannot see it before the outbox rows exist. The controller does not wait for the executor and does not know whether one is running.", "If an event arrived for the onboarding while it ran, notify_pending sends a new inbox signal before the commit."], "where": "packages/python/workflow-engine (wf_engine: evaluate, timers, clock), runtime/evaluation.py", "open": "Whether the SLA engine should become a service. Today it needs no store of its own: the deadline is worked out from the clock events, the pinned target and the calendar."}, "Outbox": {"what": "The actions the controller decided, written in the same transaction as the state change.", "talks": ["Written by: the controller. One row per action, with an idempotency key made of the step, the run and the inputs it used.", "Read by: the executor, which marks each row processing, sent, done, failed or dead-letter, with a retry count and a next attempt time. A row not yet sent when its case is cancelled becomes cancelled and is never sent.", "Wakes the executor: the controller's transaction ends with NOTIFY on the workflow_outbox channel, delivered at commit. A person's retry (POST /outbox/{id}/retry) puts a dead-lettered row back to pending and sends the same signal.", "The signal is a hint only. The executor scans the table, and also on a timer (30 s, EXECUTOR_FALLBACK_SECONDS), which is what finds a failed row whose back-off has passed: time passing is not an event."], "where": "runtime/actions, runtime/evaluation.py", "open": null}, "Action executor": {"what": "Sends each outbox row once, through the sender for its action type.", "talks": ["Senders: create_task, send_notice, call_adapter, invite_user, create_credit_application, send_credit_package, schedule_event.", "Calls: the Onboard platform services and the outside systems. Each call runs in the executor transaction together with its response event.", "On failure: retries with a back-off (5 attempts), then dead-letters the row, raises executor.call.failed and gives staff a task. A successful replay raises executor.replay.succeeded and closes the task.", "Results come back as events through the event door.", "Started by: its own task (run_executor, WORKER_EXECUTOR_ENABLED) with its own listener on workflow_outbox. It scans once at start, then waits on the signal or the timer, and scans until nothing is due.", "Claims one row at a time (claim_next): the longest-waiting due row of a kind that has a sender, FOR UPDATE SKIP LOCKED. The row becomes processing (claimed_by) and the claim commits, so a slow send holds no lock and several executors never take the same row. A processing row left by a dead executor is claimed again after 300 s (EXECUTOR_CLAIM_TIMEOUT_SECONDS).", "Sends in a second transaction: the sender does its database work and the row is marked done in the same commit. An outside call cannot be part of that transaction, so a sender must be safe to repeat; the idempotency key travels with the call.", "Closes the loop: a response, executor.call.failed and executor.replay.succeeded are written to the event inbox with a NOTIFY on workflow_inbox, so the consumer evaluates the onboarding again.", "More than one node: every node's executor wakes on each outbox signal. The claim (FOR UPDATE SKIP LOCKED, status processing) gives each row to one node. If a node dies mid-send, the row is claimed again after 300 s, so senders must be safe to repeat.", "A request to an outside system that answers later, such as the HIBCC request for a HIN (hibcc.request_hin), is a system call: no task, no reminder, no expiry. HIBCC's own answer arrives later as the event hibcc.hin.issued."], "where": "app/executor, app/executor/senders", "open": "None"}, "Scheduled events": {"what": "Time as an event. A step asks for an event later with the action schedule_event, and the engine keeps it until it is due.", "talks": ["Written by: the schedule_event sender, as a row with an event type, a due time (already worked out on the business calendar) and a dedupe key. It records who asked: a step action, an SLA rule or an SLA clock.", "Delivered by: deliver_due, which raises each due event through the event door and marks it delivered. The Runner calls it with Move time.", "A scheduled event that is no longer wanted is cancelled (status cancelled, the row stays as the record). A step that restarts cancels the ones it had scheduled, and a case that is cancelled cancels all it had not delivered. Step 2 schedules two: the 48 hour reminder and the 72 hour lock-out of the invitation.", "Used by: the SLA clock (warning and breach) and by SLA rules (the reminder and the expiry of any step or action)."], "where": "runtime/scheduled.py, executor/senders/schedule_event.py, table runtime.scheduled_event", "open": "The carrier that fires it on time in production. Azure Service Bus scheduled messages are proposed (B56), with the row as the truth. McKesson has not approved it."}, "Rule editor": {"what": "Where rules and rule versions are written and approved.", "talks": ["Sends: approved rule versions. The workflow pins the latest approved version of each rule it uses at publish (workflow_version_rule)."], "where": "tables rule and rule_version (the pin: workflow_version_rule)", "open": "Where it lives, and the contract with the rule engine. For staleness the engine must return which inputs a rule read, not only true or false."}, "Rule engine": {"what": "Answers the questions the controller cannot answer from facts alone.", "talks": ["Asked by: the controller. satisfied(rule, state) gives yes or no, and documents(rule, state) gives the documents a rule requires.", "Modes: off (no rule is satisfied) and mock (a table gives the required documents by customer type). Set with WORKER_RULES.", "The controller depends only on the RuleEvaluator interface, so the engine can be swapped."], "where": "packages/python/workflow-engine (wf_engine/rules), app/rules (mock)", "open": "The real engine, who owns it, and the staleness contract."}, "Configurator engine": {"what": "Builds and publishes workflow versions.", "talks": ["Authors: a draft version with its steps, actions, dependencies, facts and change responses.", "SLA rules: PUT, GET and DELETE per step. A rule expands into schedule_event and on_event actions and registers its two event types, with no code change.", "Checks: validate, approve and publish all parse the snapshot with the controller's own parser, so a draft the controller would refuse cannot go live.", "Publishes: pins the rule versions and SLA targets, writes definition_snapshot, moves the current pointer and logs the change."], "where": "routes/configurator.py, repository/configurator.py, app/sla_rules.py", "open": "Who may publish, rollback, and import or export are not decided."}, "Workflow editor screens": {"what": "The screens on top of the Configurator API: the step editor and the SLA rule screens.", "talks": ["Would call: the Configurator API. An author adds an SLA rule on a step with no code change."], "where": "On top of routes/configurator.py", "open": "Which screens McKesson wants, and who the authors are."}, "Onboard platform services": {"what": "The user, tenant, task, notification and document services of the OnBoard platform.", "talks": ["Called by: the executor. S01's onboard.* operations write real records (user, account, values, identifiers, external references, then initialise, start and validate the workflow).", "Task service: create_task puts a task in a queue (for example onboarding_specialist).", "Notification service: email and in-app channels.", "Document service: uploads, the malware scan and the AI check."], "where": "adapters/onboarding.py, routes/tasks.py, routes/documents.py, channels.py, executor/senders/task.py and notice.py", "open": "Each operation can call its own microservice. The operations, events and facts stay as they are."}, "Outside systems it calls": {"what": "What the engine asks for, as opposed to what reports in on its own.", "talks": ["Okta: the sign-in invitation, through the invite sender and the okta-client package. When it is sent the event okta.invitation.sent arrives, which starts the 48 and 72 hour clocks of Step 2; a bounce arrives as okta.invitation.bounced. In manual mode a person approves the task that raises okta.invitation.sent.", "LexisNexis, HIBCC, NPI: the three lookups of Step 1, at the same time. HIBCC without a HIN: the system asks HIBCC for one itself (hibcc.request_hin). DocuSign: the signature envelope. Salesforce: the account number request and the credit package.", "The answer comes back as an event."], "where": "adapters/, executor/senders/adapter.py and invite.py, packages/python/okta-client", "open": "D&B, once it is contracted."}, "PostgreSQL": {"what": "The durable runtime. One database holds three schemas, so a state change, its outbox rows and its log are one transaction.", "talks": ["config: workflow versions and snapshots, steps, actions, facts, dependencies, SLA clocks and targets, calendars, queues, event definitions.", "runtime: onboarding_case, step instances, event_inbox, outbox_action, scheduled_event, task, evaluation_log.", "onboard: users and tenants, shared with the platform.", "It gives the controller the three things it needs: one evaluation per onboarding at a time (a row lock), reliable actions (the outbox) and durable time (scheduled events).", "Features used for the triggering: NOTIFY / LISTEN (pg_notify) to wake the consumer and the executor; SELECT ... FOR NO KEY UPDATE SKIP LOCKED to claim one onboarding; SELECT ... FOR UPDATE SKIP LOCKED to claim one outbox row or one due scheduled event; transactions, so a Decision, its outbox rows and its signals are all or nothing; INSERT ... ON CONFLICT DO NOTHING on unique keys for dedupe and idempotency.", "Not used: no queue product (Kafka, RabbitMQ, Service Bus) inside the engine, no Postgres extension (pgmq, pg_cron), and no polling loop other than a 30 s fallback scan.", "Limit: NOTIFY is not durable. A message sent while nobody listens is lost, so every loop also scans its table at start, on a timer and after a reconnect."], "where": "packages/python/db-migrations (config and runtime tables)", "open": "Row lock or advisory lock, and the retention policy per table."}}</script><script>(function(){var wrap=document.getElementById("archwrap"),pop=document.getElementById("archpop"),D=JSON.parse(document.getElementById("archdata").textContent),cur=null;function el(t,c,x){var e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e}function close(){pop.hidden=true;if(cur){cur.classList.remove("on");cur=null}}function open(g,ev){var k=g.getAttribute("data-k"),d=D[k];if(!d)return;close();cur=g;g.classList.add("on");pop.textContent="";var x=el("button","x","×");x.setAttribute("aria-label","Close");x.onclick=close;pop.appendChild(x);pop.appendChild(el("h3",null,k));pop.appendChild(el("div",null,d.what));pop.appendChild(el("h4",null,"Talks to"));var ul=el("ul");d.talks.forEach(function(s){ul.appendChild(el("li",null,s))});pop.appendChild(ul);if(d.where){pop.appendChild(el("h4",null,"Where"));pop.appendChild(el("div","w",d.where))}if(d.open){pop.appendChild(el("h4",null,"Not settled"));pop.appendChild(el("div",null,d.open))}pop.hidden=false;var r=wrap.getBoundingClientRect(),b=g.getBoundingClientRect();var left=b.right-r.left+10;if(left+pop.offsetWidth>r.width)left=b.left-r.left-pop.offsetWidth-10;if(left<0)left=Math.max(0,(r.width-pop.offsetWidth)/2);var top=b.top-r.top;top=Math.min(top,r.height-pop.offsetHeight);pop.style.left=left+"px";pop.style.top=Math.max(0,top)+"px";if(ev&&ev.type==="keydown")pop.querySelector(".x").focus()}wrap.addEventListener("click",function(e){var g=e.target.closest&&e.target.closest(".clk");if(g&&wrap.contains(g)){e.stopPropagation();open(g,e)}else if(!pop.contains(e.target))close()});wrap.addEventListener("keydown",function(e){var g=e.target.closest&&e.target.closest(".clk");if(g&&(e.key==="Enter"||e.key===" ")){e.preventDefault();open(g,e)}});document.addEventListener("keydown",function(e){if(e.key==="Escape")close()});})();</script><p class="src">Reading it: events come in from the left through the integration layer and the event door and land in the inbox. The controller looks at one onboarding, asks the rule engine, reads only the published snapshot, and writes its Decision and the actions in one transaction. The executor sends the actions to the platform services and the outside systems. Their answers, and the events the engine asked for later, come back through the same door. Nothing else changes the state of an onboarding.</p><style>.evm table.pgf{border-collapse:collapse;width:100%;font-size:12.5px;background:#fff;border:1px solid #dbe3f0;margin:6px 0 14px}.evm table.pgf th{text-align:left;font-size:11px;letter-spacing:.05em;text-transform:uppercase;color:#33415c;padding:7px 10px;background:#f4f7fc;border-bottom:1px solid #dbe3f0}.evm table.pgf td{padding:7px 10px;border-top:1px solid #eef1f7;vertical-align:top}.evm table.pgf td.nm{font-weight:600;white-space:nowrap}.evm table.pgf code{font-size:11.5px}.evm .pgnote{border-left:4px solid #c47a00;background:#fff8ea;padding:9px 13px;margin:0 0 10px;font-size:13px;border-radius:0 8px 8px 0}</style><h3 style="margin:22px 0 6px">What the engine uses from PostgreSQL</h3><p>The triggering is built from ordinary, built-in PostgreSQL features. There is no queue product and no extension.</p><table class="pgf"><thead><tr><th>Feature</th><th>What it does here</th><th>Code</th></tr></thead><tbody><tr><td class="nm">NOTIFY / LISTEN (<code>pg_notify</code>)</td><td>Wakes the consumer and the executor. Postgres holds the message until the sender commits, so a rollback sends nothing. The listener is one dedicated asyncpg connection per channel (<code>workflow_inbox</code>, <code>workflow_outbox</code>).</td><td><code>repository/intake.py, runtime/evaluation.py, runtime/claim.py, executor/outbox.py, runtime/inbox_signal.py</code></td></tr><tr><td class="nm"><code>FOR NO KEY UPDATE SKIP LOCKED</code></td><td>Claims one onboarding that has a new event, so only one evaluation of it runs at a time. A busy onboarding is skipped, not waited for.</td><td><code>runtime/claim.py</code></td></tr><tr><td class="nm"><code>FOR UPDATE SKIP LOCKED</code></td><td>Claims one outbox row, so two executors never take the same row. The same lock takes one due scheduled event.</td><td><code>executor/outbox.py (claim_next), runtime/scheduled.py</code></td></tr><tr><td class="nm">Transactions</td><td>The Decision, the outbox rows, the events marked processed and the signals commit together or not at all. Claiming and sending an outbox row are two separate transactions.</td><td><code>runtime/inbox.py, runtime/evaluation.py, executor/outbox.py</code></td></tr><tr><td class="nm">Unique key + <code>ON CONFLICT DO NOTHING</code></td><td>Event dedupe (<code>event_inbox.dedupe_key</code>) and the action idempotency key: a repeat is ignored.</td><td><code>repository/intake.py</code></td></tr><tr><td class="nm">Tables with a <code>status</code> column and timestamps</td><td><code>event_inbox</code> (new, processed, failed) and <code>outbox_action</code> (pending, processing, done, failed, dead_letter), with <code>next_attempt_at</code> and <code>claimed_at</code> for the back-off and for reclaiming a dead executor's row. The tables are the truth; the signals only say when to look.</td><td><code>runtime/*, executor/outbox.py</code></td></tr></tbody></table><p><b>Not used:</b> a queue product inside the engine (Kafka, RabbitMQ, Azure Service Bus; Service Bus is only the proposed carrier for scheduled events), a PostgreSQL extension (<code>pgmq</code>, <code>pg_cron</code>), or a polling loop other than the 30 s fallback scan. The migration also uses <code>jsonb</code>, <code>CHECK</code> constraints, triggers that guard published versions and <code>uuid</code> keys, but those are for storage and integrity, not for triggering.</p><div class="pgnote"><b>Limit to know:</b> <code>NOTIFY</code> is not durable. A message sent while nobody is listening is lost, and a listener that drops its connection misses what was sent meanwhile. That is why every loop also scans its table at start, on a timer and after a reconnect: a lost signal delays work by up to about 30 s but never loses it. The listener must connect straight to PostgreSQL, because a plain <code>LISTEN</code> does not work through a transaction-mode pooler such as PgBouncer.</div><h3 style="margin:18px 0 6px">Why a lost signal costs a delay, not an event</h3><ul><li>The message carries no data. The receiver ignores it and reads the table, so a lost or repeated signal changes nothing.</li><li>Signals coalesce: ten events in a burst set one flag, and one scan drains them all. The flag is cleared <em>before</em> a scan starts, so a signal that arrives during the scan wakes the next wait at once.</li><li>After a dropped connection the listener reconnects with a growing delay and sets the flag, because signals sent while it was down are gone.</li><li>Both loops scan once at start, so events and actions stored while the service was down are found. Both also scan on a timer, 30 s by default (<code>SCAN_FALLBACK_SECONDS</code>, <code>EXECUTOR_FALLBACK_SECONDS</code>).</li></ul><h3 style="margin:18px 0 6px">When something fails</h3><ul><li><b>An evaluation fails</b> (an exception, or the handler leaves an event new): everything it wrote is rolled back and the lock is released. A new transaction counts the attempt on each event. After <code>inbox_max_attempts</code> (5) the event is <em>failed</em> and no scan picks it up.</li><li><b>A send fails</b>: the sending transaction is rolled back, the attempt is counted with a back-off, and after <code>outbox_max_attempts</code> (5), or at once for a permanent failure, the row is dead-lettered and <code>executor.call.failed</code> goes to the inbox.</li><li><b>Not part of the loop</b>: the daily sweep and the detection of a stuck onboarding, and the carrier that delivers scheduled events on time, are outside it.</li></ul><style>.evm .kimpl{margin:8px 0 22px}.evm .kimpl h4{margin:14px 0 4px;font-size:15px}.evm .kimpl p{margin:0 0 6px;font-size:13px;color:#5b6679;max-width:120ch}.evm .kimg{width:100%;height:auto;display:block;background:#fff;border:1px solid #dbe3f0;border-radius:14px}.evm .kimg .kb{fill:#fff;stroke:#cfd8e8;stroke-width:1.4}.evm .kimg .kh{font:600 12.5px "Segoe UI",system-ui,sans-serif;fill:#1f2a44}.evm .kimg .ks{font:11px "Segoe UI",system-ui,sans-serif}.evm .kimg .kl{font:11.5px "Segoe UI",system-ui,sans-serif}.evm .kimg .kn{font:700 10px "Segoe UI",system-ui,sans-serif}.evm .kimg .kz{stroke:#cfd8e8;stroke-width:1.2;stroke-dasharray:3 4}.evm .kimg .kw{stroke-width:1.6;fill:none}.evm .kimg .kw.dash{stroke-dasharray:6 4}</style><h3 style="margin:26px 0 6px">Key implementations, drawn</h3><div class="kimpl"><h4>1. The signal: how pg_notify wakes a loop</h4><p>The sender and the listener never talk to each other. Postgres holds the NOTIFY until the sender commits, then delivers it to the one listening connection, which only sets a flag. The loop then reads the table.</p><svg class="kimg" viewBox="0 0 1000 486" role="img" xmlns="http://www.w3.org/2000/svg"><defs><marker id="kha" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#5b6a85"/></marker></defs><rect x="22.0" y="18" width="176" height="54" rx="9" class="kb"/><rect x="22.0" y="18" width="5" height="54" rx="2" fill="#12805c"/><text class="kh" x="113.0" y="40" text-anchor="middle">Writer transaction</text><text class="ks" x="113.0" y="56" text-anchor="middle" fill="#5b6a85">door, controller, executor</text><rect x="282.0" y="18" width="176" height="54" rx="9" class="kb"/><rect x="282.0" y="18" width="5" height="54" rx="2" fill="#8a94a8"/><text class="kh" x="373.0" y="40" text-anchor="middle">Postgres</text><text class="ks" x="373.0" y="56" text-anchor="middle" fill="#5b6a85">tables + NOTIFY queue</text><rect x="542.0" y="18" width="176" height="54" rx="9" class="kb"/><rect x="542.0" y="18" width="5" height="54" rx="2" fill="#12805c"/><text class="kh" x="633.0" y="40" text-anchor="middle">InboxSignal</text><text class="ks" x="633.0" y="56" text-anchor="middle" fill="#5b6a85">dedicated asyncpg connection</text><rect x="802.0" y="18" width="176" height="54" rx="9" class="kb"/><rect x="802.0" y="18" width="5" height="54" rx="2" fill="#12805c"/><text class="kh" x="893.0" y="40" text-anchor="middle">Consumer / executor loop</text><text class="ks" x="893.0" y="56" text-anchor="middle" fill="#5b6a85">scan, then wait</text><line x1="110.0" y1="72" x2="110.0" y2="476" class="kz"/><line x1="370.0" y1="72" x2="370.0" y2="476" class="kz"/><line x1="630.0" y1="72" x2="630.0" y2="476" class="kz"/><line x1="890.0" y1="72" x2="890.0" y2="476" class="kz"/><text class="kl" x="240.0" y="98" text-anchor="middle" fill="#1f2a44">INSERT event_inbox row</text><text class="kl" x="240.0" y="112" text-anchor="middle" fill="#1f2a44">or outbox_action rows</text><path d="M114.0,122 L366.0,122" class="kw" stroke="#1f2a44" marker-end="url(#kha)"/><circle cx="46" cy="122" r="9" fill="#1f2a44"/><text class="kn" x="46" y="126" text-anchor="middle" fill="#fff">1</text><text class="kl" x="240.0" y="154" text-anchor="middle" fill="#1f2a44">SELECT pg_notify('workflow_inbox' | 'workflow_outbox', hint)</text><path d="M114.0,164 L366.0,164" class="kw" stroke="#1f2a44" marker-end="url(#kha)"/><circle cx="46" cy="164" r="9" fill="#1f2a44"/><text class="kn" x="46" y="168" text-anchor="middle" fill="#fff">2</text><rect x="26.0" y="186" width="948.0" height="26" rx="7" fill="#c47a00" stroke="#c47a00" fill-opacity=".10"/><text class="kl" x="500.0" y="203" text-anchor="middle" fill="#1f2a44">the NOTIFY is held until the sender commits; a rollback sends nothing</text><text class="kl" x="240.0" y="234" text-anchor="middle" fill="#12805c">COMMIT</text><path d="M114.0,244 L366.0,244" class="kw" stroke="#12805c" marker-end="url(#kha)"/><circle cx="46" cy="244" r="9" fill="#12805c"/><text class="kn" x="46" y="248" text-anchor="middle" fill="#fff">3</text><text class="kl" x="500.0" y="276" text-anchor="middle" fill="#12805c">NOTIFY delivered (after commit)</text><path d="M374.0,286 L626.0,286" class="kw" stroke="#12805c" marker-end="url(#kha)"/><circle cx="46" cy="286" r="9" fill="#12805c"/><text class="kn" x="46" y="290" text-anchor="middle" fill="#fff">4</text><text class="kl" x="630.0" y="318" text-anchor="middle" fill="#1f2a44">_on_signal: flag.set()   (the message is ignored)</text><path d="M630.0,328 h42 v18 h-42" class="kw" fill="none" stroke="#1f2a44" marker-end="url(#kha)"/><text class="kl" x="760.0" y="360" text-anchor="middle" fill="#12805c">wait() returns True, flag cleared</text><path d="M634.0,370 L886.0,370" class="kw dash" stroke="#12805c" marker-end="url(#kha)"/><circle cx="46" cy="370" r="9" fill="#12805c"/><text class="kn" x="46" y="374" text-anchor="middle" fill="#fff">5</text><text class="kl" x="630.0" y="402" text-anchor="middle" fill="#1f2a44">scan: claim the due rows</text><path d="M886.0,412 L374.0,412" class="kw" stroke="#1f2a44" marker-end="url(#kha)"/><circle cx="46" cy="412" r="9" fill="#1f2a44"/><text class="kn" x="46" y="416" text-anchor="middle" fill="#fff">6</text><rect x="26.0" y="434" width="948.0" height="26" rx="7" fill="#8a94a8" stroke="#8a94a8" fill-opacity=".10"/><text class="kl" x="500.0" y="451" text-anchor="middle" fill="#1f2a44">No signal? The loop still scans: once at start, every 30 s (timer), and after every reconnect (flag is set on reconnect).</text></svg></div><div class="kimpl"><h4>2. One evaluation, one transaction</h4><p>Everything the controller decides, and both signals it sends, are in the transaction that holds the onboarding's row lock. The controller itself is a pure function; the writer around it does all the I/O.</p><svg class="kimg" viewBox="0 0 1000 588" role="img" xmlns="http://www.w3.org/2000/svg"><defs><marker id="khb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#5b6a85"/></marker></defs><rect x="22.0" y="18" width="176" height="54" rx="9" class="kb"/><rect x="22.0" y="18" width="5" height="54" rx="2" fill="#12805c"/><text class="kh" x="113.0" y="40" text-anchor="middle">Consumer</text><text class="ks" x="113.0" y="56" text-anchor="middle" fill="#5b6a85">scan_inbox</text><rect x="282.0" y="18" width="176" height="54" rx="9" class="kb"/><rect x="282.0" y="18" width="5" height="54" rx="2" fill="#8a94a8"/><text class="kh" x="373.0" y="40" text-anchor="middle">Postgres</text><text class="ks" x="373.0" y="56" text-anchor="middle" fill="#5b6a85">one transaction</text><rect x="542.0" y="18" width="176" height="54" rx="9" class="kb"/><rect x="542.0" y="18" width="5" height="54" rx="2" fill="#12805c"/><text class="kh" x="633.0" y="40" text-anchor="middle">Controller</text><text class="ks" x="633.0" y="56" text-anchor="middle" fill="#5b6a85">wf_engine.evaluate (pure)</text><rect x="802.0" y="18" width="176" height="54" rx="9" class="kb"/><rect x="802.0" y="18" width="5" height="54" rx="2" fill="#12805c"/><text class="kh" x="893.0" y="40" text-anchor="middle">Decision writer</text><text class="ks" x="893.0" y="56" text-anchor="middle" fill="#5b6a85">evaluate_onboarding</text><line x1="110.0" y1="72" x2="110.0" y2="578" class="kz"/><line x1="370.0" y1="72" x2="370.0" y2="578" class="kz"/><line x1="630.0" y1="72" x2="630.0" y2="578" class="kz"/><line x1="890.0" y1="72" x2="890.0" y2="578" class="kz"/><text class="kl" x="240.0" y="98" text-anchor="middle" fill="#1f2a44">BEGIN; claim one onboarding with a new event</text><text class="kl" x="240.0" y="112" text-anchor="middle" fill="#1f2a44">FOR NO KEY UPDATE SKIP LOCKED</text><path d="M114.0,122 L366.0,122" class="kw" stroke="#1f2a44" marker-end="url(#khb)"/><circle cx="46" cy="122" r="9" fill="#1f2a44"/><text class="kn" x="46" y="126" text-anchor="middle" fill="#fff">1</text><text class="kl" x="240.0" y="154" text-anchor="middle" fill="#1f2a44">read its new events, oldest first</text><path d="M114.0,164 L366.0,164" class="kw" stroke="#1f2a44" marker-end="url(#khb)"/><circle cx="46" cy="164" r="9" fill="#1f2a44"/><text class="kn" x="46" y="168" text-anchor="middle" fill="#fff">2</text><text class="kl" x="630.0" y="196" text-anchor="middle" fill="#1f2a44">load pinned snapshot and saved state</text><path d="M886.0,206 L374.0,206" class="kw" stroke="#1f2a44" marker-end="url(#khb)"/><circle cx="46" cy="206" r="9" fill="#1f2a44"/><text class="kn" x="46" y="210" text-anchor="middle" fill="#fff">3</text><text class="kl" x="760.0" y="238" text-anchor="middle" fill="#12805c">evaluate(snapshot, state, now, rules)</text><path d="M886.0,248 L634.0,248" class="kw" stroke="#12805c" marker-end="url(#khb)"/><circle cx="46" cy="248" r="9" fill="#12805c"/><text class="kn" x="46" y="252" text-anchor="middle" fill="#fff">4</text><text class="kl" x="760.0" y="280" text-anchor="middle" fill="#12805c">Decision (no I/O, no clock)</text><path d="M634.0,290 L886.0,290" class="kw dash" stroke="#12805c" marker-end="url(#khb)"/><text class="kl" x="630.0" y="322" text-anchor="middle" fill="#1f2a44">save: step instances, outbox rows,</text><text class="kl" x="630.0" y="336" text-anchor="middle" fill="#1f2a44">clock events, evaluation log</text><path d="M886.0,346 L374.0,346" class="kw" stroke="#1f2a44" marker-end="url(#khb)"/><circle cx="46" cy="346" r="9" fill="#1f2a44"/><text class="kn" x="46" y="350" text-anchor="middle" fill="#fff">5</text><text class="kl" x="630.0" y="378" text-anchor="middle" fill="#1f2a44">mark the events processed</text><path d="M886.0,388 L374.0,388" class="kw" stroke="#1f2a44" marker-end="url(#khb)"/><circle cx="46" cy="388" r="9" fill="#1f2a44"/><text class="kn" x="46" y="392" text-anchor="middle" fill="#fff">6</text><text class="kl" x="630.0" y="420" text-anchor="middle" fill="#1f2a44">pg_notify('workflow_outbox') if actions were queued</text><path d="M886.0,430 L374.0,430" class="kw" stroke="#1f2a44" marker-end="url(#khb)"/><circle cx="46" cy="430" r="9" fill="#1f2a44"/><text class="kn" x="46" y="434" text-anchor="middle" fill="#fff">7</text><text class="kl" x="240.0" y="462" text-anchor="middle" fill="#1f2a44">notify_pending: pg_notify('workflow_inbox') if an event arrived meanwhile</text><path d="M114.0,472 L366.0,472" class="kw" stroke="#1f2a44" marker-end="url(#khb)"/><circle cx="46" cy="472" r="9" fill="#1f2a44"/><text class="kn" x="46" y="476" text-anchor="middle" fill="#fff">8</text><text class="kl" x="240.0" y="504" text-anchor="middle" fill="#12805c">COMMIT: lock released, signals delivered</text><path d="M114.0,514 L366.0,514" class="kw" stroke="#12805c" marker-end="url(#khb)"/><circle cx="46" cy="514" r="9" fill="#12805c"/><text class="kn" x="46" y="518" text-anchor="middle" fill="#fff">9</text><rect x="26.0" y="536" width="948.0" height="26" rx="7" fill="#c47a00" stroke="#c47a00" fill-opacity=".10"/><text class="kl" x="500.0" y="553" text-anchor="middle" fill="#1f2a44">Any exception, or an event left new: ROLLBACK (nothing kept). A new transaction counts the attempt on each event; after 5 the event is failed, for a person.</text></svg></div><div class="kimpl"><h4>3. The life of an outbox row</h4><p>Claiming and sending are two transactions, so a slow send holds no lock. An outside call cannot be part of a transaction, so a sender must be safe to repeat; the idempotency key travels with it.</p><svg class="kimg" viewBox="0 0 1000 500" role="img" xmlns="http://www.w3.org/2000/svg"><defs><marker id="khc" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#5b6a85"/></marker></defs><rect x="30" y="190" width="150" height="54" rx="9" class="kb"/><rect x="30" y="190" width="5" height="54" rx="2" fill="#12805c"/><text class="kh" x="108.0" y="212" text-anchor="middle">pending</text><text class="ks" x="108.0" y="228" text-anchor="middle" fill="#5b6a85">queued by the controller</text><rect x="320" y="190" width="170" height="54" rx="9" class="kb"/><rect x="320" y="190" width="5" height="54" rx="2" fill="#c47a00"/><text class="kh" x="408.0" y="212" text-anchor="middle">processing</text><text class="ks" x="408.0" y="228" text-anchor="middle" fill="#5b6a85">claimed_by, claimed_at</text><rect x="640" y="40" width="150" height="54" rx="9" class="kb"/><rect x="640" y="40" width="5" height="54" rx="2" fill="#12805c"/><text class="kh" x="718.0" y="62" text-anchor="middle">done</text><text class="ks" x="718.0" y="78" text-anchor="middle" fill="#5b6a85">sent_at set</text><rect x="640" y="300" width="170" height="54" rx="9" class="kb"/><rect x="640" y="300" width="5" height="54" rx="2" fill="#c47a00"/><text class="kh" x="728.0" y="322" text-anchor="middle">failed</text><text class="ks" x="728.0" y="338" text-anchor="middle" fill="#5b6a85">retry_count + 1, next_attempt_at</text><rect x="850" y="300" width="130" height="54" rx="9" class="kb"/><rect x="850" y="300" width="5" height="54" rx="2" fill="#8a94a8"/><text class="kh" x="918.0" y="322" text-anchor="middle">dead_letter</text><text class="ks" x="918.0" y="338" text-anchor="middle" fill="#5b6a85">for a person</text><path d="M180,217 L320,217" class="kw" fill="none" stroke="#5b6a85" marker-end="url(#khc)"/><text class="kl" x="250" y="209" text-anchor="middle" fill="#1f2a44">claim (txn 1)</text><path d="M490,205 L565,205 L565,67 L640,67" class="kw" fill="none" stroke="#5b6a85" marker-end="url(#khc)"/><text class="kl" x="800" y="62" text-anchor="start" fill="#12805c">sent: sender work and done</text><text class="kl" x="800" y="76" text-anchor="start" fill="#12805c">in one commit (txn 2)</text><path d="M490,230 L565,230 L565,327 L640,327" class="kw" fill="none" stroke="#5b6a85" marker-end="url(#khc)"/><text class="kl" x="555" y="296" text-anchor="end" fill="#1f2a44">send raised: txn 2 rolled back,</text><text class="kl" x="555" y="310" text-anchor="end" fill="#1f2a44">attempt counted, back-off</text><path d="M725,354 L725,400 L405,400 L405,244" class="kw dash" fill="none" stroke="#5b6a85" marker-end="url(#khc)"/><text class="kl" x="565" y="418" text-anchor="middle" fill="#5b6a85">timer scan finds it once the back-off has passed</text><path d="M810,327 L850,327" class="kw" fill="none" stroke="#5b6a85" marker-end="url(#khc)"/><text class="kl" x="830" y="291" text-anchor="middle" fill="#1f2a44">5 attempts</text><path d="M915,300 L915,118 L105,118 L105,190" class="kw dash" fill="none" stroke="#8a94a8" marker-end="url(#khc)"/><text class="kl" x="125" y="110" text-anchor="start" fill="#5b6a85">POST /outbox/{id}/retry: clean count, NOTIFY workflow_outbox, back to pending</text><path d="M370,190 C370,152 440,152 440,190" class="kw dash" fill="none" stroke="#c47a00" marker-end="url(#khc)"/><text class="kl" x="405" y="143" text-anchor="middle" fill="#c47a00">executor died: reclaimed after 300 s</text><rect x="30" y="436" width="940" height="52" rx="8" fill="#c47a00" fill-opacity=".10" stroke="#c47a00"/><text class="kl" x="500" y="456" text-anchor="middle" fill="#1f2a44">A PermanentFailure goes straight to dead_letter. dead_letter raises executor.call.failed (and a staff task for an S01 setup action); a replay that succeeds raises</text><text class="kl" x="500" y="472" text-anchor="middle" fill="#1f2a44">executor.replay.succeeded. Both go to the event inbox, so the controller sees the failure and the recovery as events. Several executors never take the same row.</text></svg></div><div class="kimpl"><h4>4. Time as an event</h4><p>There is no poller. A step asks for an event later, the engine keeps it as a row, and whatever carries time calls deliver_due. The event then takes the same path as any other.</p><svg class="kimg" viewBox="0 0 1100 430" role="img" xmlns="http://www.w3.org/2000/svg"><defs><marker id="khd" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#5b6a85"/></marker></defs><rect x="22.0" y="18" width="176" height="54" rx="9" class="kb"/><rect x="22.0" y="18" width="5" height="54" rx="2" fill="#12805c"/><text class="kh" x="113.0" y="40" text-anchor="middle">Step action</text><text class="ks" x="113.0" y="56" text-anchor="middle" fill="#5b6a85">schedule_event</text><rect x="242.0" y="18" width="176" height="54" rx="9" class="kb"/><rect x="242.0" y="18" width="5" height="54" rx="2" fill="#12805c"/><text class="kh" x="333.0" y="40" text-anchor="middle">Executor sender</text><text class="ks" x="333.0" y="56" text-anchor="middle" fill="#5b6a85">schedule_event.py</text><rect x="462.0" y="18" width="176" height="54" rx="9" class="kb"/><rect x="462.0" y="18" width="5" height="54" rx="2" fill="#12805c"/><text class="kh" x="553.0" y="40" text-anchor="middle">runtime.scheduled_event</text><text class="ks" x="553.0" y="56" text-anchor="middle" fill="#5b6a85">row with due_at</text><rect x="682.0" y="18" width="176" height="54" rx="9" class="kb"/><rect x="682.0" y="18" width="5" height="54" rx="2" fill="#12805c"/><text class="kh" x="773.0" y="40" text-anchor="middle">Carrier</text><text class="ks" x="773.0" y="56" text-anchor="middle" fill="#5b6a85">Service Bus proposed</text><rect x="902.0" y="18" width="176" height="54" rx="9" class="kb"/><rect x="902.0" y="18" width="5" height="54" rx="2" fill="#12805c"/><text class="kh" x="993.0" y="40" text-anchor="middle">Event door + inbox</text><text class="ks" x="993.0" y="56" text-anchor="middle" fill="#5b6a85">accept_event</text><line x1="110.0" y1="72" x2="110.0" y2="420" class="kz"/><line x1="330.0" y1="72" x2="330.0" y2="420" class="kz"/><line x1="550.0" y1="72" x2="550.0" y2="420" class="kz"/><line x1="770.0" y1="72" x2="770.0" y2="420" class="kz"/><line x1="990.0" y1="72" x2="990.0" y2="420" class="kz"/><text class="kl" x="220.0" y="98" text-anchor="middle" fill="#1f2a44">outbox row (due time on the business calendar)</text><path d="M114.0,108 L326.0,108" class="kw" stroke="#1f2a44" marker-end="url(#khd)"/><circle cx="46" cy="108" r="9" fill="#1f2a44"/><text class="kn" x="46" y="112" text-anchor="middle" fill="#fff">1</text><text class="kl" x="440.0" y="140" text-anchor="middle" fill="#1f2a44">INSERT scheduled_event</text><text class="kl" x="440.0" y="154" text-anchor="middle" fill="#1f2a44">(event type, due_at, dedupe key, who asked)</text><path d="M334.0,164 L546.0,164" class="kw" stroke="#1f2a44" marker-end="url(#khd)"/><circle cx="46" cy="164" r="9" fill="#1f2a44"/><text class="kn" x="46" y="168" text-anchor="middle" fill="#fff">2</text><rect x="26.0" y="186" width="1048.0" height="26" rx="7" fill="#8a94a8" stroke="#8a94a8" fill-opacity=".10"/><text class="kl" x="550.0" y="203" text-anchor="middle" fill="#1f2a44">nothing polls it: time alone wakes no onboarding</text><text class="kl" x="660.0" y="234" text-anchor="middle" fill="#c47a00">deliver_due(now): due rows, FOR UPDATE SKIP LOCKED</text><text class="kl" x="660.0" y="248" text-anchor="middle" fill="#c47a00">one transaction per row</text><path d="M766.0,258 L554.0,258" class="kw" stroke="#c47a00" marker-end="url(#khd)"/><circle cx="46" cy="258" r="9" fill="#c47a00"/><text class="kn" x="46" y="262" text-anchor="middle" fill="#fff">3</text><text class="kl" x="770.0" y="290" text-anchor="middle" fill="#12805c">accept_event(event)</text><path d="M554.0,300 L986.0,300" class="kw" stroke="#12805c" marker-end="url(#khd)"/><circle cx="46" cy="300" r="9" fill="#12805c"/><text class="kn" x="46" y="304" text-anchor="middle" fill="#fff">4</text><text class="kl" x="990.0" y="332" text-anchor="middle" fill="#1f2a44">inbox row + NOTIFY workflow_inbox</text><path d="M990.0,342 h42 v18 h-42" class="kw" fill="none" stroke="#1f2a44" marker-end="url(#khd)"/><rect x="26.0" y="378" width="1048.0" height="26" rx="7" fill="#12805c" stroke="#12805c" fill-opacity=".10"/><text class="kl" x="550.0" y="395" text-anchor="middle" fill="#1f2a44">then the ordinary path: consumer, controller, the step responds (reminder, expiry, SLA)</text></svg></div><div class="kimpl"><h4>5. More than one node</h4><p>Every node receives every signal. The signal only wakes them; the row lock decides who does the work, and the others skip that row and take another.</p><svg class="kimg" viewBox="0 0 1000 604" role="img" xmlns="http://www.w3.org/2000/svg"><defs><marker id="khm" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#5b6a85"/></marker></defs><rect x="400" y="16" width="200" height="46" rx="9" class="kb"/><rect x="400" y="16" width="5" height="46" rx="2" fill="#12805c"/><text class="kh" x="503.0" y="38" text-anchor="middle">Writer transaction</text><text class="ks" x="503.0" y="54" text-anchor="middle" fill="#5b6a85">on any node</text><path d="M500,62 L500,112" class="kw" fill="none" stroke="#5b6a85" marker-end="url(#khm)"/><text class="kl" x="512" y="92" text-anchor="start" fill="#1f2a44">COMMIT: rows and NOTIFY together</text><rect x="250" y="112" width="500" height="58" rx="9" class="kb"/><rect x="250" y="112" width="5" height="58" rx="2" fill="#8a94a8"/><text class="kh" x="503.0" y="134" text-anchor="middle">PostgreSQL</text><text class="ks" x="503.0" y="150" text-anchor="middle" fill="#5b6a85">NOTIFY workflow_inbox / workflow_outbox, held until commit</text><path d="M384.5,170 L170,232" class="kw" fill="none" stroke="#5b6a85" marker-end="url(#khm)"/><path d="M500.0,170 L500,232" class="kw" fill="none" stroke="#5b6a85" marker-end="url(#khm)"/><path d="M615.5,170 L830,232" class="kw" fill="none" stroke="#5b6a85" marker-end="url(#khm)"/><text class="kl" x="485" y="214" text-anchor="end" fill="#c47a00">delivered to EVERY listening connection</text><rect x="60" y="232" width="220" height="62" rx="9" class="kb"/><rect x="60" y="232" width="5" height="62" rx="2" fill="#12805c"/><text class="kh" x="173.0" y="254" text-anchor="middle">Node A</text><text class="ks" x="173.0" y="270" text-anchor="middle" fill="#5b6a85">consumer + executor, own listeners</text><rect x="390" y="232" width="220" height="62" rx="9" class="kb"/><rect x="390" y="232" width="5" height="62" rx="2" fill="#12805c"/><text class="kh" x="503.0" y="254" text-anchor="middle">Node B</text><text class="ks" x="503.0" y="270" text-anchor="middle" fill="#5b6a85">consumer + executor, own listeners</text><rect x="720" y="232" width="220" height="62" rx="9" class="kb"/><rect x="720" y="232" width="5" height="62" rx="2" fill="#12805c"/><text class="kh" x="833.0" y="254" text-anchor="middle">Node C</text><text class="ks" x="833.0" y="270" text-anchor="middle" fill="#5b6a85">consumer + executor, own listeners</text><path d="M170,294 L170,352" class="kw" fill="none" stroke="#5b6a85" marker-end="url(#khm)"/><path d="M500,294 L500,352" class="kw" fill="none" stroke="#5b6a85" marker-end="url(#khm)"/><path d="M830,294 L830,352" class="kw" fill="none" stroke="#5b6a85" marker-end="url(#khm)"/><rect x="60" y="352" width="880" height="70" rx="8" fill="#c47a00" fill-opacity=".10" stroke="#c47a00"/><text class="kl" x="500" y="372" text-anchor="middle" fill="#1f2a44">Claim an onboarding: SELECT ... FOR NO KEY UPDATE SKIP LOCKED</text><text class="kl" x="500" y="386" text-anchor="middle" fill="#1f2a44">Claim an outbox row or a due scheduled event: SELECT ... FOR UPDATE SKIP LOCKED</text><text class="kl" x="500" y="400" text-anchor="middle" fill="#1f2a44">The lock is in the database, so every node, the Runner and any other trigger exclude each other.</text><path d="M170,422 L170,458" class="kw" fill="none" stroke="#5b6a85" marker-end="url(#khm)"/><path d="M500,422 L500,458" class="kw" fill="none" stroke="#5b6a85" marker-end="url(#khm)"/><path d="M830,422 L830,458" class="kw" fill="none" stroke="#5b6a85" marker-end="url(#khm)"/><rect x="60" y="458" width="220" height="62" rx="9" class="kb"/><rect x="60" y="458" width="5" height="62" rx="2" fill="#12805c"/><text class="kh" x="173.0" y="480" text-anchor="middle">wins onboarding X</text><text class="ks" x="173.0" y="496" text-anchor="middle" fill="#5b6a85">evaluates it, commits</text><rect x="390" y="458" width="220" height="62" rx="9" class="kb"/><rect x="390" y="458" width="5" height="62" rx="2" fill="#12805c"/><text class="kh" x="503.0" y="480" text-anchor="middle">X is locked: skipped</text><text class="ks" x="503.0" y="496" text-anchor="middle" fill="#5b6a85">takes onboarding Y instead</text><rect x="720" y="458" width="220" height="62" rx="9" class="kb"/><rect x="720" y="458" width="5" height="62" rx="2" fill="#8a94a8"/><text class="kh" x="833.0" y="480" text-anchor="middle">nothing due left</text><text class="ks" x="833.0" y="496" text-anchor="middle" fill="#5b6a85">goes back to waiting</text><rect x="30" y="538" width="940" height="54" rx="8" fill="#8a94a8" fill-opacity=".10" stroke="#8a94a8"/><text class="kl" x="500" y="558" text-anchor="middle" fill="#1f2a44">A node that dies loses its lock when its connection ends (the inbox events stay new). An outbox row left processing is claimed again after 300 s.</text><text class="kl" x="500" y="574" text-anchor="middle" fill="#1f2a44">Every node also scans on a 30 s timer, so a missed signal costs a delay, not an event.</text></svg></div><h3 style="margin:18px 0 6px">What running several nodes does not solve</h3><ul><li><b>Wasted wake-ups.</b> Every node wakes for every signal and one wins each row. This is harmless at low volume and adds load at high volume.</li><li><b>A repeated outside call.</b> If a node dies after calling an outside system but before marking the row done, another node sends it again. Senders must be safe to repeat; the idempotency key travels with the call.</li><li><b>A direct connection.</b> Each node's listener must connect straight to PostgreSQL, not through a transaction-mode pooler.</li><li><b>Tested, not proven across machines.</b> The integration tests use several connections in one process (<code>test_claim.py</code>, <code>test_two_executors_never_send_the_same_row</code>). A run with real separate worker processes has not been done, and how many workers run in production is still open.</li></ul></div></div>
+<div id="tab-evdeploy" class="tabpanel" hidden>
+<h3>Where each container sits in Azure</h3>
+<p>Terraform defines two subnets, <b>aks</b> and <b>db</b>; there is no separate public subnet. The public side is the Imperva WAF, the load balancer and its public IP. Everything else is private.</p>
+<svg class="dimg" viewBox="0 0 1400 800" role="img" xmlns="http://www.w3.org/2000/svg"><defs><marker id="da" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#5b6a85"/></marker></defs><text class="dz" x="20" y="24.0" text-anchor="start" fill="#5b6a85">OUTSIDE</text><rect x="20" y="40" width="175" height="60" rx="8" fill="#fff" stroke="#cfd8e8" stroke-width="1.4"/><rect x="20" y="40" width="5" height="60" rx="2" fill="#8a94a8"/><text class="dh" style="font-size:10.5px" x="110.5" y="59.0" text-anchor="middle">Customers</text><text class="ds" style="font-size:10px" x="110.5" y="73.0" text-anchor="middle" fill="#5b6a85">browsers</text><rect x="20" y="124" width="175" height="60" rx="8" fill="#fff" stroke="#cfd8e8" stroke-width="1.4"/><rect x="20" y="124" width="5" height="60" rx="2" fill="#8a94a8"/><text class="dh" style="font-size:10.5px" x="110.5" y="143.0" text-anchor="middle">McKesson staff</text><text class="ds" style="font-size:10px" x="110.5" y="157.0" text-anchor="middle" fill="#5b6a85">Command Center</text><rect x="20" y="208" width="175" height="60" rx="8" fill="#fff" stroke="#cfd8e8" stroke-width="1.4"/><rect x="20" y="208" width="5" height="60" rx="2" fill="#8a94a8"/><text class="dh" style="font-size:10.5px" x="110.5" y="227.0" text-anchor="middle">Okta</text><text class="ds" style="font-size:10px" x="110.5" y="241.0" text-anchor="middle" fill="#5b6a85">event hook callback</text><rect x="20" y="292" width="175" height="60" rx="8" fill="#fff" stroke="#8a94a8" stroke-width="1.4" stroke-dasharray="5 4"/><rect x="20" y="292" width="5" height="60" rx="2" fill="#8a94a8"/><text class="dh" style="font-size:10.5px" x="110.5" y="311.0" text-anchor="middle">Partner systems</text><text class="ds" style="font-size:10px" x="110.5" y="325.0" text-anchor="middle" fill="#5b6a85">Salesforce, HIBCC, DocuSign</text><rect x="20" y="376" width="175" height="60" rx="8" fill="#fff" stroke="#8a94a8" stroke-width="1.4" stroke-dasharray="5 4"/><rect x="20" y="376" width="5" height="60" rx="2" fill="#8a94a8"/><text class="dh" style="font-size:10.5px" x="110.5" y="395.0" text-anchor="middle">Cowork users</text><text class="ds" style="font-size:10px" x="110.5" y="409.0" text-anchor="middle" fill="#5b6a85">rule editor</text><rect x="225" y="40" width="150" height="300" rx="12" fill="#d9822b" fill-opacity="0.08" stroke="#d9822b" stroke-width="1.6"/><text class="dz" x="239" y="60.0" text-anchor="start" fill="#d9822b">PUBLIC EDGE</text><text class="ds" style="font-size:10px" x="239" y="75.0" text-anchor="start" fill="#5b6a85">not a subnet</text><rect x="237" y="80" width="126" height="58" rx="8" fill="#fff" stroke="#cfd8e8" stroke-width="1.4"/><rect x="237" y="80" width="5" height="58" rx="2" fill="#d9822b"/><text class="dh" style="font-size:10.5px" x="303.0" y="99.0" text-anchor="middle">Imperva WAF</text><text class="ds" style="font-size:10px" x="303.0" y="113.0" text-anchor="middle" fill="#5b6a85">only internet ingress</text><rect x="237" y="170" width="126" height="74" rx="8" fill="#fff" stroke="#cfd8e8" stroke-width="1.4"/><rect x="237" y="170" width="5" height="74" rx="2" fill="#d9822b"/><text class="dh" style="font-size:10.5px" x="303.0" y="189.0" text-anchor="middle">Azure load balancer</text><text class="ds" style="font-size:10px" x="303.0" y="203.0" text-anchor="middle" fill="#5b6a85">public IP</text><text class="ds" style="font-size:10px" x="300" y="300.0" text-anchor="middle" fill="#5b6a85">ports 80 / 443</text><rect x="405" y="20" width="690" height="740" rx="12" fill="#2457d6" fill-opacity="0.03" stroke="#2457d6" stroke-width="1.6"/><text class="dz" x="419" y="40.0" text-anchor="start" fill="#2457d6">AZURE VNET   172.29.0.0/16  (QA; dev 172.28.0.0/16)</text><text class="ds" style="font-size:10px" x="419" y="55.0" text-anchor="start" fill="#5b6a85">Terraform defines two subnets: aks and db. There is no separate public subnet.</text><rect x="425" y="64" width="650" height="430" rx="12" fill="#12805c" fill-opacity="0.04" stroke="#12805c" stroke-width="1.6"/><text class="dz" x="439" y="84.0" text-anchor="start" fill="#12805c">AKS SUBNET   172.29.0.0/22</text><text class="ds" style="font-size:10px" x="439" y="99.0" text-anchor="start" fill="#5b6a85">AKS cluster, Azure CNI overlay; QA network rule: Internet -&gt; 80 / 443, service endpoints Key Vault + Storage</text><rect x="445" y="110" width="610" height="46" rx="8" fill="#fff" stroke="#cfd8e8" stroke-width="1.4"/><rect x="445" y="110" width="5" height="46" rx="2" fill="#d9822b"/><text class="dh" style="font-size:10.5px" x="753.0" y="129.0" text-anchor="middle">Ingress  (nginx, AKS app routing)</text><text class="ds" style="font-size:10px" x="753.0" y="143.0" text-anchor="middle" fill="#5b6a85">/ to web-customer    /auth and /api to bff-customer    /api/webhooks/okta/events for Okta</text><rect x="445" y="172" width="610" height="118" rx="12" fill="#d9822b" fill-opacity="0.08" stroke="#d9822b" stroke-width="1.6"/><text class="dz" x="459" y="192.0" text-anchor="start" fill="#d9822b">INTERNET-FACING PODS</text><text class="ds" style="font-size:10px" x="459" y="207.0" text-anchor="start" fill="#5b6a85">reached only through the WAF, the load balancer and the ingress</text><rect x="457" y="214" width="140" height="64" rx="8" fill="#fff" stroke="#cfd8e8" stroke-width="1.4"/><rect x="457" y="214" width="5" height="64" rx="2" fill="#12805c"/><text class="dh" style="font-size:10.5px" x="530.0" y="233.0" text-anchor="middle">web-customer</text><text class="ds" style="font-size:10px" x="530.0" y="247.0" text-anchor="middle" fill="#5b6a85">8080</text><rect x="607" y="214" width="140" height="64" rx="8" fill="#fff" stroke="#cfd8e8" stroke-width="1.4"/><rect x="607" y="214" width="5" height="64" rx="2" fill="#12805c"/><text class="dh" style="font-size:10.5px" x="680.0" y="233.0" text-anchor="middle">bff-customer</text><text class="ds" style="font-size:10px" x="680.0" y="247.0" text-anchor="middle" fill="#5b6a85">8000</text><rect x="757" y="214" width="140" height="64" rx="8" fill="#fff" stroke="#cfd8e8" stroke-width="1.4"/><rect x="757" y="214" width="5" height="64" rx="2" fill="#12805c"/><text class="dh" style="font-size:10.5px" x="830.0" y="233.0" text-anchor="middle">web-internal</text><text class="ds" style="font-size:10px" x="830.0" y="247.0" text-anchor="middle" fill="#5b6a85">internal web</text><rect x="907" y="214" width="140" height="64" rx="8" fill="#fff" stroke="#cfd8e8" stroke-width="1.4"/><rect x="907" y="214" width="5" height="64" rx="2" fill="#12805c"/><text class="dh" style="font-size:10.5px" x="980.0" y="233.0" text-anchor="middle">bff-internal</text><text class="ds" style="font-size:10px" x="980.0" y="247.0" text-anchor="middle" fill="#5b6a85">8001</text><rect x="445" y="304" width="610" height="172" rx="12" fill="#12805c" fill-opacity="0.06" stroke="#12805c" stroke-width="1.6"/><text class="dz" x="459" y="324.0" text-anchor="start" fill="#12805c">INTERNAL-ONLY PODS</text><text class="ds" style="font-size:10px" x="459" y="339.0" text-anchor="start" fill="#5b6a85">ClusterIP services, no ingress. Called by the BFFs, the MCP server or each other</text><rect x="457" y="346" width="112" height="64" rx="8" fill="#fff" stroke="#cfd8e8" stroke-width="1.4"/><rect x="457" y="346" width="5" height="64" rx="2" fill="#12805c"/><text class="dh" style="font-size:10.5px" x="516.0" y="365.0" text-anchor="middle">user-service</text><text class="ds" style="font-size:10px" x="516.0" y="379.0" text-anchor="middle" fill="#5b6a85">8003</text><text class="ds" style="font-size:10px" x="516" y="426.0" text-anchor="middle" fill="#5b6a85">8003</text><rect x="577" y="346" width="112" height="64" rx="8" fill="#fff" stroke="#cfd8e8" stroke-width="1.4"/><rect x="577" y="346" width="5" height="64" rx="2" fill="#12805c"/><text class="dh" style="font-size:10.5px" x="636.0" y="365.0" text-anchor="middle">invitation-service</text><text class="ds" style="font-size:10px" x="636.0" y="379.0" text-anchor="middle" fill="#5b6a85">8007</text><text class="ds" style="font-size:10px" x="636" y="426.0" text-anchor="middle" fill="#5b6a85">8007</text><rect x="697" y="346" width="112" height="64" rx="8" fill="#fff" stroke="#cfd8e8" stroke-width="1.4"/><rect x="697" y="346" width="5" height="64" rx="2" fill="#12805c"/><text class="dh" style="font-size:10.5px" x="756.0" y="365.0" text-anchor="middle">workflow-worker</text><text class="ds" style="font-size:10px" x="756.0" y="379.0" text-anchor="middle" fill="#5b6a85">8004</text><text class="ds" style="font-size:10px" x="756" y="426.0" text-anchor="middle" fill="#5b6a85">8004</text><rect x="817" y="346" width="112" height="64" rx="8" fill="#fff" stroke="#cfd8e8" stroke-width="1.4"/><rect x="817" y="346" width="5" height="64" rx="2" fill="#12805c"/><text class="dh" style="font-size:10.5px" x="876.0" y="365.0" text-anchor="middle">onboard-rules</text><text class="ds" style="font-size:10px" x="876.0" y="379.0" text-anchor="middle" fill="#5b6a85">8006</text><text class="ds" style="font-size:10px" x="876" y="426.0" text-anchor="middle" fill="#5b6a85">rule API</text><rect x="937" y="346" width="112" height="64" rx="8" fill="#fff" stroke="#cfd8e8" stroke-width="1.4"/><rect x="937" y="346" width="5" height="64" rx="2" fill="#12805c"/><text class="dh" style="font-size:10.5px" x="996.0" y="365.0" text-anchor="middle">onboard-mcp</text><text class="ds" style="font-size:10px" x="996.0" y="379.0" text-anchor="middle" fill="#5b6a85">8005</text><text class="ds" style="font-size:10px" x="996" y="426.0" text-anchor="middle" fill="#5b6a85">8005</text><text class="ds" style="font-size:10px" x="620" y="458.0" text-anchor="middle" fill="#5b6a85">Jobs: db-migrate (Helm hook), seed-customers, link-user</text><rect x="425" y="512" width="650" height="110" rx="12" fill="#2457d6" fill-opacity="0.07" stroke="#2457d6" stroke-width="1.6"/><text class="dz" x="439" y="532.0" text-anchor="start" fill="#2457d6">DB SUBNET   172.29.4.0/24</text><text class="ds" style="font-size:10px" x="439" y="547.0" text-anchor="start" fill="#5b6a85">delegated to PostgreSQL Flexible Server, private DNS zone, no public access</text><rect x="445" y="560" width="300" height="50" rx="8" fill="#fff" stroke="#cfd8e8" stroke-width="1.4"/><rect x="445" y="560" width="5" height="50" rx="2" fill="#2457d6"/><text class="dh" style="font-size:10.5px" x="598.0" y="579.0" text-anchor="middle">PostgreSQL Flexible Server 18</text><text class="ds" style="font-size:10px" x="598.0" y="593.0" text-anchor="middle" fill="#5b6a85">onboard database: schemas onboard, config, runtime</text><text class="ds" style="font-size:10px" x="900" y="588.0" text-anchor="middle" fill="#5b6a85">user-service, bff-customer, onboard-rules and</text><text class="ds" style="font-size:10px" x="900" y="601.5" text-anchor="middle" fill="#5b6a85">workflow-worker connect with DATABASE_URL</text><rect x="425" y="640" width="650" height="104" rx="12" fill="#8a94a8" fill-opacity="0.07" stroke="#8a94a8" stroke-width="1.6"/><text class="dz" x="439" y="660.0" text-anchor="start" fill="#8a94a8">AZURE SERVICES OUTSIDE THE SUBNETS</text><rect x="437" y="668" width="121" height="66" rx="8" fill="#fff" stroke="#cfd8e8" stroke-width="1.4"/><rect x="437" y="668" width="5" height="66" rx="2" fill="#8a94a8"/><text class="dh" style="font-size:10.5px" x="500.5" y="687.0" text-anchor="middle">Key Vault</text><text class="ds" style="font-size:10px" x="500.5" y="701.0" text-anchor="middle" fill="#5b6a85">secrets</text><rect x="564" y="668" width="121" height="66" rx="8" fill="#fff" stroke="#cfd8e8" stroke-width="1.4"/><rect x="564" y="668" width="5" height="66" rx="2" fill="#8a94a8"/><text class="dh" style="font-size:10.5px" x="627.5" y="687.0" text-anchor="middle">Container registry</text><text class="ds" style="font-size:10px" x="627.5" y="701.0" text-anchor="middle" fill="#5b6a85">images</text><rect x="691" y="668" width="121" height="66" rx="8" fill="#fff" stroke="#cfd8e8" stroke-width="1.4"/><rect x="691" y="668" width="5" height="66" rx="2" fill="#8a94a8"/><text class="dh" style="font-size:10.5px" x="754.5" y="687.0" text-anchor="middle">Log Analytics</text><text class="ds" style="font-size:10px" x="754.5" y="701.0" text-anchor="middle" fill="#5b6a85">logs</text><rect x="818" y="668" width="121" height="66" rx="8" fill="#fff" stroke="#cfd8e8" stroke-width="1.4"/><rect x="818" y="668" width="5" height="66" rx="2" fill="#8a94a8"/><text class="dh" style="font-size:10.5px" x="881.5" y="687.0" text-anchor="middle">Email (ACS)</text><text class="ds" style="font-size:10px" x="881.5" y="701.0" text-anchor="middle" fill="#5b6a85">invitation email</text><rect x="945" y="668" width="121" height="66" rx="8" fill="#fff" stroke="#cfd8e8" stroke-width="1.4"/><rect x="945" y="668" width="5" height="66" rx="2" fill="#8a94a8"/><text class="dh" style="font-size:10.5px" x="1008.5" y="687.0" text-anchor="middle">Storage account</text><text class="ds" style="font-size:10px" x="1008.5" y="701.0" text-anchor="middle" fill="#5b6a85">archive</text><rect x="1125" y="40" width="255" height="340" rx="12" fill="#8a94a8" fill-opacity="0.05" stroke="#8a94a8" stroke-width="1.6" stroke-dasharray="7 5"/><text class="dz" x="1139" y="60.0" text-anchor="start" fill="#8a94a8">OUTBOUND ONLY</text><text class="ds" style="font-size:10px" x="1139" y="75.0" text-anchor="start" fill="#5b6a85">calls out through the load balancer</text><rect x="1137" y="82" width="231" height="58" rx="8" fill="#fff" stroke="#cfd8e8" stroke-width="1.4"/><rect x="1137" y="82" width="5" height="58" rx="2" fill="#8a94a8"/><text class="dh" style="font-size:10.5px" x="1255.5" y="101.0" text-anchor="middle">Okta</text><text class="ds" style="font-size:10px" x="1255.5" y="115.0" text-anchor="middle" fill="#5b6a85">sign-in, Management API</text><rect x="1137" y="154" width="231" height="58" rx="8" fill="#fff" stroke="#cfd8e8" stroke-width="1.4"/><rect x="1137" y="154" width="5" height="58" rx="2" fill="#8a94a8"/><text class="dh" style="font-size:10.5px" x="1255.5" y="173.0" text-anchor="middle">Claude API</text><text class="ds" style="font-size:10px" x="1255.5" y="187.0" text-anchor="middle" fill="#5b6a85">chat and rule tools</text><rect x="1137" y="226" width="231" height="58" rx="8" fill="#fff" stroke="#cfd8e8" stroke-width="1.4"/><rect x="1137" y="226" width="5" height="58" rx="2" fill="#8a94a8"/><text class="dh" style="font-size:10.5px" x="1255.5" y="245.0" text-anchor="middle">Supabase Auth</text><text class="ds" style="font-size:10px" x="1255.5" y="259.0" text-anchor="middle" fill="#5b6a85">interim bridge</text><rect x="1137" y="298" width="231" height="58" rx="8" fill="#fff" stroke="#8a94a8" stroke-width="1.4" stroke-dasharray="5 4"/><rect x="1137" y="298" width="5" height="58" rx="2" fill="#8a94a8"/><text class="dh" style="font-size:10.5px" x="1255.5" y="317.0" text-anchor="middle">Partner APIs</text><text class="ds" style="font-size:10px" x="1255.5" y="331.0" text-anchor="middle" fill="#5b6a85">via adapters</text><path d="M195,70 L237,109" fill="none" stroke="#5b6a85" stroke-width="1.6" marker-end="url(#da)"/><path d="M195,154 L237,109" fill="none" stroke="#5b6a85" stroke-width="1.6" marker-end="url(#da)"/><path d="M195,238 L237,109" fill="none" stroke="#5b6a85" stroke-width="1.6" marker-end="url(#da)"/><path d="M195,70 L237,100" fill="none" stroke="#5b6a85" stroke-width="1.6" marker-end="url(#da)"/><path d="M300,138 L300,170" fill="none" stroke="#5b6a85" stroke-width="1.6" marker-end="url(#da)"/><path d="M363,207 L445,133" fill="none" stroke="#5b6a85" stroke-width="1.6" marker-end="url(#da)"/><path d="M750,156 L750,172" fill="none" stroke="#5b6a85" stroke-width="1.6" marker-end="url(#da)"/><path d="M750,290 L750,304" fill="none" stroke="#5b6a85" stroke-width="1.6" marker-end="url(#da)"/><text class="ds" style="font-size:10px" x="762" y="300.0" text-anchor="start" fill="#5b6a85">ClusterIP</text><path d="M900,476 L900,512" fill="none" stroke="#5b6a85" stroke-width="1.6" marker-end="url(#da)"/><path d="M960,278 C960,320 800,320 780,346" fill="none" stroke="#c47a00" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#da)"/><text class="ds" style="font-size:10px" x="1070" y="458.0" text-anchor="end" fill="#5b6a85">runner UI proxy, Dev and QA only</text><path d="M1055,220 L1125,110" fill="none" stroke="#8a94a8" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#da)"/><text class="ds" style="font-size:10px" x="1118" y="136.0" text-anchor="end" fill="#5b6a85">egress</text><text class="dz" x="20" y="775.0" text-anchor="start" fill="#5b6a85">LEGEND</text><rect x="470" y="763" width="14" height="14" rx="3" fill="#d9822b"/><text class="dl" x="490" y="775.0" text-anchor="start">public path</text><rect x="600" y="763" width="14" height="14" rx="3" fill="#2457d6"/><text class="dl" x="620" y="775.0" text-anchor="start">private data tier</text></svg>
+<div class="page evm"><style>.evm table.dep{border-collapse:collapse;width:100%;font-size:12.5px;background:#fff;border:1px solid #dbe3f0;margin:6px 0 14px}.evm table.dep th{text-align:left;font-size:11px;letter-spacing:.05em;text-transform:uppercase;color:#33415c;padding:7px 10px;background:#f4f7fc;border-bottom:1px solid #dbe3f0}.evm table.dep td{padding:7px 10px;border-top:1px solid #eef1f7;vertical-align:top}.evm table.dep td.nm{font-weight:600;white-space:nowrap}.evm table.dep code{font-size:11.5px}.evm .dpill{display:inline-block;font-size:11px;border-radius:5px;padding:1px 7px;white-space:nowrap}</style><div class="warn" style="margin:10px 0 14px"><b>Deployment.</b> What it takes to deploy the whole setup: the services, the job, and what each one needs.</div><h2 style="margin:14px 0 6px">Deployment</h2><p class="lead">The setup is <b>9 long-running services and 1 migration job</b>: 2 frontends and 7 backends.</p><h3 style="margin:18px 0 6px">The 9 services</h3><table class="dep"><thead><tr><th>#</th><th>Service</th><th>Type</th><th>Path</th><th>Port</th><th>Depends on</th><th>Notes</th></tr></thead><tbody><tr><td>1</td><td class="nm">web-customer</td><td>Frontend</td><td><code>apps/web-customer</code></td><td>8080 (service 80)</td><td>bff-customer (same host: /auth and /api go to the API)</td><td>React 19 + Vite served by nginx. Built with <code>VITE_API_BASE_URL=/api</code> for the single-host layout.</td></tr><tr><td>2</td><td class="nm">bff-customer</td><td>Backend</td><td><code>apps/bff-customer</code></td><td>8000</td><td>PostgreSQL; user-service; invitation-service; Okta; email; Claude API</td><td>Keep at <b>1 replica</b>: onboarding sessions are in memory and the rate limiter is per replica.</td></tr><tr><td>3</td><td class="nm">web-internal</td><td>Frontend</td><td><code>apps/web-internal</code></td><td>&mdash;</td><td>bff-internal</td><td>The internal experience.</td></tr><tr><td>4</td><td class="nm">bff-internal</td><td>Backend</td><td><code>apps/bff-internal</code></td><td>8001</td><td>user-service (<code>USER_SERVICE_URL</code>)</td><td>Health route and a few staff admin and "me" routes.</td></tr><tr><td>5</td><td class="nm">user-service</td><td>Backend</td><td><code>services/user-service</code></td><td>8003</td><td>PostgreSQL</td><td>Owns writes to the <code>onboard.user*</code> tables. Ready check reads the database.</td></tr><tr><td>6</td><td class="nm">invitation-service</td><td>Backend</td><td><code>services/invitation-service</code></td><td>8007</td><td>user-service; Okta (no database of its own)</td><td>Health returns 503 until user-service answers.</td></tr><tr><td>7</td><td class="nm">workflow-worker</td><td>Backend</td><td><code>services/workflow-worker</code></td><td>8004</td><td>PostgreSQL (<code>DATABASE_URL</code>); outside systems through adapters</td><td>Controller, consumer, executor, <code>POST /events</code>, Configurator API, Runner page. Several nodes are safe: the row lock decides (see the Architecture tab).</td></tr><tr><td>8</td><td class="nm">onboard-rules</td><td>Backend</td><td><code>services/onboard-rules</code></td><td>8003 in its Dockerfile, 8004 in its dev script</td><td>PostgreSQL (<code>config</code> schema, shared with the workflow)</td><td>The rule API. Its older <code>src/app/</code> blueprint is a second, unused app with its own <code>rules_editor</code> schema.</td></tr><tr><td>9</td><td class="nm">onboard-mcp</td><td>Backend</td><td><code>mcp/onboard-mcp</code></td><td>8005</td><td>onboard-rules (<code>ONBOARD_MCP_RULE_SERVICE_URL</code>)</td><td>Rule-editor tools for Claude. It loads the rule engine from <code>rule-engine/</code> on disk: check that the image contains it.</td></tr></tbody></table><h3 style="margin:18px 0 6px">The job</h3><table class="dep"><thead><tr><th>Job</th><th>What it does</th></tr></thead><tbody><tr><td class="nm">db-migrate</td><td>Alembic, from <code>packages/python/db-migrations/Dockerfile</code>. The only owner of the shared schema (<code>onboard</code>, <code>config</code>, <code>runtime</code>). The chart runs it as a Helm hook.</td></tr><tr><td class="nm">seed-customers, link-user</td><td>One-off Jobs in <code>infra/devops/jobs</code>: load customers, link an Okta user to a customer.</td></tr><tr><td class="nm">workflow seeds</td><td><code>services/workflow-worker/int-test/db/*.sql</code> and <code>publish/090_publish.sql</code> create and publish the workflows.</td></tr></tbody></table><h3 style="margin:18px 0 6px">What the services need that is not a microservice</h3><table class="dep"><thead><tr><th>Need</th><th>Detail</th></tr></thead><tbody><tr><td class="nm">PostgreSQL</td><td>One database, three schemas, shared by user-service, bff-customer, onboard-rules and the workflow-worker. Terraform has a PostgreSQL Flexible Server module.</td></tr><tr><td class="nm">Azure platform</td><td>AKS, a container registry, Key Vault with workload identity, an ingress with TLS, and Azure Communication Services for email (Terraform layers: bootstrap, foundation, data, cluster).</td></tr><tr><td class="nm">Outside systems</td><td>Okta, the Claude API, and Supabase Auth as the interim bridge.</td></tr><tr><td class="nm">Further components</td><td>The carrier that delivers scheduled events on time (Azure Service Bus is proposed) and the integration layer (Kafka and MuleSoft) in front of the event door.</td></tr><tr><td class="nm">Not services</td><td><code>rule-engine/</code> is a library used by the MCP server. <code>plugins/rule-editor</code> is a zip built per user. Neither runs on its own.</td></tr></tbody></table><h3 style="margin:18px 0 6px">Workflow Runner in Dev and QA (for DevOps)</h3><p>The Workflow Runner (<code>/wf-runner</code>) is a development page served by the workflow-worker. It is needed in Dev and QA and must <b>not</b> be on the internet or in production. The worker stays ClusterIP-only. <b>bff-internal</b> proxies the page and its API, so staff reach it through the internal experience.</p><table class="dep"><thead><tr><th>#</th><th>What DevOps needs to build</th></tr></thead><tbody><tr><td class="nm">1</td><td><b>Worker image and chart entry.</b> Build an image for <code>services/workflow-worker</code> and add a <code>workflow-worker</code> entry to the chart <code>services</code> block (port 8004, ClusterIP, Key Vault secrets, workload identity). Set <code>WORKER_TEST_UI=true</code> only in the Dev and QA values. Prod leaves it off; the worker then does not mount the page or its API.</td></tr><tr><td class="nm">2</td><td><b>bff-internal in the chart.</b> Add it to the chart with its worker URL and the worker service token (from Key Vault).</td></tr><tr><td class="nm">3</td><td><b>Proxy routes in bff-internal.</b> Serve the page and <code>/test-ui/api/*</code> under a prefix such as <code>/internal/workflow-runner/</code> and forward them to the worker with the service token. The page calls <code>fetch("/test-ui/api/...")</code> with absolute paths and keeps the token in <code>sessionStorage</code>, so it needs a relative base and no token box.</td></tr><tr><td class="nm">4</td><td><b>Access control (ADR-0007).</b> Declare the proxy routes with <code>@requires(&lt;permission&gt;)</code> so staff need a permission read from the database on every call. The permission code is still to be chosen. The worker token never reaches the browser.</td></tr><tr><td class="nm">5</td><td><b>Off switch.</b> A flag such as <code>WORKFLOW_RUNNER_ENABLED</code> mounts the proxy. true in Dev and QA, false (default) in prod, where the routes are not registered.</td></tr><tr><td class="nm">6</td><td><b>Network.</b> No ingress rule for the worker. bff-internal reaches it on the cluster network only. Add a NetworkPolicy that admits the worker's port from bff-internal alone, if the cluster enforces policies.</td></tr></tbody></table><p>Fallback with no code: <code>kubectl port-forward svc/workflow-worker 8004:8004</code>, then open <code>http://localhost:8004/wf-runner#token=&lt;token&gt;</code>. In the diagram this is the dashed arrow from bff-internal to the workflow-worker.</p><h3 style="margin:18px 0 6px">To settle before deploying</h3><ul><li><b>Ports.</b> the onboard-rules service now uses 8006 in its Dockerfile, compose file and dev scripts (it was 8003 and 8004, which clash with user-service and the workflow-worker). The MCP server and the rule engine default to <code>http://127.0.0.1:8006</code>.</li><li><b>Replicas.</b> bff-customer stays at 1 replica. The workflow-worker can run several nodes; the row lock decides which one evaluates an onboarding.</li><li><b>Two migration owners.</b> The rule service has its own Alembic setup for the <code>rules_editor</code> schema next to the shared <code>db-migrations</code> chain. The rule API itself uses the shared <code>config</code> tables.</li><li><b>Secrets.</b> The chart uses a Kubernetes Secret or Key Vault through the Secrets Store CSI driver. Nothing secret is kept in git.</li></ul></div></div>
+<div id="tab-evsec" class="tabpanel" hidden>
+<div class="page rdm secp"><style>.secp .sv{display:inline-block;font-size:11px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;border-radius:999px;padding:2px 9px;white-space:nowrap}.secp .sv.h{background:#fde8ea;color:#9b2222}.secp .sv.m{background:#fff2dc;color:#8a5200}.secp .sv.l{background:#eef1f7;color:#33415c}.secp table.rt td.f{min-width:210px}.secp .num.h b{color:#9b2222}.secp .num.m b{color:#8a5200}.secp .num.l b{color:#33415c}</style>
+<div class="warn" style="margin:10px 0 14px"><b>Security.</b> A review of how the services talk to each other, read from this page, the repository and the PR 34 code review. It is a review of the design and the code, not of the running cluster.</div>
+<p class="lead">The internal services (<code>user-service</code>, <code>invitation-service</code>, <code>workflow-worker</code>, <code>onboard-rules</code>, <code>onboard-mcp</code>) are not on the internet, but nothing in the design stops a compromised pod from reaching them. They trust a static key, and trust the caller for who the user is. These are the holes, most serious first.</p>
+
+<div class="nums">
+<div class="num h"><b>4</b><span>High</span></div>
+<div class="num m"><b>4</b><span>Medium</span></div>
+<div class="num l"><b>3</b><span>Lower</span></div>
+</div>
+
+<h2>Findings</h2>
+<table class="rt">
+<tr><th>#</th><th>Severity</th><th>Finding</th><th>Why it matters</th><th>Fix</th></tr>
+<tr><td class="c">1</td><td><span class="sv h">High</span></td><td class="f"><b>Nothing enforces who can reach whom inside the cluster</b></td><td>The internal pods are <code>ClusterIP</code>-only, which stops the internet but not another pod. The page says to add a NetworkPolicy &ldquo;if the cluster enforces policies&rdquo;. If it does not, a compromised <code>web-customer</code> or <code>bff-customer</code> pod can call every internal service, and only a static key stands in the way.</td><td>Turn on a network policy engine in AKS. Default deny, then allow each caller to each service by name (for example <code>bff-customer</code> to <code>user-service</code> and <code>invitation-service</code>).</td></tr>
+<tr><td class="c">2</td><td><span class="sv h">High</span></td><td class="f"><b>One database, one blast radius</b></td><td><code>user-service</code>, <code>bff-customer</code>, <code>onboard-rules</code> and <code>workflow-worker</code> connect with <code>DATABASE_URL</code> to the same database and the <code>onboard</code>, <code>config</code> and <code>runtime</code> schemas. &ldquo;<code>user-service</code> owns writes to <code>onboard.user*</code>&rdquo; is only a convention. One compromised service can read and write users, roles, workflow definitions and case state.</td><td>One database role per service, with schema and table grants that match what it needs (the worker writes <code>runtime</code> and only reads <code>config</code>). <code>db-migrate</code> is the only owner role.</td></tr>
+<tr><td class="c">3</td><td><span class="sv h">High</span></td><td class="f"><b>Identity travels in plain headers over unencrypted HTTP</b></td><td>A caller proves itself with a static per-service key. Who the user is and which tenants they may see arrive in <code>X-Actor-Uid</code> and <code>X-Tenant-Scope</code>, which the receiver trusts. Anything that holds a key can claim to be any user in any tenant, and traffic inside the cluster is neither encrypted nor mutually authenticated, so a key can be sniffed or replayed. On <code>/events</code> the <code>event-source</code> key skips the tenant scope altogether.</td><td><code>session-core</code> already mints short-lived signed service tokens that carry the user, the session and the user&rsquo;s tenants. Use them between services instead of a static key plus headers. Add mutual TLS (a service mesh or AKS workload identity), so a service is identified by who it is and not by a string.</td></tr>
+<tr><td class="c">4</td><td><span class="sv h">High</span></td><td class="f"><b>Event authenticity at the event door</b></td><td>Events decide case state (signed in, validation passed, credit approved), and one key covers every source and every event type. The dedupe key is the only replay protection and the sender picks it: send a legitimate event&rsquo;s expected <code>dedupe_key</code> first and the real event is silently dropped.</td><td>Bind each source to the event types it may raise. Include the source in the dedupe key. Add a signed timestamp to reject replays. Do this before the Kafka and MuleSoft integration layer is placed in front of the worker.</td></tr>
+<tr><td class="c">5</td><td><span class="sv m">Medium</span></td><td class="f"><b>Workflow Runner and the worker token</b></td><td>The Runner (<code>/wf-runner</code>) fires events and moves time. The page keeps the worker token in browser <code>sessionStorage</code>; the intent is to proxy it through <code>bff-internal</code> with the token kept server-side. The code also refuses the test UI unless <code>ENVIRONMENT=local</code>, while this page says Dev and QA need it.</td><td>Decide which is intended. Keep the token off the browser, put the proxy behind a permission (<code>@requires</code>), and do not enable the Runner in any environment that holds real customer data.</td></tr>
+<tr><td class="c">6</td><td><span class="sv m">Medium</span></td><td class="f"><b>No egress restriction</b></td><td>Pods may call out freely (Okta, the Claude API, Supabase, partner APIs). A compromised pod can send data anywhere.</td><td>An egress policy or Azure Firewall rules that allow only the known hosts.</td></tr>
+<tr><td class="c">7</td><td><span class="sv m">Medium</span></td><td class="f"><b>Static keys, no rotation</b></td><td>Keys come from Key Vault, but nothing says how they are rotated or when they expire. A leaked key stays valid.</td><td>Accept two active keys per caller, so a key can be rotated without downtime. Move to the signed tokens of finding 3.</td></tr>
+<tr><td class="c">8</td><td><span class="sv m">Medium</span></td><td class="f"><b>The Okta event hook is public</b></td><td><code>/api/webhooks/okta/events</code> is on the public ingress and can change a user&rsquo;s status. How it checks that a request really comes from Okta (the one-time verification and a shared-secret header) was not confirmed in this review.</td><td>Confirm the check, and reject anything that fails it. Log refusals.</td></tr>
+<tr><td class="c">9</td><td><span class="sv l">Lower</span></td><td class="f"><b><code>NOTIFY</code> channels are open to any database client</b></td><td>Any client can send on <code>workflow_inbox</code> and <code>workflow_outbox</code>. The message carries no data and is ignored, so the worst case is a flood of wake-ups.</td><td>Covered by finding 2 (a role per service).</td></tr>
+<tr><td class="c">10</td><td><span class="sv l">Lower</span></td><td class="f"><b>Outbound adapters</b></td><td><code>call_adapter</code> and <code>invite_user</code> call out from inside the cluster. If a destination ever comes from event data, that is a server-side request forgery risk.</td><td>Keep destinations in configuration, never in an event.</td></tr>
+<tr><td class="c">11</td><td><span class="sv l">Lower</span></td><td class="f"><b>Per-person credentials exist in one place only</b></td><td><code>onboard-mcp</code> binds the acting user to a per-person credential. The worker and the rules service still take the user from a header.</td><td>Use the same signed token everywhere (finding 3).</td></tr>
+</table>
+
+<div class="cols">
+<div class="box"><h3>Do these three first</h3>
+<ul>
+<li><b>Network policy:</b> default deny, then allow each named caller to each service (finding 1).</li>
+<li><b>One database role per service</b>, with schema grants (finding 2).</li>
+<li><b>Signed per-request service tokens and mutual TLS</b> between services (finding 3).</li>
+</ul>
+<p class="src">Together they remove most of what an attacker gets from one compromised pod.</p></div>
+<div class="box"><h3>To confirm before relying on this</h3>
+<ul>
+<li>Does the AKS cluster enforce NetworkPolicy, and is there an egress policy?</li>
+<li>Which database user does each service connect as, and what can it write?</li>
+<li>Is the service-to-service traffic encrypted (mesh, mTLS), or plain HTTP?</li>
+<li>How does the Okta hook verify its caller?</li>
+<li>Is the Workflow Runner meant for Dev and QA, or local only?</li>
+</ul></div>
+</div>
+
+<p class="src">Source: this page, the repository (ADR-0007 on authorization, <code>session-core</code> service tokens, the worker and rules services) and the PR 34 code review. Not a penetration test.</p>
+</div>
+</div>
+<!-- walkthrough:panel:start -->
+<div id="tab-evwalk" class="tabpanel" hidden>
+<div class="page wk">
+<style>
+.wk{--navy:#0e1f3d;--blue:#2457d6;--purple:#6b4fd6;--green:#1f8a4c;--greenbg:#e6f4ec;--amber:#a86200;--amberbg:#fff4de;--grey:#6b7689;--red:#b3261e;--redbg:#fdecea}
+.wk h2{margin:6px 0 2px}
+.wk .wk-lead{color:#4d596d;max-width:110ch;margin:0 0 12px}
+.wk .bar{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;background:#fff;border:1px solid #dfe5ef;border-radius:12px;padding:8px 12px;margin:0 0 10px;position:sticky;top:50px;z-index:25;box-shadow:0 4px 12px rgba(15,30,60,.12)}
+.wk .bar .wk-grp{display:flex;gap:6px;align-items:center}
+.wk button{font:600 13px "Segoe UI",system-ui,sans-serif;border:1px solid #cfd8e8;background:#fff;color:#1b2433;border-radius:8px;padding:7px 12px;cursor:pointer}
+.wk button:hover:not(:disabled){border-color:var(--blue);color:var(--blue)}
+.wk button:disabled{opacity:.4;cursor:default}
+.wk button.go{background:var(--blue);border-color:var(--blue);color:#fff}
+.wk button.go:hover:not(:disabled){color:#fff;filter:brightness(1.08)}
+.wk button.wk-on{background:#e8eefc;border-color:var(--blue);color:var(--blue)}
+.wk .dots{display:flex;gap:6px;flex-wrap:wrap}
+.wk .dots button{padding:6px 10px;min-width:34px}
+.wk .dots button.cur{background:var(--navy);border-color:var(--navy);color:#fff}
+.wk .dots button.seen{border-color:var(--blue)}
+.wk .prog{flex:1 1 120px;height:5px;background:#e6ebf4;border-radius:4px;overflow:hidden;min-width:100px}
+.wk .prog i{display:block;height:100%;width:0;background:var(--blue);transition:width .3s}
+.wk .stage{background:#fff;border:1px solid #dfe5ef;border-radius:14px;padding:6px;box-shadow:0 1px 3px rgba(15,30,60,.06)}
+.wk svg{display:block;width:100%;height:auto;margin:0 auto}
+.wk svg text{font-family:"Segoe UI",system-ui,sans-serif}
+.wk .tech{display:none}
+.wk.t .tech{display:inline}
+.wk.t .biz{display:none}
+.wk .below{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:12px;margin-top:12px}
+@media(max-width:980px){.wk .below{grid-template-columns:1fr}}
+.wk .say{background:#fff;border:1px solid #dfe5ef;border-radius:14px;padding:14px 18px;min-height:210px}
+.wk .say .sn{font-size:12px;letter-spacing:.12em;text-transform:uppercase;color:var(--blue);font-weight:700}
+.wk .say h3{margin:2px 0 8px;font-size:22px;color:var(--navy)}
+.wk .say .cap{font-size:18px;line-height:1.45;color:#1b2433;min-height:54px;margin:0 0 8px}
+.wk .say .why{font-size:14.5px;color:#4d596d;margin:0}
+.wk .say .why b{color:var(--navy)}
+.wk .say .techbox_unused{display:none;margin-top:10px;background:#f4f7fc;border:1px solid #dbe3f0;border-radius:10px;padding:8px 12px;font-size:13.5px;color:#33415c}
+.wk.t .say .techbox{display:block}
+.wk .say .techbox_unused code{background:#e8eefc;border-radius:4px;padding:0 4px;font-size:12.5px}
+.wk .card{background:#fff;border:1px solid #dfe5ef;border-radius:12px;padding:8px 12px;min-height:96px}
+.wk .card h4{margin:0 0 5px;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:#5b6a85}
+.wk .wk-row{font-size:13px;display:flex;gap:6px;align-items:center;margin:3px 0;flex-wrap:wrap}
+.wk .wk-row .e{font-family:ui-monospace,Consolas,monospace;font-size:12px;color:var(--navy)}
+.wk .pill{display:inline-block;border-radius:999px;padding:0 8px;font-size:11.5px;font-weight:700;background:#e8eefc;color:var(--blue)}
+.wk .pill.g{background:var(--greenbg);color:var(--green)}
+.wk .pill.a{background:var(--amberbg);color:var(--amber)}
+.wk .pill.r{background:var(--redbg);color:var(--red)}
+.wk .pill.x{background:#eceff4;color:var(--grey);text-decoration:line-through}
+.wk .new{animation:wkin .6s ease}
+@keyframes wkin{from{background:#fff3a8}to{background:transparent}}
+.wk .wk-chip{display:inline-block;border:1px solid #cfd8e8;border-radius:8px;padding:1px 8px;font-size:12px;margin:2px 4px 2px 0;color:#6b7689;background:#fafbfd}
+.wk .wk-chip.wk-on{border-color:var(--green);color:var(--green);background:var(--greenbg);font-weight:700}
+.wk .wk-chip.bad{border-color:var(--red);color:var(--red);background:var(--redbg);font-weight:700}
+.wk .where{margin:6px 0 0;font-size:13px;color:#33415c}
+.wk .whatif{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:10px 0 0}
+.wk .whatif span{font-size:13px;color:#4d596d;font-weight:600}
+.wk .sum{display:none;margin-top:6px}
+.wk .sum.show{display:block}
+.wk .sum ul{margin:6px 0 0;padding-left:20px;font-size:15px}
+.wk .sum li{margin:3px 0}
+@media(prefers-reduced-motion:reduce){.wk .new{animation:none}.wk .prog i{transition:none}}
+
+.wk .fams{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;margin:0 0 10px}
+@media(max-width:1100px){.wk .fams{grid-template-columns:repeat(3,minmax(0,1fr))}}
+.wk .fam{background:#fff;border:1px solid #dfe5ef;border-left:6px solid var(--f);border-radius:10px;padding:6px 10px;font-size:12.5px;line-height:1.35;color:#33415c}
+.wk .fam b{display:block;font-size:13.5px;color:var(--f)}
+.wk .fam code{font-size:11.5px;background:#f1f4fa;border-radius:4px;padding:0 3px;overflow-wrap:anywhere}
+.wk .fam.lit{box-shadow:0 0 0 2px var(--f)}
+.wk .stage svg text{font-family:"Segoe UI",system-ui,sans-serif}
+.wk .stage .wk-note{font-size:14px;color:#33415c;padding:2px 10px 6px;min-height:22px}
+.wk .stage .wk-note b{color:var(--navy)}
+.wk .wk-st{display:grid;grid-template-columns:1fr 1fr;gap:10px;align-content:start}
+.wk .say ol{margin:4px 0 8px;padding:0;list-style:none}
+.wk .say ol li{display:flex;gap:10px;align-items:flex-start;margin:6px 0;font-size:16px;line-height:1.4;color:#1b2433;animation:wkin .6s ease}
+.wk .say ol li i{flex:0 0 24px;height:24px;border-radius:50%;background:var(--f,#2457d6);color:#fff;font:700 13px/24px "Segoe UI",system-ui,sans-serif;text-align:center;font-style:normal;margin-top:1px}
+.wk .say .ft{display:inline-block;font-size:12px;font-weight:700;border-radius:999px;padding:1px 10px;color:#fff;background:var(--f,#2457d6);margin-left:8px;vertical-align:3px;letter-spacing:.02em}
+.wk .say .why{border-top:1px solid #e6ebf4;padding-top:8px;display:none}
+.wk .say .why.show{display:block}
+.wk .dots .sep{width:10px}
+.wk .dots button.side{border-style:dashed}
+.wk .dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--f);margin-right:5px}
+.wk .sum{display:none}
+.wk .sum.show{display:block}
+.wk .sum ul{margin:4px 0 0;padding-left:20px;font-size:15px}
+#wk-arch g[data-k]{transition:opacity .3s;pointer-events:none}
+#wk-arch g.wk-dim{opacity:.28}
+#wk-arch g.hl .ar{stroke:var(--f);stroke-width:4;fill:#f4f8ff}
+#wk-arch g.hl .aband{stroke:var(--f);stroke-width:4}
+#wk-arch .wk-tok text{font:700 13px "Segoe UI",system-ui,sans-serif;text-anchor:middle;pointer-events:none}
+#wk-arch .wk-bdg text{font:700 13px "Segoe UI",system-ui,sans-serif;text-anchor:middle;fill:#fff}
+</style>
+
+<div>
+<h2>Walkthrough: one onboarding, event by event</h2>
+<p class="wk-lead">Patel Ophthalmology is being onboarded. Everything that happens to the case reaches the engine as an <b>event</b>, and every event comes from one of five places. The diagram below is the Architecture tab itself: the same boxes, the same arrows. Watch where each kind of event is born, and what the engine does with it. Arrow keys step through; Space plays on.</p>
+</div>
+
+<div class="fams" id="wk-fams"></div>
+
+<div class="bar">
+  <div class="wk-grp"><button id="wk-back" aria-label="Previous scene">&#9664; Back</button><button id="wk-play" class="go" aria-label="Play all scenes">&#9654; Play all</button><button id="wk-next" aria-label="Next scene">Next &#9654;</button><button id="wk-replay" aria-label="Replay this scene">&#8634; Replay</button></div>
+  <div class="dots" id="wk-dots" role="tablist" aria-label="Scenes"></div>
+  <div class="wk-grp" role="group" aria-label="Detail level"><button id="wk-biz" class="wk-on">Business</button><button id="wk-tech">Technical</button></div>
+</div>
+
+<div class="stage"><div class="wk-note" id="wk-note" aria-live="polite"></div><div id="wk-stage"></div></div>
+
+<div class="whatif">
+  <span>Side paths</span>
+  <button id="wf-dup">The same event arrives twice</button>
+</div>
+
+<div class="below">
+  <div class="say" aria-live="polite">
+    <div class="sn" id="wk-sn">Scene 1</div>
+    <h3 id="wk-title"></h3>
+    <ol id="wk-steps"></ol>
+    <p class="why" id="wk-why"></p>
+    <div class="sum" id="wk-sum"></div>
+  </div>
+  <div class="wk-st">
+    <div class="card"><h4>Event inbox</h4><div id="s-inbox"></div></div>
+    <div class="card"><h4>What is true (facts)</h4><div id="s-facts"></div><p class="where" id="s-where"></p></div>
+    <div class="card"><h4>Outbox (the actions decided)</h4><div id="s-outbox"></div></div>
+    <div class="card"><h4>Scheduled events</h4><div id="s-timers"></div></div>
+  </div>
+</div>
+</div>
+</div>
+<!-- walkthrough:panel:end -->
+<script>
+(function(){
+  var tabs=document.querySelectorAll('.tabs button');
+  function show(n){
+    document.querySelectorAll('.tabpanel').forEach(function(p){p.hidden=(p.id!=='tab-'+n)});
+    tabs.forEach(function(b){b.classList.toggle('on',b.dataset.tab===n)});
+    window.scrollTo(0,0);
+    if(history.replaceState)history.replaceState(null,'',n==='evdeploy'?'#deployment':n==='evsec'?'#security':n==='evwalk'?'#walkthrough':'#architecture');
+    if(n==='evwalk'&&window.__wkOpen)window.__wkOpen();
+  }
+  tabs.forEach(function(b){b.addEventListener('click',function(){show(b.dataset.tab)})});
+  if(location.hash==='#deployment')show('evdeploy');
+  if(location.hash==='#security')show('evsec');
+  if(location.hash.indexOf('#walkthrough')===0){window.__wkStart=(/#walkthrough\/(\d+)/.exec(location.hash)||[])[1];window.__wkTech=/#walkthrough\/\d+\/t/.test(location.hash);show('evwalk');}
+})();
+</script>
+<script>
+/* walkthrough:script:start */
+(function(){
+  'use strict';
+  var root=document.querySelector('#tab-evwalk .wk');
+  if(!root) return;
+  var NS='http://www.w3.org/2000/svg';
+  function $(id){return document.getElementById(id);}
+  function el(t,c,x){var e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e;}
+  function se(t,a){var e=document.createElementNS(NS,t);for(var k in a)e.setAttribute(k,a[k]);return e;}
+  var reduce=!!(window.matchMedia&&window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  var ABORT={abort:true};
+
+  /* ---------- the five kinds of event, by who raises them ---------- */
+  var FAM={
+    ext:{n:'External system',col:'#d9822b',who:'Okta, DocuSign, HIBCC, NPI, LexisNexis, Document AI and manufacturers answer or report.',ex:'okta.invitation.sent'},
+    mck:{n:'McKesson system',col:'#7a4fd6',who:'Salesforce through MuleSoft, SAP and MDM, the order system.',ex:'salesforce.opportunity.secure_voc'},
+    onb:{n:'OnBoard',col:'#2457d6',who:'The customer portal and the Command Center screens of staff.',ex:'portal.customer.signed_in'},
+    wfe:{n:'Workflow engine (WFE)',col:'#12805c',who:'The engine itself: a timer that comes due, an executor result, a milestone.',ex:'workflow.timer.s02_reminder.due'},
+    sla:{n:'SLA',col:'#c0392b',who:'An SLA clock: its warning and its breach, planned by the controller.',ex:'workflow.sla.<clock>.warning'}
+  };
+  var FAMS=['ext','mck','onb','wfe','sla'];
+
+  var EV={
+    voc:{n:'salesforce.opportunity.secure_voc',b:'Deal reaches Secure VOC',f:'mck'},
+    look:{n:'adapters.lookup.responded',b:'A lookup answered',f:'ext'},
+    rel:{n:'command_center.case.released',b:'Sales releases the case',f:'onb'},
+    inv:{n:'okta.invitation.sent',b:'Invitation sent',f:'ext'},
+    sign:{n:'portal.customer.signed_in',b:'Customer signed in',f:'onb'},
+    rem:{n:'workflow.timer.s02_reminder.due',b:'48 h reminder is due',f:'wfe'},
+    lock:{n:'workflow.timer.s02_lockout.due',b:'72 h lock-out is due',f:'wfe'},
+    slaw:{n:'workflow.sla.<clock>.warning',b:'SLA warning',f:'sla'},
+    slab:{n:'workflow.sla.<clock>.breach',b:'SLA breached',f:'sla'},
+    fail:{n:'executor.call.failed',b:'A call failed for good',f:'wfe'},
+    replay:{n:'executor.replay.succeeded',b:'The retry worked',f:'wfe'},
+    canc:{n:'command_center.onboarding.cancelled',b:'Case cancelled',f:'onb'}
+  };
+
+  /* ---------- clone the Architecture diagram: same boxes, same arrows ---------- */
+  var stage=$('wk-stage'),svg=null,ov=null,GEO={};
+  function build(){
+    if(svg) return true;
+    var src=$('evarch');
+    if(!src){stage.textContent='The Architecture diagram is not on this page.';return false;}
+    var css='',styles=document.querySelectorAll('#archwrap style'),i;
+    for(i=0;i<styles.length;i++) if(styles[i].textContent.indexOf('#evarch')>=0) css+=styles[i].textContent;
+    css=css.replace(/#archpop[^{}]*\{[^}]*\}/g,'').replace(/#evarch/g,'#wk-arch');
+    var sty=document.createElement('style');sty.textContent=css;stage.appendChild(sty);
+    svg=src.cloneNode(true);
+    var n=svg.querySelectorAll('[id]');
+    for(i=0;i<n.length;i++) n[i].setAttribute('id','wk-'+n[i].getAttribute('id'));
+    svg.setAttribute('id','wk-arch');
+    svg.setAttribute('aria-label','The architecture of the workflow engine, with the events moving through it');
+    var ms=svg.querySelectorAll('[marker-end],[marker-start]');
+    ['marker-end','marker-start'].forEach(function(a){
+      for(var m=0;m<ms.length;m++){var v=ms[m].getAttribute(a);if(v)ms[m].setAttribute(a,v.replace('url(#','url(#wk-'));}
+    });
+    var cl=svg.querySelectorAll('.clk');
+    for(i=0;i<cl.length;i++){cl[i].removeAttribute('tabindex');cl[i].removeAttribute('role');cl[i].removeAttribute('aria-label');cl[i].setAttribute('class',(cl[i].getAttribute('class')||'').replace('clk','').trim());}
+    var gs=svg.querySelectorAll('g[data-k]');
+    for(i=0;i<gs.length;i++){
+      var k=gs[i].getAttribute('data-k');
+      var r=gs[i].querySelector('rect.ar')||gs[i].querySelector('rect.aband');
+      if(r) GEO[k]={x:+r.getAttribute('x'),y:+r.getAttribute('y'),w:+r.getAttribute('width'),h:+r.getAttribute('height'),g:gs[i],bdg:0};
+    }
+    ov=se('g',{id:'wk-ov'});svg.appendChild(ov);
+    stage.appendChild(svg);
+    return true;
+  }
+  function C(k){var g=GEO[k];return [g.x+g.w/2,g.y+g.h/2];}
+  function R(k){var g=GEO[k];return [g.x+g.w,g.y+g.h/2];}
+  function Lf(k){var g=GEO[k];return [g.x,g.y+g.h/2];}
+  var DOOR='Event door',INBOX='Event inbox',CTL='Workflow controller',OUTB='Outbox',EXE='Action executor',SCH='Scheduled events',INT='Integration layer',PG='PostgreSQL',RULE='Rule engine',PLAT='Onboard platform services',OUTS='Outside systems it calls',EXT='External systems',SF='Salesforce',CC='Command Center',CP='Customer portal';
+
+  /* routes, worked out from the boxes so they follow the diagram */
+  function toInt(k){var r=R(k);return [r,[C(INT)[0],r[1]]];}
+  function intToDoor(k){var r=R(k),ic=C(INT)[0];return [[ic,r[1]],[ic,C(DOOR)[1]],Lf(DOOR),C(DOOR)];}
+  function engineToDoor(from){var f=C(from),x=Lf(from)[0]-17;return [f,[x,f[1]],[x,C(DOOR)[1]],Lf(DOOR),C(DOOR)];}
+  function resultsToInbox(){var e=C(EXE),rx=R(EXE)[0]+16;return [e,[rx,e[1]],[rx,C(INBOX)[1]],C(INBOX)];}
+  var ROUTE={
+    doorInbox:function(){return [C(DOOR),C(INBOX)];},
+    inCtl:function(){return [C(INBOX),C(CTL)];},
+    ctlOut:function(){return [C(CTL),C(OUTB)];},
+    outExe:function(){return [C(OUTB),C(EXE)];},
+    exeSch:function(){return [C(EXE),C(SCH)];},
+    ctlSch:function(){var c=C(CTL),x=Lf(CTL)[0]-30;return [c,[x,c[1]],[x,C(SCH)[1]],C(SCH)];},
+    ctlRule:function(){var c=C(CTL),rx=R(CTL)[0]+45;return [c,[rx,c[1]],[rx,C(RULE)[1]],C(RULE)];},
+    exePlat:function(){var e=C(EXE);return [e,[GEO[PLAT].x,e[1]],C(PLAT)];},
+    exeOuts:function(){var e=C(EXE),rx=R(EXE)[0]+35;return [e,[e[0],e[1]+47],[rx,e[1]+47],[rx,C(OUTS)[1]],C(OUTS)];}
+  };
+  function rev(p){return p.slice().reverse();}
+
+  /* ---------- player state ---------- */
+  var tech=false,speed=0.4,playing=false,gen=0,FAST=false,cur=-1,done={},booted=false;
+  var st=null,fresh={},last=null,stepNo=0;
+  function S0(){return {inbox:[],facts:{},outbox:[],timers:[],status:'active',where:'The case has not started.'};}
+  var FACTS=['lookups_done','released','step1_complete','invitation_sent','invitation_failed','customer_signed_in'];
+
+  function pill(x,k){return el('span','pill '+(k||''),x);}
+  function nm(r){var s=el('span','');s.appendChild(el('span','e tech',r.t));s.appendChild(el('span','e biz',r.b||r.t));return s;}
+  function dotOf(f){var d=el('span','dot');d.style.setProperty('--f',FAM[f].col);return d;}
+
+  function paint(){
+    if(FAST) return;
+    var e=$('s-inbox');e.textContent='';
+    if(!st.inbox.length) e.appendChild(el('div','wk-row','nothing yet'));
+    st.inbox.forEach(function(r,i){
+      var d=el('div','wk-row'+(fresh['i'+i]?' new':''));d.appendChild(dotOf(r.f));d.appendChild(nm(r));
+      d.appendChild(pill(r.s,r.s==='processed'?'g':r.s==='duplicate'?'x':''));e.appendChild(d);
+    });
+    e=$('s-facts');e.textContent='';
+    FACTS.forEach(function(f){
+      var on=!!st.facts[f];e.appendChild(el('span','wk-chip'+(on?(f==='invitation_failed'?' bad':' wk-on'):''),(on?'✓ ':'○ ')+f.replace(/_/g,' ')));
+    });
+    $('s-where').textContent=st.where+(st.status!=='active'?'  Status: '+st.status+'.':'');
+    e=$('s-outbox');e.textContent='';
+    if(!st.outbox.length) e.appendChild(el('div','wk-row','nothing yet'));
+    st.outbox.forEach(function(r,i){
+      var d=el('div','wk-row'+(fresh['o'+i]?' new':''));d.appendChild(nm(r));
+      d.appendChild(pill(r.s,r.s==='done'?'g':r.s==='pending'?'a':r.s==='dead letter'?'r':r.s==='cancelled'?'x':''));e.appendChild(d);
+    });
+    e=$('s-timers');e.textContent='';
+    if(!st.timers.length) e.appendChild(el('div','wk-row','none scheduled'));
+    st.timers.forEach(function(r,i){
+      var d=el('div','wk-row'+(fresh['t'+i]?' new':''));d.appendChild(dotOf(r.f));d.appendChild(nm(r));d.appendChild(el('span','',r.after));
+      d.appendChild(pill(r.s,r.s==='delivered'?'g':r.s==='scheduled'?'a':'x'));e.appendChild(d);
+    });
+    fresh={};
+  }
+  function addInbox(ev,s){st.inbox.push({t:ev.n,b:ev.b,f:ev.f,s:s||'new'});fresh['i'+(st.inbox.length-1)]=1;paint();}
+  function procInbox(){st.inbox.forEach(function(r){if(r.s==='new')r.s='processed';});paint();}
+  function fact(f,on){st.facts[f]=on!==false;paint();}
+  function where(x){st.where=x;paint();}
+  function addOut(t,b,s){st.outbox.push({t:t,b:b,s:s||'pending'});fresh['o'+(st.outbox.length-1)]=1;paint();}
+  function setOut(t,s){for(var i=st.outbox.length-1;i>=0;i--){if(st.outbox[i].t===t){st.outbox[i].s=s;fresh['o'+i]=1;paint();return;}}}
+  function setAll(t,s,from){st.outbox.forEach(function(r,i){if(r.t===t&&r.s===from){r.s=s;fresh['o'+i]=1;}});paint();}
+  function addTimer(t,b,f,after){st.timers.push({t:t,b:b,f:f,after:after,s:'scheduled'});fresh['t'+(st.timers.length-1)]=1;paint();}
+  function setTimer(t,s){st.timers.forEach(function(r,i){if(r.t===t&&r.s==='scheduled'){r.s=s;fresh['t'+i]=1;}});paint();}
+
+  /* ---------- time and motion ---------- */
+  function frame(ms,on){
+    if(FAST) return Promise.resolve();
+    var my=gen,dur=Math.max(30,ms/speed);if(reduce) dur=Math.min(dur,120);
+    return new Promise(function(res,rej){
+      var t0=null;
+      function tick(now){
+        if(my!==gen){rej(ABORT);return;}
+        if(t0===null)t0=now;
+        var p=Math.min(1,(now-t0)/dur);
+        if(on)on(p);
+        if(p>=1)res();else requestAnimationFrame(tick);
+      }
+      requestAnimationFrame(tick);
+    });
+  }
+  function wait(ms){return frame(ms,null);}
+  function mkTok(label,f,act){
+    var w=Math.round(label.length*7.4+26),g=se('g',{'class':'wk-tok'});
+    var r=se('rect',{x:-w/2,y:-13,width:w,height:26,rx:13});
+    if(act){r.setAttribute('fill','#fff');r.setAttribute('stroke','#0e1f3d');r.setAttribute('stroke-width','2');r.setAttribute('stroke-dasharray','5 3');}
+    else{r.setAttribute('fill',FAM[f].col);r.setAttribute('stroke','#fff');r.setAttribute('stroke-width','2');}
+    var t=se('text',{y:5,fill:act?'#0e1f3d':'#fff'});t.textContent=label;
+    g.appendChild(r);g.appendChild(t);g.setAttribute('filter','drop-shadow(0 2px 3px rgba(0,0,0,.3))');
+    return g;
+  }
+  /* an event token is a coloured pill; an action token is a dashed white one */
+  function fly(pts,ev,opt){
+    if(FAST) return Promise.resolve(null);
+    opt=opt||{};
+    var act=!!opt.act;
+    var label=act?'▸ '+(tech?opt.t:(opt.b||opt.t)):(tech?ev.n:ev.b);
+    var g=mkTok(label,ev&&ev.f,act);ov.appendChild(g);
+    var segs=[],len=0,i;
+    for(i=1;i<pts.length;i++){var dx=pts[i][0]-pts[i-1][0],dy=pts[i][1]-pts[i-1][1],d=Math.sqrt(dx*dx+dy*dy);segs.push(d);len+=d;}
+    function at(p){var tgt=p*len,a=0;for(var s=0;s<segs.length;s++){if(tgt<=a+segs[s]||s===segs.length-1){var q=segs[s]?(tgt-a)/segs[s]:1;q=Math.max(0,Math.min(1,q));return [pts[s][0]+(pts[s+1][0]-pts[s][0])*q,pts[s][1]+(pts[s+1][1]-pts[s][1])*q];}a+=segs[s];}return pts[pts.length-1];}
+    g.setAttribute('transform','translate('+pts[0][0]+','+pts[0][1]+')');
+    return frame(Math.max(450,len/0.45),function(p){var q=at(p<.5?2*p*p:1-Math.pow(-2*p+2,2)/2);g.setAttribute('transform','translate('+q[0]+','+q[1]+')');})
+      .then(function(){if(!opt.keep&&g.parentNode)g.parentNode.removeChild(g);return g;},function(e){if(g.parentNode)g.parentNode.removeChild(g);throw e;});
+  }
+  function ACT(t,b){return {act:true,t:t,b:b||t};}
+  function many(list){return Promise.all(list);}
+
+  /* ---------- stage dressing: spotlight, step badges ---------- */
+  function spot(keys){
+    if(FAST||!svg) return;
+    for(var k in GEO){
+      var g=GEO[k].g;
+      if(!keys||keys.indexOf(k)>=0) g.classList.remove('wk-dim');else g.classList.add('wk-dim');
+    }
+  }
+  function lit(key,f){
+    if(FAST||!GEO[key]) return;
+    GEO[key].g.style.setProperty('--f',FAM[f||'onb'].col);GEO[key].g.classList.add('hl');
+  }
+  function clearStage(){
+    if(!svg) return;
+    while(ov.firstChild) ov.removeChild(ov.firstChild);
+    for(var k in GEO){GEO[k].g.classList.remove('hl');GEO[k].g.classList.remove('wk-dim');GEO[k].bdg=0;}
+    $('wk-note').textContent='';
+  }
+  function step(key,f,b,t){
+    if(FAST) return;
+    stepNo++;
+    var li=el('li','');li.style.setProperty('--f',FAM[f].col);
+    li.appendChild(el('i','',String(stepNo)));
+    var sp=el('span','');sp.appendChild(el('span','biz',b));sp.appendChild(el('span','tech',t||b));li.appendChild(sp);
+    $('wk-steps').appendChild(li);
+    if(key&&GEO[key]){
+      var g=GEO[key],bg=se('g',{'class':'wk-bdg'});
+      var cx=g.x+g.w-14-g.bdg*26,cy=g.y;g.bdg++;
+      bg.appendChild(se('circle',{cx:cx,cy:cy,r:12,fill:FAM[f].col,stroke:'#fff','stroke-width':2}));
+      var tx=se('text',{x:cx,y:cy+5});tx.textContent=String(stepNo);bg.appendChild(tx);ov.appendChild(bg);
+      lit(key,f);
+    }
+    var note=$('wk-note');note.textContent='';
+    note.appendChild(el('b','',stepNo+'. '));note.appendChild(el('span','biz',b));note.appendChild(el('span','tech',t||b));
+  }
+
+  /* ---------- the scenes ---------- */
+  var SC=[];
+  function SCENE(o){SC.push(o);}
+  /* an event from a source on the left: source, integration layer, event door, inbox */
+  async function comeIn(ev,src){
+    last={ev:ev,src:src};
+    await fly(toInt(src),ev);
+    step(INT,ev.f,'The integration layer recognises the message, matches it to the onboarding and hands it on in one defined format.','Recognises the message, matches the onboarding with the correlation path, reads the status and sends one event to POST /events.');
+    await fly(intToDoor(src),ev);
+    step(DOOR,ev.f,'The event door records what must exist first and writes one row in the inbox.','accept_event: finds the event definition, runs the prerequisite actions, writes the inbox row with a dedupe key.');
+    await fly(ROUTE.doorInbox(),ev);
+    addInbox(ev);
+    step(INBOX,ev.f,'The event waits in the inbox. An event only says: look at this onboarding again.','runtime.event_inbox; pg_notify(workflow_inbox) wakes the consumer, a 30 s scan backs it up.');
+  }
+
+  SCENE({lab:'1',title:'Five kinds of event',f:'onb',
+    nodes:[SF,CP,CC,EXT,INT,DOOR,INBOX,SCH],
+    play:async function(){
+      step(null,'onb','Everything that happens to a case is an event. Each event is raised by someone, and that decides its kind.','The engine changes state only by evaluating events. Every event has a source, and the source gives its family.');
+      var jobs={
+        ext:function(){return fly(toInt(EXT),EV.inv).then(function(){return fly(intToDoor(EXT),EV.inv);});},
+        mck:function(){return fly(toInt(SF),EV.voc).then(function(){return fly(intToDoor(SF),EV.voc);});},
+        onb:function(){return fly(toInt(CP),EV.sign).then(function(){return fly(intToDoor(CP),EV.sign);});},
+        wfe:function(){return fly(engineToDoor(SCH),EV.rem);},
+        sla:function(){return fly(engineToDoor(SCH),EV.slaw);}
+      };
+      var srcs={ext:EXT,mck:SF,onb:CP,wfe:SCH,sla:SCH};
+      var txts={
+        ext:['An external system answers or reports: Okta, DocuSign, HIBCC, NPI.','External system generated: okta.*, docusign.*, hibcc.*, document_ai.*, adapters.*, manufacturer.*'],
+        mck:['A McKesson system speaks: Salesforce through MuleSoft, SAP or MDM.','McKesson system generated: salesforce.*, and the order system.'],
+        onb:['OnBoard itself speaks: the customer in the portal, or staff in the Command Center.','OnBoard generated: portal.*, command_center.*'],
+        wfe:['The engine raises events for itself: a timer comes due, a call fails, a milestone is reached.','WFE generated: workflow.timer.*, executor.*, milestone.*.reached'],
+        sla:['A service-level clock raises its warning and its breach.','SLA generated: workflow.sla.<clock>.warning and .breach, planned by the SLA engine in the controller.']
+      };
+      for(var i=0;i<FAMS.length;i++){
+        var f=FAMS[i];
+        step(srcs[f],f,txts[f][0],txts[f][1]);
+        await jobs[f]();
+        await wait(250);
+      }
+      await wait(500);
+    },
+    why:'Colour tells you where an event came from. Whatever its colour, it enters through the same door and waits in the same inbox.'});
+
+  SCENE({lab:'2',title:'McKesson system generated: the deal starts the case',f:'mck',
+    nodes:[SF,INT,DOOR,INBOX,PG],
+    play:async function(){
+      step(SF,'mck','In Salesforce the opportunity for Patel Ophthalmology moves to Secure VOC. MuleSoft passes it on.','salesforce.opportunity.secure_voc, through MuleSoft and Kafka topics.');
+      await comeIn(EV.voc,SF);
+      where('The onboarding for Patel Ophthalmology has been created.');
+      step(PG,'mck','The tenant and the onboarding now exist in the database.','accept_event ran the start prerequisite: tenant and onboarding created in PostgreSQL, same transaction as the inbox row.');
+      await wait(700);
+    },
+    why:'The first event of a case is raised by a McKesson system, not by the engine.'});
+
+  SCENE({lab:'3',title:'The engine decides',f:'wfe',
+    nodes:[INBOX,CTL,RULE,PG,OUTB],
+    play:async function(){
+      step(INBOX,'wfe','A signal wakes the engine. It takes one onboarding at a time and reads its new events, oldest first.','The consumer claims one onboarding with FOR NO KEY UPDATE SKIP LOCKED; NOTIFY workflow_inbox or the 30 s scan wakes it.');
+      await fly(ROUTE.inCtl(),EV.voc);
+      step(CTL,'wfe','The controller is one pure function: what is true now, what just happened, what has to be done next.','evaluate(snapshot, state, now, rules) gives a Decision. It does not call anything.');
+      step(PG,'wfe','It reads only the published workflow, never the live configuration.','Reads the pinned definition_snapshot of the workflow version.');
+      await wait(500);
+      step(RULE,'wfe','When a fact depends on a rule, it asks the rule engine: yes or no.','satisfied(rule, state) and documents(rule, state) through the RuleEvaluator interface.');
+      var p=ROUTE.ctlRule();
+      await fly(p,{n:'is this rule satisfied?',b:'Is this rule met?',f:'wfe'});
+      await fly(rev(p),{n:'yes',b:'Yes',f:'wfe'});
+      procInbox();
+      step(CTL,'wfe','Decision for step 1: three lookups (LexisNexis, HIBCC, NPI) and a Sales review.','Decision: call_adapter x3, create_task (Sales review).');
+      step(OUTB,'wfe','The decision is written down as four actions, in the same transaction as the new state.','Four rows in runtime.outbox_action, one idempotency key each, plus pg_notify(workflow_outbox) delivered at commit.');
+      await fly(ROUTE.ctlOut(),{f:'wfe'},ACT('4 actions','4 actions to do'));
+      addOut('call_adapter','Look up LexisNexis');addOut('call_adapter','Look up HIBCC');addOut('call_adapter','Look up NPI');addOut('create_task','Sales review task');
+      where('Step 1 is running: lookups are asked for, Sales has a task.');
+      await wait(700);
+    },
+    why:'The controller decides but never does the work. It only writes down what has to be done.'});
+
+  SCENE({lab:'4',title:'The engine acts',f:'wfe',
+    nodes:[OUTB,EXE,PLAT,OUTS],
+    play:async function(){
+      step(OUTB,'wfe','The executor is woken by the outbox signal. It takes one action at a time and sends it once.','claim_next: the longest-waiting due row, FOR UPDATE SKIP LOCKED; status processing. A row left by a dead executor is claimed again after 300 s.');
+      await fly(ROUTE.outExe(),{f:'wfe'},ACT('create_task','Sales review task'));
+      step(EXE,'wfe','The executor picks the right sender for each kind of action.','Senders: create_task, send_notice, call_adapter, invite_user, schedule_event ...');
+      await fly(ROUTE.exePlat(),{f:'wfe'},ACT('create_task','Sales review task'));
+      setOut('create_task','done');
+      step(PLAT,'wfe','The Sales review task lands in the task queue of the platform.','The task service creates the task in its queue (onboarding_specialist).');
+      var names=[['Ask LexisNexis'],['Ask HIBCC'],['Ask NPI']];
+      var q=names.map(function(n,i){return wait(i*250).then(function(){return fly(ROUTE.exeOuts(),{f:'wfe'},ACT('call_adapter',n[0]));});});
+      step(OUTS,'wfe','The three lookups go out to LexisNexis, HIBCC and NPI at the same time.','call_adapter x3 through adapters/, idempotency key travels with each call.');
+      await many(q);
+      setAll('call_adapter','done','pending');
+      step(null,'wfe','The engine does not wait. The answers will come back later, as events.','An outside call is never part of the transaction; its answer is an event.');
+      await wait(700);
+    },
+    why:'The engine never waits on a call. Whatever comes back arrives as an event.'});
+
+  SCENE({lab:'5',title:'External system generated: the answers come back',f:'ext',
+    nodes:[EXT,INT,DOOR,INBOX,CTL],
+    play:async function(){
+      step(EXT,'ext','LexisNexis, HIBCC and NPI each answer, when they are ready. Each answer is an event.','adapters.lookup.responded, three times (LexisNexis, HIBCC, NPI).');
+      var ps=[0,1,2].map(function(i){
+        return wait(i*350).then(function(){return fly(toInt(EXT),EV.look);}).then(function(){return fly(intToDoor(EXT),EV.look);}).then(function(){return fly(ROUTE.doorInbox(),EV.look);}).then(function(){addInbox(EV.look);});
+      });
+      await many(ps);
+      step(INT,'ext','The integration layer turned each answer into the one defined format.','Messages of external systems are normalised before POST /events.');
+      step(INBOX,'ext','Three answers wait in the inbox.','Three rows, three dedupe keys.');
+      await wait(300);
+      await fly(ROUTE.inCtl(),EV.look);
+      procInbox();fact('lookups_done');
+      step(CTL,'ext','The controller sees that the lookups are done. Step 1 now waits for the Sales review.','Facts updated; the step stays open until the review task is answered.');
+      where('Lookups are done. Waiting for Sales to review the case.');
+      await wait(700);
+    },
+    why:'An answer from an outside system is just another event. It is never a return value.'});
+
+  SCENE({lab:'6',title:'OnBoard generated: staff release the case',f:'onb',
+    nodes:[CC,INT,DOOR,INBOX,CTL,OUTB],
+    play:async function(){
+      step(CC,'onb','A Sales person reviews the case in the Command Center and releases it.','command_center.case.released. The Command Center never writes state: it raises an event.');
+      await comeIn(EV.rel,CC);
+      await wait(200);
+      await fly(ROUTE.inCtl(),EV.rel);procInbox();
+      fact('released');fact('step1_complete');
+      step(CTL,'onb','Step 1 is complete. Step 2 starts: the customer must be invited to sign in.','Facts: released, step1_complete. Step 2 starts; its action is invite_user.');
+      await fly(ROUTE.ctlOut(),{f:'onb'},ACT('invite_user','Invite the customer'));
+      addOut('invite_user','Invite the customer');
+      step(OUTB,'onb','One action is queued: send the invitation.','Row invite_user, idempotency key from step, run and inputs.');
+      where('Step 2: the invitation is about to be sent.');
+      await wait(700);
+    },
+    why:'Staff never move a case by hand. They answer a task, and the answer is an event.'});
+
+  SCENE({lab:'7',title:'External system generated: the invitation, and time becomes an event',f:'ext',
+    nodes:[OUTB,EXE,OUTS,EXT,INT,DOOR,INBOX,CTL,SCH],
+    play:async function(){
+      step(EXE,'wfe','The executor sends the invitation to Okta.','invite_user sender, through the okta-client package.');
+      await fly(ROUTE.outExe(),{f:'wfe'},ACT('invite_user','Invite the customer'));
+      await fly(ROUTE.exeOuts(),{f:'wfe'},ACT('invite_user','Invite the customer'));
+      setOut('invite_user','done');
+      step(OUTS,'ext','Okta sends the sign-in invitation by email.','Okta Users API call; the result is an event, not a return value.');
+      await wait(400);
+      step(EXT,'ext','Okta reports back: the invitation is sent.','okta.invitation.sent');
+      await comeIn(EV.inv,EXT);
+      await wait(200);
+      await fly(ROUTE.inCtl(),EV.inv);procInbox();fact('invitation_sent');
+      step(CTL,'ext','Now the clock starts. The controller wants two things to happen later: a reminder, and a lock-out.','Two schedule_event actions: 48 h reminder and 72 h lock-out, counted on the business calendar.');
+      await fly(ROUTE.ctlOut(),{f:'wfe'},ACT('schedule_event x2','2 timers to set'));
+      addOut('schedule_event','Set the 48 h reminder');addOut('schedule_event','Set the 72 h lock-out');
+      await fly(ROUTE.outExe(),{f:'wfe'},ACT('schedule_event x2','2 timers to set'));
+      await fly(ROUTE.exeSch(),{f:'wfe'},ACT('schedule_event x2','2 timers to set'));
+      setAll('schedule_event','done','pending');
+      addTimer('workflow.timer.s02_reminder.due','Reminder to the customer','wfe','in 48 h');
+      addTimer('workflow.timer.s02_lockout.due','Lock-out of the invitation','wfe','in 72 h');
+      step(SCH,'wfe','Two timers are now kept by the engine. Time is an event too.','Rows in runtime.scheduled_event, with the due time and a dedupe key; deliver_due raises them through the event door.');
+      where('Step 2: the invitation is out. Waiting for the customer to sign in.');
+      await wait(700);
+    },
+    why:'The engine does not sleep and wait. It writes down what it will need later, and that later arrives as an event.'});
+
+  SCENE({lab:'8',title:'OnBoard generated: the customer signs in',f:'onb',
+    nodes:[CP,INT,DOOR,INBOX,CTL,SCH],
+    play:async function(){
+      step(CP,'onb','Dr. Patel opens the invitation and signs in to the portal.','portal.customer.signed_in');
+      await comeIn(EV.sign,CP);
+      await wait(200);
+      await fly(ROUTE.inCtl(),EV.sign);procInbox();fact('customer_signed_in');
+      step(CTL,'onb','Step 2 is done. The customer is in.','Fact customer_signed_in; the step completes.');
+      await fly(ROUTE.ctlSch(),{f:'wfe'},ACT('cancel timers','Cancel the timers'));
+      setTimer('workflow.timer.s02_reminder.due','cancelled');setTimer('workflow.timer.s02_lockout.due','cancelled');
+      step(SCH,'wfe','The reminder and the lock-out are no longer wanted, so they are cancelled. The rows stay as the record.','Scheduled events of a finished step are set to cancelled; the row stays.');
+      where('Step 2 is done. The next step can start.');
+      await wait(700);
+    },
+    why:'When the thing a timer was waiting for happens, the timer is cancelled. No reminder will ever be sent to someone who has signed in.'});
+
+  SCENE({lab:'A',side:true,from:6,title:'WFE generated: the customer does not sign in',f:'wfe',
+    nodes:[SCH,DOOR,INBOX,CTL,OUTB,EXE,PLAT],
+    play:async function(){
+      step(SCH,'wfe','48 hours go by. The reminder is due.','deliver_due raises each due event through the event door and marks it delivered.');
+      await fly(engineToDoor(SCH),EV.rem);await fly(ROUTE.doorInbox(),EV.rem);
+      setTimer('workflow.timer.s02_reminder.due','delivered');addInbox(EV.rem);
+      step(INBOX,'wfe','The engine raised this event for itself. It waits in the inbox like any other.','workflow.timer.s02_reminder.due, source: step action.');
+      await fly(ROUTE.inCtl(),EV.rem);procInbox();
+      step(CTL,'wfe','The controller decides: send the customer a reminder.','Action send_notice (email, in-app).');
+      await fly(ROUTE.ctlOut(),{f:'wfe'},ACT('send_notice','Remind the customer'));
+      addOut('send_notice','Remind the customer');
+      await fly(ROUTE.outExe(),{f:'wfe'},ACT('send_notice','Remind the customer'));
+      await fly(ROUTE.exePlat(),{f:'wfe'},ACT('send_notice','Remind the customer'));
+      setOut('send_notice','done');
+      step(PLAT,'wfe','The notification service sends the reminder.','Notification service: email and in-app channels.');
+      await wait(500);
+      step(SCH,'wfe','24 hours later the lock-out is due.','workflow.timer.s02_lockout.due');
+      await fly(engineToDoor(SCH),EV.lock);await fly(ROUTE.doorInbox(),EV.lock);
+      setTimer('workflow.timer.s02_lockout.due','delivered');addInbox(EV.lock);
+      await fly(ROUTE.inCtl(),EV.lock);procInbox();
+      step(CTL,'wfe','The controller applies the lock-out: the invitation can no longer be used.','Step 2 reacts to s02_lockout.due.');
+      where('The invitation was locked out after 72 hours.');
+      await wait(700);
+    },
+    why:'No one was watching a clock. The clock was a row, and when it came due it became an event.'});
+
+  SCENE({lab:'B',side:true,from:6,title:'SLA generated: a clock warns, then breaches',f:'sla',
+    nodes:[CTL,OUTB,EXE,SCH,DOOR,INBOX],
+    play:async function(){
+      step(CTL,'sla','A step can carry an SLA rule. When the step starts, the SLA engine inside the controller starts a clock.','SLA engine: clock events on steps start, pause and stop a clock. A start plans two schedule_event actions.');
+      await fly(ROUTE.ctlOut(),{f:'sla'},ACT('schedule_event x2','2 SLA events'));
+      await fly(ROUTE.outExe(),{f:'sla'},ACT('schedule_event x2','2 SLA events'));
+      await fly(ROUTE.exeSch(),{f:'sla'},ACT('schedule_event x2','2 SLA events'));
+      addTimer('workflow.sla.<clock>.warning','SLA warning','sla','before the deadline');
+      addTimer('workflow.sla.<clock>.breach','SLA breach','sla','at the deadline');
+      step(SCH,'sla','Two events are planned: a warning and a breach. Both are counted on the business calendar.','Source kind sla_clock; due times worked out on the business calendar.');
+      await wait(400);
+      step(SCH,'sla','The warning comes due. It is an SLA event.','workflow.sla.<clock>.warning');
+      await fly(engineToDoor(SCH),EV.slaw);await fly(ROUTE.doorInbox(),EV.slaw);
+      setTimer('workflow.sla.<clock>.warning','delivered');addInbox(EV.slaw);
+      await fly(ROUTE.inCtl(),EV.slaw);procInbox();
+      step(CTL,'sla','What happens on a warning or a breach is part of the workflow, set per step, with no code change.','SLA rules are PUT per step in the Configurator API and register their two event types.');
+      await wait(300);
+      await fly(engineToDoor(SCH),EV.slab);await fly(ROUTE.doorInbox(),EV.slab);
+      setTimer('workflow.sla.<clock>.breach','delivered');addInbox(EV.slab);
+      await fly(ROUTE.inCtl(),EV.slab);procInbox();
+      await wait(600);
+    },
+    why:'An SLA is not a separate system. It is two more events on the same road.'});
+
+  SCENE({lab:'C',side:true,from:5,title:'WFE generated: a call fails',f:'wfe',
+    nodes:[OUTB,EXE,OUTS,INBOX,CTL,PLAT],
+    play:async function(){
+      step(EXE,'wfe','The executor tries to send the invitation. Okta does not answer.','Sender invite_user; the call raises an error.');
+      await fly(ROUTE.outExe(),{f:'wfe'},ACT('invite_user','Invite the customer'));
+      await fly(ROUTE.exeOuts().slice(0,3),{f:'wfe'},ACT('invite_user','Invite the customer'));
+      step(EXE,'wfe','It tries again, a little later each time. After five attempts it gives up on this action.','Back-off, 5 attempts, then the row becomes dead letter.');
+      await wait(500);
+      setOut('invite_user','dead letter');
+      await fly(resultsToInbox(),EV.fail);
+      addInbox(EV.fail);fact('invitation_failed');
+      step(INBOX,'wfe','The failure becomes an event, raised by the engine. Nothing is lost silently.','executor.call.failed is written to the inbox with NOTIFY.');
+      await fly(ROUTE.inCtl(),EV.fail);procInbox();
+      step(CTL,'wfe','The controller gives staff a task: the invitation could not be sent.','create_task for staff; the action stays dead letter.');
+      await fly(ROUTE.ctlOut(),{f:'wfe'},ACT('create_task','Task for staff'));
+      await fly(ROUTE.outExe(),{f:'wfe'},ACT('create_task','Task for staff'));
+      await fly(ROUTE.exePlat(),{f:'wfe'},ACT('create_task','Task for staff'));
+      step(PLAT,'wfe','A person fixes the cause and presses retry. This time it works, and that is an event too.','POST /outbox/{id}/retry puts the row back to pending; executor.replay.succeeded closes the task.');
+      await wait(300);
+      setOut('invite_user','done');
+      await fly(resultsToInbox(),EV.replay);
+      addInbox(EV.replay);fact('invitation_failed',false);
+      await wait(300);
+      await fly(ROUTE.inCtl(),EV.replay);procInbox();
+      where('The invitation was sent after a retry.');
+      await wait(600);
+    },
+    why:'Failure is not an exception that disappears. It is an event, so the case can react to it.'});
+
+  SCENE({lab:'D',side:true,from:6,title:'OnBoard generated: cancel the case at any point',f:'onb',
+    nodes:[CC,INT,DOOR,INBOX,CTL,OUTB,SCH],
+    play:async function(){
+      step(CC,'onb','A staff member cancels the case, with a reason and a note.','command_center.onboarding.cancelled with reason code terminated_by_person and data.note.');
+      await comeIn(EV.canc,CC);
+      await fly(ROUTE.inCtl(),EV.canc);procInbox();
+      st.status='cancelled';
+      step(CTL,'onb','The case becomes cancelled. It works at any step.','record_decision case_status; the reason and note go in the status history.');
+      st.outbox.forEach(function(r,i){if(r.s==='pending'){r.s='cancelled';fresh['o'+i]=1;}});
+      st.timers.forEach(function(r,i){if(r.s==='scheduled'){r.s='cancelled';fresh['t'+i]=1;}});
+      where('The case is cancelled.');
+      step(SCH,'wfe','Open tasks, planned timers and actions not yet sent are all cancelled.','Open tasks cancelled; scheduled events cancelled; outbox rows not yet sent cancelled.');
+      await wait(900);
+    },
+    why:'One event ends the case, wherever it is. Nothing planned for it fires afterwards.'});
+
+  SCENE({lab:'Σ',title:'The whole picture',f:'onb',
+    nodes:null,
+    play:async function(){
+      step(null,'onb','Five kinds of event, one door, one inbox, one controller. Colour shows where an event was born.','One entrance (accept_event), one inbox, one controller per onboarding, one outbox.');
+      if(FAST) return;
+      var s=$('wk-sum');s.textContent='';var ul=el('ul','');
+      FAMS.forEach(function(f){var li=el('li','');li.appendChild(dotOf(f));li.appendChild(el('b','',FAM[f].n+': '));li.appendChild(document.createTextNode(FAM[f].who+' '));li.appendChild(el('code','',FAM[f].ex));ul.appendChild(li);});
+      s.appendChild(ul);s.classList.add('show');
+      await wait(300);
+    },
+    why:'Add a new source of events and nothing in the engine changes: it is one more colour at the door.'});
+
+  /* ---------- running a scene ---------- */
+  function range(a,b){var r=[];for(var i=a;i<=b;i++)r.push(i);return r;}
+  function pre(n){
+    var sc=SC[n];
+    if(sc.from!=null) return range(0,sc.from);
+    if(sc.side) return [];
+    if(sc.lab==='Σ') return range(0,7);
+    return range(0,n-1);
+  }
+  function head(n){
+    var sc=SC[n];
+    $('wk-sn').textContent=(sc.side?'Side path ':'Scene ')+sc.lab;
+    $('wk-title').textContent=sc.title;
+    $('wk-steps').textContent='';$('wk-why').classList.remove('show');$('wk-why').textContent='';
+    $('wk-sum').classList.remove('show');$('wk-sum').textContent='';
+    root.style.setProperty('--f',FAM[sc.f].col);
+    var ds=$('wk-dots').children;
+    for(var i=0;i<ds.length;i++) if(ds[i].tagName==='BUTTON') ds[i].classList.toggle('cur',+ds[i].getAttribute('data-i')===n);
+    $('wk-back').disabled=n===0;$('wk-next').disabled=n===SC.length-1;
+  }
+  function markDone(n){
+    done[n]=1;var ds=$('wk-dots').children;
+    for(var i=0;i<ds.length;i++) if(ds[i].getAttribute('data-i')===String(n)) ds[i].classList.add('seen');
+  }
+  async function go(n,instant){
+    if(!build()) return;
+    if(n<0||n>=SC.length) return;
+    var my=++gen;cur=n;FAST=true;
+    st=S0();fresh={};stepNo=0;last=null;
+    clearStage();head(n);
+    try{
+      var p=pre(n);
+      for(var i=0;i<p.length;i++) await SC[p[i]].play();
+      FAST=false;stepNo=0;
+      paint();spot(SC[n].nodes);
+      if(instant){FAST=true;await SC[n].play();FAST=false;paint();}
+      else await SC[n].play();
+      if(my!==gen) return;
+      $('wk-why').textContent=SC[n].why||'';$('wk-why').classList.add('show');
+      markDone(n);
+      if(playing&&n<SC.length-1){await wait(1700);if(my===gen) go(n+1);}
+      else if(playing){playing=false;playBtn();}
+    }catch(e){FAST=false;if(e!==ABORT) throw e;}
+  }
+  function playBtn(){$('wk-play').innerHTML=playing?'&#10074;&#10074; Stop after this scene':'&#9654; Play all';}
+
+  /* ---------- controls ---------- */
+  function fams(){
+    var b=$('wk-fams');b.textContent='';
+    FAMS.forEach(function(f){
+      var d=el('div','fam');d.style.setProperty('--f',FAM[f].col);
+      d.appendChild(el('b','',FAM[f].n+' generated'));d.appendChild(document.createTextNode(FAM[f].who+' '));d.appendChild(el('code','',FAM[f].ex));b.appendChild(d);
+    });
+  }
+  function dots(){
+    var b=$('wk-dots');b.textContent='';var sep=false;
+    SC.forEach(function(sc,i){
+      if(sc.side&&!sep){sep=true;b.appendChild(el('span','sep',''));}
+      var x=el('button',sc.side?'side':'',sc.lab);x.setAttribute('data-i',String(i));x.setAttribute('role','tab');x.title=sc.title;
+      x.onclick=function(){playing=false;playBtn();go(i);};b.appendChild(x);
+    });
+  }
+  function setTech(on){
+    tech=on;root.classList.toggle('t',on);$('wk-tech').classList.toggle('wk-on',on);$('wk-biz').classList.toggle('wk-on',!on);
+  }
+  function buttons(){
+    $('wk-back').onclick=function(){playing=false;playBtn();go(cur-1);};
+    $('wk-next').onclick=function(){playing=false;playBtn();go(cur+1);};
+    $('wk-replay').onclick=function(){go(cur);};
+    $('wk-play').onclick=function(){
+      playing=!playing;playBtn();
+      if(playing&&done[cur]){go(cur<SC.length-1?cur+1:0);}
+    };
+    $('wk-biz').onclick=function(){setTech(false);};
+    $('wk-tech').onclick=function(){setTech(true);};
+    var sp=root.querySelectorAll('[data-sp]');
+    for(var i=0;i<sp.length;i++) sp[i].onclick=function(){speed=parseFloat(this.getAttribute('data-sp'));for(var j=0;j<sp.length;j++)sp[j].classList.toggle('wk-on',sp[j]===this);};
+    $('wf-dup').onclick=function(){
+      if(!last||FAST||!done[cur]) return;
+      var l=last,my=gen;
+      fly(toInt(l.src),l.ev).then(function(){return fly(intToDoor(l.src),l.ev);}).then(function(){
+        if(my!==gen) return;
+        addInbox(l.ev,'duplicate');
+        $('wk-note').textContent='The same event arrived again. Its dedupe key already exists, so the inbox marks it as a duplicate and nothing happens twice.';
+      }).catch(function(e){if(e!==ABORT)throw e;});
+    };
+    root.addEventListener('keydown',function(e){
+      if(e.key==='ArrowRight'){e.preventDefault();$('wk-next').click();}
+      else if(e.key==='ArrowLeft'){e.preventDefault();$('wk-back').click();}
+      else if(e.key===' '&&e.target.tagName!=='BUTTON'){e.preventDefault();$('wk-play').click();}
+    });
+  }
+  function open(){
+    if(!build()) return;
+    if(!booted){
+      booted=true;fams();dots();buttons();
+      var s=parseInt(window.__wkStart,10);if(window.__wkTech) setTech(true);
+      go(s>=1&&s<=SC.length?s-1:0);
+    }
+  }
+  window.__wkOpen=open;
+  window.__wk={go:function(n,i){return go(n,i);},setSpeed:function(x){speed=x;},scenes:SC.length,state:function(){return st;},tech:setTech,done:function(){return done;},cur:function(){return cur;},dup:function(){$('wf-dup').click();}};
+  if(!$('tab-evwalk').hidden) open();
+})();
+/* walkthrough:script:end */
+</script>
+</body></html>

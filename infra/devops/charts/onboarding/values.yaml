@@ -42,6 +42,9 @@ webCustomer:
   replicas: 1
   containerPort: 8080 # nginx-unprivileged (infra/docker/web.Dockerfile)
   servicePort: 80
+  # Build time only (deploy.yml bakes it in as VITE_STAFF_APP_URL, read with yq): the staff app's URL, the only
+  # origin the customer sign-in hands staff over to. Empty = not baked in (no staff hand-off).
+  staffAppUrl: ""
   resources:
     requests: { cpu: 25m, memory: 32Mi }
     limits: { memory: 128Mi }
@@ -55,6 +58,9 @@ ingress:
   # One hostname for web AND API (/auth and /api go to the API). Required for the cookie sign-in
   # (Okta). When set, hosts.web / hosts.api are ignored.
   singleHost: ""
+  # false = do not publish the customer app (/, /auth, /api) on singleHost: the host is free for another app
+  # (the staff app, in dev). Only /invitationService, when enabled below, stays. Single-host layout only.
+  customerRoutes: true
   hosts:
     web: ""
     api: ""
@@ -67,6 +73,11 @@ ingress:
     enabled: false
     rateLimitRps: 2 # requests per second per caller IP
     allowedSourceRanges: [] # optional CIDRs (e.g. a VPN's egress range); empty = any IP
+    # Optional: serve /invitationService on a host other than ingress.singleHost (empty = singleHost). Dev keeps it
+    # on the staff host when the customer app has a host of its own. tlsSecretName is that host's certificate
+    # (empty = ingress.tls.secretName).
+    host: ""
+    tlsSecretName: ""
 
 webInternal:
   enabled: false
@@ -90,6 +101,9 @@ internalIngress:
   annotations:
     nginx.ingress.kubernetes.io/proxy-body-size: 25m
   host: ""
+  # Also send /wf-runner (the workflow runner page and its /wf-runner/api calls) to bff-internal. Only with the
+  # runner on (bff-internal WF_RUNNER_UI=true and the worker's WORKER_TEST_UI=true): test environments only.
+  wfRunner: false
   tls:
     enabled: false
     secretName: ""
@@ -159,8 +173,53 @@ services:
     resources:
       requests: { cpu: 100m, memory: 192Mi }
       limits: { memory: 512Mi }
+  # The rule service (rules, drafts, approvals). Internal-only; onboard-mcp and bff-internal call it with their own
+  # key. It runs no migrations (the db-migrate image owns the schema). /health checks the database, so it is the
+  # readiness probe and, as the service has no cheaper route, the liveness probe too.
+  onboard-rules:
+    enabled: false
+    image:
+      repository: onboard-rules
+      tag: ""
+    port: 8006
+    readinessPath: /health
+    livenessPath: /health
+    workloadIdentityClientId: ""
+    config:
+      LOG_FORMAT: json
+      SERVICE_NAME: onboard-rules
+    # - { objectName: dev-database-url, envName: DATABASE_URL }
+    # - { objectName: dev-onboard-rules-tokens, envName: ONBOARD_RULES_TOKENS } # JSON: {"onboard-mcp": <key>, "bff-internal": <key>}, each 24+ characters
+    secrets: []
+    resources:
+      requests: { cpu: 50m, memory: 128Mi }
+      limits: { memory: 384Mi }
+  # The MCP server that gives Claude the rule tools. Holds no rules of its own: it calls onboard-rules. /health
+  # reports 503 while onboard-rules is unreachable, so it is the readiness probe; as the server has no other route,
+  # it is the liveness probe too.
+  onboard-mcp:
+    enabled: false
+    image:
+      repository: onboard-mcp
+      tag: ""
+    port: 8005
+    readinessPath: /health
+    livenessPath: /health
+    workloadIdentityClientId: ""
+    config:
+      LOG_FORMAT: json
+      SERVICE_NAME: onboard-mcp
+      ONBOARD_MCP_RULE_SERVICE_URL: http://onboard-rules:8006
+    # - { objectName: dev-onboard-mcp-service-key, envName: ONBOARD_MCP_SERVICE_KEY } # its key at onboard-rules, 24+ characters
+    # - { objectName: dev-onboard-mcp-client-tokens, envName: ONBOARD_MCP_CLIENT_TOKENS } # JSON: {"<credential>": "<user uid>"}, one per person
+    secrets: []
+    resources:
+      requests: { cpu: 50m, memory: 128Mi }
+      limits: { memory: 384Mi }
 
 # Alembic migration as a Helm hook (pre-install / pre-upgrade). Needs DATABASE_URL in the secret.
 migration:
   enabled: false
+  # Load and publish the workflow releases (WFR_* migrations), as the db-migrate Job does (infra/devops/jobs/db-migrate.yaml).
+  applyWorkflowReleases: true
   timeoutSeconds: 300

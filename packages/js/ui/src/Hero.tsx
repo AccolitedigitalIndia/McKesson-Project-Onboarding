@@ -16,8 +16,8 @@
 //     <HeroBarRow />                Risk Tracker: "Credit ▬▬ 4 of 12 at risk", a button
 //   <HeroBanner />                  "Emerging trend: …" with a link
 
-import circlesLarge from "@onboard/design-tokens/icons/hero-circles-large.svg";
-import circlesSmall from "@onboard/design-tokens/icons/hero-circles-small.svg";
+import circlesLarge from "@mckesson/design-tokens/icons/hero-circles-large.svg";
+import circlesSmall from "@mckesson/design-tokens/icons/hero-circles-small.svg";
 import type { ReactNode } from "react";
 import { CountTag, StatusBadge, type StatusTone } from "./Badges";
 import { IconButton } from "./Controls";

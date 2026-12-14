@@ -6,7 +6,7 @@ import {
   WORK_FUNCTION_LABELS,
   type QueueCase,
   type WorkFunction,
-} from "@onboard/api-types";
+} from "@mckesson/api-types";
 import { COLUMNS, FILTERS } from "../../content/queueCopy";
 import type { AgeBucket, ListFilterKey, QueueFilters, QueueFlag, SortDirection } from "./search";
 

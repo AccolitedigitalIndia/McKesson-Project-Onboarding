@@ -43,6 +43,32 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | quote }}
 {{- if hasKey .Values.bffCustomer.config "ENVIRONMENT" -}}
 {{- fail "bffCustomer.config.ENVIRONMENT must not be set; it comes from global.environment" -}}
 {{- end -}}
+{{- /* PASSWORD_LOGIN (the dev/QA-only password sign-in, ADR-0009): never in another environment. */ -}}
+{{- $configs := list (default dict .Values.bffCustomer.config) -}}
+{{- range $name, $svc := .Values.services -}}
+{{- $configs = append $configs (default dict $svc.config) -}}
+{{- end -}}
+{{- /* Same reading as the app (flag_on in session_login): trimmed, lower case. */ -}}
+{{- $envOk := has (lower (trim (toString $.Values.global.environment))) (list "dev" "qa") -}}
+{{- range $configs -}}
+{{- if has (lower (trim (toString (get . "PASSWORD_LOGIN")))) (list "1" "true" "yes" "on") -}}
+{{- if not $envOk -}}
+{{- fail (printf "PASSWORD_LOGIN is only allowed when global.environment is dev or qa (it is %q)" (toString $.Values.global.environment)) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- /* The flag must not arrive as a Key Vault secret either (it would bypass the check above). */ -}}
+{{- $secretLists := list (default list .Values.keyVault.secrets) -}}
+{{- range $name, $svc := .Values.services -}}
+{{- $secretLists = append $secretLists (default list $svc.secrets) -}}
+{{- end -}}
+{{- range $secretLists -}}
+{{- range . -}}
+{{- if and (eq (toString .envName) "PASSWORD_LOGIN") (not $envOk) -}}
+{{- fail "PASSWORD_LOGIN must not be a Key Vault secret unless global.environment is dev or qa" -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
 {{- if and .Values.keyVault.enabled (or (not .Values.keyVault.name) (not .Values.keyVault.tenantId) (not .Values.keyVault.workloadIdentityClientId)) -}}
 {{- fail "keyVault.enabled requires keyVault.name, keyVault.tenantId and keyVault.workloadIdentityClientId" -}}
 {{- end -}}
@@ -73,8 +99,8 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | quote }}
 {{- if not (dig "bff-internal" "enabled" false .Values.services) -}}
 {{- fail "internalIngress.enabled needs services.bff-internal.enabled" -}}
 {{- end -}}
-{{- if and .Values.ingress.singleHost (eq .Values.internalIngress.host .Values.ingress.singleHost) -}}
-{{- fail "internalIngress.host must differ from ingress.singleHost (both apps serve / and /auth)" -}}
+{{- if and .Values.ingress.singleHost .Values.ingress.customerRoutes (eq .Values.internalIngress.host .Values.ingress.singleHost) -}}
+{{- fail "internalIngress.host must differ from ingress.singleHost (both apps serve / and /auth), unless ingress.customerRoutes is false" -}}
 {{- end -}}
 {{- end -}}
 {{- if and .Values.migration.enabled (not (include "onboarding.bffSecretName" .)) -}}

@@ -1,5 +1,5 @@
 {
-  "name": "@onboard/codegen",
+  "name": "@mckesson/codegen",
   "version": "0.0.0",
   "private": true,
   "type": "module",

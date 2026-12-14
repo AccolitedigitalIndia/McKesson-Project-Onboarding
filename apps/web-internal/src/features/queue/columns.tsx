@@ -6,7 +6,7 @@ import {
   type IncomingPractice,
   type PacketStatus,
   type QueueCase,
-} from "@onboard/api-types";
+} from "@mckesson/api-types";
 import {
   Button,
   CellText,
@@ -27,7 +27,7 @@ import {
   WarningIcon,
   type DataTableColumn,
   type IconProps,
-} from "@onboard/ui";
+} from "@mckesson/ui";
 import type { ComponentType } from "react";
 import { COLUMNS } from "../../content/queueCopy";
 import { blockerText, ownerName } from "./filters";

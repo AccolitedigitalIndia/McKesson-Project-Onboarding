@@ -1,4 +1,4 @@
-import { PASSWORD_RULES } from "@onboard/api-types";
+import { PASSWORD_RULES } from "@mckesson/api-types";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -15,7 +15,10 @@ describe("password rules stay in sync", () => {
 
   it("the backend policy defines the same rules and minimum length", () => {
     const py = readFileSync(
-      join(__dirname, "../../../../../bff-customer/src/app/signin/password_policy.py"),
+      join(
+        __dirname,
+        "../../../../../mckesson-onboard-bff-customer/src/app/signin/password_policy.py",
+      ),
       "utf-8",
     );
     const pyIds = [...py.matchAll(/^\s+"([a-z_]+)": lambda/gm)].map((m) => m[1]).sort();

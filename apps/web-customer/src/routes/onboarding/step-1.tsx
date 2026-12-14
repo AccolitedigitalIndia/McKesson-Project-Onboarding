@@ -1,7 +1,7 @@
 import { createRoute, useNavigate } from "@tanstack/react-router";
 import { Route as onboardingLayout, useOnboardingNav } from "./__layout";
 import { useValidationQuery, useSaveDraftMutation } from "../../hooks/useOnboardingQueries";
-import type { RegulatoryVerificationRecord } from "@onboard/api-types";
+import type { RegulatoryVerificationRecord } from "@mckesson/api-types";
 import { Banner, PrimaryButton, SecondaryButton } from "../../components/common";
 import { WizardProgressBar } from "../../components/common/form/WizardProgressBar";
 import { StepHeader, type ConfidenceLevel } from "../../components/onboarding/step1/StepHeader";

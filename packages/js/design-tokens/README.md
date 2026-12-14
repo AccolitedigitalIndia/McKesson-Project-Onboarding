@@ -1,4 +1,4 @@
-# @onboard/design-tokens
+# @mckesson/design-tokens
 
 Author: Mehzabeen Malik
 
@@ -11,22 +11,22 @@ styles, text styles, variables, layout grids and component sets, not from screen
 
 ## Use
 
-Apps get the tokens through [`@onboard/ui`](../ui/README.md), whose `styles.css` imports them; that
+Apps get the tokens through [`@mckesson/ui`](../ui/README.md), whose `styles.css` imports them; that
 is how `web-customer` and `web-internal` load them. To use the tokens without the components:
 
 ```css
 /* src/index.css */
 @import "tailwindcss";
-@import "@onboard/design-tokens/tokens.css";
+@import "@mckesson/design-tokens/tokens.css";
 @import "./styles/globals.css"; /* the app's older tokens, if any */
 ```
 
 ```tsx
-import logoUrl from "@onboard/design-tokens/logo/full-color.svg";
-import logoWhiteUrl from "@onboard/design-tokens/logo/white.svg";
+import logoUrl from "@mckesson/design-tokens/logo/full-color.svg";
+import logoWhiteUrl from "@mckesson/design-tokens/logo/white.svg";
 ```
 
-The logo imports need `@onboard/design-tokens` as a direct dependency of the app.
+The logo imports need `@mckesson/design-tokens` as a direct dependency of the app.
 
 ## Layers
 
@@ -132,7 +132,7 @@ so no spacing tokens are added; use the Tailwind class:
 ## Buttons and links
 
 The values from the Figma component sets, as `--button-*` and `--link-*` custom properties, used by
-`@onboard/ui`'s `Button` and `TextLink`.
+`@mckesson/ui`'s `Button` and `TextLink`.
 
 - **Button**, all types: Shared Styles/M Medium (14/24), pill radius, 4px icon gap, 16px icon.
   Primary and Secondary are 44px high (8 / 16 padding), Tertiary 32px (4 / 12).
@@ -147,7 +147,7 @@ The values from the Figma component sets, as `--button-*` and `--link-*` custom 
 ## Form components and alerts
 
 From the Input Form Field, Radio Button and Alerts pages, as plain custom properties used by
-`@onboard/ui`'s TextField, CodeInput, RadioCard and Alert:
+`@mckesson/ui`'s TextField, CodeInput, RadioCard and Alert:
 
 - `--field-*`: the outlined 44px field (8px radius). Border gray-60, gray-100 on hover, 1.5px
   McKesson Blue while typing, 1.5px red-100 for errors, navy-20 when disabled. Label and
@@ -172,7 +172,7 @@ From the Input Form Field, Radio Button and Alerts pages, as plain custom proper
 
 ## Sign-in components
 
-From the sign-in file (Figma **CR - UI Sign In - Create Account**), used by `@onboard/ui`'s sign-in
+From the sign-in file (Figma **CR - UI Sign In - Create Account**), used by `@mckesson/ui`'s sign-in
 components:
 
 - `--ring-*`: the progress ring (blue-10 track, link-blue arc).

@@ -3,7 +3,7 @@
 // /dev/status-page: the signed-in message page (StatusPage) as drawn in Figma
 // 2533:3995, with sample account and copy. Development builds only.
 
-import { Button, StatusPage, TextLink } from "@onboard/ui";
+import { Button, StatusPage, TextLink } from "@mckesson/ui";
 
 export function StatusPageExample() {
   return (

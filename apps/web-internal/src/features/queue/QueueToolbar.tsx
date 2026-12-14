@@ -5,7 +5,7 @@ import {
   SearchField,
   SegmentedControl,
   TextButton,
-} from "@onboard/ui";
+} from "@mckesson/ui";
 import { useEffect, useRef, useState } from "react";
 import { QUEUE } from "../../content/queueCopy";
 import { chipLabel, type FilterNames } from "./filters";

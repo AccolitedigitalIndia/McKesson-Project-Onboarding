@@ -1,4 +1,4 @@
-import type { IncomingPractice, QueueCase } from "@onboard/api-types";
+import type { IncomingPractice, QueueCase } from "@mckesson/api-types";
 import {
   ArrowForwardGlyph,
   IconButtonLink,
@@ -7,7 +7,7 @@ import {
   RecordCardGrid,
   type DataTableColumn,
   type RecordCardField,
-} from "@onboard/ui";
+} from "@mckesson/ui";
 import type { ReactNode } from "react";
 import { QUEUE } from "../../content/queueCopy";
 import { rowCallToAction, type CaseActionHandlers } from "./CaseActions";

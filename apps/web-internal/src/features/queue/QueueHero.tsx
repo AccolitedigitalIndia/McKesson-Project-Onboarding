@@ -1,4 +1,4 @@
-import { STAFF_ROLE_LABELS, type StaffRole } from "@onboard/api-types";
+import { STAFF_ROLE_LABELS, type StaffRole } from "@mckesson/api-types";
 import {
   HeroBanner,
   HeroBarRow,
@@ -13,7 +13,7 @@ import {
   SegmentedControl,
   Skeleton,
   Tag,
-} from "@onboard/ui";
+} from "@mckesson/ui";
 import { QUEUE } from "../../content/queueCopy";
 import { longDate } from "./format";
 import type { FilterApply, HeroModel, QueueRole } from "./roles";

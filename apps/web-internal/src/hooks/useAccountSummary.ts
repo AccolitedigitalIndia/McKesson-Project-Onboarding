@@ -1,5 +1,5 @@
-import { getInitials } from "@onboard/auth";
-import type { AccountSummary } from "@onboard/ui";
+import { getInitials } from "@mckesson/auth";
+import type { AccountSummary } from "@mckesson/ui";
 import { useQuery } from "@tanstack/react-query";
 import { authProvider } from "../auth";
 

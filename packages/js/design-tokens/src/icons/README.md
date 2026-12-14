@@ -3,7 +3,7 @@
 Author: Mehzabeen Malik
 
 Exported as they are from Figma "UI – Dashboard" (yi7A9L46xHOnDIuowEom5X): do not redraw or edit
-them. `@onboard/ui` uses them; apps import them as `@onboard/design-tokens/icons/<name>.svg`.
+them. `@mckesson/ui` uses them; apps import them as `@mckesson/design-tokens/icons/<name>.svg`.
 
 | File                                                                                                                                                                                                                                          | Figma layer                                             | Used by                                                                                                                               |
 | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |

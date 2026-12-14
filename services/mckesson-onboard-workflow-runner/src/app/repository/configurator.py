@@ -1,0 +1,908 @@
+"""The Configurator's data: read a workflow version, clone it, edit the draft, approve, publish.
+
+The workflow lives in the ``config`` schema. A *published* version never changes (the database
+refuses it); to change a workflow an author clones the current version to a **draft**, edits the
+draft, validates it, a **second person approves**, and publish builds the snapshot the controller
+reads and makes the version current. Nothing here is live until publish.
+
+Edits are limited to a whitelist of columns per table; every change writes a row to
+``config.config_change_log`` (old and new values, no personal data lives in the configuration).
+No function here does I/O other than SQL. Nothing is committed: the route commits.
+"""
+
+from __future__ import annotations
+
+import json
+import uuid
+from typing import Any
+
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app import sla_rules as slarules
+from app.repository.intake import SYSTEM
+
+# The author of an edit made with no person behind it: the local Runner (no sign-in). A signed-in
+# person is recorded as themselves (``ConfiguratorRepository(author=..., approver=...)``).
+AUTHOR = SYSTEM
+# The Runner's second person. The database refuses an approval by the author, so the Runner approves
+# as this seeded user (``005_dev_users.sql``); a signed-in approver is recorded as themselves, and
+# the database still refuses one who authored the draft.
+APPROVER = "00000000-0000-0000-0002-000000000001"
+
+# table -> {column: kind}; kind is "text", "int", "bool", "json" or "list" (text[])
+EDITABLE: dict[str, dict[str, str]] = {
+    "workflow_step": {
+        "name": "text",
+        "who": "list",
+        "done_when": "json",
+        "enabled": "bool",
+        "group_label": "text",
+        "position": "int",
+        "description": "text",
+        "documents": "json",
+    },
+    "dependency": {"label": "text", "condition": "json", "is_material": "bool", "position": "int"},
+    "workflow_step_action": {"fires_when": "text", "position": "int", "params": "json"},
+    "fact_definition": {"label": "text", "expression": "json", "description": "text"},
+    "milestone": {"label": "text", "function_label": "text", "position": "int", "fact_key": "text"},
+}
+
+
+def _param(kind: str, value: Any) -> Any:
+    if kind == "json":
+        return json.dumps(value)
+    if kind == "list":
+        return list(value)
+    return value
+
+
+def _loads(value: Any) -> Any:
+    return json.loads(value) if isinstance(value, str) else value
+
+
+# The snapshot the controller reads, built from the version's rows. The same document the dev
+# publish script (itests/db/publish/090_publish.sql) builds; here for any version.
+SNAPSHOT_SQL = """
+SELECT jsonb_build_object(
+  'workflow_key', w.workflow_key,
+  'version_no', v.version_no,
+  'rule_versions', (
+    SELECT coalesce(jsonb_agg(jsonb_build_object('rule', r.rule_key, 'version', rv.version_no,
+                                                 'kind', r.kind, 'expression', rv.expression)
+                             ORDER BY r.rule_key), '[]'::jsonb)
+    FROM config.workflow_version_rule p
+    JOIN config.rule r ON r.uid = p.rule_uid
+    JOIN config.rule_version rv ON rv.uid = p.rule_version_uid
+    WHERE p.workflow_version_uid = v.uid),
+  'sla_targets', (
+    SELECT coalesce(jsonb_agg(jsonb_build_object('clock', c.clock_key, 'scope', t.config_scope,
+                                                 'target', t.target_duration::text,
+                                                 'warn_after', t.warn_after::text,
+                                                 'business_hours', t.business_hours,
+                                                 'calendar', cal.calendar_key)
+                             ORDER BY c.clock_key), '[]'::jsonb)
+    FROM config.workflow_version_sla_target p
+    JOIN config.sla_target t ON t.uid = p.sla_target_uid
+    JOIN config.sla_clock c ON c.uid = t.clock_uid
+    LEFT JOIN config.calendar cal ON cal.uid = t.calendar_uid
+    WHERE p.workflow_version_uid = v.uid),
+  'facts', (
+    SELECT coalesce(jsonb_agg(jsonb_build_object('fact_key', f.fact_key, 'label', f.label,
+                                                 'scope', f.scope, 'rule', r.rule_key,
+                                                 'expression', f.expression)
+                             ORDER BY f.fact_key), '[]'::jsonb)
+    FROM config.fact_definition f
+    LEFT JOIN config.rule r ON r.uid = f.rule_uid
+    WHERE f.workflow_version_uid = v.uid),
+  'steps', (
+    SELECT coalesce(jsonb_agg(jsonb_build_object(
+      'code', s.code, 'step_key', s.step_key, 'name', s.name, 'scope', s.scope,
+      'who', to_jsonb(s.who), 'enabled', s.enabled, 'done_when', s.done_when,
+      'documents', s.documents,
+      'dependencies', (
+        SELECT coalesce(jsonb_agg(jsonb_build_object(
+          'label', d.label, 'condition', d.condition, 'is_material', d.is_material,
+          'expiry', (SELECT jsonb_build_object('counts_from_document_type', dt.type_key,
+                                               'max_age', e.max_age::text,
+                                               'on_expiry', e.on_expiry)
+                     FROM config.expiry_rule e
+                     JOIN config.document_type dt ON dt.uid = e.counts_from_document_type_uid
+                     WHERE e.dependency_uid = d.uid)) ORDER BY d.position), '[]'::jsonb)
+        FROM config.dependency d WHERE d.workflow_step_uid = s.uid),
+      'actions', (
+        SELECT coalesce(jsonb_agg(jsonb_build_object(
+          'position', a.position, 'fires_when', a.fires_when, 'action_type', a.action_type,
+          'adapter_operation', ad.adapter_key || '.' || o.operation_key,
+          'template', t.template_key, 'audience', au.audience_key, 'params', a.params,
+          'param_schema', o.param_schema) ORDER BY a.position), '[]'::jsonb)
+        FROM config.workflow_step_action a
+        LEFT JOIN config.adapter_operation o ON o.uid = a.adapter_operation_uid
+        LEFT JOIN config.adapter ad ON ad.uid = o.adapter_uid
+        LEFT JOIN config.notification_template t ON t.uid = a.notification_template_uid
+        LEFT JOIN config.notification_audience au ON au.uid = a.notification_audience_uid
+        WHERE a.workflow_step_uid = s.uid),
+      'change_response', (
+        SELECT jsonb_build_object('response_automated', c.response_automated,
+                                  'response_with_person', c.response_with_person,
+                                  'response_committed', c.response_committed,
+                                  'freezes_inputs', c.freezes_inputs,
+                                  'freeze_note', c.freeze_note)
+        FROM config.change_response c WHERE c.workflow_step_uid = s.uid),
+      'clock_events', (
+        SELECT coalesce(jsonb_agg(jsonb_build_object('fires_when', ce.fires_when,
+                                                     'milestone', m.milestone_key,
+                                                     'clock', ck.clock_key, 'effect', ce.effect)
+                                  ORDER BY m.milestone_key), '[]'::jsonb)
+        FROM config.workflow_step_clock_event ce
+        JOIN config.sla_milestone m ON m.uid = ce.sla_milestone_uid
+        JOIN config.sla_clock ck ON ck.uid = m.clock_uid
+        WHERE ce.workflow_step_uid = s.uid)
+    ) ORDER BY s.position), '[]'::jsonb)
+    FROM config.workflow_step s WHERE s.workflow_version_uid = v.uid),
+  'parameters', (
+    SELECT coalesce(jsonb_object_agg(p.param_key, jsonb_build_object('value', p.value_text,
+                                                                     'unit', p.unit)), '{}'::jsonb)
+    FROM config.config_parameter p WHERE p.config_scope = w.config_scope),
+  'data_fields', (
+    SELECT coalesce(jsonb_agg(jsonb_build_object('field_key', d.field_key, 'data_type', d.data_type,
+                                                 'writer_role', d.writer_role)
+                             ORDER BY d.field_key), '[]'::jsonb)
+    FROM config.data_field d),
+  'document_types', (
+    SELECT coalesce(jsonb_agg(dt.type_key ORDER BY dt.type_key), '[]'::jsonb)
+    FROM config.document_type dt),
+  'document_names', (
+    SELECT coalesce(jsonb_object_agg(dt.type_key, dt.name), '{}'::jsonb)
+    FROM config.document_type dt),
+  'calendars', (
+    SELECT coalesce(jsonb_agg(jsonb_build_object(
+      'calendar', cal.calendar_key, 'time_zone', cal.time_zone,
+      'working_periods', (SELECT coalesce(jsonb_agg(jsonb_build_object(
+                            'weekday', wp.weekday, 'opens', wp.opens::text,
+                            'closes', wp.closes::text) ORDER BY wp.weekday, wp.opens), '[]'::jsonb)
+                          FROM config.calendar_working_period wp WHERE wp.calendar_uid = cal.uid),
+      'holidays', (SELECT coalesce(jsonb_agg(jsonb_build_object(
+                     'date', h.holiday_date, 'opens', h.opens::text, 'closes', h.closes::text,
+                     'name', h.name) ORDER BY h.holiday_date), '[]'::jsonb)
+                   FROM config.calendar_holiday h WHERE h.calendar_uid = cal.uid)
+    ) ORDER BY cal.calendar_key), '[]'::jsonb)
+    FROM config.calendar cal)
+) AS snapshot
+FROM config.workflow_version v JOIN config.workflow w ON w.uid = v.workflow_uid
+WHERE v.uid = :v
+"""
+
+
+class ConfiguratorRepository:
+    def __init__(
+        self, session: AsyncSession, author: str = AUTHOR, approver: str = APPROVER
+    ) -> None:
+        self.session = session
+        self.author = author
+        self.approver = approver
+
+    # ------------------------------------------------------------------ read
+    async def workflows(self) -> list[dict[str, Any]]:
+        rows = await self.session.execute(
+            text(
+                "SELECT w.uid, w.workflow_key, w.name, w.config_scope, v.uid, v.version_no, "
+                "v.status, v.published_at, (cv.workflow_version_uid = v.uid) AS is_current "
+                "FROM config.workflow w JOIN config.workflow_version v ON v.workflow_uid = w.uid "
+                "LEFT JOIN config.workflow_current_version cv ON cv.workflow_uid = w.uid "
+                "ORDER BY w.workflow_key, v.version_no DESC"
+            )
+        )
+        out: dict[uuid.UUID, dict[str, Any]] = {}
+        for w_uid, key, name, scope, v_uid, no, status, published, current in rows:
+            wf = out.setdefault(
+                w_uid,
+                {
+                    "workflow_id": w_uid,
+                    "workflow_key": key,
+                    "name": name,
+                    "scope": scope,
+                    "versions": [],
+                },
+            )
+            wf["versions"].append(
+                {
+                    "version_id": v_uid,
+                    "version_no": no,
+                    "status": status,
+                    "published_at": published,
+                    "is_current": bool(current),
+                }
+            )
+        return list(out.values())
+
+    async def version(self, version_uid: uuid.UUID) -> dict[str, Any] | None:
+        head = (
+            await self.session.execute(
+                text(
+                    "SELECT v.uid, w.workflow_key, w.name, v.version_no, v.status, v.approved_at "
+                    "FROM config.workflow_version v "
+                    "JOIN config.workflow w ON w.uid = v.workflow_uid "
+                    "WHERE v.uid = :v"
+                ),
+                {"v": version_uid},
+            )
+        ).first()
+        if head is None:
+            return None
+        steps = (
+            await self.session.execute(
+                text(
+                    "SELECT uid, code, step_key, name, scope, who, done_when, enabled, "
+                    "group_label, position, description, documents FROM config.workflow_step "
+                    "WHERE workflow_version_uid = :v ORDER BY position, code"
+                ),
+                {"v": version_uid},
+            )
+        ).all()
+        deps = await self.session.execute(
+            text(
+                "SELECT d.uid, d.workflow_step_uid, d.label, d.condition, d.is_material, "
+                "d.position FROM config.dependency d JOIN config.workflow_step s "
+                "ON s.uid = d.workflow_step_uid WHERE s.workflow_version_uid = :v "
+                "ORDER BY d.position"
+            ),
+            {"v": version_uid},
+        )
+        actions = await self.session.execute(
+            text(
+                "SELECT a.uid, a.workflow_step_uid, a.position, a.fires_when, a.action_type, "
+                "ad.adapter_key || '.' || o.operation_key, t.template_key, "
+                "au.audience_key, a.params FROM config.workflow_step_action a "
+                "JOIN config.workflow_step s ON s.uid = a.workflow_step_uid "
+                "LEFT JOIN config.adapter_operation o ON o.uid = a.adapter_operation_uid "
+                "LEFT JOIN config.adapter ad ON ad.uid = o.adapter_uid "
+                "LEFT JOIN config.notification_template t ON t.uid = a.notification_template_uid "
+                "LEFT JOIN config.notification_audience au ON au.uid = a.notification_audience_uid "
+                "WHERE s.workflow_version_uid = :v ORDER BY a.position"
+            ),
+            {"v": version_uid},
+        )
+        facts = (
+            await self.session.execute(
+                text(
+                    "SELECT f.uid, f.fact_key, f.label, f.scope, f.expression, r.rule_key, "
+                    "f.description FROM config.fact_definition f "
+                    "LEFT JOIN config.rule r ON r.uid = f.rule_uid "
+                    "WHERE f.workflow_version_uid = :v ORDER BY f.fact_key"
+                ),
+                {"v": version_uid},
+            )
+        ).all()
+        milestones = (
+            await self.session.execute(
+                text(
+                    "SELECT uid, function_key, function_label, function_position, position, "
+                    "milestone_key, label, fact_key FROM config.milestone "
+                    "WHERE workflow_version_uid = :v ORDER BY function_position, position"
+                ),
+                {"v": version_uid},
+            )
+        ).all()
+        deps_by: dict[uuid.UUID, list[dict[str, Any]]] = {}
+        for uid, step, label, cond, material, pos in deps:
+            deps_by.setdefault(step, []).append(
+                {
+                    "id": uid,
+                    "label": label,
+                    "condition": _loads(cond),
+                    "is_material": material,
+                    "position": pos,
+                }
+            )
+        acts_by: dict[uuid.UUID, list[dict[str, Any]]] = {}
+        for uid, step, pos, fires, kind, op, tpl, aud, params in actions:
+            acts_by.setdefault(step, []).append(
+                {
+                    "id": uid,
+                    "position": pos,
+                    "fires_when": fires,
+                    "action_type": kind,
+                    "adapter_operation": op,
+                    "template": tpl,
+                    "audience": aud,
+                    "params": _loads(params),
+                }
+            )
+        return {
+            "version_id": head[0],
+            "workflow_key": head[1],
+            "name": head[2],
+            "version_no": head[3],
+            "status": head[4],
+            "approved_at": head[5],
+            "editable": head[4] == "draft",
+            "steps": [
+                {
+                    "id": s[0],
+                    "code": s[1],
+                    "step_key": s[2],
+                    "name": s[3],
+                    "scope": s[4],
+                    "who": list(s[5]),
+                    "done_when": _loads(s[6]),
+                    "enabled": s[7],
+                    "group_label": s[8],
+                    "position": s[9],
+                    "description": s[10],
+                    "documents": _loads(s[11]),
+                    "dependencies": deps_by.get(s[0], []),
+                    "actions": acts_by.get(s[0], []),
+                }
+                for s in steps
+            ],
+            "facts": [
+                {
+                    "id": f[0],
+                    "fact_key": f[1],
+                    "label": f[2],
+                    "scope": f[3],
+                    "expression": _loads(f[4]),
+                    "rule": f[5],
+                    "description": f[6],
+                }
+                for f in facts
+            ],
+            "milestones": [
+                {
+                    "id": m[0],
+                    "function_key": m[1],
+                    "function_label": m[2],
+                    "function_position": m[3],
+                    "position": m[4],
+                    "milestone_key": m[5],
+                    "label": m[6],
+                    "fact_key": m[7],
+                }
+                for m in milestones
+            ],
+        }
+
+    async def status(self, version_uid: uuid.UUID) -> str | None:
+        row = (
+            await self.session.execute(
+                text("SELECT status FROM config.workflow_version WHERE uid = :v FOR UPDATE"),
+                {"v": version_uid},
+            )
+        ).first()
+        return str(row[0]) if row else None
+
+    # ------------------------------------------------------------------ draft
+    async def draft_for(self, workflow_key: str) -> uuid.UUID | None:
+        row = (
+            await self.session.execute(
+                text(
+                    "SELECT v.uid FROM config.workflow_version v JOIN config.workflow w "
+                    "ON w.uid = v.workflow_uid WHERE w.workflow_key = :k "
+                    "AND v.status IN ('draft', 'in_review', 'approved') "
+                    "ORDER BY v.version_no DESC LIMIT 1"
+                ),
+                {"k": workflow_key},
+            )
+        ).first()
+        return row[0] if row else None
+
+    async def latest_version(self, workflow_key: str) -> tuple[uuid.UUID, uuid.UUID, int] | None:
+        """(workflow uid, the newest version's uid, its number)."""
+        row = (
+            await self.session.execute(
+                text(
+                    "SELECT w.uid, v.uid, v.version_no FROM config.workflow_version v "
+                    "JOIN config.workflow w ON w.uid = v.workflow_uid WHERE w.workflow_key = :k "
+                    "ORDER BY v.version_no DESC LIMIT 1"
+                ),
+                {"k": workflow_key},
+            )
+        ).first()
+        return (row[0], row[1], row[2]) if row else None
+
+    async def clone_version(
+        self, source: uuid.UUID, workflow_uid: uuid.UUID, number: int
+    ) -> uuid.UUID:
+        """A new draft that is a copy of ``source``: steps, dependencies, actions, change
+        responses, expiry rules, clock events, facts, and the rule and SLA pins."""
+        new_version = await self._clone_one(
+            "workflow_version",
+            "uid = :s",
+            {"s": source},
+            {
+                "workflow_uid": workflow_uid,
+                "version_no": number,
+                "status": "draft",
+                "approved_by": None,
+                "approved_at": None,
+                "published_at": None,
+                "definition_snapshot": None,
+                "snapshot_sha256": None,
+            },
+        )
+        v = new_version[0]
+        step_map: dict[uuid.UUID, uuid.UUID] = {}
+        for old, new in await self._clone_many(
+            "workflow_step",
+            "workflow_version_uid = :s",
+            {"s": source},
+            {"workflow_version_uid": v},
+        ):
+            step_map[old] = new
+        fact_map = dict(
+            await self._clone_many(
+                "fact_definition",
+                "workflow_version_uid = :s",
+                {"s": source},
+                {"workflow_version_uid": v},
+            )
+        )
+        # the milestones name facts by key, so they are copied after the facts
+        await self._clone_many(
+            "milestone", "workflow_version_uid = :s", {"s": source}, {"workflow_version_uid": v}
+        )
+        dep_map: dict[uuid.UUID, uuid.UUID] = {}
+        for old_step, new_step in step_map.items():
+            for old, new in await self._clone_many(
+                "dependency",
+                "workflow_step_uid = :s",
+                {"s": old_step},
+                {"workflow_step_uid": new_step},
+            ):
+                dep_map[old] = new
+            await self._clone_many(
+                "workflow_step_action",
+                "workflow_step_uid = :s",
+                {"s": old_step},
+                {"workflow_step_uid": new_step},
+            )
+            await self._clone_many(
+                "change_response",
+                "workflow_step_uid = :s",
+                {"s": old_step},
+                {"workflow_step_uid": new_step},
+            )
+            await self._clone_many(
+                "workflow_step_clock_event",
+                "workflow_step_uid = :s",
+                {"s": old_step},
+                {"workflow_step_uid": new_step},
+            )
+        for old_dep, new_dep in dep_map.items():
+            await self._clone_many(
+                "expiry_rule", "dependency_uid = :s", {"s": old_dep}, {"dependency_uid": new_dep}
+            )
+            for (fact_uid,) in (
+                await self.session.execute(
+                    text(
+                        "SELECT fact_definition_uid FROM config.dependency_fact "
+                        "WHERE dependency_uid = :d"
+                    ),
+                    {"d": old_dep},
+                )
+            ).all():
+                await self._clone_many(
+                    "dependency_fact",
+                    "dependency_uid = :s AND fact_definition_uid = :f",
+                    {"s": old_dep, "f": fact_uid},
+                    {"dependency_uid": new_dep, "fact_definition_uid": fact_map[fact_uid]},
+                )
+        await self._clone_many(
+            "workflow_version_rule",
+            "workflow_version_uid = :s",
+            {"s": source},
+            {"workflow_version_uid": v},
+        )
+        await self._clone_many(
+            "workflow_version_sla_target",
+            "workflow_version_uid = :s",
+            {"s": source},
+            {"workflow_version_uid": v},
+        )
+        await self._log(
+            "workflow_version", v, "insert", None, {"cloned_from": str(source), "no": number}
+        )
+        return v
+
+    async def _columns(self, table: str) -> list[str]:
+        rows = await self.session.execute(
+            text(
+                "SELECT column_name FROM information_schema.columns "
+                "WHERE table_schema = 'config' AND table_name = :t ORDER BY ordinal_position"
+            ),
+            {"t": table},
+        )
+        return [r[0] for r in rows]
+
+    async def _clone_many(
+        self, table: str, where: str, args: dict[str, Any], overrides: dict[str, Any]
+    ) -> list[tuple[uuid.UUID, uuid.UUID]]:
+        """Copy every row matching ``where``; returns (old uid, new uid) for tables with a uid."""
+        cols = await self._columns(table)
+        has_uid = "uid" in cols
+        rows = (
+            (
+                await self.session.execute(
+                    text(f"SELECT {', '.join(cols)} FROM config.{table} WHERE {where}"), args
+                )
+            )
+            .mappings()
+            .all()
+        )
+        done: list[tuple[uuid.UUID, uuid.UUID]] = []
+        for row in rows:
+            new = await self._insert_copy(table, cols, dict(row), overrides, has_uid)
+            if has_uid:
+                done.append((row["uid"], new))
+        return done
+
+    async def _clone_one(
+        self, table: str, where: str, args: dict[str, Any], overrides: dict[str, Any]
+    ) -> tuple[uuid.UUID]:
+        copied = await self._clone_many(table, where, args, overrides)
+        return (copied[0][1],)
+
+    async def _insert_copy(
+        self,
+        table: str,
+        cols: list[str],
+        row: dict[str, Any],
+        overrides: dict[str, Any],
+        has_uid: bool,
+    ) -> uuid.UUID:
+        new_uid = uuid.uuid4()
+        values: dict[str, Any] = {}
+        for c in cols:
+            if c in ("created_at", "updated_at"):
+                continue
+            values[c] = row[c]
+        if has_uid:
+            values["uid"] = new_uid
+        for audit in ("created_by", "updated_by"):
+            if audit in values:
+                values[audit] = self.author
+        values.update(overrides)
+        names = list(values)
+        sql = (
+            f"INSERT INTO config.{table} ({', '.join(names)}) VALUES "
+            f"({', '.join(':' + n for n in names)})"
+        )
+        params = {}
+        for n, val in values.items():
+            params[n] = (
+                json.dumps(val)
+                if isinstance(val, dict | list) and n in _JSONB.get(table, ())
+                else val
+            )
+        await self.session.execute(text(self._cast(table, sql, names)), params)
+        return new_uid
+
+    @staticmethod
+    def _cast(table: str, sql: str, names: list[str]) -> str:
+        for n in _JSONB.get(table, ()):
+            sql = sql.replace(f":{n})", f"CAST(:{n} AS jsonb))").replace(
+                f":{n},", f"CAST(:{n} AS jsonb),"
+            )
+        return sql
+
+    # ------------------------------------------------------------------ edit
+    async def update(self, table: str, uid: uuid.UUID, changes: dict[str, Any]) -> bool:
+        """Change the whitelisted columns of one row. False if there is no such row."""
+        allowed = EDITABLE[table]
+        sets, params = [], {"u": uid, "sys": self.author}
+        for column, value in changes.items():
+            kind = allowed[column]
+            marker = f"CAST(:{column} AS jsonb)" if kind == "json" else f":{column}"
+            sets.append(f"{column} = {marker}")
+            params[column] = _param(kind, value)
+        old = (
+            await self.session.execute(
+                text(f"SELECT to_jsonb(t) FROM config.{table} t WHERE uid = :u"), {"u": uid}
+            )
+        ).scalar_one_or_none()
+        if old is None:
+            return False
+        await self.session.execute(
+            text(f"UPDATE config.{table} SET {', '.join(sets)}, updated_by = :sys WHERE uid = :u"),
+            params,
+        )
+        before = {k: _loads(old).get(k) for k in changes}
+        await self._log(table, uid, "update", before, changes)
+        return True
+
+    async def _log(self, table: str, row_uid: uuid.UUID, action: str, old: Any, new: Any) -> None:
+        await self.session.execute(
+            text(
+                "INSERT INTO config.config_change_log (created_by, table_name, row_uid, action, "
+                "old_values, new_values, txn_id) VALUES (:sys, :t, :r, :a, CAST(:o AS jsonb), "
+                "CAST(:n AS jsonb), txid_current())"
+            ),
+            {
+                "sys": self.author,
+                "t": table,
+                "r": row_uid,
+                "a": action,
+                "o": json.dumps(old, default=str),
+                "n": json.dumps(new, default=str),
+            },
+        )
+
+    # ------------------------------------------------------------------ SLA rules
+    async def step_context(self, step_uid: uuid.UUID) -> tuple[str, str] | None:
+        """(the step's code, the status of its version), or None if there is no such step."""
+        row = (
+            await self.session.execute(
+                text(
+                    "SELECT s.code, v.status FROM config.workflow_step s "
+                    "JOIN config.workflow_version v ON v.uid = s.workflow_version_uid "
+                    "WHERE s.uid = :s"
+                ),
+                {"s": step_uid},
+            )
+        ).first()
+        return (str(row[0]), str(row[1])) if row else None
+
+    async def milestone_context(self, milestone_uid: uuid.UUID) -> tuple[uuid.UUID, str] | None:
+        """(the version the milestone belongs to, that version's status), or None."""
+        row = (
+            await self.session.execute(
+                text(
+                    "SELECT m.workflow_version_uid, v.status FROM config.milestone m "
+                    "JOIN config.workflow_version v ON v.uid = m.workflow_version_uid "
+                    "WHERE m.uid = :m"
+                ),
+                {"m": milestone_uid},
+            )
+        ).first()
+        return (row[0], str(row[1])) if row else None
+
+    async def fact_exists(self, version_uid: uuid.UUID, fact_key: str) -> bool:
+        found = await self.session.execute(
+            text(
+                "SELECT 1 FROM config.fact_definition WHERE workflow_version_uid = :v "
+                "AND fact_key = :k"
+            ),
+            {"v": version_uid, "k": fact_key},
+        )
+        return found.first() is not None
+
+    async def add_milestone(self, version_uid: uuid.UUID, values: dict[str, Any]) -> uuid.UUID:
+        """A new milestone in a draft. The function is new when its key is not used yet: then its
+        label and position are the ones given, else the function's own are kept."""
+        known = (
+            await self.session.execute(
+                text(
+                    "SELECT function_label, function_position FROM config.milestone "
+                    "WHERE workflow_version_uid = :v AND function_key = :f LIMIT 1"
+                ),
+                {"v": version_uid, "f": values["function_key"]},
+            )
+        ).first()
+        if known is not None:
+            values = {**values, "function_label": known[0], "function_position": known[1]}
+        elif values.get("function_position") is None:
+            last = (
+                await self.session.execute(
+                    text(
+                        "SELECT COALESCE(max(function_position), 0) FROM config.milestone "
+                        "WHERE workflow_version_uid = :v"
+                    ),
+                    {"v": version_uid},
+                )
+            ).scalar_one()
+            values = {**values, "function_position": int(last) + 1}
+        created = await self.session.execute(
+            text(
+                "INSERT INTO config.milestone (created_by, updated_by, workflow_version_uid, "
+                "function_key, function_label, function_position, position, milestone_key, "
+                "label, fact_key) VALUES (:sys, :sys, :v, :function_key, :function_label, "
+                ":function_position, :position, :milestone_key, :label, :fact_key) "
+                "RETURNING uid"
+            ),
+            {"sys": self.author, "v": version_uid, **values},
+        )
+        uid: uuid.UUID = created.scalar_one()
+        await self._log("milestone", uid, "insert", None, values)
+        return uid
+
+    async def delete_milestone(self, milestone_uid: uuid.UUID) -> bool:
+        old = (
+            await self.session.execute(
+                text("SELECT to_jsonb(t) FROM config.milestone t WHERE uid = :u"),
+                {"u": milestone_uid},
+            )
+        ).scalar_one_or_none()
+        if old is None:
+            return False
+        await self.session.execute(
+            text("DELETE FROM config.milestone WHERE uid = :u"), {"u": milestone_uid}
+        )
+        await self._log("milestone", milestone_uid, "delete", _loads(old), None)
+        return True
+
+    async def sla_rules(self, step_uid: uuid.UUID) -> dict[str, dict[str, Any]]:
+        """The SLA rules of a step by name, read back from the actions that carry ``rule``."""
+        rows = await self.session.execute(
+            text(
+                "SELECT a.params->>'rule', a.action_type, a.params, "
+                "t.template_key, au.audience_key "
+                "FROM config.workflow_step_action a "
+                "LEFT JOIN config.notification_template t ON t.uid = a.notification_template_uid "
+                "LEFT JOIN config.notification_audience au "
+                "ON au.uid = a.notification_audience_uid "
+                "WHERE a.workflow_step_uid = :s AND a.params ? 'rule' ORDER BY a.position"
+            ),
+            {"s": step_uid},
+        )
+        grouped: dict[str, list[dict[str, Any]]] = {}
+        for name, kind, params, template, audience in rows:
+            grouped.setdefault(name, []).append(
+                {
+                    "action_type": kind,
+                    "params": _loads(params),
+                    "template": template,
+                    "audience": audience,
+                }
+            )
+        return {name: slarules.read_back(acts) for name, acts in grouped.items()}
+
+    async def sla_rule_problems(self, rule: slarules.SlaRule) -> list[str]:
+        """What the rule names that does not exist: a calendar, a template, an audience."""
+        wanted: list[tuple[str, str, str]] = []
+        for stage in (rule.reminder, rule.expiry):
+            if stage is None:
+                continue
+            if stage.calendar:
+                wanted.append(("config.calendar", "calendar_key", stage.calendar))
+            resp = stage.respond
+            if resp.template:
+                wanted.append(("config.notification_template", "template_key", resp.template))
+            if resp.audience:
+                wanted.append(("config.notification_audience", "audience_key", resp.audience))
+        problems: list[str] = []
+        for table, column, key in sorted(set(wanted)):
+            found = (
+                await self.session.execute(
+                    text(f"SELECT 1 FROM {table} WHERE {column} = :k"), {"k": key}
+                )
+            ).first()
+            if found is None:
+                problems.append(f"no {column.removesuffix('_key').replace('_', ' ')} {key!r}")
+        return problems
+
+    async def put_sla_rule(
+        self, step_uid: uuid.UUID, step_code: str, name: str, rule: slarules.SlaRule
+    ) -> None:
+        """Save the rule: its old actions are removed and the new ones added after the step's
+        others, and the event types it needs are registered. The caller has checked the names
+        (``sla_rule_problems``) and that the version is a draft."""
+        before = (await self.sla_rules(step_uid)).get(name)
+        await self._remove_rule_actions(step_uid, name)
+        position = (
+            await self.session.execute(
+                text(
+                    "SELECT coalesce(max(position), 0) FROM config.workflow_step_action "
+                    "WHERE workflow_step_uid = :s"
+                ),
+                {"s": step_uid},
+            )
+        ).scalar_one()
+        for spec in slarules.expand(step_code, name, rule):
+            position += 1
+            await self.session.execute(
+                text(
+                    "INSERT INTO config.workflow_step_action (created_by, updated_by, "
+                    "workflow_step_uid, position, fires_when, action_type, "
+                    "notification_template_uid, notification_audience_uid, params) "
+                    "VALUES (:sys, :sys, :s, :p, :fw, :at, "
+                    "(SELECT uid FROM config.notification_template WHERE template_key = :t), "
+                    "(SELECT uid FROM config.notification_audience WHERE audience_key = :a), "
+                    "CAST(:params AS jsonb))"
+                ),
+                {
+                    "sys": self.author,
+                    "s": step_uid,
+                    "p": position,
+                    "fw": spec["fires_when"],
+                    "at": spec["action_type"],
+                    "t": spec["template"],
+                    "a": spec["audience"],
+                    "params": json.dumps(spec["params"]),
+                },
+            )
+        for event_type, description in slarules.events(step_code, name, rule):
+            await self.session.execute(
+                text(
+                    "INSERT INTO config.event_definition (created_by, updated_by, event_type, "
+                    "source_system, topic, correlation_path, status_path, statuses, description) "
+                    "VALUES (:sys, :sys, :e, 'workflow', NULL, '$.onboarding_id', NULL, "
+                    "CAST(NULL AS text[]), :d) "
+                    "ON CONFLICT (event_type) DO UPDATE SET description = EXCLUDED.description, "
+                    "updated_by = EXCLUDED.updated_by"
+                ),
+                {"sys": self.author, "e": event_type, "d": description},
+            )
+        await self._log(
+            "workflow_step_action",
+            step_uid,
+            "update" if before else "insert",
+            {name: before},
+            {name: rule.model_dump()},
+        )
+
+    async def delete_sla_rule(self, step_uid: uuid.UUID, name: str) -> bool:
+        """Remove the rule's actions. False if the step has no such rule. The event types stay
+        registered: an event may already be scheduled, and it is harmless."""
+        before = (await self.sla_rules(step_uid)).get(name)
+        if before is None:
+            return False
+        await self._remove_rule_actions(step_uid, name)
+        await self._log("workflow_step_action", step_uid, "delete", {name: before}, None)
+        return True
+
+    async def _remove_rule_actions(self, step_uid: uuid.UUID, name: str) -> None:
+        await self.session.execute(
+            text(
+                "DELETE FROM config.workflow_step_action "
+                "WHERE workflow_step_uid = :s AND params->>'rule' = :n"
+            ),
+            {"s": step_uid, "n": name},
+        )
+
+    # ------------------------------------------------------------------ approve, publish
+    async def snapshot(self, version_uid: uuid.UUID) -> dict[str, Any]:
+        raw = (await self.session.execute(text(SNAPSHOT_SQL), {"v": version_uid})).scalar_one()
+        snapshot: dict[str, Any] = _loads(raw)
+        return snapshot
+
+    async def approve(self, version_uid: uuid.UUID) -> None:
+        await self.session.execute(
+            text(
+                "UPDATE config.workflow_version SET status = 'approved', approved_by = :a, "
+                "approved_at = now(), updated_by = :sys WHERE uid = :v AND status = 'draft'"
+            ),
+            {"a": self.approver, "sys": self.author, "v": version_uid},
+        )
+        await self._log(
+            "workflow_version", version_uid, "approve", {"status": "draft"}, {"status": "approved"}
+        )
+
+    async def publish(self, version_uid: uuid.UUID, snapshot: dict[str, Any]) -> None:
+        await self.session.execute(
+            text(
+                "UPDATE config.workflow_version SET definition_snapshot = CAST(:j AS jsonb), "
+                "snapshot_sha256 = sha256(convert_to(CAST(:j AS jsonb)::text, 'UTF8')), "
+                "status = 'published', published_at = now(), updated_by = :sys "
+                "WHERE uid = :v AND status = 'approved'"
+            ),
+            {"j": json.dumps(snapshot), "sys": self.author, "v": version_uid},
+        )
+        await self.session.execute(
+            text(
+                "INSERT INTO config.workflow_current_version (created_by, updated_by, "
+                "workflow_uid, workflow_version_uid) SELECT :sys, :sys, workflow_uid, uid "
+                "FROM config.workflow_version WHERE uid = :v "
+                "ON CONFLICT (workflow_uid) DO UPDATE SET "
+                "workflow_version_uid = EXCLUDED.workflow_version_uid, "
+                "updated_by = EXCLUDED.updated_by"
+            ),
+            {"sys": self.author, "v": version_uid},
+        )
+        await self._log(
+            "workflow_version",
+            version_uid,
+            "publish",
+            {"status": "approved"},
+            {"status": "published"},
+        )
+
+
+# the jsonb columns of the tables that are cloned (they must be sent as JSON text)
+_JSONB: dict[str, tuple[str, ...]] = {
+    "workflow_version": ("definition_snapshot",),
+    "workflow_step": ("done_when", "documents"),
+    "dependency": ("condition",),
+    "workflow_step_action": ("params",),
+    "fact_definition": ("expression",),
+}

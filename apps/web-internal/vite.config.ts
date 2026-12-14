@@ -15,6 +15,7 @@ export default defineConfig({
     proxy: {
       "/auth": "http://localhost:8001",
       "/api": "http://localhost:8001",
+      "/workflow": "http://localhost:8001",
     },
   },
   test: {

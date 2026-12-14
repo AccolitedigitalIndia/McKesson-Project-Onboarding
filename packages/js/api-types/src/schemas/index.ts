@@ -159,12 +159,20 @@ export {
   STAFF_ROLE_LABELS,
   STAFF_ROLE_ORDER,
   STAFF_ROLES,
+  FunctionStatusEnum,
+  HandoffFunctionSchema,
+  HandoffMilestoneSchema,
+  HandoffReadinessSchema,
   StaffAccessSchema,
   StaffAccessStatusEnum,
   StaffRoleEnum,
   staffRolesIn,
   TenantRefSchema,
   type AdminSettings,
+  type FunctionStatus,
+  type HandoffFunction,
+  type HandoffMilestone,
+  type HandoffReadiness,
   type StaffAccess,
   type StaffAccessStatus,
   type StaffRole,
@@ -172,8 +180,26 @@ export {
 } from "./staff.js";
 
 export {
+  AdminAccessErrorSchema,
+  AdminRoleAssignmentPageSchema,
+  AdminRoleAssignmentSchema,
+  AdminRolePageSchema,
+  AdminRoleSchema,
+  AdminStaffPageSchema,
+  AdminStaffUserSchema,
+  type AdminAccessError,
+  type AdminRole,
+  type AdminRoleAssignment,
+  type AdminRoleAssignmentPage,
+  type AdminRolePage,
+  type AdminStaffPage,
+  type AdminStaffUser,
+} from "./roleAdmin.js";
+
+export {
   ErrorDetailSchema,
   ErrorEnvelopeSchema,
+  supportReferenceOf,
   type ErrorDetail,
   type ErrorEnvelope,
 } from "./errors.js";
@@ -189,3 +215,14 @@ export {
 } from "./legal.js";
 
 export * from "./queue.js";
+export {
+  MIN_PASSWORD_LENGTH,
+  PasswordImportRowStatusEnum,
+  PasswordStatusResponseSchema,
+  PasswordUserImportErrorsSchema,
+  PasswordUserImportResultSchema,
+  type PasswordImportRowStatus,
+  type PasswordStatusResponse,
+  type PasswordUserImportErrors,
+  type PasswordUserImportResult,
+} from "./passwordLogin.js";

@@ -1,5 +1,5 @@
-import type { QueueCase, QueueStaffMember } from "@onboard/api-types";
-import { Alert, Button, Drawer, RadioList, SummaryText } from "@onboard/ui";
+import type { QueueCase, QueueStaffMember } from "@mckesson/api-types";
+import { Alert, Button, Drawer, RadioList, SummaryText } from "@mckesson/ui";
 import { useEffect, useState } from "react";
 import { ACTIONS } from "../../content/queueCopy";
 

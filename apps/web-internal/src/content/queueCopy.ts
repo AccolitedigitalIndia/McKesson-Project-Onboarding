@@ -1,7 +1,7 @@
 // Command Center "My Queue" copy. Wording follows the Command Center prototype (v5,
 // "mckesson-case-details.html"); the Figma "UI – Dashboard" pass may change it.
 
-import type { QueueTab } from "@onboard/api-types";
+import type { QueueTab } from "@mckesson/api-types";
 
 export const QUEUE = {
   heroLabel: "Command Center summary",

@@ -9,7 +9,7 @@ import {
   type RoleQueueResponse,
   type StaffNotificationsResponse,
   type StaffRole,
-} from "@onboard/api-types";
+} from "@mckesson/api-types";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 import { useUserActive } from "../hooks/useUserActive";

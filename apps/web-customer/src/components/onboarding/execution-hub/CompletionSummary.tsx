@@ -1,4 +1,4 @@
-import type { StatusVariant } from "@onboard/api-types";
+import type { StatusVariant } from "@mckesson/api-types";
 import { DetailRow, SectionCard, SectionCardHeader } from "../../common";
 
 export interface SummaryField {

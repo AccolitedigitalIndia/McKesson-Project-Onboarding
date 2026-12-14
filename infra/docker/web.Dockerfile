@@ -67,9 +67,9 @@ RUN if [ "$APP" = "web-internal" ] && [ -z "$VITE_CUSTOMER_APP_URL" ]; then \
 COPY . .
 
 # "..." suffix = the app plus the workspace packages it depends on
-# (@onboard/api-types, @onboard/auth), which are built in dependency order.
-RUN pnpm install --frozen-lockfile --offline --filter "@onboard/${APP}..." \
- && pnpm --filter "@onboard/${APP}..." build
+# (@mckesson/api-types, @mckesson/auth), which are built in dependency order.
+RUN pnpm install --frozen-lockfile --offline --filter "@mckesson/${APP}..." \
+ && pnpm --filter "@mckesson/${APP}..." build
 
 
 FROM nginxinc/nginx-unprivileged:1.27-alpine AS runtime

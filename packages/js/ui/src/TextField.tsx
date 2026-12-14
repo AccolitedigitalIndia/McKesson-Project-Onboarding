@@ -13,7 +13,7 @@
 //   Disabled  navy-20 border and text, lock icon
 //   Valid     (status="valid") check icon, navy; ("success") teal
 //
-// Every value comes from the --field-* tokens in @onboard/design-tokens.
+// Every value comes from the --field-* tokens in @mckesson/design-tokens.
 
 import { forwardRef, useState, type InputHTMLAttributes, type ReactNode } from "react";
 import { cx } from "./cx";

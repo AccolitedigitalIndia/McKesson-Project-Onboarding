@@ -83,5 +83,5 @@ if (errors.length > 0) {
   for (const e of errors) console.error(`  ${e}`);
   process.exit(1);
 } else {
-  console.log("All @onboard/ and @mckesson/ imports are declared in package.json.");
+  console.log("All @mckesson/ and @mckesson/ imports are declared in package.json.");
 }

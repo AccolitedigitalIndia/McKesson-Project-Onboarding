@@ -14,8 +14,9 @@
 # switched off, so it cannot hold up the customer release (the exact command is in the PR that added it).
 #
 # Shape (same as the customer app): ONE hostname for the web app and its API, so the session cookie is
-# same-origin. The staff app gets its OWN hostname because the customer app already owns / and /auth on
-# mck.dev-bounteous.com. A new hostname needs, in this order:
+# same-origin. In dev the staff app has mck.dev-bounteous.com, with its certificate (onboarding-tls) and the
+# Okta redirect URI it already had; the customer app has mck-customer.dev-bounteous.com
+# (values-customer-okta-dev.yaml); one host cannot serve both. A staff app on a host of its own needs, in order:
 #   1. A DNS A record pointing at the ingress IP (4.187.181.218), added by Bounteous IT.
 #   2. A TLS certificate in the Kubernetes Secret named in internalIngress.tls.secretName
 #      (same Let's Encrypt DNS-01 procedure as infra/devops/docs/tls-certificate-dev.md).
@@ -27,10 +28,11 @@
 
 internalIngress:
   enabled: true
-  host: mck-staff.dev-bounteous.com # idle for now: no DNS record, TLS secret or Okta registration yet (see above)
+  wfRunner: true # /wf-runner goes to bff-internal, not to the web app
+  host: mck.dev-bounteous.com # the staff host; the customer app is on mck-customer.dev-bounteous.com (values-customer-okta-dev.yaml)
   tls:
     enabled: true
-    secretName: onboarding-staff-tls # created by hand, as onboarding-tls is
+    secretName: onboarding-tls # Let's Encrypt for mck.dev-bounteous.com, created by hand (infra/devops/docs/tls-certificate-dev.md)
 
 webInternal:
   enabled: true
@@ -47,27 +49,35 @@ services:
       SERVICE_NAME: bff-internal
       TRUSTED_PROXY_COUNT: "1" # one proxy (the ingress) in front of the API
       COOKIE_SECURE: "true"
-      WEB_ORIGIN: https://mck-staff.dev-bounteous.com
+      WEB_ORIGIN: https://mck.dev-bounteous.com
       # TEMPORARY: dev has a single Okta account for now, so the staff BFF uses the customer app's client ID and
     # secret. This must be replaced when a separate staff Okta account/app exists (no ticket yet). Until then:
-    #   - the staff redirect URI (https://mck-staff.dev-bounteous.com/auth/callback) and the staff host as a Trusted
+    #   - the staff redirect URI (https://mck.dev-bounteous.com/auth/callback) and the staff host as a Trusted
     #     Origin must be added to the CUSTOMER Okta app before staff can sign in;
     #   - dev-staff-okta-client-secret is a COPY of dev-okta-client-secret: rotating one must rotate the other.
     # What keeps customers out is bff-internal itself: only pre-provisioned internal users get a session.
       OKTA_ISSUER: https://integrator-5878844.okta.com/oauth2/default
       OKTA_CLIENT_ID: 0oa1a1ihkvoqcAX54698 # dev uses ONE Okta app for now: the customer app (its secret is copied into dev-staff-okta-client-secret)
-      OKTA_REDIRECT_URI: https://mck-staff.dev-bounteous.com/auth/callback
+      OKTA_REDIRECT_URI: https://mck.dev-bounteous.com/auth/callback
       # session-core checks the Okta access token at sign-in against these (same server as OKTA_ISSUER).
       OIDC_ISSUER: https://integrator-5878844.okta.com/oauth2/default
       OIDC_JWKS_URL: https://integrator-5878844.okta.com/oauth2/default/v1/keys
       OIDC_AUDIENCE: api://default
-      # Where a failed sign-in lands (the failure screen lives in the customer app) and where a staff member
-      # with no role yet lands (web-internal's "role being set up" page).
-      LOGIN_FAILURE_URL: https://mck.dev-bounteous.com/login/error?who=staff
-      STAFF_PENDING_URL: https://mck-staff.dev-bounteous.com/role-pending
-      # bff-internal's admin proxy (its /admin/* routes) calls user-service inside the cluster. Note: those routes
-      # (and /me/*) are not under /api, so internalIngress, which forwards only /auth and /api, does not expose them.
+      # Where a failed sign-in lands (the failure screen 1.10 lives in the CUSTOMER app, so the customer host:
+      # web-internal has no /login/error) and where a staff member with no role yet lands (web-internal's
+      # "role being set up" page, on the staff host).
+      LOGIN_FAILURE_URL: https://mck-customer.dev-bounteous.com/login/error?who=staff
+      STAFF_PENDING_URL: https://mck.dev-bounteous.com/role-pending
+      # bff-internal's admin proxy (/api/admin/access/*: roles, role assignments, the staff list) calls user-service
+      # inside the cluster, so the /api path of internalIngress carries it. /me/* is outside /api and is not exposed.
+      # Dev/QA-only email + password sign-in at /login/ba (ADR-0009): the chart refuses to render it in any other
+      # environment and the API refuses to start with it.
+      PASSWORD_LOGIN: "true"
       USER_SERVICE_URL: http://user-service:8003
+      # The workflow runner (/wf-runner), for staff who hold roles.manage (the Admin). Needs the worker's WORKER_TEST_UI
+      # (values-workflow-dev.yaml) and internalIngress.wfRunner below. The worker is its own release in this namespace.
+      WF_RUNNER_UI: "true"
+      WORKFLOW_RUNNER_URL: http://workflow-runner:8004
     # SESSION_BACKEND unset = db. Secret names follow dev-<purpose>; the values are put in kv-mckesson-dev01 by
     # hand. The session and service-token secrets are bff-internal's OWN (not bff-customer's).
     secrets:
@@ -78,10 +88,13 @@ services:
       - { objectName: dev-staff-service-token-kid, envName: SERVICE_TOKEN_KID }
       # Its own caller key at user-service: dev-user-service-tokens (JSON) must also gain a "bff-internal" entry.
       - { objectName: dev-staff-user-service-token, envName: USER_SERVICE_TOKEN }
+      # Its key at the worker: the same value as the "bff-internal" entry of dev-workflow-runner-tokens (JSON).
+      - { objectName: dev-staff-workflow-runner-token, envName: WORKFLOW_RUNNER_TOKEN }
 
 # Image build arguments (build time, public values; see infra/docker/web.Dockerfile):
-#   web-internal:  --build-arg APP=web-internal --build-arg VITE_CUSTOMER_APP_URL=https://mck.dev-bounteous.com
+#   web-internal:  --build-arg APP=web-internal --build-arg VITE_CUSTOMER_APP_URL=https://mck-customer.dev-bounteous.com
 #                  (the CUSTOMER app's URL: the build fails without it. web.Dockerfile has no ARG for
 #                  VITE_SIGNIN_URL, so that variable cannot be baked in until the Dockerfile declares it.)
-#   web-customer:  rebuild with the same args as today, plus --build-arg VITE_STAFF_APP_URL=https://<staff host>
-#                  once the staff app is live (it is what hands staff over from the customer sign-in).
+#   web-customer:  rebuild with the same args as today, plus --build-arg VITE_STAFF_APP_URL=https://mck.dev-bounteous.com
+#                  (it is what hands staff over from the customer sign-in). deploy.yml reads it from
+#                  webCustomer.staffAppUrl in values-customer-okta-dev.yaml.

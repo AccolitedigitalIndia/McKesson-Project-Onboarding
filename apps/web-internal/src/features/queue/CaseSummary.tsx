@@ -1,4 +1,4 @@
-import { CASE_HEALTH_LABELS, type QueueCase } from "@onboard/api-types";
+import { CASE_HEALTH_LABELS, type QueueCase } from "@mckesson/api-types";
 import {
   Alert,
   CountTag,
@@ -16,7 +16,7 @@ import {
   type DataTableColumn,
   type SummaryTone,
   Toggletip,
-} from "@onboard/ui";
+} from "@mckesson/ui";
 import { COLUMNS, EXPANDED } from "../../content/queueCopy";
 import { HealthBadge, PriorityValue } from "./columns";
 import { fullMoney, isoDate, plural } from "./format";

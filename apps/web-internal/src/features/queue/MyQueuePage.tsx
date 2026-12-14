@@ -3,7 +3,7 @@ import type {
   QueueCase,
   QueueStaffMember,
   StaffAccess,
-} from "@onboard/api-types";
+} from "@mckesson/api-types";
 import {
   Alert,
   AppPage,
@@ -17,7 +17,7 @@ import {
   PageGutter,
   Pagination,
   TextButton,
-} from "@onboard/ui";
+} from "@mckesson/ui";
 import { getRouteApi, useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { InternalTopNav } from "../../components/InternalTopNav";

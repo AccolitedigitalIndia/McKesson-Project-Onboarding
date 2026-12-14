@@ -1,7 +1,7 @@
 # Root .dockerignore — applies to every build whose context is the repo
-# root. apps/bff-customer/Dockerfile uses this context so it can COPY both
-# apps/bff-customer/src and packages/python/schemas/src (see
-# apps/bff-customer/Dockerfile and the `docker build` invocation in
+# root. apps/mckesson-onboard-bff-customer/Dockerfile uses this context so it can COPY both
+# apps/mckesson-onboard-bff-customer/src and packages/python/mckesson-onboard-shared-api/src (see
+# apps/mckesson-onboard-bff-customer/Dockerfile and the `docker build` invocation in
 # the CI pipeline).
 
 # Version control
@@ -26,7 +26,7 @@
 **/.mypy_cache/
 **/.ruff_cache/
 
-# Local env files (secrets; also covers gitignored apps/bff-customer/.env)
+# Local env files (secrets; also covers gitignored apps/mckesson-onboard-bff-customer/.env)
 **/.env
 **/.env.*
 
@@ -37,11 +37,11 @@
 **/.DS_Store
 
 # PoC-irrelevant trees — keep the API image lean. The web apps, infra
-# stack, docs, and knowledge/ aren't referenced by apps/bff-customer/Dockerfile,
+# stack, docs, and knowledge/ aren't referenced by apps/mckesson-onboard-bff-customer/Dockerfile,
 # but excluding them keeps the build context small.
 apps/web-customer/
 apps/web-internal/
-apps/bff-internal/
+apps/mckesson-onboard-bff-internal/
 services/
 infra/
 knowledge/
@@ -50,10 +50,10 @@ backups/
 
 # API-side exclusions. Tests and ad-hoc scripts aren't needed in the
 # runtime image even if the Dockerfile's COPYs would pick them up.
-apps/bff-customer/tests/
-packages/python/db-migrations/tests/
+apps/mckesson-onboard-bff-customer/tests/
+packages/python/mckesson-onboard-db/tests/
 # Ad-hoc scripts are excluded one by one (not the whole dir) because the DB
 # scripts seed_customers.py and link_user.py ARE copied into the image for the
-# Kubernetes seed Job and link-user (see apps/bff-customer/Dockerfile).
-apps/bff-customer/scripts/export_openapi.py
-apps/bff-customer/scripts/verify_*.py
+# Kubernetes seed Job and link-user (see apps/mckesson-onboard-bff-customer/Dockerfile).
+apps/mckesson-onboard-bff-customer/scripts/export_openapi.py
+apps/mckesson-onboard-bff-customer/scripts/verify_*.py

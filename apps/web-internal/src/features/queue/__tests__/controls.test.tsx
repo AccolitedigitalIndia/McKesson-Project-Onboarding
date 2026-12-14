@@ -1,4 +1,4 @@
-import type { QueueCase, QueueStaffMember } from "@onboard/api-types";
+import type { QueueCase, QueueStaffMember } from "@mckesson/api-types";
 import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AssignOwnerDrawer } from "../CaseDialogs";

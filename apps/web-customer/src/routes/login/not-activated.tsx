@@ -6,7 +6,7 @@ import { useStepAction } from "../../hooks/signin/useStepAction";
 import { SIGNIN_LINKS } from "../../lib/signinLinks";
 import { postResendInvitation } from "../../services/signinApi";
 import { Route as rootRoute } from "../__root";
-import { Alert, Button, Heading, Intro, StatusMessage, TextAnchor } from "@onboard/ui";
+import { Alert, Button, Heading, Intro, StatusMessage, TextAnchor } from "@mckesson/ui";
 import { SignInLayout } from "../../components/signin/SignInLayout";
 
 export const Route = createRoute({

@@ -1,4 +1,4 @@
-import type { QueueCase, QueueTab, RoleQueueResponse } from "@onboard/api-types";
+import type { QueueCase, QueueTab, RoleQueueResponse } from "@mckesson/api-types";
 import { describe, expect, it } from "vitest";
 import {
   applyFilters,

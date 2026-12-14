@@ -1,5 +1,5 @@
-import type { QueueCase } from "@onboard/api-types";
-import { ArrowForwardGlyph, Button, ButtonLink, IconButtonLink } from "@onboard/ui";
+import type { QueueCase } from "@mckesson/api-types";
+import { ArrowForwardGlyph, Button, ButtonLink, IconButtonLink } from "@mckesson/ui";
 import { ACTIONS, EXPANDED, QUEUE } from "../../content/queueCopy";
 import type { QueueRole } from "./roles";
 

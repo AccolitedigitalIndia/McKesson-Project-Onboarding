@@ -13,7 +13,8 @@ infra/devops/
                          Okta sign-in, single host + HTTPS, namespace bounteous-mack-onboard-dev);
                          values-customer-okta-qa.yaml (customer app with real Okta sign-in on QA, the one QA deploys);
                          values-qa.yaml, values-dev.yaml (client dev) and values-prod.yaml are SKELETONS (see below)
-  jobs/                  one-off Jobs run with kubectl: db-migrate, seed-customers, link-user, psql-check
+  jobs/                  one-off Jobs run with kubectl: db-migrate, seed-customers, link-user, psql-check,
+                         workflow-seed (the workflow definitions)
                          (image tag __TAG__ and email __EMAIL__ filled in at apply time; see each file)
   environments/          one <env>.conf per environment the pipeline deploys to (registry, cluster, namespace,
                          values file), and images.json (the images the pipeline builds)
@@ -21,7 +22,8 @@ infra/devops/
   docs/                  build-deploy-pipeline.md (CI and deploys); pr-quality-gates.md (PR checks, rulesets,
                          CODEOWNERS); tls-certificate-dev.md (issue and renew the dev
                          HTTPS certificate for mck.dev-bounteous.com); internal-services-dev.md (Key Vault,
-                         workload identities, user-service and invitation-service on dev)
+                         workload identities, user-service and invitation-service on dev); workflow-runner-dev.md
+                         (the workflow runner on dev, by hand: its own release, values-workflow-dev.yaml)
 ```
 
 ## What the chart does

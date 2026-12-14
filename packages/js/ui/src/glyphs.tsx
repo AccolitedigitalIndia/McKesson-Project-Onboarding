@@ -1,19 +1,19 @@
 // Author: Mehzabeen Malik
 //
-// Glyphs from Figma "UI – Dashboard", exactly as exported (@onboard/design-tokens/icons), drawn
+// Glyphs from Figma "UI – Dashboard", exactly as exported (@mckesson/design-tokens/icons), drawn
 // through a CSS mask in the current text colour. The shape is Figma's; the colour follows the
 // component (white on the hero, Link Blue on white, white on hover). Same props as the Material
 // icons in icons.tsx, so either fits an `icon` prop. Hidden from assistive tech: the text next to
 // a glyph, or the control's name, carries the meaning.
 
-import arrowForward from "@onboard/design-tokens/icons/arrow-forward.svg";
-import arrowRight from "@onboard/design-tokens/icons/arrow-right.svg";
-import check from "@onboard/design-tokens/icons/check.svg";
-import chevronDown from "@onboard/design-tokens/icons/chevron-down.svg";
-import close from "@onboard/design-tokens/icons/close.svg";
-import filter from "@onboard/design-tokens/icons/filter.svg";
-import info from "@onboard/design-tokens/icons/info.svg";
-import search from "@onboard/design-tokens/icons/search.svg";
+import arrowForward from "@mckesson/design-tokens/icons/arrow-forward.svg";
+import arrowRight from "@mckesson/design-tokens/icons/arrow-right.svg";
+import check from "@mckesson/design-tokens/icons/check.svg";
+import chevronDown from "@mckesson/design-tokens/icons/chevron-down.svg";
+import close from "@mckesson/design-tokens/icons/close.svg";
+import filter from "@mckesson/design-tokens/icons/filter.svg";
+import info from "@mckesson/design-tokens/icons/info.svg";
+import search from "@mckesson/design-tokens/icons/search.svg";
 import type { CSSProperties } from "react";
 import { cx } from "./cx";
 import type { IconProps } from "./icons";

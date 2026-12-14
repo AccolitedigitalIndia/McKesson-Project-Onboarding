@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-// Staff app access (bff-internal GET /api/access; apps/bff-internal/src/app/main.py).
+// Staff app access (bff-internal GET /api/access; apps/mckesson-onboard-bff-internal/src/app/main.py).
 // Kept in TypeScript only: bff-internal answers with a plain dict today.
 
 export const StaffAccessStatusEnum = z.enum(["granted", "no_app_access", "role_pending"]);
@@ -22,6 +22,37 @@ export const StaffAccessSchema = z.object({
   is_super: z.boolean().catch(false),
 });
 export type StaffAccess = z.infer<typeof StaffAccessSchema>;
+
+// Handoff readiness of an onboarding (bff-internal GET /workflow/onboardings/:id/milestones, from
+// the workflow runner): the milestones each function needs, and which are reached. The worker
+// works the status out from the case's facts; nothing here decides it.
+export const FunctionStatusEnum = z.enum(["not_started", "in_progress", "complete"]);
+export type FunctionStatus = z.infer<typeof FunctionStatusEnum>;
+
+export const HandoffMilestoneSchema = z.object({
+  key: z.string(),
+  label: z.string(),
+  done: z.boolean(),
+  // The first milestone of its function that is not done.
+  next: z.boolean(),
+});
+export type HandoffMilestone = z.infer<typeof HandoffMilestoneSchema>;
+
+export const HandoffFunctionSchema = z.object({
+  key: z.string(),
+  label: z.string(),
+  status: FunctionStatusEnum,
+  done_count: z.number().int(),
+  total: z.number().int(),
+  milestones: z.array(HandoffMilestoneSchema),
+});
+export type HandoffFunction = z.infer<typeof HandoffFunctionSchema>;
+
+export const HandoffReadinessSchema = z.object({
+  onboarding_id: z.string(),
+  functions: z.array(HandoffFunctionSchema),
+});
+export type HandoffReadiness = z.infer<typeof HandoffReadinessSchema>;
 
 // Role labels the web app checks for (bff-internal adds "admin" for staff who may manage roles).
 export const STAFF_ROLES = {

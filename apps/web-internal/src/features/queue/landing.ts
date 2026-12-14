@@ -1,4 +1,4 @@
-import { STAFF_ROLES, staffRolesIn, type StaffAccess } from "@onboard/api-types";
+import { STAFF_ROLES, staffRolesIn, type StaffAccess } from "@mckesson/api-types";
 import { isQueueRole, type QueueRole } from "./roles";
 
 // Where a signed-in staff member lands, and the address of each role's dashboard.

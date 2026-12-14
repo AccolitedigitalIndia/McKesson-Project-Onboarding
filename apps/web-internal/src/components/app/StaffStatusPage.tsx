@@ -1,10 +1,10 @@
 // Author: Mehzabeen Malik
 //
 // The staff app's full-page messages (1.6, 1.7, 1.8, errors, page not found)
-// on @onboard/ui's StatusPage (Figma "UI - Sign In and Create Account",
+// on @mckesson/ui's StatusPage (Figma "UI - Sign In and Create Account",
 // 2533:3995): the signed-in header (2535:4111) and the card.
 
-import { StatusPage, type StatusPageProps } from "@onboard/ui";
+import { StatusPage, type StatusPageProps } from "@mckesson/ui";
 import { authProvider } from "../../auth";
 import { useAccountSummary } from "../../hooks/useAccountSummary";
 import { NOTIFICATIONS, SIGN_OUT } from "../../content/staffCopy";

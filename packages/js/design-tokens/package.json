@@ -1,5 +1,5 @@
 {
-  "name": "@onboard/design-tokens",
+  "name": "@mckesson/design-tokens",
   "version": "0.0.0",
   "private": true,
   "description": "McKesson.com Design System 2026 foundations: color, type, grid, radius, button and link tokens as Tailwind v4 CSS, plus the logo, and the Figma icon and illustration assets.",

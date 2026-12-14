@@ -1,4 +1,4 @@
-import type { SigninStep, SigninStepResponse } from "@onboard/api-types";
+import type { SigninStep, SigninStepResponse } from "@mckesson/api-types";
 import { useState } from "react";
 import { CODE_SCREEN, RATE_LIMITED } from "../../content/signinCopy";
 import { useRequireStep } from "../../hooks/signin/useRequireStep";

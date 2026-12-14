@@ -5,7 +5,7 @@ import {
   type CaseHealth,
   type CasePriority,
   type QueueTab,
-} from "@onboard/api-types";
+} from "@mckesson/api-types";
 
 // The dashboard's state lives in the URL (/internal/dashboard/<role>?tab=…&health=at_risk), so a
 // filtered view can be shared, survives a reload, and Back undoes a hero-card click.

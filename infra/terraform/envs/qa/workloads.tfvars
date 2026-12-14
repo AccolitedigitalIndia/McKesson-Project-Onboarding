@@ -23,4 +23,31 @@ workloads = {
     service_account = "invitation-service"
     key_vault       = "secrets_user"
   }
+
+  # The staff API. Reads its secrets from the vault (database, Okta, session keys, its key at the worker).
+  bff-internal = {
+    namespace       = "bounteous-mack-onboard-qa"
+    service_account = "bff-internal"
+    key_vault       = "secrets_user"
+  }
+
+  # The workflow runner: its own Helm release (onboarding-workflow). Reads the database URL and its token map.
+  workflow-runner = {
+    namespace       = "bounteous-mack-onboard-qa"
+    service_account = "workflow-runner"
+    key_vault       = "secrets_user"
+  }
+
+  # The rule service and the MCP server: one Helm release (onboarding-rules), a service account each.
+  onboard-rules = {
+    namespace       = "bounteous-mack-onboard-qa"
+    service_account = "onboard-rules"
+    key_vault       = "secrets_user"
+  }
+
+  onboard-mcp = {
+    namespace       = "bounteous-mack-onboard-qa"
+    service_account = "onboard-mcp"
+    key_vault       = "secrets_user"
+  }
 }

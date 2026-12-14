@@ -28,8 +28,8 @@ htmlcov/
 !apps/*/.env.dev
 !apps/*/.env.local
 !apps/web-internal/.env.development
-!services/invitation-service/.env.dev
-!services/invitation-service/.env.local
+!services/mckesson-onboard-invitation-service/.env.dev
+!services/mckesson-onboard-invitation-service/.env.local
 # Infrastructure environment
 .envrc
 
@@ -98,11 +98,11 @@ infra/k8s/local/.kubeconfig
 # Logs
 *.log
 
-# Backend log files (onboard_logging: logs/onboard_logs.txt)
+# Backend log files (mckesson_logging: logs/onboard_logs.txt)
 logs/
 
 # L1.5 eval-run artifacts (per-run JSON, intentionally not committed)
-apps/bff-customer/eval-results/
+apps/mckesson-onboard-bff-customer/eval-results/
 
 # Large media
 *.mp4
@@ -112,6 +112,10 @@ apps/bff-customer/eval-results/
 *.mov
 *.wmv
 
+# Local runtime logs (service output)
+logs/
+
 # Lost-passkey design and live-check notes: local only, not pushed (architect)
 docs/superpowers/specs/2026-12-04-lost-passkey-okta-design.md
 docs/testing/lost-passkey-live-check.md
+

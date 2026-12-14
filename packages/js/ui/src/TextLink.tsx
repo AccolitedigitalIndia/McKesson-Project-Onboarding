@@ -7,7 +7,7 @@
 //   <TextLink>    a TanStack Router link (`to`)
 //   <TextAnchor>  a plain <a href> (external URLs, mailto:, tel:)
 //
-// Every value comes from the --link-* tokens in @onboard/design-tokens.
+// Every value comes from the --link-* tokens in @mckesson/design-tokens.
 //
 // Additions for the sign-in designs (Figma "CR - UI Sign In - Create Account"):
 //   variant="inline"  a link inside a sentence: the surrounding text style,
