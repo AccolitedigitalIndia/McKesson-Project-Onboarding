@@ -74,9 +74,9 @@ bffCustomer:
     PASSWORD_LOGIN: "true"
     # Staff hand-off: the shared sign-in page (this host) sends a staff email to the staff app (values-staff-dev.yaml),
     # where bff-internal signs them in; after that they stay on the staff host. STAFF_EMAIL_DOMAINS is a comma-separated
-    # list of staff email domains (mckesson.com is the repo's default staff domain: CONFIRM it for the dev staff users).
+    # list of staff email domains (dev staff users are on mck.com).
     # web-customer needs the same host as VITE_STAFF_APP_URL (webCustomer.staffAppUrl below, baked in at build time).
-    STAFF_EMAIL_DOMAINS: mckesson.com
+    STAFF_EMAIL_DOMAINS: mck.com
     STAFF_APP_URL: https://mck.dev-bounteous.com
     STAFF_SIGNIN_URL: https://mck.dev-bounteous.com/auth/login
     # SESSION_BACKEND unset = db: bff-customer-env (from Key Vault, below) must also hold SESSION_REFRESH_TOKEN_KEYS,
