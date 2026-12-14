@@ -166,6 +166,13 @@ describe("the staff grid", () => {
     expect(container.textContent).toContain(ROLE_GRID.pageLabel(1, 2));
   });
 
+  it("shows a role once when the person holds it in two tenants", async () => {
+    held.push({ uid: "a9", user_uid: "u01", group_uid: "g-spec", tenant_uid: "other" });
+    await render();
+    expect(cells(rows()[0]!)[3]).toBe("onboarding.specialistonboarding.team_lead"); // not twice
+    expect(rows()[0]!.querySelectorAll("li")).toHaveLength(2);
+  });
+
   it("asks for the roles of the whole page in one call, not one per row", async () => {
     await render();
 

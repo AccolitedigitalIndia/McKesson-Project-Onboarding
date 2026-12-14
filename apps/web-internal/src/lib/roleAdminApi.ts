@@ -38,6 +38,22 @@ async function failure(response: Response): Promise<RoleAdminError> {
   return new RoleAdminError(response.status, code);
 }
 
+// Every page of a list, one after the other, until `total` is reached (or a page comes back empty):
+// a list longer than the service's page size is never cut short.
+async function getEvery<T extends { items: unknown[]; total: number }>(
+  urlAt: (offset: number) => string,
+  schema: { parse(data: unknown): T },
+): Promise<T> {
+  const first = await getPage(urlAt(0), schema);
+  const items = [...first.items];
+  while (items.length < first.total) {
+    const next = await getPage(urlAt(items.length), schema);
+    if (next.items.length === 0) break;
+    items.push(...next.items);
+  }
+  return { ...first, items };
+}
+
 async function getPage<T>(url: string, schema: { parse(data: unknown): T }): Promise<T> {
   const response = await fetch(url, { credentials: "include" });
   if (!response.ok) throw await failure(response);
@@ -100,8 +116,9 @@ export function useRoles() {
   return useQuery({
     queryKey: ROLE_ADMIN_KEYS.roles,
     queryFn: () =>
-      getPage(
-        `${API_PATHS.adminAccessRoles}?is_active=true&limit=${PAGE_LIMIT}`,
+      getEvery(
+        (offset) =>
+          `${API_PATHS.adminAccessRoles}?is_active=true&limit=${PAGE_LIMIT}&offset=${offset}`,
         AdminRolePageSchema,
       ),
   });
@@ -112,8 +129,10 @@ export function useAssignments(userUid: string | null) {
     queryKey: ROLE_ADMIN_KEYS.assignments(userUid ?? ""),
     enabled: userUid !== null,
     queryFn: () =>
-      getPage(
-        `${API_PATHS.adminAccessAssignments}?user_uid=${encodeURIComponent(userUid ?? "")}&limit=${PAGE_LIMIT}`,
+      getEvery(
+        (offset) =>
+          `${API_PATHS.adminAccessAssignments}?user_uid=${encodeURIComponent(userUid ?? "")}` +
+          `&limit=${PAGE_LIMIT}&offset=${offset}`,
         AdminRoleAssignmentPageSchema,
       ),
   });

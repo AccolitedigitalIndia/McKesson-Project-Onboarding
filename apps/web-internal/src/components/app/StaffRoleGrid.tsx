@@ -45,7 +45,9 @@ export function StaffRoleGrid() {
   const rolesOf = new Map<string, string[]>();
   for (const a of assignments.data ?? []) {
     const names = rolesOf.get(a.user_uid) ?? [];
-    names.push(roleName.get(a.group_uid) ?? ROLE_GRID.unknownRole);
+    const name = roleName.get(a.group_uid) ?? ROLE_GRID.unknownRole;
+    // The same role held in two tenants is one role to the reader: show it once.
+    if (!names.includes(name)) names.push(name);
     rolesOf.set(a.user_uid, names.sort());
   }
 
@@ -148,9 +150,9 @@ export function StaffRoleGrid() {
                           <span className="text-slate-80">{ROLE_GRID.noRoles}</span>
                         ) : (
                           <ul className="flex flex-wrap gap-1">
-                            {held.map((name, i) => (
+                            {held.map((name) => (
                               <li
-                                key={`${name}-${i}`}
+                                key={name}
                                 className="bg-slate-10 rounded-full px-2 py-0.5 text-xs"
                               >
                                 {name}
