@@ -13,7 +13,11 @@ import os
 import subprocess
 import sys
 
-from mckesson_db.constants import INTERNAL_TENANT_UID, SYSTEM_USER_UID
+from mckesson_db.constants import (
+    INTERNAL_TENANT_UID,
+    PROVIDER_SOLUTIONS_TENANT_UID,
+    SYSTEM_USER_UID,
+)
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 from testing.helpers import MODULE_ROOT, alembic, column, revision_before, scalar, sync_url
@@ -174,8 +178,8 @@ _ROWS = [
     ),
     (
         "INSERT INTO runtime.onboarding_case (uid, created_by, updated_by, tenant_uid, "
-        "opportunity_id, customer_type_uid, workflow_version_uid) "
-        "VALUES (:case, :s, :s, :tenant, 'role-0004-test', :customer_type, :version)"
+        "owning_tenant_uid, opportunity_id, customer_type_uid, workflow_version_uid) "
+        "VALUES (:case, :s, :s, :tenant, :owner, 'role-0004-test', :customer_type, :version)"
     ),
     (
         "INSERT INTO runtime.task (uid, created_by, updated_by, tenant_uid, onboarding_case_uid, "
@@ -202,7 +206,14 @@ async def test_the_workflow_rows_that_name_the_role_are_renamed_with_it(
 ) -> None:
     """A task, an outbox row, a queue and a draft workflow's action name the role by its key (text,
     no foreign key): the upgrade renames them with the role and the downgrade renames them back."""
-    params = {**_IDS, "s": SYSTEM_USER_UID, "tenant": INTERNAL_TENANT_UID, "old": OLD}
+    params = {
+        **_IDS,
+        "s": SYSTEM_USER_UID,
+        "tenant": INTERNAL_TENANT_UID,
+        # A case is owned by an internal tenant (WFE_0002): Provider Solutions, as in phase 1.
+        "owner": PROVIDER_SOLUTIONS_TENANT_UID,
+        "old": OLD,
+    }
     alembic("downgrade", revision_before("ROLE_0004"))
     try:
         async with engine.begin() as c:
