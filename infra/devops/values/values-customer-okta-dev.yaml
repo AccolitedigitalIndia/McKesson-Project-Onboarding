@@ -43,8 +43,9 @@ bffCustomer:
     COOKIE_SECURE: "true"
     # Okta org integrator-5878844: its FIDO2 (WebAuthn) authenticator has the relying party ID
     # mck.dev-bounteous.com, which passkeys need (they only work on the site their RP ID names). The customer app is
-    # now on mck-customer.dev-bounteous.com, which that RP ID does not cover: an Okta admin must change it to a parent
-    # of both hosts (dev-bounteous.com), or passkey sign-in fails on this host (see WEBAUTHN_RP_ID in docs/deployment-env-handoff.md).
+    # now on mck-customer.dev-bounteous.com, which that RP ID does not cover, so a passkey registered on the old host
+    # may not work here: re-enrol it (an Okta admin resets the user's authenticators). The setting is not changed:
+    # moving it to dev-bounteous.com needs a verified domain in Okta and would break every existing passkey.
     # The web image bakes the same issuer and client ID (VITE_OKTA_ISSUER, VITE_OKTA_CLIENT_ID): change
     # them together, then rebuild web-customer. The client secret is OKTA_CLIENT_SECRET in bff-customer-env.
     OKTA_ISSUER: https://integrator-5878844.okta.com/oauth2/default
