@@ -41,11 +41,12 @@ bffCustomer:
     SIGNIN_TRANSPORT: okta_js
     WEB_ORIGIN: https://mck-customer.dev-bounteous.com
     COOKIE_SECURE: "true"
-    # Okta org integrator-5878844: its FIDO2 (WebAuthn) authenticator has the relying party ID
-    # mck.dev-bounteous.com, which passkeys need (they only work on the site their RP ID names). The customer app is
-    # now on mck-customer.dev-bounteous.com, which that RP ID does not cover, so a passkey registered on the old host
-    # may not work here: re-enrol it (an Okta admin resets the user's authenticators). The setting is not changed:
-    # moving it to dev-bounteous.com needs a verified domain in Okta and would break every existing passkey.
+    # Okta org integrator-5878844: its FIDO2 (WebAuthn) authenticator's relying party ID (RP ID) must be a parent
+    # domain of every host that uses passkeys (a browser only accepts an RP ID equal to, or a parent of, the page's
+    # host). The RP ID was mck.dev-bounteous.com, which does NOT cover mck-customer.dev-bounteous.com, so passkeys
+    # could not work here whatever the user did. It is now dev-bounteous.com (domain verified in Okta), which covers
+    # both hosts. Passkeys registered before that change are bound to the old RP ID and are invalid: users must
+    # enrol a new one. If the RP ID is ever set back to a single host, passkeys fail on the other host.
     # The web image bakes the same issuer and client ID (VITE_OKTA_ISSUER, VITE_OKTA_CLIENT_ID): change
     # them together, then rebuild web-customer. The client secret is OKTA_CLIENT_SECRET in bff-customer-env.
     OKTA_ISSUER: https://integrator-5878844.okta.com/oauth2/default
@@ -160,7 +161,8 @@ migration:
 webCustomer:
   staffAppUrl: https://mck.dev-bounteous.com
 
-# Only read by deploy.yml while customerRoutes is false (web-internal then cannot take the customer URL from
-# singleHost). Now customerRoutes is true, so the build uses https://<singleHost>, the same URL; kept for a re-park.
+# UNUSED while customerRoutes is true (as now): the web-internal build then takes the customer URL from
+# https://<singleHost>. deploy.yml reads this only when customerRoutes is false (web-internal cannot take the URL
+# from singleHost then). Kept, equal to singleHost, so a re-park of the customer app needs no extra edit.
 webInternal:
   customerAppUrl: https://mck-customer.dev-bounteous.com

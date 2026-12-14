@@ -193,6 +193,20 @@ jobs:
           transport=$(yq -e '.bffCustomer.config.SIGNIN_TRANSPORT' "$VALUES_FILE")
           # The staff app's URL, where the shared sign-in hands staff over (optional: empty = the build default).
           staff_url=$(yq -r '.webCustomer.staffAppUrl // ""' "$VALUES_FILE")
+          # The staff URL is written in three places of this file; they must agree, or the hand-off sends staff
+          # to the wrong host (the browser only follows the baked-in origin).
+          if [ -n "$staff_url" ]; then
+            app_url=$(yq -r '.bffCustomer.config.STAFF_APP_URL // ""' "$VALUES_FILE")
+            signin_url=$(yq -r '.bffCustomer.config.STAFF_SIGNIN_URL // ""' "$VALUES_FILE")
+            if [ "$app_url" != "$staff_url" ]; then
+              echo "::error::webCustomer.staffAppUrl ($staff_url) must equal bffCustomer.config.STAFF_APP_URL ($app_url)"
+              exit 1
+            fi
+            case "$signin_url" in
+              "$staff_url"/*) ;;
+              *) echo "::error::STAFF_SIGNIN_URL ($signin_url) must start with webCustomer.staffAppUrl ($staff_url)/"; exit 1 ;;
+            esac
+          fi
           {
             echo "args<<EOF"
             echo "APP=web-customer"
