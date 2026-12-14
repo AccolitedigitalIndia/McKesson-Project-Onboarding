@@ -392,6 +392,66 @@ async def test_cancelling_after_the_release_cancels_the_scheduled_events_and_ope
     assert {s for _, s in await scheduled(db, case)} == {"cancelled"}
 
 
+async def test_a_cancelled_case_can_be_moved_to_the_trash_and_back_without_losing_anything(
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,
+) -> None:
+    async with build_client(db, test_ui_enabled=True) as screen:
+        case = await released(screen, db, "v21-trash-1")
+
+        async def listed(trashed: bool = False) -> list[str]:
+            url = "/test-ui/api/workflows" + ("?trashed=true" if trashed else "")
+            return [w["onboarding_id"] for w in (await screen.get(url)).json()]
+
+        # a live case is not trashed: it must be cancelled first
+        refused = await screen.post(f"/test-ui/api/workflows/{case}/trash")
+        assert refused.status_code == 409
+        assert case in await listed()
+        cancel = event(
+            "command_center.onboarding.cancelled",
+            {"onboarding_id": case},
+            reason="terminated_by_person",
+            data={"note": "no longer a customer"},
+        )
+        assert (await post(screen, cancel)).status_code == 202
+        await settle(db, case)
+        before = await rows(
+            db,
+            "SELECT (SELECT count(*) FROM runtime.task WHERE onboarding_case_uid = c.uid), "
+            "(SELECT count(*) FROM runtime.onboarding_status_history "
+            f" WHERE onboarding_case_uid = c.uid) FROM runtime.onboarding_case c "
+            f"WHERE c.uid = '{case}'",
+        )
+
+        assert (await screen.post(f"/test-ui/api/workflows/{case}/trash")).json() == {
+            "trashed": True
+        }
+        assert case not in await listed()  # hidden from the dropdown
+        shown = [w for w in (await screen.get("/test-ui/api/workflows?trashed=true")).json()]
+        assert [w["trashed"] for w in shown if w["onboarding_id"] == case] == [True]
+        detail = (await screen.get(f"/test-ui/api/workflows/{case}")).json()
+        assert detail["status"] == "cancelled" and detail["trashed_at"] is not None
+        # nothing was deleted
+        assert (
+            await rows(
+                db,
+                "SELECT (SELECT count(*) FROM runtime.task WHERE onboarding_case_uid = c.uid), "
+                "(SELECT count(*) FROM runtime.onboarding_status_history "
+                f" WHERE onboarding_case_uid = c.uid) FROM runtime.onboarding_case c "
+                f"WHERE c.uid = '{case}'",
+            )
+            == before
+        )
+
+        assert (await screen.post(f"/test-ui/api/workflows/{case}/restore")).json() == {
+            "trashed": False
+        }
+        assert case in await listed()
+        assert (await screen.get(f"/test-ui/api/workflows/{case}")).json()["trashed_at"] is None
+        missing = "00000000-0000-0000-0000-00000000dead"
+        assert (await screen.post(f"/test-ui/api/workflows/{missing}/trash")).status_code == 404
+
+
 async def test_the_owner_must_belong_to_the_tenant_that_works_the_case(
     client: httpx.AsyncClient,  # noqa: F811
     db: AsyncConnection,  # noqa: F811
@@ -676,6 +736,11 @@ async def test_the_customer_signing_in_completes_step_2_and_starts_step_3(
     assert status["S01"] == status["S02"] == "done"
     assert status["S03"] == "started"
     assert await case_status(db, case) == "active"  # Steps 3 to 7 follow: the case is not closed
+    # the 48 hour reminder and the 72 hour lock-out are cancelled, not left to arrive and be ignored
+    assert await scheduled(db, case) == [
+        ("workflow.timer.s02_lockout.due", "cancelled"),
+        ("workflow.timer.s02_reminder.due", "cancelled"),
+    ]
     # a reminder that comes due after the sign-in makes no task
     await pull_back(db, case, 100)
     await deliver(db, case)

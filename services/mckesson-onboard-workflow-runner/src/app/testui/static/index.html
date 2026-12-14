@@ -215,6 +215,7 @@
       <label for="pick">Active workflow</label>
       <select id="pick"><option value="">(loading)</option></select>
       <button class="plain" id="reload">Refresh</button>
+      <label class="mute" title="A cancelled case moved to the trash is hidden from the list; nothing is deleted"><input type="checkbox" id="showTrashed"> Show trashed</label>
     </div>
     <div id="msg" class="bad"></div>
     <div id="detail"></div>
@@ -326,7 +327,7 @@ async function loadList() {
   $("msg").textContent = "";
   const pick = $("pick"); let keep = pick.value;
   try {
-    const { body } = await call("/test-ui/api/workflows");
+    const { body } = await call("/test-ui/api/workflows" + ($("showTrashed").checked ? "?trashed=true" : ""));
     pick.replaceChildren(el("option", { value: "" }, body.length ? "- choose a workflow -" : "(no workflows)"),
       ...body.map((w) => el("option", { value: w.onboarding_id }, w.label)));
     const want = pick.dataset.want; pick.dataset.want = "";
@@ -366,9 +367,30 @@ async function loadDetail() {
   } catch (e) { cached = null; box.replaceChildren(); $("msg").textContent = e.message; }
 }
 function caseStateCard(d) {
-  return el("div", { class: "card" }, el("h2", {}, "Case state"),
+  const card = el("div", { class: "card" }, el("h2", {}, "Case state"),
     el("div", {}, "Status: ", el("b", {}, d.status), " \u00a0 Owning team: ", el("b", {}, d.owning_tenant)),
     el("div", { class: "mute" }, "Started ", when(d.started_at), d.completed_at ? " | finished " + when(d.completed_at) : ""));
+  // The case can be cancelled at any point, whatever step it is in: one event of the command center, with a reason
+  // code and a note. It cancels the open tasks, the scheduled events and the queued actions with it.
+  const trashCall = async (what) => {
+    try { await call("/test-ui/api/workflows/" + d.onboarding_id + "/" + what, { method: "POST" }); await loadList(); }
+    catch (e) { $("msg").textContent = e.message; }
+  };
+  if (d.trashed_at) {
+    card.append(el("div", { class: "mute" }, "In the trash since ", when(d.trashed_at), ". Nothing was deleted."),
+      el("div", { style: "margin-top:8px" }, el("button", { class: "plain", on: { click: () => trashCall("restore") } }, "Restore from the trash")));
+  } else if (d.status === "cancelled") {
+    card.append(el("div", { style: "margin-top:8px" }, el("button", { class: "plain",
+      title: "Hides the case from the list. Its data stays; use Show trashed to see it again",
+      on: { click: () => trashCall("trash") } }, "Move to trash")));
+  }
+  if (!["cancelled", "complete"].includes(d.status)) {
+    card.append(el("div", { style: "margin-top:8px" }, el("button", { class: "plain", title: "Fires command_center.onboarding.cancelled for this onboarding",
+      on: { click: () => payloadEditor({ title: "Cancel the case", onSent: () => setTimeout(loadDetail, 1500),
+        payload: { event_type: "command_center.onboarding.cancelled", dedupe_key: "test-ui:" + crypto.randomUUID(),
+          subject: { onboarding_id: d.onboarding_id }, reason: "terminated_by_person", data: { note: "why the case is cancelled" } } }) } }, "Cancel the case...")));
+  }
+  return card;
 }
 const FUNCTION_STATUS = { not_started: "Not started", in_progress: "In progress", complete: "Complete" };
 function handoffCard(h) {
@@ -415,7 +437,7 @@ function timersCard(d) {
   }
   card.append(el("div", { class: "mute" }, "Time is not a trigger. These events arrive at their due time through the same door as every other event, and the controller responds to them."));
   card.append(table(["Event", "Scheduled by", "Due", "Status"],
-    d.scheduled_events.map((t) => [evt(t.event_type), t.scheduled_by || "", when(t.due_at), t.status === "delivered" ? "arrived " + when(t.delivered_at) : "waiting"])));
+    d.scheduled_events.map((t) => [evt(t.event_type), t.scheduled_by || "", when(t.due_at), t.status === "delivered" ? "arrived " + when(t.delivered_at) : t.status === "cancelled" ? "cancelled" : "waiting"])));
   const row = el("div", { class: "row", style: "margin-top:8px" }, el("span", { class: "mute" }, "Dev only: as if time had passed"));
   for (const days of [1, 2, 3, 8, 15, 30]) {
     row.append(el("button", { class: "plain", title: "Pulls every waiting event of this onboarding " + days + " day(s) closer and delivers the ones that are due",
@@ -855,6 +877,7 @@ $("stGo").addEventListener("click", async () => {
 
 $("pick").addEventListener("change", loadDetail);
 $("reload").addEventListener("click", loadList);
+$("showTrashed").addEventListener("change", loadList);
 
 // ---- inbox
 async function loadInbox() {
