@@ -63,6 +63,37 @@ A person with a row and no role sees the "role being set up" screen; one with no
 (403) and never created. The tests need no Okta: they create sessions directly (in memory, or in the
 database through a fake Okta), see `testing/support.py` and `testing/db_fixtures.py`.
 
+### Command Center case data
+
+The My Queue dashboards read cases through one seam, `CaseSource`; today it is a mock
+(`CASE_SOURCE=mock`, local and dev only). What is real, what is mock and how to plug in the real
+case system: [`src/app/cases/README.md`](src/app/cases/README.md). After sign-in each role lands
+on its own dashboard address (`/internal/dashboard/<role>`), decided in the staff app from
+`GET /api/access`.
+
+### Signing in as each role locally (mock sign-in)
+
+With `SIGNIN_GATEWAY=mock` and `ENVIRONMENT=local` the real app signs in mock staff held in memory
+(`src/app/mock/users.py`): no Okta and no staff rows, and each person holds the permissions the
+matrix gives their roles. Sign in with `http://localhost:5174/auth/login?login_hint=<email>`
+(all at `mckesson.example`):
+
+The app still loads its sign-in settings, so it also needs `SESSION_BACKEND=memory` (no database)
+and a value for `OKTA_ISSUER`, `OKTA_CLIENT_ID`, `OKTA_CLIENT_SECRET` and `OKTA_REDIRECT_URI`. Any
+placeholder does for the client id and secret: the mock sign-in never calls Okta.
+
+| Email (`@mckesson.example`) | Role                             | Lands on                                    |
+| --------------------------- | -------------------------------- | ------------------------------------------- |
+| `specialist`                | Onboarding Specialist            | `/internal/dashboard/onboarding-specialist` |
+| `onboarding.lead`           | Onboarding Team Lead             | `/internal/dashboard/onboarding-team-lead`  |
+| `account.manager`           | Sales / Account Manager          | `/internal/dashboard/bd-sales-ae`           |
+| `underwriting`              | Credit / Underwriting Specialist | `/internal/dashboard/credit-specialist`     |
+| `gpo.specialist`            | GPO Specialist                   | `/internal/dashboard/gpo-specialist`        |
+| `mdm.specialist`            | MDM Specialist                   | `/internal/dashboard/mdm-specialist`        |
+| `lead.and.specialist`       | Team Lead and Specialist         | first role, with the role switch            |
+| `admin`                     | Portal administrator             | `/internal/admin`                           |
+| `pending.role`              | no role yet                      | "Your role is being set up"                 |
+
 ## Tests
 
 ```bash

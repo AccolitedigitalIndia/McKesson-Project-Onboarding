@@ -11,7 +11,11 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from testing.helpers import MODULE_ROOT, alembic, column, scalar, sync_url
 
+# The three roles as ROLE_0002 knew them: sales.account_manager is bd.sales_ae since ROLE_0004.
 THREE = ("sales.account_manager", "customer_success.specialist", "technology.specialist")
+RENAMED = {"sales.account_manager": "bd.sales_ae"}
+# CCD_0002's code, given to Sales after ROLE_0002: not part of what ROLE_0002 maps.
+_CASE_ACTION_CODES = {"case.release"}
 _CODES_OF_ROLE = (
     "SELECT p.code FROM onboard.auth_permission p "
     "JOIN onboard.auth_group_permission gp ON gp.permission_uid = p.uid "
@@ -27,7 +31,8 @@ async def test_at_this_revision_only_the_three_roles_hold_what_the_matrix_says(
         alembic("downgrade", "ROLE_0002")
         async with engine.connect() as c:
             for role in THREE:
-                assert set(await column(c, _CODES_OF_ROLE, g=role)) == ROLES[role], role
+                expected = ROLES[RENAMED.get(role, role)] - _CASE_ACTION_CODES
+                assert set(await column(c, _CODES_OF_ROLE, g=role)) == expected, role
             others = await scalar(
                 c,
                 "SELECT count(*) FROM onboard.auth_group_permission gp JOIN onboard.auth_group g "
@@ -48,9 +53,12 @@ async def test_downgrading_removes_exactly_those_mappings_and_upgrading_takes_th
             assert await scalar(c, "SELECT count(*) FROM onboard.auth_group_permission") == 0
     finally:
         alembic("upgrade", "head")
-    async with engine.connect() as c:  # ROLE_0003 (head) then takes them back again
+    async with engine.connect() as c:  # ROLE_0003 then takes them back again
         for role in THREE:
-            assert await column(c, _CODES_OF_ROLE, g=role) == [], role
+            now = RENAMED.get(role, role)
+            # Sales holds only what CCD_0002 gave it afterwards.
+            expected = ["case.release"] if now == "bd.sales_ae" else []
+            assert await column(c, _CODES_OF_ROLE, g=now) == expected, now
 
 
 def _upgrade_head() -> subprocess.CompletedProcess[str]:

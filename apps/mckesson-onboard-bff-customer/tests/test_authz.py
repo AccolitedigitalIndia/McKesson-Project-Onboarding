@@ -257,7 +257,7 @@ def test_every_permission_code_a_route_names_is_in_the_matrix(real_app: FastAPI)
 # What each role may reach, worked out from the matrix by hand (not from the decorators).
 _STAFF = {r for r in ROLES if r not in ("primary", "secondary")}
 _CUSTOMER = {"primary", "secondary"}
-NEW_ROLES = {"sales.account_manager", "customer_success.specialist", "technology.specialist"}
+NEW_ROLES = {"bd.sales_ae", "customer_success.specialist", "technology.specialist"}
 _EVERYONE = set(ROLES)
 EXPECTED: dict[tuple[str, str], set[str]] = {
     ("GET", "/customers"): {
