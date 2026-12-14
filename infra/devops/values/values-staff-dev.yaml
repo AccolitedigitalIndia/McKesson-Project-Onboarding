@@ -63,9 +63,10 @@ services:
       OIDC_ISSUER: https://integrator-5878844.okta.com/oauth2/default
       OIDC_JWKS_URL: https://integrator-5878844.okta.com/oauth2/default/v1/keys
       OIDC_AUDIENCE: api://default
-      # Where a failed sign-in lands (the failure screen lives in the customer app) and where a staff member
-      # with no role yet lands (web-internal's "role being set up" page).
-      LOGIN_FAILURE_URL: https://mck.dev-bounteous.com/login/error?who=staff
+      # Where a failed sign-in lands (the failure screen 1.10 lives in the CUSTOMER app, so the customer host:
+      # web-internal has no /login/error) and where a staff member with no role yet lands (web-internal's
+      # "role being set up" page, on the staff host).
+      LOGIN_FAILURE_URL: https://mck-customer.dev-bounteous.com/login/error?who=staff
       STAFF_PENDING_URL: https://mck.dev-bounteous.com/role-pending
       # bff-internal's admin proxy (its /admin/* routes) calls user-service inside the cluster. Note: those routes
       # (and /me/*) are not under /api, so internalIngress, which forwards only /auth and /api, does not expose them.
