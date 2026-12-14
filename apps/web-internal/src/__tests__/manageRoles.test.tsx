@@ -33,8 +33,17 @@ const PRIMARY = {
   is_active: true,
 };
 
+const GONE = {
+  uid: "g-gone",
+  group_name: "onboarding.retired",
+  role_type: "internal",
+  description: null,
+  is_active: false,
+};
+
 let container: HTMLDivElement;
 let root: Root;
+let qc: QueryClient;
 let assignments: { uid: string; user_uid: string; group_uid: string; tenant_uid: string }[];
 let failNext: { status: number; body: unknown } | null;
 let slowAdd: Promise<void> | null;
@@ -55,7 +64,7 @@ const fetchFake = vi.fn(async (url: string, init?: RequestInit) => {
   const params = new URL(url, "http://x").searchParams;
   if (path === "/api/admin/access/users") return json(200, { items: [ANA, BEN], total: 2 });
   if (path === "/api/admin/access/auth-groups") {
-    return json(200, { items: [SPEC, LEAD, PRIMARY], total: 3 });
+    return json(200, { items: [SPEC, LEAD, PRIMARY, GONE], total: 4 });
   }
   if (path === "/api/admin/access/user-groups" && method === "GET") {
     const wanted = params.getAll("user_uid");
@@ -81,6 +90,7 @@ const fetchFake = vi.fn(async (url: string, init?: RequestInit) => {
 });
 
 beforeEach(() => {
+  vi.useFakeTimers();
   assignments = [{ uid: "a-1", user_uid: "u-ana", group_uid: "g-spec", tenant_uid: "t-ps" }];
   failNext = null;
   slowAdd = null;
@@ -92,6 +102,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   act(() => root.unmount());
   container.remove();
   fetchFake.mockClear();
@@ -99,20 +110,20 @@ afterEach(() => {
 });
 
 // Query results reach the page a tick after the answer, and only an act() that ends flushes them.
+// The clock is fake (no real waiting): `quiet` moves it on.
 async function quiet() {
   for (let i = 0; i < 8; i++) {
     await act(async () => {
-      await new Promise((r) => setTimeout(r, 10));
+      await vi.advanceTimersByTimeAsync(10);
     });
   }
 }
 
 async function render() {
+  qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   await act(async () => {
     root.render(
-      <QueryClientProvider
-        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
-      >
+      <QueryClientProvider client={qc}>
         <StaffRoleGrid />
       </QueryClientProvider>,
     );
@@ -148,6 +159,18 @@ async function addRole() {
 }
 
 const removeButton = () => dialog().querySelector<HTMLButtonElement>("ul button")!;
+
+// Remove asks first: the click on Remove only shows the question, "Yes, remove" does it.
+async function removeRole() {
+  await act(async () => {
+    removeButton().click();
+  });
+  await act(async () => {
+    [...dialog().querySelectorAll<HTMLButtonElement>("ul button")]
+      .find((b) => b.textContent === ROLE_ADMIN.confirmYes)!
+      .click();
+  });
+}
 const pills = (row: number) =>
   container.querySelectorAll("tbody tr")[row]!.children[3]!.textContent;
 
@@ -205,9 +228,7 @@ describe("the manage roles popup", () => {
     expect(removeButton().getAttribute("aria-label")).toBe(
       ROLE_ADMIN.removeLabel("onboarding.specialist", "Ana Lopez (ana@example.com)"),
     );
-    await act(async () => {
-      removeButton().click();
-    });
+    await removeRole();
     await quiet();
 
     expect(calls.find((c) => c.method === "DELETE")!.url).toBe("/api/admin/access/user-groups/a-1");
@@ -223,6 +244,7 @@ describe("the manage roles popup", () => {
     [403, "access_denied", ROLE_ADMIN.forbidden],
     [503, "x", ROLE_ADMIN.unavailable],
     [500, "internal_error", ROLE_ADMIN.failed],
+    [500, "constructor", ROLE_ADMIN.failed], // a name every object has is no error code of ours
   ])("says what went wrong for a %i %s answer to an add", async (status, code, text) => {
     await render();
     await manage("Ben Ito");
@@ -235,13 +257,60 @@ describe("the manage roles popup", () => {
     expect(dialog().textContent).not.toContain(ROLE_ADMIN.added("onboarding.team_lead"));
   });
 
+  it("asks before removing, and a No leaves the role where it is", async () => {
+    await render();
+    await manage("Ana Lopez");
+    await act(async () => {
+      removeButton().click();
+    });
+    expect(dialog().textContent).toContain(ROLE_ADMIN.confirmRemove("onboarding.specialist"));
+    expect(calls.some((c) => c.method === "DELETE")).toBe(false); // the first click sends nothing
+    await act(async () => {
+      [...dialog().querySelectorAll<HTMLButtonElement>("ul button")]
+        .find((b) => b.textContent === ROLE_ADMIN.confirmNo)!
+        .click();
+    });
+    expect(dialog().textContent).not.toContain(ROLE_ADMIN.confirmRemove("onboarding.specialist"));
+    expect(calls.some((c) => c.method === "DELETE")).toBe(false);
+    expect(pills(0)).toContain("onboarding.specialist");
+  });
+
+  it("keeps the keyboard focus on the question, and puts it back after Cancel or an answer", async () => {
+    await render();
+    await manage("Ana Lopez");
+    const remove = removeButton();
+    await act(async () => {
+      remove.click();
+    });
+    await quiet();
+
+    const yes = dialog().querySelector<HTMLButtonElement>("ul button")!;
+    expect(document.activeElement).toBe(yes); // Remove is gone: the focus moved to the answer
+    expect(yes.textContent).toBe(ROLE_ADMIN.confirmYes);
+    expect(yes.getAttribute("aria-label")).toBe(
+      ROLE_ADMIN.confirmYesLabel("onboarding.specialist", "Ana Lopez (ana@example.com)"),
+    );
+    const group = dialog().querySelector('[role="group"]')!; // the question names the role
+    expect(document.getElementById(group.getAttribute("aria-labelledby")!)!.textContent).toBe(
+      ROLE_ADMIN.confirmRemove("onboarding.specialist"),
+    );
+
+    await act(async () => {
+      dialog().querySelectorAll<HTMLButtonElement>("ul button")[1]!.click(); // Cancel
+    });
+    await quiet();
+    expect(document.activeElement).toBe(removeButton()); // back on Remove, not on the page
+
+    await removeRole();
+    await quiet();
+    expect(document.activeElement).toBe(document.getElementById("role-admin-list"));
+  });
+
   it("treats a role that is already gone as removed", async () => {
     await render();
     await manage("Ana Lopez");
     failNext = { status: 404, body: { code: "not_found" } };
-    await act(async () => {
-      removeButton().click();
-    });
+    await removeRole();
     await quiet();
 
     expect(dialog().textContent).toContain(ROLE_ADMIN.removed("onboarding.specialist"));
@@ -273,14 +342,34 @@ describe("the manage roles popup", () => {
     await render();
     await manage("Ben Ito");
 
-    expect(dialog().querySelector("ul")!.textContent).toContain("g-gone");
-    await act(async () => {
-      removeButton().click();
-    });
+    // The retired role is named (not shown as an id), marked, and never offered for giving.
+    expect(dialog().querySelector("ul")!.textContent).toContain("onboarding.retired");
+    expect(dialog().querySelector("ul")!.textContent).toContain(ROLE_ADMIN.inactive);
+    expect(dialog().querySelector("ul")!.textContent).not.toContain("g-gone");
+    const offered = [...dialog().querySelectorAll("select option")].map((o) => o.textContent);
+    expect(offered).not.toContain("onboarding.retired");
+    expect(calls.find((c) => c.url.includes("auth-groups"))!.url).not.toContain("is_active");
+    await removeRole();
     await quiet();
 
     expect(calls.find((c) => c.method === "DELETE")!.url).toBe("/api/admin/access/user-groups/a-9");
-    expect(dialog().textContent).toContain(ROLE_ADMIN.removed("g-gone"));
+    expect(dialog().textContent).toContain(ROLE_ADMIN.removed("onboarding.retired"));
+  });
+
+  it("does not send a role that was chosen but has been given since", async () => {
+    await render();
+    await manage("Ben Ito");
+    await chooseRole("g-lead");
+    // Someone else gives Ben that role while the choice is still in the list.
+    assignments.push({ uid: "a-7", user_uid: "u-ben", group_uid: "g-lead", tenant_uid: "t-ps" });
+    await act(async () => {
+      await qc.invalidateQueries();
+    });
+    await quiet();
+    await addRole();
+
+    expect(calls.some((c) => c.method === "POST")).toBe(false); // no doomed request, no 409
+    expect(dialog().textContent).toContain(ROLE_ADMIN.chooseRole);
   });
 
   it("says so when the person already has every role that can be given", async () => {

@@ -92,3 +92,56 @@ async def test_q_finds_part_of_a_name_or_an_address_in_any_case(client: httpx.As
     ] == 3  # blank = no filter
     body = (await client.get("/users", params={"q": "mckesson", "limit": 2})).json()
     assert body["total"] == 3 and len(body["items"]) == 2  # the total counts every match
+
+
+async def test_q_treats_a_backslash_literally_and_refuses_a_text_over_100_characters(
+    client: httpx.AsyncClient,
+) -> None:
+    for email, name in (("back@mckesson.com", "Back\\Slash"), ("plain@mckesson.com", "Plain")):
+        await client.post(
+            "/users", json={"user_type": "internal", "email": email, "display_name": name}
+        )
+
+    body = (await client.get("/users", params={"q": "\\"})).json()
+    assert [u["email"] for u in body["items"]] == ["back@mckesson.com"]
+
+    assert (await client.get("/users", params={"q": "a" * 100})).status_code == 200
+    assert (await client.get("/users", params={"q": "a" * 101})).status_code == 422
+
+
+async def test_the_staff_app_is_shown_staff_only_whatever_it_asks_for(
+    client: httpx.AsyncClient, new_tenant: Callable[..., Awaitable[str]]
+) -> None:
+    from app.callers import INVITATION_SERVICE
+    from testing.helpers import (
+        SERVICE_HEADERS,
+        TEST_SERVICE_TOKENS,
+    )  # SERVICE_HEADERS: bff-internal
+
+    tenant = await new_tenant()
+    made = [
+        await client.post(
+            "/users",
+            json={"user_type": "internal", "email": "staff@mckesson.com", "display_name": "X"},
+        ),
+        await client.post(
+            "/users",
+            json={
+                "user_type": "external",
+                "tenant_uid": tenant,
+                "email": "contact@clinic.com",
+                "display_name": "Y",
+            },
+        ),
+    ]
+    assert [r.status_code for r in made] == [201, 201]
+
+    for params in ({}, {"user_type": "external"}, {"user_type": "internal"}):
+        body = (await client.get("/users", params=params, headers=SERVICE_HEADERS)).json()
+        assert [u["email"] for u in body["items"]] == ["staff@mckesson.com"], params
+        assert body["total"] == 1
+
+    # The invitation service still sees both kinds (it looks addresses up).
+    invitation = {"x-service-token": TEST_SERVICE_TOKENS[INVITATION_SERVICE]}
+    both = (await client.get("/users", headers=invitation)).json()
+    assert both["total"] == 2

@@ -1,7 +1,8 @@
 # Handover: staff role administration (Admin page)
 
-Parked on 2026-12-14 so another agent can pick it up. Branch: `wf-engine/impl`. The work is committed and
-pushed with this file. The author is returning to the event-driven design document
+Parked on 2026-12-14 so another agent can pick it up. Branch: `wf-engine/impl`. The role page itself is committed and pushed; the later
+changes (Runner role, review fixes) are listed under "Changes since" below and were committed after this file was
+written. The author is returning to the event-driven design document
 (`designdocs/wf/Event_Driven_Architecture_Deployment.html`).
 
 ## What was asked
@@ -24,7 +25,7 @@ pushed with this file. The author is returning to the event-driven design docume
 
 ## Tests
 
-- web-internal: `manageRoles.test.tsx` (17, the popup), `staffRoleGrid.test.tsx` (10, grid, search, popup opening); the whole package passes.
+- web-internal: `manageRoles.test.tsx` (19, the popup, including the remove confirmation and where the keyboard focus goes), `staffRoleGrid.test.tsx` (13, grid, search on a fake clock, stale-roles guard, popup opening), `manageRolesDialog.test.tsx` (2, the popup while the roles load or fail); the whole package passes.
 - api-types: `roleAdmin.test.ts`.
 - bff-internal integration (`itests/test_staff_roles.py`, `test_authz_matrix.py`): paths moved to `/api/admin/access/...`, new staff-list and repeated-parameter tests. Needs a throwaway `TEST_DATABASE_URL` (about 3 minutes).
 - user-service: `tests/test_service_callers.py` (bff-internal may list users, not create), `itests/test_roles_and_permissions.py` (several `user_uid` at once).
@@ -59,3 +60,12 @@ State left on the author's machine (all local, throwaway; stop or drop when no l
 
 - Nothing was deployed. No Azure or Terraform change was made (the ingress needed none).
 - The earlier uncommitted-design-document thread is separate: see `designdocs/wf/Event_Driven_Architecture_Deployment.html`.
+
+## Changes since this note was written
+
+- **Roles still loading in the grid:** the assignments query no longer keeps the previous page's data, so a new page, size or search never shows the old people's roles (or "No roles") against the new rows. While the roles of a new page load, the table and its pagination stay (the cells say "Loading…", the table is `aria-busy`), so the keyboard focus is not lost; the table is replaced by "Loading…" only on the first load.
+- **Manage roles popup:** Remove now asks first ("Yes, remove" / "Cancel", each labelled with the role and the person, the focus moving to the answer and back); it shows a loading or error state (with retry) while the list of roles is not known; the failure text no longer says nothing was changed.
+- **`system.wf_runner` role (dev and QA only):** migration `WFRUNNER_0001` creates the role and the permission `wf_runner.access`. The Runner (`/wf-runner` on the staff API, and the worker's events and `/test-ui/api` routes) admits `roles.manage` or `wf_runner.access`. The permission is the whole Runner, not only its screen (events, clock moves, trash and restore), but it does not reach the workflow definition: the worker's `/configurator` routes need `configurator.access`. The two lists of codes are in `routes/wf_runner.py` (`RUNNER_PERMISSIONS`) and the worker's `permissions.py` (`RUNNER`): keep them equal. The role holds nothing else, so some Runner panels that the worker gates on other permissions can still refuse it.
+- **Grid, later fixes:** the range and page labels follow the rows on screen (not the page just asked for); a failed load shows the error above a pagination that stays (Next again retries); a page past the end falls back to the last one; a role held in two tenants shows once; inactive roles are named (the popup marks them "inactive" and never offers them), the roles list and one person's assignments are read to the end across pages.
+- **Popup, later fixes:** a role chosen but given meanwhile is not sent; the focus moves to the role list as soon as a removal is confirmed; an error code is looked up with `Object.hasOwn`.
+- **Access:** `GET /users` is staff-only for the `bff-internal` caller in user-service itself, and the admin proxy accepts `q` and `status` on the staff list only. `wf_runner.access` opens the Runner's events and `/test-ui/api` (clock, trash, restore) but NOT the workflow definition (`/configurator` needs `configurator.access`); a worker test checks both. The migration's downgrade keeps the permission if another role was given it meanwhile. `PWLOGIN_SEED=off` (test suites only) skips the role while Alembic still records the revision.

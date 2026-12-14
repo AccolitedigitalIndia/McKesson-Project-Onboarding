@@ -1,0 +1,134 @@
+"""Database migration (Alembic), not a test: creates the ``system.wf_runner`` staff role (dev, QA).
+
+``system.wf_runner`` is a staff role for people who work on the workflow Runner screen
+(``/wf-runner``) and nothing else. It holds one permission, ``wf_runner.access``, which this
+revision creates. The Runner admits a person who holds ``roles.manage`` (the administrator) or
+``wf_runner.access`` (this role). That permission is the whole Runner, not only its screen: the
+worker gates raising events and every ``/test-ui/api`` call (clock moves, trash, restore) on the
+same two permissions. It does NOT reach the workflow definition: the ``/configurator`` routes
+(edit, approve, publish) need ``configurator.access``, which this role does not hold. Give it only
+to people who may do all of the above on dev and QA test data.
+
+**Runs only in the ``dev`` and ``qa`` environments**, like PWLOGIN_0001 and PWLOGIN_0002: anything
+else, including an unset ``ENVIRONMENT``, does nothing and says so in the log. So the role and its
+permission never exist in production (the Runner is a development and demo tool, and its switch,
+``WF_RUNNER_UI``, is off there anyway). A permission that no database holds grants nothing, so the
+code that checks it is harmless in production.
+
+``PWLOGIN_SEED=off`` skips the role, as it skips PWLOGIN_0002's seed: it exists only for the test
+suites, which need the role list as the earlier revisions leave it; it can switch seeding off, never
+on, so it has no use in a deployment.
+
+Re-running is safe (``ON CONFLICT`` guards; an existing role keeps its description and state). The
+downgrade removes the mapping, the role and (unless another role was given it meanwhile) the
+permission; a role that is held stops the downgrade with a message, so nobody silently loses access.
+
+Revision ID: WFRUNNER_0001
+Revises: WFE_0009
+"""
+
+import logging
+import os
+from collections.abc import Mapping
+
+import sqlalchemy as sa
+from alembic import op
+
+revision = "WFRUNNER_0001"
+down_revision = "WFE_0009"
+branch_labels = None
+depends_on = None
+
+ALLOWED_ENVIRONMENTS = ("dev", "qa")
+
+ROLE = "system.wf_runner"
+ROLE_TYPE = "internal"
+ROLE_DESCRIPTION = "Uses the workflow Runner: its screen and everything it does (dev and QA only)"
+PERMISSION = "wf_runner.access"
+PERMISSION_DESCRIPTION = (
+    "Use the workflow Runner (dev and QA only): open it, raise events, move an onboarding's clock, "
+    "trash and restore onboardings (not the workflow definition: that is configurator.access)"
+)
+
+_log = logging.getLogger("alembic.runtime.migration")
+
+
+def runs_here(environ: Mapping[str, str] | None = None) -> bool:
+    """True only for ``ENVIRONMENT`` = ``dev`` or ``qa`` (case and spaces ignored)."""
+    env = os.environ if environ is None else environ
+    return (env.get("ENVIRONMENT") or "").strip().lower() in ALLOWED_ENVIRONMENTS
+
+
+def create_role(bind: sa.engine.Connection) -> None:
+    bind.execute(
+        sa.text(
+            "INSERT INTO onboard.auth_permission (code, description) VALUES (:c, :d) "
+            "ON CONFLICT (code) DO NOTHING"
+        ),
+        {"c": PERMISSION, "d": PERMISSION_DESCRIPTION},
+    )
+    bind.execute(
+        sa.text(
+            "INSERT INTO onboard.auth_group (group_name, description, role_type) "
+            "VALUES (:n, :d, :t) ON CONFLICT (group_name) DO NOTHING"
+        ),
+        {"n": ROLE, "d": ROLE_DESCRIPTION, "t": ROLE_TYPE},
+    )
+    bind.execute(
+        sa.text(
+            "INSERT INTO onboard.auth_group_permission (group_uid, permission_uid) "
+            "SELECT g.uid, p.uid FROM onboard.auth_group g, onboard.auth_permission p "
+            "WHERE g.group_name = :n AND p.code = :c "
+            "ON CONFLICT (group_uid, permission_uid) DO NOTHING"
+        ),
+        {"n": ROLE, "c": PERMISSION},
+    )
+
+
+def remove_role(bind: sa.engine.Connection) -> None:
+    held = bind.execute(
+        sa.text(
+            "SELECT count(*) FROM onboard.user_group ug "
+            "JOIN onboard.auth_group g ON g.uid = ug.group_uid WHERE g.group_name = :n"
+        ),
+        {"n": ROLE},
+    ).scalar_one()
+    if held:
+        raise RuntimeError(
+            f"Cannot remove the {ROLE} role: {held} assignment(s) hold it. Remove them first."
+        )
+    bind.execute(
+        sa.text(
+            "DELETE FROM onboard.auth_group_permission WHERE group_uid IN "
+            "(SELECT uid FROM onboard.auth_group WHERE group_name = :n)"
+        ),
+        {"n": ROLE},
+    )
+    bind.execute(sa.text("DELETE FROM onboard.auth_group WHERE group_name = :n"), {"n": ROLE})
+    # The permission goes only when no other role was given it since (an administrator can map it to
+    # a role in the admin UI): removing it would take that access away without a word.
+    bind.execute(
+        sa.text(
+            "DELETE FROM onboard.auth_permission p WHERE p.code = :c AND NOT EXISTS "
+            "(SELECT 1 FROM onboard.auth_group_permission gp WHERE gp.permission_uid = p.uid)"
+        ),
+        {"c": PERMISSION},
+    )
+
+
+def upgrade() -> None:
+    if not runs_here():
+        _log.warning("migration_skipped_not_dev_qa: WFRUNNER_0001 upgrade does nothing here")
+        return
+    if (os.environ.get("PWLOGIN_SEED") or "").strip().lower() == "off":
+        _log.warning("role_skipped: PWLOGIN_SEED=off")
+        return
+    create_role(op.get_bind())
+    _log.info("role_created: role=%s permission=%s", ROLE, PERMISSION)
+
+
+def downgrade() -> None:
+    if not runs_here():
+        _log.warning("migration_skipped_not_dev_qa: WFRUNNER_0001 downgrade does nothing here")
+        return
+    remove_role(op.get_bind())

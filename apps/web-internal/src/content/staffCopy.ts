@@ -155,6 +155,12 @@ export const ROLE_ADMIN = {
   noRoles: "This person has no roles.",
   remove: "Remove",
   removeLabel: (role: string, name: string) => `Remove the role ${role} from ${name}`,
+  inactive: "inactive",
+  confirmRemove: (role: string) => `Remove the role ${role}?`,
+  confirmYes: "Yes, remove",
+  confirmNo: "Cancel",
+  confirmYesLabel: (role: string, name: string) => `Yes, remove the role ${role} from ${name}`,
+  confirmNoLabel: (role: string, name: string) => `Cancel removing the role ${role} from ${name}`,
   addLabel: "Add a role",
   addPlaceholder: "Choose a role",
   add: "Add role",
@@ -173,7 +179,7 @@ export const ROLE_ADMIN = {
   } as Record<string, string>,
   forbidden: "You are not allowed to manage roles.",
   unavailable: "The role service is not reachable just now. Try again in a moment.",
-  failed: "That did not work. Nothing was changed. Try again.",
+  failed: "That did not work. Reload the page to see the current roles.",
 } as const;
 
 // Admin page: import people from a CSV (dev and QA only, ADR-0009).

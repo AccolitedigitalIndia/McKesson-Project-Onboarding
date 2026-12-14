@@ -3,7 +3,7 @@ from __future__ import annotations
 import uuid
 from typing import Annotated
 
-from authz_core import trusted_service_for
+from authz_core import Caller, get_caller, trusted_service_for
 from fastapi import APIRouter, Depends, Query, Response
 from mckesson_db.constants import UserStatus, UserType
 from sqlalchemy.exc import IntegrityError
@@ -153,6 +153,7 @@ async def get_user(uid: uuid.UUID, service: Service) -> object:
 @trusted_service_for(INVITATION_SERVICE, BFF_INTERNAL)  # the staff app lists staff to give roles
 async def list_users(
     service: Service,
+    caller: Annotated[Caller, Depends(get_caller)],
     tenant_uid: uuid.UUID | None = None,
     user_type: UserType | None = None,
     status: UserStatus | None = None,
@@ -161,6 +162,10 @@ async def list_users(
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> object:
+    if caller.service_name == BFF_INTERNAL:
+        # The staff app lists staff only: whatever it asks, it never gets customer contacts. The
+        # proxy sets this too; the service does not rely on its caller to.
+        user_type = UserType.INTERNAL
     users, total = await service.list_users(
         tenant_uid=tenant_uid,
         user_type=user_type,
