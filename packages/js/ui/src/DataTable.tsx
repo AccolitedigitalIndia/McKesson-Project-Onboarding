@@ -122,7 +122,8 @@ export interface DataTableProps<T> {
    * nothing: the row's cells stay in the table for screen readers. A cell it only partly covers
    * makes room, so its text wraps beside the button and never runs under it; a cell with too
    * little room left, or fully behind it, is covered. Return null (not a component that renders
-   * nothing) for a row with no call to action: any element covers that row's last cells. */
+   * nothing) for a row with no call to action: any element covers that row's last cells. The
+   * `rowAction` cell behind it is inert (out of the tab order). */
   rowOverlay?: (row: T) => ReactNode;
   /** Below this width the table scrolls sideways (default: what the visible columns need). */
   minWidth?: number;
@@ -352,7 +353,13 @@ export function DataTable<T>({
                       {col.cell(row)}
                     </span>
                   ))}
-                  {rowAction && <span role="cell">{rowAction(row)}</span>}
+                  {rowAction && (
+                    // Behind a call to action the last cell cannot be seen or clicked: inert, so
+                    // the keyboard never lands on a control it cannot see.
+                    <span role="cell" inert={overlays.has(key) || undefined}>
+                      {rowAction(row)}
+                    </span>
+                  )}
                   {overlays.get(key)}
                 </div>
                 {open && expansion && (

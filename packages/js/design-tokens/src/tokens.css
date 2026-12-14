@@ -635,7 +635,9 @@
   --record-card-row-min-height: 3.3125rem; /* 53 */
   /* Status words and rings: On Track, At Risk, Overdue */
   --tone-on-track-fg: var(--color-mck-teal-80);
-  --tone-at-risk-fg: var(--color-mck-orange-100);
+  /* At Risk words are small text: the brand orange (#ef8200) is 2.67:1 on white, so they use a
+     darker shade of it (#ac5e00, 4.82:1, WCAG AA). The rings keep the brand orange. */
+  --tone-at-risk-fg: color-mix(in srgb, var(--color-mck-orange-100) 72%, black);
   --tone-overdue-fg: var(--color-mck-red-100);
   --ring-size: 3.875rem; /* 62 */
   --ring-fg: var(--color-mck-navy-80);

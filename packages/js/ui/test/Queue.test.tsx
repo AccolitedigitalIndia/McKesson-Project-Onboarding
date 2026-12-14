@@ -143,6 +143,24 @@ describe("DataTable", () => {
     fireEvent.click(screen.getByRole("button", { name: "Collapse Whitfield Cardiology" }));
     expect(onToggle).toHaveBeenCalledWith(rows[0]);
   });
+
+  it("takes the action cell behind a call to action out of the tab order", () => {
+    render(
+      <DataTable
+        label="My Queue"
+        rows={rows}
+        rowKey={(r) => r.id}
+        columns={[{ key: "name", header: "Practice", width: "1fr", cell: (r) => r.name }]}
+        rowAction={(r) => <a href={`/cases/${r.id}`}>Open {r.name}</a>}
+        rowOverlay={(r) => (r.id === "1" ? <button type="button">Start Onboarding</button> : null)}
+      />,
+    );
+    const covered = screen.getByText("Open Whitfield Cardiology").closest('[role="cell"]');
+    const plain = screen.getByText("Open Reeves Family Medicine").closest('[role="cell"]');
+    expect(covered?.hasAttribute("inert")).toBe(true);
+    expect(plain?.hasAttribute("inert")).toBe(false);
+    expect(screen.getByRole("button", { name: "Start Onboarding" })).toBeTruthy();
+  });
 });
 
 describe("Drawer", () => {
