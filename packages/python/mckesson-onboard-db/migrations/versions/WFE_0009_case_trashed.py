@@ -7,7 +7,9 @@ means it is not in the trash. It only hides the case from the Workflow Runner's 
 tasks, events, decisions and status history all stay, and the case stays cancelled. Restoring a case
 empties the column again.
 
-Downgrade removes the column.
+Downgrade removes the column. Both steps are safe to repeat: the release retry Job stamps the
+database back to the revision before WFR_0001 and upgrades again, which runs this revision a second
+time on a database that already has the column.
 
 Revision ID: WFE_0009
 Revises: WFR_0001
@@ -22,8 +24,10 @@ depends_on = None
 
 
 def upgrade() -> None:
-    op.execute("ALTER TABLE runtime.onboarding_case ADD COLUMN trashed_at timestamptz")
+    op.execute(
+        "ALTER TABLE runtime.onboarding_case ADD COLUMN IF NOT EXISTS trashed_at timestamptz"
+    )
 
 
 def downgrade() -> None:
-    op.execute("ALTER TABLE runtime.onboarding_case DROP COLUMN trashed_at")
+    op.execute("ALTER TABLE runtime.onboarding_case DROP COLUMN IF EXISTS trashed_at")
