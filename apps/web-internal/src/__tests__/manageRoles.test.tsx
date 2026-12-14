@@ -33,8 +33,17 @@ const PRIMARY = {
   is_active: true,
 };
 
+const GONE = {
+  uid: "g-gone",
+  group_name: "onboarding.retired",
+  role_type: "internal",
+  description: null,
+  is_active: false,
+};
+
 let container: HTMLDivElement;
 let root: Root;
+let qc: QueryClient;
 let assignments: { uid: string; user_uid: string; group_uid: string; tenant_uid: string }[];
 let failNext: { status: number; body: unknown } | null;
 let slowAdd: Promise<void> | null;
@@ -55,7 +64,7 @@ const fetchFake = vi.fn(async (url: string, init?: RequestInit) => {
   const params = new URL(url, "http://x").searchParams;
   if (path === "/api/admin/access/users") return json(200, { items: [ANA, BEN], total: 2 });
   if (path === "/api/admin/access/auth-groups") {
-    return json(200, { items: [SPEC, LEAD, PRIMARY], total: 3 });
+    return json(200, { items: [SPEC, LEAD, PRIMARY, GONE], total: 4 });
   }
   if (path === "/api/admin/access/user-groups" && method === "GET") {
     const wanted = params.getAll("user_uid");
@@ -111,11 +120,10 @@ async function quiet() {
 }
 
 async function render() {
+  qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   await act(async () => {
     root.render(
-      <QueryClientProvider
-        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
-      >
+      <QueryClientProvider client={qc}>
         <StaffRoleGrid />
       </QueryClientProvider>,
     );
@@ -236,6 +244,7 @@ describe("the manage roles popup", () => {
     [403, "access_denied", ROLE_ADMIN.forbidden],
     [503, "x", ROLE_ADMIN.unavailable],
     [500, "internal_error", ROLE_ADMIN.failed],
+    [500, "constructor", ROLE_ADMIN.failed], // a name every object has is no error code of ours
   ])("says what went wrong for a %i %s answer to an add", async (status, code, text) => {
     await render();
     await manage("Ben Ito");
@@ -333,12 +342,34 @@ describe("the manage roles popup", () => {
     await render();
     await manage("Ben Ito");
 
-    expect(dialog().querySelector("ul")!.textContent).toContain("g-gone");
+    // The retired role is named (not shown as an id), marked, and never offered for giving.
+    expect(dialog().querySelector("ul")!.textContent).toContain("onboarding.retired");
+    expect(dialog().querySelector("ul")!.textContent).toContain(ROLE_ADMIN.inactive);
+    expect(dialog().querySelector("ul")!.textContent).not.toContain("g-gone");
+    const offered = [...dialog().querySelectorAll("select option")].map((o) => o.textContent);
+    expect(offered).not.toContain("onboarding.retired");
+    expect(calls.find((c) => c.url.includes("auth-groups"))!.url).not.toContain("is_active");
     await removeRole();
     await quiet();
 
     expect(calls.find((c) => c.method === "DELETE")!.url).toBe("/api/admin/access/user-groups/a-9");
-    expect(dialog().textContent).toContain(ROLE_ADMIN.removed("g-gone"));
+    expect(dialog().textContent).toContain(ROLE_ADMIN.removed("onboarding.retired"));
+  });
+
+  it("does not send a role that was chosen but has been given since", async () => {
+    await render();
+    await manage("Ben Ito");
+    await chooseRole("g-lead");
+    // Someone else gives Ben that role while the choice is still in the list.
+    assignments.push({ uid: "a-7", user_uid: "u-ben", group_uid: "g-lead", tenant_uid: "t-ps" });
+    await act(async () => {
+      await qc.invalidateQueries();
+    });
+    await quiet();
+    await addRole();
+
+    expect(calls.some((c) => c.method === "POST")).toBe(false); // no doomed request, no 409
+    expect(dialog().textContent).toContain(ROLE_ADMIN.chooseRole);
   });
 
   it("says so when the person already has every role that can be given", async () => {

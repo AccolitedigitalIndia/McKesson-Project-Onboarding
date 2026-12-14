@@ -234,14 +234,14 @@ async def test_an_admin_is_passed_through_with_their_uid_as_actor(
     await provision(engine)
     await _make_admin(engine)
     r = await client.post(
-        "/api/admin/access/auth-groups?q=1",
+        "/api/admin/access/auth-groups?limit=1",
         json={"group_name": "g"},
         headers={**ORIGIN, "x-actor-uid": "11111111-1111-1111-1111-111111111111"},  # not forwarded
     )
     assert r.status_code == 201 and r.json() == {"ok": True}
     assert r.headers["location"] == "/api/admin/access/auth-groups/abc"
     (sent,) = upstream
-    assert sent.method == "POST" and str(sent.url) == "http://user-service.test/auth-groups?q=1"
+    assert sent.method == "POST" and str(sent.url) == "http://user-service.test/auth-groups?limit=1"
     assert sent.headers["x-actor-uid"] == await _user_uid(engine)
     assert sent.headers["x-service-token"] == "s" * 24
 
@@ -377,7 +377,12 @@ async def test_unknown_query_parameters_are_refused(
     await provision(engine)
     await _make_admin(engine)
     assert (await client.get("/api/admin/access/auth-groups?evil=1")).status_code == 422
-    assert (await client.get("/api/admin/access/auth-groups?q=a&limit=5")).status_code == 201
+    assert (
+        await client.get("/api/admin/access/auth-groups?is_active=true&limit=5")
+    ).status_code == 201
+    # A search text and a status belong to the staff list only: elsewhere they are refused.
+    assert (await client.get("/api/admin/access/auth-groups?q=a")).status_code == 422
+    assert (await client.get("/api/admin/access/user-groups?status=active")).status_code == 422
 
 
 async def test_a_cookie_call_without_the_right_origin_is_refused(

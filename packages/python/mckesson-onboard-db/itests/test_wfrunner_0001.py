@@ -70,3 +70,33 @@ async def test_running_it_twice_changes_nothing_and_the_downgrade_removes_it(
             assert await scalar(c, _PERMISSION_ROWS) == 0
     finally:
         alembic("upgrade", "head", environment="dev")
+
+
+async def test_the_downgrade_keeps_the_permission_another_role_was_given(
+    engine: AsyncEngine,
+) -> None:
+    alembic("downgrade", revision_before("WFRUNNER_0001"), environment="dev")
+    alembic("upgrade", "head", environment="dev", seed=True)
+    try:
+        async with (
+            engine.begin() as c
+        ):  # an administrator mapped it to another role in the admin UI
+            await c.exec_driver_sql(
+                "INSERT INTO onboard.auth_group_permission (group_uid, permission_uid) "
+                "SELECT g.uid, p.uid FROM onboard.auth_group g, onboard.auth_permission p "
+                "WHERE g.group_name = 'portal.admin' AND p.code = 'wf_runner.access'"
+            )
+        alembic("downgrade", revision_before("WFRUNNER_0001"), environment="dev")
+        async with engine.connect() as c:
+            assert await scalar(c, _ROLE_ROWS) == 0  # the role is gone
+            assert await scalar(c, _PERMISSION_ROWS) == 1  # the permission another role holds stays
+    finally:
+        async with engine.begin() as c:
+            await c.exec_driver_sql(
+                "DELETE FROM onboard.auth_group_permission WHERE permission_uid IN "
+                "(SELECT uid FROM onboard.auth_permission WHERE code = 'wf_runner.access')"
+            )
+            await c.exec_driver_sql(
+                "DELETE FROM onboard.auth_permission WHERE code = 'wf_runner.access'"
+            )
+        alembic("upgrade", "head", environment="dev")

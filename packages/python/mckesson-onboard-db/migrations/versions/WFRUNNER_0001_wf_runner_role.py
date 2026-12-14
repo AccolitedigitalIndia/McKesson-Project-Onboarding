@@ -4,9 +4,10 @@
 (``/wf-runner``) and nothing else. It holds one permission, ``wf_runner.access``, which this
 revision creates. The Runner admits a person who holds ``roles.manage`` (the administrator) or
 ``wf_runner.access`` (this role). That permission is the whole Runner, not only its screen: the
-worker gates raising events and every ``/test-ui/api`` call (clock, trash, restore, workflow
-edits) on the same two permissions. Give it only to people who may do all of that on dev and QA
-test data.
+worker gates raising events and every ``/test-ui/api`` call (clock moves, trash, restore) on the
+same two permissions. It does NOT reach the workflow definition: the ``/configurator`` routes
+(edit, approve, publish) need ``configurator.access``, which this role does not hold. Give it only
+to people who may do all of the above on dev and QA test data.
 
 **Runs only in the ``dev`` and ``qa`` environments**, like PWLOGIN_0001 and PWLOGIN_0002: anything
 else, including an unset ``ENVIRONMENT``, does nothing and says so in the log. So the role and its
@@ -19,8 +20,8 @@ suites, which need the role list as the earlier revisions leave it; it can switc
 on, so it has no use in a deployment.
 
 Re-running is safe (``ON CONFLICT`` guards; an existing role keeps its description and state). The
-downgrade removes the mapping and the permission, and the role only when nobody holds it: a role
-that is held stops the downgrade with a message, so nobody silently loses access.
+downgrade removes the mapping, the role and (unless another role was given it meanwhile) the
+permission; a role that is held stops the downgrade with a message, so nobody silently loses access.
 
 Revision ID: WFRUNNER_0001
 Revises: WFE_0009
@@ -46,7 +47,7 @@ ROLE_DESCRIPTION = "Uses the workflow Runner: its screen and everything it does 
 PERMISSION = "wf_runner.access"
 PERMISSION_DESCRIPTION = (
     "Use the workflow Runner (dev and QA only): open it, raise events, move an onboarding's clock, "
-    "trash and restore onboardings, edit the workflow"
+    "trash and restore onboardings (not the workflow definition: that is configurator.access)"
 )
 
 _log = logging.getLogger("alembic.runtime.migration")
@@ -104,7 +105,15 @@ def remove_role(bind: sa.engine.Connection) -> None:
         {"n": ROLE},
     )
     bind.execute(sa.text("DELETE FROM onboard.auth_group WHERE group_name = :n"), {"n": ROLE})
-    bind.execute(sa.text("DELETE FROM onboard.auth_permission WHERE code = :c"), {"c": PERMISSION})
+    # The permission goes only when no other role was given it since (an administrator can map it to
+    # a role in the admin UI): removing it would take that access away without a word.
+    bind.execute(
+        sa.text(
+            "DELETE FROM onboard.auth_permission p WHERE p.code = :c AND NOT EXISTS "
+            "(SELECT 1 FROM onboard.auth_group_permission gp WHERE gp.permission_uid = p.uid)"
+        ),
+        {"c": PERMISSION},
+    )
 
 
 def upgrade() -> None:

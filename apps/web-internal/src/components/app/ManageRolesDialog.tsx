@@ -21,7 +21,9 @@ function who(user: AdminStaffUser): string {
 // What a failed call says: one sentence per error code the service gives, else by status.
 function messageFor(error: unknown): string {
   if (!(error instanceof RoleAdminError)) return ROLE_ADMIN.failed;
-  if (error.code && error.code in ROLE_ADMIN.errors) return ROLE_ADMIN.errors[error.code]!;
+  if (error.code && Object.hasOwn(ROLE_ADMIN.errors, error.code)) {
+    return ROLE_ADMIN.errors[error.code]!;
+  }
   if (error.status === 401 || error.status === 403) return ROLE_ADMIN.forbidden;
   if (error.status === 502 || error.status === 503) return ROLE_ADMIN.unavailable;
   return ROLE_ADMIN.failed;
@@ -81,13 +83,14 @@ function PersonRoles({ user, roles }: { user: AdminStaffUser; roles: RolesState 
   const heldRoleUids = new Set(held.map((a) => a.group_uid));
   // Staff roles that are active and not held yet: the service refuses customer-contact roles.
   const available = roles.items.filter(
-    (role) => role.role_type === "internal" && !heldRoleUids.has(role.uid),
+    (role) => role.is_active && role.role_type === "internal" && !heldRoleUids.has(role.uid),
   );
   const busy = assign.isPending || revoke.isPending;
 
   async function onAdd() {
     if (busy) return;
-    const role = roleByUid.get(pick);
+    // Only a role that is still on offer: the list may have changed since it was chosen.
+    const role = available.find((r) => r.uid === pick);
     if (!role) {
       setNotice({ type: "error", text: ROLE_ADMIN.chooseRole });
       return;
@@ -106,6 +109,7 @@ function PersonRoles({ user, roles }: { user: AdminStaffUser; roles: RolesState 
     if (busy) return;
     setNotice(null);
     setConfirming(null);
+    setFocusId("role-admin-list"); // the buttons are gone now: do not leave the focus on the page
     try {
       await revoke.mutateAsync({ assignmentUid, userUid: user.uid });
       setNotice({ type: "success", text: ROLE_ADMIN.removed(roleName) });
@@ -129,6 +133,9 @@ function PersonRoles({ user, roles }: { user: AdminStaffUser; roles: RolesState 
               <li key={assignment.uid} className="flex items-center justify-between gap-4 py-2">
                 <span>
                   <span className="font-medium">{name}</span>
+                  {role && !role.is_active ? (
+                    <span className="text-slate-80"> ({ROLE_ADMIN.inactive})</span>
+                  ) : null}
                   {role?.description ? (
                     <span className="text-slate-80 block">{role.description}</span>
                   ) : null}

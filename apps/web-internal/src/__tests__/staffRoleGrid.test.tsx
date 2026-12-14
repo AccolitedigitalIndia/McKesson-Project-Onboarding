@@ -31,11 +31,20 @@ const ROLES = [
     description: null,
     is_active: true,
   },
+  {
+    uid: "g-gone",
+    group_name: "onboarding.retired",
+    role_type: "internal",
+    description: null,
+    is_active: false,
+  },
 ];
 
 let held: { uid: string; user_uid: string; group_uid: string; tenant_uid: string }[];
 let failStaff: boolean;
 let holdAssignments: Promise<void> | null;
+let holdStaff: Promise<void> | null;
+let qc: QueryClient;
 let people: typeof PEOPLE;
 const calls: string[] = [];
 let container: HTMLDivElement;
@@ -49,6 +58,7 @@ const fetchFake = vi.fn(async (url: string) => {
   const params = new URLSearchParams(query);
   if (path === "/api/admin/access/users") {
     if (failStaff) return json(503, { code: "x" });
+    if (holdStaff && Number(params.get("offset")) > 0) await holdStaff;
     const limit = Number(params.get("limit"));
     const offset = Number(params.get("offset") ?? 0);
     const needle = (params.get("q") ?? "").trim().toLowerCase();
@@ -80,6 +90,7 @@ beforeEach(() => {
   ];
   failStaff = false;
   holdAssignments = null;
+  holdStaff = null;
   calls.length = 0;
   vi.stubGlobal("fetch", fetchFake);
   container = document.createElement("div");
@@ -110,11 +121,10 @@ async function quiet() {
 const fakeClock = () => vi.useFakeTimers();
 
 async function render() {
+  qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   await act(async () => {
     root.render(
-      <QueryClientProvider
-        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
-      >
+      <QueryClientProvider client={qc}>
         <StaffRoleGrid />
       </QueryClientProvider>,
     );
@@ -161,9 +171,69 @@ describe("the staff grid", () => {
       ROLE_GRID.manage,
     ]);
     expect(cells(rows()[2]!)[3]).toBe(ROLE_GRID.noRoles);
-    expect(cells(rows()[1]!)[3]).toBe(ROLE_GRID.unknownRole);
+    expect(cells(rows()[1]!)[3]).toBe("onboarding.retired"); // an inactive role is still named
     expect(container.textContent).toContain(ROLE_GRID.range(1, 10, 12));
     expect(container.textContent).toContain(ROLE_GRID.pageLabel(1, 2));
+  });
+
+  it("names a role that is not in the list as unknown", async () => {
+    held.push({ uid: "a8", user_uid: "u03", group_uid: "g-missing", tenant_uid: "t" });
+    await render();
+    expect(cells(rows()[2]!)[3]).toBe(ROLE_GRID.unknownRole);
+  });
+
+  it("keeps the labels in step with the rows while the next page loads", async () => {
+    await render();
+    fakeClock();
+    let release!: () => void;
+    holdStaff = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await press(ROLE_GRID.next); // asked for, not here yet
+    expect(container.textContent).toContain(ROLE_GRID.range(1, 10, 12)); // still the rows on screen
+    expect(container.textContent).toContain(ROLE_GRID.pageLabel(1, 2));
+    expect(cells(rows()[0]!)[0]).toBe("Person 01");
+    expect(container.querySelector("table")!.getAttribute("aria-busy")).toBe("true");
+
+    release();
+    await quiet();
+    expect(container.textContent).toContain(ROLE_GRID.range(11, 12, 12));
+    expect(container.textContent).toContain(ROLE_GRID.pageLabel(2, 2));
+    expect(cells(rows()[0]!)[0]).toBe("Person 11");
+  });
+
+  it("shows a failed page above a pagination that is still there, and retries from it", async () => {
+    await render();
+    fakeClock();
+    const next = button(ROLE_GRID.next);
+    next.focus();
+    failStaff = true;
+    await press(ROLE_GRID.next);
+
+    expect(container.textContent).toContain(ROLE_GRID.loadFailed);
+    expect(button(ROLE_GRID.next)).toBe(next); // the pagination did not go away
+    expect(document.activeElement).toBe(next); // and neither did the focus
+    expect(container.querySelector("table")).toBeNull();
+
+    failStaff = false;
+    await press(ROLE_GRID.next); // Next again is the retry
+    expect(container.textContent).not.toContain(ROLE_GRID.loadFailed);
+    expect(cells(rows()[0]!)[0]).toBe("Person 11");
+  });
+
+  it("goes back to the last page when the list has got shorter", async () => {
+    await render();
+    await press(ROLE_GRID.next);
+    expect(cells(rows()[0]!)[0]).toBe("Person 11");
+
+    people = PEOPLE.slice(0, 5); // page 2 no longer exists
+    await act(async () => {
+      await qc.invalidateQueries();
+    });
+    await quiet();
+    expect(rows()).toHaveLength(5);
+    expect(container.textContent).toContain(ROLE_GRID.pageLabel(1, 1));
+    expect(calls.at(-1)).toBeDefined();
   });
 
   it("shows a role once when the person holds it in two tenants", async () => {

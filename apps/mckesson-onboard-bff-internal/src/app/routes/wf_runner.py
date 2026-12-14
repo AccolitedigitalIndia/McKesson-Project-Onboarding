@@ -6,8 +6,10 @@ token and no tenant header: this service adds both (the person's tenants, read f
 and whatever the browser sends for them is dropped.
 
 Off unless ``WF_RUNNER_UI=true`` (the routes do not exist otherwise: 404), and only for staff who
-may manage roles, because the page can raise any event, move an onboarding's clock and edit the
-workflow. The worker must run with ``WORKER_TEST_UI=true`` too, else it answers 404.
+may manage roles or hold the ``wf_runner`` role (dev and QA only), because the page can raise any
+event and move an onboarding's clock. It cannot edit the workflow definition: the worker's
+``/configurator`` routes need ``configurator.access``. The worker must run with
+``WORKER_TEST_UI=true`` too, else it answers 404.
 """
 
 from __future__ import annotations

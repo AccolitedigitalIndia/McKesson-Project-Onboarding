@@ -36,15 +36,16 @@ _SEGMENT = re.compile(
     r"[A-Za-z0-9-]+"
 )  # a resource name or a uuid: nothing that can climb or inject
 _UUID = re.compile(r"[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
+# Only the staff list (GET users) takes a search text or a status; nothing else filters on them.
+_USERS_ONLY_PARAMS = {"q", "status"}
 _QUERY_PARAMS = {
-    "q",
+    *_USERS_ONLY_PARAMS,
     "is_active",
     "limit",
     "offset",
     "user_uid",
     "group_uid",
     "tenant_uid",
-    "status",  # the staff list: GET users?status=active
 }
 _FORWARDED_RESPONSE_HEADERS = ("content-type", "location")
 
@@ -109,7 +110,8 @@ def _allowed(path: str, method: str = "GET") -> bool:
 async def forward(path: str, request: Request, admin: Admin, client: Client) -> Response:
     if not _allowed(path, request.method):
         raise HTTPException(status_code=404, detail="Not found")
-    if not set(request.query_params) <= _QUERY_PARAMS:
+    sent = set(request.query_params)
+    if not sent <= _QUERY_PARAMS or (path != "users" and sent & _USERS_ONLY_PARAMS):
         raise HTTPException(status_code=422, detail="Unknown query parameter")
     # multi_items keeps a repeated parameter (``user_uid=a&user_uid=b``); a mapping keeps the last.
     params = httpx.QueryParams(request.query_params.multi_items())

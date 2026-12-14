@@ -155,6 +155,7 @@ export const ROLE_ADMIN = {
   noRoles: "This person has no roles.",
   remove: "Remove",
   removeLabel: (role: string, name: string) => `Remove the role ${role} from ${name}`,
+  inactive: "inactive",
   confirmRemove: (role: string) => `Remove the role ${role}?`,
   confirmYes: "Yes, remove",
   confirmNo: "Cancel",

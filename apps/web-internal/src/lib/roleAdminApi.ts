@@ -110,15 +110,15 @@ export function useAssignmentsOf(userUids: string[]) {
   });
 }
 
-// Active roles only: an inactive role cannot be given. Roles for customer contacts are listed by
-// the service too; the page offers staff roles (internal) and the service refuses the rest.
+// Every role, inactive ones too: a person may still hold a role that was switched off, and the grid
+// and the popup name it. Only active roles are offered for giving (the popup filters). Roles for
+// customer contacts are listed by the service too; the page offers staff roles (internal) only.
 export function useRoles() {
   return useQuery({
     queryKey: ROLE_ADMIN_KEYS.roles,
     queryFn: () =>
       getEvery(
-        (offset) =>
-          `${API_PATHS.adminAccessRoles}?is_active=true&limit=${PAGE_LIMIT}&offset=${offset}`,
+        (offset) => `${API_PATHS.adminAccessRoles}?limit=${PAGE_LIMIT}&offset=${offset}`,
         AdminRolePageSchema,
       ),
   });
