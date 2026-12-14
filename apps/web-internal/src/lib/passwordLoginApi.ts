@@ -3,7 +3,7 @@
  *
  *  - /auth/password/status        is the address a user here, has it a password yet (and its two
  *                              questions if not)
- *  - /auth/password/set-password  the first-time choice of a password (date of birth + two answers)
+ *  - /auth/password/set-password  the first-time choice of a password (two answers)
  *  - /auth/password/login         the sign-in; 204 plus the same HttpOnly session cookie as Okta's
  *
  * The browser never sees a token. A refusal is a value, not text from the server: only the support
@@ -77,14 +77,12 @@ export async function postPasswordStatus(email: string): Promise<PasswordStatus 
 
 export async function postChoosePassword(input: {
   email: string;
-  dob: string;
   answer1: string;
   answer2: string;
   password: string;
 }): Promise<SetPasswordResult> {
   const response = await post(API_PATHS.authChoosePassword, {
     email: input.email,
-    dob: input.dob,
     answer_1: input.answer1,
     answer_2: input.answer2,
     password: input.password,

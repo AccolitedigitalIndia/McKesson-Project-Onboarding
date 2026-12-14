@@ -1,4 +1,4 @@
-"""First-time password set-up (date of birth + two answers) against a real PostgreSQL.
+"""First-time password set-up (two answers) against a real PostgreSQL.
 
 Skipped unless TEST_DATABASE_URL is set; fixtures are in `login_support.py` (see
 test_password_login_db.py). The user rows have no password: they are what PWLOGIN_0002 creates.
@@ -16,20 +16,18 @@ from session_login.passwords import (
     PasswordRefused,
     hash_secret,
     normalise_answer,
-    normalise_dob,
 )
 
 PASSWORD = "a brand new password"
-DETAILS = {"dob": "1990-04-02", "answer_1": "Rex", "answer_2": "Lisbon"}
+DETAILS = {"answer_1": "Rex", "answer_2": "Lisbon"}
 
 
 async def _pending(user_uid: str) -> None:
     """A credential row with no password, as PWLOGIN_0002 makes it."""
     await _exec(
-        "INSERT INTO onboard.user_credential (user_uid, dob_hash, question_1, answer_1_hash, "
-        "question_2, answer_2_hash) VALUES (:u, :d, 'First pet?', :a1, 'First city?', :a2)",
+        "INSERT INTO onboard.user_credential (user_uid, question_1, answer_1_hash, "
+        "question_2, answer_2_hash) VALUES (:u, 'First pet?', :a1, 'First city?', :a2)",
         u=user_uid,
-        d=hash_secret(normalise_dob("1990-04-02")),
         a1=hash_secret(normalise_answer("rex")),
         a2=hash_secret(normalise_answer("lisbon")),
     )
@@ -74,7 +72,7 @@ async def test_the_right_details_set_a_password_that_then_signs_in(
     with pytest.raises(LoginRefused):  # no password yet: the sign-in refuses
         await backend.login_with_password(EMAIL, PASSWORD, only_user_type="internal")
 
-    await _set(backend, dob=" 1990-04-02 ", answer_1="  REX ", answer_2="lisbon")  # normalised
+    await _set(backend, answer_1="  REX ", answer_2="lisbon")  # normalised
     stored = await _scalar("SELECT password_hash FROM onboard.user_credential")
     assert stored.startswith("$argon2id$") and PASSWORD not in stored
 
@@ -96,11 +94,9 @@ async def test_it_works_once_only(db: None, backend: SessionCoreBackend) -> None
 @pytest.mark.parametrize(
     "wrong",
     [
-        {"dob": "1990-04-03"},
-        {"dob": "not a date"},
         {"answer_1": "max"},
         {"answer_2": "porto"},
-        {"answer_1": "max", "answer_2": "porto", "dob": "2000-01-01"},
+        {"answer_1": "max", "answer_2": "porto"},
     ],
 )
 async def test_any_wrong_detail_is_refused_and_sets_nothing(

@@ -10,7 +10,7 @@ migration: the same rows are written, with the same rules.
   number, so the file can be fixed and uploaded again.
 * **Nothing is overwritten.** A person who already exists (same email and user type) is reported as
   ``exists`` and left exactly as they are, password and roles included.
-* **Secrets.** The date of birth and the answers are hashed (argon2id) before they are stored; the
+* **Secrets.** The answers are hashed (argon2id) before they are stored; the
   file's values are never stored or logged, and error messages name a line and a column, never a
   value.
 * The caller (the staff BFF) checks that the sign-in is enabled for dev/QA and that the caller holds
@@ -25,14 +25,13 @@ import io
 import re
 import uuid
 from dataclasses import dataclass, field
-from datetime import date
 
 from mckesson_logging import get_logger
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from session_login.password_login import check_slot
-from session_login.passwords import hash_secret, normalise_answer, normalise_dob
+from session_login.passwords import hash_secret, normalise_answer
 
 log = get_logger(__name__)
 
@@ -45,7 +44,6 @@ COLUMNS = (
     "tenant_name",
     "role",
     "is_primary",
-    "date_of_birth",
     "question_1",
     "answer_1",
     "question_2",
@@ -56,12 +54,14 @@ REQUIRED = (
     "display_name",
     "user_type",
     "tenant_code",
-    "date_of_birth",
     "question_1",
     "answer_1",
     "question_2",
     "answer_2",
 )
+# A column of an older template that is accepted and ignored: the date of birth is no longer asked,
+# so a file made from the old template still imports.
+IGNORED_COLUMNS = ("date_of_birth",)
 MAX_ROWS = 100
 MAX_BYTES = 256 * 1024
 MAX_TENANT_NAME = 200
@@ -101,7 +101,6 @@ class Row:
     tenant_name: str
     role: str
     is_primary: bool
-    dob_iso: str
     question_1: str
     answer_1: str
     question_2: str
@@ -119,19 +118,6 @@ class ImportResult:
     created: int = 0
     exists: int = 0
     rows: list[RowResult] = field(default_factory=list)
-
-
-def _date_of_birth(value: str) -> str:
-    """ISO ``YYYY-MM-DD``, or day first: ``DD/MM/YYYY``, ``DD-MM-YYYY``, ``DDMMYYYY``. Raises
-    ValueError. A day-first reading is assumed for the other forms (``03/04/1990`` is 3 April)."""
-    v = value.strip()
-    m = re.fullmatch(r"(\d{2})[/-](\d{2})[/-](\d{4})", v) or re.fullmatch(
-        r"(\d{2})(\d{2})(\d{4})", v
-    )
-    if m:
-        day, month, year = (int(x) for x in m.groups())
-        v = date(year, month, day).isoformat()  # ValueError for 31/02/1990
-    return normalise_dob(v)
 
 
 def parse(content: bytes) -> list[Row]:
@@ -153,7 +139,7 @@ def parse(content: bytes) -> list[Row]:
 
     names = [h.strip().lower() for h in header]
     problems: list[Problem] = []
-    for unknown in sorted(set(names) - set(COLUMNS)):
+    for unknown in sorted(set(names) - set(COLUMNS) - set(IGNORED_COLUMNS)):
         problems.append(Problem(1, unknown[:40], "Unknown column."))
     for missing in (c for c in REQUIRED if c not in names):
         problems.append(Problem(1, missing, "Required column is missing."))
@@ -239,14 +225,6 @@ def _row(line: int, rec: dict[str, str], problems: list[Problem]) -> Row | None:
         bad("is_primary", "Use true or false.")
     if user_type == "internal" and flag in _TRUE:
         bad("is_primary", "Only a customer contact (external) can be primary.")
-    dob = ""
-    if not get("date_of_birth"):
-        bad("date_of_birth", REQUIRED_MSG)
-    else:
-        try:
-            dob = _date_of_birth(get("date_of_birth"))
-        except ValueError:
-            bad("date_of_birth", "Use YYYY-MM-DD (or DD/MM/YYYY, DD-MM-YYYY, DDMMYYYY).")
     for q in ("question_1", "question_2"):
         if not get(q):
             bad(q, REQUIRED_MSG)
@@ -273,7 +251,6 @@ def _row(line: int, rec: dict[str, str], problems: list[Problem]) -> Row | None:
         tenant_name=tenant_name or tenant,
         role=role,
         is_primary=flag in _TRUE,
-        dob_iso=dob,
         question_1=get("question_1"),
         answer_1=answers["answer_1"],
         question_2=get("question_2"),
@@ -326,20 +303,19 @@ class PreparedImport:
     """A parsed file with the argon2 hashes of every row already made (no database involved)."""
 
     rows: list[Row]
-    hashes: dict[int, tuple[str, str, str]]  # line -> (date of birth, answer 1, answer 2)
+    hashes: dict[int, tuple[str, str]]  # line -> (answer 1, answer 2)
 
 
 async def prepare_import(content: bytes) -> PreparedImport:
     """Parse the file and hash the secrets of every row, one hash at a time under a credential-check
-    slot (three 64 MiB hashes per row are too heavy to run unbounded, and the hashing must not hold
+    slot (two 64 MiB hashes per row are too heavy to run unbounded, and the hashing must not hold
     a database transaction open). Raises `ImportRejected` for a bad file and `CheckBusy` when no
     slot frees up in time. Call it BEFORE opening the transaction."""
     rows = parse(content)
-    hashes: dict[int, tuple[str, str, str]] = {}
+    hashes: dict[int, tuple[str, str]] = {}
     async with check_slot():
         for row in rows:
             hashes[row.line] = (
-                await asyncio.to_thread(hash_secret, row.dob_iso),
                 await asyncio.to_thread(hash_secret, row.answer_1),
                 await asyncio.to_thread(hash_secret, row.answer_2),
             )
@@ -424,16 +400,15 @@ async def _create(db: AsyncSession, row: Row, hashes: tuple[str, str, str]) -> u
             {"u": uid, "e": row.email, "p": row.is_primary},
         )
 
-    dob_hash, a1_hash, a2_hash = hashes
+    a1_hash, a2_hash = hashes
     await db.execute(
         text(
             "INSERT INTO onboard.user_credential "
-            "(user_uid, dob_hash, question_1, answer_1_hash, question_2, answer_2_hash) "
-            "VALUES (:u, :d, :q1, :a1, :q2, :a2) ON CONFLICT (user_uid) DO NOTHING"
+            "(user_uid, question_1, answer_1_hash, question_2, answer_2_hash) "
+            "VALUES (:u, :q1, :a1, :q2, :a2) ON CONFLICT (user_uid) DO NOTHING"
         ),
         {
             "u": uid,
-            "d": dob_hash,
             "q1": row.question_1,
             "a1": a1_hash,
             "q2": row.question_2,
