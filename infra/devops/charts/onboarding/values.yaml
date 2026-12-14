@@ -42,6 +42,9 @@ webCustomer:
   replicas: 1
   containerPort: 8080 # nginx-unprivileged (infra/docker/web.Dockerfile)
   servicePort: 80
+  # Build time only (deploy.yml bakes it in as VITE_STAFF_APP_URL, read with yq): the staff app's URL, the only
+  # origin the customer sign-in hands staff over to. Empty = not baked in (no staff hand-off).
+  staffAppUrl: ""
   resources:
     requests: { cpu: 25m, memory: 32Mi }
     limits: { memory: 128Mi }
@@ -70,6 +73,11 @@ ingress:
     enabled: false
     rateLimitRps: 2 # requests per second per caller IP
     allowedSourceRanges: [] # optional CIDRs (e.g. a VPN's egress range); empty = any IP
+    # Optional: serve /invitationService on a host other than ingress.singleHost (empty = singleHost). Dev keeps it
+    # on the staff host when the customer app has a host of its own. tlsSecretName is that host's certificate
+    # (empty = ingress.tls.secretName).
+    host: ""
+    tlsSecretName: ""
 
 webInternal:
   enabled: false

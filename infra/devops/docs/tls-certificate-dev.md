@@ -1,7 +1,20 @@
-# TLS certificate for dev (mck.dev-bounteous.com)
+# TLS certificate for dev (mck.dev-bounteous.com and mck-customer.dev-bounteous.com)
 
-How the customer app's HTTPS certificate on the dev cluster is issued and renewed. Nothing here is
+How the HTTPS certificates on the dev cluster are issued and renewed. Nothing here is
 automated yet: a person runs it, and IT adds one DNS record each time.
+
+Dev has two hostnames on the same ingress IP (`4.187.181.218`), each with its own certificate and its own
+A record in Route 53. The ingress picks the app by hostname:
+
+| Hostname | App | TLS secret | TXT record IT adds |
+| --- | --- | --- | --- |
+| `mck.dev-bounteous.com` | staff (web-internal, bff-internal), and `/invitationService` | `onboarding-tls` | `_acme-challenge.mck` |
+| `mck-customer.dev-bounteous.com` | customer (web-customer, bff-customer) | `onboarding-customer-tls` | `_acme-challenge.mck-customer` |
+
+The steps below are written for `mck`. For `mck-customer`, use `-d mck-customer.dev-bounteous.com`, the record
+name `_acme-challenge.mck-customer`, the folder `archive\mck-customer.dev-bounteous.com` and the secret name
+`onboarding-customer-tls`. Both certificates expire on their own dates: note each one. If the ingress IP
+changes, IT must update both A records.
 
 ## How it is set up
 

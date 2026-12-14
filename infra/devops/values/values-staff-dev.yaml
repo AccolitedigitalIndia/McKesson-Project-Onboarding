@@ -15,8 +15,8 @@
 #
 # Shape (same as the customer app): ONE hostname for the web app and its API, so the session cookie is
 # same-origin. In dev the staff app has mck.dev-bounteous.com, with its certificate (onboarding-tls) and the
-# Okta redirect URI it already had, because the customer app is parked (values-customer-okta-dev.yaml:
-# ingress.customerRoutes: false); one host cannot serve both. A staff app on a host of its own needs, in order:
+# Okta redirect URI it already had; the customer app has mck-customer.dev-bounteous.com
+# (values-customer-okta-dev.yaml); one host cannot serve both. A staff app on a host of its own needs, in order:
 #   1. A DNS A record pointing at the ingress IP (4.187.181.218), added by Bounteous IT.
 #   2. A TLS certificate in the Kubernetes Secret named in internalIngress.tls.secretName
 #      (same Let's Encrypt DNS-01 procedure as infra/devops/docs/tls-certificate-dev.md).
@@ -29,7 +29,7 @@
 internalIngress:
   enabled: true
   wfRunner: true # /wf-runner goes to bff-internal, not to the web app
-  host: mck.dev-bounteous.com # the host and certificate the customer app had; it is parked (values-customer-okta-dev.yaml)
+  host: mck.dev-bounteous.com # the staff host; the customer app is on mck-customer.dev-bounteous.com (values-customer-okta-dev.yaml)
   tls:
     enabled: true
     secretName: onboarding-tls # Let's Encrypt for mck.dev-bounteous.com, created by hand (infra/devops/docs/tls-certificate-dev.md)
@@ -91,8 +91,9 @@ services:
       - { objectName: dev-staff-workflow-runner-token, envName: WORKFLOW_RUNNER_TOKEN }
 
 # Image build arguments (build time, public values; see infra/docker/web.Dockerfile):
-#   web-internal:  --build-arg APP=web-internal --build-arg VITE_CUSTOMER_APP_URL=https://mck.dev-bounteous.com
+#   web-internal:  --build-arg APP=web-internal --build-arg VITE_CUSTOMER_APP_URL=https://mck-customer.dev-bounteous.com
 #                  (the CUSTOMER app's URL: the build fails without it. web.Dockerfile has no ARG for
 #                  VITE_SIGNIN_URL, so that variable cannot be baked in until the Dockerfile declares it.)
-#   web-customer:  rebuild with the same args as today, plus --build-arg VITE_STAFF_APP_URL=https://<staff host>
-#                  once the staff app is live (it is what hands staff over from the customer sign-in).
+#   web-customer:  rebuild with the same args as today, plus --build-arg VITE_STAFF_APP_URL=https://mck.dev-bounteous.com
+#                  (it is what hands staff over from the customer sign-in). deploy.yml reads it from
+#                  webCustomer.staffAppUrl in values-customer-okta-dev.yaml.

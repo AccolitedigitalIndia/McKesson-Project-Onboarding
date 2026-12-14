@@ -191,6 +191,8 @@ jobs:
           issuer=$(yq -e '.bffCustomer.config.OKTA_ISSUER' "$VALUES_FILE")
           client_id=$(yq -e '.bffCustomer.config.OKTA_CLIENT_ID' "$VALUES_FILE")
           transport=$(yq -e '.bffCustomer.config.SIGNIN_TRANSPORT' "$VALUES_FILE")
+          # The staff app's URL, where the shared sign-in hands staff over (optional: empty = the build default).
+          staff_url=$(yq -r '.webCustomer.staffAppUrl // ""' "$VALUES_FILE")
           {
             echo "args<<EOF"
             echo "APP=web-customer"
@@ -198,6 +200,7 @@ jobs:
             echo "VITE_OKTA_ISSUER=$issuer"
             echo "VITE_OKTA_CLIENT_ID=$client_id"
             echo "VITE_SIGNIN_TRANSPORT=$transport"
+            if [ -n "$staff_url" ]; then echo "VITE_STAFF_APP_URL=$staff_url"; fi
             echo "EOF"
           } >> "$GITHUB_OUTPUT"
 
