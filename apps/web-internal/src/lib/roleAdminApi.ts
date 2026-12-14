@@ -14,7 +14,7 @@ import {
 } from "@mckesson/api-types";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
-// The most the service returns in one page. A longer list is shown as "first N of M".
+// The most the service returns in one page.
 export const PAGE_LIMIT = 100;
 
 /** A refused or failed call: the HTTP status and, when the service gave one, its error code. */
@@ -47,30 +47,25 @@ async function getPage<T>(url: string, schema: { parse(data: unknown): T }): Pro
 // Every assignments query (one person, or a page of people) starts with `assignments`, so one
 // invalidation after a change refreshes the editor and the grid together.
 export const ROLE_ADMIN_KEYS = {
-  staff: ["admin", "staff"] as const,
-  staffPage: (page: number, size: number) => ["admin", "staff", "page", page, size] as const,
+  staffPage: (page: number, size: number, q: string) =>
+    ["admin", "staff", "page", page, size, q] as const,
   roles: ["admin", "roles"] as const,
   assignmentsAll: ["admin", "assignments"] as const,
   assignments: (userUid: string) => ["admin", "assignments", userUid] as const,
   assignmentsOf: (userUids: string[]) => ["admin", "assignments", "of", ...userUids] as const,
 };
 
-export function useStaffList() {
+// One page of the staff grid, optionally filtered on the server by `q` (part of a name or an
+// email address). The previous result stays on screen while the next one loads.
+export function useStaffPage(page: number, size: number, q = "") {
+  const text = q.trim();
   return useQuery({
-    queryKey: ROLE_ADMIN_KEYS.staff,
-    queryFn: () =>
-      getPage(`${API_PATHS.adminAccessStaff}?limit=${PAGE_LIMIT}`, AdminStaffPageSchema),
-  });
-}
-
-// One page of the staff grid. The previous page stays on screen while the next one loads.
-export function useStaffPage(page: number, size: number) {
-  return useQuery({
-    queryKey: ROLE_ADMIN_KEYS.staffPage(page, size),
+    queryKey: ROLE_ADMIN_KEYS.staffPage(page, size, text),
     placeholderData: keepPreviousData,
     queryFn: () =>
       getPage(
-        `${API_PATHS.adminAccessStaff}?limit=${size}&offset=${page * size}`,
+        `${API_PATHS.adminAccessStaff}?limit=${size}&offset=${page * size}` +
+          (text ? `&q=${encodeURIComponent(text)}` : ""),
         AdminStaffPageSchema,
       ),
   });

@@ -47,6 +47,7 @@ class UserService:
         email: str | None,
         limit: int,
         offset: int,
+        q: str | None = None,
     ) -> tuple[list[User], int]:
         return await self._repo.list_users(
             tenant_uid=tenant_uid,
@@ -55,6 +56,7 @@ class UserService:
             email=email,
             limit=limit,
             offset=offset,
+            q=q,
         )
 
     async def update(

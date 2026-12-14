@@ -284,6 +284,21 @@ async def test_the_staff_list_is_always_internal_users_only(
     assert len(upstream) == 1
 
 
+async def test_the_staff_list_passes_the_search_text_on(
+    client: AsyncClient,
+    engine: AsyncEngine,
+    sign_in: Callable[..., None],
+    upstream: list[httpx.Request],
+) -> None:
+    """The grid's type-ahead: ``q`` (part of a name or an address) is filtered by the service."""
+    sign_in()
+    await provision(engine)
+    await _make_admin(engine)
+    assert (await client.get("/api/admin/access/users?q=ann%20lee&limit=10")).status_code == 201
+    (sent,) = upstream
+    assert dict(sent.url.params) == {"q": "ann lee", "limit": "10", "user_type": "internal"}
+
+
 async def test_a_repeated_query_parameter_reaches_the_service_whole(
     client: AsyncClient,
     engine: AsyncEngine,

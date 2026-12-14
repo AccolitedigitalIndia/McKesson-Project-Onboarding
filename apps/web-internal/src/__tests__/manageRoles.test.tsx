@@ -2,13 +2,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { ROLE_ADMIN } from "../content/staffCopy";
-import { RoleManagement } from "../components/app/RoleManagement";
+import { ROLE_ADMIN, ROLE_GRID } from "../content/staffCopy";
+import { StaffRoleGrid } from "../components/app/StaffRoleGrid";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-// The admin's role section: the real component and the real calls, with fetch replaced by a small
-// fake of the three resources (staff, roles, assignments).
+// The "Manage roles" popup of the staff grid: the real components and the real calls, with fetch
+// replaced by a small fake of the three resources (staff, roles, assignments).
 const ANA = { uid: "u-ana", email: "ana@example.com", display_name: "Ana Lopez", status: "active" };
 const BEN = { uid: "u-ben", email: "ben@example.com", display_name: "Ben Ito", status: "active" };
 const SPEC = {
@@ -36,8 +36,8 @@ const PRIMARY = {
 let container: HTMLDivElement;
 let root: Root;
 let assignments: { uid: string; user_uid: string; group_uid: string; tenant_uid: string }[];
-let staff: unknown[];
 let failNext: { status: number; body: unknown } | null;
+let slowAdd: Promise<void> | null;
 const calls: { method: string; url: string; body?: unknown }[] = [];
 
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status });
@@ -45,19 +45,21 @@ const json = (status: number, body: unknown) => new Response(JSON.stringify(body
 const fetchFake = vi.fn(async (url: string, init?: RequestInit) => {
   const method = init?.method ?? "GET";
   calls.push({ method, url, body: init?.body ? JSON.parse(String(init.body)) : undefined });
+  if (slowAdd && method === "POST") await slowAdd;
   if (failNext && method !== "GET") {
     const failure = failNext;
     failNext = null;
     return json(failure.status, failure.body);
   }
   const path = url.split("?")[0]!;
-  if (path === "/api/admin/access/users") return json(200, { items: staff, total: staff.length });
+  const params = new URL(url, "http://x").searchParams;
+  if (path === "/api/admin/access/users") return json(200, { items: [ANA, BEN], total: 2 });
   if (path === "/api/admin/access/auth-groups") {
     return json(200, { items: [SPEC, LEAD, PRIMARY], total: 3 });
   }
   if (path === "/api/admin/access/user-groups" && method === "GET") {
-    const uid = new URL(url, "http://x").searchParams.get("user_uid");
-    const items = assignments.filter((a) => a.user_uid === uid);
+    const wanted = params.getAll("user_uid");
+    const items = assignments.filter((a) => wanted.includes(a.user_uid));
     return json(200, { items, total: items.length });
   }
   if (path === "/api/admin/access/user-groups" && method === "POST") {
@@ -80,8 +82,8 @@ const fetchFake = vi.fn(async (url: string, init?: RequestInit) => {
 
 beforeEach(() => {
   assignments = [{ uid: "a-1", user_uid: "u-ana", group_uid: "g-spec", tenant_uid: "t-ps" }];
-  staff = [ANA, BEN];
   failNext = null;
+  slowAdd = null;
   calls.length = 0;
   vi.stubGlobal("fetch", fetchFake);
   container = document.createElement("div");
@@ -96,8 +98,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-// Lets the fake answer and React render what came back: query results reach the page a tick
-// after the answer, and only an act() that ends flushes them.
+// Query results reach the page a tick after the answer, and only an act() that ends flushes them.
 async function quiet() {
   for (let i = 0; i < 8; i++) {
     await act(async () => {
@@ -112,22 +113,23 @@ async function render() {
       <QueryClientProvider
         client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
       >
-        <RoleManagement />
+        <StaffRoleGrid />
       </QueryClientProvider>,
     );
   });
   await quiet();
 }
 
-const settle = quiet;
+const dialog = () => document.querySelector("dialog")!;
 
-async function choosePerson(uid: string) {
-  const select = document.getElementById("role-admin-person") as HTMLSelectElement;
+async function manage(name: string) {
+  const open = container.querySelector<HTMLButtonElement>(
+    `button[aria-label="${ROLE_GRID.manageLabel(name)}"]`,
+  )!;
   await act(async () => {
-    select.value = uid;
-    select.dispatchEvent(new Event("change", { bubbles: true }));
+    open.click();
   });
-  await settle();
+  await quiet();
 }
 
 async function chooseRole(uid: string) {
@@ -140,41 +142,29 @@ async function chooseRole(uid: string) {
 
 async function addRole() {
   await act(async () => {
-    container.querySelectorAll("form")[0]!.requestSubmit();
+    dialog().querySelector("form")!.requestSubmit();
   });
   await quiet();
 }
 
-const removeButton = () => container.querySelector<HTMLButtonElement>("ul button")!;
+const removeButton = () => dialog().querySelector<HTMLButtonElement>("ul button")!;
+const pills = (row: number) =>
+  container.querySelectorAll("tbody tr")[row]!.children[3]!.textContent;
 
-describe("the staff roles section", () => {
-  it("lists the staff and asks for nobody's roles until a person is chosen", async () => {
+describe("the manage roles popup", () => {
+  it("shows the person's roles by name, with the role's own description", async () => {
     await render();
+    await manage("Ana Lopez");
 
-    const options = [...document.querySelectorAll("#role-admin-person option")].map(
-      (o) => o.textContent,
-    );
-    expect(options).toEqual([
-      ROLE_ADMIN.staffPlaceholder,
-      "Ana Lopez (ana@example.com)",
-      "Ben Ito (ben@example.com)",
-    ]);
-    expect(calls.some((c) => c.url.includes("user-groups"))).toBe(false);
-  });
-
-  it("shows a person's roles by name, with the role's own description", async () => {
-    await render();
-    await choosePerson("u-ana");
-
-    expect(container.textContent).toContain(ROLE_ADMIN.rolesTitle("Ana Lopez (ana@example.com)"));
-    expect(container.querySelector("ul")!.textContent).toContain("onboarding.specialist");
-    expect(container.querySelector("ul")!.textContent).toContain("Onboarding Specialist");
-    expect(calls.find((c) => c.url.includes("user-groups"))!.url).toContain("user_uid=u-ana");
+    expect(dialog().textContent).toContain(ROLE_ADMIN.rolesTitle("Ana Lopez"));
+    expect(dialog().querySelector("ul")!.textContent).toContain("onboarding.specialist");
+    expect(dialog().querySelector("ul")!.textContent).toContain("Onboarding Specialist");
+    expect(calls.some((c) => c.url.includes("user_uid=u-ana&limit=100"))).toBe(true);
   });
 
   it("offers only staff roles the person does not hold yet", async () => {
     await render();
-    await choosePerson("u-ana");
+    await manage("Ana Lopez");
 
     const offered = [...document.querySelectorAll("#role-admin-add option")].map(
       (o) => o.textContent,
@@ -182,10 +172,11 @@ describe("the staff roles section", () => {
     expect(offered).toEqual([ROLE_ADMIN.addPlaceholder, "onboarding.team_lead"]); // not "primary", not the held one
   });
 
-  it("adds the chosen role and shows it", async () => {
+  it("adds the chosen role, shows it, and refreshes the grid behind the popup", async () => {
     await render();
-    await choosePerson("u-ben");
-    expect(container.textContent).toContain(ROLE_ADMIN.noRoles);
+    await manage("Ben Ito");
+    expect(dialog().textContent).toContain(ROLE_ADMIN.noRoles);
+    expect(pills(1)).toBe(ROLE_GRID.noRoles);
 
     await chooseRole("g-lead");
     await addRole();
@@ -193,22 +184,23 @@ describe("the staff roles section", () => {
     const post = calls.find((c) => c.method === "POST")!;
     expect(post.url).toBe("/api/admin/access/user-groups");
     expect(post.body).toEqual({ user_uid: "u-ben", group_uid: "g-lead" });
-    expect(container.textContent).toContain(ROLE_ADMIN.added("onboarding.team_lead"));
-    expect(container.querySelector("ul")!.textContent).toContain("onboarding.team_lead");
+    expect(dialog().textContent).toContain(ROLE_ADMIN.added("onboarding.team_lead"));
+    expect(dialog().querySelector("ul")!.textContent).toContain("onboarding.team_lead");
+    expect(pills(1)).toBe("onboarding.team_lead");
   });
 
   it("asks for a role first and sends nothing without one", async () => {
     await render();
-    await choosePerson("u-ben");
+    await manage("Ben Ito");
     await addRole();
 
-    expect(container.textContent).toContain(ROLE_ADMIN.chooseRole);
+    expect(dialog().textContent).toContain(ROLE_ADMIN.chooseRole);
     expect(calls.some((c) => c.method === "POST")).toBe(false);
   });
 
-  it("removes a role", async () => {
+  it("removes a role and refreshes the grid behind the popup", async () => {
     await render();
-    await choosePerson("u-ana");
+    await manage("Ana Lopez");
 
     expect(removeButton().getAttribute("aria-label")).toBe(
       ROLE_ADMIN.removeLabel("onboarding.specialist", "Ana Lopez (ana@example.com)"),
@@ -219,8 +211,9 @@ describe("the staff roles section", () => {
     await quiet();
 
     expect(calls.find((c) => c.method === "DELETE")!.url).toBe("/api/admin/access/user-groups/a-1");
-    expect(container.textContent).toContain(ROLE_ADMIN.removed("onboarding.specialist"));
-    expect(container.textContent).toContain(ROLE_ADMIN.noRoles);
+    expect(dialog().textContent).toContain(ROLE_ADMIN.removed("onboarding.specialist"));
+    expect(dialog().textContent).toContain(ROLE_ADMIN.noRoles);
+    expect(pills(0)).toBe(ROLE_GRID.noRoles);
   });
 
   it.each([
@@ -232,64 +225,94 @@ describe("the staff roles section", () => {
     [500, "internal_error", ROLE_ADMIN.failed],
   ])("says what went wrong for a %i %s answer to an add", async (status, code, text) => {
     await render();
-    await choosePerson("u-ben");
+    await manage("Ben Ito");
     failNext = { status, body: { code, message: "<img src=x>" } };
     await chooseRole("g-lead");
     await addRole();
 
-    expect(container.textContent).toContain(text);
-    expect(container.innerHTML).not.toContain("<img"); // the service's own text is never shown
-    expect(container.textContent).not.toContain(ROLE_ADMIN.added("onboarding.team_lead"));
+    expect(dialog().textContent).toContain(text);
+    expect(document.body.innerHTML).not.toContain("<img"); // the service's own text is never shown
+    expect(dialog().textContent).not.toContain(ROLE_ADMIN.added("onboarding.team_lead"));
   });
 
   it("treats a role that is already gone as removed", async () => {
     await render();
-    await choosePerson("u-ana");
+    await manage("Ana Lopez");
     failNext = { status: 404, body: { code: "not_found" } };
     await act(async () => {
       removeButton().click();
     });
     await quiet();
 
-    expect(container.textContent).toContain(ROLE_ADMIN.removed("onboarding.specialist"));
+    expect(dialog().textContent).toContain(ROLE_ADMIN.removed("onboarding.specialist"));
   });
 
-  it("filters the people by name or email and keeps the chosen one", async () => {
+  it("sends one add for a double click while the first is still running", async () => {
     await render();
-    await choosePerson("u-ana");
-    const filter = document.getElementById("role-admin-filter") as HTMLInputElement;
-    await act(async () => {
-      const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
-      set.call(filter, "ben@");
-      filter.dispatchEvent(new Event("input", { bubbles: true }));
+    await manage("Ben Ito");
+    await chooseRole("g-lead");
+    let release!: () => void;
+    slowAdd = new Promise<void>((resolve) => {
+      release = resolve;
     });
 
-    const options = [...document.querySelectorAll("#role-admin-person option")].map(
-      (o) => o.textContent,
-    );
-    expect(options).toEqual([
-      ROLE_ADMIN.staffPlaceholder,
-      "Ana Lopez (ana@example.com)", // still chosen
-      "Ben Ito (ben@example.com)",
-    ]);
+    await act(async () => {
+      dialog().querySelector("form")!.requestSubmit();
+    });
+    await act(async () => {
+      dialog().querySelector("form")!.requestSubmit();
+    });
+    release();
+    await quiet();
+
+    expect(calls.filter((c) => c.method === "POST")).toHaveLength(1);
   });
 
-  it("says so when there is nobody, and when the list cannot be loaded", async () => {
-    staff = [];
+  it("lets an administrator remove a role that is no longer active", async () => {
+    assignments.push({ uid: "a-9", user_uid: "u-ben", group_uid: "g-gone", tenant_uid: "t-ps" });
     await render();
-    expect(container.textContent).toContain(ROLE_ADMIN.noStaff);
+    await manage("Ben Ito");
 
-    act(() => root.unmount());
-    root = createRoot(container);
-    fetchFake.mockImplementation(async () => json(403, { code: "x" }));
-    await render();
-    expect(container.textContent).toContain(ROLE_ADMIN.loadFailed);
+    expect(dialog().querySelector("ul")!.textContent).toContain("g-gone");
+    await act(async () => {
+      removeButton().click();
+    });
+    await quiet();
+
+    expect(calls.find((c) => c.method === "DELETE")!.url).toBe("/api/admin/access/user-groups/a-9");
+    expect(dialog().textContent).toContain(ROLE_ADMIN.removed("g-gone"));
   });
 
-  it("never reads a staff row in another shape as a person", async () => {
-    staff = [{ uid: 5, mail: "x" }];
+  it("says so when the person already has every role that can be given", async () => {
+    assignments.push({ uid: "a-2", user_uid: "u-ana", group_uid: "g-lead", tenant_uid: "t-ps" });
     await render();
+    await manage("Ana Lopez");
 
-    expect(container.textContent).toContain(ROLE_ADMIN.loadFailed);
+    expect(dialog().textContent).toContain(ROLE_ADMIN.nothingToAdd);
+    expect(document.getElementById("role-admin-add")).toBeNull();
+  });
+
+  it("forgets the notice when the popup is closed and opened again", async () => {
+    await render();
+    await manage("Ben Ito");
+    await addRole();
+    expect(dialog().textContent).toContain(ROLE_ADMIN.chooseRole);
+
+    await act(async () => {
+      [...dialog().querySelectorAll("button")]
+        .find((b) => b.textContent === ROLE_ADMIN.close)!
+        .click();
+    });
+    await manage("Ben Ito");
+
+    expect(dialog().textContent).not.toContain(ROLE_ADMIN.chooseRole);
+  });
+
+  it("says so when the person's roles cannot be loaded", async () => {
+    await render();
+    fetchFake.mockImplementationOnce(async () => json(503, { code: "x" }));
+    await manage("Ben Ito");
+
+    expect(dialog().textContent).toContain(ROLE_ADMIN.loadFailed);
   });
 });

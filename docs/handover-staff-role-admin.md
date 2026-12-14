@@ -19,12 +19,12 @@ pushed with this file. The author is returning to the event-driven design docume
 | bff-internal | Bug fixed: a repeated query parameter (`user_uid=a&user_uid=b`) was collapsed to the last value. The proxy now forwards `request.query_params.multi_items()`. Test: `test_a_repeated_query_parameter_reaches_the_service_whole`. |
 | user-service | `GET /users` is now open to `bff-internal` as well as `invitation-service` (`routes/users.py`). `GET /user-groups` accepts a repeated `user_uid` (up to 100) so one call returns the roles of a whole page (`access_repository.py`, `access_service.py`, `routes/access.py`). Backward compatible. |
 | api-types | `schemas/roleAdmin.ts` (roles, staff, assignments, error body), three `API_PATHS` (`adminAccessRoles`, `adminAccessAssignments`, `adminAccessStaff`), a schema test. |
-| web-internal | `lib/roleAdminApi.ts` (TanStack Query hooks), `components/app/RoleManagement.tsx` ("Staff roles": pick a person, see roles, add, remove), `components/app/StaffRoleGrid.tsx` ("Staff and their roles": paginated grid, 10/25/50 rows, previous/next, one call for the roles of the whole page), copy in `content/staffCopy.ts` (`ROLE_ADMIN`, `ROLE_GRID`), wiring in `router.tsx`. |
+| web-internal | `lib/roleAdminApi.ts` (TanStack Query hooks), `components/app/StaffRoleGrid.tsx` ("Staff and their roles": paginated grid, 10/25/50 rows, previous/next, one call for the roles of the whole page, a type-ahead search box that filters on the server with `q`, and a "Manage roles" button per row), `components/app/ManageRolesDialog.tsx` (the popup that button opens: the person's roles, add, remove). The earlier "Staff roles" picker section (`RoleManagement.tsx`) was removed, copy in `content/staffCopy.ts` (`ROLE_ADMIN`, `ROLE_GRID`), wiring in `router.tsx`. |
 | infra | Comments in `internal-ingress.yaml` and `values-staff-dev.yaml` updated: the admin proxy is now carried by `/api`. No routing change was needed. |
 
 ## Tests
 
-- web-internal: `roleManagement.test.tsx` (16), `staffRoleGrid.test.tsx` (6); the whole package passes.
+- web-internal: `manageRoles.test.tsx` (17, the popup), `staffRoleGrid.test.tsx` (10, grid, search, popup opening); the whole package passes.
 - api-types: `roleAdmin.test.ts`.
 - bff-internal integration (`itests/test_staff_roles.py`, `test_authz_matrix.py`): paths moved to `/api/admin/access/...`, new staff-list and repeated-parameter tests. Needs a throwaway `TEST_DATABASE_URL` (about 3 minutes).
 - user-service: `tests/test_service_callers.py` (bff-internal may list users, not create), `itests/test_roles_and_permissions.py` (several `user_uid` at once).
@@ -38,18 +38,17 @@ pushed with this file. The author is returning to the event-driven design docume
 
 ## Known gaps and ideas (none decided)
 
-- The grid and the picker list every internal user, including the disabled system user `workflow-engine@system.invalid`. It probably should not be pickable.
-- Only the first 100 staff are reachable from the picker (the grid pages through all of them).
+- The grid lists every internal user, including the disabled system user `workflow-engine@system.invalid`. It probably should not be listed or manageable.
 - Nothing stops an administrator removing their own `portal.admin` role.
 - The page shows role names, not the tenant a role is held in.
-- No status filter or search on the grid; search in the picker is client-side over the first 100.
+- No status filter on the grid. The search (name or email, `q`) is done by the server, case-insensitive.
 - Tenant choice when giving a role is not offered (default tenant only).
 
 ## Running it locally (what the author did)
 
 Staff sign-in is Okta-only when `ENVIRONMENT=local`, and the email + password sign-in is dev/QA only. To see the pages locally:
 
-1. A throwaway Postgres database, migrated to head with `ENVIRONMENT=dev` (`python -m alembic -c alembic.ini upgrade head` in `packages/python/mckesson-onboard-db`). `PWLOGIN_0002` then creates one administrator and gives `portal.admin` its permissions.
+1. A throwaway Postgres database, migrated to head with `ENVIRONMENT=dev` (`python -m alembic -c alembic.ini upgrade head` in `packages/python/mckesson-onboard-db`). `PWLOGIN_0002` gives `portal.admin` its permissions but creates no person: the first administrator comes from step 2 (a CSV row for a staff member with the `portal.admin` role, loaded with `python -m session_login.import_cli`).
 2. Test people from a CSV (columns as in `apps/web-internal/public/templates/user-import-template.csv`; staff rows need a role) with `python -m session_login.import_cli users.csv` (run inside the bff-internal Poetry environment with the package `src` folders on `PYTHONPATH`, as in that package's `pyproject.toml` `pythonpath`). Delete the CSV afterwards: it holds the answers in clear text.
 3. user-service on 8003 (`USER_SERVICE_TOKENS='{"bff-internal":"<throwaway, 32+ chars>"}'`), bff-internal on 8001 with `ENVIRONMENT=dev`, `PASSWORD_LOGIN=true`, a Fernet key in `SESSION_REFRESH_TOKEN_KEYS`, an EC P-256 PEM in `SERVICE_TOKEN_PRIVATE_KEY_PEM` (RSA is refused), `SERVICE_TOKEN_KID`, `WEB_ORIGIN=http://localhost:5174`, `USER_SERVICE_URL`/`USER_SERVICE_TOKEN`, and https placeholder URLs for the `OKTA_*`, `OIDC_*`, `LOGIN_FAILURE_URL` and `STAFF_PENDING_URL` settings (outside local they must be https; password sign-in does not use them).
 4. web-internal: `npx vite --port 5174` in `apps/web-internal`. Sign in at `/login/ba` (first time: date of birth and two answers from the CSV, then choose a password), then open `/internal/admin`.

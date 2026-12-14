@@ -128,6 +128,12 @@ export const ROLE_GRID = {
   noRoles: "No roles",
   unknownRole: "Inactive role",
   empty: "There are no staff yet.",
+  searchLabel: "Find a person",
+  searchHint: "Type part of a name or an email address.",
+  noMatch: "Nobody matches.",
+  colManage: "Manage",
+  manage: "Manage roles",
+  manageLabel: (name: string) => `Manage roles of ${name}`,
   loading: "Loading…",
   loadFailed: "We couldn't load the staff. Try again.",
   retry: "Try again",
@@ -141,21 +147,11 @@ export const ROLE_GRID = {
 
 // Admin page: give staff their roles and take them away.
 export const ROLE_ADMIN = {
-  title: "Staff roles",
-  intro:
-    "Choose a person to see their roles, then add or remove one. A role gives access through the permissions mapped to it, so a role with none gives a person nothing yet. A change takes effect on the person's next request.",
-  staffLabel: "Person",
-  staffPlaceholder: "Choose a person",
-  filterLabel: "Find a person",
-  filterHint: "Type part of a name or an email address.",
-  noMatch: "Nobody matches.",
-  noStaff: "There are no staff yet.",
-  partialList: (shown: number, total: number) =>
-    `Showing the first ${shown} of ${total} people; the others cannot be reached from this list yet.`,
   loading: "Loading…",
   loadFailed: "We couldn't load this. Try again.",
   retry: "Try again",
   rolesTitle: (name: string) => `Roles of ${name}`,
+  close: "Close",
   noRoles: "This person has no roles.",
   remove: "Remove",
   removeLabel: (role: string, name: string) => `Remove the role ${role} from ${name}`,
