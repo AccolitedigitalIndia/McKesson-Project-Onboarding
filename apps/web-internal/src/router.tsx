@@ -11,6 +11,8 @@ import { useEffect } from "react";
 import { authProvider } from "./auth";
 import { SessionTimeoutWarning } from "./components/app/SessionTimeoutWarning";
 import { BasicAuthLogin } from "./components/app/BasicAuthLogin";
+import { RoleManagement } from "./components/app/RoleManagement";
+import { StaffRoleGrid } from "./components/app/StaffRoleGrid";
 import { UserImport } from "./components/app/UserImport";
 import { StaffStatusPage } from "./components/app/StaffStatusPage";
 import { Button, ButtonAnchor, TextAnchor, TextButton, WorkspaceLoading } from "@mckesson/ui";
@@ -247,6 +249,8 @@ function AdminSettingsPage() {
         ) : (
           <p className="text-slate-80 mt-2 text-sm">{settings.data.note ?? ADMIN_SETTINGS.body}</p>
         )}
+        <StaffRoleGrid />
+        <RoleManagement />
         <UserImport />
       </main>
     </div>

@@ -67,8 +67,8 @@ services:
       # with no role yet lands (web-internal's "role being set up" page).
       LOGIN_FAILURE_URL: https://mck.dev-bounteous.com/login/error?who=staff
       STAFF_PENDING_URL: https://mck.dev-bounteous.com/role-pending
-      # bff-internal's admin proxy (its /admin/* routes) calls user-service inside the cluster. Note: those routes
-      # (and /me/*) are not under /api, so internalIngress, which forwards only /auth and /api, does not expose them.
+      # bff-internal's admin proxy (/api/admin/access/*: roles, role assignments, the staff list) calls user-service
+      # inside the cluster, so the /api path of internalIngress carries it. /me/* is outside /api and is not exposed.
       # Dev/QA-only email + password sign-in at /login/ba (ADR-0009): the chart refuses to render it in any other
       # environment and the API refuses to start with it.
       PASSWORD_LOGIN: "true"

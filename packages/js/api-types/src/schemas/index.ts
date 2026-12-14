@@ -175,6 +175,23 @@ export {
 } from "./staff.js";
 
 export {
+  AdminAccessErrorSchema,
+  AdminRoleAssignmentPageSchema,
+  AdminRoleAssignmentSchema,
+  AdminRolePageSchema,
+  AdminRoleSchema,
+  AdminStaffPageSchema,
+  AdminStaffUserSchema,
+  type AdminAccessError,
+  type AdminRole,
+  type AdminRoleAssignment,
+  type AdminRoleAssignmentPage,
+  type AdminRolePage,
+  type AdminStaffPage,
+  type AdminStaffUser,
+} from "./roleAdmin.js";
+
+export {
   ErrorDetailSchema,
   ErrorEnvelopeSchema,
   supportReferenceOf,

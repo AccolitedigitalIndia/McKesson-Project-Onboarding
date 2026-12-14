@@ -150,7 +150,7 @@ async def get_user(uid: uuid.UUID, service: Service) -> object:
 
 
 @router.get("", response_model=UserList)
-@trusted_service_for(INVITATION_SERVICE)
+@trusted_service_for(INVITATION_SERVICE, BFF_INTERNAL)  # the staff app lists staff to give roles
 async def list_users(
     service: Service,
     tenant_uid: uuid.UUID | None = None,

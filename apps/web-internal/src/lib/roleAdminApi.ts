@@ -1,0 +1,156 @@
+/**
+ * Role administration (administrators only): who the staff are, which roles exist, who holds what,
+ * and giving or taking a role. bff-internal passes these through to the user-service at
+ * /api/admin/access/*, after checking `roles.manage`; the server decides, the page only asks.
+ */
+
+import {
+  API_PATHS,
+  AdminAccessErrorSchema,
+  AdminRoleAssignmentPageSchema,
+  AdminRolePageSchema,
+  AdminStaffPageSchema,
+  type AdminRoleAssignment,
+} from "@mckesson/api-types";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+
+// The most the service returns in one page. A longer list is shown as "first N of M".
+export const PAGE_LIMIT = 100;
+
+/** A refused or failed call: the HTTP status and, when the service gave one, its error code. */
+export class RoleAdminError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string | null,
+  ) {
+    super(`HTTP ${status}`);
+  }
+}
+
+async function failure(response: Response): Promise<RoleAdminError> {
+  let code: string | null = null;
+  try {
+    const parsed = AdminAccessErrorSchema.safeParse(await response.json());
+    if (parsed.success) code = parsed.data.code;
+  } catch {
+    // No JSON body: the status alone says what happened.
+  }
+  return new RoleAdminError(response.status, code);
+}
+
+async function getPage<T>(url: string, schema: { parse(data: unknown): T }): Promise<T> {
+  const response = await fetch(url, { credentials: "include" });
+  if (!response.ok) throw await failure(response);
+  return schema.parse(await response.json());
+}
+
+// Every assignments query (one person, or a page of people) starts with `assignments`, so one
+// invalidation after a change refreshes the editor and the grid together.
+export const ROLE_ADMIN_KEYS = {
+  staff: ["admin", "staff"] as const,
+  staffPage: (page: number, size: number) => ["admin", "staff", "page", page, size] as const,
+  roles: ["admin", "roles"] as const,
+  assignmentsAll: ["admin", "assignments"] as const,
+  assignments: (userUid: string) => ["admin", "assignments", userUid] as const,
+  assignmentsOf: (userUids: string[]) => ["admin", "assignments", "of", ...userUids] as const,
+};
+
+export function useStaffList() {
+  return useQuery({
+    queryKey: ROLE_ADMIN_KEYS.staff,
+    queryFn: () =>
+      getPage(`${API_PATHS.adminAccessStaff}?limit=${PAGE_LIMIT}`, AdminStaffPageSchema),
+  });
+}
+
+// One page of the staff grid. The previous page stays on screen while the next one loads.
+export function useStaffPage(page: number, size: number) {
+  return useQuery({
+    queryKey: ROLE_ADMIN_KEYS.staffPage(page, size),
+    placeholderData: keepPreviousData,
+    queryFn: () =>
+      getPage(
+        `${API_PATHS.adminAccessStaff}?limit=${size}&offset=${page * size}`,
+        AdminStaffPageSchema,
+      ),
+  });
+}
+
+// The roles held by several people, in as few calls as the service's page size allows (one, unless
+// the people hold more than PAGE_LIMIT roles between them).
+export function useAssignmentsOf(userUids: string[]) {
+  return useQuery({
+    queryKey: ROLE_ADMIN_KEYS.assignmentsOf(userUids),
+    enabled: userUids.length > 0,
+    placeholderData: keepPreviousData,
+    queryFn: async () => {
+      const who = userUids.map((uid) => `user_uid=${encodeURIComponent(uid)}`).join("&");
+      const items: AdminRoleAssignment[] = [];
+      for (;;) {
+        const page = await getPage(
+          `${API_PATHS.adminAccessAssignments}?${who}&limit=${PAGE_LIMIT}&offset=${items.length}`,
+          AdminRoleAssignmentPageSchema,
+        );
+        items.push(...page.items);
+        if (page.items.length === 0 || items.length >= page.total) return items;
+      }
+    },
+  });
+}
+
+// Active roles only: an inactive role cannot be given. Roles for customer contacts are listed by
+// the service too; the page offers staff roles (internal) and the service refuses the rest.
+export function useRoles() {
+  return useQuery({
+    queryKey: ROLE_ADMIN_KEYS.roles,
+    queryFn: () =>
+      getPage(
+        `${API_PATHS.adminAccessRoles}?is_active=true&limit=${PAGE_LIMIT}`,
+        AdminRolePageSchema,
+      ),
+  });
+}
+
+export function useAssignments(userUid: string | null) {
+  return useQuery({
+    queryKey: ROLE_ADMIN_KEYS.assignments(userUid ?? ""),
+    enabled: userUid !== null,
+    queryFn: () =>
+      getPage(
+        `${API_PATHS.adminAccessAssignments}?user_uid=${encodeURIComponent(userUid ?? "")}&limit=${PAGE_LIMIT}`,
+        AdminRoleAssignmentPageSchema,
+      ),
+  });
+}
+
+// Gives the role in the default tenant (the service's default: Provider Solutions).
+export function useAssignRole() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ userUid, roleUid }: { userUid: string; roleUid: string }) => {
+      const response = await fetch(API_PATHS.adminAccessAssignments, {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ user_uid: userUid, group_uid: roleUid }),
+      });
+      if (!response.ok) throw await failure(response);
+    },
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ROLE_ADMIN_KEYS.assignmentsAll }),
+  });
+}
+
+export function useRevokeRole() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ assignmentUid }: { assignmentUid: string; userUid: string }) => {
+      const response = await fetch(
+        `${API_PATHS.adminAccessAssignments}/${encodeURIComponent(assignmentUid)}`,
+        { method: "DELETE", credentials: "include" },
+      );
+      // 404: somebody removed it already, which is what was asked for.
+      if (!response.ok && response.status !== 404) throw await failure(response);
+    },
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ROLE_ADMIN_KEYS.assignmentsAll }),
+  });
+}

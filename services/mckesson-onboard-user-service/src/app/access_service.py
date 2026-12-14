@@ -181,14 +181,14 @@ class AccessService:
     async def list_assignments(
         self,
         *,
-        user_uid: uuid.UUID | None,
+        user_uids: list[uuid.UUID] | None,
         group_uid: uuid.UUID | None,
         tenant_uid: uuid.UUID | None,
         limit: int,
         offset: int,
     ) -> tuple[list[UserGroup], int]:
         return await self._repo.list_assignments(
-            user_uid=user_uid,
+            user_uids=user_uids,
             group_uid=group_uid,
             tenant_uid=tenant_uid,
             limit=limit,

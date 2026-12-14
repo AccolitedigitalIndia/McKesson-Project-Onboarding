@@ -1,0 +1,62 @@
+# Handover: staff role administration (Admin page)
+
+Parked on 2026-12-14 so another agent can pick it up. Branch: `wf-engine/impl`. The work is committed and
+pushed with this file. The author is returning to the event-driven design document
+(`designdocs/wf/Event_Driven_Architecture_Deployment.html`).
+
+## What was asked
+
+1. A section on the Admin page (`/internal/admin` in web-internal), administrators only, to manage the
+   roles of staff. The APIs were assumed to exist; feasibility was checked first.
+2. Then: a paginated grid of staff listing their roles.
+
+## What is done
+
+| Area | Change |
+| --- | --- |
+| bff-internal | The admin proxy moved from `/admin/*` to `/api/admin/access/*` (`src/app/routes/admin.py`). `/api` is the only prefix the staff ingress and the Vite dev proxy carry. A sub-prefix is used because `/api/admin/settings` is registered after the proxy and a catch-all at `/api/admin` would hide it. |
+| bff-internal | New `GET /api/admin/access/users` (staff list): `GET` only, `user_type=internal` is always added by the proxy, asking for another `user_type` is a 422. `status` is an allowed query parameter. |
+| bff-internal | Bug fixed: a repeated query parameter (`user_uid=a&user_uid=b`) was collapsed to the last value. The proxy now forwards `request.query_params.multi_items()`. Test: `test_a_repeated_query_parameter_reaches_the_service_whole`. |
+| user-service | `GET /users` is now open to `bff-internal` as well as `invitation-service` (`routes/users.py`). `GET /user-groups` accepts a repeated `user_uid` (up to 100) so one call returns the roles of a whole page (`access_repository.py`, `access_service.py`, `routes/access.py`). Backward compatible. |
+| api-types | `schemas/roleAdmin.ts` (roles, staff, assignments, error body), three `API_PATHS` (`adminAccessRoles`, `adminAccessAssignments`, `adminAccessStaff`), a schema test. |
+| web-internal | `lib/roleAdminApi.ts` (TanStack Query hooks), `components/app/RoleManagement.tsx` ("Staff roles": pick a person, see roles, add, remove), `components/app/StaffRoleGrid.tsx` ("Staff and their roles": paginated grid, 10/25/50 rows, previous/next, one call for the roles of the whole page), copy in `content/staffCopy.ts` (`ROLE_ADMIN`, `ROLE_GRID`), wiring in `router.tsx`. |
+| infra | Comments in `internal-ingress.yaml` and `values-staff-dev.yaml` updated: the admin proxy is now carried by `/api`. No routing change was needed. |
+
+## Tests
+
+- web-internal: `roleManagement.test.tsx` (16), `staffRoleGrid.test.tsx` (6); the whole package passes.
+- api-types: `roleAdmin.test.ts`.
+- bff-internal integration (`itests/test_staff_roles.py`, `test_authz_matrix.py`): paths moved to `/api/admin/access/...`, new staff-list and repeated-parameter tests. Needs a throwaway `TEST_DATABASE_URL` (about 3 minutes).
+- user-service: `tests/test_service_callers.py` (bff-internal may list users, not create), `itests/test_roles_and_permissions.py` (several `user_uid` at once).
+- Verified end to end against real services on a throwaway database through the API (sign in, list staff, list roles, add, duplicate add = 409, remove, page 1 and page 2 with correct roles per person). **The pages were never opened in a real browser by the author.**
+
+## Before it works on dev
+
+- `dev-user-service-tokens` (Key Vault) must contain a `bff-internal` entry, or every call from the page fails with 401/503.
+- A staff member must belong to the Provider Solutions tenant. Roles are given in that tenant (the service default). Otherwise the add returns 422 `not_a_member` and the page says so.
+- Internal roles hold no permissions in the database except `portal.admin` (dev/QA, via `PWLOGIN_0002`). Giving a role gives no access until a role-to-permission mapping is applied. The page says so.
+
+## Known gaps and ideas (none decided)
+
+- The grid and the picker list every internal user, including the disabled system user `workflow-engine@system.invalid`. It probably should not be pickable.
+- Only the first 100 staff are reachable from the picker (the grid pages through all of them).
+- Nothing stops an administrator removing their own `portal.admin` role.
+- The page shows role names, not the tenant a role is held in.
+- No status filter or search on the grid; search in the picker is client-side over the first 100.
+- Tenant choice when giving a role is not offered (default tenant only).
+
+## Running it locally (what the author did)
+
+Staff sign-in is Okta-only when `ENVIRONMENT=local`, and the email + password sign-in is dev/QA only. To see the pages locally:
+
+1. A throwaway Postgres database, migrated to head with `ENVIRONMENT=dev` (`python -m alembic -c alembic.ini upgrade head` in `packages/python/mckesson-onboard-db`). `PWLOGIN_0002` then creates one administrator and gives `portal.admin` its permissions.
+2. Test people from a CSV (columns as in `apps/web-internal/public/templates/user-import-template.csv`; staff rows need a role) with `python -m session_login.import_cli users.csv` (run inside the bff-internal Poetry environment with the package `src` folders on `PYTHONPATH`, as in that package's `pyproject.toml` `pythonpath`). Delete the CSV afterwards: it holds the answers in clear text.
+3. user-service on 8003 (`USER_SERVICE_TOKENS='{"bff-internal":"<throwaway, 32+ chars>"}'`), bff-internal on 8001 with `ENVIRONMENT=dev`, `PASSWORD_LOGIN=true`, a Fernet key in `SESSION_REFRESH_TOKEN_KEYS`, an EC P-256 PEM in `SERVICE_TOKEN_PRIVATE_KEY_PEM` (RSA is refused), `SERVICE_TOKEN_KID`, `WEB_ORIGIN=http://localhost:5174`, `USER_SERVICE_URL`/`USER_SERVICE_TOKEN`, and https placeholder URLs for the `OKTA_*`, `OIDC_*`, `LOGIN_FAILURE_URL` and `STAFF_PENDING_URL` settings (outside local they must be https; password sign-in does not use them).
+4. web-internal: `npx vite --port 5174` in `apps/web-internal`. Sign in at `/login/ba` (first time: date of birth and two answers from the CSV, then choose a password), then open `/internal/admin`.
+
+State left on the author's machine (all local, throwaway; stop or drop when no longer needed): user-service on 8003, bff-internal on 8001, Vite on 5174, and the database `roles_local` in the Docker container `wfr-test-db` (port 5463), plus the test databases `bff_internal_test` and `us_test` in the same container. Nothing there is shared with anyone. The user's own databases were not touched.
+
+## Not part of this work
+
+- Nothing was deployed. No Azure or Terraform change was made (the ingress needed none).
+- The earlier uncommitted-design-document thread is separate: see `designdocs/wf/Event_Driven_Architecture_Deployment.html`.

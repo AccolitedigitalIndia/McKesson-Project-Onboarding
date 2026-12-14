@@ -1,0 +1,197 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { ROLE_GRID } from "../content/staffCopy";
+import { StaffRoleGrid } from "../components/app/StaffRoleGrid";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+// The staff grid: the real component and the real calls, fetch replaced by a fake of the three
+// resources. 12 people, so that ten to a page makes two pages.
+const person = (n: number) => ({
+  uid: `u${String(n).padStart(2, "0")}`,
+  email: `person${n}@example.com`,
+  display_name: `Person ${String(n).padStart(2, "0")}`,
+  status: n === 12 ? "disabled" : "active",
+});
+const PEOPLE = Array.from({ length: 12 }, (_, i) => person(i + 1));
+const ROLES = [
+  {
+    uid: "g-spec",
+    group_name: "onboarding.specialist",
+    role_type: "internal",
+    description: null,
+    is_active: true,
+  },
+  {
+    uid: "g-lead",
+    group_name: "onboarding.team_lead",
+    role_type: "internal",
+    description: null,
+    is_active: true,
+  },
+];
+
+let held: { uid: string; user_uid: string; group_uid: string; tenant_uid: string }[];
+let failStaff: boolean;
+let people: typeof PEOPLE;
+const calls: string[] = [];
+let container: HTMLDivElement;
+let root: Root;
+
+const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status });
+
+const fetchFake = vi.fn(async (url: string) => {
+  calls.push(url);
+  const [path, query = ""] = url.split("?");
+  const params = new URLSearchParams(query);
+  if (path === "/api/admin/access/users") {
+    if (failStaff) return json(503, { code: "x" });
+    const limit = Number(params.get("limit"));
+    const offset = Number(params.get("offset") ?? 0);
+    return json(200, { items: people.slice(offset, offset + limit), total: people.length });
+  }
+  if (path === "/api/admin/access/auth-groups") return json(200, { items: ROLES, total: 2 });
+  if (path === "/api/admin/access/user-groups") {
+    const wanted = params.getAll("user_uid");
+    const items = held.filter((a) => wanted.includes(a.user_uid));
+    return json(200, { items, total: items.length });
+  }
+  return json(404, {});
+});
+
+beforeEach(() => {
+  people = PEOPLE;
+  held = [
+    { uid: "a1", user_uid: "u01", group_uid: "g-spec", tenant_uid: "t" },
+    { uid: "a2", user_uid: "u01", group_uid: "g-lead", tenant_uid: "t" },
+    { uid: "a3", user_uid: "u02", group_uid: "g-gone", tenant_uid: "t" }, // an inactive role
+    { uid: "a4", user_uid: "u11", group_uid: "g-spec", tenant_uid: "t" }, // on page 2
+  ];
+  failStaff = false;
+  calls.length = 0;
+  vi.stubGlobal("fetch", fetchFake);
+  container = document.createElement("div");
+  document.body.appendChild(container);
+  root = createRoot(container);
+});
+
+afterEach(() => {
+  act(() => root.unmount());
+  container.remove();
+  fetchFake.mockClear();
+  vi.unstubAllGlobals();
+});
+
+async function quiet() {
+  for (let i = 0; i < 8; i++) {
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 10));
+    });
+  }
+}
+
+async function render() {
+  await act(async () => {
+    root.render(
+      <QueryClientProvider
+        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      >
+        <StaffRoleGrid />
+      </QueryClientProvider>,
+    );
+  });
+  await quiet();
+}
+
+const rows = () => [...container.querySelectorAll("tbody tr")];
+const cells = (row: Element) => [...row.children].map((c) => c.textContent);
+const button = (label: string) =>
+  [...container.querySelectorAll("button")].find((b) => b.textContent === label)!;
+
+async function press(label: string) {
+  await act(async () => {
+    button(label).click();
+  });
+  await quiet();
+}
+
+describe("the staff grid", () => {
+  it("lists a page of people with their roles, in names, sorted", async () => {
+    await render();
+
+    expect(rows()).toHaveLength(10);
+    expect(cells(rows()[0]!)).toEqual([
+      "Person 01",
+      "person1@example.com",
+      ROLE_GRID.status.active,
+      "onboarding.specialistonboarding.team_lead",
+    ]);
+    expect(cells(rows()[2]!)[3]).toBe(ROLE_GRID.noRoles);
+    expect(cells(rows()[1]!)[3]).toBe(ROLE_GRID.unknownRole);
+    expect(container.textContent).toContain(ROLE_GRID.range(1, 10, 12));
+    expect(container.textContent).toContain(ROLE_GRID.pageLabel(1, 2));
+  });
+
+  it("asks for the roles of the whole page in one call, not one per row", async () => {
+    await render();
+
+    const roleCalls = calls.filter((c) => c.startsWith("/api/admin/access/user-groups"));
+    expect(roleCalls).toHaveLength(1);
+    expect(roleCalls[0]!.match(/user_uid=/g)).toHaveLength(10);
+  });
+
+  it("moves to the next page and back", async () => {
+    await render();
+    await press(ROLE_GRID.next);
+
+    expect(calls.some((c) => c.includes("limit=10&offset=10"))).toBe(true);
+    expect(rows()).toHaveLength(2);
+    expect(cells(rows()[0]!)[0]).toBe("Person 11");
+    expect(cells(rows()[0]!)[3]).toBe("onboarding.specialist");
+    expect(cells(rows()[1]!)[2]).toBe(ROLE_GRID.status.disabled);
+    expect(container.textContent).toContain(ROLE_GRID.range(11, 12, 12));
+    expect(button(ROLE_GRID.next).getAttribute("aria-disabled")).toBe("true");
+
+    await press(ROLE_GRID.previous);
+    expect(cells(rows()[0]!)[0]).toBe("Person 01");
+    expect(button(ROLE_GRID.previous).getAttribute("aria-disabled")).toBe("true");
+  });
+
+  it("does not go before the first page", async () => {
+    await render();
+    await press(ROLE_GRID.previous);
+
+    expect(cells(rows()[0]!)[0]).toBe("Person 01");
+    expect(calls.some((c) => c.includes("offset=-"))).toBe(false);
+  });
+
+  it("changes the page size and starts again from the first page", async () => {
+    await render();
+    await press(ROLE_GRID.next);
+    const size = document.getElementById("staff-grid-size") as HTMLSelectElement;
+    await act(async () => {
+      size.value = "25";
+      size.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await quiet();
+
+    expect(calls.some((c) => c.includes("limit=25&offset=0"))).toBe(true);
+    expect(rows()).toHaveLength(12);
+    expect(container.textContent).toContain(ROLE_GRID.pageLabel(1, 1));
+  });
+
+  it("says so when there is nobody, and when the staff cannot be loaded", async () => {
+    people = [];
+    await render();
+    expect(container.textContent).toContain(ROLE_GRID.empty);
+
+    act(() => root.unmount());
+    root = createRoot(container);
+    people = PEOPLE;
+    failStaff = true;
+    await render();
+    expect(container.textContent).toContain(ROLE_GRID.loadFailed);
+  });
+});
