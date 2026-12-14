@@ -22,8 +22,8 @@ from typing import Any, Protocol
 from urllib.parse import unquote, urlsplit, urlunsplit
 
 import structlog
-from okta_client.redaction import MASK, is_secret, mask_headers
 from mckesson_logging import get_logger
+from okta_client.redaction import MASK, is_secret, mask_headers
 
 from thirdparty_client.services import ThirdPartyService
 
