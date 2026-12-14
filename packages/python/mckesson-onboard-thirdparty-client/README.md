@@ -25,8 +25,8 @@ async def main() -> None:
             await archive.aclose()  # drains the queue first
 ```
 
-In `bff-customer` none of this is written by hand: `app.thirdparty` builds the executor at start-up
-and `Depends(get_thirdparty_executor)` hands it to a route or workflow action.
+This package is standalone: no service uses it yet. It is meant to be wired into the workflow runner
+(its NPI lookup adapter) in a later change.
 
 ## Services
 
