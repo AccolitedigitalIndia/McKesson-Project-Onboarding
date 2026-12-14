@@ -116,6 +116,72 @@ export const PASSWORD_LOGIN = {
   back: "Use a different email",
 } as const;
 
+// Admin page: the grid of staff and the roles they hold.
+export const ROLE_GRID = {
+  title: "Staff and their roles",
+  intro: "Everyone with a staff account and the roles they hold.",
+  caption: "Staff and their roles",
+  colName: "Name",
+  colEmail: "Email",
+  colStatus: "Status",
+  colRoles: "Roles",
+  noRoles: "No roles",
+  unknownRole: "Inactive role",
+  empty: "There are no staff yet.",
+  searchLabel: "Find a person",
+  searchHint: "Type part of a name or an email address.",
+  noMatch: "Nobody matches.",
+  colManage: "Manage",
+  manage: "Manage roles",
+  manageLabel: (name: string) => `Manage roles of ${name}`,
+  loading: "Loading…",
+  loadFailed: "We couldn't load the staff. Try again.",
+  retry: "Try again",
+  rowsLabel: "Rows per page",
+  range: (from: number, to: number, total: number) => `${from}–${to} of ${total}`,
+  previous: "Previous",
+  next: "Next",
+  pageLabel: (page: number, pages: number) => `Page ${page} of ${pages}`,
+  status: { active: "Active", invited: "Invited", disabled: "Disabled" } as Record<string, string>,
+} as const;
+
+// Admin page: give staff their roles and take them away.
+export const ROLE_ADMIN = {
+  loading: "Loading…",
+  loadFailed: "We couldn't load this. Try again.",
+  retry: "Try again",
+  rolesTitle: (name: string) => `Roles of ${name}`,
+  close: "Close",
+  noRoles: "This person has no roles.",
+  remove: "Remove",
+  removeLabel: (role: string, name: string) => `Remove the role ${role} from ${name}`,
+  inactive: "inactive",
+  confirmRemove: (role: string) => `Remove the role ${role}?`,
+  confirmYes: "Yes, remove",
+  confirmNo: "Cancel",
+  confirmYesLabel: (role: string, name: string) => `Yes, remove the role ${role} from ${name}`,
+  confirmNoLabel: (role: string, name: string) => `Cancel removing the role ${role} from ${name}`,
+  addLabel: "Add a role",
+  addPlaceholder: "Choose a role",
+  add: "Add role",
+  adding: "Adding…",
+  nothingToAdd: "This person already has every role that can be given.",
+  chooseRole: "Choose a role first.",
+  added: (role: string) => `Added the role ${role}.`,
+  removed: (role: string) => `Removed the role ${role}.`,
+  // One sentence per error the service gives; anything else is the generic one.
+  errors: {
+    already_assigned: "This person already has that role.",
+    not_a_member: "This person does not belong to the tenant the role is given in.",
+    not_staff: "Only staff can hold roles.",
+    role_not_found: "That role no longer exists. Reload the page.",
+    role_not_for_staff: "That role is for customer contacts and cannot be given to staff.",
+  } as Record<string, string>,
+  forbidden: "You are not allowed to manage roles.",
+  unavailable: "The role service is not reachable just now. Try again in a moment.",
+  failed: "That did not work. Reload the page to see the current roles.",
+} as const;
+
 // Admin page: import people from a CSV (dev and QA only, ADR-0009).
 export const USER_IMPORT = {
   title: "Import users",

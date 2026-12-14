@@ -16,7 +16,7 @@ from mckesson_db.constants import (
     UserType,
 )
 from mckesson_db.models import Tenant, User, UserAddonInfo, UserOktaStatusEvent, UserTenant
-from sqlalchemy import ColumnElement, Select, delete, func, select
+from sqlalchemy import ColumnElement, Select, delete, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -26,6 +26,12 @@ from app.schemas import UserCreate
 
 MUTABLE_FIELDS = frozenset({"display_name", "email", "status"})
 OKTA_FIELDS = frozenset({"okta_user_id", "okta_status", "okta_created_at"})
+
+
+def _like(term: str) -> str:
+    """A contains-pattern for ILIKE (with escape "\\"): the wildcards in the term are literal."""
+    escaped = term.strip().replace("\\", "\\\\").replace("%", r"\%").replace("_", r"\_")
+    return f"%{escaped}%"
 
 
 class BounceOutcome(StrEnum):
@@ -550,6 +556,7 @@ class UserRepository:
         email: str | None,
         limit: int,
         offset: int,
+        q: str | None = None,
     ) -> tuple[list[User], int]:
         conditions: list[ColumnElement[bool]] = []
         if tenant_uid is not None:
@@ -562,6 +569,15 @@ class UserRepository:
             conditions.append(User.status == status)
         if email is not None:
             conditions.append(func.lower(User.email) == email.strip().lower())  # user_email_idx
+        if q is not None and q.strip():
+            # Part of the name or of the address, any case (the staff grid's type-ahead).
+            pattern = _like(q)
+            conditions.append(
+                or_(
+                    User.email.ilike(pattern, escape="\\"),
+                    User.display_name.ilike(pattern, escape="\\"),
+                )
+            )
         total = await self._session.scalar(
             select(func.count()).select_from(User).where(*conditions)
         )

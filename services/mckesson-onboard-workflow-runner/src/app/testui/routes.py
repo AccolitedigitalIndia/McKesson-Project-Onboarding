@@ -21,7 +21,7 @@ from app.callers import BFF_INTERNAL
 from app.db import get_session
 from app.deps import needs_any
 from app.errors import ApiError
-from app.permissions import ADMIN
+from app.permissions import RUNNER
 from app.repository.view import ViewRepository
 from app.runtime.scheduled import deliver_due
 from app.tenant_code import tenant_code_for
@@ -41,8 +41,9 @@ from app.testui.schemas import (
 STATIC = Path(__file__).parent / "static"
 
 page = APIRouter(tags=["test-ui"], include_in_schema=False)
-# The Runner raises any event and edits the workflow: administrators only.
-api = APIRouter(prefix="/test-ui/api", tags=["test-ui"], dependencies=[Depends(needs_any(*ADMIN))])
+# The Runner raises any event and moves the clock: administrators and the wf_runner role only. The
+# workflow definition is not here: /configurator needs configurator.access.
+api = APIRouter(prefix="/test-ui/api", tags=["test-ui"], dependencies=[Depends(needs_any(*RUNNER))])
 
 Session = Annotated[AsyncSession, Depends(get_session)]
 
@@ -62,9 +63,9 @@ async def old_address() -> RedirectResponse:
 
 @api.get("/workflows", response_model=list[WorkflowItem])
 @trusted_service_for(BFF_INTERNAL)
-async def workflows(session: Session) -> list[WorkflowItem]:
-    """The active onboardings, newest first."""
-    return await service.list_workflows(ViewRepository(session))
+async def workflows(session: Session, trashed: bool = False) -> list[WorkflowItem]:
+    """The onboardings, newest first. The ones in the trash only with ``?trashed=true``."""
+    return await service.list_workflows(ViewRepository(session), trashed=trashed)
 
 
 @api.get("/workflows/{onboarding_id}", response_model=WorkflowDetail)
@@ -74,6 +75,27 @@ async def workflow(onboarding_id: uuid.UUID, session: Session, request: Request)
     return await service.workflow_detail(
         ViewRepository(session), onboarding_id, request.app.state.rules
     )
+
+
+@api.post("/workflows/{onboarding_id}/trash")
+@trusted_service_for(BFF_INTERNAL)
+async def trash(onboarding_id: uuid.UUID, session: Session) -> dict[str, bool]:
+    """Move a cancelled onboarding to the trash: the list hides it, nothing is deleted.
+    409 for a case that is not cancelled."""
+    if await ViewRepository(session).workflow(onboarding_id) is None:
+        raise ApiError(404, "onboarding_not_found", "No such onboarding")
+    await service.set_trashed(session, onboarding_id, trash=True)
+    return {"trashed": True}
+
+
+@api.post("/workflows/{onboarding_id}/restore")
+@trusted_service_for(BFF_INTERNAL)
+async def restore(onboarding_id: uuid.UUID, session: Session) -> dict[str, bool]:
+    """Take an onboarding out of the trash: the list shows it again."""
+    if await ViewRepository(session).workflow(onboarding_id) is None:
+        raise ApiError(404, "onboarding_not_found", "No such onboarding")
+    await service.set_trashed(session, onboarding_id, trash=False)
+    return {"trashed": False}
 
 
 @api.post("/workflows/{onboarding_id}/move-time")

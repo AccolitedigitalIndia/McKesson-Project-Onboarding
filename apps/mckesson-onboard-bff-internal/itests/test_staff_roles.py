@@ -220,7 +220,7 @@ async def test_admin_routes_need_the_roles_manage_permission(
 ) -> None:
     await provision(engine)
     sign_in()
-    assert (await client.get("/admin/auth-groups")).status_code == 403
+    assert (await client.get("/api/admin/access/auth-groups")).status_code == 403
     assert upstream == []  # nothing reached the service
 
 
@@ -234,14 +234,14 @@ async def test_an_admin_is_passed_through_with_their_uid_as_actor(
     await provision(engine)
     await _make_admin(engine)
     r = await client.post(
-        "/admin/auth-groups?q=1",
+        "/api/admin/access/auth-groups?limit=1",
         json={"group_name": "g"},
         headers={**ORIGIN, "x-actor-uid": "11111111-1111-1111-1111-111111111111"},  # not forwarded
     )
     assert r.status_code == 201 and r.json() == {"ok": True}
-    assert r.headers["location"] == "/admin/auth-groups/abc"
+    assert r.headers["location"] == "/api/admin/access/auth-groups/abc"
     (sent,) = upstream
-    assert sent.method == "POST" and str(sent.url) == "http://user-service.test/auth-groups?q=1"
+    assert sent.method == "POST" and str(sent.url) == "http://user-service.test/auth-groups?limit=1"
     assert sent.headers["x-actor-uid"] == await _user_uid(engine)
     assert sent.headers["x-service-token"] == "s" * 24
 
@@ -255,12 +255,64 @@ async def test_only_the_role_resources_can_be_reached(
     sign_in()
     await provision(engine)
     await _make_admin(engine)
-    assert (await client.get("/admin/users")).status_code == 404
-    assert (await client.get("/admin/health")).status_code == 404
+    assert (await client.post("/api/admin/access/users", headers=ORIGIN)).status_code == 404
+    assert (await client.delete("/api/admin/access/users", headers=ORIGIN)).status_code == 404
+    assert (await client.get("/api/admin/access/health")).status_code == 404
     assert upstream == []
     uid = "22222222-2222-2222-2222-222222222222"
-    assert (await client.get(f"/admin/users/{uid}/access")).status_code == 201  # the fake's answer
+    assert (
+        await client.get(f"/api/admin/access/users/{uid}/access")
+    ).status_code == 201  # the fake's answer
     assert len(upstream) == 1
+
+
+async def test_the_staff_list_is_always_internal_users_only(
+    client: AsyncClient,
+    engine: AsyncEngine,
+    sign_in: Callable[..., None],
+    upstream: list[httpx.Request],
+) -> None:
+    sign_in()
+    await provision(engine)
+    await _make_admin(engine)
+    assert (await client.get("/api/admin/access/users?status=active&limit=100")).status_code == 201
+    (sent,) = upstream
+    assert sent.url.path == "/users"
+    assert dict(sent.url.params) == {"status": "active", "limit": "100", "user_type": "internal"}
+    # Asking for customers is refused, not rewritten behind the caller's back.
+    assert (await client.get("/api/admin/access/users?user_type=external")).status_code == 422
+    assert len(upstream) == 1
+
+
+async def test_the_staff_list_passes_the_search_text_on(
+    client: AsyncClient,
+    engine: AsyncEngine,
+    sign_in: Callable[..., None],
+    upstream: list[httpx.Request],
+) -> None:
+    """The grid's type-ahead: ``q`` (part of a name or an address) is filtered by the service."""
+    sign_in()
+    await provision(engine)
+    await _make_admin(engine)
+    assert (await client.get("/api/admin/access/users?q=ann%20lee&limit=10")).status_code == 201
+    (sent,) = upstream
+    assert dict(sent.url.params) == {"q": "ann lee", "limit": "10", "user_type": "internal"}
+
+
+async def test_a_repeated_query_parameter_reaches_the_service_whole(
+    client: AsyncClient,
+    engine: AsyncEngine,
+    sign_in: Callable[..., None],
+    upstream: list[httpx.Request],
+) -> None:
+    """The staff grid asks for the roles of a whole page: ``user_uid=a&user_uid=b``."""
+    sign_in()
+    await provision(engine)
+    await _make_admin(engine)
+    r = await client.get("/api/admin/access/user-groups?user_uid=a&user_uid=b&limit=100")
+    assert r.status_code == 201
+    (sent,) = upstream
+    assert sent.url.params.get_list("user_uid") == ["a", "b"]
 
 
 async def test_a_missing_service_url_is_503(
@@ -274,7 +326,7 @@ async def test_a_missing_service_url_is_503(
     await provision(engine)
     await _make_admin(engine)
     monkeypatch.delenv("USER_SERVICE_URL")
-    assert (await client.get("/admin/auth-groups")).status_code == 503
+    assert (await client.get("/api/admin/access/auth-groups")).status_code == 503
 
 
 async def test_a_missing_service_token_is_503_and_nothing_is_sent(
@@ -288,7 +340,7 @@ async def test_a_missing_service_token_is_503_and_nothing_is_sent(
     await provision(engine)
     await _make_admin(engine)
     monkeypatch.delenv("USER_SERVICE_TOKEN")
-    assert (await client.get("/admin/auth-groups")).status_code == 503
+    assert (await client.get("/api/admin/access/auth-groups")).status_code == 503
     assert upstream == []
 
 
@@ -303,12 +355,12 @@ async def test_the_pass_through_cannot_climb_out_of_the_role_resources(
     await _make_admin(engine)
     uid = "33333333-3333-3333-3333-333333333333"
     for path in (
-        f"/admin/auth-groups/%2e%2e/users/{uid}",
-        f"/admin/auth-groups%2F..%2Fusers%2F{uid}",
-        "/admin/auth-groups/x%3Fa=1",
-        "/admin/auth-groups//users",
-        f"/admin/users/{uid}/access/extra",
-        "/admin/users/not-a-uuid/access",
+        f"/api/admin/access/auth-groups/%2e%2e/users/{uid}",
+        f"/api/admin/access/auth-groups%2F..%2Fusers%2F{uid}",
+        "/api/admin/access/auth-groups/x%3Fa=1",
+        "/api/admin/access/auth-groups//users",
+        f"/api/admin/access/users/{uid}/access/extra",
+        "/api/admin/access/users/not-a-uuid/access",
     ):
         r = await client.delete(path, headers=ORIGIN)
         assert r.status_code == 404, path
@@ -324,8 +376,13 @@ async def test_unknown_query_parameters_are_refused(
     sign_in()
     await provision(engine)
     await _make_admin(engine)
-    assert (await client.get("/admin/auth-groups?evil=1")).status_code == 422
-    assert (await client.get("/admin/auth-groups?q=a&limit=5")).status_code == 201
+    assert (await client.get("/api/admin/access/auth-groups?evil=1")).status_code == 422
+    assert (
+        await client.get("/api/admin/access/auth-groups?is_active=true&limit=5")
+    ).status_code == 201
+    # A search text and a status belong to the staff list only: elsewhere they are refused.
+    assert (await client.get("/api/admin/access/auth-groups?q=a")).status_code == 422
+    assert (await client.get("/api/admin/access/user-groups?status=active")).status_code == 422
 
 
 async def test_a_cookie_call_without_the_right_origin_is_refused(
@@ -342,15 +399,19 @@ async def test_a_cookie_call_without_the_right_origin_is_refused(
     body = {"group_name": "g"}
 
     for headers in ({}, {"origin": "https://evil.test"}):
-        r = await client.post("/admin/auth-groups", json=body, headers=headers)
+        r = await client.post("/api/admin/access/auth-groups", json=body, headers=headers)
         assert r.status_code == 403, headers
         assert r.json()["detail"] == "Origin not allowed"
         assert r.json()["error"]["code"] == "access_denied"
         assert r.json()["error"]["reference"] == r.headers["x-request-id"]
     assert upstream == []  # nothing reached the service
 
-    assert (await client.post("/admin/auth-groups", json=body, headers=ORIGIN)).status_code == 201
-    assert (await client.get("/admin/auth-groups")).status_code == 201  # a GET needs no Origin
+    assert (
+        await client.post("/api/admin/access/auth-groups", json=body, headers=ORIGIN)
+    ).status_code == 201
+    assert (
+        await client.get("/api/admin/access/auth-groups")
+    ).status_code == 201  # a GET needs no Origin
     assert (await client.get("/me/access")).status_code == 200
     assert (await client.get("/health")).status_code == 200  # a public route needs no session
     assert len(upstream) == 2
@@ -439,12 +500,12 @@ async def test_only_an_admin_can_add_a_user_to_a_tenant(
     body = {"tenant_uid": INTERNAL_TENANT}
     await provision(engine)
     sign_in()
-    denied = await client.post(f"/admin/users/{uid}/tenants", json=body, headers=ORIGIN)
+    denied = await client.post(f"/api/admin/access/users/{uid}/tenants", json=body, headers=ORIGIN)
     assert denied.status_code == 403
     assert upstream == []  # nothing reached the service
 
     await _make_admin(engine)
-    allowed = await client.post(f"/admin/users/{uid}/tenants", json=body, headers=ORIGIN)
+    allowed = await client.post(f"/api/admin/access/users/{uid}/tenants", json=body, headers=ORIGIN)
     assert allowed.status_code == 201  # the fake service's answer
     (sent,) = upstream
     assert (
@@ -493,7 +554,7 @@ async def test_a_super_tenant_member_without_the_permission_cannot_add_a_user_to
 
     for tenant in (INTERNAL_TENANT, PS_TENANT):
         r = await client.post(
-            f"/admin/users/{uid}/tenants", json={"tenant_uid": tenant}, headers=ORIGIN
+            f"/api/admin/access/users/{uid}/tenants", json={"tenant_uid": tenant}, headers=ORIGIN
         )
         assert r.status_code == 403, tenant
     assert upstream == []  # nothing reached the user-service
@@ -511,7 +572,7 @@ async def test_a_staff_member_outside_the_super_tenant_without_the_permission_ca
     await _assign(engine, EMAIL, "credit.specialist", PS_TENANT)
     sign_in()
     r = await client.post(
-        f"/admin/users/{uid}/tenants", json={"tenant_uid": PS_TENANT}, headers=ORIGIN
+        f"/api/admin/access/users/{uid}/tenants", json={"tenant_uid": PS_TENANT}, headers=ORIGIN
     )
     assert r.status_code == 403
     assert upstream == []
@@ -532,7 +593,9 @@ async def test_the_permission_not_the_staff_members_tenant_decides_who_may_link(
     await _make_admin(engine, PS_TENANT)
     sign_in()
     r = await client.post(
-        f"/admin/users/{uid}/tenants", json={"tenant_uid": INTERNAL_TENANT}, headers=ORIGIN
+        f"/api/admin/access/users/{uid}/tenants",
+        json={"tenant_uid": INTERNAL_TENANT},
+        headers=ORIGIN,
     )
     assert r.status_code == 201  # the fake user-service's answer: the proxy let it through
     assert len(upstream) == 1
@@ -548,14 +611,16 @@ async def test_only_adding_and_removing_a_membership_can_be_reached(
     await provision(engine)
     await _make_admin(engine)
     uid, tenant = "22222222-2222-2222-2222-222222222222", INTERNAL_TENANT
-    assert (await client.get(f"/admin/users/{uid}/tenants")).status_code == 404
-    assert (await client.put(f"/admin/users/{uid}/tenants", headers=ORIGIN)).status_code == 404
+    assert (await client.get(f"/api/admin/access/users/{uid}/tenants")).status_code == 404
     assert (
-        await client.post(f"/admin/users/{uid}/tenants/{tenant}", headers=ORIGIN)
+        await client.put(f"/api/admin/access/users/{uid}/tenants", headers=ORIGIN)
     ).status_code == 404
-    assert (await client.get(f"/admin/users/{uid}/tenants/{tenant}")).status_code == 404
+    assert (
+        await client.post(f"/api/admin/access/users/{uid}/tenants/{tenant}", headers=ORIGIN)
+    ).status_code == 404
+    assert (await client.get(f"/api/admin/access/users/{uid}/tenants/{tenant}")).status_code == 404
     assert upstream == []
     assert (
-        await client.delete(f"/admin/users/{uid}/tenants/{tenant}", headers=ORIGIN)
+        await client.delete(f"/api/admin/access/users/{uid}/tenants/{tenant}", headers=ORIGIN)
     ).status_code == 201
     assert len(upstream) == 1 and upstream[0].method == "DELETE"

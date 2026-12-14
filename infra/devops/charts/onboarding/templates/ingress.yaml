@@ -84,6 +84,8 @@ spec:
 {{- if and $inv $inv.enabled }}
 {{- $svc := default dict (index .Values.services "invitation-service") }}
 {{- $svcPort := required "services.invitation-service.port is required for ingress.invitationService" $svc.port }}
+{{- $invHost := default $host $inv.host }}
+{{- $invTlsSecret := default .Values.ingress.tls.secretName $inv.tlsSecretName }}
 ---
 apiVersion: networking.k8s.io/v1
 kind: Ingress
@@ -103,11 +105,11 @@ spec:
   ingressClassName: {{ .Values.ingress.className }}
   {{- if .Values.ingress.tls.enabled }}
   tls:
-    - hosts: [{{ $host | quote }}]
-      secretName: {{ .Values.ingress.tls.secretName }}
+    - hosts: [{{ $invHost | quote }}]
+      secretName: {{ $invTlsSecret }}
   {{- end }}
   rules:
-    - host: {{ $host | quote }}
+    - host: {{ $invHost | quote }}
       http:
         paths:
           - path: /invitationService

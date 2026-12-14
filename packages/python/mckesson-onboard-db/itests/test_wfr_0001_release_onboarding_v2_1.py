@@ -21,7 +21,15 @@ from mckesson_db import workflow_release as wr
 from sqlalchemy import text
 from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import AsyncEngine
-from testing.helpers import PS_TENANT, alembic, link_tenant, revision_before, scalar, wipe_database
+from testing.helpers import (
+    MODULE_ROOT,
+    PS_TENANT,
+    alembic,
+    link_tenant,
+    revision_before,
+    scalar,
+    wipe_database,
+)
 
 ADMIN = "00000000-0000-0000-0099-000000000001"
 VERSIONS = (
@@ -34,6 +42,16 @@ CURRENT = (
     "JOIN config.workflow_version v ON v.uid = cv.workflow_version_uid WHERE w.workflow_key = 'onboarding_v2'"
 )
 USERS = 'SELECT count(*) FROM onboard."user"'
+
+
+def _head() -> str:
+    """The newest revision: a recorded release is followed by any later migration."""
+    from alembic.config import Config
+    from alembic.script import ScriptDirectory
+
+    config = Config(str(MODULE_ROOT / "alembic.ini"))
+    config.set_main_option("script_location", str(MODULE_ROOT / "migrations"))
+    return str(ScriptDirectory.from_config(config).get_current_head())
 
 
 async def _rebuild() -> None:
@@ -137,7 +155,7 @@ async def test_without_an_admin_the_release_is_skipped_and_a_retry_loads_it(
         alembic("upgrade", "head")  # no error
         assert await _versions(engine) == []
         async with engine.connect() as c:
-            assert await scalar(c, "SELECT version_num FROM alembic_version") == "WFR_0001"
+            assert await scalar(c, "SELECT version_num FROM alembic_version") == _head()
             assert await scalar(c, "SELECT count(*) FROM config.customer_type") == 0
         await _make_admin(engine)
         alembic("downgrade", before)
@@ -167,7 +185,7 @@ async def test_the_retry_job_path_stamps_back_and_upgrades_and_publishes_the_rel
         alembic("upgrade", "head")
         assert [(r[0], r[1]) for r in await _versions(engine)] == [(1, "published")]
         async with engine.connect() as c:
-            assert await scalar(c, "SELECT version_num FROM alembic_version") == "WFR_0001"
+            assert await scalar(c, "SELECT version_num FROM alembic_version") == _head()
     finally:
         monkeypatch.delenv("APPLY_WORKFLOW_RELEASES", raising=False)
         await _rebuild()

@@ -80,6 +80,7 @@ class WorkflowRow:
     tenant_uid: uuid.UUID
     owning_tenant: str
     completed_at: datetime | None
+    trashed_at: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -177,7 +178,7 @@ class EventRow:
 _WORKFLOW = (
     "SELECT c.uid, c.opportunity_id, c.status, c.started_at, t.name, t.tenant_code, "
     "ct.customer_type_key, w.workflow_key, v.version_no, v.status, c.tenant_uid, ot.name, "
-    "c.completed_at "
+    "c.completed_at, c.trashed_at "
     "FROM runtime.onboarding_case c "
     "JOIN onboard.tenant ot ON ot.uid = c.owning_tenant_uid "
     "JOIN onboard.tenant t ON t.uid = c.tenant_uid "
@@ -209,10 +210,18 @@ class ViewRepository:
     def __init__(self, session: AsyncSession) -> None:
         self.session = session
 
-    async def active_workflows(self, limit: int = 200) -> list[WorkflowRow]:
-        """The onboardings: the active ones first, then the finished ones (complete, cancelled)."""
+    async def active_workflows(
+        self, limit: int = 200, *, trashed: bool = False
+    ) -> list[WorkflowRow]:
+        """The onboardings: the active ones first, then the finished ones (complete, cancelled).
+        The ones in the trash are left out unless ``trashed`` is true."""
+        where = "" if trashed else "WHERE c.trashed_at IS NULL "
         rows = await self.session.execute(
-            text(_WORKFLOW + "ORDER BY (c.status = 'active') DESC, c.started_at DESC LIMIT :n"),
+            text(
+                _WORKFLOW
+                + where
+                + "ORDER BY (c.status = 'active') DESC, c.started_at DESC LIMIT :n"
+            ),
             {"n": limit},
         )
         return [WorkflowRow(*r) for r in rows]
