@@ -8,6 +8,15 @@ They need Key Vault: an enabled service without keyVault.enabled fails the rende
 {{- if $svc.enabled }}
 {{- $cfg := set (deepCopy (default dict $svc.config)) "ENVIRONMENT" $.Values.global.environment }}
 {{- $secretName := printf "%s-env" $name }}
+{{- /* A value that is still a placeholder (a zero identity, a "TODO" setting) must not reach a cluster. */}}
+{{- if eq (toString $svc.workloadIdentityClientId) "00000000-0000-0000-0000-000000000000" }}
+{{- fail (printf "services.%s.workloadIdentityClientId is still the placeholder: create the identity first" $name) }}
+{{- end }}
+{{- range $k, $v := $cfg }}
+{{- if contains "TODO" (toString $v) }}
+{{- fail (printf "services.%s.config.%s still holds a TODO placeholder" $name $k) }}
+{{- end }}
+{{- end }}
 ---
 apiVersion: v1
 kind: ConfigMap
@@ -93,6 +102,12 @@ spec:
         - name: {{ $name }}
           image: {{ include "onboarding.image" (list $ $svc) | quote }}
           imagePullPolicy: IfNotPresent
+          {{- with $svc.command }}
+          command: {{ toJson . }}
+          {{- end }}
+          {{- with $svc.args }}
+          args: {{ toJson . }}
+          {{- end }}
           ports:
             - { name: http, containerPort: {{ $svc.port }} }
           envFrom:

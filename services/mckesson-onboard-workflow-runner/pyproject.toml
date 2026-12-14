@@ -10,6 +10,7 @@ fastapi = {extras = ["standard"], version = ">=0.115"}
 uvicorn = {extras = ["standard"], version = ">=0.34"}
 pydantic = ">=2.10"
 structlog = ">=24.0"
+httpx = ">=0.28"  # the ingest process calls the runner over HTTP (was a dev-only dependency)
 asyncpg = ">=0.30"  # the dedicated LISTEN connection (runtime/inbox_signal.py)
 # mckesson_logging (packages/python/mckesson-onboard-logging) is put on sys.path by app/__init__.py, not installed;
 # these are the third-party packages it and init_telemetry() need (same set as apps/mckesson-onboard-bff-internal).
@@ -21,13 +22,14 @@ mckesson-onboard-db = {path = "../../packages/python/mckesson-onboard-db", devel
 mckesson-onboard-workflow-engine = {path = "../../packages/python/mckesson-onboard-workflow-engine", develop = true}
 # The shared interceptor: every route declares who may call it (ADR-0007).
 mckesson-onboard-authz-core = {path = "../../packages/python/mckesson-onboard-authz-core", develop = true}
+# Kafka for the ingest process (app/ingest): connection settings, the consuming source, dead letters, replay.
+mckesson-onboard-kafka = {path = "../../packages/python/mckesson-onboard-kafka", develop = true}
 
 [tool.poetry.group.dev.dependencies]
 ruff = ">=0.9"
 mypy = ">=1.14"
 pytest = ">=8.0"
 pytest-asyncio = ">=0.25"
-httpx = ">=0.28"
 
 [tool.pytest.ini_options]
 # mckesson_logging is not an installed package: the host puts packages/python/mckesson-onboard-logging/src on the path.

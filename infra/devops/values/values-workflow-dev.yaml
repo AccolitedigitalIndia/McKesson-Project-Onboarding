@@ -63,3 +63,36 @@ services:
     resources:
       requests: { cpu: 50m, memory: 128Mi }
       limits: { memory: 384Mi }
+
+  # The Kafka ingest (python -m app.ingest, the runner's own image): reads the topic MuleSoft publishes to and posts
+  # each message to the runner's POST /events. OFF until the cluster, topics, identity and secrets below exist:
+  # enabling it earlier fails the pods on the missing secrets. Checklist: infra/devops/docs/workflow-ingest-dev.md.
+  workflow-ingest:
+    enabled: false
+    image: { repository: workflow-runner, tag: "" } # the same image as the runner, a different command
+    command: ["python", "-m", "app.ingest"]
+    port: 8008 # its own /health and /ready (INGEST_HEALTH_PORT): the loop's heartbeat, not a web API
+    readinessPath: /ready
+    livenessPath: /health
+    # TODO(before enabling): id-workflow-ingest-dev, with Key Vault read access like id-workflow-runner-dev.
+    workloadIdentityClientId: "00000000-0000-0000-0000-000000000000"
+    replicas: 1 # more is safe (one consumer group, dedupe_key); at most the topic's partitions are useful
+    config:
+      LOG_FORMAT: json
+      SERVICE_NAME: workflow-ingest
+      INGEST_HEALTH_PORT: "8008"
+      RUNNER_URL: http://workflow-runner:8004 # in-cluster http is accepted; anything else must be https
+      INGEST_TOPIC: salesforce.opportunity # TODO: the real topic names, from the integration team
+      INGEST_DEAD_LETTER_TOPIC: salesforce.opportunity.dead-letter
+      KAFKA_BOOTSTRAP_SERVERS: "TODO-broker-host:9093" # TODO: from the Kafka platform team
+      KAFKA_SECURITY_PROTOCOL: SASL_SSL # clear text is refused outside ENVIRONMENT=local
+      KAFKA_SASL_MECHANISM: SCRAM-SHA-512 # PLAIN, SCRAM-SHA-256 or SCRAM-SHA-512; for a private CA add KAFKA_SSL_CAFILE
+    secrets:
+      # The runner's event-source key: the SAME value as the "event-source" entry in dev-workflow-runner-tokens
+      # (a separate secret that holds only this key). Rotate both together.
+      - { objectName: dev-workflow-ingest-runner-token, envName: INGEST_RUNNER_TOKEN }
+      - { objectName: dev-kafka-ingest-username, envName: KAFKA_SASL_USERNAME }
+      - { objectName: dev-kafka-ingest-password, envName: KAFKA_SASL_PASSWORD }
+    resources:
+      requests: { cpu: 50m, memory: 96Mi }
+      limits: { memory: 256Mi }

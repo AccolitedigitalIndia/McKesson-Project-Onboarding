@@ -32,6 +32,10 @@ WORKDIR /srv/packages/python/mckesson-onboard-authz-core
 COPY packages/python/mckesson-onboard-authz-core/pyproject.toml packages/python/mckesson-onboard-authz-core/README.md ./
 COPY packages/python/mckesson-onboard-authz-core/src ./src
 
+WORKDIR /srv/packages/python/mckesson-onboard-kafka
+COPY packages/python/mckesson-onboard-kafka/pyproject.toml packages/python/mckesson-onboard-kafka/README.md ./
+COPY packages/python/mckesson-onboard-kafka/src ./src
+
 WORKDIR /srv/services/mckesson-onboard-workflow-runner
 COPY services/mckesson-onboard-workflow-runner/pyproject.toml services/mckesson-onboard-workflow-runner/poetry.lock ./
 RUN poetry install --only main --no-root --no-ansi
@@ -39,7 +43,7 @@ RUN poetry install --only main --no-root --no-ansi
 # check below can import it the same way the runtime does.
 COPY packages/python/mckesson-onboard-logging/src /srv/packages/python/mckesson-onboard-logging/src
 # Fail the build, not the container start, if an editable install of a shared package drifts.
-RUN PYTHONPATH=/srv/packages/python/mckesson-onboard-logging/src .venv/bin/python -c "import mckesson_db, workflow_engine, authz_core, mckesson_logging"
+RUN PYTHONPATH=/srv/packages/python/mckesson-onboard-logging/src .venv/bin/python -c "import mckesson_db, workflow_engine, authz_core, mckesson_kafka, mckesson_logging"
 
 
 FROM python:3.11-slim AS runtime
@@ -47,7 +51,7 @@ FROM python:3.11-slim AS runtime
 # mckesson_logging (packages/python/mckesson-onboard-logging) is not installed as a package; it is put on the path.
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    PYTHONPATH=/srv/packages/python/mckesson-onboard-logging/src \
+    PYTHONPATH=/srv/packages/python/mckesson-onboard-logging/src:/srv/services/mckesson-onboard-workflow-runner/src \
     PATH="/srv/services/mckesson-onboard-workflow-runner/.venv/bin:$PATH"
 
 RUN groupadd --system --gid 1001 onboard \
@@ -59,14 +63,17 @@ COPY --from=builder --chown=onboard:onboard /srv/services/mckesson-onboard-workf
 COPY --from=builder --chown=onboard:onboard /srv/packages/python/mckesson-onboard-db/src /srv/packages/python/mckesson-onboard-db/src
 COPY --from=builder --chown=onboard:onboard /srv/packages/python/mckesson-onboard-workflow-engine/src /srv/packages/python/mckesson-onboard-workflow-engine/src
 COPY --from=builder --chown=onboard:onboard /srv/packages/python/mckesson-onboard-authz-core/src /srv/packages/python/mckesson-onboard-authz-core/src
+COPY --from=builder --chown=onboard:onboard /srv/packages/python/mckesson-onboard-kafka/src /srv/packages/python/mckesson-onboard-kafka/src
 COPY --chown=onboard:onboard packages/python/mckesson-onboard-logging/src /srv/packages/python/mckesson-onboard-logging/src
 COPY --chown=onboard:onboard services/mckesson-onboard-workflow-runner/src ./src
 
 USER onboard
 EXPOSE 8004
 
-# Liveness only. Readiness (database reachable) is GET /ready.
+# Liveness only. Readiness (database reachable) is GET /ready. The same image runs the ingest process
+# (`python -m app.ingest`), which serves its own /health on INGEST_HEALTH_PORT: the check follows it.
+# (Kubernetes ignores HEALTHCHECK and uses the probes in the chart; this is for `docker run` and compose.)
 HEALTHCHECK --interval=30s --timeout=3s --start-period=10s CMD \
-    python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8004/health', timeout=2)"
+    python -c "import os, urllib.request; urllib.request.urlopen('http://127.0.0.1:%s/health' % os.environ.get('INGEST_HEALTH_PORT', '8004'), timeout=2)"
 
 CMD ["uvicorn", "--factory", "app.main:create_app", "--host", "0.0.0.0", "--port", "8004", "--app-dir", "src", "--no-access-log"]
