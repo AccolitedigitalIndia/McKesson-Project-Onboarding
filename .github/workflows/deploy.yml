@@ -106,6 +106,21 @@ jobs:
           fi
           echo "enabled=true" >> "$GITHUB_OUTPUT"
 
+          # The staff app's host (internalIngress.host of an extra release, its files layered as Helm does) must be
+          # the host of webCustomer.staffAppUrl, the only origin the customer sign-in hands staff over to.
+          staff_url=$(yq -r '.webCustomer.staffAppUrl // ""' "$VALUES_FILE")
+          if [ -n "$staff_url" ]; then
+            for spec in ${EXTRA_RELEASES:-}; do
+              files=$(tr ',' '\n' <<<"${spec#*=}" | sed 's#^#infra/devops/values/#')
+              # shellcheck disable=SC2086
+              host=$(yq ea -r '. as $i ireduce ({}; . * $i) | select(.internalIngress.enabled == true) | .internalIngress.host // ""' $files)
+              if [ -n "$host" ] && [ "https://$host" != "$staff_url" ]; then
+                echo "::error::${spec%%=*}: internalIngress.host ($host) must be the host of webCustomer.staffAppUrl ($staff_url)"
+                exit 1
+              fi
+            done
+          fi
+
           # The Azure identity trusts ALLOWED_REF only; fail here with a clear message instead of at the sign-in.
           if [ "$GITHUB_REF" != "$ALLOWED_REF" ]; then
             echo "::error::$ENVIRONMENT deploys run from $ALLOWED_REF only (this run is on $GITHUB_REF)."
