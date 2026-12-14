@@ -33,6 +33,10 @@ export const API_PATHS = {
   authChoosePassword: "/auth/password/set-password",
   // Dev and QA only, administrators only: create people from a CSV (they then choose a password).
   adminPasswordUsersImport: "/api/admin/password-users/import",
+  // Administrators only: roles, who holds them, and the staff list (a pass-through to the user-service).
+  adminAccessRoles: "/api/admin/access/auth-groups",
+  adminAccessAssignments: "/api/admin/access/user-groups",
+  adminAccessStaff: "/api/admin/access/users",
   // Staff app: which access screen applies (1.6 / 1.7 / Command Center).
   staffAccess: "/api/access",
   staffAdminSettings: "/api/admin/settings",

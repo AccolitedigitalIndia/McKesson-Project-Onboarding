@@ -273,14 +273,15 @@ async def assign_role(
 @trusted_service_for(BFF_INTERNAL)
 async def list_assignments(
     service: Service,
-    user_uid: uuid.UUID | None = None,
+    # Repeat it (``?user_uid=a&user_uid=b``) to list the assignments of several people at once.
+    user_uid: Annotated[list[uuid.UUID] | None, Query(max_length=100)] = None,
     group_uid: uuid.UUID | None = None,
     tenant_uid: uuid.UUID | None = None,
     limit: Limit = 50,
     offset: Offset = 0,
 ) -> object:
     rows, total = await service.list_assignments(
-        user_uid=user_uid, group_uid=group_uid, tenant_uid=tenant_uid, limit=limit, offset=offset
+        user_uids=user_uid, group_uid=group_uid, tenant_uid=tenant_uid, limit=limit, offset=offset
     )
     return {"items": rows, "total": total, "limit": limit, "offset": offset}
 

@@ -327,6 +327,38 @@ async def test_the_runner_page_is_the_workers_page_pointed_at_the_bff(
     assert worker[-1].headers["x-tenant-scope"] == INTERNAL_TENANT
 
 
+async def test_a_person_with_the_wf_runner_permission_reaches_the_runner_but_not_the_admin_page(
+    client: AsyncClient,
+    engine: AsyncEngine,
+    sign_in: Callable[..., None],
+    worker: list[httpx.Request],
+    runner_routes: None,
+) -> None:
+    async def _client() -> AsyncIterator[httpx.AsyncClient]:
+        def handler(request: httpx.Request) -> httpx.Response:
+            worker.append(request)
+            return httpx.Response(
+                200,
+                text="<html><head></head><body>runner</body></html>",
+                headers={"content-type": "text/html"},
+            )
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as c:
+            yield c
+
+    app.dependency_overrides[get_worker_client] = _client
+    await provision(engine)
+    sign_in()
+    await _grant(engine, EMAIL, "queue.view_own")
+    assert (
+        await client.get("/wf-runner")
+    ).status_code == 403  # some other permission is not enough
+    await _grant(engine, EMAIL, "wf_runner.access")
+    assert (await client.get("/wf-runner")).status_code == 200
+    assert (await client.get("/wf-runner/api/tasks")).status_code == 200
+    assert (await client.get("/api/admin/access/roles")).status_code == 403  # not an administrator
+
+
 async def test_the_runner_api_reaches_only_the_routes_the_page_uses(
     client: AsyncClient,
     engine: AsyncEngine,

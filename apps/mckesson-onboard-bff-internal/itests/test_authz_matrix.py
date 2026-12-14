@@ -112,7 +112,7 @@ def test_every_staff_route_is_declared() -> None:
     for method in ("DELETE", "GET", "PATCH", "POST", "PUT"):
         expected[("/workflow/configurator/{path:path}", method)] = ("all", ("configurator.access",))
     for method in ("DELETE", "GET", "PATCH", "POST", "PUT"):
-        expected[("/admin/{path:path}", method)] = admin
+        expected[("/api/admin/access/{path:path}", method)] = admin
     for path in ("/auth/login", "/auth/callback", "/auth/session", "/auth/me"):
         expected[(path, "GET")] = public
     expected[("/auth/logout", "POST")] = public

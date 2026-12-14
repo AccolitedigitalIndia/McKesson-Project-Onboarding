@@ -88,6 +88,13 @@ def test_invitation_service_reaches_its_routes_and_the_others_do_not(
     assert _call(client, BFF_CUSTOMER, method, path) == 403
 
 
+def test_the_admin_service_may_list_users_but_not_create_them() -> None:
+    """The staff app lists staff to give roles; creating users stays the invitation service's."""
+    client = _client()
+    assert _call(client, BFF_INTERNAL, "GET", "/users") not in (401, 403)
+    assert _call(client, BFF_INTERNAL, "POST", "/users") == 403
+
+
 @pytest.mark.parametrize(("method", "path"), BOUNCE_ROUTES)
 def test_bff_customer_reaches_only_the_bounce_route(method: str, path: str) -> None:
     client = _client()
