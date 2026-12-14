@@ -77,7 +77,8 @@ export function useAssignmentsOf(userUids: string[]) {
   return useQuery({
     queryKey: ROLE_ADMIN_KEYS.assignmentsOf(userUids),
     enabled: userUids.length > 0,
-    placeholderData: keepPreviousData,
+    // No placeholderData: the roles of the previous page belong to other people, and showing them
+    // (or "No roles") for the new rows would be wrong while the real answer is on its way.
     queryFn: async () => {
       const who = userUids.map((uid) => `user_uid=${encodeURIComponent(uid)}`).join("&");
       const items: AdminRoleAssignment[] = [];

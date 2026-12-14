@@ -50,8 +50,10 @@ export function StaffRoleGrid() {
   }
 
   const failed = staff.isError || roles.isError || assignments.isError;
-  const loading =
-    staff.isPending || roles.isPending || (people.length > 0 && assignments.isPending);
+  // Nothing to show yet: the table is replaced. When only the roles of a new page are on the way, the
+  // table (and the pagination under it, which may hold the keyboard focus) stays and its cells wait.
+  const loading = staff.isPending || roles.isPending;
+  const rolesLoading = people.length > 0 && assignments.isPending;
 
   return (
     <section aria-labelledby="staff-grid-title" className="border-slate-20 mt-10 border-t pt-8">
@@ -103,7 +105,10 @@ export function StaffRoleGrid() {
       ) : (
         <>
           <div className="mt-4 overflow-x-auto">
-            <table className="w-full max-w-5xl border-collapse text-left text-sm">
+            <table
+              className="w-full max-w-5xl border-collapse text-left text-sm"
+              aria-busy={rolesLoading}
+            >
               <caption className="sr-only">{ROLE_GRID.caption}</caption>
               <thead>
                 <tr className="border-slate-20 border-b">
@@ -137,7 +142,9 @@ export function StaffRoleGrid() {
                         {ROLE_GRID.status[person.status] ?? person.status}
                       </td>
                       <td className="py-2 pr-4">
-                        {held.length === 0 ? (
+                        {rolesLoading ? (
+                          <span className="text-slate-80">{ROLE_GRID.loading}</span>
+                        ) : held.length === 0 ? (
                           <span className="text-slate-80">{ROLE_GRID.noRoles}</span>
                         ) : (
                           <ul className="flex flex-wrap gap-1">
@@ -205,7 +212,11 @@ export function StaffRoleGrid() {
 
       <ManageRolesDialog
         user={managing}
-        roles={roles.data?.items ?? []}
+        roles={{
+          status: roles.isError ? "error" : roles.isPending ? "pending" : "ready",
+          items: roles.data?.items ?? [],
+          retry: () => void roles.refetch(),
+        }}
         onClose={() => setManaging(null)}
       />
     </section>

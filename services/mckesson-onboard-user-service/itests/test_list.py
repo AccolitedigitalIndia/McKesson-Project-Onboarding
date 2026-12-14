@@ -92,3 +92,18 @@ async def test_q_finds_part_of_a_name_or_an_address_in_any_case(client: httpx.As
     ] == 3  # blank = no filter
     body = (await client.get("/users", params={"q": "mckesson", "limit": 2})).json()
     assert body["total"] == 3 and len(body["items"]) == 2  # the total counts every match
+
+
+async def test_q_treats_a_backslash_literally_and_refuses_a_text_over_100_characters(
+    client: httpx.AsyncClient,
+) -> None:
+    for email, name in (("back@mckesson.com", "Back\\Slash"), ("plain@mckesson.com", "Plain")):
+        await client.post(
+            "/users", json={"user_type": "internal", "email": email, "display_name": name}
+        )
+
+    body = (await client.get("/users", params={"q": "\\"})).json()
+    assert [u["email"] for u in body["items"]] == ["back@mckesson.com"]
+
+    assert (await client.get("/users", params={"q": "a" * 100})).status_code == 200
+    assert (await client.get("/users", params={"q": "a" * 101})).status_code == 422

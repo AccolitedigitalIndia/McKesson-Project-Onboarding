@@ -14,7 +14,7 @@ from app.callers import BFF_INTERNAL, EVENT_SOURCE
 from app.db import get_session
 from app.deps import event_scope, needs_any
 from app.errors import ApiError
-from app.permissions import ADMIN
+from app.permissions import RUNNER
 from app.repository.intake import IntakeRepository
 from app.runtime.actions import ActionFactory
 from app.runtime.intake import Accepted, accept_event
@@ -81,7 +81,7 @@ async def _check_resolved_tenant(
 
 @router.post(
     "/events",
-    dependencies=[Depends(needs_any(*ADMIN))],
+    dependencies=[Depends(needs_any(*RUNNER))],
     response_model=EventAccepted,
     status_code=202,
     responses={200: {"model": EventAccepted, "description": "Already accepted (same dedupe key)"}},

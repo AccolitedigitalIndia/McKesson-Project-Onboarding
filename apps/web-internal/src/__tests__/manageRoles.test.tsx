@@ -81,6 +81,7 @@ const fetchFake = vi.fn(async (url: string, init?: RequestInit) => {
 });
 
 beforeEach(() => {
+  vi.useFakeTimers();
   assignments = [{ uid: "a-1", user_uid: "u-ana", group_uid: "g-spec", tenant_uid: "t-ps" }];
   failNext = null;
   slowAdd = null;
@@ -92,6 +93,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   act(() => root.unmount());
   container.remove();
   fetchFake.mockClear();
@@ -99,10 +101,11 @@ afterEach(() => {
 });
 
 // Query results reach the page a tick after the answer, and only an act() that ends flushes them.
+// The clock is fake (no real waiting): `quiet` moves it on.
 async function quiet() {
   for (let i = 0; i < 8; i++) {
     await act(async () => {
-      await new Promise((r) => setTimeout(r, 10));
+      await vi.advanceTimersByTimeAsync(10);
     });
   }
 }
@@ -148,6 +151,18 @@ async function addRole() {
 }
 
 const removeButton = () => dialog().querySelector<HTMLButtonElement>("ul button")!;
+
+// Remove asks first: the click on Remove only shows the question, "Yes, remove" does it.
+async function removeRole() {
+  await act(async () => {
+    removeButton().click();
+  });
+  await act(async () => {
+    [...dialog().querySelectorAll<HTMLButtonElement>("ul button")]
+      .find((b) => b.textContent === ROLE_ADMIN.confirmYes)!
+      .click();
+  });
+}
 const pills = (row: number) =>
   container.querySelectorAll("tbody tr")[row]!.children[3]!.textContent;
 
@@ -205,9 +220,7 @@ describe("the manage roles popup", () => {
     expect(removeButton().getAttribute("aria-label")).toBe(
       ROLE_ADMIN.removeLabel("onboarding.specialist", "Ana Lopez (ana@example.com)"),
     );
-    await act(async () => {
-      removeButton().click();
-    });
+    await removeRole();
     await quiet();
 
     expect(calls.find((c) => c.method === "DELETE")!.url).toBe("/api/admin/access/user-groups/a-1");
@@ -235,13 +248,60 @@ describe("the manage roles popup", () => {
     expect(dialog().textContent).not.toContain(ROLE_ADMIN.added("onboarding.team_lead"));
   });
 
+  it("asks before removing, and a No leaves the role where it is", async () => {
+    await render();
+    await manage("Ana Lopez");
+    await act(async () => {
+      removeButton().click();
+    });
+    expect(dialog().textContent).toContain(ROLE_ADMIN.confirmRemove("onboarding.specialist"));
+    expect(calls.some((c) => c.method === "DELETE")).toBe(false); // the first click sends nothing
+    await act(async () => {
+      [...dialog().querySelectorAll<HTMLButtonElement>("ul button")]
+        .find((b) => b.textContent === ROLE_ADMIN.confirmNo)!
+        .click();
+    });
+    expect(dialog().textContent).not.toContain(ROLE_ADMIN.confirmRemove("onboarding.specialist"));
+    expect(calls.some((c) => c.method === "DELETE")).toBe(false);
+    expect(pills(0)).toContain("onboarding.specialist");
+  });
+
+  it("keeps the keyboard focus on the question, and puts it back after Cancel or an answer", async () => {
+    await render();
+    await manage("Ana Lopez");
+    const remove = removeButton();
+    await act(async () => {
+      remove.click();
+    });
+    await quiet();
+
+    const yes = dialog().querySelector<HTMLButtonElement>("ul button")!;
+    expect(document.activeElement).toBe(yes); // Remove is gone: the focus moved to the answer
+    expect(yes.textContent).toBe(ROLE_ADMIN.confirmYes);
+    expect(yes.getAttribute("aria-label")).toBe(
+      ROLE_ADMIN.confirmYesLabel("onboarding.specialist", "Ana Lopez (ana@example.com)"),
+    );
+    const group = dialog().querySelector('[role="group"]')!; // the question names the role
+    expect(document.getElementById(group.getAttribute("aria-labelledby")!)!.textContent).toBe(
+      ROLE_ADMIN.confirmRemove("onboarding.specialist"),
+    );
+
+    await act(async () => {
+      dialog().querySelectorAll<HTMLButtonElement>("ul button")[1]!.click(); // Cancel
+    });
+    await quiet();
+    expect(document.activeElement).toBe(removeButton()); // back on Remove, not on the page
+
+    await removeRole();
+    await quiet();
+    expect(document.activeElement).toBe(document.getElementById("role-admin-list"));
+  });
+
   it("treats a role that is already gone as removed", async () => {
     await render();
     await manage("Ana Lopez");
     failNext = { status: 404, body: { code: "not_found" } };
-    await act(async () => {
-      removeButton().click();
-    });
+    await removeRole();
     await quiet();
 
     expect(dialog().textContent).toContain(ROLE_ADMIN.removed("onboarding.specialist"));
@@ -274,9 +334,7 @@ describe("the manage roles popup", () => {
     await manage("Ben Ito");
 
     expect(dialog().querySelector("ul")!.textContent).toContain("g-gone");
-    await act(async () => {
-      removeButton().click();
-    });
+    await removeRole();
     await quiet();
 
     expect(calls.find((c) => c.method === "DELETE")!.url).toBe("/api/admin/access/user-groups/a-9");

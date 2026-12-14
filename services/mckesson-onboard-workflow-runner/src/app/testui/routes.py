@@ -21,7 +21,7 @@ from app.callers import BFF_INTERNAL
 from app.db import get_session
 from app.deps import needs_any
 from app.errors import ApiError
-from app.permissions import ADMIN
+from app.permissions import RUNNER
 from app.repository.view import ViewRepository
 from app.runtime.scheduled import deliver_due
 from app.tenant_code import tenant_code_for
@@ -42,7 +42,7 @@ STATIC = Path(__file__).parent / "static"
 
 page = APIRouter(tags=["test-ui"], include_in_schema=False)
 # The Runner raises any event and edits the workflow: administrators only.
-api = APIRouter(prefix="/test-ui/api", tags=["test-ui"], dependencies=[Depends(needs_any(*ADMIN))])
+api = APIRouter(prefix="/test-ui/api", tags=["test-ui"], dependencies=[Depends(needs_any(*RUNNER))])
 
 Session = Annotated[AsyncSession, Depends(get_session)]
 

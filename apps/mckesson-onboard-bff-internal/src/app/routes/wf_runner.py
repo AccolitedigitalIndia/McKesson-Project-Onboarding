@@ -17,10 +17,12 @@ import re
 
 from app.deps import Staff
 from app.routes.workflow import Client, _call
-from authz_core import requires
+from authz_core import requires_any
 from fastapi import APIRouter, HTTPException, Request, Response
 
-ADMIN_PERMISSION = "roles.manage"
+# The administrator, or a person with the wf_runner role. The role and its permission are created by
+# WFRUNNER_0001 in dev and QA only and exist in no other environment.
+RUNNER_PERMISSIONS = ("roles.manage", "wf_runner.access")
 _SEGMENT = re.compile(r"[A-Za-z0-9_-]+")
 # The first segments of the worker routes the page uses: nothing else is reachable from here.
 _ALLOWED = {
@@ -44,7 +46,7 @@ def enabled() -> bool:
 
 
 @router.get("/wf-runner")
-@requires(ADMIN_PERMISSION)
+@requires_any(*RUNNER_PERMISSIONS)
 async def page(staff: Staff, client: Client) -> Response:
     upstream = await _call(client, staff, "GET", "/wf-runner", route="wf_runner.page")
     if upstream.status_code != 200:
@@ -58,7 +60,7 @@ async def page(staff: Staff, client: Client) -> Response:
 
 
 @router.api_route(_BASE + "/{path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"])
-@requires(ADMIN_PERMISSION)
+@requires_any(*RUNNER_PERMISSIONS)
 async def api(path: str, request: Request, staff: Staff, client: Client) -> Response:
     segments = path.split("/")
     if not all(_SEGMENT.fullmatch(s) for s in segments) or segments[0] not in _ALLOWED:

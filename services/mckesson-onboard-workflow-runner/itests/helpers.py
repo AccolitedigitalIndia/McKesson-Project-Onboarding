@@ -27,7 +27,7 @@ from app.executor.factory import default_factory
 from app.executor.outbox import scan_outbox
 from app.executor.services import ExecutorServices
 from app.main import create_app
-from app.permissions import ACT, ADMIN, CONFIGURATOR, RETRY, VIEW
+from app.permissions import ACT, CONFIGURATOR, RETRY, RUNNER, VIEW
 from app.repository.view import ViewRepository  # noqa: F401
 from app.runtime.actions import ActionFactory
 from app.runtime.claim import pending_events
@@ -77,7 +77,7 @@ TEST_TOKEN = "test-service-token-0123456789"  # the staff BFF's key, sent by bui
 EVENT_TOKEN = "test-event-source-key-0123456789"  # the system callers' key
 TEST_ACTOR = "00000000-0000-0000-0002-000000000001"  # the seeded dev user: the person the BFF names
 ALL_PERMISSIONS = frozenset(
-    {*VIEW, *ACT, *RETRY, *CONFIGURATOR, *ADMIN}
+    {*VIEW, *ACT, *RETRY, *CONFIGURATOR, *RUNNER}
 )  # what the test person holds unless a test says otherwise
 SUPER_SCOPE = "00000000-0000-0000-0000-000000010000"
 
