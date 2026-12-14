@@ -2,8 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { ROLE_GRID } from "../content/staffCopy";
-import { StaffRoleGrid } from "../components/app/StaffRoleGrid";
+import { ROLE_ADMIN, ROLE_GRID } from "../content/staffCopy";
+import { SEARCH_DELAY_MS, StaffRoleGrid } from "../components/app/StaffRoleGrid";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -50,7 +50,11 @@ const fetchFake = vi.fn(async (url: string) => {
     if (failStaff) return json(503, { code: "x" });
     const limit = Number(params.get("limit"));
     const offset = Number(params.get("offset") ?? 0);
-    return json(200, { items: people.slice(offset, offset + limit), total: people.length });
+    const needle = (params.get("q") ?? "").trim().toLowerCase();
+    const found = needle
+      ? people.filter((p) => `${p.display_name} ${p.email}`.toLowerCase().includes(needle))
+      : people;
+    return json(200, { items: found.slice(offset, offset + limit), total: found.length });
   }
   if (path === "/api/admin/access/auth-groups") return json(200, { items: ROLES, total: 2 });
   if (path === "/api/admin/access/user-groups") {
@@ -117,6 +121,23 @@ async function press(label: string) {
   await quiet();
 }
 
+const searchBox = () => document.getElementById("staff-grid-search") as HTMLInputElement | null;
+
+async function typeSearch(text: string) {
+  await act(async () => {
+    const box = searchBox()!;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(box, text);
+    box.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+
+const wait = (ms: number) =>
+  act(async () => {
+    await new Promise((r) => setTimeout(r, ms));
+  });
+
+const staffCalls = () => calls.filter((c) => c.startsWith("/api/admin/access/users"));
+
 describe("the staff grid", () => {
   it("lists a page of people with their roles, in names, sorted", async () => {
     await render();
@@ -127,6 +148,7 @@ describe("the staff grid", () => {
       "person1@example.com",
       ROLE_GRID.status.active,
       "onboarding.specialistonboarding.team_lead",
+      ROLE_GRID.manage,
     ]);
     expect(cells(rows()[2]!)[3]).toBe(ROLE_GRID.noRoles);
     expect(cells(rows()[1]!)[3]).toBe(ROLE_GRID.unknownRole);
@@ -186,6 +208,8 @@ describe("the staff grid", () => {
     people = [];
     await render();
     expect(container.textContent).toContain(ROLE_GRID.empty);
+    expect(container.textContent).not.toContain(ROLE_GRID.noMatch);
+    expect(searchBox()).not.toBeNull(); // the search box stays while there is nothing to list
 
     act(() => root.unmount());
     root = createRoot(container);
@@ -193,5 +217,87 @@ describe("the staff grid", () => {
     failStaff = true;
     await render();
     expect(container.textContent).toContain(ROLE_GRID.loadFailed);
+  });
+  it("labels the search box and asks the server only after the typing pauses", async () => {
+    await render();
+    const box = searchBox()!;
+    expect(box.type).toBe("search");
+    expect(container.textContent).toContain(ROLE_GRID.searchLabel);
+    expect(container.textContent).toContain(ROLE_GRID.searchHint);
+    expect(staffCalls()).toHaveLength(1);
+
+    await typeSearch("p");
+    await typeSearch("person 0");
+    await typeSearch("Person 07");
+    await wait(SEARCH_DELAY_MS / 3);
+    expect(staffCalls()).toHaveLength(1); // still typing: nothing sent yet
+
+    await wait(SEARCH_DELAY_MS + 100);
+    await quiet();
+    const sent = staffCalls();
+    expect(sent).toHaveLength(2);
+    expect(sent[1]).toContain("q=Person%2007");
+    expect(rows()).toHaveLength(1);
+    expect(cells(rows()[0]!)[0]).toBe("Person 07");
+    expect(container.textContent).toContain(ROLE_GRID.range(1, 1, 1));
+    expect(searchBox()).toBe(box); // the same element: typing never loses focus
+  });
+
+  it("goes back to the first page when the search text changes", async () => {
+    await render();
+    await press(ROLE_GRID.next);
+    expect(cells(rows()[0]!)[0]).toBe("Person 11");
+
+    await typeSearch("person");
+    await wait(SEARCH_DELAY_MS + 100);
+    await quiet();
+
+    const last = staffCalls().at(-1)!;
+    expect(last).toContain("offset=0");
+    expect(last).toContain("q=person");
+    expect(cells(rows()[0]!)[0]).toBe("Person 01");
+    expect(container.textContent).toContain(ROLE_GRID.pageLabel(1, 2));
+  });
+
+  it("sends no q for a blank search and says nobody matches for a search with no result", async () => {
+    await render();
+    await typeSearch("zzz");
+    await wait(SEARCH_DELAY_MS + 100);
+    await quiet();
+
+    expect(container.textContent).toContain(ROLE_GRID.noMatch);
+    expect(container.textContent).not.toContain(ROLE_GRID.empty);
+    expect(searchBox()!.value).toBe("zzz");
+
+    await typeSearch("   ");
+    await wait(SEARCH_DELAY_MS + 100);
+    await quiet();
+    expect(staffCalls().at(-1)).not.toContain("q=");
+    expect(rows()).toHaveLength(10);
+  });
+
+  it("opens the roles popup of the person in the row, and closes it", async () => {
+    await render();
+    const second = rows()[1]!.querySelector("button")!;
+    expect(second.getAttribute("aria-label")).toBe(ROLE_GRID.manageLabel("Person 02"));
+    expect(document.querySelector("dialog")!.hasAttribute("open")).toBe(false);
+
+    await act(async () => {
+      second.click();
+    });
+    await quiet();
+
+    const dialog = document.querySelector("dialog")!;
+    expect(dialog.hasAttribute("open")).toBe(true);
+    expect(dialog.textContent).toContain(ROLE_ADMIN.rolesTitle("Person 02"));
+    expect(calls.some((c) => c.includes("user_uid=u02&limit=100"))).toBe(true);
+
+    await act(async () => {
+      [...dialog.querySelectorAll("button")]
+        .find((b) => b.textContent === ROLE_ADMIN.close)!
+        .click();
+    });
+    expect(dialog.hasAttribute("open")).toBe(false);
+    expect(dialog.textContent).toBe("");
   });
 });

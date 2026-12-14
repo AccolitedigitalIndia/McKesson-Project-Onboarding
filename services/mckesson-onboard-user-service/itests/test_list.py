@@ -62,3 +62,33 @@ async def test_email_filter_is_case_insensitive(client: httpx.AsyncClient) -> No
 async def test_list_empty_returns_empty_items(client: httpx.AsyncClient) -> None:
     body = (await client.get("/users")).json()
     assert body == {"items": [], "total": 0, "limit": 50, "offset": 0}
+
+
+async def test_q_finds_part_of_a_name_or_an_address_in_any_case(client: httpx.AsyncClient) -> None:
+    for email, name in (
+        ("ann.lee@mckesson.com", "Ann Lee"),
+        ("bob@mckesson.com", "Robert Brown"),
+        ("100%_sure@mckesson.com", "Cee"),
+    ):
+        await client.post(
+            "/users", json={"user_type": "internal", "email": email, "display_name": name}
+        )
+
+    async def found(q: str) -> list[str]:
+        body = (await client.get("/users", params={"q": q})).json()
+        return sorted(u["email"] for u in body["items"])
+
+    assert await found("LEE") == ["ann.lee@mckesson.com"]  # the address, any case
+    assert await found("robert") == ["bob@mckesson.com"]  # the name
+    assert await found("@mckesson") == [
+        "100%_sure@mckesson.com",
+        "ann.lee@mckesson.com",
+        "bob@mckesson.com",
+    ]
+    assert await found("%_") == ["100%_sure@mckesson.com"]  # wildcards in the term are literal
+    assert await found("nobody") == []
+    assert (await client.get("/users", params={"q": "  "})).json()[
+        "total"
+    ] == 3  # blank = no filter
+    body = (await client.get("/users", params={"q": "mckesson", "limit": 2})).json()
+    assert body["total"] == 3 and len(body["items"]) == 2  # the total counts every match

@@ -157,6 +157,7 @@ async def list_users(
     user_type: UserType | None = None,
     status: UserStatus | None = None,
     email: Annotated[str | None, Query(max_length=320)] = None,
+    q: Annotated[str | None, Query(max_length=100)] = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> object:
@@ -167,6 +168,7 @@ async def list_users(
         email=email,
         limit=limit,
         offset=offset,
+        q=q,
     )
     return {"items": users, "total": total, "limit": limit, "offset": offset}
 

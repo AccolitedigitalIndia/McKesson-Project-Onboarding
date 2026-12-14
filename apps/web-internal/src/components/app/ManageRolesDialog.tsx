@@ -1,19 +1,16 @@
 import type { AdminRole, AdminStaffUser } from "@mckesson/api-types";
-import { Alert, Button, TextButton } from "@mckesson/ui";
+import { Alert, Button, Modal, TextButton } from "@mckesson/ui";
 import { useState } from "react";
 import { ROLE_ADMIN } from "../../content/staffCopy";
 import {
-  PAGE_LIMIT,
   RoleAdminError,
   useAssignments,
   useAssignRole,
   useRevokeRole,
-  useRoles,
-  useStaffList,
 } from "../../lib/roleAdminApi";
 
-// Administrators only (the server checks `roles.manage` on every call): choose a staff member, see
-// the roles they hold, give one or take one away.
+// Administrators only (the server checks `roles.manage` on every call): a popup to see the roles a
+// staff member holds, give one or take one away. The roles list comes from the grid.
 
 const SELECT_CLASS = "border-slate-20 rounded-md border bg-white px-3 py-2 text-sm";
 
@@ -30,17 +27,6 @@ function messageFor(error: unknown): string {
   return ROLE_ADMIN.failed;
 }
 
-function LoadFailed({ onRetry }: { onRetry: () => void }) {
-  return (
-    <div className="mt-3 flex items-center gap-3">
-      <p role="alert" className="text-error-text text-sm">
-        {ROLE_ADMIN.loadFailed}
-      </p>
-      <TextButton onClick={onRetry}>{ROLE_ADMIN.retry}</TextButton>
-    </div>
-  );
-}
-
 function PersonRoles({ user, roles }: { user: AdminStaffUser; roles: AdminRole[] }) {
   const assignments = useAssignments(user.uid);
   const assign = useAssignRole();
@@ -50,12 +36,21 @@ function PersonRoles({ user, roles }: { user: AdminStaffUser; roles: AdminRole[]
 
   if (assignments.isPending) {
     return (
-      <p role="status" className="text-slate-80 mt-4 text-sm">
+      <p role="status" className="text-slate-80 text-sm">
         {ROLE_ADMIN.loading}
       </p>
     );
   }
-  if (assignments.isError) return <LoadFailed onRetry={() => void assignments.refetch()} />;
+  if (assignments.isError) {
+    return (
+      <div className="flex items-center gap-3">
+        <p role="alert" className="text-error-text text-sm">
+          {ROLE_ADMIN.loadFailed}
+        </p>
+        <TextButton onClick={() => void assignments.refetch()}>{ROLE_ADMIN.retry}</TextButton>
+      </div>
+    );
+  }
 
   const roleByUid = new Map(roles.map((role) => [role.uid, role]));
   const held = assignments.data.items;
@@ -95,12 +90,11 @@ function PersonRoles({ user, roles }: { user: AdminStaffUser; roles: AdminRole[]
   }
 
   return (
-    <div className="mt-4">
-      <h3 className="text-base font-semibold">{ROLE_ADMIN.rolesTitle(who(user))}</h3>
+    <div>
       {held.length === 0 ? (
-        <p className="text-slate-80 mt-2 text-sm">{ROLE_ADMIN.noRoles}</p>
+        <p className="text-slate-80 text-sm">{ROLE_ADMIN.noRoles}</p>
       ) : (
-        <ul className="mt-2 max-w-xl divide-y divide-slate-200 text-sm">
+        <ul className="divide-y divide-slate-200 text-sm">
           {held.map((assignment) => {
             const role = roleByUid.get(assignment.group_uid);
             // A role that is no longer active is not in the list of active roles: still removable.
@@ -130,7 +124,7 @@ function PersonRoles({ user, roles }: { user: AdminStaffUser; roles: AdminRole[]
         <p className="text-slate-80 mt-4 text-sm">{ROLE_ADMIN.nothingToAdd}</p>
       ) : (
         <form
-          className="mt-4 flex max-w-xl flex-wrap items-end gap-3"
+          className="mt-4 flex flex-wrap items-end gap-3"
           onSubmit={(e) => {
             e.preventDefault();
             void onAdd();
@@ -162,7 +156,7 @@ function PersonRoles({ user, roles }: { user: AdminStaffUser; roles: AdminRole[]
       )}
 
       {notice && (
-        <div className="mt-4 max-w-xl">
+        <div className="mt-4">
           <Alert id="role-admin-notice" type={notice.type}>
             {notice.text}
           </Alert>
@@ -172,89 +166,34 @@ function PersonRoles({ user, roles }: { user: AdminStaffUser; roles: AdminRole[]
   );
 }
 
-export function RoleManagement() {
-  const staff = useStaffList();
-  const roles = useRoles();
-  const [selected, setSelected] = useState("");
-  const [filter, setFilter] = useState("");
-
-  const people = staff.data?.items ?? [];
-  const needle = filter.trim().toLowerCase();
-  const matches = needle
-    ? people.filter((p) => `${p.display_name} ${p.email}`.toLowerCase().includes(needle))
-    : people;
-  // The chosen person stays in the list while a filter hides them, so the form never changes under
-  // the administrator.
-  const chosen = people.find((p) => p.uid === selected) ?? null;
-  const options = chosen && !matches.includes(chosen) ? [chosen, ...matches] : matches;
-
+export function ManageRolesDialog({
+  user,
+  roles,
+  onClose,
+}: {
+  /** The person being managed; null keeps the dialog closed. */
+  user: AdminStaffUser | null;
+  roles: AdminRole[];
+  onClose: () => void;
+}) {
   return (
-    <section aria-labelledby="role-admin-title" className="border-slate-20 mt-10 border-t pt-8">
-      <h2 id="role-admin-title" className="text-xl font-semibold">
-        {ROLE_ADMIN.title}
-      </h2>
-      <p className="text-slate-80 mt-2 max-w-3xl text-sm">{ROLE_ADMIN.intro}</p>
-
-      {staff.isPending || roles.isPending ? (
-        <p role="status" className="text-slate-80 mt-4 text-sm">
-          {ROLE_ADMIN.loading}
-        </p>
-      ) : staff.isError || roles.isError ? (
-        <LoadFailed
-          onRetry={() => {
-            if (staff.isError) void staff.refetch();
-            if (roles.isError) void roles.refetch();
-          }}
-        />
-      ) : people.length === 0 ? (
-        <p className="text-slate-80 mt-4 text-sm">{ROLE_ADMIN.noStaff}</p>
-      ) : (
+    <Modal
+      open={user !== null}
+      onClose={onClose}
+      title={user ? ROLE_ADMIN.rolesTitle(user.display_name || user.email) : ""}
+      align="start"
+    >
+      {/* Mounted only while open and keyed by person, so a notice never outlives the dialog. */}
+      {user && (
         <>
-          <div className="mt-4 flex max-w-xl flex-col gap-4">
-            <label className="flex flex-col gap-1 text-sm font-medium" htmlFor="role-admin-filter">
-              {ROLE_ADMIN.filterLabel}
-              <input
-                id="role-admin-filter"
-                type="search"
-                className={SELECT_CLASS}
-                value={filter}
-                aria-describedby="role-admin-filter-hint"
-                onChange={(e) => setFilter(e.target.value)}
-              />
-              <span id="role-admin-filter-hint" className="text-slate-80 font-normal">
-                {ROLE_ADMIN.filterHint}
-              </span>
-            </label>
-            <label className="flex flex-col gap-1 text-sm font-medium" htmlFor="role-admin-person">
-              {ROLE_ADMIN.staffLabel}
-              <select
-                id="role-admin-person"
-                className={SELECT_CLASS}
-                value={selected}
-                onChange={(e) => setSelected(e.target.value)}
-              >
-                <option value="">{ROLE_ADMIN.staffPlaceholder}</option>
-                {options.map((person) => (
-                  <option key={person.uid} value={person.uid}>
-                    {who(person)}
-                  </option>
-                ))}
-              </select>
-            </label>
-            {needle && matches.length === 0 && (
-              <p className="text-slate-80 text-sm">{ROLE_ADMIN.noMatch}</p>
-            )}
-            {staff.data && staff.data.total > PAGE_LIMIT && (
-              <p className="text-slate-80 text-sm">
-                {ROLE_ADMIN.partialList(people.length, staff.data.total)}
-              </p>
-            )}
+          <PersonRoles key={user.uid} user={user} roles={roles} />
+          <div className="flex justify-end">
+            <Button type="button" onClick={onClose}>
+              {ROLE_ADMIN.close}
+            </Button>
           </div>
-          {chosen && roles.data && (
-            <PersonRoles key={chosen.uid} user={chosen} roles={roles.data.items} />
-          )}
         </>
       )}
-    </section>
+    </Modal>
   );
 }

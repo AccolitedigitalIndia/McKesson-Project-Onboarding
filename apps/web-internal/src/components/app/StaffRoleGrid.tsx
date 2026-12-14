@@ -1,21 +1,40 @@
+import type { AdminStaffUser } from "@mckesson/api-types";
 import { TextButton } from "@mckesson/ui";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ROLE_GRID } from "../../content/staffCopy";
+import { ManageRolesDialog } from "./ManageRolesDialog";
 import { useAssignmentsOf, useRoles, useStaffPage } from "../../lib/roleAdminApi";
 
 // Administrators only: a page of staff, each with the roles they hold. One call for the people and
-// one for all their roles (not one per row); changing a role in the editor below refreshes it.
+// one for all their roles (not one per row). A search box filters on the server; "Manage roles"
+// opens a popup to give or take roles, and a change refreshes the grid behind it.
 export const PAGE_SIZES = [10, 25, 50] as const;
+
+export const SEARCH_DELAY_MS = 300;
 
 const SELECT_CLASS = "border-slate-20 rounded-md border bg-white px-2 py-1 text-sm";
 
 export function StaffRoleGrid() {
   const [size, setSize] = useState<number>(PAGE_SIZES[0]);
   const [page, setPage] = useState(0);
-  const staff = useStaffPage(page, size);
+  const [search, setSearch] = useState("");
+  const [q, setQ] = useState("");
+  const [managing, setManaging] = useState<AdminStaffUser | null>(null);
+  const staff = useStaffPage(page, size, q);
   const roles = useRoles();
   const people = staff.data?.items ?? [];
   const assignments = useAssignmentsOf(people.map((p) => p.uid));
+
+  // Ask the server only after the typing pauses, and start again from the first page.
+  useEffect(() => {
+    const text = search.trim();
+    if (text === q) return;
+    const timer = setTimeout(() => {
+      setQ(text);
+      setPage(0);
+    }, SEARCH_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [search, q]);
 
   const total = staff.data?.total ?? 0;
   const pages = Math.max(1, Math.ceil(total / size));
@@ -41,6 +60,25 @@ export function StaffRoleGrid() {
       </h2>
       <p className="text-slate-80 mt-2 max-w-3xl text-sm">{ROLE_GRID.intro}</p>
 
+      <label
+        className="mt-4 flex max-w-xl flex-col gap-1 text-sm font-medium"
+        htmlFor="staff-grid-search"
+      >
+        {ROLE_GRID.searchLabel}
+        <input
+          id="staff-grid-search"
+          type="search"
+          autoComplete="off"
+          className="border-slate-20 rounded-md border bg-white px-3 py-2 text-sm"
+          value={search}
+          aria-describedby="staff-grid-search-hint"
+          onChange={(e) => setSearch(e.target.value)}
+        />
+        <span id="staff-grid-search-hint" className="text-slate-80 font-normal">
+          {ROLE_GRID.searchHint}
+        </span>
+      </label>
+
       {failed ? (
         <div className="mt-3 flex items-center gap-3">
           <p role="alert" className="text-error-text text-sm">
@@ -61,7 +99,7 @@ export function StaffRoleGrid() {
           {ROLE_GRID.loading}
         </p>
       ) : people.length === 0 ? (
-        <p className="text-slate-80 mt-4 text-sm">{ROLE_GRID.empty}</p>
+        <p className="text-slate-80 mt-4 text-sm">{q ? ROLE_GRID.noMatch : ROLE_GRID.empty}</p>
       ) : (
         <>
           <div className="mt-4 overflow-x-auto">
@@ -78,8 +116,11 @@ export function StaffRoleGrid() {
                   <th scope="col" className="py-2 pr-4 font-semibold">
                     {ROLE_GRID.colStatus}
                   </th>
-                  <th scope="col" className="py-2 font-semibold">
+                  <th scope="col" className="py-2 pr-4 font-semibold">
                     {ROLE_GRID.colRoles}
+                  </th>
+                  <th scope="col" className="py-2 font-semibold">
+                    {ROLE_GRID.colManage}
                   </th>
                 </tr>
               </thead>
@@ -95,7 +136,7 @@ export function StaffRoleGrid() {
                       <td className="py-2 pr-4">
                         {ROLE_GRID.status[person.status] ?? person.status}
                       </td>
-                      <td className="py-2">
+                      <td className="py-2 pr-4">
                         {held.length === 0 ? (
                           <span className="text-slate-80">{ROLE_GRID.noRoles}</span>
                         ) : (
@@ -110,6 +151,14 @@ export function StaffRoleGrid() {
                             ))}
                           </ul>
                         )}
+                      </td>
+                      <td className="py-2">
+                        <TextButton
+                          aria-label={ROLE_GRID.manageLabel(person.display_name || person.email)}
+                          onClick={() => setManaging(person)}
+                        >
+                          {ROLE_GRID.manage}
+                        </TextButton>
                       </td>
                     </tr>
                   );
@@ -153,6 +202,12 @@ export function StaffRoleGrid() {
           </div>
         </>
       )}
+
+      <ManageRolesDialog
+        user={managing}
+        roles={roles.data?.items ?? []}
+        onClose={() => setManaging(null)}
+      />
     </section>
   );
 }
