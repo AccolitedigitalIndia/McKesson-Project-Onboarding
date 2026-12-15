@@ -27,6 +27,11 @@ const POETRY = process.env.E2E_POETRY ?? "poetry";
 // fewer parallel browsers, one retry for network blips, and no local servers.
 const remote = !environment.startServers;
 
+// A server already running on a port the suite needs is an error unless you say it may be reused
+// (E2E_REUSE_SERVERS=true): a reused dev server carries its own code and settings, and the mock
+// sign-in specs then fail without saying why. Move the web app instead: E2E_WEB_PORT.
+const reuseServers = process.env.E2E_REUSE_SERVERS === "true";
+
 export default defineConfig({
   testDir: "./tests",
   // Seeds and links the test customers in the database (E2E_DB=true only).
@@ -51,9 +56,9 @@ export default defineConfig({
     ignoreHTTPSErrors: environment.ignoreHttpsErrors,
   },
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
-  // reuseExistingServer: a dev server already running on 5173/8000/5174/8001
-  // (your own `pnpm dev`) is reused as it is, with its code and settings, and
-  // the mock sign-in specs then fail. Stop your dev servers before a local run.
+  // A dev server already running on 5173/8000/5174/8001 (your own `pnpm dev`) now stops the run
+  // with an error instead of being reused silently (E2E_REUSE_SERVERS=true brings that back).
+  // Stop it, or move the customer web app: E2E_WEB_PORT=5183 (the API stays on 8000: the web dev proxy is fixed to it).
   // After pulling dev, rebuild the shared JS packages (pnpm build, or
   // pnpm --filter "./packages/js/**" build): the web app imports their dist.
   webServer: [
@@ -63,12 +68,12 @@ export default defineConfig({
       ? []
       : [
           {
-            command: "pnpm --filter @onboard/web-customer dev",
+            command: `pnpm --filter @mckesson/web-customer dev --port ${new URL(urls.web).port}`,
             cwd: "..",
             url: urls.web,
-            reuseExistingServer: !process.env.CI,
+            reuseExistingServer: reuseServers,
             env: {
-              VITE_API_BASE_URL: "http://localhost:8000",
+              VITE_API_BASE_URL: urls.api.replace("127.0.0.1", "localhost"),
               // The mock sign-in is the gateway transport (a developer's .env may say okta_js).
               VITE_SIGNIN_TRANSPORT: "gateway",
               VITE_STAFF_APP_URL: urls.staffWeb,
@@ -77,7 +82,7 @@ export default defineConfig({
         ]),
     // bff-customer API with the local mock sign-in (SIGNIN_GATEWAY=mock, only
     // with ENVIRONMENT=local; back on dev for the UI/UX team, #38): the mock
-    // users in apps/bff-customer/src/app/mock/users.py sign in with the shared
+    // users in apps/mckesson-onboard-bff-customer/src/app/mock/users.py sign in with the shared
     // password and code from test-data/auth.json, with no Okta call. No mock
     // token (MPL-351). No database by default (in-memory fixtures); the
     // database with E2E_DB=true. Skipped when E2E_API_URL is set.
@@ -86,9 +91,9 @@ export default defineConfig({
       : [
           {
             command: `${POETRY} run uvicorn app.main:app --app-dir src --port 8000`,
-            cwd: "../apps/bff-customer",
+            cwd: "../apps/mckesson-onboard-bff-customer",
             url: `${urls.api}/health`,
-            reuseExistingServer: !process.env.CI,
+            reuseExistingServer: reuseServers,
             env: {
               ENVIRONMENT: "local",
               // In-process sessions: allowed only with ENVIRONMENT=local; the
@@ -120,23 +125,23 @@ export default defineConfig({
         ]),
     // Staff app (web-internal + bff-internal) with the local staff mock
     // sign-in (#38): GET /auth/login?login_hint=<email> signs in a mock staff
-    // member from apps/bff-internal/src/app/mock/users.py, no Okta call.
+    // member from apps/mckesson-onboard-bff-internal/src/app/mock/users.py, no Okta call.
     // Skipped when E2E_STAFF_BASE_URL is set or the target has no staff sign-in.
     ...(remote || process.env.E2E_STAFF_BASE_URL || !features.staffSignin
       ? []
       : [
           {
-            command: "pnpm --filter @onboard/web-internal dev",
+            command: "pnpm --filter @mckesson/web-internal dev",
             cwd: "..",
             url: urls.staffWeb,
-            reuseExistingServer: !process.env.CI,
+            reuseExistingServer: reuseServers,
           },
           {
             // web-internal's dev proxy always targets port 8001 (apps/web-internal/vite.config.ts).
             command: `${POETRY} run uvicorn app.main:app --app-dir src --port 8001`,
-            cwd: "../apps/bff-internal",
+            cwd: "../apps/mckesson-onboard-bff-internal",
             url: `${urls.staffApi}/health`,
-            reuseExistingServer: !process.env.CI,
+            reuseExistingServer: reuseServers,
             env: {
               ENVIRONMENT: "local",
               SESSION_BACKEND: "memory",

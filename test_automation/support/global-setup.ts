@@ -11,7 +11,7 @@ import { authData, databaseUrl, dbEnabled, environment } from "./test-data";
 //      customer (a customer_users invite); the first sign-in binds it.
 // Migrations are not run here: run `pnpm db:migrate` once beforehand.
 
-const BFF_CUSTOMER_DIR = fileURLToPath(new URL("../../apps/bff-customer/", import.meta.url));
+const BFF_CUSTOMER_DIR = fileURLToPath(new URL("../../apps/mckesson-onboard-bff-customer/", import.meta.url));
 
 // `poetry` if it is on PATH, else `python -m poetry`.
 function poetry(args: string[], env: NodeJS.ProcessEnv): void {

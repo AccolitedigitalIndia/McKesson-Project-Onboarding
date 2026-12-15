@@ -129,8 +129,18 @@ const local = profile("local");
 
 // Servers the specs talk to. One place, so the config and specs agree. An
 // E2E_*_URL variable wins over the profile.
+// Local run only: E2E_WEB_PORT moves the customer web app to another port, e.g. when your own
+// dev server holds 5173. The API stays on 8000: the web app's dev proxy is fixed to it. The config, the specs and the API calls all read
+// the URLs below, so one variable is enough.
+function withPort(url: string, port: string | undefined): string {
+  if (!port || !environment.startServers) return url;
+  const u = new URL(url);
+  u.port = port;
+  return u.origin;
+}
+
 export const urls = {
-  web: process.env.E2E_BASE_URL ?? environment.web,
+  web: process.env.E2E_BASE_URL ?? withPort(environment.web, process.env.E2E_WEB_PORT),
   api: process.env.E2E_API_URL ?? environment.api,
   staffWeb: process.env.E2E_STAFF_BASE_URL ?? environment.staffWeb ?? local.staffWeb!,
   staffApi: process.env.E2E_STAFF_API_URL ?? environment.staffApi ?? local.staffApi!,
@@ -203,7 +213,7 @@ export const SKIP_NO_STAFF_SIGNIN = `needs a staff sign-in (the staff app), whic
 // support/global-setup.ts seeds the customers and links the test customers.
 //
 // The URL comes from E2E_DATABASE_URL, else DATABASE_URL, else
-// apps/bff-customer/.env (the file the repo's db scripts read). It is never
+// apps/mckesson-onboard-bff-customer/.env.local (the file the repo's db scripts read). It is never
 // logged or written anywhere. Local only: a deployed target has its own
 // database, which this suite never writes to.
 export const dbEnabled = process.env.E2E_DB === "true" && environment.startServers;
@@ -231,10 +241,10 @@ export function databaseUrl(): string {
   const url =
     process.env.E2E_DATABASE_URL ??
     process.env.DATABASE_URL ??
-    dotenvValue("../../apps/bff-customer/.env", "DATABASE_URL");
+    dotenvValue("../../apps/mckesson-onboard-bff-customer/.env.local", "DATABASE_URL");
   if (!url) {
     throw new Error(
-      "E2E_DB=true needs a database: set E2E_DATABASE_URL or DATABASE_URL, or DATABASE_URL in apps/bff-customer/.env",
+      "E2E_DB=true needs a database: set E2E_DATABASE_URL or DATABASE_URL, or DATABASE_URL in apps/mckesson-onboard-bff-customer/.env.local",
     );
   }
   return url;
