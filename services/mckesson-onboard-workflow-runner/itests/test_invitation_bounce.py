@@ -1,0 +1,138 @@
+"""An invitation bounce: which cases wait on the bounced person, and what each one gets (AC6).
+
+Runs on the V2 workflow like ``test_workflow_v2.py`` (one rolled-back transaction, the controller,
+the executor and the simulated adapters), and uses its helpers.
+"""
+
+from __future__ import annotations
+
+import uuid
+
+import httpx
+from sqlalchemy.ext.asyncio import AsyncConnection
+
+from app.repository.intake import IntakeRepository
+from itests.helpers import (  # noqa: F401  (fixtures)
+    client,
+    db,
+    event,
+    post,
+    sessions,
+    settle,
+)
+from itests.test_workflow_v2 import (  # noqa: F401  (fixtures and helpers)
+    SALES_REVIEW,
+    answer,
+    case_status,
+    hibcc_has_a_hin,
+    hold,
+    released,
+    rows,
+    to_review,
+)
+
+
+async def contact_of(db: AsyncConnection, case: str) -> uuid.UUID:  # noqa: F811
+    """The primary contact the start event made for the case's tenant."""
+    found = await rows(
+        db,
+        "SELECT ut.user_uid FROM onboard.user_tenant ut "
+        "JOIN runtime.onboarding_case c ON c.tenant_uid = ut.tenant_uid "
+        "JOIN onboard.user_addon_info a ON a.user_uid = ut.user_uid AND a.is_primary "
+        f"WHERE c.uid = '{case}'",
+    )
+    assert len(found) == 1, found
+    return uuid.UUID(str(found[0][0]))
+
+
+async def waiting_cases(db: AsyncConnection, user: uuid.UUID) -> list[str]:  # noqa: F811
+    async with sessions(db)() as session:
+        return [str(c) for c in await IntakeRepository(session).cases_awaiting_invitation(user)]
+
+
+async def test_a_primary_contact_with_a_case_in_step_2_is_found(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,  # noqa: F811
+) -> None:
+    case = await released(client, db, "bnc-1")
+    assert await waiting_cases(db, await contact_of(db, case)) == [case]
+
+
+async def test_a_case_still_in_step_1_is_not_found(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,  # noqa: F811
+) -> None:
+    case = await to_review(client, db, "bnc-2")
+    assert await waiting_cases(db, await contact_of(db, case)) == []
+
+
+async def test_a_case_after_the_customer_signed_in_is_not_found(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,  # noqa: F811
+) -> None:
+    case = await released(client, db, "bnc-3")
+    assert (
+        await post(client, event("portal.customer.signed_in", {"onboarding_id": case}))
+    ).status_code == 202
+    await settle(db, case)
+    assert await waiting_cases(db, await contact_of(db, case)) == []
+
+
+async def test_a_secondary_user_finds_nothing(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,  # noqa: F811
+) -> None:
+    case = await released(client, db, "bnc-4")
+    user = await contact_of(db, case)
+    await db.exec_driver_sql(
+        f"UPDATE onboard.user_addon_info SET is_primary = false WHERE user_uid = '{user}'"
+    )
+    assert await waiting_cases(db, user) == []
+
+
+async def test_a_user_with_two_cases_in_step_2_finds_both(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,  # noqa: F811
+) -> None:
+    first = await released(client, db, "bnc-5a")
+    second = await released(client, db, "bnc-5b")
+    user = await contact_of(db, first)  # the start events name the same contact: one user
+    assert await contact_of(db, second) == user
+    assert await waiting_cases(db, user) == sorted([first, second])
+
+
+async def test_a_user_who_belongs_to_no_tenant_finds_nothing(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,  # noqa: F811
+) -> None:
+    await released(client, db, "bnc-5c")
+    assert await waiting_cases(db, uuid.uuid4()) == []
+
+
+async def test_a_cancelled_case_is_not_found(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,  # noqa: F811
+) -> None:
+    case = await to_review(client, db, "bnc-6")
+    done = await answer(client, db, case, SALES_REVIEW, "cancel", note="customer withdrew")
+    assert done.status_code == 200
+    await settle(db, case)
+    assert await case_status(db, case) == "cancelled"
+    assert await waiting_cases(db, await contact_of(db, case)) == []
+
+
+async def test_a_case_on_hold_is_found(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,  # noqa: F811
+) -> None:
+    case = await released(client, db, "bnc-7")
+    await hold(client, db, case)
+    assert await waiting_cases(db, await contact_of(db, case)) == [case]
