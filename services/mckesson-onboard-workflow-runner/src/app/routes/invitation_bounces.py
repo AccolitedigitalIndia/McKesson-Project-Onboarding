@@ -7,8 +7,10 @@ the invitation step is started) and gives each one ``okta.invitation.bounced`` t
 door's own ``accept_event``. The workflow decides what follows (a task for the team lead).
 
 Each case has its own dedupe key (the source's event id and the case), so one bounce reaches two
-cases and a repeat of the same bounce changes nothing. Only the ``event-source`` caller (Okta's
-side, through the BFF) may call it: a person or the staff BFF has no business reporting a bounce.
+cases and a repeat of the same bounce changes nothing. A bounce older than the current run of the
+invitation step (a late hook for an address that was corrected and invited again) is ignored. Only
+the ``bff-customer`` caller may call it, with a key of its own that opens no other route: a person,
+the staff BFF or the event door's key has no business reporting a bounce.
 Nothing here logs an address or a name: ids and counts only (ADR-0005).
 """
 
@@ -22,7 +24,7 @@ from fastapi import APIRouter, Depends, Request
 from mckesson_logging import get_logger
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.callers import EVENT_SOURCE
+from app.callers import BFF_CUSTOMER
 from app.db import get_session
 from app.repository.intake import IntakeRepository
 from app.runtime.intake import accept_event
@@ -35,7 +37,7 @@ INVITATION_BOUNCED_EVENT = "okta.invitation.bounced"
 
 
 @router.post("/invitation-bounces", response_model=InvitationBounceOut)
-@trusted_service_for(EVENT_SOURCE)
+@trusted_service_for(BFF_CUSTOMER)
 async def post_invitation_bounce(
     body: InvitationBounceIn,
     request: Request,
@@ -46,7 +48,7 @@ async def post_invitation_bounce(
     stored). Repeating a bounce is safe: each case's key is the same, so it is counted once."""
     began = time.monotonic()
     repo = IntakeRepository(session)
-    cases = await repo.cases_awaiting_invitation(body.user_uid)
+    cases = await repo.cases_awaiting_invitation(body.user_uid, body.occurred_at)
     new = 0
     for case_uid in cases:
         accepted = await accept_event(

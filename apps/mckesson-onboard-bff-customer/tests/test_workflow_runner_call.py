@@ -35,7 +35,7 @@ def services(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     monkeypatch.setenv("USER_SERVICE_TOKEN", USER_SERVICE_TOKEN)
     monkeypatch.setenv("USER_SERVICE_URL", "http://user-service.test")
     monkeypatch.setenv("WORKFLOW_RUNNER_URL", "http://runner.test")
-    monkeypatch.setenv("WORKFLOW_RUNNER_EVENT_SOURCE_TOKEN", RUNNER_TOKEN)
+    monkeypatch.setenv("WORKFLOW_RUNNER_TOKEN", RUNNER_TOKEN)
     state: dict[str, Any] = {
         "calls": {"user-service.test": [], "runner.test": []},
         "clients": [],
@@ -92,7 +92,7 @@ def test_without_a_runner_token_it_logs_and_does_not_call(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    monkeypatch.delenv("WORKFLOW_RUNNER_EVENT_SOURCE_TOKEN")
+    monkeypatch.delenv("WORKFLOW_RUNNER_TOKEN")
     assert _post(_email_delivery("FAILURE", "bounce")).status_code == 200
     assert services["calls"]["runner.test"] == []
     assert "bounce_not_forwarded" in caplog.text

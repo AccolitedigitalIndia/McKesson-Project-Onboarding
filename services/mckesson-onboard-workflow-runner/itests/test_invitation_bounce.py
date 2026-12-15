@@ -11,7 +11,7 @@ import uuid
 import httpx
 from sqlalchemy.ext.asyncio import AsyncConnection
 
-from app.callers import EVENT_SOURCE
+from app.callers import BFF_CUSTOMER, EVENT_SOURCE
 from app.repository.intake import IntakeRepository
 from itests.helpers import (  # noqa: F401  (fixtures)
     build_client,
@@ -152,13 +152,15 @@ async def bounce(
     user: uuid.UUID,
     key: str = "okta-evt-1",
     *,
-    caller: str = EVENT_SOURCE,
+    caller: str = BFF_CUSTOMER,
+    occurred_at: str | None = None,
 ) -> httpx.Response:
-    """What the customer BFF sends once it has recorded a bounce: the Okta event system key."""
+    """What the customer BFF sends once it has recorded a bounce: its own key."""
+    body: dict[str, str] = {"user_uid": str(user), "okta_event_id": key}
+    if occurred_at is not None:
+        body["occurred_at"] = occurred_at
     async with build_client(db, caller=caller) as source:
-        return await source.post(
-            "/invitation-bounces", json={"user_uid": str(user), "okta_event_id": key}
-        )
+        return await source.post("/invitation-bounces", json=body)
 
 
 async def test_a_bounce_raises_the_bounce_task(
@@ -258,6 +260,45 @@ async def test_the_staff_bff_key_is_refused(
     case = await released(client, db, "bnc-15")
     response = await bounce(db, await contact_of(db, case), caller="bff-internal")
     assert response.status_code == 403
+
+
+async def test_the_event_source_key_is_refused(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,  # noqa: F811
+) -> None:
+    """A stolen customer BFF key must not be the event door's key, and the reverse."""
+    case = await released(client, db, "bnc-15b")
+    response = await bounce(db, await contact_of(db, case), caller=EVENT_SOURCE)
+    assert response.status_code == 403
+
+
+async def test_the_customer_bff_key_does_not_open_the_event_door(
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,  # noqa: F811
+) -> None:
+    async with build_client(db, caller=BFF_CUSTOMER) as customer:
+        response = await customer.post(
+            "/events",
+            json=event("portal.customer.signed_in", {"onboarding_id": str(uuid.uuid4())}),
+        )
+    assert response.status_code == 403
+
+
+async def test_a_bounce_from_before_the_current_run_is_ignored(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,  # noqa: F811
+) -> None:
+    """A late hook for the old address (the invitation was sent again since) is not a new bounce."""
+    case = await released(client, db, "bnc-18")
+    user = await contact_of(db, case)
+    early = await bounce(db, user, "evt-old", occurred_at="2000-01-01T00:00:00Z")
+    assert early.json() == {"case_uids": []}
+    await settle(db, case)
+    assert not titled(await open_tasks(db, case), BOUNCE_TASK)
+    fresh = await bounce(db, user, "evt-new", occurred_at="2999-01-01T00:00:00Z")
+    assert fresh.json() == {"case_uids": [case]}
 
 
 async def test_a_bounce_after_the_customer_signed_in_makes_no_task(

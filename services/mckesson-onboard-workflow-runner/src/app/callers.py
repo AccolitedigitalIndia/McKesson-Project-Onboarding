@@ -10,4 +10,6 @@ from __future__ import annotations
 BFF_INTERNAL = "bff-internal"  # the staff app's pass-through: acts for a person, sends their scope
 EVENT_SOURCE = "event-source"  # Salesforce, Okta, adapters: system events, no person behind them
 
-KNOWN_CALLERS = frozenset({BFF_INTERNAL, EVENT_SOURCE})
+BFF_CUSTOMER = "bff-customer"  # the customer app's BFF: reports an invitation bounce, nothing else
+
+KNOWN_CALLERS = frozenset({BFF_INTERNAL, EVENT_SOURCE, BFF_CUSTOMER})

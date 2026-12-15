@@ -5,7 +5,7 @@ already recorded the bounce on the user; the runner finds the cases that wait on
 gives each one the event, so the workflow can raise its task. The runner decides everything about
 cases and steps: this module only names the user and Okta's event id.
 
-Server to server with the ``event-source`` key of the runner (Okta's side: a system event with no
+Server to server with the ``bff-customer`` key of the runner (its own: it opens no other route; no
 person behind it), sent as ``X-Service-Token``. It never raises: it runs after Okta has its answer.
 Nothing here logs an address or the key: the Okta event id and the user uid only (ADR-0005).
 """
@@ -37,7 +37,7 @@ async def forward_invitation_bounce(
     can be found in Okta's System Log; there is no retry (the hook has already answered Okta, so
     it will not send the event again).
     """
-    token = os.getenv("WORKFLOW_RUNNER_EVENT_SOURCE_TOKEN", "").strip()
+    token = os.getenv("WORKFLOW_RUNNER_TOKEN", "").strip()
     if not token or okta_event_id is None:
         log.error(
             "bounce_not_forwarded",

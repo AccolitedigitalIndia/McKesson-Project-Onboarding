@@ -103,7 +103,7 @@ controller sets. They never arrive here.
 | Variable | |
 |---|---|
 | `DATABASE_URL` | required |
-| `WORKFLOW_RUNNER_TOKENS` | required: a JSON object of calling service to its own key, each at least 24 characters and all different, for example `{"bff-internal": "...", "event-source": "..."}`. A caller sends its key as `X-Service-Token`; the key says who is calling and each route admits only the callers it names (`bff-internal` the staff routes, `event-source` only `POST /events` and `POST /invitation-bounces`: Salesforce, Okta, adapters; anything else is a 403). The service has no sign-in of its own and refuses to start without it. The old single `WORKFLOW_RUNNER_TOKEN` is no longer read here (the staff BFF still calls it that: it is its own key) |
+| `WORKFLOW_RUNNER_TOKENS` | required: a JSON object of calling service to its own key, each at least 24 characters and all different, for example `{"bff-internal": "...", "event-source": "...", "bff-customer": "..."}`. A caller sends its key as `X-Service-Token`; the key says who is calling and each route admits only the callers it names (`bff-internal` the staff routes, `event-source` only `POST /events`: Salesforce, Okta, adapters; `bff-customer` only `POST /invitation-bounces`; anything else is a 403). The service has no sign-in of its own and refuses to start without it. The old single `WORKFLOW_RUNNER_TOKEN` is no longer read here (the staff BFF still calls it that: it is its own key) |
 | `WORKER_ENABLE_DOCS` | `true` serves FastAPI's `/docs`, `/redoc` and `/openapi.json` (open to anyone, so off by default) |
 | `DB_POOL_SIZE` | default 5 |
 | `MAX_PAYLOAD_BYTES` | default 1000000 |
@@ -220,8 +220,11 @@ the cases that wait on that person and gives each one `okta.invitation.bounced` 
 - **One event per case**, key `<okta_event_id>:<case_uid>`: a bounce for a person with two cases
   reaches both, and the same webhook sent twice changes nothing.
 - **Answer:** `200 {"case_uids": [...]}`; an empty list when no case waits (nothing is stored).
-- **Caller:** only `event-source` (the BFF sends Okta's side with that key). The staff BFF and
-  people get a 403.
+- **Caller:** only `bff-customer`, with a key of its own that opens no other route (the customer
+  BFF is internet-facing: its key must not open `POST /events`). The staff BFF, the `event-source`
+  key and people get a 403.
+- **Late bounces:** when `occurred_at` is sent, a case whose current run of Step 2 began after it is
+  skipped: a late hook for an address that was corrected and invited again is not a new bounce.
 - What follows is the workflow's: the bounce task, and "address corrected" restarts Step 2.
 
 Nothing records which invitation went to which case, so the case is inferred from the tenant and the

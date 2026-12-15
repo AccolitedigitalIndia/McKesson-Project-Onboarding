@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 import uuid
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
 
@@ -245,12 +245,16 @@ class IntakeRepository:
             {"c": case.uid, "t": case.tenant_uid, "i": inbox_uid, "sys": SYSTEM},
         )
 
-    async def cases_awaiting_invitation(self, user_uid: uuid.UUID) -> list[uuid.UUID]:
+    async def cases_awaiting_invitation(
+        self, user_uid: uuid.UUID, occurred_at: datetime | None = None
+    ) -> list[uuid.UUID]:
         """The cases that wait on this person's invitation: a tenant the person belongs to, where
         they are the primary contact, and the invitation step is started (so the customer has not
         signed in: that ends the step). A held case counts (its events wait for the resume); a
         cancelled or finished one does not. A bounce is about an address, so every such case is
-        affected. Nothing records which invitation went to which case: this is the inference."""
+        affected. Nothing records which invitation went to which case: this is the inference.
+        ``occurred_at``, when given, drops a case whose current run of the step began after the
+        bounce (a late hook for an address that has been corrected since)."""
         found = await self.session.execute(
             text(
                 "SELECT DISTINCT c.uid FROM runtime.onboarding_case c "
@@ -259,9 +263,12 @@ class IntakeRepository:
                 "JOIN runtime.workflow_step_instance i ON i.onboarding_case_uid = c.uid "
                 "JOIN config.workflow_step s ON s.uid = i.workflow_step_uid "
                 "WHERE c.status IN ('active', 'on_hold') AND s.code = :step "
-                "AND i.status = 'started' ORDER BY c.uid"
+                "AND i.status = 'started' "
+                "AND (CAST(:at AS timestamptz) IS NULL "
+                "OR i.started_at <= CAST(:at AS timestamptz)) "
+                "ORDER BY c.uid"
             ),
-            {"u": user_uid, "step": INVITATION_STEP_CODE},
+            {"u": user_uid, "step": INVITATION_STEP_CODE, "at": occurred_at},
         )
         return [row[0] for row in found]
 
